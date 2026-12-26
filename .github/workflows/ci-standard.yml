@@ -525,6 +525,23 @@ jobs:
       - name: Generated Capability Atlas Freshness
         run: python3 -m scripts.generate_capability_atlas --check
 
+      # FC-032 (#17397): a pull request may not relax a parity tolerance
+      # ceiling relative to the branch it targets. The comparison is
+      # fail-closed - an unreadable baseline ref fails this step instead of
+      # skipping the drift check. Runs after the dependency install above so
+      # PyYAML is present.
+      - name: Parity Tolerance Ceiling vs Base Branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+            python3 scripts/validate_parity_capability_matrix.py \
+              --base-ref "origin/${{ github.base_ref }}"
+          else
+            python3 scripts/validate_parity_capability_matrix.py
+          fi
+
       - name: Pin Type Toolchain
         run: |
           python -m ensurepip --upgrade || true

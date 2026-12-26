@@ -33,6 +33,7 @@ from src.shared.python.chat.websocket_protocol import (
     run_chat_websocket_protocol,
 )
 from src.api.auth.ws_auth import resolve_ws_user
+from src.api.services.chat_app_context import parse_host_context
 from src.shared.python.core.contracts import precondition
 from src.shared.python.logging_pkg.logging_config import get_logger
 
@@ -154,18 +155,48 @@ def _maybe_inject_chat_context(session: Any) -> str | None:
 
 
 def _message_context(message: dict[str, Any]) -> Any:
-    """Return the message's app context, refusing attachments.
+    """Return the message's app/host context, refusing attachments.
 
     The chat service has no attachment input, so accepting the message would
     drop the files without telling the user (#17307). The protocol loop turns
     the ``ValueError`` into an ``error`` frame and does not add the message.
 
     Raises:
-        ValueError: If *message* carries attachments.
+        ValueError: If *message* carries attachments or an invalid context.
     """
-    if message.get("attachments"):
-        raise ValueError(_ATTACHMENTS_REFUSED_DETAIL)
-    return message.get("engine_context") or message.get("app_context")
+    attachments = message.get("attachments")
+    if attachments is not None:
+        if not isinstance(attachments, list):
+            raise ValueError("attachments must be a list")
+        if attachments:
+            raise ValueError(_ATTACHMENTS_REFUSED_DETAIL)
+
+    engine_or_app = message.get("engine_context") or message.get("app_context")
+    if engine_or_app is not None and not isinstance(engine_or_app, str):
+        raise ValueError("engine_context must be a string")
+
+    host_ctx = parse_host_context(message.get("host_context"))
+    if host_ctx is None:
+        return engine_or_app
+
+    combined: dict[str, Any] = {"host_context": host_ctx.to_compact_dict()}
+    if engine_or_app:
+        combined["engine_context"] = engine_or_app
+    return combined
+
+
+def _build_session_info_extra(
+    requested_session_id: str,
+) -> Any:
+    """Build the ``session_info_extra`` hook reporting whether resume succeeded."""
+
+    def _extra(_websocket: WebSocket, state: ChatWebSocketState) -> dict[str, Any]:
+        resumed = (
+            requested_session_id != "new" and state.session_id == requested_session_id
+        )
+        return {"resumed": resumed}
+
+    return _extra
 
 
 @router.websocket("/ws/chat/{session_id}")
@@ -174,14 +205,16 @@ async def chat_stream(websocket: WebSocket, session_id: str = "new") -> None:
 
     Protocol:
         Client -> Server:
-            {"action": "send", "message": "...", "engine_context": "mujoco"}
+            {"action": "send", "message": "...", "engine_context": "mujoco",
+             "host_context": {"active_tile_id": "...", "selected_run_id": "...",
+                              "current_pose_ref": "..."}}
             {"action": "history"}
             {"action": "new_session"}
             {"action": "refresh_models"}
             {"action": "index_codebase"}
 
         Server -> Client:
-            {"type": "session_info", "session_id": "..."}
+            {"type": "session_info", "session_id": "...", "resumed": bool}
             {"type": "chunk", "content": "..."}
             {"type": "tool_call_started", "tool": "..."}
             {"type": "tool_call_result"|"tool_error", "tool": "...", "detail": "..."}
@@ -200,6 +233,7 @@ async def chat_stream(websocket: WebSocket, session_id: str = "new") -> None:
         chat_service_getter=_chat_service_from,
         before_send=_maybe_inject_chat_context,
         message_context_getter=_message_context,
+        session_info_extra=_build_session_info_extra(session_id),
         action_handlers={
             "refresh_models": _handle_refresh_models,
             "index_codebase": _handle_index_codebase,

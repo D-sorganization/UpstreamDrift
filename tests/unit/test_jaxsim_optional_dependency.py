@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from packaging.version import Version
 
 #: ``tests/conftest.py`` chdirs every test into a temp dir (#7935), so repo
 #: files must be resolved from this file, never from the working directory.
@@ -51,8 +52,8 @@ def test_jaxsim_optional_stack_imports_and_steps_sdf_fixture() -> None:
     for _ in range(3):
         data = js.model.step(model, data)
 
-    assert jax.__version__ >= "0.4.34"
-    assert jaxlib.__version__ >= "0.4.34"
+    assert Version(jax.__version__) >= Version("0.4.34")
+    assert Version(jaxlib.__version__) >= Version("0.4.34")
     assert jaxsim.__version__ == "0.9.0"
     assert model.dofs() == 0
     assert data is not None

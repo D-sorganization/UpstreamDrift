@@ -1238,6 +1238,44 @@ export interface ClaimsV2 {
 }
 
 /**
+ * Per-frame grip and club-head pixels for the WP-2 swing tempo (#16390). Carries detector keypoints only; raw video is never accepted here.
+ */
+export interface ClubTempoRequest {
+  /** (frames, 2) image pixels; null marks an unobserved coordinate */
+  grip_px: ((number | null)[])[];
+  /** (frames, 2) image pixels; null marks an unobserved coordinate */
+  head_px: ((number | null)[])[];
+  /** (frames,) club detector confidence in [0, 1] */
+  confidence: number[];
+  fps: number;
+  /** Detector identity, provenance-screened */
+  source_model_id: string;
+  min_confidence: number;
+}
+
+/**
+ * Image-plane swing tempo: ``model_scenario``, never a measurement (ADR 0041).
+ */
+export interface ClubTempoResponse {
+  pipeline: string;
+  scope: string;
+  provenance_tag: string;
+  authoritative: boolean;
+  frames: number;
+  /** Frames the shaft tracker accepted */
+  frames_observed: number;
+  /** First backswing frame above 20 % of peak shaft speed; later than the true takeaway */
+  start_frame: number;
+  transition_frame: number;
+  /** Frame of peak image-plane head speed */
+  impact_frame: number;
+  backswing_s: number;
+  downswing_s: number;
+  /** backswing_s / downswing_s */
+  tempo_ratio: number;
+}
+
+/**
  * Bounded inline records and the PyQt Monitor Comparison tab's inputs. Mirrors ``_ComparisonParams`` from ``src/tools/launch_monitor_analytics/gui.py`` (``_read_comparison_params``): ``match_column`` is ``None`` when the Monitor Comparison tab's "Matched-Shot Column" combo reads "(unmatched)" (``_build_comparison_tab``), and an empty ``reference_monitor`` (the combo's blank state, ``currentText() or None``) is treated the same as ``None``, so the API and desktop paths accept identical inputs for :func:`compare_monitors`.
  */
 export interface ComparisonPayloadV2 {

@@ -47,6 +47,20 @@ import {
 import { Send, MessageSquare, Paperclip, RefreshCw, X, RotateCcw } from 'lucide-react';
 import { ChatMarkdown } from './chatMarkdown';
 import { ChatContextChip } from './ChatContextChip';
+import {
+  CHAT_SESSION_STORAGE_KEY,
+  applyToolResult,
+  isValidSessionId,
+  readStoredSessionId,
+  resolveSessionInfo,
+  sanitizeHostContext,
+  writeStoredSessionId,
+  type ChatHostContext,
+  type ChatRole,
+  type ChatToolCall,
+  type SessionLifecycleState,
+  type ToolStatus,
+} from './chatProtocol';
 import { getApiBase } from '../../api/backend';
 import { withLauncherWebSocketToken } from '../../api/websocketToken';
 
@@ -54,14 +68,8 @@ import { withLauncherWebSocketToken } from '../../api/websocketToken';
 // Types
 // ---------------------------------------------------------------------------
 
-export type ChatRole = 'user' | 'assistant' | 'system' | 'tool';
-
-export type ToolStatus = 'running' | 'done' | 'failed' | 'interrupted';
-
-export interface ChatToolCall {
-  name: string;
-  status: ToolStatus;
-}
+export { CHAT_SESSION_STORAGE_KEY };
+export type { ChatHostContext, ChatRole, ChatToolCall, ToolStatus };
 
 export interface ChatAttachment {
   /** Stable id for React keys + removal. */
@@ -111,6 +119,8 @@ interface RunState {
 interface ServerMessage {
   type: string;
   session_id?: string;
+  resumed?: boolean;
+  call_id?: string;
   content?: string;
   detail?: string;
   tool?: string;
@@ -192,23 +202,6 @@ export function resolveChatUrl(sessionId: string = 'new'): string {
   return withLauncherWebSocketToken(`${wsBase}/ws/chat/${sessionId}`);
 }
 
-/** Fill in the oldest running call of this tool, or append if none matches. */
-function applyToolResult(
-  messages: ChatMessage[],
-  name: string,
-  status: ToolStatus,
-  detail: string,
-): ChatMessage[] {
-  const idx = messages.findIndex(
-    (m) => m.tool?.status === 'running' && m.tool.name === name,
-  );
-  const tool = { name, status };
-  if (idx < 0) {
-    return [...messages, { id: makeId(), role: 'tool', content: detail, tool }];
-  }
-  return messages.map((m, i) => (i === idx ? { ...m, content: detail, tool } : m));
-}
-
 /** Flag the cut-off assistant message and any tool call still running. */
 function markInterrupted(
   messages: ChatMessage[],
@@ -275,8 +268,12 @@ export async function fileToBase64(file: Blob): Promise<string> {
 interface ChatPanelProps {
   /** Optional engine context tag forwarded with each user message. */
   engineContext?: string;
+  /** Optional typed host context (active tile, selected run, current pose) (#17307). */
+  hostContext?: ChatHostContext;
   /** Override the resolved WebSocket URL (mostly for tests). */
   url?: string;
+  /** Storage key for session resume; pass null to disable persistence. */
+  sessionStorageKey?: string | null;
   /** Replace the default quick-action chips. */
   quickActions?: QuickAction[];
   /** Hide the quick-action row entirely. */
@@ -285,7 +282,9 @@ interface ChatPanelProps {
 
 export function ChatPanel({
   engineContext,
+  hostContext,
   url,
+  sessionStorageKey = CHAT_SESSION_STORAGE_KEY,
   quickActions = DEFAULT_QUICK_ACTIONS,
   hideQuickActions = false,
 }: ChatPanelProps = {}) {
@@ -294,6 +293,7 @@ export function ChatPanel({
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   const [streaming, setStreaming] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionState, setSessionState] = useState<SessionLifecycleState | null>(null);
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
   const [reconnectNonce, setReconnectNonce] = useState(0);
@@ -303,6 +303,10 @@ export function ChatPanel({
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closedByUserRef = useRef(false);
   const assistantIdRef = useRef<string | null>(null);
+  const sessionIdRef = useRef<string | null>(readStoredSessionId(sessionStorageKey));
+  const requestedSessionIdRef = useRef<string | null>(sessionIdRef.current);
+  const messagesCountRef = useRef(0);
+  messagesCountRef.current = messages.length;
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   // #7426: the user payload that produced each assistant message, keyed by the
@@ -313,9 +317,9 @@ export function ChatPanel({
   const userPayloadByAssistantRef = useRef<Map<string, UserPayload>>(new Map());
   const pendingUserPayloadRef = useRef<UserPayload | null>(null);
 
-  const targetUrl = useMemo(
-    () => (url ? withLauncherWebSocketToken(url) : resolveChatUrl('new')),
-    [url],
+  const sanitizedHostContext = useMemo(
+    () => sanitizeHostContext(hostContext),
+    [hostContext],
   );
 
   // Append text to the in-flight assistant message (or start a new one).
@@ -347,10 +351,47 @@ export function ChatPanel({
       }
 
       switch (payload.type) {
-        case 'session_info':
+        case 'session_info': {
+          const resolved = resolveSessionInfo(
+            requestedSessionIdRef.current,
+            payload,
+          );
+          if (!resolved) break;
+          sessionIdRef.current = resolved.sessionId;
+          requestedSessionIdRef.current = resolved.sessionId;
+          writeStoredSessionId(resolved.sessionId, sessionStorageKey);
+          setSessionId(resolved.sessionId);
+          setSessionState(resolved.outcome);
+
+          if (resolved.outcome === 'resumed') {
+            if (
+              messagesCountRef.current === 0 &&
+              wsRef.current?.readyState === WebSocket.OPEN
+            ) {
+              wsRef.current.send(JSON.stringify({ action: 'history' }));
+            }
+          } else if (resolved.outcome === 'restarted') {
+            const interruptedId = assistantIdRef.current;
+            setMessages((prev) => [
+              ...markInterrupted(prev, interruptedId),
+              {
+                id: makeId(),
+                role: 'system',
+                content: 'Previous session expired; started a new session.',
+              },
+            ]);
+            setStreaming(false);
+            assistantIdRef.current = null;
+          }
+          break;
+        }
         case 'session_created':
-          if (payload.session_id) {
+          if (isValidSessionId(payload.session_id)) {
+            sessionIdRef.current = payload.session_id;
+            requestedSessionIdRef.current = payload.session_id;
+            writeStoredSessionId(payload.session_id, sessionStorageKey);
             setSessionId(payload.session_id);
+            setSessionState('new');
           }
           break;
         case 'chunk':
@@ -361,6 +402,10 @@ export function ChatPanel({
           break;
         case 'tool_call_started': {
           const name = payload.tool ?? 'tool';
+          const callId =
+            typeof payload.call_id === 'string' && payload.call_id.trim().length > 0
+              ? payload.call_id
+              : undefined;
           // Text after the call starts a new bubble, below the tool entry.
           assistantIdRef.current = null;
           setStreaming(true);
@@ -370,22 +415,32 @@ export function ChatPanel({
               id: makeId(),
               role: 'tool',
               content: '',
-              tool: { name, status: 'running' },
+              tool: callId ? { name, status: 'running', callId } : { name, status: 'running' },
             },
           ]);
           break;
         }
         case 'tool_call_result':
+        case 'tool_result':
         case 'tool_error':
         case 'tool_call_error': {
-          const status = payload.type === 'tool_call_result' ? 'done' : 'failed';
+          const toolStatus: ToolStatus =
+            payload.type === 'tool_call_result' || payload.type === 'tool_result'
+              ? 'done'
+              : 'failed';
+          const callId =
+            typeof payload.call_id === 'string' && payload.call_id.trim().length > 0
+              ? payload.call_id
+              : undefined;
           const { run } = payload;
           setMessages((prev) => {
             const next = applyToolResult(
               prev,
               payload.tool ?? 'tool',
-              status,
+              toolStatus,
               payload.detail ?? '',
+              (tool, detail) => ({ id: makeId(), role: 'tool', content: detail, tool }),
+              callId,
             );
             return run ? upsertRunMessage(next, run) : next;
           });
@@ -422,7 +477,7 @@ export function ChatPanel({
           break;
       }
     },
-    [appendAssistantChunk],
+    [appendAssistantChunk, sessionStorageKey],
   );
 
   // Connect (and re-connect with exponential backoff).
@@ -431,9 +486,20 @@ export function ChatPanel({
 
     const connect = () => {
       setStatus('connecting');
+      let connectUrl: string;
+      if (url) {
+        requestedSessionIdRef.current = null;
+        connectUrl = withLauncherWebSocketToken(url);
+      } else {
+        const resumeId =
+          sessionIdRef.current ?? readStoredSessionId(sessionStorageKey);
+        requestedSessionIdRef.current = resumeId;
+        connectUrl = resolveChatUrl(resumeId ?? 'new');
+      }
+
       let socket: WebSocket;
       try {
-        socket = new WebSocket(targetUrl);
+        socket = new WebSocket(connectUrl);
       } catch {
         setStatus('error');
         scheduleReconnect();
@@ -486,7 +552,7 @@ export function ChatPanel({
         wsRef.current = null;
       }
     };
-  }, [targetUrl, handleServerMessage, reconnectNonce]);
+  }, [url, sessionStorageKey, handleServerMessage, reconnectNonce]);
 
   // Auto-scroll to newest message. Guarded for jsdom.
   useEffect(() => {
@@ -594,6 +660,7 @@ export function ChatPanel({
       }
       const payload: Record<string, unknown> = { action: 'send', message: text };
       if (engineContext) payload.engine_context = engineContext;
+      if (sanitizedHostContext) payload.host_context = sanitizedHostContext;
       if (atts.length > 0) {
         payload.attachments = atts.map((a) => ({
           name: a.name,
@@ -607,7 +674,7 @@ export function ChatPanel({
       setStreaming(true);
       return true;
     },
-    [engineContext],
+    [engineContext, sanitizedHostContext],
   );
 
   const sendMessage = useCallback(() => {
@@ -752,10 +819,12 @@ export function ChatPanel({
           {sessionId && (
             <span
               className="text-xs font-mono"
+              data-testid="chat-session-status"
               style={{ color: 'var(--sidekick-color-text-subtle)' }}
               title={`Session ${sessionId}`}
             >
               {sessionId.slice(0, 8)}
+              {sessionState === 'resumed' ? ' (resumed)' : ''}
             </span>
           )}
           <ChatContextChip />
@@ -837,8 +906,21 @@ export function ChatPanel({
                 data-testid={`chat-bubble-${m.role}`}
               >
                 {m.tool && (
-                  <div className="text-xs font-mono">
-                    {m.tool.name}: {m.tool.status}
+                  <div
+                    className="text-xs font-mono flex items-center gap-1.5"
+                    data-tool-status={m.tool.status}
+                  >
+                    {m.tool.status === 'running' && (
+                      <span
+                        data-testid="chat-tool-running"
+                        aria-label={`${m.tool.name} running`}
+                        className="inline-block w-2 h-2 rounded-full animate-pulse"
+                        style={{ background: 'var(--sidekick-color-accent)' }}
+                      />
+                    )}
+                    <span>
+                      {m.tool.name}: {m.tool.status}
+                    </span>
                   </div>
                 )}
                 {m.role === 'assistant' ? (

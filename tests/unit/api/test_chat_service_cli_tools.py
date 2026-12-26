@@ -134,3 +134,52 @@ def test_pinned_cli_adapter_completes_host_tool_turn(
     assert items[-1] == "all done"
     svc._tool_registry.execute.assert_called_once_with("probe", {"a": 7})
     assert "Tool: 42" in prompts[1]
+
+
+def test_pinned_cli_adapter_helper_imports_are_registered() -> None:
+    """Every Tools-only ai.adapters helper imported by a pinned adapter is registered."""
+    import ast
+
+    from src.shared.python.ud_import_alias_policy import PINNED_TOOLS_MODULES
+
+    repo_root = Path(__file__).resolve().parents[3]
+    ud_adapters = repo_root / "src" / "shared" / "python" / "ai" / "adapters"
+    tools_adapters = (
+        repo_root
+        / "vendor"
+        / "ud-tools"
+        / "src"
+        / "shared"
+        / "python"
+        / "ai"
+        / "adapters"
+    )
+    prefix = "shared.python.ai.adapters."
+
+    missing: dict[str, set[str]] = {}
+    for entry in sorted(PINNED_TOOLS_MODULES):
+        if not entry.startswith("ai.adapters."):
+            continue
+        mod_name = entry.removeprefix("ai.adapters.")
+        source = (tools_adapters / f"{mod_name}.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom) or not node.module:
+                continue
+            if not node.module.startswith(prefix):
+                continue
+            dep = node.module.removeprefix(prefix).split(".")[0]
+            if not (ud_adapters / f"{dep}.py").is_file() and (
+                f"ai.adapters.{dep}" not in PINNED_TOOLS_MODULES
+            ):
+                missing.setdefault(f"ai.adapters.{dep}", set()).add(entry)
+
+    assert not missing, (
+        f"Tools-only ai.adapters helpers missing from PINNED_TOOLS_MODULES: {missing}"
+    )
+
+    for helper in ("cli_hygiene", "cli_prompt_delivery", "cli_wait_clock"):
+        canonical = importlib.import_module(f"shared.python.ai.adapters.{helper}")
+        legacy = importlib.import_module(f"src.shared.python.ai.adapters.{helper}")
+        assert canonical is legacy
+        assert "ud-tools" in Path(canonical.__file__ or "").parts

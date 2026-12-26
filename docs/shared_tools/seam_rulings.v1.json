@@ -198,6 +198,11 @@
       "rationale": "UD's plotting package (24 UD-only files) predates the 3-file provider package Tools added in #4872; UD's 3 overlapping files are larger and newer (2026-08-29). Upstream or rename, do not delete.",
       "tools_ledger_row": "Tools#4915:plotting (Tools #4872)"
     },
+    "plane_tilts": {
+      "ruling": "tools-canonical",
+      "status": "cleaned",
+      "rationale": "Tools-only package (epic Tools#6383) added upstream after the 24d5a5bbf8 pin; UpstreamDrift carries no copy under src/shared/python, so the vendored seam is its only provider and no cleanup is owed. Ruling recorded with the FC-036 pin bump to 44c89cc67 (#17394), which made the seam-drift gate report it as unruled."
+    },
     "programmatic_pid": {
       "ruling": "tools-canonical",
       "status": "cleaned",

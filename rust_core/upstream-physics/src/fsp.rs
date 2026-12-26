@@ -139,79 +139,29 @@ pub fn fsp_slope_deg(plane: &Plane) -> f64 {
     plane.normal[2].abs().acos().to_degrees()
 }
 
-/// Azimuth direction of the FSP in degrees.
+/// Signed horizontal strike-line direction of the FSP relative to `target_line`.
 ///
-/// Projects `target_line` onto the plane, then measures the signed angle
-/// (in degrees) from the `+X` axis to the projected vector, measured
-/// counter-clockwise when viewed from the direction of the plane normal.
-///
-/// Returns a value in `(-180, 180]`.
-///
-/// # Arguments
-/// * `plane` — output of [`calculate_fsp`].
-/// * `target_line` — a reference direction vector (need not be a unit
-///   vector, but must not be the zero vector).
-///
-/// # Notes
-/// If `target_line` is parallel to the plane normal (i.e. the projection
-/// is the zero vector), the function returns `0.0` as a safe fallback.
+/// Measures the angle from the XY projection of `target_line` to the plane
+/// strike line `(-normal.y, normal.x)`, folded into the forward half-plane so
+/// the result is invariant to normal sign flips and lies in `(-90.0, 90.0]`.
+/// Returns `0.0` for horizontal planes or vertical target lines.
 pub fn fsp_direction_deg(plane: &Plane, target_line: &[f64; 3]) -> f64 {
-    let n = plane.normal;
-
-    // Dot product of target_line and normal
-    let dot = target_line[0] * n[0] + target_line[1] * n[1] + target_line[2] * n[2];
-
-    // Project target_line onto the plane: proj = target - (target·n)n
-    let proj = [
-        target_line[0] - dot * n[0],
-        target_line[1] - dot * n[1],
-        target_line[2] - dot * n[2],
-    ];
-
-    let proj_mag = (proj[0] * proj[0] + proj[1] * proj[1] + proj[2] * proj[2]).sqrt();
-    if proj_mag < 1e-12 {
-        // target_line is parallel to the normal — azimuth undefined, return 0
+    let (hx, hy) = (-plane.normal[1], plane.normal[0]);
+    let (tx, ty) = (target_line[0], target_line[1]);
+    let (h_mag, t_mag) = (hx.hypot(hy), tx.hypot(ty));
+    if !h_mag.is_finite() || h_mag < 1e-12 || !t_mag.is_finite() || t_mag < 1e-12 {
         return 0.0;
     }
-
-    // Reference direction for azimuth: +X projected onto the plane
-    let ref_vec = [1.0_f64, 0.0, 0.0];
-    let ref_dot = ref_vec[0] * n[0] + ref_vec[1] * n[1] + ref_vec[2] * n[2];
-    let ref_proj = [
-        ref_vec[0] - ref_dot * n[0],
-        ref_vec[1] - ref_dot * n[1],
-        ref_vec[2] - ref_dot * n[2],
-    ];
-    let ref_mag =
-        (ref_proj[0] * ref_proj[0] + ref_proj[1] * ref_proj[1] + ref_proj[2] * ref_proj[2]).sqrt();
-
-    if ref_mag < 1e-12 {
-        // Normal is along X; use Y as reference instead
-        return proj[1].atan2(proj[0]).to_degrees();
+    let (hux, huy, tux, tuy) = (hx / h_mag, hy / h_mag, tx / t_mag, ty / t_mag);
+    let (mut dot, mut cross_z) = (tux * hux + tuy * huy, tux * huy - tuy * hux);
+    if dot < -1e-12 {
+        dot = -dot;
+        cross_z = -cross_z;
+    } else if dot.abs() <= 1e-12 {
+        dot = 0.0;
+        cross_z = cross_z.abs();
     }
-
-    let ref_unit = [
-        ref_proj[0] / ref_mag,
-        ref_proj[1] / ref_mag,
-        ref_proj[2] / ref_mag,
-    ];
-    let proj_unit = [proj[0] / proj_mag, proj[1] / proj_mag, proj[2] / proj_mag];
-
-    // cos θ = ref_unit · proj_unit
-    let cos_theta =
-        (ref_unit[0] * proj_unit[0] + ref_unit[1] * proj_unit[1] + ref_unit[2] * proj_unit[2])
-            .clamp(-1.0, 1.0);
-
-    // sin θ via cross product (ref_unit × proj_unit) · normal → sign of rotation
-    let cross = [
-        ref_unit[1] * proj_unit[2] - ref_unit[2] * proj_unit[1],
-        ref_unit[2] * proj_unit[0] - ref_unit[0] * proj_unit[2],
-        ref_unit[0] * proj_unit[1] - ref_unit[1] * proj_unit[0],
-    ];
-    let sign = (cross[0] * n[0] + cross[1] * n[1] + cross[2] * n[2]).signum();
-
-    let angle_rad = cos_theta.acos();
-    (sign * angle_rad).to_degrees()
+    cross_z.atan2(dot).to_degrees()
 }
 
 /// Signed perpendicular distance from `point` to the plane.
@@ -553,20 +503,54 @@ mod tests {
         );
     }
 
-    /// Target along +Y on horizontal plane → azimuth ≈ ±90°.
+    /// Tilted plane (z=y, strike line +X) vs target +Y → azimuth = +90°.
     #[test]
     fn test_direction_along_y() {
         let points: Vec<[f64; 3]> = vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0],
         ];
         let plane = calculate_fsp(&points).unwrap();
         let dir = fsp_direction_deg(&plane, &[0.0, 1.0, 0.0]);
         assert!(
-            (dir.abs() - 90.0).abs() < 0.01,
-            "direction along +Y should be ≈ 90°, got {dir}"
+            (dir - 90.0).abs() < 0.01,
+            "direction of +X strike line relative to +Y should be +90°, got {dir}"
         );
+    }
+
+    /// Non-trivial tilted normals return signed strike-line direction vs target.
+    #[test]
+    fn test_direction_non_trivial_normals_against_pos_x() {
+        let (s, c) = (45.0_f64.to_radians().sin(), 45.0_f64.to_radians().cos());
+        let tilted = |deg: f64| [s * deg.to_radians().sin(), -s * deg.to_radians().cos(), c];
+        let flip = |v: [f64; 3]| [-v[0], -v[1], -v[2]];
+        let (n_pos, n_neg, n_sq) = (tilted(30.0), tilted(-30.0), tilted(0.0));
+        let (x, y, xy) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]);
+        let cases = [
+            (n_pos, x, 30.0),
+            (n_neg, x, -30.0),
+            (flip(n_pos), x, 30.0),
+            (flip(n_neg), x, -30.0),
+            (n_sq, x, 0.0),
+            (n_sq, y, 90.0),
+            (tilted(75.0), xy, 30.0),
+            (tilted(15.0), xy, -30.0),
+            ([0.0, 0.0, 1.0], x, 0.0),
+        ];
+        for (normal, target, expected) in cases {
+            let got = fsp_direction_deg(
+                &Plane {
+                    normal,
+                    centroid: [0.0; 3],
+                },
+                &target,
+            );
+            assert!(
+                (got - expected).abs() < 1e-6,
+                "n={normal:?} t={target:?}: {got}° != {expected}°"
+            );
+        }
     }
 }
