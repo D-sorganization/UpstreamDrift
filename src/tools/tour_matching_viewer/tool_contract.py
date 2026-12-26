@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.shared.python.tool_contract import (
     ControlKind,
@@ -60,6 +60,8 @@ class TourMatchingViewerContractInputs(BaseModel):
     The viewer reads the engine label from the replay's name or receipt, so it is
     not an input. The ``residual_vectors`` preset draws the marker residuals.
     """
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     replay_file: str = Field(
         pattern=r"\.([Nn][Pp][Zz]|[Mm][Oo][Tt]|[Ss][Tt][Oo])$",

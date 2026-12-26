@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from jsonschema import Draft202012Validator
+from pydantic import ValidationError
 
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
@@ -22,6 +23,7 @@ from src.tools.tour_matching_viewer.core import (
 )
 from src.tools.tour_matching_viewer.tool_contract import (
     SCHEMA_VERSION,
+    TourMatchingViewerContractInputs,
     tour_matching_viewer_contract,
 )
 
@@ -92,6 +94,19 @@ def test_a_view_needs_a_replay_the_viewer_can_open(tmp_path: Path) -> None:
             validate_inputs(contract, {"replay_file": name})
     for name in ("swing.npz", "swing.mot", "SWING.STO"):
         validate_inputs(contract, {"replay_file": name})
+
+
+def test_removed_inputs_are_refused_by_the_model_and_the_schema() -> None:
+    contract = tour_matching_viewer_contract()
+    for removed_name in ("engine_name", "show_residual_vectors"):
+        with pytest.raises(ValidationError, match=removed_name):
+            TourMatchingViewerContractInputs(
+                replay_file="swing.npz", **{removed_name: "default"}
+            )
+        with pytest.raises(InvalidToolInputsError):
+            validate_inputs(contract, {"replay_file": "swing.npz", removed_name: 1})
+    assert "engine_name" not in contract.input_schema["properties"]
+    assert "show_residual_vectors" not in contract.input_schema["properties"]
 
 
 def test_bounds_and_enums_reject_invalid_inputs() -> None:
