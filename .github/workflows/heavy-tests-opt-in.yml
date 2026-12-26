@@ -28,11 +28,11 @@ on:
             "auto-mark-dry-run",
           ]
       python_version:
-        description: "Python version to test with"
+        description: "Python version override ('default' keeps each engine matrix version)"
         required: false
-        default: "3.11"
+        default: "default"
         type: choice
-        options: ["3.10", "3.11", "3.12"]
+        options: ["default", "3.10", "3.11", "3.12"]
   schedule:
     - cron: "0 2 * * 0" # Weekly Sunday 02:00 UTC
 
@@ -133,11 +133,22 @@ jobs:
           else
             echo "Running directly on host. Sharing tool cache."
           fi
+      - name: Validate Python version compatibility with engine lane
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine }}
+        shell: bash
+        env:
+          ENGINE: ${{ matrix.engine }}
+          REQUESTED_PYTHON: ${{ (inputs.python_version && inputs.python_version != 'default') && inputs.python_version || matrix.python-version }}
+        run: |
+          if [ "$ENGINE" = "drake" ] && [ "$REQUESTED_PYTHON" != "3.12" ]; then
+            echo "::error::Drake lane requires Python 3.12 (drake>=1.57.0,<1.59.0); got python_version=$REQUESTED_PYTHON."
+            exit 1
+          fi
       - name: Set up Python
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.engine == 'all' || inputs.engine == matrix.engine }}
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
-          python-version: ${{ inputs.python_version || matrix.python-version }}
+          python-version: ${{ (inputs.python_version && inputs.python_version != 'default') && inputs.python_version || matrix.python-version }}
           cache: pip
 
       - name: Purge pip cache
@@ -286,7 +297,7 @@ jobs:
             echo "## Heavy Integration Test Report - UpstreamDrift"
             echo ""
             echo "Engine lane: ${{ matrix.engine }}"
-            echo "Python version: ${{ inputs.python_version || matrix.python-version }}"
+            echo "Python version: ${{ (inputs.python_version && inputs.python_version != 'default') && inputs.python_version || matrix.python-version }}"
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -f "heavy_test_results_${{ matrix.engine }}.xml" ]; then

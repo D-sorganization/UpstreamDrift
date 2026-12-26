@@ -48,9 +48,7 @@ def test_heavy_tests_setup_and_summary_respect_default_sentinel() -> None:
     assert "inputs.python_version != 'default'" in py_expr
     assert "matrix.python-version" in py_expr
 
-    summary_steps = [
-        s for s in steps if "Python version:" in str(s.get("run", ""))
-    ]
+    summary_steps = [s for s in steps if "Python version:" in str(s.get("run", ""))]
     assert summary_steps, "Expected summary step printing Python version"
     for step in summary_steps:
         run_text = str(step["run"])
@@ -81,4 +79,4 @@ def test_drake_matrix_keeps_312_and_validates_override_before_install() -> None:
     assert "exit 1" in validate_run
 
     pyproject_text = PYPROJECT_PATH.read_text(encoding="utf-8")
-    assert "drake>=1.57,<1.59" in pyproject_text
+    assert "drake>=1.57.0,<1.59.0" in pyproject_text
