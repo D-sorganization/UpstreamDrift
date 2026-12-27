@@ -6,6 +6,9 @@
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { useFrameReview } from "./useFrameReview";
+import { useRibbon } from "./ribbon/useRibbon";
+import { RibbonTools } from "./ribbon/RibbonTools";
+import type { Ribbon } from "./ribbon/range";
 import { scenePoints } from "./playback";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
@@ -36,9 +39,10 @@ const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 
 type View = { data: KinematicsDocument; frame: number };
 
-function Scene({ data, frame, position }: View & { position: number }) {
+function Scene({ data, frame, position, ribbon }: View & { position: number; ribbon?: Ribbon }) {
   const points = scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
+  const sweep = useMemo(() => ribbon && { data, place, ...ribbon }, [data, place, ribbon]);
   const joints = data.joints.map((joint, index) => ({
     ...joint,
     position: place(points[index]),
@@ -55,7 +59,7 @@ function Scene({ data, frame, position }: View & { position: number }) {
       {/* The scene's camera looks at the floor: crop the empty part below it. */}
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
-          <MocapSkeleton3D joints={joints} />
+          <MocapSkeleton3D joints={joints} sweep={sweep} />
         </Suspense>
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
@@ -193,7 +197,8 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
-  const view = { data, frame, position };
+  const tools = useRibbon(data, start, frame);
+  const view = { data, frame, position, ribbon: tools.ribbon };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
@@ -226,6 +231,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
         <p className="w-28 text-right tabular-nums">{status}</p>
       </div>
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      <RibbonTools {...tools} />
     </section>
   );
 }

@@ -12,6 +12,8 @@
  * See issue #8406.
  */
 
+import { RibbonScene } from '../viewers/ribbon/RibbonScene';
+import type { Sweep } from '../viewers/ribbon/range';
 import { useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Grid, Line } from '@react-three/drei';
@@ -32,6 +34,7 @@ export interface MocapJoint {
 
 interface MocapSkeleton3DProps {
   joints: MocapJoint[];
+  sweep?: Sweep & { fill: boolean; grid: boolean };
 }
 
 /** Normalize a joint position into a 3-tuple (missing z treated as 0). */
@@ -107,7 +110,7 @@ export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
 /**
  * Full 3D skeleton view: Canvas + lights + orbit controls + grid + skeleton.
  */
-export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
+export function MocapSkeleton3D({ joints, sweep }: MocapSkeleton3DProps) {
   return (
     <div
       role="img"
@@ -129,18 +132,19 @@ export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
           maxDistance={10}
         />
 
-        <Grid
+        {(!sweep || sweep.grid) && <Grid
           infiniteGrid
           cellSize={0.25}
           cellThickness={0.5}
           sectionSize={1}
           sectionThickness={1}
           fadeDistance={20}
-        />
+        />}
 
         <MocapSkeletonJoints joints={joints} />
+        {sweep && <RibbonScene sweep={sweep} fill={sweep.fill} />}
 
-        <axesHelper args={[0.5]} />
+        {(!sweep || sweep.grid) && <axesHelper args={[0.5]} />}
       </Canvas>
     </div>
   );
