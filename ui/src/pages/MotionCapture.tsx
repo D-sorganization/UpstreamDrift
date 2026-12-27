@@ -21,8 +21,8 @@ import { apiFetch, apiFetchForm } from '@/api/fetch';
 import { Button } from '@/components/ui/Button';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
-import { readLocalClip } from '@/components/viewers/localClip';
 import { extractSkeletonJoints, frameHasDepth } from '@/utils/skeletonJoints';
+import { readLocalClip } from '@/components/viewers/localClip';
 
 // Lazy so three.js stays out of this route's chunk until the 3D view is
 // actually rendered (issue #8406; same code-splitting rationale as #7433).

@@ -1,4 +1,4 @@
-import { memo, useId, useState } from "react";
+import { memo, useId, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { parseKinematicsDocument, type KinematicsDocument } from "../kinematicsDocument";
@@ -71,21 +71,23 @@ function Compare({ data, frame, other }: Props & { other: KinematicsDocument }) 
 function ReferenceFile({ data, frame }: Props) {
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
-  const [other, setOther] = useState<KinematicsDocument>();
-  const [revision, setRevision] = useState(0);
+  const [other, setOther] = useState<{ name: string; clip: KinematicsDocument; revision: number }>();
+  const input = useRef<HTMLInputElement>(null);
+  const latest = useRef(0);
+  // The picker stays enabled so that it keeps keyboard focus. The last choice wins.
   async function read(file: File) {
+    const revision = ++latest.current;
     setReading(true);
     setError("");
     setOther(undefined);
     try {
       const parsed = parseKinematicsDocument(await readLocalClip(file));
       if (!parsed.frames.length || !parsed.joints.length) throw new Error("Empty reference clip");
-      setRevision((value) => value + 1);
-      setOther(parsed);
+      if (revision === latest.current) setOther({ name: file.name, clip: parsed, revision });
     } catch (problem) {
-      setError((problem as Error).message);
+      if (revision === latest.current) setError((problem as Error).message);
     } finally {
-      setReading(false);
+      if (revision === latest.current) setReading(false);
     }
   }
 
@@ -93,8 +95,8 @@ function ReferenceFile({ data, frame }: Props) {
     <div className="mt-2 min-w-0 space-y-3 rounded border border-token-border p-3">
       <label className="block">
         Reference Clip
-        <input type="file" accept=".json,application/json" disabled={reading}
-          className="sidekick-focus-ring block min-h-11 w-full min-w-0 text-xs file:min-h-11"
+        <input ref={input} type="file" accept=".json,application/json"
+          className="sidekick-focus-ring mt-1 block min-h-11 w-full min-w-0 text-xs file:min-h-11 file:rounded file:bg-(--sidekick-color-selection) file:px-3 file:text-(--sidekick-color-selection-text)"
           onChange={(event) => {
             const file = event.target.files?.[0];
             event.target.value = "";
@@ -105,8 +107,12 @@ function ReferenceFile({ data, frame }: Props) {
       {error && <p role="alert">{error}</p>}
       {reading && <p role="status">Reading Reference…</p>}
       {other && <>
-        <Compare key={revision} data={data} frame={frame} other={other} />
-        <Button variant="secondary" onClick={() => setOther(undefined)}>Remove Reference</Button>
+        <p>Loaded Reference · <strong>{other.name}</strong></p>
+        <Compare key={other.revision} data={data} frame={frame} other={other.clip} />
+        <Button variant="secondary" onClick={() => {
+          setOther(undefined);
+          input.current?.focus(); // This button is about to disappear.
+        }}>Remove Reference</Button>
       </>}
     </div>
   );

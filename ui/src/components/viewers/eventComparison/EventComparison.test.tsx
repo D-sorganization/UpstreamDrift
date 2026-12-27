@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import type { KinematicsDocument } from "../kinematicsDocument";
@@ -67,4 +67,39 @@ it("checks the 32 MiB limit before reading", async () => {
   fireEvent.change(input, { target: { files: [{ size: 32 * 1024 * 1024 + 1, text }] } });
   expect(await screen.findByRole("alert")).toHaveTextContent(/32 MiB/);
   expect(text).not.toHaveBeenCalled();
+});
+
+it("keeps keyboard focus through loading and removing a reference", async () => {
+  const { user, input } = await open();
+  let finish: (text: string) => void = vi.fn();
+  const slow = new File([], "tour.json");
+  slow.text = () => new Promise((resolve) => { finish = resolve; });
+  input.focus();
+  fireEvent.change(input, { target: { files: [slow] } });
+  expect(await screen.findByRole("status")).toHaveTextContent("Reading Reference");
+  expect(input).toBeEnabled();
+  expect(input).toHaveFocus();
+  // A second choice replaces the first, even when the first file finishes last.
+  const quick = new File([JSON.stringify(reference)], "reference.json");
+  fireEvent.change(input, { target: { files: [quick] } });
+  expect(await screen.findByText("reference.json")).toBeVisible();
+  await act(async () => finish(JSON.stringify(reference)));
+  expect(screen.queryByText("tour.json")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Remove Reference" }));
+  expect(input).toHaveFocus();
+});
+
+it("writes a downward change with a minus sign and never a negative zero", async () => {
+  const data: KinematicsDocument = {
+    ...primary, frames: [[[0, 1, 0]], [[0, 0.9996, 0]], [[0, 0.5, 0]]],
+  };
+  const view = render(<EventComparison data={data} frame={1} />);
+  fireEvent.click(screen.getByRole("button", { name: "Compare Local Swing" }));
+  await userEvent.upload(screen.getByLabelText("Reference Clip"),
+    new File([JSON.stringify(reference)], "reference.json", { type: "application/json" }));
+  await screen.findByRole("img");
+  expect(screen.getAllByText("0.000 m")).toHaveLength(2);
+  expect(screen.getByText("−0.500 m to 1.000 m")).toBeVisible();
+  view.rerender(<EventComparison data={data} frame={2} />);
+  expect(screen.getByText("−0.500 m")).toBeVisible();
 });

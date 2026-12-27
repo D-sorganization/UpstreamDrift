@@ -35,6 +35,11 @@ function plot(primary: Selection, reference: Selection, metric: Metric) {
   return { a, b, x, y, high, low, start, end, first: trace(a, primary.anchor), second: trace(b, reference.anchor) };
 }
 
+function metres(value: number) {
+  const text = value.toFixed(3);
+  return (text === "-0.000" ? "0.000" : text.replace("-", "−")) + " m";
+}
+
 function ms(value: number) {
   const rounded = Number(value.toFixed(3));
   return String(rounded).replace("-", "−") + " ms";
@@ -61,7 +66,7 @@ export function ComparisonPlot({ primary, reference, frame, metric }: Props) {
       <figure className="mx-auto max-w-3xl rounded-lg bg-[#102335] p-3 text-white">
         <figcaption className="flex flex-wrap justify-between gap-1 text-xs">
           <strong>{title} (m)</strong>
-          <span>{low.toFixed(3)} to {high.toFixed(3)} m</span>
+          <span>{metres(low)} to {metres(high)}</span>
         </figcaption>
         <svg role="img" aria-label={title + " against time from event"}
           viewBox="0 0 480 180" className="mx-auto block w-full max-w-3xl">
@@ -81,13 +86,13 @@ export function ComparisonPlot({ primary, reference, frame, metric }: Props) {
       <dl className="grid gap-3 sm:grid-cols-2">
         <div>
           <dt>Primary · Solid</dt>
-          <dd className="text-lg font-semibold">{a.values[frame].toFixed(3)} m</dd>
+          <dd className="text-lg font-semibold">{metres(a.values[frame])}</dd>
           <dd>Frame {frame + 1} · {primary.data.frame_rate_hz} Hz</dd>
         </div>
         <div>
           <dt>Reference · Dashed · {reference.data.frame_rate_hz} Hz</dt>
           {match ? <>
-            <dd className="text-lg font-semibold">{b.values[match.index].toFixed(3)} m</dd>
+            <dd className="text-lg font-semibold">{metres(b.values[match.index])}</dd>
             <dd>Frame {match.index + 1} · Offset {ms(match.offset)}</dd>
           </> : <dd>Outside Reference Clip</dd>}
         </div>
