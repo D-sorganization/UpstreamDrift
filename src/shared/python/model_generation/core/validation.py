@@ -8,6 +8,7 @@ ensuring physical correctness and URDF compliance.
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -124,9 +125,11 @@ class Validator:
     # Validation codes
     MASS_ZERO_OR_NEGATIVE = "MASS_001"
     MASS_TOO_SMALL = "MASS_002"
+    MASS_NON_FINITE = "MASS_003"
     INERTIA_NOT_POSITIVE_DEFINITE = "INERTIA_001"
     INERTIA_DIAGONAL_NEGATIVE = "INERTIA_002"
     INERTIA_TRIANGLE_INEQUALITY = "INERTIA_003"
+    INERTIA_NON_FINITE = "INERTIA_004"
     HIERARCHY_CIRCULAR = "HIERARCHY_001"
     HIERARCHY_ORPHAN = "HIERARCHY_002"
     HIERARCHY_DUPLICATE = "HIERARCHY_003"
@@ -134,6 +137,26 @@ class Validator:
     JOINT_INVALID_LIMITS = "JOINT_002"
     JOINT_MISSING_PARENT = "JOINT_003"
     JOINT_MISSING_CHILD = "JOINT_004"
+
+    @staticmethod
+    def _coerce_numeric_scalar(value: object, name: str) -> float:
+        """Convert *value* to float, rejecting None, bool, and non-numeric types.
+
+        Preconditions:
+            ``value`` is a real numeric scalar (not None or bool).
+        Postconditions:
+            Returns a float (possibly NaN or +/-inf; oversized ints map to +/-inf).
+        """
+        if value is None:
+            raise ValueError(f"{name} must be provided")
+        if isinstance(value, (bool, np.bool_)) or not isinstance(
+            value, (int, float, np.integer, np.floating)
+        ):
+            raise ValueError(f"{name} must be a real number")
+        try:
+            return float(value)
+        except OverflowError:
+            return float("inf") if value > 0 else float("-inf")
 
     @classmethod
     @postcondition(lambda result: result is not None, "Must return ValidationResult")
@@ -144,8 +167,13 @@ class Validator:
     def validate_mass(
         cls, mass: float, component: str | None = None
     ) -> ValidationResult:
-        """
-        Validate mass value.
+        """Validate mass value.
+
+        Preconditions:
+            ``mass`` is a real numeric scalar (not None or bool).
+        Postconditions:
+            Returns a ``ValidationResult``; ``is_valid`` is False with at least
+            one error when ``mass`` is non-finite or ``<= 0``.
 
         Args:
             mass: Mass in kg
@@ -154,17 +182,22 @@ class Validator:
         Returns:
             ValidationResult
         """
-        if mass is None:
-            raise ValueError("mass must be provided")
+        mass_value = cls._coerce_numeric_scalar(mass, "mass")
         result = ValidationResult(is_valid=True)
 
-        if mass <= 0:
+        if not math.isfinite(mass_value):
+            result.add_error(
+                cls.MASS_NON_FINITE,
+                f"Mass must be finite (got {mass})",
+                component,
+            )
+        elif mass_value <= 0:
             result.add_error(
                 cls.MASS_ZERO_OR_NEGATIVE,
                 f"Mass must be positive (got {mass})",
                 component,
             )
-        elif mass < MIN_MASS_KG:
+        elif mass_value < MIN_MASS_KG:
             result.add_warning(
                 cls.MASS_TOO_SMALL,
                 f"Mass {mass} is very small, may cause numerical issues",
@@ -179,8 +212,14 @@ class Validator:
     def validate_inertia(
         cls, inertia: Inertia, component: str | None = None, strict: bool = True
     ) -> ValidationResult:
-        """
-        Validate inertia tensor.
+        """Validate inertia tensor.
+
+        Preconditions:
+            ``inertia`` is not None; its mass and 6 tensor components are real
+            numeric scalars (not None or bool).
+        Postconditions:
+            Returns a ``ValidationResult`` without raising ``LinAlgError``; any
+            non-finite tensor component yields ``is_valid=False``.
 
         Args:
             inertia: Inertia object to validate
@@ -198,8 +237,26 @@ class Validator:
         mass_result = cls.validate_mass(inertia.mass, component)
         result.merge(mass_result)
 
+        # Reject non-finite components before diagonal/Cholesky/eigenvalue checks.
+        components = {
+            name: cls._coerce_numeric_scalar(getattr(inertia, name, None), name)
+            for name in ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")
+        }
+        non_finite = [
+            name for name, val in components.items() if not math.isfinite(val)
+        ]
+        if non_finite:
+            detail = ", ".join(f"{name}={components[name]}" for name in non_finite)
+            result.add_error(
+                cls.INERTIA_NON_FINITE,
+                f"Inertia components must be finite ({detail})",
+                component,
+            )
+            return result
+
         # Check diagonal elements are positive
-        if inertia.ixx <= 0 or inertia.iyy <= 0 or inertia.izz <= 0:
+        ixx, iyy, izz = components["ixx"], components["iyy"], components["izz"]
+        if ixx <= 0 or iyy <= 0 or izz <= 0:
             result.add_error(
                 cls.INERTIA_DIAGONAL_NEGATIVE,
                 f"Diagonal inertia elements must be positive "
@@ -209,7 +266,7 @@ class Validator:
             return result  # Can't proceed with positive-definite check
 
         # Check very small inertia values
-        min_inertia = min(inertia.ixx, inertia.iyy, inertia.izz)
+        min_inertia = min(ixx, iyy, izz)
         if min_inertia < MIN_INERTIA_KG_M2:
             result.add_warning(
                 "INERTIA_SMALL",

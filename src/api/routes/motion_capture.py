@@ -5,7 +5,7 @@ Provides REST endpoints for the Motion Capture tool page:
 - Skeleton data retrieval
 - Recording/playback control
 - Frame-by-frame joint data
-- WP-2 keypoint-to-IK coaching seed (#16390)
+- WP-2 keypoint-to-IK coaching seed and club-shaft tempo (#16390)
 
 See issue #1206
 """
@@ -29,6 +29,12 @@ from src.motion_capture.markerless_output_contract import (
     WP2_COACHING,
     ModelScenarioClaim,
 )
+from src.motion_capture.reconstruct.acquisition_receipt import restricted_token_hits
+from src.motion_capture.reconstruct.club_tempo import estimate_swing_tempo
+from src.motion_capture.reconstruct.club_track import (
+    DEFAULT_MIN_CONFIDENCE,
+    track_club_shaft,
+)
 from src.motion_capture.reconstruct.wp2_ik_bone_solver import (
     DEFAULT_MIN_CONF,
     REQUIRED_JOINTS,
@@ -36,10 +42,11 @@ from src.motion_capture.reconstruct.wp2_ik_bone_solver import (
     KeypointIkSolution,
     KeypointIkSolverContractError,
     KeypointIkSolverInput,
+    RestrictedProvenanceError,
     TopologyShapeContractError,
     solve_keypoint_ik,
 )
-from src.shared.python.core.contracts import precondition
+from src.shared.python.core.contracts import ContractViolationError, precondition
 from src.shared.python.motion_pipeline.api import PipelineResponse
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 from src.shared.python.pose_estimation.registry import (
@@ -227,6 +234,62 @@ class KeypointIkResponse(BaseModel):
     weighted_rms_residual: float
     residual_units: str = Field(description="m for 3-D input, px for 2-D input")
     receipt_sha256: str
+
+
+# Covers a trimmed 2 s swing window at up to 1200 fps.
+MAX_CLUB_TEMPO_FRAMES = 2400
+
+_UnitInterval = Annotated[float, Field(strict=True, ge=0.0, le=1.0)]
+_ClubPoints = Annotated[
+    list[list[_Real | None]],
+    Field(
+        min_length=3,
+        max_length=MAX_CLUB_TEMPO_FRAMES,
+        description="(frames, 2) image pixels; null marks an unobserved coordinate",
+    ),
+]
+
+
+class ClubTempoRequest(BaseModel):
+    """Per-frame grip and club-head pixels for the WP-2 swing tempo (#16390).
+
+    Carries detector keypoints only; raw video is never accepted here.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    grip_px: _ClubPoints
+    head_px: _ClubPoints
+    confidence: list[_UnitInterval] = Field(
+        min_length=3,
+        max_length=MAX_CLUB_TEMPO_FRAMES,
+        description="(frames,) club detector confidence in [0, 1]",
+    )
+    fps: float = Field(strict=True, ge=1.0, le=10_000.0)
+    source_model_id: str = Field(description="Detector identity, provenance-screened")
+    min_confidence: _UnitInterval = DEFAULT_MIN_CONFIDENCE
+
+
+class ClubTempoResponse(BaseModel):
+    """Image-plane swing tempo: ``model_scenario``, never a measurement (ADR 0041)."""
+
+    pipeline: str
+    scope: str
+    provenance_tag: str
+    authoritative: bool
+    frames: int
+    frames_observed: int = Field(description="Frames the shaft tracker accepted")
+    start_frame: int = Field(
+        description=(
+            "First backswing frame above 20 % of peak shaft speed; "
+            "later than the true takeaway"
+        )
+    )
+    transition_frame: int
+    impact_frame: int = Field(description="Frame of peak image-plane head speed")
+    backswing_s: float
+    downswing_s: float
+    tempo_ratio: float = Field(description="backswing_s / downswing_s")
 
 
 # ── Skeleton definitions ──
@@ -660,15 +723,69 @@ def solve_keypoint_ik_seed(request: KeypointIkRequest) -> KeypointIkResponse:
             _keypoint_ik_payload(request), min_conf=request.min_confidence
         )
     except KeypointIkSolverContractError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail={"code": type(exc).__name__, "message": str(exc)},
-        ) from exc
+        raise _contract_422(exc) from exc
     is_3d = len(request.keypoints[0][0]) == 3
     return _keypoint_ik_response(solution, "m" if is_3d else "px")
 
 
+@router.post("/club-tempo", response_model=ClubTempoResponse)
+def estimate_club_tempo(request: ClubTempoRequest) -> ClubTempoResponse:
+    """Estimate swing tempo from detected grip and club-head pixels.
+
+    Unobserved frames are masked, never bridged: a swing whose backswing, top
+    pause or impact was not observed is a 422, not an invented tempo. The
+    ``detail.code`` of every contract violation names the typed error.
+
+    See issue #16390
+    """
+    try:
+        _screen_source_model(request.source_model_id)
+        track = track_club_shaft(
+            _rectangular(request.grip_px, "grip_px"),
+            _rectangular(request.head_px, "head_px"),
+            _rectangular(request.confidence, "confidence"),
+            request.fps,
+            min_confidence=request.min_confidence,
+        )
+        tempo = estimate_swing_tempo(track)
+    except (KeypointIkSolverContractError, ContractViolationError) as exc:
+        raise _contract_422(exc) from exc
+    claim = ModelScenarioClaim(
+        WP2_COACHING, "tempo", tempo.provenance_tag, tempo.authoritative
+    )
+    return ClubTempoResponse(
+        pipeline=claim.pipeline,
+        scope=claim.scope,
+        provenance_tag=claim.provenance_tag,
+        authoritative=claim.authoritative,
+        frames=track.frames,
+        frames_observed=track.frames_observed,
+        start_frame=tempo.start_frame,
+        transition_frame=tempo.transition_frame,
+        impact_frame=tempo.impact_frame,
+        backswing_s=tempo.backswing_s,
+        downswing_s=tempo.downswing_s,
+        tempo_ratio=tempo.tempo_ratio,
+    )
+
+
 # ── Helpers ──
+
+
+def _contract_422(exc: Exception) -> HTTPException:
+    """A 422 whose ``detail.code`` names the typed contract error."""
+    return HTTPException(
+        status_code=422,
+        detail={"code": type(exc).__name__, "message": str(exc)},
+    )
+
+
+def _screen_source_model(source_model_id: str) -> None:
+    """Refuse a detector that is unnamed or names a restricted source."""
+    if not source_model_id.strip():
+        raise RestrictedProvenanceError("source_model_id must be a non-empty str")
+    if hits := restricted_token_hits(source_model_id):
+        raise RestrictedProvenanceError(f"source_model_id names restricted {hits}")
 
 
 @overload

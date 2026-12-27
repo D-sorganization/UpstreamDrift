@@ -29,8 +29,8 @@ def test_200_j_closure_failure_is_not_masked_by_the_work_floor(
     assert rep.power_balance_residual_j == pytest.approx(200.0 - hub_power_w)
     assert rep.status == "closure_violation"
     assert rep.qualifies is False
-    # The hub share stays unresolvable on a sub-floor denominator.
-    assert rep.work_share_hub is None
+    # Hub share is the hub fraction of logged |work| (0.0 when none was logged).
+    assert rep.work_share_hub == pytest.approx(1.0 if hub_power_w else 0.0)
 
 
 def test_hand_built_audit_cannot_mask_200_j_as_below_floor() -> None:
@@ -109,6 +109,7 @@ def test_hand_position_is_never_reported_as_the_clubhead(hand_key: str) -> None:
         fsp.compute_swing_fsp(_arc_frames(**{hand_key: 0.5}))
 
 
+@pytest.mark.usefixtures("numpy_path")
 def test_missing_hand_is_not_filled_from_the_clubhead() -> None:
     """Absent hands leave the plane usable but the hand deviations undefined."""
     result = fsp.compute_swing_fsp(_arc_frames(clubhead=1.0))

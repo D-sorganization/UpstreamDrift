@@ -139,49 +139,33 @@ pub fn fsp_slope_deg(plane: &Plane) -> f64 {
     plane.normal[2].abs().acos().to_degrees()
 }
 
-/// Horizontal components shorter than this carry no azimuth.
-const MIN_HORIZONTAL: f64 = 1e-9;
-
-/// Azimuth direction of the FSP in degrees.
+/// Signed horizontal strike-line direction of the FSP relative to `target_line`.
 ///
-/// Measures the angle, in the ground plane, from `target_line` to the plane's
-/// ground trace (`z × normal`, where the plane meets the ground). Positive is
-/// counter-clockwise seen from above. The trace is an undirected line, so the
-/// result does not depend on the sign of the fitted normal.
-///
-/// Returns a value in `(-90, 90]`.
-///
-/// # Arguments
-/// * `plane` — output of [`calculate_fsp`].
-/// * `target_line` — a reference direction vector (need not be a unit
-///   vector); only its horizontal part is used.
-///
-/// # Notes
-/// A horizontal plane has no ground trace, so `+X` stands in for it. A
-/// `target_line` with no horizontal part has no azimuth and returns `NaN`.
+/// Measures the angle from the XY projection of `target_line` to the plane
+/// strike line `(-normal.y, normal.x)`, folded into the forward half-plane so
+/// the result is invariant to normal sign flips and lies in `(-90.0, 90.0]`.
+/// A horizontal plane has no strike line, so `+X` stands in for it. A target
+/// line with no horizontal part has no azimuth and returns `NaN` (#17396).
 pub fn fsp_direction_deg(plane: &Plane, target_line: &[f64; 3]) -> f64 {
+    let (mut hx, mut hy) = (-plane.normal[1], plane.normal[0]);
     let (tx, ty) = (target_line[0], target_line[1]);
-    if tx.hypot(ty) < MIN_HORIZONTAL {
+    let (mut h_mag, t_mag) = (hx.hypot(hy), tx.hypot(ty));
+    if !t_mag.is_finite() || t_mag < 1e-12 || !h_mag.is_finite() {
         return f64::NAN;
     }
-
-    let (mut trace_x, mut trace_y) = (-plane.normal[1], plane.normal[0]);
-    if trace_x.hypot(trace_y) < MIN_HORIZONTAL {
-        (trace_x, trace_y) = (1.0, 0.0);
+    if h_mag < 1e-12 {
+        (hx, hy, h_mag) = (1.0, 0.0, 1.0);
     }
-
-    let cross = tx * trace_y - ty * trace_x;
-    let dot = tx * trace_x + ty * trace_y;
-    let angle = cross.atan2(dot).to_degrees();
-
-    // Fold the undirected trace into (-90, 90].
-    if angle > 90.0 {
-        angle - 180.0
-    } else if angle <= -90.0 {
-        angle + 180.0
-    } else {
-        angle
+    let (hux, huy, tux, tuy) = (hx / h_mag, hy / h_mag, tx / t_mag, ty / t_mag);
+    let (mut dot, mut cross_z) = (tux * hux + tuy * huy, tux * huy - tuy * hux);
+    if dot < -1e-12 {
+        dot = -dot;
+        cross_z = -cross_z;
+    } else if dot.abs() <= 1e-12 {
+        dot = 0.0;
+        cross_z = cross_z.abs();
     }
+    cross_z.atan2(dot).to_degrees()
 }
 
 /// Signed perpendicular distance from `point` to the plane.
@@ -256,15 +240,16 @@ pub mod python {
 
     /// Azimuth direction of the FSP in degrees.
     ///
-    /// Measures the angle from *target_line* to the plane's ground trace,
-    /// counter-clockwise seen from above.
+    /// Projects *target_line* onto the plane and measures its signed angle
+    /// from the ``+X`` axis (counter-clockwise when viewed from the normal
+    /// direction).
     ///
     /// Args:
     ///     plane:       A :class:`Plane` returned by :func:`calculate_fsp`.
     ///     target_line: Reference direction ``[x, y, z]``.
     ///
     /// Returns:
-    ///     Azimuth angle in degrees ``(-90, 90]``; NaN for a vertical target.
+    ///     Azimuth angle in degrees ``(-180, 180]``.
     #[pyfunction]
     pub fn fsp_direction_deg(plane: &Plane, target_line: [f64; 3]) -> f64 {
         super::fsp_direction_deg(plane, &target_line)
@@ -522,21 +507,55 @@ mod tests {
         );
     }
 
-    /// Target along +Y on horizontal plane → azimuth ≈ ±90°.
+    /// Tilted plane (z=y, strike line +X) vs target +Y → azimuth = +90°.
     #[test]
     fn test_direction_along_y() {
         let points: Vec<[f64; 3]> = vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 1.0],
+            [1.0, 1.0, 1.0],
         ];
         let plane = calculate_fsp(&points).unwrap();
         let dir = fsp_direction_deg(&plane, &[0.0, 1.0, 0.0]);
         assert!(
-            (dir.abs() - 90.0).abs() < 0.01,
-            "direction along +Y should be ≈ 90°, got {dir}"
+            (dir - 90.0).abs() < 0.01,
+            "direction of +X strike line relative to +Y should be +90°, got {dir}"
         );
+    }
+
+    /// Non-trivial tilted normals return signed strike-line direction vs target.
+    #[test]
+    fn test_direction_non_trivial_normals_against_pos_x() {
+        let (s, c) = (45.0_f64.to_radians().sin(), 45.0_f64.to_radians().cos());
+        let tilted = |deg: f64| [s * deg.to_radians().sin(), -s * deg.to_radians().cos(), c];
+        let flip = |v: [f64; 3]| [-v[0], -v[1], -v[2]];
+        let (n_pos, n_neg, n_sq) = (tilted(30.0), tilted(-30.0), tilted(0.0));
+        let (x, y, xy) = ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 0.0]);
+        let cases = [
+            (n_pos, x, 30.0),
+            (n_neg, x, -30.0),
+            (flip(n_pos), x, 30.0),
+            (flip(n_neg), x, -30.0),
+            (n_sq, x, 0.0),
+            (n_sq, y, 90.0),
+            (tilted(75.0), xy, 30.0),
+            (tilted(15.0), xy, -30.0),
+            ([0.0, 0.0, 1.0], x, 0.0),
+        ];
+        for (normal, target, expected) in cases {
+            let got = fsp_direction_deg(
+                &Plane {
+                    normal,
+                    centroid: [0.0; 3],
+                },
+                &target,
+            );
+            assert!(
+                (got - expected).abs() < 1e-6,
+                "n={normal:?} t={target:?}: {got}° != {expected}°"
+            );
+        }
     }
 
     /// Plane of the given slope whose ground trace has azimuth `trace_deg`.

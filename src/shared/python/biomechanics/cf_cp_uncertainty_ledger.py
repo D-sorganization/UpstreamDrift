@@ -43,8 +43,7 @@ PREREGISTERED_CF_CP_TOLERANCES: Final[Mapping[str, float]] = MappingProxyType(
 _ATTRITION_QUALIFIED = "qualified"
 _ATTRITION_BUDGET_STATUS = "attrition_exceeds_budget"
 _ATTRITION_IMBALANCE_STATUS = "golfer_imbalance_exceeds_budget"
-_BELOW_FLOOR = "below_resolution_floor"
-_WORK_STATUSES = ("resolved", _BELOW_FLOOR, "closure_violation")
+_WORK_STATUSES = ("resolved", "below_resolution_floor", "closure_violation")
 _CLOSURE_BUDGET = PREREGISTERED_CF_CP_TOLERANCES["closure_relative_residual"]
 _WORK_FLOOR_J = PREREGISTERED_CF_CP_TOLERANCES["work_floor_j"]
 
@@ -348,22 +347,28 @@ def propagate_observable_uncertainty(
     return PropagatedUncertaintyReport(*(_summarize_samples(b) for b in buckets))
 
 
-def _work_status(denominator_j: float, residual_j: float, floor_j: float) -> str:
+def _work_status(
+    denominator_j: float,
+    residual_j: float,
+    delta_kinetic_energy_j: float,
+    floor_j: float,
+) -> str:
     """Return the preregistered work-ledger verdict for these audited numbers.
 
     Shared by the builder and the record's guard so the two cannot drift into
     two different definitions of the audited quantity, and so a hand-built
-    audit cannot claim a status its own denominator rules out.
-
-    The floor status needs both the work and the miss to be unresolvable: a
-    residual at or above the floor is a measured violation however little work
-    was logged, so 200 J of unexplained energy is never "too small" (#17396).
+    audit cannot mask a resolvable closure failure as ``below_resolution_floor``.
     """
-    if denominator_j < floor_j:
-        return "closure_violation" if residual_j >= floor_j else _BELOW_FLOOR
-    if residual_j / denominator_j > _CLOSURE_BUDGET:
+    denom = _validate_finite("denominator_j", denominator_j, positive=False)
+    res = _validate_finite("power_balance_residual_j", residual_j, positive=False)
+    dke = _finite("delta_kinetic_energy_j", delta_kinetic_energy_j)
+    floor = _validate_finite("floor_j", floor_j, positive=True)
+    if denom >= floor:
+        return "closure_violation" if (res / denom) > _CLOSURE_BUDGET else "resolved"
+    abs_dke = abs(dke)
+    if res >= floor or (abs_dke >= floor and (res / abs_dke) > _CLOSURE_BUDGET):
         return "closure_violation"
-    return "resolved"
+    return "below_resolution_floor"
 
 
 @dataclass(frozen=True)
@@ -410,16 +415,19 @@ class InverseDynamicsWorkAudit:
         fraction = (
             derived_residual / derived_denominator if derived_denominator > 0.0 else 1.0
         )
-        expected = _work_status(derived_denominator, derived_residual, _WORK_FLOOR_J)
+        expected = _work_status(
+            derived_denominator,
+            derived_residual,
+            self.delta_kinetic_energy_j,
+            _WORK_FLOOR_J,
+        )
         if self.status != expected:
             raise ValueError(
                 f"audit status must be {expected!r} for a ledger closing at "
                 f"fraction {fraction:g} on a denominator of "
                 f"{derived_denominator:g} J, not {self.status!r}"
             )
-        # The share divides by the denominator, so it is unresolvable below the
-        # floor whichever verdict the residual earned.
-        if derived_denominator < _WORK_FLOOR_J:
+        if self.status == "below_resolution_floor":
             if self.work_share_hub is not None:
                 raise ValueError("work_share_hub must be None below resolution floor")
         else:
@@ -430,8 +438,11 @@ class InverseDynamicsWorkAudit:
             )
 
     def _derived_work_share_hub(self) -> float:
-        """Hub share of total |work|, for a denominator at or above the floor."""
-        return float(self.w_hub_j / (abs(self.w_hub_j) + abs(self.w_wrist_j)))
+        """Hub share of total |work|; 0.0 when the ledger carries no work."""
+        denominator = abs(self.w_hub_j) + abs(self.w_wrist_j)
+        if denominator <= 0.0:
+            return 0.0
+        return float(self.w_hub_j / denominator)
 
     @property
     def residual_fraction(self) -> float:
@@ -458,9 +469,7 @@ def audit_inverse_dynamics_work_ledger(
 
     The resolution floor is preregistered, so raising it cannot launder an
     unresolved ledger into a reportable status, and a residual outside the
-    registered closure budget is a ``closure_violation``, never ``resolved``. So
-    is a residual of at least the floor on a sub-floor denominator; its hub share
-    is ``None`` because the share itself is still unresolvable.
+    registered closure budget is a ``closure_violation``, never ``resolved``.
     """
     floor = _registered("work_floor_j", work_floor_j)
     times = _validate_time_axis(times_s, min_samples=2)
@@ -472,8 +481,12 @@ def audit_inverse_dynamics_work_ledger(
     ww = float(np.sum(0.5 * (p_wrist[:-1] + p_wrist[1:]) * dt))
     dke = float(ke[-1] - ke[0])
     res, denom = float(abs((wh + ww) - dke)), float(abs(wh) + abs(ww))
-    status = _work_status(denom, res, floor)
-    share = None if denom < floor else float(wh / denom)
+    status = _work_status(denom, res, dke, floor)
+    share = (
+        None
+        if status == "below_resolution_floor"
+        else (float(wh / denom) if denom > 0.0 else 0.0)
+    )
     return InverseDynamicsWorkAudit(
         wh, ww, dke, res, denom, share, status, "unavailable"
     )
