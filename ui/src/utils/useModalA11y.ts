@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
 export function useModalA11y<T extends HTMLElement = HTMLDivElement>(
   isOpen: boolean,
@@ -28,13 +28,16 @@ export function useModalA11y<T extends HTMLElement = HTMLDivElement>(
     if (!root) {
       return [];
     }
-    // Exclude elements hidden via the `hidden` attribute or an aria-hidden
-    // ancestor; do NOT rely on offsetParent/layout, which jsdom never computes
-    // (that would hide every element under test).
+    // An enabled button may still be outside the keyboard sequence. The browser
+    // also skips CSS-hidden controls and the contents of a closed <details>,
+    // so a wrap point there would let Tab leave the dialog. jsdom has no
+    // checkVisibility and computes no layout; treat everything as shown there.
     return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
       (el) =>
-        !el.hasAttribute('hidden') &&
-        el.closest('[aria-hidden="true"]') === null,
+        el.tabIndex >= 0 &&
+        !el.matches(':disabled, input[type="hidden"]') &&
+        !el.closest('[hidden], [inert], [aria-hidden="true"], dialog:not([open])') &&
+        (el.checkVisibility?.({ visibilityProperty: true }) ?? true),
     );
   }, []);
 
@@ -67,6 +70,13 @@ export function useModalA11y<T extends HTMLElement = HTMLDivElement>(
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      // A native dialog can be nested in a custom modal, even though it
+      // renders in the browser's top layer. Its key events still bubble here.
+      const child = e.target instanceof Element
+        ? e.target.closest('dialog[open], [role="dialog"][aria-modal="true"]')
+        : null;
+      if (child && child !== node && node.contains(child)) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
         onClose();
