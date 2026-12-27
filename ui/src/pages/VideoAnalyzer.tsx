@@ -24,6 +24,9 @@ import { launcherFetch } from '../api/launcherFetch';
 
 import { TraceButton, TraceWorkspace } from '@/components/video/tracing/VideoTrace';
 
+import { useLesson } from '@/components/video/cues/useLesson';
+import { LessonControl } from '@/components/video/cues/LessonControl';
+
 /** Video analysis result from the API. See issue #1206 */
 export interface VideoAnalysisResult {
   filename: string;
@@ -146,6 +149,7 @@ export function VideoAnalyzerPage() {
   const [error, setError] = useState<string | null>(null);
   const [tracing, setTracing] = useState(false);
   const [estimatorType, setEstimatorType] = useState('mediapipe');
+  const lesson = useLesson(file);
   const [minConfidence, setMinConfidence] = useState(0.5);
   const [showOverlay, setShowOverlay] = useState(true);
   const [showForceOverlay, setShowForceOverlay] = useState(true);
@@ -375,6 +379,18 @@ export function VideoAnalyzerPage() {
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
             Settings
           </h3>
+          {videoUrl && file && (
+            <LessonControl
+              key={videoUrl}
+              notebook={lesson}
+              source={videoUrl}
+              file={file}
+              player={videoRef}
+              onApply={(time) => {
+                if (videoRef.current) videoRef.current.currentTime = time;
+              }}
+            />
+          )}
 
           <div>
             <label className="text-xs text-gray-400 block mb-1">
