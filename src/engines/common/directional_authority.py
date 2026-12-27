@@ -12,6 +12,10 @@ from scipy.optimize import lsq_linear
 
 Array = NDArray[np.float64]
 
+# SciPy stops BVLS after one step per axis by default. Axes can enter and leave
+# their limits more often than that, and the loop still ends on its own.
+_BVLS_MAX_ITERATIONS = 1000
+
 
 def _real(value: ArrayLike) -> Array:
     if not isinstance(value, np.ndarray) and any(
@@ -33,7 +37,11 @@ def _bounded(g: Array, target: Array, box: Array) -> Array:
     torque = np.zeros(len(box))
     if active.any():
         result = lsq_linear(
-            g[:, active], target, bounds=tuple(box[active].T), method="bvls"
+            g[:, active],
+            target,
+            bounds=tuple(box[active].T),
+            method="bvls",
+            max_iter=_BVLS_MAX_ITERATIONS,
         )
         if not result.success or not np.isfinite(result.x).all():
             raise ArithmeticError("bounded least squares failed")

@@ -87,6 +87,24 @@ def test_exact_subset_survives_roundoff_in_full_fit() -> None:
     np.testing.assert_array_equal(fit.torque, [2, 0])
 
 
+def test_bounded_fit_may_need_more_steps_than_axes() -> None:
+    """A reachable three-axis request once failed as if the solver diverged."""
+    result = solve(
+        jacobian=[[-1, 0, 0], [-3, -2, 2], [0, 1, -3]],
+        response=np.eye(3),
+        joints=("hip",) * 3,
+        bounds=[[-1, 1]] * 3,
+    )
+    target = np.array([2.0, -5.0, 3.0])
+    fit = result.select(target, tolerance=3, penalty=1)
+    assert fit.torque is not None
+    # Optimality: free axes have zero slope and a clamped axis pushes outward.
+    slope = result.columns.T @ (result.columns @ fit.torque - target)
+    assert_allclose(fit.torque[1], 1)
+    assert slope[1] < 0
+    assert_allclose(slope[[0, 2]], 0, atol=1e-12)
+
+
 def test_repeated_axes_count_as_one_joint_and_zero_columns_have_no_angle() -> None:
     result = solve(
         jacobian=np.diag([1, 1, 0]),
