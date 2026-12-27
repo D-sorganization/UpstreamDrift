@@ -59,10 +59,7 @@ async function show() {
   return view;
 }
 
-beforeEach(() => {
-  drawn.mockReset();
-  matchMedia();
-});
+beforeEach(() => void matchMedia());
 afterEach(() => void vi.useRealTimers());
 
 it("follows the slider and plays at the frame rate", async () => {
@@ -115,24 +112,6 @@ it("switches keyboard-reachable tabs on a phone", async () => {
   expect(screen.getByTestId("scene")).toBeVisible();
 });
 
-it("keeps the numbers when the scene cannot be drawn", async () => {
-  vi.spyOn(console, "error").mockReturnValue();
-  drawn.mockReturnValue({}); // React throws when it is given an object.
-  render(<KinematicsViewer document={CLIP} />);
-  expect(await screen.findByText("3D View Unavailable")).toBeVisible();
-  expect(row("Head 0.000 1.000 0.000")).toBeVisible();
-});
-
-it.each([
-  ["status", "No Motion to Display", { frames: [] }],
-  ["status", "No Motion to Display", { joints: [], frames: [[]] }],
-  ["alert", "frames[0][1]", { frames: [[[0, 0, 0], [0]]] }],
-])("shows a %s and no controls: %s", (role, message, change) => {
-  render(<KinematicsViewer document={{ ...CLIP, ...change }} />);
-  expect(screen.getByRole(role)).toHaveTextContent(message);
-  expect(screen.queryByRole("slider")).toBeNull();
-});
-
 it("pins a joint in a fixed plane and recomputes the trail on a backward seek", async () => {
   const { rerender } = await show();
   const choose = (name: string, value: string) =>
@@ -178,4 +157,22 @@ it("keeps the pinned pose when switching phone tabs or temporarily orbiting", as
   expect(screen.getByTestId("scene")).toBeVisible();
   camera("XY");
   expect(screen.getByText("-100.0 ms")).toBeVisible();
+});
+
+it("keeps the numbers when the scene cannot be drawn", async () => {
+  vi.spyOn(console, "error").mockReturnValue();
+  drawn.mockReturnValue({}); // React throws when it is given an object.
+  render(<KinematicsViewer document={CLIP} />);
+  expect(await screen.findByText("3D View Unavailable")).toBeVisible();
+  expect(row("Head 0.000 1.000 0.000")).toBeVisible();
+});
+
+it.each([
+  ["status", "No Motion to Display", { frames: [] }],
+  ["status", "No Motion to Display", { joints: [], frames: [[]] }],
+  ["alert", "frames[0][1]", { frames: [[[0, 0, 0], [0]]] }],
+])("shows a %s and no controls: %s", (role, message, change) => {
+  render(<KinematicsViewer document={{ ...CLIP, ...change }} />);
+  expect(screen.getByRole(role)).toHaveTextContent(message);
+  expect(screen.queryByRole("slider")).toBeNull();
 });

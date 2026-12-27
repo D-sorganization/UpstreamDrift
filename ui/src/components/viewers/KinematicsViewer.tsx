@@ -128,14 +128,12 @@ function PhoneTabs({ panels }: { panels: ReactNode[] }) {
 }
 
 function Motion({ data }: { data: KinematicsDocument }) {
+  const [pose, setPose] = useState({ data, settings: DEFAULT_POSE });
+  if (pose.data !== data) setPose({ data, settings: DEFAULT_POSE });
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const [view, setView] = useState<View>({ data, frame: 0 });
-  const [settings, change] = useState(DEFAULT_POSE);
-  if (view.data !== data) {
-    setView({ data, frame: 0 });
-    change(DEFAULT_POSE);
-  }
+  if (view.data !== data) setView({ data, frame: 0 }); // Rewind a new clip.
   const { frame, playFrom } = view;
   const rate = data.frame_rate_hz;
   const last = data.frames.length - 1;
@@ -162,9 +160,15 @@ function Motion({ data }: { data: KinematicsDocument }) {
   };
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
-  const seek = (index: number) => setView({ data, frame: index });
   const panels = [
-    <PosePane key={0} data={view.data} frame={frame} settings={settings} change={change} seek={seek}>
+    <PosePane
+      key={0}
+      data={view.data}
+      frame={frame}
+      settings={pose.settings}
+      change={(settings) => setPose({ data, settings })}
+      seek={(index) => setView({ data, frame: index })}
+    >
       <Scene {...view} />
     </PosePane>,
     <Joints key={1} {...view} />,
@@ -190,7 +194,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
           aria-valuetext={status}
           max={last}
           value={frame}
-          onChange={(event) => seek(+event.target.value)}
+          onChange={(event) => setView({ data, frame: +event.target.value })}
           className="sidekick-focus-ring min-h-11 min-w-0 flex-1"
         />
         <p className="w-28 text-right tabular-nums">{status}</p>
