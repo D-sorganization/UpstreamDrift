@@ -293,3 +293,16 @@ def test_run_simulation_job_requires_runtime_version() -> None:
     """Success is refused when the runtime reports no version."""
     with pytest.raises(EngineExecutionError, match="version"):
         _require_runtime_version("pendulum", None)
+
+
+@pytest.mark.unit
+def test_worker_does_not_inherit_mcp_stdin(
+    run_store: SimulationRunStore, sample_request: RunRequest
+) -> None:
+    """Only the MCP server may read the host's stdio protocol stream."""
+    record = run_store.create_run(sample_request)
+    with patch("src.sim_run.worker.subprocess.Popen", wraps=subprocess.Popen) as spawn:
+        SimulationWorkerPool(run_store).execute_run(
+            record.run_id, worker_cmd=[sys.executable, "-c", "pass"]
+        )
+    assert spawn.call_args.kwargs.get("stdin") == subprocess.DEVNULL
