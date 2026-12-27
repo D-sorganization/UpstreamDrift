@@ -159,6 +159,19 @@ describe('MotionCapturePage 2D/3D skeleton views (#8406)', () => {
     expect(screen.queryByTestId('mocap-skeleton-3d-mock')).toBeNull();
   });
 
+  it('projects displaced 2D markers inside the SVG and omits missing samples', async () => {
+    mockApi(API_SOURCES, [
+      { name: 'Measured', position: [3, 4], confidence: 1, parent: null },
+      { name: 'Gap', position: [0, 0], confidence: 0, parent: 'Measured' },
+    ]);
+    render(<MotionCapturePage />);
+    await screen.findByText('1 of 2 shown');
+    const svg = screen.getByTestId('skeleton-renderer');
+    expect(svg.querySelectorAll('circle')).toHaveLength(1);
+    expect(svg.querySelector('circle')).toHaveAttribute('cx', '250');
+    expect(svg.querySelector('circle')).toHaveAttribute('cy', '250');
+  });
+
   it('defaults to the 3D view when frame data carries z values', async () => {
     mockApi(API_SOURCES, DEPTH_JOINTS);
     render(<MotionCapturePage />);
