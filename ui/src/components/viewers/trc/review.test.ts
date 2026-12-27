@@ -16,7 +16,7 @@ const file = [
 ].join("\n");
 
 it("separates complete spans and converts the selected one to a local clip", () => {
-  const source = inspectTrc("\uFEFF" + file.replaceAll("\n", "\r\n"));
+  const source = inspectTrc("\uFEFF" + file.replace(/\n/g, "\r\n"));
   expect(source.spans).toEqual([{ start: 0, end: 0 }, { start: 2, end: 3 }]);
   expect(source.missing).toBe(1);
   expect(source.firstFrame).toBe(41);
@@ -33,7 +33,7 @@ it("separates complete spans and converts the selected one to a local clip", () 
 it("keeps explicit gaps, single rows and centimetres distinct", () => {
   const source = inspectTrc(file.replace("NaN", "").replace("mm", "cm"));
   expect(reviewClip(source, 0, "y").frames).toEqual([[[1, 2, 3]]]);
-  expect(inspectTrc(file.replaceAll("NaN", "230")).spans).toEqual([{ start: 0, end: 3 }]);
+  expect(inspectTrc(file.replace("NaN", "230")).spans).toEqual([{ start: 0, end: 3 }]);
 });
 
 it.each([
