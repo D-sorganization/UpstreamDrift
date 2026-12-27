@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
 import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { watchFrames, type FrameSize, type LensState } from './paint';
@@ -27,6 +28,12 @@ function Transport({ video }: { video: HTMLVideoElement }) {
     return () => events.forEach((name) => video.removeEventListener(name, update));
   }, [video]);
 
+  function seek(seconds: number) {
+    seekClip(video, seconds);
+    // Do not wait for the decoder. A slider reset to the old time loses key presses.
+    setTime(video.currentTime);
+  }
+
   async function toggle() {
     setFailed(false);
     if (!video.paused) return video.pause();
@@ -44,7 +51,7 @@ function Transport({ video }: { video: HTMLVideoElement }) {
         <input
           aria-label="Player time in seconds" type="range" min={0} max={video.duration}
           step="any" value={time} className="min-w-16 flex-1"
-          onChange={(e) => seekClip(video, e.currentTarget.valueAsNumber)}
+          onChange={(e) => seek(e.currentTarget.valueAsNumber)}
         />
       )}
       <span className="tabular-nums">Player {time.toFixed(3)} s</span>
@@ -94,7 +101,8 @@ function LensDialog({ video, source, close }: {
   }
   const ready = typeof frame === 'object';
   const crop = image && cropWindow(image.width, image.height, target, zoom);
-  return (
+  // The page hides whichever controls panel is not in use at this width. Keep the dialog outside.
+  return createPortal(
     <dialog
       ref={nativeDialogRef} onCancel={close} aria-label="Detail Lens"
       className="m-auto max-h-[95dvh] w-[min(96vw,66rem)] space-y-2 overflow-y-auto rounded-xl border border-token-border bg-canvas p-3 text-token-text backdrop:bg-black/80 sm:space-y-4 sm:p-5"
@@ -176,7 +184,8 @@ function LensDialog({ video, source, close }: {
         })}
       </div>
       <Button variant="secondary" onClick={() => setTarget(CENTER)}>Recenter</Button>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }
 

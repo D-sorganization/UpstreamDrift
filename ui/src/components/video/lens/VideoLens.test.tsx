@@ -104,3 +104,22 @@ it('keeps the canvas layout stable while the transport is being dragged', () => 
   fireEvent.seeked(video);
   expect(full).toHaveAttribute('aria-disabled', 'false');
 });
+
+it('shows the requested time at once, so quick key presses and drags add up', () => {
+  const { video } = mount();
+  const slider = screen.getByRole('slider', { name: 'Player time in seconds' });
+  fireEvent.change(slider, { target: { value: '4' } });
+  // No seeked event yet. The decoder may still be working on this position.
+  expect(slider).toHaveValue('4');
+  fireEvent.change(slider, { target: { value: '4.06' } });
+  expect(slider).toHaveValue('4.06');
+  expect(video.currentTime).toBe(4.06);
+});
+
+it('mounts outside the controls panel, which is hidden across the layout breakpoint', () => {
+  const player = createRef<HTMLVideoElement>();
+  player.current = document.createElement('video');
+  render(<aside><VideoLens player={player} source="blob:clip" /></aside>);
+  fireEvent.click(screen.getByRole('button', { name: 'Detail Lens' }));
+  expect(screen.getByRole('dialog').closest('aside')).toBeNull();
+});
