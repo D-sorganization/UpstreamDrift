@@ -412,3 +412,103 @@ it("keeps the measured speed and original arc with a hidden segment", async () =
   expect(screen.getByText("Frames 1–2 · 2.83 m/s")).toBeVisible();
   expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
 });
+
+function chooseDirection(value: string) {
+  fireEvent.change(screen.getByRole("combobox", { name: "Playback Direction" }), {
+    target: { value },
+  });
+}
+
+it("starts reverse at the marked end and stops on the marked start", async () => {
+  const view = await show();
+  slide(2);
+  press("Set Start");
+  chooseDirection("Reverse");
+  press("Play");
+  expectFrame(3, 60);
+  expectFrame(2, 90);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+  press("Next Frame");
+  expectFrame(3);
+  view.rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  expect(screen.getByLabelText("Playback Direction")).toHaveValue("Forward");
+  expectFrame(1);
+});
+
+it("preserves the return direction across a pause and speed change", async () => {
+  await show();
+  chooseDirection("Out and Back");
+  press("Play");
+  expectFrame(3, 225);
+  expectFrame(2, 100);
+  press("Pause");
+  expectFrame(2, 100);
+  press("Play");
+  fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "0.5" } });
+  expectFrame(2, 125);
+  expectFrame(1, 125);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+});
+
+it("keeps reduced motion on manual steps", async () => {
+  matchMedia("prefers-reduced-motion: reduce");
+  await show();
+  expect(screen.queryByLabelText("Playback Direction")).toBeNull();
+  press("Next Frame");
+  expectFrame(2, 500);
+});
+
+it("marks zero, seeks recorded offsets and clears the ruler with the clip", async () => {
+  const view = await show();
+  slide(2);
+  press("Pin Time Ruler");
+  const input = () => screen.getByLabelText("Offset (ms)");
+  const fill = (value: string) => fireEvent.change(input(), { target: { value } });
+  expect(screen.getByText("Zero at Frame 2")).toBeVisible();
+  fill("-50");
+  fireEvent.keyDown(input(), { key: "Enter" });
+  expectFrame(1);
+  expect(screen.getByText("Now −100 ms")).toBeVisible();
+  press("Set Zero Here");
+  expect(input()).toHaveValue(null);
+  slide(2);
+  press("Set Start");
+  expect(screen.getByText(/Zero outside range/)).toBeVisible();
+  fill("99");
+  press("Go to Offset");
+  expect(screen.getByRole("alert")).toHaveTextContent(/outside/i);
+  expect(slider()).toHaveAttribute("min", "1");
+  expectFrame(2);
+  fill("151");
+  press("Go to Offset");
+  expectFrame(3);
+  expect(screen.getByText("Now +200 ms")).toBeVisible();
+  view.rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  expect(screen.queryByLabelText("Offset (ms)")).toBeNull();
+  expectFrame(1);
+});
+
+it("keeps a chronological zero and speed reading during reverse segment playback", async () => {
+  await show();
+  slide(2);
+  press("Pin Time Ruler");
+  press("Marker Speed");
+  fireEvent.change(screen.getByLabelText("Speed Marker"), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Speed Units"), { target: { value: "metric" } });
+  fireEvent.change(screen.getByLabelText("Playback Direction"), { target: { value: "Reverse" } });
+  toggle("Smooth Motion");
+  toggle("Segment Arcs");
+  slide(3);
+  expect(screen.getByText("Now +100 ms")).toBeVisible();
+  press("Play");
+  act(() => vi.advanceTimersByTime(50));
+  expect(screen.getByText("Now 0 ms")).toBeVisible();
+  expect(screen.getByText("Frames 1–2 · 5.00 m/s")).toBeVisible();
+  expect(screen.getByRole("img", { name: /Between Frames 2 and 3/ })).toBeVisible();
+  press("Pause");
+  expectFrame(2);
+  fireEvent.change(screen.getByLabelText("Offset (ms)"), { target: { value: "-100" } });
+  press("Go to Offset");
+  expectFrame(1);
+  expect(screen.getByText("No preceding interval")).toBeVisible();
+});

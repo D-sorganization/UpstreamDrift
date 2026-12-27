@@ -2,7 +2,8 @@
 
 The local 3D review combines the camera views, paired projections,
 segment arcs, local reference comparison, marker preview, position sheet,
-trails, marker links, speed plots and path planes. Try the following sequence
+trails, marker links, speed plots, path planes, reverse replay and a
+pinned time ruler. Try the following sequence
 on a clip with at least one moving parent and child.
 
 1. In **Motion Capture**, open **Review Local 3D Clip**. On a small screen
@@ -23,6 +24,20 @@ on a clip with at least one moving parent and child.
    events, ideally with independent contact evidence. Verify the offset
    at the nearest recorded reference frame. Continue beyond the reference
    duration and check that its reading disappears.
+
+## Review Both Sides of a Marked Event
+
+1. Pause at a recorded event and [pin the time ruler](time_ruler.md).
+   Choose a short interval around zero. Enter a signed offset and check
+   where the frame actually lands.
+2. Choose [Reverse](reverse_replay.md) or **Out and Back**. The recorded
+   clock still runs from capture start. The speed reading at any given
+   frame comes from its preceding interval in the original recording.
+3. Pin the focus marker in **Paired Views**. Turn on **Joint Guides**
+   and inspect the marker on either side of zero. Each scale bar spans
+   one grid interval. Pause to compare the crosshairs with measured
+   positions. The time ruler and paired pin can reference different
+   moments.
 
 ## Check a Marker Export
 

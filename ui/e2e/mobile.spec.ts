@@ -70,7 +70,10 @@ test("a phone can export and reopen a recorded swing sheet", async ({ page }) =>
   const xml = Buffer.concat(chunks).toString("utf8");
   expect(xml).not.toMatch(/Private|do-not-publish/);
   expect(xml).toContain("−10 ms");
-  await page.goto("data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml));
+  // Open the exact download as a document without relying on data URL navigation.
+  await page.route("**/swing-positions.svg", (route) =>
+    route.fulfill({ contentType: "image/svg+xml", body: xml }), { times: 1 });
+  await page.goto("/swing-positions.svg");
   await expect(page.locator("circle")).toHaveCount(4);
   await expect(page.locator("script, a, image, foreignObject, parsererror")).toHaveCount(0);
   const overflow = await page.locator("g[transform] text").evaluateAll((nodes) =>
@@ -204,6 +207,83 @@ test.describe("mobile layout smoke (#14283)", () => {
     await page.getByLabel("From Marker").selectOption("Grip");
     await expect(page.getByLabel("Connect To")).toHaveValue("Tip");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+
+  test("a phone can rewind inside the current review range", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+    await page.goto("/tools/motion-capture");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Capture Controls").click();
+    await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+      name: "demo.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({
+        schema_version: "kinematics-3d/1", frame_rate_hz: 20, up_axis: "y",
+        joints: [{ name: "Point", parent: null }],
+        frames: Array.from({ length: 8 }, (_, i) => [[i / 10, 0, 0]]),
+      })),
+    });
+    await page.getByRole("tab", { name: "Data" }).click();
+    await button("Next Frame").click();
+    await button("Set Start").click();
+    const slider = page.getByRole("slider", { name: "Frame", exact: true });
+    await slider.press("End");
+    await expect(slider).toHaveValue("7");
+    await page.getByLabel("Playback Direction").selectOption({ label: "Reverse" });
+    await page.getByLabel("Smooth Motion").check();
+    await button("Play").click();
+    await expect(slider).toHaveValue("1");
+    await expect(button("Play")).toBeVisible();
+    await expect(page.getByRole("row", { name: "Point 0.100 0.000 0.000" })).toBeVisible();
+    await page.getByLabel("Playback Direction").selectOption({ label: "Out and Back" });
+    await slider.press("End");
+    await button("Play").click();
+    await expect(slider).toHaveValue("1");
+    await expect(button("Play")).toBeVisible();
+    await expect(slider).toHaveAttribute("min", "1");
+  });
+
+  test("a small screen keeps the ruler and current time visible on scroll", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+    await page.goto("/tools/motion-capture");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Capture Controls").click();
+    await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+      name: "clock.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({
+        schema_version: "kinematics-3d/1", frame_rate_hz: 100, up_axis: "y",
+        joints: [{ name: "Club", parent: null }],
+        frames: Array.from({ length: 80 }, (_, i) => [[i / 100, 0, 0]]),
+      })),
+    });
+    await page.getByRole("tab", { name: "Data" }).click();
+    await button("Pin Time Ruler").click();
+    const input = page.getByLabel("Offset (ms)");
+    await input.fill("205");
+    await input.press("Enter");
+    await expect(page.getByText("Now +200 ms")).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 220 });
+    const ruler = page.getByRole("region", { name: "Pinned Playback" });
+    // Wait for the real scrollport to resize before computing the available travel.
+    await expect.poll(() => ruler.evaluate((node) => node.closest("main")!.clientHeight)).toBe(220);
+    const metrics = await ruler.evaluate((node) => {
+      const box = node.closest("main")!;
+      box.scrollTop = 0;
+      const before = node.getBoundingClientRect().top - box.getBoundingClientRect().top;
+      box.scrollTop = before + 60;
+      const rect = node.getBoundingClientRect();
+      const inset = parseFloat(getComputedStyle(box).paddingTop);
+      const edge = box.getBoundingClientRect().top + box.clientTop + inset;
+      return { delta: box.scrollTop - before, top: rect.top - edge,
+        height: rect.height, overflow: node.scrollWidth - node.clientWidth };
+    });
+    expect(metrics.delta).toBeGreaterThan(20);
+    expect(Math.abs(metrics.top)).toBeLessThan(1);
+    expect(metrics.height).toBeLessThan(150);
+    expect(metrics.overflow).toBeLessThanOrEqual(0);
   });
 
   for (const viewport of VIEWPORTS) {

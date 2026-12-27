@@ -11,14 +11,50 @@ export function framePosition(
   from: number,
   elapsedFrames: number,
 ): number {
+  return replayPosition(
+    { start, end, repeat }, { from, returning: false }, elapsedFrames, "Forward", true,
+  ).position;
+}
+
+export const DIRECTIONS = ["Forward", "Reverse", "Out and Back"] as const;
+export type Direction = (typeof DIRECTIONS)[number];
+export type Origin = { from: number; returning: boolean };
+
+/** Advance in travel order. Quantize elapsed samples before reflecting the clock. */
+export function replayPosition(
+  { start, end, repeat }: Interval,
+  { from, returning }: Origin,
+  elapsedFrames: number,
+  direction: Direction,
+  smooth: boolean,
+) {
   if (
     ![start, end, from].every(Number.isSafeInteger) ||
     start < 0 || from < start || from > end ||
     !Number.isFinite(elapsedFrames) || elapsedFrames < 0
   ) throw new RangeError("Expected a valid frame interval and non-negative elapsed frames");
-  const offset = from - start + elapsedFrames;
-  const progress = repeat ? offset % (end - start + 1) : offset;
-  return Math.min(end, start + progress);
+  const span = end - start;
+  if (!span) return { position: start, done: true, returning: false };
+  const elapsed = smooth ? elapsedFrames : Math.floor(elapsedFrames);
+  if (direction === "Out and Back") {
+    const period = 2 * span;
+    const distance = from - start;
+    const phase = (returning && distance ? period - distance : distance) + elapsed;
+    const tick = repeat ? phase % period : Math.min(phase, period);
+    return {
+      position: start + (tick > span ? period - tick : tick),
+      done: !repeat && tick === period,
+      returning: tick >= span && tick < period,
+    };
+  }
+  const reverse = direction === "Reverse";
+  const offset = (reverse ? end - from : from - start) + elapsed;
+  const tick = Math.min(span, repeat ? offset % (span + 1) : offset);
+  return {
+    position: reverse ? end - tick : start + tick,
+    done: !repeat && tick === span,
+    returning: false,
+  };
 }
 
 /**
