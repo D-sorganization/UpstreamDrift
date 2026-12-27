@@ -52,7 +52,7 @@ def _triads(data: ArrayLike, count: int) -> Array:
     points = _real(data).copy()
     if points.shape != (count, 3, 3) or np.isinf(points).any():
         raise ValueError("Expected three XYZ sites per frame, with NaNs for gaps")
-    valid = np.isfinite(points).all(axis=(1, 2))
+    valid = np.asarray(np.isfinite(points).all(axis=(1, 2)), dtype=bool)
     complete = points[valid]
     centered = complete - complete.mean(axis=1, keepdims=True)
     spread = np.linalg.svd(centered, compute_uv=False)

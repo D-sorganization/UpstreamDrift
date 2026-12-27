@@ -1,10 +1,10 @@
-# Grip and head motion
+# Grip and Head Motion
 
 Open **Motion Capture**, choose **C3D File Import**, upload a clustered trial and select **Compare grip and head**. Try `data/C3D_TA_Driver.c3d` and `data/C3D_TA_Iron.c3d` separately. The reader must preserve the source length declaration. Readers that cannot confirm units, including the current native adapter, leave this view unavailable. The Python ezc3d path preserves declared units.
 
 The display compares two observed triangles. The grip sites are `Marker_3:3:1` through `Marker_3:3:3`. The head sites are `Marker_2:2:1` through `Marker_2:2:3`. All six names must be present. Use a recording with up to 16,384 frames.
 
-## A short review
+## A Short Review
 
 1. Choose **Largest offset**, then **Largest turn**. In the bundled driver these occur on frames 436 and 478 with the default reference. The display counts from one.
 2. Tap a plot, or focus the frame slider and step with the arrow keys. Compare the two triangle fit errors at the same instant.
@@ -12,7 +12,7 @@ The display compares two observed triangles. The grip sites are `Marker_3:3:1` t
 4. Step through the gap around frame 546. A missing triangle prevents a relative comparison. The remaining triangle can still report its own fit error.
 5. Press Escape to return to the existing recording.
 
-## What the plots measure
+## What the Plots Measure
 
 For each triangle, the proper-rotation least-squares fit maps the reference triangle centered at its centroid onto the current centered triangle. For grip rotation `G`, head rotation `H`, current centroid separation vector `d` and reference separation `d0`, the departure in reference coordinates is `Gᵀ d − d0`. Its length gives head offset. Projection onto the unit direction of `d0` gives the signed component along the span. The length of the remaining perpendicular component gives the unsigned distance across the span. The turn is the shortest rotation angle between `G` and `H`.
 
