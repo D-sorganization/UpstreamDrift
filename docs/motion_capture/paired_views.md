@@ -1,11 +1,11 @@
-# Review two projections on one swing clock
+# Review Two Projections on One Swing Clock
 
 Open **Motion Capture → Review Local 3D Clip** with a validated
 `kinematics-3d/1` document. Select **Paired Views**. On phones use the third
 tab. On larger screens press the same button again to return to the orbit
 and coordinates. Leaving the paired panel clears its pin and controls.
 
-## Read a change in hand position
+## Read a Change in Hand Position
 
 1. Check the capture axes against the intended target. Zero degrees means
    +X. Positive angles turn about the declared up axis. At +90° the target
@@ -26,7 +26,7 @@ are the target and its cross product with up. Neither identifies the
 ball, handedness, a camera location or a swing fault. Without a known
 alignment these are simply two perpendicular views of the capture.
 
-## Check the signs
+## Check the Signs
 
 For Z-up coordinates and a zero-degree target, a point moving from
 (1, 1, 1) to (2, 3, 4) metres reads +1 along, −2 across and +3 up.

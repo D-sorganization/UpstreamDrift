@@ -59,11 +59,12 @@ it("drops the pin, selection and orientation on document replacement", () => {
   expect(screen.queryByRole("button", { name: "Clear Pin" })).toBeNull();
 });
 
-it("keeps the existing desktop layout available", () => {
+it("keeps the existing desktop layout available", async () => {
   vi.spyOn(window, "matchMedia").mockImplementation(() => ({
     matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn(),
   }) as never);
   render(<KinematicsViewer document={data} />);
+  expect(await screen.findByText("Orbit")).toBeVisible();
   const toggle = screen.getByRole("button", { name: "Paired Views" });
   fireEvent.click(toggle);
   expect(screen.getByRole("region", { name: "Paired Projections" })).toBeVisible();
