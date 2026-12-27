@@ -124,20 +124,22 @@ def _check_trial(trial: TurnTrial, event: str) -> int:
         or not trial.name.isprintable()
     ):
         raise ValueError("Use a printable, non-empty trial name")
-    t = trial.turns.pelvis.t
+    return _event_sample(trial.turns, trial.events, event)
+
+
+def _event_sample(turns: TurnMetrics, events: SwingEvents, event: str) -> int:
+    """Verify that all turn lines and the selected events share a sample clock."""
+    t = turns.pelvis.t
     if t.ndim != 1 or not t.size or not np.isfinite(t).all() or np.any(np.diff(t) <= 0):
         raise ValueError("Expected a finite, increasing turn clock")
-    for line in trial.turns.lines().values():
+    for line in turns.lines().values():
         if not np.array_equal(t, line.t) or line.turn_deg.shape != t.shape:
             raise ValueError("Turn lines must share a clock and length")
-        if (
-            line.address_idx != trial.events.address_idx
-            and line.status != "unavailable"
-        ):
+        if line.address_idx != events.address_idx and line.status != "unavailable":
             raise ValueError("Turn address differs from the event clock")
     for key in ("address", event):
-        index = getattr(trial.events, key + "_idx")
-        time = getattr(trial.events, key + "_time")
+        index = getattr(events, key + "_idx")
+        time = getattr(events, key + "_time")
         if (
             not isinstance(index, (int, np.integer))
             or not 0 <= index < len(t)
