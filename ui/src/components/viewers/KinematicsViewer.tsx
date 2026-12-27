@@ -5,6 +5,7 @@
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
 import { useFrameReview } from "./useFrameReview";
 import { scenePoints } from "./playback";
 import { Button } from "../ui/Button";
@@ -226,6 +227,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
         <p className="w-28 text-right tabular-nums">{status}</p>
       </div>
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
     </section>
   );
 }
