@@ -14,13 +14,20 @@ function timeLabel(ms: number) {
 }
 
 export function CardArt({ phase, card, links, axis }: SheetCard) {
+  const title = PHASES[phase - 1];
+  const lines = title.startsWith("Shaft Horizontal ")
+    ? ["Shaft Horizontal", title.slice("Shaft Horizontal ".length)]
+    : [title];
   const ink = phase === 7 ? "#93480f" : "#07695f";
   return (
     <g fontFamily="system-ui, sans-serif" fill="#153448">
       <rect x={1} y={1} width={226} height={254} rx={12} fill={card ? "#f2f8fa" : "#f9fafb"}
         stroke={card ? "#9db5be" : "#d4dee3"} />
       <text x={12} y={25} fontSize={17} fontWeight="700" fill={ink}>P{phase}</text>
-      <text x={12} y={42} fontSize={12} fontWeight="600">{PHASES[phase - 1]}</text>
+      {lines.map((line, i) => (
+        <text key={line} x={55} y={lines.length === 1 ? 27 : 20 + i * 17}
+          fontSize={13} fontWeight="600">{line}</text>
+      ))}
       {!card ? <text x={114} y={135} fontSize={15} textAnchor="middle" fill="#536675">
         Unmarked
       </text> : <>

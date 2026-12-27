@@ -73,13 +73,14 @@ test("a phone can export and reopen a recorded swing sheet", async ({ page }) =>
   await page.goto("data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml));
   await expect(page.locator("circle")).toHaveCount(4);
   await expect(page.locator("script, a, image, foreignObject, parsererror")).toHaveCount(0);
-  const fits = await page.locator("g[transform] text").evaluateAll((nodes) =>
-    nodes.every((node) => {
+  const overflow = await page.locator("g[transform] text").evaluateAll((nodes) =>
+    nodes.flatMap((node) => {
       const box = (node as SVGTextElement).getBBox();
-      return box.x >= 0 && box.x + box.width <= 228 && box.y + box.height <= 256;
+      const fits = box.x >= 0 && box.x + box.width <= 228 && box.y + box.height <= 256;
+      return fits ? [] : [{ text: node.textContent, x: box.x, y: box.y, width: box.width, height: box.height }];
     })
   );
-  expect(fits).toBe(true);
+  expect(overflow).toEqual([]);
 });
 
 test.describe("mobile layout smoke (#14283)", () => {
