@@ -29,6 +29,7 @@ import {
   verdictBadgeClass,
   type MatchedSwingRun,
 } from '@/api/matchedSwings';
+import { EvidencePanel } from '@/components/analysis/matchEvidence/EvidencePanel';
 import { ImpactParametersPanel } from '@/components/analysis/ImpactParametersPanel';
 import { GripWrenchCharts } from '@/components/analysis/GripWrenchCharts';
 import { MatchedSwingGifPlayer } from '@/components/analysis/MatchedSwingGifPlayer';
@@ -570,6 +571,7 @@ export function MatchedSwingsPage() {
   } else {
     mainContent = (
       <div className="flex flex-col h-full gap-4 p-4 overflow-y-auto">
+        <EvidencePanel selected={selectedRun} visible={filteredRuns} />
         <div className="grid lg:grid-cols-2 gap-4">
           <section className="rounded border border-gray-700 bg-gray-800 p-3">
             <h3 className="text-sm font-medium text-white mb-2">GIF Playback</h3>

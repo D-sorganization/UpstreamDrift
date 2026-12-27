@@ -149,6 +149,17 @@ describe('MatchedSwingsPage', () => {
     expect(screen.getAllByRole('button', { name: /drake/i }).length).toBeGreaterThan(0);
   });
 
+  it('compares filtered ledger entries without requesting or switching receipts', async () => {
+    const user = userEvent.setup();
+    render(<MemoryRouter><MatchedSwingsPage /></MemoryRouter>);
+    await user.click(await screen.findByRole('button', { name: 'Compare Receipts' }));
+    await user.selectOptions(screen.getByLabelText('Reference Run'), 'bbb222');
+    expect(screen.getByText(/Capture labels differ or are missing/)).toBeVisible();
+    expect(fetchMatchedSwingReceiptMock).not.toHaveBeenCalled();
+    await user.type(screen.getByPlaceholderText('engine, sha, id, reason…'), 'aaa111');
+    expect(screen.queryByText(/Capture labels differ or are missing/)).toBeNull();
+  });
+
   it('filters runs by engine', async () => {
     const user = userEvent.setup();
     render(
