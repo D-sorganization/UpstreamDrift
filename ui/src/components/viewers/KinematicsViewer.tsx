@@ -94,7 +94,7 @@ const Joints = memo(function Joints({ data, frame }: View) {
       </table>
     </div>
   );
-});
+}, (a, b) => a.data === b.data && a.frame === b.frame);
 
 function PhoneTabs({ panels }: { panels: ReactNode[] }) {
   const [active, setActive] = useState(0);
@@ -181,7 +181,7 @@ function ReviewControls({ review, reduced, rate }: {
           onClick={() => seek(frame, { start: 0, end: last })}>Reset Range</Button>
       </div>
       {smooth && !reduced && <p className="text-xs">
-        Interpolated Scene during playback. The table follows the preceding recorded
+        Interpolated Scene · Smooth Motion applies to the 3D orbit view during playback. The table follows the preceding recorded
         frame. Pause to inspect the recorded pose.
       </p>}
     </div>
@@ -192,13 +192,12 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const review = useFrameReview(data, reduced);
-  const { frame, position, last, playing, press, seek, start, end } = review;
-  const time = (frame / data.frame_rate_hz).toFixed(3);
+  const { frame, position, last, playing, press, setView, start, end } = review;
+  const view = { data, frame, position };
+  const rate = data.frame_rate_hz;
+  const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
-  const panels = [
-    <Scene key={0} data={data} frame={frame} position={position} />,
-    <Joints key={1} data={data} frame={frame} />,
-  ];
+  const panels = [<Scene key={0} {...view} />, <Joints key={1} {...view} />];
   return (
     <section aria-label="3D Kinematics" className={BOX}>
       {phone ? (
@@ -221,7 +220,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
           min={start}
           max={end}
           value={frame}
-          onChange={(event) => seek(+event.target.value)}
+          onChange={(event) => setView({ data, frame: +event.target.value })}
           className="sidekick-focus-ring min-h-11 min-w-0 flex-1 accent-(--sidekick-color-focus)"
         />
         <p className="w-28 text-right tabular-nums">{status}</p>

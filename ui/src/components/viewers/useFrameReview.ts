@@ -43,6 +43,12 @@ export function useFrameReview(data: KinematicsDocument, reduced: boolean) {
   // Editing a range or scrubbing always lands on a recorded pose.
   const seek = (position: number, bounds = { start, end }) =>
     setState({ ...state, ...bounds, position, playFrom: undefined });
+  // A saved checkpoint may lie outside the current review interval.
+  function setView(next: { data: KinematicsDocument; frame: number }) {
+    const index = next.frame;
+    if (next.data !== data || !Number.isInteger(index) || index < 0 || index > last) return;
+    seek(index, { start: Math.min(start, index), end: Math.max(end, index) });
+  }
   const adjust = (change: Partial<Pick<typeof state, "speed" | "smooth" | "repeat">>) =>
     setState({ ...state, ...change, position: frame, playFrom: playing ? frame : undefined });
   const step = (by: -1 | 1) => {
@@ -57,5 +63,5 @@ export function useFrameReview(data: KinematicsDocument, reduced: boolean) {
   }
 
   return { start, end, last, speed, repeat, smooth, frame, position, playing,
-    press, step, seek, adjust };
+    press, step, seek, setView, adjust };
 }
