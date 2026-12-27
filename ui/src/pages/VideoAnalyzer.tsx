@@ -20,6 +20,7 @@ import {
 } from '@/components/video/VideoForceOverlay';
 import { launcherFetch } from '../api/launcherFetch';
 
+import { TraceButton, TraceWorkspace } from '@/components/video/tracing/VideoTrace';
 
 /** Video analysis result from the API. See issue #1206 */
 export interface VideoAnalysisResult {
@@ -141,6 +142,7 @@ export function VideoAnalyzerPage() {
   const [currentFrameIdx, setCurrentFrameIdx] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tracing, setTracing] = useState(false);
   const [estimatorType, setEstimatorType] = useState('mediapipe');
   const [minConfidence, setMinConfidence] = useState(0.5);
   const [showOverlay, setShowOverlay] = useState(true);
@@ -344,6 +346,9 @@ export function VideoAnalyzerPage() {
             <div className="text-xs text-gray-400">
               Size: {(file.size / 1024 / 1024).toFixed(1)} MB
             </div>
+          )}
+          {videoUrl && (
+            <TraceButton open={() => setTracing(true)} />
           )}
         </div>
 
@@ -553,6 +558,16 @@ export function VideoAnalyzerPage() {
               joint angles, and swing metrics.
             </p>
           </div>
+        )}
+        {videoUrl && (
+          <TraceWorkspace
+            // Prefixed: a sibling tool in this container is keyed by the same URL.
+            key={'trace:' + videoUrl}
+            open={tracing}
+            source={videoUrl}
+            player={videoRef}
+            close={() => setTracing(false)}
+          />
         )}
     </div>
   );
