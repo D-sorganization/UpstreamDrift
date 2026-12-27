@@ -54,7 +54,7 @@ export function useSignalPlayer(initial: number) {
     function seeking() {
       setPending(true);
       setPresented(undefined);
-      if (video?.paused && video.requestVideoFrameCallback) {
+      if (video?.paused) {
         stop();
         schedule();
       }
