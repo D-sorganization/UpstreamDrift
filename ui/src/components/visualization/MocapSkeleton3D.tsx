@@ -12,7 +12,8 @@
  * See issue #8406.
  */
 
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
+import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Grid, Line } from '@react-three/drei';
 
@@ -30,8 +31,20 @@ export interface MocapJoint {
   parent: string | null;
 }
 
+/**
+ * Optional two-marker ribbon (#17749), already mapped into scene coordinates
+ * by the caller. `pathA`/`pathB` are the recorded endpoints (drawn as solid
+ * lines); `triangles` is the illustrative connecting surface.
+ */
+export interface SwingRibbonGeometry {
+  pathA: [number, number, number][];
+  pathB: [number, number, number][];
+  triangles: [number, number, number][];
+}
+
 interface MocapSkeleton3DProps {
   joints: MocapJoint[];
+  ribbon?: SwingRibbonGeometry | null;
 }
 
 /** Normalize a joint position into a 3-tuple (missing z treated as 0). */
@@ -104,10 +117,44 @@ export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
   );
 }
 
+/** Recorded paths (solid) plus the illustrative connecting surface. */
+export function SwingRibbonSurface({ ribbon }: { ribbon: SwingRibbonGeometry }) {
+  const geometry = useMemo(() => {
+    const flat = ribbon.triangles.flat();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(flat, 3));
+    geo.computeVertexNormals();
+    return geo;
+  }, [ribbon]);
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
+  return (
+    <group>
+      {ribbon.pathA.length > 1 && (
+        <Line points={ribbon.pathA} color="#f59e0b" lineWidth={2} />
+      )}
+      {ribbon.pathB.length > 1 && (
+        <Line points={ribbon.pathB} color="#22d3ee" lineWidth={2} />
+      )}
+      {ribbon.triangles.length > 0 && (
+        <mesh geometry={geometry} name="swing-ribbon-surface">
+          <meshStandardMaterial
+            color="#a78bfa"
+            transparent
+            opacity={0.35}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
 /**
  * Full 3D skeleton view: Canvas + lights + orbit controls + grid + skeleton.
  */
-export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
+export function MocapSkeleton3D({ joints, ribbon }: MocapSkeleton3DProps) {
   return (
     <div
       role="img"
@@ -139,6 +186,7 @@ export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
         />
 
         <MocapSkeletonJoints joints={joints} />
+        {ribbon && <SwingRibbonSurface ribbon={ribbon} />}
 
         <axesHelper args={[0.5]} />
       </Canvas>

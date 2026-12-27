@@ -12,6 +12,7 @@ import { Select } from "../ui/Select";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import type { KinematicsDocument } from "./kinematicsDocument";
 import { fitToScene, parseKinematicsDocument } from "./kinematicsDocument";
+import { buildSwingRibbon, type SwingRibbon } from "./swingRibbon";
 
 // Lazy so that three.js stays out of the initial chunk.
 const MocapSkeleton3D = lazy(() => import("../visualization/MocapSkeleton3D"));
@@ -36,7 +37,7 @@ const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 
 type View = { data: KinematicsDocument; frame: number };
 
-function Scene({ data, frame, position }: View & { position: number }) {
+function Scene({ data, frame, position, ribbon }: View & { position: number; ribbon: SwingRibbon | null }) {
   const points = scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
   const joints = data.joints.map((joint, index) => ({
@@ -44,6 +45,13 @@ function Scene({ data, frame, position }: View & { position: number }) {
     position: place(points[index]),
     confidence: 1,
   }));
+  // Same fit (floor/scale) as the skeleton; geometry only changes with the
+  // ribbon, so seeking never remounts the Canvas.
+  const ribbonGeometry = useMemo(() => ribbon && ({
+    pathA: ribbon.samples.map((sample) => place(sample.a)),
+    pathB: ribbon.samples.map((sample) => place(sample.b)),
+    triangles: ribbon.triangles.map((point) => place(point)),
+  }), [ribbon, place]);
   return (
     <div
       role="img"
@@ -55,7 +63,7 @@ function Scene({ data, frame, position }: View & { position: number }) {
       {/* The scene's camera looks at the floor: crop the empty part below it. */}
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
-          <MocapSkeleton3D joints={joints} />
+          <MocapSkeleton3D joints={joints} ribbon={ribbonGeometry} />
         </Suspense>
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
@@ -188,12 +196,75 @@ function ReviewControls({ review, reduced, rate }: {
   );
 }
 
+const RIBBON_WINDOWS = [10, 30, 60, 120];
+
+/** Optional two-marker ribbon controls (#17749); off by default. */
+function RibbonControls({ data, settings, onChange }: {
+  data: KinematicsDocument;
+  settings: { enabled: boolean; markerA: string; markerB: string; windowFrames: number };
+  onChange: (next: typeof settings) => void;
+}) {
+  const names = data.joints.map((joint) => joint.name);
+  const swapIfClash = (patch: Partial<typeof settings>) => {
+    const next = { ...settings, ...patch };
+    if (next.markerA === next.markerB)
+      [next.markerA, next.markerB] = [next.markerB, next.markerA];
+    onChange(next);
+  };
+  const select = (label: string, value: string, apply: (v: string) => void) => (
+    <label className="flex items-center gap-2">
+      {label}
+      <Select value={value} onChange={(event) => apply(event.target.value)}>
+        {names.map((name) => <option key={name} value={name}>{name}</option>)}
+      </Select>
+    </label>
+  );
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-token-border pt-3">
+      <label className="flex min-h-11 items-center gap-2 px-1">
+        <input type="checkbox" checked={settings.enabled}
+          onChange={() => onChange({ ...settings, enabled: !settings.enabled })} />
+        Show Swing Ribbon
+      </label>
+      {settings.enabled && <>
+        {select("Marker A", settings.markerA, (markerA) => swapIfClash({ markerA }))}
+        {select("Marker B", settings.markerB, (markerB) => swapIfClash({ markerB }))}
+        <label className="flex items-center gap-2">
+          History Window
+          <Select value={settings.windowFrames}
+            onChange={(event) => onChange({ ...settings, windowFrames: Number(event.target.value) })}>
+            {RIBBON_WINDOWS.map((windowFrames) =>
+              <option key={windowFrames} value={windowFrames}>{windowFrames} frames</option>)}
+          </Select>
+        </label>
+      </>}
+    </div>
+  );
+}
+
 function Motion({ data }: { data: KinematicsDocument }) {
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
-  const view = { data, frame, position };
+  const [ribbonSettings, setRibbonSettings] = useState(() => ({
+    data, enabled: false,
+    markerA: data.joints[0]?.name ?? "", markerB: data.joints[1]?.name ?? "",
+    windowFrames: 30,
+  }));
+  if (ribbonSettings.data !== data)
+    setRibbonSettings({ data, enabled: false, markerA: data.joints[0]?.name ?? "", markerB: data.joints[1]?.name ?? "", windowFrames: 30 });
+  const ribbon = useMemo(() => {
+    if (!ribbonSettings.enabled || data.joints.length < 2) return null;
+    try {
+      return buildSwingRibbon({
+        frames: data.frames, joints: data.joints,
+        markerA: ribbonSettings.markerA, markerB: ribbonSettings.markerB,
+        start, end, frame, windowFrames: ribbonSettings.windowFrames,
+      });
+    } catch { return null; }
+  }, [ribbonSettings, data, start, end, frame]);
+  const view = { data, frame, position, ribbon };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
@@ -225,6 +296,11 @@ function Motion({ data }: { data: KinematicsDocument }) {
         />
         <p className="w-28 text-right tabular-nums">{status}</p>
       </div>
+      {data.joints.length >= 2 && <RibbonControls data={data} settings={ribbonSettings}
+        onChange={(patch) => setRibbonSettings({ ...ribbonSettings, ...patch })} />}
+      {ribbon && <p className="mt-2 text-xs tabular-nums" children={
+        `Ribbon samples frames ${ribbon.firstFrame + 1}–${ribbon.lastFrame + 1} (${ribbon.frameCount} recorded) · ${ribbon.markerA}–${ribbon.markerB}. Solid lines are the recorded paths; the translucent surface between them is illustrative.`
+      } />}
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
     </section>
   );

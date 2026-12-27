@@ -89,6 +89,23 @@ describe('MocapSkeleton3D', () => {
     expect(container.querySelectorAll('mesh')).toHaveLength(0);
   });
 
+  it('draws the optional ribbon paths and surface when given (#17749)', () => {
+    const { container } = render(
+      <MocapSkeleton3D
+        joints={SAMPLE_JOINTS}
+        ribbon={{
+          pathA: [[0, 1, 0], [0.1, 1, 0]],
+          pathB: [[0, 1.5, 0], [0.2, 1.5, 0]],
+          triangles: [[0, 1, 0], [0, 1.5, 0], [0.2, 1.5, 0]],
+        }}
+      />,
+    );
+    // 3 bones + 2 recorded ribbon paths share the mocked Line.
+    expect(screen.getAllByTestId('bone-line-mock')).toHaveLength(5);
+    // Joint spheres + 1 illustrative ribbon surface mesh.
+    expect(container.querySelectorAll('mesh')).toHaveLength(SAMPLE_JOINTS.length + 1);
+  });
+
   it('treats missing z components as zero', () => {
     const joints: MocapJoint[] = [
       { name: 'a', position: [0.1, 0.2], confidence: 1, parent: null },

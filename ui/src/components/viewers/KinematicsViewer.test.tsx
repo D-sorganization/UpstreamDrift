@@ -5,9 +5,10 @@ import { KinematicsViewer } from "./KinematicsViewer";
 
 // jsdom has no WebGL: the stub records the joints the real scene would draw.
 const drawn = vi.hoisted(() => vi.fn());
+const drawnRibbon = vi.hoisted(() => vi.fn());
 vi.mock("@/components/visualization/MocapSkeleton3D", () => ({
-  default: ({ joints }: { joints: unknown }) => (
-    <div data-testid="scene">{drawn(joints)}</div>
+  default: ({ joints, ribbon }: { joints: unknown; ribbon: unknown }) => (
+    <div data-testid="scene">{drawn(joints)}{drawnRibbon(ribbon)}</div>
   ),
 }));
 
@@ -62,6 +63,7 @@ async function show() {
 beforeEach(() => void matchMedia());
 afterEach(() => {
   drawn.mockReset();
+  drawnRibbon.mockReset();
   vi.useRealTimers();
 });
 
@@ -213,4 +215,24 @@ it("labels estimated poses separately from exact frames and exposes interval dur
   expect(screen.getByRole("img", { name: /Between Frames 1 and 2/ })).toBeVisible();
   press("Pause");
   expectFrame(1);
+});
+
+it("offers an optional two-marker ribbon that follows the recorded frame (#17749)", async () => {
+  await show();
+  expect(drawnRibbon).toHaveBeenLastCalledWith(null);
+  toggle("Show Swing Ribbon");
+  expect(screen.getByRole("combobox", { name: /Marker A/ })).toHaveValue("Hip");
+  expect(screen.getByRole("combobox", { name: /Marker B/ })).toHaveValue("Head");
+  expect(screen.getByText(/Ribbon samples frames 1–1 \(1 recorded\)/)).toBeVisible();
+  slide(3);
+  expect(screen.getByText(/Ribbon samples frames 1–3 \(3 recorded\)/)).toBeVisible();
+  const ribbon = drawnRibbon.mock.lastCall![0];
+  expect(ribbon.pathA).toHaveLength(3);
+  expect(ribbon.pathB).toHaveLength(3);
+  expect(ribbon.triangles).toHaveLength(12);
+  slide(2); // Reverse scrub shrinks the trailing window.
+  expect(screen.getByText(/Ribbon samples frames 1–2 \(2 recorded\)/)).toBeVisible();
+  expect(screen.getByText(/translucent surface between them is illustrative/)).toBeVisible();
+  // Skeleton and table are unchanged by the ribbon.
+  expectFrame(2);
 });
