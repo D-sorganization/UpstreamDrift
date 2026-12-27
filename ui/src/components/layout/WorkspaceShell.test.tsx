@@ -108,3 +108,46 @@ describe('WorkspaceShell', () => {
     expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
   });
 });
+
+describe('independent dock widths', () => {
+  it('keeps a right drawer available until its xl dock appears', () => {
+    render(
+      <WorkspaceShell leftPanel={<div>L</div>} rightPanel={<div>R</div>}>
+        <div>Scene</div>
+      </WorkspaceShell>,
+    );
+    const left = screen.getByRole('button', { name: 'Controls' });
+    const right = screen.getByRole('button', { name: 'Details' });
+    expect(left).toHaveClass('lg:hidden');
+    expect(right.parentElement).toHaveClass('xl:hidden');
+    fireEvent.click(right);
+    expect(screen.getByRole('dialog')).toHaveClass('xl:hidden');
+  });
+
+  it('leaves no empty toolbar above the left-only desktop layout', () => {
+    render(<WorkspaceShell leftPanel={<div>L</div>}><div>Scene</div></WorkspaceShell>);
+    const left = screen.getByRole('button', { name: 'Controls' });
+    expect(left.parentElement).toHaveClass('lg:hidden');
+    fireEvent.click(left);
+    expect(screen.getByRole('dialog')).toHaveClass('lg:hidden');
+  });
+});
+
+it('focuses the close control, traps Tab in the active drawer and restores focus on Escape', () => {
+  render(
+    <WorkspaceShell rightPanel={<button type="button">Inspect</button>}>
+      <div>Scene</div>
+    </WorkspaceShell>,
+  );
+  const opener = screen.getByRole('button', { name: 'Details' });
+  opener.focus();
+  fireEvent.click(opener);
+  const close = screen.getAllByRole('button', { name: 'Close Details' })[1];
+  expect(close).toHaveFocus();
+  fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+  const inspect = screen.getAllByRole('button', { name: 'Inspect' }).at(-1)!;
+  expect(inspect).toHaveFocus();
+  fireEvent.keyDown(inspect, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(opener).toHaveFocus();
+});
