@@ -42,14 +42,14 @@ Specify each index as a zero-based observation in its own recording. The caller 
 ## Try a Comparison
 
 1. Choose a pair. The slider uses the shared time interval in milliseconds from the event. Back and Next follow observations in A. The readouts show the actual time and index used in each recording.
-2. Select **Front**, **Side**, **Top** or **Oblique**. Drag a view or focus it and use the arrow keys to rotate both. The two small rings show the individual sites. The colored point marks their midpoint. The dotted connector ends at the waist. **Full view** adds foot, upper-body and head sites for context.
+2. Select **Front**, **Side**, **Top** or **Oblique**. Front faces the golfer. Side looks along the foot line from the golfer’s right. Top looks down with the golfer’s right on the right and the toes up the page, so a right-hander’s backswing runs clockwise. Drag a view or focus it and use the arrow keys to rotate both. The two small rings show the individual sites. The colored point marks their midpoint. The dotted connector ends at the waist. **Full view** adds foot, upper-body and head sites for context.
 3. Compare the same instant with **Moving waist origin** on and off. Watch the trail change. Moving the origin removes waist translation while retaining the stance axes. It does not remove rotation.
 4. Try the shorter trails during slow playback. The solid distance curve corresponds to A, the dashed curve to B. The distance uses the current waist and the midpoint of the two simultaneous sites. Select **Smooth playback** for interpolated positions between adjacent valid observations.
 5. Print the current pair or download each native series. The CSV preserves full source windows even when the shared interval is shorter. Columns use metres, sample indices and elapsed milliseconds. Missing measurements leave blank fields.
 
 ## Interpret the Results
 
-The stance origin is the midpoint of the two foot sites at the selected stance sample. X points from left to right foot projected onto the horizontal plane. Z follows the supplied up axis. Y is Z crossed with X. The basis stays fixed throughout playback. Camera labels describe this constructed frame. Set up the stance with both feet planted.
+The stance origin is the midpoint of the two foot sites at the selected stance sample. X points from left to right foot projected onto the horizontal plane. Z follows the supplied up axis. Y is Z crossed with X and points toward the toes. The basis stays fixed throughout playback. Camera labels describe this constructed frame. Set up the stance with both feet planted. The report refuses a stance when an observed head does not stand above the feet, because the up axis is then wrong. It cannot detect swapped foot names, which turn every view around. Check that the hands start on the toe side in **Top**.
 
 The native cursor uses the nearest observation within half the median interval. Ties go to the earlier sample. Smooth playback interpolates the position vectors before calculating distance. A missing site disables the quantities that require it. Intervals longer than 1.5 times the median spacing break the line and cannot be interpolated. Missing waist positions leave the fixed hand path available.
 

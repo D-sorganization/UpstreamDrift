@@ -415,10 +415,10 @@
         </div>
       </header>
       <nav aria-label="Camera and trail">
-        <button data-camera="0,0">Front</button>
+        <button data-camera="180,0">Front</button>
         <button data-camera="90,0">Side</button>
         <button data-camera="0,90">Top</button>
-        <button data-camera="-34,18">Oblique</button>
+        <button data-camera="146,18">Oblique</button>
         <label
           >Trail
           <select id="trail">
@@ -512,8 +512,11 @@
         <p>
           The origin starts midway between the feet at the selected stance sample. The horizontal
           axis runs from the left foot to the right foot. The vertical axis comes from the supplied
-          up direction. The remaining axis completes a right-handed frame. Front and Side follow
-          those axes. Confirm the setup before interpreting depth.
+          up direction. The remaining axis completes a right-handed frame and points toward the
+          toes. Front faces the golfer. Side looks along the foot line from the golfer’s right with
+          the toes to the right. Top looks down with the golfer’s right on the right and the toes up
+          the page. Swapped foot names turn every view around, so confirm the setup before
+          interpreting depth.
         </p>
         <p>
           The moving view subtracts each sample’s waist position and keeps the axes fixed. The path
@@ -561,7 +564,7 @@
         time = 0,
         request = null,
         last = null;
-      let yaw = -34,
+      let yaw = 146,
         pitch = 18,
         scale = 1,
         center = [0, 0],
@@ -621,13 +624,14 @@
         return out;
       }
 
+      // Screen x runs right and y runs down. Positive pitch raises the camera above the stance.
       function plane() {
         const r = Math.PI / 180;
         const u = Math.cos(yaw * r),
           v = Math.sin(yaw * r),
           s = Math.sin(pitch * r),
           c = Math.cos(pitch * r);
-        return ([x, y, z]) => [u * x + v * y, s * (u * y - v * x) - c * z];
+        return ([x, y, z]) => [u * x + v * y, s * (v * x - u * y) - c * z];
       }
 
       function context(canvas) {
@@ -1010,7 +1014,7 @@
         };
         el.onpointermove = (e) => {
           if (!el.hasPointerCapture(e.pointerId) || !drag) return;
-          orbit(drag.yaw + (e.clientX - drag.x) * 0.55, drag.pitch + (e.clientY - drag.y) * 0.55);
+          orbit(drag.yaw - (e.clientX - drag.x) * 0.55, drag.pitch + (e.clientY - drag.y) * 0.55);
         };
         el.onkeydown = (e) => {
           const delta = {

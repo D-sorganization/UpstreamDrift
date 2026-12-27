@@ -1,6 +1,11 @@
 """Contracts for linked hand midpoint replay from explicit segment positions."""
 
+import json
+import re
+import shutil
+import subprocess
 from dataclasses import replace
+from importlib.resources import files
 
 import numpy as np
 import pytest
@@ -163,6 +168,61 @@ def test_refuses_missing_or_degenerate_stance_or_unknown_sites():
         )
 
 
+@pytest.mark.parametrize(
+    "up",
+    [
+        pytest.param([0.0, 0.0, -1.0], id="inverted"),
+        pytest.param([0.0, 1.0, 0.0], id="toe direction used as up"),
+    ],
+)
+def test_refuses_an_up_axis_that_leaves_the_head_beside_or_below_the_feet(up):
+    with pytest.raises(ValueError, match="up axis"):
+        path(replace(example(), up_axis_world=np.array(up)))
+    # Without a head observation at the stance the check cannot run.
+    assert path(example(missing=("H", 0))).stance_width_m == pytest.approx(0.5)
+
+
+def camera(label):
+    """Screen positions (x right, y down) of unit right, toe and up points."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to run the report camera")
+    page = files("src.shared.python.biomechanics").joinpath("hand_report.html")
+    text = page.read_text("utf-8")
+    preset = re.search(rf'data-camera="([-\d,]+)">{label}<', text)
+    assert preset
+    body = text[text.index("function plane()") : text.index("function context(")]
+    script = (
+        f"const [yaw, pitch] = [{preset[1]}]; {body}"
+        "const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];"
+        "console.log(JSON.stringify(axes.map(plane())));"
+    )
+    out = subprocess.run(
+        [node, "-e", script], capture_output=True, text=True, check=True, timeout=10
+    )
+    return np.array(json.loads(out.stdout))
+
+
+@pytest.mark.parametrize(
+    ("label", "right", "toes", "up"),
+    [
+        ("Front", (-1, 0), (0, 0), (0, -1)),
+        ("Side", (0, 0), (1, 0), (0, -1)),
+        ("Top", (1, 0), (0, -1), (0, 0)),
+    ],
+)
+def test_each_view_shows_the_named_side_of_the_golfer(label, right, toes, up):
+    """A right-hander's target side is the negative of the golfer's right."""
+    np.testing.assert_allclose(camera(label), [right, toes, up], atol=1e-12)
+
+
+def test_the_opening_view_looks_down_on_the_golfers_front():
+    right, toes, up = camera("Oblique")
+    assert right[0] < 0  # The golfer faces the reader.
+    assert toes[1] > 0  # The toes come nearer, so they fall down the page.
+    assert up[1] < 0
+
+
 def test_csv_contains_native_points_and_translations_and_keeps_gaps():
     import csv
     import io
@@ -200,8 +260,6 @@ def test_html_escapes_labels_and_embeds_native_csv_and_local_script():
     import base64
     import hashlib
     import html
-    import json
-    import re
 
     from src.shared.python.biomechanics.hand_report import hand_csv, hand_html
 

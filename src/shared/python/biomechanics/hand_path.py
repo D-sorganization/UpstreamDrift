@@ -84,9 +84,15 @@ def _stance(
     width = float(np.linalg.norm(horizontal))
     if not np.isfinite(width) or width < 1e-6:
         raise ValueError("The stance needs two finite, horizontally separated feet")
+    origin = (left + right) / 2
+    head = swing.segments[sites.head].positions[index] - origin
+    rise = float(np.dot(head, up))
+    # An observed head must stand over the feet. NaN skips the comparison.
+    if rise <= np.linalg.norm(head - rise * up):
+        raise ValueError("Check the up axis: the head must stand above the feet")
     across = horizontal / width
     basis = np.column_stack((across, np.cross(up, across), up))
-    return (left + right) / 2, basis, width
+    return origin, basis, width
 
 
 def _point(value: Array) -> MaybePoint:
