@@ -25,6 +25,7 @@ vi.mock('@react-three/drei', () => ({
   ),
 }));
 
+import { OrbitReady } from '@/components/viewers/camera/viewpoint';
 import { MocapSkeleton3D } from './MocapSkeleton3D';
 import type { MocapJoint } from './MocapSkeleton3D';
 
@@ -57,7 +58,11 @@ describe('MocapSkeleton3D', () => {
   it('uses demand rendering for replay and preserves live capture defaults', () => {
     const { rerender } = render(<MocapSkeleton3D joints={SAMPLE_JOINTS} />);
     expect(screen.getByTestId('canvas-mock')).toHaveAttribute('frameloop', 'always');
-    rerender(<MocapSkeleton3D joints={SAMPLE_JOINTS} onOrbitReady={vi.fn()} />);
+    rerender(
+      <OrbitReady value={vi.fn()}>
+        <MocapSkeleton3D joints={SAMPLE_JOINTS} />
+      </OrbitReady>,
+    );
     expect(screen.getByTestId('canvas-mock')).toHaveAttribute('frameloop', 'demand');
   });
 
