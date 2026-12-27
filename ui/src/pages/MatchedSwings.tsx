@@ -7,8 +7,6 @@
  */
 
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -18,7 +16,6 @@ import {
 import { Link } from 'react-router';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import {
-  fetchCandidatePreviewFrame,
   fetchMatchedSwingLedger,
   fetchMatchedSwingReceipt,
   fetchParityReport,
@@ -33,11 +30,7 @@ import { ImpactParametersPanel } from '@/components/analysis/ImpactParametersPan
 import { GripWrenchCharts } from '@/components/analysis/GripWrenchCharts';
 import { MatchedSwingGifPlayer } from '@/components/analysis/MatchedSwingGifPlayer';
 import { OutputStatusBadges } from '@/components/analysis/outputPolicy/OutputStatusBadges';
-import type { MocapJoint } from '@/components/visualization/MocapSkeleton3D';
-
-const MocapSkeleton3D = lazy(
-  () => import('@/components/visualization/MocapSkeleton3D'),
-);
+import { CandidateReview } from '@/components/analysis/markerReview/CandidateReview';
 
 type LoadState = 'loading' | 'ready' | 'error';
 
@@ -79,9 +72,6 @@ export function MatchedSwingsPage() {
   const [driveModeFilter, setDriveModeFilter] = useState('all');
   const [profileFilter, setProfileFilter] = useState('all');
   const [search, setSearch] = useState('');
-  const [previewJoints, setPreviewJoints] = useState<MocapJoint[]>([]);
-  const [previewFrame, setPreviewFrame] = useState(0);
-  const [previewFrameCount, setPreviewFrameCount] = useState(0);
   const [receiptJson, setReceiptJson] = useState<Record<string, unknown> | null>(null);
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const [parityJson, setParityJson] = useState<Record<string, unknown> | null>(null);
@@ -89,23 +79,6 @@ export function MatchedSwingsPage() {
   const [viewerStatus, setViewerStatus] = useState<string | null>(null);
   const [viewerError, setViewerError] = useState<string | null>(null);
   const [isLaunchingViewer, setIsLaunchingViewer] = useState(false);
-
-  const loadPreview = useCallback(async (run: MatchedSwingRun, frameIndex: number) => {
-    if (!run.capabilities.has_candidate_npz) {
-      setPreviewJoints([]);
-      setPreviewFrameCount(0);
-      return;
-    }
-    try {
-      const preview = await fetchCandidatePreviewFrame(run.id, frameIndex);
-      setPreviewJoints(preview.joints);
-      setPreviewFrame(preview.frame_index);
-      setPreviewFrameCount(preview.frame_count);
-    } catch {
-      setPreviewJoints([]);
-      setPreviewFrameCount(0);
-    }
-  }, []);
 
   const handleSelectRun = useCallback(
     (run: MatchedSwingRun) => {
@@ -116,9 +89,8 @@ export function MatchedSwingsPage() {
       setParityError(null);
       setViewerStatus(null);
       setViewerError(null);
-      void Promise.resolve().then(() => loadPreview(run, 0));
     },
-    [loadPreview],
+    [],
   );
 
   const handleResetFilters = useCallback(() => {
@@ -184,7 +156,6 @@ export function MatchedSwingsPage() {
         if (data.runs.length > 0) {
           const first = data.runs[0];
           setSelectedId(first.id);
-          await loadPreview(first, 0);
         }
       } catch (err: unknown) {
         if (cancelled) return;
@@ -195,7 +166,7 @@ export function MatchedSwingsPage() {
     return () => {
       cancelled = true;
     };
-  }, [loadPreview, driveModeFilter, profileFilter]);
+  }, [driveModeFilter, profileFilter]);
 
   const filteredRuns = useMemo(
     () => filterRuns(runs, engineFilter, captureFilter, laneFilter, verdictFilter, search),
@@ -580,41 +551,7 @@ export function MatchedSwingsPage() {
             />
           </section>
 
-          <section className="rounded border border-gray-700 bg-gray-800 p-3 min-h-[18rem]">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-sm font-medium text-white">3D Marker Preview</h3>
-              {previewFrameCount > 1 && (
-                <input
-                  type="range"
-                  min={0}
-                  max={previewFrameCount - 1}
-                  value={previewFrame}
-                  aria-label="Preview frame"
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    setPreviewFrame(next);
-                    void loadPreview(selectedRun, next);
-                  }}
-                  className="w-32"
-                />
-              )}
-            </div>
-            {previewJoints.length > 0 ? (
-              <Suspense
-                fallback={
-                  <div className="h-64 flex items-center justify-center text-gray-400 text-xs">
-                    Loading 3D preview…
-                  </div>
-                }
-              >
-                <div className="h-64 rounded overflow-hidden border border-gray-700">
-                  <MocapSkeleton3D joints={previewJoints} />
-                </div>
-              </Suspense>
-            ) : (
-              <p className="text-xs text-gray-400">No candidate marker preview available.</p>
-            )}
-          </section>
+          <CandidateReview runId={selectedRun.capabilities.has_candidate_npz ? selectedRun.id : null} />
         </div>
       </div>
     );
