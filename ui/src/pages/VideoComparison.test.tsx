@@ -30,9 +30,12 @@ it('keeps the analysis player and releases all local URLs when leaving review', 
     expect(screen.getByRole('dialog')).toBeVisible();
     choose(screen.getByLabelText('Reference Clip'), 'other.mp4');
     expect(screen.getByLabelText('Reference Video')).toHaveAttribute('src', 'blob:other.mp4');
+    // Dismissing the file picker fires a bubbling cancel from the input, not from the dialog.
+    fireEvent(screen.getByLabelText('Reference Clip'), new Event('cancel', { bubbles: true }));
+    expect(screen.getByLabelText('Reference Video')).toHaveAttribute('src', 'blob:other.mp4');
     choose(screen.getByLabelText('Reference Clip'), 'again.mp4');
     expect(revoke).toHaveBeenCalledWith('blob:other.mp4');
-    fireEvent.click(screen.getByRole('button', { name: 'Close Review' }));
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByTestId('video-player')).toBe(primary);
     expect(revoke).toHaveBeenCalledWith('blob:again.mp4');

@@ -9,7 +9,10 @@ export function VideoReviewDialog({ primary, close }: { primary: string; close: 
     <dialog
       aria-label="Compare Videos"
       ref={nativeDialogRef}
-      onCancel={close}
+      onCancel={(e) => {
+        // Dismissing the file picker also bubbles a cancel event from its input.
+        if (e.target === e.currentTarget) close();
+      }}
       className="m-auto max-h-[95dvh] w-[min(96vw,78rem)] space-y-4 overflow-y-auto rounded-xl border border-token-border bg-canvas p-3 text-token-text backdrop:bg-black/80 sm:p-5"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
