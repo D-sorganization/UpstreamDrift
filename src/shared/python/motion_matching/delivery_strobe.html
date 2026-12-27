@@ -351,7 +351,7 @@
               <label><input type="checkbox" id="past" />Past only</label>
             </div>
             <label class="stack"
-              >Orbit<input id="yaw" type="range" min="-180" max="180" value="-23"
+              >Orbit<input id="yaw" type="range" min="-180" max="180" value="157"
             /></label>
             <label class="stack"
               >Elevation<input id="pitch" type="range" min="-85" max="90" value="24"
@@ -369,8 +369,9 @@
           from zero. The white line marks the selection.
         </p>
         <p>
-          Front looks across the line between the outer ankles at address. End looks along that
-          line. The camera uses an orthographic projection with a fixed scale while playing. Each
+          Front faces the golfer across the line between the outer ankles at address. End looks
+          along that line from the golfer’s right with the toes to the right. Top looks down with
+          the golfer’s right on the right and the toes up the page. The camera uses an orthographic projection with a fixed scale while playing. Each
           trial fits its own window. Missing markers or long intervals break the trail. The speed
           graph uses elapsed time. The slider steps by sample.
         </p>
@@ -441,7 +442,8 @@
         function project([x, y, z]) {
           const along = x * Math.cos(yaw) + y * Math.sin(yaw);
           const toward = y * Math.cos(yaw) - x * Math.sin(yaw);
-          return [along, toward * Math.sin(el) - z * Math.cos(el)];
+          // Screen y runs down, so a raised camera puts the far side higher on the page.
+          return [along, -toward * Math.sin(el) - z * Math.cos(el)];
         }
         const pts = rows
           .flatMap((r) => [r.head, r.grip])
@@ -664,11 +666,11 @@
         for (const key of buttons)
           $(key).setAttribute(
             'aria-pressed',
-            String(key === 'top' ? el === 90 : el === 0 && az === (key === 'front' ? 0 : 90)),
+            String(key === 'top' ? el === 90 : el === 0 && az === (key === 'front' ? 180 : 90)),
           );
         draw();
       }
-      $('front').onclick = () => orbit(0, 0);
+      $('front').onclick = () => orbit(180, 0);
       $('end').onclick = () => orbit(90, 0);
       $('top').onclick = () => orbit(0, 90);
       $('yaw').oninput = $('pitch').oninput = () => orbit(+$('yaw').value, +$('pitch').value);
@@ -679,7 +681,7 @@
       };
       $('club').onpointermove = (e) => {
         if (!drag || !e.target.hasPointerCapture(e.pointerId)) return;
-        const az = drag.az + (e.clientX - drag.x) * 0.6;
+        const az = drag.az - (e.clientX - drag.x) * 0.6;
         orbit(
           az - 360 * Math.floor((az + 180) / 360),
           Math.min(90, Math.max(-85, drag.el + (e.clientY - drag.y) * 0.5)),

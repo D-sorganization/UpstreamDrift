@@ -17,6 +17,7 @@ from .loaders._marker_clusters import CLUBHEAD_CLUSTER, GRIP_CLUSTER
 from .turn_receipt import CaptureTurnInputs
 
 Point = tuple[float, float, float]
+STANCE = ("LAnkleOut", "RAnkleOut", "LToeIn", "RToeIn", "HeadTop")
 
 
 @dataclass(frozen=True)
@@ -43,7 +44,7 @@ class ClubDelivery:
 
 def _sites(source: CaptureTurnInputs, count: int) -> dict[str, np.ndarray]:
     """Validate native Z-up marker arrays before computing the stance basis."""
-    required = (*CLUBHEAD_CLUSTER, *GRIP_CLUSTER, "LAnkleOut", "RAnkleOut")
+    required = (*CLUBHEAD_CLUSTER, *GRIP_CLUSTER, *STANCE)
     sites = {}
     for key in required:
         if key not in source.markers:
@@ -58,17 +59,25 @@ def _sites(source: CaptureTurnInputs, count: int) -> dict[str, np.ndarray]:
 
 
 def _basis(sites: dict[str, np.ndarray], index: int) -> tuple[np.ndarray, np.ndarray]:
-    """Define X from left to right ankle in the horizontal plane. Keep Z up."""
-    a, b = sites["LAnkleOut"][index], sites["RAnkleOut"][index]
-    origin = (a + b) / 2
-    across = b - a
-    across[2] = 0
+    """Define X from left to right ankle in the horizontal plane. Keep Z up.
+
+    Swapped ankles or a wrong up axis would turn the golfer around in every
+    view, so both toes must lie forward of their ankles and the head above.
+    """
+    stance = np.array([sites[key][index] for key in STANCE])
+    if not np.isfinite(stance).all():
+        raise ValueError("Need visible ankle, toe and head markers at address")
+    ankles, toes, head = stance[:2], stance[2:4], stance[4]
+    across = (ankles[1] - ankles[0]) * [1, 1, 0]
     width = np.linalg.norm(across)
-    if not np.isfinite(origin).all() or not np.isfinite(width) or width < 1e-6:
-        raise ValueError("Need distinct ankle positions at address")
+    if not 0.05 <= width <= 2:
+        raise ValueError("Check stance width, marker units and up axis")
     across /= width
     up = np.array([0.0, 0.0, 1.0])
-    return origin, np.column_stack((across, np.cross(up, across), up))
+    forward = np.cross(up, across)
+    if np.any((toes - ankles) @ forward <= 0) or head[2] <= ankles[:, 2].max():
+        raise ValueError("Check up axis and left/right ankle labels at address")
+    return ankles.mean(axis=0), np.column_stack((across, forward, up))
 
 
 def _centres(

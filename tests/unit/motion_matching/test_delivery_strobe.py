@@ -2,8 +2,11 @@
 
 from dataclasses import replace
 from html import unescape
+from importlib.resources import files
 import json
 import re
+import shutil
+import subprocess
 
 import numpy as np
 import pytest
@@ -30,6 +33,9 @@ def _swing() -> CaptureTurnInputs:
     markers.update({k: site + [0, j - 1, 0.6] for j, k in enumerate(GRIP_CLUSTER)})
     markers["LAnkleOut"] = np.tile([-1.0, 0.0, 0.1], (n, 1))
     markers["RAnkleOut"] = np.tile([1.0, 0.0, 0.2], (n, 1))
+    markers["LToeIn"] = np.tile([-1.05, 0.2, 0.0], (n, 1))
+    markers["RToeIn"] = np.tile([1.05, 0.2, 0.0], (n, 1))
+    markers["HeadTop"] = np.tile([0.0, 0.3, 1.7], (n, 1))
     return CaptureTurnInputs(t, markers, SwingEvents(0, 0, 1, 0.09, 3, 0.12, 6, 0.16))
 
 
@@ -98,6 +104,78 @@ def test_rejects_bad_inputs(problem: str) -> None:
         s.markers[GRIP_CLUSTER[1]][:] = np.nan
     with pytest.raises(ValueError):
         delivery_data(s)
+
+
+def _swap(s: CaptureTurnInputs, left: str, right: str) -> None:
+    s.markers[left], s.markers[right] = s.markers[right], s.markers[left]
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["swapped ankles", "swapped feet", "y up", "inverted", "units", "toe", "head"],
+)
+def test_refuses_a_stance_that_would_mirror_or_tip_the_views(problem: str) -> None:
+    s = _swing()
+    if problem in ("swapped ankles", "swapped feet"):
+        _swap(s, "LAnkleOut", "RAnkleOut")
+    if problem == "swapped feet":
+        _swap(s, "LToeIn", "RToeIn")
+    turns = {
+        "y up": [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
+        "inverted": [[1, 0, 0], [0, -1, 0], [0, 0, -1]],
+        "units": np.eye(3) * 1000,
+    }
+    if problem in turns:
+        s = replace(
+            s, markers={k: v @ np.array(turns[problem]).T for k, v in s.markers.items()}
+        )
+    if problem == "toe":
+        s.markers["LToeIn"][0] = np.nan
+    if problem == "head":
+        del s.markers["HeadTop"]
+    with pytest.raises(ValueError):
+        delivery_data(s)
+
+
+def test_stance_markers_may_drop_out_after_address() -> None:
+    s = _swing()
+    for key in ("LAnkleOut", "RToeIn", "HeadTop"):
+        s.markers[key][1:] = np.nan
+    assert delivery_data(s).samples[3].span_m == pytest.approx(0.6)
+
+
+@pytest.mark.parametrize(
+    ("button", "right", "toes", "up"),
+    [
+        ("front", (-1, 0), (0, 0), (0, -1)),
+        ("end", (0, 0), (1, 0), (0, -1)),
+        ("top", (1, 0), (0, -1), (0, 0)),
+    ],
+)
+def test_each_view_shows_the_named_side_of_the_golfer(
+    button: str, right: tuple, toes: tuple, up: tuple
+) -> None:
+    """Run the page's camera. Screen x runs right and y down. A right-hander's
+    target side is the negative of the golfer's right.
+    """
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to run the report camera")
+    page = files("src.shared.python.motion_matching") / "delivery_strobe.html"
+    text = page.read_text(encoding="utf-8")
+    angles = re.search(rf"\$\('{button}'\)\.onclick = \(\) => orbit\((.+?)\);", text)
+    assert angles
+    camera = text[text.index("function projection(") : text.index("function traces(")]
+    script = (
+        f"const [yaw, pitch] = [{angles[1]}], rows = [];"
+        f"const $ = (id) => ({{ value: {{ yaw, pitch }}[id] }}); {camera}"
+        "const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];"
+        "console.log(JSON.stringify(axes.map(projection(500, 500).project)));"
+    )
+    out = subprocess.run(
+        [node, "-e", script], capture_output=True, text=True, check=True, timeout=10
+    )
+    np.testing.assert_allclose(json.loads(out.stdout), [right, toes, up], atol=1e-12)
 
 
 def test_html_quotes_custom_names_and_preserves_gaps() -> None:
