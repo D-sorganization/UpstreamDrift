@@ -38,6 +38,44 @@ test.describe("mobile layout smoke (#14283)", () => {
     await installLauncherApiMocks(page);
   });
 
+  test("a small screen keeps the ruler and current time visible on scroll", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+    await page.goto("/tools/motion-capture");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Capture Controls").click();
+    await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+      name: "clock.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({
+        schema_version: "kinematics-3d/1", frame_rate_hz: 100, up_axis: "y",
+        joints: [{ name: "Club", parent: null }],
+        frames: Array.from({ length: 80 }, (_, i) => [[i / 100, 0, 0]]),
+      })),
+    });
+    await page.getByRole("tab", { name: "Data" }).click();
+    await button("Pin Time Ruler").click();
+    const input = page.getByLabel("Offset (ms)");
+    await input.fill("205");
+    await input.press("Enter");
+    await expect(page.getByText("Now +200 ms")).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 220 });
+    const ruler = page.getByRole("region", { name: "Pinned Playback" });
+    const metrics = await ruler.evaluate((node) => {
+      const box = node.closest("main")!;
+      box.scrollTop = 0;
+      const before = node.getBoundingClientRect().top - box.getBoundingClientRect().top;
+      box.scrollTop = before + 60;
+      const rect = node.getBoundingClientRect();
+      return { delta: box.scrollTop - before, top: rect.top - box.getBoundingClientRect().top,
+        height: rect.height, overflow: node.scrollWidth - node.clientWidth };
+    });
+    expect(metrics.delta).toBeGreaterThan(20);
+    expect(Math.abs(metrics.top)).toBeLessThan(1);
+    expect(metrics.height).toBeLessThan(150);
+    expect(metrics.overflow).toBeLessThanOrEqual(0);
+  });
+
   for (const viewport of VIEWPORTS) {
     test.describe(`${viewport.name} ${viewport.width}x${viewport.height}`, () => {
       test.use({

@@ -214,3 +214,33 @@ it("labels estimated poses separately from exact frames and exposes interval dur
   press("Pause");
   expectFrame(1);
 });
+
+it("marks zero, seeks recorded offsets and clears the ruler with the clip", async () => {
+  const view = await show();
+  slide(2);
+  press("Pin Time Ruler");
+  const input = () => screen.getByLabelText("Offset (ms)");
+  const fill = (value: string) => fireEvent.change(input(), { target: { value } });
+  expect(screen.getByText("Zero at Frame 2")).toBeVisible();
+  fill("-50");
+  fireEvent.keyDown(input(), { key: "Enter" });
+  expectFrame(1);
+  expect(screen.getByText("Now −100 ms")).toBeVisible();
+  press("Set Zero Here");
+  expect(input()).toHaveValue(null);
+  slide(2);
+  press("Set Start");
+  expect(screen.getByText(/Zero outside range/)).toBeVisible();
+  fill("99");
+  press("Go to Offset");
+  expect(screen.getByRole("alert")).toHaveTextContent(/outside/i);
+  expect(slider()).toHaveAttribute("min", "1");
+  expectFrame(2);
+  fill("151");
+  press("Go to Offset");
+  expectFrame(3);
+  expect(screen.getByText("Now +200 ms")).toBeVisible();
+  view.rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  expect(screen.queryByLabelText("Offset (ms)")).toBeNull();
+  expectFrame(1);
+});
