@@ -38,6 +38,12 @@ from pathlib import Path
 
 import numpy as np
 
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.counterfactuals import (  # noqa: E501
+    BaselineSnapshot,
+    PulseProtocol,
+    SensitivityResult,
+    mujoco_paired_centered_sensitivity,
+)
 from src.shared.python.perturbation.perturbation_base import (
     MANDATORY_METRICS,
     ComparisonReport,
@@ -213,6 +219,44 @@ class MuJoCoPerturbationAnalyzer(PerturbationAnalyzerBase):
 
     def _get_v_traj(self, sim_result: MuJoCoSimResult) -> np.ndarray:
         return sim_result.qvel_traj
+
+    def restore_baseline_state(self, data: object, snapshot: BaselineSnapshot) -> None:
+        """Restore a counterfactuals-owned baseline snapshot into ``data``."""
+        if not isinstance(snapshot, BaselineSnapshot):
+            raise TypeError("snapshot must be a BaselineSnapshot")
+        snapshot.restore(self._model, data)  # type: ignore[arg-type]
+
+    def paired_torque_pulse_sensitivity(
+        self,
+        *,
+        qpos0: np.ndarray,
+        qvel0: np.ndarray,
+        ctrl0: np.ndarray,
+        protocol: PulseProtocol,
+        club_body_name: str,
+        ball_plane_axis: int,
+        ball_plane_position: float,
+        horizon: float,
+        execution_order: str = "plus_first",
+    ) -> SensitivityResult:
+        """Centered torque-pulse sensitivity S_j via counterfactuals (#17551).
+
+        Baseline restoration is owned by
+        :class:`BaselineSnapshot` in ``counterfactuals``; this analyzer only
+        supplies its model, so reversed execution order is invariant.
+        """
+        return mujoco_paired_centered_sensitivity(
+            self._model,
+            qpos0=qpos0,
+            qvel0=qvel0,
+            ctrl0=ctrl0,
+            protocol=protocol,
+            club_body_name=club_body_name,
+            ball_plane_axis=ball_plane_axis,
+            ball_plane_position=ball_plane_position,
+            horizon=horizon,
+            execution_order=execution_order,
+        )
 
     def _validate_sim_result_type(self, sim_result: object) -> None:
         if not isinstance(sim_result, MuJoCoSimResult):
