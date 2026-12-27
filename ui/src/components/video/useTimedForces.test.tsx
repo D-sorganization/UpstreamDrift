@@ -78,6 +78,43 @@ describe('video force clock', () => {
     expect(result.current.glyphs?.time_s).toBe(0.075);
     expect(request).toHaveBeenCalledTimes(1);
   });
+  it('loads during playback although sparse poses put a gap between every two samples', async () => {
+    vi.useFakeTimers();
+    try {
+      request.mockResolvedValue(ok());
+      const { result, rerender } = renderHook(useTimedForces, { initialProps: settings });
+      // The page disables the overlay at each gap. One gap always falls inside the 120 ms delay.
+      for (let i = 0; i < 6; i++) {
+        await act(() => vi.advanceTimersByTimeAsync(50));
+        rerender({ ...settings, enabled: false, index: -1 });
+        expect(result.current.glyphs).toBeNull();
+        await act(() => vi.advanceTimersByTimeAsync(50));
+        rerender({ ...settings, index: i % 2 });
+      }
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(result.current.glyphs?.time_s).toBe(0.075);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('sends nothing while the coach has forces off, including across gaps', async () => {
+    vi.useFakeTimers();
+    try {
+      const off = { ...settings, enabled: false };
+      const { result, rerender } = renderHook(useTimedForces, { initialProps: off });
+      rerender({ ...off, index: -1 });
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(request).not.toHaveBeenCalled();
+      expect(result.current.message).toBe('');
+      rerender(settings);
+      await act(() => vi.advanceTimersByTimeAsync(50));
+      rerender(off);
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('drops the old scale immediately and never revives a previous response', async () => {
     let finish!: (response: Response) => void;
     request

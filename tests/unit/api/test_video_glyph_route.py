@@ -9,6 +9,8 @@ Verifies:
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from fastapi import FastAPI
@@ -176,8 +178,6 @@ def test_projected_pixels_match_pinhole_camera_project(
 
 def _timeline(store):
     """A source whose forces and presentation times are not on a uniform clock."""
-    from dataclasses import replace
-
     source = store.get_source("source_with_camera")
     item = source.series[0]
 
@@ -254,6 +254,33 @@ def test_timed_batch_stays_within_registered_video_even_if_force_recording_is_lo
     rows = _batch(client, [0.04, 0.075]).json()
     assert rows[0]["arrows"][0]["magnitude"] == pytest.approx(50.0)
     assert not rows[1]["arrows"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("fps", [30.0, 59.94, 240.0])
+@pytest.mark.parametrize("decimals", [3, 15])
+def test_timed_batch_keeps_the_last_pose_when_its_time_is_rounded(
+    client, overlay_store, fps, decimals
+):
+    # Whole-frame detectors report integer milliseconds. The last pose can then
+    # sit up to half a millisecond past both the last frame and the force record.
+    _timeline(overlay_store)
+    source = overlay_store.get_source("source_with_camera")
+    last = next(n / fps for n in range(5, 99) if round(n / fps, 3) > n / fps)
+    source.frame_times = [0.0, last]
+    source.series = ForceTorqueSeries(
+        frames=tuple(
+            replace(source.series[0], time_s=t) for t in (0.0, last - 0.004, last)
+        )
+    )
+    source.total_frames = 2
+    pose_time = round(last, 3) if decimals == 3 else float(np.nextafter(last, 1e9))
+    row = _batch(client, [0.0, pose_time]).json()[1]
+    assert row["time_s"] == pose_time
+    assert row["arrows"][0]["magnitude"] == pytest.approx(10.0)
+    # A time clearly past the recording stays unsupported.
+    late = _batch(client, [last + 0.001]).json()[0]
+    assert late["arrows"] == []
 
 
 @pytest.mark.unit

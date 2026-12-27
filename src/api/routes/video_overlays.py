@@ -39,6 +39,10 @@ if TYPE_CHECKING:
 
 router = APIRouter(tags=["overlays"])
 
+# Whole-frame detectors report times rounded to 1 ms, so the first or last pose can
+# sit up to half a millisecond outside the frame it came from.
+_POSE_CLOCK_ROUNDING_S = 0.0005 + 1e-9
+
 _KIND_NAME_MAP: dict[str, WrenchKind] = {
     "actuator": WrenchKind.JOINT_ACTUATOR,
     "applied": WrenchKind.JOINT_ACTUATOR,
@@ -197,23 +201,32 @@ def _calibrated_source(
     return source, PinholeProjector(source.camera)
 
 
+def _within_video(t: float, first: float, last: float) -> float | None:
+    """Return the video time to sample for a pose, or None outside the recording."""
+    if not first - _POSE_CLOCK_ROUNDING_S <= t <= last + _POSE_CLOCK_ROUNDING_S:
+        return None
+    return min(max(t, first), last)
+
+
 def _project_at(
     source: VideoOverlaySource,
     t: float,
     style: ForceGlyphStyle,
     projector: PinholeProjector,
-    *,
-    within_video: bool = True,
+    sample_s: float | None,
 ) -> dict[str, Any]:
-    """Project the registered series on the video clock, preserving missing data."""
-    frame = _resolve_force_frame(source, t) if within_video else None
+    """Project the forces at ``sample_s`` and label them with the requested time ``t``.
+
+    ``None`` marks a time outside the recording and gives an empty row.
+    """
+    frame = None if sample_s is None else _resolve_force_frame(source, sample_s)
     glyph_set = (
         build_glyphs(frame, style) if frame is not None else _build_empty_glyphs(t)
     )
 
     cam_size = getattr(projector.camera, "image_size_px", (1920, 1080))
     projected = project_glyphs(glyph_set, projector, image_size_px=cam_size)
-    return projected.to_dict()
+    return {**projected.to_dict(), "time_s": t}
 
 
 @router.post("/overlays/video/{source_id}/timed-glyphs")
@@ -236,7 +249,7 @@ def get_timed_video_glyphs(
     first = _resolve_frame_time(source, 0)
     last = _resolve_frame_time(source, count - 1) if count else float("inf")
     return [
-        _project_at(source, t, style, projector, within_video=first <= t <= last)
+        _project_at(source, t, style, projector, _within_video(t, first, last))
         for t in batch.times_s
     ]
 
@@ -272,4 +285,4 @@ async def get_video_frame_glyphs(
 
     t = _resolve_frame_time(source, n)
     style = _build_request_style(kinds, scale, show_labels)
-    return _project_at(source, t, style, projector)
+    return _project_at(source, t, style, projector, t)

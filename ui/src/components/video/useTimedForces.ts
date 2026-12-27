@@ -4,6 +4,7 @@ import type { ProjectedGlyphSetPayload } from './VideoForceOverlay';
 
 interface ForceReview {
   analysis: { filename: string; pose_data: { timestamp: number }[] } | null;
+  /** Position in `pose_data`. Negative when no pose is close enough to the player time. */
   index: number;
   enabled: boolean;
   scale: number;
@@ -78,6 +79,10 @@ const empty = (message = '') => ({ glyphs: null, message });
 /** Request one bounded preview per analysis and scale. Seeking is a local lookup. */
 export function useTimedForces({ analysis, index, enabled, scale }: ForceReview) {
   const [batch, setBatch] = useState<Batch | null>(null);
+  // A gap between poses hides the overlay but does not withdraw the request. Otherwise
+  // playback over sparse poses would cancel every preview before it was sent.
+  const [requested, setRequested] = useState(enabled);
+  if (index >= 0 && requested !== enabled) setRequested(enabled);
   const request = useMemo(() => {
     if (!analysis?.filename || !analysis.pose_data.length) return null;
     const times = analysis.pose_data.map((p) => p.timestamp);
@@ -95,7 +100,7 @@ export function useTimedForces({ analysis, index, enabled, scale }: ForceReview)
   // Retain a successful response across gaps. A failed batch can still be retried.
   const cached = batch?.key === request && !!batch?.rows;
   useEffect(() => {
-    if (!enabled || !request?.valid || cached) return;
+    if (!requested || !request?.valid || cached) return;
     const controller = new AbortController();
     const { signal } = controller;
     // Coalesce pointer drags on the scale control without delaying frame changes.
@@ -116,9 +121,9 @@ export function useTimedForces({ analysis, index, enabled, scale }: ForceReview)
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [enabled, request, cached]);
+  }, [requested, request, cached]);
 
-  if (!enabled || !request) return empty();
+  if (!requested || !request) return empty();
   if (!request.valid) return empty('Force overlays require increasing pose timestamps.');
   if (batch?.key !== request) return empty('Loading force preview…');
   if (batch.message) return empty(batch.message);

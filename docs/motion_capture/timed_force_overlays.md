@@ -35,4 +35,5 @@ The player fetches one preview per analysis and scale, then looks up rows locall
 Between samples the existing force series can interpolate across a gap of at
 most 100 ms. A time outside the known video span, outside force support or in
 a longer gap has an empty row marked `no_frame_at_time`. No previous arrow is
-held in its place. An unknown source returns 404 and a missing camera returns 409.
+held in its place. Some detectors round pose times to 1 ms, so a pose up to
+0.5 ms outside the video span uses the nearest end. An unknown source returns 404 and a missing camera returns 409.
