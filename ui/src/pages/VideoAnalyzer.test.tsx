@@ -174,6 +174,9 @@ describe('VideoAnalyzer sizing and sync', () => {
       // Trigger loadedmetadata
       fireEvent.loadedMetadata(video);
 
+      const line = [...container.querySelectorAll('button')].find(button => button.textContent === 'Line');
+      expect(line).toBeVisible();
+
       // Check if container or overlay uses 1280 and 720
       const overlaySvg = container.querySelector('[data-testid="video-overlay-container"] svg, [data-testid="pose-overlay"], [data-testid="video-force-overlay"]');
       if (overlaySvg) {
