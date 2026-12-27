@@ -78,6 +78,15 @@ def test_bounded_selection_and_effort_qp() -> None:
     assert (far.rank, far.condition) == (result.rank, result.condition)
 
 
+def test_exact_subset_survives_roundoff_in_full_fit() -> None:
+    result = solve()
+    fit = result.select([0, 1, 0], tolerance=0, penalty=1)
+    assert fit.bounded["shoulder"] == 0
+    assert fit.subset == ("shoulder",)
+    assert fit.torque is not None
+    np.testing.assert_array_equal(fit.torque, [2, 0])
+
+
 def test_repeated_axes_count_as_one_joint_and_zero_columns_have_no_angle() -> None:
     result = solve(
         jacobian=np.diag([1, 1, 0]),
