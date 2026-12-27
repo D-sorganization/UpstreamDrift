@@ -74,6 +74,16 @@ example("player", 200, 7)
 
 ## Choose a Starting Point
 
+- **A lesson from two recordings**. In the combined comparison draft,
+  choose **Try Driver and Iron**, then **Choose Review Tools → Timing**.
+  Check the midpoint from top to impact. Both recordings land on sample
+  436, but the iron takes about 8.66 ms longer to reach that point.
+  Under **Lesson**, include top and both impact estimates in the event
+  sheet. Set **Align At** to **Tour Baseline Impact**. The first impact
+  estimate should be 2.78 ms earlier in the driver and 5.57 ms earlier
+  in the iron. Ask which estimate the player would put on a handout
+  and how they would describe the uncertainty. The two trials use
+  different clubs and cannot establish an equipment effect.
 - **3D playback**. Start with the combined playback draft in the review
   map. Open the 30-frame TRC example supplied with the repository.
   Choose +Y and save the complete span as a local review file. Use
@@ -286,5 +296,8 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 | Weight each reference golfer equally | [event distribution #17712](https://github.com/D-sorganization/UpstreamDrift/pull/17712) |
 | Navigate by signed time | [pin a time ruler #17734](https://github.com/D-sorganization/UpstreamDrift/pull/17734) |
 | Compare three points | [three-marker angle #17738](https://github.com/D-sorganization/UpstreamDrift/pull/17738) |
+| Open two measured example files | [driver and iron #17742](https://github.com/D-sorganization/UpstreamDrift/pull/17742) |
+| Compare progress between events | [phase checkpoints #17740](https://github.com/D-sorganization/UpstreamDrift/pull/17740) |
+| Build a handout from the examples | [combined comparison #17744](https://github.com/D-sorganization/UpstreamDrift/pull/17744) |
 | Print an event comparison | [recorded event sheet #17730](https://github.com/D-sorganization/UpstreamDrift/pull/17730) |
 | Keep the host appearance | [launcher style isolation #17736](https://github.com/D-sorganization/UpstreamDrift/pull/17736) |
