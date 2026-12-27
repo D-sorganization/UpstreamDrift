@@ -294,10 +294,6 @@ coordinate ranges; it does not supply dynamics or grip closure. Reuse the existi
 for bounded TRF. See canonical chapter26 and #11903; do not reintroduce metadata
 placeholders or revive the retired OpenSim IK backend.
 
-## Optical Club Registration
-
-`src/shared/python/motion_matching/cluster_observations.py` validates the two measured marker triangles and fits each with the existing cluster pose solver. Both reports use the same observed clock, shared reference and independent missing-data masks (#17655, #17660).
-
 ## Segmental Spine
 
 Epic #12735. Conventions: [ADR-0055](../../adr/0055-segmental-spine-kinematics-and-loads.md)
@@ -422,10 +418,6 @@ Engine side, MuJoCo first (`src/engines/physics_engines/mujoco/python/`): `grip_
 ## Verification Runs Protocol
 
 `src/shared/python/physics/verification_runs_protocol.py` (Panel `th_2bfb9bb4448c`, tracking #16735, queued runs #16738) defines engine-independent, pure-Python Design by Contract records and acceptance gates for MuJoCo verification Runs 2, 4, and 5: `NoiseFloorLock` (locked before sweep inspection, immutable `MappingProxyType` bounds, `N_rep >= 5`), `Run2TrialRecord` and `validate_run2_acceptance` (orthogonal plane/force-line offsets, finite friction utilization and scales, per-observable effect > `max(0.05*|Q_scale|, noise_floor)`), `Run4TransferRecord` and `validate_run4_acceptance` (<= 1% mechanical closure, damped dissipation strictly above noise floor vs ideal at or below noise floor, metabolic cost excluded from closure), and `Run5PairedRobustnessResult` / `validate_run5_paired_robustness` (>= 2 distinct finite positive cutoffs, signed FSP-normal >= 0.95 gate with `|omega|` context only and never a fallback).
-
-## Optical Grip and Head Comparison
-
-`src/shared/python/motion_matching/cluster_motion.py` (#17655) compares measured head and grip triangles against one shared reference using the existing proper-rotation cluster fit. It returns SI offsets, relative angles and separate fit errors with explicit gaps. See `docs/motion_capture/grip_relative.md`.
 
 ## Flight and Rollout Unit Gate
 
