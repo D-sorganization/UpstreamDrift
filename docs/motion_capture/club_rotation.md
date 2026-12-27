@@ -1,10 +1,10 @@
-# Compare rotation at both ends of the club
+# Compare Rotation at Both Ends of the Club
 
 In a coaching review, a change in the total rate can be easy to see and hard
 to explain. Use this study to find **which component changed** and **whether
 both ends changed together**. It runs locally and uses the source clock.
 
-## Open a trial
+## Open a Trial
 
 From the repository root, install the C3D reader dependencies used by motion
 matching and run the following command with a new output path.
@@ -39,7 +39,7 @@ the report opens at the highest supported head rotation speed with both ends
 available. No impact time is inferred. The pin is a time reference. Changing
 it leaves the fitted orientations and speeds unchanged.
 
-## Evidence and interpretation
+## Evidence and Interpretation
 
 The file reader expects the documented optical cluster labels
 `Marker_3:3:1` through `Marker_3:3:3` on the proximal side and
