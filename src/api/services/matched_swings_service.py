@@ -49,6 +49,7 @@ class MatchedSwingJobError:
     message: str
 
     def to_dict(self) -> dict[str, str]:
+        """Serialize the stable error code and user-facing message."""
         return {"code": self.code, "message": self.message}
 
 
@@ -64,6 +65,7 @@ class RunCapabilities:
     horizon_s: float | None
 
     def to_dict(self) -> dict[str, Any]:
+        """Expose available artifacts and the candidate horizon."""
         return {
             "has_candidate_npz": self.has_candidate_npz,
             "has_video_export": self.has_video_export,
@@ -98,6 +100,7 @@ class PhysicalGate:
     unit: str
 
     def to_dict(self) -> dict[str, Any]:
+        """Preserve the gate verdict, measurement, limit and unit."""
         return {
             "name": self.name,
             "status": self.status,
@@ -126,6 +129,7 @@ class RunSummary:
     gates: list[PhysicalGate] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize a ledger row with its artifact and qualification evidence."""
         return {
             "id": self.id,
             "engine": self.engine,
@@ -161,6 +165,7 @@ class MatchedSwingsService:
 
     @property
     def repo_root(self) -> Path:
+        """Return the directory used to resolve ledger-relative artifacts."""
         return self._repo_root
 
     @precondition(
@@ -473,24 +478,20 @@ class MatchedSwingsService:
             target_markers = data.get("target_markers_m")
             valid_mask = data.get("marker_validity")
 
-            # Parse marker names from manifest if available
-            names: tuple[str, ...] = ()
+            names: list[str] = []
             if "manifest_json" in data:
                 try:
                     manifest = json.loads(str(data["manifest_json"]))
-                    raw_names = manifest.get("marker_names")
-                    if raw_names:
-                        names = tuple(raw_names)
-                except (
-                    json.JSONDecodeError,
-                    KeyError,
-                    TypeError,
-                    ValueError,
-                    UnicodeDecodeError,
+                except (KeyError, TypeError, ValueError):
+                    # Unreadable metadata leaves the positional labels below.
+                    manifest = {}
+                raw_names = (
+                    manifest.get("marker_names") if isinstance(manifest, dict) else None
+                )
+                if isinstance(raw_names, list) and all(
+                    isinstance(label, str) and label.strip() for label in raw_names
                 ):
-                    pass
-            if not names:
-                names = tuple(f"marker_{idx}" for idx in range(model_markers.shape[1]))
+                    names = raw_names
 
             n_markers = model_markers.shape[1]
             joints: list[dict[str, Any]] = []
