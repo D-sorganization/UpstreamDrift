@@ -547,7 +547,8 @@ export function VideoAnalyzerPage() {
         )}
         {videoUrl && (
           <TraceWorkspace
-            key={videoUrl}
+            // Prefixed: a sibling tool in this container is keyed by the same URL.
+            key={'trace:' + videoUrl}
             open={tracing}
             source={videoUrl}
             player={videoRef}
