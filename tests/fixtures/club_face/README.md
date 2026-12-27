@@ -30,3 +30,33 @@ Under `HUMAN_RANGES_DEG` (`src/shared/python/motion_matching/range_of_motion.py`
 2. **A2 Static Grip Offset**: SHOW-A2 (#14551, PR #14644) assigned the lead-hand Euler triple `[-75.3894, -9.7161, 4.5795]` directly to both hands (`L == R`), collapsing the dorsal follower separation to 0.00°. When the kinematic solver maintained closure and club path, it forced the trail wrist into severe unanatomical hyperextension (reaching +130.18°).
 3. **G2 Candidate Resolution**: Option (b15) (#14751, PR #14819) applies an explicit trail alpha of 15.0° (dorsal separation 115.89°), reducing `RWInputY` violation frames from 691 to 420 (-39.2% / -271 frames) and clearing `LWInputY` (216 -> 0 frames). Option (c) is unreachable at address inside current limits (26.7 mm / 5.1° residual; #14795).
 4. **Ranges Preserved**: In accordance with SHOW-A18 acceptance criteria, `HUMAN_RANGES_DEG` is **not widened**.
+
+## Which Grip Does the Closure Report Check?
+
+Run the following pair from the repository root to separate replay
+consistency from a change of model. The default is `--grip fixture`.
+
+```bash
+python3 -m scripts.grip_closure_report --grip fixture --output replay.json
+python3 -m scripts.grip_closure_report --grip current --output comparison.json
+```
+
+The driver trajectory comes from the A2 solve (#14551). Fixture mode
+applies the archived wrist rotations from `neutral_grip_a2.json` to a
+copy of the full-body specification before building each engine. The
+current mode uses today's specification on the same coordinates. The
+7-iron uses its own unchanged specification in both runs. OpenSim builds
+a temporary weld model for the selected geometry. No coordinates are
+projected or refitted.
+
+Each engine row includes `grip_basis`, the input trajectory's
+`fixture_sha256` and the canonical JSON hash `spec_sha256` of the replay
+specification. Check availability and the stated reason before reading
+`max_m`. The current comparison can exceed the 5 mm replay tolerance
+because the trail wrist transform changed after the recording. Read
+`residual_kind` before comparing engines. A `frame_distance` is a direct
+separation. Pinocchio's `weld_log_linear` is the norm of the linear part
+of the weld pose logarithm. It can differ from the direct distance at
+large rotation errors. A small translational gap alone cannot validate wrist posture,
+hand forces or a professional reference. See the range-of-motion
+diagnostic above.
