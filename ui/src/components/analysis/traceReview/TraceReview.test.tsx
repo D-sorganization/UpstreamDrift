@@ -29,7 +29,10 @@ it('compares locally, preserves a gap, re-anchors and removes both clips', async
     expect(screen.getByText('Gap')).toBeVisible();
     fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'top' } });
     expect(screen.getByText('+0.1 rad')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Reference Group' }));
+    expect(screen.getByLabelText('Add One Golfer')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Clear Clips' }));
+    expect(screen.queryByLabelText('Add One Golfer')).toBeNull();
     expect(screen.queryByRole('img', { name: /Turn/ })).toBeNull();
     expect(network).not.toHaveBeenCalled();
   } finally {

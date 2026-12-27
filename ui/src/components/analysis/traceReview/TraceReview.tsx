@@ -352,7 +352,7 @@ export function TraceReview() {
           />
         </div>
         {a && b && <Compare key={revision} a={a} b={b} />}
-        {b && <ReferenceGroup key={revision} player={b} />}
+        {b && <ReferenceGroup key={`group-${revision}`} player={b} />}
         <Button
           variant="secondary"
           onClick={() => {
