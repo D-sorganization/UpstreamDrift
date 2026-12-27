@@ -164,6 +164,7 @@ describe('VideoAnalyzer sizing and sync', () => {
     try {
       fireEvent.change(fileInput, { target: { files: [file] } });
 
+      expect(container.textContent).toContain('Detail Lens');
       const video = container.querySelector('video') as HTMLVideoElement;
       expect(video).toBeDefined();
 
