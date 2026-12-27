@@ -34,6 +34,19 @@ on the right for a right-hander and on the left for a left-hander. Down
 the Line looks toward the target from behind the ball. Left-Handed turns
 only the Face-On picture. It never changes a measurement.
 
+## Track a Marker Across Both Views
+
+Enable **Joint Guides** to draw crosshairs through the focus joint and
+a scale bar spanning one grid interval in each projection. Pin a sample
+and move to a second pose. The green line joins the pinned marker to its
+displayed position. It shows projected displacement. The path between
+samples may curve.
+
+During smooth playback that line can end at an estimated position.
+Pause to check against the recorded changes below the panels. Switch
+handedness and check that the horizontal guide displacement reverses
+only in Face-On. Clearing the pin leaves the crosshairs in place.
+
 ## Check the Signs
 
 For Z-up coordinates and a zero-degree target, a point moving from
