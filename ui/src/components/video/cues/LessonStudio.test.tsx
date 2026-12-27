@@ -168,3 +168,30 @@ it('marks the selected interval on the full video clock while editing', async ()
   expect(strip.children).toHaveLength(2);
   await waitFor(() => expect(screen.getByLabelText('Load lesson')).toBeEnabled());
 });
+
+it('stays open when the lesson file picker is dismissed and closes on its own cancel', async () => {
+  const { props } = studio();
+  await waitFor(() => expect(screen.getByLabelText('Load lesson')).toBeEnabled());
+  fireEvent(screen.getByLabelText('Load lesson'), new Event('cancel', { bubbles: true }));
+  expect(props.close).not.toHaveBeenCalled();
+  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+  expect(props.close).toHaveBeenCalledTimes(1);
+});
+
+it('mounts outside the controls panel, which is hidden across the layout breakpoint', async () => {
+  const { LessonControl } = await import('./LessonControl');
+  render(
+    <aside>
+      <LessonControl
+        source="blob:test"
+        file={file}
+        player={{ current: null }}
+        onApply={vi.fn()}
+        notebook={{ lesson: { cues: [], index: 0 }, update: vi.fn() }}
+      />
+    </aside>,
+  );
+  click('Lesson cues');
+  expect(screen.getByRole('dialog').closest('aside')).toBeNull();
+  await waitFor(() => expect(screen.getByLabelText('Load lesson')).toBeInTheDocument());
+});

@@ -1,4 +1,5 @@
 import { useEffect, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
@@ -209,11 +210,15 @@ function Editor({
     onApply(clock.player.current!.currentTime);
     close();
   }
-  return (
+  // The page hides whichever controls panel is not in use at this width. Keep the dialog outside.
+  return createPortal(
     <dialog
       ref={nativeDialogRef}
       aria-label="Lesson cues"
-      onCancel={close}
+      onCancel={(e) => {
+        // Dismissing the file picker also bubbles a cancel event from its input.
+        if (e.target === e.currentTarget) close();
+      }}
       className="m-auto max-h-[96dvh] w-[min(96vw,72rem)] overflow-y-auto rounded-xl border border-token-border bg-surface p-3 text-token-text backdrop:bg-black/80 sm:p-5"
     >
       <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -311,7 +316,8 @@ function Editor({
           />
         </div>
       </div>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }
 
