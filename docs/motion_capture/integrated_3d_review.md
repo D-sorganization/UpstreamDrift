@@ -1,0 +1,48 @@
+# Review a Swing Across Four Displays
+
+The integration draft combines the camera views, paired projections,
+segment arcs and local reference comparison. Try the following sequence
+on a clip with at least one moving parent and child.
+
+1. In **Motion Capture**, open **Review Local 3D Clip**. On a small screen
+   open **Capture Controls** first. Save two [camera views](camera_views.md).
+   Recall them at one paused frame. Check the table for the same values.
+2. Set a short range around the action and choose **Repeat**, **0.1×**,
+   **Smooth Motion** and **Segment Arcs**. Compare the shape of a rotating
+   link with the [linear alternative](segment_arcs.md).
+3. Select [Paired Views](paired_views.md). Adjust the target direction
+   manually and pin a recorded sample. The two drawings share the orbit
+   view's display pose. The dashed pose and the displacement readout use
+   recorded data. Switching panels clears panel-specific pins or saved
+   cameras when that panel closes.
+4. Load a [second local recording](event_comparison.md). Mark comparable
+   events, ideally with independent contact evidence. Verify the offset
+   at the nearest recorded reference frame. Continue beyond the reference
+   duration and check that its reading disappears.
+
+## Reproducible Geometry Check
+
+The following synthetic clip contains a single unit link. It is a test
+of geometry, unrelated to any player's performance.
+
+```json
+{
+  "schema_version": "kinematics-3d/1",
+  "frame_rate_hz": 2,
+  "up_axis": "z",
+  "joints": [
+    { "name": "Grip", "parent": null },
+    { "name": "Tip", "parent": "Grip" }
+  ],
+  "frames": [
+    [[0, 0, 0], [1, 0, 0]],
+    [[0, 0, 0], [0, 0, 1]]
+  ]
+}
+```
+
+With a zero-degree target, pin frame 1 and focus on Tip. The face-on
+arc maintains the radius while the straight line cuts across it. At
+frame 2 the along-target change is −1 m and the upward change is +1 m.
+Reduced motion skips estimated frames entirely. The paired grid keeps
+the recorded bounds, so a wide estimated arc can leave the visible area.

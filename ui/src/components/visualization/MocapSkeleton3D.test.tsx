@@ -54,6 +54,13 @@ describe('MocapSkeleton3D', () => {
     expect(screen.getByTestId('grid-mock')).toBeInTheDocument();
   });
 
+  it('uses demand rendering for replay and preserves live capture defaults', () => {
+    const { rerender } = render(<MocapSkeleton3D joints={SAMPLE_JOINTS} />);
+    expect(screen.getByTestId('canvas-mock')).toHaveAttribute('frameloop', 'always');
+    rerender(<MocapSkeleton3D joints={SAMPLE_JOINTS} onOrbitReady={vi.fn()} />);
+    expect(screen.getByTestId('canvas-mock')).toHaveAttribute('frameloop', 'demand');
+  });
+
   it('renders one sphere mesh per joint', () => {
     const { container } = render(<MocapSkeleton3D joints={SAMPLE_JOINTS} />);
 

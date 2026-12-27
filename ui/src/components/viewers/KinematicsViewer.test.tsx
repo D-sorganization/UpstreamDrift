@@ -214,3 +214,53 @@ it("labels estimated poses separately from exact frames and exposes interval dur
   press("Pause");
   expectFrame(1);
 });
+
+it("keeps segment arcs optional and draws estimates without changing the table", async () => {
+  const clip = { ...CLIP, frames: [[ORIGIN, [1, 0, 0]], [ORIGIN, [0, 1, 0]]] };
+  const view = render(<KinematicsViewer document={clip} />);
+  await screen.findByTestId("scene");
+  vi.useFakeTimers();
+  expect(screen.queryByLabelText("Segment Arcs")).toBeNull();
+  toggle("Smooth Motion");
+  toggle("Segment Arcs");
+  press("Play");
+  act(() => vi.advanceTimersByTime(52));
+  const [base, head] = drawn.mock.lastCall![0];
+  expect(head.position[1]).toBeGreaterThan(0.5);
+  expect(Math.hypot(...head.position.map((n: number, i: number) => n - base.position[i]))).toBeCloseTo(0.95, 9);
+  expect(row("Head 1.000 0.000 0.000")).toBeVisible();
+  press("Pause");
+  expect(screen.getByRole("img", { name: "3D Skeleton: Frame 1 of 2" })).toBeVisible();
+  view.rerender(<KinematicsViewer document={CLIP} />);
+  toggle("Smooth Motion");
+  expect(screen.getByLabelText("Segment Arcs")).not.toBeChecked();
+});
+
+it("shows one arc in both views while the pin still reads the preceding sample", async () => {
+  const clip = { ...CLIP, up_axis: "z", frames: [[ORIGIN, [1, 0, 0]], [ORIGIN, [0, 0, 1]]] };
+  const { container } = render(<KinematicsViewer document={clip} />);
+  await screen.findByTestId("scene");
+  vi.useFakeTimers();
+  toggle("Smooth Motion");
+  toggle("Segment Arcs");
+  press("Play");
+  act(() => vi.advanceTimersByTime(48));
+  const [base, head] = drawn.mock.lastCall![0];
+  const dx = (head.position[0] - base.position[0]) / 0.95;
+  const dy = (head.position[1] - base.position[1]) / 0.95;
+  expect(Math.hypot(dx, dy)).toBeCloseTo(1, 10);
+  expect(dx).toBeGreaterThan(0);
+  expect(dy).toBeGreaterThan(0);
+  press("Paired Views");
+  fireEvent.change(screen.getByLabelText("Focus Joint"), { target: { value: "1" } });
+  press("Pin Frame");
+  const focus = container.querySelector('circle[r="7"]');
+  expect((Number(focus?.getAttribute("cx")) - 68) / 264).toBeCloseTo(dx, 10);
+  expect((292 - Number(focus?.getAttribute("cy"))) / 264).toBeCloseTo(dy, 10);
+  expect(screen.getAllByText("0.000 m")).toHaveLength(3);
+  expect(screen.getByText(/Segment arcs/)).toBeVisible();
+  press("Pause");
+  press("Next Frame");
+  expect(screen.getByText("+1.000 m")).toBeVisible();
+  expect(screen.getByText("−1.000 m")).toBeVisible();
+});
