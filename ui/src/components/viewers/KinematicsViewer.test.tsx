@@ -214,3 +214,48 @@ it("labels estimated poses separately from exact frames and exposes interval dur
   press("Pause");
   expectFrame(1);
 });
+
+function chooseDirection(value: string) {
+  fireEvent.change(screen.getByRole("combobox", { name: "Playback Direction" }), {
+    target: { value },
+  });
+}
+
+it("starts reverse at the marked end and stops on the marked start", async () => {
+  const view = await show();
+  slide(2);
+  press("Set Start");
+  chooseDirection("Reverse");
+  press("Play");
+  expectFrame(3, 60);
+  expectFrame(2, 90);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+  press("Next Frame");
+  expectFrame(3);
+  view.rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  expect(screen.getByLabelText("Playback Direction")).toHaveValue("Forward");
+  expectFrame(1);
+});
+
+it("preserves the return direction across a pause and speed change", async () => {
+  await show();
+  chooseDirection("Out and Back");
+  press("Play");
+  expectFrame(3, 225);
+  expectFrame(2, 100);
+  press("Pause");
+  expectFrame(2, 100);
+  press("Play");
+  fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "0.5" } });
+  expectFrame(2, 125);
+  expectFrame(1, 125);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+});
+
+it("keeps reduced motion on manual steps", async () => {
+  matchMedia("prefers-reduced-motion: reduce");
+  await show();
+  expect(screen.queryByLabelText("Playback Direction")).toBeNull();
+  press("Next Frame");
+  expectFrame(2, 500);
+});

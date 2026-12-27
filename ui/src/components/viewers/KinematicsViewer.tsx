@@ -6,7 +6,7 @@
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { useFrameReview } from "./useFrameReview";
-import { scenePoints } from "./playback";
+import { DIRECTIONS, scenePoints } from "./playback";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
@@ -151,6 +151,13 @@ function ReviewControls({ review, reduced, rate }: {
           <Button variant="secondary" onClick={() => step(1)}>
             Next Frame
           </Button>
+          <label className="flex max-w-full flex-wrap items-center gap-2">
+            Playback Direction
+            <Select value={review.direction} className="min-w-0"
+              onChange={(event) => adjust({ direction: DIRECTIONS[event.currentTarget.selectedIndex] })}>
+              {DIRECTIONS.map((direction) => <option key={direction}>{direction}</option>)}
+            </Select>
+          </label>
           <label className="flex items-center gap-2">
             Speed
             <Select value={speed}
