@@ -38,7 +38,7 @@ export function DirectionPlot({ view, travel, normal }: Props) {
       <figcaption className="text-center font-medium">{plan ? 'Overhead' : 'Elevation'}</figcaption>
       <svg
         viewBox="-104 -104 208 208"
-        className="block w-full"
+        className="mx-auto block w-full max-w-44"
         role="img"
         aria-label={plan ? 'Overhead directions' : 'Elevation angles'}
       >
