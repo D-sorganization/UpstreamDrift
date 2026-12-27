@@ -25,6 +25,8 @@ from mujoco_humanoid_golf.counterfactuals import (
     mujoco_paired_centered_sensitivity,
 )
 
+pytestmark = pytest.mark.unit
+
 PENDULUM_XML = """
 <mujoco>
   <option gravity="0 0 -9.80665" timestep="0.002"/>
