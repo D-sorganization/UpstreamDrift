@@ -1,0 +1,173 @@
+"""Base StreamWorker must execute provider tool calls (#17529)."""
+
+from __future__ import annotations
+
+import sys
+import types
+
+import pytest
+
+try:
+    import PyQt6.QtCore  # noqa: F401
+except (ImportError, OSError) as _exc:
+    pytest.skip(f"PyQt6 not loadable: {_exc}", allow_module_level=True)
+
+from src.shared.python.ai.gui.assistant_widgets import StreamWorker
+from src.shared.python.ai.types import (
+    AgentChunk,
+    ConversationContext,
+    ToolCall,
+    ToolResult,
+)
+
+pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+
+
+@pytest.fixture
+def qapp():  # noqa: ANN202
+    from PyQt6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication(sys.argv[:1])
+
+
+def _delta(arguments_fragment: str) -> dict:
+    return {
+        "tool_calls": [
+            {
+                "index": 0,
+                "id": "call-1",
+                "function": {
+                    "name": "sidekick.action.subtab.focus",
+                    "arguments": arguments_fragment,
+                },
+            }
+        ]
+    }
+
+
+class _FakeAdapter:
+    def __init__(self) -> None:
+        self.calls = 0
+        self.contexts_at_call: list[list[tuple[str, str, str | None]]] = []
+
+    def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+        self.calls += 1
+        self.contexts_at_call.append(
+            [(m.role, m.content, m.tool_call_id) for m in context.messages]
+        )
+        if message:
+            yield AgentChunk(
+                content="", tool_call_delta=_delta('{"tab_id": "works'), index=0
+            )
+            yield AgentChunk(content="", tool_call_delta=_delta('pace"}'), index=1)
+        else:
+            yield AgentChunk(content="Focused the workspace tab.", index=0)
+
+
+def test_base_stream_worker_tool_call_delta_round_trip(qapp) -> None:
+    adapter = _FakeAdapter()
+    context = ConversationContext()
+    seen: list[ToolCall] = []
+
+    def executor(call: ToolCall) -> ToolResult:
+        seen.append(call)
+        return ToolResult(
+            tool_call_id=call.id,
+            success=True,
+            result={"focused": call.arguments.get("tab_id")},
+        )
+
+    worker = StreamWorker(
+        adapter, "focus workspace", context, [], tool_executor=executor
+    )
+    emitted: list[str] = []
+    worker.chunk_received.connect(emitted.append)
+    worker.run()
+
+    assert adapter.calls == 2
+    assert [c.name for c in seen] == ["sidekick.action.subtab.focus"]
+    assert seen[0].arguments == {"tab_id": "workspace"}
+    tool_msgs = [x for x in adapter.contexts_at_call[1] if x[0] == "tool"]
+    assert tool_msgs and tool_msgs[0][2] == "call-1"
+    assert "workspace" in tool_msgs[0][1]
+    roles = [x[0] for x in adapter.contexts_at_call[1]]
+    assert roles.index("assistant") < roles.index("tool")
+    assert emitted == ["Focused the workspace tab."]
+
+
+def test_base_stream_worker_direct_tool_calls(qapp) -> None:
+    class Adapter:
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            if message:
+                call = ToolCall("d1", "sidekick.action.x", {"v": 1})
+                yield types.SimpleNamespace(
+                    content="", tool_calls=[call], tool_call_delta=None
+                )
+            else:
+                yield AgentChunk(content="done", index=0)
+
+    context = ConversationContext()
+    worker = StreamWorker(
+        Adapter(),
+        "hi",
+        context,
+        [],
+        tool_executor=lambda c: ToolResult(c.id, True, result="ok"),
+    )
+    emitted: list[str] = []
+    worker.chunk_received.connect(emitted.append)
+    worker.run()
+    assert emitted == ["done"]
+    assert (
+        context.messages[-1].role == "tool"
+        and context.messages[-1].tool_call_id == "d1"
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_rounds", [True, 0, -1, 1.5, float("nan"), float("inf"), "5", None]
+)
+def test_max_tool_rounds_validation(qapp, bad_rounds) -> None:  # noqa: ANN001
+    with pytest.raises((TypeError, ValueError)):
+        StreamWorker(
+            _FakeAdapter(),
+            "hi",
+            ConversationContext(),
+            [],
+            tool_executor=lambda c: None,
+            max_tool_rounds=bad_rounds,
+        )
+
+
+def test_tool_executor_must_be_callable(qapp) -> None:
+    with pytest.raises(TypeError):
+        StreamWorker(
+            _FakeAdapter(), "hi", ConversationContext(), [], tool_executor="nope"
+        )  # type: ignore[arg-type]
+
+
+def test_bounded_rounds(qapp) -> None:
+    class Always:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            self.calls += 1
+            yield AgentChunk(
+                content="", tool_call_delta=_delta('{"tab_id":"workspace"}'), index=0
+            )
+
+    adapter = Always()
+    worker = StreamWorker(
+        adapter,
+        "hi",
+        ConversationContext(),
+        [],
+        tool_executor=lambda c: ToolResult(c.id, True, result="ok"),
+        max_tool_rounds=2,
+    )
+    errors: list[str] = []
+    worker.error.connect(errors.append)
+    worker.run()
+    assert adapter.calls == 2
+    assert errors and "limit" in errors[0].lower()
