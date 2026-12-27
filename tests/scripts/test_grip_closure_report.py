@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 
+import numpy as np
 import pytest
 
 from scripts import grip_closure_report as report
 from scripts.set_spec_grip_rotation import read_totals
+from src.shared.python.grip_contact.swing_input import load_coordinate_swing
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
@@ -80,3 +83,42 @@ def test_cli_reports_both_bases_and_retains_engine_unavailability(tmp_path):
         fixture["iron7"]["mujoco"]["spec_sha256"]
         == current["iron7"]["mujoco"]["spec_sha256"]
     )
+
+
+def test_replay_grip_is_the_one_recorded_beside_the_fixture():
+    """The fixture's own model, not only the receipt, names the wrist totals."""
+    path = report.FIXTURES / "spec_driver.json"
+    provenance = json.loads((report.FIXTURES / "provenance.json").read_bytes())
+    assert (
+        hashlib.sha256(path.read_bytes()).hexdigest()
+        == (provenance["clubs"]["driver"]["spec_sha256"])
+    )
+    recorded = json.loads(path.read_bytes())["subject"]["grip_rotation_deg"]
+    replayed = report.replay_spec("driver", "fixture")["subject"]["grip_rotation_deg"]
+    assert replayed == recorded
+
+
+def test_replay_matches_the_unmigrated_swing_on_its_own_model():
+    """The mirrored-arm swing on the replay grip equals the original solve.
+
+    ``swing_q_driver_native.npz`` predates the right-arm migration (#14746) and
+    belongs to ``spec_driver.json``. Both pairs must give the same residual at
+    every frame, so the replay grip is the solved one and not merely a close one.
+    """
+    pytest.importorskip("mujoco")
+    recorded = json.loads((report.FIXTURES / "spec_driver.json").read_bytes())
+    residuals = []
+    for spec, name in (
+        (recorded, "swing_q_driver_native.npz"),
+        (report.replay_spec("driver", "fixture"), "swing_q_driver.npz"),
+    ):
+        swing = load_coordinate_swing(
+            report.FIXTURES / name,
+            report.FIXTURES / "address_poses.json",
+            "driver",
+            spec["coordinate_order"],
+        )
+        residual = report._plant_series("mujoco", spec, swing.q).residual_m
+        assert residual is not None and residual.size == 908
+        residuals.append(residual)
+    np.testing.assert_allclose(residuals[1], residuals[0], rtol=0.0, atol=1e-9)

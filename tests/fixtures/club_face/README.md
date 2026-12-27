@@ -49,6 +49,11 @@ current mode uses today's specification on the same coordinates. The
 a temporary weld model for the selected geometry. No coordinates are
 projected or refitted.
 
+The committed `generated/full_body_anthro_driver.osim` is not used here. Its
+trail hand weld still holds the A2 rotation, although its receipt records the
+hash of today's driver specification. Treat it as an A2 model until it is
+exported again.
+
 Each engine row includes `grip_basis`, the input trajectory's
 `fixture_sha256` and the canonical JSON hash `spec_sha256` of the replay
 specification. Check availability and the stated reason before reading
