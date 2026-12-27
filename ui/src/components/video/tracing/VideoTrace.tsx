@@ -1,3 +1,4 @@
+import { UsePosition } from '../UsePosition';
 import { useState, type RefObject } from 'react';
 import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { Button } from '@/components/ui/Button';
@@ -255,6 +256,14 @@ export function VideoTrace({
             )}
           </div>
           <Playback state={state} />
+          <UsePosition
+            player={player}
+            source={source}
+            read={state.pausedSeconds}
+            disabled={disabled}
+            label="Use this position"
+            close={finish}
+          />
           {error && <p role="alert">{error}</p>}
         </div>
         <div className="min-w-0 space-y-3">

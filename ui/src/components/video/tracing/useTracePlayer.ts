@@ -134,13 +134,18 @@ export function useTracePlayer(player: RefObject<HTMLVideoElement | null>, initi
         setMs(Math.floor(el.currentTime * 1000));
     },
   };
-  function pausedTime() {
+  function pausedSeconds() {
     const el = video.current;
-    if (!el || el.seeking || !el.paused || el.readyState < 2) return null;
-    return Math.round(el.currentTime * 1000);
+    if (!el || el.error || el.seeking || !el.paused || el.readyState < 2) return null;
+    return el.currentTime;
+  }
+  function pausedTime() {
+    const seconds = pausedSeconds();
+    return seconds === null ? null : Math.round(seconds * 1000);
   }
   return {
     bind,
+    pausedSeconds,
     pausedTime,
     events,
     draft,

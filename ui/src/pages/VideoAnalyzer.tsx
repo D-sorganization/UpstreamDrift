@@ -1,4 +1,3 @@
-import { Button } from '@/components/ui/Button';
 import { VideoReviewDialog } from '@/components/video/VideoReviewDialog';
 import { useLocalVideo } from '@/components/video/useLocalVideo';
 import { KeypointOverlay } from '@/components/visualization/KeypointOverlay';
@@ -10,7 +9,6 @@ import { KeypointOverlay } from '@/components/visualization/KeypointOverlay';
  *
  * See issue #1206
  */
-import { Button as PositionButton } from '@/components/ui/Button';
 import { PositionStudio } from '@/components/video/positions/PositionStudio';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
@@ -22,10 +20,10 @@ import {
 } from '@/components/video/VideoForceOverlay';
 import { launcherFetch } from '../api/launcherFetch';
 
-import { TraceButton, TraceWorkspace } from '@/components/video/tracing/VideoTrace';
+import { ReviewTools, type Review } from '@/components/video/ReviewTools';
+import { TraceWorkspace } from '@/components/video/tracing/VideoTrace';
 
 import { useLesson } from '@/components/video/cues/useLesson';
-import { LessonControl } from '@/components/video/cues/LessonControl';
 
 /** Video analysis result from the API. See issue #1206 */
 export interface VideoAnalysisResult {
@@ -53,7 +51,6 @@ export interface TaskStatus {
   result?: Record<string, unknown>;
   error?: string;
 }
-import { VideoLens } from '@/components/video/lens/VideoLens';
 
 /**
  * PoseOverlay - Renders joint keypoints over the video frame.
@@ -143,12 +140,11 @@ function findFrameIndex(
 export function VideoAnalyzerPage() {
   const [file, setFile] = useState<File | null>(null);
   const [videoUrl, chooseVideo] = useLocalVideo();
-  const [reviewing, setReviewing] = useState(false);
+  const [review, setReview] = useState<Review | null>(null);
   const [analysis, setAnalysis] = useState<VideoAnalysisResult | null>(null);
   const [currentFrameIdx, setCurrentFrameIdx] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tracing, setTracing] = useState(false);
   const [estimatorType, setEstimatorType] = useState('mediapipe');
   const lesson = useLesson(file);
   const [minConfidence, setMinConfidence] = useState(0.5);
@@ -161,7 +157,6 @@ export function VideoAnalyzerPage() {
     height: 480,
   });
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [positionsOpen, setPositionsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Handle video metadata loading (resolves actual video resolution)
@@ -249,7 +244,7 @@ export function VideoAnalyzerPage() {
       const selected = e.target.files?.[0];
       if (selected) {
         setFile(selected);
-        setReviewing(false);
+        setReview(null);
         chooseVideo(selected);
         setAnalysis(null);
         setCurrentFrameIdx(0);
@@ -355,43 +350,22 @@ export function VideoAnalyzerPage() {
               Size: {(file.size / 1024 / 1024).toFixed(1)} MB
             </div>
           )}
-          {videoUrl && (
-            <TraceButton open={() => setTracing(true)} />
+          {videoUrl && file && (
+            <ReviewTools
+              source={videoUrl}
+              player={videoRef}
+              file={file}
+              notebook={lesson}
+              open={setReview}
+            />
           )}
         </div>
 
-        {videoUrl && (
-          <div className="px-4 pt-3">
-            <Button className="w-full" onClick={() => {
-              videoRef.current?.pause();
-              setReviewing(true);
-            }}>Compare Videos</Button>
-          </div>
-        )}
-
         {/* Analysis Settings */}
         <div className="p-4 border-b border-gray-700 space-y-3">
-          {videoUrl && (
-            <PositionButton size="sm" variant="secondary" aria-haspopup="dialog" className="w-full"
-              onClick={() => setPositionsOpen(true)}>
-              Compare positions
-            </PositionButton>
-          )}
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
             Settings
           </h3>
-          {videoUrl && file && (
-            <LessonControl
-              key={videoUrl}
-              notebook={lesson}
-              source={videoUrl}
-              file={file}
-              player={videoRef}
-              onApply={(time) => {
-                if (videoRef.current) videoRef.current.currentTime = time;
-              }}
-            />
-          )}
 
           <div>
             <label className="text-xs text-gray-400 block mb-1">
@@ -520,8 +494,6 @@ export function VideoAnalyzerPage() {
           </div>
         )}
 
-        {videoUrl && <VideoLens source={videoUrl} player={videoRef} />}
-
         {/* Error */}
         {error && (
           <div className="mx-4 mb-4 text-xs text-red-400 bg-red-900/20 p-2 rounded">
@@ -589,12 +561,11 @@ export function VideoAnalyzerPage() {
         )}
         {videoUrl && (
           <TraceWorkspace
-            // Prefixed: a sibling tool in this container is keyed by the same URL.
             key={'trace:' + videoUrl}
-            open={tracing}
+            open={review === 'trace'}
             source={videoUrl}
             player={videoRef}
-            close={() => setTracing(false)}
+            close={() => setReview(null)}
           />
         )}
     </div>
@@ -691,16 +662,6 @@ export function VideoAnalyzerPage() {
       : undefined;
 
   return (
-    <>
-      {videoUrl && (
-        <PositionStudio
-          key={videoUrl}
-          open={positionsOpen}
-          source={videoUrl}
-          player={videoRef}
-          close={() => setPositionsOpen(false)}
-        />
-      )}
     <ToolShell
       workspaceId="capture_analyze"
       toolId="video_analyzer"
@@ -720,10 +681,18 @@ export function VideoAnalyzerPage() {
       }}
     >
       {mainContent}
-      {reviewing && videoUrl && (
-        <VideoReviewDialog primary={videoUrl} close={() => setReviewing(false)} />
+      {review === 'pair' && videoUrl && (
+        <VideoReviewDialog primary={videoUrl} close={() => setReview(null)} />
+      )}
+      {videoUrl && (
+        <PositionStudio
+          key={videoUrl}
+          open={review === 'positions'}
+          source={videoUrl}
+          player={videoRef}
+          close={() => setReview(null)}
+        />
       )}
     </ToolShell>
-    </>
   );
 }
