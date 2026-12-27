@@ -25,3 +25,27 @@ it("ties confirmation to this pair and removes stale readings on replacement", a
   view.rerender(<EvidencePanel selected={selected} visible={[{ ...other }, selected]} />);
   expect(screen.queryByText("−3.00 mm")).toBeNull();
 });
+
+it("lists values without bars for unlike receipts and shows each note once", async () => {
+  const user = userEvent.setup();
+  const iron = { ...other, capture: "iron", reason: "Same words", qualification_note: "Same words" };
+  const { container } = render(<EvidencePanel selected={{ ...selected, reason: null }} visible={[iron, selected]} />);
+  await user.click(screen.getByRole("button", { name: "Compare Receipts" }));
+  await user.selectOptions(screen.getByLabelText("Reference Run"), "one");
+  expect(screen.getByText("10.00 mm")).toBeVisible();
+  expect(container.querySelector('[style*="width"]')).toBeNull();
+  expect(screen.getAllByText("Same words")).toHaveLength(1);
+  expect([...container.querySelectorAll("p")].filter((p) => !p.textContent?.trim())).toEqual([]);
+});
+
+it("names the profile in the check when neither receipt reports one", async () => {
+  const user = userEvent.setup();
+  const bare = (run: typeof selected) =>
+    ({ ...run, capabilities: { ...run.capabilities, candidate_profile: null } });
+  const pair = [bare({ ...selected, ...other }), bare(selected)];
+  render(<EvidencePanel selected={pair[1]} visible={pair} />);
+  await user.click(screen.getByRole("button", { name: "Compare Receipts" }));
+  await user.selectOptions(screen.getByLabelText("Reference Run"), "one");
+  await user.click(screen.getByRole("checkbox", { name: /same recording, model profile, clock/ }));
+  expect(screen.getByText("−3.00 mm")).toBeVisible();
+});

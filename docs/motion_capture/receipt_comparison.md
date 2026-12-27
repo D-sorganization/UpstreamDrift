@@ -23,12 +23,20 @@ raw file to this run. A similar name, duration or identifier is insufficient.
 The four marker errors share a scale from zero to the largest displayed
 marker error. Pelvis yaw has its own degree scale. Missing, negative and
 nonfinite errors show as missing. The ledger can map several metrics
-into one field, especially for club error. Check the original definition.
+into one field. Club may come from a marker set, a cluster or the final
+clubhead error. A yaw entry may be one difference instead of an RMSE.
+Check the original definition.
 
 When the lane, capture label, profile and positive horizon agree, confirm
 the source and measurement checks to see B minus A. For example, a drop
 from 10 to 7 mm reads −3 mm. It says nothing about whether the player
 improved. The original verdicts and qualification notes still apply.
+
+When any of them differ, the bars and differences are withheld and only
+the reported values are listed. None of the receipts committed by
+December 27, 2026 names a profile. If neither side has one, the check also
+asks you to confirm the same model profile. If only one side has one, the
+pair stays withheld.
 
 Changing the selected run, replacing the ledger or filtering the reference
 out of the list clears that comparison. A new pair needs its own check.
