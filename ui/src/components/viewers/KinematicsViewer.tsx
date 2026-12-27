@@ -9,6 +9,7 @@ import { MarkerLinks } from "./markerLinks/MarkerLinks";
 import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
 import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
 import { DIRECTIONS } from "./playback";
+import { TimeRuler } from "./timeRuler/TimeRuler";
 import { useFrameReview } from "./useFrameReview";
 import { PathPlane } from "./pathPlane/Panel";
 import { useDisplayPose, type DisplayPose } from "./useDisplayPose";
@@ -273,30 +274,32 @@ function Motion({ data }: { data: KinematicsDocument }) {
           <PairedView links={links} data={data} frame={frame} position={position} display={display} />
         </ErrorBoundary>
       } />
-      <div className="mt-3 flex items-center gap-3">
-        <Button
-          onClick={press}
-          disabled={!last}
-          className="min-w-20"
-        >
-          {reduced ? "Next Frame" : playing ? "Pause" : "Play"}
-        </Button>
-        <input
-          type="range"
-          aria-label="Frame"
-          aria-valuetext={status}
-          min={start}
-          max={end}
-          value={frame}
-          onChange={(event) => setView({ data, frame: +event.target.value })}
-          className="sidekick-focus-ring min-h-11 min-w-0 flex-1 accent-(--sidekick-color-focus)"
-        />
-        <p className="w-28 text-right tabular-nums">{status}</p>
-      </div>
-      <EventComparison data={data} frame={frame} />
+      <TimeRuler data={data} start={start} end={end} frame={frame} seek={review.seek}>
+        <div className="mt-3 flex items-center gap-3">
+          <Button
+            onClick={press}
+            disabled={!last}
+            className="min-w-20"
+          >
+            {reduced ? "Next Frame" : playing ? "Pause" : "Play"}
+          </Button>
+          <input
+            type="range"
+            aria-label="Frame"
+            aria-valuetext={status}
+            min={start}
+            max={end}
+            value={frame}
+            onChange={(event) => setView({ data, frame: +event.target.value })}
+            className="sidekick-focus-ring min-h-11 min-w-0 flex-1 accent-(--sidekick-color-focus)"
+          />
+          <p className="w-28 text-right tabular-nums">{status}</p>
+        </div>
+      </TimeRuler>
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
       {data.joints.length > 1 && <MarkerLinks editor={editor} />}
       {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
+      <EventComparison data={data} frame={frame} />
       <PositionSheet drawing={drawing} data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
       {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
     </section>
