@@ -1,4 +1,5 @@
 /** Scientific values and conversions are supplied by the shared Python service. */
+import { TraceReview } from './traceReview/TraceReview';
 import { useRef, useState } from 'react';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiFetch } from '@/api/fetch';
@@ -56,6 +57,7 @@ export function BiomechanicsExplorer() {
 
   return <section className="space-y-3 p-3" aria-label="Biomechanics Explorer">
     <h3 className="font-semibold">Biomechanics Explorer</h3>
+    <TraceReview />
     <p className="text-sm text-gray-400">Compare joint conventions, segment motion, golf metrics and centers of mass. Missing samples remain gaps. Each unit has its own plot.</p>
     <div className="flex flex-wrap gap-3">
       <label>Import Model Binding<input aria-label="Import Model Binding JSON" type="file" accept=".json,application/json" disabled={busy} onChange={(event) => {

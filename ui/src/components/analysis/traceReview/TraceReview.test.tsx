@@ -1,0 +1,99 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { BiomechanicsExplorer } from '../BiomechanicsExplorer';
+
+const load = (label: string, values: (number | null)[], offset = 0, unit = 'rad') => {
+  const payload = {
+    times: [0, 0.1, 0.2, 0.3].map((t) => t + offset),
+    provenance: { source: label, world_frame: 'Z up', convention: 'SI', calibration_id: 'test' },
+    events: { impact: 2, top: 0 },
+    channels: {
+      turn: { unit, frame: 'lab', definition: 'Trunk turn', values, label: 'Turn' },
+    },
+  };
+  const file = new File([JSON.stringify(payload)], 'swing.json');
+  fireEvent.change(screen.getByLabelText(label), { target: { files: [file] } });
+};
+
+it('compares locally, preserves a gap, re-anchors and removes both clips', async () => {
+  const network = vi.spyOn(globalThis, 'fetch');
+  try {
+    render(<BiomechanicsExplorer />);
+    fireEvent.click(screen.getByText('Compare Two Swings'));
+    load('Reference Clip', [0, null, 0.25, 0.3]);
+    load('Player Clip', [0.1, 0.2, 0.75, 0.8], 7);
+    expect(await screen.findByText('+0.5 rad')).toBeVisible();
+    const plot = screen.getByRole('img', { name: /Turn/ });
+    expect(plot.querySelectorAll('path')[0].getAttribute('d')?.match(/M/g)).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText('Review Time'), { target: { value: '-100' } });
+    expect(screen.getByText('Gap')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'top' } });
+    expect(screen.getByText('+0.1 rad')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Clips' }));
+    expect(screen.queryByRole('img', { name: /Turn/ })).toBeNull();
+    expect(network).not.toHaveBeenCalled();
+  } finally {
+    network.mockRestore();
+  }
+});
+
+it('forgets pending reads on clear and rejects broken replacements', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  let finish!: (body: string) => void;
+  const pending = new Promise<string>((resolve) => {
+    finish = resolve;
+  });
+  fireEvent.change(screen.getByLabelText('Reference Clip'), {
+    target: { files: [{ size: 50, text: () => pending }] },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Clear Clips' }));
+  await act(async () =>
+    finish(
+      JSON.stringify({
+        times: [1, 2],
+        events: { impact: 0 },
+        channels: {},
+        provenance: { source: 'old', world_frame: 'Z up', convention: 'SI', calibration_id: 'test' },
+      }),
+    ),
+  );
+  load('Player Clip', [0, 1, 2, 3]);
+  await act(async () => {});
+  expect(screen.queryByRole('alert')).toBeNull();
+  load('Reference Clip', [1, 2, 3, 4]);
+  expect(await screen.findByRole('img', { name: /Turn/ })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Reference Clip'), {
+    target: { files: [new File(['{'], 'broken.json')] },
+  });
+  expect(await screen.findByRole('alert')).toHaveTextContent('Cannot read');
+  expect(screen.queryByRole('img', { name: /Turn/ })).toBeNull();
+});
+
+it('steps on the reference clock, marks measured samples and resets on replacement', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', [0, null, 0.25, 0.3]);
+  load('Player Clip', [0.1, 0.2, 0.75, 0.8]);
+  expect(await screen.findByText('+0.5 rad')).toBeVisible();
+  const cursor = screen.getByRole('slider', { name: 'Review Time' });
+  fireEvent.keyDown(cursor, { key: 'ArrowLeft' });
+  expect(screen.getByText('Gap')).toBeVisible();
+  expect(screen.getByText('Cursor · -100 ms')).toBeVisible();
+  fireEvent.keyDown(cursor, { key: 'ArrowRight' });
+  expect(screen.getByText('+0.5 rad')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'top' } });
+  load('Player Clip', [0, 0, 1, 1]);
+  expect(await screen.findByText('+0.75 rad')).toBeVisible();
+  expect(screen.getByLabelText('Align At')).toHaveValue('impact');
+});
+
+it('shows unitless ratios without a spurious 1 suffix', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', [0, 0.3, 0.5, 0.1], 0, '1');
+  load('Player Clip', [0, 0.2, 1, 0.1], 0, '1');
+  expect(await screen.findByText('Turn (Unitless)')).toBeVisible();
+  expect(screen.getByText('+0.5')).toBeVisible();
+  expect(screen.queryByText('1 1')).toBeNull();
+});
