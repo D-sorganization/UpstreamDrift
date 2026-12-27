@@ -1,6 +1,7 @@
 /** Two local GolfMetrics exports, aligned at a coach-selected recorded event. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
+import { ReferenceGroup } from './referenceGroup/ReferenceGroup';
 import { Select } from '@/components/ui/Select';
 import { align, compatible, parseClip, sample, stepTime, type Clip, type Point } from './traceSamples';
 
@@ -351,6 +352,7 @@ export function TraceReview() {
           />
         </div>
         {a && b && <Compare key={revision} a={a} b={b} />}
+        {b && <ReferenceGroup key={revision} player={b} />}
         <Button
           variant="secondary"
           onClick={() => {
