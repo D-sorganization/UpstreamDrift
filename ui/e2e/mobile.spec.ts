@@ -38,6 +38,30 @@ test.describe("mobile layout smoke (#14283)", () => {
     await installLauncherApiMocks(page);
   });
 
+  test("a saved camera and the recorded frame survive the paired views", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+    await page.goto("/tools/motion-capture");
+    await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+      name: "link.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({
+        schema_version: "kinematics-3d/1", frame_rate_hz: 2, up_axis: "z",
+        joints: [{ name: "Grip", parent: null }, { name: "Tip", parent: "Grip" }],
+        frames: [[[0, 0, 0], [1, 0, 0]], [[0, 0, 0], [0, 0, 1]]],
+      })),
+    });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await expect(page.getByTestId("mocap-skeleton-3d").locator("canvas")).toBeVisible();
+    await button("Save A").click();
+    await button("Reset Camera").click();
+    await button("Paired Views").click();
+    await expect(page.getByRole("region", { name: "Paired Projections" })).toBeVisible();
+    await button("Paired Views").click();
+    await button("Recall A").click();
+    await expect(page.getByText("Restored camera A")).toBeVisible();
+    await expect(page.getByRole("slider", { name: "Frame" })).toHaveValue("0");
+  });
+
   for (const viewport of VIEWPORTS) {
     test.describe(`${viewport.name} ${viewport.width}x${viewport.height}`, () => {
       test.use({
@@ -124,14 +148,6 @@ test.describe("local swing comparison", () => {
           })),
         });
       await select("Review Local 3D Clip", 100, "z", [[1, 1, 1], [2, 3, 4], [3, 3, 5], [4, 3, 6]]);
-      if (width === 1280) {
-        await expect(page.getByTestId("mocap-skeleton-3d").locator("canvas")).toBeVisible();
-        await page.getByRole("button", { name: "Save A" }).click();
-        await page.getByRole("button", { name: "Reset Camera" }).click();
-        await page.getByRole("button", { name: "Recall A" }).click();
-        await expect(page.getByText("Restored camera A")).toBeVisible();
-        await expect(page.getByRole("slider", { name: "Frame" })).toHaveValue("0");
-      }
       await page.getByRole("button", { name: "Compare Local Swing" }).click();
       await select("Reference Clip", 50, "y", [[10, 6, 4], [12, 10, 2]]);
       const plot = page.getByRole("img", { name: /Height Change against/ });

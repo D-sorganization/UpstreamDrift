@@ -1,6 +1,6 @@
 # Review a Swing Across Four Displays
 
-The integration draft combines the camera views, paired projections,
+The local 3D review combines the camera views, paired projections,
 segment arcs and local reference comparison. Try the following sequence
 on a clip with at least one moving parent and child.
 
@@ -9,12 +9,15 @@ on a clip with at least one moving parent and child.
    Recall them at one paused frame. Check the table for the same values.
 2. Set a short range around the action and choose **Repeat**, **0.1×**,
    **Smooth Motion** and **Segment Arcs**. Compare the shape of a rotating
-   link with the [linear alternative](segment_arcs.md).
+   link with the [linear alternative](segment_arcs.md). The arc choice
+   needs a clip with at least one link. Both views count any links
+   that had to be drawn straight.
 3. Select [Paired Views](paired_views.md). Adjust the target direction
    manually and pin a recorded sample. The two drawings share the orbit
    view's display pose. The dashed pose and the displacement readout use
-   recorded data. Switching panels clears panel-specific pins or saved
-   cameras when that panel closes.
+   recorded data. Select **Left-Handed** for a left-handed golfer.
+   Leaving Paired Views clears its pin and choices. Saved cameras stay
+   until another clip opens.
 4. Load a [second local recording](event_comparison.md). Mark comparable
    events, ideally with independent contact evidence. Verify the offset
    at the nearest recorded reference frame. Continue beyond the reference
