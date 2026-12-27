@@ -40,7 +40,7 @@ function PlotRowItem({ row, checked, locked, onToggle }: PlotRowProps) {
   const id = `swing-report-plot-${row.plot_id}`;
   return (
     <li className="py-1">
-      <label htmlFor={id} className="flex items-center gap-2 text-sm text-token-text" title={row.detail}>
+      <label htmlFor={id} className="flex min-h-11 items-center gap-2 text-sm text-token-text" title={row.detail}>
         <input
           id={id}
           data-testid={id}
@@ -80,8 +80,13 @@ export function SwingReportDialog({ report, download = saveBlob }: SwingReportDi
     setError(null);
     setBusy(false);
     setMode('full');
-    fetchSwingReportView(report, signal)
-      .then((view) => {
+    // StrictMode can immediately dispose of the first mount. Check again
+    // before sending any private document, even if fetch ignores cancellation.
+    async function validate() {
+      await Promise.resolve();
+      if (signal.aborted) return;
+      try {
+        const view = await fetchSwingReportView(report, signal);
         if (signal.aborted) return;
         assertSwingReportDocument(report);
         if (view.report_id !== report.report_id) {
@@ -89,14 +94,15 @@ export function SwingReportDialog({ report, download = saveBlob }: SwingReportDi
         }
         setReview({ view, signal });
         setCustom(view.default_custom_ids);
-      })
-      .catch((err: unknown) => {
+      } catch (err) {
         if (signal.aborted) return;
         // A validator's HTTP detail may quote measurements from rejected input.
         setError(err instanceof ApiHttpError
           ? `Report validation failed (HTTP ${err.status}). Check the file or retry.`
           : describeApiError(err, 'Swing report', 'Could not open this report.'));
-      });
+      }
+    }
+    void validate();
     return () => controller.abort();
   }, [report, attempt]);
 
@@ -135,7 +141,7 @@ export function SwingReportDialog({ report, download = saveBlob }: SwingReportDi
       <fieldset disabled={busy} className="flex min-w-0 flex-wrap gap-3 text-sm text-token-text">
         <legend className="sr-only">Plots to include</legend>
         {(['full', 'custom'] as const).map((m) => (
-          <label key={m} className="flex items-center gap-1">
+          <label key={m} className="flex min-h-11 items-center gap-1">
             <input type="radio" name="swing-report-mode" checked={mode === m} onChange={() => setMode(m)} />
             {m === 'full' ? 'Full Report' : 'Custom Selection'}
           </label>
@@ -165,7 +171,7 @@ export function SwingReportDialog({ report, download = saveBlob }: SwingReportDi
         disabled={busy || selected.length === 0}
         disabledReason={selected.length === 0 ? 'Select at least one plot' : 'Export in progress'}
       >
-        {busy ? 'Preparing ZIP…' : 'Export'}
+        {busy ? 'Preparing ZIP…' : 'Export ZIP'}
       </Button>
     </section>
   );

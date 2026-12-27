@@ -60,11 +60,10 @@ export function SwingReportPanel() {
         entire file contents to the configured report service for validation. Export
         sends them again with your plot selection.
       </p>
-      <label className="block" htmlFor={inputId}>Swing Report (JSON)</label>
       <input
         type="file"
         id={inputId}
-        className="block w-full min-w-0 text-xs"
+        className="peer sr-only"
         accept=".json,application/json"
         onChange={({ currentTarget }) => {
           const file = currentTarget.files?.[0];
@@ -72,6 +71,12 @@ export function SwingReportPanel() {
           if (file) void choose(file);
         }}
       />
+      <label
+        htmlFor={inputId}
+        className="inline-flex min-h-11 cursor-pointer items-center rounded border border-token-border px-3 peer-focus-visible:ring-2"
+      >
+        Choose Swing Report (JSON)
+      </label>
       {selection.phase === 'error' && <p role="alert">{selection.message}</p>}
       <p role="status" className="text-token-muted">
         {selection.phase === 'reading' && 'Checking file…'}

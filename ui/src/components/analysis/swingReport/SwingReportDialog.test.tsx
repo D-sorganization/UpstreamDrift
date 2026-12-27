@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { SwingReportDialog } from './SwingReportDialog';
@@ -113,6 +114,7 @@ it('ignores an old validation that resolves after a replacement with the same ID
     .mockImplementationOnce(() => new Promise<typeof view>((resolve) => { finish = resolve; }))
     .mockResolvedValue(view);
   const { rerender } = render(<SwingReportDialog report={doc} />);
+  await waitFor(() => expect(finish).toBeDefined());
   rerender(<SwingReportDialog report={{ ...doc }} />);
   await screen.findByText('Full Report');
   fireEvent.click(screen.getByLabelText('Custom Selection'));
@@ -129,10 +131,17 @@ it.each(['replace', 'close'])('suppresses late downloads on %s', async (action) 
   }));
   const panel = render(<SwingReportDialog report={doc} download={download} />);
   fireEvent.click(await screen.findByLabelText('Custom Selection'));
-  fireEvent.click(screen.getByRole('button', { name: 'Export' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Export ZIP' }));
   if (action === 'close') panel.unmount();
   else panel.rerender(<SwingReportDialog report={{ ...doc }} download={download} />);
   await act(async () => finish(new Blob()));
   expect(download).not.toHaveBeenCalled();
   if (action === 'replace') expect(screen.getByLabelText('Full Report')).toBeChecked();
+});
+
+it('makes one validation request per review under the app StrictMode wrapper', async () => {
+  const fetch = vi.spyOn(api, 'fetchSwingReportView').mockResolvedValue(view);
+  render(<StrictMode><SwingReportDialog report={doc} /></StrictMode>);
+  await screen.findByText('Full Report');
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

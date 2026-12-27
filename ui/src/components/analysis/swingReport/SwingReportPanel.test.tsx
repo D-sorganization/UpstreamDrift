@@ -15,7 +15,7 @@ function open() {
 
 function choose(text = async () => JSON.stringify(doc), size = 80) {
   const file = { name: 'test.json', size, text };
-  fireEvent.change(screen.getByLabelText('Swing Report (JSON)'), { target: { files: [file] } });
+  fireEvent.change(screen.getByLabelText('Choose Swing Report (JSON)'), { target: { files: [file] } });
 }
 
 afterEach(() => {

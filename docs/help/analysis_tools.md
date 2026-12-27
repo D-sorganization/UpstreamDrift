@@ -19,7 +19,7 @@ report service. Confirm the returned report ID before exporting.
   and any reasons for withholding plots.
 - **Custom Selection** starts with the service defaults. Choose at least
   one eligible plot. Check the count before clicking **Export**.
-- **Export** sends the document again and downloads a ZIP. Custom controls
+- **Export ZIP** sends the document again and downloads a ZIP. Custom controls
   the plots in the package. The ZIP can still include other data series.
   Treat the entire archive as sensitive.
 - **Clear Report** removes the current review and cancels pending browser
