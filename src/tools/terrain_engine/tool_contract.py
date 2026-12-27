@@ -26,21 +26,21 @@ _GROUPS: tuple[tuple[str, str], ...] = (
 )
 _FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     ("preset", "select", "environment", None, "Procedural golf environment preset."),
-    ("width", "number", "geometry", "m", "Optional width override (> 0)."),
-    ("length", "number", "geometry", "m", "Optional length override (> 0)."),
+    ("width", "number", "geometry", "m", "Width; blank keeps the preset's own."),
+    ("length", "number", "geometry", "m", "Length; blank keeps the preset's own."),
     (
         "slope_angle_deg",
         "number",
         "geometry",
         "deg",
-        "Uniform terrain slope angle in degrees.",
+        "0 keeps the preset's own slope; bunker and driving range stay flat.",
     ),
     (
         "slope_direction_deg",
         "number",
         "geometry",
         "deg",
-        "Downslope azimuth in degrees.",
+        "Downslope azimuth; unused where the preset is flat.",
     ),
 )
 _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
@@ -53,22 +53,33 @@ class TerrainEngineContractInputs(BaseModel):
 
     ``preset`` defaults to ``"fairway"`` from ``get_environment_preset_names()``.
     ``width`` and ``length`` enforce ``> 0`` (matching ``build_environment_preset``
-    in ``src/shared/python/physics/terrain_presets.py``). ``slope_angle_deg`` and
-    ``slope_direction_deg`` accept any finite degree value (matching
-    ``CreateEnvironmentRequest`` and ``build_environment_preset``, with no
-    invented numeric caps).
+    in ``src/shared/python/physics/terrain_presets.py``). ``slope_direction_deg``
+    accepts any finite degree value.
+
+    Three limits are stricter than the request, which has none. A putting green
+    is sampled every 0.1 m, so 200 m by 600 m already needs about 0.5 GB and
+    2 km by 2 km exhausts memory. A slope near 90 degrees gives endless
+    heights, and past 90 it silently turns into a smaller slope.
     """
 
     preset: str = Field(
         default="fairway", description="Preset name from terrain_presets."
     )
     width: float | None = Field(
-        default=None, gt=0.0, description="Optional width override (meters)."
+        default=None,
+        gt=0.0,
+        le=200.0,
+        description="Optional width override (meters).",
     )
     length: float | None = Field(
-        default=None, gt=0.0, description="Optional length override (meters)."
+        default=None,
+        gt=0.0,
+        le=600.0,
+        description="Optional length override (meters).",
     )
-    slope_angle_deg: float = Field(default=0.0, description="Slope angle (degrees).")
+    slope_angle_deg: float = Field(
+        default=0.0, ge=-60.0, le=60.0, description="Slope angle (degrees)."
+    )
     slope_direction_deg: float = Field(
         default=0.0, description="Slope direction (degrees)."
     )
