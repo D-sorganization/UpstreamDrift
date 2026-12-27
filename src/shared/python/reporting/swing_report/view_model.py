@@ -131,3 +131,9 @@ class ReportViewModel:
     def export(self, out_dir: Path | str) -> dict[str, str]:
         """Export the selection as a package; return ``path -> sha256``."""
         return export_package(self.select().report, out_dir)
+
+    def export_handout(self, path: Path | str) -> int:
+        """Print exactly the current rows without expanding the plot registry."""
+        from .lesson_pdf import export_lesson_pdf
+
+        return export_lesson_pdf(self._report, self.selected_ids, Path(path))

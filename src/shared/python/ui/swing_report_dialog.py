@@ -45,6 +45,7 @@ class SwingReportDialog(QDialog):
     """Full/Custom plot selection over a validated ``SwingReport``."""
 
     exported = pyqtSignal(str)
+    handout_saved = pyqtSignal(str)
 
     def __init__(
         self,
@@ -77,6 +78,15 @@ class SwingReportDialog(QDialog):
         self.export_button = QPushButton("Export")
         self.export_button.clicked.connect(self.export_selected)
         layout.addWidget(self.export_button)
+        self.handout_button = QPushButton("Save Plot-Only PDF")
+        self.handout_button.clicked.connect(self.save_handout)
+        layout.addWidget(self.handout_button)
+        notice = QLabel(
+            "The package may include other series. The PDF contains only selected "
+            "time-series plots. Review the measurements before sharing."
+        )
+        notice.setWordWrap(True)
+        layout.addWidget(notice)
 
     def _build_row(self, row: PlotRow) -> QVBoxLayout:
         box = QCheckBox(f"{row.title} [{row.status_label}]")
@@ -104,7 +114,11 @@ class SwingReportDialog(QDialog):
             box.setChecked(row.plot_id in chosen)
             box.setEnabled(row.enabled and not full)
             box.blockSignals(False)
+        self._sync_actions()
+
+    def _sync_actions(self) -> None:
         self.export_button.setEnabled(self._model.can_export())
+        self.handout_button.setEnabled(self._model.can_export())
 
     def _on_mode_changed(self, _checked: bool) -> None:
         mode = MODE_CUSTOM if self.custom_radio.isChecked() else MODE_FULL
@@ -116,7 +130,7 @@ class SwingReportDialog(QDialog):
             return
         ids = [pid for pid, box in self._boxes.items() if box.isChecked()]
         self._model.set_custom_selection(ids)
-        self.export_button.setEnabled(self._model.can_export())
+        self._sync_actions()
 
     # -- public API ------------------------------------------------------
     @property
@@ -152,3 +166,21 @@ class SwingReportDialog(QDialog):
             return False
         self.exported.emit(directory)
         return True
+
+    def save_handout(self) -> None:
+        """Save the current plot selection without exporting the package."""
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save New Lesson PDF", "swing-lesson.pdf", "PDF (*.pdf)"
+        )
+        if not path:
+            return
+        try:
+            self._model.export_handout(path)
+        except FileExistsError:
+            QMessageBox.warning(
+                self, "File Exists", "Choose a new filename for the PDF."
+            )
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Handout Failed", str(exc))
+        else:
+            self.handout_saved.emit(path)

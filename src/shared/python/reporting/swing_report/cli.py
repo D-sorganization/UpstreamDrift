@@ -24,6 +24,7 @@ from .builder import build_swing_report
 from .contract import Capture, SwingReport
 from .exporter import export_package, load_package
 from .validator import validate_swing_report
+from .view_model import MODE_CUSTOM, ReportViewModel
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,21 @@ def _run_export(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _run_handout(args: argparse.Namespace) -> int:
+    model = ReportViewModel(report_from_document(args.report))
+    model.set_mode(MODE_CUSTOM)
+    model.set_custom_selection(args.plot)
+    try:
+        pages = model.export_handout(args.out)
+    except OSError as exc:
+        raise InputError(f"cannot create handout: {exc}") from exc
+    _emit(
+        sys.stdout,
+        f"Saved {pages} pages. Review the plotted measurements before sharing.",
+    )
+    return EXIT_OK
+
+
 def _run_verify(args: argparse.Namespace) -> int:
     report = load_package(args.package)
     _emit(sys.stdout, f"OK: {args.package} verified ({report.report_id})")
@@ -120,6 +136,15 @@ def _parser() -> argparse.ArgumentParser:
     export.add_argument("--out", type=Path, required=True, help="new package dir")
     export.add_argument("--timestamp-utc", help="fixed timestamp for --results")
     export.set_defaults(run=_run_export)
+    handout = sub.add_parser("handout", help="print selected time series to a new PDF")
+    handout.add_argument(
+        "--report", type=Path, required=True, help="contract document (JSON)"
+    )
+    handout.add_argument(
+        "--plot", action="append", required=True, help="enabled plot ID, repeatable"
+    )
+    handout.add_argument("--out", type=Path, required=True, help="new .pdf file")
+    handout.set_defaults(run=_run_handout)
     verify = sub.add_parser("verify", help="verify and re-validate a package")
     verify.add_argument("package", type=Path)
     verify.set_defaults(run=_run_verify)

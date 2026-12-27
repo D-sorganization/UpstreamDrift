@@ -127,3 +127,36 @@ def test_no_engine_imports(path):
             names.append(node.module or "")
     forbidden = [n for n in names if "engine" in n.lower() or "physics" in n.lower()]
     assert forbidden == []
+
+
+def test_handout_follows_selection_and_has_a_separate_signal(
+    dialog, tmp_path, monkeypatch
+):
+    from PyQt6.QtWidgets import QFileDialog
+
+    path = tmp_path / "sample.pdf"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), "PDF"))
+    saved, packages = [], []
+    dialog.handout_saved.connect(saved.append)
+    dialog.exported.connect(packages.append)
+    dialog.set_custom_selection([])
+    assert not dialog.handout_button.isEnabled()
+    dialog.plot_checkbox("clubhead_speed_ts").setChecked(True)
+    dialog.handout_button.click()
+    assert saved == [str(path)] and not packages
+    assert path.read_bytes().startswith(b"%PDF")
+
+
+def test_handout_cancel_and_write_error_are_not_success(dialog, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+    warnings, saved = [], []
+    dialog.handout_saved.connect(saved.append)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: ("", ""))
+    dialog.handout_button.click()
+    assert not warnings
+    path = tmp_path / "missing" / "sample.pdf"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), "PDF"))
+    dialog.handout_button.click()
+    assert warnings and not saved
