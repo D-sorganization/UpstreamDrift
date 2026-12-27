@@ -497,7 +497,7 @@ class MatchedSwingsService:
                     ValueError,
                     UnicodeDecodeError,
                 ):
-                    pass
+                    names = ()  # Use generated marker labels for malformed metadata.
             if not names:
                 names = tuple(f"marker_{idx}" for idx in range(model_markers.shape[1]))
 
