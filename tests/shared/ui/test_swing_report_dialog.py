@@ -80,6 +80,57 @@ def test_withheld_plot_cannot_be_selected(report):
         ReportViewModel(report).set_custom_selection(["face_angle_ts"])
 
 
+def test_plot_choice_preview_cancel_and_apply(dialog, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+    file = tmp_path / "saved.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(file), ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(file), ""))
+    dialog.set_custom_selection(["clubhead_path"])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
+    dialog.save_choices_button.click()
+    assert json.loads(file.read_bytes())["plots"] == ["clubhead_path"]
+    dialog.full_radio.setChecked(True)
+    answer = QMessageBox.StandardButton.Cancel
+    previews = []
+
+    def show(box):
+        previews.append(box.informativeText())
+        assert box.defaultButton() == box.button(QMessageBox.StandardButton.Cancel)
+        return answer
+
+    monkeypatch.setattr(QMessageBox, "exec", show)
+    dialog.load_choices_button.click()
+    assert "Clubhead Path" in previews[0]
+    assert dialog.full_radio.isChecked()
+    answer = QMessageBox.StandardButton.Apply
+    dialog.load_choices_button.click()
+    assert dialog.custom_radio.isChecked()
+    assert dialog.selected_plot_ids() == ("clubhead_path",)
+    assert not (tmp_path / "out").exists()
+
+
+def test_plot_choices_no_match_or_invalid_file_keeps_selection(
+    dialog, tmp_path, monkeypatch
+):
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+    file = tmp_path / "empty.json"
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(file), ""))
+    notices = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: notices.append(args[-1]))
+    dialog.set_custom_selection(["clubhead_speed_ts"])
+    for content in (
+        "{}",
+        '{"schema":"upstreamdrift.plot-choices.v1","plots":["face_angle_ts"]}',
+    ):
+        file.write_text(content)
+        dialog.load_choices_button.click()
+        assert dialog.selected_plot_ids() == ("clubhead_speed_ts",)
+    assert len(notices) == 2
+    assert "Face Angle" in notices[-1]
+
+
 def test_full_selects_all_enabled(dialog):
     assert dialog.selected_plot_ids() == ("clubhead_speed_ts", "clubhead_path")
     assert dialog.plot_checkbox("clubhead_path").isChecked()

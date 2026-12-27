@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import logging
+from pathlib import Path
 
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (
@@ -72,6 +73,14 @@ class SwingReportDialog(QDialog):
             mode_row.addWidget(radio)
             radio.toggled.connect(self._on_mode_changed)
         layout.addLayout(mode_row)
+        actions = QHBoxLayout()
+        self.save_choices_button = QPushButton("Save Plot Choices")
+        self.save_choices_button.clicked.connect(self._save_choices)
+        self.load_choices_button = QPushButton("Review Plot Choices")
+        self.load_choices_button.clicked.connect(self._load_choices)
+        actions.addWidget(self.save_choices_button)
+        actions.addWidget(self.load_choices_button)
+        layout.addLayout(actions)
         for row in self._model.rows:
             layout.addLayout(self._build_row(row))
         self.export_button = QPushButton("Export")
@@ -92,6 +101,49 @@ class SwingReportDialog(QDialog):
             out.addWidget(label)
             box.setToolTip(row.detail)
         return out
+
+    def _save_choices(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save New Plot Choices", "plot-choices.json", "Plot Choices (*.json)"
+        )
+        if not path:
+            return
+        try:
+            self._model.save_choices(Path(path))
+        except FileExistsError:
+            QMessageBox.warning(self, "File Exists", "Choose a new filename.")
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Could Not Save Choices", str(exc))
+
+    def _load_choices(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Review Plot Choices", "", "Plot Choices (*.json)"
+        )
+        if not path:
+            return
+        try:
+            plan = self._model.review_choices(Path(path))
+        except (ValueError, OSError) as exc:
+            QMessageBox.warning(self, "Could Not Read Choices", str(exc))
+            return
+        missing = ", ".join(plan.unavailable)
+        if not plan.plot_ids:
+            QMessageBox.warning(
+                self, "No Matching Plots", "Unavailable here — " + missing
+            )
+            return
+        confirm = QMessageBox(self)
+        confirm.setWindowTitle("Review Plot Choices")
+        confirm.setText("Replace the custom selection with these plots?")
+        details = "Available — " + ", ".join(plan.available)
+        if missing:
+            details += "\nUnavailable here — " + missing
+        confirm.setInformativeText(details)
+        button = QMessageBox.StandardButton
+        confirm.setStandardButtons(button.Cancel | button.Apply)
+        confirm.setDefaultButton(button.Cancel)
+        if confirm.exec() == button.Apply:
+            self.set_custom_selection(list(plan.plot_ids))
 
     # -- state sync ------------------------------------------------------
     def _sync(self) -> None:

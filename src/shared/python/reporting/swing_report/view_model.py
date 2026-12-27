@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .contract import PlotDescriptor, Quantity, SwingReport
 from .exporter import export_package
+from .plot_choices import ChoicePreview, PlotChoices
 from .policy import STATUS_WITHHELD
 from .selection import PlotSelection, select_plots
 
@@ -82,6 +83,7 @@ class ReportViewModel:
         self._report = report
         self._rows = tuple(_row(p, by_id.get(p.quantity_id)) for p in report.plots)
         self._enabled = tuple(r.plot_id for r in self._rows if r.enabled)
+        self._choices = PlotChoices(report.plots, self._enabled)
         self._mode = MODE_FULL
         self._custom: frozenset[str] = frozenset(
             p.plot_id
@@ -102,6 +104,14 @@ class ReportViewModel:
         """Selected enabled plot ids in report order."""
         chosen = set(self._enabled) if self._mode == MODE_FULL else self._custom
         return tuple(pid for pid in self._enabled if pid in chosen)
+
+    def save_choices(self, path: Path) -> None:
+        """Store just the current selection for later review."""
+        self._choices.save(path, self.selected_ids)
+
+    def review_choices(self, path: Path) -> ChoicePreview:
+        """Preview eligible plots without changing the active mode."""
+        return self._choices.review(path)
 
     def set_mode(self, mode: str) -> None:
         if mode not in (MODE_FULL, MODE_CUSTOM):
