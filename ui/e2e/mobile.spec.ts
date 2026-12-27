@@ -70,7 +70,10 @@ test("a phone can export and reopen a recorded swing sheet", async ({ page }) =>
   const xml = Buffer.concat(chunks).toString("utf8");
   expect(xml).not.toMatch(/Private|do-not-publish/);
   expect(xml).toContain("−10 ms");
-  await page.goto("data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml));
+  // Open the exact download as a document without relying on data URL navigation.
+  await page.route("**/swing-positions.svg", (route) =>
+    route.fulfill({ contentType: "image/svg+xml", body: xml }), { times: 1 });
+  await page.goto("/swing-positions.svg");
   await expect(page.locator("circle")).toHaveCount(4);
   await expect(page.locator("script, a, image, foreignObject, parsererror")).toHaveCount(0);
   const overflow = await page.locator("g[transform] text").evaluateAll((nodes) =>
