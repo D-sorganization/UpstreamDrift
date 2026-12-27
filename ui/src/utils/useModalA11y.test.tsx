@@ -77,3 +77,50 @@ describe('useModalA11y', () => {
     expect(opener).toHaveFocus();
   });
 });
+
+function Drawer({ close }: { close: () => void }) {
+  const ref = useModalA11y<HTMLDivElement>(true, close);
+  return (
+    <div ref={ref} role="dialog" aria-label="parent">
+      <div hidden>
+        <button>hidden child</button>
+      </div>
+      <button>start</button>
+      <button>end</button>
+      <dialog aria-label="nested">
+        <button>inside</button>
+      </dialog>
+      <div inert>
+        <button>inert child</button>
+      </div>
+      <button tabIndex={-1}>programmatic</button>
+      <input type="hidden" />
+    </div>
+  );
+}
+
+it('skips hidden, inert, closed and non-tabbable descendants at both ends', () => {
+  render(<Drawer close={vi.fn()} />);
+  const first = screen.getByText('start');
+  const last = screen.getByText('end');
+  expect(first).toHaveFocus();
+  fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+  expect(last).toHaveFocus();
+  fireEvent.keyDown(last, { key: 'Tab' });
+  expect(first).toHaveFocus();
+});
+
+it('leaves Escape and Tab inside the child and resumes handling after it closes', () => {
+  const close = vi.fn();
+  render(<Drawer close={close} />);
+  const inside = screen.getByText('inside');
+  const modal = inside.closest('dialog')!;
+  modal.open = true;
+  inside.focus();
+  expect(fireEvent.keyDown(inside, { key: 'Tab' })).toBe(true);
+  fireEvent.keyDown(inside, { key: 'Escape' });
+  expect(close).not.toHaveBeenCalled();
+  modal.open = false;
+  fireEvent.keyDown(screen.getByText('end'), { key: 'Escape' });
+  expect(close).toHaveBeenCalledOnce();
+});
