@@ -29,7 +29,7 @@ describe.each([0, 7, 31, 3600])('event clock starting at %s seconds', (origin) =
 
   it('keeps both endpoints readable without extending the trace', () => {
     expect(sample(line, -100)).toBe(line[0]);
-    expect(sample(line, 100)).toBe(line.at(-1));
+    expect(sample(line, 100)).toBe(line[line.length - 1]);
     expect(sample(line, 100.00001)).toBeNull();
     expect(sample(line, -100.00001)).toBeNull();
   });
