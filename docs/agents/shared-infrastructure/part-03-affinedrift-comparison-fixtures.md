@@ -2,6 +2,13 @@
 
 Part of the [Shared Infrastructure Directory](../shared-infrastructure.md) index.
 
+## Stance-Relative Waist Paths
+
+`src/shared/python/motion_matching/waist_motion.py` (#17606) projects waist
+marker midpoints in the address frame using the shared segment translation
+calculator. `waist_report.waist_html` provides linked replay, print and CSV.
+See [Waist Motion From Address](../../motion_capture/waist_motion.md).
+
 ## AffineDrift Comparison Fixtures
 
 `src/shared/python/affine_drift/` (#15800) owns the public AffineDrift replay data. `fixture_exporter.export_affinedrift_fixture` publishes two impact-aligned runs as the allowlisted `affinedrift-compare/v1` fixture (<300 KB, no simulation archive references) and `validate_affinedrift_fixture` gates it. `viewer_fixture.to_viewer_fixture` derives the `affinedrift_compare.v1` data the React `AffineDriftCompareViewer` reads from a validated export, so every time, angle, joint and event it draws is an exported value; labels and the trunk-angle channel come from `viewer_fixture_settings.json`. `validate_viewer_fixture` refuses everything the viewer's TypeScript parser throws on, and `write_viewer_fixture` writes the converted file under the same ceiling. Checks raise `FixtureSchemaError` (a `ValueError`) and survive `python -O`. Do not hand-author viewer fixtures or add a second converter.
