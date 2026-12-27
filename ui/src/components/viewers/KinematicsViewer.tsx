@@ -11,6 +11,8 @@ import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import type { KinematicsDocument } from "./kinematicsDocument";
+import { CameraPanel } from "./camera/CameraPanel";
+import type { ReplayOrbit } from "./camera/viewpoint";
 import { fitToScene, parseKinematicsDocument } from "./kinematicsDocument";
 
 // Lazy so that three.js stays out of the initial chunk.
@@ -37,6 +39,7 @@ const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 type View = { data: KinematicsDocument; frame: number };
 
 function Scene({ data, frame, position }: View & { position: number }) {
+  const [orbit, setOrbit] = useState<ReplayOrbit | null>(null);
   const points = scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
   const joints = data.joints.map((joint, index) => ({
@@ -45,22 +48,25 @@ function Scene({ data, frame, position }: View & { position: number }) {
     confidence: 1,
   }));
   return (
-    <div
-      role="img"
-      aria-label={position === frame
-        ? `3D Skeleton: Frame ${frame + 1} of ${data.frames.length}`
-        : `3D Skeleton: Between Frames ${frame + 1} and ${frame + 2}`}
-      className="relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:col-span-2 md:h-96"
-    >
-      {/* The scene's camera looks at the floor: crop the empty part below it. */}
-      <ErrorBoundary fallback="3D View Unavailable">
-        <Suspense fallback="Loading 3D View…">
-          <MocapSkeleton3D joints={joints} />
-        </Suspense>
-      </ErrorBoundary>
-      <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
-        {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
-      </span>
+    <div className="min-w-0 md:col-span-2">
+      <div
+        role="img"
+        aria-label={position === frame
+          ? `3D Skeleton: Frame ${frame + 1} of ${data.frames.length}`
+          : `3D Skeleton: Between Frames ${frame + 1} and ${frame + 2}`}
+        className="relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:h-96"
+      >
+        {/* The scene's camera looks at the floor: crop the empty part below it. */}
+        <ErrorBoundary fallback="3D View Unavailable">
+          <Suspense fallback="Loading 3D View…">
+            <MocapSkeleton3D joints={joints} onOrbitReady={setOrbit} />
+          </Suspense>
+        </ErrorBoundary>
+        <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
+          {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
+        </span>
+      </div>
+      {orbit && <CameraPanel orbit={orbit} clip={data} />}
     </div>
   );
 }
