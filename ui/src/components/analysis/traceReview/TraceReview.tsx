@@ -357,6 +357,8 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
   );
 }
 
+import { ReferenceGroup } from './referenceGroup/ReferenceGroup';
+
 export function TraceReview() {
   const [a, setA] = useState<Clip | null>(null);
   const [b, setB] = useState<Clip | null>(null);
@@ -384,6 +386,7 @@ export function TraceReview() {
           />
         </div>
         {a && b && <Compare key={revision} a={a} b={b} />}
+        {b && <ReferenceGroup player={b} />}
         <Button
           variant="secondary"
           onClick={() => {
