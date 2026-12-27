@@ -1,0 +1,796 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'sha256-@@policy@@'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Orientation replay</title>
+    <style>
+      :root {
+        --ink: #102735;
+        --quiet: #465e6b;
+        --grid: #d6e1e5;
+        --paper: #fff;
+        --a: #007568;
+        --b: #6041af;
+        --blue: #135897;
+        --ground: #f0f5f6;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        color: var(--ink);
+        background: var(--ground);
+        margin: 0;
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+      main {
+        max-width: 1190px;
+        margin: auto;
+        padding: clamp(0.75rem, 3vw, 2rem);
+      }
+      p,
+      h1,
+      h2 {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(1.8rem, 4vw, 2.65rem);
+        letter-spacing: -0.04em;
+        line-height: 1.2;
+      }
+      header,
+      footer,
+      .playback,
+      .name {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        flex-wrap: wrap;
+      }
+      header {
+        justify-content: space-between;
+        margin-bottom: 1rem;
+      }
+      h2 {
+        font-size: 1rem;
+      }
+      #event {
+        font-size: 0.92rem;
+        color: var(--quiet);
+        margin-top: 0.25rem;
+      }
+      .controls,
+      .workspace {
+        display: grid;
+        gap: 0.85rem;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      .workspace {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+        margin-block: 1rem;
+      }
+      .card {
+        background: var(--paper);
+        padding: clamp(0.7rem, 2vw, 1.2rem);
+        border: 1px solid var(--grid);
+        border-radius: 18px;
+        min-width: 0;
+      }
+      label,
+      small,
+      .small {
+        font-size: 0.84rem;
+        color: var(--quiet);
+      }
+      label {
+        display: block;
+        font-weight: 600;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        cursor: pointer;
+      }
+      button,
+      select {
+        border: 1px solid #9fb2bd;
+        border-radius: 0.55rem;
+        color: var(--ink);
+        padding: 0.35rem 0.7rem;
+        background: var(--paper);
+        min-height: 44px;
+        max-width: 100%;
+        font-size: 0.92rem;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--blue);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      select {
+        width: 100%;
+        display: block;
+        margin-top: 0.25rem;
+      }
+      :focus-visible {
+        outline: 3px solid var(--blue);
+        outline-offset: 3px;
+      }
+      #play {
+        background: var(--ink);
+        color: var(--paper);
+        font-weight: bold;
+        min-width: 5.3rem;
+      }
+      .a {
+        color: var(--a);
+      }
+      .b {
+        color: var(--b);
+      }
+      .name {
+        font-size: 0.94rem;
+        font-weight: 650;
+        gap: 0.4rem;
+      }
+      .name:before {
+        content: '';
+        border-top: 3px solid currentColor;
+        width: 1.45rem;
+      }
+      .b .name:before {
+        border-top-style: dashed;
+      }
+      #dial {
+        display: block;
+        width: 100%;
+        max-width: 290px;
+        margin: 0.6rem auto;
+      }
+      svg text {
+        fill: var(--quiet);
+        font: 12px system-ui;
+      }
+      .value {
+        display: block;
+        font-size: 2rem;
+        letter-spacing: -0.04em;
+        font-weight: 700;
+        line-height: 1.2;
+      }
+      .readings {
+        display: grid;
+        gap: 0.7rem;
+      }
+      .reading {
+        padding-top: 0.6rem;
+        border-top: 1px solid var(--grid);
+      }
+      small {
+        display: block;
+      }
+      #clock {
+        font-size: 1.3rem;
+        font-weight: bold;
+        letter-spacing: -0.025em;
+        margin-left: auto;
+      }
+      .chart-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.25rem;
+        flex-wrap: wrap;
+      }
+      #plot {
+        display: block;
+        width: 100%;
+        height: clamp(215px, 33vh, 320px);
+        overflow: visible;
+        cursor: crosshair;
+        touch-action: pan-y;
+      }
+      #time {
+        accent-color: var(--blue);
+        display: block;
+        width: calc(100% - 45px);
+        margin: 0 6px 0 39px;
+        min-height: 44px;
+      }
+      #speed {
+        display: inline;
+        width: auto;
+        margin: 0;
+      }
+      .playback {
+        margin: 0.3rem 0 0.65rem;
+      }
+      .explain {
+        padding: 0 0.2rem;
+      }
+      .explain p {
+        margin: 0.55rem 0;
+      }
+      #note:empty {
+        display: none;
+      }
+      footer {
+        margin-top: 0.85rem;
+      }
+      #meta {
+        display: grid;
+        gap: 0.3rem;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--blue);
+        font-weight: bold;
+        padding: 0.4rem 0;
+      }
+      .print {
+        display: none;
+      }
+      @media (max-width: 875px) {
+        .controls {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .workspace {
+          grid-template-columns: 1fr;
+        }
+        .meter {
+          display: grid;
+          grid-template-columns: 34% 1fr;
+          align-items: center;
+          gap: 0.8rem;
+        }
+        .readings {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .reading {
+          border: 0;
+          padding: 0;
+        }
+      }
+      @media (max-width: 545px) {
+        .meter {
+          display: block;
+        }
+        .value {
+          font-size: 1.5rem;
+        }
+        #dial {
+          max-width: 218px;
+          margin: 0 auto 0.4rem;
+        }
+        .controls {
+          gap: 0.55rem;
+        }
+        select {
+          padding-inline: 0.25rem;
+        }
+        #clock {
+          font-size: 1.1rem;
+        }
+        .print {
+          display: block;
+          font-size: 0.84rem;
+          margin-top: 0.5rem;
+        }
+        .name:before {
+          width: 0.7rem;
+          flex-shrink: 0;
+        }
+        .name {
+          flex-wrap: nowrap;
+          gap: 0.2rem;
+          font-size: 0.8rem;
+        }
+        small {
+          font-size: 0.76rem;
+        }
+      }
+      @media print {
+        @page {
+          size: A4 landscape;
+          margin: 11mm;
+        }
+        body {
+          background: white;
+          font-size: 12px;
+        }
+        main {
+          padding: 0;
+          max-width: none;
+        }
+        button,
+        .controls,
+        input,
+        .playback,
+        .card > .small,
+        details {
+          display: none !important;
+        }
+        .workspace {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+        }
+        .meter {
+          display: block;
+        }
+        .readings {
+          grid-template-columns: 1fr;
+        }
+        #dial {
+          max-width: 195px;
+        }
+        .value {
+          font-size: 1.45rem;
+        }
+        .print {
+          display: block;
+        }
+        .card {
+          break-inside: avoid;
+        }
+        #plot {
+          height: 230px;
+        }
+      }
+    </style>
+  </head>
+  <body data-study="@@study@@">
+    <main>
+      <header>
+        <div>
+          <h1>Orientation replay</h1>
+          <p id="event"></p>
+        </div>
+        <div><button id="csv">Export CSV</button> <button id="print">Print</button></div>
+      </header>
+      <div class="controls">
+        <label>First swing<select id="first"></select></label>
+        <label>Comparison swing<select id="second"></select></label>
+        <label>Segment view<select id="view"></select></label>
+        <label>Measure from<select id="pin"></select></label>
+      </div>
+      <p class="print" id="selection"></p>
+      <section class="workspace" aria-label="Selected measurements">
+        <div class="card meter">
+          <svg viewBox="0 0 272 154" id="dial" aria-hidden="true">
+            <g fill="none" stroke-linecap="round" stroke-width="10">
+              <g stroke="var(--ground)">
+                <path d="M16 128A120 120 0 0 1 256 128" />
+                <path d="M36 128A100 100 0 0 1 236 128" />
+              </g>
+              <path
+                id="arc-a"
+                stroke="var(--a)"
+                d="M16 128A120 120 0 0 1 256 128"
+                pathLength="180"
+              />
+              <path
+                id="arc-b"
+                stroke="var(--b)"
+                d="M36 128A100 100 0 0 1 236 128"
+                pathLength="180"
+              />
+            </g>
+            <g text-anchor="middle">
+              <text x="17" y="151">0°</text>
+              <text x="136" y="59">90°</text>
+              <text x="250" y="151">180°</text>
+              <text x="136" y="107">Shortest angle</text>
+              <text x="136" y="124">from pin</text>
+            </g>
+          </svg>
+          <div class="readings">
+            <div class="reading a">
+              <div class="name" id="name-a"></div>
+              <span id="value-a" class="value"></span><small id="sample-a"></small>
+            </div>
+            <div class="reading b" id="reading-b">
+              <div class="name" id="name-b"></div>
+              <span id="value-b" class="value"></span><small id="sample-b"></small>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="chart-head">
+            <h2>Change from pin</h2>
+            <span id="clock"></span>
+          </div>
+          <svg
+            id="plot"
+            role="img"
+            aria-label="Orientation change in degrees by milliseconds from the selected event"
+          ></svg>
+          <input type="range" id="time" aria-label="Time from event" step="any" />
+          <div class="playback">
+            <button id="play">Play</button><button id="zero">Go to event</button>
+            <label
+              >Speed
+              <select id="speed">
+                <option value=".05">1/20×</option>
+                <option value=".1" selected>1/10×</option>
+                <option value=".25">1/4×</option>
+                <option value=".5">1/2×</option>
+                <option value="1">1×</option>
+              </select></label
+            >
+            <label><input type="checkbox" id="repeat" /> Repeat</label>
+            <label><input type="checkbox" id="fit" /> Fit chart</label>
+          </div>
+          <p class="small">
+            Drag across the plot or step along the first swing with the arrow keys. The dashed
+            vertical line marks the requested pin. Gaps stay empty.
+          </p>
+        </div>
+      </section>
+      <section class="explain">
+        <p id="note">@@note@@</p>
+        <p class="small">
+          Each arc shows the smallest 3D rotation back to the pinned pose. A 200° turn can read
+          160°. A falling curve alone cannot establish a reversal. These angles give neither the
+          direction of turn nor the distance travelled.
+        </p>
+        <details>
+          <summary>Timing and recording details</summary>
+          <p>
+            Each swing uses its own nearest sample within half a typical sample interval. Ties
+            select the earlier observation. Curves break at missing samples and gaps longer than 1.5
+            times the median sample interval. There is no smoothing or interpolation.
+          </p>
+          <div id="meta"></div>
+        </details>
+      </section>
+    </main>
+    <script>
+      'use strict';
+      const byId = (id) => document.getElementById(id);
+      const study = JSON.parse(document.body.dataset.study);
+      const [start, end] = study.window;
+      const time = byId('time'),
+        plot = byId('plot');
+      const sides = ['a', 'b'];
+      const format = (t) => (t > 0 ? '+' : '') + Number(t.toFixed(2)) + ' ms';
+      const fill = (id, items) => items.forEach((s, i) => byId(id).add(new Option(s, i)));
+      const index = (id) => Number(byId(id).value);
+      const requested = () => study.anchors[index('pin')];
+      const view = () => study.views[index('view')];
+      const EPS = 1e-9;
+      let active = [],
+        clock = 0,
+        animation = null,
+        last = null;
+      let x, y, cursor, dots;
+      const left = 48,
+        right = 16;
+      time.min = start;
+      time.max = end;
+      byId('event').textContent = 'Time zero · ' + study.event;
+      fill(
+        'first',
+        study.trials.map((t) => t.source),
+      );
+      fill(
+        'second',
+        study.trials.map((t) => t.source),
+      );
+      byId('second').add(new Option('Single swing', '-1'));
+      byId('second').value = study.trials.length > 1 ? 1 : -1;
+      fill('view', study.views);
+      fill(
+        'pin',
+        study.anchors.map((t) => (t === 0 ? 'Event · 0 ms' : format(t))),
+      );
+
+      function svg(tag, attrs, text) {
+        const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+        if (text != null) element.textContent = text;
+        plot.append(element);
+        return element;
+      }
+
+      function drawTrace({ side, row }) {
+        const color = 'var(--' + side + ')';
+        let run = [];
+        function finish() {
+          if (!run.length) return;
+          svg('polyline', {
+            class: 'run',
+            points: run.join(' '),
+            fill: 'none',
+            stroke: color,
+            'stroke-width': 2.5,
+            'stroke-dasharray': side === 'a' ? 'none' : '6 4',
+            'stroke-linejoin': 'round',
+          });
+          run = [];
+        }
+        row.time_ms.forEach((t, i) => {
+          const angle = row.degrees[i];
+          if (angle === null || t - row.time_ms[i - 1] > row.max_gap_ms + EPS) finish();
+          if (angle === null) return;
+          const cx = x(t),
+            cy = y(angle);
+          run.push(cx + ',' + cy);
+          svg('circle', { cx, cy, r: 1.8, fill: color });
+        });
+        finish();
+      }
+
+      function chartLimit() {
+        if (!byId('fit').checked) return 180;
+        let ceiling = 0;
+        for (const { row } of active) {
+          for (const v of row.degrees) if (v !== null) ceiling = Math.max(ceiling, v);
+        }
+        return [12, 20, 40, 60, 80, 100, 120, 160].find((v) => ceiling <= v) ?? 180;
+      }
+
+      function draw() {
+        const { width, height } = plot.getBoundingClientRect();
+        if (!width || !height) return;
+        plot.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+        plot.replaceChildren();
+        const w = width - left - right,
+          h = height - 51;
+        x = (t) => left + ((t - start) * w) / (end - start);
+        const limit = chartLimit();
+        y = (v) => 20 + h * (1 - v / limit);
+        for (const v of [0, limit / 4, limit / 2, (3 * limit) / 4, limit]) {
+          svg('line', { x1: left, x2: x(end), y1: y(v), y2: y(v), stroke: 'var(--grid)' });
+          svg('text', { x: left - 8, y: y(v) + 4, 'text-anchor': 'end' }, v + '°');
+        }
+        const ticks = [start, end];
+        if (Math.min(x(0) - left, x(end) - x(0)) > 76) ticks.push(0);
+        for (const t of ticks) {
+          svg(
+            'text',
+            {
+              x: x(t),
+              y: h + 43,
+              'text-anchor': t === start ? 'start' : t === end ? 'end' : 'middle',
+            },
+            format(t),
+          );
+        }
+        svg('line', {
+          x1: x(0),
+          x2: x(0),
+          y1: 20,
+          y2: y(0),
+          stroke: 'var(--quiet)',
+          opacity: 0.45,
+        });
+        svg('line', {
+          x1: x(requested()),
+          x2: x(requested()),
+          y1: 17,
+          y2: y(0),
+          stroke: 'var(--quiet)',
+          'stroke-dasharray': '5 4',
+        });
+        active.forEach(drawTrace);
+        cursor = svg('line', { y1: 13, y2: y(0) + 5, stroke: 'var(--ink)', 'stroke-width': 1.5 });
+        dots = active.map(({ side }) =>
+          svg('circle', {
+            r: 5.5,
+            fill: 'var(--' + side + ')',
+            stroke: 'white',
+            'stroke-width': 2,
+          }),
+        );
+        move(clock);
+      }
+
+      function nearest(times, t) {
+        let lo = 0,
+          hi = times.length - 1;
+        while (lo < hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (times[mid] < t) lo = mid + 1;
+          else hi = mid;
+        }
+        return lo > 0 && Math.abs(t - times[lo - 1]) <= Math.abs(t - times[lo]) + EPS ? lo - 1 : lo;
+      }
+
+      function read({ row, side }, i) {
+        const times = row.time_ms;
+        const k = nearest(times, clock),
+          t = times[k];
+        const present =
+          clock >= times[0] - EPS &&
+          clock <= times[times.length - 1] + EPS &&
+          Math.abs(t - clock) <= row.max_gap_ms / 3 + EPS;
+        const value = present ? row.degrees[k] : null;
+        const has = value !== null;
+        byId('value-' + side).textContent = has ? value.toFixed(1) + '°' : '—';
+        byId('sample-' + side).textContent =
+          row.reason || (has ? 'At ' + format(t) : 'No sample') + ' · Pin ' + format(row.anchor_ms);
+        const arc = byId('arc-' + side);
+        arc.setAttribute('visibility', has ? 'visible' : 'hidden');
+        if (has) arc.setAttribute('stroke-dasharray', value + ' 181');
+        const dot = dots[i];
+        dot.setAttribute('visibility', has ? 'visible' : 'hidden');
+        if (has) {
+          dot.setAttribute('cx', x(t));
+          dot.setAttribute('cy', y(value));
+        }
+      }
+
+      function move(t) {
+        clock = Math.min(end, Math.max(start, t));
+        time.value = clock;
+        time.setAttribute('aria-valuetext', format(clock));
+        byId('clock').textContent = format(clock);
+        if (!cursor) return;
+        cursor.setAttribute('x1', x(clock));
+        cursor.setAttribute('x2', x(clock));
+        active.forEach(read);
+      }
+
+      function refresh() {
+        pause();
+        const a = index('first'),
+          b = index('second');
+        const single = b === -1 || a === b;
+        byId('reading-b').hidden = single;
+        byId('arc-b').setAttribute('visibility', 'hidden');
+        byId('meta').replaceChildren();
+        active = (single ? [a] : [a, b]).map((k, i) => {
+          const trial = study.trials[k],
+            side = sides[i];
+          const row = trial.traces[index('view')][index('pin')];
+          byId('name-' + side).textContent = trial.source;
+          const detail = document.createElement('p');
+          detail.textContent = [
+            trial.source,
+            trial.world,
+            trial.calibration,
+            'Line gap limit ' + format(row.max_gap_ms),
+          ].join(' · ');
+          byId('meta').append(detail);
+          return { row, side, trial };
+        });
+        byId('selection').textContent = view() + ' · Requested pin ' + format(requested());
+        byId('play').disabled = active.every((item) => item.row.reason);
+        draw();
+      }
+
+      function pause() {
+        if (animation !== null) cancelAnimationFrame(animation);
+        animation = null;
+        last = null;
+        byId('play').textContent = 'Play';
+      }
+
+      function tick(now) {
+        let next = clock + (last === null ? 0 : now - last) * index('speed');
+        last = now;
+        if (next >= end) {
+          if (!byId('repeat').checked) {
+            move(end);
+            pause();
+            return;
+          }
+          next = start + ((next - start) % (end - start));
+        }
+        move(next);
+        animation = requestAnimationFrame(tick);
+      }
+
+      function jump(t) {
+        pause();
+        move(t);
+      }
+      byId('play').onclick = () => {
+        if (animation !== null) {
+          pause();
+          return;
+        }
+        if (clock >= end) move(start);
+        byId('play').textContent = 'Pause';
+        animation = requestAnimationFrame(tick);
+      };
+      byId('zero').onclick = () => jump(0);
+      byId('fit').onchange = draw;
+      time.oninput = () => jump(time.valueAsNumber);
+      time.onkeydown = (e) => {
+        const times = active[0].row.time_ms;
+        let t;
+        if (e.key === 'Home') t = start;
+        if (e.key === 'End') t = end;
+        if (['ArrowRight', 'ArrowUp'].includes(e.key))
+          t = times.find((v) => v > clock + EPS) ?? end;
+        if (['ArrowLeft', 'ArrowDown'].includes(e.key)) {
+          const k = times.findIndex((v) => v >= clock - EPS);
+          t = times[k < 0 ? times.length - 1 : k - 1] ?? start;
+        }
+        if (t !== undefined) {
+          e.preventDefault();
+          jump(t);
+        }
+      };
+      function seek(e) {
+        const bounds = plot.getBoundingClientRect();
+        jump(
+          start +
+            ((end - start) * (e.clientX - bounds.left - left)) / (bounds.width - left - right),
+        );
+      }
+      plot.onpointerdown = (e) => {
+        plot.setPointerCapture(e.pointerId);
+        seek(e);
+      };
+      plot.onpointermove = (e) => {
+        if (plot.hasPointerCapture(e.pointerId)) seek(e);
+      };
+      for (const id of ['first', 'second', 'view', 'pin']) byId(id).onchange = refresh;
+
+      function cell(v) {
+        if (typeof v !== 'string') return v ?? '';
+        const s = /^[\s\u0000-\u001f]*[=+@-]/.test(v) ? "'" + v : v;
+        return '"' + s.replaceAll('"', '""') + '"';
+      }
+      byId('csv').onclick = () => {
+        const lines = [
+          'source,calibration,world_frame,view,event,time_ms,requested_pin_ms,observed_pin_ms,status,change_deg',
+        ];
+        for (const { trial, row } of active) {
+          row.time_ms.forEach((t, i) => {
+            const status = row.reason || (row.degrees[i] === null ? 'Missing sample' : 'Observed');
+            lines.push(
+              [
+                trial.source,
+                trial.calibration,
+                trial.world,
+                view(),
+                study.event,
+                t,
+                requested(),
+                row.anchor_ms,
+                status,
+                row.degrees[i],
+              ]
+                .map(cell)
+                .join(','),
+            );
+          });
+        }
+        const url = URL.createObjectURL(
+          new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' }),
+        );
+        const link = document.createElement('a');
+        link.download = 'orientation-change.csv';
+        link.href = url;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
+      byId('print').onclick = () => window.print();
+      window.onbeforeprint = () => {
+        pause();
+        draw();
+      };
+      window.onafterprint = draw;
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) pause();
+      });
+      refresh();
+      new ResizeObserver(draw).observe(plot);
+    </script>
+  </body>
+</html>

@@ -397,6 +397,13 @@ Visual hands, `src/shared/python/model_appearance/`: `grip_pose` (legacy pose), 
 
 Engine side, MuJoCo first (`src/engines/physics_engines/mujoco/python/`): `grip_efc` (weld wrench), `grip_bushing`, `grip_contact_sim`, `grip_hold_calibration` (μ_crit), and the `grip_lab_adapter` Shadow and Allegro fixture (not a qualified golfer). No non-weld swing clamp (GB-6 #15129) exists on `main` yet; the per-finger clamp controller (GB-7 #15131) ships in `grip_control/` with a MuJoCo reference implementation, and the weld stays the default everywhere.
 
+## Orientation Replay
+
+`src/shared/python/biomechanics/orientation_replay.py` (#17621) measures shortest
+orientation changes within one GolfTrajectory. Use `orientation_report.py` and
+its `orientation_report.html` template to compare named views and selected
+events on native clocks. See [Orientation Replay](../../motion_capture/orientation_replay.md).
+
 ## Motion Datasets (Canonical Swing Schema and `ud-swing` Inspector)
 
 `src/shared/python/motion_datasets/` is the SI Z-up interchange layer for the MultiSenseGolf (#16344) and NYCU GolfPose (#16430) integrations. `canonical.CanonicalSwingTrajectory` (schema `canonical_swing_v1`) is the one canonical form: metres, seconds, radians, newtons and kilograms in a right-handed Z-up world frame, with strict stream shapes, finite samples, strictly increasing time bases, ordered swing landmarks inside the recorded span, and gravity pinned to -Z at 9.80665 m/s^2. Native sources convert explicitly through `frame_to_z_up_rh`, `length_to_metres`, `angle_to_radians` and `force_to_newtons` -- nothing is inferred. `canonical_json()` is sorted-key compact JSON and `canonical_sha256()` fingerprints it for regression pinning.
