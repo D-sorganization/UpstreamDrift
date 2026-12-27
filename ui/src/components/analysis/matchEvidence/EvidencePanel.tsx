@@ -8,15 +8,15 @@ type Props = { visible: MatchedSwingRun[]; selected: MatchedSwingRun };
 
 function Receipt({ run, title }: { run: MatchedSwingRun; title: string }) {
   return (
-    <section className="min-w-0 rounded-md border border-slate-600 p-3 wrap-anywhere">
+    <section className="min-w-0 rounded-md border border-token-border p-3 wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong>{title} · {run.engine}</strong>
         <span className={`rounded px-2 py-1 text-xs ${verdictBadgeClass(run.verdict)}`}>{run.verdict}</span>
       </div>
       <p>{run.capture || "No capture label"} · {run.lane} · {run.capabilities.candidate_profile || "No profile"}</p>
       <p>Horizon {run.horizon_s ?? "—"} s · Reported by capabilities {run.capabilities.horizon_s ?? "—"} s</p>
-      <p className="text-amber-200">{run.qualification_note}</p>
-      {run.reason !== run.qualification_note && <p className="text-amber-200">{run.reason}</p>}
+      <p className="border-l-2 border-(--sidekick-color-warning) pl-2">{run.qualification_note}</p>
+      {run.reason !== run.qualification_note && <p className="border-l-2 border-(--sidekick-color-warning) pl-2">{run.reason}</p>}
       <details>
         <summary className="cursor-pointer py-3">Identifiers</summary>
         <dl className="text-xs">
@@ -36,7 +36,7 @@ function Fit({ row }: { row: Row }) {
   const signed = delta === null ? null : formatMetric(Math.abs(delta), unit);
   const sign = !signed || signed.startsWith("0.00") ? "" : (delta ?? 0) > 0 ? "+" : "−";
   return (
-    <div className="space-y-1 border-t border-slate-600 py-2 tabular-nums">
+    <div className="space-y-1 border-t border-token-border py-2 tabular-nums">
       <div className="flex flex-wrap justify-between gap-1">
         <strong>{row.label} RMSE</strong>
         {signed !== null && <span>{sign}{signed}</span>}
@@ -44,8 +44,8 @@ function Fit({ row }: { row: Row }) {
       {[left, right].map((n, i) => (
         <div key={i} className="grid grid-cols-[1rem_minmax(0,1fr)_6.5rem] items-center gap-2">
           <span>{i ? "B" : "A"}</span>
-          <div aria-hidden="true" className="h-2 overflow-hidden rounded bg-slate-700">
-            {n !== null && <div className={i ? "h-full bg-amber-300" : "h-full bg-teal-300"}
+          <div aria-hidden="true" className="h-2 overflow-hidden rounded bg-(--sidekick-color-surface-raised)">
+            {n !== null && <div className={i ? "h-full bg-(--sidekick-color-focus)" : "h-full bg-(--sidekick-color-text-muted)"}
               style={{ width: (scale ? 100 * n / scale : 0) + "%" }} />}
           </div>
           <span className="text-right wrap-anywhere">{n === null ? "Missing" : formatMetric(n, unit)}</span>
@@ -71,7 +71,7 @@ function Pair({ a, b }: { a: MatchedSwingRun; b: MatchedSwingRun }) {
       <p>Candidate keys can describe models or bundles. A matching label or key cannot
         identify the recording. Inspect both receipts before comparing fit.</p>
       {blocks.length ? (
-        <p className="text-amber-200">Differences withheld · {blocks.join(" · ")}</p>
+        <p className="border-l-2 border-(--sidekick-color-warning) pl-2">Differences withheld · {blocks.join(" · ")}</p>
       ) : (
         <label className="flex min-h-11 items-center gap-2">
           <input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} />
@@ -118,7 +118,7 @@ function Choose({ selected, visible }: Props) {
 export function EvidencePanel(props: Props) {
   const [open, toggle] = useState(false);
   return (
-    <section className="min-w-0 shrink-0 rounded border border-gray-700 bg-gray-800 p-3 text-sm text-gray-100">
+    <section className="min-w-0 shrink-0 rounded border border-token-border bg-(--sidekick-color-surface) p-3 text-sm text-(--sidekick-color-text)">
       <Button variant="secondary" aria-expanded={open} onClick={() => toggle(!open)}>
         Compare Receipts
       </Button>
