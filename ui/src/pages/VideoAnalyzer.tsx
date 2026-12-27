@@ -10,6 +10,7 @@ import { KeypointOverlay } from '@/components/visualization/KeypointOverlay';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { apiFetchForm } from '@/api/fetch';
+import { SwingSequence } from '@/components/video/SwingSequence';
 import { ToolShell } from '@/components/layout/ToolShell';
 import {
   VideoForceOverlay,
@@ -641,6 +642,7 @@ export function VideoAnalyzerPage() {
       description="Video-based swing analysis with pose estimation, joint angles, and force overlays"
       primaryActionDisabledReason={primaryDisabledReason}
       leftPanel={leftPanel}
+      bottomPanel={videoUrl ? <SwingSequence key={videoUrl} player={videoRef} /> : undefined}
       rightPanel={rightPanel}
       leftPanelLabel="Controls"
       rightPanelLabel="Analysis Results"
