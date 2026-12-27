@@ -97,3 +97,22 @@ it('shows unitless ratios without a spurious 1 suffix', async () => {
   expect(screen.getByText('+0.5')).toBeVisible();
   expect(screen.queryByText('1 1')).toBeNull();
 });
+
+it('recalculates event bands for each clock and clears the view on replacement', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', [0, 5, 10, 4]);
+  load('Player Clip', [0, 10, 20, 19], 7);
+  fireEvent.click(await screen.findByText('Event Bands'));
+  expect(screen.getAllByText(/Sample interval exceeds/)[0]).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Maximum Interval'), { target: { value: '100' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect 50%' }));
+  expect(screen.getByText('A · 5 rad')).toBeVisible();
+  expect(screen.getByText('B · 10 rad')).toBeVisible();
+  expect(screen.getByText('3 samples · 200 ms')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'top' } });
+  expect(screen.getAllByText(/positive event reading/)).toHaveLength(2);
+  expect(screen.queryByText('B · 10 rad')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear Clips' }));
+  expect(screen.queryByText('Event Bands')).toBeNull();
+});
