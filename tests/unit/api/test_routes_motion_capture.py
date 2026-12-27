@@ -303,8 +303,10 @@ def test_c3d_upload_hands_off_to_motion_pipeline(
     source = captured["source"]
     assert isinstance(source, MarkerTrajectory)
     assert source.num_frames == 12
-    assert captured["config"].adapter.format == "c3d"
-    assert captured["config"].ik_backend == "geometric"
+    config = captured["config"]
+    assert isinstance(config, orchestrator.PipelineConfig)
+    assert config.adapter.format == "c3d"
+    assert config.ik_backend == "geometric"
     pipeline = data["pipeline"]
     assert pipeline["success"] is True
     assert pipeline["request_id"] == "req-test"

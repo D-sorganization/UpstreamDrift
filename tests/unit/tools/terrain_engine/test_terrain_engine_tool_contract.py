@@ -150,3 +150,36 @@ def test_invalid_preset_and_unknown_field_fail_validation() -> None:
         validate_inputs(contract, {"unexpected": 1})
     with pytest.raises(InvalidToolInputsError):
         validate_inputs(contract, {"width": -5.0})
+
+
+@pytest.mark.parametrize(
+    "unusable",
+    [
+        {"width": 2000.0},
+        {"length": 2000.0},
+        {"slope_angle_deg": 90.0},
+        {"slope_angle_deg": -100.0},
+    ],
+)
+def test_inputs_that_exhaust_memory_or_fold_over_are_refused(
+    unusable: dict[str, float],
+) -> None:
+    with pytest.raises(InvalidToolInputsError):
+        validate_inputs(terrain_engine_contract(), unusable)
+
+
+def _middle_slope(preset: str, slope: float) -> float:
+    elevation = build_environment_preset(preset, slope=slope).elevation
+    return elevation.get_slope_angle(elevation.width / 2, elevation.length / 2)
+
+
+def test_slope_help_says_what_the_presets_do() -> None:
+    """0 is not a flat request, and two presets ignore the slope."""
+    text = terrain_engine_contract().ui_hints.fields["slope_angle_deg"].help
+    assert text is not None
+    for preset in get_environment_preset_names():
+        if _middle_slope(preset, 5.0) == pytest.approx(0.0):
+            assert preset.replace("_", " ") in text
+        else:
+            assert _middle_slope(preset, 0.0) > 0.0
+    assert "0 keeps the preset's own slope" in text

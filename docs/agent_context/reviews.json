@@ -51,15 +51,15 @@
       "rationale": "Reviewed NSX-30 (#12570) addition of ConstrainedEquationsOfMotionProvider to protocol.py: a runtime_checkable sub-protocol of EquationsOfMotionProvider adding closure_jacobian(q) (m x n) and closure_drift(q, v) (m,) in the NSX-02 grip-frame convention. Parent protocol signatures, factory, mjcf and model_params are unchanged; the contract now documents the new optional capability. Verified by tests/unit/simulation_backends including test_constrained_ztcf_zvcf.py and test_foundation.py. No scientific approval is implied."
     },
     "pipeline-api": {
-      "fingerprint": "278eed06a9aeaad7b19f962cc84213362c636533e4c4a53b009331879e1b8051",
+      "fingerprint": "eb9c13fbd685a51b8b7941b52f2f6e0d3e23dabba954ec6bdb409457f0cb7887",
       "inputs": {
-        "docs/agent_context/contracts/pipeline-api.md": "f9402d270806ae313e121d36387e396302ffd5484a593f071ed3b0f042921079",
-        "src/shared/python/motion_pipeline/api.py": "b59c3943cad230dab987b033b97b1957c39fd6019a03186a6c807b71518b1a83",
+        "docs/agent_context/contracts/pipeline-api.md": "c77b60c037de56a0eed0b9878c3034d131261fe70b8a782df2e59deb37e72818",
+        "src/shared/python/motion_pipeline/api.py": "feaa9a3f7f903972fcb339fbaa86ee3d9301e4e53c5a312cf1b13dd59f81dffd",
         "src/shared/python/motion_pipeline/contracts.py": "66aec02408cb104caecc0a25076f314c465e592adcba573d0eb356907163657a",
-        "src/shared/python/motion_pipeline/orchestrator.py": "7cfc801790c295dfcb2d8132894b50f3dda68ce12b18681edc919c3ec8195e41",
+        "src/shared/python/motion_pipeline/orchestrator.py": "5235703cd3dda0d3347c590f21d7ae66178cd52d296bed2fd1f211719a6260d8",
         "tests/unit/motion_pipeline/orchestrator/test_api.py": "5d059d69c720182436454c0ec45efe567aa45b9b5aa527caab991fd782bd984d"
       },
-      "rationale": "Reviewed orchestrator.py, contracts.py, and api.py against pipeline-api.md for #17476: geometric IK now exposes marker RMSE/max error and flags inferred non-anatomical skeletons in result metadata/message; empty unseen marker input remains InvalidInputError mapped to HTTP 400, and unknown backend upload failure remains inline. Verified marker-fit, golden-pipeline, API response and characterization, skeleton-contract, and C3D upload-route tests; scientific qualification remains outside this review."
+      "rationale": "Checked the merged #17476 and #17412 contract against the orchestrator, API and tests. Marker and keypoint inputs can infer a non-anatomical skeleton. Joint-space input retains its trajectory. The golden-file pipeline and C3D upload tests cover matching and inline backend errors. The source-format tests confirm unverified RW3 stays HTTP 422 on /run and /run-config, distinct from input errors (400) and internal faults (500). These checks do not establish scientific qualification."
     },
     "pose-conventions": {
       "fingerprint": "a967be96dead4f816e7e2046cc950985d5da2d007ac1eded50915a8fbb9db15c",

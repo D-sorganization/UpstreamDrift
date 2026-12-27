@@ -113,7 +113,6 @@ def test_mvnx_sink_fails_closed_on_lossy_drops_and_allows_opt_in(
     cases = [
         (_sample_trajectory(with_calibration=True), ("calibration",)),
         (_sample_trajectory(with_residual=True), ("residual",)),
-        (_sample_trajectory(subject_id="S1"), ("subject_id",)),
         (_DuckSixDOF(_sample_trajectory()), ("projected_to_markers",)),
     ]
     for idx, (payload, expected_drops) in enumerate(cases):
@@ -224,3 +223,35 @@ def test_mvnx_sink_rejects_leading_or_trailing_whitespace_labels(
     with pytest.raises(ValueError, match="whitespace"):
         write_any(traj, dst)
     assert dst.read_text(encoding="utf-8") == "SENTINEL"
+
+
+def test_mvnx_sink_names_the_subject_and_refuses_unwritable_names(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "subject.mvnx"
+    traj = _sample_trajectory()
+    traj.subject_id = "S01"
+    write_any(traj, out)
+    subject = ET.fromstring(out.read_text(encoding="utf-8")).find("subject")
+    assert subject is not None
+    assert subject.attrib["label"] == "S01"
+
+    traj.subject_id = "S\x0001"
+    with pytest.raises(ValueError, match="subject label"):
+        write_any(traj, out)
+
+    traj.subject_id = " S01"
+    with pytest.raises(ValueError, match="subject label"):
+        write_any(traj, out)
+
+
+def test_mvnx_sink_writes_time_since_start_not_a_unix_date(tmp_path: Path) -> None:
+    """In MVNX ``time`` counts from the start; ``ms`` is a Unix date we don't have."""
+    out = tmp_path / "time.mvnx"
+    traj = _sample_trajectory()
+    traj.frames[2].timestamp = 0.0205
+    write_any(traj, out)
+    frames = ET.fromstring(out.read_text(encoding="utf-8")).findall(".//frame")
+    assert [f.attrib["time"] for f in frames] == ["0", "10", "20.5"]
+    assert all("ms" not in f.attrib for f in frames)
+    assert MVNXAdapter().load(out).frames[2].timestamp == pytest.approx(0.0205)
