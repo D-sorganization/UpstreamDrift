@@ -8,10 +8,13 @@ Reuses FTO-8/FTO-22 projection and contracts (DRY).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Sequence
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from src.api.config import MAX_POSE_DATA_ENTRIES
 from src.shared.python.core.contracts import require
 from src.shared.python.force_overlay import (
     ForceGlyphStyle,
@@ -21,7 +24,6 @@ from src.shared.python.force_overlay import (
     build_glyphs,
 )
 from src.shared.python.force_overlay.projection import (
-    ProjectedGlyphSet,
     project_glyphs,
 )
 from src.shared.python.force_overlay.renderers.opencv_glyphs import (
@@ -70,10 +72,12 @@ class VideoOverlayStore:
         self._sources: dict[str, VideoOverlaySource] = {}
 
     def register_source(self, source_id: str, source: VideoOverlaySource) -> None:
+        """Bind a named source for subsequent overlay queries."""
         require(bool(source_id and source_id.strip()), "source_id cannot be blank")
         self._sources[source_id] = source
 
     def get_source(self, source_id: str) -> VideoOverlaySource:
+        """Look up a registered source, rejecting unknown video IDs."""
         if source_id in self._sources:
             return self._sources[source_id]
         raise KeyError(f"Source '{source_id}' not found")
@@ -158,6 +162,85 @@ def _build_empty_glyphs(time_s: float) -> GlyphSet:
     return GlyphSet(time_s=time_s, arrows=(), torque_arcs=(), legend=legend)
 
 
+class VideoGlyphTimes(BaseModel):
+    """One bounded, chronological batch of video-clock samples in seconds."""
+
+    model_config = ConfigDict(extra="forbid")
+    times_s: list[Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]] = (
+        Field(min_length=1, max_length=MAX_POSE_DATA_ENTRIES)
+    )
+
+    @field_validator("times_s")
+    @classmethod
+    def increasing(cls, values: list[float]) -> list[float]:
+        """Prevent duplicates and out-of-order pose results."""
+        if any(a >= b for a, b in zip(values, values[1:], strict=False)):
+            raise ValueError("Pose timestamps must increase strictly")
+        return values
+
+
+def _calibrated_source(
+    store: VideoOverlayStore, source_id: str
+) -> tuple[VideoOverlaySource, PinholeProjector]:
+    """Apply the same source and calibration rules to both request shapes."""
+    try:
+        source = store.get_source(source_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if source.camera is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"No camera calibration available for source '{source_id}'",
+        )
+
+    return source, PinholeProjector(source.camera)
+
+
+def _project_at(
+    source: VideoOverlaySource,
+    t: float,
+    style: ForceGlyphStyle,
+    projector: PinholeProjector,
+    *,
+    within_video: bool = True,
+) -> dict[str, Any]:
+    """Project the registered series on the video clock, preserving missing data."""
+    frame = _resolve_force_frame(source, t) if within_video else None
+    glyph_set = (
+        build_glyphs(frame, style) if frame is not None else _build_empty_glyphs(t)
+    )
+
+    cam_size = getattr(projector.camera, "image_size_px", (1920, 1080))
+    projected = project_glyphs(glyph_set, projector, image_size_px=cam_size)
+    return projected.to_dict()
+
+
+@router.post("/overlays/video/{source_id}/timed-glyphs")
+def get_timed_video_glyphs(
+    batch: VideoGlyphTimes,
+    source_id: str = Path(..., description="Unique video or capture source ID"),
+    kinds: str | None = Query(None),
+    scale: float = Query(1.0, gt=0, allow_inf_nan=False),
+    show_labels: bool = Query(False),
+    store: VideoOverlayStore = Depends(get_video_overlay_store),
+) -> list[dict[str, Any]]:
+    """Project a pose preview in one request, including gaps as empty glyph sets.
+
+    Input and output follow video time in seconds. Positions in a filtered
+    pose list have no implied correspondence to video frame numbers.
+    """
+    source, projector = _calibrated_source(store, source_id)
+    style = _build_request_style(kinds, scale, show_labels)
+    count = source.total_frames or len(source.frame_times or ())
+    first = _resolve_frame_time(source, 0)
+    last = _resolve_frame_time(source, count - 1) if count else float("inf")
+    return [
+        _project_at(source, t, style, projector, within_video=first <= t <= last)
+        for t in batch.times_s
+    ]
+
+
 @router.get("/overlays/video/{source_id}/frames/{n}/glyphs")
 async def get_video_frame_glyphs(
     source_id: str = Path(..., description="Unique video or capture source ID"),
@@ -180,17 +263,7 @@ async def get_video_frame_glyphs(
     Returns:
         ProjectedGlyphSet dictionary payload with pixel coordinates.
     """
-    try:
-        source = store.get_source(source_id)
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    if source.camera is None:
-        raise HTTPException(
-            status_code=409,
-            detail=f"No camera calibration available for source '{source_id}'",
-        )
-
+    source, projector = _calibrated_source(store, source_id)
     if source.total_frames > 0 and n >= source.total_frames:
         raise HTTPException(
             status_code=404,
@@ -199,12 +272,4 @@ async def get_video_frame_glyphs(
 
     t = _resolve_frame_time(source, n)
     style = _build_request_style(kinds, scale, show_labels)
-    frame = _resolve_force_frame(source, t)
-    glyph_set = (
-        build_glyphs(frame, style) if frame is not None else _build_empty_glyphs(t)
-    )
-
-    projector = PinholeProjector(source.camera)
-    cam_size = getattr(source.camera, "image_size_px", (1920, 1080))
-    projected = project_glyphs(glyph_set, projector, image_size_px=cam_size)
-    return projected.to_dict()
+    return _project_at(source, t, style, projector)

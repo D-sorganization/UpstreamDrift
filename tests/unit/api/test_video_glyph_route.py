@@ -172,3 +172,99 @@ def test_projected_pixels_match_pinhole_camera_project(
     assert data["receipt"]["drawn"] == 1
     assert data["receipt"]["skipped_behind_camera"] == 0
     assert "legend" in data
+
+
+def _timeline(store):
+    """A source whose forces and presentation times are not on a uniform clock."""
+    from dataclasses import replace
+
+    source = store.get_source("source_with_camera")
+    item = source.series[0]
+
+    def at(t, force):
+        return replace(
+            item,
+            time_s=t,
+            wrenches=(replace(item.wrenches[0], force_n=(force, 0.0, 0.0)),),
+        )
+
+    source.series = ForceTorqueSeries(
+        frames=(at(0.0, 10.0), at(0.04, 50.0), at(0.075, 90.0), at(0.30, 25.0))
+    )
+    source.frame_times = [0.0, 0.04, 0.075, 0.30]
+    source.total_frames = 4
+
+
+def _batch(client, times, source="source_with_camera", query=""):
+    return client.post(
+        f"/api/overlays/video/{source}/timed-glyphs{query}", json={"times_s": times}
+    )
+
+
+@pytest.mark.unit
+def test_timed_batch_uses_video_time_after_dropped_detection(client, overlay_store):
+    _timeline(overlay_store)
+    # A pose filter removed video frame 1. The second pose is at frame 2.
+    response = _batch(client, [0.0, 0.075, 0.30], query="?scale=1.75&kinds=contact")
+    assert response.status_code == 200
+    rows = response.json()
+    assert [r["time_s"] for r in rows] == [0.0, 0.075, 0.30]
+    assert [r["arrows"][0]["magnitude"] for r in rows] == pytest.approx([10, 90, 25])
+    legacy = client.get(
+        "/api/overlays/video/source_with_camera/frames/2/glyphs?scale=1.75&kinds=contact"
+    )
+    assert rows[1] == legacy.json()
+
+
+@pytest.mark.unit
+def test_timed_batch_preserves_interpolation_and_unsupported_clock_gaps(
+    client, overlay_store
+):
+    _timeline(overlay_store)
+    rows = _batch(client, [0.02, 0.18, 0.32]).json()
+    assert rows[0]["arrows"][0]["magnitude"] == pytest.approx(30)
+    for row in rows[1:]:
+        assert row["arrows"] == []
+        assert "no_frame_at_time" in row["legend"]["unavailable_labels"]
+
+
+@pytest.mark.unit
+def test_timed_batch_requires_a_calibrated_source(client):
+    assert _batch(client, [0.0], "unknown").status_code == 404
+    assert _batch(client, [0.0], "source_no_camera").status_code == 409
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "times",
+    [[], [-0.001], [0.1, 0.1], [0.2, 0.1], [False], ["NaN"], ["0.2"], list(range(101))],
+)
+def test_timed_batch_refuses_unbounded_or_ambiguous_clocks(client, times):
+    assert _batch(client, times).status_code == 422
+
+
+@pytest.mark.unit
+def test_timed_batch_stays_within_registered_video_even_if_force_recording_is_longer(
+    client, overlay_store
+):
+    _timeline(overlay_store)
+    source = overlay_store.get_source("source_with_camera")
+    source.frame_times = [0.0, 0.04]
+    source.total_frames = 2
+    rows = _batch(client, [0.04, 0.075]).json()
+    assert rows[0]["arrows"][0]["magnitude"] == pytest.approx(50.0)
+    assert not rows[1]["arrows"]
+
+
+@pytest.mark.unit
+def test_frame_lookup_keeps_legacy_fps_fallback_for_partial_timestamp_metadata(
+    client, overlay_store
+):
+    _timeline(overlay_store)
+    source = overlay_store.get_source("source_with_camera")
+    source.total_frames = 0
+    source.frame_times = [0.0]
+    source.fps = 25.0
+    response = client.get("/api/overlays/video/source_with_camera/frames/1/glyphs")
+    assert response.status_code == 200
+    assert response.json()["arrows"][0]["magnitude"] == pytest.approx(50.0)
