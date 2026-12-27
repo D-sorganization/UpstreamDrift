@@ -68,6 +68,16 @@ describe('video force clock', () => {
     rerender({ ...settings, enabled: false });
     expect(result.current.glyphs).toBeNull();
   });
+  it('reuses a validated preview after crossing a gap with no current pose', async () => {
+    request.mockResolvedValueOnce(ok());
+    const { result, rerender } = renderHook(useTimedForces, { initialProps: settings });
+    await waitFor(() => expect(result.current.glyphs?.time_s).toBe(0));
+    rerender({ ...settings, enabled: false, index: -1 });
+    expect(result.current.glyphs).toBeNull();
+    rerender({ ...settings, index: 1 });
+    expect(result.current.glyphs?.time_s).toBe(0.075);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
   it('drops the old scale immediately and never revives a previous response', async () => {
     let finish!: (response: Response) => void;
     request

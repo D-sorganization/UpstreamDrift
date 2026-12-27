@@ -79,7 +79,7 @@ const empty = (message = '') => ({ glyphs: null, message });
 export function useTimedForces({ analysis, index, enabled, scale }: ForceReview) {
   const [batch, setBatch] = useState<Batch | null>(null);
   const request = useMemo(() => {
-    if (!enabled || !analysis?.filename || !analysis.pose_data.length) return null;
+    if (!analysis?.filename || !analysis.pose_data.length) return null;
     const times = analysis.pose_data.map((p) => p.timestamp);
     const valid = times.every(
       (t, i) => Number.isFinite(t) && t >= 0 && (i === 0 || t > times[i - 1]),
@@ -90,10 +90,12 @@ export function useTimedForces({ analysis, index, enabled, scale }: ForceReview)
       '/timed-glyphs?scale=' +
       scale;
     return { times, path, valid };
-  }, [analysis, enabled, scale]);
+  }, [analysis, scale]);
 
+  // Retain a successful response across gaps. A failed batch can still be retried.
+  const cached = batch?.key === request && !!batch?.rows;
   useEffect(() => {
-    if (!request?.valid) return;
+    if (!enabled || !request?.valid || cached) return;
     const controller = new AbortController();
     const { signal } = controller;
     // Coalesce pointer drags on the scale control without delaying frame changes.
@@ -114,9 +116,9 @@ export function useTimedForces({ analysis, index, enabled, scale }: ForceReview)
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [request]);
+  }, [enabled, request, cached]);
 
-  if (!request) return empty();
+  if (!enabled || !request) return empty();
   if (!request.valid) return empty('Force overlays require increasing pose timestamps.');
   if (batch?.key !== request) return empty('Loading force preview…');
   if (batch.message) return empty(batch.message);
