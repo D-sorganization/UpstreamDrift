@@ -16,8 +16,14 @@ export function orientation(up: KinematicsDocument["up_axis"], degrees: number):
   };
 }
 
-/** Fit both 400 × 320 panels together. Never refit on frame changes. */
-export function fitPair(frames: Point[][], project: Project) {
+/**
+ * Fit both 400 × 320 panels together. Never refit on frame changes.
+ *
+ * Right × up points at the viewer. Along target × up is a right-hander's toe
+ * side, so Face-On sees the front. A left-hander faces the other way and the
+ * same view needs the target on the left. Down the Line suits both.
+ */
+export function fitPair(frames: Point[][], project: Project, leftHanded = false) {
   const low = [Infinity, Infinity, Infinity];
   const high = [-Infinity, -Infinity, -Infinity];
   for (const frame of frames) {
@@ -36,7 +42,7 @@ export function fitPair(frames: Point[][], project: Project) {
   const locate = (point: Point): Point => {
     const [x, side, height] = project(point);
     return [
-      200 + (x - mid[0]) * scale,
+      200 + (leftHanded ? mid[0] - x : x - mid[0]) * scale,
       200 + (side - mid[1]) * scale,
       160 - (height - mid[2]) * scale,
     ];

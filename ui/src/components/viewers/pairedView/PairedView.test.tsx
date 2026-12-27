@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { KinematicsDocument } from "../kinematicsDocument";
 import { KinematicsViewer } from "../KinematicsViewer";
@@ -85,4 +85,50 @@ it("wraps both ways on phones and steps under reduced motion", () => {
   expect(screen.getByText(/Recorded · Frame 2/)).toBeVisible();
   fireEvent.keyDown(pair, { key: "ArrowRight" });
   expect(scene).toHaveFocus();
+});
+
+it("shows a left-handed golfer from the front without changing the measurements", () => {
+  const { container, rerender } = show();
+  pinHand();
+  rerender(<PairedView data={data} frame={1} position={1} />);
+  // Solid focus marker minus the pinned one, in the Face-On and Down the Line panels.
+  const travel = () => [...container.querySelectorAll('svg[role="img"]')].map((view) => {
+    const [pinned, current] = [10, 7].map((r) => view.querySelector(`circle[r="${r}"]`)!);
+    return Number(current.getAttribute("cx")) - Number(pinned.getAttribute("cx"));
+  });
+  const [along, across] = travel();
+  expect(along).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Left-Handed" }));
+  expect(travel()[0]).toBeCloseTo(-along);
+  expect(travel()[1]).toBeCloseTo(across);
+  expect(screen.getByText("← Along Target +")).toBeVisible();
+  expect(screen.getByText("+1.000 m")).toBeVisible();
+});
+
+it("returns focus to Pin Frame when the pin is cleared", () => {
+  show();
+  pinHand();
+  const clear = screen.getByRole("button", { name: "Clear Pin" });
+  clear.focus();
+  fireEvent.click(clear);
+  expect(screen.getByRole("button", { name: "Pin Frame" })).toHaveFocus();
+});
+
+it("keeps the paired views and the pin when a phone is turned", () => {
+  let phone = true;
+  const turned = new Set<() => void>();
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+    get matches() { return phone && query.includes("max-width"); },
+    addEventListener: (_: string, listener: () => void) => turned.add(listener),
+    removeEventListener: (_: string, listener: () => void) => turned.delete(listener),
+  }) as never);
+  render(<KinematicsViewer document={data} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Paired Views" }));
+  pinHand();
+  for (phone of [false, true]) {
+    act(() => turned.forEach((listener) => listener()));
+    expect(screen.getByRole("button", { name: "Clear Pin" })).toBeVisible();
+    expect(screen.getByLabelText("Focus Joint")).toHaveValue("1");
+  }
+  expect(screen.getByRole("tab", { name: "Paired Views", selected: true })).toBeVisible();
 });
