@@ -137,3 +137,6 @@ export function stepTime(line: Point[], ms: number, direction: -1 | 1): number {
   const index = insertionIndex(line, ms, direction === 1);
   return line[direction === 1 ? index : index - 1]?.ms ?? ms;
 }
+
+export const title = (key: string) =>
+  key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());

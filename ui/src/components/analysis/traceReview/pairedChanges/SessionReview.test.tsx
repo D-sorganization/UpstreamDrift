@@ -1,0 +1,63 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it } from 'vitest';
+import { TraceReview } from '../TraceReview';
+
+function file(n: number) {
+  const raw = {
+    times: [0, 0.2, 0.5],
+    events: { address: 0, top: 1, impact: 2 },
+    provenance: { source: 'marker', world_frame: 'lab', calibration_id: 'C1', convention: 'SI' },
+    channels: { elbow: { unit: 'deg', frame: 'lab', definition: 'Angle', values: [0, 10, n] } },
+  };
+  return new File([JSON.stringify(raw)], 'take-' + n + '.json');
+}
+
+const load = (label: string, ...ends: number[]) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { files: ends.map(file) } });
+
+it('keeps the selected trial linked to the chart and invalidates consent on edits', async () => {
+  const user = userEvent.setup();
+  render(<TraceReview />);
+  await user.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', 30);
+  await user.click(await screen.findByRole('button', { name: 'Compare Paired Changes' }));
+  load('Session Swings', 25, 15, 5);
+  await screen.findByText('3 of 3 complete pairs');
+  const verify = screen.getByRole('checkbox');
+  expect(screen.queryByRole('img')).toBeNull();
+  await user.click(verify);
+  expect(screen.getByRole('img')).toHaveAccessibleName(/Top.*Impact/);
+  expect(screen.getByText(/Median change \+5 deg/)).toBeVisible();
+  await user.selectOptions(screen.getByLabelText('Inspect Swing'), '2');
+  expect(screen.getByText(/Swing 3.*−5 deg/)).toBeVisible();
+  await user.selectOptions(screen.getByLabelText('Start Event'), 'address');
+  expect(verify).not.toBeChecked();
+  expect(screen.queryByRole('img')).toBeNull();
+  await user.click(verify);
+  load('Session Swings', 30, 80);
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Duplicate/);
+  expect(screen.queryByRole('img')).toBeNull();
+  expect(screen.queryByText('3 of 3 complete pairs')).toBeNull();
+  load('Reference Clip', 60);
+  expect(screen.queryByLabelText('Session Swings')).toBeNull();
+});
+
+it('keeps event controls chronological and shows the actual scale beside the plot', async () => {
+  const user = userEvent.setup();
+  render(<TraceReview />);
+  await user.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', 30);
+  await user.click(await screen.findByRole('button', { name: 'Compare Paired Changes' }));
+  load('Session Swings', 20);
+  await user.click(await screen.findByRole('checkbox'));
+  expect(screen.getByText('30 deg')).toBeVisible();
+  expect(screen.getByText('10 deg')).toBeVisible();
+  await user.selectOptions(screen.getByLabelText('Start Event'), 'address');
+  await user.selectOptions(screen.getByLabelText('End Event'), 'top');
+  await user.selectOptions(screen.getByLabelText('Start Event'), 'top');
+  expect(screen.getByLabelText('End Event')).toHaveValue('impact');
+  await user.click(screen.getByRole('button', { name: 'Compare Paired Changes' }));
+  await user.click(screen.getByRole('button', { name: 'Compare Paired Changes' }));
+  expect(screen.queryByRole('checkbox')).toBeNull();
+});
