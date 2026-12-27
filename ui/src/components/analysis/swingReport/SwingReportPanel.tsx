@@ -27,12 +27,15 @@ function parseFile(source: string): SwingReportDocument {
 
 export function SwingReportPanel() {
   const inputId = useId();
+  const input = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
   const [selection, setSelection] = useState<Selection>({ phase: 'empty' });
 
   function clear() {
     generation.current++;
     setSelection({ phase: 'empty' });
+    // Clear removes its own button.
+    input.current?.focus();
   }
 
   async function choose(file: File) {
@@ -53,7 +56,8 @@ export function SwingReportPanel() {
   }
 
   return (
-    <details className="min-w-0 space-y-3 rounded-lg border border-token-border bg-surface p-4 text-sm text-token-text [overflow-wrap:anywhere]">
+    // Contain the visually hidden input, so focusing it cannot scroll the page shell.
+    <details className="relative min-w-0 space-y-3 rounded-lg border border-token-border bg-surface p-4 text-sm text-token-text [overflow-wrap:anywhere]">
       <summary className="cursor-pointer font-semibold">Swing Report ZIP</summary>
       <p className="text-token-muted">
         Choose a swing-report-v1 file for a local format check. Review Report sends the
@@ -61,6 +65,7 @@ export function SwingReportPanel() {
         sends them again with your plot selection.
       </p>
       <input
+        ref={input}
         type="file"
         id={inputId}
         className="peer sr-only"

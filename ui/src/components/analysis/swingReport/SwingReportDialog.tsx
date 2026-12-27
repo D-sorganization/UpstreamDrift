@@ -9,7 +9,7 @@
  */
 
 import { ApiHttpError, describeApiError } from '@/api/fetch';
-import { useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui';
 import {
   assertSwingReportDocument,
@@ -60,12 +60,29 @@ function PlotRowItem({ row, checked, locked, onToggle }: PlotRowProps) {
   );
 }
 
-export function SwingReportDialog({ report, download = saveBlob }: SwingReportDialogProps) {
+export function SwingReportDialog(props: SwingReportDialogProps) {
+  const [attempt, setAttempt] = useState(0);
+  const frame = useRef<HTMLDivElement>(null);
+  // The button that starts a review or a retry leaves the page. Keep the
+  // keyboard position beside the result that replaces it.
+  useEffect(() => frame.current?.focus(), [props.report, attempt]);
+  return (
+    <div ref={frame} tabIndex={-1} className="outline-none" data-testid="swing-report-review">
+      <Review {...props} attempt={attempt} retry={() => setAttempt((n) => n + 1)} />
+    </div>
+  );
+}
+
+function Review({
+  report,
+  download = saveBlob,
+  attempt,
+  retry,
+}: SwingReportDialogProps & { attempt: number; retry: () => void }) {
   const [review, setReview] = useState<{
     view: SwingReportViewResponse;
     signal: AbortSignal;
   } | null>(null);
-  const [attempt, setAttempt] = useState(0);
   const [mode, setMode] = useState<SwingReportMode>('full');
   const [custom, setCustom] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -111,7 +128,7 @@ export function SwingReportDialog({ report, download = saveBlob }: SwingReportDi
     return (
       <div className="space-y-2">
         <p role="alert">{error}</p>
-        <Button onClick={() => setAttempt((n) => n + 1)}>Retry Review</Button>
+        <Button onClick={retry}>Retry Review</Button>
       </div>
     );
   }

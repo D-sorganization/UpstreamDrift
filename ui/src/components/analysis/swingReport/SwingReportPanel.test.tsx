@@ -91,3 +91,22 @@ it('allows a deliberate retry without echoing validator input', async () => {
   expect(await screen.findByText(doc.report_id)).toBeVisible();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it('keeps keyboard focus in place when a control replaces itself', async () => {
+  open().mockRejectedValueOnce(new ApiHttpError(503, 'offline'));
+  choose();
+  await screen.findByText('test.json');
+  const press = (name: string) => {
+    button(name).focus();
+    fireEvent.click(button(name));
+  };
+  press('Review Report');
+  const review = screen.getByTestId('swing-report-review');
+  expect(review).toHaveFocus();
+  await screen.findByRole('alert');
+  press('Retry Review');
+  expect(review).toHaveFocus();
+  await screen.findByText(doc.report_id);
+  press('Clear Report');
+  expect(screen.getByLabelText('Choose Swing Report (JSON)')).toHaveFocus();
+});
