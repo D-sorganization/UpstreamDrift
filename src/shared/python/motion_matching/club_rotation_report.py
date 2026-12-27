@@ -92,11 +92,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--title", default="Club rotation")
     parser.add_argument("--sample", type=int, help="Initial zero-based paired sample")
     args = parser.parse_args(argv)
-    if args.output.suffix.lower() != ".html":
+    output: Path = args.output
+    if output.suffix.lower() != ".html":
         parser.error("Output must be an HTML file")
     try:
         document = _from_file(args.capture, args.title, args.sample)
-        with args.output.open("x", encoding="utf-8", newline="\n") as stream:
+        with output.open("x", encoding="utf-8", newline="\n") as stream:
             stream.write(document)
     except (OSError, ImportError, ValueError, KeyError, RuntimeError) as error:
         parser.error(str(error))
