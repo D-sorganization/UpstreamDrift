@@ -1,14 +1,22 @@
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
-import { field, title } from '../format';
 import type { Clip } from '../traceSamples';
 import { checkpoints, INTERVALS } from './checkpoints';
 import { PhasePlot } from './PhasePlot';
 
-type Props = { a: Clip; b: Clip; channel: string; events: string[] };
+type Props = {
+  a: Clip;
+  b: Clip;
+  channel: string;
+  events: string[];
+  colors: string[];
+  title: (key: string) => string;
+};
 
-function Controls({ a, b, channel, events }: Props) {
+const field = 'flex min-w-0 flex-1 flex-col gap-1';
+
+function Controls({ a, b, channel, events, colors, title }: Props) {
   const ordered = useMemo(() => [...events].sort((x, y) => a.events.get(x)! - a.events.get(y)!), [a, events]);
   const swing = events.includes('top') && events.includes('impact');
   const [from, start] = useState(swing ? 'top' : ordered[0]);
@@ -50,7 +58,7 @@ function Controls({ a, b, channel, events }: Props) {
       </label>
     </div>
     {typeof review === 'string' ? <p role="status">{review}</p> :
-      <PhasePlot key={steps} {...review} label={label} unit={unit} />}
+      <PhasePlot key={steps} {...review} label={label} unit={unit} colors={colors} />}
     <p className="text-xs">Bars show real duration. The slider selects a target percentage.
       Check actual elapsed times, percentages and zero-based sample numbers below it.
       Tolerance is in percentage points. A gap stays empty. Compare only linear measurements.</p>

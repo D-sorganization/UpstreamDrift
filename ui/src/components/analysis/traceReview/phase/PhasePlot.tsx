@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import { fmt, INK, suffix, time } from '../format';
+import { fmt, suffix } from '../traceDisplay';
 import type { Comparison, Observation } from './checkpoints';
+
+const time = (n: number) => `${Number(n.toFixed(2))} ms`;
 
 function Reading({ point, unit }: { point: Observation | null; unit: string }) {
   if (!point) return <p>No sample in tolerance</p>;
@@ -12,7 +14,12 @@ function Reading({ point, unit }: { point: Observation | null; unit: string }) {
 }
 
 /** One vertical pair per checkpoint. The open circle leaves an equal diamond visible. */
-function Pairs({ rows, selected, children }: { rows: Comparison[]; selected: number; children: ReactNode }) {
+function Pairs({ rows, selected, colors, children }: {
+  rows: Comparison[];
+  selected: number;
+  colors: string[];
+  children: ReactNode;
+}) {
   const values = rows.flatMap(({ a, b }) => [a?.value, b?.value]).filter(v => v != null);
   if (!values.length) return <><p>No measured values at these checkpoints.</p>{children}</>;
   const low = Math.min(...values), high = Math.max(...values);
@@ -38,9 +45,9 @@ function Pairs({ rows, selected, children }: { rows: Comparison[]; selected: num
           {first !== null && second !== null && <span className="absolute w-px bg-[#aec1d6]"
             style={{ top: Math.min(first, second) + '%', height: Math.abs(first - second) + '%' }} />}
           {first !== null && <span className="absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2"
-            style={{ top: first + '%', borderColor: INK[0] }} />}
+            style={{ top: first + '%', borderColor: colors[0] }} />}
           {second !== null && <span className="absolute size-1.5 -translate-x-1/2 -translate-y-1/2 rotate-45"
-            style={{ top: second + '%', background: INK[1] }} />}
+            style={{ top: second + '%', background: colors[1] }} />}
         </div>;
       })}
     </div>
@@ -49,9 +56,9 @@ function Pairs({ rows, selected, children }: { rows: Comparison[]; selected: num
   </div>;
 }
 
-type Props = { rows: Comparison[]; durations: number[]; label: string; unit: string };
+type Props = { rows: Comparison[]; durations: number[]; label: string; unit: string; colors: string[] };
 
-export function PhasePlot({ rows, durations, label, unit }: Props) {
+export function PhasePlot({ rows, durations, label, unit, colors }: Props) {
   const [index, select] = useState(Math.floor(rows.length / 2));
   const row = rows[index];
   const delta = row.delta;
@@ -66,11 +73,11 @@ export function PhasePlot({ rows, durations, label, unit }: Props) {
       {durations.map((ms, i) => <div key={i} className="flex items-center gap-2 text-xs">
         <span className="min-w-20">{i ? 'B' : 'A'} · {time(ms)}</span>
         <div className="flex-1"><div className="h-1.5 rounded-full"
-          style={{ background: INK[i], width: 100 * (ms / Math.max(...durations)) + '%' }} /></div>
+          style={{ background: colors[i], width: 100 * (ms / Math.max(...durations)) + '%' }} /></div>
       </div>)}
       <p className="text-xs">Duration B − A · {duration > 0.005 ? '+' : ''}{time(duration)}</p>
     </div>
-    <Pairs rows={rows} selected={index}>
+    <Pairs rows={rows} selected={index} colors={colors}>
       <input type="range" aria-label="Checkpoint" aria-valuetext={row.percent + '% of phase'}
         className="min-h-11 w-full min-w-0 accent-white" min={0} max={rows.length - 1}
         value={index} onChange={e => select(Number(e.target.value))} />
@@ -81,7 +88,7 @@ export function PhasePlot({ rows, durations, label, unit }: Props) {
     </div>
     <div className="grid grid-cols-2 gap-3">
       {[row.a, row.b].map((point, i) => <div key={i}>
-        <p style={{ color: INK[i] }}>{i ? 'B · Diamond' : 'A · Circle'}</p>
+        <p style={{ color: colors[i] }}>{i ? 'B · Diamond' : 'A · Circle'}</p>
         <Reading point={point} unit={unit} />
       </div>)}
     </div>

@@ -4,8 +4,15 @@ import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { align, compatible, parseClip, sample, stepTime, type Clip, type Point } from './traceSamples';
 
-import { field, fmt, INK, suffix, time, title } from './format';
 import { PhaseReview } from './phase/PhaseReview';
+
+const INK = ['#54dfd0', '#ffb36b'];
+const fmt = (n: number) => String(Number(n.toPrecision(5)));
+const suffix = (unit: string) => (unit === '1' ? '' : ` ${unit}`);
+const time = (n: number) => `${Number(n.toFixed(2))} ms`;
+const field = 'flex min-w-0 flex-1 flex-col gap-1';
+const title = (key: string) =>
+  key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 
 function Picker({ label, onLoad }: { label: string; onLoad: (clip: Clip | null) => void }) {
   const [error, setError] = useState('');
@@ -302,6 +309,7 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
       <p>
         {definition} · {frame}
       </p>
+      <PhaseReview a={a} b={b} channel={channel} events={events} colors={INK} title={title} />
       <Plot
         key={JSON.stringify([event, channel, String(span)])}
         lines={lines}
@@ -309,7 +317,6 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
         unit={unit}
         span={span}
       />
-      <PhaseReview a={a} b={b} channel={channel} events={events} />
       <p className="text-xs">
         A · {a.source} ({a.calibration})<br />B · {b.source} ({b.calibration})
       </p>
