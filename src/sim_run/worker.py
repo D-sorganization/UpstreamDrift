@@ -145,6 +145,7 @@ def get_repo_sha(repo_root: Path | None = None) -> str:
         res = subprocess.run(
             ["git", "rev-parse", "HEAD"],
             cwd=str(root),
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             timeout=5.0,
@@ -610,6 +611,8 @@ class SimulationWorkerPool:
 
             proc = subprocess.Popen(
                 cmd,
+                # The MCP host owns stdin. Workers receive their request by file.
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,

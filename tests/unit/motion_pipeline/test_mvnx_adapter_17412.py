@@ -46,6 +46,25 @@ def _write(tmp_path: Path, text: str, name: str = "sample.mvnx") -> Path:
     return path
 
 
+def _write_recording(tmp_path: Path, *frame_clocks: str) -> Path:
+    """Write a 240 Hz recording with one normal frame per clock-attribute string."""
+    frames = "".join(
+        f'<frame type="normal" index="{index}" {clock}>'
+        "<position>0.1 0.2 1.0</position></frame>"
+        for index, clock in enumerate(frame_clocks)
+    )
+    return _write(
+        tmp_path,
+        '<mvnx version="4"><subject frameRate="240">'
+        '<segments><segment id="1" label="Pelvis"/></segments>'
+        f"<frames>{frames}</frames></subject></mvnx>",
+    )
+
+
+def _load_timestamps(path: Path) -> list[float]:
+    return [frame.timestamp for frame in MVNXAdapter().load(path).frames]
+
+
 def test_supports_detect_metadata_and_load(tmp_path: Path) -> None:
     """Valid namespaced MVNX file is detected, summarized, and loaded in SI meters."""
     path = _write(tmp_path, _MINIMAL_MVNX)
@@ -113,6 +132,107 @@ def test_load_fails_closed_on_contract_violations(
     path = _write(tmp_path, text)
     with pytest.raises(AdapterContractError):
         MVNXAdapter().load(path)
+
+
+def test_load_counts_time_from_the_start_not_from_1970(tmp_path: Path) -> None:
+    """Xsens writes the Unix time in ``ms`` and the time since the start in ``time``."""
+    text = _MINIMAL_MVNX.replace('ms="0"', 'ms="1515983008686"')
+    text = text.replace('ms="4"', 'ms="1515983008690"')
+    traj = MVNXAdapter().load(_write(tmp_path, text))
+    assert [f.timestamp for f in traj.frames] == pytest.approx([0.0, 0.004])
+
+
+def test_load_accepts_a_single_normal_frame(tmp_path: Path) -> None:
+    """One normal frame is a whole recording, timed from ``time`` and not ``ms``."""
+    path = _write_recording(tmp_path, 'time="8" ms="1515983008694"')
+    assert MVNXAdapter().metadata(path).frame_count == 1
+    assert _load_timestamps(path) == pytest.approx([0.008])
+
+
+def test_load_keeps_a_non_zero_start_offset(tmp_path: Path) -> None:
+    """A recording trimmed to start at 500 ms is neither shifted nor rescaled."""
+    path = _write_recording(
+        tmp_path,
+        'time="500" ms="1515983009186"',
+        'time="504" ms="1515983009190"',
+    )
+    timestamps = _load_timestamps(path)
+    assert timestamps == pytest.approx([0.5, 0.504])
+    assert timestamps[1] - timestamps[0] == pytest.approx(0.004)
+
+
+@pytest.mark.parametrize(
+    "frame_clocks",
+    [
+        pytest.param(('time="0" ms="0"', 'ms="1515983008690"'), id="time-to-ms"),
+        pytest.param(('time="0"', 'time=" " ms="4"'), id="time-to-blank-time"),
+        pytest.param(('ms="0"', 'time="4" ms="4"'), id="ms-to-time"),
+        pytest.param(('time="0"', ""), id="time-to-frame-count"),
+        pytest.param(("", 'time="4"'), id="frame-count-to-time"),
+        pytest.param(('time="0"', 'time="4"', 'ms="8"'), id="change-on-third-frame"),
+    ],
+)
+def test_load_rejects_a_clock_change_mid_recording(
+    tmp_path: Path, frame_clocks: tuple[str, ...]
+) -> None:
+    """Frames timed from different origins never share one trajectory.
+
+    Every case moves forward in time, so only the clock check can reject it.
+    """
+    path = _write_recording(tmp_path, *frame_clocks)
+    with pytest.raises(AdapterContractError, match="clock"):
+        MVNXAdapter().load(path)
+
+
+@pytest.mark.parametrize(
+    ("frame_clocks", "expected_s"),
+    [
+        pytest.param(('ms="1000"', 'ms="1004"'), [1.0, 1.004], id="ms-only"),
+        pytest.param(("", ""), [0.0, 1.0 / 240.0], id="frame-count-only"),
+        pytest.param(('time="0" ms="9"', 'time="4"'), [0.0, 0.004], id="time-kept"),
+    ],
+)
+def test_load_accepts_one_clock_throughout(
+    tmp_path: Path, frame_clocks: tuple[str, ...], expected_s: list[float]
+) -> None:
+    """Each fallback clock still loads when every frame uses it.
+
+    ``ms`` may come and go while ``time`` is present: it is not the clock then.
+    """
+    path = _write_recording(tmp_path, *frame_clocks)
+    assert _load_timestamps(path) == pytest.approx(expected_s)
+
+
+def test_load_rejects_time_going_back_while_unix_ms_advances(tmp_path: Path) -> None:
+    """Monotonicity is judged on ``time``; a rising ``ms`` cannot hide a step back."""
+    path = _write_recording(
+        tmp_path,
+        'time="10" ms="1515983008686"',
+        'time="4" ms="1515983008690"',
+    )
+    with pytest.raises(AdapterContractError, match="Non-monotonic"):
+        MVNXAdapter().load(path)
+
+
+def test_load_preserves_irregular_forward_intervals(tmp_path: Path) -> None:
+    """Jittery steps keep their recorded deltas and are not resampled to the rate."""
+    path = _write_recording(
+        tmp_path,
+        'time="0" ms="1515983008686"',
+        'time="3" ms="1515983008690"',
+        'time="9" ms="1515983008694"',
+        'time="13" ms="1515983008698"',
+    )
+    timestamps = _load_timestamps(path)
+    assert timestamps == pytest.approx([0.0, 0.003, 0.009, 0.013])
+    deltas = [b - a for a, b in zip(timestamps, timestamps[1:], strict=False)]
+    assert deltas == pytest.approx([0.003, 0.006, 0.004])
+
+
+def test_load_allows_duplicate_consecutive_timestamps(tmp_path: Path) -> None:
+    """Policy: equal neighbours are kept as recorded; only a step back is an error."""
+    path = _write_recording(tmp_path, 'time="4"', 'time="4"', 'time="8"')
+    assert _load_timestamps(path) == pytest.approx([0.004, 0.004, 0.008])
 
 
 def test_load_rejects_entity_expansion_and_missing_frames(tmp_path: Path) -> None:

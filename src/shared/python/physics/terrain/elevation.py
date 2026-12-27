@@ -34,12 +34,16 @@ def grid_shape(width: float, length: float, resolution: float) -> tuple[int, int
         raise ValueError("Width and length must be positive")
     if resolution <= 0:
         raise ValueError("Resolution must be positive")
-    if not (width / resolution) * (length / resolution) <= MAX_ELEVATION_SAMPLES:
+    # Interpolation and gradients need two nodes per axis, even for a terrain
+    # smaller than one grid step. Count those nodes before allocating either axis.
+    rows = max(2.0, length / resolution)
+    columns = max(2.0, width / resolution)
+    if rows * columns > MAX_ELEVATION_SAMPLES:
         raise ValueError(
             f"{width:g} m by {length:g} m at {resolution:g} m needs more than "
             f"{MAX_ELEVATION_SAMPLES:,} elevation samples; use a smaller terrain"
         )
-    return int(length / resolution), int(width / resolution)
+    return int(rows), int(columns)
 
 
 def flat_grid(
