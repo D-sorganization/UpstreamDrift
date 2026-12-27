@@ -1,20 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { Button } from '@/components/ui/Button';
 import { VideoPair } from './VideoPair';
 import { useLocalVideo } from './useLocalVideo';
 
 export function VideoReviewDialog({ primary, close }: { primary: string; close: () => void }) {
   const [reference, choose] = useLocalVideo();
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = dialog.current;
-    el?.showModal();
-    return () => el?.close();
-  }, []);
   return (
     <dialog
       aria-label="Compare Videos"
-      ref={dialog}
+      ref={nativeDialogRef}
       onCancel={close}
       className="m-auto max-h-[95dvh] w-[min(96vw,78rem)] space-y-4 overflow-y-auto rounded-xl border border-token-border bg-canvas p-3 text-token-text backdrop:bg-black/80 sm:p-5"
     >
