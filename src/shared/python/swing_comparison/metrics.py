@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 import warnings
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence, Unpack
 
 import numpy as np
 
@@ -46,6 +46,10 @@ from src.shared.python.swing_comparison.motion import (
 )
 
 
+if TYPE_CHECKING:
+    from .coach_report import CoachOptions
+
+
 # ---------------------------------------------------------------------------
 # Metric Dataclasses
 # ---------------------------------------------------------------------------
@@ -66,6 +70,7 @@ class TempoMetrics:
     tempo_ratio: float
 
     def to_dict(self) -> dict[str, float]:
+        """Return both phase durations in seconds and their dimensionless ratio."""
         return {
             "backswing_time_s": float(self.backswing_time),
             "downswing_time_s": float(self.downswing_time),
@@ -83,6 +88,7 @@ class SegmentKinematicPeak:
     peak_frame: int
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the segment, angular speed in degrees per second, time and frame."""
         return {
             "name": self.name,
             "peak_speed_deg_s": float(self.peak_speed),
@@ -127,6 +133,7 @@ class KinematicSequenceMetrics:
     thorax_proxy: str = "unavailable"
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the four segment peaks, their order and the thorax proxy."""
         return {
             "pelvis": self.pelvis.to_dict(),
             "thorax": self.thorax.to_dict(),
@@ -163,6 +170,7 @@ class LeadArmMetrics:
     max_flexion_deg: float
 
     def to_dict(self) -> dict[str, float]:
+        """Return elbow angles at swing events and flexion extrema in degrees."""
         return {
             "elbow_angle_address_deg": float(self.elbow_angle_address),
             "elbow_angle_top_deg": float(self.elbow_angle_top),
@@ -222,6 +230,7 @@ class WristMetrics:
         return self.lever_angle_impact
 
     def to_dict(self) -> dict[str, float]:
+        """Return lever angles in degrees, retaining the deprecated hinge aliases."""
         out = {
             "lever_angle_top_deg": float(self.lever_angle_top),
             "lever_angle_impact_deg": float(self.lever_angle_impact),
@@ -254,6 +263,7 @@ class HandPathMetrics:
     height_impact_m: float
 
     def to_dict(self) -> dict[str, float]:
+        """Return hand travel distances and event heights in metres."""
         return {
             "path_length_total_m": float(self.path_length_total_m),
             "path_length_swing_m": float(self.path_length_swing_m),
@@ -282,6 +292,7 @@ class ClubMetrics:
     impact_face_angle_deg: float | None
 
     def to_dict(self) -> dict[str, Any]:
+        """Return clubhead speeds in m/s and impact angles in degrees."""
         return {
             "impact_club_head_speed_m_s": float(self.impact_club_head_speed_m_s),
             "peak_club_head_speed_m_s": float(self.peak_club_head_speed_m_s),
@@ -321,6 +332,7 @@ class SwingMetrics:
         return self._segment_peak(segment).peak_time
 
     def to_dict(self) -> dict[str, Any]:
+        """Return all measurement groups for one swing, keyed by category."""
         return {
             "tempo": self.tempo.to_dict(),
             "segment_rotation": self.segment_rotation.to_dict(),
@@ -345,11 +357,19 @@ class ComparisonReport:
     mean_marker_rms: float
 
     def to_dict(self) -> dict[str, Any]:
+        """Return both swings, their differences and the shared marker errors."""
         from src.shared.python.swing_comparison.report import comparison_to_dict
 
         return comparison_to_dict(self)
 
+    def to_html(self, **options: Unpack[CoachOptions]) -> str:
+        """Return a standalone impact-aligned coaching sheet."""
+        from .coach_report import comparison_to_html
+
+        return comparison_to_html(self, **options)
+
     def to_markdown(self) -> str:
+        """Render the comparison as a Markdown report."""
         from src.shared.python.swing_comparison.report import comparison_to_markdown
 
         return comparison_to_markdown(self)
