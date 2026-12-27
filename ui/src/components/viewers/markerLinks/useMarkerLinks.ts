@@ -33,6 +33,7 @@ export function useMarkerLinks(source: Joints) {
   if (state.source !== source) set(active);
   const { history, name, open, reading, error } = active;
   const joints = history[0];
+  const custom = joints.some((joint, index) => joint.parent !== source[index].parent);
 
   function connect(parent: string | null) {
     try {
@@ -72,7 +73,9 @@ export function useMarkerLinks(source: Joints) {
     undo: () => {
       if (history.length > 1) set({ ...active, history: history.slice(1), error: "", reading: undefined });
     },
-    canRestore: joints !== source,
-    restore: () => set(edited(active, source)),
+    canRestore: custom,
+    restore: () => {
+      if (custom) set(edited(active, source));
+    },
   };
 }
