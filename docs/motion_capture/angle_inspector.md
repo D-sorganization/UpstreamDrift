@@ -1,6 +1,6 @@
 # Swing Angle Inspector
 
-Open **Video Analyzer**, analyze a clip and choose **Inspect angles** below the analysis button. On a phone, open **Controls** first. The inspector is available for time-ordered pose results with at least one valid angle.
+Open **Video Analyzer**, analyze a clip and choose **Inspect angles** below the analysis button. On a phone, open **Controls** first. The inspector is available for time-ordered pose results with at least one valid angle. It opens on the observation nearest the paused player and keeps the analysis it opened with. If a newer analysis finishes meanwhile, a note asks you to reopen it.
 
 ## Compare Two Poses
 

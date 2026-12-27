@@ -439,7 +439,6 @@ export function VideoAnalyzerPage() {
                 key={videoUrl}
                 source={videoUrl}
                 poses={analysis.pose_data}
-                index={currentFrameIdx}
                 videoRef={videoRef}
               />
             </div>

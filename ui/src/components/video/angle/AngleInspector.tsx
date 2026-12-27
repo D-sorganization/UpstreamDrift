@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -22,7 +23,6 @@ import {
 
 interface InspectorProps {
   poses: Reading[];
-  index: number;
   source: string;
   videoRef: RefObject<HTMLVideoElement | null>;
   download?: BlobDownload;
@@ -300,8 +300,9 @@ function Detail({
   videoRef,
   download = saveBlob,
   names,
+  stale,
   close,
-}: InspectorProps & { names: string[]; close: () => void }) {
+}: InspectorProps & { index: number; names: string[]; stale: boolean; close: () => void }) {
   const [current, select] = useState(index);
   const [pin, setPin] = useState(index);
   const [a, setA] = useState(names[0]);
@@ -309,7 +310,8 @@ function Detail({
   const [unit, setUnit] = useState<Unit>('deg');
   const keys = b ? [a, b] : [a];
   const time = poses[current].timestamp;
-  return (
+  // The page hides whichever controls panel is not in use at this width. Keep the dialog outside.
+  return createPortal(
     <dialog
       ref={nativeDialogRef}
       aria-label="Angle inspector"
@@ -322,6 +324,11 @@ function Detail({
           Close inspector
         </Button>
       </header>
+      {stale && (
+        <p role="status" className="mb-3">
+          A newer analysis is ready. Close and reopen the inspector to use it.
+        </p>
+      )}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="min-w-0 space-y-2">
           <PosePanel
@@ -376,33 +383,47 @@ function Detail({
           Use this pose
         </Button>
       </footer>
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }
 
+interface Session {
+  poses: Reading[];
+  names: string[];
+  index: number;
+}
+
+/** Inspect the analysis that was current on opening. A later result must not move the pin. */
 export function AngleInspector(props: InspectorProps) {
-  const [start, setStart] = useState<number | null>(null);
-  const names = useMemo(() => channels(props.poses), [props.poses]);
-  if (!names.length) return null;
+  const { poses, videoRef } = props;
+  const [session, setSession] = useState<Session | null>(null);
+  const names = useMemo(() => channels(poses), [poses]);
+  function open() {
+    const video = videoRef.current;
+    video?.pause();
+    setSession({ poses, names, index: atTime(poses, video?.currentTime ?? 0) });
+  }
   return (
     <>
-      <Button
-        className="w-full"
-        size="sm"
-        variant="secondary"
-        onClick={() => {
-          props.videoRef.current?.pause();
-          setStart(
-            props.poses[props.index]
-              ? props.index
-              : atTime(props.poses, props.videoRef.current?.currentTime ?? 0),
-          );
-        }}
-      >
-        Inspect angles
-      </Button>
-      {start !== null && (
-        <Detail {...props} index={start} names={names} close={() => setStart(null)} />
+      {names.length > 0 && (
+        <Button
+          className="w-full"
+          size="sm"
+          variant="secondary"
+          aria-haspopup="dialog"
+          onClick={open}
+        >
+          Inspect angles
+        </Button>
+      )}
+      {session && (
+        <Detail
+          {...props}
+          {...session}
+          stale={poses !== session.poses}
+          close={() => setSession(null)}
+        />
       )}
     </>
   );
