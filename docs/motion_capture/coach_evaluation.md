@@ -68,6 +68,43 @@ example("player", 200, 7)
    averages 9.375 m/s for both. At 200 ms only A can supply a complete
    interval. Withhold the difference. The original plot should still work.
 
+## Check Two Views and Two Clocks
+
+Save each of these synthetic one-joint recordings as a separate JSON
+file. The exaggerated distances make sign and axis mistakes easy to see.
+They have no clinical or performance meaning.
+
+**Primary** uses a 100 Hz Z-up frame.
+
+```json
+{"schema_version":"kinematics-3d/1","frame_rate_hz":100,"up_axis":"z",
+ "joints":[{"name":"Hand","parent":null}],
+ "frames":[[[1,1,1]],[[2,3,4]],[[3,3,5]],[[4,3,6]]]}
+```
+
+**Reference** uses a 50 Hz Y-up frame with a different origin.
+
+```json
+{"schema_version":"kinematics-3d/1","frame_rate_hz":50,"up_axis":"y",
+ "joints":[{"name":"Hand","parent":null}],
+ "frames":[[[10,6,4]],[[12,10,2]]]}
+```
+
+Open **Motion Capture → Review Local 3D Clip** with the primary file.
+Test each feature on the corresponding branch in the review map.
+
+- **Paired Views**. Pin frame 1 and step to frame 2. At zero degrees,
+  look for +1 m along the target, −2 m across and +3 m up. Rotate to
+  +90°. Only the first two readings should change, to +2 m and +1 m.
+- **Compare Local Swing**. Load the reference. Leave both events at
+  frame 1. At primary frame 2 the reference sample is 10 ms earlier.
+  At frame 3 both clips read +4 m of height change at +20 ms. At
+  frame 4 the reference has ended. Check whether the player notices
+  the missing comparison without prompting.
+- **Discuss the result**. The equal heights at +20 ms cannot establish
+  that the two swings followed the same path between samples. Ask the
+  player which observation would require a higher-rate reference.
+
 ## A Lesson in Three Passes
 
 | Pass | Coach task | What to observe |
@@ -178,3 +215,15 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 | Compare body definitions | [separation #17591](https://github.com/D-sorganization/UpstreamDrift/pull/17591), [coordination #17600](https://github.com/D-sorganization/UpstreamDrift/pull/17600), [relative orientations #17625](https://github.com/D-sorganization/UpstreamDrift/pull/17625), [rotation directions #17651](https://github.com/D-sorganization/UpstreamDrift/pull/17651) |
 | Inspect a path | [planes #17603](https://github.com/D-sorganization/UpstreamDrift/pull/17603), [waist positions #17609](https://github.com/D-sorganization/UpstreamDrift/pull/17609), [hand paths #17630](https://github.com/D-sorganization/UpstreamDrift/pull/17630) |
 | Follow the club | [delivery strobes #17640](https://github.com/D-sorganization/UpstreamDrift/pull/17640), [head relative to grip #17659](https://github.com/D-sorganization/UpstreamDrift/pull/17659), [rotation components #17665](https://github.com/D-sorganization/UpstreamDrift/pull/17665) |
+
+### Compare Recordings and Prepare Reports
+
+| Task | Pull requests |
+| --- | --- |
+| Compare 3D recordings | [paired projections #17708](https://github.com/D-sorganization/UpstreamDrift/pull/17708), [event-aligned clips #17710](https://github.com/D-sorganization/UpstreamDrift/pull/17710) |
+| Inspect video detail | [local magnifier #17700](https://github.com/D-sorganization/UpstreamDrift/pull/17700) |
+| Read a time series | [cursor ties #17682](https://github.com/D-sorganization/UpstreamDrift/pull/17682), [grip force and moment components #17684](https://github.com/D-sorganization/UpstreamDrift/pull/17684), [wrist and forearm events #17688](https://github.com/D-sorganization/UpstreamDrift/pull/17688), [timing of motion buildup #17690](https://github.com/D-sorganization/UpstreamDrift/pull/17690) |
+| Prepare a lesson | [open a report package #17692](https://github.com/D-sorganization/UpstreamDrift/pull/17692), [reuse plot choices #17702](https://github.com/D-sorganization/UpstreamDrift/pull/17702), [save a lesson PDF #17694](https://github.com/D-sorganization/UpstreamDrift/pull/17694) |
+| Verify report identity | [selected match #17686](https://github.com/D-sorganization/UpstreamDrift/pull/17686), [custom plot IDs #17696](https://github.com/D-sorganization/UpstreamDrift/pull/17696) |
+| Check the underlying model | [native preload tests #17698](https://github.com/D-sorganization/UpstreamDrift/pull/17698), [historical grip replay #17704](https://github.com/D-sorganization/UpstreamDrift/pull/17704) |
+| Exercise the training dialog | [active modal regression #17706](https://github.com/D-sorganization/UpstreamDrift/pull/17706) |
