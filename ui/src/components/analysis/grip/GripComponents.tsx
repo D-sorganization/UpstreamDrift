@@ -6,6 +6,10 @@ import { componentClock, componentPlot, quantities, type ComponentClock } from '
 
 type Quantity = keyof typeof quantities;
 type Props = { data: GripWrenchResponse; frame: 'world' | 'club' };
+const marker = [
+  { color: '#1B6C99', width: 10 },
+  { color: 'white', width: 6 },
+];
 const format = (v: number) => String(Number(v.toPrecision(5)));
 const signed = (v: number) => (v < 0 ? '−' : v > 0 ? '+' : '') + format(Math.abs(v));
 
@@ -138,16 +142,18 @@ function Inspector({ data, frame, clock }: Props & { clock: ComponentClock }) {
                     strokeLinecap="round"
                   />
                   <path d={`M${cursor} 5v60`} stroke="white" vectorEffect="non-scaling-stroke" />
-                  {value !== null && (
-                    <circle
-                      cx={cursor}
-                      cy={35 - (value / plot.limit) * 30}
-                      r={4}
-                      fill="white"
-                      stroke="#1B6C99"
-                      strokeWidth={2}
-                    />
-                  )}
+                  {value !== null &&
+                    // Round caps stay circular while the strip stretches with the page.
+                    marker.map(({ color, width }) => (
+                      <path
+                        key={color}
+                        d={`M${cursor} ${35 - (value / plot.limit) * 30}h0`}
+                        stroke={color}
+                        strokeWidth={width}
+                        strokeLinecap="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    ))}
                 </svg>
               </div>
             );

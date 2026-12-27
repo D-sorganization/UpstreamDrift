@@ -94,3 +94,18 @@ it('withholds a nonmonotone clock', async () => {
   expect(await screen.findByText(/increasing sample clock/)).toBeVisible();
   expect(screen.queryByRole('slider')).toBeNull();
 });
+
+it('marks the reading with a dot that does not stretch with the strip', async () => {
+  await open();
+  const strip = screen.getByRole('img', { name: 'X · −3 N·m' });
+  expect(strip.querySelector('circle')).toBeNull();
+  const dots = [...strip.querySelectorAll('path[stroke-linecap="round"][d$="h0"]')];
+  // Sample 2 of 4 is a third of the way through 0.06 s, at the bottom of a ±4 N·m scale.
+  expect(dots).toHaveLength(2);
+  dots.forEach((dot) => {
+    const [x, y] = dot.getAttribute('d')!.match(/[\d.]+/g)!.map(Number);
+    expect(x).toBeCloseTo(100, 9);
+    expect(y).toBeCloseTo(57.5, 9);
+    expect(dot).toHaveAttribute('vector-effect', 'non-scaling-stroke');
+  });
+});
