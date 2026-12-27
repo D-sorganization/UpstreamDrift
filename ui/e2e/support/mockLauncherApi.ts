@@ -9,6 +9,10 @@ const MINIMAL_MANIFEST = {
   tiles: [
     {
       id: "chat_assistant",
+      order: 1,
+      capabilities: ["chat"],
+      path: "fixture",
+      default_launch: "tab",
       name: "Sidekick",
       description: "Chat assistant",
       category: "tool",
@@ -41,6 +45,14 @@ export async function installLauncherApiMocks(page: Page): Promise<void> {
         contentType: "image/svg+xml",
         body: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'/>",
       });
+      return;
+    }
+    if (
+      ["/api/tools/motion-capture/sources", "/api/tools/motion-capture/recordings"].includes(
+        url.pathname,
+      )
+    ) {
+      await route.fulfill({ json: [] });
       return;
     }
     if (url.pathname.includes("/api/web/settings")) {
