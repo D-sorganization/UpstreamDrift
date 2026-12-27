@@ -1,3 +1,4 @@
+import type { GripRelativeRequest } from './generated/types';
 import { apiFetch } from './fetch';
 import { fail, isRecord } from './schemas';
 
@@ -71,7 +72,7 @@ export async function fetchMotion(
   const data = await apiFetch<unknown>('/api/tools/motion-capture/grip-relative', {
     method: 'POST',
     signal,
-    body: JSON.stringify({ recording_name: recording, reference }),
+    body: JSON.stringify({ recording_name: recording, reference } satisfies GripRelativeRequest),
   });
   return parseMotion(data, reference);
 }
