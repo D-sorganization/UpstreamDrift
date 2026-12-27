@@ -1,0 +1,180 @@
+# Evaluate Swing Displays With a Coach
+
+Start with a question the player can answer from a replay. For example,
+“Did the hands slow before the club changed direction?” Ask the player
+to point to the evidence, then repeat the task with a second view. Record
+how often the coach has to explain a label, a missing reading or the
+chosen clock. A more attractive chart can still make that task harder.
+
+The [review map](#review-map) links independent experiments. A pull
+request describes a proposed change. Check its current status before
+assuming that a particular control has shipped. The first exercise works
+with [Compare Two Swings](trace_review.md) on its own.
+
+## Five Minutes With Two Known Signals
+
+Run this example in a fresh working directory with the repository's Python
+environment available. It writes two synthetic GolfMetrics exports. The
+files contain the same triangular speed pulse on different sample clocks.
+The second clock begins seven seconds later. One observation is missing.
+The strike is an assigned event for this exercise.
+
+```python
+import json
+from pathlib import Path
+
+import numpy as np
+
+from src.shared.python.biomechanics.golf_trajectory import GolfMetrics, MetricChannel
+
+
+def example(name, rate, origin):
+    strike = rate // 10
+    index = np.arange(2 * strike + 1)
+    speed = 10.0 - 100.0 * np.abs(index - strike) / rate
+    if name == "player":
+        speed[strike + rate // 20] = np.nan
+    pulse = MetricChannel(speed, "m/s", "Synthetic triangular pulse", label="Speed")
+    report = GolfMetrics(
+        times=origin + index / rate,
+        channels={"speed": pulse},
+        summaries={},
+        unavailable={},
+        source=f"Synthetic {name}",
+        world_frame="lab",
+        events={"strike": strike},
+        calibration_id="teaching-example",
+    )
+    with Path(name + ".json").open("x", encoding="utf-8") as output:
+        json.dump(report.to_dict(), output, allow_nan=False)
+
+
+example("reference", 250, 0)
+example("player", 200, 7)
+```
+
+1. In **Biomechanics Explorer**, open **Compare Two Swings**. Load
+   `reference.json` as A and `player.json` as B. Choose the ±100 ms window.
+   The peaks should coincide at zero, each reading 10 m/s. The difference
+   should be zero. The event indices are 25 and 20.
+2. Use the arrow keys to step forward one sample on A. A reads 9.6 m/s
+   at +4 ms and B reads 9.5 m/s at +5 ms. The −0.1 m/s difference comes
+   from the clocks. Ask the coach to find the two offsets.
+3. Drag to +50 ms. B should show a gap. A measured zero at the end of
+   the pulse has a different meaning. Swap the files and verify that the
+   gap follows the recording.
+4. With the sustained peaks prototype, use the 10 ms step limit and
+   choose 25 ms. The best complete interval is centered at zero and
+   averages 9.375 m/s for both. At 200 ms only A can supply a complete
+   interval. Withhold the difference. The original plot should still work.
+
+## A Lesson in Three Passes
+
+| Pass | Coach task | What to observe |
+| --- | --- | --- |
+| Watch | Mark an event and replay a short loop. Change speed, then step backward to the mark. | Check that image, timestamp and measurements return to the same sample. Try the phone drawer and a keyboard. |
+| Explain | Show one signal and one visual guide. Ask the player to identify what moved and by how much. | Repeat with the reference hidden. Record the player's units, side and time anchor. Watch for unintentional scale changes. |
+| Compare | Change one variable, such as the camera direction, event placement or smoothing window. | Write down which conclusions survive. Keep a conclusion provisional if its sign changes within plausible marking uncertainty. |
+
+Give each option the same clip, starting position and task. Alternate
+which view comes first. Count wrong-side and wrong-frame readings, time
+to the correct sample, unintended actions, and whether the player can
+describe the result without help. Repeat with a gap, a left-handed clip
+and a slower capture. Retain the coach's preferred layout and the one
+cue they would put on the printed report.
+
+## Check the Reference Before Comparing Players
+
+- Establish the recording identity and the run that actually processed
+  it. Check the raw count, observed rows, sample rate, missing channels,
+  units, handedness, club and capture convention. A successful file
+  read alone cannot establish a successful match.
+- For sectioned RW3 data, preserve the original rows when the declared
+  count differs. Investigate the discrepancy before indexing events.
+  A sensor axis needs a known mounting and calibration to become an
+  anatomical axis. Keep the fit verdict and observation coverage visible.
+- Align comparable events. Distinguish a marked strike, a last sample
+  before measured contact and a speed maximum. Use both directions of a
+  one-sample perturbation. Compare actual elapsed time before interpreting
+  a phase-normalized plot.
+- Prefer a same-player baseline first. For a professional comparison,
+  keep the club, view, method, event definitions and recording speed
+  comparable. Count players as well as swings. Reduce repeated views of
+  one shot before aggregating by player so one prolific source cannot
+  dominate. Label a single optical driver as one reference.
+- A camera projection loses depth. Check the same elbow from a second
+  view before interpreting a lead–trail difference. Changing a coordinate
+  frame, marker triplet or angle definition changes the question.
+- Keep recordings, individual results and exported study files in the
+  authorized data store. Use synthetic data when filing reproducible bugs.
+
+## Public Product and Research Notes
+
+Vendor pages describe workflows. They do not validate metric equivalence
+or fix an appropriate target for an individual golfer.
+
+| What the source describes | How to test it here |
+| --- | --- |
+| [Gears](https://www.gearssports.com/golf-swing-biomechanics/) and [Onform](https://onform.com/sports/golf/) show synchronized comparisons and multi-angle replay. | Anchor two recordings, change playback speed and check that a reverse step removes future trail points. |
+| [V1](https://v1sports.com/v1-golf-app) and [Swing Profile](https://www.swingprofile.com) describe drawing, traces and sequence views. | Pin a pose and verify the annotation after letterboxing, resizing and printing. |
+| [Sportsbox](https://www.sportsbox.ai/coach) and [HackMotion](https://hackmotion.com/) describe goals and comparisons. | Name the reference, preserve units and give the coach control over which comparisons appear. |
+| [Swing Catalyst](https://swingcatalyst.com/dual-pressure-plates-the-ground-tells-the-truth) distinguishes load distribution and center of pressure. | Use recorded foot forces and a center trace. A point and a resultant force cannot reconstruct a sole pressure image. |
+| [TrackMan club path](https://www.trackman.com/blog/golf/club-path) and [face to path](https://www.trackman.com/blog/golf/face-to-path) use physical right and left. | Try a left-handed positive in-to-out source. The overhead arrow should point left. Check the tracked point and instant before comparing numbers. |
+| [TrackMan spin loft](https://www.trackman.com/blog/golf/spin-loft) describes a 3D angle. | Change horizontal face orientation while keeping attack and dynamic loft fixed. Avoid inferring spin loft from a vertical drawing alone. |
+
+For pose timing, [GolfDB](https://arxiv.org/abs/1903.06528) illustrates
+the sensitivity of event labels at video rates. A single annotated frame
+at 30 fps spans roughly 33 ms. Check recording speed and duplicate views
+before using such annotations in a reference library.
+
+[Different X-factor methods](https://pubmed.ncbi.nlm.nih.gov/23463985/)
+can yield different values. The [angular velocity component](https://pubmed.ncbi.nlm.nih.gov/31741482/)
+can also change apparent sequencing. Keep shoulder-line and trunk measures
+separate and record which rotation component supplied each peak.
+[Planarity varies with the tracked point](https://pubmed.ncbi.nlm.nih.gov/22900396/).
+[Shaft stiffness experiments](https://pubmed.ncbi.nlm.nih.gov/26967490/)
+also illustrate why grip and head motion need separate labels.
+
+## Review Map
+
+Start with the clock, input checks and navigation. Test each feature on
+its own branch, then test the interactions used in a real lesson. Review
+the marker documentation split before combining the optical chapters.
+The tablet details fix matters at widths from 1024 through 1279 pixels.
+
+### Set Up the Workspace
+
+| Task | Pull requests |
+| --- | --- |
+| Keep controls reachable | [compact menu #17581](https://github.com/D-sorganization/UpstreamDrift/pull/17581), [tablet details #17605](https://github.com/D-sorganization/UpstreamDrift/pull/17605), [keyboard return #17661](https://github.com/D-sorganization/UpstreamDrift/pull/17661), [mobile simulation #17664](https://github.com/D-sorganization/UpstreamDrift/pull/17664) |
+| Check launch and capture | [launcher manifest #17617](https://github.com/D-sorganization/UpstreamDrift/pull/17617), [lazy video analysis #17632](https://github.com/D-sorganization/UpstreamDrift/pull/17632), [iron clock #17601](https://github.com/D-sorganization/UpstreamDrift/pull/17601), [capture clock #17645](https://github.com/D-sorganization/UpstreamDrift/pull/17645) |
+| Verify input identity | [RW3 table audit #17569](https://github.com/D-sorganization/UpstreamDrift/pull/17569), [marker documentation split #17668](https://github.com/D-sorganization/UpstreamDrift/pull/17668), [request-specific readings #17677](https://github.com/D-sorganization/UpstreamDrift/pull/17677) |
+
+### Build a Video Lesson
+
+| Task | Pull requests |
+| --- | --- |
+| Start with clean detections | [clip isolation #17618](https://github.com/D-sorganization/UpstreamDrift/pull/17618), [OpenPose coordinates #17623](https://github.com/D-sorganization/UpstreamDrift/pull/17623), [landmark scores #17620](https://github.com/D-sorganization/UpstreamDrift/pull/17620) |
+| Check the clock | [confidence timeline #17615](https://github.com/D-sorganization/UpstreamDrift/pull/17615), [timed forces #17613](https://github.com/D-sorganization/UpstreamDrift/pull/17613), [measurement sync #17653](https://github.com/D-sorganization/UpstreamDrift/pull/17653) |
+| Annotate the motion | [guides #17579](https://github.com/D-sorganization/UpstreamDrift/pull/17579), [hand and club traces #17627](https://github.com/D-sorganization/UpstreamDrift/pull/17627), [pinned angles #17622](https://github.com/D-sorganization/UpstreamDrift/pull/17622), [both sides #17673](https://github.com/D-sorganization/UpstreamDrift/pull/17673) |
+| Compare positions | [dual video #17567](https://github.com/D-sorganization/UpstreamDrift/pull/17567), [wipe and blend #17633](https://github.com/D-sorganization/UpstreamDrift/pull/17633), [player-weighted tempo #17669](https://github.com/D-sorganization/UpstreamDrift/pull/17669) |
+| Share a lesson | [print a sequence #17585](https://github.com/D-sorganization/UpstreamDrift/pull/17585), [ordered cues #17643](https://github.com/D-sorganization/UpstreamDrift/pull/17643), [saved layouts #17635](https://github.com/D-sorganization/UpstreamDrift/pull/17635) |
+
+### Compare Timing and Signals
+
+| Task | Pull requests |
+| --- | --- |
+| Compare like moments | [timing sheet #17560](https://github.com/D-sorganization/UpstreamDrift/pull/17560), [aligned traces #17562](https://github.com/D-sorganization/UpstreamDrift/pull/17562), [repeatability #17576](https://github.com/D-sorganization/UpstreamDrift/pull/17576), [signal strips #17637](https://github.com/D-sorganization/UpstreamDrift/pull/17637) |
+| Change one timing assumption | [smoothing #17582](https://github.com/D-sorganization/UpstreamDrift/pull/17582), [rotation window #17607](https://github.com/D-sorganization/UpstreamDrift/pull/17607), [event shifts #17641](https://github.com/D-sorganization/UpstreamDrift/pull/17641), [quiet threshold #17671](https://github.com/D-sorganization/UpstreamDrift/pull/17671), [sustained peaks #17675](https://github.com/D-sorganization/UpstreamDrift/pull/17675) |
+| Review support and delivery | [foot loads #17586](https://github.com/D-sorganization/UpstreamDrift/pull/17586), [paired shots #17649](https://github.com/D-sorganization/UpstreamDrift/pull/17649), [impact directions #17678](https://github.com/D-sorganization/UpstreamDrift/pull/17678) |
+
+### Inspect a Reconstruction
+
+| Task | Pull requests |
+| --- | --- |
+| Navigate the recording | [slow motion #17558](https://github.com/D-sorganization/UpstreamDrift/pull/17558), [pinned trails #17578](https://github.com/D-sorganization/UpstreamDrift/pull/17578), [marker gaps #17647](https://github.com/D-sorganization/UpstreamDrift/pull/17647), [stance overlay #17588](https://github.com/D-sorganization/UpstreamDrift/pull/17588) |
+| Check a match | [recorded and fitted markers #17573](https://github.com/D-sorganization/UpstreamDrift/pull/17573), [observed residuals #17656](https://github.com/D-sorganization/UpstreamDrift/pull/17656), [error map #17657](https://github.com/D-sorganization/UpstreamDrift/pull/17657) |
+| Inspect the result | [matched replay #17593](https://github.com/D-sorganization/UpstreamDrift/pull/17593), [GIF decoding #17595](https://github.com/D-sorganization/UpstreamDrift/pull/17595), [turn at events #17597](https://github.com/D-sorganization/UpstreamDrift/pull/17597) |
+| Compare body definitions | [separation #17591](https://github.com/D-sorganization/UpstreamDrift/pull/17591), [coordination #17600](https://github.com/D-sorganization/UpstreamDrift/pull/17600), [relative orientations #17625](https://github.com/D-sorganization/UpstreamDrift/pull/17625), [rotation directions #17651](https://github.com/D-sorganization/UpstreamDrift/pull/17651) |
+| Inspect a path | [planes #17603](https://github.com/D-sorganization/UpstreamDrift/pull/17603), [waist positions #17609](https://github.com/D-sorganization/UpstreamDrift/pull/17609), [hand paths #17630](https://github.com/D-sorganization/UpstreamDrift/pull/17630) |
+| Follow the club | [delivery strobes #17640](https://github.com/D-sorganization/UpstreamDrift/pull/17640), [head relative to grip #17659](https://github.com/D-sorganization/UpstreamDrift/pull/17659), [rotation components #17665](https://github.com/D-sorganization/UpstreamDrift/pull/17665) |
