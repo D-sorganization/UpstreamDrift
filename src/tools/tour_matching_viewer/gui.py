@@ -1036,6 +1036,7 @@ class TourMatchingViewerWindow(QtWidgets.QMainWindow):
         self.setCentralWidget(self.widget)
 
     def closeEvent(self, event: QtGui.QCloseEvent | None) -> None:  # noqa: N802
+        """Stop playback and release viewer resources before closing."""
         self.widget.cleanup()
         if event is not None:
             event.accept()

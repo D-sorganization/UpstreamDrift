@@ -59,10 +59,12 @@ class MultiCandidateReplay:
 
     @property
     def frame_count(self) -> int:
+        """Use the first candidate as the common transport reference."""
         return self.candidates[0][1].frame_count
 
     @property
     def time_s(self) -> NDArray[np.float64]:
+        """Return the timeline of the first candidate in seconds."""
         return self.candidates[0][1].time_s
 
     def get_per_engine_rms(self, frame_idx: int) -> dict[str, float]:
@@ -119,6 +121,7 @@ class ReplayData:
 
     @property
     def frame_count(self) -> int:
+        """Count the native timestamps in this replay."""
         return int(len(self.time_s))
 
 
