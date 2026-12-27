@@ -62,3 +62,45 @@ test.describe("mobile layout smoke (#14283)", () => {
     });
   }
 });
+
+test.describe("local swing comparison", () => {
+  for (const width of [320, 1280]) {
+    test(`reference timing at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 820 });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await installLauncherApiMocks(page);
+      await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+      await page.goto("/tools/motion-capture");
+      if (width < 1024) await page.getByRole("button", { name: "Capture Controls" }).click();
+      const select = (label: string, rate: number, up: string, points: number[][]) =>
+        page.getByLabel(label, { exact: true }).filter({ visible: true }).setInputFiles({
+          name: "synthetic.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify({
+            schema_version: "kinematics-3d/1", up_axis: up, frame_rate_hz: rate,
+            joints: [{ name: "Hand", parent: null }],
+            frames: points.map((point) => [point]),
+          })),
+        });
+      await select("Review Local 3D Clip", 100, "z", [[1, 1, 1], [2, 3, 4], [3, 3, 5], [4, 3, 6]]);
+      await page.getByRole("button", { name: "Compare Local Swing" }).click();
+      await select("Reference Clip", 50, "y", [[10, 6, 4], [12, 10, 2]]);
+      const plot = page.getByRole("img", { name: /Height Change against/ });
+      await expect(plot).toBeVisible();
+      const next = page.getByRole("button", { name: "Next Frame" });
+      await next.click();
+      await expect(page.getByText("Frame 1 · Offset −10 ms")).toBeVisible();
+      await next.click();
+      await expect(page.getByText("4.000 m", { exact: true })).toHaveCount(2);
+      await expect(page.getByText("Frame 2 · Offset 0 ms")).toBeVisible();
+      const bounds = await plot.boundingBox();
+      expect(bounds!.width).toBeGreaterThan(160);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
+      await next.click();
+      await expect(page.getByText("Outside Reference Clip")).toBeVisible();
+      await expect(plot.locator("circle")).toHaveCount(2);
+      await page.getByRole("button", { name: "Remove Reference" }).click();
+      await expect(plot).toHaveCount(0);
+    });
+  }
+});
