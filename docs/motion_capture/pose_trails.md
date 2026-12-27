@@ -5,7 +5,8 @@ select **Scene**. The default **Orbit in 3D** camera remains available.
 
 1. Choose a plane in **Camera**. The first axis increases to the right and
    the second increases upward. If the recording's declared up axis is
-   visible, it is the vertical one. The other pair gives a plan view.
+   visible, it is the vertical one. The last choice gives a plan view
+   from above: **XY** for Z up and **ZX** for Y up.
 2. Select **Trace Joint** and **Trail Length**. A ring marks that joint.
    The green path connects recorded samples ending at the current frame.
    Its label gives the inclusive frame range. Choose **Off** to remove it.

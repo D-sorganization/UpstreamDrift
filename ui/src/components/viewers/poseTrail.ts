@@ -1,13 +1,14 @@
 /** Geometry on a validated kinematics document. Measurements stay in source metres. */
 import type { KinematicsDocument, Point } from './kinematicsDocument';
 
-const AXES = { XY: [0, 1], ZY: [2, 1], XZ: [0, 2], YZ: [1, 2] } as const;
+const AXES = { XY: [0, 1], ZY: [2, 1], ZX: [2, 0], XZ: [0, 2], YZ: [1, 2] } as const;
 export type Plane = keyof typeof AXES;
 export const WIDTH = 480;
 export const HEIGHT = 360;
 
+/** Two elevations, then a plan. Across × up faces the viewer, so XZ would show a Y-up plan from below. */
 export function axisPairs(up: KinematicsDocument['up_axis']): Plane[] {
-  return up === 'z' ? ['XZ', 'YZ', 'XY'] : ['XY', 'ZY', 'XZ'];
+  return up === 'z' ? ['XZ', 'YZ', 'XY'] : ['XY', 'ZY', 'ZX'];
 }
 
 /** One transformation per projection, including both the pinned and moving poses. */

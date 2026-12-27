@@ -129,7 +129,7 @@ it("pins a joint in a fixed plane and recomputes the trail on a backward seek", 
   slide(2);
   expect(path()).not.toBe(third);
   expect(screen.getByText("0.500 m")).toBeVisible();
-  choose("Camera", "XZ");
+  choose("Camera", "ZX");
   expect(screen.getByText("0.500 m")).toBeVisible();
   press("Go to Pin");
   expect(slider()).toHaveValue("0");

@@ -12,7 +12,23 @@ const clip: KinematicsDocument = {
 
 it('keeps up vertical when visible and the two other axes explicit in plan view', () => {
   expect(axisPairs('z')).toEqual(['XZ', 'YZ', 'XY']);
-  expect(axisPairs('y')).toEqual(['XY', 'ZY', 'XZ']);
+  expect(axisPairs('y')).toEqual(['XY', 'ZY', 'ZX']);
+});
+
+// Right-hander from above: the hands go from the toe side to the golfer's right, then behind.
+it.each([
+  // X points at the target, Z at the toes and the golfer's right is -X.
+  { up: 'y', path: [[0, 1, 0.5], [-0.5, 1.2, 0], [0, 1.4, -0.5]] },
+  // X points at the golfer's right and Y at the toes.
+  { up: 'z', path: [[0, 0.5, 1], [0.5, 0, 1.2], [0, -0.5, 1.4]] },
+] as const)('looks down on a $up-up recording in plan view', ({ up, path }) => {
+  const frames = path.map(([x, y, z]): [number, number, number][] => [[x, y, z]]);
+  const { point } = clipProjection({ ...clip, up_axis: up, frames }, axisPairs(up)[2]);
+  const [address, side, behind] = frames.map(([p]) => point(p));
+  const turn =
+    (side[0] - address[0]) * (behind[1] - address[1]) -
+    (side[1] - address[1]) * (behind[0] - address[0]);
+  expect(turn).toBeGreaterThan(0); // Clockwise, since screen y runs down.
 });
 
 it('has a single scale for the whole clip and converts back to metres', () => {
