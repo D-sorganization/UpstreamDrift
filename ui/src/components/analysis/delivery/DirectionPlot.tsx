@@ -12,7 +12,7 @@ function Vector({ angle, view, face }: { angle: number; view: View; face: boolea
     <g
       data-vector={face ? 'face' : 'travel'}
       fill="currentColor"
-      className={face ? 'text-orange-300' : 'text-sky-300'}
+      className={face ? 'text-orange-300' : 'text-blue-300'}
     >
       <line
         x2={x}
@@ -63,7 +63,7 @@ export function DirectionPlot({ view, travel, normal }: Props) {
       </svg>
       <dl className="space-y-2 text-xs tabular-nums">
         <div>
-          <dt className="text-sky-300">
+          <dt className="text-blue-300">
             <span aria-hidden="true">● </span>
             {plan ? 'Club path' : 'Attack'}
           </dt>

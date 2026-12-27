@@ -24,7 +24,7 @@ function Guide({ card }: { card: Delivery }) {
   return (
     <div className="space-y-4 px-4 pb-5 text-sm">
       <div>
-        <p className="text-slate-300">
+        <p className="text-gray-300">
           {card.event ? eventName[card.event] : 'Unknown sample source'}
         </p>
         <p className="mt-1 text-lg font-semibold">
@@ -35,11 +35,11 @@ function Guide({ card }: { card: Delivery }) {
           {degrees(card.heading)}
         </p>
       </div>
-      <div className="grid grid-cols-2 gap-4 rounded-xl border border-slate-700 bg-slate-900 p-3">
+      <div className="grid grid-cols-2 gap-4 rounded-xl border border-gray-700 bg-gray-900 p-3">
         <DirectionPlot view="overhead" travel={display.path} normal={display.face} />
         <DirectionPlot view="vertical" travel={card.attack} normal={card.loft} />
       </div>
-      <div className="grid grid-cols-2 gap-4 text-xs text-slate-300">
+      <div className="grid grid-cols-2 gap-4 text-xs text-gray-300">
         <div>
           Face relative to path
           <strong className="block text-sm text-white">
@@ -50,7 +50,7 @@ function Guide({ card }: { card: Delivery }) {
           3D spin loft<strong className="block text-sm text-white">{degrees(card.spin)}</strong>
         </div>
       </div>
-      <div className="border-y border-slate-700 py-3">
+      <div className="border-y border-gray-700 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>{aim === 0 ? 'Original aim' : 'Aim ' + bearing(aim, 'overhead')}</span>
           <Button
@@ -65,7 +65,7 @@ function Guide({ card }: { card: Delivery }) {
         </div>
         <input
           type="range"
-          className="block h-11 w-full accent-sky-300"
+          className="block h-11 w-full accent-blue-300"
           aria-label="Aim shift"
           aria-valuetext={bearing(aim, 'overhead')}
           min={-10}
@@ -75,7 +75,7 @@ function Guide({ card }: { card: Delivery }) {
           disabled={!canAim}
           onChange={(e) => setAim(e.currentTarget.valueAsNumber)}
         />
-        <p className="text-xs text-slate-300">
+        <p className="text-xs text-gray-300">
           {canAim
             ? 'Shift the aim up to 10° either way. The swing stays fixed. Face relative to path and spin loft stay the same.'
             : 'Lateral directions require a known hand and a reported path or face angle.'}
@@ -83,7 +83,7 @@ function Guide({ card }: { card: Delivery }) {
       </div>
       <div className="space-y-2">
         <h3 className="font-semibold">Manual delivery {aim !== 0 ? '· shifted aim' : ''}</h3>
-        <p className="text-xs text-slate-300">
+        <p className="text-xs text-gray-300">
           Reference only. No simulator settings were changed. Positive means right of target or
           upward.
         </p>
@@ -97,7 +97,7 @@ function Guide({ card }: { card: Delivery }) {
             <dd>{manual(card.attack)}</dd>
           </div>
         </dl>
-        <p className="text-xs text-slate-300">
+        <p className="text-xs text-gray-300">
           Check the tracked point before copying values. The card uses the face center. Shaft lean
           cannot be inferred from loft alone.
         </p>
@@ -108,7 +108,7 @@ function Guide({ card }: { card: Delivery }) {
           Path {degrees(card.path)} · Face {degrees(card.face)} · Face to path{' '}
           {degrees(card.relative)}
         </p>
-        <p className="mt-2 text-slate-300">
+        <p className="mt-2 text-gray-300">
           The source uses positive for in-to-out path and open face. Left-handed readings reverse
           sign in the overhead view. Angles use true scale. Line lengths distinguish the directions.
           A dash marks unavailable data.
@@ -124,14 +124,14 @@ export function DeliveryCard({ card, children }: { card: Delivery; children: Rea
   return (
     <div
       className={
-        'flex h-dvh min-w-0 flex-col overflow-hidden bg-slate-950 text-slate-100 ' +
+        'flex h-dvh min-w-0 flex-col overflow-hidden bg-gray-950 text-gray-100 ' +
         (open ? 'lg:flex-row' : '')
       }
     >
       <section
         aria-label="Delivery reference"
         className={
-          'flex min-h-0 shrink-0 flex-col border-slate-700 ' +
+          'flex min-h-0 shrink-0 flex-col border-gray-700 ' +
           (open ? 'max-h-[48dvh] border-b lg:max-h-none lg:w-[350px] lg:border-r' : '')
         }
       >
