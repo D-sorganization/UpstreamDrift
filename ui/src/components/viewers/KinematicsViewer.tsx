@@ -1,11 +1,12 @@
 /**
  * Shared viewer for any tool result whose contract names `kinematics_3d`
- * (#17292): a split pane on wide screens, Scene and Data tabs on phones.
+ * (#17292): a split pane on wide screens, keyboard-accessible tabs on phones.
  */
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { useFrameReview } from "./useFrameReview";
+import { PairedView } from "./pairedView/PairedView";
 import { scenePoints } from "./playback";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
@@ -107,12 +108,13 @@ function PhoneTabs({ panels }: { panels: ReactNode[] }) {
         className="mb-3 flex"
         onKeyDown={({ key, currentTarget }) => {
           if (key !== "ArrowLeft" && key !== "ArrowRight") return;
-          const next = 1 - active; // Two tabs: either arrow reaches the other.
+          const step = key === "ArrowLeft" ? -1 : 1;
+          const next = (active + step + panels.length) % panels.length;
           setActive(next);
           currentTarget.querySelectorAll("button")[next].focus();
         }}
       >
-        {["Scene", "Data"].map((tab, index) => (
+        {["Scene", "Data", "Paired Views"].map((tab, index) => (
           <button
             key={tab}
             type="button"
@@ -181,7 +183,7 @@ function ReviewControls({ review, reduced, rate }: {
           onClick={() => seek(frame, { start: 0, end: last })}>Reset Range</Button>
       </div>
       {smooth && !reduced && <p className="text-xs">
-        Interpolated Scene · Smooth Motion applies to the 3D orbit view during playback. The table follows the preceding recorded
+        Interpolated Scene · Smooth Motion applies to the orbit and paired views. Measurements follow the preceding recorded
         frame. Pause to inspect the recorded pose.
       </p>}
     </div>
@@ -189,6 +191,7 @@ function ReviewControls({ review, reduced, rate }: {
 }
 
 function Motion({ data }: { data: KinematicsDocument }) {
+  const [paired, setPaired] = useState(false);
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const review = useFrameReview(data, reduced);
@@ -198,12 +201,21 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
   const panels = [<Scene key={0} {...view} />, <Joints key={1} {...view} />];
+  const projections = (
+    <ErrorBoundary key="paired" fallback="Paired Views Unavailable">
+      <PairedView data={data} frame={frame} position={position} />
+    </ErrorBoundary>
+  );
   return (
     <section aria-label="3D Kinematics" className={BOX}>
       {phone ? (
-        <PhoneTabs panels={panels} />
+        <PhoneTabs panels={[...panels, projections]} />
       ) : (
-        <div className="grid grid-cols-3 gap-4">{panels}</div>
+        <>
+          <Button className="mb-2" variant="secondary" aria-pressed={paired}
+            onClick={() => setPaired(!paired)}>Paired Views</Button>
+          {paired ? projections : <div className="grid grid-cols-3 gap-4">{panels}</div>}
+        </>
       )}
       <div className="mt-3 flex items-center gap-3">
         <Button
