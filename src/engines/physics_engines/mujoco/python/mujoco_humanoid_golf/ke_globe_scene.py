@@ -67,6 +67,37 @@ def add_ke_globes_to_scene(
     )
 
 
+def _append_arrow(
+    scene: Any,
+    start: np.ndarray,
+    end: np.ndarray,
+    width: float,
+    rgba: tuple[float, float, float, float],
+    rotation: np.ndarray,
+) -> bool:
+    """Initialize a free slot before setting connector geometry and publishing it."""
+    import mujoco
+
+    if scene.ngeom >= scene.maxgeom:
+        return False
+    geom = scene.geoms[scene.ngeom]
+    arrow = mujoco.mjtGeom.mjGEOM_ARROW
+    # mjv_connector sets only type and pose/size. Reset stale material and
+    # mesh references even on the native connector path before mjr_render.
+    mujoco.mjv_initGeom(
+        geom,
+        arrow,
+        np.array([width, width, np.linalg.norm(end - start)]),
+        start,
+        rotation.ravel(),
+        np.asarray(rgba, dtype=np.float32),
+    )
+    if hasattr(mujoco, "mjv_connector"):
+        mujoco.mjv_connector(geom, arrow, width, start, end)
+    scene.ngeom += 1
+    return True
+
+
 def add_com_rgb_axes_to_scene(
     scene: Any,
     com_m: Sequence[float],
@@ -74,8 +105,6 @@ def add_com_rgb_axes_to_scene(
     *,
     length_m: float = 0.18,
 ) -> int:
-    import mujoco
-
     origin = np.asarray(com_m, dtype=float)
     rot = np.asarray(rot3x3, dtype=float).reshape(3, 3)
     colors = (
@@ -87,29 +116,8 @@ def add_com_rgb_axes_to_scene(
     for axis_idx, rgba in enumerate(colors):
         direction = rot[:, axis_idx]
         end = origin + direction * length_m
-        if scene.ngeom >= scene.maxgeom:
+        if not _append_arrow(scene, origin, end, 0.004, rgba, rot):
             break
-        geom = scene.geoms[scene.ngeom]
-        width = 0.004
-        if hasattr(mujoco, "mjv_connector"):
-            mujoco.mjv_connector(
-                geom,
-                mujoco.mjtGeom.mjGEOM_ARROW,
-                width,
-                origin,
-                end,
-            )
-        else:
-            mujoco.mjv_initGeom(
-                geom,
-                mujoco.mjtGeom.mjGEOM_ARROW,
-                np.array([width, width, length_m]),
-                origin,
-                rot,
-                np.asarray(rgba, dtype=np.float32),
-            )
-        geom.rgba[:] = rgba
-        scene.ngeom += 1
         drawn += 1
     return drawn
 
@@ -118,8 +126,6 @@ def add_grf_plate_outlines_to_scene(
     scene: Any,
     plates: Sequence[GrfPlateOutline],
 ) -> int:
-    import mujoco
-
     drawn = 0
     for plate in plates:
         corners = plate.corners_m
@@ -128,27 +134,7 @@ def add_grf_plate_outlines_to_scene(
         for i in range(4):
             start = np.asarray(corners[i], dtype=float)
             end = np.asarray(corners[(i + 1) % 4], dtype=float)
-            if scene.ngeom >= scene.maxgeom:
+            if not _append_arrow(scene, start, end, 0.003, plate.rgba, np.eye(3)):
                 return drawn
-            geom = scene.geoms[scene.ngeom]
-            if hasattr(mujoco, "mjv_connector"):
-                mujoco.mjv_connector(
-                    geom,
-                    mujoco.mjtGeom.mjGEOM_ARROW,
-                    0.003,
-                    start,
-                    end,
-                )
-            else:
-                mujoco.mjv_initGeom(
-                    geom,
-                    mujoco.mjtGeom.mjGEOM_ARROW,
-                    np.array([0.003, 0.003, float(np.linalg.norm(end - start))]),
-                    start,
-                    np.eye(3).reshape(-1),
-                    np.asarray(plate.rgba, dtype=np.float32),
-                )
-            geom.rgba[:] = plate.rgba
-            scene.ngeom += 1
             drawn += 1
     return drawn
