@@ -61,13 +61,17 @@ test.describe("mobile layout smoke (#14283)", () => {
     await expect(page.getByText("Now +200 ms")).toBeVisible();
     await page.setViewportSize({ width: 360, height: 220 });
     const ruler = page.getByRole("region", { name: "Pinned Playback" });
+    // Wait for the real scrollport to resize before computing the available travel.
+    await expect.poll(() => ruler.evaluate((node) => node.closest("main")!.clientHeight)).toBe(220);
     const metrics = await ruler.evaluate((node) => {
       const box = node.closest("main")!;
       box.scrollTop = 0;
       const before = node.getBoundingClientRect().top - box.getBoundingClientRect().top;
       box.scrollTop = before + 60;
       const rect = node.getBoundingClientRect();
-      return { delta: box.scrollTop - before, top: rect.top - box.getBoundingClientRect().top,
+      const inset = parseFloat(getComputedStyle(box).paddingTop);
+      const edge = box.getBoundingClientRect().top + box.clientTop + inset;
+      return { delta: box.scrollTop - before, top: rect.top - edge,
         height: rect.height, overflow: node.scrollWidth - node.clientWidth };
     });
     expect(metrics.delta).toBeGreaterThan(20);
