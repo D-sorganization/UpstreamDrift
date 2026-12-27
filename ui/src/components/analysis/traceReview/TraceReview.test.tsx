@@ -79,6 +79,31 @@ it('forgets pending reads on clear and rejects broken replacements', async () =>
   expect(screen.queryByRole('img', { name: /Turn/ })).toBeNull();
 });
 
+it('inspects measured phase checkpoints without moving the event cursor', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', [0, null, 0.25, 0.3]);
+  load('Player Clip', [0.1, 0.2, 0.75, 0.8], 7);
+  fireEvent.click(await screen.findByRole('button', { name: 'Phase Checkpoints' }));
+  const select = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  expect(screen.getByLabelText('Phase Start')).toHaveValue('top');
+  expect(screen.getByLabelText('Phase End')).toHaveValue('impact');
+  expect(screen.getByText('Gap at sample 1')).toBeVisible();
+  expect(screen.getByText('0.2 rad')).toBeVisible();
+  select('Phase Intervals', '4');
+  select('Checkpoint', '1');
+  expect(screen.getAllByText('No sample in tolerance')).toHaveLength(2);
+  select('Checkpoint', '4');
+  expect(screen.getByText('100% of phase')).toBeVisible();
+  expect(screen.getByLabelText('Review Time')).toHaveValue('0');
+  select('Phase Start', 'impact');
+  expect(screen.getByText(/Choose events in forward order/)).toBeVisible();
+  expect(screen.queryByLabelText('Checkpoint')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear Clips' }));
+  expect(screen.queryByLabelText('Phase Start')).toBeNull();
+});
+
 it('steps on the reference clock, marks measured samples and resets on replacement', async () => {
   render(<BiomechanicsExplorer />);
   fireEvent.click(screen.getByText('Compare Two Swings'));

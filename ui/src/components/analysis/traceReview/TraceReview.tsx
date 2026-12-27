@@ -9,6 +9,7 @@ import { Select } from '@/components/ui/Select';
 import { align, compatible, parseClip, sample, stepTime, type Clip, type Point } from './traceSamples';
 
 import { EventGrid } from './EventGrid';
+import { PhaseReview } from './phase/PhaseReview';
 
 const INK = ['#54dfd0', '#ffb36b'];
 const time = (n: number) => `${Number(n.toFixed(2))} ms`;
@@ -331,6 +332,7 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
       <p>
         {definition} · {frame}
       </p>
+      <PhaseReview a={a} b={b} channel={channel} events={events} colors={INK} title={title} />
       <Plot
         key={JSON.stringify([event, channel, String(span)])}
         lines={lines}
