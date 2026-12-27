@@ -13,7 +13,7 @@ import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 
@@ -179,15 +179,29 @@ async def _validate_video_request(
     return await _validate_video_upload(file)
 
 
+_Pose = TypeVar("_Pose")
+
+
+def _preview_poses(
+    poses: list[_Pose], mode: Literal["leading", "spread"]
+) -> list[_Pose]:
+    """Sample retained detections by rank. Never synthesize or retime a pose."""
+    limit = MAX_POSE_DATA_ENTRIES
+    if mode == "leading" or len(poses) <= limit or limit < 2:
+        return poses[:limit]
+    return [poses[i * (len(poses) - 1) // (limit - 1)] for i in range(limit)]
+
+
 # fmt: off
 @router.post("/analyze/video", response_model=VideoAnalysisResponse)
 @precondition(  # fmt: skip
-    lambda file=None, estimator_type="mediapipe", min_confidence=0.5, enable_smoothing=True, video_pipeline=None, logger=None: (
+    lambda file=None, estimator_type="mediapipe", min_confidence=0.5, enable_smoothing=True, video_pipeline=None, logger=None, pose_preview="leading": (
         estimator_type is not None
         and len(estimator_type.strip()) > 0
         and 0.0 <= min_confidence <= 1.0
+        and pose_preview in ("leading", "spread")
     ),
-    "Estimator type must be non-empty and min_confidence must be in [0.0, 1.0]",
+    "Estimator type must be non-empty, confidence in [0, 1] and preview leading or spread",
 )
 async def analyze_video(
 # fmt: on
@@ -197,6 +211,7 @@ async def analyze_video(
     enable_smoothing: bool = True,
     video_pipeline: VideoPosePipeline = Depends(get_video_pipeline),
     logger: Any = Depends(get_logger),
+    pose_preview: Literal["leading", "spread"] = "leading",
 ) -> VideoAnalysisResponse:
     """Analyze golf swing from uploaded video.
 
@@ -207,6 +222,7 @@ async def analyze_video(
         enable_smoothing: Enable temporal smoothing.
         video_pipeline: Injected video pipeline.
         logger: Injected logger.
+        pose_preview: Keep the initial detections or span all retained poses.
 
     Returns:
         Video analysis results.
@@ -249,7 +265,7 @@ async def analyze_video(
                     "joint_angles": pose.joint_angles,
                     "keypoints": pose.raw_keypoints or {},
                 }
-                for pose in result.pose_results[:MAX_POSE_DATA_ENTRIES]
+                for pose in _preview_poses(result.pose_results, pose_preview)
             ],
         )
 
