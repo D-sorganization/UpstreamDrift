@@ -73,3 +73,26 @@ The sample count is shared while the elapsed time can differ. Choose the
 range to reflect the event marking process. These are possible shifts
 around two chosen samples. They assign no likelihood to a shift and
 cannot quantify marker placement error or anatomical accuracy.
+
+## Prepare a Session Handout
+
+Open **Check Endpoint Timing** and select a trial. Set the sample shift
+before choosing **Prepare Session Handout**. Add a cue of up to 180
+characters. A short question such as “Where did the wrist change
+direction?” gives the player a specific observation to check on replay.
+
+- Leave **Include All Swings** off to show the example and one trial.
+  Session statistics and the shared plot scale still describe the whole
+  session. Turn it on to include every trial, including exclusions.
+- Choose **Preview Handout**. Read the measurement name, event labels,
+  unit and cue for any identifying details. The file omits capture
+  sources, filenames, calibration IDs and the underlying time series.
+  The selected readings themselves can be sensitive.
+- Choose **Save Handout** and open the HTML in a browser. It contains
+  its own print styles and requires no script or internet connection.
+  Use the browser print dialog for a paper copy or PDF. Disable browser
+  headers and footers to keep local paths off printed pages.
+
+Changing the scope, cue, trial or shift requires another preview. Closing
+the handout editor discards the cue. Closing the entire session also
+clears the imported files.

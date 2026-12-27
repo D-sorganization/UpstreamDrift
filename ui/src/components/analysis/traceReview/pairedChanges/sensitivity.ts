@@ -120,6 +120,17 @@ export function sensitivity(
     const row = sweep(clip, study.rows[i], channel, radius);
     return { ...row, label: classify(row, reference, total) };
   });
-  return { total, example: reference, rows };
+  const { label, unit } = example.channels.get(channel)!;
+  return { total, example: reference, rows, study, radius, label, unit, from, to };
 }
 export type Check = ReturnType<typeof sensitivity>;
+
+export function bounds(data: Check) {
+  const values = [data.example, ...data.rows].flatMap((row) =>
+    row.low === null || row.high === null ? [] : [row.low, row.high],
+  );
+  const min = Math.min(...values),
+    max = Math.max(...values);
+  if (!Number.isFinite(max - min)) return null;
+  return { min, max, x: (n: number) => (max === min ? 150 : 8 + 284 * ((n - min) / (max - min))) };
+}

@@ -3,7 +3,8 @@ import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import type { Clip } from '../traceSamples';
 import { signed } from './paired';
-import { sensitivity, type Check } from './sensitivity';
+import { HandoutBuilder } from './HandoutBuilder';
+import { bounds, sensitivity, type Check } from './sensitivity';
 
 type Props = {
   example: Clip;
@@ -18,16 +19,6 @@ type Range = Check['example'];
 
 function clock(ms: number[] | null) {
   return ms ? ms.map((t) => signed(t, 'ms')).join(' to ') : 'Unavailable';
-}
-
-function bounds(data: Check) {
-  const values = [data.example, ...data.rows].flatMap((row) =>
-    row.low === null || row.high === null ? [] : [row.low, row.high],
-  );
-  const min = Math.min(...values),
-    max = Math.max(...values);
-  if (!Number.isFinite(max - min)) return null;
-  return { min, max, x: (n: number) => (max === min ? 150 : 8 + 284 * ((n - min) / (max - min))) };
 }
 
 function RangeLine({
@@ -160,6 +151,7 @@ function SessionRanges({ example, trials, channel, from, to, selected, onSelect 
         <RangeReadings row={ref} unit={unit} total={data.total} />
       </div>
       {ref.reason && <p>Reference incomplete. No directional comparisons are available.</p>}
+      <HandoutBuilder data={data} selected={selected} />
       {data.rows.map((row, i) => (
         <button
           key={i}
