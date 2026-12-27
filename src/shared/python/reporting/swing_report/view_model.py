@@ -93,10 +93,12 @@ class ReportViewModel:
 
     @property
     def rows(self) -> tuple[PlotRow, ...]:
+        """Return plot descriptions in the original review order."""
         return self._rows
 
     @property
     def mode(self) -> str:
+        """Return the active Full or Custom selection mode."""
         return self._mode
 
     @property
@@ -114,6 +116,7 @@ class ReportViewModel:
         return self._choices.review(path)
 
     def set_mode(self, mode: str) -> None:
+        """Choose Full or Custom while preserving the last custom selection."""
         if mode not in (MODE_FULL, MODE_CUSTOM):
             raise ValueError(f"unknown mode: {mode!r}")
         self._mode = mode
@@ -127,6 +130,7 @@ class ReportViewModel:
         self._custom = ids
 
     def can_export(self) -> bool:
+        """Return whether the selection contains an enabled plot."""
         return bool(self.selected_ids)
 
     def select(self) -> PlotSelection:
