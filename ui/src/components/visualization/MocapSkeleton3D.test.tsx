@@ -100,3 +100,20 @@ describe('MocapSkeleton3D', () => {
     expect(screen.getAllByTestId('bone-line-mock')).toHaveLength(1);
   });
 });
+
+it('applies the selected scale and dimming to the rendered joints without changing their positions', async () => {
+  const { appearance, DEFAULT_MARKERS } = await import('./markerStyle');
+  const look = appearance(SAMPLE_JOINTS, { ...DEFAULT_MARKERS, focus: 'left_shoulder', size: 0.4, grid: false });
+  const view = render(<MocapSkeleton3D joints={SAMPLE_JOINTS} look={look} />);
+  expect(screen.queryByTestId('grid-mock')).toBeNull();
+  const meshes = view.container.querySelectorAll('mesh');
+  const shoulder = meshes[3];
+  expect(Number(shoulder.getAttribute('scale'))).toBeCloseTo(0.04 * 0.4 * 1.6);
+  expect(shoulder.getAttribute('position')).toBe(SAMPLE_JOINTS[3].position.join(','));
+  expect(shoulder.querySelector('meshstandardmaterial')).toHaveAttribute('color', '#ffb84c');
+  expect(Number(meshes[0].querySelector('meshstandardmaterial')?.getAttribute('opacity'))).toBeCloseTo((0.4 + 0.6 * SAMPLE_JOINTS[0].confidence) * 0.22, 6);
+  view.rerender(<MocapSkeleton3D joints={SAMPLE_JOINTS} />);
+  expect(screen.getByTestId('grid-mock')).toBeVisible();
+  expect(Number(shoulder.getAttribute('scale'))).toBeCloseTo(0.04);
+  expect(shoulder.getAttribute('position')).toBe(SAMPLE_JOINTS[3].position.join(','));
+});

@@ -12,6 +12,7 @@
  * See issue #8406.
  */
 
+import { appearance, DEFAULT_MARKERS, type Appearance } from './markerStyle';
 import { useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Grid, Line } from '@react-three/drei';
@@ -32,7 +33,10 @@ export interface MocapJoint {
 
 interface MocapSkeleton3DProps {
   joints: MocapJoint[];
+  look?: Appearance;
 }
+
+const standard = appearance([], DEFAULT_MARKERS);
 
 /** Normalize a joint position into a 3-tuple (missing z treated as 0). */
 function toVec3(position: number[]): [number, number, number] {
@@ -50,7 +54,7 @@ interface BoneSegment {
  * Joints + bones as three.js objects. Split from the Canvas wrapper so it can
  * be reused inside an existing scene if ever needed.
  */
-export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
+export function MocapSkeletonJoints({ joints, look = standard }: MocapSkeleton3DProps) {
   const bones = useMemo<BoneSegment[]>(() => {
     const jointMap = new Map<string, MocapJoint>();
     for (const joint of joints) {
@@ -74,32 +78,41 @@ export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
   return (
     <group>
       {/* Bones: parent → child segments, opacity scaled by confidence */}
-      {bones.map((bone) => (
-        <Line
-          key={`bone-${bone.name}`}
-          points={[bone.start, bone.end]}
-          color="#3b82f6"
-          lineWidth={2}
-          transparent
-          opacity={0.3 + bone.confidence * 0.7}
-        />
-      ))}
-
-      {/* Joints: spheres sized and faded by confidence */}
-      {joints.map((joint) => (
-        <mesh
-          key={`joint-${joint.name}`}
-          position={toVec3(joint.position)}
-          name={joint.name}
-        >
-          <sphereGeometry args={[0.02 + joint.confidence * 0.02, 12, 12]} />
-          <meshStandardMaterial
-            color="#60a5fa"
+      {bones.map((bone) => {
+        const style = look.link(bone.name, bone.confidence);
+        return (
+          <Line
+            key={`bone-${bone.name}`}
+            points={[bone.start, bone.end]}
+            color={style.color}
+            lineWidth={style.width}
             transparent
-            opacity={0.4 + joint.confidence * 0.6}
+            depthWrite={style.depthWrite}
+            opacity={style.opacity}
           />
-        </mesh>
-      ))}
+        );
+      })}
+
+      {/* Change the mesh scale without replacing its geometry. */}
+      {joints.map((joint) => {
+        const style = look.marker(joint.name, joint.confidence);
+        return (
+          <mesh
+            key={`joint-${joint.name}`}
+            position={toVec3(joint.position)}
+            scale={style.radius}
+            name={joint.name}
+          >
+            <sphereGeometry args={[1, 12, 12]} />
+            <meshStandardMaterial
+              color={style.color}
+              transparent
+              depthWrite={style.depthWrite}
+              opacity={style.opacity}
+            />
+          </mesh>
+        );
+      })}
     </group>
   );
 }
@@ -107,7 +120,7 @@ export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
 /**
  * Full 3D skeleton view: Canvas + lights + orbit controls + grid + skeleton.
  */
-export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
+export function MocapSkeleton3D({ joints, look = standard }: MocapSkeleton3DProps) {
   return (
     <div
       role="img"
@@ -129,18 +142,18 @@ export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
           maxDistance={10}
         />
 
-        <Grid
+        {look.grid && <Grid
           infiniteGrid
           cellSize={0.25}
           cellThickness={0.5}
           sectionSize={1}
           sectionThickness={1}
           fadeDistance={20}
-        />
+        />}
 
-        <MocapSkeletonJoints joints={joints} />
+        <MocapSkeletonJoints joints={joints} look={look} />
 
-        <axesHelper args={[0.5]} />
+        {look.grid && <axesHelper args={[0.5]} />}
       </Canvas>
     </div>
   );

@@ -5,6 +5,8 @@
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { MarkerStyling } from "./MarkerStyling";
+import { appearance, DEFAULT_MARKERS, type Appearance } from "../visualization/markerStyle";
 import { useFrameReview } from "./useFrameReview";
 import { scenePoints } from "./playback";
 import { Button } from "../ui/Button";
@@ -36,7 +38,7 @@ const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 
 type View = { data: KinematicsDocument; frame: number };
 
-function Scene({ data, frame, position }: View & { position: number }) {
+function Scene({ data, frame, position, look }: View & { position: number; look: Appearance }) {
   const points = scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
   const joints = data.joints.map((joint, index) => ({
@@ -55,7 +57,7 @@ function Scene({ data, frame, position }: View & { position: number }) {
       {/* The scene's camera looks at the floor: crop the empty part below it. */}
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
-          <MocapSkeleton3D joints={joints} />
+          <MocapSkeleton3D joints={joints} look={look} />
         </Suspense>
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
@@ -193,7 +195,11 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
-  const view = { data, frame, position };
+  const [saved, save] = useState({ data, style: DEFAULT_MARKERS, open: false });
+  if (saved.data !== data) save({ data, style: DEFAULT_MARKERS, open: false });
+  const style = saved.data === data ? saved.style : DEFAULT_MARKERS;
+  const look = useMemo(() => appearance(data.joints, style), [data, style]);
+  const view = { data, frame, position, look };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
@@ -226,6 +232,14 @@ function Motion({ data }: { data: KinematicsDocument }) {
         <p className="w-28 text-right tabular-nums">{status}</p>
       </div>
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      <MarkerStyling
+        data={data}
+        style={style}
+        neighbors={look.neighbors}
+        open={saved.open}
+        show={(open) => save({ ...saved, open })}
+        update={(next) => save({ ...saved, style: next })}
+      />
     </section>
   );
 }
