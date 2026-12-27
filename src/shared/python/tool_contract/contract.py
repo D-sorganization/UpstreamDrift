@@ -207,6 +207,37 @@ def build_result_hints(
     )
 
 
+def _to_json_default(value: Any) -> Any:
+    """Recursively convert tuples into lists for JSON Schema compatibility."""
+    if isinstance(value, tuple):
+        return [_to_json_default(item) for item in value]
+    if isinstance(value, list):
+        return [_to_json_default(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _to_json_default(v) for k, v in value.items()}
+    return value
+
+
+def _attach_enum(prop: dict[str, Any], values: Sequence[str]) -> None:
+    """Attach ``enum`` inside the string branch only for strict ``str | None``.
+
+    Mixed unions (e.g. ``str | int`` or ``str | int | None``) keep a top-level
+    ``enum`` so non-string branches cannot bypass the restriction.
+    """
+    any_of = prop.get("anyOf")
+    if (
+        isinstance(any_of, list)
+        and len(any_of) == 2
+        and all(isinstance(branch, dict) for branch in any_of)
+        and {branch.get("type") for branch in any_of} == {"string", "null"}
+    ):
+        for branch in any_of:
+            if branch.get("type") == "string":
+                branch["enum"] = list(values)
+                return
+    prop["enum"] = list(values)
+
+
 def build_strict_input_schema(
     model_type: type[Any],
     *,
@@ -215,8 +246,9 @@ def build_strict_input_schema(
 ) -> dict[str, Any]:
     """Build a strict JSON Schema (``additionalProperties=False``) for a tool model.
 
-    When ``defaults`` is given, populates each property's ``default`` (converting
-    tuple defaults to lists for JSON Schema compatibility). Raises
+    When ``defaults`` is given, populates each property's ``default`` (recursively
+    converting tuples to lists for JSON Schema compatibility). Nullable string
+    fields receive ``enum`` inside the string branch of ``anyOf``. Raises
     ``ValueError`` if any ``enums`` key is absent from ``properties``.
     """
     schema = TypeAdapter(model_type).json_schema()
@@ -225,10 +257,7 @@ def build_strict_input_schema(
     for name, prop in properties.items():
         prop["title"] = name.replace("_", " ").title()
         if defaults is not None:
-            default_val = getattr(defaults, name)
-            prop["default"] = (
-                list(default_val) if isinstance(default_val, tuple) else default_val
-            )
+            prop["default"] = _to_json_default(getattr(defaults, name))
     if enums:
         unknown = sorted(set(enums) - set(properties))
         if unknown:
@@ -236,7 +265,7 @@ def build_strict_input_schema(
                 f"enum target field(s) not in schema properties: {unknown}"
             )
         for name, values in enums.items():
-            properties[name]["enum"] = list(values)
+            _attach_enum(properties[name], values)
     return schema
 
 

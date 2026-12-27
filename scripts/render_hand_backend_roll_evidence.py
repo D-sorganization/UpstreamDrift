@@ -24,6 +24,9 @@ from src.shared.python.model_appearance.hand_backends.posing import (
     tapered_grip_obstacle,
 )
 from src.shared.python.model_appearance.hand_backends.qa import load_hand_visual_quality
+from src.shared.python.model_appearance.hand_backends.skinned_human import (
+    default_settings,
+)
 from src.shared.python.model_appearance.hand_backends.skinned_pair import (
     build_grip_hands,
 )
@@ -309,28 +312,33 @@ def capped_clearances(pair: dict[str, HandVisualResult]) -> dict[str, float]:
     return gaps
 
 
-def render_capped_pair(output_dir: Path) -> None:
+def render_capped_pair(output_dir: Path, *, legacy: bool = False) -> None:
     """Render the coupled skinned pair with the butt cap enabled for this run."""
     output_dir.mkdir(parents=True, exist_ok=True)
     visual = DEFAULT_HAND_VISUAL_SETTINGS
     job = _RollRenderJob(
         output_dir,
-        "capped_pair",
+        "legacy_capped_pair" if legacy else "capped_pair",
         max(1024, visual.render_frame_px),
         visual.render_frame_fill,
     )
     quality: dict[str, Any] = load_hand_visual_quality()
-    radius = float(quality["grip_radius_m"])
+    radius = DEFAULT_VISUAL_GRIP_RADIUS_M if legacy else float(quality["grip_radius_m"])
     profile = load_golf_grip().to_tapered_profile()
-    settings = replace(seat_settings(trail_seat()), grip_profile=profile)
+    base = default_settings() if legacy else seat_settings(trail_seat())
+    settings = replace(base, grip_profile=profile)
     poses = []
-    for roll in ROLLS:
-        spec = owner_grip_spec(roll)
+    for roll in (0.0,) if legacy else ROLLS:
+        spec = GripSpec.legacy() if legacy else owner_grip_spec(roll)
         pair = build_grip_hands(spec, grip_radius_m=radius, settings=settings)
         gaps = capped_clearances(pair)
         lead = pair["lead"]
-        if lead.grip_profile != profile:
-            raise ValueError("solver returned a different capped grip")
+        if (
+            lead.grip_profile != profile
+            or lead.grip_radius_m != radius
+            or lead.grip_below_butt_m != spec.lead_below_butt_m
+        ):
+            raise ValueError("capped pair does not match the requested grip")
         drawables = [(pair[side].mesh, pair[side].skin_rgb, 0.09) for side in ROLES]
         drawables.extend(club_under_hand(lead, spec))
         focus = np.vstack([pair[side].mesh.vertices for side in ROLES])
@@ -351,7 +359,7 @@ def render_capped_pair(output_dir: Path) -> None:
         "penetration_tolerance_m": quality["penetration_tolerance_m"],
         "poses": poses,
     }
-    (output_dir / "capped_pair.json").write_text(
+    (output_dir / f"{job.backend_id}.json").write_text(
         json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )
 
@@ -372,9 +380,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Render only the coupled skinned pair on the capped grip.",
     )
+    mode.add_argument(
+        "--legacy-capped-pair",
+        action="store_true",
+        help="Reproduce the neutral legacy pair on the capped visual grip (#15185).",
+    )
     args = parser.parse_args(argv)
-    if args.capped_pair:
-        render_capped_pair(args.output_dir)
+    if args.capped_pair or args.legacy_capped_pair:
+        render_capped_pair(args.output_dir, legacy=args.legacy_capped_pair)
         return 0
     render_roll_strip(args.output_dir, args.backend)
     render_size_skin_variants(args.output_dir, args.backend)
