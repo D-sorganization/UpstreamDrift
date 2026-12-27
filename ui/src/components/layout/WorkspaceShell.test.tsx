@@ -2,7 +2,7 @@
  * Responsive WorkspaceShell tests (UI/UX #7415).
  */
 
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import { describe, it, expect } from 'vitest';
 import { WorkspaceShell } from './WorkspaceShell';
 
@@ -145,7 +145,7 @@ it('focuses the close control, traps Tab in the active drawer and restores focus
   const close = screen.getAllByRole('button', { name: 'Close Details' })[1];
   expect(close).toHaveFocus();
   fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
-  const inspect = screen.getAllByRole('button', { name: 'Inspect' }).at(-1)!;
+  const inspect = within(screen.getByRole('dialog')).getByRole('button', { name: 'Inspect' });
   expect(inspect).toHaveFocus();
   fireEvent.keyDown(inspect, { key: 'Escape' });
   expect(screen.queryByRole('dialog')).toBeNull();
