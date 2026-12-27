@@ -121,6 +121,11 @@ class PulseProtocol:
         object.__setattr__(self, "pulse_width", w)
         object.__setattr__(self, "pulse_amplitude", a)
 
+    @property
+    def convergence_tolerance(self) -> float:
+        """Return the convergence tolerance declared in ``self.thresholds``."""
+        return self.thresholds.convergence_tolerance
+
 
 @dataclass(frozen=True)
 class PulseRolloutOutcome:
@@ -155,11 +160,12 @@ class SensitivityResult:
     converged: bool | None = None
 
     def is_converged_against(self, other: SensitivityResult) -> bool:
+        """Return whether this sensitivity agrees with ``other`` within tolerance."""
         if not isinstance(other, SensitivityResult):
             raise TypeError("other must be a SensitivityResult")
         if self.sensitivity is None or other.sensitivity is None:
             return False
-        tol = self.protocol.thresholds.convergence_tolerance
+        tol = self.protocol.convergence_tolerance
         return abs(self.sensitivity - other.sensitivity) <= tol * max(
             1.0, abs(self.sensitivity), abs(other.sensitivity)
         )
@@ -176,6 +182,7 @@ class BaselineSnapshot:
 
     @classmethod
     def capture(cls, data: mujoco.MjData) -> BaselineSnapshot:
+        """Copy ``qpos``, ``qvel``, ``ctrl``, and ``time`` from ``data``."""
         if data is None:
             raise TypeError("data must be an MjData")
         return cls(
@@ -186,6 +193,7 @@ class BaselineSnapshot:
         )
 
     def restore(self, model: mujoco.MjModel, data: mujoco.MjData) -> None:
+        """Restore this snapshot into ``data`` and recompute forward kinematics."""
         if model is None or data is None:
             raise TypeError("model and data are required")
         data.qpos[:], data.qvel[:], data.ctrl[:], data.time = (
@@ -269,6 +277,59 @@ def paired_centered_sensitivity(
     )
 
 
+@dataclass(frozen=True)
+class ImpactPlaneSpec:
+    """Ball-plane impact crossing specification for MuJoCo paired rollouts."""
+
+    club_body_name: str
+    ball_plane_axis: int
+    ball_plane_position: float
+    horizon: float
+
+    def __post_init__(self) -> None:
+        """Validate body name, plane axis, plane position, and rollout horizon."""
+        if not isinstance(self.club_body_name, str) or not self.club_body_name:
+            raise TypeError("club_body_name must be a non-empty string")
+        if isinstance(self.ball_plane_axis, bool) or self.ball_plane_axis not in (
+            0,
+            1,
+            2,
+        ):
+            raise ValueError("ball_plane_axis must be an int in {0,1,2}")
+        plane = _num("ball_plane_position", self.ball_plane_position)
+        horizon_s = _num("horizon", self.horizon)
+        if horizon_s <= 0:
+            raise ValueError("horizon must be > 0")
+        object.__setattr__(self, "ball_plane_position", plane)
+        object.__setattr__(self, "horizon", horizon_s)
+
+
+def _validate_mujoco_sensitivity_inputs(
+    model: mujoco.MjModel,
+    protocol: PulseProtocol,
+    impact_plane: ImpactPlaneSpec,
+) -> tuple[int, float, float]:
+    """Validate MuJoCo paired-rollout inputs and resolve ``(body_id, plane, horizon)``."""
+    if not isinstance(model, mujoco.MjModel):
+        raise TypeError("model must be a mujoco.MjModel")
+    if not isinstance(protocol, PulseProtocol):
+        raise TypeError("protocol must be a PulseProtocol")
+    if not isinstance(impact_plane, ImpactPlaneSpec):
+        raise TypeError("impact_plane must be an ImpactPlaneSpec")
+    if protocol.control_mode is not PulseControlMode.OPEN_LOOP_REPLAY:
+        raise ValueError(
+            "only OPEN_LOOP_REPLAY pulse rollouts are supported; declare OPEN_LOOP_REPLAY"
+        )
+    if protocol.joint_index >= model.nu:
+        raise ValueError("joint_index must be < model.nu")
+    body_id = mujoco.mj_name2id(
+        model, mujoco.mjtObj.mjOBJ_BODY, impact_plane.club_body_name
+    )
+    if body_id < 0:
+        raise ValueError(f"club body {impact_plane.club_body_name!r} not found")
+    return body_id, impact_plane.ball_plane_position, impact_plane.horizon
+
+
 def mujoco_paired_centered_sensitivity(
     model: mujoco.MjModel,
     *,
@@ -276,36 +337,16 @@ def mujoco_paired_centered_sensitivity(
     qvel0: np.ndarray,
     ctrl0: np.ndarray,
     protocol: PulseProtocol,
-    club_body_name: str,
-    ball_plane_axis: int,
-    ball_plane_position: float,
-    horizon: float,
+    impact_plane: ImpactPlaneSpec,
     execution_order: str = "plus_first",
 ) -> SensitivityResult:
     """MuJoCo paired rollouts; impact recomputed per run at plane crossing."""
-    if not isinstance(model, mujoco.MjModel):
-        raise TypeError("model must be a mujoco.MjModel")
-    if not isinstance(protocol, PulseProtocol):
-        raise TypeError("protocol must be a PulseProtocol")
-    if protocol.control_mode is not PulseControlMode.OPEN_LOOP_REPLAY:
-        raise NotImplementedError(
-            "tracking-control pulse rollouts not implemented; declare OPEN_LOOP_REPLAY"
-        )
-    if protocol.joint_index >= model.nu:
-        raise ValueError("joint_index must be < model.nu")
-    if isinstance(ball_plane_axis, bool) or ball_plane_axis not in (0, 1, 2):
-        raise ValueError("ball_plane_axis must be an int in {0,1,2}")
-    plane, horizon_s = (
-        _num("ball_plane_position", ball_plane_position),
-        _num("horizon", horizon),
+    body_id, plane, horizon_s = _validate_mujoco_sensitivity_inputs(
+        model,
+        protocol,
+        impact_plane,
     )
-    if horizon_s <= 0:
-        raise ValueError("horizon must be > 0")
-    if not isinstance(club_body_name, str) or not club_body_name:
-        raise TypeError("club_body_name must be a non-empty string")
-    body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, club_body_name)
-    if body_id < 0:
-        raise ValueError(f"club body {club_body_name!r} not found")
+    ball_plane_axis = impact_plane.ball_plane_axis
     seed = mujoco.MjData(model)
     seed.qpos[:] = require_strict_float64_vector(qpos0, "qpos0", length=model.nq)
     seed.qvel[:] = require_strict_float64_vector(qvel0, "qvel0", length=model.nv)

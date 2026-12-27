@@ -11,6 +11,7 @@ import pytest
 from mujoco_humanoid_golf.counterfactuals import (
     PRESET_PULSE_THRESHOLDS,
     BaselineSnapshot,
+    ImpactPlaneSpec,
     MarginMode,
     MissingImpactPolicy,
     PulseControlMode,
@@ -254,10 +255,12 @@ def test_mujoco_rollout_zero_pulse_and_order_invariance():
         qvel0=qvel0,
         ctrl0=ctrl0,
         protocol=_protocol(pulse_amplitude=0.0),
-        club_body_name="clubhead",
-        ball_plane_axis=0,
-        ball_plane_position=0.0,
-        horizon=1.0,
+        impact_plane=ImpactPlaneSpec(
+            club_body_name="clubhead",
+            ball_plane_axis=0,
+            ball_plane_position=0.0,
+            horizon=1.0,
+        ),
     )
     assert fwd.status is SensitivityStatus.OK
     assert fwd.sensitivity == pytest.approx(0.0, abs=1e-12)
@@ -268,10 +271,12 @@ def test_mujoco_rollout_zero_pulse_and_order_invariance():
         qvel0=qvel0,
         ctrl0=ctrl0,
         protocol=_protocol(pulse_amplitude=0.0),
-        club_body_name="clubhead",
-        ball_plane_axis=0,
-        ball_plane_position=0.0,
-        horizon=1.0,
+        impact_plane=ImpactPlaneSpec(
+            club_body_name="clubhead",
+            ball_plane_axis=0,
+            ball_plane_position=0.0,
+            horizon=1.0,
+        ),
         execution_order="minus_first",
     )
     assert rev.plus.club_speed_at_impact == pytest.approx(fwd.plus.club_speed_at_impact)
@@ -286,10 +291,30 @@ def test_mujoco_rollout_missing_impact_typed():
         qvel0=np.array([0.0]),
         ctrl0=np.array([0.0]),
         protocol=_protocol(pulse_amplitude=0.0),
-        club_body_name="clubhead",
-        ball_plane_axis=0,
-        ball_plane_position=-5.0,  # unreachable plane
-        horizon=0.05,
+        impact_plane=ImpactPlaneSpec(
+            club_body_name="clubhead",
+            ball_plane_axis=0,
+            ball_plane_position=-5.0,  # unreachable plane
+            horizon=0.05,
+        ),
     )
     assert result.status is SensitivityStatus.MISSING_IMPACT
     assert result.sensitivity is None
+
+
+def test_mujoco_rollout_rejects_non_open_loop_mode():
+    model = mujoco.MjModel.from_xml_string(PENDULUM_XML)
+    with pytest.raises(ValueError, match="OPEN_LOOP_REPLAY"):
+        mujoco_paired_centered_sensitivity(
+            model,
+            qpos0=np.array([0.1]),
+            qvel0=np.array([0.0]),
+            ctrl0=np.array([0.0]),
+            protocol=_protocol(control_mode=PulseControlMode.TRACKING_CONTROL),
+            impact_plane=ImpactPlaneSpec(
+                club_body_name="clubhead",
+                ball_plane_axis=0,
+                ball_plane_position=0.0,
+                horizon=0.1,
+            ),
+        )

@@ -21,6 +21,7 @@ import numpy as np
 from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.torque_pulse_sensitivity import (  # noqa: E501
     PRESET_PULSE_THRESHOLDS,
     BaselineSnapshot,
+    ImpactPlaneSpec,
     MarginMode,
     MissingImpactPolicy,
     PulseControlMode,
@@ -51,6 +52,7 @@ __all__ = [  # pulse-sensitivity names are re-exported for analyzer/tests
     "BaselineSnapshot",
     "CounterfactualAnalyzer",
     "CounterfactualResult",
+    "ImpactPlaneSpec",
     "MarginMode",
     "MissingImpactPolicy",
     "PulseControlMode",

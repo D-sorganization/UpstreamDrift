@@ -40,10 +40,12 @@ import numpy as np
 
 from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.counterfactuals import (  # noqa: E501
     BaselineSnapshot,
+    ImpactPlaneSpec,
     PulseProtocol,
     SensitivityResult,
     mujoco_paired_centered_sensitivity,
 )
+from src.shared.python.core.constants import GRAVITY_M_S2
 from src.shared.python.perturbation.perturbation_base import (
     MANDATORY_METRICS,
     ComparisonReport,
@@ -63,8 +65,8 @@ __all__ = [
 # Minimal MJCF model for testing (2-DOF pendulum with 2 actuators)
 # ---------------------------------------------------------------------------
 
-_MINIMAL_MJCF: str = """<mujoco model="minimal_pendulum">
-  <option timestep="0.005" gravity="0 0 -9.80665"/>
+_MINIMAL_MJCF: str = f"""<mujoco model="minimal_pendulum">
+  <option timestep="0.005" gravity="0 0 -{float(GRAVITY_M_S2)}"/>
   <worldbody>
     <body name="link1" pos="0 0 1">
       <joint name="j1" type="hinge" axis="0 1 0"/>
@@ -119,6 +121,7 @@ class MuJoCoSimResult:
 
     @property
     def n_steps(self) -> int:
+        """Return the number of recorded simulation steps."""
         return len(self.t)
 
 
@@ -233,10 +236,7 @@ class MuJoCoPerturbationAnalyzer(PerturbationAnalyzerBase):
         qvel0: np.ndarray,
         ctrl0: np.ndarray,
         protocol: PulseProtocol,
-        club_body_name: str,
-        ball_plane_axis: int,
-        ball_plane_position: float,
-        horizon: float,
+        impact_plane: ImpactPlaneSpec,
         execution_order: str = "plus_first",
     ) -> SensitivityResult:
         """Centered torque-pulse sensitivity S_j via counterfactuals (#17551).
@@ -251,10 +251,7 @@ class MuJoCoPerturbationAnalyzer(PerturbationAnalyzerBase):
             qvel0=qvel0,
             ctrl0=ctrl0,
             protocol=protocol,
-            club_body_name=club_body_name,
-            ball_plane_axis=ball_plane_axis,
-            ball_plane_position=ball_plane_position,
-            horizon=horizon,
+            impact_plane=impact_plane,
             execution_order=execution_order,
         )
 
