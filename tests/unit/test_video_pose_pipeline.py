@@ -6,58 +6,57 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
-from src.shared.python.engine_core.engine_availability import (
-    skip_if_unavailable,
-)
 
-# Skip entire module if MediaPipe is not available
-pytestmark = skip_if_unavailable("mediapipe")
+pytestmark = pytest.mark.unit
 
-# Create mocks for modules that need to be present before import.
-# Use patch.dict to avoid polluting sys.modules for other test files.
-_mock_cv2 = MagicMock()
-mock_mp_module = MagicMock()
-mock_op_module = MagicMock()
-
-_MOCKED_MODULES = {
-    "cv2": _mock_cv2,
-    "src.shared.python.pose_estimation.mediapipe_estimator": mock_mp_module,
-    "shared.python.pose_estimation.mediapipe_estimator": mock_mp_module,
-    "src.shared.python.pose_estimation.openpose_estimator": mock_op_module,
-    "shared.python.pose_estimation.openpose_estimator": mock_op_module,
-}
-
-with patch.dict(sys.modules, _MOCKED_MODULES):
-    from src.shared.python.gui_pkg.video_pose_pipeline import (  # noqa: E402
+# The registry imports the real estimator lazily. Patch the local factory
+# and output boundary instead of loading a native task during unit tests.
+with patch.dict(sys.modules, {"cv2": MagicMock()}):
+    from src.shared.python.gui_pkg import video_pose_pipeline as video_module
+    from src.shared.python.gui_pkg.video_pose_pipeline import (
         VideoPosePipeline,
         VideoProcessingConfig,
         VideoProcessingResult,
     )
-    from src.shared.python.pose_estimation.interface import (  # noqa: E402
-        PoseEstimationResult,
-    )
+    from src.shared.python.pose_estimation.interface import PoseEstimationResult
 
 
 @pytest.fixture
-def mock_cv2() -> MagicMock:
-    return _mock_cv2
+def mock_cv2() -> Generator[MagicMock, None, None]:
+    with patch.object(video_module, "cv2") as decoder:
+        yield decoder
 
 
 @pytest.fixture
-def mock_output_manager() -> Generator[MagicMock, None, None]:
-    with patch("src.shared.python.gui_pkg.video_pose_pipeline.OutputManager") as mock:
-        yield mock
-
-
-@pytest.fixture
-def pipeline(mock_cv2, mock_output_manager) -> VideoPosePipeline:
+def pipeline(mock_cv2) -> Generator[VideoPosePipeline, None, None]:
     config = VideoProcessingConfig(estimator_type="mediapipe", min_confidence=0.5)
+    with (
+        patch.object(video_module, "create_estimator"),
+        patch.object(video_module, "OutputManager"),
+    ):
+        instance = VideoPosePipeline(config)
+        try:
+            yield instance
+        finally:
+            instance.close()
 
-    # Ensure MediaPipeEstimator class is a mock
-    mock_mp_module.MediaPipeEstimator.return_value = MagicMock()
 
-    pipeline = VideoPosePipeline(config)
-    return pipeline
+def test_pipeline_releases_owned_detector_once(pipeline):
+    detector = pipeline.estimator
+    pipeline.close()
+    pipeline.close()
+    detector.close.assert_called_once_with()
+    assert pipeline.estimator is None
+
+
+def test_metadata_failure_releases_decoder(pipeline, mock_cv2, tmp_path):
+    video_path = tmp_path / "test.mp4"
+    video_path.touch()
+    cap = mock_cv2.VideoCapture.return_value
+    cap.get.side_effect = RuntimeError("metadata")
+    with pytest.raises(RuntimeError, match="metadata"):
+        pipeline.process_video(video_path)
+    cap.release.assert_called_once_with()
 
 
 def test_video_pose_pipeline_initialization(pipeline) -> None:
@@ -181,3 +180,16 @@ def test_process_batch(pipeline) -> None:
         assert len(results) == 2
         assert mock_process.call_count == 2
         pipeline.output_manager.save_simulation_results.assert_called()  # Batch summary
+
+
+def test_per_frame_decode_failure_releases_decoder(pipeline, mock_cv2, tmp_path):
+    """Fallback estimators must release their second handle after a bad read."""
+    video_path = tmp_path / "clip.mp4"
+    video_path.touch()
+    reader = mock_cv2.VideoCapture.return_value
+    reader.get.return_value = 30
+    reader.read.side_effect = OSError("bad read")
+    del pipeline.estimator.estimate_from_video
+    with pytest.raises(OSError, match="bad read"):
+        pipeline.process_video(video_path)
+    assert reader.release.call_count == 2

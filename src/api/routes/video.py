@@ -32,7 +32,10 @@ from ..dependencies import get_logger, get_task_manager, get_video_pipeline
 from ..models.responses import VideoAnalysisResponse
 
 if TYPE_CHECKING:
-    from src.shared.python.gui_pkg.video_pose_pipeline import VideoPosePipeline
+    from src.shared.python.gui_pkg.video_pose_pipeline import (
+        VideoPosePipeline,
+        VideoProcessingResult,
+    )
 
 router = APIRouter()
 logger = get_module_logger(__name__)
@@ -79,6 +82,19 @@ def _load_video_pipeline_classes() -> tuple[type, type]:
             ),
         ) from exc
     return VideoPosePipeline, VideoProcessingConfig
+
+
+def _process_upload(
+    pipeline_cls: type[VideoPosePipeline], config: Any, path: Path
+) -> VideoProcessingResult:
+    """Own the detector for one upload, with cleanup in the same worker."""
+    pipeline = pipeline_cls(config)
+    try:
+        return pipeline.process_video(path)
+    finally:
+        close = getattr(pipeline, "close", None)
+        if callable(close):
+            close()
 
 
 def _looks_like_supported_video_bytes(header: bytes) -> bool:
@@ -233,8 +249,7 @@ async def analyze_video(
             min_confidence=min_confidence,
             enable_temporal_smoothing=enable_smoothing,
         )
-        pipeline = video_pipeline_cls(config)
-        result = pipeline.process_video(temp_path)
+        result = await asyncio.to_thread(_process_upload, video_pipeline_cls, config, temp_path)
 
         response = VideoAnalysisResponse(
             filename=file.filename or "unknown",
@@ -407,9 +422,7 @@ async def _process_video_background(
         config = video_config_cls(
             estimator_type=estimator_type, min_confidence=min_confidence
         )
-        pipeline = video_pipeline_cls(config)
-
-        result = await asyncio.to_thread(pipeline.process_video, video_path)
+        result = await asyncio.to_thread(_process_upload, video_pipeline_cls, config, video_path)
 
         task_data = task_manager.get(task_id) or {}
         created_at = task_data.get("created_at", datetime.now(UTC))
