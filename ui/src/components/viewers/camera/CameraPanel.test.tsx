@@ -77,3 +77,19 @@ it("switches between independent views by keyboard and clears them on replacemen
   expect(button("Recall A")).toBeDisabled();
   expect(button("Recall B")).toBeDisabled();
 });
+
+it("keeps both views when a rotated phone or the Data tab remounts the scene", () => {
+  const clip = {};
+  const first = render(<CameraPanel orbit={controls()} clip={clip} />);
+  fireEvent.click(button("Save A"));
+  first.unmount();
+  const orbit = controls();
+  orbit.object.position.set(5, 5, 5);
+  const second = render(<CameraPanel orbit={orbit} clip={clip} />);
+  expect(button("Recall B")).toBeDisabled();
+  fireEvent.click(button("Recall A"));
+  expect(orbit.object.position.toArray()).toEqual([1.6, 1.2, 1.6]);
+  second.unmount();
+  render(<CameraPanel orbit={orbit} clip={{}} />);
+  expect(button("Recall A")).toBeDisabled();
+});

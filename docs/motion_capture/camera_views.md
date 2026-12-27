@@ -12,6 +12,8 @@ The camera controls appear under the orbit view when it is ready.
 
 Recall applies immediately. To compare a single instant while using
 Smooth Motion, pause before switching. The controls store only the
-perspective camera position, orbit centre and zoom in memory. Replacing
-the clip or leaving the scene clears the views. A saved camera does not
-establish a target line or change any measured joint coordinate.
+perspective camera position, orbit centre and zoom in memory. Opening the
+Data tab or turning a phone redraws the scene from its initial view and
+keeps both saved views. Replacing the clip or leaving the review clears
+them. A saved camera does not establish a target line or change any
+measured joint coordinate.

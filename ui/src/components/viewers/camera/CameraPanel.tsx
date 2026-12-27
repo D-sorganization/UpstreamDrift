@@ -3,16 +3,20 @@ import { Button } from "../../ui/Button";
 import { applyView, snapshot, type ReplayOrbit, type SavedView } from "./viewpoint";
 
 type Slot = "A" | "B";
+type Views = Partial<Record<Slot, SavedView>>;
 type Props = { orbit: ReplayOrbit; clip: object };
+
+/** Outlives the scene, which remounts when a phone turns or the Data tab opens. */
+const SAVED = new WeakMap<object, Views>();
 
 export const CameraPanel = memo(function CameraPanel({ orbit, clip }: Props) {
   const previous = useRef(clip);
-  const [views, setViews] = useState<Partial<Record<Slot, SavedView>>>({});
+  const [views, setViews] = useState<Views>(() => SAVED.get(clip) ?? {});
   const [message, announce] = useState("");
   const [source, setSource] = useState(clip);
   if (source !== clip) {
     setSource(clip);
-    setViews({});
+    setViews(SAVED.get(clip) ?? {});
     announce("");
   }
 
@@ -23,7 +27,9 @@ export const CameraPanel = memo(function CameraPanel({ orbit, clip }: Props) {
 
   function save(slot: Slot) {
     try {
-      setViews({ ...views, [slot]: snapshot(orbit) });
+      const next = { ...views, [slot]: snapshot(orbit) };
+      SAVED.set(clip, next);
+      setViews(next);
       announce("Saved camera " + slot);
     } catch {
       announce("Unable to save the current camera");

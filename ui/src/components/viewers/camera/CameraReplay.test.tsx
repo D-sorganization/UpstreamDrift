@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { Vector3 } from "three";
 import { expect, it, vi } from "vitest";
 import { KinematicsViewer } from "../KinematicsViewer";
-import type { ReplayOrbit } from "./viewpoint";
+import { useReplayOrbit } from "./viewpoint";
 
 const orbit = {
   object: { position: new Vector3(2, 1, 2) },
@@ -14,11 +14,12 @@ const orbit = {
 };
 
 vi.mock("@/components/visualization/MocapSkeleton3D", () => ({
-  default: function Scene({ onOrbitReady }: { onOrbitReady: (o: ReplayOrbit | null) => void }) {
+  default: function Scene() {
+    const ready = useReplayOrbit();
     useEffect(() => {
-      onOrbitReady(orbit);
-      return () => onOrbitReady(null);
-    }, [onOrbitReady]);
+      ready?.(orbit);
+      return () => ready?.(null);
+    }, [ready]);
     return <div>Orbit</div>;
   },
 }));

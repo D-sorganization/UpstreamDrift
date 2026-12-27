@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import type { Vector3 } from "three";
 
 /** Narrow interface to the replay's perspective camera and orbit controls. */
@@ -8,6 +9,13 @@ export interface ReplayOrbit {
   update: () => unknown;
   reset: () => void;
 }
+
+/**
+ * A replay provides its state setter here to receive the scene's orbit controls
+ * and draw on demand. Live capture provides nothing and keeps its render loop.
+ */
+export const OrbitReady = createContext<((orbit: ReplayOrbit | null) => void) | null>(null);
+export const useReplayOrbit = () => useContext(OrbitReady);
 
 export function snapshot(orbit: ReplayOrbit) {
   const position = orbit.object.position.toArray();

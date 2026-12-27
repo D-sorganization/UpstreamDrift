@@ -12,9 +12,10 @@
  * See issue #8406.
  */
 
-import { useMemo, type ComponentRef } from 'react';
+import { useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Grid, Line } from '@react-three/drei';
+import { useReplayOrbit } from '@/components/viewers/camera/viewpoint';
 
 /**
  * Joint data consumed by the 3D skeleton. Structurally identical to
@@ -32,7 +33,6 @@ export interface MocapJoint {
 
 interface MocapSkeleton3DProps {
   joints: MocapJoint[];
-  onOrbitReady?: (orbit: ComponentRef<typeof OrbitControls> | null) => void;
 }
 
 /** Normalize a joint position into a 3-tuple (missing z treated as 0). */
@@ -108,7 +108,7 @@ export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
 /**
  * Full 3D skeleton view: Canvas + lights + orbit controls + grid + skeleton.
  */
-export function MocapSkeleton3D({ joints, onOrbitReady }: MocapSkeleton3DProps) {
+export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
   return (
     <div
       role="img"
@@ -117,15 +117,15 @@ export function MocapSkeleton3D({ joints, onOrbitReady }: MocapSkeleton3DProps) 
       data-testid="mocap-skeleton-3d"
     >
       <Canvas
-        frameloop={onOrbitReady ? 'demand' : 'always'}
         camera={{ position: [1.6, 1.2, 1.6], fov: 50 }}
         className="bg-gray-900 w-full h-full"
+        frameloop={useReplayOrbit() ? 'demand' : 'always'}
       >
         <ambientLight intensity={0.6} />
         <directionalLight position={[5, 5, 5]} intensity={0.8} />
 
         <OrbitControls
-          ref={onOrbitReady}
+          ref={useReplayOrbit()}
           enableDamping
           dampingFactor={0.05}
           minDistance={0.5}
