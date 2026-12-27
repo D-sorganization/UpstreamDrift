@@ -1,16 +1,17 @@
-import { AreaPanel } from './AreaPanel';
-
 /** Two local GolfMetrics exports, aligned at a coach-selected recorded event. */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button } from '@/components/ui/Button';
-import { fmt, suffix } from './traceDisplay';
-import { SustainedPanel } from './SustainedPanel';
 import { Select } from '@/components/ui/Select';
-import { ExamplePair } from './examples/ExamplePair';
+import { Button } from '@/components/ui/Button';
 import { align, compatible, parseClip, sample, stepTime, type Clip, type Point } from './traceSamples';
-
-import { EventGrid } from './EventGrid';
+import { fmt, suffix } from './traceDisplay';
+import { ReferenceGroup } from './referenceGroup/ReferenceGroup';
 import { PhaseReview } from './phase/PhaseReview';
+import { ExamplePair } from './examples/ExamplePair';
+import { EventSheet } from './eventSheet/EventSheet';
+import { SustainedPanel } from './SustainedPanel';
+import { ReviewTools, ToolSlot } from './ReviewTools';
+import { EventGrid } from './EventGrid';
+import { AreaPanel } from './AreaPanel';
 
 const INK = ['#54dfd0', '#ffb36b'];
 const time = (n: number) => `${Number(n.toFixed(2))} ms`;
@@ -263,23 +264,23 @@ function Plot({
         Drag to inspect. Left and right arrows step along A. Values use the nearest recorded samples.
         Check both time offsets before interpreting a difference.
       </p>
-      <EventGrid
-        lines={lines}
-        cursor={cursor}
-        colors={INK}
-        previous={previous}
-        next={next}
-        seek={setCursor}
-        label={label}
-        unit={unit}
-        event={event}
-        channel={channel}
-      />
+      <ToolSlot tool="timing">
+        <EventGrid
+          lines={lines}
+          cursor={cursor}
+          colors={INK}
+          previous={previous}
+          next={next}
+          seek={setCursor}
+          label={label}
+          unit={unit}
+          event={event}
+          channel={channel}
+        />
+      </ToolSlot>
     </div>
   );
 }
-
-import { EventSheet } from './eventSheet/EventSheet';
 
 function Compare({ a, b }: { a: Clip; b: Clip }) {
   const { channels, events } = useMemo(() => compatible(a, b), [a, b]);
@@ -333,7 +334,9 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
       <p>
         {definition} · {frame}
       </p>
-      <PhaseReview a={a} b={b} channel={channel} events={events} colors={INK} title={title} />
+      <ToolSlot tool="phase">
+        <PhaseReview a={a} b={b} channel={channel} events={events} colors={INK} title={title} />
+      </ToolSlot>
       <Plot
         key={JSON.stringify([event, channel, String(span)])}
         lines={lines}
@@ -343,27 +346,31 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
         channel={channel}
         span={span}
       />
-      <SustainedPanel lines={lines} span={span} label={label} unit={unit} colors={INK} />
+      <ToolSlot tool="peaks">
+        <SustainedPanel lines={lines} span={span} label={label} unit={unit} colors={INK} />
+      </ToolSlot>
       <p className="text-xs">
         A · {a.source} ({a.calibration})<br />B · {b.source} ({b.calibration})
       </p>
-      <EventSheet a={a} b={b} anchor={event} channel={channel} events={events} />
+      <ToolSlot tool="sheet">
+        <EventSheet a={a} b={b} anchor={event} channel={channel} events={events} />
+      </ToolSlot>
       <p className="text-xs">
         {a.world} · {a.convention}. Verify calibration, handedness, club and event definitions.
       </p>
-      <AreaPanel
-        lines={lines}
-        span={span}
-        colors={INK}
-        label={label}
-        unit={unit}
-        event={title(event)}
-      />
+      <ToolSlot tool="area">
+        <AreaPanel
+          lines={lines}
+          span={span}
+          colors={INK}
+          label={label}
+          unit={unit}
+          event={title(event)}
+        />
+      </ToolSlot>
     </>
   );
 }
-
-import { ReferenceGroup } from './referenceGroup/ReferenceGroup';
 
 export function TraceReview() {
   const [a, setA] = useState<Clip | null>(null);
@@ -397,8 +404,10 @@ export function TraceReview() {
             }}
           />
         </div>
-        {a && b && <Compare key={revision} a={a} b={b} />}
-        {b && <ReferenceGroup player={b} />}
+        <ReviewTools paired={Boolean(a && b)}>
+          {a && b && <Compare key={revision} a={a} b={b} />}
+          {b && <ToolSlot tool="group"><ReferenceGroup player={b} /></ToolSlot>}
+        </ReviewTools>
         <Button
           variant="secondary"
           onClick={() => {
