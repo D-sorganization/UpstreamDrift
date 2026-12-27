@@ -1,7 +1,6 @@
 /** Two local GolfMetrics exports, aligned at a coach-selected recorded event. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { EventSheet } from './eventSheet/EventSheet';
 import { Select } from '@/components/ui/Select';
 import { align, compatible, parseClip, sample, stepTime, type Clip, type Point } from './traceSamples';
 
@@ -256,6 +255,8 @@ function Plot({
   );
 }
 
+import { EventSheet } from './eventSheet/EventSheet';
+
 function Compare({ a, b }: { a: Clip; b: Clip }) {
   const { channels, events } = useMemo(() => compatible(a, b), [a, b]);
   const [event, setEvent] = useState(events.includes('impact') ? 'impact' : events[0]);
@@ -315,10 +316,10 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
         unit={unit}
         span={span}
       />
-      <EventSheet a={a} b={b} anchor={event} channel={channel} events={events} />
       <p className="text-xs">
         A · {a.source} ({a.calibration})<br />B · {b.source} ({b.calibration})
       </p>
+      <EventSheet a={a} b={b} anchor={event} channel={channel} events={events} />
       <p className="text-xs">
         {a.world} · {a.convention}. Verify calibration, handedness, club and event definitions.
       </p>

@@ -28,12 +28,7 @@ const MOBILE_ROUTES = [
   "/tools/golf-simulator",
 ] as const;
 
-const VIEWPORTS = [
-  { name: "phone", width: 390, height: 844 },
-  { name: "tablet", width: 768, height: 1024 },
-] as const;
-
-test.describe("mobile layout smoke (#14283)", () => {
+test.describe("recorded event sheet on a phone", () => {
   test.beforeEach(async ({ page }) => {
     await installLauncherApiMocks(page);
   });
@@ -84,6 +79,17 @@ test.describe("mobile layout smoke (#14283)", () => {
       await preview.decode();
       return preview.naturalWidth;
     }, xml)).toBe(1040);
+  });
+});
+
+const VIEWPORTS = [
+  { name: "phone", width: 390, height: 844 },
+  { name: "tablet", width: 768, height: 1024 },
+] as const;
+
+test.describe("mobile layout smoke (#14283)", () => {
+  test.beforeEach(async ({ page }) => {
+    await installLauncherApiMocks(page);
   });
 
   for (const viewport of VIEWPORTS) {

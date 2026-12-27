@@ -89,16 +89,6 @@ it('steps on the reference clock, marks measured samples and resets on replaceme
   expect(screen.getByLabelText('Align At')).toHaveValue('impact');
 });
 
-it('shows unitless ratios without a spurious 1 suffix', async () => {
-  render(<BiomechanicsExplorer />);
-  fireEvent.click(screen.getByText('Compare Two Swings'));
-  load('Reference Clip', [0, 0.3, 0.5, 0.1], 0, '1');
-  load('Player Clip', [0, 0.2, 1, 0.1], 0, '1');
-  expect(await screen.findByText('Turn (Unitless)')).toBeVisible();
-  expect(screen.getByText('+0.5')).toBeVisible();
-  expect(screen.queryByText('1 1')).toBeNull();
-});
-
 it('exports selected readings and leaves the review clock and input paths alone', async () => {
   const save = vi.spyOn(downloads, 'saveBlob').mockImplementation(() => {});
   try {
@@ -136,4 +126,14 @@ it('exports selected readings and leaves the review clock and input paths alone'
   } finally {
     save.mockRestore();
   }
+});
+
+it('shows unitless ratios without a spurious 1 suffix', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', [0, 0.3, 0.5, 0.1], 0, '1');
+  load('Player Clip', [0, 0.2, 1, 0.1], 0, '1');
+  expect(await screen.findByText('Turn (Unitless)')).toBeVisible();
+  expect(screen.getByText('+0.5')).toBeVisible();
+  expect(screen.queryByText('1 1')).toBeNull();
 });
