@@ -142,7 +142,7 @@ its own branch, then test the interactions used in a real lesson. Review
 the marker documentation split before combining the optical chapters.
 The tablet details fix matters at widths from 1024 through 1279 pixels.
 
-### Set Up the Workspace
+### Set up the Workspace
 
 | Task | Pull requests |
 | --- | --- |
