@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 
 export function useModalA11y<T extends HTMLElement = HTMLDivElement>(
   isOpen: boolean,
@@ -28,13 +28,16 @@ export function useModalA11y<T extends HTMLElement = HTMLDivElement>(
     if (!root) {
       return [];
     }
-    // An enabled button may still be outside the keyboard sequence. Avoid
-    // layout probes here so dialogs work in headless environments too.
+    // An enabled button may still be outside the keyboard sequence. The browser
+    // also skips CSS-hidden controls and the contents of a closed <details>,
+    // so a wrap point there would let Tab leave the dialog. jsdom has no
+    // checkVisibility and computes no layout; treat everything as shown there.
     return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
       (el) =>
         el.tabIndex >= 0 &&
         !el.matches(':disabled, input[type="hidden"]') &&
-        !el.closest('[hidden], [inert], [aria-hidden="true"], dialog:not([open])'),
+        !el.closest('[hidden], [inert], [aria-hidden="true"], dialog:not([open])') &&
+        (el.checkVisibility?.({ visibilityProperty: true }) ?? true),
     );
   }, []);
 
