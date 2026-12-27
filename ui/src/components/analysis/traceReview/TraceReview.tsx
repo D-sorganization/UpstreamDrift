@@ -4,10 +4,9 @@ import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { align, compatible, parseClip, sample, stepTime, type Clip, type Point } from './traceSamples';
 
-const INK = ['#54dfd0', '#ffb36b'];
-const fmt = (n: number) => String(Number(n.toPrecision(5)));
-const suffix = (unit: string) => (unit === '1' ? '' : ` ${unit}`);
-const time = (n: number) => `${Number(n.toFixed(2))} ms`;
+import { INK, fmt, suffix, time } from './traceDisplay';
+import { Coordination, type Comparison } from './coordination/Coordination';
+
 const field = 'flex min-w-0 flex-1 flex-col gap-1';
 const title = (key: string) =>
   key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
@@ -114,7 +113,9 @@ function Plot({
   label,
   unit,
   span,
+  comparison,
 }: {
+  comparison: Comparison;
   lines: Point[][];
   label: string;
   unit: string;
@@ -251,6 +252,7 @@ function Plot({
         Drag to inspect. Left and right arrows step along A. Values use the nearest recorded samples.
         Check both time offsets before interpreting a difference.
       </p>
+      <Coordination {...comparison} span={span} cursor={cursor} seek={setCursor} />
     </div>
   );
 }
@@ -309,6 +311,7 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
       </p>
       <Plot
         key={JSON.stringify([event, channel, String(span)])}
+        comparison={{ a, b, event, channel, channels }}
         lines={lines}
         label={label}
         unit={unit}

@@ -123,7 +123,7 @@ function insertionIndex(line: Point[], ms: number, skipEqual = false) {
 }
 
 /** Nearest recorded sample, earlier on ties. Never extend a recording. */
-export function sample(line: Point[], ms: number): Point | null {
+export function sample<T extends Point>(line: T[], ms: number): T | null {
   if (!line.length || !Number.isFinite(ms) || ms < line[0].ms || ms > line[line.length - 1].ms)
     return null;
   const right = insertionIndex(line, ms);

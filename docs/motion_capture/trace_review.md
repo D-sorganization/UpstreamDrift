@@ -53,3 +53,34 @@ comparison itself.
 Run `npm run test:run -- traceReview BiomechanicsExplorer` from `ui`.
 Compare an export against itself. Shift only the recording start time.
 The difference at the selected event should still be zero.
+
+## Read Two Channels Together
+
+With two compatible scalar channels, choose **Plot Two Channels** below
+the time chart. For example, choose a right elbow angle under **Channel**
+and a left elbow angle under **Vertical Channel**. Check the landmark
+order and angle convention before interpreting flexion.
+
+- The horizontal coordinate is the time chart's measurement. The vertical
+  coordinate is the second measurement from **the same row** in that
+  recording. Both clips share the plot limits. **Equal Axis Scales** uses
+  the same limits on X and Y when the units match. Turn it off to inspect
+  small excursions. Axis scaling changes the apparent slope.
+- Tap near a path to inspect an actual sample on both plots. At overlapping
+  points, the closest time to the cursor wins a distance tie. Step with
+  **Previous A Sample** or **Next A Sample** to resolve a crossing. Each
+  clip shows its own nearest time and a sample number starting at one.
+- Rings mark the selected event where both values exist. The arrows show
+  order along the trace. Their spacing depends on the drawing scale and
+  cannot indicate speed. Turn off **Show Direction** for a clean outline.
+- Missing either value breaks the path. **Connect Steps Up To** limits
+  how far apart consecutive measurements may be before the path breaks.
+  For 60 Hz video, 20 ms joins consecutive frames and splits a skipped
+  frame. The setting affects the paired chart only. Choose a shorter
+  window for more than 12,000 samples per clip.
+
+Try the same clip in both slots. With the clocks aligned, the two paths
+should coincide. Mark one left elbow reading as null in a copy and load
+it in B. At that sample the right elbow reading remains on the time plot.
+The paired plot should show a gap for B while A is unchanged. A loop in
+this plot alone cannot establish which joint drove the motion.
