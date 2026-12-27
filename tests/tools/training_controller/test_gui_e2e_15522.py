@@ -39,7 +39,13 @@ if not isinstance(qtcore.PYQT_VERSION_STR, str):
 
 from PyQt6.QtCore import QPoint, Qt, QTimer  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton, QTableWidget  # noqa: E402
+from PyQt6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QDialog,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+)
 from pytestqt.qtbot import QtBot  # noqa: E402
 
 from src.shared.python.training import (  # noqa: E402
@@ -204,6 +210,10 @@ def _drive_dialog(
             if dialog is not None and dialog.isVisible():
                 seen["entry_at_exit"] = dialog.entry_edit.text()
                 dialog.reject()
+            elif dialog is None and isinstance(active, QDialog):
+                # An unexpected modal must fail this test, not hold exec() open
+                # until the timeout kills the whole worker.
+                active.reject()
 
     QTimer.singleShot(0, _inside)
     _click(dash.widget.submit_button)
