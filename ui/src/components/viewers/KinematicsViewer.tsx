@@ -12,6 +12,16 @@ import { Select } from "../ui/Select";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import type { KinematicsDocument } from "./kinematicsDocument";
 import { fitToScene, parseKinematicsDocument } from "./kinematicsDocument";
+import {
+  createLessonFocus,
+  focusNeighborNames,
+  ribbonHistory,
+  setFocusMarker,
+  switchAttention,
+  toggleExtraLink,
+  toggleGrid,
+  type LessonFocusState,
+} from "./lessonFocus";
 
 // Lazy so that three.js stays out of the initial chunk.
 const MocapSkeleton3D = lazy(() => import("../visualization/MocapSkeleton3D"));
@@ -35,8 +45,13 @@ const PHONE = watchMedia("(max-width: 767px)");
 const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 
 type View = { data: KinematicsDocument; frame: number };
+type LessonView = View & {
+  focus: LessonFocusState;
+  loopStart: number;
+  onToggleGrid: () => void;
+};
 
-function Scene({ data, frame, position }: View & { position: number }) {
+function Scene({ data, frame, position, focus, loopStart, onToggleGrid }: LessonView & { position: number }) {
   const points = scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
   const joints = data.joints.map((joint, index) => ({
@@ -44,6 +59,13 @@ function Scene({ data, frame, position }: View & { position: number }) {
     position: place(points[index]),
     confidence: 1,
   }));
+  const trails = [...new Set([focus.startMarker, focus.endMarker])].map((name) => {
+    const index = data.joints.findIndex((joint) => joint.name === name);
+    return {
+      name,
+      points: ribbonHistory(data.frames, index, frame, loopStart).map((point) => place(point)),
+    };
+  });
   return (
     <div
       role="img"
@@ -55,23 +77,40 @@ function Scene({ data, frame, position }: View & { position: number }) {
       {/* The scene's camera looks at the floor: crop the empty part below it. */}
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
-          <MocapSkeleton3D joints={joints} />
+          <MocapSkeleton3D
+            joints={joints}
+            showGrid={focus.showGrid}
+            focusedMarkers={[focus.startMarker, focus.endMarker]}
+            extraLinks={focus.extraLinks}
+            trails={trails}
+          />
         </Suspense>
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
       </span>
+      <label className="absolute bottom-3 left-3 flex min-h-11 items-center gap-2 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
+        <input type="checkbox" checked={focus.showGrid} onChange={onToggleGrid} />
+        Show Grid
+      </label>
     </div>
   );
 }
 
-const Joints = memo(function Joints({ data, frame }: View) {
+const Joints = memo(function Joints({ data, frame, focus, onToggleGrid }: LessonView) {
+  const neighbors = new Set(focusNeighborNames(focus, data.joints));
+  const focused = new Set([focus.startMarker, focus.endMarker]);
   return (
+    <div className="flex h-80 flex-col md:h-96">
+      <label className="flex min-h-11 items-center gap-2 px-1 text-sm">
+        <input type="checkbox" checked={focus.showGrid} onChange={onToggleGrid} />
+        Show Grid
+      </label>
     <div
       role="region"
       aria-label="Joint Position Table"
       tabIndex={0}
-      className="sidekick-focus-ring h-80 overflow-auto tabular-nums md:h-96 [&_td]:p-1 [&_td]:whitespace-nowrap [&_th]:p-1 [&_th:first-child]:text-left [&_tr]:border-b [&_tr]:border-(--sidekick-color-border)"
+      className="sidekick-focus-ring min-h-0 flex-1 overflow-auto tabular-nums [&_td]:p-1 [&_td]:whitespace-nowrap [&_th]:p-1 [&_th:first-child]:text-left [&_tr]:border-b [&_tr]:border-(--sidekick-color-border)"
     >
       <table aria-label="Joint Positions" className="w-full text-right">
         <thead className={`sticky top-0 ${SURFACE}`}>
@@ -83,8 +122,8 @@ const Joints = memo(function Joints({ data, frame }: View) {
         </thead>
         <tbody>
           {data.joints.map(({ name }, index) => (
-            <tr key={name}>
-              <th scope="row" className="font-normal" children={name} />
+            <tr key={name} data-focus={focused.has(name) ? "endpoint" : neighbors.has(name) ? "neighbour" : undefined}>
+              <th scope="row" className={focused.has(name) || neighbors.has(name) ? "font-bold" : "font-normal"} children={name} />
               {data.frames[frame][index].map((value, axis) => (
                 <td key={axis}>{value.toFixed(3)}</td>
               ))}
@@ -93,8 +132,9 @@ const Joints = memo(function Joints({ data, frame }: View) {
         </tbody>
       </table>
     </div>
+    </div>
   );
-}, (a, b) => a.data === b.data && a.frame === b.frame);
+}, (a, b) => a.data === b.data && a.frame === b.frame && a.focus === b.focus);
 
 function PhoneTabs({ panels }: { panels: ReactNode[] }) {
   const [active, setActive] = useState(0);
@@ -188,12 +228,62 @@ function ReviewControls({ review, reduced, rate }: {
   );
 }
 
+function LessonControls({ data, focus, onFocus }: {
+  data: KinematicsDocument;
+  focus: LessonFocusState;
+  onFocus: (next: LessonFocusState) => void;
+}) {
+  const activeName = focus.active === "start" ? focus.startMarker : focus.endMarker;
+  const neighbors = focusNeighborNames(focus, data.joints);
+  const markerOptions = data.joints.map(({ name }) => <option key={name} value={name}>{name}</option>);
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-token-border pb-3">
+      <label className="flex items-center gap-2">
+        Start Marker
+        <Select aria-label="Start Marker" value={focus.startMarker}
+          onChange={(event) => onFocus(setFocusMarker(focus, "start", event.target.value))}>
+          {markerOptions}
+        </Select>
+      </label>
+      <label className="flex items-center gap-2">
+        End Marker
+        <Select aria-label="End Marker" value={focus.endMarker}
+          onChange={(event) => onFocus(setFocusMarker(focus, "end", event.target.value))}>
+          {markerOptions}
+        </Select>
+      </label>
+      <Button variant="secondary" onClick={() => onFocus(switchAttention(focus))}>
+        Switch Focus
+      </Button>
+      <Button variant="secondary"
+        onClick={() => onFocus(toggleExtraLink(focus, focus.startMarker, focus.endMarker))}>
+        Toggle Endpoint Link
+      </Button>
+      <p className="w-full text-xs tabular-nums" aria-live="polite">
+        Focus: {activeName} · Neighbours: {neighbors.join(", ") || "none"}
+      </p>
+    </div>
+  );
+}
+
+function focusFor(data: KinematicsDocument): LessonFocusState {
+  const names = data.joints.map((joint) => joint.name);
+  return names.length >= 2
+    ? createLessonFocus(names)
+    : { markers: names, startMarker: names[0], endMarker: names[0], active: "start", showGrid: true, extraLinks: [] };
+}
+
 function Motion({ data }: { data: KinematicsDocument }) {
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
-  const view = { data, frame, position };
+  // Preferences survive edits/panel switches; a replaced recording clears them (#17754).
+  const [lesson, setLesson] = useState(() => ({ data, focus: focusFor(data) }));
+  if (lesson.data !== data) setLesson({ data, focus: focusFor(data) });
+  const focus = lesson.focus;
+  const onFocus = (next: LessonFocusState) => setLesson({ data, focus: next });
+  const view = { data, frame, position, focus, loopStart: start, onToggleGrid: () => onFocus(toggleGrid(focus)) };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
@@ -204,6 +294,9 @@ function Motion({ data }: { data: KinematicsDocument }) {
         <PhoneTabs panels={panels} />
       ) : (
         <div className="grid grid-cols-3 gap-4">{panels}</div>
+      )}
+      {data.joints.length >= 2 && (
+        <div className="mt-3"><LessonControls data={data} focus={focus} onFocus={onFocus} /></div>
       )}
       <div className="mt-3 flex items-center gap-3">
         <Button

@@ -30,8 +30,18 @@ export interface MocapJoint {
   parent: string | null;
 }
 
+export interface MarkerTrail {
+  name: string;
+  points: readonly (readonly number[])[];
+  color?: string;
+}
+
 interface MocapSkeleton3DProps {
   joints: MocapJoint[];
+  showGrid?: boolean;
+  focusedMarkers?: readonly string[];
+  extraLinks?: readonly (readonly [string, string])[];
+  trails?: readonly MarkerTrail[];
 }
 
 /** Normalize a joint position into a 3-tuple (missing z treated as 0). */
@@ -50,7 +60,21 @@ interface BoneSegment {
  * Joints + bones as three.js objects. Split from the Canvas wrapper so it can
  * be reused inside an existing scene if ever needed.
  */
-export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
+export function MocapSkeletonJoints({
+  joints,
+  focusedMarkers = [],
+  extraLinks = [],
+  trails = [],
+}: MocapSkeleton3DProps) {
+  const focused = new Set(focusedMarkers);
+  const byName = new Map(joints.map((joint) => [joint.name, joint]));
+  const links = extraLinks.flatMap(([a, b]) => {
+    const start = byName.get(a);
+    const end = byName.get(b);
+    return start && end
+      ? [{ name: `${a}-${b}`, start: toVec3(start.position), end: toVec3(end.position) }]
+      : [];
+  });
   const bones = useMemo<BoneSegment[]>(() => {
     const jointMap = new Map<string, MocapJoint>();
     for (const joint of joints) {
@@ -85,19 +109,25 @@ export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
         />
       ))}
 
-      {/* Joints: spheres sized and faded by confidence */}
+      {links.map((link) => (
+        <Line
+          key={`link-${link.name}`}
+          points={[link.start, link.end]}
+          color="#f59e0b"
+          lineWidth={3}
+        />
+      ))}
+      {trails.filter((trail) => trail.points.length > 1).map((trail) => (
+        <Line key={`trail-${trail.name}`} points={trail.points.map((point) => toVec3([...point]))}
+          color={trail.color ?? "#f59e0b"} lineWidth={2} transparent opacity={0.85} />
+      ))}
+
+      {/* Joints: spheres sized and faded by confidence; focused markers enlarged */}
       {joints.map((joint) => (
-        <mesh
-          key={`joint-${joint.name}`}
-          position={toVec3(joint.position)}
-          name={joint.name}
-        >
-          <sphereGeometry args={[0.02 + joint.confidence * 0.02, 12, 12]} />
-          <meshStandardMaterial
-            color="#60a5fa"
-            transparent
-            opacity={0.4 + joint.confidence * 0.6}
-          />
+        <mesh key={`joint-${joint.name}`} position={toVec3(joint.position)} name={joint.name}>
+          <sphereGeometry args={[(0.02 + joint.confidence * 0.02) * (focused.has(joint.name) ? 1.8 : 1), 12, 12]} />
+          <meshStandardMaterial color={focused.has(joint.name) ? "#fbbf24" : "#60a5fa"} transparent
+            opacity={(0.4 + joint.confidence * 0.6) * (focused.size > 0 && !focused.has(joint.name) ? 0.45 : 1)} />
         </mesh>
       ))}
     </group>
@@ -107,7 +137,8 @@ export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
 /**
  * Full 3D skeleton view: Canvas + lights + orbit controls + grid + skeleton.
  */
-export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
+export function MocapSkeleton3D(props: MocapSkeleton3DProps) {
+  const { showGrid = true } = props;
   return (
     <div
       role="img"
@@ -129,16 +160,18 @@ export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
           maxDistance={10}
         />
 
-        <Grid
-          infiniteGrid
-          cellSize={0.25}
-          cellThickness={0.5}
-          sectionSize={1}
-          sectionThickness={1}
-          fadeDistance={20}
-        />
+        {showGrid && (
+          <Grid
+            infiniteGrid
+            cellSize={0.25}
+            cellThickness={0.5}
+            sectionSize={1}
+            sectionThickness={1}
+            fadeDistance={20}
+          />
+        )}
 
-        <MocapSkeletonJoints joints={joints} />
+        <MocapSkeletonJoints {...props} />
 
         <axesHelper args={[0.5]} />
       </Canvas>
