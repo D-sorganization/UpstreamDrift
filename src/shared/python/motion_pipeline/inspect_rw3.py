@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import math
 import re
 import struct
 import sys
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
@@ -107,9 +109,223 @@ def _inspect_synthetic_binary(raw: bytes, digest: str) -> RW3StructuralManifest:
     )
 
 
+_Problem = Literal[
+    "invalid_metadata",
+    "invalid_header",
+    "missing_header",
+    "empty_table",
+    "frame_count",
+    "item_count",
+    "malformed_rows",
+]
+
+
+class RW3TableIntegrity(BaseModel):
+    """Structural counts only. No raw column names, cells, or item labels."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    declared_frames: int | None
+    observed_rows: int
+    declared_items: int | None
+    observed_items: int | None
+    column_count: int | None
+    min_columns: int | None
+    max_columns: int | None
+    malformed_rows: int
+    discrepancies: tuple[_Problem, ...]
+
+
+class SectionedRW3Manifest(RW3StructuralManifest):
+    """Additional diagnostics only for bracketed text captures."""
+
+    table: RW3TableIntegrity
+
+
+_METADATA = {"header", "metadata", "general", "measurement", "fileinfo", "sampling"}
+_FIELDS = {
+    "rate": {
+        "rate",
+        "ratehz",
+        "fps",
+        "frequency",
+        "samplerate",
+        "samplingrate",
+        "samplingfrequency",
+        "sampleratehz",
+        "samplingratehz",
+    },
+    "units": {"unit", "units", "lengthunit", "lengthunits", "distanceunits"},
+    "frames": {
+        "frames",
+        "framecount",
+        "samples",
+        "samplecount",
+        "numberofframes",
+        "numberofsamples",
+        "numframes",
+        "numsamples",
+    },
+    "items": {"items", "itemcount", "numberofitems", "numitems"},
+}
+_KEYS = {key: field for field, keys in _FIELDS.items() for key in keys}
+_INDICES = {"frame", "time", "time_s", "t", "t_s", "sample", "index"}
+
+
+def _key(value: str) -> str:
+    return re.sub(r"[ _-]", "", value.strip().lower())
+
+
+def _count(value: str) -> int | None:
+    return int(value) if re.fullmatch(r"[0-9]{1,18}", value) else None
+
+
+def _rate(value: str) -> float | None:
+    match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(?:hz)?", value)
+    rate = float(match[1]) if match else 0.0
+    return rate if math.isfinite(rate) and rate > 0 else None
+
+
+def _numeric_row(cells: list[str]) -> bool:
+    try:
+        return all(math.isfinite(float(cell)) for cell in cells)
+    except ValueError:
+        return False
+
+
+@dataclass
+class _TableScan:
+    """Accumulate physical row counts without retaining trajectory values."""
+
+    delimiter: str | None = None
+    width: int | None = None
+    channels: int | None = None
+    has_header: bool = False
+    rows: int = 0
+    malformed: int = 0
+    minimum: int | None = None
+    maximum: int | None = None
+
+    def add(self, line: str) -> None:
+        """Consume one physical line, preserving leading and trailing empty cells."""
+        first = self.delimiter is None
+        if first:
+            self.delimiter = "\t" if "\t" in line else ";" if ";" in line else ","
+        cells = [s.strip() for s in line.split(self.delimiter)]
+        width = len(cells)
+        if first:
+            self.width = width
+            if cells[0].lower() in _INDICES:
+                self.has_header = True
+                indices = sum(cell.lower() in _INDICES for cell in cells)
+                if all(cells) and indices < width:
+                    self.channels = width - indices
+                return
+        self.rows += 1
+        self.minimum = min(self.minimum or width, width)
+        self.maximum = max(self.maximum or width, width)
+        if width != self.width or not _numeric_row(cells):
+            self.malformed += 1
+
+
+def _scan_sections(raw: bytes) -> tuple[dict[str, str], int | None, _TableScan]:
+    """Collect only known declarations, the number of distinct items and row counts."""
+    section = ""
+    fields: dict[str, str] = {}
+    items: set[str] = set()
+    saw_items = False
+    scan = _TableScan()
+    for line in io.StringIO(raw.decode("utf-8-sig", errors="replace"), newline=None):
+        line = line.rstrip("\n")
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = _key(stripped[1:-1])
+            if re.fullmatch(r"item[0-9]+", section):
+                items.add(section.removeprefix("item"))
+            saw_items |= section == "items" or bool(items)
+            continue
+        if section == "data":
+            scan.add(line)
+            continue
+        if section not in _METADATA and section != "items":
+            continue
+        pair = re.split(r"[:=\t]", stripped, maxsplit=1)
+        if len(pair) != 2:
+            continue
+        key, value = _key(pair[0]), pair[1].strip().lower()
+        if re.fullmatch(r"item[0-9]+", key) or (section == "items" and key.isdecimal()):
+            saw_items = True
+            if value:
+                items.add(key.removeprefix("item"))
+        elif key in _KEYS:
+            field = _KEYS[key]
+            fields[field] = value if field not in fields else ""
+
+    return fields, len(items) if saw_items else None, scan
+
+
+def _inspect_sectioned(raw: bytes, digest: str) -> SectionedRW3Manifest:
+    """Compare declarations with observations without correcting either count."""
+    fields, observed_items, scan = _scan_sections(raw)
+    problems: list[_Problem] = []
+    rate = _rate(fields.get("rate", ""))
+    units = _UNIT_MAP.get(fields.get("units", ""))
+    frames = _count(fields.get("frames", ""))
+    declared = _count(fields.get("items", ""))
+    if any(
+        key in fields and value is None
+        for key, value in (
+            ("rate", rate),
+            ("units", units),
+            ("frames", frames),
+            ("items", declared),
+        )
+    ):
+        problems.append("invalid_metadata")
+    if scan.channels is None:
+        problems.append("invalid_header" if scan.has_header else "missing_header")
+    if not scan.rows:
+        problems.append("empty_table")
+    if frames is not None and frames != scan.rows:
+        problems.append("frame_count")
+    if (
+        observed_items is not None
+        and declared is not None
+        and declared != observed_items
+    ):
+        problems.append("item_count")
+    if scan.malformed:
+        problems.append("malformed_rows")
+    return SectionedRW3Manifest(
+        framing="ascii",
+        file_size_bytes=len(raw),
+        sha256=digest,
+        frame_count_hint=frames,
+        rate_hz_hint=rate,
+        units_hint=units,
+        channel_count_hint=scan.channels,
+        table=RW3TableIntegrity(
+            declared_frames=frames,
+            observed_rows=scan.rows,
+            declared_items=declared,
+            observed_items=observed_items,
+            column_count=scan.width,
+            min_columns=scan.minimum,
+            max_columns=scan.maximum,
+            malformed_rows=scan.malformed,
+            discrepancies=tuple(problems),
+        ),
+    )
+
+
 def _inspect_ascii(raw: bytes, digest: str) -> RW3StructuralManifest:
     """Extract zero-PII structural hints from an ASCII ``.rw3`` payload."""
     text = raw[:_SNIFF_BYTES].decode("utf-8", errors="ignore")
+    if any(
+        _key(line.strip()[1:-1]) in _METADATA | {"items", "data"}
+        for line in text.removeprefix("\ufeff").splitlines()
+        if line.strip().startswith("[") and line.strip().endswith("]")
+    ):
+        return _inspect_sectioned(raw, digest)
     rate_match = _RATE_RE.search(text)
     units_match = _UNITS_RE.search(text)
     handed_match = _HANDED_RE.search(text)

@@ -105,3 +105,26 @@ def test_full_scan_duplicate_declarations_and_missing_header(tmp_path: Path) -> 
 def test_generic_ascii_and_binary_keep_their_manifest_shape(tmp_path: Path) -> None:
     for text in ("Rate: 50\nframe,x,y\n0,1,2\n", "\x00\x01raw"):
         assert "table" not in _report(tmp_path, text)
+
+
+def test_invalid_header_is_distinct_from_a_missing_header(tmp_path: Path) -> None:
+    result = _report(
+        tmp_path,
+        "[Header]\nFrames=1\n[Data]\nFrame\t\tprivate_z\n1\t2\t3\n",
+    )
+    assert result["channel_count_hint"] is None
+    assert result["table"]["observed_rows"] == 1
+    assert result["table"]["discrepancies"] == ("invalid_header",)
+
+
+def test_item_sections_are_counted_without_reading_their_values(tmp_path: Path) -> None:
+    result = _report(
+        tmp_path,
+        "[File Info]\nNumber of Items=2\nNumber of Frames=1\n"
+        "[Item 1]\nName=private\nRate=999\n[Item 2]\nName=other\n"
+        "[Data]\nTime,X,Y\n0,1,2\n",
+    )
+    assert result["table"]["observed_items"] == 2
+    assert result["table"]["discrepancies"] == ()
+    assert result["rate_hz_hint"] is None
+    assert "private" not in json.dumps(result)
