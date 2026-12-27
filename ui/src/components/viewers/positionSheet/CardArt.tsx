@@ -7,7 +7,7 @@ export type SheetCard = {
   axis: 0 | 2;
 };
 
-export function timeLabel(ms: number) {
+function timeLabel(ms: number) {
   if (!Number.isFinite(ms)) return "Time unavailable";
   const value = Number(ms.toFixed(3));
   return String(value).replace("-", "−") + " ms";
