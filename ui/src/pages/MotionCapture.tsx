@@ -21,6 +21,7 @@ import { apiFetch, apiFetchForm } from '@/api/fetch';
 import { Button } from '@/components/ui/Button';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
+import { readLocalClip } from '@/components/viewers/localClip';
 import { extractSkeletonJoints, frameHasDepth } from '@/utils/skeletonJoints';
 
 // Lazy so three.js stays out of this route's chunk until the 3D view is
@@ -485,15 +486,11 @@ export function MotionCapturePage() {
   const [readError, setReadError] = useState('');
   async function openClip(file: File) {
     setReadError('');
-    if (file.size > 32 * 1024 * 1024) {
-      setReadError('Choose a clip of 32 MiB or less.');
-      return;
-    }
     setReading(true);
     try {
-      setClip({ document: JSON.parse(await file.text()) });
-    } catch {
-      setReadError('Cannot read the clip. Choose a valid JSON file.');
+      setClip({ document: await readLocalClip(file) });
+    } catch (error) {
+      setReadError((error as Error).message);
     } finally {
       setReading(false);
     }
