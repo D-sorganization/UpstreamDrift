@@ -15,6 +15,9 @@ import { PathPlane } from "./pathPlane/Panel";
 import { useDisplayPose, type DisplayPose } from "./useDisplayPose";
 import { PositionSheet } from "./positionSheet/PositionSheet";
 import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
+import { useRibbon } from "./ribbon/useRibbon";
+import { RibbonTools } from "./ribbon/RibbonTools";
+import type { Ribbon } from "./ribbon/range";
 import { Button } from "../ui/Button";
 import { EventComparison } from "./eventComparison/EventComparison";
 import { Select } from "../ui/Select";
@@ -50,13 +53,15 @@ const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 
 type View = { data: KinematicsDocument; frame: number };
 
-function Scene({ data, frame, position, display, links }: View & {
+function Scene({ data, frame, position, display, links, ribbon }: View & {
   position: number;
   display: DisplayPose;
   links: KinematicsDocument["joints"];
+  ribbon?: Ribbon;
 }) {
   const { points } = display;
   const place = useMemo(() => fitToScene(data), [data]);
+  const sweep = useMemo(() => ribbon && { data, place, ...ribbon }, [data, place, ribbon]);
   const joints = links.map((joint, index) => ({
     ...joint,
     position: place(points[index]),
@@ -75,7 +80,7 @@ function Scene({ data, frame, position, display, links }: View & {
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
           <OrbitReady value={setOrbit}>
-            <MocapSkeleton3D joints={joints} />
+            <MocapSkeleton3D joints={joints} sweep={sweep} />
           </OrbitReady>
         </Suspense>
       </ErrorBoundary>
@@ -253,6 +258,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const drawing = useMemo(() => links === data.joints ? data : { ...data, joints: links }, [data, links]);
   const view = { data, frame, position, display };
   const measured = { data, frame, start, end, seek: review.seek };
+  const tools = useRibbon(data, start, frame);
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
@@ -265,7 +271,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       change={(settings) => setPose({ data, settings })}
       seek={(index) => setView({ data, frame: index })}
     >
-      <Scene {...view} links={links} />
+      <Scene {...view} links={links} ribbon={tools.ribbon} />
     </PosePane>,
     <Joints key={1} {...view} />,
   ];
@@ -305,6 +311,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       <EventComparison data={data} frame={frame} />
       <PositionSheet drawing={drawing} data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
       {last >= 2 && <PathPlane {...measured} />}
+      <RibbonTools {...tools} />
     </section>
   );
 }
