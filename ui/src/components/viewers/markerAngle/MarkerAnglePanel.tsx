@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import type { KinematicsDocument } from "../kinematicsDocument";
@@ -40,6 +40,7 @@ function Measure({ data, visible, ...range }: Props & { visible: boolean }) {
   const [markers, setMarkers] = useState<Triplet>([0, 1, 2]);
   const [bend, setBend] = useState(false);
   const [pin, setPin] = useState<number | null>(null);
+  const pinButton = useRef<HTMLButtonElement>(null);
   const included = useMemo(() => angleTrace(data.frames, markers), [data, markers]);
   const values = useMemo(() => bend ? included.map(v => v === null ? null : 180 - v) : included, [included, bend]);
   if (!visible) return null;
@@ -83,8 +84,13 @@ function Measure({ data, visible, ...range }: Props & { visible: boolean }) {
               `${difference(now, reference)} from frame ${pin + 1}`}
           </p>}
         </div>
-        <Button variant="secondary" disabled={now === null} onClick={() => setPin(range.frame)}>Pin Angle</Button>
-        {pin !== null && <Button variant="secondary" onClick={() => setPin(null)}>Clear Angle Pin</Button>}
+        <Button ref={pinButton} variant="secondary" aria-disabled={now === null || undefined}
+          className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          onClick={() => { if (now !== null) setPin(range.frame); }}>Pin Angle</Button>
+        {pin !== null && <Button variant="secondary" onClick={() => {
+          setPin(null);
+          pinButton.current?.focus(); // This button is about to disappear.
+        }}>Clear Angle Pin</Button>}
       </div>
       <AnglePlot {...range} values={values} pin={pin} />
     </div>

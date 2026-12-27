@@ -41,8 +41,10 @@ export function AnglePlot({ values, frame, start, end, seek, pin }: Props) {
   const jump = (index: number, label: string) => {
     const at = values[index];
     return <div className="flex flex-wrap items-center gap-2">
-      <Button variant="secondary" disabled={index < 0 || index === frame}
-        onClick={() => seek(index)}>Go to {label}</Button>
+      {/* Arriving must not disable the pressed button, which would drop keyboard focus. */}
+      <Button variant="secondary" disabled={index < 0 || start === end} aria-disabled={index === frame || undefined}
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        onClick={() => { if (index !== frame) seek(index); }}>Go to {label}</Button>
       {at != null && <span>F{index + 1} · {degrees(at)}</span>}
     </div>;
   };
