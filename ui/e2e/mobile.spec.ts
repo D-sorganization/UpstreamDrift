@@ -141,7 +141,69 @@ test.describe("mobile layout smoke (#14283)", () => {
     await expect(page.getByText("Frame 2 · Offset 0 ms")).toBeVisible();
     await button("Inspect path plane").click();
     await expect(button("Close path plane")).toBeVisible();
+    await button("Marker Speed").click();
+    await page.getByLabel("Speed Units").selectOption("metric");
+    await expect(page.getByText("No preceding interval")).toBeVisible();
+    await button("Go to Fastest Interval").click();
+    const speed = page.getByRole("region", { name: "Recorded Marker Speed" });
+    await expect(speed.getByText(/^Frames .*m\/s$/)).toBeVisible();
+    const frame = page.getByRole("slider", { name: "Frame", exact: true });
+    const peak = await frame.inputValue();
+    expect(Number(peak)).toBeGreaterThan(1);
+    await button("Marker Links").click();
+    await page.getByLabel("Connect To").selectOption(result.joints[1].name);
+    await expect(frame).toHaveValue(peak);
+    await page.getByRole("tab", { name: "Paired Views" }).click();
+    await expect(page.getByRole("img", { name: "Face-On · RASI" }).locator("line")).toHaveCount(1);
+    await button("Position Sheet").click();
+    await expect(page.getByRole("button", { name: /^P1 .*Frame 2$/ }).locator("line")).toHaveCount(1);
+    await button("Go to Pose").click();
+    await expect(frame).toHaveValue("1");
+    await expect(page.getByText("No preceding interval")).toBeVisible();
     expect(posts).toEqual([]);
+  });
+
+  test("a coach can reuse a marker layout on a reordered phone recording", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 820 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+    await page.goto("/tools/motion-capture");
+    const button = (name: string) => page.getByRole("button", { name });
+    await button("Capture Controls").click();
+    const open = (names: string[]) =>
+      page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+        name: "local.json", mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify({
+          schema_version: "kinematics-3d/1", frame_rate_hz: 100, up_axis: "y",
+          joints: names.map((name) => ({ name, parent: null })),
+          frames: [[[0, 0, 0], [1, 0, 0]], [[0, 0, 0], [0, 1, 0]]],
+        })),
+      });
+    await open(["Grip", "Tip"]);
+    await button("Marker Links").click();
+    await page.getByLabel("Connect To").selectOption("Tip");
+    const pending = page.waitForEvent("download");
+    await button("Save Link Template").click();
+    const download = await pending;
+    const chunks: Buffer[] = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    const buffer = Buffer.concat(chunks);
+    expect(JSON.parse(buffer.toString("utf8"))).toEqual({
+      schema_version: "marker-links/1",
+      joints: [{ name: "Grip", parent: "Tip" }, { name: "Tip", parent: null }],
+    });
+    await button("Return to Capture").click();
+    await button("Capture Controls").click();
+    await open(["Tip", "Grip"]);
+    await expect(button("Marker Links")).toHaveAttribute("aria-expanded", "false");
+    await button("Marker Links").click();
+    await page.getByLabel("Load Link Template").setInputFiles({
+      name: download.suggestedFilename(), mimeType: "application/json", buffer,
+    });
+    await expect(page.getByText("1 link", { exact: true })).toBeVisible();
+    await page.getByLabel("From Marker").selectOption("Grip");
+    await expect(page.getByLabel("Connect To")).toHaveValue("Tip");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   });
 
   for (const viewport of VIEWPORTS) {

@@ -5,6 +5,9 @@
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { MarkerLinks } from "./markerLinks/MarkerLinks";
+import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
+import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
 import { useFrameReview } from "./useFrameReview";
 import { PathPlane } from "./pathPlane/Panel";
 import { useDisplayPose, type DisplayPose } from "./useDisplayPose";
@@ -44,10 +47,14 @@ const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 
 type View = { data: KinematicsDocument; frame: number };
 
-function Scene({ data, frame, position, display }: View & { position: number; display: DisplayPose }) {
+function Scene({ data, frame, position, display, links }: View & {
+  position: number;
+  display: DisplayPose;
+  links: KinematicsDocument["joints"];
+}) {
   const { points } = display;
   const place = useMemo(() => fitToScene(data), [data]);
-  const joints = data.joints.map((joint, index) => ({
+  const joints = links.map((joint, index) => ({
     ...joint,
     position: place(points[index]),
     confidence: 1,
@@ -227,9 +234,13 @@ function Motion({ data }: { data: KinematicsDocument }) {
   if (pose.data !== data) setPose({ data, settings: DEFAULT_POSE });
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
+  const editor = useMarkerLinks(data.joints);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
   const display = useDisplayPose(data, position, review.smooth && review.arcs && !reduced);
+  // A visual connection must never become a constraint on the interpolated pose.
+  const links = editor.joints;
+  const drawing = useMemo(() => links === data.joints ? data : { ...data, joints: links }, [data, links]);
   const view = { data, frame, position, display };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
@@ -237,13 +248,13 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const panels = [
     <PosePane
       key={0}
-      data={view.data}
+      data={drawing}
       frame={frame}
       settings={pose.settings}
       change={(settings) => setPose({ data, settings })}
       seek={(index) => setView({ data, frame: index })}
     >
-      <Scene {...view} />
+      <Scene {...view} links={links} />
     </PosePane>,
     <Joints key={1} {...view} />,
   ];
@@ -251,7 +262,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
     <section aria-label="3D Kinematics" className={BOX}>
       <Views phone={phone} panels={panels} paired={
         <ErrorBoundary key="paired" fallback="Paired Views Unavailable">
-          <PairedView data={data} frame={frame} position={position} display={display} />
+          <PairedView links={links} data={data} frame={frame} position={position} display={display} />
         </ErrorBoundary>
       } />
       <div className="mt-3 flex items-center gap-3">
@@ -276,7 +287,9 @@ function Motion({ data }: { data: KinematicsDocument }) {
       </div>
       <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
-      <PositionSheet data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
+      {data.joints.length > 1 && <MarkerLinks editor={editor} />}
+      {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
+      <PositionSheet drawing={drawing} data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
       {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
     </section>
   );
