@@ -33,33 +33,115 @@ const VIEWPORTS = [
   { name: "tablet", width: 768, height: 1024 },
 ] as const;
 
+test("a phone can export and reopen a recorded swing sheet", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await installLauncherApiMocks(page);
+  await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+  await page.goto("/tools/motion-capture");
+  await page.getByRole("button", { name: "Capture Controls" }).click();
+  await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+    name: "do-not-publish.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      schema_version: "kinematics-3d/1", frame_rate_hz: 100, up_axis: "y",
+      joints: [{ name: "Private 1", parent: null }, { name: "Private 2", parent: "Private 1" }],
+      frames: [[[0, 0, 0], [1, 0, 0]], [[0, 0, 0], [0, 1, 0]]],
+    })),
+  });
+  const button = (name: string | RegExp) => page.getByRole("button", { name });
+  await button("Position Sheet").click();
+  await button(/^P4 /).click();
+  await button("Mark Position").click();
+  await button("Next Frame").click();
+  await button(/^P7 /).click();
+  await button("Mark Position").click();
+  await button(/^P4 /).click();
+  await button("Go to Pose").click();
+  await expect(page.getByRole("slider", { name: "Frame" })).toHaveValue("0");
+  const sheet = page.getByRole("group", { name: "Swing Positions" });
+  expect(await sheet.evaluate((node) => node.getBoundingClientRect().right <= innerWidth + 1)).toBe(true);
+
+  const pending = page.waitForEvent("download");
+  await button("Save Sequence SVG").click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe("swing-positions.svg");
+  const chunks: Buffer[] = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  const xml = Buffer.concat(chunks).toString("utf8");
+  expect(xml).not.toMatch(/Private|do-not-publish/);
+  expect(xml).toContain("−10 ms");
+  await page.goto("data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml));
+  await expect(page.locator("circle")).toHaveCount(4);
+  await expect(page.locator("script, a, image, foreignObject, parsererror")).toHaveCount(0);
+  const overflow = await page.locator("g[transform] text").evaluateAll((nodes) =>
+    nodes.flatMap((node) => {
+      const box = (node as SVGTextElement).getBBox();
+      const fits = box.x >= 0 && box.x + box.width <= 228 && box.y + box.height <= 256;
+      return fits ? [] : [{ text: node.textContent, x: box.x, y: box.y, width: box.width, height: box.height }];
+    })
+  );
+  expect(overflow).toEqual([]);
+});
+
 test.describe("mobile layout smoke (#14283)", () => {
   test.beforeEach(async ({ page }) => {
     await installLauncherApiMocks(page);
   });
 
-  test("a saved camera and the recorded frame survive the paired views", async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 820 });
-    await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
-    await page.goto("/tools/motion-capture");
-    await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
-      name: "link.json", mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify({
-        schema_version: "kinematics-3d/1", frame_rate_hz: 2, up_axis: "z",
-        joints: [{ name: "Grip", parent: null }, { name: "Tip", parent: "Grip" }],
-        frames: [[[0, 0, 0], [1, 0, 0]], [[0, 0, 0], [0, 0, 1]]],
-      })),
+  test("review a golden TRC file and its local JSON export on a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const posts: string[] = [];
+    await page.route("**/api/tools/motion-capture/**", (route) => {
+      if (route.request().method() === "POST") posts.push(route.request().url());
+      return route.fulfill({ json: [] });
     });
-    const button = (name: string) => page.getByRole("button", { name, exact: true });
-    await expect(page.getByTestId("mocap-skeleton-3d").locator("canvas")).toBeVisible();
-    await button("Save A").click();
-    await button("Reset Camera").click();
-    await button("Paired Views").click();
-    await expect(page.getByRole("region", { name: "Paired Projections" })).toBeVisible();
-    await button("Paired Views").click();
-    await button("Recall A").click();
-    await expect(page.getByText("Restored camera A")).toBeVisible();
-    await expect(page.getByRole("slider", { name: "Frame" })).toHaveValue("0");
+    await page.goto("/tools/motion-capture");
+    const button = (name: string) => page.getByRole("button", { name });
+    await button("Capture Controls").click();
+    await button("Review TRC Markers").click();
+    const source = join(dirname(fileURLToPath(import.meta.url)), "../../tests/data/motion_pipeline/golden/sample.trc");
+    await page.getByLabel("Local TRC File").filter({ visible: true }).setInputFiles(source);
+    await expect(page.getByText("30 frames · 60 Hz · 6 markers · m")).toBeVisible();
+    await expect(button("Open 3D Review")).toBeDisabled();
+    await page.getByLabel("Up Axis").selectOption("y");
+    await page.getByLabel("Complete Span").selectOption("0");
+    const pending = page.waitForEvent("download");
+    await button("Save Review JSON").click();
+    const download = await pending;
+    const chunks: Buffer[] = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    expect(result.frames).toHaveLength(30);
+    expect(result.frames[0][0]).toEqual([0.1, 1, 0]);
+    expect(result.frame_rate_hz).toBe(60);
+    expect(result.up_axis).toBe("y");
+    await button("Open 3D Review").click();
+    await page.getByRole("tab", { name: "Data" }).click();
+    await expect(page.getByRole("row", { name: "RASI 0.100 1.000 0.000" })).toBeVisible();
+    await button("Next Frame").click();
+    await expect(page.getByRole("slider", { name: "Frame" })).toHaveValue("1");
+    await button("Position Sheet").click();
+    await button("Mark Position").click();
+    await button("Next Frame").click();
+    await button("Set Start").click();
+    await button("Go to Pose").click();
+    await expect(page.getByRole("slider", { name: "Frame" })).toHaveValue("1");
+    await button("Position Sheet").click();
+    await page.getByRole("tab", { name: "Scene" }).click();
+    await page.getByRole("combobox", { name: "Camera" }).selectOption("XY");
+    await button("Pin Pose").click();
+    await button("Next Frame").click();
+    await button("Go to Pin").click();
+    await expect(page.getByRole("slider", { name: "Frame" })).toHaveValue("1");
+    await button("Compare Local Swing").click();
+    await page.getByLabel("Reference Clip").setInputFiles({
+      name: "comparison.json", mimeType: "application/json", buffer: Buffer.concat(chunks),
+    });
+    await expect(page.getByText("Frame 2 · Offset 0 ms")).toBeVisible();
+    await button("Inspect path plane").click();
+    await expect(button("Close path plane")).toBeVisible();
+    expect(posts).toEqual([]);
   });
 
   for (const viewport of VIEWPORTS) {
@@ -126,6 +208,30 @@ test.describe("mobile layout smoke (#14283)", () => {
       }
     });
   }
+
+  test("a saved camera and the recorded frame survive the paired views", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+    await page.goto("/tools/motion-capture");
+    await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+      name: "link.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({
+        schema_version: "kinematics-3d/1", frame_rate_hz: 2, up_axis: "z",
+        joints: [{ name: "Grip", parent: null }, { name: "Tip", parent: "Grip" }],
+        frames: [[[0, 0, 0], [1, 0, 0]], [[0, 0, 0], [0, 0, 1]]],
+      })),
+    });
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await expect(page.getByTestId("mocap-skeleton-3d").locator("canvas")).toBeVisible();
+    await button("Save A").click();
+    await button("Reset Camera").click();
+    await button("Paired Views").click();
+    await expect(page.getByRole("region", { name: "Paired Projections" })).toBeVisible();
+    await button("Paired Views").click();
+    await button("Recall A").click();
+    await expect(page.getByText("Restored camera A")).toBeVisible();
+    await expect(page.getByRole("slider", { name: "Frame" })).toHaveValue("0");
+  });
 });
 
 test.describe("local swing comparison", () => {

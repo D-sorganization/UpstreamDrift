@@ -115,6 +115,53 @@ it("switches keyboard-reachable tabs on a phone", async () => {
   expect(screen.getByTestId("scene")).toBeVisible();
 });
 
+it("pins a joint in a fixed plane and recomputes the trail on a backward seek", async () => {
+  const { rerender } = await show();
+  const choose = (name: string, value: string) =>
+    fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
+  choose("Camera", "XY");
+  choose("Trace Joint", "1");
+  choose("Trail Length", "100");
+  press("Pin Pose");
+  slide(3);
+  expect(screen.getByText("1.000 m")).toBeVisible();
+  expect(screen.getByText("+200.0 ms")).toBeVisible();
+  expect(screen.getByText("Y +1.000 m")).toBeVisible();
+  const path = () => screen.getByTestId("joint-trail").getAttribute("points");
+  const third = path();
+  slide(2);
+  expect(path()).not.toBe(third);
+  expect(screen.getByText("0.500 m")).toBeVisible();
+  choose("Camera", "ZX");
+  expect(screen.getByText("0.500 m")).toBeVisible();
+  press("Go to Pin");
+  expect(slider()).toHaveValue("0");
+  expect(screen.getByText("0.000 m")).toBeVisible();
+  press("Clear Pin");
+  expect(screen.queryByText("0.000 m")).toBeNull();
+  press("Pin Pose");
+  rerender(<KinematicsViewer document={{ ...CLIP, frames: CLIP.frames.slice(0, 1) }} />);
+  expect(screen.queryByText("Clear Pin")).toBeNull();
+  expect(slider()).toHaveValue("0");
+});
+
+it("keeps the pinned pose when switching phone tabs or temporarily orbiting", async () => {
+  matchMedia("max-width");
+  await show();
+  const camera = (value: string) =>
+    fireEvent.change(screen.getByRole("combobox", { name: "Camera" }), { target: { value } });
+  camera("ZY");
+  slide(2);
+  press("Pin Pose");
+  fireEvent.click(tab("Data"));
+  slide(1);
+  fireEvent.click(tab("Scene"));
+  camera("orbit");
+  expect(screen.getByTestId("scene")).toBeVisible();
+  camera("XY");
+  expect(screen.getByText("-100.0 ms")).toBeVisible();
+});
+
 it("keeps the numbers when the scene cannot be drawn", async () => {
   vi.spyOn(console, "error").mockReturnValue();
   drawn.mockReturnValue({}); // React throws when it is given an object.
@@ -250,4 +297,18 @@ it("labels estimated poses separately from exact frames and exposes interval dur
   expect(screen.getByRole("img", { name: /Between Frames 1 and 2/ })).toBeVisible();
   press("Pause");
   expectFrame(1);
+});
+
+it("links plane inspection to the existing playback range and pauses on seek", () => {
+  matchMedia();
+  const points = [[1,1,0.1],[1,-1,-0.1],[-1,-1,0.1],[-1,1,-0.1]];
+  render(<KinematicsViewer document={{ ...CLIP, joints: [HIP], frames: points.map(p => [p]), up_axis: "z" }} />);
+  fireEvent.click(screen.getByRole("button", { name: "Inspect path plane" }));
+  expect(screen.getByText(/Hip · Frames 1–4/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Play" }));
+  fireEvent.change(screen.getByLabelText("Distance plot frame"), { target: { value: "2" } });
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+  expect(screen.getByLabelText("Frame")).toHaveValue("1");
+  fireEvent.click(screen.getByRole("button", { name: "Set Start" }));
+  expect(screen.getByText(/Hip · Frames 2–4/)).toBeVisible();
 });

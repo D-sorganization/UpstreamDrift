@@ -6,11 +6,15 @@
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { useFrameReview } from "./useFrameReview";
+import { PathPlane } from "./pathPlane/Panel";
 import { useDisplayPose, type DisplayPose } from "./useDisplayPose";
+import { PositionSheet } from "./positionSheet/PositionSheet";
 import { Button } from "../ui/Button";
 import { EventComparison } from "./eventComparison/EventComparison";
 import { Select } from "../ui/Select";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
+import { PosePane } from "./PosePane";
+import { DEFAULT_POSE } from "./poseTrail";
 import type { KinematicsDocument } from "./kinematicsDocument";
 import { CameraPanel } from "./camera/CameraPanel";
 import { OrbitReady, type ReplayOrbit } from "./camera/viewpoint";
@@ -219,17 +223,30 @@ function ReviewControls({ review, reduced, rate }: {
 }
 
 function Motion({ data }: { data: KinematicsDocument }) {
+  const [pose, setPose] = useState({ data, settings: DEFAULT_POSE });
+  if (pose.data !== data) setPose({ data, settings: DEFAULT_POSE });
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
-  const arcs = review.smooth && review.arcs && !reduced;
-  const display = useDisplayPose(data, position, arcs);
+  const display = useDisplayPose(data, position, review.smooth && review.arcs && !reduced);
   const view = { data, frame, position, display };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
-  const panels = [<Scene key={0} {...view} />, <Joints key={1} {...view} />];
+  const panels = [
+    <PosePane
+      key={0}
+      data={view.data}
+      frame={frame}
+      settings={pose.settings}
+      change={(settings) => setPose({ data, settings })}
+      seek={(index) => setView({ data, frame: index })}
+    >
+      <Scene {...view} />
+    </PosePane>,
+    <Joints key={1} {...view} />,
+  ];
   return (
     <section aria-label="3D Kinematics" className={BOX}>
       <Views phone={phone} panels={panels} paired={
@@ -259,6 +276,8 @@ function Motion({ data }: { data: KinematicsDocument }) {
       </div>
       <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      <PositionSheet data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
+      {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
     </section>
   );
 }
