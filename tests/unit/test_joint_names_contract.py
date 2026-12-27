@@ -373,12 +373,14 @@ class TestApiRoutesJointNamesIntegration:
         mock_engine = MagicMock()
         mock_engine.engine_type = "test_engine"
         mock_engine.get_joint_names.return_value = ["upper_joint", "lower_joint"]
-        mock_engine.get_state.return_value = {"torques": [0.0, 0.0]}
+        mock_engine.get_state.return_value = ([0.0, 0.0], [0.0, 0.0])
         mock_engine.get_joint_limits.return_value = [(-1.0, 1.0), (-2.0, 2.0)]
+        mock_engine.get_torque_limits.return_value = None
         del mock_engine.joint_names
 
         mgr = MagicMock()
         mgr.get_active_engine.return_value = mock_engine
+        mgr.get_active_physics_engine.return_value = mock_engine
 
         test_app = FastAPI()
         test_app.include_router(router)
