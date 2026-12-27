@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useState, type RefObject } from 'react';
+import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { saveBlob, type BlobDownload } from '@/utils/saveBlob';
@@ -203,7 +204,6 @@ export function VideoTrace({
   save,
   close,
 }: WorkspaceProps) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const { bind, events, ...state } = useTracePlayer(player, initial);
   const { draft, playing, seeking, invalid, error } = state;
   const [track, choose] = useState<Track>('club');
@@ -211,18 +211,13 @@ export function VideoTrace({
   const [solo, setSolo] = useState(false);
   const [dots, setDots] = useState(false);
   const disabled = playing || seeking || invalid;
-  useEffect(() => {
-    const el = dialog.current;
-    el?.showModal();
-    return () => el?.close();
-  }, []);
   function finish() {
     save?.(draft);
     close();
   }
   return (
     <dialog
-      ref={dialog}
+      ref={nativeDialogRef}
       aria-label="Motion tracing"
       onCancel={finish}
       className="m-auto max-h-[96dvh] w-[min(96vw,75rem)] overflow-y-auto rounded-xl border border-token-border bg-surface p-3 text-sm text-token-text backdrop:bg-black/80 sm:p-5"
