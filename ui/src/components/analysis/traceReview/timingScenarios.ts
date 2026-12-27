@@ -1,5 +1,5 @@
 /** Discrete event reassignment. No fitted shift, resampling or extrapolation. */
-import { insertionIndex, type Point } from './traceSamples';
+import { insertionIndex, sample, type Point } from './traceSamples';
 
 interface AlignedClock {
   line: Point[];
@@ -64,7 +64,9 @@ function seek({ line, zero, gapMs }: AlignedClock, cursor: number, shift: number
   const after = line[right].ms - target;
   if (before > tolerance && after > tolerance && before + after > gapMs + tolerance)
     return { ...base, reason: 'Clock gap' };
-  const index = before <= after + tolerance ? left : right;
+  // Use the cursor's own reader, so the original pair always repeats the headline.
+  const nearest = sample(line, Math.min(Math.max(target, line[0].ms), line[line.length - 1].ms));
+  const index = nearest === line[left] ? left : right;
   const { ms, value } = line[index];
   return {
     ...base,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { prepare, scenarios } from './timingScenarios';
-import type { Point } from './traceSamples';
+import { align, parseClip, sample, type Point } from './traceSamples';
 
 function line(ms: number[], values: (number | null)[]): Point[] {
   return ms.map((t, i) => ({ ms: t, value: values[i] }));
@@ -89,4 +89,39 @@ describe('two independent event shifts', () => {
     for (const r of [0, -1, 4, 0.5, NaN]) expect(() => grid(0, r)).toThrow();
     expect(() => grid(NaN)).toThrow();
   });
+});
+
+/** The same swing speed recorded at a chosen rate, with contact 0.6 s in. */
+function recording(fps: number, origin: number, gain: number) {
+  const times = Array.from({ length: 1.4 * fps + 1 }, (_, i) => origin + i / fps);
+  return parseClip({
+    times,
+    events: { impact: 0.6 * fps },
+    provenance: { source: 'fps', calibration_id: 'A', world_frame: 'Z up', convention: 'SI' },
+    channels: {
+      speed: {
+        unit: 'm/s',
+        frame: 'world',
+        definition: 'Speed',
+        values: times.map((t) => gain * Math.sin(40 * (t - origin))),
+      },
+    },
+  });
+}
+
+it.each([
+  [240, 120],
+  [120, 240],
+  [240, 240],
+  [360, 240],
+])('reads the same samples as the cursor headline at %s and %s fps', (fpsA, fpsB) => {
+  const lines = align(recording(fpsA, 7, 1), recording(fpsB, 31, 1.001), 'impact', 'speed');
+  const clocks = [prepare(lines[0]), prepare(lines[1])] as const;
+  const stops = lines[0].slice(1, -1).map((p) => p.ms);
+  const disagree = stops.filter((ms) => {
+    const [a, b] = lines.map((line) => sample(line, ms)!.value!);
+    return scenarios(clocks, ms, 1).nominal !== b - a;
+  });
+  expect(stops.length).toBeGreaterThan(160);
+  expect(disagree).toEqual([]);
 });
