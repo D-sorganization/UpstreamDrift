@@ -21,7 +21,7 @@ A selected example does not establish a professional range.
    time below the plot before discussing tempo. The connecting line shows
    two observations and says nothing about the motion in between.
 
-## Check the arithmetic
+## Check the Arithmetic
 
 For each file, subtract its start reading from its end reading. For three
 trials with readings 10 → 80, 100 → 101 and 120 → 90 degrees, the changes

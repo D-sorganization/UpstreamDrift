@@ -59,7 +59,7 @@ function SlopeChart({ data, selected, unit, start, end }: Props) {
         <span>{end}</span>
       </div>
       <div className="grid grid-cols-[min(28%,6rem)_1fr] items-center gap-1">
-        <div className="relative h-full text-xs text-slate-200">
+        <div className="relative h-full text-xs">
           {(max === min ? [min] : [max, min]).map((value) => (
             <span
               key={value}
