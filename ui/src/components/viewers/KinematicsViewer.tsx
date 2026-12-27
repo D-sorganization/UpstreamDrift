@@ -14,6 +14,7 @@ import { useFrameReview } from "./useFrameReview";
 import { PathPlane } from "./pathPlane/Panel";
 import { useDisplayPose, type DisplayPose } from "./useDisplayPose";
 import { PositionSheet } from "./positionSheet/PositionSheet";
+import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
 import { Button } from "../ui/Button";
 import { EventComparison } from "./eventComparison/EventComparison";
 import { Select } from "../ui/Select";
@@ -251,6 +252,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const links = editor.joints;
   const drawing = useMemo(() => links === data.joints ? data : { ...data, joints: links }, [data, links]);
   const view = { data, frame, position, display };
+  const measured = { data, frame, start, end, seek: review.seek };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
@@ -274,7 +276,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
           <PairedView links={links} data={data} frame={frame} position={position} display={display} />
         </ErrorBoundary>
       } />
-      <TimeRuler data={data} start={start} end={end} frame={frame} seek={review.seek}>
+      <TimeRuler {...measured}>
         <div className="mt-3 flex items-center gap-3">
           <Button
             onClick={press}
@@ -298,10 +300,11 @@ function Motion({ data }: { data: KinematicsDocument }) {
       </TimeRuler>
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
       {data.joints.length > 1 && <MarkerLinks editor={editor} />}
-      {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
+      {last > 0 && <MarkerSpeed {...measured} />}
+      <MarkerAnglePanel {...measured} />
       <EventComparison data={data} frame={frame} />
       <PositionSheet drawing={drawing} data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
-      {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
+      {last >= 2 && <PathPlane {...measured} />}
     </section>
   );
 }

@@ -2,9 +2,9 @@
 
 The local 3D review combines the camera views, paired projections,
 segment arcs, local reference comparison, marker preview, position sheet,
-trails, marker links, speed plots, path planes, reverse replay and a
-pinned time ruler. Try the following sequence
-on a clip with at least one moving parent and child.
+trails, marker links, speed plots, [marker angles](marker_angle.md),
+path planes, reverse replay and a
+pinned time ruler. Try the following sequence on a clip with at least one moving parent and child.
 
 1. In **Motion Capture**, open **Review Local 3D Clip**. On a small screen
    open **Capture Controls** first. Save two [camera views](camera_views.md).
@@ -99,3 +99,13 @@ The recorded tip speed over this interval is 2√2 m/s (about 2.83 m/s).
 The estimate uses the chord between samples even during arc playback.
 Reduced motion skips estimated frames entirely. The paired grid keeps
 the recorded bounds, so a wide estimated arc can leave the visible area.
+
+## Compare a Marker Angle Across Views
+
+Open **Marker Angle** and choose the two endpoints and the vertex.
+Pin an angle at a recorded frame and pin the ruler at the same frame.
+Jump to the maximum angle in the selected range. Read the time offset.
+Changing the target direction or drawing a link changes the picture.
+The selected points and their 3D angle should stay the same. Toggling
+the angle panel keeps its pin. Changing a marker clears the angle pin
+and leaves the time ruler in place.
