@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
+import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { saveBlob, type BlobDownload } from '@/utils/saveBlob';
@@ -155,16 +156,12 @@ function Editor({
   update,
 }: LessonProps & { lesson: Lesson; update: (l: Lesson) => void }) {
   const clock = useExcerpt();
-  const dialog = useRef<HTMLDialogElement>(null);
   const [removed, backup] = useState<Lesson | null>(null);
   const [message, report] = useState('');
   const { cues, index } = lesson;
   const cue = cues[index];
   useEffect(() => {
-    const node = dialog.current;
     player.current?.pause();
-    node?.showModal();
-    return () => node?.close();
   }, [player]);
   function save(list: Cue[], at: number) {
     report('');
@@ -214,7 +211,7 @@ function Editor({
   }
   return (
     <dialog
-      ref={dialog}
+      ref={nativeDialogRef}
       aria-label="Lesson cues"
       onCancel={close}
       className="m-auto max-h-[96dvh] w-[min(96vw,72rem)] overflow-y-auto rounded-xl border border-token-border bg-surface p-3 text-token-text backdrop:bg-black/80 sm:p-5"
