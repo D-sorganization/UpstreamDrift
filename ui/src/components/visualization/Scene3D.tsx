@@ -318,7 +318,7 @@ export function Scene3D({
         <ForceLegend glyphs={glyphs} className="absolute bottom-16 right-4 z-20 max-w-xs" />
       )}
       {!replay && (
-        <details className="absolute right-2 top-14 sm:top-2 z-30 max-h-[70%] max-w-[calc(100%-1rem)] open:w-80 overflow-auto rounded-lg bg-surface text-token-text border border-token-border shadow-xl [&:not([open])>div]:hidden">
+        <details className="absolute right-2 top-14 sm:top-2 z-30 max-h-[70%] max-w-[calc(100%-1rem)] open:w-80 overflow-auto rounded-lg bg-surface/95 text-token-text border border-token-border shadow-xl [&:not([open])>div]:hidden">
           <summary className="touch-target cursor-pointer px-3 py-2 text-sm font-semibold">
             Segment Force Colors
           </summary>
