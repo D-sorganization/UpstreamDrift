@@ -1,0 +1,37 @@
+{
+  "profile": {
+    "butt_radius_m": 0.012191999999999998,
+    "tip_radius_m": 0.0081915,
+    "length_m": 0.2667,
+    "butt_cap_height_m": 0.005,
+    "butt_cap_flare_m": 0.0011080000000000013
+  },
+  "penetration_tolerance_m": 0.0005,
+  "poses": [
+    {
+      "roll_deg": 0.0,
+      "min_clearance_m": {
+        "lead": -1.8764885607322e-05,
+        "trail": -1.561075517261004e-17
+      },
+      "below_butt_m": 0.032,
+      "radius_m": 0.014,
+      "frames": [
+        {
+          "file": "legacy_capped_pair_both_hands_roll_+0.png",
+          "width": 3072,
+          "height": 1024,
+          "hand_fill": 0.7,
+          "club_in_frame": true
+        },
+        {
+          "file": "legacy_capped_pair_both_iso_roll_+0.png",
+          "width": 1024,
+          "height": 1024,
+          "hand_fill": 0.7,
+          "club_in_frame": true
+        }
+      ]
+    }
+  ]
+}

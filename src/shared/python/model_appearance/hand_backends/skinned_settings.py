@@ -79,6 +79,7 @@ class SkinnedHumanSettings:
     arch_passes: int
     arch_gain: tuple[tuple[str, float], ...]
     arch_limit_deg: tuple[tuple[str, float], ...]
+    proximal_close_fingers: tuple[tuple[str, tuple[str, ...]], ...]
     thumb_max_swing_deg: float
     thumb_max_twist_deg: float
     thumb_press_range_deg: tuple[float, float]
@@ -204,6 +205,14 @@ class SkinnedHumanSettings:
         """Flexion range of each segment's joint for ``finger``."""
         return {s: self.limit_rad(j, finger) for s, j in JOINT_OF_SEGMENT.items()}
 
+    def proximal_close_for(self, side: str) -> tuple[str, ...]:
+        """Fingers of hand ``side`` whose wrap search prefers closing the first
+        segment once the middle and end segments touch. Precondition: ``side``
+        is lead or trail (``ValueError``)."""
+        if side not in _HANDS:
+            raise ValueError(f"side must be one of {_HANDS}, got {side!r}")
+        return dict(self.proximal_close_fingers)[side]
+
 
 def _check_limit_keys(limits: Mapping) -> None:
     """Every joint has a limit; other keys name ``joint.finger``."""
@@ -233,10 +242,10 @@ def _unit_interval(value: Any, name: str) -> float:
     return number
 
 
-def _fingers(raw: Any) -> tuple[str, ...]:
+def _fingers(raw: Any, name: str = "grip_fingers") -> tuple[str, ...]:
     names = tuple(str(x) for x in raw)
     if not set(names) <= set(FINGERS):
-        raise ValueError(f"grip_fingers must be among {FINGERS}")
+        raise ValueError(f"{name} must be among {FINGERS}")
     return names
 
 
@@ -544,8 +553,47 @@ def _thumb_turn_fields(thumb: Mapping) -> dict[str, Any]:
     }
 
 
+def proximal_close_names(raw: Any, name: str) -> tuple[str, ...]:
+    """The fingers one hand's proximal close names; empty closes none.
+
+    Preconditions: ``raw`` is a sequence, not a bare string (``TypeError``), of
+    names in ``FINGERS`` (``ValueError``). ``name`` is the setting reported.
+    """
+    if isinstance(raw, (str, bytes)) or not isinstance(raw, Sequence):
+        raise TypeError(f"{name} must be a sequence of finger names")
+    return _fingers(raw, name)
+
+
+def set_proximal_close(raw: dict[str, Any], side: str, fingers: Sequence[str]) -> None:
+    """Set ``curl.proximal_close_fingers`` of hand ``side`` in the fresh
+    hand-settings mapping ``raw``; the other hand keeps its own.
+
+    Preconditions: ``side`` is lead or trail (``ValueError``) and ``fingers``
+    as :func:`proximal_close_names` requires.
+    """
+    if side not in _HANDS:
+        raise ValueError(f"side must be one of {_HANDS}, got {side!r}")
+    name = "proximal_close_fingers"
+    names = proximal_close_names(fingers, f"curl.{name}.{side}")
+    curl = raw["curl"]
+    curl[name] = {**curl[name], side: list(names)}
+
+
+def _proximal_close_fingers(
+    raw: Any,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """``curl.proximal_close_fingers``: per hand, fingers whose wrap search
+    closes the proximal segment before minimizing joint-range usage."""
+    name = "curl.proximal_close_fingers"
+    if not isinstance(raw, Mapping) or set(raw) != set(_HANDS):
+        raise ValueError(f"{name} must name the hands {_HANDS}")
+    return tuple(
+        (side, proximal_close_names(raw[side], f"{name}.{side}")) for side in _HANDS
+    )
+
+
 def _curl_fields(curl: Mapping) -> dict[str, Any]:
-    """The curl settings: step, limits, synergy and arch passes."""
+    """The curl settings: step, limits, synergy, arch passes and proximal close."""
     return {
         "curl": CurlSettings(
             step_rad=math.radians(float(curl["step_deg"])),
@@ -563,6 +611,9 @@ def _curl_fields(curl: Mapping) -> dict[str, Any]:
         "arch_gain": tuple((k, float(v)) for k, v in curl["arch_gain"].items()),
         "arch_limit_deg": tuple(
             (k, float(v)) for k, v in curl["arch_limit_deg"].items()
+        ),
+        "proximal_close_fingers": _proximal_close_fingers(
+            curl["proximal_close_fingers"]
         ),
     }
 
