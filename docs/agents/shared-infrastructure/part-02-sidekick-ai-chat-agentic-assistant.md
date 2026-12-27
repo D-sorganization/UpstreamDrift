@@ -284,6 +284,12 @@ MuJoCo `overlay_source` supplies its contact and kinematics. Epic #11673.
 
 `src/shared/python/lifting/barbell_bushing.py` (`BarbellBushingPlant`, `Barbell`) wraps any same-input `VectorPlant` with a rigid barbell held at both hands by the OSV-7 grip bushing (shared law, stiffness and modal damping design), coupled two-way through each engine's own kinematics; `BushingSample.grip_analysis()` gives the GCV-7 per-hand reduction. `barbell_runs.py` holds a pose, builds a loaded bundle and measures cross-engine parity. Record: `docs/development/lifting/BARBELL_BUSHING.md` (LIFT-4, #11744).
 
+## Optical Club Delivery
+
+`src/shared/python/motion_matching/delivery_strobe.py` projects complete grip and
+head marker groups into a stance frame and renders a self-contained browser
+report. See [Club delivery](../../motion_capture/delivery_strobe.md).
+
 ## Native OpenSim Marker Geometry
 
 `tour_matching/native_marker_geometry.py` supplies explicit native body-attached
