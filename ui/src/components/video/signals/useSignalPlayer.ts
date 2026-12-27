@@ -13,11 +13,21 @@ export function useSignalPlayer(initial: number) {
     const video = ref.current;
     if (!video) return;
     let callback: number | undefined;
+    let generation = 0;
     function stop() {
+      generation++;
       if (callback !== undefined) video?.cancelVideoFrameCallback(callback);
       callback = undefined;
     }
-    function frame(_: number, data: VideoFrameCallbackMetadata) {
+    function schedule() {
+      if (!video?.requestVideoFrameCallback) return;
+      const scheduled = ++generation;
+      // A retired callback may already be queued when the user seeks again.
+      callback = video.requestVideoFrameCallback((_, data) => {
+        if (scheduled === generation) frame(data);
+      });
+    }
+    function frame(data: VideoFrameCallbackMetadata) {
       callback = undefined;
       if (!video) return;
       setPresented(data.mediaTime);
@@ -25,12 +35,12 @@ export function useSignalPlayer(initial: number) {
       if (!video.seeking) {
         setTime(data.mediaTime);
       }
-      callback = video.requestVideoFrameCallback(frame);
+      schedule();
     }
     function start() {
       stop();
       setRunning(true);
-      if (video?.requestVideoFrameCallback) callback = video.requestVideoFrameCallback(frame);
+      schedule();
     }
     function paused() {
       if (!video?.seeking) stop();
@@ -46,7 +56,7 @@ export function useSignalPlayer(initial: number) {
       setPresented(undefined);
       if (video?.paused && video.requestVideoFrameCallback) {
         stop();
-        callback = video.requestVideoFrameCallback(frame);
+        schedule();
       }
     }
     function settled() {

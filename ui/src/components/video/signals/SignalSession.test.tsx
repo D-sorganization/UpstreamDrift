@@ -133,3 +133,20 @@ it('separates a pending seek, a requested time and the timestamp actually presen
   expect(screen.getByLabelText('Video position')).toHaveValue('1.02');
   expect(screen.getByLabelText('Signal preview')).toHaveAttribute('aria-busy', 'false');
 });
+
+it('ignores an older presentation callback after a second seek', () => {
+  const { player } = setup();
+  const queue: VideoFrameRequestCallback[] = [];
+  player.requestVideoFrameCallback = vi.fn((fn) => queue.push(fn));
+  player.cancelVideoFrameCallback = vi.fn();
+  seek(0.3);
+  fireEvent.seeking(player);
+  seek(1.2);
+  fireEvent.seeking(player);
+  fireEvent.seeked(player);
+  expect(player.cancelVideoFrameCallback).toHaveBeenCalledWith(1);
+  act(() => queue[1](200, { mediaTime: 1.2 } as VideoFrameCallbackMetadata));
+  act(() => queue[0](205, { mediaTime: 0.3 } as VideoFrameCallbackMetadata));
+  expect(screen.getByText('Frame 1.2000 s')).toBeVisible();
+  expect(screen.getByLabelText('Video position')).toHaveValue('1.2');
+});
