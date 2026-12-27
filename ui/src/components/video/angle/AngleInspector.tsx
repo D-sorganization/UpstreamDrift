@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
@@ -301,7 +302,6 @@ function Detail({
   names,
   close,
 }: InspectorProps & { names: string[]; close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [current, select] = useState(index);
   const [pin, setPin] = useState(index);
   const [a, setA] = useState(names[0]);
@@ -309,14 +309,9 @@ function Detail({
   const [unit, setUnit] = useState<Unit>('deg');
   const keys = b ? [a, b] : [a];
   const time = poses[current].timestamp;
-  useEffect(() => {
-    const element = dialog.current;
-    element?.showModal();
-    return () => element?.close();
-  }, []);
   return (
     <dialog
-      ref={dialog}
+      ref={nativeDialogRef}
       aria-label="Angle inspector"
       onCancel={close}
       className="m-auto max-h-[95dvh] w-[min(96vw,72rem)] overflow-y-auto rounded-xl border border-token-border bg-surface p-3 text-sm text-token-text backdrop:bg-black/80 sm:p-5"
