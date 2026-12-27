@@ -25,7 +25,9 @@ from src.api.config import (
 )
 from src.api.middleware.upload_limits import write_upload_file_to_path
 from src.api.utils.datetime_compat import UTC
+from src.api.utils.video_landmarks import detection_fields
 from src.shared.python.core.contracts import precondition
+from src.shared.python.pose_estimation.registry import get_estimator_info
 from src.shared.python.logging_pkg.logging_config import get_logger as get_module_logger
 
 from ..dependencies import get_logger, get_task_manager, get_video_pipeline
@@ -236,6 +238,7 @@ async def analyze_video(
         pipeline = video_pipeline_cls(config)
         result = pipeline.process_video(temp_path)
 
+        estimator = get_estimator_info(estimator_type)
         response = VideoAnalysisResponse(
             filename=file.filename or "unknown",
             total_frames=result.total_frames,
@@ -244,10 +247,9 @@ async def analyze_video(
             quality_metrics=result.quality_metrics,
             pose_data=[
                 {
-                    "timestamp": pose.timestamp,
-                    "confidence": pose.confidence,
-                    "joint_angles": pose.joint_angles,
-                    "keypoints": pose.raw_keypoints or {},
+                    "timestamp": float(pose.timestamp),
+                    "confidence": float(pose.confidence),
+                    **detection_fields(pose, estimator),
                 }
                 for pose in result.pose_results[:MAX_POSE_DATA_ENTRIES]
             ],

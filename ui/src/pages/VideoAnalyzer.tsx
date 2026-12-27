@@ -1,4 +1,6 @@
 import { KeypointOverlay } from '@/components/visualization/KeypointOverlay';
+import { LandmarkControl, LandmarkReview } from '@/components/video/landmarks/LandmarkReview';
+import { useLandmarks, type ImageDetections } from '@/components/video/landmarks/observations';
 /**
  * VideoAnalyzer - Video-based swing analysis tool page.
  *
@@ -29,11 +31,10 @@ export interface VideoAnalysisResult {
 }
 
 /** A single pose frame. See issue #1206 */
-export interface PoseFrame {
+export interface PoseFrame extends ImageDetections {
   timestamp: number;
   confidence: number;
   joint_angles: Record<string, number>;
-  keypoints: Record<string, number[]>;
 }
 
 /** Async task status. See issue #1206 */
@@ -45,24 +46,27 @@ export interface TaskStatus {
   error?: string;
 }
 
-/**
- * PoseOverlay - Renders joint keypoints over the video frame.
- */
 function PoseOverlay({
   frame,
   width,
   height,
 }: {
-  frame: PoseFrame | null;
+  frame: ImageDetections;
   width: number;
   height: number;
 }) {
-  if (!frame || !frame.keypoints) return null;
-
-  const points = Object.fromEntries(Object.entries(frame.keypoints)
-    .filter(([, coords]) => coords && coords.length >= 2)
-    .map(([name, coords]) => [name, {x: coords[0], y: coords[1], visibility: null}]));
-  return <KeypointOverlay points={points} coordinates="image_pixels" width={width} height={height} />;
+  const data = useLandmarks(frame);
+  if (!data) return null;
+  return (
+    <KeypointOverlay
+      points={data.points}
+      coordinates={data.coordinates}
+      width={width}
+      height={height}
+      showVisibility
+      scoreStyle
+    />
+  );
 }
 
 /**
@@ -131,6 +135,14 @@ function findFrameIndex(
  * See issue #1206
  */
 export function VideoAnalyzerPage() {
+  return (
+    <LandmarkReview>
+      <VideoAnalyzer />
+    </LandmarkReview>
+  );
+}
+
+function VideoAnalyzer() {
   const [file, setFile] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<VideoAnalysisResult | null>(null);
@@ -389,6 +401,7 @@ export function VideoAnalyzerPage() {
             />
             <span className="text-xs text-gray-300">Show Pose Overlay</span>
           </label>
+          {showOverlay && currentFrame && <LandmarkControl frame={currentFrame} />}
 
           <label className="flex items-center gap-2 cursor-pointer">
             <input
