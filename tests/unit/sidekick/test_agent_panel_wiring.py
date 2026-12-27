@@ -775,3 +775,171 @@ def test_model_file_read_stays_inside_project(qapp, tmp_path, monkeypatch) -> No
         ToolCall("id2", "claude_cli", {"command": "anything"})
     )
     assert shim.success is False
+
+
+# ---------------------------------------------------------------------------
+# Confirmation chips for gated actions in the StreamWorker tool loop (#17529)
+# ---------------------------------------------------------------------------
+
+
+def _gated_panel(qapp, tmp_path, monkeypatch):  # noqa: ANN001, ANN202
+    """Panel with the launcher service, whose simulation actions are gated."""
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=types.SimpleNamespace(orchestrator=types.SimpleNamespace())
+        )
+    )
+    return panel
+
+
+def test_provider_destructive_action_yields_a_locked_confirmation_chip(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A gated call must reach the user as a chip, not die as a bare error."""
+    from src.shared.python.ai.types import ToolCall
+    from src.shared.python.sidekick.agent.chat_surface import ActionChipState
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    chips: list[tuple[str, Any]] = []
+    panel.action_confirmation_requested.connect(
+        lambda token, chip: chips.append((token, chip))
+    )
+
+    result = panel._execute_provider_tool_call(
+        ToolCall("call-1", "host.simulation.run", {})
+    )
+
+    assert result.success is False
+    assert "confirm" in (result.error or "").lower()
+    assert len(chips) == 1
+    token, chip = chips[0]
+    assert isinstance(token, str) and token
+    assert chip.action_id == "host.simulation.run"
+    assert chip.state is ActionChipState.LOCKED
+    assert panel.confirmations.pending_tokens() == (token,)
+
+
+def test_user_confirmation_dispatches_the_pending_action_exactly_once(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The confirmation flag is supplied by the user, then consumed."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    panel._execute_provider_tool_call(ToolCall("call-1", "host.simulation.run", {}))
+    (token,) = panel.confirmations.pending_tokens()
+
+    outcome = panel.confirmations.confirm(token)
+
+    # "not implemented" is the host stub's honest answer, which proves the
+    # user confirmation reached the handler instead of being refused for a
+    # lack of it.
+    assert outcome.ok is False
+    assert "not implemented" in (outcome.error or "")
+    assert panel.confirmations.pending_tokens() == ()
+    with pytest.raises(KeyError):
+        panel.confirmations.confirm(token)
+
+
+def test_declining_a_pending_confirmation_runs_nothing(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    panel._execute_provider_tool_call(ToolCall("call-1", "host.simulation.run", {}))
+    (token,) = panel.confirmations.pending_tokens()
+
+    panel.confirmations.decline(token)
+
+    assert panel.confirmations.pending_tokens() == ()
+    with pytest.raises(KeyError):
+        panel.confirmations.confirm(token)
+
+
+@pytest.mark.parametrize("token", [None, "", 7, [], 1.5, True])
+def test_confirm_pending_action_rejects_a_bad_token_without_running_anything(
+    qapp, tmp_path, monkeypatch, token
+) -> None:
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+
+    with pytest.raises(ValueError):
+        panel.confirmations.confirm(token)
+
+    assert panel.confirmations.pending_tokens() == ()
+
+
+def test_confirm_pending_action_reports_an_unknown_token(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+
+    with pytest.raises(KeyError):
+        panel.confirmations.confirm("never-issued")
+
+
+def test_detaching_the_service_drops_pending_confirmations(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A token must never outlive the service that issued it."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    panel._execute_provider_tool_call(ToolCall("call-1", "host.simulation.run", {}))
+    assert panel.confirmations.pending_tokens()
+
+    panel.set_action_service(None)
+
+    assert panel.confirmations.pending_tokens() == ()
+
+
+def test_ungated_action_runs_without_producing_a_chip(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Only confirmation-gated actions become chips."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    host = _Host()
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
+    )
+    chips: list[Any] = []
+    panel.action_confirmation_requested.connect(lambda _token, chip: chips.append(chip))
+
+    result = panel._execute_provider_tool_call(
+        ToolCall("call-1", "subtab.focus", {"tab_id": "workspace"})
+    )
+
+    assert result.success is True
+    assert host.focused == ["workspace"]
+    assert chips == []
+    assert panel.confirmations.pending_tokens() == ()
+
+
+def test_pending_confirmations_are_independent_per_action(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Two gated calls produce two independently consumable chips."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    panel._execute_provider_tool_call(ToolCall("a", "host.simulation.run", {}))
+    panel._execute_provider_tool_call(
+        ToolCall("b", "host.simulation.configure", {"timestep": 0.01})
+    )
+
+    first, second = panel.confirmations.pending_tokens()
+    assert first != second
+
+    panel.confirmations.decline(first)
+    assert panel.confirmations.pending_tokens() == (second,)
+
+
+def test_ledger_requires_a_callable_dispatch() -> None:
+    from src.shared.python.ai.gui._panel_confirmations import ActionConfirmationLedger
+
+    for bad in (None, 3, "dispatch"):
+        with pytest.raises(TypeError):
+            ActionConfirmationLedger(bad)  # type: ignore[arg-type]
