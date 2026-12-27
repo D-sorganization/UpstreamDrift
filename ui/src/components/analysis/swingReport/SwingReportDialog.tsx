@@ -139,6 +139,7 @@ function Review({
     setCustom((prev) => toggleCustomPlot(view.rows, prev, plotId, checked));
 
   const onExport = async () => {
+    if (busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -185,8 +186,10 @@ function Review({
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       <Button
         onClick={onExport}
-        disabled={busy || selected.length === 0}
-        disabledReason={selected.length === 0 ? 'Select at least one plot' : 'Export in progress'}
+        // A disabled button loses keyboard focus, so a running export only ignores presses.
+        aria-disabled={busy || undefined}
+        disabled={selected.length === 0}
+        disabledReason="Select at least one plot"
       >
         {busy ? 'Preparing ZIP…' : 'Export ZIP'}
       </Button>

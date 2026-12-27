@@ -145,3 +145,23 @@ it('makes one validation request per review under the app StrictMode wrapper', a
   await screen.findByText('Full Report');
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it('ignores a second press while exporting and keeps the button focusable', async () => {
+  const download = renderDialog();
+  let finish: (zip: Blob) => void = () => {};
+  const post = vi
+    .spyOn(api, 'exportSwingReport')
+    .mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  const button = await screen.findByRole('button', { name: 'Export ZIP' });
+  button.focus();
+  fireEvent.click(button);
+  expect(button).toHaveTextContent('Preparing ZIP…');
+  expect(button).toBeEnabled();
+  expect(button).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(button);
+  expect(post).toHaveBeenCalledTimes(1);
+  await act(async () => finish(new Blob(['zip'])));
+  expect(download).toHaveBeenCalledTimes(1);
+  expect(button).toHaveFocus();
+  expect(button).not.toHaveAttribute('aria-disabled');
+});
