@@ -536,6 +536,24 @@ async def control_playback(request: PlaybackRequest) -> PlaybackResponse:
     )
 
 
+@router.get("/frames/{recording_name}", response_model=list[SkeletonFrame])
+def recording_window(
+    recording_name: str,
+    start: Annotated[int, Query(ge=0)] = 0,
+    count: Annotated[int, Query(ge=1, le=120)] = 60,
+) -> list[SkeletonFrame]:
+    """Read a bounded window of actual frames, stopping at the recording end.
+
+    The start index is inclusive. Preserve original indices, timestamps and
+    confidence. Unlike the single-frame endpoint, never pad with rest poses.
+    """
+    recording = _recordings.get(recording_name)
+    if recording is None:
+        raise HTTPException(status_code=404, detail="Recording not found")
+    frames = recording.get("frames", [])
+    return [SkeletonFrame(**frame) for frame in frames[start : start + count]]
+
+
 @router.get("/frame/{recording_name}/{frame_index}", response_model=SkeletonFrame)
 @precondition(
     lambda recording_name, frame_index: (
