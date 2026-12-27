@@ -41,6 +41,12 @@ def _quote_attr(value: str) -> str:
     return f'"{escaped}"'
 
 
+def _format_ms(seconds: float) -> str:
+    """Milliseconds since the start, whole when they are, as Xsens writes them."""
+    ms = seconds * 1000.0
+    return str(int(ms)) if ms.is_integer() else repr(ms)
+
+
 def _collect_segment_labels(traj: MarkerTrajectory) -> tuple[str, ...]:
     """Validate frame completeness and return ordered unique segment labels."""
     frames = traj.frames
@@ -114,7 +120,11 @@ def _format_mvnx_xml(
     fps: float,
 ) -> str:
     """Serialize *traj* as MVNX v4 XML with exact binary64 meter coordinates."""
-    subject_label = traj.id or "subject"
+    subject_label = traj.subject_id or traj.id or "subject"
+    if subject_label != subject_label.strip():
+        raise ValueError(
+            "MVNX subject label must not have leading or trailing whitespace"
+        )
     _validate_xml_text(subject_label, "MVNX subject label")
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -140,9 +150,8 @@ def _format_mvnx_xml(
                 [repr(float(marker.x)), repr(float(marker.y)), repr(float(marker.z))]
             )
         frame_idx = frame.frame_index if frame.frame_index is not None else pos
-        ms_attr = _quote_attr(repr(ts * 1000.0))
         lines.append(
-            f'      <frame index="{frame_idx}" type="normal" ms={ms_attr}>'
+            f'      <frame index="{frame_idx}" type="normal" time="{_format_ms(ts)}">'
             f"<position>{' '.join(coords)}</position></frame>"
         )
 
@@ -165,8 +174,6 @@ class MVNXSinkAdapter(MocapSinkAdapter):
     ) -> SinkWriteResult:
         """Write *payload* as MVNX v4 XML, failing closed on lossy drops."""
         traj, dropped = _extract_marker_trajectory(payload)
-        if traj.subject_id is not None:
-            dropped.append("subject_id")
         if dropped and not allow_lossy:
             raise LossyConversionError(
                 f"Writing to MVNX drops fields {tuple(dropped)}; "
