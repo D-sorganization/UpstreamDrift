@@ -255,8 +255,13 @@ def test_skin_preserves_native_physics_and_joint_order():
     from src.shared.python.motion_matching.execution.golfer_reference_specs import (
         reference_spec,
     )
+    from src.shared.python.model_appearance.body_skin_attire import NO_ATTIRE
 
-    raw = json.dumps(reference_spec("driver")).encode()
+    # Keep both player skins and garment meshes. The separate attire tests
+    # cover decorative trim, whose clearance search dominates this export.
+    spec = reference_spec("driver")
+    spec["subject"]["body_attire"] = NO_ATTIRE
+    raw = json.dumps(spec).encode()
     models = [
         mujoco.MjModel.from_xml_string(export_full_body_mjcf(raw, appearance=doc)[0])
         for doc in (
