@@ -38,13 +38,15 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "ALLOWED_SHEETS",
+    "EXCEL_SUFFIXES",
     "load_club_target",
     "load_club_target_c3d",
     "load_club_target_excel",
     "load_club_target_mat",
 ]
 
-_EXCEL_SUFFIXES = frozenset({".xlsx", ".xlsm", ".xls"})
+EXCEL_SUFFIXES = frozenset({".xlsx", ".xlsm", ".xls"})
+_EXCEL_SUFFIXES = EXCEL_SUFFIXES
 _C3D_SUFFIXES = frozenset({".c3d"})
 _MAT_SUFFIXES = frozenset({".mat"})
 
