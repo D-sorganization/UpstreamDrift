@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import sys
 import types
 from pathlib import Path
@@ -10,24 +9,6 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-
-
-def _ensure_package(name: str, paths: list[str]) -> types.ModuleType:
-    """Reuse or import ``name`` before falling back to a bare stand-in."""
-    existing = sys.modules.get(name)
-    if existing is None:
-        try:
-            existing = importlib.import_module(name)
-        except ImportError:
-            existing = types.ModuleType(name)
-            sys.modules[name] = existing
-    pkg_paths = list(getattr(existing, "__path__", []))
-    for path in paths:
-        if path not in pkg_paths:
-            pkg_paths.append(path)
-    existing.__path__ = pkg_paths
-    return existing
-
 
 REPO_ROOT = Path(__file__).resolve().parents[5]
 src_module = sys.modules.get("src")
@@ -46,15 +27,19 @@ if upstream_src is None:
     candidate = REPO_ROOT.parent / "UpstreamDrift" / "src"
     if candidate.exists():
         upstream_src = candidate
-shared_paths = [str(REPO_ROOT / "src" / "shared")]
-shared_python_paths = [str(REPO_ROOT / "src" / "shared" / "python")]
+shared_module = types.ModuleType("src.shared")
+shared_module.__path__ = [str(REPO_ROOT / "src" / "shared")]
 if upstream_src is not None:
-    shared_paths.append(str(upstream_src / "shared"))
-    shared_python_paths.append(str(upstream_src / "shared" / "python"))
-shared_module = _ensure_package("src.shared", shared_paths)
-local_src.__dict__.setdefault("shared", shared_module)
-shared_python_module = _ensure_package("src.shared.python", shared_python_paths)
-shared_module.__dict__.setdefault("python", shared_python_module)
+    shared_module.__path__.append(str(upstream_src / "shared"))
+sys.modules["src.shared"] = shared_module
+local_src.__dict__["shared"] = shared_module
+
+shared_python_module = types.ModuleType("src.shared.python")
+shared_python_module.__path__ = [str(REPO_ROOT / "src" / "shared" / "python")]
+if upstream_src is not None:
+    shared_python_module.__path__.append(str(upstream_src / "shared" / "python"))
+sys.modules["src.shared.python"] = shared_python_module
+shared_module.__dict__["python"] = shared_python_module
 
 from src.shared.python.ai.access_policy import (
     READ_ONLY_REPO_TOOL_NAMES,
