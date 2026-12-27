@@ -214,3 +214,76 @@ it("labels estimated poses separately from exact frames and exposes interval dur
   press("Pause");
   expectFrame(1);
 });
+
+const arm = {
+  ...CLIP,
+  joints: [HIP, HEAD, { name: "Tip", parent: null }],
+  frames: [[-1, 0, 0], [0, 0, 0], [0, 0, 2], [0, 0, 3]]
+    .map((tip) => [[1, 0, 0], ORIGIN, tip]),
+};
+
+it("supports every vertex, pins a recorded angle and resets it with the clip", async () => {
+  const view = render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  expect(screen.getByText("180.0°")).toBeVisible();
+  press("Pin Angle");
+  slide(2);
+  expect(screen.getByText("Undefined")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Pin Angle" })).toBeDisabled();
+  expect(screen.getByRole("img", { name: /Angle trace/ }).querySelector("path")?.getAttribute("d")?.match(/M/g)).toHaveLength(2);
+  press("Go to Minimum");
+  expect(slider()).toHaveValue("2");
+  expect(screen.getByText("−90.0° from frame 1")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Angle Convention"), { target: { value: "bend" } });
+  expect(screen.getByText("+90.0° from frame 1")).toBeVisible();
+  press("Set Start");
+  press("Next Frame");
+  press("Go to Minimum");
+  expect(slider()).toHaveValue("2");
+  fireEvent.change(screen.getByLabelText("Angle Vertex"), { target: { value: "0" } });
+  expect(screen.getByLabelText("First Point")).toHaveValue("1");
+  expect(screen.queryByText(/from frame 1/)).toBeNull();
+  view.rerender(<KinematicsViewer document={{ ...arm, frames: [arm.frames[0]] }} />);
+  expect(screen.queryByLabelText("Angle Vertex")).toBeNull();
+  press("Marker Angle");
+  expect(screen.getByLabelText("Angle Vertex")).toHaveValue("1");
+  expect(screen.getByRole("button", { name: "Go to Maximum" })).toBeDisabled();
+  view.rerender(<KinematicsViewer document={CLIP} />);
+  expect(screen.queryByRole("button", { name: "Marker Angle" })).toBeNull();
+});
+
+it("keeps measured angles on the recorded frame while the scene interpolates", async () => {
+  render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  vi.useFakeTimers();
+  press("Marker Angle");
+  toggle("Smooth Motion");
+  press("Play");
+  act(() => vi.advanceTimersByTime(64));
+  expect(screen.getByText("180.0°")).toBeVisible();
+  act(() => vi.advanceTimersByTime(64));
+  expect(screen.getByText("Undefined")).toBeVisible();
+});
+
+it("retains the chosen measurement while switching tools", async () => {
+  render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  press("Pin Angle");
+  press("Marker Angle");
+  slide(3);
+  press("Marker Angle");
+  expect(screen.getByText("−90.0° from frame 1")).toBeVisible();
+  press("Clear Angle Pin");
+  expect(screen.queryByText(/from frame 1/)).toBeNull();
+});
+
+it("leaves an all-gap trace empty and disables both jumps", async () => {
+  render(<KinematicsViewer document={{ ...arm, frames: [arm.frames[1]] }} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  expect(screen.getByText("1 undefined")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Go to Minimum" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Go to Maximum" })).toBeDisabled();
+});
