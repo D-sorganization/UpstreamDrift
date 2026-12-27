@@ -893,9 +893,8 @@ def test_vfr_import_manual_correction_save_reopen_and_invalidation(
     """
     from fractions import Fraction
 
+    from src.shared.python.shadow_tracker.ingestion import AffineTimingMapping
     from tests.unit.shadow_tracker.test_video_ingestion import make_vfr_mp4_fixture
-
-    from shared.python.shadow_tracker.ingestion import AffineTimingMapping
 
     vfr_clip = tmp_path / "vfr_journey.mp4"
     deltas = [100, 300, 200, 400]
