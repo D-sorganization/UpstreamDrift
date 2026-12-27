@@ -16,7 +16,10 @@ Remove A to change examples. Match club and shot intent for comparisons when pos
   The upper back and shoulder lines can move differently. The view suppresses B when
   the ordered marker pairs differ.
 - Turn is horizontal line rotation relative to each recording's address, positive
-  clockwise from above. It is a projected marker measurement. Avoid inferring joint
+  clockwise from above. A right-hander's backswing is positive. A left-hander turns
+  the other way, so every angle changes sign. Compare two recordings of the same
+  handedness. The JSON does not record it and the view cannot check it.
+  Turn is a projected marker measurement. Avoid inferring joint
   loading, injury risk, swing quality or a prescribed sequence from these plots.
 - A is solid with a circular cursor. B is dashed with a diamond. **Show samples**
   marks measured pairs. The values below the plots give exact source indices,
