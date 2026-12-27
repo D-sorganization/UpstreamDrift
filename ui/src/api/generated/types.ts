@@ -4225,8 +4225,8 @@ export interface ToolRunStatus {
   status: "pending" | "running" | "completed" | "failed" | "cancelled";
   progress_percent: number;
   input_digest: string;
-  error: string | null;
-  results: Record<string, JsonValue> | null;
+  error?: string | null;
+  results?: Record<string, JsonValue> | null;
 }
 
 /**
