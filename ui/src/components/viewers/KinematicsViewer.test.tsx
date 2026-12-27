@@ -338,3 +338,103 @@ it("links plane inspection to the existing playback range and pauses on seek", (
   fireEvent.click(screen.getByRole("button", { name: "Set Start" }));
   expect(screen.getByText(/Hip · Frames 2–4/)).toBeVisible();
 });
+
+it("edits visual links only and keeps the active review interval", async () => {
+  const { rerender } = await show();
+  slide(2);
+  press("Set Start");
+  press("Marker Links");
+  const select = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  select("Connect To", "Head");
+  expect(screen.getByRole("alert")).toHaveTextContent(/cycle/);
+  expectFrame(2);
+  select("From Marker", "Head");
+  select("Connect To", "");
+  expect(drawn.mock.lastCall?.[0][1].parent).toBeNull();
+  expect(screen.getByText("0 links")).toBeVisible();
+  expect(HEAD.parent).toBe("Hip");
+  press("Undo Link Edit");
+  expectFrame(2);
+  expect(slider()).toHaveAttribute("min", "1");
+  select("Connect To", "");
+  press("Restore Original Links");
+  expectFrame(2);
+  select("Connect To", "");
+  rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  expectFrame(1);
+  expect(screen.getByRole("button", { name: "Marker Links" })).toHaveAttribute("aria-expanded", "false");
+});
+
+it("ignores a late template read after the recording changes", async () => {
+  const { rerender } = await show();
+  press("Marker Links");
+  let finish!: (value: string) => void;
+  const pending = new Promise<string>((resolve) => { finish = resolve; });
+  const file = { size: 120, text: () => pending };
+  fireEvent.change(screen.getByLabelText("Load Link Template"), { target: { files: [file] } });
+  rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  await act(async () => {
+    finish(JSON.stringify({ schema_version: "marker-links/1", joints: [HIP, { ...HEAD, parent: null }] }));
+    await pending;
+  });
+  expectFrame(1);
+});
+
+it("keeps the pin, sheet and interval readings stable as a connection changes", async () => {
+  await show();
+  const select = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  press("Paired Views");
+  select("Focus Joint", "1");
+  press("Pin Frame");
+  slide(2);
+  press("Position Sheet");
+  press("Mark Position");
+  press("Marker Speed");
+  select("Speed Marker", "1");
+  select("Speed Units", "metric");
+  press("Marker Links");
+  select("From Marker", "Head");
+  const face = () => screen.getByRole("img", { name: "Face-On · Head" });
+  const marked = () => screen.getByRole("button", { name: /^P1 .*Frame 2$/ });
+  for (const parent of ["", "Hip"]) {
+    select("Connect To", parent);
+    expect(face().querySelectorAll("line")).toHaveLength(parent ? 2 : 0);
+    expect(marked().querySelectorAll("line")).toHaveLength(parent ? 1 : 0);
+    expect(screen.getByText("Head · Recorded Frame 2 minus Frame 1")).toBeVisible();
+    expect(screen.getByText("Frames 1–2 · 5.00 m/s")).toBeVisible();
+  }
+});
+
+it("keeps the measured speed and original arc with a hidden segment", async () => {
+  const clip = {
+    ...CLIP, up_axis: "z", frame_rate_hz: 2,
+    frames: [[ORIGIN, [1, 0, 0]], [ORIGIN, [0, 0, 1]]],
+  };
+  render(<KinematicsViewer document={clip} />);
+  await screen.findByTestId("scene");
+  vi.useFakeTimers();
+  press("Marker Speed");
+  const choose = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  choose("Speed Marker", "1");
+  choose("Speed Units", "metric");
+  press("Marker Links");
+  choose("From Marker", "Head");
+  choose("Connect To", "");
+  toggle("Smooth Motion");
+  toggle("Segment Arcs");
+  press("Play");
+  act(() => vi.advanceTimersByTime(240));
+  const [base, tip] = drawn.mock.lastCall![0];
+  expect(tip.parent).toBeNull();
+  const dx = tip.position[0] - base.position[0];
+  const dy = tip.position[1] - base.position[1];
+  expect(dx).toBeGreaterThan(0.5);
+  expect(dy).toBeGreaterThan(0.5);
+  expect(Math.hypot(dx, dy)).toBeCloseTo(0.95, 10);
+  press("Go to Fastest Interval");
+  expect(screen.getByText("Frames 1–2 · 2.83 m/s")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+});

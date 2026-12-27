@@ -5,7 +5,7 @@ import type { KinematicsDocument, Point } from "../kinematicsDocument";
 import { linearPose, type DisplayPose } from "../useDisplayPose";
 import { fitPair, orientation } from "./projection";
 
-type Props = { data: KinematicsDocument; frame: number; position: number; display?: DisplayPose };
+type Props = { data: KinematicsDocument; frame: number; position: number; display?: DisplayPose; links?: KinematicsDocument["joints"] };
 type Pose = {
   points: Point[];
   parents: number[];
@@ -40,7 +40,9 @@ function metres(value: number) {
 
 const AXES = ["Along Target", "Across Target", "Up"];
 
-export function PairedView({ data, frame, position, display = linearPose(data, position) }: Props) {
+export function PairedView({
+  data, frame, position, display = linearPose(data, position), links = data.joints,
+}: Props) {
   const id = useId();
   const defaults = { data, joint: 0, angle: 0, pin: null as number | null };
   const [settings, set] = useState(defaults);
@@ -50,9 +52,9 @@ export function PairedView({ data, frame, position, display = linearPose(data, p
   const project = useMemo(() => orientation(data.up_axis, angle), [data.up_axis, angle]);
   const { locate, scale } = useMemo(() => fitPair(data.frames, project), [data, project]);
   const parents = useMemo(() => {
-    const names = new Map(data.joints.map(({ name }, index) => [name, index]));
-    return data.joints.map(({ parent }) => parent === null ? -1 : names.get(parent) ?? -1);
-  }, [data]);
+    const names = new Map(links.map(({ name }, index) => [name, index]));
+    return links.map(({ parent }) => parent === null ? -1 : names.get(parent) ?? -1);
+  }, [links]);
   const points = display.points.map(locate);
   const pinned = pin === null ? null : data.frames[pin].map(locate);
   const reference = pin === null ? null : project(data.frames[pin][joint]);

@@ -2,7 +2,7 @@
 
 The integration draft combines the camera views, paired projections,
 segment arcs, local reference comparison, marker preview, position sheet,
-trails and path planes. Try the following sequence
+trails, marker links, speed plots and path planes. Try the following sequence
 on a clip with at least one moving parent and child.
 
 1. In **Motion Capture**, open **Review Local 3D Clip**. On a small screen
@@ -35,6 +35,18 @@ on a clip with at least one moving parent and child.
    on a sufficiently long range. A short straight path may have no unique
    plane. Keep that result visible when evaluating a capture.
 
+## Change a Drawing Without Changing a Measurement
+
+1. Choose [Marker Speed](marker_speed.md), select a marker and go to the
+   fastest recorded interval. Pin the pose in Paired Views and mark it
+   on the position sheet.
+2. With [Marker Links](marker_links.md), connect two markers. Check the
+   paired drawings and marked card. The pin, frame, range and speed stay
+   put. The 3D orbit, fixed planes and saved sheet also use these links.
+3. Save the template, undo the connection and load it again. The original
+   skeleton still drives segment arcs. A visual link never constrains the
+   estimated motion. TRC markers without a parent keep linear interpolation.
+
 ## Reproducible Geometry Check
 
 The following synthetic clip contains a single unit link. It is a test
@@ -59,5 +71,7 @@ of geometry, unrelated to any player's performance.
 With a zero-degree target, pin frame 1 and focus on Tip. The face-on
 arc maintains the radius while the straight line cuts across it. At
 frame 2 the along-target change is −1 m and the upward change is +1 m.
+The recorded tip speed over this interval is 2√2 m/s (about 2.83 m/s).
+The estimate uses the chord between samples even during arc playback.
 Reduced motion skips estimated frames entirely. The paired grid keeps
 the recorded bounds, so a wide estimated arc can leave the visible area.

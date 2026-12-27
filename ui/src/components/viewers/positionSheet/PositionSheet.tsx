@@ -92,7 +92,7 @@ function Sheet({ data, frame, seek, marks, change }: Props & {
   );
 }
 
-export function PositionSheet({ data, frame, seek }: Props) {
+export function PositionSheet({ data, frame, seek, drawing = data }: Props & { drawing?: KinematicsDocument }) {
   const [open, toggle] = useState(false);
   const [record, update] = useState({ data, marks: new Map() as Marks });
   if (record.data !== data) update({ data, marks: new Map() });
@@ -102,7 +102,7 @@ export function PositionSheet({ data, frame, seek }: Props) {
         Position Sheet
       </Button>
       {open && record.data === data &&
-        <Sheet data={data} frame={frame} seek={seek} marks={record.marks}
+        <Sheet data={drawing} frame={frame} seek={seek} marks={record.marks}
           change={(marks) => update({ data, marks })} />}
     </div>
   );
