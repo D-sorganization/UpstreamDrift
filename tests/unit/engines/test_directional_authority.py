@@ -1,0 +1,111 @@
+"""Fixed-state analytic and independent optimization oracles for #17548."""
+
+from typing import Any
+
+import numpy as np
+import pytest
+from numpy.testing import assert_allclose
+from scipy.optimize import linprog
+
+from src.engines.common.directional_authority import Authority, directional_authority
+
+pytestmark = pytest.mark.unit
+
+
+def solve(**changes: Any) -> Authority:
+    # Two unit links, unit tip masses, joint angles (0, pi/2), M=[[3,1],[1,1]].
+    inputs: dict[str, Any] = dict(
+        jacobian=[[-1, -1], [1, 0], [0, 0]],
+        response=[[0.5, -0.5], [-0.5, 1.5]],
+        direction=[0, 1, 0],
+        bounds=[[-1, 4], [-3, 2]],
+        joints=("shoulder", "elbow"),
+        frame="world",
+        direction_frame="world",
+        units=("m", "N m"),
+    )
+    return directional_authority(**(inputs | changes))
+
+
+def test_signed_planar_authority_matches_linear_program() -> None:
+    result = solve()
+    assert_allclose(result.columns, [[0, -1], [0.5, -0.5], [0, 0]])
+    assert_allclose(result.leverage, [0.5, -0.5])
+    assert_allclose(result.alignment, [1, -1 / np.sqrt(5)])
+    assert_allclose(result.authority, [2, 1.5])
+    lp = linprog([-0.5, 0.5], bounds=[(-1, 4), (-3, 2)])
+    assert lp.success and result.support == -lp.fun == 3.5
+    assert result.rank == 2
+    assert result.condition == pytest.approx(np.linalg.cond(result.columns))
+    assert_allclose(
+        result.singular_values, np.linalg.svd(result.columns, compute_uv=False)
+    )
+
+
+def test_spatial_rotation_and_joint_basis_invariance() -> None:
+    rotation = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    matrix = np.diag([1, 2, 3])
+    kwargs = dict(joints=("hip",) * 3, bounds=[[-1, 1]] * 3)
+    a = solve(jacobian=matrix, response=np.eye(3), **kwargs)
+    b = solve(
+        jacobian=rotation @ matrix,
+        response=rotation,
+        direction=rotation[:, 1],
+        **kwargs,
+    )
+    assert_allclose(b.leverage, a.leverage @ rotation)
+    assert_allclose(b.block_spectra["hip"], [3, 2, 1])
+    assert_allclose(a.block_spectra["hip"], b.block_spectra["hip"])
+    assert a.rank == b.rank == 3 and a.condition == b.condition == 3
+
+
+def test_bounded_selection_and_effort_qp() -> None:
+    result = solve()
+    fit = result.select([1, 1, 0], tolerance=np.spacing(4.0), penalty=1)
+    assert fit.subset == ("shoulder", "elbow")
+    assert_allclose(result.columns @ fit.torque, [1, 1, 0])
+    assert fit.bounded["elbow"] == pytest.approx(np.sqrt(0.2))
+    # Independent normal equations when no bound is active.
+    g = result.columns
+    expected = np.linalg.solve(g.T @ g + np.diag([1 / 16, 1 / 9]), g.T @ [1, 1, 0])
+    assert_allclose(fit.effort_torque, expected)
+    far = result.select([0, 4, 0], tolerance=0, penalty=1)
+    assert far.free["shoulder"] == 0 and far.bounded["shoulder"] == 2
+    assert far.subset is None and far.torque is None
+    assert far.effort_torque[0] == 4
+    assert (far.rank, far.condition) == (result.rank, result.condition)
+
+
+def test_repeated_axes_count_as_one_joint_and_zero_columns_have_no_angle() -> None:
+    result = solve(
+        jacobian=np.diag([1, 1, 0]),
+        response=np.eye(3),
+        joints=("hip",) * 3,
+        bounds=[[-1, 1]] * 3,
+    )
+    assert result.rank == 2 and np.isinf(result.condition)
+    assert result.alignment[2] == 0
+    assert result.select([1, 1, 0], tolerance=0, penalty=1).subset == ("hip",)
+    assert result.select([0, 0, 0], tolerance=0, penalty=1).subset == ()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"direction": [1, 1, 0]},
+        {"direction_frame": "body"},
+        {"frame": ""},
+        {"units": ("mm", "N m")},
+        {"units": ("m", "N")},
+        {"response": [[1, 2]]},
+        {"response": [[1, 2], [0, np.nan]]},
+        {"jacobian": np.eye(2)},
+        {"joints": ("one",)},
+        {"direction": [0, np.inf, 0]},
+        {"bounds": [[1, -1], [-1, 1]]},
+        {"bounds": [[-1, 1]]},
+    ],
+)
+def test_invalid_samples_fail_closed(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        solve(**bad)
