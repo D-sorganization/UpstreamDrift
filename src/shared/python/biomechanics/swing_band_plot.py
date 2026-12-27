@@ -67,32 +67,11 @@ def _decorate(plot: Any) -> None:
     plot.toolbar.logo = None
 
 
-def _charts(band: SwingBand) -> tuple[Any, Any]:
-    """Link the source-unit plot to a contribution strip without a live server."""
-    from bokeh.models import ColumnDataSource, HoverTool, Range1d, SingleIntervalTicker
-    from bokeh.models.annotations.geometry import Span
-    from bokeh.plotting import figure
-
-    xs, ys = band_patches(band)
-    gaps = _breaks(band.time_ms)
+def _draw_series(plot: Any, band: SwingBand) -> None:
+    """Draw quartiles and both traces without bridging unsupported samples."""
     t = band.time_ms
-    x_range = Range1d(float(t[0]), float(t[-1]))
-    x_range.update(bounds=(float(t[0]), float(t[-1])))
-
-    def panel(**settings: Any) -> figure:
-        """Apply shared sizing and horizontal navigation to Bokeh's dynamic options."""
-        chart = figure(sizing_mode="stretch_width", x_range=x_range, **settings)
-        _decorate(chart)
-        return chart
-
-    unit = "Unitless" if band.unit == "1" else band.unit
-    plot = panel(
-        height=345,
-        active_scroll=None,
-        toolbar_location="above",
-        tools="xpan,xwheel_zoom,xbox_zoom,reset,save",
-        y_axis_label=unit,
-    )
+    xs, ys = band_patches(band)
+    gaps = _breaks(t)
     plot.patches(
         xs,
         ys,
@@ -122,14 +101,14 @@ def _charts(band: SwingBand) -> tuple[Any, Any]:
     plot.legend.glyph_width = 14
     plot.legend[0].update(padding=3)
     plot.add_layout(plot.legend[0], "above")
-    counts = panel(
-        height=145,
-        y_range=(0, band.size + 0.5),
-        toolbar_location=None,
-        tools="",
-        x_axis_label="Milliseconds From Event",
-        y_axis_label="Swings",
-    )
+
+
+def _link_coverage(plot: Any, counts: Any, band: SwingBand) -> None:
+    """Share inspection regions and tooltips with the contributing-swing bars."""
+    from bokeh.models import ColumnDataSource, HoverTool, SingleIntervalTicker
+    from bokeh.models.annotations.geometry import Span
+
+    t = band.time_ms
     counts.yaxis.ticker = SingleIntervalTicker(interval=max(1, np.ceil(band.size / 6)))
     left, right = _regions(t)
     source = ColumnDataSource(
@@ -185,6 +164,41 @@ def _charts(band: SwingBand) -> tuple[Any, Any]:
     ]
     for chart, glyph in ((plot, points), (counts, bars)):
         chart.add_tools(HoverTool(renderers=[glyph], tooltips=tips, mode="vline"))
+
+
+def _charts(band: SwingBand) -> tuple[Any, Any]:
+    """Link the source-unit plot to a contribution strip without a live server."""
+    from bokeh.models import Range1d
+    from bokeh.plotting import figure
+
+    t = band.time_ms
+    x_range = Range1d(float(t[0]), float(t[-1]))
+    x_range.update(bounds=(float(t[0]), float(t[-1])))
+
+    def panel(**settings: Any) -> figure:
+        """Apply shared sizing and horizontal navigation to Bokeh's dynamic options."""
+        chart = figure(sizing_mode="stretch_width", x_range=x_range, **settings)
+        _decorate(chart)
+        return chart
+
+    unit = "Unitless" if band.unit == "1" else band.unit
+    plot = panel(
+        height=345,
+        active_scroll=None,
+        toolbar_location="above",
+        tools="xpan,xwheel_zoom,xbox_zoom,reset,save",
+        y_axis_label=unit,
+    )
+    counts = panel(
+        height=145,
+        y_range=(0, band.size + 0.5),
+        toolbar_location=None,
+        tools="",
+        x_axis_label="Milliseconds From Event",
+        y_axis_label="Swings",
+    )
+    _draw_series(plot, band)
+    _link_coverage(plot, counts, band)
     return plot, counts
 
 
