@@ -133,6 +133,7 @@ async def _run_stdio_checks(template: dict[str, Any], repo_root: Path) -> list[s
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the agent API stdio conformance checks against a checkout."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--template",
