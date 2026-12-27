@@ -1,40 +1,51 @@
-# Import path setup is handled by pyproject.toml and conftest.py
+"""Pipeline ownership and decoder behavior without loading optional detectors."""
+
+from __future__ import annotations
+
 import sys
 from collections.abc import Generator
+from importlib import import_module
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
 
+from src.shared.python.pose_estimation.interface import PoseEstimationResult
+
+if TYPE_CHECKING:
+    from src.shared.python.gui_pkg.video_pose_pipeline import VideoPosePipeline
+
 pytestmark = pytest.mark.unit
 
-# The registry imports the real estimator lazily. Patch the local factory
-# and output boundary instead of loading a native task during unit tests.
-with patch.dict(sys.modules, {"cv2": MagicMock()}):
-    from src.shared.python.gui_pkg import video_pose_pipeline as video_module
-    from src.shared.python.gui_pkg.video_pose_pipeline import (
-        VideoPosePipeline,
-        VideoProcessingConfig,
-        VideoProcessingResult,
-    )
-    from src.shared.python.pose_estimation.interface import PoseEstimationResult
+
+@pytest.fixture(scope="module")
+def video_module() -> ModuleType:
+    """Limit the optional OpenCV stub to importing the module under test."""
+    with patch.dict(sys.modules, {"cv2": MagicMock()}):
+        return import_module("src.shared.python.gui_pkg.video_pose_pipeline")
 
 
 @pytest.fixture
-def mock_cv2() -> Generator[MagicMock, None, None]:
+def mock_cv2(video_module: ModuleType) -> Generator[MagicMock, None, None]:
     with patch.object(video_module, "cv2") as decoder:
         yield decoder
 
 
 @pytest.fixture
-def pipeline(mock_cv2) -> Generator[VideoPosePipeline, None, None]:
-    config = VideoProcessingConfig(estimator_type="mediapipe", min_confidence=0.5)
+def pipeline(
+    mock_cv2, video_module: ModuleType
+) -> Generator[VideoPosePipeline, None, None]:
+    config = video_module.VideoProcessingConfig(
+        estimator_type="mediapipe", min_confidence=0.5
+    )
     with (
         patch.object(video_module, "create_estimator"),
         patch.object(video_module, "OutputManager"),
     ):
-        instance = VideoPosePipeline(config)
+        instance = video_module.VideoPosePipeline(config)
         try:
             yield instance
         finally:
@@ -73,7 +84,7 @@ def test_process_video_file_not_found(pipeline) -> None:
         pipeline.process_video(Path("non_existent.mp4"))
 
 
-def test_process_video_success(pipeline, mock_cv2) -> None:
+def test_process_video_success(pipeline, mock_cv2, video_module: ModuleType) -> None:
     """Test successful video processing."""
     video_path = Path("test_video.mp4")
 
@@ -111,7 +122,7 @@ def test_process_video_success(pipeline, mock_cv2) -> None:
         # Run processing
         result = pipeline.process_video(video_path)
 
-        assert isinstance(result, VideoProcessingResult)
+        assert isinstance(result, video_module.VideoProcessingResult)
         assert result.total_frames == 10
         assert result.processed_frames == 1
         assert result.average_confidence == 0.9
