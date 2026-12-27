@@ -18,6 +18,8 @@ import {
 import { launcherFetch } from '../api/launcherFetch';
 
 
+import { TempoControl } from '@/components/video/tempo/TempoControl';
+
 /** Video analysis result from the API. See issue #1206 */
 export interface VideoAnalysisResult {
   filename: string;
@@ -421,6 +423,12 @@ export function VideoAnalyzerPage() {
           )}
         </div>
 
+
+        {videoUrl && (
+          <div className="border-b border-token-border p-4">
+            <TempoControl source={videoUrl} player={videoRef} />
+          </div>
+        )}
 
         {/* Analyze Button */}
         <div className="p-4 border-b border-gray-700">
