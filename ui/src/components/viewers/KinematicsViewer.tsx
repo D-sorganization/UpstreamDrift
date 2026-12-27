@@ -10,6 +10,9 @@ import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
 import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
 import { DIRECTIONS } from "./playback";
 import { TimeRuler } from "./timeRuler/TimeRuler";
+import { MarkerStyling } from "./MarkerStyling";
+import type { Appearance } from "../visualization/markerStyle";
+import { useMarkerStyling } from "./useMarkerStyling";
 import { useFrameReview } from "./useFrameReview";
 import { PathPlane } from "./pathPlane/Panel";
 import { useDisplayPose, type DisplayPose } from "./useDisplayPose";
@@ -53,11 +56,12 @@ const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 
 type View = { data: KinematicsDocument; frame: number };
 
-function Scene({ data, frame, position, display, links, ribbon }: View & {
+function Scene({ data, frame, position, display, links, look, ribbon }: View & {
   position: number;
   display: DisplayPose;
   links: KinematicsDocument["joints"];
   ribbon?: Ribbon;
+  look: Appearance;
 }) {
   const { points } = display;
   const place = useMemo(() => fitToScene(data), [data]);
@@ -80,7 +84,7 @@ function Scene({ data, frame, position, display, links, ribbon }: View & {
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
           <OrbitReady value={setOrbit}>
-            <MocapSkeleton3D joints={joints} sweep={sweep} />
+            <MocapSkeleton3D joints={joints} sweep={sweep} look={look} />
           </OrbitReady>
         </Suspense>
       </ErrorBoundary>
@@ -259,6 +263,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const view = { data, frame, position, display };
   const measured = { data, frame, start, end, seek: review.seek };
   const tools = useRibbon(data, start, frame);
+  const { look, panel, focus, toggleGrid } = useMarkerStyling(data, links, tools.options.open);
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
@@ -271,7 +276,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       change={(settings) => setPose({ data, settings })}
       seek={(index) => setView({ data, frame: index })}
     >
-      <Scene {...view} links={links} ribbon={tools.ribbon} />
+      <Scene {...view} look={look} links={links} ribbon={tools.ribbon} />
     </PosePane>,
     <Joints key={1} {...view} />,
   ];
@@ -311,7 +316,8 @@ function Motion({ data }: { data: KinematicsDocument }) {
       <EventComparison data={data} frame={frame} />
       <PositionSheet drawing={drawing} data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
       {last >= 2 && <PathPlane {...measured} />}
-      <RibbonTools {...tools} />
+      <RibbonTools {...tools} focus={focus} grid={look.grid} toggleGrid={toggleGrid} />
+      <MarkerStyling {...panel} />
     </section>
   );
 }

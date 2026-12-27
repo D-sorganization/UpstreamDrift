@@ -691,3 +691,31 @@ it("keeps the swing ribbon on recorded frames, honors loops and clears on replac
   rerender(<KinematicsViewer document={{ ...CLIP, frame_rate_hz: 20 }} />);
   expect(screen.queryByLabelText("First Marker")).toBeNull();
 });
+
+it("retains marker styling across seeks and resets it for a replacement recording", async () => {
+  const { rerender } = await show();
+  press("Marker Styling");
+  const select = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  select("Marker Size", "0.4");
+  select("Link Weight", "4");
+  select("Focus Marker", "Head");
+  toggle("Floor and Axes");
+  expect(screen.getByText("Connected to Hip")).toBeVisible();
+  slide(2);
+  expectFrame(2);
+  press("Marker Styling");
+  expect(screen.queryByLabelText("Focus Marker")).toBeNull();
+  press("Marker Styling");
+  expect(screen.getByLabelText("Focus Marker")).toHaveValue("Head");
+  expect(screen.getByLabelText("Marker Size")).toHaveValue("0.4");
+  press("Reset Styling");
+  expect(screen.getByRole("checkbox", { name: "Floor and Axes" })).toBeChecked();
+  expect(screen.getByLabelText("Marker Size")).toHaveValue("1");
+  expect(screen.getByLabelText("Link Weight")).toHaveValue("2");
+  expect(screen.getByLabelText("Focus Marker")).toHaveValue("");
+  select("Focus Marker", "Hip");
+  rerender(<KinematicsViewer document={{ ...CLIP, frame_rate_hz: 20 }} />);
+  press("Marker Styling");
+  expect(screen.getByLabelText("Focus Marker")).toHaveValue("");
+});
