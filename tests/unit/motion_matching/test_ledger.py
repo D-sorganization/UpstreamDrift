@@ -189,6 +189,10 @@ def test_non_swing_receipt_schemas_are_not_indexed(tmp_path: Path) -> None:
         json.dumps({"schema_version": "simscape-appearance-receipt/v1"}),
         encoding="utf-8",
     )
+    (evidence / "appearance_render_receipt.json").write_text(
+        json.dumps({"schema_version": "simscape-appearance-render-receipt/v1"}),
+        encoding="utf-8",
+    )
     (evidence / "weird_receipt.json").write_text(
         json.dumps({"arbitrary_key": "some_value"}), encoding="utf-8"
     )

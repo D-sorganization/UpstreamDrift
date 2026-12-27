@@ -13,9 +13,12 @@ Fixes #1142
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import logging
 from typing import Any
 
+import anyio.to_thread
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
@@ -105,6 +108,8 @@ class SurfaceMaterialResponse(BaseModel):
 # ──────────────────────────────────────────────────────────────
 
 _terrain_state: dict[str, Terrain | None] = {"active": None}
+# One build at a time: the largest terrain needs about half a gigabyte.
+_load_lock = asyncio.Lock()
 
 
 def _get_active_terrain() -> Terrain:
@@ -166,20 +171,22 @@ async def load_environment(request: CreateEnvironmentRequest) -> dict[str, Any]:
     width = request.width or preset_info["width"]
     length = request.length or preset_info["length"]
 
-    _terrain_state["active"] = build_environment_preset(
+    build = functools.partial(
+        build_environment_preset,
         preset_name,
         width=width,
         length=length,
         slope=request.slope_angle_deg,
         direction=request.slope_direction_deg,
     )
-
-    terrain = _terrain_state["active"]
+    async with _load_lock:
+        terrain = await anyio.to_thread.run_sync(build)
+        _terrain_state["active"] = terrain
     logger.info("Loaded environment preset: %s (%gx%g m)", preset_name, width, length)
 
     return {
         "success": True,
-        "name": terrain.name,  # type: ignore[union-attr]
+        "name": terrain.name,
         "width_m": width,
         "length_m": length,
         "terrain_types": preset_info["terrain_types"],

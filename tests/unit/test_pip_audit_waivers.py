@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from datetime import date
 from pathlib import Path
@@ -177,8 +178,6 @@ def test_main_emits_stale_waivers_to_stderr(tmp_path, monkeypatch, capsys):
 
 
 def _write_manifest(tmp_path: Path, waivers: list[dict[str, object]]) -> Path:
-    import json
-
     waiver_file = tmp_path / "waivers.json"
     waiver_file.write_text(
         json.dumps({"schema_version": 1, "waivers": waivers}),
@@ -495,3 +494,137 @@ def test_main_fails_loudly_on_contract_error_without_emitting_flags(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert expected_field in captured.err
+
+
+_ADVISORY = "CVE-2024-0001"
+
+
+def _finding(
+    name: str = "my-pkg",
+    version: object = "1.0",
+    advisory: str = _ADVISORY,
+    aliases: object = (),
+) -> dict[str, object]:
+    row: dict[str, object] = {
+        "name": name,
+        "vulns": [{"id": advisory, "aliases": aliases}],
+    }
+    if version is not None:
+        row["version"] = version
+    return row
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("rows", "allowed"),
+    [
+        pytest.param(None, False, id="no-report"),
+        pytest.param([_finding("my.pkg")], True, id="exact-canonical"),
+        pytest.param(
+            [_finding(), _finding("other", "1.1", "GHSA-demo")], True, id="unrelated"
+        ),
+        pytest.param(
+            [_finding(), _finding("other", "1.1", "GHSA-demo", [_ADVISORY])],
+            False,
+            id="shared-alias",
+        ),
+        pytest.param([_finding(version="1.1")], False, id="wrong-version"),
+        pytest.param([_finding(version=None)], False, id="missing-version"),
+        pytest.param([_finding(version=1.0)], False, id="non-string-version"),
+        pytest.param([_finding(), _finding(version="1.1")], False, id="mixed"),
+        pytest.param([_finding("other"), _finding()], False, id="shared-id"),
+        pytest.param([_finding(), _finding(" ")], False, id="unknown-package"),
+        pytest.param([_finding(aliases=_ADVISORY)], False, id="malformed-aliases"),
+    ],
+)
+def test_versioned_cli_flag_requires_exact_coverage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    rows: list[dict[str, object]] | None,
+    allowed: bool,
+) -> None:
+    module = _load_script_module("check_pip_audit_waivers")
+    entry = _valid_entry(package="My_Pkg", package_version="1.0", vuln=_ADVISORY)
+    manifest = _write_manifest(tmp_path, [entry])
+    args = ["check", "--waiver-file", str(manifest), "--today", "2026-12-25"]
+    if rows is not None:
+        report = tmp_path / "report.json"
+        report.write_text(json.dumps({"dependencies": rows}), encoding="utf-8")
+        args.extend(["--audit-report", str(report)])
+    monkeypatch.setattr(sys, "argv", args)
+
+    result = module.main()
+    captured = capsys.readouterr()
+    if allowed:
+        assert (result, captured.out) == (0, f"--ignore-vuln\n{_ADVISORY}\n")
+    else:
+        assert (result, captured.out) == (1, "")
+        assert "version" in captured.err
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("version_fields", "diagnostic"),
+    [
+        ('"package_version": null', "package_version"),
+        ('"package_version": "2.0", "package_version": "1.0"', "duplicate"),
+    ],
+)
+def test_cli_refuses_ambiguous_version_declaration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    version_fields: str,
+    diagnostic: str,
+) -> None:
+    module = _load_script_module("check_pip_audit_waivers")
+    entry = json.dumps(_valid_entry(package="my-pkg", vuln=_ADVISORY))
+    manifest = tmp_path / "waivers.json"
+    # Write raw JSON so duplicate fields survive until the real decoder.
+    manifest.write_text(
+        '{"schema_version": 1, "waivers": ['
+        + entry[:-1]
+        + ", "
+        + version_fields
+        + "}]}",
+        encoding="utf-8",
+    )
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({"dependencies": [_finding()]}), encoding="utf-8")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "check",
+            "--waiver-file",
+            str(manifest),
+            "--audit-report",
+            str(report),
+            "--today",
+            "2026-12-25",
+        ],
+    )
+
+    result = module.main()
+    captured = capsys.readouterr()
+    assert (result, captured.out) == (1, "")
+    assert diagnostic in captured.err
+
+
+@pytest.mark.unit
+def test_audit_readers_reject_duplicate_report_keys(tmp_path: Path) -> None:
+    from scripts.ci import check_pip_audit_severity, check_pip_audit_waivers
+
+    report = tmp_path / "report.json"
+    report.write_text(
+        r'{"dependencies":[{"name":"my-pkg","version":"2.0","versi\u006fn":"1.0",'
+        r'"vulns":[{"id":"CVE-2024-0001"}]}]}',
+        encoding="utf-8",
+    )
+    for reader in (
+        check_pip_audit_waivers.load_reported_vulns,
+        check_pip_audit_severity.load_advisories,
+    ):
+        with pytest.raises(ValueError, match="duplicate.*version"):
+            reader(report)
