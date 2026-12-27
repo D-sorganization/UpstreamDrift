@@ -81,7 +81,7 @@ def _optional_float(value: object) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
-def _json_coordinates(values: np.ndarray) -> list[float | None]:
+def _json_coordinates(values: np.ndarray[Any, Any]) -> list[float | None]:
     """Return coordinates for strict JSON, with ``None`` for a lost component."""
     return [_optional_float(float(v)) for v in values]
 
