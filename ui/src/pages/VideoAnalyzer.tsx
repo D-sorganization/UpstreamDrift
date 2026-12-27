@@ -10,6 +10,8 @@ import { KeypointOverlay } from '@/components/visualization/KeypointOverlay';
  *
  * See issue #1206
  */
+import { Button as PositionButton } from '@/components/ui/Button';
+import { PositionStudio } from '@/components/video/positions/PositionStudio';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { apiFetchForm } from '@/api/fetch';
@@ -154,6 +156,7 @@ export function VideoAnalyzerPage() {
     height: 480,
   });
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [positionsOpen, setPositionsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Handle video metadata loading (resolves actual video resolution)
@@ -363,6 +366,12 @@ export function VideoAnalyzerPage() {
 
         {/* Analysis Settings */}
         <div className="p-4 border-b border-gray-700 space-y-3">
+          {videoUrl && (
+            <PositionButton size="sm" variant="secondary" aria-haspopup="dialog" className="w-full"
+              onClick={() => setPositionsOpen(true)}>
+              Compare positions
+            </PositionButton>
+          )}
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
             Settings
           </h3>
@@ -663,6 +672,16 @@ export function VideoAnalyzerPage() {
       : undefined;
 
   return (
+    <>
+      {videoUrl && (
+        <PositionStudio
+          key={videoUrl}
+          open={positionsOpen}
+          source={videoUrl}
+          player={videoRef}
+          close={() => setPositionsOpen(false)}
+        />
+      )}
     <ToolShell
       workspaceId="capture_analyze"
       toolId="video_analyzer"
@@ -686,5 +705,6 @@ export function VideoAnalyzerPage() {
         <VideoReviewDialog primary={videoUrl} close={() => setReviewing(false)} />
       )}
     </ToolShell>
+    </>
   );
 }
