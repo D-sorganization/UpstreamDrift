@@ -54,7 +54,8 @@ export interface MatchedSwingLedgerParams {
 export interface CandidatePreviewFrame {
   id: string;
   frame_index: number;
-  target_markers?: Array<{ name: string; position: number[]; valid: boolean }>;
+  /** A lost coordinate arrives as null, with the marker invalid. */
+  target_markers?: Array<{ name: string; position: Array<number | null>; valid: boolean }>;
   frame_count: number;
   joints: Array<{
     name: string;

@@ -11,8 +11,9 @@ When a target is present, **3D Fit Error** appears below the preview.
    If loading fails, the last displayed frame retains its own number.
 2. Check **Paired**. The denominator counts model markers. A pair requires
    exactly one marker of the same name on each side, a valid target and
-   finite XYZ coordinates. Missing targets can change the set of markers
-   between frames.
+   finite XYZ coordinates. A marker lost in the recording counts as
+   unpaired even when the file marks it valid. Missing targets can change
+   the set of markers between frames.
 3. Select **XY**, **XZ** or **YZ** to inspect two axes. A circle represents
    the target and a square the model. The dashed ring follows the focus
    marker. Each plane uses equal horizontal and vertical scale. Check the

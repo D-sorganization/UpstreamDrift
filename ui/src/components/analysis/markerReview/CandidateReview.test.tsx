@@ -121,3 +121,16 @@ it('keeps invalid model coordinates away from the graphics engine', async () => 
   expect(await screen.findByRole('alert')).toHaveTextContent('Frame unavailable');
   expect(screen.queryByText('Existing 3D Scene')).toBeNull();
 });
+
+it('previews a frame with a lost target and leaves that marker out of the fit', async () => {
+  const frame = example();
+  frame.target_markers = frame.target_markers?.map((t) =>
+    t.name === 'Ball' ? { ...t, position: [null, null, null], valid: false } : t,
+  );
+  get.mockResolvedValue(frame);
+  render(<CandidateReview runId="one" />);
+  expect(await screen.findByText('Existing 3D Scene')).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('2 / 3 Paired')).toBeVisible();
+  expect(screen.getByText('9.19 mm')).toBeVisible();
+});

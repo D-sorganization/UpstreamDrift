@@ -81,6 +81,11 @@ def _optional_float(value: object) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
+def _json_coordinates(values: np.ndarray) -> list[float | None]:
+    """Return coordinates for strict JSON, with ``None`` for a lost component."""
+    return [_optional_float(float(v)) for v in values]
+
+
 @dataclass(frozen=True)
 class PhysicalGate:
     """A single physical acceptance gate evaluated for a run (desktop parity,
@@ -451,7 +456,11 @@ class MatchedSwingsService:
     def candidate_preview_frame(
         self, run_id: str, frame_index: int = 0
     ) -> dict[str, Any]:
-        """Return complete preview data for a frame: model joints, observed dots, and residuals."""
+        """Return complete preview data for a frame: model joints, observed dots, and residuals.
+
+        A non-finite coordinate becomes ``None`` and marks its pair invalid, so
+        a marker lost in the recording never enters the RMS.
+        """
         row = self.get_row(run_id)
         npz_path = self.resolve_artifact_path(run_id, "candidate")
         with np.load(npz_path, allow_pickle=False) as data:
@@ -502,7 +511,7 @@ class MatchedSwingsService:
                 joints.append(
                     {
                         "name": name,
-                        "position": [float(m_pos[0]), float(m_pos[1]), float(m_pos[2])],
+                        "position": _json_coordinates(m_pos),
                         "confidence": 1.0,
                         "parent": None,
                     }
@@ -510,25 +519,21 @@ class MatchedSwingsService:
 
                 if target_markers is not None and frame_index < len(target_markers):
                     t_pos = target_markers[frame_index, idx]
-                    is_valid = bool(vm_frame[idx])
+                    diff = m_pos - t_pos
+                    mag = float(np.linalg.norm(diff))
+                    is_valid = bool(vm_frame[idx]) and math.isfinite(mag)
                     targets.append(
                         {
                             "name": name,
-                            "position": [
-                                float(t_pos[0]),
-                                float(t_pos[1]),
-                                float(t_pos[2]),
-                            ],
+                            "position": _json_coordinates(t_pos),
                             "valid": is_valid,
                         }
                     )
-                    diff = m_pos - t_pos
-                    mag = float(np.linalg.norm(diff))
                     residuals.append(
                         {
                             "name": name,
-                            "vector": [float(diff[0]), float(diff[1]), float(diff[2])],
-                            "magnitude_m": mag,
+                            "vector": _json_coordinates(diff),
+                            "magnitude_m": _optional_float(mag),
                             "valid": is_valid,
                         }
                     )
