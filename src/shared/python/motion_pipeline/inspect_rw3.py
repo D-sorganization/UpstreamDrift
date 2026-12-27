@@ -14,6 +14,7 @@ import re
 import struct
 import sys
 from collections.abc import Sequence
+from io import BytesIO
 from pathlib import Path
 from typing import Final, Literal
 
@@ -33,6 +34,7 @@ _UNIT_MAP: Final[dict[str, Literal["meters", "centimeters", "millimeters"]]] = {
     "meter": "meters",
     "meters": "meters",
     "cm": "centimeters",
+    "cms": "centimeters",
     "centimeter": "centimeters",
     "centimeters": "centimeters",
     "mm": "millimeters",
@@ -74,6 +76,143 @@ class RW3StructuralManifest(BaseModel):
     synthetic_fixture: bool = False
 
 
+class RW3TableManifest(RW3StructuralManifest):
+    """Aggregate diagnostics for one sectioned recording, without raw labels or rows."""
+
+    declared_samples: int | None = Field(ge=0)
+    declared_items: int | None = Field(gt=0)
+    declared_subitems: int | None = Field(gt=0)
+    event_channels: int | None = Field(ge=0)
+    observed_columns: int | None = Field(gt=0)
+    observed_rows: int | None = Field(ge=0)
+    malformed_rows: int | None = Field(ge=0)
+    sample_count_delta: int | None
+    column_count_delta: int | None
+
+
+_DATA_SECTION = re.compile(rb"^[ \t]*\[data\][ \t]*\r?$", re.MULTILINE | re.IGNORECASE)
+_TABLE_KEYS = frozenset(
+    {
+        b"[sample rate]",
+        b"[units]",
+        b"[samples]",
+        b"[items]",
+        b"[subitems]",
+        b"[event channels]",
+    }
+)
+
+
+def _table_fields(header: bytes) -> dict[bytes, bytes]:
+    """Keep only short, unambiguous values immediately following allowed keys."""
+    fields: dict[bytes, bytes] = {}
+    pending: bytes | None = None
+    for line in header.removeprefix(b"\xef\xbb\xbf").splitlines():
+        value = line.strip()
+        if value.startswith(b"[") and value.endswith(b"]"):
+            key = value.lower()
+            pending = key if key in _TABLE_KEYS and key not in fields else None
+            if key in _TABLE_KEYS:
+                fields[key] = b""
+        elif pending is not None:
+            if len(value) <= 32:
+                fields[pending] = value
+            pending = None
+    return fields
+
+
+def _declared(fields: dict[bytes, bytes], key: bytes) -> int | None:
+    """Reject signs, fractions, non-ASCII digits and implausibly long integers."""
+    value = fields.get(key, b"")
+    return int(value) if value.isdigit() and len(value) <= 10 else None
+
+
+def _numeric_row(line: bytes, width: int) -> bool:
+    """Require a finite scalar in every tab-delimited cell, including the last."""
+    cells = line.split(b"\t")
+    if len(cells) != width:
+        return False
+    try:
+        return all(b"_" not in cell and math.isfinite(float(cell)) for cell in cells)
+    except ValueError:
+        return False
+
+
+def _is_numeric_label(label: bytes) -> bool:
+    """Reject a possible first data row, even if it contains non-finite cells."""
+    try:
+        float(label)
+    except ValueError:
+        return False
+    return True
+
+
+def _table_counts(raw: bytes, start: int) -> tuple[int | None, int | None, int | None]:
+    """Count columns, nonblank records and malformed rows in a unique data block."""
+    if _DATA_SECTION.search(raw, start):
+        return None, None, None
+    stream = BytesIO(raw)
+    stream.seek(start)
+    lines = (line.rstrip(b"\r\n") for line in stream if line.strip(b" \r\n"))
+    # Some exports include a terminal tab on the names row only.
+    names = next(lines, b"").removesuffix(b"\t").split(b"\t")
+    labels = {name.strip().lower() for name in names}
+    if (
+        b"" in labels
+        or len(labels) != len(names)
+        or any(_is_numeric_label(label) for label in labels)
+    ):
+        return None, None, None
+    observed = bad = 0
+    for line in lines:
+        if line.strip().startswith(b"[") and line.strip().endswith(b"]"):
+            break
+        observed += 1
+        if not _numeric_row(line, len(names)):
+            bad += 1
+    return len(names), observed, bad
+
+
+def _inspect_table(raw: bytes, digest: str) -> RW3TableManifest | None:
+    """Separate declarations from observations. A disagreement is never auto-corrected."""
+    marker = _DATA_SECTION.search(raw)
+    if marker is None:
+        return None
+    fields = _table_fields(raw[: marker.start()])
+    if not fields:
+        return None
+    samples = _declared(fields, b"[samples]")
+    items = _declared(fields, b"[items]") or None
+    subitems = _declared(fields, b"[subitems]") or None
+    rate = fields.get(b"[sample rate]", b"")
+    hz = float(rate) if re.fullmatch(rb"[0-9]+(?:\.[0-9]+)?", rate) else None
+    units = fields.get(b"[units]", b"").decode("ascii", errors="replace").lower()
+    width, observed, bad = _table_counts(raw, marker.end())
+    column_delta = width - items * subitems if width and items and subitems else None
+    sample_delta = (
+        observed - samples if observed is not None and samples is not None else None
+    )
+    trusted = column_delta == 0 and sample_delta == 0 and bad == 0 and bool(observed)
+    return RW3TableManifest(
+        framing="ascii",
+        file_size_bytes=len(raw),
+        sha256=digest,
+        rate_hz_hint=hz or None,
+        units_hint=_UNIT_MAP.get(units),
+        declared_samples=samples,
+        declared_items=items,
+        declared_subitems=subitems,
+        event_channels=_declared(fields, b"[event channels]"),
+        observed_columns=width,
+        observed_rows=observed,
+        malformed_rows=bad,
+        sample_count_delta=sample_delta,
+        column_count_delta=column_delta,
+        frame_count_hint=observed if trusted else None,
+        channel_count_hint=width if column_delta == 0 else None,
+    )
+
+
 def _is_likely_ascii(head: bytes) -> bool:
     if not head or b"\x00" in head:
         return False
@@ -109,6 +248,9 @@ def _inspect_synthetic_binary(raw: bytes, digest: str) -> RW3StructuralManifest:
 
 def _inspect_ascii(raw: bytes, digest: str) -> RW3StructuralManifest:
     """Extract zero-PII structural hints from an ASCII ``.rw3`` payload."""
+    table = _inspect_table(raw, digest)
+    if table is not None:
+        return table
     text = raw[:_SNIFF_BYTES].decode("utf-8", errors="ignore")
     rate_match = _RATE_RE.search(text)
     units_match = _UNITS_RE.search(text)

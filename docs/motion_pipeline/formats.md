@@ -31,6 +31,36 @@
 
 ## Source-Specific Quirks
 
+### RW3 Structural Inspection
+
+Run `python3 -m src.shared.python.motion_pipeline.inspect_rw3 recording.rw3`
+locally. Inspection is read-only. The adapter still rejects ingestion.
+Do not publish a source file or its identifying metadata. The manifest
+includes a file digest and size. Treat those as potentially linkable.
+
+For a sectioned text export, the inspector accepts numeric declarations
+immediately below bracketed headings and a tab-separated table under
+`[Data]`. Inspect the JSON before deciding whether two recordings can
+be compared.
+
+- `rate_hz_hint` and `units_hint` come from the declared sample rate and
+  units. The centimetre spelling `cms` is recognized. Coordinate frames,
+  handedness and contact events remain unverified.
+- `column_count_delta` is the observed number of labelled columns minus
+  items times subitems. A disagreement suppresses the channel count hint.
+- `sample_count_delta` is the number of nonblank data rows minus the
+  declared sample count. A value of +1 can indicate a count convention
+  or an extra record. Keep the source intact until that is resolved.
+- `malformed_rows` counts records with missing, extra or non-finite cells.
+  A frame count hint requires a nonempty table with both deltas zero and
+  no malformed rows. Missing or ambiguous fields remain null. Null does
+  not mean zero.
+
+The extra diagnostic fields appear only on sectioned manifests. No item
+names, notes, dates or numeric trajectories are included. Passing these
+checks establishes table shape only. It cannot validate a sensor mounting,
+rotation convention or professional reference match.
+
 ### Theia
 
 - **World Axis**: Y-up, Z-forward (differs from MuJoCo's Z-up)
