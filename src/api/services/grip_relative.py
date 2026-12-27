@@ -6,6 +6,7 @@ from dataclasses import asdict
 from typing import Any
 
 import numpy as np
+from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.shared.python.motion_matching.cluster_motion import compare_clusters
@@ -26,7 +27,7 @@ class GripRelativeRequest(BaseModel):
     reference: int | None = Field(default=None, ge=0, lt=_MAX_FRAMES)
 
 
-def _read_sites(frame: dict[str, Any], points: np.ndarray) -> None:
+def _read_sites(frame: dict[str, Any], points: NDArray[np.float64]) -> None:
     """Copy measured triad sites in canonical order. Keep occlusions as NaN."""
     lookup = {}
     for joint in frame["joints"]:
