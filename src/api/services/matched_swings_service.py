@@ -24,8 +24,8 @@ from src.shared.python.motion_matching.ledger import (
 )
 from src.shared.python.motion_matching.ledger_schema import Ledger, LedgerRow
 from src.tools.matched_swing_browser.gif_frames import (
+    GifReplay,
     gif_frame_info,
-    gif_frame_png,
 )
 from src.tools.matched_swing_browser.model import (
     MatchedSwingBrowserModel,
@@ -153,6 +153,7 @@ class MatchedSwingsService:
         if not self._ledger_path.is_absolute():
             self._ledger_path = (self._repo_root / self._ledger_path).resolve()
         self._browser = MatchedSwingBrowserModel(self._repo_root)
+        self._gif_replay = GifReplay()
 
     @property
     def repo_root(self) -> Path:
@@ -399,7 +400,7 @@ class MatchedSwingsService:
             IndexError: ``index`` is out of range for the GIF.
         """
         gif_path = self.resolve_artifact_path(run_id, "gif")
-        return gif_frame_png(gif_path, index)
+        return self._gif_replay.frame_png(gif_path, index)
 
     @precondition(
         lambda self, run_id, frame_index: isinstance(run_id, str) and frame_index >= 0
