@@ -2,8 +2,9 @@
 
 Open **Motion Capture → Review Local 3D Clip** or a 3D kinematics result.
 Choose **Compare Local Swing** below the transport and select a second
-`kinematics-3d/1` JSON clip. The browser reads it locally. Closing comparison
-or replacing either recording clears the comparison selections.
+`kinematics-3d/1` JSON clip. The browser reads it locally and shows its file
+name above the landmarks. Closing comparison or replacing either recording
+clears the comparison selections.
 
 ## Align a Pair
 
