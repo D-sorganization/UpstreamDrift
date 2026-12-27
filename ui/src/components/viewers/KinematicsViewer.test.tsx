@@ -214,3 +214,17 @@ it("labels estimated poses separately from exact frames and exposes interval dur
   press("Pause");
   expectFrame(1);
 });
+
+it("links plane inspection to the existing playback range and pauses on seek", () => {
+  matchMedia();
+  const points = [[1,1,0.1],[1,-1,-0.1],[-1,-1,0.1],[-1,1,-0.1]];
+  render(<KinematicsViewer document={{ ...CLIP, joints: [HIP], frames: points.map(p => [p]), up_axis: "z" }} />);
+  fireEvent.click(screen.getByRole("button", { name: "Inspect path plane" }));
+  expect(screen.getByText(/Hip · Frames 1–4/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Play" }));
+  fireEvent.change(screen.getByLabelText("Distance plot frame"), { target: { value: "2" } });
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+  expect(screen.getByLabelText("Frame")).toHaveValue("1");
+  fireEvent.click(screen.getByRole("button", { name: "Set Start" }));
+  expect(screen.getByText(/Hip · Frames 2–4/)).toBeVisible();
+});
