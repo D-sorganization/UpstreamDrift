@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createLessonFocus,
   focusNeighborNames,
+  type LessonFocusState,
   ribbonHistory,
   setFocusMarker,
   switchAttention,
@@ -75,6 +76,8 @@ describe("attention, grid and links", () => {
     expect(focusNeighborNames(linked, JOINTS)).toEqual(["Head"]); // Active: Hip.
     const focused = switchAttention(linked); // Active: Head (parent, child, link).
     expect(focusNeighborNames(focused, JOINTS)).toEqual(["Hand", "Hip"]);
+    const single: LessonFocusState = { ...createLessonFocus(MARKERS), markers: ["Hip"], startMarker: "Hip", endMarker: "Hip", extraLinks: [] };
+    expect(focusNeighborNames(single, JOINTS)).toEqual(["Head"]);
   });
 });
 describe("ribbonHistory", () => {
