@@ -205,6 +205,7 @@ export function Scene3D({
       className="relative w-full h-full focus:outline-none focus:ring-2 focus:ring-blue-400"
     >
       <Canvas
+        frameloop={frame || replay ? "always" : "demand"}
         shadows="percentage"
         gl={{ toneMapping: THREE.ACESFilmicToneMapping }}
         camera={{ position: [1.3, 1.45, 2.65], fov: 51 }}
@@ -316,12 +317,18 @@ export function Scene3D({
       {!replay && glyphs && (
         <ForceLegend glyphs={glyphs} className="absolute bottom-16 right-4 z-20 max-w-xs" />
       )}
-      {!replay && <details className="absolute top-2 right-2 z-20 max-h-[70%] overflow-auto rounded bg-gray-900/95 text-white">
-        <summary className="cursor-pointer p-2">Segment Force Colors</summary>
-        <ForceColorControls scale={forceScale} onChange={setForceScale} />
-        {!segmentIds.some(id => Object.prototype.hasOwnProperty.call(segmentForces, id) && segmentForces[id] !== null) &&
-          <p className="px-3 pb-3">Axial load data unavailable for this frame.</p>}
-      </details>}
+      {!replay && (
+        <details className="absolute right-2 top-14 sm:top-2 z-30 max-h-[70%] max-w-[calc(100%-1rem)] open:w-80 overflow-auto rounded-lg bg-surface text-token-text border border-token-border shadow-xl [&:not([open])>div]:hidden">
+          <summary className="touch-target cursor-pointer px-3 py-2 text-sm font-semibold">
+            Segment Force Colors
+          </summary>
+          <div>
+            <ForceColorControls scale={forceScale} onChange={setForceScale} />
+            {!segmentIds.some(id => Object.prototype.hasOwnProperty.call(segmentForces, id) && segmentForces[id] !== null) &&
+              <p className="px-3 pb-3 text-sm">Axial load data unavailable for this frame.</p>}
+          </div>
+        </details>
+      )}
 
       {/* Floating Interactive Controls Panel. #14279: below sm the groups wrap
           inside the canvas width instead of overflowing a phone screen. */}

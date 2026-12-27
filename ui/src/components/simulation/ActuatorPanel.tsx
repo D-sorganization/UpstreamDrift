@@ -13,26 +13,11 @@ import { PolynomialGeneratorPanel } from './PolynomialGeneratorPanel';
 import { ActuatorSlider } from './ActuatorSlider';
 import { apiFetch } from '@/api/fetch';
 import { usePolling } from '@/hooks/usePolling';
+import type { ActuatorInfo } from '@/api/generated/types';
+import { isActuatorState, type ActuatorPanelState } from './actuatorState';
 
-/** Actuator descriptor from the API. See issue #1198 */
-export interface ActuatorInfo {
-  index: number;
-  name: string;
-  control_type: string;
-  value: number;
-  min_value: number;
-  max_value: number;
-  units: string;
-  joint_type: string;
-}
-
-/** Actuator panel state from the API. See issue #1198 */
-export interface ActuatorPanelState {
-  n_actuators: number;
-  actuators: ActuatorInfo[];
-  available_control_types: string[];
-  engine_name: string;
-}
+export type { ActuatorInfo } from '@/api/generated/types';
+export type { ActuatorPanelState } from './actuatorState';
 
 interface ActuatorPanelProps {
   /** Whether the simulation is running */
@@ -110,7 +95,12 @@ export function ActuatorPanel({
 
   const fetchActuators = useCallback(async () => {
     try {
-      const data = await apiFetch<ActuatorPanelState>('/api/simulation/actuators');
+      const data = await apiFetch<unknown>('/api/simulation/actuators');
+      if (!isActuatorState(data)) {
+        setPanelState(null);
+        setError('Actuator data is incomplete. Controls are unavailable.');
+        return;
+      }
       setPanelState(data);
       setError(null);
     } catch (err) {
@@ -251,7 +241,7 @@ export function ActuatorPanel({
       {!collapsed && (
         <div className="space-y-3">
           {error && (
-            <div className="text-xs text-red-400 bg-red-900/20 p-2 rounded">
+            <div role="alert" className="text-xs text-red-400 bg-red-900/20 p-2 rounded">
               {error}
             </div>
           )}
@@ -345,7 +335,7 @@ export function ActuatorPanel({
                 })}
               </div>
             </>
-          ) : (
+          ) : error ? null : (
             <div className="text-xs text-gray-400 italic text-center py-2">
               {panelState ? 'No actuators available' : 'Loading actuators...'}
             </div>

@@ -335,6 +335,46 @@ describe('ActuatorPanel React Component', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      ['missing list', {}],
+      ['bad count', { ...mockStateSmall, n_actuators: 2 }],
+      ['missing controls', { ...mockStateSmall, available_control_types: null }],
+      ['bad descriptor', { ...mockStateSmall, actuators: [null], n_actuators: 1 }],
+      ['bad number', { ...mockStateSmall, actuators: [
+        ...mockStateSmall.actuators.slice(0, 2), { ...mockStateSmall.actuators[2], value: '0' },
+      ] }],
+      ['reused index', { ...mockStateSmall, actuators: [
+        ...mockStateSmall.actuators.slice(0, 2), mockStateSmall.actuators[0],
+      ] }],
+    ])('keeps the panel mounted after %s and recovers at the next poll', async (_, data) => {
+      fetchMock.mockResolvedValueOnce(actuatorsResponse()).mockResolvedValueOnce({
+        ...actuatorsResponse(), json: async () => data,
+      });
+      render(<ActuatorPanel isRunning refreshInterval={1000} />);
+      await flush();
+      expect(screen.getByText('hip_rotation')).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(screen.getByRole('alert')).toHaveTextContent(/actuator data/i);
+      expect(screen.queryByText('hip_rotation')).toBeNull();
+      expect(screen.queryByText(/Loading actuators/i)).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(screen.getByText('hip_rotation')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('recognizes the unloaded engine response as a valid empty panel', async () => {
+      fetchMock.mockResolvedValueOnce({
+        ...actuatorsResponse(),
+        json: async () => ({
+          n_actuators: 0, actuators: [], available_control_types: ['constant'], engine_name: 'none',
+        }),
+      });
+      render(<ActuatorPanel isRunning={false} />);
+      await flush();
+      expect(screen.getByText('No actuators available')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
     it('polls periodically when isRunning is true', async () => {
       render(<ActuatorPanel isRunning={true} refreshInterval={1000} />);
       await flush();
