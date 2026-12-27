@@ -25,7 +25,7 @@ async function open() {
   return { view, user, upload, input };
 }
 
-it("links the estimate-free readout to primary frames and clears unsupported times", async () => {
+it("links recorded samples to primary frames and clears unsupported times", async () => {
   const { view, upload, user } = await open();
   await upload(JSON.stringify(reference));
   expect(await screen.findByRole("img", { name: /Height Change/ })).toBeVisible();
@@ -36,9 +36,10 @@ it("links the estimate-free readout to primary frames and clears unsupported tim
   expect(screen.getByText("5.000 m")).toBeVisible();
   view.rerender(<EventComparison data={primary} frame={3} />);
   expect(screen.getByText("Outside Reference Clip")).toBeVisible();
-  expect(screen.queryByText(/Offset/)).toBeNull();
+  expect(screen.queryByText(/Offset/, { selector: "dd" })).toBeNull();
+  expect(screen.getByText(/Offset is reference time/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Mark Current Frame" }));
-  expect(screen.getByText(/Offset 0 ms/)).toBeVisible();
+  expect(screen.getByText("Frame 1 · Offset 0 ms")).toBeVisible();
   fireEvent.change(screen.getByLabelText("Reference Event Frame"), { target: { value: "2" } });
   expect(screen.getByText(/Frame 2 · Offset 0 ms/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Remove Reference" }));
