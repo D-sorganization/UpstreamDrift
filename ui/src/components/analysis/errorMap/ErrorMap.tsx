@@ -42,12 +42,12 @@ export function MarkerInspector({ data }: { data: MarkerErrorData }) {
   }
   return (
     <div className="@container space-y-2 text-sm tabular-nums">
-      <p className="text-xs text-gray-300">
+      <p className="text-xs text-token-muted">
         {rows.length} markers · {observed.toLocaleString()} of{' '}
         {(clock.length * rows.length).toLocaleString()} pairs observed · {data.layout} archive
       </p>
       {peak.value === 0 && (
-        <p className="text-yellow-200">
+        <p className="font-semibold text-token-text">
           All observed distances are zero. Check for copied targets or a shared source before
           interpreting this fit.
         </p>
@@ -86,9 +86,9 @@ export function MarkerInspector({ data }: { data: MarkerErrorData }) {
           <span>Marker peak</span> {formatDistance(row.peak === null ? null : row.values[row.peak])}
         </Button>
       </div>
-      <div className="sticky top-0 z-10 rounded-lg bg-gray-900 px-3 py-2">
+      <div className="sticky top-0 z-10 rounded-lg bg-canvas px-3 py-2">
         <div role="status" className="flex flex-wrap justify-between gap-x-4 gap-y-1">
-          <strong className="break-all text-cyan-200">
+          <strong className="break-all text-token-text">
             {row.name} · {value === null ? 'unobserved' : formatDistance(value)}
           </strong>
           <span>
@@ -112,7 +112,7 @@ export function MarkerInspector({ data }: { data: MarkerErrorData }) {
           <span>{clock[frame].toFixed(4)} s</span>
         </div>
       </div>
-      <details className="text-xs text-gray-300">
+      <details className="text-xs text-token-muted">
         <summary className="cursor-pointer touch-target py-2 font-medium">
           Map options · {statistic === 'maximum' ? 'Max' : 'RMS'} ·{' '}
           {size === 1 ? '1 bin' : size + ' bins'} {query.trim() ? '· filtered' : ''}
@@ -192,7 +192,7 @@ export function MarkerInspector({ data }: { data: MarkerErrorData }) {
         </p>
       </details>
       <Legend ceiling={ceiling} />
-      <p className="text-xs text-gray-300">
+      <p className="text-xs text-token-muted">
         Select a marker or tap its row for the nearest recorded frame.
       </p>
       {shown.length ? (
@@ -247,17 +247,17 @@ export function ErrorMap({ runId, verdict }: { runId: string; verdict: string })
   return (
     <section
       aria-label="Marker error map"
-      className="shrink-0 rounded-lg border border-gray-700 bg-gray-800 text-gray-100 p-3 text-sm space-y-3"
+      className="shrink-0 rounded-lg border border-token-border bg-surface text-token-text p-3 text-sm space-y-3"
     >
       <div className="flex flex-wrap items-center gap-2 justify-between">
         <Button variant="secondary" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Hide marker errors' : 'Inspect marker errors'}
         </Button>
-        <span className="text-xs text-gray-300">Model to target · mm</span>
+        <span className="text-xs text-token-muted">Model to target · mm</span>
       </div>
       {open && (
         <>
-          <p className="text-xs text-gray-300">
+          <p className="text-xs text-token-muted">
             Ledger · {verdict}. Marker distances alone cannot validate physics or rate a golfer.
           </p>
           <LoadedMap key={runId} runId={runId} />

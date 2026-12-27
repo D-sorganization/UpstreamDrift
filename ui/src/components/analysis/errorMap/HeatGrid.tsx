@@ -11,7 +11,7 @@ import {
 
 // One ordered ramp for every row. Reserve the darkest solid for exact zero.
 const ramp = [
-  'fill-slate-800',
+  'fill-gray-800',
   'fill-indigo-900',
   'fill-blue-800',
   'fill-sky-700',
@@ -78,9 +78,9 @@ const Band = memo(function Band({ clock, ceiling, statistic, size, row }: BandPr
 
 export function Legend({ ceiling }: { ceiling: number }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-300">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-token-muted">
       {ceiling === 0 ? (
-        <span>Solid slate · 0 mm</span>
+        <span>Solid gray · 0 mm</span>
       ) : (
         <>
           <span>0</span>
@@ -121,7 +121,7 @@ export function HeatGrid({ rows, active, frame, onPick, ...display }: GridProps)
   const position = timeFraction(clock, clock[frame]) * 100;
   return (
     <div className="space-y-1">
-      <div className="flex justify-between pl-28 pr-1 @md:pr-[4.5rem] text-xs text-gray-300 tabular-nums">
+      <div className="flex justify-between pl-28 pr-1 @md:pr-[4.5rem] text-xs text-token-muted tabular-nums">
         <span>{clock[0].toFixed(3)} s</span>
         {clock.length > 1 && <span>{clock[clock.length - 1].toFixed(3)} s</span>}
       </div>
@@ -132,7 +132,7 @@ export function HeatGrid({ rows, active, frame, onPick, ...display }: GridProps)
           return (
             <Button
               key={row.index}
-              variant={row.index === active ? 'secondary' : 'ghost'}
+              variant={row.index === active ? 'primary' : 'secondary'}
               size="sm"
               className="w-full !px-1 gap-1 !justify-start focus-visible:ring-inset"
               aria-pressed={active === row.index}
@@ -167,7 +167,7 @@ export function HeatGrid({ rows, active, frame, onPick, ...display }: GridProps)
             >
               <span className="w-[6.5rem] shrink-0 text-left">
                 <span className="block truncate">{row.name}</span>
-                <span className="block text-gray-400 text-[11px] tabular-nums">
+                <span className="block opacity-90 text-xs tabular-nums">
                   <span className="hidden @md:inline">
                     {row.observed}/{clock.length}
                   </span>
