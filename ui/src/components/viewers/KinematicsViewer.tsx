@@ -5,6 +5,8 @@
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { MarkerLinks } from "./markerLinks/MarkerLinks";
+import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
 import { useFrameReview } from "./useFrameReview";
 import { scenePoints } from "./playback";
 import { Button } from "../ui/Button";
@@ -36,10 +38,13 @@ const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 
 type View = { data: KinematicsDocument; frame: number };
 
-function Scene({ data, frame, position }: View & { position: number }) {
+function Scene({ data, frame, position, links }: View & {
+  position: number;
+  links: KinematicsDocument["joints"];
+}) {
   const points = scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
-  const joints = data.joints.map((joint, index) => ({
+  const joints = links.map((joint, index) => ({
     ...joint,
     position: place(points[index]),
     confidence: 1,
@@ -191,13 +196,14 @@ function ReviewControls({ review, reduced, rate }: {
 function Motion({ data }: { data: KinematicsDocument }) {
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
+  const editor = useMarkerLinks(data.joints);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
   const view = { data, frame, position };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
-  const panels = [<Scene key={0} {...view} />, <Joints key={1} {...view} />];
+  const panels = [<Scene key={0} {...view} links={editor.joints} />, <Joints key={1} {...view} />];
   return (
     <section aria-label="3D Kinematics" className={BOX}>
       {phone ? (
@@ -226,6 +232,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
         <p className="w-28 text-right tabular-nums">{status}</p>
       </div>
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      {data.joints.length > 1 && <MarkerLinks editor={editor} />}
     </section>
   );
 }
