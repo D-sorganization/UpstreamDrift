@@ -1,5 +1,6 @@
 /** Scientific values and conversions are supplied by the shared Python service. */
 import { TraceReview } from './traceReview/TraceReview';
+import { SignalStrips } from './signalStrips/SignalStrips';
 import { useRef, useState } from 'react';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiFetch } from '@/api/fetch';
@@ -89,6 +90,13 @@ export function BiomechanicsExplorer() {
     {error && <p role="alert">{error}</p>}
     {result && <>
       <p className="text-xs">Source: {result.source}</p>
+      <SignalStrips
+        trial={result}
+        selected={selected}
+        colors={Object.fromEntries(Object.keys(result.channels).map((key, i) => [
+          key, colors[key] ?? COLORS[i % COLORS.length],
+        ]))}
+      />
       <details><summary>Availability and Definitions</summary>
         {Object.entries(result.unavailable ?? {}).map(([key, reason]) => <p key={key}>{key}: {reason}</p>)}
         {Object.entries(result.channels).map(([key, channel]) => <p key={key}>{key}: {channel.definition} · Frame: {channel.frame} · Unit: {channel.unit}</p>)}
