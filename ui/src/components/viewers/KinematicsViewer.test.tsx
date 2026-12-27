@@ -230,7 +230,7 @@ it("supports every vertex, pins a recorded angle and resets it with the clip", a
   press("Pin Angle");
   slide(2);
   expect(screen.getByText("Undefined")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Pin Angle" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Pin Angle" })).toHaveAttribute("aria-disabled", "true");
   expect(screen.getByRole("img", { name: /Angle trace/ }).querySelector("path")?.getAttribute("d")?.match(/M/g)).toHaveLength(2);
   press("Go to Minimum");
   expect(slider()).toHaveValue("2");
@@ -286,4 +286,25 @@ it("leaves an all-gap trace empty and disables both jumps", async () => {
   expect(screen.getByText("1 undefined")).toBeVisible();
   expect(screen.getByRole("button", { name: "Go to Minimum" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Go to Maximum" })).toBeDisabled();
+});
+
+it("keeps keyboard focus after an angle jump, on a gap and after clearing the pin", async () => {
+  render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  const button = (name: string) => screen.getByRole("button", { name });
+  button("Go to Minimum").focus();
+  press("Go to Minimum");
+  expect(slider()).toHaveValue("2");
+  expect(button("Go to Minimum")).toHaveFocus();
+  expect(button("Go to Minimum")).toBeEnabled();
+  expect(button("Go to Minimum")).toHaveAttribute("aria-disabled", "true");
+  slide(2);
+  press("Pin Angle"); // A gap has nothing to pin.
+  expect(screen.queryByRole("button", { name: "Clear Angle Pin" })).toBeNull();
+  slide(1);
+  press("Pin Angle");
+  button("Clear Angle Pin").focus();
+  press("Clear Angle Pin");
+  expect(button("Pin Angle")).toHaveFocus();
 });
