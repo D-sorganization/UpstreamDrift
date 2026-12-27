@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { Button } from '@/components/ui/Button';
 import { saveBlob, type BlobDownload } from '@/utils/saveBlob';
 import {
@@ -277,16 +278,11 @@ function Preview({ pair, setPair, edit, download, mode, amount, choose, adjust }
 export function PositionStudio({ open, source, player, close, download = saveBlob }: Props) {
   const [mode, choose] = useState<Mode>('wipe');
   const [amount, adjust] = useState(50);
-  const dialog = useRef<HTMLDialogElement>(null);
   const [pair, setPair] = useState<Partial<Pair>>({});
   const [slot, edit] = useState<Slot | null>('A');
   const { A, B } = pair;
   useEffect(() => {
-    if (!open) return;
-    player.current?.pause();
-    const modal = dialog.current;
-    modal?.showModal();
-    return () => modal?.close();
+    if (open) player.current?.pause();
   }, [open, player]);
   if (!open) return null;
   function pin(image: Exposure) {
@@ -303,7 +299,7 @@ export function PositionStudio({ open, source, player, close, download = saveBlo
   }
   return (
     <dialog
-      ref={dialog}
+      ref={nativeDialogRef}
       onCancel={close}
       aria-label="Compare positions"
       className="m-auto max-h-[96dvh] w-[min(96vw,68rem)] overflow-y-auto rounded-xl border border-token-border bg-surface p-3 text-sm text-token-text backdrop:bg-black/80 sm:p-5"
