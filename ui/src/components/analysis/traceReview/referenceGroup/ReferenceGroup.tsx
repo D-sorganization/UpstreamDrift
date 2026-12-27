@@ -1,9 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import type { Clip } from '../traceSamples';
-import { distribution, importGolfer, type Golfer } from './distribution';
+import { distribution, importGolfer, reading, suffix, type Golfer } from './distribution';
 import { EventStrip } from './EventStrip';
+
+const title = (key: string) =>
+  key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 
 function Study({ player }: { player: Clip }) {
   const events = [...player.events.keys()];
@@ -12,7 +15,7 @@ function Study({ player }: { player: Clip }) {
   const [channel, setChannel] = useState(keys[0]);
   const [groups, setGroups] = useState<Golfer[]>([]);
   const [verified, verify] = useState(false);
-  const [busy, reading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const result = useMemo(
     () => distribution(player, groups, event, channel),
@@ -21,9 +24,18 @@ function Study({ player }: { player: Clip }) {
   const total = groups.reduce((n, g) => n + g.clips.length, 0);
   const metric = player.channels.get(channel)!;
 
+  // A disabled picker and a removed button both drop keyboard focus.
+  const picker = useRef<HTMLInputElement>(null);
+  const settled = useRef(false);
+  useEffect(() => {
+    if (settled.current && !busy && document.activeElement === document.body)
+      picker.current?.focus({ preventScroll: true });
+    settled.current = true;
+  }, [busy, groups]);
+
   async function add(files: File[]) {
     setError('');
-    reading(true);
+    setBusy(true);
     verify(false);
     try {
       const batch = await importGolfer(player, groups, files);
@@ -33,7 +45,7 @@ function Study({ player }: { player: Clip }) {
       setError(cause instanceof RangeError || cause instanceof TypeError
         ? cause.message : 'Could not read this batch. Check the selected JSON files.');
     } finally {
-      reading(false);
+      setBusy(false);
     }
   }
 
@@ -41,10 +53,10 @@ function Study({ player }: { player: Clip }) {
     <section aria-label="Group Comparison" className="mt-2 min-w-0 space-y-3">
       <p>Use the Player Clip as the subject. Select one reference golfer’s swings
         together, then add the next golfer. The separate Reference Clip is excluded.
-        Closing this panel or replacing either clip clears the group.</p>
+        Closing this panel or replacing the Player Clip clears the group.</p>
       <label className="block">
         Add One Golfer
-        <input type="file" multiple accept=".json,application/json" disabled={busy}
+        <input ref={picker} type="file" multiple accept=".json,application/json" disabled={busy}
           className="block min-h-11 w-full min-w-0 text-xs file:min-h-11"
           onChange={(e) => {
             const files = Array.from(e.target.files ?? []);
@@ -60,7 +72,7 @@ function Study({ player }: { player: Clip }) {
           Group Event
           <Select className="block w-full" value={event}
             onChange={(e) => { setEvent(e.target.value); verify(false); }}>
-            {events.map((key) => <option key={key} value={key}>{key}</option>)}
+            {events.map((key) => <option key={key} value={key}>{title(key)}</option>)}
           </Select>
         </label>
         <label className="min-w-0">
@@ -71,7 +83,7 @@ function Study({ player }: { player: Clip }) {
           </Select>
         </label>
       </div>
-      <p>{metric.definition} · {metric.frame} · {metric.unit}</p>
+      <p>{metric.definition} · {metric.frame} · {metric.unit === '1' ? 'Unitless' : metric.unit}</p>
       <p>Player · {player.source} ({player.calibration})</p>
       <p className="font-semibold">
         {result.contributors} {result.contributors === 1 ? 'golfer' : 'golfers'} · {result.used} of {total} swings
@@ -82,19 +94,21 @@ function Study({ player }: { player: Clip }) {
         I verified the golfers, clubs, handedness, event, calibration and measurement
         definitions. The values use a linear scale without angle wrapping.
       </label>
+      {result.wide && <p role="alert">These angles span more than half a turn. Values that
+        wrap at ±180° give a wrong median here. Check the readings below first.</p>}
       {verified && <EventStrip result={result} unit={metric.unit} />}
       {result.rows.map(({ id, values, value, count }, index) => (
         <div key={id} className="flex flex-wrap items-start justify-between gap-2 border-t border-token-border pt-2">
           <details className="min-w-0 flex-1 basis-48">
             <summary className="min-h-11 cursor-pointer">
-              Golfer {id} · {count}/{values.length} · {value === null ? 'No reading' : Number(value.toPrecision(5)) + ' ' + metric.unit}
+              Golfer {id} · {count}/{values.length} · {value === null ? 'No reading' : reading(value, metric.unit)}
             </summary>
             <ol className="list-inside list-decimal">
               {values.map((entry, i) => {
                 const clip = groups[index].clips[i];
                 return (
                   <li key={i}>
-                    {clip.source} ({clip.calibration}) · {entry.reason || String(entry.value) + ' ' + metric.unit}
+                    {clip.source} ({clip.calibration}) · {entry.reason || String(entry.value) + suffix(metric.unit)}
                   </li>
                 );
               })}

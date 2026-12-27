@@ -2,6 +2,13 @@ import { compatible, parseClip, type Clip } from '../traceSamples';
 
 export type Golfer = { id: number; clips: Clip[]; bytes: number };
 
+/** Unit "1" marks a ratio, which reads as a bare number. */
+export const suffix = (unit: string) => (unit === '1' ? '' : ' ' + unit);
+export const reading = (value: number, unit: string) =>
+  String(Number(value.toPrecision(5))) + suffix(unit);
+
+const HALF_TURN = new Map([['deg', 180], ['degrees', 180], ['°', 180], ['rad', Math.PI], ['radians', Math.PI]]);
+
 /** Linear interpolation at p * (n - 1) in the ordered observations. */
 export function quartiles(values: number[]) {
   if (!values.length || !values.every(Number.isFinite))
@@ -33,14 +40,32 @@ export function distribution(player: Clip, golfers: Golfer[], event: string, cha
     const value = measured.length ? quartiles(measured).median : null;
     return { id, values, value, count: measured.length };
   });
+  const value = read(player, player, event, channel).value;
+  const observed = rows.flatMap((row) => row.values.map((entry) => entry.value))
+    .concat(value).filter((n) => n !== null);
+  const limit = HALF_TURN.get(player.channels.get(channel)?.unit ?? '') ?? Infinity;
   const medians = rows.flatMap(({ value }) => value === null ? [] : [value]);
   return {
     rows,
-    value: read(player, player, event, channel).value,
+    value,
+    /** Angles this far apart usually wrap, and a plain median would then be wrong. */
+    wide: Math.max(...observed) - Math.min(...observed) > limit,
     used: rows.reduce((total, row) => total + row.count, 0),
     contributors: medians.length,
     summary: medians.length < 3 ? null : quartiles(medians),
   };
+}
+
+/** One unreadable file out of sixty is only useful to a coach by name. */
+async function open(file: File) {
+  try {
+    const clip = parseClip(JSON.parse(await file.text()));
+    if (!clip.channels.size) throw new TypeError('Expected scalar channels');
+    return clip;
+  } catch (cause) {
+    const known = cause instanceof TypeError || cause instanceof RangeError;
+    throw new TypeError(`${file.name}: ${known ? cause.message : 'Cannot read the JSON'}`);
+  }
 }
 
 /** A renamed export with the same clock and scalar recordings is still one observation. */
@@ -65,10 +90,9 @@ export async function importGolfer(player: Clip, previous: Golfer[], files: File
     throw new RangeError('Keep the reference group within 32 MiB');
   const clips: Clip[] = [];
   for (const file of files) {
-    const clip = parseClip(JSON.parse(await file.text()));
-    if (!clip.channels.size) throw new TypeError('Expected scalar channels');
+    const clip = await open(file);
     if ([player, ...existing, ...clips].some((prior) => sameRecording(clip, prior)))
-      throw new RangeError('Duplicate recording. Review the player and reference files.');
+      throw new RangeError(`${file.name}: Duplicate recording. Review the player and reference files.`);
     clips.push(clip);
   }
   return { clips, bytes };

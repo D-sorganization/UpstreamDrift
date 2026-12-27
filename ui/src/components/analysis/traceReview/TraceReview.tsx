@@ -1,7 +1,6 @@
 /** Two local GolfMetrics exports, aligned at a coach-selected recorded event. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { ReferenceGroup } from './referenceGroup/ReferenceGroup';
 import { Select } from '@/components/ui/Select';
 import { align, compatible, parseClip, sample, stepTime, type Clip, type Point } from './traceSamples';
 
@@ -325,6 +324,8 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
   );
 }
 
+import { ReferenceGroup } from './referenceGroup/ReferenceGroup';
+
 export function TraceReview() {
   const [a, setA] = useState<Clip | null>(null);
   const [b, setB] = useState<Clip | null>(null);
@@ -352,7 +353,7 @@ export function TraceReview() {
           />
         </div>
         {a && b && <Compare key={revision} a={a} b={b} />}
-        {b && <ReferenceGroup key={`group-${revision}`} player={b} />}
+        {b && <ReferenceGroup player={b} />}
         <Button
           variant="secondary"
           onClick={() => {

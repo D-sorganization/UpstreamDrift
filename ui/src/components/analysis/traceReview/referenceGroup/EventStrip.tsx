@@ -1,9 +1,9 @@
-import type { distribution } from './distribution';
+import { reading, type distribution } from './distribution';
 
 type Result = ReturnType<typeof distribution>;
 
 export function EventStrip({ result, unit }: { result: Result; unit: string }) {
-  const { summary, rows, value } = result;
+  const { summary, rows, value, contributors } = result;
   if (!summary) return <p>At least three golfers need usable readings to show a distribution.</p>;
   const points = rows.flatMap((row) => row.value === null ? [] : [row.value]);
   const all = value === null ? points : [...points, value];
@@ -11,7 +11,7 @@ export function EventStrip({ result, unit }: { result: Result; unit: string }) {
   const max = Math.max(...all);
   if (!Number.isFinite(max - min)) return <p role="alert">Unsupported value range</p>;
   const x = (n: number) => min === max ? 225 : 14 + (n - min) / (max - min) * 422;
-  const label = (n: number) => Number(n.toPrecision(5)) + ' ' + unit;
+  const label = (n: number) => reading(n, unit);
   return (
     <figure className="mx-auto max-w-2xl space-y-2 rounded-lg bg-[#102435] p-3 text-white tabular-nums">
       <figcaption className="flex flex-wrap justify-between gap-2">
@@ -34,7 +34,8 @@ export function EventStrip({ result, unit }: { result: Result; unit: string }) {
       </div>
       <p>◆ Player {value === null ? 'unavailable' : label(value)} · ● One median per golfer</p>
       <p className="text-xs">Horizontal position shows value. Dots can overlap.
-        Shading marks the middle half of this group. It carries no performance grade.</p>
+        Shading marks the middle half of these {contributors} golfers, interpolated
+        between their medians. It carries no performance grade.</p>
     </figure>
   );
 }

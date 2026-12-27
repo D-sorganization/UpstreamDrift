@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { parseClip } from '../traceSamples';
-import { distribution, importGolfer, quartiles } from './distribution';
+import { distribution, importGolfer, quartiles, reading } from './distribution';
 
 function record(value: number | null, source = 'camera', unit = 'm/s') {
   return {
@@ -65,4 +65,26 @@ it('bounds reads and rejects an invalid batch as a unit', async () => {
   await expect(importGolfer(player, [], [huge])).rejects.toThrow(/16 MiB/);
   const batch = await importGolfer(player, [], [file(2), file(3)]);
   expect(batch.clips).toHaveLength(2);
+});
+
+it('flags angles that span more than half a turn and leaves other units alone', () => {
+  const headings = (unit: string, ...values: number[]) =>
+    distribution(clip(values[0], unit), [{ id: 1, bytes: 1, clips: values.slice(1).map((v) => clip(v, unit)) }],
+      'impact', 'speed').wide;
+  expect(headings('deg', 175, 179, -179)).toBe(true); // Their plain median would read 0.
+  expect(headings('rad', 3.1, 3.1, -3.1)).toBe(true);
+  expect(headings('deg', -90, 90)).toBe(false);
+  expect(headings('m/s', -200, 200)).toBe(false);
+});
+
+it('names the file that stopped a batch', async () => {
+  const bad = new File(['{'], 'swing-7.json');
+  await expect(importGolfer(player, [], [file(2), bad])).rejects.toThrow('swing-7.json: Cannot read the JSON');
+  await expect(importGolfer(player, [], [new File(['{}'], 'empty.json')])).rejects.toThrow(/^empty.json: Select/);
+  await expect(importGolfer(player, [], [file(8)])).rejects.toThrow(/^shot.json: Duplicate/);
+});
+
+it('drops the unit from a ratio', () => {
+  expect(reading(1.4823456, '1')).toBe('1.4823');
+  expect(reading(-0, 'deg')).toBe('0 deg');
 });

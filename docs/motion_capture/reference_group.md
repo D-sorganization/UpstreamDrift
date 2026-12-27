@@ -13,7 +13,8 @@ The tool assigns a number to each batch. It cannot detect two batches
 belonging to the same person or two camera views of a shot.
 
 Files stay in memory in this browser. Closing Reference Group, replacing
-either top-level clip or clearing the clips removes the comparison.
+the Player Clip or clearing the clips removes the comparison. A change to
+the separate Reference Clip leaves the group in place.
 The limits are 16 MiB per file, 32 MiB total and 60 reference swings.
 Identical clocks and all identical scalar series trigger a duplicate
 warning even when the file name or provenance differs. Two very short
@@ -30,7 +31,9 @@ sample at each event. It never substitutes a nearby value.
 Verify event definitions, equipment, handedness, landmark definitions,
 calibration and the independence of the golfers. Use a linear scale.
 Wrapped headings near −180° and +180° require circular statistics and
-are unsuitable here. Confirm the selection again after a change.
+are unsuitable here. A warning appears when angles in degrees or radians
+span more than half a turn. It cannot catch every wrapped channel. Confirm
+the selection again after a change.
 
 With three or more contributing golfers, the plot shows the middle half
 of their medians. It uses linear interpolation at rank p × (n − 1) with

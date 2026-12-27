@@ -1,7 +1,8 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { parseClip } from '../traceSamples';
+import { TraceReview } from '../TraceReview';
 import { ReferenceGroup } from './ReferenceGroup';
 
 function payload(n: number, gap = false) {
@@ -52,4 +53,34 @@ it('explains duplicates and never leaves half a golfer in the group', async () =
   upload(5, 7);
   expect(await screen.findByRole('alert')).toHaveTextContent(/Duplicate/);
   expect(screen.queryByRole('button', { name: /Remove Golfer/ })).toBeNull();
+});
+
+it('returns keyboard focus to the picker after a golfer is removed', async () => {
+  const user = userEvent.setup();
+  render(<ReferenceGroup player={parseClip(payload(7))} />);
+  await user.click(screen.getByRole('button', { name: 'Reference Group' }));
+  expect(screen.getByRole('button', { name: 'Reference Group' })).toHaveFocus();
+  expect(screen.getByRole('option', { name: 'Impact' })).toBeInTheDocument();
+  upload(1);
+  const remove = await screen.findByRole('button', { name: 'Remove Golfer 1' });
+  remove.focus();
+  await user.keyboard('{Enter}');
+  expect(screen.getByLabelText('Add One Golfer')).toHaveFocus();
+});
+
+it('keeps the group when only the separate Reference Clip changes', async () => {
+  render(<TraceReview />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  const load = (label: string, n: number) => fireEvent.change(screen.getByLabelText(label), {
+    target: { files: [new File([JSON.stringify(payload(n))], 'clip.json')] },
+  });
+  load('Player Clip', 7);
+  fireEvent.click(await screen.findByRole('button', { name: 'Reference Group' }));
+  upload(1);
+  await screen.findByRole('button', { name: 'Remove Golfer 1' });
+  await act(async () => load('Reference Clip', 9));
+  expect(await screen.findByRole('img', { name: /speed/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Remove Golfer 1' })).toBeInTheDocument();
+  await act(async () => load('Player Clip', 8));
+  expect(await screen.findByRole('button', { name: 'Reference Group' })).toHaveAttribute('aria-expanded', 'false');
 });
