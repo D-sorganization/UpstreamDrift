@@ -155,3 +155,48 @@ it('declines empty recordings and invalid rates before reading any frames', asyn
   }
   expect(read).not.toHaveBeenCalled();
 });
+
+it('shows every sample of a slider drag while acknowledgements are still pending', async () => {
+  const replies: (() => void)[] = [];
+  const control = vi.fn(() => new Promise<void>((resolve) => replies.push(resolve)));
+  const { player } = setup(360, 720, control);
+  await player.open();
+  const shown: (number | undefined)[] = [];
+  let last: Promise<void> | undefined;
+  for (let index = 1; index <= 60; index += 1) {
+    last = player.command('seek', index);
+    shown.push(player.view.frame?.frame_index);
+  }
+  expect(shown).toEqual(Array.from({ length: 60 }, (_, i) => i + 1));
+  expect(player.view.waiting).toBe(true);
+  replies.forEach((reply) => reply());
+  await last;
+  expect(player.view).toMatchObject({ waiting: false, status: 'paused', error: '' });
+  expect(player.view.frame?.frame_index).toBe(60);
+});
+it('returns to the last acknowledged sample when a drag is refused', async () => {
+  let refuse!: (e: Error) => void;
+  const control = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockImplementation(() => new Promise((_, reject) => (refuse = reject)));
+  const { player } = setup(360, 720, control);
+  await player.open();
+  await player.command('seek', 30);
+  void player.command('seek', 31);
+  const last = player.command('seek', 45);
+  expect(player.view.frame?.frame_index).toBe(45);
+  await vi.waitFor(() => expect(control).toHaveBeenCalledTimes(3));
+  refuse(new Error('Denied'));
+  await last;
+  expect(player.view).toMatchObject({ waiting: false, status: 'paused', error: 'Denied' });
+  expect(player.view.frame?.frame_index).toBe(30);
+});
+it('shows an uncached window when its data arrives, before the acknowledgement', async () => {
+  const { player } = setup(360, 720, () => new Promise(() => {}));
+  await player.open();
+  void player.command('seek', 500);
+  void player.command('seek', 510);
+  await vi.waitFor(() => expect(player.view.frame?.frame_index).toBe(510));
+  expect(player.view.waiting).toBe(true);
+});

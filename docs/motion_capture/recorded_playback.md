@@ -7,7 +7,9 @@ in milliseconds. Select **Return to source** to follow live data again.
 
 ## Reviewing a Delivery
 
-1. Drag the frame slider near the delivery. Seeking pauses playback.
+1. Drag the frame slider near the delivery. The pose, frame number and time
+   follow the drag. Seeking pauses playback. If the server refuses a seek,
+   the viewer returns to the last accepted sample and shows a message.
 2. Use the previous and next buttons to inspect consecutive samples, even
    on a display that cannot refresh at the camera's frame rate.
 3. Choose 0.125×, 0.25×, 0.5× or 1×. Play resumes from the displayed sample.

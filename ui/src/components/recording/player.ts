@@ -21,7 +21,9 @@ export const idle: PlaybackView = {
 
 /**
  * Drive a uniform-rate recording from elapsed time. The stateless control
- * endpoint acknowledges intent. Only confirmed observations move the counter.
+ * endpoint acknowledges intent. Only recorded observations move the counter. A
+ * seek shows its sample at once, so a slider drag stays live, and a refused
+ * seek returns to the last acknowledged pose.
  */
 export class RecordedPlayer {
   private readonly pages: FramePages;
@@ -36,6 +38,8 @@ export class RecordedPlayer {
   private epoch = 0;
   private disposed = false;
   private ahead = -1;
+  /** Pose to restore if an unacknowledged seek fails. */
+  private held: SkeletonFrame | null = null;
   private snapshot = idle;
   constructor(
     pages: FramePages,
@@ -105,6 +109,25 @@ export class RecordedPlayer {
       if (!signal.aborted) this.fail(e);
     }
   }
+  /**
+   * Show the sample before the server replies. A cached one appears in the same
+   * call, so a controlled slider never snaps back between drag events.
+   */
+  private preview(index: number, signal: AbortSignal) {
+    this.held ??= this.view.frame;
+    const hit = this.pages.get(index);
+    if (hit) {
+      this.update({ frame: hit });
+      return;
+    }
+    // The acknowledged read below shares this request and reports its failure.
+    void this.pages.load(index).then(
+      (frame) => {
+        if (!signal.aborted) this.update({ frame });
+      },
+      () => {},
+    );
+  }
   async command(action: Command, index?: number) {
     if (this.disposed || this.empty) return;
     const at =
@@ -116,12 +139,18 @@ export class RecordedPlayer {
     const { signal } = this.action;
     this.update({ waiting: true, status: 'paused', error: '' });
     try {
+      if (action === 'seek') this.preview(at, signal);
       await this.notify(action, at, signal);
       if (signal.aborted) return;
+      this.held = null;
       const next = action === 'play' ? 'playing' : action === 'stop' ? 'stopped' : 'paused';
       await this.waitFor(at, signal, next);
     } catch (e) {
-      if (!signal.aborted) this.fail(e);
+      if (signal.aborted) return;
+      this.action.abort();
+      if (this.held) this.update({ frame: this.held });
+      this.held = null;
+      this.fail(e);
     }
   }
   rate(speed: number) {

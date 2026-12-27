@@ -64,8 +64,8 @@ export function RecordedControls({ session }: { session: ReturnType<typeof useRe
               size="sm"
               variant="secondary"
               aria-label="Previous recording sample"
-              disabled={index === 0 || waiting}
-              disabledReason={waiting ? reason : 'First sample'}
+              disabled={index === 0}
+              disabledReason="First sample"
               onClick={() => command('seek', index - 1)}
             >
               −1
@@ -74,8 +74,8 @@ export function RecordedControls({ session }: { session: ReturnType<typeof useRe
               size="sm"
               variant="secondary"
               aria-label="Next recording sample"
-              disabled={index === count - 1 || waiting}
-              disabledReason={waiting ? reason : 'Last sample'}
+              disabled={index === count - 1}
+              disabledReason="Last sample"
               onClick={() => command('seek', index + 1)}
             >
               +1
@@ -97,7 +97,7 @@ export function RecordedControls({ session }: { session: ReturnType<typeof useRe
           </p>
         </>
       )}
-      {waiting && <p role="status">Loading frame…</p>}
+      {waiting && <p role="status">{reason}…</p>}
       {error && <p role="alert">{error}</p>}
       <Button size="sm" variant="secondary" onClick={() => choose(null)}>
         Return to source
