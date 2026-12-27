@@ -76,6 +76,33 @@ describe('portable swing choices', () => {
     expect(screen.getByLabelText('Full Report')).toBeChecked();
   });
 
+  it('keeps the keyboard beside the choices while reading, cancelling and applying', async () => {
+    await setup();
+    const review = button('Review Plot Choices');
+    review.focus();
+    choose(preset);
+    // A disabled button drops focus to the page in a real browser.
+    expect(review).toBeEnabled();
+    const cancel = await screen.findByRole('button', { name: 'Cancel' });
+    cancel.focus();
+    fireEvent.click(cancel);
+    expect(review).toHaveFocus();
+    choose(preset);
+    const applyChoices = await screen.findByRole('button', { name: 'Apply Choices' });
+    applyChoices.focus();
+    fireEvent.click(applyChoices);
+    expect(review).toHaveFocus();
+  });
+
+  it('announces a preview from a region that is already on the page', async () => {
+    await setup();
+    const region = screen.getByTestId('plot-choices-preview');
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    choose(preset);
+    await screen.findByText(/Unavailable here.*Face Angle/);
+    expect(region).toHaveTextContent('Face Angle');
+  });
+
   it('leaves no-match files and missing metadata harmless', async () => {
     await setup();
     choose(JSON.stringify({ schema, plots: ['face_angle_ts'] }));

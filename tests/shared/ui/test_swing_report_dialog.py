@@ -131,6 +131,28 @@ def test_plot_choices_no_match_or_invalid_file_keeps_selection(
     assert "Face Angle" in notices[-1]
 
 
+def test_plot_choice_buttons_leave_the_enter_key_with_export(dialog, app):
+    """Qt gives Enter to the first button in the layout unless one is chosen."""
+    dialog.show()
+    app.processEvents()
+    assert dialog.export_button.isDefault()
+    assert not dialog.save_choices_button.isDefault()
+
+
+def test_choice_picker_does_not_offer_an_overwrite_it_would_refuse(dialog, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog
+
+    asked = []
+
+    def choose(*args):
+        asked.append(args)
+        return "", ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+    dialog.save_choices_button.click()
+    assert asked[0][-1] == QFileDialog.Option.DontConfirmOverwrite
+
+
 def test_full_selects_all_enabled(dialog):
     assert dialog.selected_plot_ids() == ("clubhead_speed_ts", "clubhead_path")
     assert dialog.plot_checkbox("clubhead_path").isChecked()

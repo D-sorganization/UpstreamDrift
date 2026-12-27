@@ -84,6 +84,7 @@ class SwingReportDialog(QDialog):
         for row in self._model.rows:
             layout.addLayout(self._build_row(row))
         self.export_button = QPushButton("Export")
+        self.export_button.setDefault(True)  # Enter exports, not the first button
         self.export_button.clicked.connect(self.export_selected)
         layout.addWidget(self.export_button)
 
@@ -103,8 +104,15 @@ class SwingReportDialog(QDialog):
         return out
 
     def _save_choices(self) -> None:
+        # An existing file is always refused, so the picker must not offer to
+        # replace it first.
         path, _ = QFileDialog.getSaveFileName(
-            self, "Save New Plot Choices", "plot-choices.json", "Plot Choices (*.json)"
+            self,
+            "Save New Plot Choices",
+            "plot-choices.json",
+            "Plot Choices (*.json)",
+            "",
+            QFileDialog.Option.DontConfirmOverwrite,
         )
         if not path:
             return

@@ -16,6 +16,7 @@ const invalid = 'Choose a valid version 1 plot choices file up to 4 KiB.';
 
 export function PlotChoices({ view, selected, busy, download, apply }: Props) {
   const input = useRef<HTMLInputElement>(null);
+  const reviewButton = useRef<HTMLButtonElement>(null);
   const [preview, setPreview] = useState<ReturnType<typeof previewChoices> | null>(null);
   const [error, setError] = useState('');
   const [reading, setReading] = useState(false);
@@ -43,8 +44,15 @@ export function PlotChoices({ view, selected, busy, download, apply }: Props) {
     reader.readAsArrayBuffer(source);
   }
 
+  function closePreview() {
+    setPreview(null);
+    // Cancel and Apply both remove the button that was pressed.
+    reviewButton.current?.focus();
+  }
+
   return (
-    <fieldset disabled={busy || reading} className="min-w-0 space-y-2 rounded-lg border border-token-border p-3 text-sm">
+    // Stay enabled while reading. Disabling the pressed button drops focus.
+    <fieldset disabled={busy} className="min-w-0 space-y-2 rounded-lg border border-token-border p-3 text-sm">
       <legend className="px-1 font-semibold">Reuse Plot Choices</legend>
       <p className="text-token-muted">Save plot IDs only. Review a local file before changing this selection.</p>
       <div className="flex flex-wrap gap-2">
@@ -55,7 +63,7 @@ export function PlotChoices({ view, selected, busy, download, apply }: Props) {
         >
           Save Plot Choices
         </Button>
-        <Button variant="secondary" onClick={() => input.current?.click()}>Review Plot Choices</Button>
+        <Button ref={reviewButton} variant="secondary" onClick={() => input.current?.click()}>Review Plot Choices</Button>
         <input
           aria-label="Review Plot Choices" hidden ref={input} type="file" accept=".json,application/json"
           onChange={(event) => {
@@ -67,16 +75,17 @@ export function PlotChoices({ view, selected, busy, download, apply }: Props) {
       </div>
       {reading && <p role="status">Reading choices…</p>}
       {error && <p role="alert">{error}</p>}
+      {/* Always mounted. A live region added with its text may not be announced. */}
+      <div data-testid="plot-choices-preview" aria-live="polite">
+        {preview?.available.length ? <p>Available — {preview.available.join(', ')}</p> : null}
+        {preview?.missing.length ? <p>Unavailable here — {preview.missing.join(', ')}</p> : null}
+      </div>
       {preview && (
-        <div className="space-y-2" aria-live="polite">
-          {preview.available.length > 0 && <p>Available — {preview.available.join(', ')}</p>}
-          {preview.missing.length > 0 && <p>Unavailable here — {preview.missing.join(', ')}</p>}
-          <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => setPreview(null)}>Cancel</Button>
-            {preview.ids.length > 0 && (
-              <Button onClick={() => { apply(preview.ids); setPreview(null); }}>Apply Choices</Button>
-            )}
-          </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={closePreview}>Cancel</Button>
+          {preview.ids.length > 0 && (
+            <Button onClick={() => { apply(preview.ids); closePreview(); }}>Apply Choices</Button>
+          )}
         </div>
       )}
     </fieldset>
