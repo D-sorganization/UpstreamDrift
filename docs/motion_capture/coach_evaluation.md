@@ -71,9 +71,12 @@ example("player", 200, 7)
 ## Choose a Starting Point
 
 - **3D playback**. Start with the combined playback draft in the review
-  map. It includes the camera slots, paired projections, curved segment
-  motion and two-clip comparison. Use the individual branches to isolate
-  a difference. The TRC and P1–P10 experiments have separate entry points.
+  map. Open the 30-frame TRC example supplied with the repository.
+  Choose +Y and save the complete span as a local review file. Use
+  that file as a reference against itself before trying another player.
+  Add a marker connection and mark a frame on the P1–P10 sheet.
+  Removing the line should leave the mark and speed readings in place.
+  Use the individual branches to isolate a difference.
 - **A matching result**. Open the receipt comparison. Check the actual
   input and marker definitions before interpreting errors. The reported
   candidate identifier can describe a model or bundle. The capture label
@@ -244,6 +247,7 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 | Verify report identity | [selected match #17686](https://github.com/D-sorganization/UpstreamDrift/pull/17686), [custom plot IDs #17696](https://github.com/D-sorganization/UpstreamDrift/pull/17696) |
 | Check the underlying model | [native preload tests #17698](https://github.com/D-sorganization/UpstreamDrift/pull/17698), [historical grip replay #17704](https://github.com/D-sorganization/UpstreamDrift/pull/17704) |
 | Exercise the training dialog | [active modal regression #17706](https://github.com/D-sorganization/UpstreamDrift/pull/17706) |
+| Inspect recorded motion | [marker speed and travel #17726](https://github.com/D-sorganization/UpstreamDrift/pull/17726), [reusable marker links #17728](https://github.com/D-sorganization/UpstreamDrift/pull/17728) |
 | Review a 3D lesson in one build | [combined playback #17718](https://github.com/D-sorganization/UpstreamDrift/pull/17718) |
 | Control framing and motion | [two cameras #17714](https://github.com/D-sorganization/UpstreamDrift/pull/17714), [rotating segments #17716](https://github.com/D-sorganization/UpstreamDrift/pull/17716) |
 | Save a marked sequence | [P1–P10 sheet #17720](https://github.com/D-sorganization/UpstreamDrift/pull/17720) |
