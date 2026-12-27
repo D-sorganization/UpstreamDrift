@@ -1,11 +1,12 @@
 /** Two local GolfMetrics exports, aligned at a coach-selected recorded event. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { INK, fmt, suffix } from './traceDisplay';
+import { fmt, suffix } from './traceDisplay';
 import { SustainedPanel } from './SustainedPanel';
 import { Select } from '@/components/ui/Select';
 import { align, compatible, parseClip, sample, stepTime, type Clip, type Point } from './traceSamples';
 
+const INK = ['#54dfd0', '#ffb36b'];
 const time = (n: number) => `${Number(n.toFixed(2))} ms`;
 const field = 'flex min-w-0 flex-1 flex-col gap-1';
 const title = (key: string) =>
@@ -313,7 +314,7 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
         unit={unit}
         span={span}
       />
-      <SustainedPanel lines={lines} span={span} label={label} unit={unit} />
+      <SustainedPanel lines={lines} span={span} label={label} unit={unit} colors={INK} />
       <p className="text-xs">
         A · {a.source} ({a.calibration})<br />B · {b.source} ({b.calibration})
       </p>

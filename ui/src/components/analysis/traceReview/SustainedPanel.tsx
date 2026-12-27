@@ -2,7 +2,7 @@ import { useId, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { durationProfile, durations, type Duration, type Peak, type Profile } from './sustained';
-import { INK, fmt, suffix } from './traceDisplay';
+import { fmt, suffix } from './traceDisplay';
 import type { Point } from './traceSamples';
 
 interface Props {
@@ -10,6 +10,7 @@ interface Props {
   span: number;
   label: string;
   unit: string;
+  colors: string[];
 }
 
 const names = ['A · Reference', 'B · Player'];
@@ -27,8 +28,9 @@ interface Selection {
   profiles: Profile[];
   width: Duration;
 }
+type Shown = Selection & Pick<Props, 'label' | 'colors'>;
 
-function Timing({ profiles, width, label }: Selection & { label: string }) {
+function Timing({ profiles, width, label, colors }: Shown) {
   const rows = profiles.map((profile) => profile[width]);
   // Keep the event axis fixed while the coach switches durations.
   const edges = profiles.flatMap((profile) =>
@@ -53,7 +55,7 @@ function Timing({ profiles, width, label }: Selection & { label: string }) {
           const x = peak ? position(peak.start) : 0;
           const end = peak ? position(peak.start + width) : 0;
           return (
-            <g key={i} fill={INK[i]}>
+            <g key={i} fill={colors[i]}>
               <path d={'M14 ' + y + 'H306'} stroke="currentColor" opacity={0.2} />
               {peak && (
                 <>
@@ -78,7 +80,7 @@ function Timing({ profiles, width, label }: Selection & { label: string }) {
   );
 }
 
-function Selected({ profiles, width, label, unit }: Selection & Pick<Props, 'label' | 'unit'>) {
+function Selected({ profiles, width, label, colors, unit }: Shown & Pick<Props, 'unit'>) {
   const peaks = profiles.map((p) => p[width]);
   const delta = difference(peaks[0], peaks[1]);
   return (
@@ -96,12 +98,12 @@ function Selected({ profiles, width, label, unit }: Selection & Pick<Props, 'lab
           )}
         </span>
       </div>
-      {peaks.some(Boolean) && <Timing profiles={profiles} width={width} label={label} />}
+      {peaks.some(Boolean) && <Timing profiles={profiles} width={width} label={label} colors={colors} />}
       <div className="grid grid-cols-2 gap-2">
         {peaks.map((peak, i) => (
           <div className="min-w-0 rounded-md border border-token-border p-2 text-xs" key={i}>
             <div>
-              <span aria-hidden="true" style={{ color: INK[i] }}>
+              <span aria-hidden="true" style={{ color: colors[i] }}>
                 {i ? '■ ' : '● '}
               </span>
               {names[i]}
@@ -172,7 +174,7 @@ function ProfileRows({
   );
 }
 
-function Study({ lines, span, label, unit }: Props) {
+function Study({ lines, span, label, unit, colors }: Props) {
   const [width, select] = useState<Duration>(25);
   const [bridge, setBridge] = useState(10);
   const data = useMemo(() => {
@@ -211,7 +213,7 @@ function Study({ lines, span, label, unit }: Props) {
             duration to see when the peaks occur. They can occur at different times.
           </p>
           <ProfileRows profiles={data} width={width} select={select} />
-          <Selected profiles={data} width={width} unit={unit} label={label} />
+          <Selected profiles={data} width={width} unit={unit} label={label} colors={colors} />
           <p className="text-xs">
             Bars show estimated intervals. Symbols mark their centers. The search joins neighboring
             readings with straight lines only within the selected window. A missing sample or a step

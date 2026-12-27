@@ -2,6 +2,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { SustainedPanel } from './SustainedPanel';
 
+const colors = ['#54dfd0', '#ffb36b'];
+
 const line = (values: (number | null)[], step = 5) =>
   values.map((value, i) => ({ value, ms: step * (i - 2) }));
 const pair = [line([0, 1, 2, 1, 0]), line([0, 4, 8, 4, 0])];
@@ -11,7 +13,7 @@ const details = () => within(screen.getByRole('group', { name: 'Selected peaks' 
 
 describe('coach review of sustained peaks', () => {
   it('computes only on request and compares means with their windows', () => {
-    render(<SustainedPanel lines={pair} span={500} unit="m/s" label="Hand speed" />);
+    render(<SustainedPanel colors={colors} lines={pair} span={500} unit="m/s" label="Hand speed" />);
     expect(screen.queryByRole('group', { name: 'Selected peaks' })).toBeNull();
     fireEvent.click(screen.getByText('Sustained peaks'));
     choose('10 ms');
@@ -29,6 +31,7 @@ describe('coach review of sustained peaks', () => {
   it('separates an unavailable difference from zero and identifies edge ties', () => {
     render(
       <SustainedPanel
+        colors={colors}
         lines={[line([1, 1, 1, 1]), line([1, null, 1, 1])]}
         span={100}
         unit="1"
@@ -46,19 +49,19 @@ describe('coach review of sustained peaks', () => {
   it('recomputes after changing the gap limit and search span', () => {
     const lines = [line([1, 2, 3, 4], 12), line([3, 2, 1, 1], 12)];
     const props = { lines, unit: 'deg/s', label: 'Turn' };
-    const { rerender } = render(<SustainedPanel {...props} span={Infinity} />);
+    const { rerender } = render(<SustainedPanel colors={colors} {...props} span={Infinity} />);
     fireEvent.click(screen.getByText('Sustained peaks'));
     choose('25 ms');
     expect(details().getAllByText('No complete interval')).toHaveLength(2);
     fireEvent.change(screen.getByLabelText('Largest step'), { target: { value: '20' } });
     expect(details().queryByText('No complete interval')).toBeNull();
-    rerender(<SustainedPanel {...props} span={12} />);
+    rerender(<SustainedPanel colors={colors} {...props} span={12} />);
     expect(details().getAllByText('No complete interval')).toHaveLength(2);
   });
 
   it('keeps the rest of the review usable if a calculation overflows', () => {
     const huge = line([1e308, 1e308, 1e308]);
-    render(<SustainedPanel lines={[huge, huge]} span={500} unit="m/s" label="Speed" />);
+    render(<SustainedPanel colors={colors} lines={[huge, huge]} span={500} unit="m/s" label="Speed" />);
     fireEvent.click(screen.getByText('Sustained peaks'));
     expect(screen.getByRole('alert')).toHaveTextContent(/range/i);
   });
