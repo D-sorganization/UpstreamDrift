@@ -21,3 +21,11 @@ Part of the [Shared Infrastructure Directory](../shared-infrastructure.md) index
 ## Tool Contract
 
 `src/shared/python/tool_contract/` (#17271) is the one Qt-free, versioned description of a tool that schema-driven tool pages render: inputs as JSON Schema, `UiHints` (groups and field controls) and `ResultHint` viewers. Inconsistent contracts raise `ValueError` naming the tool or field. `ordered_fields` gives the render order, with inputs that have no hint last; `validate_against_manifest` rejects a `tool_id` that is not a launcher tile. `ToolContractRegistry` (#17282) holds the served contracts and refuses duplicate ids and ids that are not a launcher tile (from `launcher_manifest.json` or `models.yaml`); a tool's own contract lives in its package (`src/tools/<tool>/tool_contract.py`), or beside the API route whose request models it derives from (`src/api/routes/cross_engine_tool_contract.py`, #17330), and `src/api/routes/tool_contracts.py` registers and serves them read-only. `validate_inputs` (`inputs.py`, #17328) checks input values against a contract without running anything: it fills in defaults, returns the inputs in render order, and raises `InvalidToolInputsError` with every error keyed by field; `input_digest` is the SHA-256 that identifies the result. `POST /tool-contracts/{tool_id}/validate` serves both. `schemas/tool-contract-v1.json` is generated and byte-checked; regenerate it with `python3 -c "from src.shared.python.tool_contract import render_tool_contract_schema as r; print(r(), end='')" > schemas/tool-contract-v1.json`.
+
+## Impact-Aligned Coaching Sheet
+
+`src/shared/python/swing_comparison/coach_report.py` renders a single offline
+HTML document from the existing `ComparisonReport`. Use `report.to_html()`
+or the package function `comparison_to_html`. The sheet uses each swing's
+estimated impact time and suppresses comparisons across different thorax
+proxies. See the [usage and timing conventions](../../motion_capture/coach_report.md).

@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 import warnings
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence, Unpack
 
 import numpy as np
 
@@ -44,6 +44,10 @@ from src.shared.python.swing_comparison.motion import (
     SwingMotion,
     swing_motion_from_markers,
 )
+
+
+if TYPE_CHECKING:
+    from .coach_report import CoachOptions
 
 
 # ---------------------------------------------------------------------------
@@ -348,6 +352,12 @@ class ComparisonReport:
         from src.shared.python.swing_comparison.report import comparison_to_dict
 
         return comparison_to_dict(self)
+
+    def to_html(self, **options: Unpack[CoachOptions]) -> str:
+        """Return a standalone impact-aligned coaching sheet."""
+        from .coach_report import comparison_to_html
+
+        return comparison_to_html(self, **options)
 
     def to_markdown(self) -> str:
         from src.shared.python.swing_comparison.report import comparison_to_markdown
