@@ -191,6 +191,7 @@ class TourMatchingViewerWidget(QtWidgets.QWidget):
             "Jump to the frame and phase with the maximum marker residual"
         )
         self._select_worst_btn.clicked.connect(self.select_worst_residual)
+        self._select_worst_btn.setEnabled(False)
         sub_layout.addWidget(self._select_worst_btn)
         layout.addLayout(sub_layout)
 
@@ -340,35 +341,25 @@ class TourMatchingViewerWidget(QtWidgets.QWidget):
 
     def select_worst_marker(self, marker: str | int) -> int:
         """Navigate to the discrete frame with highest residual error for the marker."""
-        if self._residual_summary is None and self._replay is not None:
-            self._residual_summary = compute_residual_summary(self._replay)
-        if self._residual_summary is None or self._replay is None:
-            return self._current_frame
-
-        frame_idx = self._residual_summary.worst_frame_for_marker(marker)
-        self._jump_to_frame_index(frame_idx)
-        return frame_idx
+        summary = self.residual_summary
+        frame_idx = summary.worst_frame_for_marker(marker) if summary else None
+        if frame_idx is not None:
+            self._jump_to_frame_index(frame_idx)
+        return self._current_frame
 
     def select_worst_phase(self, phase: str) -> int:
-        """Navigate to the discrete frame with highest RMS error within the specified phase."""
-        if self._residual_summary is None and self._replay is not None:
-            self._residual_summary = compute_residual_summary(self._replay)
-        if self._residual_summary is None or self._replay is None:
-            return self._current_frame
-
-        frame_idx = self._residual_summary.worst_frame_for_phase(phase)
-        self._jump_to_frame_index(frame_idx)
-        return frame_idx
+        """Stay at the current position when no observed frame matches the phase."""
+        summary = self.residual_summary
+        frame_idx = summary.worst_frame_for_phase(phase) if summary else None
+        if frame_idx is not None:
+            self._jump_to_frame_index(frame_idx)
+        return self._current_frame
 
     def select_worst_residual(self) -> None:
-        """Jump to the exact frame and phase with the worst residual error."""
-        if self._residual_summary is None and self._replay is not None:
-            self._residual_summary = compute_residual_summary(self._replay)
-        if self._residual_summary is None or self._replay is None:
-            return
-
-        worst_idx = self._residual_summary.worst_frame_idx
-        self._jump_to_frame_index(worst_idx)
+        """Navigate only if a valid pair established the maximum."""
+        summary = self.residual_summary
+        if summary is not None and summary.has_observations:
+            self._jump_to_frame_index(summary.worst_frame_idx)
 
     def set_camera_view(self, view: str) -> None:
         """Set camera view preset ('perspective', 'front', 'side', 'top', 'isometric')."""
@@ -575,6 +566,22 @@ class TourMatchingViewerWidget(QtWidgets.QWidget):
         )
         self._transport.set_transport_timeline(duration_s, event_times_s)
 
+    def _refresh_residuals(self, replay: ReplayData, source: str = "") -> None:
+        """Use the active target replay for both the caption and navigation."""
+        summary = compute_residual_summary(replay)
+        self._residual_summary = summary
+        self._current_rms_error = summary.mean_rms_m
+        self._physics_score = float(max(0.0, 1.0 - summary.mean_rms_m * 20.0))
+        self._select_worst_btn.setEnabled(summary.has_observations)
+        if summary.has_observations:
+            caption = (
+                f"Worst: Frame {summary.worst_frame_idx + 1} "
+                f"({summary.worst_phase}) - {summary.max_marker_error_m * 1000.0:.1f} mm"
+            )
+        else:
+            caption = "No observed marker pairs"
+        self._worst_residual_label.setText(source + caption)
+
     def load_multi_candidates(
         self,
         candidates: list[tuple[str, ReplayData]] | tuple[tuple[str, ReplayData], ...],
@@ -585,6 +592,8 @@ class TourMatchingViewerWidget(QtWidgets.QWidget):
         self._engine_name = "multi"
         self._current_frame = 0
 
+        primary = self._multi_replay.candidates[0][0]
+        self._refresh_residuals(self._replay, f"{primary.capitalize()} · ")
         self._setup_playback_transport(self._replay)
 
         names = ", ".join(eng.capitalize() for eng, _ in self._multi_replay.candidates)
@@ -613,12 +622,7 @@ class TourMatchingViewerWidget(QtWidgets.QWidget):
         )
         self._current_frame = 0
 
-        self._residual_summary = compute_residual_summary(replay)
-        self._current_rms_error = self._residual_summary.mean_rms_m
-        self._physics_score = float(
-            max(0.0, 1.0 - self._residual_summary.mean_rms_m * 20.0)
-        )
-
+        self._refresh_residuals(replay)
         self._setup_playback_transport(replay)
 
         mode_formatted = self._drive_mode.replace("_", " ").title()
@@ -633,13 +637,6 @@ class TourMatchingViewerWidget(QtWidgets.QWidget):
         self._capabilities_label.setText(
             f"Drive Mode: {mode_formatted} | Capabilities: Forces: {forces_str} | Counterfactuals: {cf_str}"
         )
-
-        if self._residual_summary is not None:
-            self._worst_residual_label.setText(
-                f"Worst: Frame {self._residual_summary.worst_frame_idx + 1} "
-                f"({self._residual_summary.worst_phase}) - "
-                f"{self._residual_summary.max_marker_error_m * 1000.0:.1f} mm"
-            )
 
         self.render_at_time(0.0)
 
@@ -707,12 +704,10 @@ class TourMatchingViewerWidget(QtWidgets.QWidget):
                     vframe.model_markers[:, 2],
                     color=eng_color,
                     s=20,
-                    label=f"{engine.capitalize()} ({vframe.rms_error * 1000.0:.1f} mm)",
+                    label=f"{engine.capitalize()} ({vframe.rms_label(1)})",
                     alpha=0.9,
                 )
-            rms_parts.append(
-                f"{engine[:3].capitalize()}: {vframe.rms_error * 1000.0:.1f} mm"
-            )
+            rms_parts.append(f"{engine[:3].capitalize()}: {vframe.rms_label(1)}")
 
         # Target markers from first candidate
         first_rep = self._multi_replay.candidates[0][1]
@@ -744,7 +739,7 @@ class TourMatchingViewerWidget(QtWidgets.QWidget):
 
         vframe: ViewerFrame = viewer_frame(self._spec, self._replay, frame_idx)
         self._current_rms_error = float(vframe.rms_error)
-        self._rms_label.setText(f"Valid Marker RMS: {vframe.rms_error * 1000.0:.2f} mm")
+        self._rms_label.setText(f"Valid Marker RMS: {vframe.rms_label(2)}")
 
         preset = getattr(self, "_appearance_preset", "default")
 
