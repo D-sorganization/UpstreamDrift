@@ -19,8 +19,8 @@ import {
 } from 'react';
 import { apiFetch, apiFetchForm } from '@/api/fetch';
 import { Button } from '@/components/ui/Button';
-import { TrcPanel } from '@/components/viewers/trc/TrcPanel';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
+import { TrcPanel } from '@/components/viewers/trc/TrcPanel';
 import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
 import { extractSkeletonJoints, frameHasDepth } from '@/utils/skeletonJoints';
 import { readLocalClip } from '@/components/viewers/localClip';
