@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from shared.python.shadow_tracker.contracts import (
+from src.shared.python.shadow_tracker.contracts import (
     CandidateResult,
     FrameObservation,
     ReplayAudit,
 )
-from shared.python.shadow_tracker.engine_matrix import (
+from src.shared.python.shadow_tracker.engine_matrix import (
     EngineCapabilityMatrix,
     EngineQualificationResult,
     EngineReceipt,
@@ -24,7 +24,7 @@ from shared.python.shadow_tracker.engine_matrix import (
     validate_cross_engine_contact_claims,
     verify_independent_replay,
 )
-from shared.python.shadow_tracker.evaluation import GateProfile
+from src.shared.python.shadow_tracker.evaluation import GateProfile
 
 pytestmark = pytest.mark.unit
 
