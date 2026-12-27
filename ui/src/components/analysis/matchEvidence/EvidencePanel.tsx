@@ -129,7 +129,7 @@ function Choose({ selected, visible }: Props) {
 export function EvidencePanel(props: Props) {
   const [open, toggle] = useState(false);
   return (
-    <section className="min-w-0 shrink-0 rounded border border-token-border bg-(--sidekick-color-surface) p-3 text-sm text-(--sidekick-color-text)">
+    <section className="min-w-0 rounded border border-token-border bg-(--sidekick-color-surface) p-3 text-sm text-(--sidekick-color-text) lg:col-span-2">
       <Button variant="secondary" aria-expanded={open} onClick={() => toggle(!open)}>
         Compare Receipts
       </Button>
