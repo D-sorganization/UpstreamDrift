@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import type { KinematicsDocument, Point } from "../kinematicsDocument";
@@ -42,13 +42,15 @@ const AXES = ["Along Target", "Across Target", "Up"];
 
 export function PairedView({ data, frame, position }: Props) {
   const id = useId();
-  const defaults = { data, joint: 0, angle: 0, pin: null as number | null };
+  const defaults = { data, joint: 0, angle: 0, left: false, pin: null as number | null };
   const [settings, set] = useState(defaults);
   if (settings.data !== data) set(defaults);
-  const { joint, angle, pin } = settings.data === data ? settings : defaults;
+  const { joint, angle, left, pin } = settings.data === data ? settings : defaults;
 
   const project = useMemo(() => orientation(data.up_axis, angle), [data.up_axis, angle]);
-  const { locate, scale } = useMemo(() => fitPair(data.frames, project), [data, project]);
+  const { locate, scale } = useMemo(() => fitPair(data.frames, project, left),
+    [data, project, left]);
+  const pinButton = useRef<HTMLButtonElement>(null);
   const parents = useMemo(() => {
     const names = new Map(data.joints.map(({ name }, index) => [name, index]));
     return data.joints.map(({ parent }) => parent === null ? -1 : names.get(parent) ?? -1);
@@ -79,16 +81,25 @@ export function PairedView({ data, frame, position }: Props) {
             type="range" min={-180} max={180} value={angle}
             onChange={(event) => set({ ...settings, angle: Number(event.target.value) })} />
         </div>
-        <Button variant="secondary" onClick={() => set({ ...settings, pin: frame })}>
+        <label className="flex min-h-11 items-center gap-2 px-1">
+          <input type="checkbox" checked={left}
+            onChange={() => set({ ...settings, left: !left })} />
+          Left-Handed
+        </label>
+        <Button ref={pinButton} variant="secondary" onClick={() => set({ ...settings, pin: frame })}>
           Pin Frame
         </Button>
-        {pin !== null && <Button variant="secondary" onClick={() => set({ ...settings, pin: null })}>
+        {pin !== null && <Button variant="secondary" onClick={() => {
+          set({ ...settings, pin: null });
+          pinButton.current?.focus(); // This button is about to disappear.
+        }}>
           Clear Pin
         </Button>}
       </div>
       <p className="text-xs">
         Align to the target manually. 0° follows +X and +90° follows {data.up_axis === "z" ? "+Y" : "−Z"}.
-        Across points along target × up. No ball or handedness inferred.
+        Across points along target × up. Face-On shows the front of a right-handed golfer until
+        Left-Handed is set. No ball or handedness inferred.
       </p>
       <div className="grid gap-2 md:grid-cols-2">
         {([0, 1] as const).map((axis) => {
@@ -97,7 +108,7 @@ export function PairedView({ data, frame, position }: Props) {
           return (
             <figure key={axis} className="min-w-0 rounded-lg bg-[#0d2331] text-white">
               <figcaption className="flex flex-wrap justify-between gap-1 p-2 text-xs">
-                <strong>{title}</strong><span>+ {AXES[axis]} →</span>
+                <strong>{title}</strong><span>{left && axis === 0 ? `← ${AXES[axis]} +` : `+ ${AXES[axis]} →`}</span>
               </figcaption>
               <svg viewBox="0 0 400 320" className="block max-h-[44dvh] w-full"
                 role="img" aria-label={title + " · " + data.joints[joint].name}>

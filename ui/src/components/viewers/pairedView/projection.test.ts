@@ -49,3 +49,28 @@ it("centres a single stationary point and rejects invalid geometry", () => {
   expect(() => orientation("y", NaN)).toThrow(RangeError);
   expect(() => fitPair([[[Infinity, 0, 0]]], axes)).toThrow(RangeError);
 });
+
+const cross = ([a, b, c]: readonly number[], [d, e, f]: readonly number[]) =>
+  [b * f - c * e, c * d - a * f, a * e - b * d];
+const dot = (a: readonly number[], b: readonly number[]) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+
+// A viewer stands on the right × up side of any picture that is not mirrored.
+it.each([
+  { up: "z", left: false, target: [0, 1, 0], height: [0, 0, 1] },
+  { up: "z", left: true, target: [0, 1, 0], height: [0, 0, 1] },
+  { up: "y", left: false, target: [0, 0, -1], height: [0, 1, 0] },
+  { up: "y", left: true, target: [0, 0, -1], height: [0, 1, 0] },
+] as const)("views the golfer from the front and from behind the ball: $up up, left $left",
+  ({ up, left, target, height }) => {
+    const { locate, scale } = fitPair(samples, orientation(up, 90), left);
+    const origin = locate([0, 0, 0]);
+    const basis: Point[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    // The source direction that moves right in one panel.
+    const right = (panel: 0 | 1) =>
+      basis.map((axis) => (locate(axis)[panel] - origin[panel]) / scale);
+    // Facing the ball, the target is on a right-hander's left.
+    const toes = cross(target, height)
+      .map((value) => left ? -value : value);
+    expect(dot(cross(right(0), height), toes)).toBeCloseTo(1);
+    expect(dot(cross(right(1), height), target)).toBeCloseTo(-1);
+  });
