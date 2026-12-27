@@ -7,6 +7,7 @@ import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { useFrameReview } from "./useFrameReview";
 import { scenePoints } from "./playback";
+import { PositionSheet } from "./positionSheet/PositionSheet";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
@@ -226,6 +227,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
         <p className="w-28 text-right tabular-nums">{status}</p>
       </div>
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      <PositionSheet data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
     </section>
   );
 }
