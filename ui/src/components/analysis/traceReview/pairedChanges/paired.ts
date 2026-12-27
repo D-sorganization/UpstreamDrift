@@ -16,6 +16,15 @@ export function signed(n: number, unit: string) {
   return (n < 0 ? '−' : n > 0 ? '+' : '') + reading(Math.abs(n), unit);
 }
 
+/** Both nominal and shifted pairs share the same arithmetic and angle guards. */
+export function endpointDifference(start: number, end: number, unit: string) {
+  const change = end - start;
+  if (!Number.isFinite(change)) return { change: null, reason: 'Unsupported range' };
+  if (Math.abs(change) > (HALF_TURN.get(unit) ?? Infinity))
+    return { change: null, reason: 'Over half turn' };
+  return { change, reason: '' };
+}
+
 /** Each difference has two measured endpoints on one increasing clock. */
 export function pairedChanges(
   example: Clip,
@@ -30,8 +39,7 @@ export function pairedChanges(
   if (!unit || begin === undefined || finish === undefined || begin >= finish)
     throw new RangeError('Choose a measurement and two ordered events from the reference');
 
-  const limit = HALF_TURN.get(unit) ?? Infinity;
-  function pair(clip: Clip): Outcome {
+  const pair = (clip: Clip): Outcome => {
     const first = clip.events.get(from);
     const last = clip.events.get(to);
     if (first === undefined || last === undefined) return { change: null, reason: 'Missing event' };
@@ -43,19 +51,18 @@ export function pairedChanges(
       const gap = a.value === null ? 'Gap at start' : 'Gap at end';
       return { change: null, reason: reason === 'Gap' ? gap : reason };
     }
-    const change = b.value - a.value;
-    if (!Number.isFinite(change)) return { change: null, reason: 'Unsupported range' };
-    if (Math.abs(change) > limit) return { change: null, reason: 'Over half turn' };
+    const result = endpointDifference(a.value, b.value, unit);
+    if (result.change === null) return result;
     return {
       first,
       last,
       start: a.value,
       end: b.value,
-      change,
+      change: result.change,
       duration: (clip.times[last] - clip.times[first]) * 1000,
       reason: '',
     };
-  }
+  };
   const rows = trials.map(pair);
   const values = rows.flatMap(({ change }) => (change === null ? [] : [change]));
   return {

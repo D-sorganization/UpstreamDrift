@@ -4,8 +4,9 @@ export type Golfer = { id: number; clips: Clip[]; bytes: number };
 
 /** Unit "1" marks a ratio, which reads as a bare number. */
 export const suffix = (unit: string) => (unit === '1' ? '' : ' ' + unit);
+export const displayValue = (value: number) => Number(value.toPrecision(5));
 export const reading = (value: number, unit: string) =>
-  String(Number(value.toPrecision(5))) + suffix(unit);
+  String(displayValue(value)) + suffix(unit);
 
 export const HALF_TURN = new Map([['deg', 180], ['degrees', 180], ['°', 180], ['rad', Math.PI], ['radians', Math.PI]]);
 

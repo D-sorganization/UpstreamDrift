@@ -40,3 +40,36 @@ measurements with matching conventions. A larger change carries no score.
 Keep up to 60 session files under 32 MiB combined, at most 16 MiB each.
 The reader rejects repeated recordings even under a new filename.
 File names remain visible locally. Close the view before screen sharing.
+
+## Check Endpoint Timing
+
+Choose **Check Endpoint Timing** after inspecting the paired changes.
+Start at ±1 sample. For each trial, move the start and end independently
+to the preceding, recorded or following sample. That makes nine possible
+changes for one trial. Repeat the check for the reference on its own clock.
+The chart shows the extreme measured changes and the original reading.
+Its shared axis stays fixed when you select another swing.
+
+- **Above** means even the smallest trial change exceeds the largest
+  reference change at the five significant digits shown. **Below** means
+  even the largest falls short of the smallest reference change.
+- **Overlap** includes ranges touching at the displayed precision.
+  Separate observations can still differ within the ranges.
+- **Incomplete** means a needed pair is unavailable. For example, a single
+  missing start reading can remove three of nine combinations. A missing
+  original pair prevents the entire check for that recording. The reader
+  stops at clip boundaries and adjacent sample intervals longer than
+  three times the median interval. Earlier and simultaneous end samples
+  are excluded. A partial bar cannot establish a direction.
+
+Select any swing row to inspect its elapsed clock offsets and change
+the selection in the original chart. Clock offsets describe reachable
+timestamps, including any with missing measurements. Check ±2 or ±3 samples
+to widen the search to 25 or 49 combinations per recording. The original
+session median stays fixed.
+
+At 240 Hz, one step is about 4.17 ms. At 360 Hz it is about 2.78 ms.
+The sample count is shared while the elapsed time can differ. Choose the
+range to reflect the event marking process. These are possible shifts
+around two chosen samples. They assign no likelihood to a shift and
+cannot quantify marker placement error or anatomical accuracy.
