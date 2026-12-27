@@ -47,7 +47,7 @@ Keep personal information out of copies intended for wider distribution.
 
 ## Reproduction
 
-Run `python3 -m pytest tests/unit/swing_comparison`. The public driver test
+Run `python3 -m pytest tests/unit/swing_comparison tests/integration/swing_comparison`. The public driver test
 adds five seconds to a copy's recording clock. All four peak differences
 must remain zero. The tests also cover a post-impact peak, mismatched
 proxies, missing signals and escaping of coach-entered text.

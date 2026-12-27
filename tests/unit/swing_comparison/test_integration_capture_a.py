@@ -81,15 +81,3 @@ class TestCaptureAIntegration:
         # 4. Self-comparison produces zero RMS
         report = compare(motion, motion)
         assert np.isclose(report.mean_marker_rms, 0.0, atol=1e-6)
-
-    def test_printable_timing_sheet(self) -> None:
-        """A shifted clock must leave every impact-relative peak unchanged."""
-        from dataclasses import replace
-
-        original = _load_capture_a_swing_motion()
-        shifted = replace(original, t=original.t + 5.0)
-        report = compare(original, shifted)
-        page = report.to_html(reference="Reference", player="Same Swing")
-        assert page.count('class="difference">0 ms') == 4
-        assert page.count('class="peak ') == 8
-        assert "Back Markers" in page
