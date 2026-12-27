@@ -91,6 +91,17 @@ example("player", 200, 7)
   Add a marker connection and mark a frame on the P1–P10 sheet.
   Removing the line should leave the mark and speed readings in place.
   Use the individual branches to isolate a difference.
+- **Follow the wrist**. Choose the linked ribbon draft to use the
+  combined viewer with marker styling. Pick the shoulder and wrist on
+  the same arm. Pause, **Save A** and **Focus Second Marker**. Check the
+  wrist's neighbors before and after a visual link edit. Undo the edit,
+  orbit and **Recall A**. Ask the player to show where the wrist was five
+  frames ago. The shoulder-to-wrist ribbon skips the elbow, so use a
+  separate elbow marker to discuss its position.
+- **A video lesson**. In the combined video draft, trace the club and
+  pin the same position as a still. Add a cue at that player time.
+  Reopen the cue and check the shown frame against the pinned still.
+  If the camera pans, ask which part of the path could be camera motion.
 - **A matching result**. Open the receipt comparison. Check the actual
   input and marker definitions before interpreting errors. The reported
   candidate identifier can describe a model or bundle. The capture label
@@ -252,6 +263,7 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 
 | Task | Pull requests |
 | --- | --- |
+| Build a lesson from a trace | [combined video #17748](https://github.com/D-sorganization/UpstreamDrift/pull/17748) |
 | Start with clean detections | [clip isolation #17618](https://github.com/D-sorganization/UpstreamDrift/pull/17618), [OpenPose coordinates #17623](https://github.com/D-sorganization/UpstreamDrift/pull/17623), [landmark scores #17620](https://github.com/D-sorganization/UpstreamDrift/pull/17620) |
 | Check the clock | [confidence timeline #17615](https://github.com/D-sorganization/UpstreamDrift/pull/17615), [timed forces #17613](https://github.com/D-sorganization/UpstreamDrift/pull/17613), [measurement sync #17653](https://github.com/D-sorganization/UpstreamDrift/pull/17653) |
 | Annotate the motion | [guides #17579](https://github.com/D-sorganization/UpstreamDrift/pull/17579), [hand and club traces #17627](https://github.com/D-sorganization/UpstreamDrift/pull/17627), [pinned angles #17622](https://github.com/D-sorganization/UpstreamDrift/pull/17622), [both sides #17673](https://github.com/D-sorganization/UpstreamDrift/pull/17673) |
@@ -270,6 +282,7 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 
 | Task | Pull requests |
 | --- | --- |
+| Follow two markers | [swing ribbon #17750](https://github.com/D-sorganization/UpstreamDrift/pull/17750), [marker styling #17753](https://github.com/D-sorganization/UpstreamDrift/pull/17753), [linked ribbon #17755](https://github.com/D-sorganization/UpstreamDrift/pull/17755) |
 | Navigate the recording | [slow motion #17558](https://github.com/D-sorganization/UpstreamDrift/pull/17558), [reverse replay #17732](https://github.com/D-sorganization/UpstreamDrift/pull/17732), [pinned trails #17578](https://github.com/D-sorganization/UpstreamDrift/pull/17578), [marker gaps #17647](https://github.com/D-sorganization/UpstreamDrift/pull/17647), [stance overlay #17588](https://github.com/D-sorganization/UpstreamDrift/pull/17588) |
 | Check a match | [recorded and fitted markers #17573](https://github.com/D-sorganization/UpstreamDrift/pull/17573), [observed residuals #17656](https://github.com/D-sorganization/UpstreamDrift/pull/17656), [error map #17657](https://github.com/D-sorganization/UpstreamDrift/pull/17657) |
 | Inspect the result | [matched replay #17593](https://github.com/D-sorganization/UpstreamDrift/pull/17593), [GIF decoding #17595](https://github.com/D-sorganization/UpstreamDrift/pull/17595), [turn at events #17597](https://github.com/D-sorganization/UpstreamDrift/pull/17597) |
@@ -299,5 +312,6 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 | Open two measured example files | [driver and iron #17742](https://github.com/D-sorganization/UpstreamDrift/pull/17742) |
 | Compare progress between events | [phase checkpoints #17740](https://github.com/D-sorganization/UpstreamDrift/pull/17740) |
 | Build a handout from the examples | [combined comparison #17744](https://github.com/D-sorganization/UpstreamDrift/pull/17744) |
+| Check time above an event threshold | [event bands #17746](https://github.com/D-sorganization/UpstreamDrift/pull/17746) |
 | Print an event comparison | [recorded event sheet #17730](https://github.com/D-sorganization/UpstreamDrift/pull/17730) |
 | Keep the host appearance | [launcher style isolation #17736](https://github.com/D-sorganization/UpstreamDrift/pull/17736) |
