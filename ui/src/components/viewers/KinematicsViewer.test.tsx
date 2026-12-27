@@ -625,3 +625,41 @@ it("keeps keyboard focus after an angle jump, on a gap and after clearing the pi
   press("Clear Angle Pin");
   expect(button("Pin Angle")).toHaveFocus();
 });
+
+it("coordinates ribbon focus with link edits and the shared floor", async () => {
+  const { rerender } = await show();
+  const field = (name: string) => screen.getByLabelText(name);
+  const set = (name: string, value: string) =>
+    fireEvent.change(field(name), { target: { value } });
+  slide(2);
+  press("Swing Ribbon");
+  set("Crossbars", "1");
+  press("Focus Second Marker");
+  expect(field("Focus Marker")).toHaveValue("Head");
+  expect(screen.getByText("Connected to Hip")).toBeVisible();
+  expect(field("Floor and Axes")).not.toBeChecked();
+  toggle("Show Floor Grid");
+  expect(field("Floor and Axes")).toBeChecked();
+  set("Link Weight", "3");
+  press("Marker Links");
+  set("From Marker", "Head");
+  set("Connect To", "");
+  expect(screen.getByText("No direct links")).toBeVisible();
+  press("Undo Link Edit");
+  expect(screen.getByText("Connected to Hip")).toBeVisible();
+  press("Focus First Marker");
+  expect(field("Focus Marker")).toHaveValue("Hip");
+  expect(field("Link Weight")).toHaveValue("3");
+  expect(field("Crossbars")).toHaveValue("1");
+  expect(screen.getByText(/Recorded span · 1–2/)).toBeVisible();
+  toggle("Floor and Axes");
+  expect(field("Show Floor Grid")).not.toBeChecked();
+  press("Swing Ribbon");
+  expect(field("Floor and Axes")).not.toBeChecked();
+  expectFrame(2);
+  rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  press("Marker Styling");
+  expect(field("Floor and Axes")).toBeChecked();
+  expect(field("Focus Marker")).toHaveValue("");
+  expectFrame(1);
+});
