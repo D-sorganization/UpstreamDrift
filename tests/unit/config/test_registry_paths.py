@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.unit
+
 
 class TestStandardModelManagerPaths:
     """StandardModelManager must not produce double-shared path segments."""
