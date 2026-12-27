@@ -32,7 +32,8 @@ The reader checks the tab layout, XYZ triplets, unique names, consecutive
 frame numbers, strictly increasing timestamps and agreement with the
 declared sample clock. It accepts m, cm and mm and allows for the six-decimal
 timestamp and rate rounding in the [pipeline writer](../../src/shared/python/motion_pipeline/sinks/trc_sink.py).
-It never interpolates across a gap or changes marker order.
+An empty cell after the last coordinate and blank lines at the end of the
+file are ignored. It never interpolates across a gap or changes marker order.
 
 The browser preview supports files up to 16 MiB, 100,000 rows, 512 markers,
 256 characters per name, 300,000 points and 10,000 Hz. For a quick check,

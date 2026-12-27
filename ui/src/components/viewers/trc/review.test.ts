@@ -36,6 +36,12 @@ it("keeps explicit gaps, single rows and centimetres distinct", () => {
   expect(inspectTrc(file.replace("NaN", "230")).spans).toEqual([{ start: 0, end: 3 }]);
 });
 
+it("opens exports that end rows in a tab or the file in blank lines", () => {
+  const tabbed = file.replace(/(300|301|350|340)$/gm, "$1\t") + "\n\n  \n";
+  expect(inspectTrc(tabbed)).toEqual(inspectTrc(file));
+  expect(() => inspectTrc(file.replace("43\t1.220000", "\n43\t1.220000"))).toThrow(/Frame count/);
+});
+
 it.each([
   ["(X/Y/Z)", "(Z/X/Y)"], ["DataRate", "CameraRate"], ["mm", "inch"],
   ["4\t1\tmm", "3\t1\tmm"], ["X1", "Z1"], ["Hand", ""],
