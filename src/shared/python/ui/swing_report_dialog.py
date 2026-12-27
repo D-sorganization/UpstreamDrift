@@ -135,9 +135,11 @@ class SwingReportDialog(QDialog):
     # -- public API ------------------------------------------------------
     @property
     def model(self) -> ReportViewModel:
+        """Return the shared model driving both export actions."""
         return self._model
 
     def selected_plot_ids(self) -> tuple[str, ...]:
+        """Return the selected, eligible plot IDs in review order."""
         return self._model.selected_ids
 
     def set_custom_selection(self, plot_ids: list[str]) -> None:
@@ -148,9 +150,11 @@ class SwingReportDialog(QDialog):
         self._sync()
 
     def plot_checkbox(self, plot_id: str) -> QCheckBox:
+        """Look up the checkbox for a plot in this review."""
         return self._boxes[plot_id]
 
     def reason_label(self, plot_id: str) -> QLabel | None:
+        """Return the detail widget if a plot has an explanation."""
         return self._reason_labels.get(plot_id)
 
     def export_selected(self) -> bool:
