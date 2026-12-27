@@ -64,8 +64,8 @@ function Scene({ data, frame, position, arcs }: View & { position: number; arcs:
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
         {arcs && frame !== position && (estimate?.fallback
-          ? " · Linear fallback on " + estimate.fallback + " link(s)"
-          : " · Segment arcs")}
+          ? ` · Linear Fallback on ${estimate.fallback} ${estimate.fallback === 1 ? "Link" : "Links"}`
+          : " · Segment Arcs")}
       </span>
     </div>
   );
@@ -173,7 +173,7 @@ function ReviewControls({ review, reduced, rate }: {
             <input type="checkbox" checked={smooth} onChange={() => adjust({ smooth: !smooth })} />
             Smooth Motion
           </label>
-          {smooth && <label className="flex min-h-11 items-center gap-2 px-1">
+          {smooth && review.linked && <label className="flex min-h-11 items-center gap-2 px-1">
             <input type="checkbox" checked={review.arcs}
               onChange={() => adjust({ arcs: !review.arcs })} />
             Segment Arcs

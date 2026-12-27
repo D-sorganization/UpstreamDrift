@@ -62,6 +62,7 @@ export function useFrameReview(data: KinematicsDocument, reduced: boolean) {
     setState({ ...state, position: from, playFrom: from });
   }
 
-  return { start, end, last, speed, repeat, smooth, arcs: state.arcs, frame, position, playing,
+  const linked = data.joints.some(({ parent }) => parent !== null);
+  return { start, end, last, speed, repeat, smooth, arcs: state.arcs, linked, frame, position, playing,
     press, step, seek, setView, adjust };
 }
