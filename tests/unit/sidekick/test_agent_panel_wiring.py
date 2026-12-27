@@ -734,3 +734,44 @@ def test_worker_reports_execution_error_and_accepts_shared_results(
         worker.run()
         reply = panel._context.messages[-1]
         assert reply.tool_call_id == "call-1" and expected in reply.content
+
+
+def _fake_adapter_with_provider(name: str) -> Any:
+    return types.SimpleNamespace(capabilities=types.SimpleNamespace(provider_name=name))
+
+
+def test_gemini_provider_is_offered_no_tools(qapp, tmp_path, monkeypatch) -> None:
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel._adapter = _fake_adapter_with_provider("google")
+    assert panel._build_tool_declarations() == []
+
+
+def test_placeholder_cli_tools_are_not_offered(qapp, tmp_path, monkeypatch) -> None:
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    names = _action_names(panel._build_tool_declarations())
+    assert not {"claude_cli", "codex_cli", "cline_cli"} & set(names)
+
+
+def test_model_file_read_stays_inside_project(qapp, tmp_path, monkeypatch) -> None:
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel._access_mode = "read_only_diagnostics"
+    inside = panel._project_root / "notes.txt"
+    inside.write_text("inside", encoding="utf-8")
+    outside = panel._project_root.parent / "secret-outside-17379.txt"
+    outside.write_text("secret", encoding="utf-8")
+
+    resolved = panel._path_in_project("notes.txt")
+    assert resolved == str(inside.resolve())
+
+    refused = panel._execute_provider_tool_call(
+        ToolCall("id", "read_file", {"file_path": str(outside)})
+    )
+    assert refused.success is False
+    assert "outside the project folder" in (refused.error or "")
+
+    shim = panel._execute_provider_tool_call(
+        ToolCall("id2", "claude_cli", {"command": "anything"})
+    )
+    assert shim.success is False

@@ -96,7 +96,7 @@ Theory and notation for this surface are on [AffineDrift](https://affinedrift.co
   `subtab.*` namespace is not registered.
 - That service is default-deny. It allows tab navigation, opening tiles
   and read-only queries; simulation configure and run also need
-  `_confirmed=True`, and report "not implemented" when the launcher has no
+  The chat has no way to ask you to confirm yet and drops that flag when the model sends it. Simulation actions are wired with `_confirmed=True`, and report "not implemented" when the launcher has no
   backing for them. Every call is appended to `sidekick_action_audit.jsonl`
   in the per-user launcher config directory.
 

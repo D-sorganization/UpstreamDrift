@@ -115,6 +115,16 @@ _SIDEKICK_SERVICE_API: tuple[str, ...] = (
     "set_main_thread_dispatcher",
 )
 _SIDEKICK_TOOL_PREFIX = "sidekick.action."
+# Providers whose streamed reply never carries a tool call back to the
+# worker loop (Gemini raises instead); offering them tools would break
+# plain chat, so they are offered none.
+_PROVIDERS_WITHOUT_STREAMED_CALLS = frozenset(
+    {"anthropic", "bitnet", "cline", "github-cli", "google", "ollama", "rust"}
+)
+# ``register_panel_tools`` shims that answer "Executed ..." and run nothing.
+_PLACEHOLDER_TOOLS = frozenset({"claude_cli", "codex_cli", "cline_cli"})
+# File tools and their path argument; both accept any path on the machine.
+_PATH_ARGUMENTS = {"read_file": "file_path", "list_directory": "directory_path"}
 _SIDEKICK_PROMPT_KEY = "Launcher Actions"
 
 
@@ -833,12 +843,37 @@ class AIAssistantPanel(QWidget):
             return "anthropic"
         return "openai"
 
+    def _adapter_provider_name(self) -> str | None:
+        """Return the adapter's declared provider name, when it has one."""
+        provider = getattr(
+            getattr(self._adapter, "capabilities", None), "provider_name", None
+        )
+        return provider if isinstance(provider, str) and provider else None
+
+    def _provider_can_run_tools(self) -> bool:
+        """Return whether this provider's calls reach the worker loop."""
+        return self._adapter_provider_name() not in _PROVIDERS_WITHOUT_STREAMED_CALLS
+
+    def _path_in_project(self, requested: str) -> str:
+        """Resolve a model-supplied path inside the project folder.
+
+        Raises:
+            ValueError: If the path leaves the project folder.
+        """
+        root = Path(self._project_root).resolve()
+        path = (root / requested).resolve()
+        if not path.is_relative_to(root):
+            raise ValueError(f"{requested} is outside the project folder")
+        return str(path)
+
     def _tool_expertise_limit(self) -> int:
         """Use the same expertise threshold for declarations and dispatch."""
         expertise = self._context.user_expertise
         return expertise.value
 
     def _build_tool_declarations(self) -> list[ToolDeclaration]:
+        if not self._provider_can_run_tools():
+            return []
         declarations: list[dict[str, Any]] = tool_declarations_for_access_mode(
             self._tools_registry,
             self._access_mode,
@@ -847,7 +882,11 @@ class AIAssistantPanel(QWidget):
             max_expertise=self._tool_expertise_limit(),
         )
         return [
-            *(_to_tool_declaration(entry) for entry in declarations),
+            *(
+                declaration
+                for declaration in map(_to_tool_declaration, declarations)
+                if declaration.name not in _PLACEHOLDER_TOOLS
+            ),
             *self._sidekick_tool_declarations(),
         ]
 
@@ -990,6 +1029,12 @@ class AIAssistantPanel(QWidget):
         arguments = dict(tool_call.arguments or {})
         # Only a user action can supply confirmation. Keep the service audit path.
         arguments.pop("_confirmed", None)
+        if tool_call.name in _PLACEHOLDER_TOOLS:
+            return ToolResult(
+                tool_call_id=tool_call.id,
+                success=False,
+                error=f"{tool_call.name} is not available in this chat",
+            )
         service = self._sidekick_action_service
         action_id = (
             self._sidekick_action_id(tool_call.name, service)
@@ -1036,6 +1081,14 @@ class AIAssistantPanel(QWidget):
                 return ToolResult(
                     tool_call.id, False, error="Tool requires user confirmation"
                 )
+            path_argument = _PATH_ARGUMENTS.get(tool_call.name)
+            if path_argument is not None and path_argument in arguments:
+                try:
+                    arguments[path_argument] = self._path_in_project(
+                        str(arguments.get(path_argument, "."))
+                    )
+                except ValueError as exc:
+                    return ToolResult(tool_call.id, False, error=str(exc))
             return self._tools_registry.execute(tool_call.name, arguments, tool_call.id)
         except TOOL_ERRORS as exc:
             return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
