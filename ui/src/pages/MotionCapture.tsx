@@ -18,12 +18,19 @@ import {
   useRef,
 } from 'react';
 import { apiFetch, apiFetchForm } from '@/api/fetch';
+import { Button } from '@/components/ui/Button';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
 import { extractSkeletonJoints, frameHasDepth } from '@/utils/skeletonJoints';
 
 // Lazy so three.js stays out of this route's chunk until the 3D view is
 // actually rendered (issue #8406; same code-splitting rationale as #7433).
+const KinematicsViewer = lazy(() =>
+  import('@/components/viewers/KinematicsViewer').then((module) => ({
+    default: module.KinematicsViewer,
+  })),
+);
+
 const MocapSkeleton3D = lazy(
   () => import('@/components/visualization/MocapSkeleton3D'),
 );
@@ -473,6 +480,42 @@ export function MotionCapturePage() {
     return () => window.clearInterval(timer);
   }, [playback, selectedRecording, recordings, loadFrame]);
 
+  const [clip, setClip] = useState<{ document: unknown } | null>(null);
+  const [reading, setReading] = useState(false);
+  const [readError, setReadError] = useState('');
+  async function openClip(file: File) {
+    setReadError('');
+    if (file.size > 32 * 1024 * 1024) {
+      setReadError('Choose a clip of 32 MiB or less.');
+      return;
+    }
+    setReading(true);
+    try {
+      setClip({ document: JSON.parse(await file.text()) });
+    } catch {
+      setReadError('Cannot read the clip. Choose a valid JSON file.');
+    } finally {
+      setReading(false);
+    }
+  }
+
+  if (clip) {
+    return (
+      <main className="h-screen overflow-auto bg-(--sidekick-color-canvas) p-3 text-(--sidekick-color-text) sm:p-6">
+        <div className="mx-auto max-w-6xl space-y-4">
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="heading-page">Local 3D Review</h1>
+            <Button variant="secondary"
+              onClick={() => setClip(null)}>Return to Capture</Button>
+          </header>
+          <Suspense fallback="Loading 3D Review…">
+            <KinematicsViewer document={clip.document} />
+          </Suspense>
+        </div>
+      </main>
+    );
+  }
+
   const selectedSourceInfo = sources.find((s) => s.type === selectedSource);
 
   const leftPanel = (
@@ -482,6 +525,22 @@ export function MotionCapturePage() {
           <p className="text-xs text-gray-400">
             C3D, OpenPose, and MediaPipe analysis
           </p>
+        </div>
+
+        <div className="space-y-2 border-b border-(--sidekick-color-border) p-4 text-sm">
+          <label className="block font-semibold text-(--sidekick-color-text)">
+            Review Local 3D Clip
+            <input type="file" accept=".json,application/json"
+              className="mt-2 block min-h-11 w-full text-xs file:min-h-11 file:rounded file:bg-(--sidekick-color-selection) file:px-3 file:text-(--sidekick-color-selection-text)"
+              disabled={reading || !!activeSession || loading || playback?.status === 'playing'}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) void openClip(file);
+              }} />
+          </label>
+          <p className="text-xs text-(--sidekick-color-text-muted)">Kinematics JSON (kinematics-3d/1) stays on this device.</p>
+          {readError && <p role="alert" className="text-red-300">{readError}</p>}
         </div>
 
         {/* Capture Source Selector */}
@@ -668,7 +727,7 @@ export function MotionCapturePage() {
           ) : (
             <button
               onClick={handleStartCapture}
-              disabled={loading}
+              disabled={loading || reading}
               className="w-full py-2 px-4 bg-green-600 hover:bg-green-500 disabled:bg-gray-600 text-white text-sm font-medium rounded transition-colors"
               data-testid="start-capture-btn"
             >
