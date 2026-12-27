@@ -1,7 +1,8 @@
-# Review a Swing Across Four Displays
+# Review a Swing Across the 3D Tools
 
 The integration draft combines the camera views, paired projections,
-segment arcs and local reference comparison. Try the following sequence
+segment arcs, local reference comparison, marker preview, position sheet,
+trails and path planes. Try the following sequence
 on a clip with at least one moving parent and child.
 
 1. In **Motion Capture**, open **Review Local 3D Clip**. On a small screen
@@ -19,6 +20,20 @@ on a clip with at least one moving parent and child.
    events, ideally with independent contact evidence. Verify the offset
    at the nearest recorded reference frame. Continue beyond the reference
    duration and check that its reading disappears.
+
+## Check a Marker Export
+
+1. Use [Review TRC Markers](local_trc.md) with the 30-frame example.
+   Choose +Y and the intact span. Save the JSON and open the same span.
+2. Under **Camera**, select XY. Pin a marker, step forward and return to
+   the pin. The [fixed-plane trail](pose_trails.md) shows recorded points.
+3. Mark selected frames in the [position sheet](position_sheet.md).
+   Change the playback range, then choose **Go to Pose**. The interval
+   expands to include the mark.
+4. Load the saved JSON as the reference with both events at frame one.
+   Check that both clocks agree. Open [path plane inspection](path_plane.md)
+   on a sufficiently long range. A short straight path may have no unique
+   plane. Keep that result visible when evaluating a capture.
 
 ## Reproducible Geometry Check
 

@@ -5,6 +5,10 @@
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { PosePane } from "./PosePane";
+import { DEFAULT_POSE } from "./poseTrail";
+import { PathPlane } from "./pathPlane/Panel";
+import { PositionSheet } from "./positionSheet/PositionSheet";
 import { useFrameReview } from "./useFrameReview";
 import { PairedView } from "./pairedView/PairedView";
 import { useDisplayPose, type DisplayPose } from "./useDisplayPose";
@@ -204,6 +208,8 @@ function ReviewControls({ review, reduced, rate }: {
 
 function Motion({ data }: { data: KinematicsDocument }) {
   const [paired, setPaired] = useState(false);
+  const [pose, setPose] = useState({ data, settings: DEFAULT_POSE });
+  if (pose.data !== data) setPose({ data, settings: DEFAULT_POSE });
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const review = useFrameReview(data, reduced);
@@ -214,7 +220,19 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
-  const panels = [<Scene key={0} {...view} />, <Joints key={1} {...view} />];
+  const panels = [
+    <PosePane
+      key={0}
+      data={view.data}
+      frame={frame}
+      settings={pose.settings}
+      change={(settings) => setPose({ data, settings })}
+      seek={(index) => setView({ data, frame: index })}
+    >
+      <Scene {...view} />
+    </PosePane>,
+    <Joints key={1} {...view} />,
+  ];
   const projections = (
     <ErrorBoundary key="paired" fallback="Paired Views Unavailable">
       <PairedView data={data} frame={frame} position={position} display={display} />
@@ -251,8 +269,10 @@ function Motion({ data }: { data: KinematicsDocument }) {
         />
         <p className="w-28 text-right tabular-nums">{status}</p>
       </div>
-      <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      <EventComparison data={data} frame={frame} />
+      <PositionSheet data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
+      {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
     </section>
   );
 }
