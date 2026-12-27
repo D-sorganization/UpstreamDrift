@@ -67,6 +67,8 @@ test.describe("mobile layout smoke (#14283)", () => {
       schema_version: "marker-links/1",
       joints: [{ name: "Grip", parent: "Tip" }, { name: "Tip", parent: null }],
     });
+    await button("Return to Capture").click();
+    await button("Capture Controls").click();
     await open(["Tip", "Grip"]);
     await expect(button("Marker Links")).toHaveAttribute("aria-expanded", "false");
     await button("Marker Links").click();
