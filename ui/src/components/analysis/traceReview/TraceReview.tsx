@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
+import { ExamplePair } from './examples/ExamplePair';
 import { align, compatible, parseClip, sample, stepTime, type Clip, type Point } from './traceSamples';
 
 const INK = ['#54dfd0', '#ffb36b'];
@@ -334,6 +335,12 @@ export function TraceReview() {
       <summary className="cursor-pointer font-semibold">Compare Two Swings</summary>
       <div className="mt-3 space-y-3">
         <p>Choose two GolfMetrics JSON exports with event indices. Both files stay on this device.</p>
+        <ExamplePair key={'examples-' + version} a={a} b={b} empty={revision === 0}
+          load={(driver, iron) => {
+            setA(driver);
+            setB(iron);
+            revise(n => n + 1);
+          }} />
         <div key={version} className="grid gap-3 sm:grid-cols-2">
           <Picker
             label="Reference Clip"
@@ -356,6 +363,7 @@ export function TraceReview() {
           onClick={() => {
             setA(null);
             setB(null);
+            revise(0);
             setVersion(version + 1);
           }}
         >

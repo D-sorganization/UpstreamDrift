@@ -97,3 +97,34 @@ it('shows unitless ratios without a spurious 1 suffix', async () => {
   expect(screen.getByText('+0.5')).toBeVisible();
   expect(screen.queryByText('1 1')).toBeNull();
 });
+
+it('offers an optical pair only before loading and resets it on clear', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  const examples = () => screen.queryByRole('button', { name: 'Try Driver and Iron' });
+  fireEvent.click(examples()!);
+  expect(await screen.findByText('Right arm angle (deg)')).toBeVisible();
+  expect(screen.getByText(/different clubs/i)).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'tour_baseline_impact' } });
+  expect(screen.getByLabelText('Align At')).toHaveValue('tour_baseline_impact');
+  fireEvent.change(screen.getByLabelText('Channel'), { target: { value: 'l_elbow' } });
+  expect(screen.getByText('Left arm angle (deg)')).toBeVisible();
+  expect(examples()).toBeNull();
+  load('Player Clip', [1, 2, 3, 4]);
+  expect(await screen.findByText(/No matching scalar/)).toBeVisible();
+  expect(screen.queryByText('Save Iron Example')).toBeNull();
+  expect(screen.getByText('Save Driver Example')).toBeVisible();
+  fireEvent.click(screen.getByText('Clear Clips'));
+  expect(examples()).toBeVisible();
+  expect(screen.queryByText('Save Driver Example')).toBeNull();
+});
+
+it('keeps examples out of the way of pending and rejected files', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  const file = { size: 5, text: () => Promise.resolve('oops') };
+  fireEvent.change(screen.getByLabelText('Player Clip'), { target: { files: [file] } });
+  expect(screen.queryByText('Try Driver and Iron')).toBeNull();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Cannot read');
+  expect(screen.queryByText('Try Driver and Iron')).toBeNull();
+});
