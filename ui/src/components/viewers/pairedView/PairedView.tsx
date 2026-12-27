@@ -14,6 +14,30 @@ type Pose = {
   ghost?: boolean;
 };
 
+function Guides({ current, pinned, axis, spacing, grid }: {
+  current: Point;
+  pinned?: Point;
+  axis: 0 | 1;
+  spacing: number;
+  grid: number;
+}) {
+  const x = current[axis];
+  const y = current[2];
+  return (
+    <g aria-hidden="true" pointerEvents="none" fill="none">
+      <path data-guide="cross" d={`M0 ${y}H400M${x} 0V320`} stroke="#51f1cd"
+        opacity={0.55} strokeDasharray="4 4" />
+      {pinned && <path data-guide="change" d={`M${pinned[axis]} ${pinned[2]}L${x} ${y}`}
+        stroke="#51f1cd" strokeWidth={2.5} />}
+      <path data-guide="scale" d={`M15 304v8m0 -4h${spacing}m0 -4v8`}
+        stroke="#bdcfe3" strokeWidth={2} />
+      <text x={24 + spacing} y={313} fontSize={15} fill="#ecffff">
+        {Number(grid.toPrecision(3))} m
+      </text>
+    </g>
+  );
+}
+
 function Skeleton({ points, parents, joint, axis, ghost }: Pose) {
   const focus = points[joint];
   return (
@@ -44,10 +68,10 @@ export function PairedView({
   data, frame, position, display = linearPose(data, position), links = data.joints,
 }: Props) {
   const id = useId();
-  const defaults = { data, joint: 0, angle: 0, left: false, pin: null as number | null };
+  const defaults = { data, joint: 0, angle: 0, left: false, guides: false, pin: null as number | null };
   const [settings, set] = useState(defaults);
   if (settings.data !== data) set(defaults);
-  const { joint, angle, left, pin } = settings.data === data ? settings : defaults;
+  const { joint, angle, left, guides, pin } = settings.data === data ? settings : defaults;
 
   const project = useMemo(() => orientation(data.up_axis, angle), [data.up_axis, angle]);
   const { locate, scale } = useMemo(() => fitPair(data.frames, project, left),
@@ -88,6 +112,11 @@ export function PairedView({
             onChange={() => set({ ...settings, left: !left })} />
           Left-Handed
         </label>
+        <label className="flex min-h-11 items-center gap-2 px-1">
+          <input type="checkbox" checked={guides}
+            onChange={() => set({ ...settings, guides: !guides })} />
+          Joint Guides
+        </label>
         <Button ref={pinButton} variant="secondary" onClick={() => set({ ...settings, pin: frame })}>
           Pin Frame
         </Button>
@@ -120,6 +149,8 @@ export function PairedView({
                   </pattern>
                 </defs>
                 <rect width={400} height={320} fill={`url(#${pattern})`} />
+                {guides && <Guides current={points[joint]} pinned={pinned?.[joint]} axis={axis}
+                  spacing={spacing} grid={grid} />}
                 {pinned && <Skeleton points={pinned} parents={parents} axis={axis} joint={joint} ghost />}
                 <Skeleton points={points} parents={parents} axis={axis} joint={joint} />
               </svg>
@@ -131,6 +162,10 @@ export function PairedView({
         {status} · Frame {frame + 1}{position === frame ? "" : " → " + (frame + 2)}
         {" · Grid "}{Number(grid.toPrecision(3))} m{pinned && " · Dashed outline shows the pinned pose"}
       </p>
+      {guides && <p className="text-xs">
+        Crosshairs follow the displayed marker. The line from its pin shows the projected change
+        in position. The scale bar spans one grid interval. Read measured changes below when pinned.
+      </p>}
       {reference && <>
         <p className="font-semibold">
           {data.joints[joint].name} · Recorded Frame {frame + 1} minus Frame {Number(pin) + 1}

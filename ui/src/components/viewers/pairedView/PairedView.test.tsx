@@ -132,3 +132,32 @@ it("keeps the paired views and the pin when a phone is turned", () => {
   }
   expect(screen.getByRole("tab", { name: "Paired Views", selected: true })).toBeVisible();
 });
+
+it("projects optional guides through the selected marker and its pin in both orientations", () => {
+  const { rerender } = show();
+  pinHand();
+  rerender(<PairedView data={data} frame={1} position={1} />);
+  const guides = screen.getByRole("checkbox", { name: "Joint Guides" });
+  expect(guides).not.toBeChecked();
+  fireEvent.click(guides);
+  for (const left of [false, true]) {
+    if (left) fireEvent.click(screen.getByLabelText("Left-Handed"));
+    for (const panel of screen.getAllByRole("img")) {
+      const coordinates = (r: number) => {
+        const marker = panel.querySelector(`circle[r="${r}"]`)!;
+        return [marker.getAttribute("cx"), marker.getAttribute("cy")];
+      };
+      const [x, y] = coordinates(7);
+      const [px, py] = coordinates(10);
+      expect(panel.querySelector('[data-guide="cross"]')).toHaveAttribute("d", `M0 ${y}H400M${x} 0V320`);
+      expect(panel.querySelector('[data-guide="change"]')).toHaveAttribute("d", `M${px} ${py}L${x} ${y}`);
+      const spacing = panel.querySelector("pattern")!.getAttribute("width");
+      expect(panel.querySelector('[data-guide="scale"]')?.getAttribute("d")).toContain("h" + spacing);
+    }
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Clear Pin" }));
+  expect(document.querySelector('[data-guide="change"]')).toBeNull();
+  expect(document.querySelectorAll('[data-guide="cross"]')).toHaveLength(2);
+  fireEvent.click(guides);
+  expect(document.querySelector("[data-guide]")).toBeNull();
+});
