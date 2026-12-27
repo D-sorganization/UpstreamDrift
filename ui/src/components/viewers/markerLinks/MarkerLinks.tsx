@@ -4,6 +4,9 @@ import type { useMarkerLinks } from "./useMarkerLinks";
 
 type Editor = ReturnType<typeof useMarkerLinks>;
 
+// A disabled button loses keyboard focus, so a used-up button only ignores presses.
+const IDLE = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+
 function Controls({ editor }: { editor: Editor }) {
   const { joints, name, error, reading } = editor;
   const from = joints.find((joint) => joint.name === name);
@@ -40,10 +43,12 @@ function Controls({ editor }: { editor: Editor }) {
           {connected.map((joint) => <li key={joint.name}>{joint.name} → {joint.parent}</li>)}
         </ul>}
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" disabled={!!reading || !editor.canUndo} onClick={editor.undo}>
+        <Button variant="secondary" className={IDLE} disabled={!!reading}
+          aria-disabled={!editor.canUndo || undefined} onClick={editor.undo}>
           Undo Link Edit
         </Button>
-        <Button variant="secondary" disabled={!!reading || !editor.canRestore} onClick={editor.restore}>
+        <Button variant="secondary" className={IDLE} disabled={!!reading}
+          aria-disabled={!editor.canRestore || undefined} onClick={editor.restore}>
           Restore Original Links
         </Button>
         <Button variant="secondary" disabled={!!reading} onClick={editor.save}>Save Link Template</Button>

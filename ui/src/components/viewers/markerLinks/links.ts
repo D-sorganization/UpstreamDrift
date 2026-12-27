@@ -6,6 +6,9 @@ const VERSION = "marker-links/1";
 /** Edit a validated graph without mutating the capture or accepting a cycle. */
 export function changeLink(joints: Joints, name: string, parent: string | null) {
   if (!joints.some((joint) => joint.name === name)) throw new TypeError("Unknown marker");
+  const parents = new Map(joints.map((joint) => [joint.name, joint.parent]));
+  for (let up: string | null | undefined = parent; up; up = parents.get(up))
+    if (up === name) throw new TypeError(`${name} cannot connect to ${parent}. The lines would form a cycle.`);
   return parseJoints(joints.map((joint) => joint.name === name ? { name, parent } : joint));
 }
 
