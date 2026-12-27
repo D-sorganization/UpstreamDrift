@@ -183,7 +183,8 @@ export function FrameAngleModes({ frame, layout, available = true, children }: P
   const { paired, change } = layout;
   if (!available) return <div className="min-w-0 flex-1 p-4">{children}</div>;
   return (
-    <div className="min-w-0 flex-1 p-4">
+    // Bottom space lets the caption scroll clear of the floating backend status button.
+    <div className="min-w-0 flex-1 p-4 pb-16">
       <div role="group" aria-label="Frame angle layout" className="mb-3 flex flex-wrap gap-1">
         <Button
           variant={paired ? 'secondary' : 'primary'}
