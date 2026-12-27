@@ -93,3 +93,14 @@ it('changes the existing player clock only when the coach seeks', () => {
   fireEvent.seeked(video);
   expect(screen.getByText('Player 4.000 s')).toBeInTheDocument();
 });
+
+it('keeps the canvas layout stable while the transport is being dragged', () => {
+  const { video } = mount();
+  const full = screen.getByLabelText('Full frame and crop window');
+  fireEvent.seeking(video);
+  expect(screen.getByRole('status')).toHaveTextContent(/waiting/i);
+  expect(full.closest('.hidden')).toBeNull();
+  expect(full).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.seeked(video);
+  expect(full).toHaveAttribute('aria-disabled', 'false');
+});

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { Button } from '@/components/ui/Button';
 import { nativeDialogRef } from '@/utils/nativeDialogRef';
-import { watchFrames, type LensState } from './paint';
+import { watchFrames, type FrameSize, type LensState } from './paint';
 import { CENTER, MAX_ZOOM, cropWindow, pointerTarget } from './window';
 
 interface Props {
@@ -59,6 +59,8 @@ function LensDialog({ video, source, close }: {
   const overview = useRef<HTMLCanvasElement>(null);
   const detail = useRef<HTMLCanvasElement>(null);
   const [frame, setFrame] = useState<LensState>('waiting');
+  // Keep the last dimensions while seeking so the scrubber stays under the pointer.
+  const [image, setImage] = useState<FrameSize | null>(null);
   const [target, setTarget] = useState(CENTER);
   const [zoom, setZoom] = useState(3);
   const focus = useRef({ target, zoom });
@@ -71,7 +73,10 @@ function LensDialog({ video, source, close }: {
 
   useLayoutEffect(() => {
     if (!overview.current || !detail.current) return;
-    const running = watchFrames(video, source, overview.current, detail.current, () => focus.current, setFrame);
+    const running = watchFrames(video, source, overview.current, detail.current, () => focus.current, (next) => {
+      if (typeof next === 'object') setImage(next);
+      setFrame(next);
+    });
     session.current = running;
     return () => {
       running.dispose();
@@ -80,66 +85,76 @@ function LensDialog({ video, source, close }: {
   }, [video, source]);
 
   function point(event: PointerEvent<HTMLCanvasElement>) {
-    if (!event.isPrimary) return;
+    if (typeof frame !== 'object' || !event.isPrimary) return;
     const canvas = event.currentTarget;
     if (event.type === 'pointerdown' && event.button === 0) canvas.setPointerCapture(event.pointerId);
     if (!canvas.hasPointerCapture(event.pointerId)) return;
     const next = pointerTarget(canvas.getBoundingClientRect(), event.clientX, event.clientY);
     if (next) setTarget(next);
   }
-  const image = typeof frame === 'object' ? frame : null;
+  const ready = typeof frame === 'object';
   const crop = image && cropWindow(image.width, image.height, target, zoom);
   return (
     <dialog
       ref={nativeDialogRef} onCancel={close} aria-label="Detail Lens"
-      className="m-auto max-h-[95dvh] w-[min(96vw,66rem)] space-y-4 overflow-y-auto rounded-xl border border-token-border bg-canvas p-3 text-token-text backdrop:bg-black/80 sm:p-5"
+      className="m-auto max-h-[95dvh] w-[min(96vw,66rem)] space-y-2 overflow-y-auto rounded-xl border border-token-border bg-canvas p-3 text-token-text backdrop:bg-black/80 sm:space-y-4 sm:p-5"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">Detail Lens</h2>
         <Button variant="secondary" onClick={close}>Close Lens</Button>
       </header>
       <p className="text-sm text-token-muted">
-        Tap or drag on the full frame to inspect a fixed area. This local view enlarges image pixels
-        without measuring distance or tracking the golfer.
+        Tap or drag to aim. The target stays fixed. No tracking or measurement.
       </p>
-      {frame === 'error' && <p role="alert">Could not draw the video frame.</p>}
-      {frame === 'waiting' && <p role="status">Waiting for a decoded frame…</p>}
-      <div className={image ? 'grid items-center gap-3 sm:grid-cols-2' : 'hidden'}>
-        <figure className="min-w-0 space-y-2">
-          <figcaption className="text-sm font-medium">Full frame</figcaption>
-          <div className="relative mx-auto w-fit max-w-full">
-            <canvas
-              ref={overview} aria-label="Full frame and crop window"
-              className="block h-auto max-h-[32dvh] w-auto max-w-full touch-none cursor-crosshair sm:max-h-[50dvh]"
-              onPointerDown={point} onPointerMove={point}
-            />
-            {crop && image && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute ring-2 ring-white outline outline-1 outline-black"
-                style={{
-                  left: 100 * crop.left / image.width + '%', top: 100 * crop.top / image.height + '%',
-                  width: 100 * crop.size / image.width + '%', height: 100 * crop.size / image.height + '%',
-                }}
+      <div className="relative">
+        {!ready && (
+          <p role={frame === 'error' ? 'alert' : 'status'}
+            className={image ? 'absolute inset-0 z-10 grid place-items-center bg-canvas' : ''}>
+            {frame === 'error' ? 'Could not draw the video frame.' : 'Waiting for a decoded frame…'}
+          </p>
+        )}
+        <div className={image ? 'grid items-center gap-3 sm:grid-cols-2' : 'hidden'}>
+          <figure className="min-w-0 space-y-2">
+            <figcaption className="text-sm font-medium">Full frame</figcaption>
+            <div
+              className="relative mx-auto w-full [--lens-h:25dvh] sm:[--lens-h:50dvh]"
+              style={image ? { maxWidth: `calc(var(--lens-h) * ${image.width / image.height})` } : undefined}
+            >
+              <canvas
+                ref={overview} aria-label="Full frame and crop window"
+                aria-disabled={!ready}
+                className="block h-auto w-full touch-none cursor-crosshair"
+                style={image ? { aspectRatio: image.width / image.height } : undefined}
+                onPointerDown={point} onPointerMove={point}
               />
-            )}
-          </div>
-        </figure>
-        <figure className="min-w-0 space-y-2">
-          <figcaption className="text-sm font-medium tabular-nums">
-            Detail · {crop?.size} × {crop?.size} source pixels
-          </figcaption>
-          <div className="relative mx-auto w-full max-w-[36dvh] overflow-hidden sm:max-w-[50dvh]">
-            <canvas ref={detail} aria-label="Magnified area" className="block aspect-square w-full" />
-            {crop && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white ring-1 ring-black"
-                style={{ left: crop.targetX * 100 + '%', top: crop.targetY * 100 + '%' }}
-              />
-            )}
-          </div>
-        </figure>
+              {crop && image && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute ring-2 ring-white outline outline-1 outline-black"
+                  style={{
+                    left: 100 * crop.left / image.width + '%', top: 100 * crop.top / image.height + '%',
+                    width: 100 * crop.size / image.width + '%', height: 100 * crop.size / image.height + '%',
+                  }}
+                />
+              )}
+            </div>
+          </figure>
+          <figure className="min-w-0 space-y-2">
+            <figcaption className="text-sm font-medium tabular-nums">
+              Detail · {crop?.size} × {crop?.size} source pixels
+            </figcaption>
+            <div className="relative mx-auto w-full max-w-[29dvh] overflow-hidden sm:max-w-[50dvh]">
+              <canvas ref={detail} aria-label="Magnified area" className="block aspect-square w-full" />
+              {crop && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute size-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white ring-1 ring-black"
+                  style={{ left: crop.targetX * 100 + '%', top: crop.targetY * 100 + '%' }}
+                />
+              )}
+            </div>
+          </figure>
+        </div>
       </div>
       <Transport video={video} />
       <div className="grid gap-3 rounded-lg bg-surface p-3 text-sm sm:grid-cols-3">
