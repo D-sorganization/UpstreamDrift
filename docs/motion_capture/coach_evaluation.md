@@ -67,6 +67,10 @@ example("player", 200, 7)
    choose 25 ms. The best complete interval is centered at zero and
    averages 9.375 m/s for both. At 200 ms only A can supply a complete
    interval. Withhold the difference. The original plot should still work.
+5. In the **Event Sheet** prototype, save the strike as JSON and SVG.
+   Move the cursor to the gap and save the sheet again. The strike
+   readings, zero offsets and sample indices should stay unchanged.
+   The cursor inspects a time. The sheet reads recorded event samples.
 
 ## Choose a Starting Point
 
@@ -121,9 +125,36 @@ Test each feature on the corresponding branch in the review map.
   At frame 3 both clips read +4 m of height change at +20 ms. At
   frame 4 the reference has ended. Check whether the player notices
   the missing comparison without prompting.
+- **Pin Time Ruler**. Use frame 2 as zero and enter +5 ms. At 100 Hz
+  this is halfway between two frames. The earlier sample wins, so the
+  cursor stays at zero. Try −5 ms and look for frame 1 at −10 ms.
+  Choose **Out and Back** at 0.1×. The signed time should increase
+  and then decrease as the recording plays in both directions.
 - **Discuss the result**. The equal heights at +20 ms cannot establish
   that the two swings followed the same path between samples. Ask the
   player which observation would require a higher-rate reference.
+
+## Read the Angle Convention
+
+Open the following synthetic recording in the three-marker angle branch.
+The middle point B is the vertex. These points describe a geometry test.
+
+```json
+{"schema_version":"kinematics-3d/1","frame_rate_hz":100,"up_axis":"y",
+ "joints":[{"name":"A","parent":null},{"name":"B","parent":null},
+           {"name":"C","parent":null}],
+ "frames":[[[1,0,0],[0,0,0],[-1,0,0]],[[1,0,0],[0,0,0],[0,0,0]],
+           [[1,0,0],[0,0,0],[0,0,1]]]}
+```
+
+1. Open **Marker Angle**. At frame 1 choose **Pin Angle**. The
+   included angle is 180°. The points form a straight line.
+2. Step to frame 2. C coincides with B. The angle is undefined, so the
+   trace should break. The pin still refers to frame 1.
+3. At frame 3 the two rays meet at 90°. The change reads −90°.
+   Select **Bend From Straight**. The change now reads +90°.
+   Ask the player to explain the change in sign before interpreting
+   measurements from their own recording.
 
 ## A Lesson in Three Passes
 
@@ -253,3 +284,7 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 | Save a marked sequence | [P1–P10 sheet #17720](https://github.com/D-sorganization/UpstreamDrift/pull/17720) |
 | Check an export or a fit | [local TRC spans #17724](https://github.com/D-sorganization/UpstreamDrift/pull/17724), [compare matching receipts #17722](https://github.com/D-sorganization/UpstreamDrift/pull/17722) |
 | Weight each reference golfer equally | [event distribution #17712](https://github.com/D-sorganization/UpstreamDrift/pull/17712) |
+| Navigate by signed time | [pin a time ruler #17734](https://github.com/D-sorganization/UpstreamDrift/pull/17734) |
+| Compare three points | [three-marker angle #17738](https://github.com/D-sorganization/UpstreamDrift/pull/17738) |
+| Print an event comparison | [recorded event sheet #17730](https://github.com/D-sorganization/UpstreamDrift/pull/17730) |
+| Keep the host appearance | [launcher style isolation #17736](https://github.com/D-sorganization/UpstreamDrift/pull/17736) |
