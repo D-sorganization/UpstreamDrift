@@ -6,15 +6,13 @@ import { VideoGuides } from './VideoGuides';
 function mount() {
   const ref = createRef<HTMLVideoElement>();
   const node = (key: string) => (
-    <VideoGuides key={key} videoRef={ref}>
+    <VideoGuides key={key} videoRef={ref} image={{ width: 600, height: 1200 }}>
       {(drawing: boolean) => <video ref={ref} controls={!drawing} />}
     </VideoGuides>
   );
   const view = render(node('one'));
   const player = ref.current!;
-  Object.defineProperties(player, { videoWidth: { value: 600 }, videoHeight: { value: 1200 } });
   const pause = vi.spyOn(player, 'pause').mockImplementation(() => {});
-  fireEvent.loadedMetadata(player);
   return { player, pause, replace: () => view.rerender(node('two')) };
 }
 function press(name: string) {

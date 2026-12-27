@@ -14,12 +14,14 @@ const STEPS = {
 
 interface Props {
   videoRef: RefObject<HTMLVideoElement | null>;
-  children: (drawing: boolean, image: Size | null) => ReactNode;
+  image: Size | null;
+  children: (drawing: boolean) => ReactNode;
 }
 
 /** Key this component by clip. Guides are local to a single source pixel grid. */
-export function VideoGuides({ videoRef, children }: Props) {
-  const [image, setImage] = useState<Size | null>(null);
+export function VideoGuides({ videoRef, image, children }: Props) {
+  const grid = image ? image.width + 'x' + image.height : null;
+  const [previousGrid, rememberGrid] = useState(grid);
   const [marks, setMarks] = useState<Mark[]>([]);
   const [visible, show] = useState(true);
   const [colour, choose] = useState<string>(COLOURS.Amber);
@@ -30,17 +32,13 @@ export function VideoGuides({ videoRef, children }: Props) {
   const opener = useRef<HTMLButtonElement | null>(null);
   const drawing = pending !== null;
 
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
-    const load = () => {
-      const { videoWidth: width, videoHeight: height } = video;
-      if (width > 0 && height > 0) setImage({ width, height });
-    };
-    load();
-    video.addEventListener('loadedmetadata', load);
-    return () => video.removeEventListener('loadedmetadata', load);
-  }, [videoRef]);
+  // Revoke the old pixel coordinates before rendering a changed resolution.
+  if (previousGrid !== grid) {
+    rememberGrid(grid);
+    setMarks([]);
+    setPending(null);
+    warn('');
+  }
   useEffect(() => {
     if (drawing) surface.current?.focus();
     else opener.current?.focus({ preventScroll: true });
@@ -81,7 +79,7 @@ export function VideoGuides({ videoRef, children }: Props) {
         style={{ aspectRatio: image ? image.width / image.height : 16 / 9 }}
         data-testid="video-overlay-container"
       >
-        {children(drawing, image)}
+        {children(drawing)}
         {image && visible && (drawing || marks.length > 0) && (
           <GuideLayer image={image} marks={marks} pending={pending} cursor={cursor} />
         )}

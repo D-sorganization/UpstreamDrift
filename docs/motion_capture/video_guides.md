@@ -21,7 +21,8 @@ must be at least one video pixel apart.
 After placement, resume playback to compare the movement against a
 fixed reference. **Hide Guides** and **Show Guides** toggle the layer.
 **Undo** removes the most recent guide. Replacing the clip or leaving
-the tool clears the drawings.
+the tool clears the drawings. A change in the decoded video resolution
+also clears guides because the original pixel grid no longer applies.
 
 ## What the Numbers Mean
 
