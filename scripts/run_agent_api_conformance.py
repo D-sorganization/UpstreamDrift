@@ -9,15 +9,16 @@ import asyncio
 import json
 import logging
 import os
-import shutil
 import sys
 from pathlib import Path
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = (
-    Path(__file__).resolve().parent
+    REPO_ROOT
+    / "scripts"
     / "config"
     / "fleet_agent_api_conformance"
     / "v1"
@@ -30,12 +31,15 @@ def _load_template(path: Path) -> dict[str, Any]:
         return json.load(handle)
 
 
-def _resolve_server_command(template: dict[str, Any]) -> list[str]:
-    declared = (template.get("server") or {}).get("command", "ud-sim-mcp")
-    resolved = shutil.which(declared)
-    if resolved:
-        return [resolved]
-    return [sys.executable, "-m", "src.sim_run.mcp"]
+def _resolve_server_command(
+    template: dict[str, Any], repo_root: Path = REPO_ROOT
+) -> list[str]:
+    """Require the checkout module launch and reject arbitrary host commands."""
+    name = template["server"]["command"]
+    entry = _load_template(repo_root / ".mcp.json")["mcpServers"][name]
+    if entry["command"] != "python" or entry["args"] != ["-m", "src.sim_run.mcp"]:
+        raise ValueError(f"Unsupported checkout launch for {name}")
+    return [entry["command"], *entry["args"]]
 
 
 def _assert_payload(assertions: list[str], payload: dict[str, Any]) -> list[str]:
@@ -86,9 +90,10 @@ async def _run_stdio_checks(template: dict[str, Any], repo_root: Path) -> list[s
     except ImportError as exc:
         return [f"MCP SDK not installed: {exc}"]
 
-    command = _resolve_server_command(template)
+    command = _resolve_server_command(template, repo_root)
     server = StdioServerParameters(
         command=command[0],
+        cwd=repo_root,
         args=command[1:],
         env={**os.environ, "UPSTREAMDRIFT_PRIVATE_MODE": "0"},
     )
@@ -138,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--repo-root",
         type=Path,
-        default=Path(__file__).resolve().parents[1],
+        default=REPO_ROOT,
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
@@ -155,4 +160,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(REPO_ROOT))
     raise SystemExit(main())

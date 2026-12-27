@@ -37,16 +37,19 @@ transport via `src.sim_run.mcp_fastmcp`) for local agents (Grok Bot, Claude Desk
 
 ## Host Configuration
 
-Cursor and Codex discover the repo-local [`.mcp.json`](../../.mcp.json) entry
-`ud-sim-mcp`, which launches the `ud-sim-mcp` console script after
-`pip install -e .`. Other MCP hosts can use the same command:
+From the checkout root, the [`.mcp.json`](../../.mcp.json) entry runs
+`python -m src.sim_run.mcp` using the Python environment on the host's PATH.
+That environment needs the project dependencies and MCP SDK. Install them with
+`python -m pip install -e ".[sim-mcp]"` if needed. The checkout launch does
+not require the installed `ud-sim-mcp` console script. Hosts running outside
+the checkout can use that script after installation.
 
 ```json
 {
   "mcpServers": {
     "ud-sim-mcp": {
-      "command": "ud-sim-mcp",
-      "args": [],
+      "command": "python",
+      "args": ["-m", "src.sim_run.mcp"],
       "env": {
         "UPSTREAMDRIFT_PRIVATE_MODE": "0",
         "UPSTREAMDRIFT_AGENT_API_TOKEN": "optional-token"
