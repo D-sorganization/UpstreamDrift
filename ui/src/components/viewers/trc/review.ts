@@ -50,7 +50,7 @@ export function inspectTrc(text: string) {
   const { rate, count, width, scale } = meta;
   const rows = lines.slice(5);
   if (!rows[0].trim()) rows.shift();
-  if (rows[rows.length - 1] === "") rows.pop();
+  while (rows.length && !rows[rows.length - 1].trim()) rows.pop();
   if (rows.length !== count) throw new RangeError("Frame count differs from the header");
   const times: number[] = [];
   const spans: { start: number; end: number }[] = [];
@@ -58,6 +58,8 @@ export function inspectTrc(text: string) {
   let missing = 0;
   const frames = rows.map((line, i) => {
     const cells = line.split("\t").map((s) => s.trim());
+    // Some exporters end every row in a tab. That adds an empty cell, not a coordinate.
+    while (cells.length > 2 + 3 * width && !cells[cells.length - 1]) cells.pop();
     if (cells.length !== 2 + 3 * width) throw new TypeError("Wrong column count at row " + (i + 1));
     const frame = numberAt(cells[0], "frame index");
     if (!i) firstFrame = frame;
