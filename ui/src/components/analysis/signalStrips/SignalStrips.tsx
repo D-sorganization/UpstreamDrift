@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { saveBlob, type BlobDownload } from '@/utils/saveBlob';
@@ -171,15 +172,9 @@ function Review({ trial, selected, colors, download = saveBlob }: Props) {
 }
 
 function Studio({ close, ...props }: Props & { close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const el = dialog.current;
-    el?.showModal();
-    return () => el?.close();
-  }, []);
   return (
     <dialog
-      ref={dialog}
+      ref={nativeDialogRef}
       aria-label="Signal strips"
       onCancel={close}
       className="m-auto max-h-[95dvh] w-[min(96vw,70rem)] overflow-y-auto rounded-xl border border-token-border bg-surface p-3 text-sm text-token-text backdrop:bg-black/80 sm:p-5"
