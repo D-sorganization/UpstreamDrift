@@ -49,7 +49,7 @@ class MatchedSwingJobError:
     message: str
 
     def to_dict(self) -> dict[str, str]:
-        """Serialize the stable error code and user-facing message."""
+        """Serialize the public error code and explanation."""
         return {"code": self.code, "message": self.message}
 
 
@@ -65,7 +65,7 @@ class RunCapabilities:
     horizon_s: float | None
 
     def to_dict(self) -> dict[str, Any]:
-        """Expose available artifacts and the candidate horizon."""
+        """Describe the available replay artifacts and model settings."""
         return {
             "has_candidate_npz": self.has_candidate_npz,
             "has_video_export": self.has_video_export,
@@ -81,6 +81,15 @@ def _optional_float(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value) if math.isfinite(value) else None
+
+
+def _marker_labels(manifest: object) -> list[str]:
+    """Return the manifest's marker names, or none unless every one is usable text."""
+    labels = manifest.get("marker_names") if isinstance(manifest, dict) else None
+    if not isinstance(labels, list):
+        return []
+    usable = all(isinstance(label, str) and label.strip() for label in labels)
+    return labels if usable else []
 
 
 def _json_coordinates(values: np.ndarray[Any, Any]) -> list[float | None]:
@@ -100,7 +109,7 @@ class PhysicalGate:
     unit: str
 
     def to_dict(self) -> dict[str, Any]:
-        """Preserve the gate verdict, measurement, limit and unit."""
+        """Expose the gate outcome, measurement, threshold and units."""
         return {
             "name": self.name,
             "status": self.status,
@@ -129,7 +138,7 @@ class RunSummary:
     gates: list[PhysicalGate] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize a ledger row with its artifact and qualification evidence."""
+        """Serialize a ledger row without local artifact paths."""
         return {
             "id": self.id,
             "engine": self.engine,
@@ -165,7 +174,7 @@ class MatchedSwingsService:
 
     @property
     def repo_root(self) -> Path:
-        """Return the directory used to resolve ledger-relative artifacts."""
+        """Return the root used to resolve ledger-relative artifact paths."""
         return self._repo_root
 
     @precondition(
@@ -478,20 +487,24 @@ class MatchedSwingsService:
             target_markers = data.get("target_markers_m")
             valid_mask = data.get("marker_validity")
 
-            names: list[str] = []
+            # Parse marker names from manifest if available
+            names: tuple[str, ...] = ()
             if "manifest_json" in data:
                 try:
                     manifest = json.loads(str(data["manifest_json"]))
-                except (KeyError, TypeError, ValueError):
-                    # Unreadable metadata leaves the positional labels below.
-                    manifest = {}
-                raw_names = (
-                    manifest.get("marker_names") if isinstance(manifest, dict) else None
-                )
-                if isinstance(raw_names, list) and all(
-                    isinstance(label, str) and label.strip() for label in raw_names
+                    raw_names = _marker_labels(manifest)
+                    if raw_names:
+                        names = tuple(raw_names)
+                except (
+                    json.JSONDecodeError,
+                    KeyError,
+                    TypeError,
+                    ValueError,
+                    UnicodeDecodeError,
                 ):
-                    names = raw_names
+                    names = ()  # Use generated marker labels for malformed metadata.
+            if not names:
+                names = tuple(f"marker_{idx}" for idx in range(model_markers.shape[1]))
 
             n_markers = model_markers.shape[1]
             joints: list[dict[str, Any]] = []
