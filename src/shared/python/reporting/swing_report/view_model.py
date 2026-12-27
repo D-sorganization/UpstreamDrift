@@ -107,6 +107,11 @@ class ReportViewModel:
         chosen = set(self._enabled) if self._mode == MODE_FULL else self._custom
         return tuple(pid for pid in self._enabled if pid in chosen)
 
+    @property
+    def plot_choice_keys(self) -> dict[str, str]:
+        """Expose only currently eligible file IDs to a web client."""
+        return self._choices.portable_keys
+
     def save_choices(self, path: Path) -> None:
         """Store just the current selection for later review."""
         self._choices.save(path, self.selected_ids)

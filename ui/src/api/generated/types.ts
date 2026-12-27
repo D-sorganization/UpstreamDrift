@@ -4125,6 +4125,8 @@ export interface SwingReportViewResponse {
   rows: SwingReportPlotRow[];
   /** Enabled plots selected by default in Custom mode */
   default_custom_ids: string[];
+  /** Eligible local plot ID to portable choice ID */
+  plot_choice_keys?: Record<string, string>;
 }
 
 export interface SwingRequest {

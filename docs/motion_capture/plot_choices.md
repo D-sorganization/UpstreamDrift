@@ -31,3 +31,15 @@ The receiving report controls the rendering, units and uncertainty.
 Always check those before comparing results. Withheld, absent, disabled
 or ambiguous plots are unavailable. An unsupported selection cannot be
 saved in part.
+
+## Use the Same File on the Web
+
+The web Swing Report dialog offers the same **Save Plot Choices** and
+**Review Plot Choices** actions when the view service supplies the optional
+`plot_choice_keys` map. The web client reads the file locally. Applying
+a choice changes the checkboxes only. Submit the report for validation
+and request package downloads separately.
+
+`ReportViewModel` provides the matching rules for both clients. The
+web catalog contains only registry keys and their English display names.
+The API parity test checks it against `PLOT_REGISTRY`.

@@ -100,6 +100,11 @@ class PlotChoices:
         counts = Counter(key for _, key in pairs)
         self._keys = {pid: key for pid, key in pairs if counts[key] == 1}
 
+    @property
+    def portable_keys(self) -> dict[str, str]:
+        """Return a copy of the local-ID to file-ID mapping for web use."""
+        return dict(self._keys)
+
     def save(self, path: Path, selected: tuple[str, ...]) -> None:
         """Write a new file only when every selected plot can be reproduced."""
         if not selected or not set(selected).issubset(self._keys):
