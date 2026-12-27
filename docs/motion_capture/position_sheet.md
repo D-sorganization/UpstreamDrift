@@ -15,9 +15,32 @@ No percentage of clip duration determines a mark.
    marking that card again.
 3. Choose **Go to Pose** to return to any mark. The review range expands
    when needed. **Remove Mark** clears only the selected card.
-4. Choose the horizontal direction. The second direction is +Z for Y-up
-   clips and −Y for Z-up clips. Each card uses the same full-clip scale.
-   Verify the capture axes before interpreting the view.
+4. Choose the horizontal direction. It names the capture axis that points
+   right. Each card uses the same full-clip scale. When the target lies
+   along +X, pick +X to see a right-handed golfer face-on and −X for a
+   left-handed golfer. Pick −Y in Z-up clips or +Z in Y-up clips to look
+   down the line. Verify the capture axes before interpreting the view.
+
+## What Each Position Means
+
+The sheet shows the cue for the selected card. Lead and trail mean the
+side nearer to and farther from the target, so the cues suit either hand.
+
+| Position | Name                            | Look For                                      |
+| -------- | ------------------------------- | --------------------------------------------- |
+| P1       | Address                         | Set up and still, before the club moves       |
+| P2       | Takeaway                        | Shaft parallel to the ground going back       |
+| P3       | Mid-Backswing                   | Lead arm parallel to the ground going back    |
+| P4       | Top of Backswing                | End of the backswing                          |
+| P5       | Early Downswing                 | Lead arm parallel to the ground coming down   |
+| P6       | Shaft Horizontal Down           | Shaft parallel to the ground before impact    |
+| P7       | Impact                          | Club meets ball                               |
+| P8       | Shaft Horizontal Follow-Through | Shaft parallel to the ground after impact     |
+| P9       | Mid-Follow-Through              | Trail arm parallel to the ground after impact |
+| P10      | Finish                          | End of the swing                              |
+
+Coaches differ slightly on P2, P5 and P9. Agree on the cue before
+comparing sheets from two people.
 
 ## Read and Share
 

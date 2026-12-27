@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { KinematicsDocument } from "../kinematicsDocument";
-import { assign, buildSheet, PHASES } from "./positions";
+import { assign, buildSheet, CUES, PHASES, sides } from "./positions";
 
 const clip: KinematicsDocument = {
   schema_version: "kinematics-3d/1", frame_rate_hz: 200, up_axis: "z",
@@ -15,6 +15,7 @@ it("allows sparse out-of-order marking, correction and removal", () => {
   expect(assign(top, 4, 1, 3).get(4)).toBe(1);
   expect(assign(top, 7, null, 3).has(7)).toBe(false);
   expect(PHASES).toHaveLength(10);
+  expect(CUES).toHaveLength(PHASES.length);
 });
 
 it("rejects ties, reversals and invalid or invented frames", () => {
@@ -46,4 +47,20 @@ it("honours Y-up clips and excludes arbitrary joint names from the drawing model
   const [tip, root] = sheet.cards[6]!.points;
   expect(tip[2]).toBeGreaterThan(root[2]);
   expect(JSON.stringify(sheet)).not.toContain("Wrist");
+});
+
+// Right × up points at the viewer of any picture that is not mirrored.
+it.each([
+  { up: "z", height: [0, 0, 1], rightHander: [0, -1, 0] },
+  { up: "y", height: [0, 1, 0], rightHander: [0, 0, 1] },
+] as const)("shows either hand from the front with the target along +X: $up up", ({ up, height, rightHander }) => {
+  const [right, left, line] = sides(up).map(({ label }) => {
+    const axis = "XYZ".indexOf(label[1]);
+    return [0, 1, 2].map((i) => i === axis ? (label[0] === "+" ? 1 : -1) : 0);
+  });
+  const viewer = ([a, b, c]: number[], [d, e, f]: readonly number[]) =>
+    [b * f - c * e, c * d - a * f, a * e - b * d].map((n) => n + 0);
+  expect(viewer(right, height)).toEqual(rightHander);
+  expect(viewer(left, height)).toEqual(rightHander.map((n) => 0 - n));
+  expect(viewer(line, height)).toEqual([-1, 0, 0]); // Behind the ball, looking along +X.
 });

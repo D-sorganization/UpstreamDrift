@@ -1,10 +1,10 @@
-import { PHASES, type Card } from "./positions";
+import { CARD_WIDTH, PHASES, type Card, type Side } from "./positions";
 
 export type SheetCard = {
   phase: number;
   card: Card | null;
   links: [number, number][];
-  axis: 0 | 2;
+  side: Side;
 };
 
 function timeLabel(ms: number) {
@@ -13,12 +13,14 @@ function timeLabel(ms: number) {
   return String(value).replace("-", "−") + " ms";
 }
 
-export function CardArt({ phase, card, links, axis }: SheetCard) {
+export function CardArt({ phase, card, links, side }: SheetCard) {
   const title = PHASES[phase - 1];
   const lines = title.startsWith("Shaft Horizontal ")
     ? ["Shaft Horizontal", title.slice("Shaft Horizontal ".length)]
     : [title];
   const ink = phase === 7 ? "#93480f" : "#07695f";
+  const across = (point: Card["points"][number]) =>
+    side.flip ? CARD_WIDTH - point[side.axis] : point[side.axis];
   return (
     <g fontFamily="system-ui, sans-serif" fill="#153448">
       <rect x={1} y={1} width={226} height={254} rx={12} fill={card ? "#f2f8fa" : "#f9fafb"}
@@ -35,11 +37,11 @@ export function CardArt({ phase, card, links, axis }: SheetCard) {
         {links.map(([parent, child]) => {
           const a = card.points[parent];
           const b = card.points[child];
-          return <line key={child} x1={a[axis]} y1={a[1]} x2={b[axis]} y2={b[1]}
+          return <line key={child} x1={across(a)} y1={a[1]} x2={across(b)} y2={b[1]}
             stroke={ink} strokeWidth={3.5} strokeLinecap="round" />;
         })}
         {card.points.map((point, i) => (
-          <circle key={i} cx={point[axis]} cy={point[1]} r={3.5}
+          <circle key={i} cx={across(point)} cy={point[1]} r={3.5}
             stroke="white" strokeWidth={1} fill="#123146" />
         ))}
         <text x={12} y={213} fontSize={14} fontWeight="600">

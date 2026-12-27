@@ -57,3 +57,42 @@ it("retains marks while the sheet is collapsed", () => {
   click("Position Sheet");
   expect(button(/^P1 /)).toHaveAccessibleName(/Frame 2/);
 });
+
+it("keeps focus when a mark is removed and drops a warning about an earlier clip", () => {
+  const view = render(<PositionSheet data={clip} frame={1} seek={vi.fn()} />);
+  click("Position Sheet");
+  click("Mark Position");
+  button("Remove Mark").focus();
+  click("Remove Mark");
+  expect(button("Mark Position")).toHaveFocus();
+  click("Mark Position");
+  click(/^P2 /);
+  click("Mark Position");
+  expect(screen.getByRole("alert")).toHaveTextContent("P1");
+  view.rerender(<PositionSheet data={{ ...clip }} frame={0} seek={vi.fn()} />);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("says what to look for and draws the opposite side as a turn, not a mirror", () => {
+  const { container } = render(<PositionSheet data={clip} frame={2} seek={vi.fn()} />);
+  click("Position Sheet");
+  click(/^P9 /);
+  expect(screen.getByText("Trail arm parallel to the ground after impact")).toBeVisible();
+  click("Mark Position");
+  const spot = () => {
+    const mark = container.querySelector("button circle")!;
+    return [mark.getAttribute("cx"), mark.getAttribute("cy")].map(Number);
+  };
+  const look = (side: string) => {
+    const select = screen.getByLabelText("Horizontal Axis");
+    const { value } = screen.getByRole<HTMLOptionElement>("option", { name: side });
+    fireEvent.change(select, { target: { value } });
+    return spot();
+  };
+  const [x, height] = look("+X");
+  expect(x).toBeGreaterThan(114); // The clip ends at its highest X and Y.
+  expect(look("−X")).toEqual([expect.closeTo(228 - x), height]);
+  const [away] = look("−Y");
+  expect(away).toBeLessThan(114);
+  expect(look("+Y")).toEqual([expect.closeTo(228 - away), height]);
+});

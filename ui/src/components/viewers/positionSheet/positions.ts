@@ -7,6 +7,20 @@ export const PHASES = [
   "Shaft Horizontal Down", "Impact", "Shaft Horizontal Follow-Through", "Mid-Follow-Through", "Finish",
 ] as const;
 
+/** What a coach looks for. Lead and trail read the same for either hand. */
+export const CUES = [
+  "Set up and still, before the club moves",
+  "Shaft parallel to the ground going back",
+  "Lead arm parallel to the ground going back",
+  "End of the backswing",
+  "Lead arm parallel to the ground coming down",
+  "Shaft parallel to the ground before impact",
+  "Club meets ball",
+  "Shaft parallel to the ground after impact",
+  "Trail arm parallel to the ground after impact",
+  "End of the swing",
+] as const;
+
 export type Marks = ReadonlyMap<number, number>;
 
 export function assign(marks: Marks, phase: number, frame: number | null, count: number) {
@@ -30,6 +44,21 @@ export function assign(marks: Marks, phase: number, frame: number | null, count:
   return next;
 }
 
+/** One side of the capture. `flip` looks from the opposite side; it never mirrors the pose. */
+export type Side = { label: string; axis: 0 | 2; flip: boolean };
+
+export function sides(up: KinematicsDocument["up_axis"]): Side[] {
+  const [across, back] = up === "z" ? ["−Y", "+Y"] : ["+Z", "−Z"];
+  return [
+    { label: "+X", axis: 0, flip: false },
+    { label: "−X", axis: 0, flip: true },
+    { label: across, axis: 2, flip: false },
+    { label: back, axis: 2, flip: true },
+  ];
+}
+
+export const CARD_WIDTH = 228;
+
 export type Card = { frame: number; ms: number; offset: number | null; points: Point[] };
 
 export function buildSheet(data: KinematicsDocument, marks: Marks, place = fitToScene(data)) {
@@ -45,7 +74,7 @@ export function buildSheet(data: KinematicsDocument, marks: Marks, place = fitTo
     if (frame === undefined) return null;
     const points = data.frames[frame].map((point): Point => {
       const [x, up, side] = place(point);
-      return [114 + 144 * x, 188 - 144 * up, 114 + 144 * side];
+      return [CARD_WIDTH / 2 + 144 * x, 188 - 144 * up, CARD_WIDTH / 2 + 144 * side];
     });
     return { frame, ms: ms(frame), offset: impact === undefined ? null : ms(frame - impact), points };
   });
