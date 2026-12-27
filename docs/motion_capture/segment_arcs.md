@@ -19,7 +19,13 @@ marker distance therefore stays a changing distance.
 When a link collapses or its directions are nearly opposite, the samples
 cannot identify a reliable rotation plane. That link uses a linear offset
 from its displayed parent. A badge shows the number of fallback links.
-An unconnected marker follows its original straight path.
+An unconnected marker follows its original straight path. The option is
+absent when a clip has no links at all.
+
+Each marker follows one parent, so points that coincide on two branches
+can separate between samples. Take two hands on one grip, 0.6 m from
+shoulders 0.36 m apart, swinging at 17 rad/s. The drawn hands part by up
+to 1 mm at 100 Hz and 15 mm at 30 Hz. They meet again at every sample.
 
 ## What a Coach Can Infer
 

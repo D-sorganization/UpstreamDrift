@@ -61,7 +61,7 @@ export function PairedView({ data, frame, position, display = linearPose(data, p
   const recorded = project(data.frames[frame][joint]);
   const grid = 10 ** Math.ceil(Math.log10(15 / scale));
   const spacing = grid * scale;
-  const { status } = display;
+  const status = display.status + display.method;
 
   return (
     <section aria-label="Paired Projections" className="min-w-0 space-y-3">

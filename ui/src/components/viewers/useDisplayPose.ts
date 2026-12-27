@@ -3,12 +3,14 @@ import type { KinematicsDocument, Point } from "./kinematicsDocument";
 import { scenePoints } from "./playback";
 import { prepareArcs } from "./segmentArc";
 
-export type DisplayPose = { points: Point[]; status: string };
+/** What both drawings show at one clock position. `method` follows the frame rate badge. */
+export type DisplayPose = { points: Point[]; status: "Recorded" | "Interpolated"; method: string };
 
 export function linearPose(data: KinematicsDocument, position: number): DisplayPose {
   return {
     points: scenePoints(data.frames, position),
     status: Number.isInteger(position) ? "Recorded" : "Interpolated",
+    method: "",
   };
 }
 
@@ -18,9 +20,9 @@ export function useDisplayPose(data: KinematicsDocument, position: number, arcs:
   return useMemo((): DisplayPose => {
     if (!sample || Number.isInteger(position)) return linearPose(data, position);
     const { points, fallback } = sample(position);
-    const mode = fallback
-      ? "Linear fallback on " + fallback + (fallback === 1 ? " link" : " links")
-      : "Segment arcs";
-    return { points, status: "Interpolated · " + mode };
+    const method = fallback
+      ? ` · Linear Fallback on ${fallback} ${fallback === 1 ? "Link" : "Links"}`
+      : " · Segment Arcs";
+    return { points, status: "Interpolated", method };
   }, [data, position, sample]);
 }

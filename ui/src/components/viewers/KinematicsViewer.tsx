@@ -7,8 +7,8 @@ import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { useFrameReview } from "./useFrameReview";
 import { useDisplayPose, type DisplayPose } from "./useDisplayPose";
-import { EventComparison } from "./eventComparison/EventComparison";
 import { Button } from "../ui/Button";
+import { EventComparison } from "./eventComparison/EventComparison";
 import { Select } from "../ui/Select";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import type { KinematicsDocument } from "./kinematicsDocument";
@@ -66,7 +66,7 @@ function Scene({ data, frame, position, display }: View & { position: number; di
         </Suspense>
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
-        {display.status} · <span>{data.frame_rate_hz} Hz</span>
+        {display.status} · <span>{data.frame_rate_hz} Hz</span>{display.method}
       </span>
     </div>
   );
@@ -192,7 +192,7 @@ function ReviewControls({ review, reduced, rate }: {
             <input type="checkbox" checked={smooth} onChange={() => adjust({ smooth: !smooth })} />
             Smooth Motion
           </label>
-          {smooth && <label className="flex min-h-11 items-center gap-2 px-1">
+          {smooth && review.linked && <label className="flex min-h-11 items-center gap-2 px-1">
             <input type="checkbox" checked={review.arcs}
               onChange={() => adjust({ arcs: !review.arcs })} />
             Segment Arcs
