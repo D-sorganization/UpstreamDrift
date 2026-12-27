@@ -11,6 +11,7 @@ import { KeypointOverlay } from '@/components/visualization/KeypointOverlay';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { apiFetchForm } from '@/api/fetch';
 import { ToolShell } from '@/components/layout/ToolShell';
+import { AngleInspector } from '@/components/video/angle/AngleInspector';
 import {
   VideoForceOverlay,
   type ProjectedGlyphSetPayload,
@@ -432,6 +433,17 @@ export function VideoAnalyzerPage() {
           >
             {loading ? 'Analyzing...' : 'Analyze Video'}
           </button>
+          {analysis && videoUrl && (
+            <div className="mt-3">
+              <AngleInspector
+                key={videoUrl}
+                source={videoUrl}
+                poses={analysis.pose_data}
+                index={currentFrameIdx}
+                videoRef={videoRef}
+              />
+            </div>
+          )}
         </div>
 
         {/* Frame Navigation */}
@@ -607,9 +619,8 @@ export function VideoAnalyzerPage() {
         {/* Current Frame Data */}
         <div className="p-4 flex-1">
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
-            Frame Joint Angles
+            Frame Joint Angles (rad)
           </h3>
-
           {currentFrame ? (
             <>
               <div className="text-xs text-gray-400 mb-2">
