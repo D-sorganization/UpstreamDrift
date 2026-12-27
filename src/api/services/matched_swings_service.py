@@ -49,6 +49,7 @@ class MatchedSwingJobError:
     message: str
 
     def to_dict(self) -> dict[str, str]:
+        """Serialize the public error code and explanation."""
         return {"code": self.code, "message": self.message}
 
 
@@ -64,6 +65,7 @@ class RunCapabilities:
     horizon_s: float | None
 
     def to_dict(self) -> dict[str, Any]:
+        """Describe the available replay artifacts and model settings."""
         return {
             "has_candidate_npz": self.has_candidate_npz,
             "has_video_export": self.has_video_export,
@@ -93,6 +95,7 @@ class PhysicalGate:
     unit: str
 
     def to_dict(self) -> dict[str, Any]:
+        """Expose the gate outcome, measurement, threshold and units."""
         return {
             "name": self.name,
             "status": self.status,
@@ -121,6 +124,7 @@ class RunSummary:
     gates: list[PhysicalGate] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize a ledger row without local artifact paths."""
         return {
             "id": self.id,
             "engine": self.engine,
@@ -156,6 +160,7 @@ class MatchedSwingsService:
 
     @property
     def repo_root(self) -> Path:
+        """Return the root used to resolve ledger-relative artifact paths."""
         return self._repo_root
 
     @precondition(
@@ -369,6 +374,19 @@ class MatchedSwingsService:
         if path is None or not path.is_file():
             raise FileNotFoundError(f"{artifact} artefact missing for run {run_id}")
         return path
+
+    @precondition(lambda self, run_id: isinstance(run_id, str) and bool(run_id.strip()))
+    @postcondition(lambda result: isinstance(result, dict) and "distances_m" in result)
+    def marker_error_map(self, run_id: str) -> dict[str, Any]:
+        """Load observed distances only for a candidate resolved by this ledger."""
+        from src.tools.matched_swing_browser.error_map import marker_error_map
+
+        path = self.resolve_artifact_path(run_id, "candidate")
+        return {
+            "schema_version": "marker-error-map/1",
+            "id": run_id,
+            **marker_error_map(path),
+        }
 
     @precondition(lambda self, run_id: isinstance(run_id, str) and bool(run_id.strip()))
     @postcondition(lambda result: isinstance(result, dict))
