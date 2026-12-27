@@ -53,6 +53,7 @@ export interface TaskStatus {
   result?: Record<string, unknown>;
   error?: string;
 }
+import { VideoLens } from '@/components/video/lens/VideoLens';
 
 /**
  * PoseOverlay - Renders joint keypoints over the video frame.
@@ -518,6 +519,8 @@ export function VideoAnalyzerPage() {
             />
           </div>
         )}
+
+        {videoUrl && <VideoLens source={videoUrl} player={videoRef} />}
 
         {/* Error */}
         {error && (
