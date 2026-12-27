@@ -6,6 +6,8 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
+import { PosePane } from "./PosePane";
+import { DEFAULT_POSE } from "./poseTrail";
 import type { KinematicsDocument } from "./kinematicsDocument";
 import { fitToScene, parseKinematicsDocument } from "./kinematicsDocument";
 
@@ -129,7 +131,11 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const [view, setView] = useState<View>({ data, frame: 0 });
-  if (view.data !== data) setView({ data, frame: 0 }); // Rewind a new clip.
+  const [settings, change] = useState(DEFAULT_POSE);
+  if (view.data !== data) {
+    setView({ data, frame: 0 });
+    change(DEFAULT_POSE);
+  }
   const { frame, playFrom } = view;
   const rate = data.frame_rate_hz;
   const last = data.frames.length - 1;
@@ -156,7 +162,13 @@ function Motion({ data }: { data: KinematicsDocument }) {
   };
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
-  const panels = [<Scene key={0} {...view} />, <Joints key={1} {...view} />];
+  const seek = (index: number) => setView({ data, frame: index });
+  const panels = [
+    <PosePane key={0} data={view.data} frame={frame} settings={settings} change={change} seek={seek}>
+      <Scene {...view} />
+    </PosePane>,
+    <Joints key={1} {...view} />,
+  ];
   return (
     <section aria-label="3D Kinematics" className={BOX}>
       {phone ? (
@@ -178,7 +190,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
           aria-valuetext={status}
           max={last}
           value={frame}
-          onChange={(event) => setView({ data, frame: +event.target.value })}
+          onChange={(event) => seek(+event.target.value)}
           className="sidekick-focus-ring min-h-11 min-w-0 flex-1"
         />
         <p className="w-28 text-right tabular-nums">{status}</p>
