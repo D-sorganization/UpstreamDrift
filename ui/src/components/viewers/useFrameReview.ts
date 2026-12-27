@@ -12,12 +12,14 @@ function initial(data: KinematicsDocument) {
 
 /** One clock for the recorded frame, slider and optional sub-frame display. */
 export function useFrameReview(data: KinematicsDocument, reduced: boolean) {
-  const [state, setState] = useState(() => initial(data));
+  const [stored, setState] = useState(() => initial(data));
+  // A caller may sample the new document before React retries this render.
+  const state = stored.data === data ? stored : initial(data);
   const { start, end, speed, repeat, smooth, playFrom, position } = state;
   const frame = Math.floor(position);
   const last = data.frames.length - 1;
   const playing = playFrom !== undefined && !reduced;
-  if (state.data !== data) setState(initial(data));
+  if (state !== stored) setState(state);
   else if (reduced && playFrom !== undefined)
     setState({ ...state, position: frame, playFrom: undefined });
 

@@ -264,3 +264,16 @@ it("shows one arc in both views while the pin still reads the preceding sample",
   expect(screen.getByText("+1.000 m")).toBeVisible();
   expect(screen.getByText("−1.000 m")).toBeVisible();
 });
+
+it("rewinds an interpolated pose immediately on a shorter clip", async () => {
+  const view = await show();
+  slide(2);
+  toggle("Smooth Motion");
+  toggle("Segment Arcs");
+  press("Play");
+  act(() => vi.advanceTimersByTime(48));
+  expect(screen.getByRole("img", { name: /Between Frames 2 and 3/ })).toBeVisible();
+  view.rerender(<KinematicsViewer document={{ ...CLIP, frames: [CLIP.frames[0]] }} />);
+  expect(screen.getByRole("img", { name: /Frame 1 of 1/ })).toBeVisible();
+  expect(slider()).toHaveValue("0");
+});
