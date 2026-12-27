@@ -33,6 +33,7 @@ Delegates noise generation and coefficient perturbation to the shared
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -238,6 +239,7 @@ class MuJoCoPerturbationAnalyzer(PerturbationAnalyzerBase):
         protocol: PulseProtocol,
         impact_plane: ImpactPlaneSpec,
         execution_order: str = "plus_first",
+        real_swing_ancestor_check: Callable[[str], bool] | None = None,
     ) -> SensitivityResult:
         """Centered torque-pulse sensitivity S_j via counterfactuals (#17551).
 
@@ -253,6 +255,7 @@ class MuJoCoPerturbationAnalyzer(PerturbationAnalyzerBase):
             protocol=protocol,
             impact_plane=impact_plane,
             execution_order=execution_order,
+            real_swing_ancestor_check=real_swing_ancestor_check,
         )
 
     def _validate_sim_result_type(self, sim_result: object) -> None:
