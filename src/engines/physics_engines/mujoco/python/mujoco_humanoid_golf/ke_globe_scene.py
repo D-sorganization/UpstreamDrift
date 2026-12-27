@@ -51,6 +51,7 @@ def add_ke_globes_to_scene(
     *,
     max_radius_m: float = 0.22,
 ) -> GlobeDrawReceipt:
+    """Append kinetic-energy marker globes for segments with positive energy."""
     ref_peak = REFERENCE_SWING_PEAK_SEGMENT_KE_J
     globes = 0
     for seg in frame.segments:
@@ -105,6 +106,7 @@ def add_com_rgb_axes_to_scene(
     *,
     length_m: float = 0.18,
 ) -> int:
+    """Draw RGB basis arrows representing a centre-of-mass orientation frame."""
     origin = np.asarray(com_m, dtype=float)
     rot = np.asarray(rot3x3, dtype=float).reshape(3, 3)
     colors = (
@@ -126,6 +128,7 @@ def add_grf_plate_outlines_to_scene(
     scene: Any,
     plates: Sequence[GrfPlateOutline],
 ) -> int:
+    """Draw four-edge arrow outlines for each force plate with four corners."""
     drawn = 0
     for plate in plates:
         corners = plate.corners_m
