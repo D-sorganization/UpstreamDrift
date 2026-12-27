@@ -38,7 +38,7 @@ const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 
 type View = { data: KinematicsDocument; frame: number };
 
-function Scene({ data, frame, position }: View & { position: number }) {
+function Scene({ data, frame, position, start, end }: View & { position: number; start: number; end: number }) {
   const points = scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
   const joints = data.joints.map((joint, index) => ({
@@ -47,15 +47,25 @@ function Scene({ data, frame, position }: View & { position: number }) {
     confidence: 1,
   }));
   const [orbit, setOrbit] = useState<ReplayOrbit | null>(null);
+  const [centeredOn, centerOn] = useState<KinematicsDocument | null>(null);
+  const centered = centeredOn === data;
+  if (centeredOn && !centered) centerOn(null);
+  const framing = useMemo(
+    () => ({
+      data, frame, place, start, end, centered,
+      setCentered: (on: boolean) => centerOn(on ? data : null),
+    }),
+    [data, frame, place, start, end, centered],
+  );
   const scene = (
     <div
       role="img"
       aria-label={position === frame
         ? `3D Skeleton: Frame ${frame + 1} of ${data.frames.length}`
         : `3D Skeleton: Between Frames ${frame + 1} and ${frame + 2}`}
-      className="relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:h-96"
+      className={`relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:h-96 ${centered ? "[&>div]:-translate-y-1/6" : ""}`}
     >
-      {/* The scene's camera looks at the floor: crop the empty part below it. */}
+      {/* Crop below the floor by default. Center the visible crop on a selected target. */}
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
           <OrbitReady value={setOrbit}>
@@ -71,7 +81,7 @@ function Scene({ data, frame, position }: View & { position: number }) {
   return (
     <div className="min-w-0 md:col-span-2">
       {scene}
-      {orbit && <CameraPanel orbit={orbit} clip={data} />}
+      {orbit && <CameraPanel orbit={orbit} clip={data} framing={framing} />}
     </div>
   );
 }
@@ -208,7 +218,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
-  const panels = [<Scene key={0} {...view} />, <Joints key={1} {...view} />];
+  const panels = [<Scene key={0} {...view} start={start} end={end} />, <Joints key={1} {...view} />];
   return (
     <section aria-label="3D Kinematics" className={BOX}>
       {phone ? (

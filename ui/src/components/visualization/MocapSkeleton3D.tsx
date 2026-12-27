@@ -15,6 +15,7 @@
 import { useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Grid, Line } from '@react-three/drei';
+import { MIN_DISTANCE, MAX_DISTANCE } from '@/components/viewers/camera/framing';
 import { useReplayOrbit } from '@/components/viewers/camera/viewpoint';
 
 /**
@@ -128,8 +129,8 @@ export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
           ref={useReplayOrbit()}
           enableDamping
           dampingFactor={0.05}
-          minDistance={0.5}
-          maxDistance={10}
+          minDistance={MIN_DISTANCE}
+          maxDistance={MAX_DISTANCE}
         />
 
         <Grid
