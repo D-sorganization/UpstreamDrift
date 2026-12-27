@@ -49,6 +49,7 @@ class MatchedSwingJobError:
     message: str
 
     def to_dict(self) -> dict[str, str]:
+        """Serialize the public error code and explanation."""
         return {"code": self.code, "message": self.message}
 
 
@@ -64,6 +65,7 @@ class RunCapabilities:
     horizon_s: float | None
 
     def to_dict(self) -> dict[str, Any]:
+        """Describe the available replay artifacts and model settings."""
         return {
             "has_candidate_npz": self.has_candidate_npz,
             "has_video_export": self.has_video_export,
@@ -93,6 +95,7 @@ class PhysicalGate:
     unit: str
 
     def to_dict(self) -> dict[str, Any]:
+        """Expose the gate outcome, measurement, threshold and units."""
         return {
             "name": self.name,
             "status": self.status,
@@ -121,6 +124,7 @@ class RunSummary:
     gates: list[PhysicalGate] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize a ledger row without local artifact paths."""
         return {
             "id": self.id,
             "engine": self.engine,
@@ -157,6 +161,7 @@ class MatchedSwingsService:
 
     @property
     def repo_root(self) -> Path:
+        """Return the root used to resolve ledger-relative artifact paths."""
         return self._repo_root
 
     @precondition(
@@ -480,7 +485,7 @@ class MatchedSwingsService:
                     ValueError,
                     UnicodeDecodeError,
                 ):
-                    pass
+                    names = ()  # Use generated marker labels for malformed metadata.
             if not names:
                 names = tuple(f"marker_{idx}" for idx in range(model_markers.shape[1]))
 
