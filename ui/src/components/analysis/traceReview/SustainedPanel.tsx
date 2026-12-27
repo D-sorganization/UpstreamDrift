@@ -139,7 +139,7 @@ function ProfileRows({
   return (
     <div className="@container space-y-1 text-xs tabular-nums">
       <div className="grid grid-cols-3 @[19rem]:grid-cols-4 gap-1 px-2 text-right">
-        <span className="text-left">Duration</span>
+        <span className="whitespace-nowrap text-left">Duration</span>
         <span>A</span>
         <span>B</span>
         <span className="hidden @[19rem]:block">B − A</span>
