@@ -110,7 +110,7 @@ export function align(a: Clip, b: Clip, event: string, channel: string): Point[]
 }
 
 /** First sample at the cursor or beyond it, using the original sorted clock. */
-function insertionIndex(line: Point[], ms: number, skipEqual = false) {
+export function insertionIndex(line: Point[], ms: number, skipEqual = false) {
   let left = 0;
   let right = line.length;
   while (left < right) {

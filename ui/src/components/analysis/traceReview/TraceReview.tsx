@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { align, compatible, parseClip, sample, stepTime, type Clip, type Point } from './traceSamples';
 
+import { EventGrid } from './EventGrid';
+
 const INK = ['#54dfd0', '#ffb36b'];
 const fmt = (n: number) => String(Number(n.toPrecision(5)));
 const suffix = (unit: string) => (unit === '1' ? '' : ` ${unit}`);
@@ -114,11 +116,15 @@ function Plot({
   label,
   unit,
   span,
+  event,
+  channel,
 }: {
   lines: Point[][];
   label: string;
   unit: string;
   span: number;
+  event: string;
+  channel: string;
 }) {
   const [cursor, setCursor] = useState(0);
   const view = useMemo(() => graph(lines, span), [lines, span]);
@@ -126,6 +132,8 @@ function Plot({
   const { x, first, last, high, low, paths } = view;
   const points = view.visible.map((line) => sample(line, cursor));
   const [a, b] = points.map((point) => point?.value);
+  const previous = stepTime(view.visible[0], cursor, -1);
+  const next = stepTime(view.visible[0], cursor, 1);
   const delta = a == null || b == null ? null : b - a;
   return (
     <div className="rounded-lg bg-[#101c2b] p-4 text-white tabular-nums">
@@ -222,7 +230,7 @@ function Plot({
           onKeyDown={(e) => {
             if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
             e.preventDefault();
-            setCursor(stepTime(view.visible[0], cursor, e.key === 'ArrowLeft' ? -1 : 1));
+            setCursor(e.key === 'ArrowLeft' ? previous : next);
           }}
           onChange={(e) => setCursor(Number(e.target.value))}
         />
@@ -251,6 +259,18 @@ function Plot({
         Drag to inspect. Left and right arrows step along A. Values use the nearest recorded samples.
         Check both time offsets before interpreting a difference.
       </p>
+      <EventGrid
+        lines={lines}
+        cursor={cursor}
+        colors={INK}
+        previous={previous}
+        next={next}
+        seek={setCursor}
+        label={label}
+        unit={unit}
+        event={event}
+        channel={channel}
+      />
     </div>
   );
 }
@@ -312,6 +332,8 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
         lines={lines}
         label={label}
         unit={unit}
+        event={event}
+        channel={channel}
         span={span}
       />
       <p className="text-xs">
