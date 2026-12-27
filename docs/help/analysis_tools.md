@@ -8,6 +8,29 @@ UpstreamDrift provides comprehensive analysis tools to extract insights from sim
 
 Headless and GUI analyses are powered by `src.shared.python.analysis` (`AnalysisOrchestrator`), `src.shared.python.biomechanics.kinematic_sequence` (`SegmentTimingAnalyzer`), `src.shared.python.spatial_algebra.manipulability`, and engine-level validation tools.
 
+## Review a Swing Report ZIP
+
+Open **Analysis Tools → Swing Report ZIP**. Choose an authorized
+`swing-report-v1` JSON file (schema 1.0.0, up to 10 MiB). The browser checks
+the file locally. **Review Report** sends the full document to your configured
+report service. Confirm the returned report ID before exporting.
+
+- **Full Report** includes every eligible plot. Read the uncertainty notes
+  and any reasons for withholding plots.
+- **Custom Selection** starts with the service defaults. Choose at least
+  one eligible plot. Check the count before clicking **Export**.
+- **Export** sends the document again and downloads a ZIP. Custom controls
+  the plots in the package. The ZIP can still include other data series.
+  Treat the entire archive as sensitive.
+- **Clear Report** removes the current review and cancels pending browser
+  work. It cannot recall a request already received by the service or delete
+  a file you downloaded. Collapsing the section keeps the review open.
+
+For a practice run, use `tests/fixtures/swing_report/valid_full.json`.
+Expect two available plots and two withheld. Try a Custom export with only
+Clubhead Path selected, then switch back to Full. The existing analysis
+CSV and JSON downloads remain separate.
+
 ## Energy Analysis
 
 ### Energy Components
