@@ -1,7 +1,7 @@
 import { useRef, useState, type RefObject } from 'react';
 import { Button } from '@/components/ui/Button';
 import { saveBlob, type BlobDownload } from '@/utils/saveBlob';
-import { captureStill, MAX_STILLS, playerTime, type Still } from './captureStill';
+import { captureStill, MAX_STILLS, orderStills, playerTime, type Still } from './captureStill';
 import { sequenceSheet } from './sequenceSheet';
 
 const fieldStyle = 'w-full rounded border border-token-border bg-canvas p-2 text-sm text-token-text';
@@ -60,6 +60,7 @@ interface SequenceProps {
 export function SwingSequence({ player, download = saveBlob }: SequenceProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [frames, setFrames] = useState<Still[]>([]);
+  const [removed, setRemoved] = useState<Still | null>(null);
   const [error, setError] = useState('');
   const [title, setTitle] = useState('');
   const [exportError, setExportError] = useState('');
@@ -68,10 +69,17 @@ export function SwingSequence({ player, download = saveBlob }: SequenceProps) {
     try {
       if (!player.current) throw new Error('Load a video first.');
       setFrames(captureStill(player.current, frames));
+      setRemoved(null);
       setError('');
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not capture this still.');
     }
+  }
+
+  function edit() {
+    const video = player.current;
+    if (video && !video.paused) video.pause();
+    dialog.current?.showModal();
   }
 
   function jump(time: number) {
@@ -104,7 +112,7 @@ export function SwingSequence({ player, download = saveBlob }: SequenceProps) {
         >
           Save paused still
         </Button>
-        <Button size="sm" variant="secondary" onClick={() => dialog.current?.showModal()}>
+        <Button size="sm" variant="secondary" onClick={edit}>
           Edit sheet{' '}
           <span aria-live="polite" className="ml-1 tabular-nums">
             ({frames.length}/{MAX_STILLS})
@@ -136,6 +144,23 @@ export function SwingSequence({ player, download = saveBlob }: SequenceProps) {
           <Button size="sm" variant="secondary" onClick={() => dialog.current?.close()}>
             Close
           </Button>
+          {removed && (
+            <div className="flex w-full flex-wrap items-center justify-between gap-1">
+              <span role="status" className="text-xs">
+                Removed {playerTime(removed.time)}
+              </span>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setFrames(orderStills([...frames, removed]));
+                  setRemoved(null);
+                }}
+              >
+                Undo removal
+              </Button>
+            </div>
+          )}
         </div>
         <div className="space-y-3 p-4">
           {exportError && <p role="alert">{exportError}</p>}
@@ -161,6 +186,7 @@ export function SwingSequence({ player, download = saveBlob }: SequenceProps) {
                 frame={frame}
                 jump={() => jump(frame.time)}
                 remove={() => {
+                  setRemoved(frame);
                   setFrames(frames.filter((item) => item !== frame));
                   setError('');
                 }}

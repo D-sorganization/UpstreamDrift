@@ -21,6 +21,11 @@ export function requireJpeg(data: string): string {
   return data;
 }
 
+/** Return a fresh collection in playback order. */
+export function orderStills(frames: readonly Still[]): Still[] {
+  return [...frames].sort((a, b) => a.time - b.time);
+}
+
 /** Copy a decoded, stationary video image. Never seek or change playback. */
 export function captureStill(video: HTMLVideoElement, frames: readonly Still[]): Still[] {
   if (frames.length >= MAX_STILLS) throw new Error('Remove a still before adding more than eight.');
@@ -42,5 +47,5 @@ export function captureStill(video: HTMLVideoElement, frames: readonly Still[]):
   if (!context) throw new Error('This browser cannot draw video to a canvas.');
   context.drawImage(video, 0, 0, canvas.width, canvas.height);
   const jpeg = requireJpeg(canvas.toDataURL('image/jpeg', 0.9));
-  return [...frames, { time, jpeg, label: '', cue: '' }].sort((a, b) => a.time - b.time);
+  return orderStills([...frames, { time, jpeg, label: '', cue: '' }]);
 }

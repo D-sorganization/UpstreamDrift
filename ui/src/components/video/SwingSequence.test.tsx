@@ -103,4 +103,43 @@ describe('coach sequence editor', () => {
     expect(screen.queryByRole('img')).toBeNull();
     expect(button('Download sheet')).toBeDisabled();
   });
+
+  it('pauses playback on entering the editor and keeps the current position', () => {
+    const { player, modal } = setup();
+    player.currentTime = 1.5;
+    Object.defineProperty(player, 'paused', { value: false });
+    modal();
+    expect(player.pause).toHaveBeenCalledOnce();
+    expect(player.currentTime).toBe(1.5);
+  });
+
+  it('restores the last removed image, position and cue in time order', () => {
+    const { capture, modal, button } = setup();
+    capture(2);
+    capture(1);
+    modal();
+    fireEvent.change(screen.getByLabelText('Position at 1.000 s'), { target: { value: 'Setup' } });
+    fireEvent.change(screen.getByLabelText('Cue at 1.000 s'), { target: { value: 'Relax grip' } });
+    fireEvent.click(button('Remove 1.000 s'));
+    fireEvent.click(button('Undo removal'));
+    expect(screen.getByLabelText('Position at 1.000 s')).toHaveValue('Setup');
+    expect(screen.getByLabelText('Cue at 1.000 s')).toHaveValue('Relax grip');
+    expect(screen.getAllByRole('img')[0]).toHaveAttribute('alt', 'Still at 1.000 s');
+    expect(screen.queryByRole('button', { name: 'Undo removal' })).toBeNull();
+  });
+
+  it('clears undo on new capture or clip replacement', () => {
+    const { capture, modal, button, replace } = setup();
+    capture(1);
+    modal();
+    fireEvent.click(button('Remove 1.000 s'));
+    fireEvent.click(button('Close'));
+    capture(1);
+    modal();
+    expect(screen.queryByRole('button', { name: 'Undo removal' })).toBeNull();
+    fireEvent.click(button('Remove 1.000 s'));
+    replace();
+    modal();
+    expect(screen.queryByRole('button', { name: 'Undo removal' })).toBeNull();
+  });
 });
