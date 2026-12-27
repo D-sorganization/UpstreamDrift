@@ -147,3 +147,13 @@ def test_scalar_scatter_does_not_invent_a_spatial_path(valid_full):
     assert values.lines[0].get_linestyle() == "None"
     assert values.lines[0].get_markevery() is None
     assert values.get_ylabel() == "X position (m)"
+
+
+def test_cli_help_lists_the_command_and_counts_a_single_page(tmp_path, capsys):
+    path = tmp_path / "one.pdf"
+    command = ["handout", "--report", str(FIXTURE), "--out", str(path), "--plot"]
+    assert main([*command, "clubhead_speed_ts"]) == 0
+    assert "Saved 1 page." in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    assert "swing_report handout" in capsys.readouterr().out

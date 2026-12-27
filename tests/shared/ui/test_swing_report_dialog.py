@@ -160,3 +160,19 @@ def test_handout_cancel_and_write_error_are_not_success(dialog, tmp_path, monkey
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), "PDF"))
     dialog.handout_button.click()
     assert warnings and not saved
+
+
+def test_handout_picker_does_not_offer_an_overwrite_it_would_refuse(
+    dialog, monkeypatch
+):
+    from PyQt6.QtWidgets import QFileDialog
+
+    asked = []
+
+    def choose(*args):
+        asked.append(args)
+        return "", ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+    dialog.handout_button.click()
+    assert asked[0][-1] == QFileDialog.Option.DontConfirmOverwrite

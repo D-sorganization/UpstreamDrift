@@ -173,8 +173,15 @@ class SwingReportDialog(QDialog):
 
     def save_handout(self) -> None:
         """Save the current plot selection without exporting the package."""
+        # An existing file is always refused, so the picker must not offer to
+        # replace it first.
         path, _ = QFileDialog.getSaveFileName(
-            self, "Save New Lesson PDF", "swing-lesson.pdf", "PDF (*.pdf)"
+            self,
+            "Save New Lesson PDF",
+            "swing-lesson.pdf",
+            "PDF (*.pdf)",
+            "",
+            QFileDialog.Option.DontConfirmOverwrite,
         )
         if not path:
             return
