@@ -68,6 +68,23 @@ example("player", 200, 7)
    averages 9.375 m/s for both. At 200 ms only A can supply a complete
    interval. Withhold the difference. The original plot should still work.
 
+## Choose a Starting Point
+
+- **3D playback**. Start with the combined playback draft in the review
+  map. It includes the camera slots, paired projections, curved segment
+  motion and two-clip comparison. Use the individual branches to isolate
+  a difference. The TRC and P1–P10 experiments have separate entry points.
+- **A matching result**. Open the receipt comparison. Check the actual
+  input and marker definitions before interpreting errors. The reported
+  candidate identifier can describe a model or bundle. The capture label
+  can be a club type. Neither establishes that the two runs processed the
+  same recording.
+- **A reference cohort**. Use the event distribution with one import per
+  golfer. Use five synthetic readings of 1 through 5 for the first golfer, one
+  reading of 9 for a second and readings of 13 and 17 for a third. Their
+  three medians are 3, 9 and 15. Check that the group median is 9 even
+  though the first golfer supplied most of the swings.
+
 ## Check Two Views and Two Clocks
 
 Save each of these synthetic one-joint recordings as a separate JSON
@@ -227,3 +244,8 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 | Verify report identity | [selected match #17686](https://github.com/D-sorganization/UpstreamDrift/pull/17686), [custom plot IDs #17696](https://github.com/D-sorganization/UpstreamDrift/pull/17696) |
 | Check the underlying model | [native preload tests #17698](https://github.com/D-sorganization/UpstreamDrift/pull/17698), [historical grip replay #17704](https://github.com/D-sorganization/UpstreamDrift/pull/17704) |
 | Exercise the training dialog | [active modal regression #17706](https://github.com/D-sorganization/UpstreamDrift/pull/17706) |
+| Review a 3D lesson in one build | [combined playback #17718](https://github.com/D-sorganization/UpstreamDrift/pull/17718) |
+| Control framing and motion | [two cameras #17714](https://github.com/D-sorganization/UpstreamDrift/pull/17714), [rotating segments #17716](https://github.com/D-sorganization/UpstreamDrift/pull/17716) |
+| Save a marked sequence | [P1–P10 sheet #17720](https://github.com/D-sorganization/UpstreamDrift/pull/17720) |
+| Check an export or a fit | [local TRC spans #17724](https://github.com/D-sorganization/UpstreamDrift/pull/17724), [compare matching receipts #17722](https://github.com/D-sorganization/UpstreamDrift/pull/17722) |
+| Weight each reference golfer equally | [event distribution #17712](https://github.com/D-sorganization/UpstreamDrift/pull/17712) |
