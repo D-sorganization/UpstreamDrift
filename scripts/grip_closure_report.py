@@ -144,6 +144,7 @@ def swing_closure_report(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Write both club reports with the grip basis chosen at the command line."""
     import argparse  # noqa: PLC0415
 
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
