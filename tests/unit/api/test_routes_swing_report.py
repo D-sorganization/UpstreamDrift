@@ -170,3 +170,55 @@ def test_export_rejects_unknown_mode(client, doc):
 
 def test_export_filename_is_sanitised():
     assert route.package_filename("a/b c..") == "swing-report-a_b_c...zip"
+
+
+@pytest.mark.parametrize("requested", ["clubhead_speed_plot", "clubhead_position_plot"])
+def test_builder_review_exports_only_the_chosen_graph(client, tmp_path, requested):
+    from src.shared.python.data_io.provenance import ProvenanceInfo
+    from src.shared.python.reporting.swing_report import (
+        EngineResult,
+        QuantityData,
+        build_swing_report,
+    )
+    from src.shared.python.reporting.swing_report.contract import Capture
+
+    clock = (-0.04, -0.025, 0.0)
+    engines = [
+        EngineResult(
+            name,
+            f"run-{name}",
+            "fixture",
+            None,
+            "forward_dynamics",
+            {
+                "clubhead_speed": QuantityData(
+                    "m/s", "world_Zup", clock, (8.0, None, end)
+                ),
+                "clubhead_position": QuantityData(
+                    "m", "world_Zup", clock, (0.0, 0.1, 0.2), "x"
+                ),
+            },
+        )
+        for name, end in (("mujoco", 22.0), ("drake", 22.1))
+    ]
+    timestamp = "2026-10-11T12:00:00Z"
+    report = build_swing_report(
+        engines,
+        Capture("test", "private"),
+        "full",
+        provenance=ProvenanceInfo(timestamp_utc=timestamp, timestamp_local=timestamp),
+    )
+    doc = report.to_dict()
+    view = _view(client, doc)
+    assert requested in view["default_custom_ids"]
+    resp = client.post(
+        "/swing-report/export",
+        json={"report": doc, "mode": "custom", "plot_ids": [requested]},
+    )
+    folder = _unzip(resp, tmp_path)
+    loaded = load_package(folder)
+    assert [plot.plot_id for plot in loaded.plots] == [requested]
+    assert loaded.scope == "custom"
+    assert loaded.quantities == report.quantities
+    assert [path.stem for path in (folder / "plots").glob("*.png")] == [requested]
+    assert loaded.provenance.capture.capture_sha256 is None
