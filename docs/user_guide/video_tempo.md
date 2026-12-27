@@ -16,7 +16,9 @@
 4. To reuse the marks, open **Export labels**. Use a short alias for the
    player and a unique label for the original source video. **Export marks**
    saves one observation in seconds and the nominal step. It excludes the
-   video and any loaded comparison. Changing the video clears the study.
+   video and any loaded comparison. Marks and settings stay while the clip is
+   loaded, even if you close the controls drawer. Changing the video clears
+   the study.
 
 ## Read the Split
 

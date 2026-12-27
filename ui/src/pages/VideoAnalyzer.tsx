@@ -19,6 +19,7 @@ import { launcherFetch } from '../api/launcherFetch';
 
 
 import { TempoControl } from '@/components/video/tempo/TempoControl';
+import { useTempoStudy } from '@/components/video/tempo/useTempoStudy';
 
 /** Video analysis result from the API. See issue #1206 */
 export interface VideoAnalysisResult {
@@ -141,6 +142,7 @@ export function VideoAnalyzerPage() {
   const [error, setError] = useState<string | null>(null);
   const [estimatorType, setEstimatorType] = useState('mediapipe');
   const [minConfidence, setMinConfidence] = useState(0.5);
+  const tempo = useTempoStudy(videoUrl);
   const [showOverlay, setShowOverlay] = useState(true);
   const [showForceOverlay, setShowForceOverlay] = useState(true);
   const [forceScale, setForceScale] = useState(1.0);
@@ -426,7 +428,7 @@ export function VideoAnalyzerPage() {
 
         {videoUrl && (
           <div className="border-b border-token-border p-4">
-            <TempoControl source={videoUrl} player={videoRef} />
+            <TempoControl source={videoUrl} player={videoRef} study={tempo} />
           </div>
         )}
 

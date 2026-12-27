@@ -2,14 +2,25 @@ import { createRef } from 'react';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { TempoControl } from './TempoControl';
+import { useTempoStudy } from './useTempoStudy';
 
 const parent = createRef<HTMLVideoElement>();
 const save = vi.fn();
 const button = (name: string) => screen.getByRole('button', { name });
 const click = (name: string) => fireEvent.click(button(name));
 
+/** Stands in for the page, whose controls drawer unmounts its contents when it closes. */
+function Page({ source, drawer = true }: { source: string; drawer?: boolean }) {
+  const study = useTempoStudy(source);
+  return drawer ? (
+    <aside>
+      <TempoControl source={source} player={parent} study={study} save={save} />
+    </aside>
+  ) : null;
+}
+
 function workspace(source: string) {
-  return <TempoControl source={source} player={parent} save={save} />;
+  return <Page source={source} />;
 }
 
 function open() {
@@ -174,4 +185,46 @@ it('explains disabled steps and clears readings for uncertain playback', () => {
   fireEvent.change(screen.getByLabelText('Playback timing'), { target: { value: '' } });
   expect(button('Export marks')).toHaveAccessibleDescription(/timing/i);
   expect(screen.queryByTestId('tempo-value')).toBeNull();
+});
+
+it('keeps the marks when the controls drawer closes and reopens', () => {
+  const { subject, video } = open();
+  complete(video);
+  click('Close tempo');
+  subject.rerender(<Page source="blob:first" drawer={false} />);
+  subject.rerender(<Page source="blob:first" />);
+  click('Compare tempo');
+  expect(screen.getByRole('button', { name: 'Go to top' })).toHaveTextContent('2.0000 s');
+  expect(screen.getByLabelText('Club')).toHaveValue('driver');
+  subject.rerender(<Page source="blob:second" />);
+  click('Compare tempo');
+  expect(screen.getByRole('button', { name: 'Go to top' })).toHaveTextContent('Unmarked');
+});
+
+it('ignores a dismissed file picker and closes on its own cancel', () => {
+  open();
+  fireEvent(
+    screen.getByLabelText('Load timing library'),
+    new Event('cancel', { bubbles: true, cancelable: true }),
+  );
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('mounts outside the controls panel, which is hidden across the layout breakpoint', () => {
+  open();
+  expect(screen.getByRole('dialog').closest('aside')).toBeNull();
+});
+
+it('keeps the step buttons enabled during a seek so repeated key presses work', () => {
+  const { video } = open();
+  fireEvent.change(screen.getByLabelText('File fps'), { target: { value: '25' } });
+  click('+1 step');
+  Object.defineProperty(video, 'seeking', { configurable: true, value: true });
+  fireEvent.seeking(video);
+  expect(button('Mark top')).toBeDisabled();
+  expect(button('+1 step')).toBeEnabled();
+  click('+1 step');
+  expect(video.currentTime).toBeCloseTo(0.08);
 });

@@ -1,21 +1,23 @@
-import { useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { saveBlob, type BlobDownload } from '@/utils/saveBlob';
-import { byteLimit, clubs, cohort, modes, parseLibrary, type Library, type Marks } from './tempo';
+import { byteLimit, clubs, cohort, modes, parseLibrary, type Marks } from './tempo';
 import { TempoChart } from './TempoChart';
+import type { Phase, TempoStudy, Times } from './useTempoStudy';
 
 interface Props {
   source: string;
   player: RefObject<HTMLVideoElement | null>;
+  /** Held by the page so the marks survive the controls drawer. */
+  study: TempoStudy;
   save?: BlobDownload;
 }
 
-const phases = ['address', 'top', 'contact'] as const;
-type Phase = (typeof phases)[number];
-type Times = Partial<Record<Phase, number>>;
+const phases = ['address', 'top', 'contact'] as const satisfies readonly Phase[];
 
 function currentMarks(times: Times, rate: number, duration: number): Marks | undefined {
   const { address, top, contact } = times;
@@ -24,7 +26,7 @@ function currentMarks(times: Times, rate: number, duration: number): Marks | und
   return { address, top, contact, step: 1 / rate };
 }
 
-function Session({ source, player, save = saveBlob }: Props) {
+function Session({ source, player, study, save = saveBlob }: Props) {
   const video = useRef<HTMLVideoElement>(null);
   const request = useRef(0);
   const [open, setOpen] = useState(false);
@@ -32,15 +34,15 @@ function Session({ source, player, save = saveBlob }: Props) {
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const [time, setTime] = useState(0);
-  const [times, setTimes] = useState<Times>({});
-  const [fps, setFps] = useState('');
-  const [chosenClub, setClub] = useState('');
-  const [timing, setTiming] = useState('');
-  const [library, setLibrary] = useState<Library | null>(null);
+  const { times, fps, club: chosenClub, timing, library, owner, clip, change } = study;
   const [problem, setProblem] = useState('');
   const [loading, setLoading] = useState(false);
-  const [owner, setOwner] = useState('Current player');
-  const [clip, setClip] = useState('Video 1');
+  useEffect(() => {
+    const counter = request;
+    return () => {
+      counter.current++;
+    };
+  }, []);
 
   const rate = Number(fps) >= 1 && Number(fps) <= 2000 ? Number(fps) : 0;
   const club = clubs.find((item) => item === chosenClub);
@@ -53,14 +55,14 @@ function Session({ source, player, save = saveBlob }: Props) {
 
   async function load(file?: File) {
     const token = ++request.current;
-    setLibrary(null);
+    change({ library: null });
     setProblem('');
     setLoading(!!file);
     if (!file) return;
     try {
       if (file.size > byteLimit) throw new Error('Choose a timing file up to 2 MB.');
       const raw = await file.text();
-      if (token === request.current) setLibrary(parseLibrary(raw));
+      if (token === request.current) change({ library: parseLibrary(raw) });
     } catch (error) {
       if (token === request.current)
         setProblem(error instanceof Error ? error.message : 'Cannot read the library.');
@@ -102,11 +104,17 @@ function Session({ source, player, save = saveBlob }: Props) {
     observe(node);
   }
 
+  /** Step from the player, not from the last rendered time, so repeated presses add up. */
+  function step(direction: 1 | -1) {
+    if (rate && video.current) seek(video.current.currentTime + direction / rate);
+  }
+
   function mark(phase: Phase) {
     const node = video.current;
     if (!node || !ready || node.seeking || !node.paused || node.readyState < 2) return;
     const t = node.currentTime;
-    if (Number.isFinite(t) && t >= 0 && t <= duration) setTimes((old) => ({ ...old, [phase]: t }));
+    if (Number.isFinite(t) && t >= 0 && t <= duration)
+      change((old) => ({ times: { ...old.times, [phase]: t } }));
   }
 
   function start() {
@@ -128,11 +136,14 @@ function Session({ source, player, save = saveBlob }: Props) {
       >
         Compare tempo
       </Button>
-      {open && (
+      {/* The page hides whichever controls panel is not in use at this width. Keep the dialog outside. */}
+      {open && createPortal(
         <dialog
           ref={nativeDialogRef}
           aria-label="Compare tempo"
           onCancel={(e) => {
+            // Dismissing the file picker also bubbles a cancel event from its input.
+            if (e.target !== e.currentTarget) return;
             e.preventDefault();
             setOpen(false);
           }}
@@ -186,24 +197,24 @@ function Session({ source, player, save = saveBlob }: Props) {
                     step="any"
                     placeholder="Rate"
                     value={fps}
-                    onChange={(e) => setFps(e.target.value)}
+                    onChange={(e) => change({ fps: e.target.value })}
                   />
                 </label>
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={!ready || !rate || failed}
-                  disabledReason="Pause the clip and set a file rate."
-                  onClick={() => seek(time - 1 / rate)}
+                  disabled={!duration || !rate || failed}
+                  disabledReason="Load a clip and set its file rate."
+                  onClick={() => step(-1)}
                 >
                   −1 step
                 </Button>
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={!ready || !rate || failed}
-                  disabledReason="Pause the clip and set a file rate."
-                  onClick={() => seek(time + 1 / rate)}
+                  disabled={!duration || !rate || failed}
+                  disabledReason="Load a clip and set its file rate."
+                  onClick={() => step(1)}
                 >
                   +1 step
                 </Button>
@@ -259,7 +270,7 @@ function Session({ source, player, save = saveBlob }: Props) {
                 <Select
                   className="mt-1 block w-full"
                   value={chosenClub}
-                  onChange={(e) => setClub(e.target.value)}
+                  onChange={(e) => change({ club: e.target.value })}
                 >
                   <option value="">Choose club</option>
                   {clubs.map((x) => (
@@ -274,7 +285,7 @@ function Session({ source, player, save = saveBlob }: Props) {
                 <Select
                   className="mt-1 block w-full"
                   value={timing}
-                  onChange={(e) => setTiming(e.target.value)}
+                  onChange={(e) => change({ timing: e.target.value })}
                 >
                   <option value="">Unknown or variable</option>
                   <option value="real-time">Real time</option>
@@ -282,7 +293,7 @@ function Session({ source, player, save = saveBlob }: Props) {
                 </Select>
               </label>
               <div className="flex flex-wrap gap-2">
-                <Button variant="secondary" size="sm" onClick={() => setTimes({})}>
+                <Button variant="secondary" size="sm" onClick={() => change({ times: {} })}>
                   Clear marks
                 </Button>
                 <Button
@@ -306,7 +317,7 @@ function Session({ source, player, save = saveBlob }: Props) {
                     className="mb-2 block w-full"
                     maxLength={100}
                     value={owner}
-                    onChange={(e) => setOwner(e.target.value)}
+                    onChange={(e) => change({ owner: e.target.value })}
                   />
                 </label>
                 <label>
@@ -315,7 +326,7 @@ function Session({ source, player, save = saveBlob }: Props) {
                     className="block w-full"
                     maxLength={100}
                     value={clip}
-                    onChange={(e) => setClip(e.target.value)}
+                    onChange={(e) => change({ clip: e.target.value })}
                   />
                 </label>
               </details>
@@ -363,7 +374,8 @@ function Session({ source, player, save = saveBlob }: Props) {
               </p>
             </div>
           </div>
-        </dialog>
+        </dialog>,
+        document.body,
       )}
     </>
   );
