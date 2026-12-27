@@ -294,6 +294,10 @@ coordinate ranges; it does not supply dynamics or grip closure. Reuse the existi
 for bounded TRF. See canonical chapter26 and #11903; do not reintroduce metadata
 placeholders or revive the retired OpenSim IK backend.
 
+## Optical Club Registration
+
+`src/shared/python/motion_matching/cluster_observations.py` validates the two measured marker triangles and fits each with the existing cluster pose solver. Both reports use the same observed clock, shared reference and independent missing-data masks (#17655, #17660).
+
 ## Segmental Spine
 
 Epic #12735. Conventions: [ADR-0055](../../adr/0055-segmental-spine-kinematics-and-loads.md)
