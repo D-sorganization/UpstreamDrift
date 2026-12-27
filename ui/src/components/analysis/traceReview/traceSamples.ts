@@ -1,0 +1,139 @@
+/** Narrow, local reader for GolfMetrics.to_dict(). Events are sample indices. */
+import { isRecord } from '@/api/schemas';
+
+interface Trace {
+  unit: string;
+  frame: string;
+  definition: string;
+  label: string;
+  values: (number | null)[];
+}
+export interface Clip {
+  source: string;
+  calibration: string;
+  world: string;
+  convention: string;
+  times: number[];
+  channels: Map<string, Trace>;
+  events: Map<string, number>;
+}
+export type Point = { ms: number; value: number | null };
+
+function text(value: unknown, key: string) {
+  if (typeof value !== 'string' || !value.trim()) throw new TypeError(`Missing ${key}`);
+  return value;
+}
+
+function readChannels(raw: Record<string, unknown>, count: number) {
+  const channels = new Map<string, Trace>();
+  for (const [key, item] of Object.entries(raw)) {
+    if (!isRecord(item) || !Array.isArray(item.values) || item.values.length !== count)
+      throw new TypeError('Each channel needs one value per timestamp');
+    const values: unknown[] = item.values;
+    if (values.every(Array.isArray)) continue; // XYZ channels need a separate projection.
+    if (!values.every((v): v is number | null => v === null || Number.isFinite(v)))
+      throw new TypeError('Expected finite scalar measurements or null');
+    channels.set(text(key, 'channel name'), {
+      unit: text(item.unit, 'unit'),
+      frame: text(item.frame, 'coordinate frame'),
+      definition: text(item.definition, 'definition'),
+      label: text(item.label ?? key, 'label'),
+      values,
+    });
+  }
+  return channels;
+}
+
+/** Reject ambiguous clocks, malformed channels, and event times in place of indices. */
+export function parseClip(raw: unknown): Clip {
+  if (
+    !isRecord(raw) ||
+    !isRecord(raw.channels) ||
+    !isRecord(raw.provenance) ||
+    !isRecord(raw.events) ||
+    !Array.isArray(raw.times)
+  )
+    throw new TypeError('Select a GolfMetrics result with provenance and events');
+  const { provenance, times } = raw;
+  if (
+    times.length < 2 ||
+    times.length > 100_000 ||
+    !times.every((v, i) => Number.isFinite(v) && (!i || v > times[i - 1])) ||
+    !Number.isFinite(1000 * (times[times.length - 1] - times[0]))
+  )
+    throw new TypeError('Expected 2–100,000 increasing timestamps in seconds');
+  const events = new Map<string, number>();
+  for (const [key, index] of Object.entries(raw.events)) {
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= times.length)
+      throw new RangeError('Every event must index a recorded sample');
+    events.set(text(key, 'event name'), index);
+  }
+  return {
+    times,
+    events,
+    channels: readChannels(raw.channels, times.length),
+    source: text(provenance.source, 'source'),
+    calibration: text(provenance.calibration_id, 'calibration ID'),
+    world: text(provenance.world_frame, 'world frame'),
+    convention: text(provenance.convention, 'convention'),
+  };
+}
+
+/** Compare only scalar quantities defined the same way in both exports. */
+export function compatible(a: Clip, b: Clip) {
+  const events = [...a.events.keys()].filter((key) => b.events.has(key));
+  const channels = [...a.channels.keys()].filter((key) => {
+    const x = a.channels.get(key)!;
+    const y = b.channels.get(key);
+    return (
+      a.world === b.world &&
+      a.convention === b.convention &&
+      y &&
+      x.frame === y.frame &&
+      x.definition === y.definition &&
+      x.unit === y.unit
+    );
+  });
+  return { events, channels };
+}
+
+/** Offset both clocks independently. No resampling, filling or time warping. */
+export function align(a: Clip, b: Clip, event: string, channel: string): Point[][] {
+  const shared = compatible(a, b);
+  if (!shared.events.includes(event)) throw new RangeError('Select a shared event');
+  if (!shared.channels.includes(channel)) throw new RangeError('Select a compatible channel');
+  return [a, b].map((clip) => {
+    const zero = clip.times[clip.events.get(event)!];
+    const { values } = clip.channels.get(channel)!;
+    return clip.times.map((t, index) => ({ ms: (t - zero) * 1000, value: values[index] }));
+  });
+}
+
+/** First sample at the cursor or beyond it, using the original sorted clock. */
+function insertionIndex(line: Point[], ms: number, skipEqual = false) {
+  let left = 0;
+  let right = line.length;
+  while (left < right) {
+    const mid = Math.floor((left + right) / 2);
+    const t = line[mid].ms;
+    if (t < ms || (skipEqual && t === ms)) left = mid + 1;
+    else right = mid;
+  }
+  return left;
+}
+
+/** Nearest recorded sample, earlier on ties. Never extend a recording. */
+export function sample(line: Point[], ms: number): Point | null {
+  if (!line.length || !Number.isFinite(ms) || ms < line[0].ms || ms > line[line.length - 1].ms)
+    return null;
+  const right = insertionIndex(line, ms);
+  if (right === 0) return line[0];
+  const left = right - 1;
+  return ms - line[left].ms <= line[right].ms - ms ? line[left] : line[right];
+}
+
+/** Step to the immediately adjacent reference timestamp, even when it is a gap. */
+export function stepTime(line: Point[], ms: number, direction: -1 | 1): number {
+  const index = insertionIndex(line, ms, direction === 1);
+  return line[direction === 1 ? index : index - 1]?.ms ?? ms;
+}
