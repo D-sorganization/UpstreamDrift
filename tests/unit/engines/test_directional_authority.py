@@ -71,7 +71,7 @@ def test_bounded_selection_and_effort_qp() -> None:
     g = result.columns
     expected = np.linalg.solve(g.T @ g + np.diag([1 / 16, 1 / 9]), g.T @ [1, 1, 0])
     assert_allclose(fit.effort_torque, expected)
-    far = result.select([0, 4, 0], tolerance=0, penalty=1)
+    far = result.select([0, 4, 0], tolerance=0, penalty=1, max_subsets=0)
     assert far.free["shoulder"] == 0 and far.bounded["shoulder"] == 2
     assert far.subset is None and far.torque is None
     assert far.effort_torque[0] == 4

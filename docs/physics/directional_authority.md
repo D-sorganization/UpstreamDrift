@@ -18,6 +18,8 @@ An axis-aligned torque box generally changes under such a reparameterization.
 Repeat a joint name for its axes. Selection ranks single-joint residual norms
 with ordinary and box-bounded least squares. It searches joint subsets by size
 and input order until the residual meets the supplied absolute tolerance in m/s².
+A full-fit gap $v=r-Gu$ proves infeasibility only if the box support along
+$v$ is below $v^T r-\mathrm{tolerance}\,\|v\|_2$. Otherwise check smaller fits.
 An empty tuple means zero torque suffices. An unreachable target returns
 `None`. Search is exponential and raises on budget exhaustion. The separate
 effort fit minimizes $\|Gu-r\|^2 + \lambda\sum_j (u_j/s_j)^2$ by augmenting

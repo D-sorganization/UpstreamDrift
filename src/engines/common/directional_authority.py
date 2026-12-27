@@ -123,8 +123,13 @@ class Authority:
         if np.linalg.norm(r) <= tolerance:
             return (), np.zeros(len(box))
         full = _bounded(g, r, box)
-        if np.linalg.norm(g @ full - r) > tolerance:
-            return None, None
+        gap = r - g @ full
+        error = np.linalg.norm(gap)
+        # Prune only if even the box extreme along the gap falls short.
+        if error > tolerance:
+            extreme = np.where(gap @ g > 0, box[:, 1], box[:, 0])
+            if gap @ (r - g @ extreme) > tolerance * error:
+                return None, None
         names = tuple(dict.fromkeys(self.joints))
         for size in range(1, len(names)):
             for group in combinations(names, size):
@@ -136,7 +141,7 @@ class Authority:
                 torque[mask] = _bounded(g[:, mask], r, box[mask])
                 if np.linalg.norm(g @ torque - r) <= tolerance:
                     return group, torque
-        return names, full
+        return (names, full) if error <= tolerance else (None, None)
 
 
 def directional_authority(
