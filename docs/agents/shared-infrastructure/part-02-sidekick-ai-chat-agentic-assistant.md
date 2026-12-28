@@ -352,6 +352,13 @@ Shared beside the spine packages:
 - `expected_putts.solve_expected_putts` and `optimize.optimal_expected_putts` give a player's own expected-putts curve E(d) by solving `(I - M) E = 1` exactly over every leave sample (no mean-leave Jensen bias); the second also returns the best `PuttAction` (aim, pace) per distance by policy iteration.
 - `optimize.evaluate_actions` scores candidates on common random numbers with standard errors; `best_action(..., "sg" | "must_make")` picks fewest expected strokes or highest make rate. `strokes_gained(d, outcomes, player, tour)` returns `sg_player` (against the player's own E(d), 0 for their best action) and `sg_tour` (against a reference field), each using one curve for both start and leave.
 
+## Hand Path Comparison
+
+`src/shared/python/biomechanics/hand_path.py` (#17626) projects bilateral
+positions into fixed stance coordinates. The standalone `hand_report.py`
+export uses `hand_report.html` for linked cameras, optional waist translation
+and native CSV. See [Compare Hand Paths](../../motion_capture/hand_path.md).
+
 ## Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)
 
 Epic #15122 (HRG-GB) is spread over several packages. Find the layer you need here before adding a module. Physics attachment status per engine is in `docs/development/full_body_models/HANDS_AUDIT.md`; the decision record is `docs/adr/0057-hrg-hx5-articulated-hand-option.md`.
@@ -382,6 +389,13 @@ Contact, margin and grip loss, `src/shared/python/grip_contact/`:
 Visual hands, `src/shared/python/model_appearance/`: `grip_pose` (legacy pose), `grip_hand_mesh` and `grip_hands` (the analytic curled capsule hand), and `hand_backends/` (registry of capsule, skinned human, Shadow and MyoHand backends, with their own contact and finger solvers such as `contact_solver` and `procedural_finger_solve`). Grip roll convention: `motion_matching.grip_roll`, enforced by `grip_roll_guard` (`src/config/grip_roll_guard.json`). Fitted grip from capture: `motion_matching.grip_fit`, `grip_fit_modes` and `grip_contract`.
 
 Engine side, MuJoCo first (`src/engines/physics_engines/mujoco/python/`): `grip_efc` (weld wrench), `grip_bushing`, `grip_contact_sim`, `grip_hold_calibration` (μ_crit), and the `grip_lab_adapter` Shadow and Allegro fixture (not a qualified golfer). No non-weld swing clamp (GB-6 #15129) exists on `main` yet; the per-finger clamp controller (GB-7 #15131) ships in `grip_control/` with a MuJoCo reference implementation, and the weld stays the default everywhere.
+
+## Orientation Replay
+
+`src/shared/python/biomechanics/orientation_replay.py` (#17621) measures shortest
+orientation changes within one GolfTrajectory. Use `orientation_report.py` and
+its `orientation_report.html` template to compare named views and selected
+events on native clocks. See [Orientation Replay](../../motion_capture/orientation_replay.md).
 
 ## Motion Datasets (Canonical Swing Schema and `ud-swing` Inspector)
 

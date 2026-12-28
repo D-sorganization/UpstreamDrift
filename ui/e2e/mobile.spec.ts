@@ -58,6 +58,60 @@ const MOBILE_ROUTES = [
   "/tools/golf-simulator",
 ] as const;
 
+test.describe("recorded event sheet on a phone", () => {
+  test.beforeEach(async ({ page }) => {
+    await installLauncherApiMocks(page);
+  });
+
+  test("event labels stay separated on a phone and the saved sheet reopens", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/tools/analysis");
+    await page.getByText("Biomechanics and Convention Plots", { exact: true }).click();
+    await page.getByText("Compare Two Swings", { exact: true }).click();
+    const load = (name: string, values: (number | null)[]) =>
+      page.getByLabel(name, { exact: true }).setInputFiles({
+        name: "private-file.json", mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify({
+          times: [0, 0.15, 0.4],
+          provenance: { source: "Private", calibration_id: "Private", world_frame: "lab", convention: "SI" },
+          events: { impact: 2, top: 0, WIDE_EVENT_NAME_THAT_WILL_BE_SHORTENED: 1 },
+          channels: { speed: { unit: "m/s", frame: "club", label: "Club speed",
+            definition: "Club centre speed", values } },
+        })),
+      });
+    await load("Reference Clip", [0, 22, 44]);
+    await load("Player Clip", [null, 18.3, 39.5]);
+    await page.getByRole("button", { name: "Event Sheet" }).click();
+    await page.getByLabel("Include top").check();
+    await page.getByLabel(/^Include WIDE/).check();
+    const image = page.getByRole("img", { name: "Club speed event comparison" });
+    await expect(image).toBeVisible();
+    const conflicts = await image.evaluate((svg) => {
+      const labels = Array.from(svg.querySelectorAll("text")).map((node) => node.getBoundingClientRect());
+      const bounds = svg.getBoundingClientRect();
+      return labels.filter((r, i) => r.left < bounds.left || r.right > bounds.right ||
+        r.top < bounds.top || r.bottom > bounds.bottom ||
+        labels.slice(i + 1).some((s) => s.left < r.right && r.left < s.right &&
+          s.top < r.bottom && r.top < s.bottom)).length;
+    });
+    expect(conflicts).toBe(0);
+    const pending = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Save Event SVG" }).click();
+    const download = await pending;
+    const chunks: Buffer[] = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    const xml = Buffer.concat(chunks).toString("utf8");
+    expect(xml).not.toContain("Private");
+    expect(xml).toContain("Gap");
+    expect(await page.evaluate(async (svg) => {
+      const preview = new Image();
+      preview.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      await preview.decode();
+      return preview.naturalWidth;
+    }, xml)).toBe(1040);
+  });
+});
+
 const VIEWPORTS = [
   { name: "phone", width: 390, height: 844 },
   { name: "tablet", width: 768, height: 1024 },
@@ -113,18 +167,121 @@ test.describe("mobile layout smoke (#14283)", () => {
         deviceScaleFactor: 2,
       });
 
+      test("paired projections share scale and recorded movement", async ({ page }) => {
+        await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto("/tools/motion-capture");
+        await page.getByRole("button", { name: "Capture Controls" }).click();
+        const primary = {
+          schema_version: "kinematics-3d/1", frame_rate_hz: 100, up_axis: "z",
+          joints: [{ name: "Hand", parent: null }],
+          frames: [[[1, 1, 1]], [[2, 3, 4]], [[3, 3, 5]]],
+        };
+        await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+          name: "hand.json", mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(primary)),
+        });
+        await page.getByRole(viewport.width < 768 ? "tab" : "button", { name: "Paired Views" }).click();
+        const panel = page.getByRole("region", { name: "Paired Projections" });
+        await panel.getByRole("button", { name: "Pin Frame" }).click();
+        await page.getByRole("button", { name: "Next Frame" }).click();
+        await expect(panel.locator("dd")).toHaveText(["+1.000 m", "−2.000 m", "+3.000 m"]);
+
+        const diagrams = panel.getByRole("img");
+        await expect(diagrams).toHaveCount(2);
+        const metrics = await diagrams.evaluateAll((views) => views.map((svg) => {
+          const solid = svg.querySelector('circle[r="7"]')!.getBoundingClientRect();
+          const pin = svg.querySelector('circle[r="10"]')!.getBoundingClientRect();
+          return {
+            dx: solid.x + solid.width / 2 - pin.x - pin.width / 2,
+            dy: solid.y + solid.height / 2 - pin.y - pin.height / 2,
+            width: svg.getBoundingClientRect().width,
+          };
+        }));
+        expect(metrics[0].dx).toBeGreaterThan(0);
+        expect(metrics[1].dx).toBeCloseTo(-2 * metrics[0].dx, 0);
+        expect(metrics[0].dy).toBeCloseTo(-3 * metrics[0].dx, 0);
+        expect(metrics[1].dy).toBeCloseTo(metrics[0].dy, 0);
+        expect(metrics[0].width).toBeCloseTo(metrics[1].width, 0);
+        expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+        await panel.getByRole("button", { name: "Clear Pin" }).click();
+        await expect(panel.locator("dd")).toHaveCount(0);
+      });
+
       for (const route of MOBILE_ROUTES) {
         test(`clip and touch targets ${route}`, async ({ page }) => {
           await page.goto(route, { waitUntil: "networkidle" });
           await expect(page.locator("#root")).toBeVisible();
+
+          if (route === "/simulation") {
+            // Do not measure the route error boundary in place of the scene.
+            const scene = page.getByRole("img", { name: /3D golf swing simulation/i });
+            await expect(scene).toBeVisible();
+            await expect(scene.locator("canvas")).toBeVisible();
+          }
 
           const clipViolations = await auditHorizontalClip(page, viewport.width);
           assertClipViolationsAllowlisted(route, clipViolations, allowlist);
 
           const smallTargets = await auditSmallPrimaryTargets(page, 44);
           assertSmallTargetsAllowlisted(route, smallTargets, allowlist);
+
+          if (route === "/simulation") {
+            const panel = page.locator("details").filter({ hasText: "Segment Force Colors" });
+            await panel.locator("summary").press("Enter");
+            await expect(panel.locator("fieldset")).toBeVisible();
+            const fits = await panel.evaluate((node) =>
+              node.scrollWidth <= node.clientWidth + 1 &&
+              node.getBoundingClientRect().left >= -1 &&
+              node.getBoundingClientRect().right <= window.innerWidth + 1
+            );
+            expect(fits).toBe(true);
+            assertSmallTargetsAllowlisted(route, await auditSmallPrimaryTargets(page, 44), allowlist);
+          }
         });
       }
+    });
+  }
+});
+
+test.describe("local swing comparison", () => {
+  for (const width of [320, 1280]) {
+    test(`reference timing at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 820 });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await installLauncherApiMocks(page);
+      await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+      await page.goto("/tools/motion-capture");
+      if (width < 1024) await page.getByRole("button", { name: "Capture Controls" }).click();
+      const select = (label: string, rate: number, up: string, points: number[][]) =>
+        page.getByLabel(label, { exact: true }).filter({ visible: true }).setInputFiles({
+          name: "synthetic.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify({
+            schema_version: "kinematics-3d/1", up_axis: up, frame_rate_hz: rate,
+            joints: [{ name: "Hand", parent: null }],
+            frames: points.map((point) => [point]),
+          })),
+        });
+      await select("Review Local 3D Clip", 100, "z", [[1, 1, 1], [2, 3, 4], [3, 3, 5], [4, 3, 6]]);
+      await page.getByRole("button", { name: "Compare Local Swing" }).click();
+      await select("Reference Clip", 50, "y", [[10, 6, 4], [12, 10, 2]]);
+      const plot = page.getByRole("img", { name: /Height Change against/ });
+      await expect(plot).toBeVisible();
+      const next = page.getByRole("button", { name: "Next Frame" });
+      await next.click();
+      await expect(page.getByText("Frame 1 · Offset −10 ms")).toBeVisible();
+      await next.click();
+      await expect(page.getByText("4.000 m", { exact: true })).toHaveCount(2);
+      await expect(page.getByText("Frame 2 · Offset 0 ms")).toBeVisible();
+      const bounds = await plot.boundingBox();
+      expect(bounds!.width).toBeGreaterThan(160);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
+      await next.click();
+      await expect(page.getByText("Outside Reference Clip")).toBeVisible();
+      await expect(plot.locator("circle")).toHaveCount(2);
+      await page.getByRole("button", { name: "Remove Reference" }).click();
+      await expect(plot).toHaveCount(0);
     });
   }
 });

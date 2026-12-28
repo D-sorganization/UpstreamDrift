@@ -29,6 +29,7 @@ it('uses one player for guide geometry and exposure readiness, clearing both on 
   Object.defineProperty(video, 'duration', { value: 2 });
   fireEvent.durationChange(video);
   expect(exposures()).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Align Swing Stills' })).toBeEnabled();
   expect(parseFloat(screen.getByTestId('video-overlay-container').style.aspectRatio)).toBeCloseTo(
     720 / 1280,
   );

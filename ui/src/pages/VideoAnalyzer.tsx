@@ -20,6 +20,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { PoseTimeline } from '@/components/video/timeline/PoseTimeline';
 import { usePosePlayback, validPoseClock } from '@/components/video/timeline/playback';
 import { apiFetchForm } from '@/api/fetch';
+import { StillAlignment } from '@/components/video/stillAlignment/StillAlignment';
 import { SwingSequence } from '@/components/video/SwingSequence';
 import { ToolShell } from '@/components/layout/ToolShell';
 import { AngleInspector } from '@/components/video/angle/AngleInspector';
@@ -29,7 +30,10 @@ import {
 import { ExposureReview } from '@/components/video/exposures/ExposureReview';
 import { useTimedForces } from '@/components/video/useTimedForces';
 
+import { TraceButton, TraceWorkspace } from '@/components/video/tracing/VideoTrace';
 
+import { TempoControl } from '@/components/video/tempo/TempoControl';
+import { useTempoStudy } from '@/components/video/tempo/useTempoStudy';
 import { useLesson } from '@/components/video/cues/useLesson';
 import { LessonControl } from '@/components/video/cues/LessonControl';
 
@@ -140,6 +144,7 @@ export function VideoAnalyzerPage() {
 }
 
 function VideoAnalyzer() {
+  const [aligning, setAligning] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [videoUrl, chooseVideo] = useLocalVideo();
   const [reviewing, setReviewing] = useState(false);
@@ -147,9 +152,11 @@ function VideoAnalyzer() {
   const pending = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tracing, setTracing] = useState(false);
   const [estimatorType, setEstimatorType] = useState('mediapipe');
   const lesson = useLesson(file);
   const [minConfidence, setMinConfidence] = useState(0.5);
+  const tempo = useTempoStudy(videoUrl);
   const [showOverlay, setShowOverlay] = useState(true);
   const [forcesRequested, setShowForceOverlay] = useState(true);
   const [forceScale, setForceScale] = useState(1.0);
@@ -273,6 +280,13 @@ function VideoAnalyzer() {
           </p>
         </div>
 
+        <div className="px-4 pt-3">
+          <Button className="w-full" variant="secondary" onClick={() => {
+            videoRef.current?.pause();
+            setAligning(true);
+          }}>Align Swing Stills</Button>
+        </div>
+
         {/* Upload */}
         <div className="p-4 border-b border-gray-700 space-y-3">
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
@@ -296,6 +310,9 @@ function VideoAnalyzer() {
             <div className="text-xs text-gray-400">
               Size: {(file.size / 1024 / 1024).toFixed(1)} MB
             </div>
+          )}
+          {videoUrl && (
+            <TraceButton open={() => setTracing(true)} />
           )}
         </div>
 
@@ -422,6 +439,12 @@ function VideoAnalyzer() {
         </div>
 
 
+        {videoUrl && (
+          <div className="border-b border-token-border p-4">
+            <TempoControl source={videoUrl} player={videoRef} study={tempo} />
+          </div>
+        )}
+
         {/* Analyze Button */}
         <div className="p-4 border-b border-gray-700">
           <button
@@ -513,6 +536,16 @@ function VideoAnalyzer() {
               joint angles, and swing metrics.
             </p>
           </div>
+        )}
+        {videoUrl && (
+          <TraceWorkspace
+            // Prefixed: a sibling tool in this container is keyed by the same URL.
+            key={'trace:' + videoUrl}
+            open={tracing}
+            source={videoUrl}
+            player={videoRef}
+            close={() => setTracing(false)}
+          />
         )}
     </div>
   );
@@ -654,6 +687,7 @@ function VideoAnalyzer() {
       {videoUrl && exposure && (
         <ExposureReview source={videoUrl} {...exposure} onDismiss={() => setExposure(null)} />
       )}
+      {aligning && <StillAlignment onDismiss={() => setAligning(false)} />}
       {reviewing && videoUrl && (
         <VideoReviewDialog primary={videoUrl} close={() => setReviewing(false)} />
       )}

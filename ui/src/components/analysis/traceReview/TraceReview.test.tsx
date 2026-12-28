@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import * as downloads from '@/utils/saveBlob';
 import { BiomechanicsExplorer } from '../BiomechanicsExplorer';
 
 const load = (label: string, values: (number | null)[], offset = 0, unit = 'rad') => {
@@ -29,7 +30,10 @@ it('compares locally, preserves a gap, re-anchors and removes both clips', async
     expect(screen.getByText('Gap')).toBeVisible();
     fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'top' } });
     expect(screen.getByText('+0.1 rad')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Reference Group' }));
+    expect(screen.getByLabelText('Add One Golfer')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Clear Clips' }));
+    expect(screen.queryByLabelText('Add One Golfer')).toBeNull();
     expect(screen.queryByRole('img', { name: /Turn/ })).toBeNull();
     expect(network).not.toHaveBeenCalled();
   } finally {
@@ -105,6 +109,45 @@ it('steps on the reference clock, marks measured samples and resets on replaceme
   load('Player Clip', [0, 0, 1, 1]);
   expect(await screen.findByText('+0.75 rad')).toBeVisible();
   expect(screen.getByLabelText('Align At')).toHaveValue('impact');
+});
+
+it('exports selected readings and leaves the review clock and input paths alone', async () => {
+  const save = vi.spyOn(downloads, 'saveBlob').mockImplementation(() => {});
+  try {
+    render(<BiomechanicsExplorer />);
+    fireEvent.click(screen.getByText('Compare Two Swings'));
+    load('Reference Clip', [null, 0.1, 0.25, 0.3]);
+    load('Player Clip', [0, 0.2, 0.75, 0.8], 7);
+    fireEvent.click(await screen.findByRole('button', { name: 'Event Sheet' }));
+    const button = (name: string) => screen.getByRole('button', { name });
+    const tick = (name: string) => fireEvent.click(screen.getByRole('checkbox', { name }));
+    tick('Include top');
+    expect(screen.getByRole('img', { name: 'Turn event comparison' })).toBeInTheDocument();
+    fireEvent.click(button('Save Event SVG'));
+    const [drawing, filename] = save.mock.calls[0];
+    expect(filename).toBe('swing-events.svg');
+    const xml = new DOMParser().parseFromString(await drawing.text(), 'image/svg+xml');
+    expect(xml.querySelector('parsererror')).toBeNull();
+    expect(xml.documentElement.textContent).toContain('Gap');
+    expect(xml.documentElement.textContent).not.toMatch(/swing.json|Reference Clip|Player Clip/);
+    tick('Include impact');
+    fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'top' } });
+    fireEvent.click(button('Save Event JSON'));
+    const result = JSON.parse(await save.mock.calls[1][0].text());
+    expect(result.anchor).toBe('top');
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0].a.value).toBeNull();
+    expect(result.rows[0].b.ms).toBe(0);
+    expect(result.rows[0].difference).toBeNull();
+    tick('Include top');
+    expect(button('Save Event SVG')).toBeDisabled();
+    expect(button('Save Event JSON')).toBeDisabled();
+    load('Player Clip', [0, 0, 1, 1]);
+    expect(await screen.findByText('+0.75 rad')).toBeVisible();
+    expect(button('Event Sheet')).toHaveAttribute('aria-expanded', 'false');
+  } finally {
+    save.mockRestore();
+  }
 });
 
 it('shows unitless ratios without a spurious 1 suffix', async () => {

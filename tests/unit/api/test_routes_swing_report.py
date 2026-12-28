@@ -161,6 +161,22 @@ def test_full_export_round_trips(client, doc, tmp_path):
     assert loaded == select_plots(validate_swing_report(doc)).report
 
 
+@pytest.mark.parametrize("gap", [False, True])
+def test_browser_integer_bands_export_after_review(client, doc, tmp_path, gap):
+    """JSON.stringify serializes whole-number bounds without a decimal point."""
+    speed = next(q for q in doc["quantities"] if q["quantity_id"] == "clubhead_speed")
+    speed["uncertainty"].update(lower=[0, 0, 0], upper=[1, 1, 1])
+    if gap:
+        for series in speed["series"]:
+            series["values"][1] = None
+    assert _view(client, doc)["report_id"] == doc["report_id"]
+    resp = client.post("/swing-report/export", json={"report": doc, "mode": "full"})
+    package = _unzip(resp, tmp_path)
+    png = package / "plots" / "clubhead_speed_ts.png"
+    assert png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert load_package(package) == select_plots(validate_swing_report(doc)).report
+
+
 def test_custom_export_round_trips_selection(client, doc, tmp_path):
     resp = client.post(
         "/swing-report/export",
