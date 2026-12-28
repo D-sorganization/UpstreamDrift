@@ -235,12 +235,27 @@ def read_data_manifest(path: Path) -> StudyDataManifest:
 def calibration_sheets(
     plan: Path, preregistration: Path | None, data_manifest: Path
 ) -> SheetContext:
-    """Read what the calibration files of a study are checked against."""
+    """Read what the calibration files of a study are checked against.
+
+    Every command that reads calibration or pilot shots calls this first, so the
+    software self-check of the rules runs here, while those files are still closed.
+
+    Raises:
+        PredictionValidationError: If a file is not what it should be, or the software
+            self-check did not pass.
+        OSError: If a file cannot be read.
+    """
+    from src.shared.python.prediction_validation.synthetic_validation import (
+        software_rung_digest,
+    )
     from src.shared.python.prediction_validation.vocabulary import SplitRole
 
+    study_plan = read_plan(plan)
+    rules = read_preregistration(preregistration)
+    software_rung_digest(rules)
     return SheetContext(
-        read_plan(plan),
-        read_preregistration(preregistration),
+        study_plan,
+        rules,
         read_data_manifest(data_manifest),
         SplitRole.CALIBRATION,
     )

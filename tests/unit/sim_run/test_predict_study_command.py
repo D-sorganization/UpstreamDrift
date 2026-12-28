@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from src.shared.python.prediction_validation import prerequisites, study_predictions
+from src.shared.python.prediction_validation import prerequisites
 from src.shared.python.prediction_validation import preregistration as prereg_module
 from src.shared.python.prediction_validation.preregistration import PreRegistration
 from src.shared.python.prediction_validation.sealing import UNBLINDING_LOG_NAME
@@ -34,6 +34,9 @@ from tests.unit.prediction_validation.paired_study_fixtures import (
     ForgedStudy,
     forged_study,
     install_forged_ledger,
+)
+from tests.unit.prediction_validation.software_rung_fixtures import (
+    share_software_rung,
 )
 from tests.unit.prediction_validation.test_bench_record import document as bench
 
@@ -49,8 +52,6 @@ REPORT_FILE = "paired-study-report.md"
 HAND_SPEED = "lead_hand_speed_at_impact"
 COMMITTED_LEDGER = prerequisites.DEFAULT_LEDGER_PATH
 
-_SOFTWARE_RUNS: dict[str, Any] = {}
-_run_software_rung = study_predictions.run_synthetic_validation
 _OPENED: list[str] = []
 _AUDITING = [False]
 
@@ -73,20 +74,10 @@ def opened() -> Iterator[list[str]]:
     _AUDITING[0] = False
 
 
-def _software_rung_once(config: Any) -> Any:
-    """Run the real self-check once per document; it is deterministic."""
-    key = config.preregistration.body_digest()
-    if key not in _SOFTWARE_RUNS:
-        _SOFTWARE_RUNS[key] = _run_software_rung(config)
-    return _SOFTWARE_RUNS[key]
-
-
 @pytest.fixture(autouse=True)
 def _cached_software_rung(monkeypatch: pytest.MonkeyPatch) -> None:
     """Share the self-check between tests."""
-    monkeypatch.setattr(
-        study_predictions, "run_synthetic_validation", _software_rung_once
-    )
+    share_software_rung(monkeypatch)
 
 
 @pytest.fixture(autouse=True)
@@ -244,9 +235,7 @@ def sealed_template(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Seal one study once; tests copy its seal directory."""
     made = _files(tmp_path_factory.mktemp("sealed"))
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            study_predictions, "run_synthetic_validation", _software_rung_once
-        )
+        share_software_rung(patch)
         install_forged_ledger(made.root, patch)
         assert main(made.seal_args()) == 0
     return made.seal

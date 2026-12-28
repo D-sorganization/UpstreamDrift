@@ -49,6 +49,13 @@ from tests.unit.prediction_validation.scoring_fixtures import TYPED_BASIS
 pytestmark = pytest.mark.unit
 
 BASELINE_GATES = {"beats_no_change", "beats_kinematic_regression"}
+#: Largest error of a recovered change, as a share of the measurement noise floor. 40
+#: calibration shots against a difference of two 10-shot means: the parameter error is
+#: a small part of that noise.
+RECOVERY_TOLERANCE = 0.5
+#: Studies of the replication, counted from zero so that no seed was chosen. The first
+#: few run by default.
+REPLICATIONS, DEFAULT_REPLICATIONS = 30, 5
 ADAPTING = AdaptingGolferPlant(length_sensitivity=1.5, head_mass_sensitivity=0.5)
 #: A tenth of a millimetre: nothing a launch monitor could notice.
 TINY = {"tiny": {**REFERENCE_CONDITION, "club_length_m": 1.1401}}
@@ -90,6 +97,19 @@ def mean_changes(result: SyntheticValidationResult, quantity: str) -> tuple[floa
     )
 
 
+def assert_recovers_every_change(result: SyntheticValidationResult) -> None:
+    """Check the recovery tolerance on every manufactured outcome."""
+    assert set(result.recovery) == set(MANUFACTURED_OUTCOMES)
+    floors = {
+        item.quantity: item.metrics.noise_floor
+        for item in result.scorecard.quantities
+        if item.metrics is not None
+    }
+    shares = {name: rms / floors[name] for name, rms in result.recovery.items()}
+    beyond = {name: s for name, s in shares.items() if not s < RECOVERY_TOLERANCE}
+    assert not beyond, f"error as a share of the noise floor: {shares}"
+
+
 def test_fixed_hand_truth_passes_every_gate() -> None:
     result = scenario("fixed")
     assert result.scorecard.verdict == "passed"
@@ -98,11 +118,24 @@ def test_fixed_hand_truth_passes_every_gate() -> None:
     )
     assert not any(failed_gates(result).values())
     require_software_rung_passed(result)
-    for item in result.scorecard.quantities:
-        assert item.metrics is not None
-        # 40 calibration shots against a difference of two 10-shot means: the
-        # parameter error is a small part of the measurement noise.
-        assert result.recovery[item.quantity] < 0.5 * item.metrics.noise_floor
+    assert_recovers_every_change(result)
+
+
+@pytest.mark.parametrize(
+    "seed",
+    [
+        *range(DEFAULT_REPLICATIONS),
+        *(
+            pytest.param(seed, marks=pytest.mark.slow)
+            for seed in range(DEFAULT_REPLICATIONS, REPLICATIONS)
+        ),
+    ],
+)
+def test_the_effect_is_recovered_in_every_replication(seed: int) -> None:
+    # Criterion 1 of #17181. The verdict is not asserted: the coverage gate has a
+    # false-alarm rate, so a correct model does not pass it for every seed.
+    design = reference_synthetic_design(seed)
+    assert_recovers_every_change(run_synthetic_validation(config(design=design)))
 
 
 def test_a_pass_supports_no_claim() -> None:

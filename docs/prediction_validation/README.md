@@ -475,6 +475,8 @@ render the result with `render_rung2_markdown` (`open_data/rung2_report.py`).
 - Supply the dataset manifest and a `stream_content_digest` for every swing.
 - Supply held-out features and held-out outcomes as functions. They are called
   only for a run that is allowed to read held-out data.
+- The run first checks the rules and the split, then runs the software self-check for
+  its pre-registration. If that fails, no feature or outcome is read.
 - Name an existing `run_directory`. Each reading of held-out outcomes is logged
   there in `open-data-reading-log.json` before the outcome function is called. A
   result whose log holds an earlier reading of another dataset manifest, exclusion

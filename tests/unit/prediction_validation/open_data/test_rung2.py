@@ -85,7 +85,7 @@ from src.tools.launch_monitor_model.multisense_golf import (
 from tests.unit.prediction_validation.open_data import test_kinematic_features as kin
 from tests.unit.prediction_validation.scoring_fixtures import TYPED_BASIS
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("recorded_software_rung")]
 
 QUANTITIES = ("club_speed", "carry_distance")
 PARTICIPANTS, SWINGS = 10, 20
