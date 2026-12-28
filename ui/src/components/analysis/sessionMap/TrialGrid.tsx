@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import type { Clip, Point } from '../traceReview/traceSamples';
+import { suffix } from '../traceReview/traceDisplay';
 import { contrastMap, type Attempt, type Cell, type Settings } from './measurements';
 
 function signed(value: number) {
@@ -18,12 +19,12 @@ function color(delta: number | null, limit: number) {
 
 function value(point: Point | null, unit: string) {
   if (!point) return 'outside recording';
-  const n = point.value === null ? 'missing' : Number(point.value.toPrecision(6)) + ' ' + unit;
+  const n = point.value === null ? 'missing' : Number(point.value.toPrecision(6)) + suffix(unit);
   return n + ' at ' + point.ms + ' ms';
 }
 
 function summary(cell: Cell, unit: string) {
-  return cell.delta === null ? cell.reason : signed(cell.delta) + ' ' + unit;
+  return cell.delta === null ? cell.reason : signed(cell.delta) + suffix(unit);
 }
 
 export function TrialGrid({
@@ -51,7 +52,7 @@ export function TrialGrid({
   }, []);
   const scale =
     limit > 0
-      ? 'Scale ±' + Number(limit.toPrecision(5)) + ' ' + unit
+      ? 'Scale ±' + Number(limit.toPrecision(5)) + suffix(unit)
       : support.some(Boolean)
         ? 'All supported differences are zero.'
         : 'No supported comparisons. Check timing and exclusions.';
@@ -91,7 +92,7 @@ export function TrialGrid({
         <p>
           Reference {value(selected.reference, unit)}
           <br />
-          Attempt {r + 1} {value(selected.attempt, unit)}
+          Attempt {r + 1} {rows[r].reason ?? value(selected.attempt, unit)}
         </p>
         <div className="flex gap-0.5 sm:hidden" aria-hidden="true">
           {rows[r].cells.map(({ delta }, i) => (
@@ -108,7 +109,8 @@ export function TrialGrid({
         {selected.delta !== null && (
           <details>
             <summary className="cursor-pointer">Stored Values</summary>
-            {selected.attempt?.value} − ({selected.reference?.value}) = {selected.delta} {unit}
+            {selected.attempt?.value} − ({selected.reference?.value}) = {selected.delta}
+            {suffix(unit)}
           </details>
         )}
       </div>

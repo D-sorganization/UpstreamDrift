@@ -46,7 +46,9 @@ function Controls({ reference, attempts }: { reference: Clip; attempts: Attempt[
             }}
           >
             {events.map((k) => (
-              <option key={k}>{k}</option>
+              <option key={k} value={k}>
+                {k}
+              </option>
             ))}
           </Select>
         </label>
@@ -72,7 +74,8 @@ function Controls({ reference, attempts }: { reference: Clip; attempts: Attempt[
         </label>
       </div>
       <p>
-        {trace.definition} · {trace.unit} · {trace.frame} · {reference.world} ·{' '}
+        {trace.definition} · {trace.unit === '1' ? '' : trace.unit + ' · '}
+        {trace.frame} · {reference.world} ·{' '}
         {reference.convention}
       </p>
       <p className="text-xs text-token-muted">

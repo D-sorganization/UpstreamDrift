@@ -100,6 +100,64 @@ it('allows changing spacing and tolerance without reloading and clears stale out
   expect(await screen.findByRole('alert')).toHaveTextContent(/GolfMetrics/);
 });
 
+const spacedFile = (values: (number | null)[]) =>
+  new File(
+    [
+      JSON.stringify({
+        times: [1, 1.02, 1.04],
+        events: { top: 0, 'mid  swing': 1 },
+        channels: {
+          elbow: { values, unit: 'deg', definition: 'Included angle', frame: 'left arm' },
+        },
+        provenance: {
+          source: 'optical',
+          calibration_id: 'lab A',
+          world_frame: 'Z up',
+          convention: 'native',
+        },
+      }),
+    ],
+    'recording.json',
+  );
+
+it('shows unitless ratios without a spurious 1 suffix', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByRole('button', { name: 'Session Map' }));
+  set('Map Reference', file([20, 21, 22], '1'));
+  await screen.findByLabelText('Session Attempts');
+  set('Session Attempts', file([22, 24, 26], '1'));
+  await screen.findByRole('checkbox', { name: /verified/i });
+  fireEvent.click(confirm());
+  const cell = screen.getByRole('button', { name: /Attempt 1, 0 ms, \+3$/ });
+  expect(cell).toBeInTheDocument();
+  const detail = screen.getByRole('status');
+  expect(detail).toHaveTextContent('Reference 21 at 0 ms');
+  expect(detail.textContent).not.toMatch(/\d 1(?!\d)/);
+});
+
+it('describes excluded attempts by their reason, not as outside recording', async () => {
+  await start();
+  set('Session Attempts', file([30, 24, null]), file([30, 25, 24], 'rad'));
+  await screen.findByRole('checkbox', { name: /verified/i });
+  fireEvent.click(confirm());
+  fireEvent.click(screen.getByRole('button', { name: /Attempt 2, 0 ms/ }));
+  const detail = screen.getByRole('status');
+  expect(detail).toHaveTextContent('Missing or incompatible channel');
+  expect(detail.textContent?.toLowerCase()).not.toContain('outside recording');
+});
+
+it('keeps an event name with repeated whitespace selectable', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByRole('button', { name: 'Session Map' }));
+  set('Map Reference', spacedFile([20, 21, 22]));
+  await screen.findByLabelText('Session Attempts');
+  set('Session Attempts', spacedFile([30, 24, 22]));
+  await screen.findByRole('checkbox', { name: /verified/i });
+  fireEvent.change(screen.getByLabelText('Map Event'), { target: { value: 'mid  swing' } });
+  fireEvent.click(confirm());
+  expect(screen.getByRole('table')).toBeInTheDocument();
+});
+
 it('distinguishes a completely unsupported session from zero differences', async () => {
   await start();
   set('Session Attempts', file([null, null, null]));
