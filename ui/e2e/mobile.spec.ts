@@ -164,6 +164,41 @@ test.describe("mobile layout smoke (#14283)", () => {
     expect(metrics.overflow).toBeLessThanOrEqual(0);
   });
 
+  test("a phone can rewind inside the current review range", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+    await page.goto("/tools/motion-capture");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Capture Controls").click();
+    await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+      name: "demo.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({
+        schema_version: "kinematics-3d/1", frame_rate_hz: 20, up_axis: "y",
+        joints: [{ name: "Point", parent: null }],
+        frames: Array.from({ length: 8 }, (_, i) => [[i / 10, 0, 0]]),
+      })),
+    });
+    await page.getByRole("tab", { name: "Data" }).click();
+    await button("Next Frame").click();
+    await button("Set Start").click();
+    const slider = page.getByRole("slider", { name: "Frame", exact: true });
+    await slider.press("End");
+    await expect(slider).toHaveValue("7");
+    await page.getByLabel("Playback Direction").selectOption({ label: "Reverse" });
+    await page.getByLabel("Smooth Motion").check();
+    await button("Play").click();
+    await expect(slider).toHaveValue("1");
+    await expect(button("Play")).toBeVisible();
+    await expect(page.getByRole("row", { name: "Point 0.100 0.000 0.000" })).toBeVisible();
+    await page.getByLabel("Playback Direction").selectOption({ label: "Out and Back" });
+    await slider.press("End");
+    await button("Play").click();
+    await expect(slider).toHaveValue("1");
+    await expect(button("Play")).toBeVisible();
+    await expect(slider).toHaveAttribute("min", "1");
+  });
+
   test("review a golden TRC file and its local JSON export on a phone", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });

@@ -9,7 +9,7 @@ import { TimeRuler } from "./timeRuler/TimeRuler";
 import { prepareArcs } from "./segmentArc";
 import { useFrameReview } from "./useFrameReview";
 import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
-import { scenePoints } from "./playback";
+import { DIRECTIONS, scenePoints } from "./playback";
 import { Button } from "../ui/Button";
 import { EventComparison } from "./eventComparison/EventComparison";
 import { Select } from "../ui/Select";
@@ -186,6 +186,13 @@ function ReviewControls({ review, reduced, rate }: {
           <Button variant="secondary" onClick={() => step(1)}>
             Next Frame
           </Button>
+          <label className="flex max-w-full flex-wrap items-center gap-2">
+            Playback Direction
+            <Select value={review.direction} className="min-w-0"
+              onChange={(event) => adjust({ direction: DIRECTIONS[event.currentTarget.selectedIndex] })}>
+              {DIRECTIONS.map((direction) => <option key={direction}>{direction}</option>)}
+            </Select>
+          </label>
           <label className="flex items-center gap-2">
             Speed
             <Select value={speed}

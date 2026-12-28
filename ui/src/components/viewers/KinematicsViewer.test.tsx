@@ -329,6 +329,90 @@ it("marks zero, seeks recorded offsets and clears the ruler with the clip", asyn
   expectFrame(1);
 });
 
+function chooseDirection(value: string) {
+  fireEvent.change(screen.getByRole("combobox", { name: "Playback Direction" }), {
+    target: { value },
+  });
+}
+
+it("starts reverse at the marked end and stops on the marked start", async () => {
+  const view = await show();
+  slide(2);
+  press("Set Start");
+  chooseDirection("Reverse");
+  press("Play");
+  expectFrame(3, 60);
+  expectFrame(2, 90);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+  press("Next Frame");
+  expectFrame(3);
+  view.rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  expect(screen.getByLabelText("Playback Direction")).toHaveValue("Forward");
+  expectFrame(1);
+});
+
+it("preserves the return direction across a pause and speed change", async () => {
+  await show();
+  chooseDirection("Out and Back");
+  press("Play");
+  expectFrame(3, 225);
+  expectFrame(2, 100);
+  press("Pause");
+  expectFrame(2, 100);
+  press("Play");
+  fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "0.5" } });
+  expectFrame(2, 125);
+  expectFrame(1, 125);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+});
+
+it.each([
+  { start: 1, elapsed: 350, edit: "speed" },
+  { start: 2, elapsed: 130, edit: "speed" },
+  { start: 2, elapsed: 130, edit: "smoothing" },
+])("finishes the return to frame $start after changing $edit", async ({ start, elapsed, edit }) => {
+  await show();
+  if (start !== 1) {
+    slide(start);
+    press("Set Start");
+  }
+  chooseDirection("Out and Back");
+  toggle("Smooth Motion");
+  press("Play");
+  act(() => vi.advanceTimersByTime(elapsed));
+  expect(screen.getByText(/Interpolated Scene/)).toBeVisible();
+  expect(slider()).toHaveValue(String(start - 1));
+  if (edit === "speed") {
+    fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "0.5" } });
+  } else {
+    toggle("Smooth Motion");
+  }
+  expectFrame(start, 80);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+});
+
+it("starts a fresh pass after pausing on the first recorded sample", async () => {
+  await show();
+  chooseDirection("Out and Back");
+  toggle("Smooth Motion");
+  press("Play");
+  act(() => vi.advanceTimersByTime(350));
+  press("Pause");
+  expectFrame(1);
+  press("Play");
+  act(() => vi.advanceTimersByTime(120));
+  press("Pause");
+  expectFrame(2);
+});
+
+it("keeps reduced motion on manual steps", async () => {
+  matchMedia("prefers-reduced-motion: reduce");
+  await show();
+  expect(screen.queryByLabelText("Playback Direction")).toBeNull();
+  press("Next Frame");
+  expectFrame(2, 500);
+});
+
 const arm = {
   ...CLIP,
   joints: [HIP, HEAD, { name: "Tip", parent: null }],
