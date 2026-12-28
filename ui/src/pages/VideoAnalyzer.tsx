@@ -9,19 +9,26 @@ import { useLandmarks, type ImageDetections } from '@/components/video/landmarks
  *
  * See issue #1206
  */
+import { Button as PositionButton } from '@/components/ui/Button';
+import { PositionStudio } from '@/components/video/positions/PositionStudio';
 
 import { VideoGuides } from '@/components/video/guides/VideoGuides';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { PoseTimeline } from '@/components/video/timeline/PoseTimeline';
 import { usePosePlayback, validPoseClock } from '@/components/video/timeline/playback';
 import { apiFetchForm } from '@/api/fetch';
+import { SwingSequence } from '@/components/video/SwingSequence';
 import { ToolShell } from '@/components/layout/ToolShell';
+import { AngleInspector } from '@/components/video/angle/AngleInspector';
 import {
   VideoForceOverlay,
   type ProjectedGlyphSetPayload,
 } from '@/components/video/VideoForceOverlay';
 import { launcherFetch } from '../api/launcherFetch';
 
+
+import { useLesson } from '@/components/video/cues/useLesson';
+import { LessonControl } from '@/components/video/cues/LessonControl';
 
 /** Video analysis result from the API. See issue #1206 */
 export interface VideoAnalysisResult {
@@ -33,12 +40,17 @@ export interface VideoAnalysisResult {
   pose_data: PoseFrame[];
 }
 
+import { useAngleLayout } from '@/components/video/angle/useAngleLayout';
+import { FrameAngleModes } from '@/components/video/angle/PairedAngles';
+
 /** A single pose frame. See issue #1206 */
 export interface PoseFrame extends ImageDetections {
   timestamp: number;
   confidence: number;
   joint_angles: Record<string, number>;
 }
+
+import { SignalControl } from '@/components/video/signals/SignalControl';
 
 /** Async task status. See issue #1206 */
 export interface TaskStatus {
@@ -132,6 +144,7 @@ function VideoAnalyzer() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [estimatorType, setEstimatorType] = useState('mediapipe');
+  const lesson = useLesson(file);
   const [minConfidence, setMinConfidence] = useState(0.5);
   const [showOverlay, setShowOverlay] = useState(true);
   const [forcesRequested, setShowForceOverlay] = useState(true);
@@ -142,6 +155,7 @@ function VideoAnalyzer() {
     height: 0,
   });
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [positionsOpen, setPositionsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Read the decoded pixel grid once for guides, pose and calibrated overlays.
@@ -293,9 +307,27 @@ function VideoAnalyzer() {
 
         {/* Analysis Settings */}
         <div className="p-4 border-b border-gray-700 space-y-3">
+          {videoUrl && (
+            <PositionButton size="sm" variant="secondary" aria-haspopup="dialog" className="w-full"
+              onClick={() => setPositionsOpen(true)}>
+              Compare positions
+            </PositionButton>
+          )}
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
             Settings
           </h3>
+          {videoUrl && file && (
+            <LessonControl
+              key={videoUrl}
+              notebook={lesson}
+              source={videoUrl}
+              file={file}
+              player={videoRef}
+              onApply={(time) => {
+                if (videoRef.current) videoRef.current.currentTime = time;
+              }}
+            />
+          )}
 
           <div>
             <label className="text-xs text-gray-400 block mb-1">
@@ -382,6 +414,16 @@ function VideoAnalyzer() {
           >
             {loading ? 'Analyzing...' : 'Analyze Video'}
           </button>
+          {analysis && videoUrl && (
+            <div className="mt-3">
+              <AngleInspector
+                key={videoUrl}
+                source={videoUrl}
+                poses={analysis.pose_data}
+                videoRef={videoRef}
+              />
+            </div>
+          )}
         </div>
 
         {/* Error */}
@@ -457,6 +499,7 @@ function VideoAnalyzer() {
     </div>
   );
 
+  const angleLayout = useAngleLayout(videoUrl);
   const rightPanel = (
     <div className="flex flex-col flex-1 min-h-0">
         {/* Summary */}
@@ -519,11 +562,10 @@ function VideoAnalyzer() {
         )}
 
         {/* Current Frame Data */}
-        <div className="p-4 flex-1">
+        <FrameAngleModes layout={angleLayout} available={!!analysis} frame={currentFrame}>
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
-            Frame Joint Angles
+            Frame Joint Angles (rad)
           </h3>
-
           {currentFrame ? (
             <>
               <div className="text-xs text-gray-400 mb-2">
@@ -537,7 +579,7 @@ function VideoAnalyzer() {
               {analysis ? 'No measured angles at this time' : 'Analyze a video to view joint data'}
             </div>
           )}
-        </div>
+        </FrameAngleModes>
     </div>
   );
 
@@ -548,13 +590,34 @@ function VideoAnalyzer() {
       : undefined;
 
   return (
+    <>
+      {videoUrl && (
+        <PositionStudio
+          key={videoUrl}
+          open={positionsOpen}
+          source={videoUrl}
+          player={videoRef}
+          close={() => setPositionsOpen(false)}
+        />
+      )}
     <ToolShell
       workspaceId="capture_analyze"
       toolId="video_analyzer"
       toolName="Video Analyzer"
       description="Video-based swing analysis with pose estimation, joint angles, and force overlays"
+      actions={videoUrl && (
+        <SignalControl
+          key={videoUrl}
+          source={videoUrl}
+          player={videoRef}
+          onApply={(time) => {
+            if (videoRef.current) videoRef.current.currentTime = time;
+          }}
+        />
+      )}
       primaryActionDisabledReason={primaryDisabledReason}
       leftPanel={leftPanel}
+      bottomPanel={videoUrl ? <SwingSequence key={videoUrl} player={videoRef} /> : undefined}
       rightPanel={rightPanel}
       leftPanelLabel="Controls"
       rightPanelLabel="Analysis Results"
@@ -571,5 +634,6 @@ function VideoAnalyzer() {
       )}
       {mainContent}
     </ToolShell>
+    </>
   );
 }
