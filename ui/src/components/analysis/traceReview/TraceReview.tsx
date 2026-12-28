@@ -7,6 +7,7 @@ import { ClipPicker } from './ClipPicker';
 import { graph, selectTime } from './tracePlot';
 import { align, compatible, sample, stepTime, type Clip, type Point } from './traceSamples';
 
+import { EventBands } from './bands/EventBands';
 const INK = ['#54dfd0', '#ffb36b'];
 const fmt = (n: number) => String(Number(n.toPrecision(5)));
 const suffix = (unit: string) => (unit === '1' ? '' : ` ${unit}`);
@@ -218,6 +219,7 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
           </Select>
         </label>
       </div>
+      <EventBands lines={lines} span={span} unit={unit} colors={INK} />
       <p>
         {definition} · {frame}
       </p>
