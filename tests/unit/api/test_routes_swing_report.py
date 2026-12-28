@@ -112,6 +112,27 @@ def test_default_custom_ids_are_enabled_default_selected(client, doc):
     assert body["default_custom_ids"] == ["clubhead_speed_ts"]
 
 
+def test_portable_choice_keys_match_desktop_files(client, doc, tmp_path):
+    from src.shared.python.reporting.swing_report import PLOT_REGISTRY
+
+    body = _view(client, doc)
+    keys = body["plot_choice_keys"]
+    assert keys == {
+        "clubhead_speed_ts": "clubhead_speed_ts",
+        "clubhead_path": "clubhead_path",
+    }
+    model = ReportViewModel(validate_swing_report(doc))
+    path = tmp_path / "saved.json"
+    model.save_choices(path)
+    assert [keys[pid] for pid in model.selected_ids] == json.loads(path.read_bytes())[
+        "plots"
+    ]
+    catalog = WEB_ROWS.parent.parent / "choiceCatalog.json"
+    assert json.loads(catalog.read_bytes()) == {
+        key: spec.title for key, spec in PLOT_REGISTRY.items()
+    }
+
+
 def test_web_fixture_matches_python_view(client, doc):
     """The Vitest fixture is the Python view, so both UIs test the same rows."""
     assert json.loads(WEB_ROWS.read_text(encoding="utf-8")) == _view(client, doc)
