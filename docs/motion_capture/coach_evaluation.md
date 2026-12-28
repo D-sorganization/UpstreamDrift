@@ -135,6 +135,12 @@ example("player", 200, 7)
   Check the sign, units and supported count for each. Try zero timing
   tolerance and inspect the missing cells away from the event. Ask the
   player which statements depend on the reference or timing tolerance.
+- **Recheck a personal range**. Load just the player clip. Open
+  **Personal Event Range** and choose limits with the player. Start with
+  one sample on either side, then try three. Check which original values
+  explain the result. Save the plan and load it against another clip.
+  Change the measurement unit in a test copy of the plan and verify that
+  the application refuses to apply it.
 - **Test the recording rate**. In the club rotation report, compare
   the halfway time over a 75 ms window at native resolution and a lower
   common rate. Try every possible starting sample. If the sign reverses,
@@ -265,7 +271,7 @@ or fix an appropriate target for an individual golfer.
 | --- | --- |
 | [Gears](https://www.gearssports.com/golf-swing-biomechanics/) and [Onform](https://onform.com/sports/golf/) show synchronized comparisons and multi-angle replay. | Anchor two recordings, change playback speed and check that a reverse step removes future trail points. |
 | [V1](https://v1sports.com/v1-golf-app) and [Swing Profile](https://www.swingprofile.com) describe drawing, traces and sequence views. | Pin a pose and verify the annotation after letterboxing, resizing and printing. |
-| [Sportsbox](https://www.sportsbox.ai/coach) and [HackMotion](https://hackmotion.com/) describe goals and comparisons. | Name the reference, preserve units and give the coach control over which comparisons appear. |
+| [Sportsbox Coach](https://www.sportsbox.ai/coach) describes player goals and comparisons. | Name the reference, preserve units and give the coach control over which comparisons appear. |
 | [Swing Catalyst](https://swingcatalyst.com/dual-pressure-plates-the-ground-tells-the-truth) distinguishes load distribution and center of pressure. | Use recorded foot forces and a center trace. A point and a resultant force cannot reconstruct a sole pressure image. |
 | [TrackMan club path](https://www.trackman.com/blog/golf/club-path) and [face to path](https://www.trackman.com/blog/golf/face-to-path) use physical right and left. | Try a left-handed positive in-to-out source. The overhead arrow should point left. Check the tracked point and instant before comparing numbers. |
 | [TrackMan spin loft](https://www.trackman.com/blog/golf/spin-loft) describes a 3D angle. | Change horizontal face orientation while keeping attack and dynamic loft fixed. Avoid inferring spin loft from a vertical drawing alone. |
@@ -380,3 +386,5 @@ current bases and the complete diff before testing or integrating.
 | Compare a practice set | [session map #17796](https://github.com/D-sorganization/UpstreamDrift/pull/17796) |
 | Check timing at a common rate | [club rotation sampling #17786](https://github.com/D-sorganization/UpstreamDrift/pull/17786) |
 | Check interchange and rendering | [C3D axes and units #17787](https://github.com/D-sorganization/UpstreamDrift/pull/17787), [active plotting tests #17790](https://github.com/D-sorganization/UpstreamDrift/pull/17790), [grip model fragments #17791](https://github.com/D-sorganization/UpstreamDrift/pull/17791) |
+| Test a personal interval | [personal event range #17799](https://github.com/D-sorganization/UpstreamDrift/pull/17799) |
+| Check tool controls | [route test reliability #17801](https://github.com/D-sorganization/UpstreamDrift/pull/17801) |
