@@ -272,6 +272,59 @@ def project_segment(
     )
 
 
+def _last_crossing(
+    times: object, values: object, start_s: float, end_s: float
+) -> float:
+    """Interpolate the last rise of ``values`` through zero in ``[start_s, end_s]``."""
+    series = np.asarray(values, dtype=float)
+    clock = _checked_times(times, len(series))
+    inside = np.flatnonzero((clock >= start_s) & (clock <= end_s))
+    window = series[inside]
+    crossings = np.flatnonzero((window[:-1] <= 0) & (window[1:] > 0))
+    last = int(crossings[-1]) if crossings.size else 0
+    if np.isnan(window[last:]).any():
+        raise ValueError("missing frames hide the club event")
+    if not crossings.size:
+        raise ValueError("no crossing in the window")
+    before, after = window[last], window[last + 1]
+    first, second = clock[inside[last]], clock[inside[last + 1]]
+    return float(first - before * (second - first) / (after - before))
+
+
+def find_top(times: object, club_plane_rate: object, *, impact_s: float) -> float:
+    """Return Top: the last reversal of shaft rotation in the swing plane.
+
+    ``club_plane_rate`` is the club's ``fsp_normal`` projection, negative in the
+    backswing and positive in the downswing.
+
+    Raises:
+        ValueError: If no reversal precedes Impact or missing frames follow it.
+    """
+    try:
+        return _last_crossing(times, club_plane_rate, -math.inf, impact_s)
+    except ValueError as exc:
+        raise ValueError(f"Top needs a shaft reversal before Impact: {exc}") from exc
+
+
+def find_shaft_horizontal(
+    times: object, head_above_hands: object, *, top_s: float, impact_s: float
+) -> float:
+    """Return P6: the last downward pass of the shaft through horizontal.
+
+    ``head_above_hands`` is the vertical component of the grip-to-head direction.
+
+    Raises:
+        ValueError: If the shaft never passes horizontal between Top and Impact.
+    """
+    falling = -np.asarray(head_above_hands, dtype=float)
+    try:
+        return _last_crossing(times, falling, top_s, impact_s)
+    except ValueError as exc:
+        raise ValueError(
+            f"P6 needs a horizontal shaft between Top and Impact: {exc}"
+        ) from exc
+
+
 def _downswing_sense(
     convention: SequenceConvention, plane: FunctionalSwingPlane
 ) -> float:

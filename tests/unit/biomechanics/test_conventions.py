@@ -18,6 +18,8 @@ from src.shared.python.biomechanics.conventions import (
     SegmentRotation,
     SequenceConvention,
     analyze_sequence,
+    find_shaft_horizontal,
+    find_top,
     fit_functional_swing_plane,
     project_segment,
 )
@@ -371,3 +373,31 @@ def test_results_do_not_alias_or_expose_mutable_arrays() -> None:
         result.series(NORM)[0] = 1.0
     with pytest.raises(ValueError, match="read-only"):
         segment.rotations[0] = 1.0
+
+
+# --- Club events used by every metric --------------------------------------
+
+
+def test_top_is_the_last_in_plane_reversal_before_impact() -> None:
+    rate = -np.cos(2 * np.pi * TIMES / 0.32)  # reversals at 0.08, 0.24, 0.40
+    rate[TIMES < 0.06] = 1.0
+    rate[TIMES < 0.03] = -1.0  # an earlier waggle also reverses; it is ignored
+    assert find_top(TIMES, rate, impact_s=0.23) == pytest.approx(0.08, abs=1e-4)
+
+
+def test_top_needs_a_reversal_and_complete_frames() -> None:
+    with pytest.raises(ValueError, match="reversal"):
+        find_top(TIMES, np.ones(len(TIMES)), impact_s=0.3)
+    rate = TIMES - 0.2
+    rate[60] = np.nan
+    with pytest.raises(ValueError, match="missing"):
+        find_top(TIMES, rate, impact_s=0.3)
+
+
+def test_p6_is_the_last_downward_pass_through_horizontal() -> None:
+    height = np.interp(TIMES, [0.0, 0.1, 0.15, 0.3, 0.4], [-1.0, -0.1, 0.5, -1.0, -1.0])
+    assert find_shaft_horizontal(
+        TIMES, height, top_s=0.12, impact_s=0.3
+    ) == pytest.approx(0.2, abs=1e-6)
+    with pytest.raises(ValueError, match="horizontal"):
+        find_shaft_horizontal(TIMES, height, top_s=0.22, impact_s=0.3)
