@@ -91,10 +91,12 @@ class ReportViewModel:
 
     @property
     def rows(self) -> tuple[PlotRow, ...]:
+        """Return plot descriptions in the original review order."""
         return self._rows
 
     @property
     def mode(self) -> str:
+        """Return the active Full or Custom selection mode."""
         return self._mode
 
     @property
@@ -104,6 +106,7 @@ class ReportViewModel:
         return tuple(pid for pid in self._enabled if pid in chosen)
 
     def set_mode(self, mode: str) -> None:
+        """Choose Full or Custom while preserving the last custom selection."""
         if mode not in (MODE_FULL, MODE_CUSTOM):
             raise ValueError(f"unknown mode: {mode!r}")
         self._mode = mode
@@ -117,6 +120,7 @@ class ReportViewModel:
         self._custom = ids
 
     def can_export(self) -> bool:
+        """Return whether the selection contains an enabled plot."""
         return bool(self.selected_ids)
 
     def select(self) -> PlotSelection:
@@ -131,3 +135,9 @@ class ReportViewModel:
     def export(self, out_dir: Path | str) -> dict[str, str]:
         """Export the selection as a package; return ``path -> sha256``."""
         return export_package(self.select().report, out_dir)
+
+    def export_handout(self, path: Path | str) -> int:
+        """Print exactly the current rows without expanding the plot registry."""
+        from .lesson_pdf import export_lesson_pdf
+
+        return export_lesson_pdf(self._report, self.selected_ids, Path(path))
