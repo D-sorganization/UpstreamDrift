@@ -45,6 +45,8 @@ export interface PoseFrame extends ImageDetections {
   joint_angles: Record<string, number>;
 }
 
+import { SignalControl } from '@/components/video/signals/SignalControl';
+
 /** Async task status. See issue #1206 */
 export interface TaskStatus {
   task_id: string;
@@ -588,6 +590,16 @@ function VideoAnalyzer() {
       toolId="video_analyzer"
       toolName="Video Analyzer"
       description="Video-based swing analysis with pose estimation, joint angles, and force overlays"
+      actions={videoUrl && (
+        <SignalControl
+          key={videoUrl}
+          source={videoUrl}
+          player={videoRef}
+          onApply={(time) => {
+            if (videoRef.current) videoRef.current.currentTime = time;
+          }}
+        />
+      )}
       primaryActionDisabledReason={primaryDisabledReason}
       leftPanel={leftPanel}
       rightPanel={rightPanel}

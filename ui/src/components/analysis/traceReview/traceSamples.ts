@@ -1,7 +1,7 @@
 /** Narrow, local reader for GolfMetrics.to_dict(). Events are sample indices. */
 import { isRecord } from '@/api/schemas';
 
-interface Trace {
+export interface Trace {
   unit: string;
   frame: string;
   definition: string;
