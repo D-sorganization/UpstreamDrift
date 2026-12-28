@@ -600,3 +600,34 @@ def test_remote_client_blocked(ledger_fixture: tuple[Path, str]) -> None:
         )
     finally:
         app.dependency_overrides.pop(get_matched_swings_service, None)
+
+
+@pytest.mark.asyncio
+async def test_animation_reads_leave_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both blocking GIF paths must use workers, including metadata traversal."""
+    import threading
+
+    from src.api.routes.matched_swings import (
+        get_matched_swing_animation_frame,
+        get_matched_swing_animation_frames,
+    )
+
+    service = MatchedSwingsService(repo_root=tmp_path)
+    owner = threading.get_ident()
+    callers = []
+
+    def info(run_id: str) -> dict[str, int]:
+        callers.append(threading.get_ident())
+        return {"frame_count": 1}
+
+    def png(run_id: str, index: int) -> bytes:
+        callers.append(threading.get_ident())
+        return b"test"
+
+    monkeypatch.setattr(service, "animation_frame_info", info)
+    monkeypatch.setattr(service, "animation_frame_png", png)
+    await get_matched_swing_animation_frames("id", service=service)
+    await get_matched_swing_animation_frame("id", 0, service=service)
+    assert len(callers) == 2 and owner not in callers
