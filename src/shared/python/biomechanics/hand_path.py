@@ -159,7 +159,7 @@ def hand_path(
     xyz = np.stack([swing.segments[name].positions[selected] for name in names], axis=1)
     positions = (xyz - origin) @ basis
     samples = tuple(
-        _sample(points, int(i), float(offsets[i]))
+        _sample(np.asarray(points, dtype=np.float64), int(i), float(offsets[i]))
         for i, points in zip(selected, positions, strict=True)
     )
     return HandPath(
