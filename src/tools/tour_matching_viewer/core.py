@@ -25,6 +25,7 @@ from src.shared.python.motion_matching.full_body_spec import (
     order_full_body_joints,
     upper_body_slice,
 )
+from src.shared.python.motion_matching.observed_pairs import observed_pairs
 from src.shared.python.motion_matching.visual_skeleton import (
     WorldSegment,
     derive_visual_skeleton,
@@ -179,15 +180,9 @@ class _FrameFit:
 
 def _frame_fit(model: Array, target: Array, mask: BoolArray | None) -> _FrameFit:
     """Use identical finite pairs for the preview, RMS and peak selection."""
-    if model.ndim != 2 or model.shape[-1] != 3 or model.shape != target.shape:
+    if model.ndim != 2:
         raise ValueError("Expected matching model and target marker triples")
-    paired = np.asarray(
-        np.isfinite(model).all(axis=1) & np.isfinite(target).all(axis=1)
-    )
-    if mask is not None:
-        if mask.shape != paired.shape or mask.dtype != np.bool_:
-            raise ValueError("The marker mask needs one boolean per marker")
-        paired &= mask
+    paired = observed_pairs(model, target, mask)
     vectors = np.full(model.shape, np.nan)
     np.subtract(model, target, out=vectors, where=paired[:, None])
     squared = np.einsum("ij,ij->i", vectors, vectors)
