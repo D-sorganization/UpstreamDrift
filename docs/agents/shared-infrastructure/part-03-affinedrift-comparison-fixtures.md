@@ -45,3 +45,17 @@ HTML document from the existing `ComparisonReport`. Use `report.to_html()`
 or the package function `comparison_to_html`. The sheet uses each swing's
 estimated impact time and suppresses comparisons across different thorax
 proxies. See the [usage and timing conventions](../../motion_capture/coach_report.md).
+
+## Optical Club Studies
+
+Use `src/shared/python/motion_matching/cluster_observations.py` to validate the
+clock and marker triangles and fit both clusters to their first shared
+observation with the existing pose solver. Each cluster keeps its own missing
+observations.
+
+Related studies in the same package are tracked separately. The relative
+motion study (#17655, `cluster_motion.py`) measures offsets in the moving
+grip frame and reports both fit errors. The component study (#17660,
+`club_rotation.py`) projects centered angular velocities onto the line
+between the two centroids. Its offline report uses `club_rotation_report.py`
+and `club_rotation_view.html` for pinning, CSV and print.
