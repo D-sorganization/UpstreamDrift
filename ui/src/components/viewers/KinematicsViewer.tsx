@@ -5,6 +5,7 @@
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { prepareArcs } from "./segmentArc";
 import { useFrameReview } from "./useFrameReview";
 import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
 import { scenePoints } from "./playback";
@@ -41,8 +42,10 @@ const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 
 type View = { data: KinematicsDocument; frame: number };
 
-function Scene({ data, frame, position }: View & { position: number }) {
-  const points = scenePoints(data.frames, position);
+function Scene({ data, frame, position, arcs }: View & { position: number; arcs: boolean }) {
+  const sample = useMemo(() => arcs ? prepareArcs(data) : null, [data, arcs]);
+  const estimate = sample?.(position);
+  const points = estimate?.points ?? scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
   const joints = data.joints.map((joint, index) => ({
     ...joint,
@@ -68,6 +71,9 @@ function Scene({ data, frame, position }: View & { position: number }) {
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
+        {arcs && frame !== position && (estimate?.fallback
+          ? ` · Linear Fallback on ${estimate.fallback} ${estimate.fallback === 1 ? "Link" : "Links"}`
+          : " · Segment Arcs")}
       </span>
     </div>
   );
@@ -181,6 +187,11 @@ function ReviewControls({ review, reduced, rate }: {
             <input type="checkbox" checked={smooth} onChange={() => adjust({ smooth: !smooth })} />
             Smooth Motion
           </label>
+          {smooth && review.linked && <label className="flex min-h-11 items-center gap-2 px-1">
+            <input type="checkbox" checked={review.arcs}
+              onChange={() => adjust({ arcs: !review.arcs })} />
+            Segment Arcs
+          </label>}
         </>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -209,7 +220,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
-  const view = { data, frame, position };
+  const view = { data, frame, position, arcs: review.smooth && review.arcs && !reduced };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
