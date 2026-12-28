@@ -215,27 +215,33 @@ class MatchedSwingBrowserWidget(QWidget):
         group = QGroupBox("Filter Runs", self)
         grid = QtWidgets.QGridLayout(group)
         grid.setSpacing(4)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(2, 1)
 
-        grid.addWidget(QLabel("Engine:"), 0, 0)
-        self._engine_combo = QComboBox(group)
-        self._engine_combo.currentIndexChanged.connect(self._apply_filters)
-        grid.addWidget(self._engine_combo, 0, 1)
+        def add_filter(label: str, row: int, column: int) -> QComboBox:
+            # Let each label move above its field when the text no longer fits.
+            field = QComboBox(group)
+            pair = QtWidgets.QFormLayout()
+            pair.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
+            pair.setFieldGrowthPolicy(
+                QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+            )
+            pair.addRow(label, field)
+            grid.addLayout(pair, row, column, 1, 2)
+            return field
 
-        grid.addWidget(QLabel("Capture:"), 0, 2)
-        self._capture_combo = QComboBox(group)
-        self._capture_combo.currentIndexChanged.connect(self._apply_filters)
-        grid.addWidget(self._capture_combo, 0, 3)
-
-        grid.addWidget(QLabel("Lane:"), 1, 0)
-        self._lane_combo = QComboBox(group)
-        self._lane_combo.currentIndexChanged.connect(self._apply_filters)
-        grid.addWidget(self._lane_combo, 1, 1)
-
-        grid.addWidget(QLabel("Verdict:"), 1, 2)
-        self._verdict_combo = QComboBox(group)
+        self._engine_combo = add_filter("Engine:", 0, 0)
+        self._capture_combo = add_filter("Capture:", 0, 2)
+        self._lane_combo = add_filter("Lane:", 1, 0)
+        self._verdict_combo = add_filter("Verdict:", 1, 2)
         self._verdict_combo.addItems(["All", "PASSED", "REJECTED", "UNCLASSIFIED"])
-        self._verdict_combo.currentIndexChanged.connect(self._apply_filters)
-        grid.addWidget(self._verdict_combo, 1, 3)
+        for field in (
+            self._engine_combo,
+            self._capture_combo,
+            self._lane_combo,
+            self._verdict_combo,
+        ):
+            field.currentIndexChanged.connect(self._apply_filters)
 
         grid.addWidget(QLabel("Search:"), 2, 0)
         self._search_input = QLineEdit(group)

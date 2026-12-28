@@ -28,7 +28,14 @@ def viewer(qtbot: Any) -> MatchedSwingBrowserWidget:
     return widget
 
 
-def test_resize_and_audit_text(viewer: MatchedSwingBrowserWidget, qtbot: Any) -> None:
+@pytest.mark.parametrize("large_text", [False, True])
+def test_resize_and_audit_text(
+    viewer: MatchedSwingBrowserWidget, qtbot: Any, large_text: bool
+) -> None:
+    if large_text:
+        font = viewer.font()
+        font.setPixelSize(16)
+        viewer.setFont(font)
     scroll = viewer.findChild(QScrollArea)
     splitter = viewer.findChild(QSplitter)
     assert scroll is not None and splitter is not None
