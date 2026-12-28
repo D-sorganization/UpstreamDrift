@@ -1,14 +1,22 @@
 /** Narrow, local reader for GolfMetrics.to_dict(). Events are sample indices. */
 import { isRecord } from '@/api/schemas';
 
-interface Trace {
+export interface Trace {
   unit: string;
   frame: string;
   definition: string;
   label: string;
   values: (number | null)[];
 }
+export type XYZ = readonly [number, number, number];
+export interface PositionTrace {
+  definition: string;
+  label: string;
+  values: (XYZ | null)[];
+}
+
 export interface Clip {
+  paths?: Map<string, PositionTrace>;
   source: string;
   calibration: string;
   world: string;
@@ -26,11 +34,29 @@ function text(value: unknown, key: string) {
 
 function readChannels(raw: Record<string, unknown>, count: number) {
   const channels = new Map<string, Trace>();
+  const paths = new Map<string, PositionTrace>();
   for (const [key, item] of Object.entries(raw)) {
     if (!isRecord(item) || !Array.isArray(item.values) || item.values.length !== count)
       throw new TypeError('Each channel needs one value per timestamp');
     const values: unknown[] = item.values;
-    if (values.every(Array.isArray)) continue; // XYZ channels need a separate projection.
+    // Keep unsupported vectors out of both the scalar and world-position menus.
+    if (values.every(Array.isArray)) {
+      const definition = item.definition;
+      if (
+        item.unit === 'm' && item.frame === 'world' && key.trim() &&
+        typeof definition === 'string' && definition.trim() &&
+        values.every((v) =>
+          v.length === 3 && v.every((x: unknown) => x === null || Number.isFinite(x))
+        )
+      ) {
+        paths.set(key, {
+          label: typeof item.label === 'string' && item.label.trim() ? item.label : key,
+          definition,
+          values: values.map((v) => v.includes(null) ? null : [v[0], v[1], v[2]]),
+        });
+      }
+      continue;
+    }
     if (!values.every((v): v is number | null => v === null || Number.isFinite(v)))
       throw new TypeError('Expected finite scalar measurements or null');
     channels.set(text(key, 'channel name'), {
@@ -41,7 +67,7 @@ function readChannels(raw: Record<string, unknown>, count: number) {
       values,
     });
   }
-  return channels;
+  return { channels, paths };
 }
 
 /** Reject ambiguous clocks, malformed channels, and event times in place of indices. */
@@ -71,7 +97,7 @@ export function parseClip(raw: unknown): Clip {
   return {
     times,
     events,
-    channels: readChannels(raw.channels, times.length),
+    ...readChannels(raw.channels, times.length),
     source: text(provenance.source, 'source'),
     calibration: text(provenance.calibration_id, 'calibration ID'),
     world: text(provenance.world_frame, 'world frame'),
@@ -110,7 +136,7 @@ export function align(a: Clip, b: Clip, event: string, channel: string): Point[]
 }
 
 /** First sample at the cursor or beyond it, using the original sorted clock. */
-function insertionIndex(line: Point[], ms: number, skipEqual = false) {
+export function insertionIndex(line: Point[], ms: number, skipEqual = false) {
   let left = 0;
   let right = line.length;
   while (left < right) {
