@@ -343,7 +343,7 @@ async def get_matched_swing_animation_frames(
     in ``gui.py``).
     """
     try:
-        info = service.animation_frame_info(run_id)
+        info = await anyio.to_thread.run_sync(service.animation_frame_info, run_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (FileNotFoundError, ValueError) as exc:
@@ -363,7 +363,9 @@ async def get_matched_swing_animation_frame(
 ) -> Response:
     """Return one decoded GIF frame as a PNG image."""
     try:
-        png_bytes = service.animation_frame_png(run_id, index)
+        png_bytes = await anyio.to_thread.run_sync(
+            service.animation_frame_png, run_id, index
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (FileNotFoundError, ValueError, IndexError) as exc:

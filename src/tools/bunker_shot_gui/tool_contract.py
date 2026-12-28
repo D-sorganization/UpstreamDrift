@@ -126,14 +126,14 @@ _FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     ("camber_area_mm2", "number", "design", "mm2", "Optional camber area override."),
     (
         "heel_relief_fraction",
-        "slider",
+        "number",
         "design",
         None,
         "Optional heel relief share of sole width.",
     ),
     (
         "toe_relief_fraction",
-        "slider",
+        "number",
         "design",
         None,
         "Optional toe relief share of sole width.",
@@ -141,7 +141,7 @@ _FIELDS: tuple[tuple[str, ControlKind, str, str | None, str], ...] = (
     ("sand_preset", "select", "sand", None, "Named USGA playing condition."),
     (
         "firmness_kg_per_cm2",
-        "slider",
+        "number",
         "sand",
         "kg/cm2",
         "Optional penetrometer firmness override.",
