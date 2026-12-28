@@ -18,6 +18,46 @@ The Matched Swing Browser catalogs, filters, and previews certified swing trajec
 | Search Query    | string   | Identifier, player name, or experiment tags               |
 | Sort Attribute  | key      | Peak speed, impact consistency, or parity score           |
 
+## Find Runs by Recording
+
+Choose **Find Runs by C3D** and select the original optical recording.
+The local scan runs in the background. **Cancel** stops the search.
+The results show the first ten hexadecimal characters of the file digest
+so you can distinguish recordings without displaying a player filename.
+The lookup uses all 64 characters and sends no recording to a server.
+
+| Result | How to read it |
+| --- | --- |
+| Exact | The indexed receipt declares the selected file's SHA-256 digest. |
+| Different | The receipt declares another digest. Re-exporting a recording can change it. |
+| Missing capture ID | The receipt has no top-level `capture_sha256`. |
+| Unverified | The receipt or its identity could not be checked. |
+
+Only the first two groups count as comparable. For example, with 3 of
+20 comparable and zero exact, 17 runs remain unresolved. Other filters
+apply to the exact group. Clear a text search if its rows seem to be
+missing. **Clear C3D** preserves those other filters. **Reset** clears
+all filters. Reloading the ledger also discards the recording selection.
+
+Try a bundled driver recording and then an iron recording. Check the
+same file under a different name. The results should follow the bytes.
+Inspect the individual verdict and model before comparing runs. Multiple
+runs can fit the same swing.
+
+### Evidence and Scope
+
+For each row, the browser compares the local receipt bytes with the
+ledger's receipt digest. It reads the capture field only from an intact
+JSON object inside the workspace. A missing file, a receipt over 4 MiB,
+changed content, duplicate fields or an invalid or all-zero capture digest
+counts as unverified. The scan is a snapshot. Repeat it after changing
+files. An unreadable selection turns off the recording filter.
+
+The lookup assumes a trusted ledger. It cannot prove a receipt's claim,
+validate C3D structure, identify a player, or link a separate sensor
+stream by timing. Candidate hashes describe other artifacts. Never use
+a digest match as evidence that the model fit passed.
+
 ## Outputs
 
 | Output                | Units    | Description                                             |
