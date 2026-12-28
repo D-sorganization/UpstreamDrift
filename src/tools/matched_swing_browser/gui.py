@@ -397,6 +397,8 @@ class MatchedSwingBrowserWidget(QWidget):
 
     def _create_actions_card(self) -> QGroupBox:
         """Build the viewer and export actions."""
+        from src.tools.matched_swing_browser.frame_export import FrameExport
+
         card = QGroupBox("Actions & Viewers", self)
         grid = QtWidgets.QGridLayout(card)
         grid.setSpacing(6)
@@ -430,6 +432,8 @@ class MatchedSwingBrowserWidget(QWidget):
         self._export_report_btn.clicked.connect(self._on_export_report)
         self._export_report_btn.setEnabled(False)
         grid.addWidget(self._export_report_btn, 2, 1)
+        self._frame_export = FrameExport(card)
+        grid.addWidget(self._frame_export, 3, 0)
         return card
 
     def reload_ledger(self) -> None:
@@ -502,6 +506,7 @@ class MatchedSwingBrowserWidget(QWidget):
     def _populate_table(self, rows: list[LedgerRow]) -> None:
         """Render rows into QTableWidget."""
         self._table.blockSignals(True)
+        self._table.clearSelection()
         self._table.setRowCount(len(rows))
 
         for idx, row in enumerate(rows):
@@ -574,6 +579,7 @@ class MatchedSwingBrowserWidget(QWidget):
         self.apply_output_policy(self._model.load_output_policy(row))
         self._populate_gates_info(row)
         self._load_gif_artifact(row)
+        self._frame_export.bind(self._movie)
         self._update_action_buttons(row)
 
     def _populate_gates_info(self, row: LedgerRow) -> None:
@@ -728,6 +734,7 @@ class MatchedSwingBrowserWidget(QWidget):
         self._set_playback_controls_enabled(False)
         self._open_tmv_btn.setEnabled(False)
         self._open_native_btn.setEnabled(False)
+        self._frame_export.bind(None)
         self._open_parity_btn.setEnabled(False)
         self._view_json_btn.setEnabled(False)
 
@@ -933,6 +940,7 @@ class MatchedSwingBrowserWidget(QWidget):
     def cleanup(self) -> None:
         """Halt playback and clean up resources."""
         self._stop_movie()
+        self._frame_export.bind(None)
 
 
 class MatchedSwingBrowserWindow(QMainWindow):
