@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tokenize
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,7 @@ from src.shared.python.motion_matching.ledger_schema import (
     LedgerRow,
     SharedMetrics,
 )
+from tests.unit.tools.test_marker_error_map import damaged_archive
 
 pytestmark = pytest.mark.unit
 
@@ -351,6 +354,22 @@ def test_error_map_unavailable_hides_server_details(
     assert "error_map_unavailable" in response.text
     assert str(path.parent.parent) not in response.text
     assert client.get("/api/v1/matched-swings/unknown/error-map").status_code == 404
+
+
+@pytest.mark.parametrize("damage", [zlib.error, tokenize.TokenError])
+def test_error_map_damaged_archive_returns_422(
+    ledger_fixture: tuple[Path, str],
+    client: TestClient,
+    damage: type[Exception],
+) -> None:
+    """Decoder failures use the documented response, not a bare 500."""
+    path, run_id = ledger_fixture
+    npz = path.parent.parent / "evidence/matched/driver_test/candidate.npz"
+    damaged_archive(npz, damage)
+    response = client.get(f"/api/v1/matched-swings/{run_id}/error-map")
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "error_map_unavailable"
+    assert str(path.parent.parent) not in response.text
 
 
 def test_get_candidate_preview(

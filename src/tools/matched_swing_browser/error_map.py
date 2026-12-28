@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import zlib
 from pathlib import Path
+from tokenize import TokenError
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 
@@ -107,6 +109,8 @@ def marker_error_map(path: Path) -> dict[str, Any]:
         TypeError,
         AttributeError,
         OverflowError,
+        TokenError,
+        zlib.error,
     ) as exc:
         raise ValueError("Unreadable marker archive") from exc
     if any(a.dtype.kind not in "fiu" for a in (times, model, target)):

@@ -1,6 +1,10 @@
 """Contracts for the observed marker distance map on both archive layouts."""
 
+import io
 import json
+import tokenize
+import zipfile
+import zlib
 
 import numpy as np
 import pytest
@@ -138,3 +142,38 @@ def test_rejects_oversized_maps_before_serialization(tmp_path):
     )
     with pytest.raises(ValueError, match="limit"):
         marker_error_map(path)
+
+
+def damaged_archive(path, damage):
+    """Write a legacy archive whose mask member fails while it is being read."""
+    np.savez_compressed(path, **legacy())
+    if damage is zlib.error:
+        with zipfile.ZipFile(path) as archive:
+            start = archive.getinfo("valid.npy").header_offset
+        raw = bytearray(path.read_bytes())
+        name_size, extra_size = np.frombuffer(raw, "<u2", 2, start + 26)
+        # 0xFF selects the reserved deflate block type.
+        raw[start + 30 + int(name_size) + int(extra_size)] = 0xFF
+        path.write_bytes(raw)
+        return
+    with zipfile.ZipFile(path) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    # An unclosed header dict reaches numpy's tokenizer fallback.
+    members["valid.npy"] = members["valid.npy"].replace(b"}", b" ", 1)
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+
+
+@pytest.mark.parametrize("damage", [zlib.error, tokenize.TokenError])
+def test_damaged_members_are_reported_as_unreadable(tmp_path, damage):
+    path = tmp_path / "damaged.npz"
+    damaged_archive(path, damage)
+    with (
+        pytest.raises(damage),
+        np.load(io.BytesIO(path.read_bytes()), allow_pickle=False) as data,
+    ):
+        data["valid"]
+    with pytest.raises(ValueError, match="Unreadable marker archive") as caught:
+        marker_error_map(path)
+    assert isinstance(caught.value.__cause__, damage)
