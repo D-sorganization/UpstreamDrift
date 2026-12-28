@@ -60,7 +60,10 @@ async function show() {
 }
 
 beforeEach(() => void matchMedia());
-afterEach(() => void vi.useRealTimers());
+afterEach(() => {
+  drawn.mockReset();
+  vi.useRealTimers();
+});
 
 it("follows the slider and plays at the frame rate", async () => {
   const { rerender } = await show();
@@ -128,4 +131,86 @@ it.each([
   render(<KinematicsViewer document={{ ...CLIP, ...change }} />);
   expect(screen.getByRole(role)).toHaveTextContent(message);
   expect(screen.queryByRole("slider")).toBeNull();
+});
+
+const toggle = (name: string) =>
+  fireEvent.click(screen.getByRole("checkbox", { name }));
+
+it("holds the last selected frame for one sample, then repeats without blending the seam", async () => {
+  await show();
+  slide(2);
+  press("Set Start");
+  toggle("Repeat");
+  toggle("Smooth Motion");
+  press("Play");
+  expectFrame(3, 155);
+  act(() => vi.advanceTimersByTime(53));
+  press("Pause");
+  expectFrame(2);
+  press("Reset Range");
+  press("Previous Frame");
+  expectFrame(1);
+  press("Next Frame");
+  expectFrame(2);
+});
+
+it("plays a quarter-speed estimate while retaining recorded joint values", async () => {
+  await show();
+  fireEvent.change(screen.getByRole("combobox", { name: "Speed" }), {
+    target: { value: "0.25" },
+  });
+  toggle("Smooth Motion");
+  press("Play");
+  act(() => vi.advanceTimersByTime(200));
+  const [, head] = drawn.mock.lastCall![0];
+  expect(head.position[1]).toBeGreaterThan(0.57);
+  expect(head.position[1]).toBeLessThan(0.61);
+  expect(row("Head 0.000 1.000 0.000")).toBeVisible();
+  expect(screen.getByText(/Interpolated Scene/)).toBeVisible();
+  press("Pause");
+  expectFrame(1, 1000);
+});
+
+it("keeps valid inclusive bounds and discards them on clip replacement", async () => {
+  const { rerender } = await show();
+  slide(2);
+  press("Set End");
+  expect(screen.getByRole("button", { name: "Set Start" })).toBeDisabled();
+  press("Play");
+  expectFrame(1);
+  expectFrame(2, 200);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+  toggle("Repeat");
+  rerender(<KinematicsViewer document={{ ...CLIP, frames: [CLIP.frames[0]] }} />);
+  expect(slider()).toHaveValue("0");
+  expect(screen.getByRole("button", { name: "Play" })).toBeDisabled();
+  expect(screen.queryByRole("checkbox", { name: "Repeat" })).toBeNull();
+});
+
+it("steps inside a marked window without animation under reduced motion", async () => {
+  matchMedia("prefers-reduced-motion: reduce");
+  await show();
+  slide(2);
+  press("Set Start");
+  press("Next Frame");
+  expectFrame(3, 500);
+  press("Next Frame");
+  expectFrame(2, 500);
+  expect(screen.queryByRole("checkbox", { name: "Smooth Motion" })).toBeNull();
+});
+
+it("labels estimated poses separately from exact frames and exposes interval duration", async () => {
+  await show();
+  expect(screen.getByText("10 Hz")).toBeVisible();
+  expect(screen.getByText("200 ms")).toBeVisible();
+  slide(2);
+  press("Set End");
+  expect(screen.getByText("100 ms")).toBeVisible();
+  press("Play");
+  expectFrame(1);
+  toggle("Smooth Motion");
+  act(() => vi.advanceTimersByTime(50));
+  expect(screen.getByRole("img", { name: /Between Frames 1 and 2/ })).toBeVisible();
+  press("Pause");
+  expectFrame(1);
 });
