@@ -264,6 +264,12 @@ MuJoCo `overlay_source` supplies its contact and kinematics. Epic #11673.
 
 `src/shared/python/lifting/barbell_bushing.py` (`BarbellBushingPlant`, `Barbell`) wraps any same-input `VectorPlant` with a rigid barbell held at both hands by the OSV-7 grip bushing (shared law, stiffness and modal damping design), coupled two-way through each engine's own kinematics; `BushingSample.grip_analysis()` gives the GCV-7 per-hand reduction. `barbell_runs.py` holds a pose, builds a loaded bundle and measures cross-engine parity. Record: `docs/development/lifting/BARBELL_BUSHING.md` (LIFT-4, #11744).
 
+## Optical Club Delivery
+
+`src/shared/python/motion_matching/delivery_strobe.py` projects complete grip and
+head marker groups into a stance frame and renders a self-contained browser
+report. See [Club delivery](../../motion_capture/delivery_strobe.md).
+
 ## Native OpenSim Marker Geometry
 
 `tour_matching/native_marker_geometry.py` supplies explicit native body-attached
@@ -387,13 +393,32 @@ Engine side, MuJoCo first (`src/engines/physics_engines/mujoco/python/`): `grip_
 
 `src/shared/python/evidence_integrity/` is the fail-closed gate for committed capture evidence (Top-25 Part C #24, panel `th_5bd525af6bbb`). `errors.CaptureEvidenceIntegrityError` is the base of the EVID rule subclasses (`EmptyCaptureError`, `EmptyFileDigestError`, `MachineLocalWaiverPathError`, `MissingCaptureEpochError`, `EpochZeroFallbackError`, `CaptureManifestSchemaError`). `validators` rejects 0-byte captures and boolean sizes, the empty-file SHA-256 (`e3b0c442...`, full or truncated prefix), machine-local or unanchored waiver paths, and serializes relative offsets only from an explicit timezone-aware epoch at or above `2000-01-01T00:00:00Z`; `relative_only` timelines carry no UTC strings at all. `schema` holds the frozen `capture_evidence_v1` records (`CaptureArtifactEvidenceV1`, `EvidenceWaiverEntryV1`, `CaptureTimelineRecordV1`, `EvidenceManifestV1`). `scripts/ci/validate_committed_evidence.py` scans `evidence/capture_evidence/` manifests and the evidence waiver registry, and exits non-zero on any violation.
 
+## Rotation Directions
+
+`src/shared/python/biomechanics/rotation_directions.py` (#17648) compares
+simultaneous world angular velocities with shared three-sample support. Use
+`direction_report.py` and `direction_report.html` for offline playback on native
+clocks. See [Rotation Directions](../../motion_capture/rotation_directions.md).
+
 ## Two-Schema Angular-Speed and Energy-Transfer Reporting
 
 `src/shared/python/biomechanics/two_schema_reporting.py` (#16739, panel `th_2bfb9bb4448c`) is the canonical ingress for peak-speed and transfer receipts, so a MuJoCo, Pinocchio or Drake report cannot quietly mix frames or mint energy. `validate_record` enforces both closed key sets: Schema A (`angular_speed_schema`) separates the inertial `z_up_rh` frame from the body-fixed `segment_local_rh` one and allows an `axis` only for `quantity` `signed_component`, Schema B (`energy_transfer_schema`) closes the target work-energy balance per record. `canonical_sha256` fingerprints a record with signed zero normalised, `verify_body_world_angular_frame_parity` and `absolute_norm_bounds` gate an SO(3) claim, `validate_energy_ledger` closes the source side across a chain (role precedence: a segment's own outgoing record carries its authoritative external work), and `assess_energy_transfer_claim` fails closed on kinematic peak ordering, which proves sequencing rather than transfer (#16735). Guarded offline by `tests/unit/biomechanics/test_two_schema_parity_16739.py`.
 
+## Swing Report Plot Choices
+
+`src/shared/python/reporting/swing_report/plot_choices.py` (#17701) maps eligible plots to portable registry IDs. See [file contract and coaching workflow](../../motion_capture/plot_choices.md).
+
 ## Viewport Rendering Parity Contracts
 
 `src/shared/python/rendering/` holds the DbC contracts the Graphics, Shapes & Rendering audit plan (#16692) puts in front of any headless-offscreen vs interactive viewport comparison. `rendering/geometry.py` is the canonical shared home for perspective-projection matrices (`perspective_projection`) and area-weighted vertex normals (`area_weighted_vertex_normals`); `playback.camera_perspective`, the `model_appearance` mesh helpers and the parity contracts all delegate there. `viewport_parity.CameraFrustumSpec` is the single frozen frustum record (pixel extent, vertical FOV, near/far planes with a bounded plane ratio) and derives `aspect`, `fov_x_rad` and an OpenGL-style `projection_matrix`; `verify_camera_frustum_parity` fails closed with relative tolerances on aspect, FOV, plane or matrix drift between the two capture paths. `sanitize_mesh_vertex_normals` returns unit, area-weighted float64 vertex normals, rejects non-finite geometry and gives degenerate (zero-area or isolated) vertices the deterministic fallback normal `(0.0, 0.0, 1.0)`. All violations raise `RenderingParityError`. Slice 2 (PBR factor clamping and the 5-keyframe gate) extends this package; until it lands, do not add a parallel parity helper elsewhere.
+
+## Local GolfMetrics Plots
+
+`ui/src/components/analysis/traceReview/` provides `ClipPicker.tsx` for local
+JSON input, `traceSamples.ts` for validated GolfMetrics clocks and `tracePlot.ts`
+for shared plot paths and pointer positions. The Biomechanics Explorer and
+[linked video measurements](../../motion_capture/linked_measurements.md)
+reuse them (#17650).
 
 ## Verification Runs Protocol
 

@@ -84,11 +84,160 @@ _MP4_FTYP_BYTES = b"\x00\x00\x00\x20ftypisommore-bytes"
 _MKV_EBML_BYTES = b"\x1a\x45\xdf\xa3" + b"\x00" * 8
 
 
+@pytest.fixture
+def landmark_preview(client, monkeypatch):
+    """Run the multipart endpoint with the exact estimator result class."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from src.api.routes import video
+    from src.shared.python.pose_estimation.interface import PoseEstimationResult
+
+    def preview(estimator, points, scores=None):
+        pose = PoseEstimationResult(
+            timestamp=np.float32(0.125),
+            confidence=np.float32(0.875),
+            joint_angles={"elbow": np.float32(1.5), "wrist": np.nan},
+            raw_keypoints={
+                k: np.asarray(v, dtype=np.float32) for k, v in points.items()
+            },
+            raw_confidences=scores,
+        )
+        result = SimpleNamespace(
+            total_frames=1,
+            valid_frames=1,
+            average_confidence=0.875,
+            quality_metrics={},
+            pose_results=[pose],
+        )
+
+        def factory(config):
+            return SimpleNamespace(process_video=lambda path: result)
+
+        monkeypatch.setattr(
+            video, "_load_video_pipeline_classes", lambda: (factory, dict)
+        )
+        res = client.post(
+            "/analyze/video",
+            params={"estimator_type": estimator},
+            files={"file": ("clip.mp4", _MP4_FTYP_BYTES, "video/mp4")},
+        )
+        assert res.status_code == 200
+        return res.json()["pose_data"][0]
+
+    return preview
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["mediapipe", "openpose_dnn", "rtmpose_onnx"])
+def test_landmarks_preserve_normalized_measurements_and_unknown_scores(
+    name, landmark_preview
+):
+    row = landmark_preview(
+        name,
+        {"elbow": [0.25, 0.5, -0.125], "wrist": [1.125, 0.75, 0.875]},
+        {"elbow": 0.0},
+    )
+    assert row["coordinate_system"] == "normalized_image_xy"
+    assert row["keypoints"] == {
+        "elbow": [0.25, 0.5, -0.125],
+        "wrist": [1.125, 0.75, 0.875],
+    }
+    assert row["keypoint_confidence"] == {"elbow": 0.0}
+    assert row["joint_angles"] == {"elbow": 1.5}
+    assert row["timestamp"] == 0.125 and row["confidence"] == 0.875
+
+
+@pytest.mark.unit
+def test_openpose_retains_pixels_and_uses_only_its_own_score_field(landmark_preview):
+    row = landmark_preview(
+        "openpose",
+        {"hip": [400, 300, 0.625], "knee": [0.25, 0.5], "wrist": [12, 32, 0.25]},
+        {"wrist": 0.75},
+    )
+    assert row["coordinate_system"] == "image_pixels"
+    assert row["keypoints"]["hip"] == [400, 300, 0.625]
+    assert row["keypoints"]["knee"] == [0.25, 0.5]
+    assert row["keypoint_confidence"] == {"hip": 0.625, "wrist": 0.75}
+
+
+@pytest.mark.unit
+def test_missing_and_invalid_landmarks_do_not_remove_other_points(landmark_preview):
+    row = landmark_preview(
+        "mediapipe",
+        {
+            "a": [0.25, 0.5, 0.75],
+            "b": [1, float("nan")],
+            "c": [[3, 4]],
+            "d": [0.5],
+            "e": [0.25, 0.75],
+            "f": [0.25, 0.125],
+        },
+        {"e": 2, "f": float("inf"), "unused": 0.99},
+    )
+    assert set(row["keypoints"]) == {"a", "e", "f"}
+    assert row["keypoint_confidence"] == {}
+
+
 def test_analyze_video(client: TestClient) -> None:
     # A placeholder test because the route requires a multipart form with a file.
     # We will simulate a failure since we're not passing a file.
     response = client.post("/analyze/video")
     assert response.status_code == 422  # Missing required field 'file'
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("background", [False, True])
+def test_request_pipeline_released_on_completion_or_failure(
+    client,
+    mock_task_manager,
+    mock_video_pipeline,
+    monkeypatch,
+    tmp_path,
+    failure,
+    background,
+):
+    """Only the per-request pipeline owns the detector for this analysis."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from src.api.routes import video
+
+    pipeline = Mock()
+    pipeline.process_video.return_value = SimpleNamespace(
+        total_frames=1,
+        valid_frames=0,
+        average_confidence=0.0,
+        quality_metrics={},
+        pose_results=[],
+    )
+    if failure:
+        pipeline.process_video.side_effect = OSError("decoder unavailable")
+    mock_video_pipeline.close = Mock()
+    monkeypatch.setattr(
+        video, "_load_video_pipeline_classes", lambda: (lambda config: pipeline, dict)
+    )
+    if background:
+        src = tmp_path / "test.mp4"
+        src.write_bytes(_MP4_FTYP_BYTES)
+        asyncio.run(
+            video._process_video_background(
+                "item", src, src.name, "mediapipe", 0.5, "digest", mock_task_manager
+            )
+        )
+        assert mock_task_manager.get("item")["status"] == (
+            "failed" if failure else "completed"
+        )
+        assert not src.exists()
+    else:
+        response = client.post(
+            "/analyze/video", files={"file": ("test.mp4", _MP4_FTYP_BYTES, "video/mp4")}
+        )
+        assert response.status_code == (500 if failure else 200)
+    pipeline.close.assert_called_once_with()
+    mock_video_pipeline.close.assert_not_called()
 
 
 def test_video_signature_detection_accepts_mp4_header() -> None:

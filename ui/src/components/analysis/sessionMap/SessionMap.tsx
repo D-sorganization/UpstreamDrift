@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
-import { ClipPicker } from '../traceReview/TraceReview';
+import { ClipPicker } from '../traceReview/ClipPicker';
 import type { Clip } from '../traceReview/traceSamples';
 import { exclude, readAttempts, STEPS, TOLERANCES, type Attempt } from './measurements';
 import { TrialGrid } from './TrialGrid';
