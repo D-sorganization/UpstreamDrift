@@ -17,6 +17,8 @@ import {
   useMemo,
   useRef,
 } from 'react';
+import { MarkerStage } from '@/components/markers/MarkerStage';
+import { project, type Edge, type Focus } from '@/components/markers/scene';
 import { apiFetch, apiFetchForm } from '@/api/fetch';
 import { hasClubTriangles } from '@/api/gripRelative';
 import { GripControl } from '@/components/analysis/gripRelative/GripControl';
@@ -117,25 +119,19 @@ export type SkeletonViewMode = '2d' | '3d';
  * SkeletonRenderer - 2D SVG skeleton visualization.
  */
 function SkeletonRenderer({
-  joints,
+  joints, edges, fit, labels,
   width,
   height,
 }: {
-  joints: JointData[];
+  joints: (JointData & { color?: string })[];
+  edges: Edge[];
+  fit: Focus | null;
+  labels: boolean;
   width: number;
   height: number;
 }) {
-  // Build a lookup from name to joint
-  const jointMap = useMemo(() => {
-    const map = new Map<string, JointData>();
-    for (const j of joints) {
-      map.set(j.name, j);
-    }
-    return map;
-  }, [joints]);
-
-  // Scale positions to SVG coordinates
-  const scale = (pos: number[], idx: number) => {
+  const scale = (position: number[], idx: number) => {
+    const pos = project(position, fit);
     if (idx === 0) return (pos[0] + 1) * (width / 2); // X: [-1,1] -> [0,width]
     return (1 - pos[1]) * (height / 2); // Y: [-1,1] -> [height,0] (flip)
   };
@@ -173,28 +169,19 @@ function SkeletonRenderer({
         );
       })}
 
-      {/* Bones (lines between parent-child joints) */}
-      {joints.map((joint) => {
-        if (!joint.parent) return null;
-        const parent = jointMap.get(joint.parent);
-        if (!parent) return null;
-
-        const confidence = Math.min(joint.confidence, parent.confidence);
-        const opacity = 0.3 + confidence * 0.7;
-
-        return (
-          <line
-            key={`bone-${joint.name}`}
-            x1={scale(parent.position, 0)}
-            y1={scale(parent.position, 1)}
-            x2={scale(joint.position, 0)}
-            y2={scale(joint.position, 1)}
-            stroke={`rgba(59, 130, 246, ${opacity})`}
-            strokeWidth={2}
-            strokeLinecap="round"
-          />
-        );
-      })}
+      {edges.map(({start, end, color, confidence}, i) => (
+        <line
+          key={i}
+          x1={scale(start, 0)}
+          y1={scale(start, 1)}
+          x2={scale(end, 0)}
+          y2={scale(end, 1)}
+          stroke={color}
+          opacity={0.3 + confidence * 0.7}
+          strokeWidth={2.5}
+          strokeLinecap="round"
+        />
+      ))}
 
       {/* Joints (circles) */}
       {joints.map((joint) => {
@@ -209,14 +196,16 @@ function SkeletonRenderer({
               cx={x}
               cy={y}
               r={r}
-              fill={`rgba(96, 165, 250, ${opacity})`}
+              fill={joint.color}
+              fillOpacity={opacity}
               stroke="white"
               strokeWidth={0.5}
             />
             {/* Label (only for key joints) */}
-            {joint.confidence > 0.8 && (
+            {labels && joint.confidence > 0.8 && (
               <text
-                x={x + r + 2}
+                x={x > width * 0.75 ? x - r - 2 : x + r + 2}
+                textAnchor={x > width * 0.75 ? 'end' : 'start'}
                 y={y + 3}
                 fill="rgba(156, 163, 175, 0.7)"
                 fontSize={8}
@@ -844,7 +833,8 @@ export function MotionCapturePage() {
         {/* #7417: constrain the square by width AND height so it never
             overflows narrow or short windows. */}
         <div className="w-full aspect-square max-w-[min(42rem,90vw,calc(100vh-8rem))]">
-          {viewMode === '3d' ? (
+          <MarkerStage source={selectedRecording ?? selectedSource} joints={displayJoints}>
+            {({points, edges, fit, labels}) => viewMode === '3d' ? (
             <Suspense
               fallback={
                 <div
@@ -855,11 +845,13 @@ export function MotionCapturePage() {
                 </div>
               }
             >
-              <MocapSkeleton3D joints={displayJoints} />
+              <MocapSkeleton3D joints={points} edges={edges} fit={fit} />
             </Suspense>
           ) : (
-            <SkeletonRenderer joints={displayJoints} width={500} height={500} />
+            <SkeletonRenderer joints={points} edges={edges} fit={fit} labels={labels}
+              width={500} height={500} />
           )}
+          </MarkerStage>
         </div>
 
         {/* Source type overlay */}
@@ -935,7 +927,7 @@ export function MotionCapturePage() {
           </h3>
 
           <div className="text-xs text-gray-400 mb-2">
-            {displayJoints.length} joints detected
+            {displayJoints.filter((j) => j.confidence > 0).length} joints detected
           </div>
         </div>
 
