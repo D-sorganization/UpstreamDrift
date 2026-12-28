@@ -670,3 +670,83 @@ describe('MatchedSwingsPage', () => {
   });
 });
 
+
+describe('matched receipt turn review (#17594)', () => {
+  it('loads on demand and shares a loaded receipt with the existing JSON view', async () => {
+    const user = userEvent.setup();
+    fetchMatchedSwingReceiptMock.mockClear();
+    render(<MemoryRouter><MatchedSwingsPage /></MemoryRouter>);
+    const button = await screen.findByRole('button', { name: 'Review turn angles' });
+    expect(fetchMatchedSwingReceiptMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /view receipt json/i }));
+    expect(await screen.findByText(/"engine": "drake"/)).toBeInTheDocument();
+    await user.click(button);
+    expect(await screen.findByText(/turn.*unavailable/i)).toBeInTheDocument();
+    expect(fetchMatchedSwingReceiptMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the existing JSON drawer on demand after reviewing angles without another fetch', async () => {
+    const user = userEvent.setup();
+    fetchMatchedSwingReceiptMock.mockClear();
+    render(<MemoryRouter><MatchedSwingsPage /></MemoryRouter>);
+    await user.click(await screen.findByRole('button', { name: 'Review turn angles' }));
+    const summary = await screen.findByText('Receipt JSON');
+    const drawer = summary.closest('details');
+    expect(drawer).not.toHaveAttribute('open');
+    await user.click(screen.getByRole('button', { name: /view receipt json/i }));
+    expect(drawer).toHaveAttribute('open');
+    await user.click(summary);
+    expect(drawer).not.toHaveAttribute('open');
+    await user.click(screen.getByRole('button', { name: /view receipt json/i }));
+    expect(drawer).toHaveAttribute('open');
+    expect(fetchMatchedSwingReceiptMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not display a mismatched receipt under the selected run', async () => {
+    const user = userEvent.setup();
+    fetchMatchedSwingReceiptMock.mockResolvedValueOnce({id:'bbb222',receipt:{engine:'other_run'}});
+    render(<MemoryRouter><MatchedSwingsPage /></MemoryRouter>);
+    await user.click(await screen.findByRole('button', { name: 'Review turn angles' }));
+    expect((await screen.findAllByText(/receipt does not match/i)).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/other_run/)).toBeNull();
+  });
+
+  it('keeps the current cached view if a previous run finishes loading after switching back', async () => {
+    const user = userEvent.setup();
+    let complete!: (value: { id: string; receipt: { engine: string } }) => void;
+    fetchMatchedSwingReceiptMock.mockResolvedValueOnce({ id: 'aaa111', receipt: { engine: 'saved_run' } });
+    fetchMatchedSwingReceiptMock.mockReturnValueOnce(new Promise(resolve => { complete = resolve; }));
+    render(<MemoryRouter><MatchedSwingsPage /></MemoryRouter>);
+    const inspect = () => screen.findByRole('button', { name: 'Review turn angles' });
+    await user.click(await inspect());
+    expect(await screen.findByText(/saved_run/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /opensim/i }));
+    await user.click(await inspect());
+    await user.click(screen.getByRole('button', { name: /drake/i }));
+    await user.click(await inspect());
+    complete({ id: 'bbb222', receipt: { engine: 'slow_response' } });
+    await user.click(screen.getByRole('button', { name: 'Hide turn angles' }));
+    expect(screen.getByText(/saved_run/)).toBeInTheDocument();
+    expect(screen.queryByText(/slow_response/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: /opensim/i }));
+    fetchMatchedSwingReceiptMock.mockResolvedValueOnce({ id: 'bbb222', receipt: { engine: 'fresh_run' } });
+    await user.click(await inspect());
+    expect(await screen.findByText(/fresh_run/)).toBeInTheDocument();
+  });
+
+  it('ignores a late receipt response after selecting a different run', async () => {
+    const user = userEvent.setup();
+    let complete!: (value:{id:string;receipt:{engine:string}})=>void;
+    fetchMatchedSwingReceiptMock.mockReturnValueOnce(new Promise(resolve=>{complete=resolve}));
+    fetchMatchedSwingReceiptMock.mockResolvedValueOnce({id:'bbb222',receipt:{engine:'current_run'}});
+    render(<MemoryRouter><MatchedSwingsPage /></MemoryRouter>);
+    await user.click(await screen.findByRole('button', { name: 'Review turn angles' }));
+    await user.click(screen.getByRole('button', { name: /opensim/i }));
+    await user.click(await screen.findByRole('button', { name: 'Review turn angles' }));
+    expect(await screen.findByText(/current_run/)).toBeInTheDocument();
+    complete({id:'aaa111',receipt:{engine:'stale_run'}});
+    await user.click(screen.getByRole('button',{name:'Hide turn angles'}));
+    expect(screen.getByText(/current_run/)).toBeInTheDocument();
+    expect(screen.queryByText(/stale_run/)).toBeNull();
+  });
+});

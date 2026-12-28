@@ -8,7 +8,9 @@
  * never drawn as zero.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
+import { useRunReading } from './useRunReading';
+import { RunReadingStatus } from './RunReadingStatus';
 import {
   availableRange,
   fetchGripWrench,
@@ -117,24 +119,12 @@ function Chart({
 }
 
 export function GripWrenchCharts({ runId = null }: { runId?: string | null }) {
-  const [data, setData] = useState<GripWrenchResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [frame, setFrame] = useState<Frame>('world');
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchGripWrench({ runId }, controller.signal)
-      .then((d) => {
-        setError(null);
-        setData(d);
-      })
-      .catch((e: unknown) => {
-        if (controller.signal.aborted) return;
-        setData(null);
-        setError(e instanceof Error ? e.message : String(e));
-      });
-    return () => controller.abort();
-  }, [runId]);
+  const load = useCallback(
+    (signal: AbortSignal) => fetchGripWrench({ runId }, signal),
+    [runId],
+  );
+  const { data, error, retry } = useRunReading(runId, load);
 
   const coupleTrace = frame === 'world' ? 'couple_nm' : 'couple_local_nm';
   const charts = useMemo<ChartSpec[]>(
@@ -183,11 +173,7 @@ export function GripWrenchCharts({ runId = null }: { runId?: string | null }) {
       data-testid="grip-wrench-charts"
     >
       <h3 className="text-sm font-semibold text-gray-300 mb-2">Club Grip Force and Torque</h3>
-      {error && (
-        <div role="alert" className="text-xs text-red-400">
-          Grip wrench unavailable: {error}
-        </div>
-      )}
+      {!data && <RunReadingStatus label="Grip wrench" error={error} retry={retry} />}
       {data && !data.available && (
         <div className="text-xs text-gray-400 italic" data-testid="grip-unavailable">
           unavailable: {data.reason}
