@@ -4485,6 +4485,13 @@ export interface VideoExportRequest {
 }
 
 /**
+ * One bounded, chronological batch of video-clock samples in seconds.
+ */
+export interface VideoGlyphTimes {
+  times_s: number[];
+}
+
+/**
  * How a tile is reachable from the web app (issue #7461). Mirrors ``src.config.launcher_manifest_loader.WebLaunchContract``.
  */
 export interface WebLaunchContractResponse {
