@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { PathReview } from './paths/PathReview';
 import { Select } from '@/components/ui/Select';
+import { PersonalRange } from './personalRange/PersonalRange';
 import { ClipPicker } from './ClipPicker';
 import { graph, selectTime } from './tracePlot';
 import { align, compatible, sample, stepTime, type Clip, type Point } from './traceSamples';
@@ -271,7 +272,7 @@ export function TraceReview() {
     <details className="rounded-lg border border-token-border p-3 text-sm wrap-anywhere">
       <summary className="cursor-pointer font-semibold">Compare Two Swings</summary>
       <div className="mt-3 space-y-3">
-        <p>Choose two GolfMetrics JSON exports with event indices. Both files stay on this device.</p>
+        <p>Choose a player GolfMetrics JSON for a personal range. Add a reference to compare two swings. Both files stay on this device.</p>
         <div key={version} className="grid gap-3 sm:grid-cols-2">
           <ClipPicker
             label="Reference Clip"
@@ -288,6 +289,7 @@ export function TraceReview() {
             }}
           />
         </div>
+        {b && <PersonalRange clip={b} />}
         {a && b && <Compare key={revision} a={a} b={b} />}
         {b && <ReferenceGroup player={b} />}
         <Button

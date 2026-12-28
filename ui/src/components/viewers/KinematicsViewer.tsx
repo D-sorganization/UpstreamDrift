@@ -11,6 +11,7 @@ import { useFrameReview } from "./useFrameReview";
 import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
 import { scenePoints } from "./playback";
 import { Button } from "../ui/Button";
+import { EventComparison } from "./eventComparison/EventComparison";
 import { Select } from "../ui/Select";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { PosePane } from "./PosePane";
@@ -280,6 +281,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
           <p className="w-28 text-right tabular-nums">{status}</p>
         </div>
       </TimeRuler>
+      <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
       <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
     </section>

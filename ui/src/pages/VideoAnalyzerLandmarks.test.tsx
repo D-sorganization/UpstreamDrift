@@ -1,3 +1,4 @@
+import { installDialogMethods } from '@/test/dialog';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { VideoAnalyzerPage } from './VideoAnalyzer';
@@ -108,4 +109,28 @@ it('shows a valid zero score, marks invalid scores unknown, and can hide every p
   });
   expect(screen.queryByTestId('pose-overlay')).toBeNull();
   expect(screen.getByText(/0 of 2 shown/)).toBeTruthy();
+});
+
+it('keeps the analysis and landmark filter when returning from still alignment', async () => {
+  await show({
+    coordinate_system: 'image_pixels',
+    keypoints: { knee: [211, 278], toe: [280, 530] },
+    keypoint_confidence: { knee: 0.8, toe: 0.2 },
+  });
+  const threshold = () => screen.getByRole('slider', { name: 'Landmark score floor' });
+  fireEvent.change(threshold(), { target: { value: '0.5' } });
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  const restore = installDialogMethods();
+  try {
+    fireEvent.click(screen.getByRole('button', { name: 'Align Swing Stills' }));
+    expect(pause).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(threshold()).toHaveValue('0.5');
+    expect(circles()).toHaveLength(1);
+    expect(circles()[0].textContent).toMatch(/knee/);
+    expect(upload).toHaveBeenCalledTimes(1);
+  } finally {
+    restore();
+  }
 });

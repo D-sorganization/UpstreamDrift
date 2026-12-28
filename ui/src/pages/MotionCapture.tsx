@@ -30,6 +30,7 @@ import { TrcPanel } from '@/components/viewers/trc/TrcPanel';
 import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
 import { OpticalCompare } from '@/components/analysis/optical/OpticalCompare';
 import { extractSkeletonJoints, frameHasDepth } from '@/utils/skeletonJoints';
+import { readLocalClip } from '@/components/viewers/localClip';
 
 // Lazy so three.js stays out of this route's chunk until the 3D view is
 // actually rendered (issue #8406; same code-splitting rationale as #7433).
@@ -434,15 +435,11 @@ export function MotionCapturePage() {
   const [readError, setReadError] = useState('');
   async function openClip(file: File) {
     setReadError('');
-    if (file.size > 32 * 1024 * 1024) {
-      setReadError('Choose a clip of 32 MiB or less.');
-      return;
-    }
     setReading(true);
     try {
-      setClip({ document: JSON.parse(await file.text()) });
-    } catch {
-      setReadError('Cannot read the clip. Choose a valid JSON file.');
+      setClip({ document: await readLocalClip(file) });
+    } catch (error) {
+      setReadError((error as Error).message);
     } finally {
       setReading(false);
     }
