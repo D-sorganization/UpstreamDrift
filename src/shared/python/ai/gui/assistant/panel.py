@@ -49,7 +49,12 @@ if TYPE_CHECKING:
     from src.shared.python.ai.adapters.base import BaseAgentAdapter
     from src.shared.python.ai.gui.settings_dialog import AISettings
 
-from src.shared.python.ai.types import ConversationContext, ExpertiseLevel
+from src.shared.python.ai.types import (
+    ConversationContext,
+    ExpertiseLevel,
+    ToolCall,
+    ToolResult,
+)
 
 logger = get_logger(__name__)
 
@@ -558,6 +563,7 @@ class AIAssistantPanel(QWidget):
             message,
             self._context,
             tool_declarations,
+            tool_executor=self._execute_tool_call,
         )
         self._current_worker.chunk_received.connect(self._on_stream_chunk)
         self._current_worker.finished.connect(self._on_stream_finished)
@@ -568,6 +574,23 @@ class AIAssistantPanel(QWidget):
         )
         self._is_first_chunk = True
         self._current_worker.start()
+
+    def _execute_tool_call(self, tool_call: ToolCall) -> ToolResult:
+        """Dispatch one provider tool call to the tools registry (#17529).
+
+        Unknown/disallowed names and handler failures come back as failed
+        ToolResults (never raised, never silently dropped) so the worker
+        loop can feed them to the provider on the continuation pass.
+        """
+        if not isinstance(tool_call.name, str) or not tool_call.name:
+            return ToolResult(
+                tool_call_id=tool_call.id, success=False, error="tool call has no name"
+            )
+        arguments = dict(tool_call.arguments or {})
+        try:
+            return self._tools_registry.execute(tool_call.name, arguments, tool_call.id)
+        except Exception as exc:  # noqa: BLE001 - converted to failure result below
+            return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
 
     def _on_stream_chunk(self, content: str) -> None:
         """Handle incoming stream chunk."""

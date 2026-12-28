@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import threading
 from collections.abc import Callable
 from datetime import datetime
@@ -22,7 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from src.shared.python.ai.types import ConversationContext, ToolCall, ToolResult
+from src.shared.python.ai.types import ConversationContext
 from src.shared.python.compatibility import UTC
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.theme.style_constants import Styles
@@ -31,23 +30,6 @@ if TYPE_CHECKING:
     from shared.python.ai.adapters.base import BaseAgentAdapter
 
 logger = get_logger(__name__)
-
-try:  # Pulled in via either package prefix by the launcher (#17529).
-    from shared.python.ai.exceptions import AIError as _SharedAIError
-except Exception:  # noqa: BLE001 - src.* copy below is authoritative fallback
-    _SharedAIError = None  # type: ignore[assignment]
-
-from src.shared.python.ai.exceptions import AIError as _SrcAIError
-
-_STREAM_ERRORS: tuple[type[BaseException], ...] = (
-    _SrcAIError,
-    *(() if _SharedAIError is None else (_SharedAIError,)),
-    LookupError,
-    OSError,
-    RuntimeError,
-    TypeError,
-    ValueError,
-)
 
 
 class MessageWidget(QFrame):
@@ -220,200 +202,32 @@ class StreamWorker(QThread):
         message: str,
         context: ConversationContext,
         tools: list[Any],
-        *,
-        tool_executor: Callable[[ToolCall], ToolResult] | None = None,
-        max_tool_rounds: int = 5,
     ) -> None:
         if adapter is None:
             raise ValueError("adapter must be provided")
-        if tool_executor is not None and not callable(tool_executor):
-            raise TypeError("tool_executor must be callable or None")
-        if isinstance(max_tool_rounds, bool) or not isinstance(max_tool_rounds, int):
-            raise TypeError("max_tool_rounds must be an int")
-        if max_tool_rounds < 1:
-            raise ValueError("max_tool_rounds must be a positive int")
+        if adapter is None:
+            raise ValueError("adapter must be provided")
         super().__init__()
         self._adapter = adapter
         self._message = message
         self._context = context
         self._tools = tools
-        self._tool_executor = tool_executor
-        self._max_tool_rounds = max_tool_rounds
 
     def run(self) -> None:
-        """Execute streaming, dispatching tool calls when an executor is set (#17529).
-
-        Streamed ``tool_calls`` and fragmented OpenAI-style ``tool_call_delta``
-        dicts are assembled, dispatched through ``tool_executor`` (the panel
-        routes ``sidekick.action.*`` through its main-thread dispatcher),
-        appended as assistant tool-call + tool-result messages, and the
-        provider is re-streamed (with an empty current message, so adapters
-        that append it last do not reorder it after tool results) until no
-        tool calls remain or ``max_tool_rounds`` passes are exhausted.
-        Without an executor this keeps the legacy single-pass behaviour.
-        """
-        if self._tool_executor is None:
-            try:
-                for chunk in self._adapter.stream_response(
-                    self._message, self._context, self._tools
-                ):
-                    if chunk.content:
-                        self.chunk_received.emit(chunk.content)
-            except _STREAM_ERRORS as e:
-                logger.exception("Streaming error")
-                self.error.emit(str(e))
-            finally:
-                self.finished.emit()
-            return
+        """Execute streaming in background thread."""
         try:
-            message = self._message
-            for _round in range(self._max_tool_rounds):
-                content_parts: list[str] = []
-                direct_calls: list[ToolCall] = []
-                pending: dict[int, dict[str, str]] = {}
-                for chunk in self._adapter.stream_response(
-                    message, self._context, self._tools
-                ):
-                    if chunk.content:
-                        self.chunk_received.emit(chunk.content)
-                        content_parts.append(chunk.content)
-                    for tool_call in getattr(chunk, "tool_calls", None) or []:
-                        direct_calls.append(coerce_tool_call(tool_call))
-                    absorb_tool_call_delta(
-                        getattr(chunk, "tool_call_delta", None), pending
-                    )
-                calls, malformed = assemble_tool_calls(direct_calls, pending)
-                if not calls:
-                    break
-                self._context.add_assistant_message(
-                    "".join(content_parts), tool_calls=calls
-                )
-                for tool_call in calls:
-                    result = self._execute_one(tool_call, malformed)
-                    self._context.add_tool_result(
-                        tool_call.id, tool_result_text(result)
-                    )
-                message = ""
-            else:
-                self.error.emit(
-                    "Tool round limit reached before the assistant answered."
-                )
-        except _STREAM_ERRORS as e:
+            for chunk in self._adapter.stream_response(
+                self._message,
+                self._context,
+                self._tools,
+            ):
+                if chunk.content:
+                    self.chunk_received.emit(chunk.content)
+        except (RuntimeError, ValueError, OSError) as e:
             logger.exception("Streaming error")
             self.error.emit(str(e))
         finally:
             self.finished.emit()
-
-    def _execute_one(
-        self, tool_call: ToolCall, malformed: dict[str, str]
-    ) -> ToolResult:
-        """Run one tool call, converting every failure into a ToolResult."""
-        if tool_call.id in malformed:
-            return ToolResult(
-                tool_call_id=tool_call.id,
-                success=False,
-                error=f"malformed tool arguments: {malformed[tool_call.id]}",
-            )
-        assert self._tool_executor is not None  # noqa: S101 - guarded by run()
-        try:
-            result = self._tool_executor(tool_call)
-        except _STREAM_ERRORS as exc:
-            logger.exception("Tool execution failed")
-            return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
-        # The pinned registry and the panel may import distinct ToolResult
-        # classes. Validate the response contract and bind it to this call.
-        if (
-            getattr(result, "tool_call_id", None) != tool_call.id
-            or not isinstance(getattr(result, "success", None), bool)
-            or not hasattr(result, "result")
-            or not hasattr(result, "error")
-        ):
-            return ToolResult(
-                tool_call_id=tool_call.id,
-                success=False,
-                error="tool executor returned a non-ToolResult",
-            )
-        return result
-
-
-def coerce_tool_call(raw: Any) -> ToolCall:
-    """Accept a ToolCall or a duck-typed lookalike from an adapter."""
-    if isinstance(raw, ToolCall):
-        return raw
-    arguments = getattr(raw, "arguments", {})
-    if isinstance(arguments, str):
-        arguments = json.loads(arguments)
-    if not isinstance(arguments, dict):
-        raise ValueError("tool arguments must be a JSON object")
-    return ToolCall(
-        id=str(getattr(raw, "id", "") or ""),
-        name=str(getattr(raw, "name", "") or ""),
-        arguments=dict(arguments),
-    )
-
-
-def absorb_tool_call_delta(delta: Any, pending: dict[int, dict[str, str]]) -> None:
-    """Fold one streamed tool-call delta fragment into ``pending``."""
-    if not isinstance(delta, dict):
-        return
-    for entry in delta.get("tool_calls") or []:
-        if not isinstance(entry, dict):
-            continue
-        index = entry.get("index")
-        if isinstance(index, bool) or not isinstance(index, int):
-            index = len(pending)
-        slot = pending.setdefault(index, {"id": "", "name": "", "arguments": ""})
-        if entry.get("id"):
-            slot["id"] = str(entry["id"])
-        function = entry.get("function") or {}
-        if isinstance(function, dict):
-            if function.get("name"):
-                slot["name"] = str(function["name"])
-            if function.get("arguments"):
-                slot["arguments"] += str(function["arguments"])
-
-
-def assemble_tool_calls(
-    direct_calls: list[ToolCall], pending: dict[int, dict[str, str]]
-) -> tuple[list[ToolCall], dict[str, str]]:
-    """Merge direct and delta-assembled calls; report malformed arguments."""
-    calls = list(direct_calls)
-    malformed: dict[str, str] = {}
-    seen_ids = {call.id for call in calls if call.id}
-    for index in sorted(pending):
-        slot = pending[index]
-        if not slot["name"]:
-            continue
-        call_id = slot["id"] or f"tc_{index}"
-        if call_id in seen_ids:
-            continue
-        seen_ids.add(call_id)
-        raw_arguments = slot["arguments"].strip()
-        if not raw_arguments:
-            arguments: dict[str, Any] = {}
-        else:
-            try:
-                parsed = json.loads(raw_arguments)
-            except json.JSONDecodeError as exc:
-                malformed[call_id] = str(exc)
-                arguments = {}
-            else:
-                if isinstance(parsed, dict):
-                    arguments = parsed
-                else:
-                    malformed[call_id] = "arguments are not a JSON object"
-                    arguments = {}
-        calls.append(ToolCall(id=call_id, name=slot["name"], arguments=arguments))
-    return calls, malformed
-
-
-def tool_result_text(result: ToolResult) -> str:
-    """Render a ToolResult as the content of a context tool message."""
-    if not result.success:
-        return f"error: {result.error or 'tool execution failed'}"
-    if isinstance(result.result, str):
-        return result.result
-    return json.dumps(result.result, default=str)
 
 
 class _ThunkCall:

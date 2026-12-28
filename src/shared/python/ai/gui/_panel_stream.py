@@ -65,7 +65,20 @@ class PanelStreamWorker(StreamWorker):
     def run(self) -> None:
         """Execute streaming in background thread."""
         if self._tool_executor is None:
-            super().run()
+            # Legacy single pass, but catch the full TOOL_ERRORS set (the
+            # base worker only catches Runtime/Value/OSError, which drops
+            # AIProviderError subclasses on this path).
+            try:
+                for chunk in self._adapter.stream_response(
+                    self._message, self._context, self._tools
+                ):
+                    if chunk.content:
+                        self.chunk_received.emit(chunk.content)
+            except TOOL_ERRORS as e:
+                logger.exception("Streaming error")
+                self.error.emit(str(e))
+            finally:
+                self.finished.emit()
             return
         try:
             message = self._message

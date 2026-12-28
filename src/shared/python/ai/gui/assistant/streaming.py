@@ -7,13 +7,20 @@
 
 Provides StreamWorker, a QThread subclass that streams chunks from the
 selected AI adapter and emits chunk_received / finished / error signals.
-The implementation (including the #17529 tool-execution loop) lives in
-``assistant_widgets``; this module re-exports that single class so the
-old and new import paths are the same object.
+The worker delegates to UD's ``PanelStreamWorker`` so streamed provider
+tool calls (populated ``tool_calls`` and fragmented ``tool_call_delta``
+dicts) are assembled and executed through the supplied ``tool_executor``
+instead of being dropped (#17529). Without an executor it keeps the
+legacy single-pass behaviour.
 """
 
 from __future__ import annotations
 
-from src.shared.python.ai.gui.assistant_widgets import StreamWorker
+from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+
+
+class StreamWorker(PanelStreamWorker):
+    """Panel stream worker exposed under the streaming module path."""
+
 
 __all__ = ["StreamWorker"]

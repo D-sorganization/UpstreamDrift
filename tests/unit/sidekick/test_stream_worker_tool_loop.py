@@ -1,4 +1,4 @@
-"""Base StreamWorker must execute provider tool calls (#17529)."""
+"""Streaming StreamWorker must execute provider tool calls (#17529)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ try:
 except (ImportError, OSError) as _exc:
     pytest.skip(f"PyQt6 not loadable: {_exc}", allow_module_level=True)
 
-from src.shared.python.ai.gui.assistant_widgets import StreamWorker
+from src.shared.python.ai.gui.assistant.streaming import StreamWorker
 from src.shared.python.ai.types import (
     AgentChunk,
     ConversationContext,
@@ -64,7 +64,7 @@ class _FakeAdapter:
             yield AgentChunk(content="Focused the workspace tab.", index=0)
 
 
-def test_base_stream_worker_tool_call_delta_round_trip(qapp) -> None:
+def test_stream_worker_tool_call_delta_round_trip(qapp) -> None:
     adapter = _FakeAdapter()
     context = ConversationContext()
     seen: list[ToolCall] = []
@@ -95,7 +95,7 @@ def test_base_stream_worker_tool_call_delta_round_trip(qapp) -> None:
     assert emitted == ["Focused the workspace tab."]
 
 
-def test_base_stream_worker_direct_tool_calls(qapp) -> None:
+def test_stream_worker_direct_tool_calls(qapp) -> None:
     class Adapter:
         def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
             if message:
@@ -144,6 +144,26 @@ def test_tool_executor_must_be_callable(qapp) -> None:
         StreamWorker(
             _FakeAdapter(), "hi", ConversationContext(), [], tool_executor="nope"
         )  # type: ignore[arg-type]
+
+
+def test_legacy_panel_execute_tool_call_dispatches_to_registry(qapp) -> None:
+    from src.shared.python.ai.gui.assistant.panel import AIAssistantPanel
+    from src.shared.python.ai.tool_registry import ToolRegistry
+
+    registry = ToolRegistry()
+
+    @registry.register("echo_tool", "echo")
+    def echo(value: str = "") -> str:
+        return f"echo:{value}"
+
+    panel = AIAssistantPanel.__new__(AIAssistantPanel)
+    panel._tools_registry = registry
+    ok = panel._execute_tool_call(ToolCall("t1", "echo_tool", {"value": "hi"}))
+    assert ok.success and ok.result == "echo:hi"
+    unknown = panel._execute_tool_call(ToolCall("t2", "no_such_tool", {}))
+    assert not unknown.success and unknown.tool_call_id == "t2"
+    unnamed = panel._execute_tool_call(ToolCall("t3", "", {}))
+    assert not unnamed.success
 
 
 def test_bounded_rounds(qapp) -> None:
