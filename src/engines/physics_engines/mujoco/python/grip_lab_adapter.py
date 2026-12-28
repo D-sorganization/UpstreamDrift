@@ -17,11 +17,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import xml.etree.ElementTree as ET  # noqa: S405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # build-only
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, Protocol, Self
 
 import defusedxml.ElementTree as DefusedET
 import mujoco
@@ -216,10 +215,35 @@ def _load_lab_manifest(
     return dict(raw)
 
 
-def _rewrite_compiler_meshdir(root: ET.Element, mesh_dir: Path) -> None:
+class _SceneNode(Protocol):
+    """Operations used to edit elements created by the hardened XML parser."""
+
+    tag: str
+    attrib: dict[str, str]
+
+    def findall(self, name: str, /) -> list[Self]:
+        """Return the matching children in document order."""
+
+    def iter(self) -> Iterator[Self]:
+        """Walk the subtree, including this node."""
+
+    def makeelement(self, name: str, attrs: dict[str, str], /) -> Self:
+        """Build a detached node using the same element factory."""
+
+    def set(self, key: str, value: str, /) -> None:
+        """Write an attribute on this node."""
+
+    def insert(self, index: int, child: Self, /) -> None:
+        """Place a child at the given position."""
+
+    def remove(self, child: Self, /) -> None:
+        """Detach a direct child by identity."""
+
+
+def _rewrite_compiler_meshdir(root: _SceneNode, mesh_dir: Path) -> None:
     compilers = list(root.findall("compiler"))
     if not compilers:
-        compiler = ET.Element("compiler")
+        compiler = root.makeelement("compiler", {})
         root.insert(0, compiler)
         compilers = [compiler]
     compilers[0].set("meshdir", str(mesh_dir.resolve()))
@@ -227,7 +251,7 @@ def _rewrite_compiler_meshdir(root: ET.Element, mesh_dir: Path) -> None:
         root.remove(extra)
 
 
-def _prefix_allegro_tree(hand_root: ET.Element, prefix: str) -> None:
+def _prefix_allegro_tree(hand_root: _SceneNode, prefix: str) -> None:
     """Prefix all body, joint, geom, actuator, default-class, and asset names in an Allegro XML."""
     name_tags = {"body", "joint", "geom", "site", "mesh", "material", "position"}
     ref_attrs = ("class", "childclass", "mesh", "material", "joint", "body1", "body2")
@@ -254,14 +278,15 @@ def _build_bimanual_allegro_xml(hand_dir: Path) -> str:
     _prefix_allegro_tree(left_root, "lh_")
     _prefix_allegro_tree(right_root, "rh_")
 
-    combined = ET.Element("mujoco", {"model": "bimanual_allegro_grip_lab"})
+    combined = left_root.makeelement("mujoco", {"model": "bimanual_allegro_grip_lab"})
     compiler = left_root.find("compiler")
     if compiler is not None:
         combined.append(compiler)
     _rewrite_compiler_meshdir(combined, hand_dir / "assets")
 
     for section_tag in ("default", "asset", "worldbody", "contact", "actuator"):
-        sec_el = ET.SubElement(combined, section_tag)
+        sec_el = combined.makeelement(section_tag, {})
+        combined.append(sec_el)
         for src_root in (left_root, right_root):
             src_sec = src_root.find(section_tag)
             if src_sec is not None:
@@ -275,9 +300,11 @@ def _build_bimanual_allegro_xml(hand_dir: Path) -> str:
             if b_name in ("lh_palm", "rh_palm"):
                 pos_str = "0 -0.15 0.25" if b_name == "lh_palm" else "0 0.15 0.25"
                 body_el.set("pos", pos_str)
-                body_el.insert(0, ET.Element("freejoint", {"name": f"{b_name}_free"}))
+                body_el.insert(
+                    0, body_el.makeelement("freejoint", {"name": f"{b_name}_free"})
+                )
 
-    xml_str = ET.tostring(combined, encoding="unicode")
+    xml_str = DefusedET.tostring(combined, encoding="unicode")
     xml_str = inject_cylinder_object(xml_str)
     xml_str = inject_mocap_bodies(xml_str, hand_dir / "left_hand.xml", is_both=True)
     xml_str = xml_str.replace('body2="rh_forearm"', 'body2="rh_palm"')
@@ -301,7 +328,7 @@ def build_grip_lab_mjcf(
         for body_el in root.iter("body"):
             if body_el.get("name") == "object":
                 body_el.set("name", "club_handle")
-        return ET.tostring(root, encoding="unicode")
+        return DefusedET.tostring(root, encoding="unicode")
     return _build_bimanual_allegro_xml(hand_dir)
 
 
