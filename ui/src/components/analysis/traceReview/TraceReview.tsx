@@ -12,6 +12,7 @@ import { align, compatible, sample, stepTime, type Clip, type Point } from './tr
 
 import { EventGrid } from './EventGrid';
 import { EventBands } from './bands/EventBands';
+import { PhaseReview } from './phase/PhaseReview';
 const INK = ['#54dfd0', '#ffb36b'];
 const fmt = (n: number) => String(Number(n.toPrecision(5)));
 const suffix = (unit: string) => (unit === '1' ? '' : ` ${unit}`);
@@ -259,6 +260,7 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
       <p>
         {definition} · {frame}
       </p>
+      <PhaseReview a={a} b={b} channel={channel} events={events} colors={INK} title={title} />
       <Plot
         key={JSON.stringify([event, channel, String(span)])}
         comparison={{ a, b, event, channel, channels, pairing, setPairing }}
