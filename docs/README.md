@@ -208,6 +208,7 @@ See [Design by Contract Guide](development/design_by_contract.md).
 - Pose estimation (MediaPipe, OpenPose, MoveNet)
 - Swing sequence detection
 - Biomechanical analysis
+- [Coach evaluation guide for the swing display prototypes](motion_capture/coach_evaluation.md)
 
 ### Diagnostics
 

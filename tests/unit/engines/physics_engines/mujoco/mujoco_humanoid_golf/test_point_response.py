@@ -1,0 +1,143 @@
+"""Fixed-state response of an offset point on a moving two-link chain."""
+
+from unittest.mock import patch
+
+import mujoco as mj
+import numpy as np
+import pytest
+
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf import (
+    point_response,
+)
+from src.shared.python.core.numerical_constants import EPSILON_FINITE_DIFF_JACOBIAN
+
+pytestmark = pytest.mark.unit
+OFFSET = np.array([0.4, 0.1, 0.0])
+
+
+def _chain(extra: str = "", constraint: str = "") -> mj.MjData:
+    model = mj.MjModel.from_xml_string(f"""
+    <mujoco>
+      <worldbody>
+        {extra}
+        <body name="arm">
+          <joint axis="0 1 0" damping=".2"/>
+          <geom type="sphere" size=".1" mass="2"/>
+          <body name="club" pos=".5 0 0">
+            <joint name="wrist" axis="0 0 1"/>
+            <geom type="sphere" size=".1" mass="1"/>
+            <site pos=".4 .1 0"/>
+          </body>
+        </body>
+      </worldbody>
+      {constraint}
+    </mujoco>""")
+    data = mj.MjData(model)
+    data.qpos[:] = 0.4, -0.3
+    data.qvel[:] = -0.7, 1.1
+    return data
+
+
+def _site_acceleration(torque: np.ndarray) -> np.ndarray:
+    data = _chain()
+    model = data.model
+    data.qfrc_applied[:] = torque
+    mj.mj_forward(model, data)
+    mj.mj_rnePostConstraint(model, data)
+    acc = np.empty(6)
+    mj.mj_objectAcceleration(model, data, mj.mjtObj.mjOBJ_SITE, 0, acc, 0)
+    return acc[3:] + model.opt.gravity
+
+
+def test_point_response_matches_independent_site_accelerations() -> None:
+    data = _chain()
+    data.qfrc_applied[:] = 3, 4
+    data.qacc[:] = 17
+    state = point_response.PointResponse(data, "club", OFFSET)
+    assert state.status == "supported"
+    basis = np.array([[1.0, 0.3, 0.0], [0.0, -0.5, 1.0]])
+    step = EPSILON_FINITE_DIFF_JACOBIAN
+    probes = [
+        (_site_acceleration(b * step) - _site_acceleration(-b * step)) / (2 * step)
+        for b in basis.T
+    ]
+    np.testing.assert_allclose(state.columns(basis), np.column_stack(probes), atol=step)
+    np.testing.assert_allclose(state.drift, _site_acceleration(np.zeros(2)))
+    np.testing.assert_allclose(
+        state.drift + state.columns(basis)[:, 1], _site_acceleration(basis[:, 1])
+    )
+    np.testing.assert_array_equal(data.qfrc_applied, [3, 4])
+    np.testing.assert_array_equal(data.qacc, [17, 17])
+
+
+def test_queries_share_factorization_and_jacobian_without_aliasing() -> None:
+    data = _chain()
+    with (
+        patch.object(mj, "mj_fwdPosition", wraps=mj.mj_fwdPosition) as position,
+        patch.object(mj, "mj_jac", wraps=mj.mj_jac) as jacobian,
+    ):
+        state = point_response.PointResponse(data, "club", OFFSET)
+        original = state.jacobian
+        state.jacobian[:] = 0
+        for basis in (np.eye(2), np.ones((2, 1))):
+            expected = original @ state.solve(basis)
+            np.testing.assert_allclose(state.columns(basis), expected)
+        assert np.any(original)
+        position.assert_called_once()
+        jacobian.assert_called_once()
+
+
+@pytest.mark.parametrize("field", ["qpos", "qvel", "qfrc_applied", "qacc_warmstart"])
+def test_mutated_state_cannot_be_reused(field: str) -> None:
+    data = _chain()
+    state = point_response.PointResponse(data, "club", OFFSET)
+    getattr(data, field)[0] += 0.1
+    with pytest.raises(RuntimeError, match="stale"):
+        state.columns(np.eye(2))
+    with pytest.raises(RuntimeError, match="stale"):
+        _ = state.jacobian
+    with pytest.raises(RuntimeError, match="stale"):
+        _ = state.drift
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _chain('<geom type="plane" size="1 1 .1"/>'),
+        _chain(constraint='<equality><joint joint1="wrist"/></equality>'),
+    ],
+)
+def test_no_free_space_fallback_for_contact_or_equality(data: mj.MjData) -> None:
+    state = point_response.PointResponse(data, "club", OFFSET)
+    assert state.status == "unsupported"
+    with pytest.raises(RuntimeError, match="unsupported"):
+        state.columns(np.eye(2))
+    with pytest.raises(RuntimeError, match="unsupported"):
+        _ = state.drift
+
+
+@pytest.mark.parametrize(
+    "basis",
+    [
+        np.ones(2),
+        np.eye(3),
+        np.empty((2, 0)),
+        np.full((2, 1), np.nan),
+        np.eye(2, dtype=bool),
+    ],
+)
+def test_invalid_load_columns(basis: np.ndarray) -> None:
+    state = point_response.PointResponse(_chain(), "club", OFFSET)
+    with pytest.raises(ValueError):
+        state.solve(basis)
+
+
+def test_invalid_point_or_state() -> None:
+    data = _chain()
+    with pytest.raises(ValueError):
+        point_response.PointResponse(data, "missing", OFFSET)
+    with pytest.raises(ValueError):
+        point_response.PointResponse(data, "club", [0, np.inf, 1])
+    data.qpos[0] = np.nan
+    with pytest.raises(ValueError):
+        point_response.PointResponse(data, "club", OFFSET)
