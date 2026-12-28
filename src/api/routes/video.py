@@ -11,6 +11,7 @@ import hashlib
 import os
 import tempfile
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -34,6 +35,7 @@ from ..models.responses import VideoAnalysisResponse
 if TYPE_CHECKING:
     from src.shared.python.gui_pkg.video_pose_pipeline import (
         VideoPosePipeline,
+        VideoProcessingConfig,
         VideoProcessingResult,
     )
 
@@ -85,10 +87,12 @@ def _load_video_pipeline_classes() -> tuple[type, type]:
 
 
 def _process_upload(
-    pipeline_cls: type[VideoPosePipeline], config: Any, path: Path
+    make_pipeline: Callable[[VideoProcessingConfig], VideoPosePipeline],
+    config: VideoProcessingConfig,
+    path: Path,
 ) -> VideoProcessingResult:
     """Own the detector for one upload, with cleanup in the same worker."""
-    pipeline = pipeline_cls(config)
+    pipeline = make_pipeline(config)
     try:
         return pipeline.process_video(path)
     finally:
