@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from numbers import Integral
+from numbers import Integral, Real
 
 import numpy as np
 
@@ -94,7 +94,20 @@ def _measure(x: Array, rotations: Array, lead_ms: float) -> Timing:
 
 
 def _positive_integer(value: int) -> bool:
-    return isinstance(value, Integral) and not isinstance(value, bool) and value > 0
+    return (
+        isinstance(value, Integral)
+        and not isinstance(value, (bool, np.bool_))
+        and value > 0
+    )
+
+
+def _positive_finite_number(value: float) -> bool:
+    return (
+        isinstance(value, (Real, np.integer, np.floating))
+        and not isinstance(value, (bool, np.bool_))
+        and math.isfinite(float(value))
+        and float(value) > 0
+    )
 
 
 def study_clock(
@@ -113,8 +126,9 @@ def study_clock(
     times = trajectory.times
     if not _positive_integer(anchor) or anchor >= len(times) - 1:
         raise ValueError("Select an interior source frame")
-    if not math.isfinite(lead_ms) or lead_ms <= 0:
+    if not _positive_finite_number(lead_ms):
         raise ValueError("Lead time must be positive and finite")
+    lead_ms = float(lead_ms)
     if trajectory.club not in trajectory.segments:
         raise ValueError("A measured club frame is required")
     step = np.diff(times)

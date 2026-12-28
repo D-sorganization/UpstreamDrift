@@ -20,7 +20,8 @@ def _arguments(tmp_path: Path, *, gap: bool = False) -> list[str]:
         path = tmp_path / (key + "-private.json")
         angles = 20 * t - 30 * t**3
         r: list[object] = [
-            m.tolist() for m in Rotation.from_euler("Z", angles).as_matrix()
+            m.tolist()
+            for m in Rotation.from_euler("Z", angles.reshape(-1, 1)).as_matrix()
         ]
         if gap and key == "reference":
             r[hz // 4 - 5] = [[None] * 3 for _ in range(3)]

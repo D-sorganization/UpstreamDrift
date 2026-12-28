@@ -20,7 +20,7 @@ def _capture(
 ) -> GolfTrajectory:
     t = np.arange(-hz // 4, hz // 4 + 1) / hz
     angle = 4 * (t + 0.25) ** 2 if ramp else 20 * t - 30 * t**3
-    r = Rotation.from_euler("Z", angle).as_matrix()
+    r = Rotation.from_euler("Z", angle.reshape(-1, 1)).as_matrix()
     if gap is not None:
         r[gap] = np.nan
     club = SegmentTrajectory("Stick", np.zeros((len(t), 3)), r)
@@ -86,17 +86,29 @@ def test_count_only_complete_pairs() -> None:
         (-1, 120, 50),
         (121, 120, 50),
         (0, 60, 75),
+        (True, 120, 50),
         (60, 0, 75),
+        (60, True, 75),
         (60, 100, 75),
         (60, 480, 75),
         (60, 120, 0),
         (60, 120, -1),
+        (60, 120, True),
         (60, 120, np.nan),
+        (60, 120, np.inf),
+        (60, 120, "75"),
     ],
 )
-def test_invalid_request_rejected(peak: int, rate: int, lead: float) -> None:
+def test_invalid_request_rejected(peak: object, rate: object, lead: object) -> None:
+    capture = _capture()
     with pytest.raises(ValueError):
-        study_clock(_capture(), peak, rate, lead)
+        study_clock(capture, peak, rate, lead)  # type: ignore[arg-type]
+
+
+def test_bool_keep_every_rejected() -> None:
+    capture = _capture()
+    with pytest.raises(ValueError):
+        study_clock(capture, 60, None, 75, keep_every=True)
 
 
 def test_clock_and_orientation_requirements() -> None:
