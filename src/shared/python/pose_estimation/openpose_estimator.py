@@ -166,9 +166,14 @@ class OpenPoseEstimator(PoseEstimator):
 
             avg_confidence = total_score / valid_points if valid_points > 0 else 0.0
 
-            # Compute joint angles using shared utility with OpenPose mapping
+            # BODY_25's third component is confidence. Embed pixel positions
+            # in the image plane for the shared 3D included-angle calculation.
+            image_plane = {
+                name: np.array([point[0], point[1], 0.0])
+                for name, point in keypoints_dict.items()
+            }
             joint_angles = compute_joint_angles(
-                keypoints_dict, keypoint_mapping=OPENPOSE_TO_CANONICAL
+                image_plane, keypoint_mapping=OPENPOSE_TO_CANONICAL
             )
 
             return PoseEstimationResult(

@@ -1,0 +1,490 @@
+"""A route-facing contract must match the route that runs the tool (#17523).
+
+PR #17524 pinned each contract against its own ``ui_hints`` and the tool-contract
+listing route. Neither looks at the route the tool runs on, so a contract can
+advertise a field the request refuses, or a bound the route never enforced, and
+CI stays green. A contract claims a route by building its schema from an imported
+API request model, so the claim comes from that ``build_strict_input_schema``
+argument rather than a hand-kept table, and every claim is checked for:
+
+* a POST route in the module naming the model, with that model as its body;
+* no field the request lacks, none it requires left unoffered, only types it takes;
+* no bound or choice list looser than the request's;
+* defaults that pass the request's validation, per field and as one body;
+* help text whose bounds the request really enforces.
+
+Failures name the contract and stop at the first mismatch. A contract built by hand, or
+from a model its own module defines, claims no route here; #17523 lists those follow-ups.
+"""
+
+from __future__ import annotations
+
+import ast
+import importlib
+import inspect
+import re
+from collections.abc import Mapping
+from enum import Enum
+from typing import Annotated, Any
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("jsonschema")
+
+from fastapi.routing import APIRoute  # noqa: E402
+from pydantic import BaseModel, TypeAdapter, ValidationError, model_validator  # noqa: E402
+
+from src.shared.python.tool_contract import ToolContract  # noqa: E402
+from tests.unit.tool_contract.test_contract_route_parity import (  # noqa: E402
+    _builders,
+    _contract_modules,
+    _flatten,
+    _inline,
+    _types,
+)
+
+pytestmark = pytest.mark.unit
+
+#: Claims that front a route on main. A new claim joins every check by itself; this
+#: pin only fails when one stops naming a route without anyone saying so.
+PINNED_CLAIMS = frozenset({"actuator_controls", "force_overlays", "shot_tracer"})
+
+#: How a bracketed help-text operator constrains the number after it.
+_HELP_BOUND = {
+    ">=": ("lower", True),
+    ">": ("lower", False),
+    "<=": ("upper", True),
+    "<": ("upper", False),
+}
+_INTERVAL = re.compile(
+    r"([\[\(])\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*([\]\)])"
+)
+_LIMIT = re.compile(r"[\[\(]\s*(>=|>|<=|<)\s*(-?\d+(?:\.\d+)?)\s*[\]\)]")
+#: Keys whose absence, floor below or ceiling above makes a contract too loose.
+_FLOORS, _CEILINGS = ("minItems", "minLength"), ("maxItems", "maxLength")
+
+
+def _schema_arg(node: ast.AST) -> ast.Name | None:
+    """Return the model name handed to ``build_strict_input_schema``, if any."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+        return None
+    if node.func.id != "build_strict_input_schema" or not node.args:
+        return None
+    return node.args[0] if isinstance(node.args[0], ast.Name) else None
+
+
+def _source_model(module: Any) -> type[BaseModel] | None:
+    """Return the request model the module hands ``build_strict_input_schema``.
+
+    Only an imported model counts: one the module defines itself describes the page,
+    so checking it against that module compares a model with itself. The whole module
+    is searched because the call may sit in a helper rather than the builder.
+    """
+    try:
+        tree = ast.parse(inspect.getsource(module))
+    except (OSError, TypeError):
+        return None
+    for node in ast.walk(tree):
+        arg = _schema_arg(node)
+        value = getattr(module, arg.id, None) if arg else None
+        if isinstance(value, type) and issubclass(value, BaseModel):
+            if value.__module__ != module.__name__:
+                return value
+    return None
+
+
+def _claims() -> dict[str, tuple[ToolContract, type[BaseModel]]]:
+    """Return every contract that claims an API route, keyed by tool id."""
+    found: dict[str, tuple[ToolContract, type[BaseModel]]] = {}
+    for module_name in _contract_modules():
+        module = importlib.import_module(module_name)
+        builders = _builders(module)
+        model = _source_model(module) if len(builders) == 1 else None
+        if model is None or not model.__module__.startswith("src.api."):
+            continue
+        contract = builders[0]()
+        assert contract.tool_id not in found, f"duplicate claim {contract.tool_id!r}"
+        found[contract.tool_id] = (contract, model)
+    return found
+
+
+_CLAIMS = _claims()
+_CLAIM_IDS = sorted(_CLAIMS)
+
+
+def _claim(tool_id: str) -> tuple[ToolContract, type[BaseModel]]:
+    """Return the contract of ``tool_id`` and the request model it claims."""
+    found = _CLAIMS.get(tool_id)
+    if found is None:
+        raise ValueError(f"{tool_id!r} claims no route")
+    return found
+
+
+def _route_module_name(tool_id: str, model: type[BaseModel]) -> str:
+    """Return the module that must carry the route ``tool_id`` runs on."""
+    if not tool_id.strip():
+        raise ValueError("tool_id must not be blank")
+    if model.__module__.startswith("src.api.routes."):
+        return model.__module__
+    return f"src.api.routes.{tool_id}"
+
+
+def _body_model(route: APIRoute) -> Any:
+    """Return the model ``route`` reads its body into, or ``None``."""
+    params = getattr(route.dependant, "body_params", ()) or ()
+    return params[0].field_info.annotation if params else None
+
+
+def _fronting_routes(tool_id: str, model: type[BaseModel]) -> list[APIRoute]:
+    """Return the POST routes of the claiming module whose body is exactly ``model``.
+
+    Raises ``ModuleNotFoundError`` when that module is gone, ``AssertionError`` when
+    it exposes no router.
+    """
+    name = _route_module_name(tool_id, model)
+    router = getattr(importlib.import_module(name), "router", None)
+    assert router is not None, f"{tool_id}: {name} exposes no router"
+    return [
+        route
+        for route in router.routes
+        if isinstance(route, APIRoute)
+        and "POST" in (route.methods or ())
+        and _body_model(route) is model
+    ]
+
+
+def _properties(schema: dict[str, Any]) -> dict[str, Any]:
+    """Return ``schema``'s properties with every local ``$ref`` resolved."""
+    return _inline(dict(schema.get("properties", {})), schema.get("$defs", {}))
+
+
+def _required(schema: dict[str, Any]) -> frozenset[str]:
+    """Return the names ``schema`` requires."""
+    names = schema.get("required", [])
+    return frozenset(names) if isinstance(names, list) else frozenset()
+
+
+def _views(tool_id: str) -> tuple[dict, frozenset, dict, frozenset]:
+    """Return the contract's then the request's properties and required names."""
+    contract, model = _claim(tool_id)
+    given, want = contract.input_schema, TypeAdapter(model).json_schema()
+    return _properties(given), _required(given), _properties(want), _required(want)
+
+
+def _field_faults(
+    cprops: dict, creq: frozenset, mprops: dict, mreq: frozenset
+) -> list[str]:
+    """Return why these contract fields cannot drive the request's fields."""
+    faults = [
+        f"sends {n}, which the request has no field for"
+        for n in sorted(set(cprops) - set(mprops))
+    ]
+    faults += [
+        f"offers no control for {n}, which the request requires"
+        for n in sorted(mreq - set(cprops))
+    ]
+    for name in sorted(set(cprops) & set(mprops)):
+        ctypes = _types(cprops[name]) - {"enum"}
+        mtypes = _types(mprops[name]) - {"enum"}
+        if ctypes and mtypes and not ctypes <= mtypes:
+            faults.append(
+                f"{name}: sends {sorted(ctypes)}, request takes {sorted(mtypes)}"
+            )
+        if (name in creq) != (name in mreq):
+            faults.append(
+                f"{name}: required in the contract {name in creq}, request {name in mreq}"
+            )
+    return faults
+
+
+def _bound(prop: Mapping[str, Any], side: str) -> tuple[float, bool] | None:
+    """Return the ``(value, inclusive)`` bound ``prop`` carries on ``side``."""
+    keys = (
+        ("exclusiveMinimum", "minimum")
+        if side == "lower"
+        else ("exclusiveMaximum", "maximum")
+    )
+    for key, inclusive in ((keys[0], False), (keys[1], True)):
+        value = prop.get(key)
+        if isinstance(value, int | float) and not isinstance(value, bool):
+            return (float(value), inclusive)
+    return None
+
+
+def _looser(side: str, given: Any, allowed: Any) -> bool:
+    """Return whether a bound of ``given`` admits values ``allowed`` refuses."""
+    if allowed is None:
+        return False
+    if given is None:
+        return True
+    value, inclusive = given
+    floor, on_floor = allowed
+    outward = value < floor if side == "lower" else value > floor
+    return outward or (value == floor and inclusive and not on_floor)
+
+
+def _constraint_faults(name: str, cprop: Mapping, mprop: Mapping) -> list[str]:
+    """Return where this contract property lets through what the request refuses.
+
+    Both sides merge their first non-null branch first, since a nullable list keeps
+    ``maxItems`` inside that branch rather than on top.
+    """
+    cprop, mprop = _flatten(cprop), _flatten(mprop)
+    faults = [
+        f"{name}: its {side} bound {_bound(cprop, side)} is looser than the request's {bound}"
+        for side in ("lower", "upper")
+        if (bound := _bound(mprop, side)) and _looser(side, _bound(cprop, side), bound)
+    ]
+    for key in _FLOORS + _CEILINGS:
+        want, got = mprop.get(key), cprop.get(key)
+        if not isinstance(want, int | float):
+            continue
+        if got is None or (got < want if key in _FLOORS else got > want):
+            faults.append(f"{name}: its {key} {got} misses the request's {want}")
+    choices, offered = mprop.get("enum"), cprop.get("enum")
+    if isinstance(choices, list) and isinstance(offered, list):
+        if extra := sorted(map(repr, set(offered) - set(choices))):
+            faults.append(f"{name}: offers {extra}, which the request refuses")
+    return faults
+
+
+def _help_faults(name: str, text: str, mprop: Mapping[str, Any]) -> list[str]:
+    """Return the bounds ``text`` promises that the request does not enforce.
+
+    Only a bracketed bound counts, so ``[m/s]`` and a parenthesis holding no number
+    never read as one.
+    """
+    mprop = _flatten(mprop)
+    spans = _INTERVAL.findall(text)
+    promised = [("lower", opened == "[", float(low)) for opened, low, _, _ in spans]
+    promised += [("upper", closed == "]", float(high)) for _, _, high, closed in spans]
+    limits = [(*_HELP_BOUND[op], float(val)) for op, val in _LIMIT.findall(text)]
+    faults = []
+    for side, inclusive, value in promised + limits:
+        allowed = _bound(mprop, side)
+        if allowed is None:
+            faults.append(
+                f"{name}: help caps the {side} at {value}, the request does not"
+            )
+        elif allowed != (value, inclusive):
+            words = ", ".join(
+                f"{val} {'incl' if inc else 'excl'}usive"
+                for val, inc in ((value, inclusive), allowed)
+            )
+            faults.append(
+                f"{name}: {side} bound, help asks for {words} (request second)"
+            )
+    return faults
+
+
+def _first_error(exc: ValidationError) -> str:
+    """Return the leading line of a validation error, without its indented body."""
+    keep = [line.strip() for line in str(exc).splitlines() if not line.startswith("  ")]
+    return keep[0] if keep else type(exc).__name__
+
+
+def _field_adapter(field: Any) -> TypeAdapter:
+    """Return an adapter applying the field's constraints, not only its type.
+
+    The bare annotation would ignore ``gt``/``le``/``max_length``, so a default out
+    of range would read as fine until the whole request was built.
+    """
+    if field.metadata:
+        return TypeAdapter(Annotated[(field.annotation, *field.metadata)])
+    return TypeAdapter(field.annotation)
+
+
+def _default_faults(model: type[BaseModel], cprops: dict, mreq: frozenset) -> list[str]:
+    """Return the documented defaults the request's own validation refuses."""
+    if not (isinstance(model, type) and issubclass(model, BaseModel)):
+        raise TypeError("model must be a request model")
+    given = {
+        name: prop["default"] for name, prop in cprops.items() if "default" in prop
+    }
+    faults = []
+    for name, value in sorted(given.items()):
+        field = model.model_fields.get(name)
+        if field is None:
+            continue
+        try:
+            _field_adapter(field).validate_python(value)
+        except ValidationError as exc:
+            faults.append(
+                f"{name}: its default {value!r} is refused ({_first_error(exc)})"
+            )
+    if mreq <= set(given):
+        try:
+            model.model_validate(given)
+        except ValidationError as exc:
+            faults.append(
+                f"the defaults are refused as one request ({_first_error(exc)})"
+            )
+    return faults
+
+
+def test_claims_are_found_and_none_went_silent() -> None:
+    """The gate has work to do, and no pinned claim disappeared from under it."""
+    assert _CLAIM_IDS, "no contract claims a backend route, so this guard tests nothing"
+    lost = sorted(PINNED_CLAIMS - set(_CLAIM_IDS))
+    assert lost == [], f"contracts stopped claiming a route: {lost}"
+
+
+@pytest.mark.parametrize("tool_id", _CLAIM_IDS)
+def test_every_claim_fronts_a_real_route(tool_id: str) -> None:
+    """The request model the contract names is a live POST body."""
+    _, model = _claim(tool_id)
+    assert _fronting_routes(tool_id, model), (
+        f"{tool_id}: {_route_module_name(tool_id, model)} has no POST body of "
+        f"{model.__name__}, so nothing runs what this contract submits"
+    )
+
+
+@pytest.mark.parametrize("tool_id", _CLAIM_IDS)
+def test_claim_fields_match_the_request_model(tool_id: str) -> None:
+    faults = _field_faults(*_views(tool_id))
+    assert faults == [], f"{tool_id}: {faults[0]}"
+
+
+@pytest.mark.parametrize("tool_id", _CLAIM_IDS)
+def test_claim_bounds_are_not_looser_than_the_request(tool_id: str) -> None:
+    cprops, _, mprops, _ = _views(tool_id)
+    faults = [
+        fault
+        for name in sorted(set(cprops) & set(mprops))
+        for fault in _constraint_faults(name, cprops[name], mprops[name])
+    ]
+    assert faults == [], f"{tool_id}: {faults[0]}"
+
+
+@pytest.mark.parametrize("tool_id", _CLAIM_IDS)
+def test_claim_defaults_pass_request_validation(tool_id: str) -> None:
+    contract, model = _claim(tool_id)
+    _, _, _, mreq = _views(tool_id)
+    faults = _default_faults(model, _properties(contract.input_schema), mreq)
+    assert faults == [], f"{contract.tool_id}: {faults[0]}"
+
+
+@pytest.mark.parametrize("tool_id", _CLAIM_IDS)
+def test_claim_help_bounds_are_enforced_by_the_request(tool_id: str) -> None:
+    contract, _ = _claim(tool_id)
+    _, _, mprops, _ = _views(tool_id)
+    faults = [
+        fault
+        for name, hint in sorted(contract.ui_hints.fields.items())
+        if hint.help and name in mprops
+        for fault in _help_faults(name, hint.help, mprops[name])
+    ]
+    assert faults == [], f"{contract.tool_id}: {faults[0]}"
+
+
+def _prop(kind: str, **want: Any) -> dict:
+    """Return a property schema of ``kind`` carrying ``want`` as extra keys."""
+    return {"type": kind, **want}
+
+
+def _nullable(inner: dict) -> dict:
+    """Return the ``anyOf`` shape pydantic writes for ``field | None``."""
+    return {"anyOf": [_prop("null"), inner]}
+
+
+_SCALAR = _prop("string", enum=["a"])
+_BOTH_AB = _prop("string", enum=["a", "b"])
+
+
+@pytest.mark.parametrize(
+    ("cprop", "mprop", "caught"),
+    [
+        (_prop("number"), _prop("number", maximum=100.0), True),
+        (_prop("number", minimum=0.0), _prop("number", exclusiveMinimum=0.0), True),
+        (_prop("number", maximum=5.0), _prop("number", maximum=1.0), True),
+        (_prop("array", items=_prop("string")), _prop("array", minItems=1), True),
+        (_prop("array", maxItems=9), _prop("array", maxItems=3), True),
+        (_prop("string", enum=["a", "z"]), _BOTH_AB, True),
+        (_nullable(_prop("array")), _prop("array", maxItems=2), True),
+        (_prop("number", minimum=0.0), _prop("number"), False),
+        (_prop("number", exclusiveMinimum=0.0), _prop("number", minimum=0.0), False),
+        (_prop("array", minItems=2), _prop("array", minItems=1), False),
+        (_SCALAR, _BOTH_AB, False),
+        (_nullable(_prop("array", maxItems=2)), _prop("array", maxItems=9), False),
+    ],
+)
+def test_only_a_looser_bound_is_caught(cprop: dict, mprop: dict, caught: bool) -> None:
+    assert bool(_constraint_faults("f", cprop, mprop)) is caught, f"{cprop} vs {mprop}"
+
+
+@pytest.mark.parametrize(
+    ("cprops", "creq", "mprops", "mreq", "needle"),
+    [
+        ({"gone": _SCALAR}, frozenset(), {"kept": _SCALAR}, frozenset(), "gone"),
+        ({}, frozenset(), {"need": _SCALAR}, frozenset({"need"}), "need"),
+        ({"n": _SCALAR}, frozenset(), {"n": _prop("number")}, frozenset(), "n"),
+        ({"n": _SCALAR}, frozenset({"n"}), {"n": _SCALAR}, frozenset(), "n"),
+        ({"n": _SCALAR}, frozenset(), {"n": _SCALAR}, frozenset(), ""),
+    ],
+)
+def test_a_field_the_request_cannot_take_is_caught(
+    cprops: dict, creq: frozenset, mprops: dict, mreq: frozenset, needle: str
+) -> None:
+    faults = _field_faults(cprops, creq, mprops, mreq)
+    if needle:
+        assert faults and needle in faults[0], f"{cprops} vs {mprops} read as fine"
+    else:
+        assert faults == [], f"{cprops} vs {mprops} read as broken"
+
+
+@pytest.mark.parametrize(
+    ("text", "mprop", "expected"),
+    [
+        ("Scale (0, 1.0]", _prop("number", exclusiveMinimum=0.0, maximum=1.0), ""),
+        ("Index of the actuator (>= 0).", _prop("integer", minimum=0), ""),
+        ("Arrow length (> 0).", _prop("number", exclusiveMinimum=0.0), ""),
+        ("Ball speed [m/s]", _prop("number", exclusiveMinimum=0.0), ""),
+        ("Needed by body_weight (the body weight).", _prop("number"), ""),
+        ("Index of the actuator (>= 0).", _prop("integer"), "does not"),
+        ("Index of the actuator (>= 0).", _prop("integer", minimum=1), "1.0"),
+        ("Arrow length (> 0).", _prop("number", minimum=0.0), "exclusive"),
+    ],
+)
+def test_help_bounds_are_read(text: str, mprop: dict, expected: str) -> None:
+    faults = _help_faults("f", text, mprop)
+    if expected:
+        assert faults and expected in faults[0], f"{text!r} vs {mprop} read as fine"
+    else:
+        assert faults == [], f"{text!r} read as a promise the route breaks"
+
+
+def test_a_refused_default_is_named_not_skipped() -> None:
+    """A default is checked against its field's constraints, then as one body."""
+
+    class Choice(Enum):
+        A = "a"
+
+    class Window(BaseModel):
+        which: Choice = Choice.A
+        seconds: float = 10.0
+        step: float = 0.01
+
+        @model_validator(mode="after")
+        def _step_below_window(self) -> Window:
+            if self.step >= self.seconds:
+                raise ValueError("step must be below the window")
+            return self
+
+    wrong = _default_faults(Window, {"which": {"default": "z"}}, frozenset())
+    assert wrong and "which" in wrong[0], wrong
+    apart = {"seconds": {"default": 10.0}, "step": {"default": 0.01}}
+    assert _default_faults(Window, apart, frozenset()) == []
+    together = {"seconds": {"default": 1.0}, "step": {"default": 2.0}}
+    caught = _default_faults(Window, together, frozenset())
+    assert caught and "one request" in caught[0], caught
+
+
+def test_the_gate_refuses_inputs_it_cannot_check() -> None:
+    """Each helper fails closed rather than reading an unusable claim as clean."""
+    with pytest.raises(ValueError, match="blank"):
+        _route_module_name("  ", ToolContract)
+    with pytest.raises(TypeError, match="request model"):
+        _default_faults(dict, {}, frozenset())  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="claims no route"):
+        _claim("no_such_tool")

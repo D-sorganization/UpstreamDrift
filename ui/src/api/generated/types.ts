@@ -2232,6 +2232,14 @@ export interface GreenShapeRequest {
 }
 
 /**
+ * Use a cached recording and an optional zero-based reference sample.
+ */
+export interface GripRelativeRequest {
+  recording_name: string;
+  reference?: number | null;
+}
+
+/**
  * Grip picks for a character: physical ones make a new model revision. Golf words: ``preset`` is the grip strength; the ``*_shaft_rotation`` values turn a hand about the shaft (positive is stronger); the ``*_palm_diagonal`` values set where the shaft crosses the palm; the ``*_set_angle`` values the angle at the wrist; ``lead_below_butt`` and ``hand_spacing`` are metres; ``grip_style`` selects the physical contact topology (HRG-GS-G1). ``grip_thumb_offset_deg``, ``grip_strength_deg``, ``lead_roll_offset_deg`` and ``trail_roll_offset_deg`` are picture-only.
  */
 export interface GripRevisionRequest {
@@ -4125,6 +4133,8 @@ export interface SwingReportViewResponse {
   rows: SwingReportPlotRow[];
   /** Enabled plots selected by default in Custom mode */
   default_custom_ids: string[];
+  /** Eligible local plot ID to portable choice ID */
+  plot_choice_keys?: Record<string, string>;
 }
 
 export interface SwingRequest {
@@ -4214,6 +4224,19 @@ export interface ToolContractSummary {
  */
 export interface ToolInputsRequest {
   inputs?: Record<string, JsonValue>;
+}
+
+/**
+ * One run; ``results`` maps each kind its contract declares to its value.
+ */
+export interface ToolRunStatus {
+  run_id: string;
+  tool_id: string;
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+  progress_percent: number;
+  input_digest: string;
+  error?: string | null;
+  results?: Record<string, JsonValue> | null;
 }
 
 /**
@@ -4469,6 +4492,13 @@ export interface VideoExportRequest {
   shape_overlay?: Record<string, unknown> | null;
   caption_overlay?: Record<string, unknown> | null;
   force_layer?: ForceLayerRequest;
+}
+
+/**
+ * One bounded, chronological batch of video-clock samples in seconds.
+ */
+export interface VideoGlyphTimes {
+  times_s: number[];
 }
 
 /**

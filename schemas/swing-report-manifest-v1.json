@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/swing_report/swing-report-manifest-v1.json",
+  "title": "Swing Report Capture Manifest",
+  "description": "Capture metadata and metric estimates. Use validate_manifest for finite numbers, event references, timing, plane and interval checks. This is not an engine validation certificate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "handedness",
+    "signs",
+    "clock",
+    "events",
+    "conventions",
+    "shaft",
+    "metrics"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "handedness": { "enum": ["right", "left"] },
+    "signs": {
+      "description": "Multipliers in [flexion, ulnar deviation] order relative to right-handed lead axes. Positive lead flexion means bowing and positive ulnar deviation means uncocking."
+    },
+    "clock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["time_base", "dt_ms", "impact_offset_ms"],
+      "properties": {
+        "time_base": { "const": "capture_start" },
+        "dt_ms": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "One frame, the +/- timing resolution for peaks."
+        },
+        "impact_offset_ms": {
+          "type": "number",
+          "maximum": 0,
+          "description": "Add to elapsed_ms to place Impact at zero."
+        }
+      }
+    },
+    "events": {
+      "type": "object",
+      "required": ["Address", "Top", "P6", "Impact"],
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["elapsed_ms", "provenance"],
+        "properties": {
+          "elapsed_ms": { "type": "number", "minimum": 0 },
+          "provenance": { "enum": ["measured", "fitted"] }
+        }
+      }
+    },
+    "conventions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["top", "sequence", "wrist_forearm", "x_factor", "plane"],
+      "properties": {
+        "top": { "const": "shaft_angular_velocity_reversal_in_fsp" },
+        "sequence": {
+          "const": ["norm", "global_z", "axial_roll", "fsp_normal"]
+        },
+        "wrist_forearm": { "const": "ISB_Wu_2005" },
+        "x_factor": { "const": ["horizontal_projection", "cardan_axial"] },
+        "plane": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["window_ms", "normal", "rms_m"],
+          "properties": {
+            "window_ms": {
+              "$ref": "#/$defs/pair",
+              "description": "Start and end on the elapsed capture clock."
+            },
+            "normal": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": { "type": "number" }
+            },
+            "rms_m": { "type": "number", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "shaft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "frame", "lead_lag", "toe_up_droop"],
+      "properties": {
+        "model": { "const": "flexible", "default": "flexible" },
+        "frame": { "const": "club" },
+        "lead_lag": { "$ref": "#/$defs/deflection" },
+        "toe_up_droop": { "$ref": "#/$defs/deflection" }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/channel" }
+    }
+  },
+  "if": { "properties": { "handedness": { "const": "right" } } },
+  "then": {
+    "properties": {
+      "signs": { "const": { "lead": [1, 1], "trail": [-1, -1] } }
+    }
+  },
+  "else": {
+    "properties": {
+      "signs": { "const": { "lead": [-1, -1], "trail": [1, 1] } }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+    "pair": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "number" }
+    },
+    "deflection": {
+      "$ref": "#/$defs/channel",
+      "properties": {
+        "provenance": { "const": "fitted" },
+        "units": { "enum": ["mm", "m"] }
+      }
+    },
+    "channel": {
+      "type": "object",
+      "required": ["units"],
+      "unevaluatedProperties": false,
+      "properties": {
+        "units": { "type": "string", "pattern": "\\S" },
+        "event": { "$ref": "#/$defs/name" }
+      },
+      "oneOf": [
+        {
+          "required": ["value", "bounds", "provenance"],
+          "properties": {
+            "value": { "type": "number" },
+            "bounds": {
+              "$ref": "#/$defs/pair",
+              "description": "Lower and upper uncertainty limits in channel units."
+            },
+            "provenance": { "enum": ["measured", "fitted", "simulated"] },
+            "residual": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Fit error magnitude in channel units."
+            }
+          },
+          "if": { "properties": { "provenance": { "const": "fitted" } } },
+          "then": { "required": ["residual"] }
+        },
+        {
+          "required": ["reason", "detail"],
+          "properties": {
+            "reason": {
+              "enum": [
+                "missing_input",
+                "fit_failed",
+                "unresolved",
+                "not_applicable"
+              ]
+            },
+            "detail": { "type": "string", "pattern": "\\S" }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -88,6 +88,7 @@ def view_swing_report(request: SwingReportViewRequest) -> SwingReportViewRespons
         package_filename=package_filename(report_id),
         rows=rows,
         default_custom_ids=list(model.selected_ids),
+        plot_choice_keys=model.plot_choice_keys,
     )
 
 
