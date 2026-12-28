@@ -162,7 +162,8 @@ class PulseRolloutOutcome:
         if self.status is SensitivityStatus.OK:
             if _num("club_speed_at_impact", self.club_speed_at_impact) < 0:
                 raise ValueError("club_speed_at_impact must be >= 0")
-            _num("impact_time", self.impact_time)
+            if _num("impact_time", self.impact_time) < 0:
+                raise ValueError("impact_time must be >= 0")
         elif self.status is SensitivityStatus.MISSING_IMPACT and (
             self.impact_time is not None or self.club_speed_at_impact is not None
         ):
@@ -323,10 +324,10 @@ class ImpactPlaneSpec:
         """Validate body name, plane axis, plane position, and rollout horizon."""
         if not isinstance(self.club_body_name, str) or not self.club_body_name:
             raise TypeError("club_body_name must be a non-empty string")
-        if isinstance(self.ball_plane_axis, bool) or self.ball_plane_axis not in (
-            0,
-            1,
-            2,
+        if (
+            isinstance(self.ball_plane_axis, bool)
+            or not isinstance(self.ball_plane_axis, int)
+            or self.ball_plane_axis not in (0, 1, 2)
         ):
             raise ValueError("ball_plane_axis must be an int in {0,1,2}")
         plane = _num("ball_plane_position", self.ball_plane_position)

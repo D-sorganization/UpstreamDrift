@@ -191,6 +191,17 @@ def test_protocol_dbc_rejects_bad_inputs(kw):
         _protocol(**kw)
 
 
+@pytest.mark.parametrize("axis", [1.0, "1", True, -1, 3, None])
+def test_impact_plane_rejects_non_int_axis(axis):
+    with pytest.raises((TypeError, ValueError)):
+        ImpactPlaneSpec("clubhead", axis, 0.0, 1.0)
+
+
+def test_ok_outcome_rejects_negative_impact_time():
+    with pytest.raises((TypeError, ValueError)):
+        PulseRolloutOutcome(SensitivityStatus.OK, -0.1, 10.0, False)
+
+
 def test_thresholds_digest_pinned(tmp_path):
     payload = {
         "convergence_tolerance": 1e-3,
