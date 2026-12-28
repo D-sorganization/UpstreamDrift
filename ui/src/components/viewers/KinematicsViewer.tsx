@@ -14,6 +14,8 @@ import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { PosePane } from "./PosePane";
 import { DEFAULT_POSE } from "./poseTrail";
 import type { KinematicsDocument } from "./kinematicsDocument";
+import { CameraPanel } from "./camera/CameraPanel";
+import { OrbitReady, type ReplayOrbit } from "./camera/viewpoint";
 import { fitToScene, parseKinematicsDocument } from "./kinematicsDocument";
 
 // Lazy so that three.js stays out of the initial chunk.
@@ -47,23 +49,32 @@ function Scene({ data, frame, position }: View & { position: number }) {
     position: place(points[index]),
     confidence: 1,
   }));
-  return (
+  const [orbit, setOrbit] = useState<ReplayOrbit | null>(null);
+  const scene = (
     <div
       role="img"
       aria-label={position === frame
         ? `3D Skeleton: Frame ${frame + 1} of ${data.frames.length}`
         : `3D Skeleton: Between Frames ${frame + 1} and ${frame + 2}`}
-      className="relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:col-span-2 md:h-96"
+      className="relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:h-96"
     >
       {/* The scene's camera looks at the floor: crop the empty part below it. */}
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
-          <MocapSkeleton3D joints={joints} />
+          <OrbitReady value={setOrbit}>
+            <MocapSkeleton3D joints={joints} />
+          </OrbitReady>
         </Suspense>
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
       </span>
+    </div>
+  );
+  return (
+    <div className="min-w-0 md:col-span-2">
+      {scene}
+      {orbit && <CameraPanel orbit={orbit} clip={data} />}
     </div>
   );
 }
