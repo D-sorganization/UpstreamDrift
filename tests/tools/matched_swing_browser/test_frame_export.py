@@ -84,6 +84,10 @@ def test_refuse_untrustworthy_image_or_output(
 
     def choose(*args: Any, **kwargs: Any) -> tuple[str, str]:
         if reason == "deleted":
+            # Release the Windows file lock without resetting the paused frame.
+            device = movie.device()
+            if device is not None:
+                device.close()
             path.unlink()
         if reason == "same-size":
             animate(tmp_path / "other.gif", "green").stop()
@@ -102,6 +106,9 @@ def test_refuse_untrustworthy_image_or_output(
     ):
         action.click()
         assert show.called
+        if reason == "deleted":
+            assert not path.exists()
+            assert show.call_args.args[1] == "Image not saved"
     if reason == "exists":
         assert dest.read_bytes() == b"keep"
     else:
