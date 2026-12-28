@@ -1,0 +1,79 @@
+{
+  "about": "Z-up world metres. X runs left to right foot, Y to the toes, Z up. The Python and TypeScript stance frames must both give these answers.",
+  "accepted": [
+    {
+      "name": "offset, turned a quarter to the left, uneven ankles",
+      "left": [10.0, 4.8, 0.1],
+      "right": [10.0, 5.2, 0.14],
+      "toes": [
+        [9.8, 4.78, 0.02],
+        [9.82, 5.23, 0.02]
+      ],
+      "head": [9.9, 5.0, 1.75],
+      "width": 0.4,
+      "points": [
+        [9.7, 5.1, 0.92],
+        [10.5, 4.4, 0.12]
+      ],
+      "local": [
+        [0.1, 0.3, 0.8],
+        [-0.6, -0.5, 0.0]
+      ]
+    },
+    {
+      "name": "axes already aligned",
+      "left": [-0.25, 0.0, 0.08],
+      "right": [0.25, 0.0, 0.08],
+      "toes": [
+        [-0.27, 0.2, 0.02],
+        [0.28, 0.19, 0.02]
+      ],
+      "head": [0.0, 0.2, 1.81],
+      "width": 0.5,
+      "points": [[0.1, 0.3, 0.68]],
+      "local": [[0.1, 0.3, 0.6]]
+    }
+  ],
+  "refused": [
+    {
+      "name": "swapped ankles",
+      "left": [0.25, 0.0, 0.08],
+      "right": [-0.25, 0.0, 0.08],
+      "toes": [
+        [-0.27, 0.2, 0.02],
+        [0.28, 0.19, 0.02]
+      ],
+      "head": [0.0, 0.2, 1.81]
+    },
+    {
+      "name": "millimetres",
+      "left": [-250.0, 0.0, 80.0],
+      "right": [250.0, 0.0, 80.0],
+      "toes": [
+        [-270.0, 200.0, 20.0],
+        [280.0, 190.0, 20.0]
+      ],
+      "head": [0.0, 200.0, 1810.0]
+    },
+    {
+      "name": "upside down",
+      "left": [-0.25, 0.0, -0.08],
+      "right": [0.25, 0.0, -0.08],
+      "toes": [
+        [-0.27, -0.2, -0.02],
+        [0.28, -0.19, -0.02]
+      ],
+      "head": [0.0, -0.2, -1.81]
+    },
+    {
+      "name": "ankles on one spot",
+      "left": [0.0, 0.0, 0.08],
+      "right": [0.01, 0.0, 0.08],
+      "toes": [
+        [-0.02, 0.2, 0.02],
+        [0.03, 0.19, 0.02]
+      ],
+      "head": [0.0, 0.2, 1.81]
+    }
+  ]
+}
