@@ -10,6 +10,8 @@ import { KeypointOverlay } from '@/components/visualization/KeypointOverlay';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { apiFetchForm } from '@/api/fetch';
+import { Button } from '@/components/ui/Button';
+import { StillAlignment } from '@/components/video/stillAlignment/StillAlignment';
 import { ToolShell } from '@/components/layout/ToolShell';
 import {
   VideoForceOverlay,
@@ -131,6 +133,7 @@ function findFrameIndex(
  * See issue #1206
  */
 export function VideoAnalyzerPage() {
+  const [aligning, setAligning] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<VideoAnalysisResult | null>(null);
@@ -314,6 +317,13 @@ export function VideoAnalyzerPage() {
           <p className="text-xs text-gray-400">
             Upload and analyze golf swing videos
           </p>
+        </div>
+
+        <div className="px-4 pt-3">
+          <Button className="w-full" variant="secondary" onClick={() => {
+            videoRef.current?.pause();
+            setAligning(true);
+          }}>Align Swing Stills</Button>
         </div>
 
         {/* Upload */}
@@ -653,6 +663,7 @@ export function VideoAnalyzerPage() {
       }}
     >
       {mainContent}
+      {aligning && <StillAlignment onDismiss={() => setAligning(false)} />}
     </ToolShell>
   );
 }
