@@ -1,3 +1,5 @@
+import { AreaPanel } from './AreaPanel';
+
 /** Two local GolfMetrics exports, aligned at a coach-selected recorded event. */
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
@@ -7,13 +9,15 @@ import { ClipPicker } from './ClipPicker';
 import { graph, selectTime } from './tracePlot';
 import { align, compatible, sample, stepTime, type Clip, type Point } from './traceSamples';
 
+import { EventBands } from './bands/EventBands';
 import { PhaseReview } from './phase/PhaseReview';
-
 const INK = ['#54dfd0', '#ffb36b'];
 const fmt = (n: number) => String(Number(n.toPrecision(5)));
 const suffix = (unit: string) => (unit === '1' ? '' : ` ${unit}`);
 const time = (n: number) => `${Number(n.toFixed(2))} ms`;
 const field = 'flex min-w-0 flex-1 flex-col gap-1';
+import { Coordination, type Comparison } from './coordination/Coordination';
+import { PAIRING } from './coordination/model';
 const title = (key: string) =>
   key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 
@@ -23,11 +27,13 @@ function reading(point: Point | null, unit: string) {
 }
 
 function Plot({
+  comparison,
   lines,
   label,
   unit,
   span,
 }: {
+  comparison: Comparison;
   lines: Point[][];
   label: string;
   unit: string;
@@ -160,6 +166,7 @@ function Plot({
           To Event
         </Button>
       </div>
+      <Coordination {...comparison} colors={INK} span={span} cursor={cursor} seek={setCursor} />
       <p className="mt-3 text-xs">
         Drag to inspect. Left and right arrows step along A. Values use the nearest recorded samples.
         Check both time offsets before interpreting a difference.
@@ -168,11 +175,14 @@ function Plot({
   );
 }
 
+import { EventSheet } from './eventSheet/EventSheet';
+
 function Compare({ a, b }: { a: Clip; b: Clip }) {
   const { channels, events } = useMemo(() => compatible(a, b), [a, b]);
   const [event, setEvent] = useState(events.includes('impact') ? 'impact' : events[0]);
   const [channel, setChannel] = useState(channels[0]);
   const [span, setSpan] = useState(500);
+  const [pairing, setPairing] = useState(PAIRING);
   const lines = useMemo(
     () => (event && channel ? align(a, b, event, channel) : null),
     [a, b, event, channel],
@@ -220,12 +230,14 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
           </Select>
         </label>
       </div>
+      <EventBands lines={lines} span={span} unit={unit} colors={INK} />
       <p>
         {definition} · {frame}
       </p>
       <PhaseReview a={a} b={b} channel={channel} events={events} colors={INK} title={title} />
       <Plot
         key={JSON.stringify([event, channel, String(span)])}
+        comparison={{ a, b, event, channel, channels, pairing, setPairing }}
         lines={lines}
         label={label}
         unit={unit}
@@ -234,12 +246,23 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
       <p className="text-xs">
         A · {a.source} ({a.calibration})<br />B · {b.source} ({b.calibration})
       </p>
+      <EventSheet a={a} b={b} anchor={event} channel={channel} events={events} />
       <p className="text-xs">
         {a.world} · {a.convention}. Verify calibration, handedness, club and event definitions.
       </p>
+      <AreaPanel
+        lines={lines}
+        span={span}
+        colors={INK}
+        label={label}
+        unit={unit}
+        event={title(event)}
+      />
     </>
   );
 }
+
+import { ReferenceGroup } from './referenceGroup/ReferenceGroup';
 
 export function TraceReview() {
   const [a, setA] = useState<Clip | null>(null);
@@ -268,6 +291,7 @@ export function TraceReview() {
           />
         </div>
         {a && b && <Compare key={revision} a={a} b={b} />}
+        {b && <ReferenceGroup player={b} />}
         <Button
           variant="secondary"
           onClick={() => {
