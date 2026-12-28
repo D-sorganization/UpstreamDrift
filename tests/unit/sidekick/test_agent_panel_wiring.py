@@ -958,3 +958,56 @@ def test_bad_duplicate_does_not_cancel_valid_call(duplicate) -> None:
 
     assert calls == [valid]
     assert malformed == {}
+
+
+@pytest.mark.unit
+def test_index_less_fragments_assemble_one_panel_call() -> None:
+    """Fragments with no ``index`` key stay in one slot (PR #17780 Bug A2)."""
+    from src.shared.python.ai.gui._panel_stream import (
+        _absorb_tool_call_delta,
+        _assemble_tool_calls,
+    )
+
+    pending: dict[int, dict[str, str]] = {}
+    for entry in (
+        {"id": "t1", "function": {"name": "t", "arguments": ""}},
+        {"function": {"arguments": '{"a":'}},
+        {"id": None, "function": {"name": None, "arguments": "1}"}},
+    ):
+        _absorb_tool_call_delta({"tool_calls": [entry]}, pending)
+    calls, malformed = _assemble_tool_calls([], pending)
+    assert [(c.id, c.name, c.arguments) for c in calls] == [("t1", "t", {"a": 1})]
+    assert malformed == {}
+
+
+@pytest.mark.unit
+def test_index_less_second_panel_call_opens_new_slot() -> None:
+    """A new id on an index-less fragment opens a slot instead of merging."""
+    from src.shared.python.ai.gui._panel_stream import (
+        _absorb_tool_call_delta,
+        _assemble_tool_calls,
+    )
+
+    pending: dict[int, dict[str, str]] = {}
+    for entry in (
+        {"id": "t1", "function": {"name": "t", "arguments": '{"a":1}'}},
+        {"id": "t2", "function": {"name": "t", "arguments": "{}"}},
+    ):
+        _absorb_tool_call_delta({"tool_calls": [entry]}, pending)
+    calls, malformed = _assemble_tool_calls([], pending)
+    assert [(c.id, c.arguments) for c in calls] == [("t1", {"a": 1}), ("t2", {})]
+    assert malformed == {}
+
+
+@pytest.mark.unit
+def test_good_duplicate_after_bad_duplicate_wins() -> None:
+    """A well-formed replay replaces a malformed kept call with the same id."""
+    from src.shared.python.ai.gui._panel_stream import _assemble_tool_calls
+
+    pending = {
+        0: {"id": "X", "name": "t", "arguments": "{"},
+        1: {"id": "X", "name": "t", "arguments": '{"a":1}'},
+    }
+    calls, malformed = _assemble_tool_calls([], pending)
+    assert [(c.id, c.name, c.arguments) for c in calls] == [("X", "t", {"a": 1})]
+    assert malformed == {}

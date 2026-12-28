@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from src.shared.python.core.tool_call_slots import resolve_tool_call_slot
 from src.shared.python.app_state import get_state_logger
 from src.shared.python.core.contracts import precondition
 from src.shared.python.core.error_utils import InvalidRequestError
@@ -1031,29 +1032,7 @@ def _accumulate_tool_call_delta(
         call_id = tc.get("id")
         name = function.get("name")
         arguments = function.get("arguments")
-        raw_idx = tc.get("index", 0)
-        if isinstance(raw_idx, bool) or not isinstance(raw_idx, int) or raw_idx < 0:
-            if not accumulator:
-                idx = 0
-            else:
-                # Index-less fragments of one call append to the most recent
-                # slot; only a new id/name opens a new slot (#17780 review A).
-                last_idx = next(reversed(accumulator))
-                last = accumulator[last_idx]
-                new_identity = (
-                    isinstance(call_id, str)
-                    and call_id
-                    and last.get("id")
-                    and call_id != last.get("id")
-                ) or (
-                    isinstance(name, str)
-                    and name
-                    and last.get("name")
-                    and name != last.get("name")
-                )
-                idx = max(accumulator) + 1 if new_identity else last_idx
-        else:
-            idx = raw_idx
+        idx = resolve_tool_call_slot(tc, accumulator, call_id=call_id, name=name)
         if idx not in accumulator:
             accumulator[idx] = {
                 "id": call_id,

@@ -301,3 +301,21 @@ def test_accumulate_tool_call_delta_null_index_fragments_one_call() -> None:
         },
     )
     assert acc[1] == {"id": "t2", "name": "t", "arguments": "{}"}
+
+
+@pytest.mark.unit
+def test_accumulate_missing_index_key_fragments() -> None:
+    """No ``index`` key at all must not default to slot 0 (PR #17780 Bug A2)."""
+    from src.api.services.chat_service import _accumulate_tool_call_delta
+
+    acc: dict[int, dict[str, Any]] = {}
+    for entry in (
+        {"id": "t1", "function": {"name": "t", "arguments": '{"a":'}},
+        {"function": {"arguments": "1}"}},
+        {"id": "t2", "function": {"name": "t", "arguments": "{}"}},
+    ):
+        _accumulate_tool_call_delta(acc, {"tool_calls": [entry]})
+    assert acc == {
+        0: {"id": "t1", "name": "t", "arguments": '{"a":1}'},
+        1: {"id": "t2", "name": "t", "arguments": "{}"},
+    }
