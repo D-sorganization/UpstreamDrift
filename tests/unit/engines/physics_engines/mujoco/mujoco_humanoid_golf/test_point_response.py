@@ -22,13 +22,15 @@ pytestmark = pytest.mark.unit
 OFFSET = np.array([0.4, 0.1, 0.0])
 
 
-def _chain(extra: str = "", constraint: str = "") -> mj.MjData:
+def _chain(
+    extra: str = "", constraint: str = "", *, arm_axis: str = "0 1 0"
+) -> mj.MjData:
     model = mj.MjModel.from_xml_string(f"""
     <mujoco>
       <worldbody>
         {extra}
         <body name="arm">
-          <joint axis="0 1 0" damping=".2"/>
+          <joint axis="{arm_axis}" damping=".2"/>
           <geom type="sphere" size=".1" mass="2"/>
           <body name="club" pos=".5 0 0">
             <joint name="wrist" axis="0 0 1"/>
@@ -56,6 +58,15 @@ def _site_acceleration(torque: np.ndarray) -> np.ndarray:
     return acc[3:] + model.opt.gravity
 
 
+def _check_columns(columns: np.ndarray, basis: np.ndarray) -> None:
+    step = EPSILON_FINITE_DIFF_JACOBIAN
+    probes = [
+        (_site_acceleration(b * step) - _site_acceleration(-b * step)) / (2 * step)
+        for b in basis.T
+    ]
+    np.testing.assert_allclose(columns, np.column_stack(probes), atol=step)
+
+
 def test_point_response_matches_independent_site_accelerations() -> None:
     data = _chain()
     data.qfrc_applied[:] = 3, 4
@@ -63,12 +74,7 @@ def test_point_response_matches_independent_site_accelerations() -> None:
     state = point_response.PointResponse(data, "club", OFFSET)
     assert state.status == "supported"
     basis = np.array([[1.0, 0.3, 0.0], [0.0, -0.5, 1.0]])
-    step = EPSILON_FINITE_DIFF_JACOBIAN
-    probes = [
-        (_site_acceleration(b * step) - _site_acceleration(-b * step)) / (2 * step)
-        for b in basis.T
-    ]
-    np.testing.assert_allclose(state.columns(basis), np.column_stack(probes), atol=step)
+    _check_columns(state.columns(basis), basis)
     np.testing.assert_allclose(state.drift, _site_acceleration(np.zeros(2)))
     np.testing.assert_allclose(
         state.drift + state.columns(basis)[:, 1], _site_acceleration(basis[:, 1])
@@ -105,6 +111,10 @@ def test_mutated_state_cannot_be_reused(field: str) -> None:
         _ = state.jacobian
     with pytest.raises(RuntimeError, match="stale"):
         _ = state.drift
+    with pytest.raises(RuntimeError, match="stale"):
+        _ = state.position
+    with pytest.raises(RuntimeError, match="stale"):
+        state.linearity_breakdowns(np.eye(2), np.zeros((3, 2)), tolerance=0)
 
 
 @pytest.mark.parametrize(
@@ -188,12 +198,7 @@ def test_shared_authority_and_metrics_at_offset_site() -> None:
         position.assert_called_once()
         jacobian.assert_called_once()
 
-    step = EPSILON_FINITE_DIFF_JACOBIAN
-    probes = [
-        (_site_acceleration(b * step) - _site_acceleration(-b * step)) / (2 * step)
-        for b in basis.T
-    ]
-    np.testing.assert_allclose(result.columns, np.column_stack(probes), atol=step)
+    _check_columns(result.columns, basis)
     np.testing.assert_allclose(result.leverage, result.columns[2])
     torque = np.array([0.5, -0.3])
     np.testing.assert_allclose(
@@ -202,7 +207,8 @@ def test_shared_authority_and_metrics_at_offset_site() -> None:
 
 
 def test_body_origin_agrees_with_legacy_analyzers() -> None:
-    data = _chain()
+    # Excite all three components for a relative comparison, including lateral motion.
+    data = _chain(arm_axis="1 2 3")
     mj.mj_forward(data.model, data)
     iaa = MuJoCoInducedAccelerationAnalyzer(data.model, data)
     metrics = ManipulabilityAnalyzer(data.model, data)
