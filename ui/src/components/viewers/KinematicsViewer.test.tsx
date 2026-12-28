@@ -236,6 +236,31 @@ it("coordinates marker focus, ribbon history, links and grid across both panels"
   expect(screen.getByText(/Focus: Hip/)).toBeVisible();
 });
 
+it.each([
+  ["first joint", ["LASI ", "Head"]],
+  ["second joint", ["Hip", "LASI "]],
+  ["names that differ only by padding", ["Hip", "Hip "]],
+])("draws a clip with a space-padded name: %s", async (_case, names) => {
+  const joints = names.map((name) => ({ name, parent: null }));
+  render(<KinematicsViewer document={{ ...CLIP, joints }} />);
+  await screen.findByTestId("scene");
+  const { focusedMarkers, trails } = sceneProps.mock.lastCall![0];
+  expect(focusedMarkers).toEqual(names);
+  expect(trails.map((trail: { name: string }) => trail.name)).toEqual(names);
+});
+
+it.each([
+  ["Start Marker", ["Hand ", "Head"]],
+  ["End Marker", ["Hip", "Hand "]],
+])("selects a later space-padded joint as %s", async (label, expected) => {
+  const joints = [HIP, HEAD, { name: "Hand ", parent: "Head" }];
+  const frames = CLIP.frames.map((frame) => [...frame, [1, 1, 0]]);
+  render(<KinematicsViewer document={{ ...CLIP, joints, frames }} />);
+  await screen.findByTestId("scene");
+  fireEvent.change(screen.getByRole("combobox", { name: label }), { target: { value: "Hand " } });
+  expect(sceneProps.mock.lastCall![0].focusedMarkers).toEqual(expected);
+});
+
 it("labels estimated poses separately from exact frames and exposes interval duration", async () => {
   await show();
   expect(screen.getByText("10 Hz")).toBeVisible();

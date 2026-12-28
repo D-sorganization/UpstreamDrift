@@ -19,8 +19,8 @@ export const MAX_RIBBON_SAMPLES = 512;
 function requireMarkers(markers: readonly string[], minimum = 2): readonly string[] {
   if (!Array.isArray(markers) || markers.some((name) => typeof name !== "string"))
     throw new TypeError("Markers must be an array of strings");
-  const names = markers.map((name) => name.trim());
-  if (names.length < minimum || names.some((name) => !name) || new Set(names).size !== names.length)
+  const names = [...markers]; // Raw, as parseKinematicsDocument keeps them: trim only to find blanks.
+  if (names.length < minimum || names.some((name) => !name.trim()) || new Set(names).size !== names.length)
     throw new RangeError("At least two distinct, non-blank markers are required");
   return names;
 }

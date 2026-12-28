@@ -40,6 +40,23 @@ describe("createLessonFocus", () => {
     expect(() => createLessonFocus(["Hip", "Hip"])).toThrow(RangeError);
     expect(() => createLessonFocus(["Hip", " "])).toThrow(RangeError);
   });
+
+  it("keeps space-padded names raw, as the document parser does", () => {
+    expect(createLessonFocus(["LASI ", " RASI"])).toMatchObject({
+      markers: ["LASI ", " RASI"],
+      startMarker: "LASI ",
+      endMarker: " RASI",
+    });
+    expect(createLessonFocus(["Hip", "Hip "])).toMatchObject({
+      startMarker: "Hip",
+      endMarker: "Hip ",
+    });
+    const state = createLessonFocus(["Hip", "Head", "Hand "]);
+    expect(setFocusMarker(state, "start", "Hand ").startMarker).toBe("Hand ");
+    expect(setFocusMarker(state, "end", "Hand ").endMarker).toBe("Hand ");
+    expect(() => setFocusMarker(state, "end", "Hand")).toThrow(RangeError);
+    expect(() => createLessonFocus(["Hip ", "Hip "])).toThrow(RangeError);
+  });
 });
 describe("attention, grid and links", () => {
   it("switches attention between endpoints without changing the selection", () => {
