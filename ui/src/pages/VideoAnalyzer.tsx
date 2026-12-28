@@ -17,6 +17,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { PoseTimeline } from '@/components/video/timeline/PoseTimeline';
 import { usePosePlayback, validPoseClock } from '@/components/video/timeline/playback';
 import { apiFetchForm } from '@/api/fetch';
+import { SwingSequence } from '@/components/video/SwingSequence';
 import { ToolShell } from '@/components/layout/ToolShell';
 import {
   VideoForceOverlay,
@@ -606,6 +607,7 @@ function VideoAnalyzer() {
       )}
       primaryActionDisabledReason={primaryDisabledReason}
       leftPanel={leftPanel}
+      bottomPanel={videoUrl ? <SwingSequence key={videoUrl} player={videoRef} /> : undefined}
       rightPanel={rightPanel}
       leftPanelLabel="Controls"
       rightPanelLabel="Analysis Results"
