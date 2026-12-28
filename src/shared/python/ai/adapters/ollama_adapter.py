@@ -519,13 +519,16 @@ class OllamaAdapter(BaseAgentAdapter):
             ]
         )
 
-        # Add current message
-        messages.append(
-            {
-                "role": "user",
-                "content": current_message,
-            }
-        )
+        # Add current message. The tool-continuation pass sends "" because the
+        # tool exchange is already in the context; a blank trailing user turn
+        # would be answered instead of those results (#17529).
+        if current_message and current_message.strip():
+            messages.append(
+                {
+                    "role": "user",
+                    "content": current_message,
+                }
+            )
 
         return messages
 

@@ -1,6 +1,7 @@
 """Tests for the Anthropic adapter."""
 
 import sys
+import types
 from unittest.mock import MagicMock
 
 # Mock anthropic globally so lazy imports bypass the missing package
@@ -370,3 +371,92 @@ def test_stream_error_handling(mock_get_client, adapter) -> None:
     ctx = ConversationContext()
     with pytest.raises(AIProviderError):
         list(adapter.stream_response("hi", ctx, []))
+
+
+def _event(event_type: str, **fields: Any) -> Any:
+    """Stand-in for one raw anthropic ``MessageStreamEvent`` from a capture."""
+    return types.SimpleNamespace(type=event_type, **fields)
+
+
+def _start(index: int, call_id: str, name: str) -> Any:
+    """content_block_start: a tool_use block with whole id and name."""
+    return _event(
+        "content_block_start",
+        index=index,
+        content_block=_event("tool_use", id=call_id, name=name),
+    )
+
+
+def _delta(index: int, part: str) -> Any:
+    """content_block_delta: one input_json_delta fragment."""
+    return _event(
+        "content_block_delta",
+        index=index,
+        delta=_event("input_json_delta", partial_json=part),
+    )
+
+
+def _tool_deltas(adapter: AnthropicAdapter, events: list[Any]) -> list[dict]:
+    """Canonical tool-call envelopes the adapter streamed for a raw capture."""
+    client = MagicMock()
+    client.messages.stream.return_value.__enter__.return_value = events
+    with patch.object(AnthropicAdapter, "_get_client", return_value=client):
+        chunks = list(adapter.stream_response("hi", ConversationContext(), []))
+    return [chunk.tool_call_delta for chunk in chunks if chunk.tool_call_delta]
+
+
+def test_stream_normalizes_tool_use_block_into_canonical_deltas(adapter) -> None:
+    """Issue #17529: a streamed ``tool_use`` block must not be silently dropped.
+
+    The panel loop can only execute what the adapter publishes, so Anthropic tool
+    events have to reach it in the canonical incremental shape.
+    """
+    deltas = _tool_deltas(
+        adapter,
+        [
+            _start(1, "toolu_1", "read_file"),
+            _delta(1, '{"file_p'),
+            _delta(1, 'ath": "n.md"}'),
+        ],
+    )
+    entries = [delta["tool_calls"][0] for delta in deltas]
+
+    assert [entry["index"] for entry in entries] == [1, 1, 1]
+    assert (entries[0]["id"], entries[0]["function"]["name"]) == (
+        "toolu_1",
+        "read_file",
+    )
+    assert "".join(entry["function"]["arguments"] or "" for entry in entries) == (
+        '{"file_path": "n.md"}'
+    )
+
+
+def test_stream_keeps_two_interleaved_tool_blocks_apart(adapter) -> None:
+    """Two concurrent calls stay keyed by their own content-block index."""
+    payloads = _tool_deltas(
+        adapter,
+        [
+            _start(0, "toolu_a", "alpha"),
+            _start(2, "toolu_b", "beta"),
+            _delta(0, '{"x":'),
+            _delta(2, '{"y":'),
+            _delta(0, "1}"),
+            _delta(2, "2}"),
+        ],
+    )
+
+    assembled: dict[int, str] = {}
+    for payload in payloads:
+        entry = payload["tool_calls"][0]
+        fragment = entry["function"]["arguments"] or ""
+        assembled[entry["index"]] = assembled.get(entry["index"], "") + fragment
+
+    assert assembled == {0: '{"x":1}', 2: '{"y":2}'}
+
+
+def test_stream_text_events_produce_no_tool_deltas(adapter) -> None:
+    """A plain text stream still yields zero tool-call fragments."""
+    delta = _event("text_delta", text="hi")
+    events = [_event("content_block_delta", index=0, delta=delta)]
+
+    assert _tool_deltas(adapter, events) == []

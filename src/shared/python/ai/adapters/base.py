@@ -38,6 +38,38 @@ from src.shared.python.ai.types import (
 logger = get_logger(__name__)
 
 
+def tool_call_delta_entry(
+    index: int,
+    call_id: str | None = None,
+    name: str | None = None,
+    arguments: str | None = None,
+) -> dict[str, Any]:
+    """Build one canonical incremental tool-call fragment entry (#17529).
+
+    Adapters that stream a tool call in pieces publish the same envelope,
+    ``{"tool_calls": [<entry>, ...]}``, so the panel keeps one assembler
+    instead of a chunk-buffering loop per provider. Fields that a fragment does
+    not carry stay null: the assembler appends ``arguments`` in arrival order
+    and keeps the first non-empty ``call_id``/``name``.
+
+    Raises:
+        TypeError: ``index`` is not an int, or a text field is not ``str``.
+        ValueError: ``index`` is negative.
+    """
+    if isinstance(index, bool) or not isinstance(index, int):
+        raise TypeError("tool-call fragment index must be an int")
+    if index < 0:
+        raise ValueError("tool-call fragment index must not be negative")
+    for label, value in (("id", call_id), ("name", name), ("arguments", arguments)):
+        if value is not None and not isinstance(value, str):
+            raise TypeError(f"tool-call fragment {label} must be a str or None")
+    return {
+        "index": index,
+        "id": call_id,
+        "function": {"name": name, "arguments": arguments},
+    }
+
+
 @dataclass
 class ToolDeclaration:
     """Declaration of a tool available to the AI.

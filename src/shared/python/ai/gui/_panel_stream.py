@@ -91,6 +91,12 @@ class PanelStreamWorker(StreamWorker):
                         getattr(chunk, "tool_call_delta", None), pending
                     )
                 calls, malformed = _assemble_tool_calls(direct_calls, pending)
+                dropped = sorted(set(malformed) - {call.id for call in calls})
+                if dropped:
+                    self.error.emit(
+                        "Discarded a tool call that never named a tool: "
+                        + ", ".join(dropped)
+                    )
                 if not calls:
                     break
                 self._context.add_assistant_message(
@@ -184,18 +190,35 @@ def _absorb_tool_call_delta(delta: Any, pending: dict[int, dict[str, str]]) -> N
 def _assemble_tool_calls(
     direct_calls: list[ToolCall], pending: dict[int, dict[str, str]]
 ) -> tuple[list[ToolCall], dict[str, str]]:
-    """Merge direct and delta-assembled calls; report malformed arguments."""
-    calls = list(direct_calls)
+    """Merge direct and delta-assembled calls; report malformed arguments.
+
+    A repeated identifier is kept once, whether it arrived whole in two chunks
+    or was replayed by the provider: the invariant of the loop is that an
+    assembled call dispatches at most once (#17529).
+    """
+    calls: list[ToolCall] = []
     malformed: dict[str, str] = {}
-    seen_ids = {call.id for call in calls if call.id}
+    seen_ids: set[str] = set()
+
+    def _keep(call: ToolCall) -> None:
+        if call.id:
+            if call.id in seen_ids:
+                return
+            seen_ids.add(call.id)
+        calls.append(call)
+
+    for call in direct_calls:
+        _keep(call)
     for index in sorted(pending):
         slot = pending[index]
-        if not slot["name"]:
-            continue
         call_id = slot["id"] or f"tc_{index}"
-        if call_id in seen_ids:
+        if not slot["name"]:
+            if slot["id"] or slot["arguments"]:
+                # A stream truncated before the name still carried a call; the
+                # no-silent-drop invariant reports it rather than ending the
+                # turn like a plain short answer (#17529).
+                malformed[call_id] = "stream ended before the tool name arrived"
             continue
-        seen_ids.add(call_id)
         raw_arguments = slot["arguments"].strip()
         if not raw_arguments:
             arguments: dict[str, Any] = {}
@@ -211,7 +234,7 @@ def _assemble_tool_calls(
                 else:
                     malformed[call_id] = "arguments are not a JSON object"
                     arguments = {}
-        calls.append(ToolCall(id=call_id, name=slot["name"], arguments=arguments))
+        _keep(ToolCall(id=call_id, name=slot["name"], arguments=arguments))
     return calls, malformed
 
 

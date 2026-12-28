@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 import types
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -775,3 +775,146 @@ def test_model_file_read_stays_inside_project(qapp, tmp_path, monkeypatch) -> No
         ToolCall("id2", "claude_cli", {"command": "anything"})
     )
     assert shim.success is False
+
+
+def test_replayed_complete_tool_call_dispatches_once(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Issue #17529: one identifier runs one action, never two.
+
+    Some adapters ship the complete tool call on every chunk of a turn, so a
+    replay must not duplicate a side-effecting action.
+    """
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import ToolCall, ToolResult
+
+    call = ToolCall("dup-1", "read_file", {"file_path": "notes.md"})
+
+    class Adapter:
+        def __init__(self) -> None:
+            self.messages: list[str] = []
+
+        def stream_response(self, message, context, tools):
+            self.messages.append(message)
+            if message:
+                yield types.SimpleNamespace(content="", tool_calls=[call])
+                yield types.SimpleNamespace(content="", tool_calls=[call])
+            else:
+                yield types.SimpleNamespace(content="done", tool_calls=[])
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    executed: list[str] = []
+
+    def execute(tool_call):
+        executed.append(tool_call.id)
+        return ToolResult(tool_call.id, True, result="ok")
+
+    adapter = Adapter()
+    emitted: list[str] = []
+    worker = PanelStreamWorker(
+        Mock(wraps=adapter), "read notes", panel._context, [], tool_executor=execute
+    )
+    worker.chunk_received.connect(emitted.append)
+
+    worker.run()
+
+    assert executed == ["dup-1"]
+    assert emitted == ["done"]
+    assert adapter.messages == ["read notes", ""]
+
+
+def test_anthropic_streamed_tool_call_reaches_the_action_service(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The panel loop consumes the real Anthropic chunk shape, not a lookalike.
+
+    A golden ``tool_use`` capture drives the round trip: assemble, dispatch
+    through the action service, record the result under the provider call id,
+    then let the continuation pass produce the final text.
+    """
+    from src.shared.python.ai.adapters.anthropic_adapter import AnthropicAdapter
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+
+    def event(kind: str, **fields: Any) -> Any:
+        return types.SimpleNamespace(type=kind, **fields)
+
+    def json_delta(part: str) -> Any:
+        return event(
+            "content_block_delta",
+            index=0,
+            delta=event("input_json_delta", partial_json=part),
+        )
+
+    block = event("tool_use", id="toolu_1", name="sidekick-action-subtab-focus")
+    tool_turn = [
+        event("content_block_start", index=0, content_block=block),
+        json_delta('{"tab_id": "works'),
+        json_delta('pace"}'),
+    ]
+    reply = event("text_delta", text="Focused the workspace tab.")
+    final_turn = [event("content_block_delta", index=0, delta=reply)]
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    host = _Host()
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
+    )
+    streams = [MagicMock(), MagicMock()]
+    streams[0].__enter__.return_value = tool_turn
+    streams[1].__enter__.return_value = final_turn
+    client = MagicMock()
+    client.messages.stream.side_effect = streams
+    adapter = AnthropicAdapter(api_key="sk-ant", model="claude-3", timeout=30.0)
+    monkeypatch.setattr(adapter, "_get_client", lambda: client)
+
+    emitted: list[str] = []
+    worker = PanelStreamWorker(
+        adapter,
+        "focus workspace",
+        panel._context,
+        panel._build_tool_declarations(),
+        tool_executor=panel._execute_provider_tool_call,
+    )
+    worker.chunk_received.connect(emitted.append)
+
+    worker.run()
+
+    assert host.focused == ["workspace"]
+    assert emitted == ["Focused the workspace tab."]
+    tool_reply = next(m for m in panel._context.messages if m.role == "tool")
+    assert tool_reply.tool_call_id == "toolu_1"
+    assert "workspace" in tool_reply.content
+
+
+def test_unnamed_streamed_tool_call_is_never_silently_dropped(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Issue #17529: a fragment that never names a tool must still be visible.
+
+    A stream truncated before the name carries an id and argument text but no
+    callable tool; dropping it lets the turn end like a normal short answer.
+    """
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk
+
+    fragment = {
+        "tool_calls": [
+            {"index": 0, "id": "half-1", "function": {"arguments": '{"tab":'}}
+        ]
+    }
+
+    class Adapter:
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            yield AgentChunk(content="", tool_call_delta=fragment, index=0)
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    executor, errors = Mock(), []
+    worker = PanelStreamWorker(
+        Mock(wraps=Adapter()), "hi", panel._context, [], tool_executor=executor
+    )
+    worker.error.connect(errors.append)
+
+    worker.run()
+
+    executor.assert_not_called()
+    assert errors and "half-1" in errors[0]
