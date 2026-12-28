@@ -55,6 +55,9 @@ def _extract_joint_trajectory(payload: Any) -> tuple[JointTrajectory, list[str]]
         dropped.append("qdot")
     if any(frame.qddot is not None for frame in traj.frames):
         dropped.append("qddot")
+    for key in ("root_translation", "joint_translations"):
+        if traj.metadata.get(key):
+            dropped.append(key)
     return traj, dropped
 
 

@@ -198,6 +198,62 @@ def test_bvh_sink_refuses_loose_joints_and_translations(tmp_path: Path) -> None:
         write_any(traj, tmp_path / "moved.bvh")
 
 
+def test_bvh_sink_strict_rejects_dropped_bvh_translations(tmp_path: Path) -> None:
+    """BVHAdapter-style translation metadata must not be silently dropped."""
+    cases: list[tuple[dict[str, Any], tuple[str, ...]]] = [
+        (
+            {"root_translation": [[0.0, 1.0, 0.0], [0.1, 1.0, 0.0]]},
+            ("root_translation",),
+        ),
+        (
+            {"joint_translations": {"Spine": [[0.0, 0.1, 0.0]]}},
+            ("joint_translations",),
+        ),
+        (
+            {
+                "root_translation": [[0.0, 1.0, 0.0]],
+                "joint_translations": {"Spine": [[0.0, 0.1, 0.0]]},
+                "translation_units": "cm",
+            },
+            ("root_translation", "joint_translations"),
+        ),
+    ]
+    for idx, (metadata, expected) in enumerate(cases):
+        traj = _make_bvh_trajectory()
+        traj.metadata = dict(metadata)
+        out = tmp_path / f"translations_{idx}.bvh"
+        with pytest.raises(LossyConversionError):
+            write_any(traj, out, allow_lossy=False)
+        assert not out.exists()
+
+        res = write_any(traj, out, allow_lossy=True)
+        assert res.lossy is True
+        assert res.dropped_fields == expected
+        assert out.exists()
+
+
+def test_bvh_sink_strict_rejects_translations_via_motion_trajectory(
+    tmp_path: Path,
+) -> None:
+    traj = _make_bvh_trajectory()
+    traj.metadata = {"root_translation": [[0.0, 1.0, 0.0]]}
+    motion = MotionTrajectory(
+        id="motion-translations", skeleton=traj.skeleton, trajectory=traj
+    )
+    out = tmp_path / "motion_translations.bvh"
+    with pytest.raises(LossyConversionError):
+        write_any(motion, out, allow_lossy=False)
+    assert not out.exists()
+
+
+def test_bvh_sink_ignores_empty_translation_metadata(tmp_path: Path) -> None:
+    traj = _make_bvh_trajectory()
+    traj.metadata = {"root_translation": [], "joint_translations": {}}
+    res = write_any(traj, tmp_path / "empty_translations.bvh", allow_lossy=False)
+    assert res.lossy is False
+    assert res.dropped_fields == ()
+
+
 def test_bvh_sink_reports_lost_timing_limits_and_context(tmp_path: Path) -> None:
     traj = _make_bvh_trajectory()
     traj.frames[1].timestamp = 0.02
