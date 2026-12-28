@@ -1063,7 +1063,9 @@ class AIAssistantPanel(QWidget):
                 return ToolResult(
                     tool_call_id=tool_call.id, success=False, error=str(exc)
                 )
-            if not result.ok and result.metadata.get("requires_confirmation") is True:
+            if not result.ok and self.confirmations.is_unconfirmed_refusal(
+                action_id, arguments, service, result
+            ):
                 gated = self.confirmations.gate(action_id, arguments, service)
                 if gated is not None:
                     self.action_confirmation_requested.emit(*gated)

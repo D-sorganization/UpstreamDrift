@@ -1038,3 +1038,90 @@ def test_ledger_requires_a_callable_dispatch() -> None:
     for bad in (None, 3, "dispatch"):
         with pytest.raises(TypeError):
             ActionConfirmationLedger(bad)  # type: ignore[arg-type]
+
+
+class _ClassifierService:
+    """Minimal service double for ``is_unconfirmed_refusal`` verdicts."""
+
+    def __init__(self, descriptor: Any, policy: Any = None) -> None:
+        self._descriptor = descriptor
+        self._policy = policy
+
+    def list_actions(self) -> tuple[Any, ...]:
+        return (self._descriptor,)
+
+
+def _classifier_ledger() -> Any:
+    from src.shared.python.ai.gui._panel_confirmations import ActionConfirmationLedger
+
+    return ActionConfirmationLedger(lambda _aid, _params: None)  # type: ignore[arg-type]
+
+
+def test_classifier_parks_only_when_confirmation_is_the_sole_refusal() -> None:
+    """Policy probe: confirmed allowed + unconfirmed denied parks; a
+    policy that also denies the confirmed call (allowlist) does not."""
+    from src.shared.python.sidekick.agent.action_contracts import (
+        ActionDescriptor,
+        ActionResult,
+    )
+
+    descriptor = ActionDescriptor(
+        action_id="host.simulation.run",
+        summary="run",
+        params_schema={
+            "type": "object",
+            "properties": {"timestep": {"type": "number"}},
+        },
+        side_effects="destructive",
+    )
+    refusal = ActionResult(ok=False, error="forbidden by policy: ...")
+
+    class _Policy:
+        def __init__(self, confirmed_allowed: bool) -> None:
+            self._confirmed_allowed = confirmed_allowed
+
+        def decide(self, _desc: Any, params: Any) -> Any:
+            allowed = self._confirmed_allowed and params.get("_confirmed") is True
+            return types.SimpleNamespace(allowed=allowed)
+
+    ledger = _classifier_ledger()
+    allowlisted = _ClassifierService(descriptor, _Policy(confirmed_allowed=True))
+    assert ledger.is_unconfirmed_refusal(
+        "host.simulation.run", {}, allowlisted, refusal
+    )
+    denied = _ClassifierService(descriptor, _Policy(confirmed_allowed=False))
+    assert not ledger.is_unconfirmed_refusal("host.simulation.run", {}, denied, refusal)
+    # Schema-invalid params never park, even with an allowing policy probe.
+    assert not ledger.is_unconfirmed_refusal(
+        "host.simulation.run", {"timestep": "abc"}, allowlisted, refusal
+    )
+
+
+def test_classifier_without_policy_matches_only_pinned_handler_refusals() -> None:
+    """No policy: only the pinned handlers' confirmation refusals park."""
+    from src.shared.python.sidekick.agent.action_contracts import (
+        ActionDescriptor,
+        ActionResult,
+    )
+
+    descriptor = ActionDescriptor(
+        action_id="host.simulation.run",
+        summary="run",
+        params_schema={"type": "object", "properties": {}},
+        side_effects="destructive",
+    )
+    service = _ClassifierService(descriptor)
+    ledger = _classifier_ledger()
+    pinned = ActionResult(
+        ok=False,
+        error="'host.simulation.run' requires confirmation; pass _confirmed=True",
+    )
+    assert ledger.is_unconfirmed_refusal("host.simulation.run", {}, service, pinned)
+    other = ActionResult(
+        ok=False, error="no host port registered; host actions unavailable"
+    )
+    assert not ledger.is_unconfirmed_refusal("host.simulation.run", {}, service, other)
+    ok_result = ActionResult(ok=True, value=1)
+    assert not ledger.is_unconfirmed_refusal(
+        "host.simulation.run", {}, service, ok_result
+    )

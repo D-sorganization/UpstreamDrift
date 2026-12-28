@@ -205,7 +205,6 @@ class HostAdapter:
                 error=(
                     f"{action_id!r} requires confirmation; pass {_CONFIRMED_KEY}=True"
                 ),
-                metadata={"requires_confirmation": True},
             )
         # Strip the confirmation flag before forwarding to the host.
         forwarded = {k: v for k, v in params.items() if k != _CONFIRMED_KEY}

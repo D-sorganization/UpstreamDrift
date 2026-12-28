@@ -209,13 +209,8 @@ class SidekickActionService:
         if self._policy is not None and not dry_run:
             decision = self._policy.decide(descriptor, params)  # type: ignore[attr-defined]
             if not decision.allowed:
-                metadata: dict[str, Any] = {}
-                if getattr(decision, "requires_confirmation", False) is True:
-                    metadata["requires_confirmation"] = True
                 result = ActionResult(
-                    ok=False,
-                    error=f"forbidden by policy: {decision.reason}",
-                    metadata=metadata,
+                    ok=False, error=f"forbidden by policy: {decision.reason}"
                 )
                 self._record(action_id, params, descriptor, result, dry_run)
                 return result

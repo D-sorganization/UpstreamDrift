@@ -21,6 +21,9 @@ from typing import TYPE_CHECKING, Any
 
 from src.shared.python.ai.types import ToolResult
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.shared.python.sidekick.agent.action_service import (
+    _validate_against_schema,  # noqa: SLF001 - the service's one schema helper
+)
 from src.shared.python.sidekick.agent.chat_surface import (
     ActionChipModel,
     ActionChipState,
@@ -40,6 +43,8 @@ _DESTRUCTIVE = "destructive"
 # Upper bound on parked chips: a provider repeatedly requesting gated
 # actions must not grow the ledger (and its tokens) without limit.
 MAX_PENDING_CONFIRMATIONS = 32
+
+_CONFIRMED_KEY = "_confirmed"
 
 __all__ = ["MAX_PENDING_CONFIRMATIONS", "ActionConfirmationLedger"]
 
@@ -68,6 +73,53 @@ class ActionConfirmationLedger:
         self._pending.clear()
 
     # --- provider path -------------------------------------------------
+    def is_unconfirmed_refusal(
+        self,
+        action_id: str,
+        params: Mapping[str, Any],
+        service: Any,
+        result: Any,
+    ) -> bool:
+        """Return True when ``result`` refused the call solely because the
+        user has not confirmed it yet.
+
+        The canonical structured signal lives in Tools
+        (``result.metadata["requires_confirmation"]``); mirrored child
+        copies in this repo must not be edited to add it, so until a pin
+        carries it this UD-side classifier reconstructs the same verdict
+        from the service's own pieces: the descriptor must be destructive,
+        the params must pass the service's schema helper, and the service's
+        policy (when it carries one) must deny the unconfirmed call while
+        allowing the confirmed one. Without a policy the refusal came from
+        a handler, and only the pinned handlers' exact confirmation
+        refusals qualify -- every other handler error stays a real error.
+        """
+        if getattr(result, "ok", True):
+            return False
+        metadata = getattr(result, "metadata", None) or {}
+        if metadata.get("requires_confirmation") is True:
+            return True
+        descriptor = self._descriptor(action_id, service)
+        if (
+            descriptor is None
+            or getattr(descriptor, "side_effects", None) != _DESTRUCTIVE
+        ):
+            return False
+        if _validate_against_schema(dict(params), descriptor.params_schema) is not None:
+            return False
+        policy = getattr(service, "_policy", None)
+        decide = getattr(policy, "decide", None)
+        if callable(decide):
+            confirmed = decide(descriptor, {**params, _CONFIRMED_KEY: True})
+            unconfirmed = decide(descriptor, dict(params))
+            return bool(getattr(confirmed, "allowed", False)) and not bool(
+                getattr(unconfirmed, "allowed", True)
+            )
+        error = getattr(result, "error", None) or ""
+        return error.startswith(f"{action_id!r} requires confirmation") or error == (
+            "canonical.run requires _confirmed=True after user approval"
+        )
+
     def gate(
         self,
         action_id: str,
