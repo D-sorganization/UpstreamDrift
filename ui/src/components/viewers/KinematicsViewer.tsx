@@ -6,6 +6,7 @@
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { useFrameReview } from "./useFrameReview";
+import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
 import { scenePoints } from "./playback";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
@@ -242,6 +243,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
         <p className="w-28 text-right tabular-nums">{status}</p>
       </div>
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
     </section>
   );
 }
