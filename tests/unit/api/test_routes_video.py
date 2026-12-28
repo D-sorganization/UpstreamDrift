@@ -179,3 +179,84 @@ def test_analyze_video_async_rejects_unsupported_extension(client: TestClient) -
 
     assert response.status_code == 400
     assert "extension" in response.json()["detail"]
+
+
+@pytest.fixture
+def analyze_preview(client, monkeypatch):
+    """Use a fake detector, preserving the actual upload and response path."""
+    from types import SimpleNamespace
+
+    from src.api.routes import video
+
+    def analyze(n, query=""):
+        # Skip a block of missed detections, but keep the true acquisition times.
+        poses = [
+            SimpleNamespace(
+                timestamp=(i + (35 if i >= 10 else 0)) / 240,
+                confidence=0.8,
+                joint_angles={"hip": float(i)},
+                raw_keypoints={"wrist": [i, 22]},
+            )
+            for i in range(n)
+        ]
+        result = SimpleNamespace(
+            total_frames=n + 35,
+            valid_frames=n,
+            average_confidence=0.8,
+            quality_metrics={},
+            pose_results=poses,
+        )
+        pipeline = SimpleNamespace(process_video=lambda path: result)
+        monkeypatch.setattr(
+            video,
+            "_load_video_pipeline_classes",
+            lambda: (lambda config: pipeline, dict),
+        )
+        return client.post(
+            "/analyze/video" + query,
+            files={"file": ("swing.mp4", _MP4_FTYP_BYTES, "video/mp4")},
+        )
+
+    return analyze
+
+
+@pytest.mark.unit
+def test_preview_spreads_original_detections_across_swing(analyze_preview):
+    response = analyze_preview(298, "?pose_preview=spread")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["valid_frames"] == 298
+    assert data["total_frames"] == 333
+    rows = data["pose_data"]
+    assert len(rows) == 100
+    for i, row in enumerate(rows):
+        source = i * 3
+        expected = {
+            "timestamp": (source + (35 if source >= 10 else 0)) / 240,
+            "confidence": 0.8,
+            "joint_angles": {"hip": float(source)},
+            "keypoints": {"wrist": [source, 22]},
+        }
+        assert {key: row[key] for key in expected} == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("n", [0, 1, 12, 100, 101, 251, 721])
+def test_spread_includes_both_ends_without_duplicates(analyze_preview, n):
+    data = analyze_preview(n, "?pose_preview=spread").json()
+    indices = [p["joint_angles"]["hip"] for p in data["pose_data"]]
+    assert len(indices) == min(n, 100)
+    assert indices == sorted(set(indices))
+    if n:
+        assert indices[0] == 0 and indices[-1] == n - 1
+
+
+@pytest.mark.unit
+def test_default_pose_preview_retains_first_hundred(analyze_preview):
+    rows = analyze_preview(251).json()["pose_data"]
+    assert [p["joint_angles"]["hip"] for p in rows] == list(range(100))
+
+
+@pytest.mark.unit
+def test_unknown_preview_mode_rejected(analyze_preview):
+    assert analyze_preview(4, "?pose_preview=upsample").status_code == 422

@@ -1,13 +1,14 @@
 /** Scientific values and conversions are supplied by the shared Python service. */
+import { PlotLayoutPanel } from './plotLayout/PlotLayoutPanel';
+import { axisText, chartDomain, validLimits, type Layout, type Plot } from './plotLayout/layout';
 import { SessionMap } from './sessionMap/SessionMap';
 import { TraceReview } from './traceReview/TraceReview';
 import { useRef, useState } from 'react';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiFetch } from '@/api/fetch';
 
-interface Channel { values: (number | null)[]; unit: string; definition: string; frame: string }
-interface Result {
-  times: number[]; channels: Record<string, Channel>; source: string;
+interface Result extends Plot {
+  times: number[]; source: string;
   unavailable: Record<string, string>; events?: Record<string, number>;
   summaries?: Record<string, number>;
 }
@@ -23,27 +24,37 @@ function download(content: string, filename: string, type: string) {
 export function BiomechanicsExplorer() {
   const [raw, setRaw] = useState<unknown>(null);
   const [result, setResult] = useState<Result | null>(null);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [colors, setColors] = useState<Record<string, string>>({});
+  const [layout, apply] = useState<Layout>({
+    selected: [], colors: {}, axes: [], min: '', max: '', showEvents: true,
+  });
+  const { selected, colors, min, max, showEvents } = layout;
   const [unit, setUnit] = useState('deg');
-  const [min, setMin] = useState('');
-  const [max, setMax] = useState('');
-  const [showEvents, setShowEvents] = useState(true);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const plots = useRef<HTMLDivElement>(null);
-  const validRange = (min === '' || Number.isFinite(Number(min))) &&
-    (max === '' || Number.isFinite(Number(max))) &&
-    (min === '' || max === '' || Number(min) < Number(max));
+  const validRange = validLimits(layout);
 
   async function display(value: unknown, angleUnit = unit, preserveSelection = false) {
     const prepared = await apiFetch<Result>('/api/biomechanics/display', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ result: value, angle_unit: angleUnit }),
     });
-    setRaw(value); setResult(prepared);
-    if (!preserveSelection) setSelected(Object.keys(prepared.channels).slice(0, 4));
+    const names = Object.keys(prepared.channels);
+    const available = new Set(Object.values(prepared.channels).map((c) => c.unit));
+    const keep = preserveSelection && selected.every((name) => names.includes(name));
+    // Commit the display unit and its data together. Never reuse degree bounds in radians.
+    setUnit(angleUnit);
+    setRaw(value);
+    setResult(prepared);
+    apply({
+      selected: keep ? selected : names.slice(0, 4),
+      colors: Object.fromEntries(names.map((name, index) => [
+        name, (keep && colors[name]) || COLORS[index % COLORS.length],
+      ])),
+      min: '', max: '', showEvents,
+      axes: keep ? layout.axes.filter((a) => available.has(a.unit)) : [],
+    });
   }
   async function run(operation: () => Promise<void>) {
     setBusy(true); setError('');
@@ -51,7 +62,7 @@ export function BiomechanicsExplorer() {
     catch (e) { setError(e instanceof Error ? e.message : 'Unable to Load Biomechanics'); }
     finally { setBusy(false); }
   }
-  const units = [...new Set(selected.map((key) => result?.channels[key]?.unit).filter(Boolean))];
+  const units = [...new Set(selected.map((key) => result?.channels[key]?.unit).filter((u): u is string => Boolean(u)))];
   const rows = result?.times.map((time, index) => ({
     time, ...Object.fromEntries(selected.map((key) => [key, result.channels[key].values[index]])),
   })) ?? [];
@@ -60,9 +71,9 @@ export function BiomechanicsExplorer() {
     <h3 className="font-semibold">Biomechanics Explorer</h3>
     <TraceReview />
     <SessionMap />
-    <p className="text-sm text-gray-400">Compare joint conventions, segment motion, golf metrics and centers of mass. Missing samples remain gaps. Each unit has its own plot.</p>
+    <p className="text-sm text-token-muted">Compare joint conventions, segment motion, golf metrics and centers of mass. Missing samples remain gaps. Each unit has its own plot.</p>
     <div className="flex flex-wrap gap-3">
-      <label>Import Model Binding<input aria-label="Import Model Binding JSON" type="file" accept=".json,application/json" disabled={busy} onChange={(event) => {
+      <label className="min-w-0 max-w-full">Import Model Binding<input className="max-w-full" aria-label="Import Model Binding JSON" type="file" accept=".json,application/json" disabled={busy} onChange={(event) => {
         const file = event.target.files?.[0];
         if (file) void run(async () => {
           const binding = JSON.parse(await file.text());
@@ -71,7 +82,7 @@ export function BiomechanicsExplorer() {
         });
       }} /></label>
       <button disabled={busy} onClick={() => void run(async () => display(await apiFetch('/api/biomechanics/results')))}>Load Recorded Biomechanics</button>
-      <label>Import Trajectory or Result JSON<input aria-label="Import Biomechanics JSON" type="file" accept=".json,application/json" disabled={busy} onChange={(event) => {
+      <label className="min-w-0 max-w-full">Import Trajectory or Result JSON<input className="max-w-full" aria-label="Import Biomechanics JSON" type="file" accept=".json,application/json" disabled={busy} onChange={(event) => {
         const file = event.target.files?.[0];
         if (file) void run(async () => {
           const payload = JSON.parse(await file.text());
@@ -82,8 +93,9 @@ export function BiomechanicsExplorer() {
         });
       }} /></label>
       <label>Angle Units<select aria-label="Angle Units" value={unit} disabled={busy} onChange={(event) => {
-        const next = event.target.value; setUnit(next);
+        const next = event.target.value;
         if (raw) void run(() => display(raw, next, true));
+        else setUnit(next);
       }}><option value="deg">Degrees</option><option value="rad">Radians</option></select></label>
     </div>
     {busy && <p role="status">Loading Biomechanics…</p>}
@@ -96,24 +108,25 @@ export function BiomechanicsExplorer() {
         {Object.entries(result.channels).map(([key, channel]) => <p key={key}>{key}: {channel.definition} · Frame: {channel.frame} · Unit: {channel.unit}</p>)}
         {Object.entries(result.summaries ?? {}).map(([key, value]) => <p key={key}>{key}: {value} (Canonical Units)</p>)}
       </details>
-      <fieldset className="max-h-48 overflow-auto"><legend>Channels</legend>
+      <fieldset disabled={busy} className="max-h-48 overflow-auto"><legend>Channels</legend>
         {Object.entries(result.channels).map(([key, channel], index) => <div key={key} className="flex gap-2">
-          <label><input aria-label={`Select ${key}`} type="checkbox" checked={selected.includes(key)} onChange={(event) => setSelected(event.target.checked ? [...selected, key] : selected.filter((name) => name !== key))} /> {key} ({channel.unit})</label>
-          <input aria-label={`Color for ${key}`} type="color" value={colors[key] ?? COLORS[index % COLORS.length]} onChange={(event) => setColors({ ...colors, [key]: event.target.value })} />
+          <label><input aria-label={`Select ${key}`} type="checkbox" checked={selected.includes(key)} onChange={(event) => apply({ ...layout, selected: event.target.checked ? [...selected, key] : selected.filter((name) => name !== key) })} /> {key} ({channel.unit})</label>
+          <input aria-label={`Color for ${key}`} type="color" value={colors[key] ?? COLORS[index % COLORS.length]} onChange={(event) => apply({ ...layout, colors: { ...colors, [key]: event.target.value } })} />
         </div>)}
       </fieldset>
       <div className="flex flex-wrap gap-3">
-        <label>Y Minimum<input aria-label="Y Minimum" type="number" value={min} onChange={(event) => setMin(event.target.value)} placeholder="Auto" /></label>
-        <label>Y Maximum<input aria-label="Y Maximum" type="number" value={max} onChange={(event) => setMax(event.target.value)} placeholder="Auto" /></label>
-        <label><input type="checkbox" checked={showEvents} onChange={(event) => setShowEvents(event.target.checked)} /> Show Events</label>
+        <label>Y Minimum<input aria-label="Y Minimum" disabled={busy} type="number" value={min} onChange={(event) => apply({ ...layout, min: event.target.value })} placeholder="Auto" /></label>
+        <label>Y Maximum<input aria-label="Y Maximum" disabled={busy} type="number" value={max} onChange={(event) => apply({ ...layout, max: event.target.value })} placeholder="Auto" /></label>
+        <label><input type="checkbox" disabled={busy} checked={showEvents} onChange={(event) => apply({ ...layout, showEvents: event.target.checked })} /> Show Events</label>
       </div>
       {!validRange && <p role="alert">Y Minimum Must Be Less Than Y Maximum.</p>}
+      <PlotLayoutPanel plot={result} layout={layout} apply={(next) => apply({ ...next, colors: { ...colors, ...next.colors } })} busy={busy} run={run} />
       <div ref={plots}>{units.map((axisUnit) => <div key={axisUnit} className="h-80" aria-label={`Biomechanics Plot (${axisUnit})`}>
-        <ResponsiveContainer width="100%" height="100%"><LineChart data={rows} margin={{ bottom: 25, left: 20, right: 20 }}>
+        <ResponsiveContainer width="100%" height="100%"><LineChart data={rows} margin={{ bottom: 8, left: 6, right: 22 }}>
           <CartesianGrid stroke="#64748b" strokeDasharray="3 3" />
-          <XAxis dataKey="time" type="number" domain={['dataMin', 'dataMax']} label={{ value: 'Time (s)', position: 'insideBottom', offset: -15 }} />
-          <YAxis label={{ value: axisUnit, angle: -90, position: 'insideLeft' }} domain={validRange ? [min === '' ? 'auto' : Number(min), max === '' ? 'auto' : Number(max)] : ['auto', 'auto']} allowDataOverflow />
-          <Tooltip /><Legend />
+          <XAxis dataKey="time" type="number" height={42} tick={{ fontSize: 11 }} tickFormatter={axisText} domain={['dataMin', 'dataMax']} label={{ value: 'Time (s)', position: 'insideBottom', offset: 0 }} />
+          <YAxis width={80} tick={{ fontSize: 11 }} tickFormatter={axisText} label={{ value: axisUnit, angle: -90, position: 'insideLeft' }} domain={chartDomain(layout, axisUnit, result)} allowDataOverflow />
+          <Tooltip /><Legend verticalAlign="top" wrapperStyle={{ paddingBottom: 10, fontSize: 12 }} />
           {selected.filter((key) => result.channels[key].unit === axisUnit).map((key) => <Line key={key} dataKey={key} name={key} type="linear" connectNulls={false} dot={false} isAnimationActive={false} stroke={colors[key] ?? COLORS[Object.keys(result.channels).indexOf(key) % COLORS.length]} />)}
           {showEvents && Object.entries(result.events ?? {}).map(([name, time]) => <ReferenceLine key={name} x={time} label={name} strokeDasharray="4 4" />)}
         </LineChart></ResponsiveContainer>
