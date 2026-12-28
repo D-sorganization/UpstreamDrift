@@ -218,6 +218,43 @@ it("plays a quarter-speed estimate while retaining recorded joint values", async
   expectFrame(1, 1000);
 });
 
+it("keeps segment arcs optional and draws estimates without changing the table", async () => {
+  const clip = { ...CLIP, frames: [[ORIGIN, [1, 0, 0]], [ORIGIN, [0, 1, 0]]] };
+  const view = render(<KinematicsViewer document={clip} />);
+  await screen.findByTestId("scene");
+  vi.useFakeTimers();
+  expect(screen.queryByLabelText("Segment Arcs")).toBeNull();
+  toggle("Smooth Motion");
+  toggle("Segment Arcs");
+  press("Play");
+  act(() => vi.advanceTimersByTime(52));
+  const [base, head] = drawn.mock.lastCall![0];
+  expect(head.position[1]).toBeGreaterThan(0.5);
+  expect(Math.hypot(...head.position.map((n: number, i: number) => n - base.position[i]))).toBeCloseTo(0.95, 9);
+  expect(row("Head 1.000 0.000 0.000")).toBeVisible();
+  press("Pause");
+  expect(screen.getByRole("img", { name: "3D Skeleton: Frame 1 of 2" })).toBeVisible();
+  view.rerender(<KinematicsViewer document={CLIP} />);
+  toggle("Smooth Motion");
+  expect(screen.getByLabelText("Segment Arcs")).not.toBeChecked();
+  const loose = { ...CLIP, joints: [HIP, { ...HEAD, parent: null }] };
+  view.rerender(<KinematicsViewer document={loose} />);
+  toggle("Smooth Motion"); // Markers without links have no segment to turn.
+  expect(screen.queryByLabelText("Segment Arcs")).toBeNull();
+});
+
+it("counts the links it had to draw straight", async () => {
+  const frames = [[ORIGIN, [1, 0, 0]], [ORIGIN, [-1, 0, 0]]];
+  render(<KinematicsViewer document={{ ...CLIP, frames }} />);
+  await screen.findByTestId("scene");
+  vi.useFakeTimers();
+  toggle("Smooth Motion");
+  toggle("Segment Arcs");
+  press("Play");
+  act(() => vi.advanceTimersByTime(52));
+  expect(screen.getByText(/Linear Fallback on 1 Link$/)).toBeVisible();
+});
+
 it("keeps valid inclusive bounds and discards them on clip replacement", async () => {
   const { rerender } = await show();
   slide(2);

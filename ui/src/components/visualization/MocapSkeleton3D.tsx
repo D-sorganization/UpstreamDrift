@@ -15,6 +15,7 @@
 import { scene, type Edge, type Focus } from '@/components/markers/scene';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Grid, Line } from '@react-three/drei';
+import { useReplayOrbit } from '@/components/viewers/camera/viewpoint';
 
 /**
  * Joint data consumed by the 3D skeleton. Structurally identical to
@@ -99,11 +100,13 @@ export function MocapSkeleton3D({ joints, edges, fit }: MocapSkeleton3DProps) {
       <Canvas
         camera={{ position: eye, fov: 50, near: r / 100, far: 1000 * r }}
         className="bg-gray-900 w-full h-full"
+        frameloop={useReplayOrbit() ? 'demand' : 'always'}
       >
         <ambientLight intensity={0.6} />
         <directionalLight position={[5, 5, 5]} intensity={0.8} />
 
         <OrbitControls
+          ref={useReplayOrbit()}
           enableDamping
           dampingFactor={0.05}
           target={fit?.center ?? [0, 0, 0]}
