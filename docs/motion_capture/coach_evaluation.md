@@ -84,13 +84,12 @@ example("player", 200, 7)
   in the iron. Ask which estimate the player would put on a handout
   and how they would describe the uncertainty. The two trials use
   different clubs and cannot establish an equipment effect.
-- **3D playback**. Start with the combined playback draft in the review
-  map. Open the 30-frame TRC example supplied with the repository.
-  Choose +Y and save the complete span as a local review file. Use
-  that file as a reference against itself before trying another player.
-  Add a marker connection and mark a frame on the P1–P10 sheet.
-  Removing the line should leave the mark and speed readings in place.
-  Use the individual branches to isolate a difference.
+- **3D playback**. Use the local TRC span branch to open the 30-frame
+  example supplied with the repository. Choose +Y and save the complete
+  span. Use the same file as a reference against itself before trying
+  another player. On the marker link branch add and remove a connection.
+  On the P1–P10 branch mark one frame and check its sample index after
+  export. Evaluate each change separately.
 - **Follow the wrist**. Choose the linked ribbon draft to use the
   combined viewer with marker styling. Pick the shoulder and wrist on
   the same arm. Pause, **Save A** and **Focus Second Marker**. Check the
@@ -123,11 +122,30 @@ example("player", 200, 7)
   pin the same position as a still. Add a cue at that player time.
   Reopen the cue and check the shown frame against the pinned still.
   If the camera pans, ask which part of the path could be camera motion.
+- **Two stills or one sequence**. On the still alignment branch, open
+  the same clip twice. Pin the same instant in both views. Align two
+  fixed marks, then check a third. Repeat three times to estimate the
+  effect of mark placement. On the exposures branch, open a stationary
+  camera recording at 800 ms with five pictures 40 ms apart. Verify the
+  earliest request is at 640 ms. Check each still before interpreting
+  the composite. At 30 frames per second, try 5 ms spacing and look for
+  duplicate pictures.
+- **Change the reference**. Open Session Map with the same set of
+  attempts against two different references. Read the middle column.
+  Check the sign, units and supported count for each. Try zero timing
+  tolerance and inspect the missing cells away from the event. Ask the
+  player which statements depend on the reference or timing tolerance.
+- **Test the recording rate**. In the club rotation report, compare
+  the halfway time over a 75 ms window at native resolution and a lower
+  common rate. Try every possible starting sample. If the sign reverses,
+  keep the range and show the original traces before discussing timing.
 - **A matching result**. Open the receipt comparison. Check the actual
   input and marker definitions before interpreting errors. The reported
   candidate identifier can describe a model or bundle. The capture label
   can be a club type. Neither establishes that the two runs processed the
-  same recording.
+  same recording. Both runs must name a model profile. With either
+  profile missing, verify the comparison hides paired fit readings and
+  differences. Look up each receipt individually.
 - **A reference cohort**. Use the event distribution with one import per
   golfer. Use five synthetic readings of 1 through 5 for the first golfer, one
   reading of 9 for a second and readings of 13 and 17 for a third. Their
@@ -272,6 +290,24 @@ its own branch, then test the interactions used in a real lesson. Review
 the marker documentation split before combining the optical chapters.
 The tablet details fix matters at widths from 1024 through 1279 pixels.
 
+### Check Dependencies Before Review
+
+The closed [playback bundle #17718](https://github.com/D-sorganization/UpstreamDrift/pull/17718)
+provides historical context. Review the individual playback changes.
+The closed [original receipt comparison #17722](https://github.com/D-sorganization/UpstreamDrift/pull/17722)
+allowed differences with missing profiles. Use #17781 for that exercise.
+
+These draft branches depend on work outside the main branch. Check their
+current bases and the complete diff before testing or integrating.
+
+- #17755 targets #17718 and serves as a demonstration of the archived
+  bundle. #17757 targets #17714 for saved cameras.
+- #17762 targets #17742 for the optical examples.
+- #17771 targets #17712. #17774 targets #17771. #17779 targets #17774.
+  Test this sequence from the event distribution through paired changes,
+  endpoint shifts and printing.
+- #17776 targets #17764 for the mobile test fixture.
+
 ### Set up the Workspace
 
 | Task | Pull requests |
@@ -326,10 +362,9 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 | Check the underlying model | [native preload tests #17698](https://github.com/D-sorganization/UpstreamDrift/pull/17698), [historical grip replay #17704](https://github.com/D-sorganization/UpstreamDrift/pull/17704) |
 | Exercise the training dialog | [active modal regression #17706](https://github.com/D-sorganization/UpstreamDrift/pull/17706) |
 | Inspect recorded motion | [marker speed and travel #17726](https://github.com/D-sorganization/UpstreamDrift/pull/17726), [reusable marker links #17728](https://github.com/D-sorganization/UpstreamDrift/pull/17728) |
-| Review a 3D lesson in one build | [combined playback #17718](https://github.com/D-sorganization/UpstreamDrift/pull/17718) |
 | Control framing and motion | [two cameras #17714](https://github.com/D-sorganization/UpstreamDrift/pull/17714), [rotating segments #17716](https://github.com/D-sorganization/UpstreamDrift/pull/17716) |
 | Save a marked sequence | [P1–P10 sheet #17720](https://github.com/D-sorganization/UpstreamDrift/pull/17720) |
-| Check an export or a fit | [local TRC spans #17724](https://github.com/D-sorganization/UpstreamDrift/pull/17724), [compare matching receipts #17722](https://github.com/D-sorganization/UpstreamDrift/pull/17722) |
+| Check an export or a fit | [local TRC spans #17724](https://github.com/D-sorganization/UpstreamDrift/pull/17724), [compare matching receipts #17781](https://github.com/D-sorganization/UpstreamDrift/pull/17781) |
 | Weight each reference golfer equally | [event distribution #17712](https://github.com/D-sorganization/UpstreamDrift/pull/17712) |
 | Navigate by signed time | [pin a time ruler #17734](https://github.com/D-sorganization/UpstreamDrift/pull/17734) |
 | Compare three points | [three-marker angle #17738](https://github.com/D-sorganization/UpstreamDrift/pull/17738) |
@@ -341,3 +376,7 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 | Check time above an event threshold | [event bands #17746](https://github.com/D-sorganization/UpstreamDrift/pull/17746) |
 | Print an event comparison | [recorded event sheet #17730](https://github.com/D-sorganization/UpstreamDrift/pull/17730) |
 | Keep the host appearance | [launcher style isolation #17736](https://github.com/D-sorganization/UpstreamDrift/pull/17736) |
+| Compare individual frames | [align swing stills #17794](https://github.com/D-sorganization/UpstreamDrift/pull/17794), [swing exposures #17797](https://github.com/D-sorganization/UpstreamDrift/pull/17797) |
+| Compare a practice set | [session map #17796](https://github.com/D-sorganization/UpstreamDrift/pull/17796) |
+| Check timing at a common rate | [club rotation sampling #17786](https://github.com/D-sorganization/UpstreamDrift/pull/17786) |
+| Check interchange and rendering | [C3D axes and units #17787](https://github.com/D-sorganization/UpstreamDrift/pull/17787), [active plotting tests #17790](https://github.com/D-sorganization/UpstreamDrift/pull/17790), [grip model fragments #17791](https://github.com/D-sorganization/UpstreamDrift/pull/17791) |
