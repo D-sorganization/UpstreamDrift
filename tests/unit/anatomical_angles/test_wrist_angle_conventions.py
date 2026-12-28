@@ -1,4 +1,4 @@
-"""TDD tests for HackMotion and AMM 3D wrist-angle conventions (#17834)."""
+"""TDD tests for Wrist-IMU Sidecar and AMM 3D wrist-angle conventions (#17834)."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def _ro(off: float = 0.0) -> swr.SwingWristReadout:
     ("key", "signs", "tokens"),
     [
         ("isb", (1.0, 1.0, 1.0), ("Flexion", "Ulnar", "Pronation")),
-        ("hackmotion", (-1.0, -1.0, 1.0), ("Extension", "Radial", "CCW")),
+        ("wrist_imu_sidecar", (-1.0, -1.0, 1.0), ("Extension", "Radial", "CCW")),
         ("amm", (-1.0, 1.0, 1.0), ("Extension", "Ulnar", "Pronation")),
     ],
 )
@@ -61,7 +61,7 @@ def test_conversion_sign_flips_rates_address_zeroing_and_round_trip() -> None:
         u,
         p,
         source="isb",
-        target="hackmotion",
+        target="wrist_imu_sidecar",
         zero_reference="address",
         flexion_rate_deg_s=rf,
         ulnar_rate_deg_s=ru,
@@ -81,7 +81,7 @@ def test_conversion_sign_flips_rates_address_zeroing_and_round_trip() -> None:
         hm["flexion_deg"],
         hm["ulnar_deg"],
         hm["pronation_deg"],
-        source="hackmotion",
+        source="wrist_imu_sidecar",
         target="amm",
         flexion_rate_deg_s=hm["flexion_rate_deg_s"],
         ulnar_rate_deg_s=hm["ulnar_rate_deg_s"],
@@ -108,7 +108,9 @@ def test_conversion_sign_flips_rates_address_zeroing_and_round_trip() -> None:
         assert np.allclose(back[k], exp)
 
     ro = _ro()
-    hm_ro = swr.convert_swing_wrist_readout(ro, "hackmotion", zero_reference="address")
+    hm_ro = swr.convert_swing_wrist_readout(
+        ro, "wrist_imu_sidecar", zero_reference="address"
+    )
     assert hm_ro.lead.flexion_deg[0] == pytest.approx(0.0)
     assert hm_ro.lead.flexion_rate_deg_s is not None
     restored = swr.convert_swing_wrist_readout(hm_ro, "isb", zero_reference="neutral")
@@ -144,11 +146,11 @@ def test_conversion_rejects_invalid_inputs() -> None:
 def test_conversion_request_object_and_legacy_kwargs_agree() -> None:
     f, u, p = (np.array([10.0, 20.0]), np.array([-8.0, 12.0]), np.array([5.0, -10.0]))
     req = swr.WristConversionRequest(
-        source="isb", target="hackmotion", zero_reference="address"
+        source="isb", target="wrist_imu_sidecar", zero_reference="address"
     )
     via_req = swr.convert_wrist_angles(f, u, p, req)
     via_kwargs = swr.convert_wrist_angles(
-        f, u, p, source="isb", target="hackmotion", zero_reference="address"
+        f, u, p, source="isb", target="wrist_imu_sidecar", zero_reference="address"
     )
     for key in ("flexion_deg", "ulnar_deg", "pronation_deg"):
         assert np.allclose(via_req[key], via_kwargs[key])
@@ -158,7 +160,7 @@ def test_conversion_request_object_and_legacy_kwargs_agree() -> None:
         swr.convert_wrist_angles(f, u, p, bogus=True)  # type: ignore[call-arg]
     with pytest.raises((TypeError, ValueError)):
         swr.WristConversionRequest(
-            source="isb", target="hackmotion", address_frame=True
+            source="isb", target="wrist_imu_sidecar", address_frame=True
         )  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="rates"):
         swr.WristConversionRequest(
@@ -168,9 +170,13 @@ def test_conversion_request_object_and_legacy_kwargs_agree() -> None:
         )
 
 
-def test_hackmotion_plot_comparison_and_synchronized_export(tmp_path: Path) -> None:
+def test_wrist_imu_sidecar_plot_comparison_and_synchronized_export(
+    tmp_path: Path,
+) -> None:
     p1, p2 = _ro(0.0), _ro(5.0)
-    cfg = plot_mod.PlotSettings(convention="hackmotion", zero_reference="address")
+    cfg = plot_mod.PlotSettings(
+        convention="wrist_imu_sidecar", zero_reference="address"
+    )
     fig = plot_mod.build_readout_figure(p1, plot_settings=cfg)
     try:
         assert "Extension (Cup)" in fig.axes[0].get_ylabel()

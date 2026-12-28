@@ -35,7 +35,7 @@ class WristAngleConvention(str, Enum):
     """Supported wrist and forearm sign/label conventions (#17834)."""
 
     ISB = "isb"
-    HACKMOTION = "hackmotion"
+    WRIST_IMU_SIDECAR = "wrist_imu_sidecar"
     AMM = "amm"
 
 
@@ -117,9 +117,9 @@ WRIST_CONVENTION_PRESETS: dict[WristAngleConvention, WristConventionPreset] = {
         "#1f77b4",
         "#d62728",
     ),
-    _C.HACKMOTION: _mk(
-        _C.HACKMOTION,
-        "HackMotion",
+    _C.WRIST_IMU_SIDECAR: _mk(
+        _C.WRIST_IMU_SIDECAR,
+        "Wrist-IMU Sidecar",
         (
             (_EXT, "Extension (Cup)", "Flexion (Bow)", -1.0),
             (_DEV, "Radial (Cock)", "Ulnar (Uncock)", -1.0),
