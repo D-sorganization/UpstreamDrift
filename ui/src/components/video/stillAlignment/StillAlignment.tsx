@@ -105,6 +105,7 @@ export function StillAlignment({ onDismiss }: { onDismiss: () => void }) {
       ref={dialog}
       aria-label="Align Swing Stills"
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         dismiss();
       }}

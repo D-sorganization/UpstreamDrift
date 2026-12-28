@@ -118,6 +118,18 @@ it('withdraws the result when an anchor is reused as the check', () => {
   expect(screen.getByRole('alert')).toHaveTextContent(/different/);
 });
 
+it('survives a file-picker cancel but dismisses on a dialog cancel', () => {
+  const onDismiss = vi.fn();
+  const { container } = render(<StillAlignment onDismiss={onDismiss} />);
+  const input = screen.getByLabelText('Video A');
+  fireEvent(input, new Event('cancel', { bubbles: true }));
+  expect(onDismiss).not.toHaveBeenCalled();
+  const dialog = container.querySelector('dialog');
+  expect(dialog).not.toBeNull();
+  fireEvent(dialog as HTMLElement, new Event('cancel', { bubbles: true }));
+  expect(onDismiss).toHaveBeenCalledTimes(1);
+});
+
 it('does not claim a still while a seek is pending', () => {
   render(<StillAlignment onDismiss={vi.fn()} />);
   const video = clip('A');
