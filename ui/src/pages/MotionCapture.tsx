@@ -22,6 +22,7 @@ import { hasClubTriangles } from '@/api/gripRelative';
 import { GripControl } from '@/components/analysis/gripRelative/GripControl';
 import { Button } from '@/components/ui/Button';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
+import { TrcPanel } from '@/components/viewers/trc/TrcPanel';
 import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
 import { extractSkeletonJoints, frameHasDepth } from '@/utils/skeletonJoints';
 
@@ -543,6 +544,8 @@ export function MotionCapturePage() {
           </label>
           <p className="text-xs text-(--sidekick-color-text-muted)">Kinematics JSON (kinematics-3d/1) stays on this device.</p>
           {readError && <p role="alert" className="text-red-300">{readError}</p>}
+          <TrcPanel disabled={reading || !!activeSession || loading || playback?.status === 'playing'}
+            open={(document) => setClip({ document })} />
         </div>
 
         {/* Capture Source Selector */}
