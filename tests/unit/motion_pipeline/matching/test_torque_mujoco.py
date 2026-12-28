@@ -294,10 +294,15 @@ def _sine_reference(rig: SkeletonRig, frames: int, amplitude: float) -> JointTra
 
 
 @pytest.mark.unit
-def test_mujoco_torque_tracks_a_one_second_multi_joint_motion() -> None:
-    """An ordinary swing-length motion must not fail through open-loop drift."""
+@pytest.mark.parametrize("offset_scale", [1.0, 100.0])
+def test_mujoco_torque_tracks_a_one_second_multi_joint_motion(
+    offset_scale: float,
+) -> None:
+    """Track both ordinary and long chains, including large raw BVH offsets."""
     pytest.importorskip("mujoco")
     rig = _arm_rig()
+    for joint in rig.joints.values():
+        joint.tpose_offset = [offset_scale * value for value in joint.tpose_offset]
     result = MuJoCoTorqueMatchingSolver().match(_sine_reference(rig, 101, 0.5), rig)
     assert result.success is True, result.message
     assert result.fit_metrics is not None

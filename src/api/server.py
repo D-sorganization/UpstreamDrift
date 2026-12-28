@@ -23,7 +23,6 @@ import os
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from typing import Any
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request, Response
@@ -56,6 +55,7 @@ from .route_registry import register_routes, ws_compatible_auth_dependency
 from .services.analysis_service import AnalysisService
 from .services.chat_service import ChatService
 from .services.simulation_service import SimulationService
+from .services.video_runtime import require_video_backend
 from .task_manager import TaskManager
 from .utils.tracing import RequestTracer
 from .versioning import (
@@ -73,39 +73,6 @@ logger = get_logger(__name__)
 # API version constant
 API_VERSION = "v1"
 API_PREFIX = f"/api/{API_VERSION}"
-
-
-def _init_video_pipeline() -> Any:
-    """Initialize the video pose pipeline, returning None on failure.
-
-    Extracted from startup_event for SRP and testability.
-    """
-    try:
-        from src.shared.python.gui_pkg.video_pose_pipeline import (
-            VideoPosePipeline,
-            VideoProcessingConfig,
-        )
-
-        video_config = VideoProcessingConfig(
-            estimator_type="mediapipe",
-            min_confidence=0.5,
-            enable_temporal_smoothing=True,
-        )
-        return VideoPosePipeline(video_config)
-    except ImportError as e:
-        logger.info("MediaPipe not installed, video features disabled: %s", e)
-    except AttributeError as e:
-        logger.warning(
-            "MediaPipe installed but incompatible, video features disabled: %s",
-            e,
-        )
-    except OSError as e:
-        logger.warning(
-            "Video pipeline failed to initialize (camera/device issue): %s", e
-        )
-    except RuntimeError as e:
-        logger.warning("Video pipeline runtime initialization failed: %s", e)
-    return None
 
 
 # Background task storage with TTL cleanup and concurrency limits
@@ -202,9 +169,8 @@ async def lifespan(fastapi_app: FastAPI) -> AsyncGenerator[None, None]:
         fastapi_app.state.api_started_at = time.time()
         fastapi_app.state.static_files_mounted = False
 
-        # Initialize video pipeline with default config
-        video_pipeline = _init_video_pipeline()
-        fastapi_app.state.video_pipeline = video_pipeline
+        # Configured detectors belong to individual uploads, never the server.
+        fastapi_app.state.video_backend_probe = require_video_backend
 
         # Initialize chat service wired to app state (issues #5470, #7453):
         # the provider fills the shared ChatAppContext schema from this
