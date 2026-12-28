@@ -20,6 +20,7 @@ import { useState, useCallback, useRef, useEffect } from 'react';
 import { PoseTimeline } from '@/components/video/timeline/PoseTimeline';
 import { usePosePlayback, validPoseClock } from '@/components/video/timeline/playback';
 import { apiFetchForm } from '@/api/fetch';
+import { StillAlignment } from '@/components/video/stillAlignment/StillAlignment';
 import { SwingSequence } from '@/components/video/SwingSequence';
 import { ToolShell } from '@/components/layout/ToolShell';
 import { AngleInspector } from '@/components/video/angle/AngleInspector';
@@ -142,6 +143,7 @@ export function VideoAnalyzerPage() {
 }
 
 function VideoAnalyzer() {
+  const [aligning, setAligning] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [videoUrl, chooseVideo] = useLocalVideo();
   const [reviewing, setReviewing] = useState(false);
@@ -268,6 +270,13 @@ function VideoAnalyzer() {
           <p className="text-xs text-gray-400">
             Upload and analyze golf swing videos
           </p>
+        </div>
+
+        <div className="px-4 pt-3">
+          <Button className="w-full" variant="secondary" onClick={() => {
+            videoRef.current?.pause();
+            setAligning(true);
+          }}>Align Swing Stills</Button>
         </div>
 
         {/* Upload */}
@@ -653,6 +662,7 @@ function VideoAnalyzer() {
         <PoseTimeline poses={analysis.pose_data} valid={analysis.valid_frames} clock={clock} />
       )}
       {mainContent}
+      {aligning && <StillAlignment onDismiss={() => setAligning(false)} />}
       {reviewing && videoUrl && (
         <VideoReviewDialog primary={videoUrl} close={() => setReviewing(false)} />
       )}
