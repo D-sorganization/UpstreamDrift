@@ -50,6 +50,17 @@ class PlotSpec:
             raise ValueError(f"kind must be one of {PLOT_KINDS}, got {self.kind!r}")
 
 
+def builder_plot_spec(quantity_id: str) -> PlotSpec:
+    """Define the native ID and display fields once for building and review."""
+    kind = "sequence_timeline" if quantity_id == "kinematic_sequence" else "time_series"
+    return PlotSpec(
+        plot_id=f"{quantity_id}_plot",
+        title=quantity_id.replace("_", " ").title(),
+        quantity_id=quantity_id,
+        kind=kind,
+    )
+
+
 def make_registry(specs: Iterable[PlotSpec]) -> Mapping[str, PlotSpec]:
     """Build a read-only, insertion-ordered registry keyed by ``plot_id``.
 

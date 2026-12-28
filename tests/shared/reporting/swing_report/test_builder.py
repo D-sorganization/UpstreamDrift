@@ -342,3 +342,41 @@ def test_builder_output_always_validates(
     for q in report.quantities:
         for s in q.series:
             assert all(v is None or math.isfinite(v) for v in s.values)
+
+
+def test_enabled_builder_ids_round_trip_without_growing_the_full_registry() -> None:
+    from src.shared.python.reporting.swing_report.plots import PLOT_REGISTRY
+    from src.shared.python.reporting.swing_report.view_model import (
+        MODE_CUSTOM,
+        ReportViewModel,
+    )
+
+    values = _speed((11.0, 12.0, 13.0))
+    engines = [
+        _result(
+            engine,
+            clubhead_speed=values,
+            clubhead_position=_speed((1.1, 1.2, 1.3), "m"),
+            kinematic_sequence=_speed((0.2, 0.3, 0.4), "s"),
+        )
+        for engine in ("drake", "mujoco")
+    ]
+    report = _build(engines)
+    model = ReportViewModel(report)
+    full = model.select()
+    assert {p.plot_id for p in full.report.plots} | set(full.unresolved) == set(
+        PLOT_REGISTRY
+    )
+    model.set_mode(MODE_CUSTOM)
+    original = model.selected_ids
+    assert set(original) == {f"{qid}_plot" for qid in ADVERTISED}
+    model.set_custom_selection(reversed(original))
+    selection = model.select()
+    assert tuple(p.plot_id for p in selection.report.plots) == original
+    assert selection.report.quantities == report.quantities
+    assert not selection.unresolved
+    assert {p.kind for p in selection.report.plots} == {
+        "time_series",
+        "sequence_timeline",
+    }
+    assert not set(original).intersection(PLOT_REGISTRY)

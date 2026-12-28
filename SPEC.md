@@ -2258,6 +2258,7 @@ Engine tier metadata is declared in each in-scope engine package with
 | F18 | Source-backed strokes gained                | ✅     | Canonical Python and FastAPI contracts score complete course-state transitions against a versioned, hash-verified expected-strokes source; provenance, backing values, exclusions, uncertainty, and identity trust remain explicit, while outcome proxies cannot claim SG.                                                     |
 | F19 | Immutable launch-monitor dataset jobs       | ✅     | Authenticated, aggregate-only FastAPI jobs bind an administrator-authorized private authority to exact repository/commit/manifest/content/count identity; fixed allowlisted operations, disclosure floors, bounded pages, structured unavailable states, and deterministic worker shutdown prevent inline row or path leakage. |
 | F20 | Player covariation and population synthesis | ✅     | A versioned evidence-bearing contract separates pooled, within-player, between-player, and per-player associations; fixed/random Fisher-z synthesis reports heterogeneity, exclusions, unavailable states, explicit units, trusted player identity, vendor/model provenance, and source-linked backing rows.                   |
+| F21 | Measured prediction loop | 🔄 | Headless what-if predictions for a declared equipment change, each with a receipt, uncertainty intervals and scoped claims; a pre-registered scorecard scores them against held-out measured outcomes and two baselines (`src/shared/python/prediction_validation/`, ADR-0065, epic #17175). The software rung is verified on a manufactured plant; no physical validation exists |
 
 ### API / Interface Contract
 
@@ -2743,6 +2744,11 @@ blocks Python package publication on the built-wheel smoke matrix.
 - Ground-model execution is not yet available from the clean UpstreamDrift
   release: the headless consumer gateway exists, but exact Tools pins and
   FastAPI/PyQt/React surfaces await the protected Tools ground merge (#4276).
+- Measured prediction loop (F21): every prediction claim is `experimental`. The
+  pre-registration is an unsigned draft, the open-data rung has no club tracking,
+  and the shaft bench record and the paired shaft study are deferred validation
+  (DV-17186, DV-17187). Predictions on the grip-driven shaft plant are blocked
+  while audit finding UD-L-19 is open (#17175).
 
 ## 12. Change Log
 
