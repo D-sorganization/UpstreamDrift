@@ -3304,6 +3304,7 @@
     "tests/unit/motion_pipeline/sources/test_trc_adapter.py": 1.07,
     "tests/unit/motion_pipeline/test_bench_rust_finite_diff.py": 0.09,
     "tests/unit/motion_pipeline/test_contracts.py": 0.27,
+    "tests/unit/motion_pipeline/test_csv_json_sinks_17412.py": 1.54,
     "tests/unit/motion_pipeline/test_model_bridge.py": 0.57,
     "tests/unit/motion_pipeline/test_motion_pipeline_retirement.py": 1.23,
     "tests/unit/motion_pipeline/test_orchestrator_skeleton_contract.py": 0.28,
