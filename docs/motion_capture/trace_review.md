@@ -40,7 +40,8 @@ comparison itself.
   the slider focused, the left and right arrows step by reference samples.
   **To Event** restores zero.
 - Compare the times beneath the readings. When sample rates differ,
-  the nearest readings may be several milliseconds apart. B − A uses
+  the nearest readings may be several milliseconds apart. Halfway between
+  two samples, the cursor uses the earlier one, even at a gap. B − A uses
   the original measurements. Missing values break the line and suppress
   the difference. The viewer never extends the first or last sample.
 - Every channel needs a value per timestamp. Include explicit nulls for

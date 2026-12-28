@@ -605,7 +605,6 @@
     "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/gui/tabs/visualization_tab_scalar_overlays_mixin.py|Function <id> missing docstring|4",
     "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/interactive_manipulation.py|Function <id> missing docstring|7",
     "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/interface_power.py|Function <id> missing docstring|2",
-    "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/ke_globe_scene.py|Function <id> missing docstring|3",
     "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/randomization_mixin.py|Function <id> missing docstring|12",
     "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/segment_kinetic_energy_provider.py|Function <id> missing docstring|2",
     "src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/sim_angmom_mixin.py|Function <id> missing docstring|2",
