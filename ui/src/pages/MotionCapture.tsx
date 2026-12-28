@@ -17,14 +17,28 @@ import {
   useMemo,
   useRef,
 } from 'react';
+import { MarkerStage } from '@/components/markers/MarkerStage';
+import { project, type Edge, type Focus } from '@/components/markers/scene';
 import { apiFetch, apiFetchForm } from '@/api/fetch';
+import { hasClubTriangles } from '@/api/gripRelative';
+import { GripControl } from '@/components/analysis/gripRelative/GripControl';
 import { Button } from '@/components/ui/Button';
+import { RecordedControls } from '@/components/recording/RecordedControls';
+import { useRecording } from '@/components/recording/useRecording';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
+import { TrcPanel } from '@/components/viewers/trc/TrcPanel';
 import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
+import { OpticalCompare } from '@/components/analysis/optical/OpticalCompare';
 import { extractSkeletonJoints, frameHasDepth } from '@/utils/skeletonJoints';
 
 // Lazy so three.js stays out of this route's chunk until the 3D view is
 // actually rendered (issue #8406; same code-splitting rationale as #7433).
+const CoordinationLab = lazy(() =>
+  import('@/components/analysis/coordination/CoordinationLab').then((module) => ({
+    default: module.CoordinationLab,
+  })),
+);
+
 const KinematicsViewer = lazy(() =>
   import('@/components/viewers/KinematicsViewer').then((module) => ({
     default: module.KinematicsViewer,
@@ -114,25 +128,19 @@ export type SkeletonViewMode = '2d' | '3d';
  * SkeletonRenderer - 2D SVG skeleton visualization.
  */
 function SkeletonRenderer({
-  joints,
+  joints, edges, fit, labels,
   width,
   height,
 }: {
-  joints: JointData[];
+  joints: (JointData & { color?: string })[];
+  edges: Edge[];
+  fit: Focus | null;
+  labels: boolean;
   width: number;
   height: number;
 }) {
-  // Build a lookup from name to joint
-  const jointMap = useMemo(() => {
-    const map = new Map<string, JointData>();
-    for (const j of joints) {
-      map.set(j.name, j);
-    }
-    return map;
-  }, [joints]);
-
-  // Scale positions to SVG coordinates
-  const scale = (pos: number[], idx: number) => {
+  const scale = (position: number[], idx: number) => {
+    const pos = project(position, fit);
     if (idx === 0) return (pos[0] + 1) * (width / 2); // X: [-1,1] -> [0,width]
     return (1 - pos[1]) * (height / 2); // Y: [-1,1] -> [height,0] (flip)
   };
@@ -170,28 +178,19 @@ function SkeletonRenderer({
         );
       })}
 
-      {/* Bones (lines between parent-child joints) */}
-      {joints.map((joint) => {
-        if (!joint.parent) return null;
-        const parent = jointMap.get(joint.parent);
-        if (!parent) return null;
-
-        const confidence = Math.min(joint.confidence, parent.confidence);
-        const opacity = 0.3 + confidence * 0.7;
-
-        return (
-          <line
-            key={`bone-${joint.name}`}
-            x1={scale(parent.position, 0)}
-            y1={scale(parent.position, 1)}
-            x2={scale(joint.position, 0)}
-            y2={scale(joint.position, 1)}
-            stroke={`rgba(59, 130, 246, ${opacity})`}
-            strokeWidth={2}
-            strokeLinecap="round"
-          />
-        );
-      })}
+      {edges.map(({start, end, color, confidence}, i) => (
+        <line
+          key={i}
+          x1={scale(start, 0)}
+          y1={scale(start, 1)}
+          x2={scale(end, 0)}
+          y2={scale(end, 1)}
+          stroke={color}
+          opacity={0.3 + confidence * 0.7}
+          strokeWidth={2.5}
+          strokeLinecap="round"
+        />
+      ))}
 
       {/* Joints (circles) */}
       {joints.map((joint) => {
@@ -206,14 +205,16 @@ function SkeletonRenderer({
               cx={x}
               cy={y}
               r={r}
-              fill={`rgba(96, 165, 250, ${opacity})`}
+              fill={joint.color}
+              fillOpacity={opacity}
               stroke="white"
               strokeWidth={0.5}
             />
             {/* Label (only for key joints) */}
-            {joint.confidence > 0.8 && (
+            {labels && joint.confidence > 0.8 && (
               <text
-                x={x + r + 2}
+                x={x > width * 0.75 ? x - r - 2 : x + r + 2}
+                textAnchor={x > width * 0.75 ? 'end' : 'start'}
                 y={y + 3}
                 fill="rgba(156, 163, 175, 0.7)"
                 fontSize={8}
@@ -245,8 +246,9 @@ export function MotionCapturePage() {
   const [joints, setJoints] = useState<JointData[]>([]);
   const [recordings, setRecordings] = useState<RecordingInfo[]>([]);
   const [activeSession, setActiveSession] = useState<CaptureSession | null>(null);
-  const [selectedRecording, setSelectedRecording] = useState<string | null>(null);
-  const [playback, setPlayback] = useState<PlaybackState | null>(null);
+  const session = useRecording();
+  const { choose, view: playback } = session;
+  const selectedRecording = session.recording?.name;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [uploadResult, setUploadResult] = useState<C3DUploadResult | null>(null);
@@ -266,7 +268,9 @@ export function MotionCapturePage() {
     () => extractSkeletonJoints(livePoseMessage),
     [livePoseMessage],
   );
-  const displayJoints = liveJoints ?? joints;
+  const displayJoints = selectedRecording
+    ? playback.frame?.joints ?? []
+    : liveJoints ?? joints;
 
   const viewMode: SkeletonViewMode =
     viewModeOverride ?? (frameHasDepth(displayJoints) ? '3d' : '2d');
@@ -358,6 +362,7 @@ export function MotionCapturePage() {
           }),
         },
       );
+      choose(null);
       setActiveSession(data);
     } catch (err) {
       setError(
@@ -366,7 +371,7 @@ export function MotionCapturePage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedSource]);
+  }, [selectedSource, choose]);
 
   // Stop capture session
   const handleStopCapture = useCallback(async () => {
@@ -391,52 +396,6 @@ export function MotionCapturePage() {
     }
   }, [activeSession, fetchRecordings]);
 
-  // Playback control
-  const handlePlayback = useCallback(
-    async (action: string, seekFrame?: number) => {
-      if (!selectedRecording) return;
-      setLoading(true);
-      setError(null);
-
-      try {
-        const data = await apiFetch<PlaybackState>(
-          '/api/tools/motion-capture/playback',
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              recording_name: selectedRecording,
-              action,
-              seek_frame: seekFrame ?? null,
-            }),
-          },
-        );
-        setPlayback(data);
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : 'Playback control failed',
-        );
-      } finally {
-        setLoading(false);
-      }
-    },
-    [selectedRecording],
-  );
-
-  // Fetch a single frame of an uploaded/recorded clip into the visualizer
-  const loadFrame = useCallback(
-    async (recordingName: string, frameIndex: number) => {
-      try {
-        const frame = await apiFetch<SkeletonFrame>(
-          `/api/tools/motion-capture/frame/${encodeURIComponent(recordingName)}/${frameIndex}`,
-        );
-        setJoints(frame.joints);
-      } catch {
-        // API may not be available
-      }
-    },
-    [],
-  );
-
   // C3D upload: multipart POST, then select the new recording (issue #7454)
   const handleC3DUpload = useCallback(
     async (file: File) => {
@@ -450,10 +409,12 @@ export function MotionCapturePage() {
           formData,
         );
         setUploadResult(result);
-        setSelectedRecording(result.recording_name);
-        setPlayback(null);
+        choose({
+          name: result.recording_name, source_type: 'c3d', total_frames: result.total_frames,
+          frame_rate: result.frame_rate, duration_seconds: result.duration_seconds,
+          joint_names: result.marker_names,
+        });
         await fetchRecordings();
-        await loadFrame(result.recording_name, 0);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'C3D upload failed');
       } finally {
@@ -461,25 +422,13 @@ export function MotionCapturePage() {
         if (fileInputRef.current) fileInputRef.current.value = '';
       }
     },
-    [fetchRecordings, loadFrame],
+    [fetchRecordings, choose],
   );
 
-  // Simple playback loop: advance frames at the recording's rate while
-  // status is "playing", rendering each frame through the visualizer.
-  useEffect(() => {
-    if (!playback || playback.status !== 'playing' || !selectedRecording) {
-      return;
-    }
-    const rec = recordings.find((r) => r.name === selectedRecording);
-    const fps = Math.min(Math.max(rec?.frame_rate ?? 30, 1), 30);
-    let frame = playback.current_frame;
-    const timer = window.setInterval(() => {
-      frame = playback.total_frames > 0 ? (frame + 1) % playback.total_frames : 0;
-      loadFrame(selectedRecording, frame);
-    }, 1000 / fps);
-    return () => window.clearInterval(timer);
-  }, [playback, selectedRecording, recordings, loadFrame]);
+  // A pending play command can still start the clock behind local review.
+  const playbackBusy = playback.waiting || playback.status === 'playing';
 
+  const [reviewTurns, setReviewTurns] = useState(false);
   const [clip, setClip] = useState<{ document: unknown } | null>(null);
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState('');
@@ -497,6 +446,22 @@ export function MotionCapturePage() {
     } finally {
       setReading(false);
     }
+  }
+
+  if (reviewTurns) {
+    return (
+      <main className="h-screen overflow-auto bg-canvas p-3 text-token-text sm:p-6">
+        <div className="mx-auto max-w-6xl space-y-4">
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="heading-page">Downswing coordination</h1>
+            <Button variant="secondary" onClick={() => setReviewTurns(false)}>Return to Capture</Button>
+          </header>
+          <Suspense fallback="Loading coordination review…">
+            <CoordinationLab />
+          </Suspense>
+        </div>
+      </main>
+    );
   }
 
   if (clip) {
@@ -532,7 +497,7 @@ export function MotionCapturePage() {
             Review Local 3D Clip
             <input type="file" accept=".json,application/json"
               className="mt-2 block min-h-11 w-full text-xs file:min-h-11 file:rounded file:bg-(--sidekick-color-selection) file:px-3 file:text-(--sidekick-color-selection-text)"
-              disabled={reading || !!activeSession || loading || playback?.status === 'playing'}
+              disabled={reading || !!activeSession || loading || playbackBusy}
               onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = '';
@@ -540,7 +505,13 @@ export function MotionCapturePage() {
               }} />
           </label>
           <p className="text-xs text-(--sidekick-color-text-muted)">Kinematics JSON (kinematics-3d/1) stays on this device.</p>
+          <Button variant="secondary"
+            disabled={reading || !!activeSession || loading || playback?.status === 'playing'}
+            disabledReason="Finish loading, recording or playback first"
+            onClick={() => setReviewTurns(true)}>Review downswing turns</Button>
           {readError && <p role="alert" className="text-red-300">{readError}</p>}
+          <TrcPanel disabled={reading || !!activeSession || loading || playback?.status === 'playing'}
+            open={(document) => setClip({ document })} />
         </div>
 
         {/* Capture Source Selector */}
@@ -553,7 +524,7 @@ export function MotionCapturePage() {
             <button
               key={source.id}
               data-testid={`source-${source.id}`}
-              onClick={() => setSelectedSource(source.type)}
+              onClick={() => { choose(null); setSelectedSource(source.type); }}
               disabled={!source.available}
               className={`w-full text-left p-2.5 rounded transition-colors ${
                 selectedSource === source.type
@@ -751,11 +722,7 @@ export function MotionCapturePage() {
           {recordings.map((rec) => (
             <button
               key={rec.name}
-              onClick={() => {
-                setSelectedRecording(rec.name);
-                setPlayback(null);
-                loadFrame(rec.name, 0);
-              }}
+              onClick={() => choose(rec)}
               className={`w-full text-left p-2 rounded mb-1 transition-colors ${
                 selectedRecording === rec.name
                   ? 'bg-blue-900/40 ring-1 ring-blue-500/50'
@@ -772,58 +739,7 @@ export function MotionCapturePage() {
           ))}
         </div>
 
-        {/* Playback Controls */}
-        {selectedRecording && (
-          <div className="p-4 space-y-2">
-            <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
-              Playback
-            </h3>
-
-            <div className="flex gap-1">
-              <button
-                onClick={() => handlePlayback('play')}
-                className="flex-1 py-1.5 bg-green-600 hover:bg-green-500 text-white text-xs rounded"
-              >
-                Play
-              </button>
-              <button
-                onClick={() => handlePlayback('pause')}
-                className="flex-1 py-1.5 bg-yellow-600 hover:bg-yellow-500 text-white text-xs rounded"
-              >
-                Pause
-              </button>
-              <button
-                onClick={() => handlePlayback('stop')}
-                className="flex-1 py-1.5 bg-red-600 hover:bg-red-500 text-white text-xs rounded"
-              >
-                Stop
-              </button>
-            </div>
-
-            {playback && playback.total_frames > 0 && (
-              <input
-                type="range"
-                min={0}
-                max={playback.total_frames - 1}
-                value={playback.current_frame}
-                data-testid="playback-seek"
-                onChange={(e) => {
-                  const frame = Number(e.target.value);
-                  handlePlayback('seek', frame);
-                  if (selectedRecording) loadFrame(selectedRecording, frame);
-                }}
-                className="w-full"
-              />
-            )}
-
-            {playback && (
-              <div className="text-xs text-gray-400 text-center">
-                Frame {playback.current_frame}/{playback.total_frames} |{' '}
-                {playback.status}
-              </div>
-            )}
-          </div>
-        )}
+        <RecordedControls session={session} />
 
         {/* Error */}
         {error && (
@@ -839,7 +755,8 @@ export function MotionCapturePage() {
         {/* #7417: constrain the square by width AND height so it never
             overflows narrow or short windows. */}
         <div className="w-full aspect-square max-w-[min(42rem,90vw,calc(100vh-8rem))]">
-          {viewMode === '3d' ? (
+          <MarkerStage source={selectedRecording ?? selectedSource} joints={displayJoints}>
+            {({points, edges, fit, labels}) => viewMode === '3d' ? (
             <Suspense
               fallback={
                 <div
@@ -850,19 +767,21 @@ export function MotionCapturePage() {
                 </div>
               }
             >
-              <MocapSkeleton3D joints={displayJoints} />
+              <MocapSkeleton3D joints={points} edges={edges} fit={fit} />
             </Suspense>
           ) : (
-            <SkeletonRenderer joints={displayJoints} width={500} height={500} />
+            <SkeletonRenderer joints={points} edges={edges} fit={fit} labels={labels}
+              width={500} height={500} />
           )}
+          </MarkerStage>
         </div>
 
         {/* Source type overlay */}
         <div className="absolute top-4 left-4 bg-black/70 backdrop-blur-sm px-3 py-1.5 rounded-lg border border-white/10">
           <span className="text-sm text-gray-200 font-mono">
-            {selectedSource}
+            {selectedRecording ?? selectedSource}
           </span>
-          {liveJoints && (
+          {!selectedRecording && liveJoints && (
             <span
               className="ml-2 text-xs text-green-400 font-semibold"
               data-testid="live-pose-indicator"
@@ -898,6 +817,13 @@ export function MotionCapturePage() {
           </button>
         </div>
 
+        {selectedRecording && recordings.some((item) =>
+          item.name === selectedRecording && item.source_type === 'c3d' &&
+          hasClubTriangles(item.joint_names)
+        ) && (
+          <GripControl key={selectedRecording} recording={selectedRecording} />
+        )}
+
         {/* No data overlay */}
         {displayJoints.length === 0 && (
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -923,7 +849,7 @@ export function MotionCapturePage() {
           </h3>
 
           <div className="text-xs text-gray-400 mb-2">
-            {displayJoints.length} joints detected
+            {displayJoints.filter((j) => j.confidence > 0).length} joints detected
           </div>
         </div>
 
@@ -1003,6 +929,7 @@ export function MotionCapturePage() {
       rightPanel={rightPanel}
       leftPanelLabel="Capture Controls"
       rightPanelLabel="Joint Data"
+      bottomPanel={<OpticalCompare />}
     >
       {mainContent}
     </WorkspaceShell>

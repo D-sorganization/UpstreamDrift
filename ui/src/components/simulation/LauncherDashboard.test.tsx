@@ -554,6 +554,8 @@ describe('LauncherDashboard', () => {
                 />
             );
 
+            const resume = within(screen.getByRole('region', { name: 'Resume Work' }));
+            expect(resume.getByRole('heading', { level: 2, name: 'Model Explorer' })).toBeVisible();
             fireEvent.click(screen.getByRole('button', { name: /window list/i }));
             const menu = screen.getByRole('menu', { name: /launched windows/i });
             fireEvent.click(within(menu).getByRole('button', { name: /focus/i }));
@@ -609,9 +611,21 @@ describe('LauncherDashboard', () => {
     describe('home redesign (#14259)', () => {
         it('renders resume panel empty state with video and mocap import actions', () => {
             renderWithRouter(<LauncherDashboard {...defaultProps} launchedWindows={[]} />);
-            expect(screen.getByRole('region', { name: /resume work/i })).toBeInTheDocument();
+            const resume = within(screen.getByRole('region', { name: 'Resume Work' }));
+            expect(resume.getByRole('heading', { level: 2, name: 'Import Data to Begin Analysis' })).toBeVisible();
             expect(screen.getByRole('link', { name: /import swing video/i })).toHaveAttribute('href', '/tools/video-analyzer');
             expect(screen.getByRole('link', { name: /import c3d \/ opencap/i })).toHaveAttribute('href', '/tools/motion-capture');
+        });
+
+        it('keeps the step labels and headings readable on the tinted pipeline cards', () => {
+            renderWithRouter(<LauncherDashboard {...defaultProps} />);
+            const pipeline = within(screen.getByRole('region', { name: /modeling pipeline/i }));
+            const steps = pipeline.getAllByText(/^STEP [0-9]+$/);
+            expect(steps).toHaveLength(5);
+            for (const step of steps) expect(step).toHaveClass('text-token-text');
+            for (const title of pipeline.getAllByRole('heading', { level: 3 })) {
+                expect(title).not.toHaveClass('group-hover:text-primary');
+            }
         });
 
         it('renders pipeline cards with prerequisite states', () => {

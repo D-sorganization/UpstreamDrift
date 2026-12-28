@@ -18,6 +18,21 @@ from typing import Literal
 import mujoco
 import numpy as np
 
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.torque_pulse_sensitivity import (  # noqa: E501
+    PRESET_PULSE_THRESHOLDS,
+    BaselineSnapshot,
+    ImpactPlaneSpec,
+    MarginMode,
+    MissingImpactPolicy,
+    PulseControlMode,
+    PulseProtocol,
+    PulseRolloutOutcome,
+    SensitivityResult,
+    SensitivityStatus,
+    load_pulse_thresholds,
+    mujoco_paired_centered_sensitivity,
+    paired_centered_sensitivity,
+)  # noqa: F401  # re-exported pulse-sensitivity surface (#17551)
 from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.zvcf_same_branch import (  # noqa: E501
     actuator_zvcf,
 )
@@ -31,6 +46,24 @@ from src.shared.python.engine_core.mujoco_compat import (
     require_strict_float64_vector,
 )
 from src.shared.python.logging_pkg.logging_config import get_logger
+
+__all__ = [  # pulse-sensitivity names are re-exported for analyzer/tests
+    "PRESET_PULSE_THRESHOLDS",
+    "BaselineSnapshot",
+    "CounterfactualAnalyzer",
+    "CounterfactualResult",
+    "ImpactPlaneSpec",
+    "MarginMode",
+    "MissingImpactPolicy",
+    "PulseControlMode",
+    "PulseProtocol",
+    "PulseRolloutOutcome",
+    "SensitivityResult",
+    "SensitivityStatus",
+    "load_pulse_thresholds",
+    "mujoco_paired_centered_sensitivity",
+    "paired_centered_sensitivity",
+]
 
 logger = get_logger(__name__)
 

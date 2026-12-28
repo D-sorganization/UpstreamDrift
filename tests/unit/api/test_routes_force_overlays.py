@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -10,6 +10,7 @@ import pytest
 
 from src.api.dependencies import get_engine_manager
 from src.api.routes.force_overlays import router
+from src.shared.python.engine_core.engine_manager import EngineManager
 from src.shared.python.force_overlay import (
     ForceTorqueFrame,
     OverlayWrench,
@@ -72,7 +73,7 @@ class MockEngineManager:
     def __init__(self, engine: Any = None) -> None:
         self._engine = engine
 
-    def get_active_engine(self) -> Any:
+    def get_active_physics_engine(self) -> Any:
         return self._engine
 
 
@@ -203,3 +204,15 @@ def test_update_force_overlay_config(provider_client: TestClient) -> None:
     assert data["overlay_config"]["show_labels"] is True
     assert len(data["glyphs"]["arrows"]) == 1
     assert len(data["glyphs"]["torque_arcs"]) == 0
+
+
+def test_the_loaded_engine_is_found_through_the_real_manager() -> None:
+    """The manager the server uses hands its loaded engine to the route."""
+    manager = EngineManager()
+    manager.active_physics_engine = cast(Any, MockProviderEngine())
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_engine_manager] = lambda: manager
+    response = TestClient(app).get("/simulation/forces?force_types=all")
+    assert response.status_code == 200
+    assert response.json()["unavailable_reason"] is None

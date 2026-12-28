@@ -200,3 +200,105 @@ class TestWriterLedger:
     def test_helper_module_has_no_threshold_language(self) -> None:
         text = Path(turn_receipt.__file__).read_text(encoding="utf-8").lower()
         assert "tolerance" not in text and "threshold =" not in text
+
+
+@pytest.mark.unit
+class TestDownswingReplay:
+    """One event detector for receipts and local viewer exports."""
+
+    def test_only_downswing_samples_and_angle_provenance(self) -> None:
+        from src.shared.python.motion_matching.turn_replay import turn_replay
+
+        capture = _capture()
+        replay = turn_replay(capture)
+        evt = capture_turn_inputs(capture).events
+        assert replay["schema"] == "downswing-turns/1"
+        assert replay["first_index"] == evt.top_idx
+        expected = slice(evt.top_idx, evt.impact_idx + 1)
+        np.testing.assert_allclose(replay["times_s"], T[expected])
+        assert replay["address_s"] == evt.address_time
+        assert replay["club_support"] == [3] * len(T[expected])
+        assert replay["cadence_s"] == pytest.approx(DT)
+        for name, scale in (
+            ("pelvis", 0.5),
+            ("upper_trunk", 1.5),
+            ("shoulder_girdle", 1.7),
+        ):
+            # Independent geometry of this fixture is known at every sample.
+            yaw = -_theta() * (60 / 140) * scale
+            np.testing.assert_allclose(
+                replay[name]["degrees"], yaw[expected] - yaw[evt.address_idx], atol=1e-9
+            )
+        assert replay["pelvis"]["points"] == ["WaistLeft", "WaistRight"]
+        assert "source_sha256" not in json.dumps(replay, allow_nan=False)
+
+    def test_validity_masks_break_paths_without_turn_interpolation(self) -> None:
+        from src.shared.python.motion_matching.turn_replay import turn_replay
+
+        cap = _capture()
+        valid = cap.valid.copy()
+        valid[124, cap.labels.index("WaistLeft")] = False
+        valid[125, cap.labels.index("Marker_2:2:1")] = False
+        valid[:, cap.labels.index("LShoulderBack")] = False
+        replay = turn_replay(TourCapture(T, cap.labels, cap.points_m, valid))
+        k = 124 - replay["first_index"]
+        assert replay["pelvis"]["degrees"][k] is None
+        assert replay["upper_trunk"]["degrees"][k] is not None
+        assert replay["club_support"][k + 1] == 2
+        assert all(angle is None for angle in replay["shoulder_girdle"]["degrees"])
+        json.dumps(replay, allow_nan=False)
+
+    @pytest.mark.parametrize("prefix", ["Marker_2:", "Waist", "BackAndShoulder"])
+    def test_requires_club_and_a_comparable_pair(self, prefix: str) -> None:
+        from src.shared.python.motion_matching.turn_replay import turn_replay
+
+        cap = _capture()
+        valid = cap.valid.copy()
+        for i, name in enumerate(cap.labels):
+            if name.startswith(prefix) or (
+                prefix == "BackAndShoulder" and ("Back" in name)
+            ):
+                valid[:, i] = False
+        with pytest.raises(ValueError, match="club|pelvis|turn"):
+            turn_replay(TourCapture(T, cap.labels, cap.points_m, valid))
+
+    def test_local_export_never_overwrites_a_capture_or_report(
+        self, tmp_path: Path
+    ) -> None:
+        from src.shared.python.motion_matching.trc_io import write_trc
+        from src.shared.python.motion_matching.turn_replay import export_replay
+
+        source = write_trc(_capture(), tmp_path / "source.trc", rate_hz=1 / DT)
+        output = tmp_path / "review.json"
+        export_replay(source, output)
+        raw = output.read_text(encoding="utf-8")
+        assert json.loads(raw)["schema"] == "downswing-turns/1"
+        assert "source.trc" not in raw
+        with pytest.raises(FileExistsError):
+            export_replay(source, output)
+        assert output.read_text(encoding="utf-8") == raw
+        with pytest.raises(ValueError, match="TRC|C3D"):
+            export_replay(output, tmp_path / "nested.json")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("club", ("driver", "iron"))
+def test_replay_references_follow_canonical_captures(club: str) -> None:
+    """Check each displayed angle against the shared event and marker implementation."""
+    from tests.helpers.ezc3d_support import require_ezc3d
+    from src.shared.python.motion_matching.pipeline.constants import capture_path
+    from src.shared.python.motion_matching.tour_capture_contract import (
+        load_tour_capture,
+    )
+    from src.shared.python.motion_matching.turn_replay import turn_replay
+
+    require_ezc3d()
+    path = REPO / "ui/src/components/analysis/coordination" / f"{club}.json"
+    reference = json.loads(path.read_text(encoding="utf-8"))
+    expected = turn_replay(load_tour_capture(capture_path(club)))
+    for key in ("upper_trunk", "pelvis", "shoulder_girdle"):
+        actual = reference.pop(key)
+        target = expected.pop(key)
+        assert actual["points"] == target["points"]
+        assert actual["degrees"] == pytest.approx(target["degrees"], abs=1e-8)
+    assert reference == expected

@@ -100,3 +100,40 @@ test('ignores raw lhci collect output (lhr-*.json) that the manifest does not na
   await writeFile(path.join(directory, 'manifest.json'), JSON.stringify(names.map((jsonPath) => ({ url, jsonPath }))));
   assert.equal((await loadReports(directory, url)).reportCount, 3);
 });
+
+test('only the Lighthouse launch pins the audited origin despite an inherited PORT', async () => {
+  const { fixturePort } = await import('./fixture-startup.mjs');
+  const config = JSON.parse(await readFile(new URL('../lighthouserc.json', import.meta.url)));
+  const args = config.ci.collect.startServerCommand.split(' ').slice(2);
+  assert.equal(fixturePort(args, '0'), Number(new URL(url).port));
+  assert.equal(fixturePort(args, '9019'), 4173);
+  assert.equal(fixturePort([], '9019'), 9019);
+  assert.equal(fixturePort([], undefined), 4173);
+});
+
+test('readiness requires the expected dashboard through the loopback proxy', async (t) => {
+  const { createServer } = await import('node:http');
+  const { createBrowserProxy } = await import('./browser-egress-proxy.mjs');
+  const { verifyFixture } = await import('./fixture-startup.mjs');
+  const page = Buffer.from('<div id="root">Dashboard</div>');
+  let status = 200;
+  const server = createServer((_, response) => {
+    response.writeHead(status, { 'content-type': 'text/html; charset=utf-8' });
+    response.end(page);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const proxy = createBrowserProxy(origin);
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => proxy.close());
+  const port = proxy.address().port;
+  await verifyFixture(port, origin, page);
+  assert.equal(proxy.policyRequests().length, 1);
+  await assert.rejects(verifyFixture(port, origin, Buffer.from('different')), /unexpected/i);
+  status = 503;
+  await assert.rejects(verifyFixture(port, origin, page), /503/);
+  await assert.rejects(verifyFixture(port, 'http://127.0.0.1:1', page), /403/);
+  await new Promise((resolve) => server.close(resolve));
+  await assert.rejects(verifyFixture(port, origin, page), /502/);
+});
