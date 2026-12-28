@@ -7,5 +7,7 @@
 export function nativeDialogRef(dialog: HTMLDialogElement | null) {
   if (!dialog) return;
   dialog.showModal();
-  return () => dialog.close();
+  return () => {
+    if (dialog.isConnected && dialog.open) dialog.close();
+  };
 }

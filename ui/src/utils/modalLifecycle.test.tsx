@@ -55,3 +55,19 @@ it('opens each mounted dialog once and closes before removal, including Strict M
     }
   }
 });
+
+it.each(['closed', 'detached'])('skips cleanup for a %s dialog', (state) => {
+  const dialog = document.createElement('dialog');
+  dialog.showModal = () => { dialog.open = true; };
+  dialog.close = vi.fn();
+  document.body.append(dialog);
+  try {
+    const cleanup = nativeDialogRef(dialog);
+    if (state === 'closed') dialog.open = false;
+    else dialog.remove();
+    cleanup?.();
+    expect(dialog.close).not.toHaveBeenCalled();
+  } finally {
+    dialog.remove();
+  }
+});
