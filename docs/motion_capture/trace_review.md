@@ -48,6 +48,34 @@ comparison itself.
   from timestamps alone. It accepts 2–100,000 increasing times in seconds.
   Event indices start at zero.
 
+## Threshold Span Bands
+
+How far before and after a marked sample did consecutive recorded samples stay at or
+above a fraction of that sample's own reading? A rolling mean answers a different question,
+and the highest sample alone cannot show how narrow a peak was. `measure_threshold_spans`
+answers it per recording; the Compare Two Swings panel surfacing it is a follow-up.
+
+Each band is `fraction * marked reading` for a fraction in (0, 1], so bands of the same
+fraction share one scale even when the two swings differ in amplitude or sample rate. The
+marked sample is a reference, never an assumed peak, so a taller neighbour stays inside. A
+walk that hits a missing value, an excessive interval, the selected window or the record's
+end is **unresolved**, so its width is a lower bound, and a lone qualifying sample carries
+no duration. Nothing is interpolated or graded.
+
+### Repeatable Synthetic Exercise
+
+```python
+from src.shared.python.swing_comparison import threshold_spans as spans
+
+values = [1.0, 4.0, 9.0, 12.0, 9.0, 4.0, 1.0]
+times = [index * 0.01 for index in range(len(values))]
+for band in spans.measure_threshold_spans(values, times, 3):
+    print(band.fraction, band.before.duration_s, band.after.duration_s)
+```
+
+Halve every reading and the widths are unchanged, because each band divides by the
+marked reading of its own recording. Pass `max_span_s=0.005` for stop reasons.
+
 ## Verification
 
 Run `npm run test:run -- traceReview BiomechanicsExplorer` from `ui`.

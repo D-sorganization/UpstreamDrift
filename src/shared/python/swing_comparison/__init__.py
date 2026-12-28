@@ -60,6 +60,7 @@ from src.shared.python.swing_comparison.report import (
     comparison_to_dict,
     comparison_to_markdown,
 )
+from src.shared.python.swing_comparison.threshold_spans import measure_threshold_spans
 
 from .coach_report import comparison_to_html
 
@@ -108,5 +109,6 @@ __all__ = [
     "compute_tempo",
     "compute_wrist_metrics",
     "detect_events",
+    "measure_threshold_spans",
     "swing_motion_from_markers",
 ]
