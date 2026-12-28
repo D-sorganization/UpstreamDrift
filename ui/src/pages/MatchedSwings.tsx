@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Link } from 'react-router';
+import { ErrorMap } from '@/components/analysis/errorMap/ErrorMap';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import {
   fetchMatchedSwingLedger,
@@ -568,6 +569,9 @@ export function MatchedSwingsPage() {
   } else {
     mainContent = (
       <div className="flex flex-col h-full gap-4 p-4 overflow-y-auto">
+        {selectedRun.capabilities.has_candidate_npz && (
+          <ErrorMap key={selectedRun.id} runId={selectedRun.id} verdict={selectedRun.verdict} />
+        )}
         <div className="grid lg:grid-cols-2 gap-4">
           <EvidencePanel selected={selectedRun} visible={filteredRuns} />
           <section className="rounded border border-gray-700 bg-gray-800 p-3">
