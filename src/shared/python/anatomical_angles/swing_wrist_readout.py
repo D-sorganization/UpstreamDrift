@@ -188,16 +188,25 @@ def _has_bool(v: Any) -> bool:
     )
 
 
-def _check_series(values: Any, name: str, limit: float) -> np.ndarray:
+def _check_series(
+    values: Any, name: str, limit: float, *, allow_nan: bool = False
+) -> np.ndarray:
     if _has_bool(values):
         raise TypeError(f"{name} must not contain bool values")
     arr = np.array(values, dtype=float, copy=True)
     if arr.ndim != 1 or arr.size < 1:
         raise ValueError(f"{name} must be non-empty 1D, got {arr.shape}")
-    if not np.all(np.isfinite(arr)):
-        raise ValueError(f"{name} must contain only finite values")
-    if np.any(np.abs(arr) > limit):
-        raise ValueError(f"{name} values out of range [-{limit}, {limit}]")
+    if allow_nan:
+        if np.any(np.isinf(arr)):
+            raise ValueError(f"{name} must not contain infinite values")
+        finite = arr[np.isfinite(arr)]
+        if finite.size and np.any(np.abs(finite) > limit):
+            raise ValueError(f"{name} values out of range [-{limit}, {limit}]")
+    else:
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"{name} must contain only finite values")
+        if np.any(np.abs(arr) > limit):
+            raise ValueError(f"{name} values out of range [-{limit}, {limit}]")
     return arr
 
 
@@ -299,6 +308,7 @@ class WristConversionRequest:
     zero_reference: WristZeroReference | str = WristZeroReference.NEUTRAL
     address_frame: int = 0
     address_offset_isb_deg: Sequence[float] | None = None
+    allow_nan: bool = False
 
     def __post_init__(self) -> None:
         """Validate the bundled request shape."""
@@ -306,6 +316,8 @@ class WristConversionRequest:
         resolve_wrist_convention(self.target)
         resolve_zero_reference(self.source_zero_reference)
         resolve_zero_reference(self.zero_reference)
+        if not isinstance(self.allow_nan, bool):
+            raise TypeError("allow_nan must be bool")
         if isinstance(self.address_frame, (bool, np.bool_)) or not isinstance(
             self.address_frame, (int, np.integer)
         ):
@@ -329,6 +341,7 @@ _LEGACY_CONVERSION_KEYS = frozenset(
         "zero_reference",
         "address_frame",
         "address_offset_isb_deg",
+        "allow_nan",
     }
 )
 
@@ -363,6 +376,7 @@ def _coerce_conversion_request(
         zero_reference=legacy.get("zero_reference", WristZeroReference.NEUTRAL),
         address_frame=legacy.get("address_frame", 0),
         address_offset_isb_deg=legacy.get("address_offset_isb_deg"),
+        allow_nan=legacy.get("allow_nan", False),
     )
 
 
@@ -378,14 +392,14 @@ def convert_wrist_angles(
     Accepts a :class:`WristConversionRequest` or the legacy keyword
     arguments (``source``, ``target``, ``*_rate_deg_s``,
     ``source_zero_reference``, ``zero_reference``, ``address_frame``,
-    ``address_offset_isb_deg``); mixing both raises ``TypeError``.
+    ``address_offset_isb_deg``, ``allow_nan``); mixing both raises ``TypeError``.
     """
     req = _coerce_conversion_request(request, legacy)
     sp, dp = resolve_wrist_convention(req.source), resolve_wrist_convention(req.target)
     sz = resolve_zero_reference(req.source_zero_reference)
     dz = resolve_zero_reference(req.zero_reference)
     ang = tuple(
-        _check_series(v, k, _MAX_DEG)
+        _check_series(v, k, _MAX_DEG, allow_nan=req.allow_nan)
         for k, v in zip(
             _ANGLE_KEYS, (flexion_deg, ulnar_deg, pronation_deg), strict=True
         )
@@ -408,6 +422,11 @@ def convert_wrist_angles(
     else:
         isb = tuple(a * s for a, s in zip(ang, sp.signs, strict=True))
     addr_off = (float(isb[0][addr]), float(isb[1][addr]), float(isb[2][addr]))
+    if dz == _Z.ADDRESS and not all(math.isfinite(v) for v in addr_off):
+        raise ValueError(
+            f"address sample at address_frame={addr} is indeterminate (NaN); "
+            "cannot zero to address"
+        )
     shift = addr_off if dz == _Z.ADDRESS else (0.0, 0.0, 0.0)
     out: dict[str, Any] = {
         k: (a - o) * s
@@ -418,7 +437,7 @@ def convert_wrist_angles(
         if raw is None:
             out[k] = None
             continue
-        r = _check_series(raw, k, _MAX_RATE)
+        r = _check_series(raw, k, _MAX_RATE, allow_nan=req.allow_nan)
         if len(r) != n:
             raise ValueError(f"{k} length {len(r)} != {n}")
         out[k] = r * (s0 * s1)
@@ -465,6 +484,7 @@ def convert_swing_wrist_readout(
             zero_reference=dz,
             address_frame=addr,
             address_offset_isb_deg=s.address_offset_isb_deg,
+            allow_nan=True,
         )
         f, u, p = c["flexion_deg"], c["ulnar_deg"], c["pronation_deg"]
         return SideWristReadout(

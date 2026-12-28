@@ -242,14 +242,16 @@ def plot_wrist_comparison(
         raise ValueError("readouts must be a non-empty mapping of player labels")
     cfg = PlotSettings() if plot_settings is None else plot_settings
     p = resolve_wrist_convention(cfg.convention)
-    fig, axes = _init_wrist_axes(p, cfg, f"{_COMPARISON_TITLE} ({p.display_name})")
-    use_time = True
-    for idx, (label, raw) in enumerate(readouts.items()):
+    prepared: list[tuple[str, SwingWristReadout]] = []
+    for label, raw in readouts.items():
         if not isinstance(label, str) or not label.strip():
             raise ValueError("player comparison labels must be non-empty strings")
         ro, _ = _prepare_readout(raw, cfg)
-        use_time = use_time and (ro.time_s is not None)
-        x = ro.time_s if ro.time_s is not None else ro.frame_index
+        prepared.append((label, ro))
+    use_time = all(ro.time_s is not None for _, ro in prepared)
+    fig, axes = _init_wrist_axes(p, cfg, f"{_COMPARISON_TITLE} ({p.display_name})")
+    for idx, (label, ro) in enumerate(prepared):
+        x = ro.time_s if (use_time and ro.time_s is not None) else ro.frame_index
         c = _COMPARISON_COLORS[idx % len(_COMPARISON_COLORS)]
         _plot_pair(
             axes,
