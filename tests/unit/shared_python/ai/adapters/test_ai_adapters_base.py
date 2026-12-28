@@ -17,6 +17,8 @@ from src.shared.python.ai.types import (
     ProviderCapabilities,
 )
 
+pytestmark = pytest.mark.unit
+
 
 class DummyAdapter(BaseAgentAdapter):
     """A dummy adapter for testing the concrete methods of BaseAgentAdapter."""

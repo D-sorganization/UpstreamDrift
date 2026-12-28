@@ -33,6 +33,8 @@ from src.shared.python.ai.types import (  # noqa: E402
     ProviderCapability,
 )
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.fixture
 def adapter() -> AnthropicAdapter:

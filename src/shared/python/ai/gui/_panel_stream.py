@@ -215,8 +215,8 @@ def _assemble_tool_calls(
         if not slot["name"]:
             if slot["id"] or slot["arguments"]:
                 # A stream truncated before the name still carried a call; the
-                # no-silent-drop invariant reports it rather than ending the
-                # turn like a plain short answer (#17529).
+                # invariant of #17529 reports it rather than ending the turn
+                # like a plain short answer.
                 malformed[call_id] = "stream ended before the tool name arrived"
             continue
         raw_arguments = slot["arguments"].strip()
