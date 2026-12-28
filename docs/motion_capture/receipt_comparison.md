@@ -32,11 +32,12 @@ the source and measurement checks to see B minus A. For example, a drop
 from 10 to 7 mm reads −3 mm. It says nothing about whether the player
 improved. The original verdicts and qualification notes still apply.
 
-When any of them differ, the bars and differences are withheld and only
-the reported values are listed. None of the receipts committed by
-December 27, 2026 names a profile. If neither side has one, the check also
-asks you to confirm the same model profile. If only one side has one, the
-pair stays withheld.
+Both receipts must name a model profile. If either is blank, review
+the runs individually. The comparison retains receipt identifiers,
+horizons and qualification notes, and hides paired fit readings. There
+is no manual override. If both profiles are named but disagree, or if
+another required condition fails, the reported values remain available
+without comparison bars or signed differences.
 
 Changing the selected run, replacing the ledger or filtering the reference
 out of the list clears that comparison. A new pair needs its own check.

@@ -38,14 +38,18 @@ it("lists values without bars for unlike receipts and shows each note once", asy
   expect([...container.querySelectorAll("p")].filter((p) => !p.textContent?.trim())).toEqual([]);
 });
 
-it("names the profile in the check when neither receipt reports one", async () => {
+it("keeps identifiers and qualifications but withholds paired readings for unnamed profiles", async () => {
   const user = userEvent.setup();
   const bare = (run: typeof selected) =>
     ({ ...run, capabilities: { ...run.capabilities, candidate_profile: null } });
   const pair = [bare({ ...selected, ...other }), bare(selected)];
-  render(<EvidencePanel selected={pair[1]} visible={pair} />);
+  const { container } = render(<EvidencePanel selected={pair[1]} visible={pair} />);
   await user.click(screen.getByRole("button", { name: "Compare Receipts" }));
   await user.selectOptions(screen.getByLabelText("Reference Run"), "one");
-  await user.click(screen.getByRole("checkbox", { name: /same recording, model profile, clock/ }));
-  expect(screen.getByText("−3.00 mm")).toBeVisible();
+  expect(screen.getByText(/Both receipts must name a model profile/)).toBeVisible();
+  expect(screen.getByText("Check the grip")).toBeVisible();
+  expect(screen.getByText("Same reported key")).toBeVisible();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByText(/RMSE|10.00 mm|7.00 mm|−3.00 mm|B minus A/)).toBeNull();
+  expect(container.querySelector('[style*="width"]')).toBeNull();
 });

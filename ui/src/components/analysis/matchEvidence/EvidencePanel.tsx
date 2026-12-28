@@ -19,7 +19,7 @@ function Receipt({ run, title }: { run: MatchedSwingRun; title: string }) {
         <strong>{title} · {run.engine}</strong>
         <span className={`rounded px-2 py-1 text-xs ${verdictBadgeClass(run.verdict)}`}>{run.verdict}</span>
       </div>
-      <p>{run.capture || "No capture label"} · {run.lane} · {run.capabilities.candidate_profile || "No profile"}</p>
+      <p>{run.capture || "No capture label"} · {run.lane} · {run.capabilities.candidate_profile?.trim() || "No profile"}</p>
       <p>Horizon {horizon ?? "—"} s
         {reported !== null && reported !== horizon && ` · Capabilities report ${reported} s`}</p>
       {notes.map((note) => <p key={note} className={NOTE}>{note}</p>)}
@@ -65,7 +65,7 @@ function Fit({ row }: { row: Row }) {
 
 function Pair({ a, b }: { a: MatchedSwingRun; b: MatchedSwingRun }) {
   const [verified, setVerified] = useState(false);
-  const { blocks, unnamed, rows } = compareEvidence(a, b, verified);
+  const { blocks, missingProfile, rows } = compareEvidence(a, b, verified);
   return (
     <>
       <div className="grid gap-2 lg:grid-cols-2">
@@ -83,18 +83,24 @@ function Pair({ a, b }: { a: MatchedSwingRun; b: MatchedSwingRun }) {
       ) : (
         <label className="flex min-h-11 items-center gap-2">
           <input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} />
-          I verified the same recording, {unnamed && "model profile, "}clock, marker sets and metric
+          I verified the same recording, clock, marker sets and metric
           definitions in both receipts.
         </label>
       )}
-      <p className="text-xs">
-        {!blocks.length && "Four marker errors share a zero-based length scale. Pelvis yaw uses a separate angular scale. "}
-        The ledger fills Club from a marker set, a cluster or the final clubhead error, and some
-        yaw entries are one difference instead of an RMSE.
-        {verified && !blocks.length && " Differences are B minus A."}
-        {" "}Fit describes reconstruction error. Qualification stays with each run.
-      </p>
-      {rows.map((row) => <Fit key={row.label} row={row} />)}
+      {missingProfile ? (
+        <p>Review fit readings in each run separately. The ledger cannot establish a shared model profile.</p>
+      ) : (
+        <>
+          <p className="text-xs">
+            {!blocks.length && "Four marker errors share a zero-based length scale. Pelvis yaw uses a separate angular scale. "}
+            The ledger fills Club from a marker set, a cluster or the final clubhead error, and some
+            yaw entries are one difference instead of an RMSE.
+            {verified && !blocks.length && " Differences are B minus A."}
+            {" "}Fit describes reconstruction error. Qualification stays with each run.
+          </p>
+          {rows.map((row) => <Fit key={row.label} row={row} />)}
+        </>
+      )}
     </>
   );
 }

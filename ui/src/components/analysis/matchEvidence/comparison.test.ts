@@ -45,15 +45,25 @@ it("treats a horizon the ledger rounded to four places as the same horizon", () 
   expect(pair(1.8138888888888889, 1.8167)).toHaveLength(1); // One frame at 360 Hz.
 });
 
-it("leaves an unnamed profile to the coach only when neither receipt has one", () => {
-  const strip = (run: typeof selected) =>
-    ({ ...run, capabilities: { ...run.capabilities, candidate_profile: null } });
-  const pair = compareEvidence(strip(other as typeof selected), strip(selected), true);
-  expect(pair).toMatchObject({ blocks: [], unnamed: true });
-  expect(pair.rows[0].delta).toBeCloseTo(-0.003);
-  expect(compareEvidence(strip(other as typeof selected), strip(selected), false).rows[0].delta).toBeNull();
-  expect(compareEvidence(strip(other as typeof selected), selected, true).blocks).toHaveLength(1);
-  expect(compareEvidence(other, selected, true).unnamed).toBe(false);
+it("never authorizes differences or shared scales when either model profile is missing", () => {
+  const profile = (run: typeof selected, name: string | null) =>
+    ({ ...run, capabilities: { ...run.capabilities, candidate_profile: name } });
+  for (const missing of [null, "", "   "]) {
+    const a = profile(other as typeof selected, missing);
+    const b = profile(selected, missing);
+    for (const checked of [true, false]) {
+      for (const report of [
+        compareEvidence(a, b, checked), compareEvidence(a, selected, checked),
+        compareEvidence(other, b, checked),
+      ]) {
+        expect(report.blocks).toContain("Both receipts must name a model profile");
+        expect(report.rows).toHaveLength(5);
+        expect(report.rows.every(row => row.scale === null && row.delta === null)).toBe(true);
+      }
+    }
+  }
+  const differing = compareEvidence(profile(other as typeof selected, "kinematic"), selected, true);
+  expect(differing.rows.every(row => row.scale === null && row.delta === null)).toBe(true);
 });
 
 it("distinguishes true zero from negative, missing or non-finite errors", () => {

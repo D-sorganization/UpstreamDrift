@@ -38,17 +38,16 @@ function same(a: string | null, b: string | null) {
 /**
  * `blocks` lists what the ledger itself shows to be unlike or cannot show at
  * all. Rows then carry no scale, so nothing can be read as a ranking.
- * `unnamed` marks a pair with no profile on either side, which only the
- * receipts can settle.
+ * A manual confirmation cannot supply an absent model profile.
  */
 export function compareEvidence(a: MatchedSwingRun, b: MatchedSwingRun, verified: boolean) {
   const blocks: string[] = [];
   if (!same(a.capture, b.capture)) blocks.push("Capture labels differ or are missing");
   if (!same(a.lane, b.lane)) blocks.push("Lanes differ or are missing");
   const profiles = [a, b].map((run) => run.capabilities.candidate_profile);
-  const unnamed = profiles.every((profile) => !profile?.trim());
-  if (!unnamed && !same(profiles[0], profiles[1]))
-    blocks.push("Profiles differ or one is missing");
+  const missingProfile = profiles.some((profile) => !profile?.trim());
+  if (missingProfile) blocks.push("Both receipts must name a model profile");
+  else if (profiles[0] !== profiles[1]) blocks.push("Model profiles differ");
   if (horizon(a) === null || horizon(a) !== horizon(b))
     blocks.push("Horizons differ, conflict or are missing");
 
@@ -62,5 +61,5 @@ export function compareEvidence(a: MatchedSwingRun, b: MatchedSwingRun, verified
   for (const { unit, left, right } of values)
     scales[unit] = Math.max(scales[unit], left ?? 0, right ?? 0);
   const rows = values.map((row) => ({ ...row, scale: blocks.length ? null : scales[row.unit] }));
-  return { blocks, unnamed, rows };
+  return { blocks, missingProfile, rows };
 }
