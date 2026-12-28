@@ -14,7 +14,7 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 
@@ -26,7 +26,9 @@ from src.api.config import (
 )
 from src.api.middleware.upload_limits import write_upload_file_to_path
 from src.api.utils.datetime_compat import UTC
+from src.api.utils.video_landmarks import detection_fields
 from src.shared.python.core.contracts import precondition
+from src.shared.python.pose_estimation.registry import get_estimator_info
 from src.shared.python.logging_pkg.logging_config import get_logger as get_module_logger
 
 from ..dependencies import get_logger, get_task_manager, get_video_pipeline
@@ -182,15 +184,29 @@ async def _validate_video_request(
     return await _validate_video_upload(file)
 
 
+_Pose = TypeVar("_Pose")
+
+
+def _preview_poses(
+    poses: list[_Pose], mode: Literal["leading", "spread"]
+) -> list[_Pose]:
+    """Sample retained detections by rank. Never synthesize or retime a pose."""
+    limit = MAX_POSE_DATA_ENTRIES
+    if mode == "leading" or len(poses) <= limit or limit < 2:
+        return poses[:limit]
+    return [poses[i * (len(poses) - 1) // (limit - 1)] for i in range(limit)]
+
+
 # fmt: off
 @router.post("/analyze/video", response_model=VideoAnalysisResponse)
 @precondition(  # fmt: skip
-    lambda file=None, estimator_type="mediapipe", min_confidence=0.5, enable_smoothing=True, video_pipeline=None, logger=None: (
+    lambda file=None, estimator_type="mediapipe", min_confidence=0.5, enable_smoothing=True, video_pipeline=None, logger=None, pose_preview="leading": (
         estimator_type is not None
         and len(estimator_type.strip()) > 0
         and 0.0 <= min_confidence <= 1.0
+        and pose_preview in ("leading", "spread")
     ),
-    "Estimator type must be non-empty and min_confidence must be in [0.0, 1.0]",
+    "Estimator type must be non-empty, confidence in [0, 1] and preview leading or spread",
 )
 async def analyze_video(
 # fmt: on
@@ -200,6 +216,7 @@ async def analyze_video(
     enable_smoothing: bool = True,
     video_pipeline: VideoPosePipeline | EstimatorInfo = Depends(get_video_pipeline),
     logger: Any = Depends(get_logger),
+    pose_preview: Literal["leading", "spread"] = "leading",
 ) -> VideoAnalysisResponse:
     """Analyze golf swing from uploaded video.
 
@@ -210,6 +227,7 @@ async def analyze_video(
         enable_smoothing: Enable temporal smoothing.
         video_pipeline: Backend availability guard or injected pipeline.
         logger: Injected logger.
+        pose_preview: Keep the initial detections or span all retained poses.
 
     Returns:
         Video analysis results.
@@ -239,6 +257,7 @@ async def analyze_video(
         pipeline = video_pipeline_cls(config)
         result = pipeline.process_video(temp_path)
 
+        estimator = get_estimator_info(estimator_type)
         response = VideoAnalysisResponse(
             filename=file.filename or "unknown",
             total_frames=result.total_frames,
@@ -247,12 +266,11 @@ async def analyze_video(
             quality_metrics=result.quality_metrics,
             pose_data=[
                 {
-                    "timestamp": pose.timestamp,
-                    "confidence": pose.confidence,
-                    "joint_angles": pose.joint_angles,
-                    "keypoints": pose.raw_keypoints or {},
+                    "timestamp": float(pose.timestamp),
+                    "confidence": float(pose.confidence),
+                    **detection_fields(pose, estimator),
                 }
-                for pose in result.pose_results[:MAX_POSE_DATA_ENTRIES]
+                for pose in _preview_poses(result.pose_results, pose_preview)
             ],
         )
 

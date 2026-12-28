@@ -131,3 +131,34 @@ def test_plot_without_quantity_is_reported_not_silently_dropped(
 
 def test_no_unresolved_when_all_quantities_present(report: SwingReport) -> None:
     assert select_plots(report, ["face_angle_ts"]).unresolved == {}
+
+
+def test_custom_support_is_scoped_to_the_source_and_default_registry(
+    report: SwingReport,
+) -> None:
+    with pytest.raises(UnknownPlotError):
+        select_plots(report, ["clubhead_speed_plot"])
+    local = make_registry([PlotSpec("local", "Local", "clubhead_speed", "time_series")])
+    with pytest.raises(UnknownPlotError):
+        select_plots(report, ["clubhead_speed_plot"], registry=local)
+
+
+@pytest.mark.parametrize(
+    "conflict", ["identity", "kind", "disabled", "arbitrary", "registry"]
+)
+def test_cannot_rebind_a_quantity_or_invent_a_builder_row(
+    report: SwingReport, conflict: str
+) -> None:
+    from dataclasses import replace
+
+    speed = report.plots[0]
+    bad = {
+        "identity": replace(speed, plot_id="clubhead_position_plot"),
+        "kind": replace(speed, plot_id="clubhead_speed_plot", kind="bar"),
+        "disabled": replace(speed, plot_id="clubhead_speed_plot", selectable=False),
+        "arbitrary": replace(speed, plot_id="some_other_plot"),
+        "registry": replace(speed, plot_id="clubhead_path"),
+    }[conflict]
+    source = replace(report, plots=(bad,), sections=())
+    with pytest.raises(ValueError):
+        select_plots(source, [bad.plot_id])
