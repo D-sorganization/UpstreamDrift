@@ -8,12 +8,12 @@
  * See issue #1198
  */
 
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { Fragment, useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { PolynomialGeneratorPanel } from './PolynomialGeneratorPanel';
 import { ActuatorSlider } from './ActuatorSlider';
 import { apiFetch } from '@/api/fetch';
 import { usePolling } from '@/hooks/usePolling';
-import type { ActuatorInfo } from '@/api/generated/types';
+import type { ActuatorCommandRequest, ActuatorInfo } from '@/api/generated/types';
 import { isActuatorState, type ActuatorPanelState } from './actuatorState';
 
 export type { ActuatorInfo } from '@/api/generated/types';
@@ -80,7 +80,9 @@ export function ActuatorPanel({
   isRunning,
   refreshInterval = 1000,
 }: ActuatorPanelProps) {
-  const [panelState, setPanelState] = useState<ActuatorPanelState | null>(null);
+  const [panelState, setPanelState] = useState<(ActuatorPanelState & { binding: number }) | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
 
@@ -93,17 +95,32 @@ export function ActuatorPanel({
     'Other': false,
   });
 
+  // An initial read or a command refresh can overlap the regular polling loop.
+  const latestPoll = useRef(0);
+  const binding = useRef<{ signature: string; id: number } | null>(null);
   const fetchActuators = useCallback(async () => {
+    const request = ++latestPoll.current;
     try {
       const data = await apiFetch<unknown>('/api/simulation/actuators');
+      if (request !== latestPoll.current) return;
       if (!isActuatorState(data)) {
-        setPanelState(null);
-        setError('Actuator data is incomplete. Controls are unavailable.');
-        return;
+        throw new Error('Actuator data is incomplete. Controls are unavailable.');
       }
-      setPanelState(data);
+      // Preserve edits on value updates, but cancel queued slider sends if indices
+      // change owners, even when no empty-engine poll separated the two models.
+      const signature = JSON.stringify([
+        data.engine_name,
+        data.actuators.map(({ index, name }) => [index, name]),
+      ]);
+      if (binding.current?.signature !== signature) {
+        binding.current = { signature, id: request };
+      }
+      setPanelState({ ...data, binding: binding.current.id });
       setError(null);
     } catch (err) {
+      if (request !== latestPoll.current) return;
+      binding.current = null;
+      setPanelState(null);
       setError(err instanceof Error ? err.message : 'Failed to load actuators');
     }
   }, []);
@@ -126,73 +143,55 @@ export function ActuatorPanel({
     immediate: true,
   });
 
-  const handleValueChange = useCallback(async (index: number, value: number) => {
-    // #6898: surface failures (bad index, engine not loaded) instead of
-    // silently swallowing them. Reports failure in-band so the slider can
-    // revert to the confirmed value (#7425).
-    try {
-      await apiFetch('/api/simulation/actuators', {
-        method: 'POST',
-        body: JSON.stringify({
-          actuator_index: index,
-          value,
-          control_type: 'constant',
-        }),
-      });
-      setError(null);
-      return { success: true };
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to update actuator value';
-      setError(message);
-      return { success: false, error: message };
-    }
-  }, []);
-
-  const handleControlTypeChange = useCallback(
-    async (index: number, controlType: string) => {
+  // A late command must neither dismiss a disconnect alert nor report an old
+  // engine's error on its replacement. Sliders still revert on failure (#7425).
+  const sendCommand = useCallback(
+    async (command: ActuatorCommandRequest, fallback: string, refresh: boolean) => {
+      const connection = binding.current;
+      if (!connection || connection.id !== panelState?.binding) {
+        return { success: false, error: 'Actuator controls have changed.' };
+      }
       try {
         await apiFetch('/api/simulation/actuators', {
           method: 'POST',
-          body: JSON.stringify({
-            actuator_index: index,
-            value: 0,
-            control_type: controlType,
-          }),
+          body: JSON.stringify(command),
         });
-        setError(null);
-        fetchActuators();
+        if (connection === binding.current) {
+          setError(null);
+          if (refresh) void fetchActuators();
+        }
+        return { success: true };
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : 'Failed to change control type',
-        );
+        const message = err instanceof Error ? err.message : fallback;
+        if (connection === binding.current) setError(message);
+        return { success: false, error: message };
       }
     },
-    [fetchActuators],
+    [fetchActuators, panelState?.binding],
   );
 
-  const handleApplyPolynomial = useCallback(
-    async (index: number, coefficients: number[]) => {
-      try {
-        await apiFetch('/api/simulation/actuators', {
-          method: 'POST',
-          body: JSON.stringify({
-            actuator_index: index,
-            value: 0,
-            control_type: 'polynomial',
-            parameters: { coefficients },
-          }),
-        });
-        setError(null);
-        fetchActuators();
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : 'Failed to apply polynomial',
-        );
-      }
-    },
-    [fetchActuators],
-  );
+  const handleValueChange = (index: number, value: number) =>
+    sendCommand(
+      { actuator_index: index, value, control_type: 'constant' },
+      'Failed to update actuator value',
+      false,
+    );
+
+  const handleControlTypeChange = async (index: number, controlType: string) => {
+    await sendCommand(
+      { actuator_index: index, value: 0, control_type: controlType },
+      'Failed to change control type',
+      true,
+    );
+  };
+
+  const handleApplyPolynomial = async (index: number, coefficients: number[]) => {
+    await sendCommand(
+      { actuator_index: index, value: 0, control_type: 'polynomial', parameters: { coefficients } },
+      'Failed to apply polynomial',
+      true,
+    );
+  };
 
   // Group logic
   const shouldGroup = panelState && panelState.actuators.length > 20;
@@ -247,7 +246,7 @@ export function ActuatorPanel({
           )}
 
           {panelState && panelState.actuators.length > 0 ? (
-            <>
+            <Fragment key={panelState.binding}>
               <div className="text-xs text-gray-400">
                 Engine: {panelState.engine_name}
               </div>
@@ -292,7 +291,6 @@ export function ActuatorPanel({
                         actuator={act}
                         onValueChange={handleValueChange}
                         onControlTypeChange={handleControlTypeChange}
-                        onError={setError}
                         availableTypes={panelState.available_control_types}
                       />
                     ));
@@ -324,7 +322,6 @@ export function ActuatorPanel({
                               actuator={act}
                               onValueChange={handleValueChange}
                               onControlTypeChange={handleControlTypeChange}
-                              onError={setError}
                               availableTypes={panelState.available_control_types}
                             />
                           ))}
@@ -334,7 +331,7 @@ export function ActuatorPanel({
                   );
                 })}
               </div>
-            </>
+            </Fragment>
           ) : error ? null : (
             <div className="text-xs text-gray-400 italic text-center py-2">
               {panelState ? 'No actuators available' : 'Loading actuators...'}

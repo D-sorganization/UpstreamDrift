@@ -362,6 +362,101 @@ describe('ActuatorPanel React Component', () => {
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
+    const unavailable = () => Response.json({ detail: 'Engine manager not initialized' }, { status: 503 });
+
+    it('removes disconnected controls and binds the replacement engine on recovery', async () => {
+      fetchMock.mockResolvedValueOnce(actuatorsResponse())
+        .mockResolvedValueOnce(unavailable())
+        .mockResolvedValueOnce(Response.json(mockStateLarge));
+      render(<ActuatorPanel isRunning />);
+      await flush();
+      expect(screen.getByLabelText('hip_rotation control value')).toBeEnabled();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(screen.getByRole('alert')).toHaveTextContent('Engine manager not initialized');
+      expect(screen.queryAllByRole('slider')).toHaveLength(0);
+      expect(screen.queryByText(/Loading actuators/i)).toBeNull();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(screen.getByLabelText('shoulder_flex_0 control value')).toBeEnabled();
+      expect(screen.queryByLabelText('hip_rotation control value')).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it.each(['success', 'failure'])('ignores late %s from the pre-start poll', async (outcome) => {
+      let finish!: (response: Response) => void;
+      fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve; }));
+      const { rerender } = render(<ActuatorPanel isRunning={false} />);
+      await flush();
+      rerender(<ActuatorPanel isRunning />);
+      await flush();
+      expect(screen.getByLabelText('hip_rotation control value')).toBeEnabled();
+
+      await act(async () => {
+        finish(outcome === 'success' ? Response.json(mockStateLarge) : unavailable());
+      });
+      expect(screen.getByLabelText('hip_rotation control value')).toBeEnabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it.each(['success', 'failure'])('ignores a late command %s after disconnect', async (outcome) => {
+      let finish!: (response: Response) => void;
+      fetchMock.mockResolvedValueOnce(actuatorsResponse())
+        .mockReturnValueOnce(new Promise<Response>((resolve) => { finish = resolve; }))
+        .mockResolvedValueOnce(unavailable())
+        .mockResolvedValueOnce(Response.json(mockStateLarge));
+      render(<ActuatorPanel isRunning />);
+      await flush();
+      fireEvent.change(screen.getByLabelText('hip_rotation control value'), { target: { value: '1' } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(fetchMock.mock.calls[1][1].method).toBe('POST');
+      expect(screen.getByRole('alert')).toHaveTextContent('Engine manager not initialized');
+
+      if (outcome === 'success') {
+        await act(async () => { finish(Response.json({ status: 'ok' })); });
+        expect(screen.getByRole('alert')).toHaveTextContent('Engine manager not initialized');
+      }
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      if (outcome === 'failure') {
+        await act(async () => { finish(Response.json({ detail: 'Old engine' }, { status: 400 })); });
+      }
+      expect(screen.getByLabelText('shoulder_flex_0 control value')).toBeEnabled();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it.each(['old', 'new'])('only sends a pending drag to its original joint (%s)', async (owner) => {
+      const next = {
+        ...mockStateSmall,
+        actuators: mockStateSmall.actuators.map((a) => ({
+          ...a,
+          name: owner === 'new' ? 'new_' + a.name : a.name,
+          value: 0,
+        })),
+      };
+      fetchMock.mockResolvedValueOnce(actuatorsResponse())
+        .mockResolvedValueOnce(Response.json(next));
+      render(<ActuatorPanel isRunning />);
+      await flush();
+      await act(async () => { await vi.advanceTimersByTimeAsync(900); });
+      fireEvent.change(screen.getByLabelText('hip_rotation control value'), { target: { value: '1' } });
+      // Both the poll and the drag timer can settle before React commits the new controls.
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      const posts = fetchMock.mock.calls.filter(([, init]) => init.method === 'POST');
+      expect(posts).toHaveLength(owner === 'new' ? 0 : 1);
+    });
+
+    it('keeps a rejected command visible and reverts the active slider', async () => {
+      fetchMock.mockResolvedValueOnce(actuatorsResponse())
+        .mockResolvedValueOnce(Response.json({ detail: 'Torque refused' }, { status: 400 }));
+      render(<ActuatorPanel isRunning />);
+      await flush();
+      const slider = screen.getByLabelText('hip_rotation control value');
+      fireEvent.change(slider, { target: { value: '1' } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+      expect(screen.getByRole('alert')).toHaveTextContent('Torque refused');
+      expect(slider).toHaveValue('0.5');
+    });
+
     it('recognizes the unloaded engine response as a valid empty panel', async () => {
       fetchMock.mockResolvedValueOnce({
         ...actuatorsResponse(),
