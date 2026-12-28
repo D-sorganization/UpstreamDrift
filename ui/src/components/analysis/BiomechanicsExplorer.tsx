@@ -1,6 +1,7 @@
 /** Scientific values and conversions are supplied by the shared Python service. */
 import { PlotLayoutPanel } from './plotLayout/PlotLayoutPanel';
 import { axisText, chartDomain, validLimits, type Layout, type Plot } from './plotLayout/layout';
+import { SessionMap } from './sessionMap/SessionMap';
 import { TraceReview } from './traceReview/TraceReview';
 import { SignalStrips } from './signalStrips/SignalStrips';
 import { useRef, useState } from 'react';
@@ -70,6 +71,7 @@ export function BiomechanicsExplorer() {
   return <section className="space-y-3 p-3" aria-label="Biomechanics Explorer">
     <h3 className="font-semibold">Biomechanics Explorer</h3>
     <TraceReview />
+    <SessionMap />
     <p className="text-sm text-token-muted">Compare joint conventions, segment motion, golf metrics and centers of mass. Missing samples remain gaps. Each unit has its own plot.</p>
     <div className="flex flex-wrap gap-3">
       <label className="min-w-0 max-w-full">Import Model Binding<input className="max-w-full" aria-label="Import Model Binding JSON" type="file" accept=".json,application/json" disabled={busy} onChange={(event) => {
