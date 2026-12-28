@@ -29,6 +29,8 @@ import {
 import { useTimedForces } from '@/components/video/useTimedForces';
 
 
+import { TempoControl } from '@/components/video/tempo/TempoControl';
+import { useTempoStudy } from '@/components/video/tempo/useTempoStudy';
 import { useLesson } from '@/components/video/cues/useLesson';
 import { LessonControl } from '@/components/video/cues/LessonControl';
 
@@ -149,6 +151,7 @@ function VideoAnalyzer() {
   const [estimatorType, setEstimatorType] = useState('mediapipe');
   const lesson = useLesson(file);
   const [minConfidence, setMinConfidence] = useState(0.5);
+  const tempo = useTempoStudy(videoUrl);
   const [showOverlay, setShowOverlay] = useState(true);
   const [forcesRequested, setShowForceOverlay] = useState(true);
   const [forceScale, setForceScale] = useState(1.0);
@@ -399,6 +402,12 @@ function VideoAnalyzer() {
           )}
         </div>
 
+
+        {videoUrl && (
+          <div className="border-b border-token-border p-4">
+            <TempoControl source={videoUrl} player={videoRef} study={tempo} />
+          </div>
+        )}
 
         {/* Analyze Button */}
         <div className="p-4 border-b border-gray-700">

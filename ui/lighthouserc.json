@@ -1,7 +1,7 @@
 {
   "ci": {
     "collect": {
-      "startServerCommand": "node ui/e2e/fixture-server.mjs",
+      "startServerCommand": "node ui/e2e/fixture-server.mjs --lighthouse",
       "startServerReadyPattern": "fixture server ready",
       "startServerReadyTimeout": 30000,
       "settings": {
