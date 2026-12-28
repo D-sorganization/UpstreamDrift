@@ -37,6 +37,8 @@ A model displaced 3 mm in X and 4 mm in Y has a 5 mm distance even in
 a projection where one of those axes is hidden. A second marker with a
 12 mm distance gives an RMS of 9.19 mm. Masking that second marker would
 bring RMS down to 5 mm without improving the first marker's fit.
+When no valid pair remains, the preview API returns `null` for
+`rms_error_m`. A measured zero requires at least one valid pair.
 
 These values describe reconstruction error. They do not quantify swing
 quality, physical feasibility or deviation from a professional golfer.

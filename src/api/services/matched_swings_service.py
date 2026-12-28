@@ -473,7 +473,8 @@ class MatchedSwingsService:
         """Return complete preview data for a frame: model joints, observed dots, and residuals.
 
         A non-finite coordinate becomes ``None`` and marks its pair invalid, so
-        a marker lost in the recording never enters the RMS.
+        a marker lost in the recording never enters the RMS. Without a valid
+        pair, the RMS is undefined and serializes as JSON null.
         """
         row = self.get_row(run_id)
         npz_path = self.resolve_artifact_path(run_id, "candidate")
@@ -554,7 +555,7 @@ class MatchedSwingsService:
                     if is_valid:
                         diff_sq_list.append(float(np.sum(diff**2)))
 
-            rms_error = float(np.sqrt(np.mean(diff_sq_list))) if diff_sq_list else 0.0
+            rms_error = float(np.sqrt(np.mean(diff_sq_list))) if diff_sq_list else None
 
             return {
                 "id": run_id,

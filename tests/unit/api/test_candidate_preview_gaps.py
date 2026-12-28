@@ -96,3 +96,28 @@ def test_unusable_manifest_keeps_indexed_marker_names(client: TestClient) -> Non
             "marker_1",
             "marker_2",
         ]
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [("model-only", None), ("masked", None), ("lost", None), ("coincident", 0.0)],
+)
+def test_frame_rms_requires_observed_pairs(
+    client: TestClient, tmp_path: Path, case: str, expected: float | None
+) -> None:
+    """Missing evidence and a measured zero must be distinguishable over HTTP."""
+    model = np.zeros((1, 2, 3))
+    arrays = {"model_markers_m": model}
+    if case != "model-only":
+        arrays["target_markers_m"] = (
+            np.full_like(model, np.nan) if case == "lost" else model
+        )
+        arrays["marker_validity"] = np.full((1, 2), case != "masked")
+    np.savez(tmp_path / "candidate.npz", **arrays)
+
+    response = client.get(f"/matched-swings/{RUN}/candidate?preview_frame=0")
+
+    assert response.status_code == 200
+    frame = response.json()
+    assert len(frame["joints"]) == 2
+    assert frame["rms_error_m"] == expected
