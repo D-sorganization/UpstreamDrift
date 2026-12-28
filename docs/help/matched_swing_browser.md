@@ -28,17 +28,15 @@ The Matched Swing Browser catalogs, filters, and previews certified swing trajec
 
 ## Review Playback at Different Sizes
 
-Select a run and scroll to **Visual Playback**. Choose **Player height**
-to reserve 240, 320, 480 or 800 logical pixels. Start at 320. To examine
-labels on a large chart, choose a taller player and drag the splitter
-toward the table. The whole frame stays visible inside the player.
-Unused space at the sides or above and below keeps the image in proportion.
+Select a run and scroll to **Visual Playback**. Drag the splitter
+toward the table to compare labels on a large chart. The whole frame
+stays visible inside the player. Unused space at the sides or above
+and below keeps the image in proportion.
 
 Pause a swing, drag the divider and compare the frame before resuming.
-The player redraws the same decoded frame at the new size. The setting
-lasts while the browser stays open. The original file and export size
-are unchanged. The timing comes from the GIF. Use the source recording
-for measured event intervals.
+The player redraws the same decoded frame at the new size. The original
+file and export size are unchanged. The timing comes from the GIF. Use
+the source recording for measured event intervals.
 
 A one-pixel file displays a placeholder message. A still image can
 contain a useful picture but cannot show movement. A missing artifact
@@ -54,7 +52,7 @@ Scans the local and shared model repository manifests and qualified baseline rec
 
 ## Background
 
-Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/proximal_distal_energy_transfer/index.html): *Proximal-to-Distal Energy Transfer*.
+Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/proximal_distal_energy_transfer/index.html): _Proximal-to-Distal Energy Transfer_.
 
 ## Limitations
 

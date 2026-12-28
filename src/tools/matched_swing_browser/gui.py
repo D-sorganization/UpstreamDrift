@@ -382,7 +382,6 @@ class MatchedSwingBrowserWidget(QWidget):
         vbox.setSpacing(6)
 
         self._gif_lbl = PlaybackView(card)
-        vbox.addLayout(self._gif_lbl.height_control())
         vbox.addWidget(self._gif_lbl)
 
         ctrl_row = QHBoxLayout()

@@ -132,17 +132,13 @@ def test_no_artifact_removes_prior_frame(viewer: MatchedSwingBrowserWidget) -> N
     assert "No visual playback" in label.text()
 
 
-def test_coach_can_change_height_without_replacing_the_player(
+def test_player_has_no_height_control_and_keeps_fixed_viewport(
     viewer: MatchedSwingBrowserWidget, qtbot: Any
 ) -> None:
     from PyQt6.QtWidgets import QComboBox
 
     height = viewer.findChild(QComboBox, "playbackHeight")
     view = viewer.findChild(QLabel, "playbackView")
-    assert height is not None and view is not None
-    source = viewer.movie
-    assert height.currentData() == 320
-    for target in (480, 800, 240, 320):
-        height.setCurrentIndex(height.findData(target))
-        assert view.height() == target
-        assert viewer.movie is source
+    assert height is None and view is not None
+    assert not hasattr(view, "height_control")
+    assert view.sizeHint().height() == 320

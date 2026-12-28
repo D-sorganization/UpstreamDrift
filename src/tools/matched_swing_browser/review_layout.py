@@ -6,9 +6,7 @@ from html import escape
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QMovie, QResizeEvent
 from PyQt6.QtWidgets import (
-    QComboBox,
     QGridLayout,
-    QHBoxLayout,
     QGroupBox,
     QLabel,
     QLineEdit,
@@ -85,27 +83,9 @@ class PlaybackView(QLabel):
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setWordWrap(True)
-        self.setMinimumHeight(180)
+        self.setFixedHeight(320)
         self.setStyleSheet("background: #172321; color: #f3f7f4; border-radius: 5px;")
         self._source: QMovie | None = None
-
-    def height_control(self) -> QHBoxLayout:
-        """Let a coach change the viewport independently of the playback clock."""
-        layout = QHBoxLayout()
-        label = QLabel("&Player height")
-        choice = QComboBox()
-        choice.setObjectName("playbackHeight")
-        label.setBuddy(choice)
-        for size in (240, 320, 480, 800):
-            choice.addItem(f"{size} px", size)
-        choice.currentIndexChanged.connect(
-            lambda: self.setFixedHeight(choice.currentData())
-        )
-        choice.setCurrentIndex(choice.findData(320))
-        layout.addWidget(label)
-        layout.addWidget(choice)
-        layout.addStretch()
-        return layout
 
     def sizeHint(self) -> QSize:
         """Use a stable viewport regardless of the incoming image resolution."""
