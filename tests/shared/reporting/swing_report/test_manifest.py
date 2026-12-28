@@ -133,6 +133,15 @@ def test_reject_forgery(capture: dict, path: str, value: Any) -> None:
         validate_manifest(capture)
 
 
+def test_negative_offset_must_cancel_the_actual_impact_time(capture: dict) -> None:
+    capture["clock"]["impact_offset_ms"] = -900
+    with pytest.raises(SwingReportContractError, match="Impact must align to zero"):
+        validate_manifest(capture)
+
+    capture["events"]["Impact"]["elapsed_ms"] = 900
+    assert validate_manifest(capture).to_dict() == capture
+
+
 def test_distinct_contracts(capture: dict, valid_full: dict) -> None:
     validate_swing_report(valid_full)
     with pytest.raises(SwingReportContractError):
