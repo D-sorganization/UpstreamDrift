@@ -5,9 +5,10 @@ import { KinematicsViewer } from "./KinematicsViewer";
 
 // jsdom has no WebGL: the stub records the joints the real scene would draw.
 const drawn = vi.hoisted(() => vi.fn());
+const sceneProps = vi.hoisted(() => vi.fn());
 vi.mock("@/components/visualization/MocapSkeleton3D", () => ({
-  default: ({ joints }: { joints: unknown }) => (
-    <div data-testid="scene">{drawn(joints)}</div>
+  default: (props: { joints: unknown }) => (
+    <div data-testid="scene">{drawn(props.joints)}{sceneProps(props)}</div>
   ),
 }));
 
@@ -62,6 +63,7 @@ async function show() {
 beforeEach(() => void matchMedia());
 afterEach(() => {
   drawn.mockReset();
+  sceneProps.mockReset();
   vi.useRealTimers();
 });
 
@@ -281,6 +283,66 @@ it("steps inside a marked window without animation under reduced motion", async 
   press("Next Frame");
   expectFrame(2, 500);
   expect(screen.queryByRole("checkbox", { name: "Smooth Motion" })).toBeNull();
+});
+
+it("coordinates marker focus, ribbon history, links and grid across both panels", async () => {
+  const { rerender } = await show();
+  const lastScene = () => sceneProps.mock.lastCall![0] as {
+    showGrid: boolean;
+    focusedMarkers: string[];
+    extraLinks: [string, string][];
+    trails: { name: string; points: number[][] }[];
+  };
+  expect(screen.getAllByRole("checkbox", { name: "Show Grid" })).toHaveLength(2);
+  expect(lastScene()).toMatchObject({ showGrid: true, focusedMarkers: ["Hip", "Head"] });
+  expect(lastScene().trails).toEqual([
+    { name: "Hip", points: [[0, 0, 0]] },
+    { name: "Head", points: [[0, expect.closeTo(0.475, 6), 0]] },
+  ]);
+  fireEvent.click(screen.getAllByRole("checkbox", { name: "Show Grid" })[1]); // Hide grid from Data panel.
+  expect(lastScene().showGrid).toBe(false);
+  expect(screen.getAllByRole("checkbox", { name: "Show Grid" })[0]).not.toBeChecked();
+  press("Switch Focus");
+  expect(screen.getByText(/Focus: Head/)).toBeVisible();
+  expect(screen.getByText(/Neighbours: Hip/)).toBeVisible();
+  press("Toggle Endpoint Link");
+  expect(lastScene().extraLinks).toEqual([["Head", "Hip"]]);
+  slide(3);
+  expectFrame(3);
+  expect(lastScene().trails[1].points).toHaveLength(3);
+  expect(screen.getByText(/Focus: Head/)).toBeVisible();
+  rerender(<KinematicsViewer document={CLIP} />);
+  expect(screen.getByText(/Focus: Head/)).toBeVisible();
+  expect(lastScene().showGrid).toBe(false);
+  rerender(<KinematicsViewer document={{ ...CLIP }} />); // Replacement clears preferences.
+  expectFrame(1);
+  expect(lastScene()).toMatchObject({ showGrid: true, extraLinks: [], focusedMarkers: ["Hip", "Head"] });
+  expect(screen.getByText(/Focus: Hip/)).toBeVisible();
+});
+
+it.each([
+  ["first joint", ["LASI ", "Head"]],
+  ["second joint", ["Hip", "LASI "]],
+  ["names that differ only by padding", ["Hip", "Hip "]],
+])("draws a clip with a space-padded name: %s", async (_case, names) => {
+  const joints = names.map((name) => ({ name, parent: null }));
+  render(<KinematicsViewer document={{ ...CLIP, joints }} />);
+  await screen.findByTestId("scene");
+  const { focusedMarkers, trails } = sceneProps.mock.lastCall![0];
+  expect(focusedMarkers).toEqual(names);
+  expect(trails.map((trail: { name: string }) => trail.name)).toEqual(names);
+});
+
+it.each([
+  ["Start Marker", ["Hand ", "Head"]],
+  ["End Marker", ["Hip", "Hand "]],
+])("selects a later space-padded joint as %s", async (label, expected) => {
+  const joints = [HIP, HEAD, { name: "Hand ", parent: "Head" }];
+  const frames = CLIP.frames.map((frame) => [...frame, [1, 1, 0]]);
+  render(<KinematicsViewer document={{ ...CLIP, joints, frames }} />);
+  await screen.findByTestId("scene");
+  fireEvent.change(screen.getByRole("combobox", { name: label }), { target: { value: "Hand " } });
+  expect(sceneProps.mock.lastCall![0].focusedMarkers).toEqual(expected);
 });
 
 it("labels estimated poses separately from exact frames and exposes interval duration", async () => {
