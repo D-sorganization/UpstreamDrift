@@ -12,6 +12,8 @@ from src.shared.python.plot_engine.matplotlib_renderer import MatplotlibRenderer
 from src.shared.python.plot_engine.plotly_converter import PlotlyConverter
 from src.shared.python.plot_engine.specs import PlotSpec, SeriesData
 
+pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+
 
 @pytest.fixture
 def headless_figures(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
