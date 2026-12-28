@@ -9,6 +9,8 @@ import { useLandmarks, type ImageDetections } from '@/components/video/landmarks
  *
  * See issue #1206
  */
+import { Button as PositionButton } from '@/components/ui/Button';
+import { PositionStudio } from '@/components/video/positions/PositionStudio';
 
 import { VideoGuides } from '@/components/video/guides/VideoGuides';
 import { useState, useCallback, useRef, useEffect } from 'react';
@@ -142,6 +144,7 @@ function VideoAnalyzer() {
     height: 0,
   });
   const videoRef = useRef<HTMLVideoElement>(null);
+  const [positionsOpen, setPositionsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Read the decoded pixel grid once for guides, pose and calibrated overlays.
@@ -293,6 +296,12 @@ function VideoAnalyzer() {
 
         {/* Analysis Settings */}
         <div className="p-4 border-b border-gray-700 space-y-3">
+          {videoUrl && (
+            <PositionButton size="sm" variant="secondary" aria-haspopup="dialog" className="w-full"
+              onClick={() => setPositionsOpen(true)}>
+              Compare positions
+            </PositionButton>
+          )}
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
             Settings
           </h3>
@@ -548,6 +557,16 @@ function VideoAnalyzer() {
       : undefined;
 
   return (
+    <>
+      {videoUrl && (
+        <PositionStudio
+          key={videoUrl}
+          open={positionsOpen}
+          source={videoUrl}
+          player={videoRef}
+          close={() => setPositionsOpen(false)}
+        />
+      )}
     <ToolShell
       workspaceId="capture_analyze"
       toolId="video_analyzer"
@@ -571,5 +590,6 @@ function VideoAnalyzer() {
       )}
       {mainContent}
     </ToolShell>
+    </>
   );
 }
