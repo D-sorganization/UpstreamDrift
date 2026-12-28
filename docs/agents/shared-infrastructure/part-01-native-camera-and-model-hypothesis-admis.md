@@ -150,6 +150,14 @@ plot_setup_pose_skeletons}` — canonical clubhead-trace comparison.
 plot_cartesian_delta_summary, summarize_for_pr_comment}` —
     input-MAT requested-vs-resolved diagnostics.
 
+### Observed Marker Pairs
+
+`src/shared/python/motion_matching/observed_pairs.py` holds the one rule for
+which model and target markers may be compared: both points finite, and allowed
+by the recording's mask when it has one. Use it before any marker distance, RMS
+or peak that accepts gaps. `marker_replay_report.marker_errors` stays the strict
+version, which refuses a recording whose mask promises a point that is missing.
+
 ### Cross-Engine Pose Interchange
 
 `src/shared/python/pose_interchange/`
@@ -527,6 +535,10 @@ forward-dynamics matching. Design reference:
   "Definitions" tab claiming inches. The MATLAB loader
   (`load_club_target_excel.m` line 53: `CM_TO_METRES = 0.01`) is the
   source of truth — see `MATLAB_GOLF_MODEL_GUIDE.md`.
+- `src/shared/python/motion_pipeline/scaling/body_models.py` —
+  `build_body_model(markers, schema)` infers an articulated `SkeletonRig` from
+  named markers (COCO-17, BODY_25, MediaPipe-33, Plug-in-Gait). The pelvis
+  centre stays at its frame-0 position because rig joints are revolute only.
 
 ### Launch Monitor Analytics
 
