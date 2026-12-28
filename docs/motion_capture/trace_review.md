@@ -50,10 +50,9 @@ comparison itself.
 
 ## Threshold Span Bands
 
-How far before and after a marked sample did consecutive recorded samples stay at or above
-a fraction of that sample's own reading? A rolling mean answers a different question, and
-the highest sample alone cannot show how narrow a peak was. `measure_threshold_spans`
-answers it per recording; the Compare Two Swings panel surfacing it is a follow-up.
+How far before and after a marked sample did consecutive samples stay at or above a fraction
+of that sample's own reading? A rolling mean answers a different question, and the highest
+sample alone cannot show how narrow a peak was. The panel surfacing it is a follow-up.
 
 Each band is `fraction * marked reading` for a fraction in (0, 1], so bands of the same
 fraction share one scale even when the swings differ in amplitude or sample rate. The
