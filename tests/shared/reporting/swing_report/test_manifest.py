@@ -7,6 +7,7 @@ import pytest
 
 from src.shared.python.reporting.swing_report import (
     SwingReportContractError,
+    SwingReportManifest,
     validate_manifest,
     validate_swing_report,
 )
@@ -94,6 +95,8 @@ def test_frozen_round_trip(capture: dict, left: bool) -> None:
         ("events.Top.elapsed_ms", float("nan")),
         ("events.Impact.provenance", "simulated"),
         ("events.Top.definition", "alternate"),
+        ("events.top", {"elapsed_ms": 710, "provenance": "measured"}),
+        ("events.Impact", None),
         ("conventions.top", "peak_height"),
         ("conventions.sequence", ["norm"] * 4),
         ("conventions.plane.normal", [1, 1, 0]),
@@ -105,6 +108,8 @@ def test_frozen_round_trip(capture: dict, left: bool) -> None:
         ("shaft.frame", "world"),
         ("shaft.lead_lag.provenance", "measured"),
         ("shaft.lead_lag.residual", -1),
+        ("shaft.lead_lag.residual", None),
+        ("metrics.speed.bounds", None),
         ("shaft.toe_up_droop.value", 0),
         ("shaft.toe_up_droop.detail", " "),
         ("metrics.speed.event", "Unknown"),
@@ -134,3 +139,9 @@ def test_distinct_contracts(capture: dict, valid_full: dict) -> None:
         validate_manifest(valid_full)
     with pytest.raises(SwingReportContractError):
         validate_swing_report(capture)
+
+
+def test_constructor_cannot_bypass_validation(capture: dict) -> None:
+    capture["metrics"]["speed"]["provenance"] = "validated"
+    with pytest.raises(SwingReportContractError):
+        SwingReportManifest(**capture)
