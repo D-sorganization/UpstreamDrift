@@ -1,3 +1,5 @@
+import { AreaPanel } from './AreaPanel';
+
 /** Two local GolfMetrics exports, aligned at a coach-selected recorded event. */
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
@@ -243,6 +245,14 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
       <p className="text-xs">
         {a.world} · {a.convention}. Verify calibration, handedness, club and event definitions.
       </p>
+      <AreaPanel
+        lines={lines}
+        span={span}
+        colors={INK}
+        label={label}
+        unit={unit}
+        event={title(event)}
+      />
     </>
   );
 }
