@@ -26,7 +26,10 @@ from src.shared.python.tool_contract import (
     input_digest,
     validate_inputs,
 )
+from src.tools.bunker_shot_gui.tool_contract import bunker_shot_contract
+from src.tools.character_builder.tool_contract import character_builder_contract
 from src.tools.putting_analytics_gui.tool_contract import putting_analytics_contract
+from src.tools.shadow_tracker.tool_contract import shadow_tracker_contract
 from src.tools.shot_pattern_analysis.tool_contract import shot_pattern_contract
 from src.tools.swing_report_package.tool_contract import swing_report_contract
 
@@ -36,8 +39,11 @@ router = APIRouter()
 
 _REGISTRY = ToolContractRegistry(
     [
+        bunker_shot_contract(),
+        character_builder_contract(),
         perturbation_contract(),
         putting_analytics_contract(),
+        shadow_tracker_contract(),
         shot_pattern_contract(),
         swing_report_contract(),
     ]
