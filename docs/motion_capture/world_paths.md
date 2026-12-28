@@ -14,7 +14,8 @@ matching channel names.
   identify player B. The ring marks each point's position at the selected
   event. Choose XY, XZ or ZY. The first coordinate points right and the
   second points up. The plot keeps both axes and clips at one scale
-  throughout playback. The readings below show all three components.
+  throughout playback. The readings below show all three components
+  and their Euclidean length in metres.
 - **Start** moves to the earliest retained time, **Event** returns to
   zero and **Play** runs once through the window. Play again at the end
   to restart. The rate ranges from 0.05× to 1×. Slow playback can make

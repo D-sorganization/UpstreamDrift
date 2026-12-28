@@ -1,7 +1,7 @@
 import { insertionIndex } from '../traceSamples';
-import type { Clip, XYZ, PositionTrace } from '../traceSamples';
+import type { Point, Clip, XYZ, PositionTrace } from '../traceSamples';
 
-export type Moment = { index: number; ms: number; xyz: XYZ | null };
+export type Moment = Point & { index: number; xyz: XYZ | null };
 export type Plane = 'XY' | 'XZ' | 'ZY';
 
 export function pathOptions(a: Clip, b: Clip) {
@@ -28,8 +28,9 @@ function track(clip: Clip, channel: PositionTrace, event: string, windowMs: numb
     if (Math.abs(ms) > windowMs) continue;
     const p = channel.values[index];
     const xyz: XYZ | null = p ? [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]] : null;
-    if (xyz && !xyz.every(Number.isFinite)) throw new RangeError('Invalid displacement.');
-    rows.push({ index, ms, xyz });
+    const value = xyz ? Math.hypot(...xyz) : null;
+    if (value !== null && !Number.isFinite(value)) throw new RangeError('Invalid displacement.');
+    rows.push({ index, ms, xyz, value });
   }
   return rows;
 }

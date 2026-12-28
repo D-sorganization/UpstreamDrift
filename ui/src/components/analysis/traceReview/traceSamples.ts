@@ -136,7 +136,7 @@ export function align(a: Clip, b: Clip, event: string, channel: string): Point[]
 }
 
 /** First sample at the cursor or beyond it, using the original sorted clock. */
-export function insertionIndex(line: { ms: number }[], ms: number, skipEqual = false) {
+export function insertionIndex(line: Point[], ms: number, skipEqual = false) {
   let left = 0;
   let right = line.length;
   while (left < right) {
@@ -159,7 +159,7 @@ export function sample(line: Point[], ms: number): Point | null {
 }
 
 /** Step to the immediately adjacent reference timestamp, even when it is a gap. */
-export function stepTime(line: { ms: number }[], ms: number, direction: -1 | 1): number {
+export function stepTime(line: Point[], ms: number, direction: -1 | 1): number {
   const index = insertionIndex(line, ms, direction === 1);
   return line[direction === 1 ? index : index - 1]?.ms ?? ms;
 }

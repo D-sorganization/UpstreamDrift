@@ -21,6 +21,7 @@ export function Reading({ point, source, i }: { point: Moment | null; source: st
             {xyz ? 'Sample ' : 'Gap at sample '}
             {point.index} · {show(point.ms)} ms
           </p>
+          {point.value !== null && <p>From event · {show(point.value)} m</p>}
           {xyz && (
             <p>
               X {show(xyz[0])} · Y {show(xyz[1])} · Z {show(xyz[2])} m

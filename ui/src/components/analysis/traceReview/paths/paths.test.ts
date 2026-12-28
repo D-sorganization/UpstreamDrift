@@ -131,8 +131,20 @@ it('limits a moving tail to recent measured points since the last gap', () => {
 });
 
 it('keeps the maximum gap inclusive at nanosecond precision', () => {
-  const line = [4.1, 16.1, 28.100001].map((ms, index) => ({ ms, index, xyz: [1, 1, 1] as const }));
+  const line = [4.1, 16.1, 28.100001].map((ms, index) => ({
+    ms,
+    index,
+    value: Math.sqrt(3),
+    xyz: [1, 1, 1] as const,
+  }));
   expect(trail(line, 'XY', 1, 12).match(/M/g)).toHaveLength(2);
   expect(recent(line, 16.1, 12, 12)).toHaveLength(2);
   expect(currentPoint(line, 28.1, 12)?.index).toBe(1);
+});
+
+it('carries the full displacement as the scalar clock value and preserves missing readings', () => {
+  const [line] = buildTracks(a, b, 'p', 'strike', 100);
+  expect(line[0].value).toBeCloseTo(Math.sqrt(14));
+  expect(line[1].value).toBe(0);
+  expect(line[2].value).toBeNull();
 });

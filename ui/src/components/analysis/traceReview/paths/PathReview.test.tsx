@@ -67,6 +67,7 @@ it('reviews two position-only clips and never fills the gap on the other clock',
   expect(screen.getByText(/Gap at sample 2/)).toBeVisible();
   expect(screen.getByText(/Sample 2 · 7 ms/)).toBeVisible();
   expect(screen.getByText('X 0.1 · Y 0 · Z 1 m')).toBeVisible();
+  expect(screen.getByText('From event · 1.005 m')).toBeVisible();
   enter('Maximum gap', '2');
   expect(screen.getByText(/No recent sample/)).toBeVisible();
   enter('Projection', 'XZ');
