@@ -47,6 +47,7 @@
     },
     "ai": {
       "ruling": "split",
+      "ud_canonical_files": ["ai/gui/assistant_panel.py"],
       "status": "pending-cleanup",
       "rationale": "117 overlapping files: 47 identical, 55 spelling-only, 15 real diffs where Tools is newer on every large file (adapters 2026-08-18/25 vs UD's 2026-08-01 #8322 snapshot); 21 UD-only files (ai/cli_providers 8, ai/gui 6) stay. Subpackages skills/data/peer_review are tools-canonical outright.",
       "subpackages": {

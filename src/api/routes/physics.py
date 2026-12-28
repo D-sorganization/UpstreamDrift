@@ -306,7 +306,7 @@ async def get_forces(
         )
 
     try:
-        sim_time = getattr(engine, "time", 0.0)
+        sim_time = engine.get_time()
 
         # Gravity forces
         gravity = None
@@ -380,7 +380,7 @@ async def get_metrics(
         )
 
     try:
-        sim_time = getattr(engine, "time", 0.0)
+        sim_time = engine.get_time()
         q, v = engine.get_state()
 
         # Club head speed: try to get from Jacobian of end-effector
@@ -506,7 +506,7 @@ async def get_simulation_stats(
 
     sim_time = 0.0
     if engine is not None:
-        sim_time = getattr(engine, "time", 0.0)
+        sim_time = engine.get_time()
 
     stats = simulation_service.stats
     wall_time = time.time() - stats.start_time

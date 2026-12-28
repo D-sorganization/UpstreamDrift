@@ -1,0 +1,83 @@
+{
+  "schema_version": "feature-map/1",
+  "external_scripts": {
+    "sidekick": "sidekick.__main__:main"
+  },
+  "features": [
+    {
+      "id": "launch-desktop-suite",
+      "kind": "cli",
+      "surface": "upstream-drift",
+      "entry": "launch_upstream_drift:main",
+      "path": ["launch_upstream_drift:route_launch"],
+      "outcomes": ["The requested launcher surface or engine starts."],
+      "probe": null
+    },
+    {
+      "id": "headless-simulation-run",
+      "kind": "cli",
+      "surface": "ud-sim",
+      "entry": "src.sim_run.cli:main",
+      "path": [
+        "src.sim_run.cli:run_command",
+        "src.sim_run.cli:execute_cli_run",
+        "src.sim_run.worker:SimulationWorkerPool.execute_run",
+        "src.sim_run.worker:run_simulation_job"
+      ],
+      "outcomes": [
+        "record.json and the result envelope are written to the results root.",
+        "The exit code is nonzero when the run fails."
+      ],
+      "probe": null
+    },
+    {
+      "id": "simulation-mcp-server",
+      "kind": "cli",
+      "surface": "ud-sim-mcp",
+      "entry": "src.sim_run.mcp:main",
+      "path": ["src.sim_run.mcp_fastmcp:build_fastmcp_server"],
+      "outcomes": ["The simulation tools are served over stdio."],
+      "probe": null
+    },
+    {
+      "id": "swing-dataset-inspect",
+      "kind": "cli",
+      "surface": "ud-swing",
+      "entry": "src.shared.python.motion_datasets.cli:main",
+      "path": ["src.shared.python.motion_datasets.cli:_run_inspect"],
+      "outcomes": ["An HTML inspection report with findings is written."],
+      "probe": null
+    },
+    {
+      "id": "putting-green-simulate",
+      "kind": "api",
+      "surface": "POST /tools/putting-green/simulate",
+      "entry": "src.api.routes.putting_green:simulate_putt",
+      "path": [
+        "src.shared.python.putting_dynamics.friction:stimp_to_rolling_mu",
+        "src.shared.python.putting_dynamics.solver:struck_ball_state",
+        "src.shared.python.putting_dynamics.solver:simulate_ball"
+      ],
+      "outcomes": [
+        "The response names the active roll model, usga-stimp-roll/1.",
+        "Roll-out on a flat green matches the Stimpmeter definition.",
+        "The ball gains no kinetic energy on a flat green."
+      ],
+      "probe": null
+    },
+    {
+      "id": "showpiece-golfer-model",
+      "kind": "simulation_runner",
+      "surface": "Showpiece golfer MuJoCo model",
+      "entry": "src.engines.physics_engines.mujoco.python.showpiece_model:showpiece_mjcf",
+      "path": [
+        "src.engines.physics_engines.mujoco.python.full_body_mjcf:export_full_body_mjcf",
+        "src.shared.python.motion_matching.full_body_v2_coupling:trunk_coupling_equalities"
+      ],
+      "outcomes": [
+        "The stepped model holds the Bruno 2015 thoracic-to-lumbar ratio on every trunk axis."
+      ],
+      "probe": "advisory"
+    }
+  ]
+}

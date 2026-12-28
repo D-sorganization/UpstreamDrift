@@ -1,10 +1,16 @@
-"""AIAssistantPanel wiring for launcher-owned Sidekick actions (#7209)."""
+"""AIAssistantPanel wiring for launcher-owned Sidekick actions (#7209, #17305)."""
 
 from __future__ import annotations
 
+import json
 import os
+import re
+import subprocess
+from pathlib import Path
 import sys
+import types
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -83,7 +89,7 @@ def test_panel_without_action_service_exposes_no_sidekick_tools(
     panel = _panel(qapp, tmp_path, monkeypatch)
 
     assert panel._sidekick_tool_declarations() == []
-    assert "sidekick_system_prompt" not in panel._context.metadata
+    assert "Launcher Actions" not in _prompt_preferences(panel)
 
 
 def test_panel_set_action_service_adds_prompt_and_tool_catalog(
@@ -99,11 +105,8 @@ def test_panel_set_action_service_adds_prompt_and_tool_catalog(
     tools = panel._sidekick_tool_declarations()
 
     assert service._dispatcher is panel._main_thread_dispatcher
-    assert "subtab.list" in panel._context.metadata["sidekick_system_prompt"]
-    assert any(
-        tool.get("function", {}).get("name") == "sidekick.action.subtab.list"
-        for tool in tools
-    )
+    assert "subtab.list" in _prompt_preferences(panel)["Launcher Actions"]
+    assert "sidekick-action-subtab-list" in [tool.name for tool in tools]
 
 
 def test_panel_invokes_sidekick_actions_on_gui_thread(
@@ -125,3 +128,650 @@ def test_panel_invokes_sidekick_actions_on_gui_thread(
 
     assert result.ok is True
     assert host.focused == ["workspace"]
+
+
+def _prompt_preferences(panel: Any) -> dict[str, Any]:
+    """Return the prompt-memory section the adapters render."""
+    return panel._context.metadata["prompt_memory"]["preferences"]
+
+
+def _action_names(declarations: list[Any]) -> list[str]:
+    """Extract the provider-facing tool names from one declaration list."""
+    return [entry.name for entry in declarations]
+
+
+def test_attached_actions_reach_the_real_send_path(qapp, tmp_path, monkeypatch) -> None:
+    """The declarations come from the path ``_process_message`` uses.
+
+    Asserting on ``_build_tool_declarations`` instead of the Sidekick
+    helper alone kills the false pass where a panel declares actions in
+    a test harness but the shipped send path never includes them.
+    """
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=_Launcher(),
+            embedded_host=_Host(),
+        )
+    )
+
+    send_path = _action_names(panel._build_tool_declarations())
+
+    assert set(_action_names(panel._sidekick_tool_declarations())) <= set(send_path)
+    assert "sidekick-action-subtab-focus" in send_path
+
+
+def test_real_adapter_receives_valid_tools_and_the_catalogue(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Drive a real adapter's ``stream_response`` with a fake client."""
+    from src.shared.python.ai.adapters.openai_adapter import OpenAIAdapter
+
+    sent: dict[str, Any] = {}
+
+    def _create(**kwargs: Any) -> list[Any]:
+        sent.update(kwargs)
+        return []
+
+    client = types.SimpleNamespace(
+        chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=_create))
+    )
+    adapter = OpenAIAdapter(api_key="test-key")
+    monkeypatch.setattr(adapter, "_get_client", lambda: client)
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=_Host())
+    )
+
+    list(
+        adapter.stream_response("hi", panel._context, panel._build_tool_declarations())
+    )
+
+    names = [tool["function"]["name"] for tool in sent["tools"]]
+    assert "sidekick-action-subtab-focus" in names
+    assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) for name in names)
+    system = "".join(m["content"] for m in sent["messages"] if m["role"] == "system")
+    assert "subtab.focus" in system
+
+
+def test_declared_tool_name_dispatches_to_its_action(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    host = _Host()
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
+    )
+
+    result = panel.invoke_sidekick_action(
+        "sidekick-action-subtab-focus", {"tab_id": "workspace"}
+    )
+
+    assert result.ok is True
+    assert host.focused == ["workspace"]
+
+
+def test_detaching_the_service_clears_prompt_and_declarations(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A detached service must stop advertising actions the model cannot run."""
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=_Launcher(),
+            embedded_host=_Host(),
+        )
+    )
+    assert "Launcher Actions" in _prompt_preferences(panel)
+
+    panel.set_action_service(None)
+
+    assert "Launcher Actions" not in _prompt_preferences(panel)
+    assert panel._sidekick_tool_declarations() == []
+
+
+@pytest.mark.parametrize("rejected", [object(), "subtab.focus", 7, ["subtab.list"]])
+def test_set_action_service_rejects_non_service_without_attaching(
+    qapp, tmp_path, monkeypatch, rejected: Any
+) -> None:
+    """Wrong-typed input is refused at the seam, leaving the panel unchanged."""
+    panel = _panel(qapp, tmp_path, monkeypatch)
+
+    with pytest.raises(TypeError, match="SidekickActionService"):
+        panel.set_action_service(rejected)
+
+    assert panel._sidekick_tool_declarations() == []
+    assert "Launcher Actions" not in _prompt_preferences(panel)
+
+
+def test_invoke_without_an_attached_service_runs_nothing(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The refusal is typed and precedes any dispatch."""
+    panel = _panel(qapp, tmp_path, monkeypatch)
+
+    with pytest.raises(RuntimeError, match="no Sidekick action service is attached"):
+        panel.invoke_sidekick_action("subtab.focus", {"tab_id": "workspace"})
+
+
+def test_panel_denied_action_is_audited_and_never_reaches_the_host(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A policy denial through the surface still leaves an audit record."""
+    host = _Host()
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=_Launcher(),
+            embedded_host=host,
+        )
+    )
+
+    denied = panel.invoke_sidekick_action(
+        "subtab.workspace.set_variable",
+        {"name": "x", "value": 1},
+    )
+
+    assert denied.ok is False
+    assert "forbidden by policy" in (denied.error or "")
+    assert host.focused == []
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "sidekick_action_audit.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert [(r["action_id"], r["ok"]) for r in records] == [
+        ("subtab.workspace.set_variable", False)
+    ]
+
+
+def test_panel_reports_unbacked_simulation_action_as_not_implemented(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The surface forwards the honest stub instead of a fabricated success."""
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=types.SimpleNamespace(orchestrator=types.SimpleNamespace())
+        )
+    )
+
+    result = panel.invoke_sidekick_action(
+        "host.simulation.run",
+        {"_confirmed": True},
+    )
+
+    assert result.ok is False
+    assert "not implemented" in (result.error or "")
+
+
+def test_panel_tool_mapping_matches_the_planner_export(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The panel derives tool entries itself, so pin it against the planner.
+
+    ``AIAssistantPanel`` builds its ``sidekick.action.*`` declarations from the
+    service descriptors instead of importing the planner's private prefix. If
+    either side renames the namespace or changes which descriptor field becomes
+    the tool description, this fails.
+    """
+    from src.shared.python.ai.gui import assistant_panel as panel_mod
+    from src.shared.python.sidekick.agent import planner as planner_mod
+
+    service = create_launcher_action_service(
+        launcher=_Launcher(),
+        embedded_host=_Host(),
+    )
+
+    assert panel_mod._SIDEKICK_TOOL_PREFIX == planner_mod._SIDEKICK_TOOL_PREFIX
+    assert panel_mod._sidekick_action_tools(service) == [
+        (
+            planner_mod._SIDEKICK_TOOL_PREFIX + descriptor.action_id,
+            str(descriptor.summary),
+            dict(descriptor.params_schema),
+        )
+        for descriptor in service.list_actions()
+    ]
+
+
+def test_embed_adapter_setter_seam_exists_on_the_shipped_panel(
+    qapp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hook ``_SidekickEmbedAdapter`` calls is defined, not assumed.
+
+    The adapter used to reach for a ``set_action_service`` that
+    ``AIAssistantPanel`` never defined, so the launcher's gated service
+    never reached a chat surface. Pin the seam here at construction time
+    instead of discovering it on the first message.
+    """
+    from PyQt6.QtWidgets import QWidget
+
+    from src.shared.python.ai.gui.assistant_panel import AIAssistantPanel
+    from src.tools.sidekick._embed_adapter import _SidekickEmbedAdapter
+
+    setter = getattr(AIAssistantPanel, "set_action_service", None)
+    assert callable(setter)
+
+    service = create_launcher_action_service(
+        launcher=_Launcher(),
+        embedded_host=_Host(),
+    )
+    monkeypatch.setattr(AIAssistantPanel, "_load_history", lambda self: None)
+
+    class _Parent(QWidget):
+        sidekick_action_service = service
+
+    widget = _SidekickEmbedAdapter().create_main_widget(_Parent())
+
+    assert isinstance(widget, AIAssistantPanel)
+    assert widget._sidekick_action_service is service
+
+
+def _focus_tool_delta(arguments_fragment: str) -> dict[str, Any]:
+    """One OpenAI-shaped streamed tool-call delta for subtab.focus."""
+    return {
+        "tool_calls": [
+            {
+                "index": 0,
+                "id": "call-1",
+                "function": {
+                    "name": "sidekick-action-subtab-focus",
+                    "arguments": arguments_fragment,
+                },
+            }
+        ]
+    }
+
+
+class _ToolCallAdapter:
+    """Fake provider: requests one tool on pass 1, answers on pass 2."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.contexts_at_call: list[list[tuple[str, str, str | None]]] = []
+
+    def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+        from src.shared.python.ai.types import AgentChunk
+
+        self.calls += 1
+        self.contexts_at_call.append(
+            [(m.role, m.content, m.tool_call_id) for m in context.messages]
+        )
+        if self.calls == 1:
+            yield AgentChunk(
+                content="",
+                tool_call_delta=_focus_tool_delta('{"tab_id": "works'),
+                index=0,
+            )
+            yield AgentChunk(
+                content="",
+                tool_call_delta=_focus_tool_delta('pace"}'),
+                index=1,
+            )
+        else:
+            yield AgentChunk(content="Focused the workspace tab.", index=0)
+
+
+def test_stream_worker_executes_provider_tool_call_round_trip(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A streamed tool_call reaches invoke_sidekick_action and returns.
+
+    The OpenAI adapter streams tool calls as fragmented ``tool_call_delta``
+    dicts; the worker must assemble them, dispatch through the panel's
+    executor, append the result to the context, and stream a continuation
+    pass that can see the tool result.
+    """
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+
+    host = _Host()
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
+    )
+    adapter = _ToolCallAdapter()
+    worker = PanelStreamWorker(
+        Mock(wraps=adapter),
+        "focus workspace",
+        panel._context,
+        panel._build_tool_declarations(),
+        tool_executor=panel._execute_provider_tool_call,
+    )
+    emitted: list[str] = []
+    worker.chunk_received.connect(emitted.append)
+
+    worker.run()
+
+    assert host.focused == ["workspace"]
+    assert adapter.calls == 2
+    tool_messages = [
+        (content, tool_call_id)
+        for role, content, tool_call_id in adapter.contexts_at_call[1]
+        if role == "tool"
+    ]
+    assert tool_messages and tool_messages[0][1] == "call-1"
+    assert "workspace" in tool_messages[0][0]
+    assert emitted == ["Focused the workspace tab."]
+
+
+def test_stream_worker_without_executor_does_not_loop(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """No executor keeps the legacy single-pass behaviour."""
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    adapter = _ToolCallAdapter()
+    worker = PanelStreamWorker(Mock(wraps=adapter), "hi", panel._context, [])
+
+    worker.run()
+
+    assert adapter.calls == 1
+
+
+def test_stream_worker_tool_loop_is_bounded(qapp, tmp_path, monkeypatch) -> None:
+    """A provider that always requests tools cannot loop forever."""
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk
+
+    class _AlwaysToolAdapter:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            self.calls += 1
+            yield AgentChunk(
+                content="",
+                tool_call_delta=_focus_tool_delta('{"tab_id": "workspace"}'),
+                index=0,
+            )
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    executed: list[str] = []
+
+    def _executor(tool_call):  # noqa: ANN001, ANN202
+        from src.shared.python.ai.types import ToolResult
+
+        executed.append(tool_call.name)
+        return ToolResult(tool_call_id=tool_call.id, success=True, result="ok")
+
+    adapter = _AlwaysToolAdapter()
+    worker = PanelStreamWorker(
+        Mock(wraps=adapter),
+        "hi",
+        panel._context,
+        [],
+        tool_executor=_executor,
+        max_tool_rounds=2,
+    )
+
+    errors: list[str] = []
+    worker.error.connect(errors.append)
+    worker.run()
+
+    assert errors and "limit" in errors[0].lower()
+    assert adapter.calls == 2
+    assert executed == ["sidekick-action-subtab-focus"] * 2
+
+
+@pytest.mark.parametrize("arguments", ["{", "[1]", "false"])
+def test_invalid_direct_arguments_never_dispatch(
+    qapp, tmp_path, monkeypatch, arguments
+):
+    """A broken provider payload must never become a valid no-argument action."""
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+
+    class Adapter:
+        def stream_response(self, message, context, tools):
+            call = types.SimpleNamespace(id="bad", name="action", arguments=arguments)
+            yield types.SimpleNamespace(content="", tool_calls=[call])
+
+    executed = Mock()
+    errors: list[str] = []
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    worker = PanelStreamWorker(
+        Mock(wraps=Adapter()), "hi", panel._context, [], tool_executor=executed
+    )
+    worker.error.connect(errors.append)
+    worker.run()
+    executed.assert_not_called()
+    assert errors
+
+
+def test_direct_tool_round_trip_preserves_shared_chunk_api(qapp, tmp_path, monkeypatch):
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk, ToolResult
+
+    class Adapter:
+        def stream_response(self, message, context, tools):
+            if message:
+                call = types.SimpleNamespace(
+                    id="direct", name="test", arguments='{"value": 7}'
+                )
+                yield types.SimpleNamespace(content="", tool_calls=[call])
+            else:
+                yield AgentChunk("done", None, True, 1)
+
+    def execute(call):
+        return ToolResult(call.id, True, result=call.arguments["value"])
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    emitted: list[str] = []
+    worker = PanelStreamWorker(
+        Mock(wraps=Adapter()), "hi", panel._context, [], tool_executor=execute
+    )
+    worker.chunk_received.connect(emitted.append)
+    worker.run()
+    assert emitted == ["done"]
+    assert panel._context.messages[-1].tool_call_id == "direct"
+    assert panel._context.messages[-1].content == "7"
+    assert AgentChunk("done", None, True, 1).is_final is True
+
+
+def test_provider_cannot_confirm_its_own_simulation(qapp, tmp_path, monkeypatch):
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=types.SimpleNamespace(orchestrator=types.SimpleNamespace())
+        )
+    )
+    call = ToolCall("model", "host.simulation.run", {"_confirmed": True})
+    result = panel._execute_provider_tool_call(call)
+    assert not result.success
+    assert "confirm" in (result.error or "").lower()
+    assert call.arguments == {"_confirmed": True}
+
+
+def test_launcher_bootstrap_selects_local_panel_and_worker(qapp, tmp_path):
+    """Use the launcher's actual path order in a fresh interpreter."""
+    code = """
+import launch_upstream_drift
+from pathlib import Path
+from PyQt6.QtWidgets import QApplication, QWidget
+from src.tools.sidekick._embed_adapter import _SidekickEmbedAdapter
+from src.shared.python.ai.gui import assistant_panel, _panel_stream
+from shared.python.ai.gui.assistant_panel import AIAssistantPanel
+
+app = QApplication([])
+parent = QWidget()
+panel = _SidekickEmbedAdapter().create_main_widget(parent)
+assert type(panel) is AIAssistantPanel
+assert callable(panel._execute_provider_tool_call)
+base = Path.cwd() / 'src/shared/python/ai/gui'
+for mod in (assistant_panel, _panel_stream):
+    assert Path(mod.__file__).resolve().parent == base, mod.__file__
+"""
+    env = dict(os.environ, HOME=str(tmp_path), QT_QPA_PLATFORM="offscreen")
+    env.pop("PYTHONPATH", None)
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).resolve().parents[3],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["sidekick.action.subtab.focus", "sidekick-action-subtab-focus", "subtab.focus"],
+)
+def test_provider_resolves_registered_action_names(qapp, tmp_path, monkeypatch, name):
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    host = _Host()
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
+    )
+    result = panel._execute_provider_tool_call(
+        ToolCall("id", name, {"tab_id": "workspace"})
+    )
+    assert result.success and result.result["action_id"] == "subtab.focus"
+    assert host.focused == ["workspace"]
+
+
+@pytest.mark.parametrize(
+    ("mode", "name", "confirm", "allowed"),
+    [
+        ("no_repo_access", "read_file", False, False),
+        ("read_only_diagnostics", "write_file", False, False),
+        ("read_only_diagnostics", "search_knowledge_base", False, False),
+        ("agent_tools", "write_file", True, False),
+        ("agent_tools", "write_file", False, True),
+        ("read_only_diagnostics", "read_file", False, True),
+    ],
+)
+def test_registry_dispatch_rechecks_policy(
+    qapp, tmp_path, monkeypatch, mode, name, confirm, allowed
+):
+    from src.shared.python.ai.tool_registry import ToolRegistry
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    registry = ToolRegistry()
+    called = []
+
+    @registry.register(name, "test", requires_confirmation=confirm)
+    def handler():
+        called.append(name)
+        return "ok"
+
+    panel._tools_registry = registry
+    panel._access_mode = mode
+    panel._rag_enabled = False
+    result = panel._execute_provider_tool_call(
+        ToolCall("id", name, {"_confirmed": True})
+    )
+    assert bool(called) is allowed
+    assert result.success is allowed
+    if confirm:
+        assert "confirm" in result.error.lower()
+
+
+def test_unknown_registry_tool_returns_failure(qapp, tmp_path, monkeypatch):
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    result = panel._execute_provider_tool_call(ToolCall("id", "not_registered", {}))
+    assert result.tool_call_id == "id" and not result.success and result.error
+
+
+@pytest.mark.parametrize("fragment", ["broken", "[2]", "null"])
+def test_malformed_streamed_arguments_get_error_without_dispatch(
+    qapp, tmp_path, monkeypatch, fragment
+):
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk
+
+    class Adapter:
+        def stream_response(self, message, context, tools):
+            if message:
+                for i, part in enumerate((fragment[:1], fragment[1:])):
+                    yield AgentChunk(
+                        content="", tool_call_delta=_focus_tool_delta(part), index=i
+                    )
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    calls = Mock()
+    worker = PanelStreamWorker(
+        Mock(wraps=Adapter()), "hi", panel._context, [], tool_executor=calls
+    )
+    worker.run()
+    calls.assert_not_called()
+    reply = panel._context.messages[-1]
+    assert reply.tool_call_id == "call-1" and "malformed" in reply.content
+
+
+def test_worker_reports_execution_error_and_accepts_shared_results(
+    qapp, tmp_path, monkeypatch
+):
+    from shared.python.ai.exceptions import ToolExecutionError
+    from shared.python.ai.types import ToolResult
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+
+    def execute(call):
+        raise ToolExecutionError("unavailable", tool_name=call.name)
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    for executor, expected in (
+        (execute, "unavailable"),
+        (lambda call: ToolResult(call.id, True, result="ok"), "ok"),
+    ):
+        worker = PanelStreamWorker(
+            Mock(wraps=_ToolCallAdapter()),
+            "hi",
+            panel._context,
+            [],
+            tool_executor=executor,
+        )
+        worker.run()
+        reply = panel._context.messages[-1]
+        assert reply.tool_call_id == "call-1" and expected in reply.content
+
+
+def _fake_adapter_with_provider(name: str) -> Any:
+    return types.SimpleNamespace(capabilities=types.SimpleNamespace(provider_name=name))
+
+
+def test_gemini_provider_is_offered_no_tools(qapp, tmp_path, monkeypatch) -> None:
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel._adapter = _fake_adapter_with_provider("google")
+    assert panel._build_tool_declarations() == []
+
+
+def test_placeholder_cli_tools_are_not_offered(qapp, tmp_path, monkeypatch) -> None:
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    names = _action_names(panel._build_tool_declarations())
+    assert not {"claude_cli", "codex_cli", "cline_cli"} & set(names)
+
+
+def test_model_file_read_stays_inside_project(qapp, tmp_path, monkeypatch) -> None:
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel._access_mode = "read_only_diagnostics"
+    inside = panel._project_root / "notes.txt"
+    inside.write_text("inside", encoding="utf-8")
+    outside = panel._project_root.parent / "secret-outside-17379.txt"
+    outside.write_text("secret", encoding="utf-8")
+
+    resolved = panel._path_in_project("notes.txt")
+    assert resolved == str(inside.resolve())
+
+    refused = panel._execute_provider_tool_call(
+        ToolCall("id", "read_file", {"file_path": str(outside)})
+    )
+    assert refused.success is False
+    assert "outside the project folder" in (refused.error or "")
+
+    shim = panel._execute_provider_tool_call(
+        ToolCall("id2", "claude_cli", {"command": "anything"})
+    )
+    assert shim.success is False

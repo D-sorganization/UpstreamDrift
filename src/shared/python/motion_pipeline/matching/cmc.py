@@ -257,19 +257,17 @@ class CMCMatchingSolver(BaseMotionMatchingSolver):
 
         torque_traj = _torque_trajectory(times, tau_all, rig, reference)
 
-        residual_report = self._compute_residual_report(reference, reference)
         solve_time = time.perf_counter() - t_start
 
         # success=False because muscle redundancy LP/QP is still a
         # placeholder (issue #5269 -> #5254 slice 6). The outer-loop
-        # acceleration is the in-scope improvement.
+        # acceleration is the in-scope improvement. Nothing is simulated, so
+        # there is no tracking error to report.
         return MotionMatchingResult(
             request_id=request_id,
             success=False,
             tracked_trajectory=reference,
             torque_trajectory=torque_traj,
-            residual_report=residual_report,
-            fit_metrics={"rmse": 0.0, "max_error": 0.0},
             solve_time=float(solve_time),
             message="CMC solver - placeholder torques (full CMC not yet implemented)",
             metadata={

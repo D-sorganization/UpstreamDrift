@@ -1,39 +1,20 @@
-from unittest.mock import Mock
-
-from src.api.routes.actuator_controls import (
-    _demo_actuators,
-    _get_actuator_info,
-)
-
-
-def test_demo_actuators() -> None:
-    acts = _demo_actuators()
-    assert len(acts) == 6
-    assert acts[0].name == "hip_rotation"
-    assert acts[0].min_value == -3.14
+from src.api.routes.actuator_controls import _get_actuator_info
+from src.shared.python.engine_core.engine_manager import EngineManager
+from src.shared.python.engine_core.mock_engine import MockPhysicsEngine
 
 
 def test_get_actuator_info_no_engine() -> None:
-    engine_manager = Mock()
-    engine_manager.get_active_engine.return_value = None
-    acts = _get_actuator_info(engine_manager)
-    assert len(acts) == 6
-    assert acts[0].name == "hip_rotation"
+    """No joints are made up when no engine is loaded."""
+    assert _get_actuator_info(EngineManager()) == []
 
 
 def test_get_actuator_info_with_engine() -> None:
-    engine_manager = Mock()
-    engine = Mock()
-    engine.joint_names = ["arm", "leg"]
-    engine.get_state.return_value = {"torques": [1.0, 2.0]}
-    engine.get_joint_limits.return_value = [(-10, 10), (-20, 20)]
-    engine_manager.get_active_engine.return_value = engine
+    engine = MockPhysicsEngine(num_joints=2)
+    engine_manager = EngineManager()
+    engine_manager.active_physics_engine = engine  # type: ignore[assignment]
 
     acts = _get_actuator_info(engine_manager)
-    assert len(acts) == 2
-    assert acts[0].name == "arm"
-    assert acts[0].value == 1.0
-    assert acts[0].min_value == -10
-    assert acts[1].name == "leg"
-    assert acts[1].value == 2.0
-    assert acts[1].max_value == 20
+    assert [a.name for a in acts] == engine.get_joint_names()
+    assert [a.index for a in acts] == [0, 1]
+    assert acts[0].value == 0.0
+    assert acts[0].min_value == -acts[0].max_value
