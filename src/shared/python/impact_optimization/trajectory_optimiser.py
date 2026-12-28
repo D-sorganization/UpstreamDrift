@@ -224,6 +224,13 @@ def impact_errors_deg(
     )
 
 
+def speed_error_mph(impact: MeasuredImpact, target: ImpactTarget) -> float:
+    """Measured - target speed (mph); NaN when the target leaves speed free."""
+    if target.speed_mph is None:
+        return math.nan
+    return float(impact.speed_mph) - float(target.speed_mph)
+
+
 def _project(tau: np.ndarray, env: PhysiologicalEnvelope) -> np.ndarray:
     return np.clip(tau, -env.tau_max_negative_nm, env.tau_max_positive_nm)
 
@@ -244,21 +251,10 @@ def _shrink_to_trust_region(
     return lo * knots
 
 
-def solve_impact_trajectory(
-    rollout: Rollout,
-    baseline_torque_nm: np.ndarray,
-    times_s: np.ndarray,
-    target: ImpactTarget,
-    envelope: PhysiologicalEnvelope,
-    trust_region: TrustRegion,
-    config: OptimiserConfig | None = None,
-    initial_knots: np.ndarray | None = None,
-) -> ImpactSolution:
-    """Minimise weighted impact deviation inside the trust region.
-
-    ``initial_knots`` (``n_knots x n_joints``) warm-starts the search, e.g. from
-    the previous speed in a continuation; default is the matched swing.
-    """
+def _require_solver_types(
+    rollout: Any, target: Any, envelope: Any, trust_region: Any, config: Any
+) -> None:
+    """Reject wrong-type collaborators before any array work or rollout."""
     if not callable(rollout):
         raise PreconditionError("rollout must be callable", type(rollout).__name__)
     if not isinstance(target, ImpactTarget):
@@ -275,10 +271,14 @@ def solve_impact_trajectory(
         raise PreconditionError(
             "config must be an OptimiserConfig", type(config).__name__
         )
-    cfg = config or OptimiserConfig()
+
+
+def _baseline_series(
+    baseline_torque_nm: Any, times_s: Any, n: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Validated float copies ``(baseline (T, n), times (T,))``."""
     base = _float_array("baseline_torque_nm", baseline_torque_nm)
     times = _float_array("times_s", times_s)
-    n = len(envelope.names)
     require(
         times.ndim == 1 and times.size >= 2,
         "times_s must be 1-D with at least 2 samples",
@@ -288,6 +288,28 @@ def solve_impact_trajectory(
     require(bool(np.all(np.isfinite(base))), "baseline must be finite")
     require(bool(np.all(np.isfinite(times))), "times_s must be finite")
     require(bool(np.all(np.diff(times) > 0.0)), "times_s must strictly increase", times)
+    return base, times
+
+
+def solve_impact_trajectory(
+    rollout: Rollout,
+    baseline_torque_nm: np.ndarray,
+    times_s: np.ndarray,
+    target: ImpactTarget,
+    envelope: PhysiologicalEnvelope,
+    trust_region: TrustRegion,
+    config: OptimiserConfig | None = None,
+    initial_knots: np.ndarray | None = None,
+) -> ImpactSolution:
+    """Minimise weighted impact deviation inside the trust region.
+
+    ``initial_knots`` (``n_knots x n_joints``) warm-starts the search, e.g. from
+    the previous speed in a continuation; default is the matched swing.
+    """
+    _require_solver_types(rollout, target, envelope, trust_region, config)
+    cfg = config or OptimiserConfig()
+    n = len(envelope.names)
+    base, times = _baseline_series(baseline_torque_nm, times_s, n)
     ctrl = SplineTorqueControl(np.linspace(times[0], times[-1], cfg.n_knots), n)
 
     def run(p: np.ndarray) -> RolloutOutcome:
@@ -354,11 +376,7 @@ def solve_impact_trajectory(
         path_error_deg=errors[1],
         aoa_error_deg=errors[2],
         solver_success=best_ok,
-        speed_error_mph=(
-            math.nan
-            if target.speed_mph is None
-            else float(out.impact.speed_mph) - float(target.speed_mph)
-        ),
+        speed_error_mph=speed_error_mph(out.impact, target),
     )
     ensure(sol.max_utilisation <= 1.0 + 1e-9, "envelope exceeded", sol.max_utilisation)
     ensure(

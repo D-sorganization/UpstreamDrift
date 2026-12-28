@@ -9,12 +9,18 @@ target so "hold speed near the matched value" is auditable, not implied.
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from scripts.ci.check_architecture_budget import (
+    DEFAULT_CONFIG_PATH,
+    analyze_python_file,
+)
 from src.shared.python.contracts import ContractViolationError
 from src.shared.python.impact_optimization.impact_target import ImpactTarget
 from src.shared.python.impact_optimization.physiological_envelope import (
@@ -156,3 +162,20 @@ def test_solution_reports_speed_error_against_matched_target() -> None:
 def test_solution_speed_error_is_nan_without_speed_target() -> None:
     sol = _solve(_CountingRollout(), target=ImpactTarget())
     assert math.isnan(sol.speed_error_mph)
+
+
+def test_optimiser_module_stays_within_architecture_budget() -> None:
+    """The entry guards must not push the solver past the repo's size budget."""
+    root = Path(__file__).resolve().parents[3]
+    budget = json.loads((root / DEFAULT_CONFIG_PATH).read_text(encoding="utf-8"))
+    findings = analyze_python_file(
+        root / "src/shared/python/impact_optimization/trajectory_optimiser.py",
+        max_function_lines=budget["max_function_lines"],
+        max_parameters=budget["max_parameters"],
+    )
+    assert [finding.format(root) for finding in findings] == []
+
+
+def test_solve_rejects_a_wrong_type_before_a_bad_array() -> None:
+    with pytest.raises(ContractViolationError, match="target must be an ImpactTarget"):
+        _solve(_CountingRollout(), target=object(), times_s=TIMES[:1])
