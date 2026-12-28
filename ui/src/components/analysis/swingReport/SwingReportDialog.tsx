@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui';
+import { PlotChoices } from './PlotChoices';
 import {
   exportSwingReport,
   fetchSwingReportView,
@@ -129,6 +130,10 @@ export function SwingReportDialog({ report, download = saveBlob }: SwingReportDi
       >
         Export
       </Button>
+      <PlotChoices
+        key={view.report_id} view={view} selected={selected} busy={busy} download={download}
+        apply={(ids) => { setCustom(ids); setMode('custom'); }}
+      />
     </section>
   );
 }

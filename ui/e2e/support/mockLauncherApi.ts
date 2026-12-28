@@ -27,6 +27,17 @@ const MINIMAL_MANIFEST = {
 export async function installLauncherApiMocks(page: Page): Promise<void> {
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/api/simulation/actuators")) {
+      await route.fulfill({
+        json: {
+          n_actuators: 0,
+          actuators: [],
+          available_control_types: ["constant"],
+          engine_name: "none",
+        },
+      });
+      return;
+    }
     if (url.pathname.endsWith("/api/launcher/manifest")) {
       await route.fulfill({
         status: 200,

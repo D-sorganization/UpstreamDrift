@@ -82,3 +82,8 @@ exclusions:
       CI lanes; it has no window, dock or standalone entry point to host in
       the launcher.
     issue: "#16109"
+  - package: swing_optimizer
+    reason: >-
+      Headless tool contract for the existing swing_optimizer tile, which
+      launches src/shared/python/optimization/swing_optimizer.py directly.
+    issue: "#17252"
