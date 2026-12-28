@@ -12,7 +12,7 @@ const field = 'flex min-w-0 flex-1 flex-col gap-1';
 const title = (key: string) =>
   key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 
-function Picker({ label, onLoad }: { label: string; onLoad: (clip: Clip | null) => void }) {
+export function ClipPicker({ label, onLoad }: { label: string; onLoad: (clip: Clip | null) => void }) {
   const [error, setError] = useState('');
   const ticket = useRef(0);
   useEffect(
@@ -335,14 +335,14 @@ export function TraceReview() {
       <div className="mt-3 space-y-3">
         <p>Choose two GolfMetrics JSON exports with event indices. Both files stay on this device.</p>
         <div key={version} className="grid gap-3 sm:grid-cols-2">
-          <Picker
+          <ClipPicker
             label="Reference Clip"
             onLoad={(clip) => {
               setA(clip);
               revise((n) => n + 1);
             }}
           />
-          <Picker
+          <ClipPicker
             label="Player Clip"
             onLoad={(clip) => {
               setB(clip);
