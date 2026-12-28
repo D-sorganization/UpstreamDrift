@@ -58,6 +58,10 @@ export function OpticalSource({ source }: { source: ReturnType<typeof useOptical
         accept=".trc"
         aria-label={label + ' TRC'}
         className="block w-full min-w-0 truncate"
+        onClick={(e) => {
+          // Browsers skip change when a corrected file is selected at the same path.
+          if (error) e.currentTarget.value = '';
+        }}
         onChange={(e) => {
           const file = e.target.files?.[0];
           if (file) void read(file);

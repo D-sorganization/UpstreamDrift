@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { OpticalLab } from './OpticalLab';
 import { fileText } from './optical.fixture';
@@ -62,6 +63,24 @@ describe('local optical replay', () => {
     await act(async () => release(fileText()));
     expect(screen.queryByRole('img')).toBeNull();
   });
+  it('lets the coach retry a corrected TRC at the same path after a parse error', async () => {
+    const user = userEvent.setup();
+    render(<OpticalLab />);
+    const picker = screen.getByLabelText<HTMLInputElement>('Reference TRC');
+    const recording = new File([], 'reference.trc');
+    const text = vi.fn().mockResolvedValueOnce('garbage').mockResolvedValue(fileText());
+    Object.defineProperty(recording, 'text', { value: text });
+
+    await user.upload(picker, recording);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/OpenSim TRC v4 file/);
+    await user.upload(picker, recording);
+    expect(text).toHaveBeenCalledTimes(2);
+    expect(await screen.findByLabelText('Reference zero frame')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await user.click(picker);
+    expect(picker.files?.[0]).toBe(recording);
+  });
+
   it('can recover an unavailable stance frame without replacing the recording', async () => {
     render(<OpticalLab />);
     file('Reference', async () => fileText().replace('-0.25', 'NaN'));
