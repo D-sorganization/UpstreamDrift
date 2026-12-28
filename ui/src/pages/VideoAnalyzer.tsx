@@ -1,3 +1,6 @@
+import { Button } from '@/components/ui/Button';
+import { VideoReviewDialog } from '@/components/video/VideoReviewDialog';
+import { useLocalVideo } from '@/components/video/useLocalVideo';
 import { KeypointOverlay } from '@/components/visualization/KeypointOverlay';
 import { LandmarkControl, LandmarkReview } from '@/components/video/landmarks/LandmarkReview';
 import { useLandmarks, type ImageDetections } from '@/components/video/landmarks/observations';
@@ -137,7 +140,8 @@ export function VideoAnalyzerPage() {
 
 function VideoAnalyzer() {
   const [file, setFile] = useState<File | null>(null);
-  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoUrl, chooseVideo] = useLocalVideo();
+  const [reviewing, setReviewing] = useState(false);
   const [analysis, setAnalysis] = useState<VideoAnalysisResult | null>(null);
   const pending = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(false);
@@ -195,14 +199,15 @@ function VideoAnalyzer() {
       if (selected) {
         setVideoDimensions({ width: 0, height: 0 });
         setFile(selected);
-        setVideoUrl(URL.createObjectURL(selected));
+        setReviewing(false);
+        chooseVideo(selected);
         setAnalysis(null);
         pending.current?.abort();
         setLoading(false);
         setError(null);
       }
     },
-    [],
+    [chooseVideo],
   );
 
   // Upload and analyze
@@ -285,6 +290,15 @@ function VideoAnalyzer() {
             </div>
           )}
         </div>
+
+        {videoUrl && (
+          <div className="px-4 pt-3">
+            <Button className="w-full" onClick={() => {
+              videoRef.current?.pause();
+              setReviewing(true);
+            }}>Compare Videos</Button>
+          </div>
+        )}
 
         {/* Analysis Settings */}
         <div className="p-4 border-b border-gray-700 space-y-3">
@@ -615,6 +629,9 @@ function VideoAnalyzer() {
         <PoseTimeline poses={analysis.pose_data} valid={analysis.valid_frames} clock={clock} />
       )}
       {mainContent}
+      {reviewing && videoUrl && (
+        <VideoReviewDialog primary={videoUrl} close={() => setReviewing(false)} />
+      )}
     </ToolShell>
     </>
   );
