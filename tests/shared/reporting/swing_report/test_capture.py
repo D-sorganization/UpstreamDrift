@@ -199,3 +199,40 @@ def test_occluded_marker_removes_only_its_own_segment() -> None:
     )
     assert "thorax" not in capture.rotations
     assert "pelvis" in capture.rotations
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"rotation_limit_rad": True},
+        {"rotation_limit_rad": "0.01"},
+        {"rotation_limit_rad": np.nan},
+        {"rotation_limit_rad": np.inf},
+        {"address_s": "0"},
+        {"address_s": False},
+        {"impact_s": True},
+        {"plane_window_s": (False, True)},
+        {"plane_window_s": ("0", "1")},
+        {"rotation_residual_rad": "0"},
+        {"rotation_residual_rad": True},
+    ],
+)
+def test_context_rejects_bool_string_and_nonfinite_numbers(changes: dict) -> None:
+    with pytest.raises(ValueError):
+        replace(_context(), **changes)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"lead_mm": True, "droop_mm": 0.0, "limit_mm": 1.0, "residual_mm": 0.0},
+        {"lead_mm": 0.0, "droop_mm": "0", "limit_mm": 1.0, "residual_mm": 0.0},
+        {"lead_mm": 0.0, "droop_mm": 0.0, "limit_mm": True, "residual_mm": 0.0},
+        {"lead_mm": 0.0, "droop_mm": 0.0, "limit_mm": 1.0, "residual_mm": "0"},
+        {"lead_mm": np.nan, "droop_mm": 0.0, "limit_mm": 1.0, "residual_mm": 0.0},
+        {"lead_mm": 0.0, "droop_mm": 0.0, "limit_mm": np.inf, "residual_mm": 0.0},
+    ],
+)
+def test_fitted_shaft_rejects_bool_string_and_nonfinite_numbers(kwargs: dict) -> None:
+    with pytest.raises(ValueError):
+        FittedShaft(**kwargs)

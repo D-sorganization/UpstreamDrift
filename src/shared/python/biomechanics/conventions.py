@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from numbers import Real
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -88,8 +89,26 @@ CONVENTION_CAVEATS: Mapping[SequenceConvention, str] = MappingProxyType(
 )
 
 
+def _strict_array(value: object, name: str) -> np.ndarray:
+    array = np.asarray(value)
+    if array.dtype.kind not in "iuf":
+        raise ValueError(f"{name} must be a real numeric array")
+    return array
+
+
+def _finite_scalar(value: object, name: str) -> float:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (Real, np.floating, np.integer)
+    ):
+        raise ValueError(f"{name} must be a finite real number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be a finite real number")
+    return number
+
+
 def _frozen(value: object) -> Array:
-    array = np.array(value, dtype=float, copy=True)
+    array = np.array(_strict_array(value, "value"), dtype=float, copy=True)
     array.setflags(write=False)
     return array
 
@@ -118,8 +137,10 @@ def _checked_times(times: object, count: int) -> Array:
 
 
 def _checked_window(window_s: tuple[float, float]) -> tuple[float, float]:
-    start, end = (float(value) for value in window_s)
-    if not (math.isfinite(start) and math.isfinite(end) and start < end):
+    start_raw, end_raw = window_s
+    start = _finite_scalar(start_raw, "window_s")
+    end = _finite_scalar(end_raw, "window_s")
+    if not start < end:
         raise ValueError("window_s must be a finite, increasing (start, end) pair")
     return start, end
 
@@ -139,7 +160,7 @@ class FunctionalSwingPlane:
     def __post_init__(self) -> None:
         object.__setattr__(self, "normal", _unit_vector(self.normal, "normal"))
         object.__setattr__(self, "window_s", _checked_window(self.window_s))
-        if not (math.isfinite(self.rms_m) and self.rms_m >= 0):
+        if _finite_scalar(self.rms_m, "rms_m") < 0:
             raise ValueError("rms_m must be finite and non-negative")
 
 
@@ -155,6 +176,7 @@ class SegmentRotation:
     long_axis_local: Array
 
     def __post_init__(self) -> None:
+        _strict_array(self.rotations, "rotations")
         checked = convert_orientation_series(self.rotations, "matrix", "matrix")
         object.__setattr__(self, "rotations", _frozen(checked.values))
         object.__setattr__(
@@ -220,7 +242,9 @@ def fit_functional_swing_plane(
         ValueError: If the window holds fewer than three frames, a missing
             position, or a collinear path.
     """
-    positions = np.asarray(clubhead_positions, dtype=float)
+    positions = np.asarray(
+        _strict_array(clubhead_positions, "clubhead_positions"), dtype=float
+    )
     if positions.ndim != 2 or positions.shape[1] != 3:
         raise ValueError("clubhead_positions must have shape (N, 3)")
     clock = _checked_times(times, len(positions))

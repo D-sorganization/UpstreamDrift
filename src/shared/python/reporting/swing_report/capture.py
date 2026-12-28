@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from numbers import Real
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -58,9 +59,27 @@ _TO_Z_UP: Mapping[str, Array] = MappingProxyType(
 _DEGENERATE = 1e-9
 
 
+def _finite_number(value: object, name: str) -> float:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (Real, np.floating, np.integer)
+    ):
+        raise ValueError(f"{name} must be a finite real number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be a finite real number")
+    return number
+
+
 def _positive(value: float, name: str) -> None:
-    if not (math.isfinite(value) and value > 0):
+    if not _finite_number(value, name) > 0:
         raise ValueError(f"{name} must be finite and positive")
+
+
+def _strict_kind(value: object, name: str) -> np.ndarray:
+    array = np.asarray(value)
+    if array.dtype.kind not in "iuf":
+        raise ValueError(f"{name} must be a real numeric array")
+    return array
 
 
 @dataclass(frozen=True)
@@ -79,10 +98,10 @@ class FittedShaft:
 
     def __post_init__(self) -> None:
         _positive(self.limit_mm, "limit_mm")
-        if not (math.isfinite(self.residual_mm) and self.residual_mm >= 0):
+        if _finite_number(self.residual_mm, "residual_mm") < 0:
             raise ValueError("residual_mm must be finite and non-negative")
-        if not (math.isfinite(self.lead_mm) and math.isfinite(self.droop_mm)):
-            raise ValueError("shaft deflection must be finite")
+        _finite_number(self.lead_mm, "lead_mm")
+        _finite_number(self.droop_mm, "droop_mm")
 
     @classmethod
     def from_bend_trace(
@@ -115,11 +134,23 @@ class SwingContext:
         validate_handedness(self.handedness)
         _positive(self.rotation_limit_rad, "rotation_limit_rad")
         residual = self.rotation_residual_rad
-        if residual is not None and not (math.isfinite(residual) and residual >= 0):
+        if (
+            residual is not None
+            and _finite_number(residual, "rotation_residual_rad") < 0
+        ):
             raise ValueError("rotation_residual_rad must be finite and non-negative")
-        if not self.address_s < self.impact_s:
+        window_start, window_end = self.plane_window_s
+        if not _finite_number(window_start, "plane_window_s") < _finite_number(
+            window_end, "plane_window_s"
+        ):
+            raise ValueError("plane_window_s must be an increasing pair")
+        address = _finite_number(self.address_s, "address_s")
+        impact = _finite_number(self.impact_s, "impact_s")
+        if not address < impact:
             raise ValueError("Address must precede Impact")
-        if self.finish_s is not None and not self.impact_s < self.finish_s:
+        if self.finish_s is not None and not impact < _finite_number(
+            self.finish_s, "finish_s"
+        ):
             raise ValueError("Finish must follow Impact")
 
 
@@ -138,7 +169,7 @@ class SwingCapture:
     context: SwingContext
 
     def __post_init__(self) -> None:
-        times = np.asarray(self.times_s, dtype=float)
+        times = np.asarray(_strict_kind(self.times_s, "times_s"), dtype=float)
         if (
             times.ndim != 1
             or len(times) < 3
@@ -154,8 +185,11 @@ class SwingCapture:
             raise ValueError("club rotations are required to locate Top and P6")
         if any(np.shape(r) != (len(times), 3, 3) for r in self.rotations.values()):
             raise ValueError("every rotation series must have shape (N, 3, 3)")
+        for series in self.rotations.values():
+            _strict_kind(series, "rotation series")
         if np.shape(self.clubhead_m) != (len(times), 3):
             raise ValueError("clubhead_m must have shape (N, 3)")
+        _strict_kind(self.clubhead_m, "clubhead_m")
         declared = self.context
         last = declared.impact_s if declared.finish_s is None else declared.finish_s
         start, end = declared.plane_window_s

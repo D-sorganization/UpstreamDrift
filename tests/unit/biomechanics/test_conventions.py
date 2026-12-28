@@ -401,3 +401,39 @@ def test_p6_is_the_last_downward_pass_through_horizontal() -> None:
     ) == pytest.approx(0.2, abs=1e-6)
     with pytest.raises(ValueError, match="horizontal"):
         find_shaft_horizontal(TIMES, height, top_s=0.22, impact_s=0.3)
+
+
+@pytest.mark.parametrize(
+    "normal,window,rms",
+    [
+        (np.array([True, False, False]), (0.0, 1.0), 0.0),
+        (["1", "0", "0"], (0.0, 1.0), 0.0),
+        (np.array([0.0, 0.0, 1.0]), (False, True), 0.0),
+        (np.array([0.0, 0.0, 1.0]), ("0", "1"), 0.0),
+        (np.array([0.0, 0.0, 1.0]), (0.0, 1.0), True),
+        (np.array([0.0, 0.0, 1.0]), (0.0, 1.0), "0.1"),
+        (np.array([0.0, 0.0, 1.0]), (0.0, 1.0), np.nan),
+        (np.array([0.0, 0.0, 1.0]), (0.0, 1.0), np.inf),
+        (np.array([0.0, 0.0, 1.0]), (0.0, 1.0), -1.0),
+    ],
+)
+def test_plane_rejects_bool_string_and_nonfinite_numbers(normal, window, rms) -> None:
+    with pytest.raises(ValueError):
+        FunctionalSwingPlane(normal=normal, window_s=window, rms_m=rms)
+
+
+@pytest.mark.parametrize(
+    "rotations,long_axis",
+    [
+        (np.tile(np.eye(3, dtype=bool), (2, 1, 1)), LONG_AXIS),
+        ([[["1", "0", "0"]] * 3] * 2, LONG_AXIS),
+        (np.tile(np.eye(3), (2, 1, 1)), np.array([True, False, False])),
+        (np.tile(np.eye(3), (2, 1, 1)), ["0", "1", "0"]),
+        (np.tile(np.eye(3), (2, 1, 1)), np.array([np.nan, 0.0, 0.0])),
+    ],
+)
+def test_segment_rotation_rejects_bool_string_and_nonfinite(
+    rotations, long_axis
+) -> None:
+    with pytest.raises(ValueError):
+        SegmentRotation(rotations=rotations, long_axis_local=long_axis)
