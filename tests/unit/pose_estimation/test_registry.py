@@ -143,3 +143,15 @@ def test_api_layer_derives_from_registry(fake_estimator_entry) -> None:
 def test_offline_comparison_estimator_is_not_a_capture_source() -> None:
     assert get_estimator_info("openpose_dnn").capture_source is False
     assert [i.name for i in capture_source_estimators()] == ["mediapipe", "openpose"]
+
+
+@pytest.mark.unit
+def test_unregistered_image_conventions_are_not_guessed():
+    from dataclasses import replace
+
+    info = get_estimator_info("mediapipe")
+    assert info.coordinate_system == "normalized_image_xy"
+    assert not info.third_is_score
+    assert get_estimator_info("openpose").third_is_score
+    with pytest.raises(ValueError, match="coordinate"):
+        replace(info, coordinate_system="unrecognized")
