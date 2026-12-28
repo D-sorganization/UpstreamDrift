@@ -10,6 +10,7 @@ import { ClipPicker } from './ClipPicker';
 import { graph, selectTime } from './tracePlot';
 import { align, compatible, sample, stepTime, type Clip, type Point } from './traceSamples';
 
+import { EventGrid } from './EventGrid';
 import { EventBands } from './bands/EventBands';
 const INK = ['#54dfd0', '#ffb36b'];
 const fmt = (n: number) => String(Number(n.toPrecision(5)));
@@ -32,19 +33,26 @@ function Plot({
   label,
   unit,
   span,
+  event,
+  channel,
 }: {
   comparison: Comparison;
   lines: Point[][];
   label: string;
   unit: string;
   span: number;
+  event: string;
+  channel: string;
 }) {
   const [cursor, setCursor] = useState(0);
   const view = useMemo(() => graph(lines, span), [lines, span]);
   if (!view) return <p role="status">No measured samples in this window.</p>;
   const { x, first, last, high, low, paths } = view;
-  const points = view.visible.map((line) => sample(line, cursor));
+  // Zoom clips the drawing. Readings still use the complete clocks, as in EventGrid.
+  const points = lines.map((line) => sample(line, cursor));
   const [a, b] = points.map((point) => point?.value);
+  const previous = stepTime(view.visible[0], cursor, -1);
+  const next = stepTime(view.visible[0], cursor, 1);
   const delta = a == null || b == null ? null : b - a;
   return (
     <div className="rounded-lg bg-[#101c2b] p-4 text-white tabular-nums">
@@ -109,6 +117,7 @@ function Plot({
           {points.map(
             (point, i) =>
               point &&
+              view.inWindow(point) &&
               point.value !== null && (
                 <span
                   key={i}
@@ -141,7 +150,7 @@ function Plot({
           onKeyDown={(e) => {
             if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
             e.preventDefault();
-            setCursor(stepTime(view.visible[0], cursor, e.key === 'ArrowLeft' ? -1 : 1));
+            setCursor(e.key === 'ArrowLeft' ? previous : next);
           }}
           onChange={(e) => setCursor(Number(e.target.value))}
         />
@@ -151,7 +160,11 @@ function Plot({
           <div key={i}>
             <div style={{ color: INK[i] }}>{i ? 'B · Dashed' : 'A · Solid'}</div>
             <strong>{reading(point, unit)}</strong>
-            {point && <div className="text-xs">{time(point.ms)}</div>}
+            {point && (
+              <div className="text-xs">
+                {time(point.ms)}{!view.inWindow(point) && ' · Outside window'}
+              </div>
+            )}
           </div>
         ))}
         <div>
@@ -171,6 +184,18 @@ function Plot({
         Drag to inspect. Left and right arrows step along A. Values use the nearest recorded samples.
         Check both time offsets before interpreting a difference.
       </p>
+      <EventGrid
+        lines={lines}
+        cursor={cursor}
+        colors={INK}
+        previous={previous}
+        next={next}
+        seek={setCursor}
+        label={label}
+        unit={unit}
+        event={event}
+        channel={channel}
+      />
     </div>
   );
 }
@@ -240,6 +265,8 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
         lines={lines}
         label={label}
         unit={unit}
+        event={event}
+        channel={channel}
         span={span}
       />
       <p className="text-xs">
