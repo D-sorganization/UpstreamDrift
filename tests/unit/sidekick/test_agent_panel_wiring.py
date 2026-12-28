@@ -1011,3 +1011,44 @@ def test_good_duplicate_after_bad_duplicate_wins() -> None:
     calls, malformed = _assemble_tool_calls([], pending)
     assert [(c.id, c.name, c.arguments) for c in calls] == [("X", "t", {"a": 1})]
     assert malformed == {}
+
+
+def test_dropped_call_beside_a_good_call_does_not_end_the_turn(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """``error`` detaches the panel, so it must not fire while tools still run."""
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk, ToolResult
+
+    delta = {
+        "tool_calls": [
+            {"index": 0, "id": "good-1", "function": {"name": "t", "arguments": "{}"}},
+            {"index": 1, "id": "half-1", "function": {"arguments": '{"tab":'}},
+        ]
+    }
+
+    class Adapter:
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            if message:
+                yield AgentChunk(content="", tool_call_delta=delta, index=0)
+            else:
+                yield AgentChunk(content="done", index=0)
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    errors: list[str] = []
+    emitted: list[str] = []
+    worker = PanelStreamWorker(
+        Mock(wraps=Adapter()),
+        "hi",
+        panel._context,
+        [],
+        tool_executor=lambda call: ToolResult(call.id, True, result="ok"),
+    )
+    worker.error.connect(errors.append)
+    worker.chunk_received.connect(emitted.append)
+
+    worker.run()
+
+    assert errors == []
+    assert "half-1" in "".join(emitted)
+    assert emitted[-1] == "done"

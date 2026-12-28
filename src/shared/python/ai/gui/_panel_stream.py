@@ -94,10 +94,7 @@ class PanelStreamWorker(StreamWorker):
                 calls, malformed = _assemble_tool_calls(direct_calls, pending)
                 dropped = sorted(set(malformed) - {call.id for call in calls})
                 if dropped:
-                    self.error.emit(
-                        "Discarded a tool call that never named a tool: "
-                        + ", ".join(dropped)
-                    )
+                    self._report_dropped(dropped, turn_continues=bool(calls))
                 if not calls:
                     break
                 self._context.add_assistant_message(
@@ -118,6 +115,14 @@ class PanelStreamWorker(StreamWorker):
             self.error.emit(str(e))
         finally:
             self.finished.emit()
+
+    def _report_dropped(self, dropped: list[str], *, turn_continues: bool) -> None:
+        """Surface discarded calls; ``error`` is terminal for the panel."""
+        notice = "Discarded a tool call that never named a tool: " + ", ".join(dropped)
+        if turn_continues:
+            self.chunk_received.emit(f"\n\n⚠️ {notice}\n\n")
+        else:
+            self.error.emit(notice)
 
     def _execute_one(
         self, tool_call: ToolCall, malformed: dict[str, str]
