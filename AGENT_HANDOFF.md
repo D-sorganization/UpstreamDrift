@@ -47,11 +47,12 @@ Move finished items to the [handoff archive](docs/development/AGENT_HANDOFF_ARCH
 ## Required Before Continuing
 
 - Read `AGENTS.md`, `CLAUDE.md`, and `docs/development/DEVELOPMENT_LOG.md`.
-- Epic #10584 and all child packages TB-00 through TB-12 are closed. Full-body models remain under governing programs (#10363, #10378, #10430, #10440).
 - Manual governance: UP-D0 (#9066) and UP-D1 (#9067) remain release blockers. Edit only the `manuals/upstreamdrift` QMD source and run `python3 -m scripts.check_design_manual_governance` for governed changes.
 - Update this handoff, the development-log entry, and exactly one `SPEC.md` change-log row for every substantive PR.
 
 ## Active Epics and Slices (One Line Each; Detail in the Archive)
+
+- Measured Prediction Loop #17175: in progress on `claude/inspiring-euler-a53vi3`, software only, no physical validation; owner sign-off and studies outstanding; ledger `src/config/prediction_validation_readiness.json`.
 - Doc truth #16604: readiness and capability docs are receipt-bound (industrial readiness blocked, cross-engine 0 comparisons); `scripts/check_doc_truth_gate.py` reads `release_status`, the cross-engine receipt, and rejects nonexistent repo-path references.
 - Simulation Backends GUI E2E #15703: `codex-ct-1/15703-gui-e2e` uses MuJoCo CPU-only mode on Windows and handles optional backend import runtime failures; the focused four-worker suite passes.
 - Output I/O #15189: `fix/async-save-io-errors` reports filesystem failures through async/background save callbacks and default logging; regression tests preserve the original future exception. Review through Barb's pipeline.
@@ -130,7 +131,6 @@ Native F-series (feedback, muscle, Moco, replay):
 
 Necromatcher and matching:
 
-- Reviewed fitting scope #11414; native fit delivery #11240; source-bound shaft continuation #11318; isolated native hypothesis admission #11376; workspace handoff #11239 (merged).
 - Raw shaft fragment core, arm morphology, scoped camera, replay impact checkpoints: #11357, #11394, #11464, #11487; local research golf #11493.
 - MOSAIC model-aware matching #11532; OpenCap to OpenSim #11400; MyoFullBody muscle-driven swing Epic #11642.
 - Centroidal feasibility filter v2 #11669; finish feasibility balance #11667; lift pack parity baseline LIFT-1 #11741 (Epic #11740).

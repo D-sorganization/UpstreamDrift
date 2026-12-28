@@ -25,7 +25,6 @@ from PyQt6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
-    QScrollArea,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
@@ -45,6 +44,11 @@ from src.tools.matched_swing_browser.model import (
     MatchedSwingFilter,
 )
 from src.tools.matched_swing_browser.output_status import build_output_status_rows
+from src.tools.matched_swing_browser.review_layout import (
+    AuditField,
+    DetailScroll,
+    PlaybackView,
+)
 
 logger = get_logger(__name__)
 
@@ -211,27 +215,33 @@ class MatchedSwingBrowserWidget(QWidget):
         group = QGroupBox("Filter Runs", self)
         grid = QtWidgets.QGridLayout(group)
         grid.setSpacing(4)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(2, 1)
 
-        grid.addWidget(QLabel("Engine:"), 0, 0)
-        self._engine_combo = QComboBox(group)
-        self._engine_combo.currentIndexChanged.connect(self._apply_filters)
-        grid.addWidget(self._engine_combo, 0, 1)
+        def add_filter(label: str, row: int, column: int) -> QComboBox:
+            # Let each label move above its field when the text no longer fits.
+            field = QComboBox(group)
+            pair = QtWidgets.QFormLayout()
+            pair.setRowWrapPolicy(QtWidgets.QFormLayout.RowWrapPolicy.WrapLongRows)
+            pair.setFieldGrowthPolicy(
+                QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+            )
+            pair.addRow(label, field)
+            grid.addLayout(pair, row, column, 1, 2)
+            return field
 
-        grid.addWidget(QLabel("Capture:"), 0, 2)
-        self._capture_combo = QComboBox(group)
-        self._capture_combo.currentIndexChanged.connect(self._apply_filters)
-        grid.addWidget(self._capture_combo, 0, 3)
-
-        grid.addWidget(QLabel("Lane:"), 1, 0)
-        self._lane_combo = QComboBox(group)
-        self._lane_combo.currentIndexChanged.connect(self._apply_filters)
-        grid.addWidget(self._lane_combo, 1, 1)
-
-        grid.addWidget(QLabel("Verdict:"), 1, 2)
-        self._verdict_combo = QComboBox(group)
+        self._engine_combo = add_filter("Engine:", 0, 0)
+        self._capture_combo = add_filter("Capture:", 0, 2)
+        self._lane_combo = add_filter("Lane:", 1, 0)
+        self._verdict_combo = add_filter("Verdict:", 1, 2)
         self._verdict_combo.addItems(["All", "PASSED", "REJECTED", "UNCLASSIFIED"])
-        self._verdict_combo.currentIndexChanged.connect(self._apply_filters)
-        grid.addWidget(self._verdict_combo, 1, 3)
+        for field in (
+            self._engine_combo,
+            self._capture_combo,
+            self._lane_combo,
+            self._verdict_combo,
+        ):
+            field.currentIndexChanged.connect(self._apply_filters)
 
         grid.addWidget(QLabel("Search:"), 2, 0)
         self._search_input = QLineEdit(group)
@@ -246,7 +256,7 @@ class MatchedSwingBrowserWidget(QWidget):
 
     def _create_right_panel(self) -> QWidget:
         """Build the detail pane."""
-        scroll = QScrollArea(self)
+        scroll = DetailScroll(self)
         scroll.setWidgetResizable(True)
         container = QWidget()
         scroll.setWidget(container)
@@ -258,7 +268,7 @@ class MatchedSwingBrowserWidget(QWidget):
         # Header: Path, Badge, Meta
         vbox.addWidget(self._create_header_card())
         # Standard Metrics
-        vbox.addWidget(self._create_metrics_card())
+        vbox.addWidget(scroll.adaptive(self._create_metrics_card(), 2))
         # Output policy status (#10382)
         vbox.addWidget(self._create_output_policy_card())
         # Physical Gates
@@ -266,7 +276,7 @@ class MatchedSwingBrowserWidget(QWidget):
         # Visual Playback
         vbox.addWidget(self._create_playback_card())
         # Action Buttons
-        vbox.addWidget(self._create_actions_card())
+        vbox.addWidget(scroll.adaptive(self._create_actions_card(), 1))
         vbox.addStretch(1)
         return scroll
 
@@ -277,11 +287,11 @@ class MatchedSwingBrowserWidget(QWidget):
         vbox.setSpacing(4)
 
         top_row = QHBoxLayout()
-        self._receipt_path_lbl = QLabel("Select a run to view details", card)
-        self._receipt_path_lbl.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
+        self._receipt_path_lbl = AuditField(
+            "Receipt path", "Select a run to view details", card
         )
-        self._receipt_path_lbl.setStyleSheet("font-weight: bold; font-size: 13px;")
+        self._receipt_path_lbl.setObjectName("receiptPath")
+        self._receipt_path_lbl.setStyleSheet("font-weight: bold;")
         top_row.addWidget(self._receipt_path_lbl, stretch=1)
 
         self._badge_lbl = QLabel("UNCLASSIFIED", card)
@@ -289,13 +299,12 @@ class MatchedSwingBrowserWidget(QWidget):
         top_row.addWidget(self._badge_lbl)
         vbox.addLayout(top_row)
 
-        self._candidate_lbl = QLabel("Candidate: —", card)
-        self._candidate_lbl.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
+        self._candidate_lbl = AuditField("Candidate SHA", "Candidate: —", card)
         vbox.addWidget(self._candidate_lbl)
 
         self._meta_lbl = QLabel("Horizon: — | Engine: — | Lane: —", card)
+        self._meta_lbl.setWordWrap(True)
+        self._meta_lbl.setTextFormat(Qt.TextFormat.PlainText)
         vbox.addWidget(self._meta_lbl)
         return card
 
@@ -371,14 +380,8 @@ class MatchedSwingBrowserWidget(QWidget):
         card = QGroupBox("Visual Playback", self)
         vbox = QVBoxLayout(card)
         vbox.setSpacing(6)
-        vbox.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self._gif_lbl = QLabel("No visual playback artifact available", card)
-        self._gif_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._gif_lbl.setMinimumSize(320, 240)
-        self._gif_lbl.setStyleSheet(
-            "border: 1px dashed #555; border-radius: 4px; background: #1a1a1a;"
-        )
+        self._gif_lbl = PlaybackView(card)
         vbox.addWidget(self._gif_lbl)
 
         ctrl_row = QHBoxLayout()
@@ -611,7 +614,7 @@ class MatchedSwingBrowserWidget(QWidget):
             movie = QtGui.QMovie(str(gif_path))
             movie.setCacheMode(QtGui.QMovie.CacheMode.CacheAll)
             self._movie = movie
-            self._gif_lbl.setMovie(movie)
+            self._gif_lbl.watch(movie)
             movie.finished.connect(
                 lambda token=token, movie=movie: self._resume_finished_movie(
                     token, movie
@@ -702,7 +705,7 @@ class MatchedSwingBrowserWidget(QWidget):
         self._movie_loop_token += 1
         if self._movie:
             self._movie.stop()
-            self._gif_lbl.clear()
+            self._gif_lbl.release()
             self._movie = None
 
     def _clear_details(self) -> None:

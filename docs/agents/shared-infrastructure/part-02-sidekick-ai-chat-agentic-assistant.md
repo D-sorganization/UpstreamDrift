@@ -264,6 +264,12 @@ MuJoCo `overlay_source` supplies its contact and kinematics. Epic #11673.
 
 `src/shared/python/lifting/barbell_bushing.py` (`BarbellBushingPlant`, `Barbell`) wraps any same-input `VectorPlant` with a rigid barbell held at both hands by the OSV-7 grip bushing (shared law, stiffness and modal damping design), coupled two-way through each engine's own kinematics; `BushingSample.grip_analysis()` gives the GCV-7 per-hand reduction. `barbell_runs.py` holds a pose, builds a loaded bundle and measures cross-engine parity. Record: `docs/development/lifting/BARBELL_BUSHING.md` (LIFT-4, #11744).
 
+## Optical Club Delivery
+
+`src/shared/python/motion_matching/delivery_strobe.py` projects complete grip and
+head marker groups into a stance frame and renders a self-contained browser
+report. See [Club delivery](../../motion_capture/delivery_strobe.md).
+
 ## Native OpenSim Marker Geometry
 
 `tour_matching/native_marker_geometry.py` supplies explicit native body-attached
@@ -346,6 +352,13 @@ Shared beside the spine packages:
 - `expected_putts.solve_expected_putts` and `optimize.optimal_expected_putts` give a player's own expected-putts curve E(d) by solving `(I - M) E = 1` exactly over every leave sample (no mean-leave Jensen bias); the second also returns the best `PuttAction` (aim, pace) per distance by policy iteration.
 - `optimize.evaluate_actions` scores candidates on common random numbers with standard errors; `best_action(..., "sg" | "must_make")` picks fewest expected strokes or highest make rate. `strokes_gained(d, outcomes, player, tour)` returns `sg_player` (against the player's own E(d), 0 for their best action) and `sg_tour` (against a reference field), each using one curve for both start and leave.
 
+## Hand Path Comparison
+
+`src/shared/python/biomechanics/hand_path.py` (#17626) projects bilateral
+positions into fixed stance coordinates. The standalone `hand_report.py`
+export uses `hand_report.html` for linked cameras, optional waist translation
+and native CSV. See [Compare Hand Paths](../../motion_capture/hand_path.md).
+
 ## Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)
 
 Epic #15122 (HRG-GB) is spread over several packages. Find the layer you need here before adding a module. Physics attachment status per engine is in `docs/development/full_body_models/HANDS_AUDIT.md`; the decision record is `docs/adr/0057-hrg-hx5-articulated-hand-option.md`.
@@ -377,6 +390,13 @@ Visual hands, `src/shared/python/model_appearance/`: `grip_pose` (legacy pose), 
 
 Engine side, MuJoCo first (`src/engines/physics_engines/mujoco/python/`): `grip_efc` (weld wrench), `grip_bushing`, `grip_contact_sim`, `grip_hold_calibration` (μ_crit), and the `grip_lab_adapter` Shadow and Allegro fixture (not a qualified golfer). No non-weld swing clamp (GB-6 #15129) exists on `main` yet; the per-finger clamp controller (GB-7 #15131) ships in `grip_control/` with a MuJoCo reference implementation, and the weld stays the default everywhere.
 
+## Orientation Replay
+
+`src/shared/python/biomechanics/orientation_replay.py` (#17621) measures shortest
+orientation changes within one GolfTrajectory. Use `orientation_report.py` and
+its `orientation_report.html` template to compare named views and selected
+events on native clocks. See [Orientation Replay](../../motion_capture/orientation_replay.md).
+
 ## Motion Datasets (Canonical Swing Schema and `ud-swing` Inspector)
 
 `src/shared/python/motion_datasets/` is the SI Z-up interchange layer for the MultiSenseGolf (#16344) and NYCU GolfPose (#16430) integrations. `canonical.CanonicalSwingTrajectory` (schema `canonical_swing_v1`) is the one canonical form: metres, seconds, radians, newtons and kilograms in a right-handed Z-up world frame, with strict stream shapes, finite samples, strictly increasing time bases, ordered swing landmarks inside the recorded span, and gravity pinned to -Z at 9.80665 m/s^2. Native sources convert explicitly through `frame_to_z_up_rh`, `length_to_metres`, `angle_to_radians` and `force_to_newtons` -- nothing is inferred. `canonical_json()` is sorted-key compact JSON and `canonical_sha256()` fingerprints it for regression pinning.
@@ -397,6 +417,10 @@ clocks. See [Rotation Directions](../../motion_capture/rotation_directions.md).
 ## Two-Schema Angular-Speed and Energy-Transfer Reporting
 
 `src/shared/python/biomechanics/two_schema_reporting.py` (#16739, panel `th_2bfb9bb4448c`) is the canonical ingress for peak-speed and transfer receipts, so a MuJoCo, Pinocchio or Drake report cannot quietly mix frames or mint energy. `validate_record` enforces both closed key sets: Schema A (`angular_speed_schema`) separates the inertial `z_up_rh` frame from the body-fixed `segment_local_rh` one and allows an `axis` only for `quantity` `signed_component`, Schema B (`energy_transfer_schema`) closes the target work-energy balance per record. `canonical_sha256` fingerprints a record with signed zero normalised, `verify_body_world_angular_frame_parity` and `absolute_norm_bounds` gate an SO(3) claim, `validate_energy_ledger` closes the source side across a chain (role precedence: a segment's own outgoing record carries its authoritative external work), and `assess_energy_transfer_claim` fails closed on kinematic peak ordering, which proves sequencing rather than transfer (#16735). Guarded offline by `tests/unit/biomechanics/test_two_schema_parity_16739.py`.
+
+## Swing Report Plot Choices
+
+`src/shared/python/reporting/swing_report/plot_choices.py` (#17701) maps eligible plots to portable registry IDs. See [file contract and coaching workflow](../../motion_capture/plot_choices.md).
 
 ## Viewport Rendering Parity Contracts
 

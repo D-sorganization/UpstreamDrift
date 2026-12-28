@@ -419,6 +419,11 @@
       "id": "UP-GEO-trunk-girdle-volume",
       "owner": "UpstreamDrift issue #15279",
       "resolution": "Inventory src/shared/python/motion_matching/trunk_volume_audit.py with provisional chapter 70-trunk-girdle-volume.qmd: analytic ellipsoid and capsule volumes, zero-pose frame composition, and midpoint-grid pairwise overlap and union volumes of the declared trunk and clavicle primitives. The primitives are stature-scaled drawing conventions, not a fitted body surface; no mass is derived from volume and only the zero pose is covered. Keep calculations empty and publication blocked until UP-D1 inventory and review."
+    },
+    {
+      "id": "UP-MPL-prediction-validation-inventory",
+      "owner": "UpstreamDrift issue #17191",
+      "resolution": "UP-D1 inventories the measured prediction loop pathway, binds a dedicated theory page in place of the closest existing AffineDrift article, and reviews chapter 71. Publication stays blocked."
     }
   ],
   "calculations": [
@@ -520,6 +525,74 @@
         "M"
       ],
       "affinedrift_theory_url": "https://affinedrift.com/articles/null-space-constraint-jacobian.html"
+    },
+    {
+      "id": "UP-CALC-prediction-subject-calibration",
+      "title": "Subject Calibration and Parameter Covariance",
+      "owner": "Refs #17175; MPL-6 #17181",
+      "evidence_class": "provisional",
+      "manual_chapter": "manuals/upstreamdrift/chapters/71-prediction-validation.qmd",
+      "implementation_paths": [
+        "src/shared/python/prediction_validation/calibration.py"
+      ],
+      "notation_symbol_ids": [
+        "r",
+        "J",
+        "theta"
+      ],
+      "affinedrift_theory_url": "https://affinedrift.com/articles/technology-club-fitting.html"
+    },
+    {
+      "id": "UP-CALC-prediction-intervention-change",
+      "title": "Paired-Draw Intervention Change and Intervals",
+      "owner": "Refs #17175; MPL-6 #17181",
+      "evidence_class": "provisional",
+      "manual_chapter": "manuals/upstreamdrift/chapters/71-prediction-validation.qmd",
+      "implementation_paths": [
+        "src/shared/python/prediction_validation/prediction.py"
+      ],
+      "notation_symbol_ids": [
+        "theta",
+        "c",
+        "h"
+      ],
+      "affinedrift_theory_url": "https://affinedrift.com/articles/technology-club-fitting.html"
+    },
+    {
+      "id": "UP-CALC-prediction-scorecard",
+      "title": "Baselines, Scorecard Metrics, and Gates",
+      "owner": "Refs #17175; MPL-10 #17185",
+      "evidence_class": "provisional",
+      "manual_chapter": "manuals/upstreamdrift/chapters/71-prediction-validation.qmd",
+      "implementation_paths": [
+        "src/shared/python/prediction_validation/baselines.py",
+        "src/shared/python/prediction_validation/scoring.py",
+        "src/shared/python/prediction_validation/scorecard.py"
+      ],
+      "notation_symbol_ids": [
+        "p",
+        "m",
+        "b",
+        "lambda"
+      ],
+      "affinedrift_theory_url": "https://affinedrift.com/articles/technology-club-fitting.html"
+    },
+    {
+      "id": "UP-CALC-grip-driven-outcome-chain",
+      "title": "Grip-Driven Shaft Outcome Chain",
+      "owner": "Refs #17175; MPL-5 #17180",
+      "evidence_class": "provisional",
+      "manual_chapter": "manuals/upstreamdrift/chapters/72-prediction-validation-studies-and-evidence.qmd",
+      "implementation_paths": [
+        "src/shared/python/prediction_validation/outcome_chain.py",
+        "src/shared/python/prediction_validation/outcome_chain_stages.py"
+      ],
+      "notation_symbol_ids": [
+        "y",
+        "h",
+        "c"
+      ],
+      "affinedrift_theory_url": "https://affinedrift.com/articles/technology-club-fitting.html"
     }
   ]
 }
