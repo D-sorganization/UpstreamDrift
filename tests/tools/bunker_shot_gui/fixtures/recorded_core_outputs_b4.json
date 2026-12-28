@@ -1,0 +1,50 @@
+{
+  "default_firm": {
+    "caveat_count": 13,
+    "clamped_area_fraction": 0.02781,
+    "delivered": {
+      "aim_offset_deg": 9.634295,
+      "effective_bounce_deg": 12.370472,
+      "effective_loft_deg": 62.36383,
+      "presentation_bounce_deg": 6.370472
+    },
+    "fidelity_tier": "F0",
+    "metrics": {
+      "carry_m": 0.687404,
+      "contact_duration_s": 0.016,
+      "entry_speed_mps": 25.0,
+      "exit_speed_mps": 18.886077,
+      "impulse_n_s": 2.204968,
+      "max_depth_m": 0.009883,
+      "peak_force_n": 292.439636,
+      "peak_inertial_fraction": 0.999787
+    },
+    "refused": false,
+    "unavailable": [],
+    "verdict_status": "beyond_validation"
+  },
+  "fluffy_high_bounce": {
+    "caveat_count": 13,
+    "clamped_area_fraction": 0.036437,
+    "delivered": {
+      "aim_offset_deg": 5.593685,
+      "effective_bounce_deg": 16.626795,
+      "effective_loft_deg": 58.626129,
+      "presentation_bounce_deg": 8.626795
+    },
+    "fidelity_tier": "F0",
+    "metrics": {
+      "carry_m": 0.275235,
+      "contact_duration_s": 0.01775,
+      "entry_speed_mps": 22.0,
+      "exit_speed_mps": 16.327875,
+      "impulse_n_s": 2.195138,
+      "max_depth_m": 0.012439,
+      "peak_force_n": 267.048816,
+      "peak_inertial_fraction": 0.999618
+    },
+    "refused": false,
+    "unavailable": [],
+    "verdict_status": "beyond_validation"
+  }
+}

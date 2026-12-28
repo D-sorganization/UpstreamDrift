@@ -11,7 +11,9 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -89,6 +91,8 @@ export function MatchedSwingsPage() {
   const [parityError, setParityError] = useState<string | null>(null);
   const [viewerStatus, setViewerStatus] = useState<string | null>(null);
   const [viewerError, setViewerError] = useState<string | null>(null);
+  const parityRequest = useRef(0);
+  const viewerRequest = useRef(0);
   const [isLaunchingViewer, setIsLaunchingViewer] = useState(false);
 
   const loadPreview = useCallback(async (run: MatchedSwingRun, frameIndex: number) => {
@@ -132,27 +136,37 @@ export function MatchedSwingsPage() {
   }, []);
 
   const handleViewParity = useCallback(async (runId: string) => {
+    const request = ++parityRequest.current;
+    setParityError(null);
+    setParityJson(null);
     try {
       const data = await fetchParityReport(runId);
+      if (request !== parityRequest.current) return;
       setParityJson(data);
-      setParityError(null);
     } catch (err: unknown) {
-      setParityJson(null);
+      if (request !== parityRequest.current) return;
       setParityError(err instanceof Error ? err.message : 'Failed to load parity report');
     }
   }, []);
 
   const handleOpenNativeViewer = useCallback(async (runId: string) => {
+    const request = ++viewerRequest.current;
     setIsLaunchingViewer(true);
     setViewerError(null);
     setViewerStatus(null);
     try {
       const res = await launchMatchedSwingNativeViewer(runId);
+      if (request !== viewerRequest.current) return;
+      if (res.run_id !== runId) {
+        throw new Error('Viewer response does not identify the selected run.');
+      }
+      if (!res.success) throw new Error(res.message || 'Failed to launch native viewer');
       setViewerStatus(res.message || `Launched native viewer (${res.backend})`);
     } catch (err: unknown) {
+      if (request !== viewerRequest.current) return;
       setViewerError(err instanceof Error ? err.message : 'Failed to launch native viewer');
     } finally {
-      setIsLaunchingViewer(false);
+      if (request === viewerRequest.current) setIsLaunchingViewer(false);
     }
   }, []);
 
@@ -203,6 +217,18 @@ export function MatchedSwingsPage() {
     () => ['all', ...Array.from(new Set(runs.map((run) => run.engine))).sort()],
     [runs],
   );
+
+  // Filters may select a different row without an explicit click. Invalidate
+  // both requests before paint, including when a new ledger reuses a run ID.
+  useLayoutEffect(() => {
+    parityRequest.current += 1;
+    viewerRequest.current += 1;
+    setParityJson(null);
+    setParityError(null);
+    setViewerStatus(null);
+    setViewerError(null);
+    setIsLaunchingViewer(false);
+  }, [selectedRun, driveModeFilter, profileFilter]);
 
   const captureOptions = useMemo(
     () => [
