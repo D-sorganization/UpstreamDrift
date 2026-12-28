@@ -47,15 +47,9 @@
     },
     "ai": {
       "ruling": "split",
-      "ud_canonical_files": [
-        "ai/gui/assistant_panel.py",
-        "ai/adapters/anthropic_adapter.py",
-        "ai/adapters/base.py",
-        "ai/adapters/ollama_adapter.py",
-        "ai/adapters/openai_adapter.py"
-      ],
+      "ud_canonical_files": ["ai/gui/assistant_panel.py"],
       "status": "pending-cleanup",
-      "rationale": "117 overlapping files: 47 identical, 55 spelling-only, 15 real diffs where Tools is newer on every large file (adapters 2026-08-18/25 vs UD's 2026-08-01 #8322 snapshot); 21 UD-only files (ai/cli_providers 8, ai/gui 6) stay. Subpackages skills/data/peer_review are tools-canonical outright. The four adapter files listed in ud_canonical_files carry the #17529 streamed tool-call envelope for the UD-only panel loop (upstream to Tools first, then delete here), as assistant_panel.py does for the #17305 seam.",
+      "rationale": "117 overlapping files: 47 identical, 55 spelling-only, 15 real diffs where Tools is newer on every large file (adapters 2026-08-18/25 vs UD's 2026-08-01 #8322 snapshot); 21 UD-only files (ai/cli_providers 8, ai/gui 6) stay. Subpackages skills/data/peer_review are tools-canonical outright.",
       "subpackages": {
         "adapters": "tools-canonical (Tools carries the #8776 hardening: strip guards, Ollama error ladder, BitNet prompt ceiling)",
         "gui": "tools-canonical for the 20 overlapping files; 6 UD-only widgets stay",

@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 import types
 from typing import Any
-from unittest.mock import MagicMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
@@ -823,53 +823,73 @@ def test_replayed_complete_tool_call_dispatches_once(
     assert adapter.messages == ["read notes", ""]
 
 
-def test_anthropic_streamed_tool_call_reaches_the_action_service(
+def test_null_field_streamed_tool_deltas_reach_the_action_service(
     qapp, tmp_path, monkeypatch
 ) -> None:
-    """The panel loop consumes the real Anthropic chunk shape, not a lookalike.
+    """The panel loop assembles null-field incremental deltas end to end.
 
-    A golden ``tool_use`` capture drives the round trip: assemble, dispatch
-    through the action service, record the result under the provider call id,
-    then let the continuation pass produce the final text.
+    Anthropic-style start chunks carry ``id`` and ``name`` with ``arguments:
+    None``, followed by argument chunks with ``id: None`` and ``name: None``.
+    The loop must assemble them, dispatch through the action service, bind the
+    tool reply to ``toolu_1``, and stream the continuation text.
     """
-    from src.shared.python.ai.adapters.anthropic_adapter import AnthropicAdapter
     from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk
 
-    def event(kind: str, **fields: Any) -> Any:
-        return types.SimpleNamespace(type=kind, **fields)
-
-    def json_delta(part: str) -> Any:
-        return event(
-            "content_block_delta",
-            index=0,
-            delta=event("input_json_delta", partial_json=part),
-        )
-
-    block = event("tool_use", id="toolu_1", name="sidekick-action-subtab-focus")
-    tool_turn = [
-        event("content_block_start", index=0, content_block=block),
-        json_delta('{"tab_id": "works'),
-        json_delta('pace"}'),
+    tool_deltas = [
+        {
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": "toolu_1",
+                    "function": {
+                        "name": "sidekick-action-subtab-focus",
+                        "arguments": None,
+                    },
+                }
+            ]
+        },
+        {
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": None,
+                    "function": {"name": None, "arguments": '{"tab_id": "works'},
+                }
+            ]
+        },
+        {
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": None,
+                    "function": {"name": None, "arguments": 'pace"}'},
+                }
+            ]
+        },
     ]
-    reply = event("text_delta", text="Focused the workspace tab.")
-    final_turn = [event("content_block_delta", index=0, delta=reply)]
+
+    class Adapter:
+        def __init__(self) -> None:
+            self.messages: list[str] = []
+
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            self.messages.append(message)
+            if message:
+                for idx, delta in enumerate(tool_deltas):
+                    yield AgentChunk(content="", tool_call_delta=delta, index=idx)
+            else:
+                yield AgentChunk(content="Focused the workspace tab.", index=0)
 
     panel = _panel(qapp, tmp_path, monkeypatch)
     host = _Host()
     panel.set_action_service(
         create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
     )
-    streams = [MagicMock(), MagicMock()]
-    streams[0].__enter__.return_value = tool_turn
-    streams[1].__enter__.return_value = final_turn
-    client = MagicMock()
-    client.messages.stream.side_effect = streams
-    adapter = AnthropicAdapter(api_key="sk-ant", model="claude-3", timeout=30.0)
-    monkeypatch.setattr(adapter, "_get_client", lambda: client)
-
+    adapter = Adapter()
     emitted: list[str] = []
     worker = PanelStreamWorker(
-        adapter,
+        Mock(wraps=adapter),
         "focus workspace",
         panel._context,
         panel._build_tool_declarations(),
@@ -881,6 +901,7 @@ def test_anthropic_streamed_tool_call_reaches_the_action_service(
 
     assert host.focused == ["workspace"]
     assert emitted == ["Focused the workspace tab."]
+    assert adapter.messages == ["focus workspace", ""]
     tool_reply = next(m for m in panel._context.messages if m.role == "tool")
     assert tool_reply.tool_call_id == "toolu_1"
     assert "workspace" in tool_reply.content

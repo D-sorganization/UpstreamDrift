@@ -144,3 +144,121 @@ def test_missing_adapter_and_session_messages(tmp_path) -> None:
     svc._adapter = None
     svc._backend_error = "oops"
     assert _collect(svc, "x") == ["oops"]
+
+
+@pytest.mark.unit
+def test_tool_call_delta_with_null_initial_arguments_accumulates_and_executes(
+    tmp_path,
+) -> None:
+    """Issue #17529: null fields on an initial delta must not crash ``+=``."""
+    svc = _make_service(tmp_path)
+    ctx = _session(svc)
+    _install_ungated_tool(svc, "t")
+    svc._tool_registry.execute.return_value = SimpleNamespace(
+        success=True, result="42", error=None
+    )
+    start_delta = {
+        "tool_calls": [
+            {
+                "index": 0,
+                "id": "toolu_1",
+                "function": {"name": "t", "arguments": None},
+            }
+        ]
+    }
+    part1 = {
+        "tool_calls": [
+            {
+                "index": 0,
+                "id": None,
+                "function": {"name": None, "arguments": '{"a":'},
+            }
+        ]
+    }
+    part2 = {
+        "tool_calls": [
+            {
+                "index": 0,
+                "id": None,
+                "function": {"name": None, "arguments": " 1}"},
+            }
+        ]
+    }
+    turns = iter(
+        [
+            iter(
+                [
+                    _chunk("Checking..."),
+                    _chunk("", start_delta),
+                    _chunk("", part1),
+                    _chunk("", part2),
+                ]
+            ),
+            iter([_chunk("done")]),
+        ]
+    )
+    svc._adapter.stream_response.side_effect = lambda *_a: next(turns)
+
+    items = _collect(svc, ctx.session_id)
+
+    assert items == [
+        "Checking...",
+        {"type": "tool_call_started", "tool": "t"},
+        {"type": "tool_call_result", "tool": "t", "detail": "42"},
+        "done",
+    ]
+    svc._tool_registry.execute.assert_called_once_with("t", {"a": 1})
+    assert ctx.messages[-1].role == "assistant"
+    assert ctx.messages[-1].content == "done"
+
+
+@pytest.mark.unit
+def test_accumulate_tool_call_delta_edge_cases() -> None:
+    """Null fields, interleaved indices, and bool/non-int indices stay safe."""
+    from src.api.services.chat_service import _accumulate_tool_call_delta
+
+    acc: dict[int, dict[str, Any]] = {}
+    _accumulate_tool_call_delta(
+        acc,
+        {
+            "tool_calls": [
+                {"index": 0, "id": None, "function": None},
+                {"index": 1, "id": "c1", "function": {"name": "b", "arguments": None}},
+            ]
+        },
+    )
+    _accumulate_tool_call_delta(
+        acc,
+        {
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": "c0",
+                    "function": {"name": "a", "arguments": '{"x":'},
+                },
+                {"index": 1, "id": None, "function": {"name": None, "arguments": "{}"}},
+                {"index": 0, "id": None, "function": {"name": None, "arguments": "2}"}},
+            ]
+        },
+    )
+    assert acc[0] == {"id": "c0", "name": "a", "arguments": '{"x":2}'}
+    assert acc[1] == {"id": "c1", "name": "b", "arguments": "{}"}
+
+    # Reject bool / NaN / negative / string indices rather than colliding with slot 1.
+    for bad_idx in (True, False, -1, 1.5, float("nan"), float("inf"), "1"):
+        bad_acc: dict[int, dict[str, Any]] = {
+            1: {"id": "keep", "name": "keep", "arguments": "{}"}
+        }
+        _accumulate_tool_call_delta(
+            bad_acc,
+            {
+                "tool_calls": [
+                    {
+                        "index": bad_idx,
+                        "id": "bad",
+                        "function": {"name": "other", "arguments": '{"z":1}'},
+                    }
+                ]
+            },
+        )
+        assert bad_acc[1] == {"id": "keep", "name": "keep", "arguments": "{}"}

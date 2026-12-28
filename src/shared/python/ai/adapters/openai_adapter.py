@@ -23,11 +23,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from src.shared.python.ai.adapters.base import (
-    BaseAgentAdapter,
-    ToolDeclaration,
-    tool_call_delta_entry,
-)
+from src.shared.python.ai.adapters.base import BaseAgentAdapter, ToolDeclaration
 from src.shared.python.ai.config import (
     DEFAULT_OPENAI_MAX_TOKENS,
     DEFAULT_OPENAI_MODEL,
@@ -250,12 +246,20 @@ class OpenAIAdapter(BaseAgentAdapter):
                     if delta.tool_calls:
                         tool_delta = {
                             "tool_calls": [
-                                tool_call_delta_entry(
-                                    tc.index,
-                                    tc.id,
-                                    tc.function.name if tc.function else None,
-                                    tc.function.arguments if tc.function else None,
-                                )
+                                {
+                                    "index": tc.index,
+                                    "id": tc.id,
+                                    "function": {
+                                        "name": (
+                                            tc.function.name if tc.function else None
+                                        ),
+                                        "arguments": (
+                                            tc.function.arguments
+                                            if tc.function
+                                            else None
+                                        ),
+                                    },
+                                }
                                 for tc in delta.tool_calls
                             ]
                         }
@@ -437,16 +441,13 @@ class OpenAIAdapter(BaseAgentAdapter):
 
             messages.append(formatted)
 
-        # Add current message. The tool-continuation pass sends "" because the
-        # tool exchange is already in the context; a blank trailing user turn
-        # would be answered instead of those results (#17529).
-        if current_message and current_message.strip():
-            messages.append(
-                {
-                    "role": "user",
-                    "content": current_message,
-                }
-            )
+        # Add current message
+        messages.append(
+            {
+                "role": "user",
+                "content": current_message,
+            }
+        )
 
         return messages
 

@@ -1012,8 +1012,9 @@ def _accumulate_tool_call_delta(
 ) -> None:
     """Merge one ``tool_call_delta`` payload into ``accumulator``.
 
-    API adapters stream OpenAI-style ``tool_calls`` fragments. CLI adapters emit
-    one complete ``ToolCall.to_dict()`` per chunk, with parsed arguments.
+    API adapters stream OpenAI-style ``tool_calls`` fragments (where fields not
+    present on a given chunk may be ``None``). CLI adapters emit one complete
+    ``ToolCall.to_dict()`` per chunk, with parsed arguments.
     """
     if "tool_calls" not in delta and delta.get("name"):
         accumulator[len(accumulator)] = {
@@ -1022,14 +1023,29 @@ def _accumulate_tool_call_delta(
             "arguments": json.dumps(delta.get("arguments") or {}),
         }
         return
-    for tc in delta.get("tool_calls", []):
-        idx = tc.get("index", 0)
-        function = tc.get("function", {})
+    for tc in delta.get("tool_calls") or []:
+        if not isinstance(tc, dict):
+            continue
+        raw_idx = tc.get("index", 0)
+        if isinstance(raw_idx, bool) or not isinstance(raw_idx, int) or raw_idx < 0:
+            idx = max(accumulator, default=-1) + 1
+        else:
+            idx = raw_idx
+        raw_function = tc.get("function")
+        function = raw_function if isinstance(raw_function, dict) else {}
+        call_id = tc.get("id")
+        name = function.get("name")
+        arguments = function.get("arguments")
         if idx not in accumulator:
             accumulator[idx] = {
-                "id": tc.get("id"),
-                "name": function.get("name", ""),
-                "arguments": function.get("arguments", ""),
+                "id": call_id,
+                "name": name if isinstance(name, str) else "",
+                "arguments": arguments if isinstance(arguments, str) else "",
             }
-        elif function.get("arguments"):
-            accumulator[idx]["arguments"] += function["arguments"]
+        else:
+            if call_id and not accumulator[idx].get("id"):
+                accumulator[idx]["id"] = call_id
+            if isinstance(name, str) and name and not accumulator[idx].get("name"):
+                accumulator[idx]["name"] = name
+            if isinstance(arguments, str) and arguments:
+                accumulator[idx]["arguments"] += arguments

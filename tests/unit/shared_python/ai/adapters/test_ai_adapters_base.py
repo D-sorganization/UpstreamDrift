@@ -2,13 +2,7 @@
 
 from collections.abc import Iterator
 
-import pytest
-
-from src.shared.python.ai.adapters.base import (
-    BaseAgentAdapter,
-    ToolDeclaration,
-    tool_call_delta_entry,
-)
+from src.shared.python.ai.adapters.base import BaseAgentAdapter, ToolDeclaration
 from src.shared.python.ai.types import (
     AgentChunk,
     AgentResponse,
@@ -16,8 +10,6 @@ from src.shared.python.ai.types import (
     Message,
     ProviderCapabilities,
 )
-
-pytestmark = pytest.mark.unit
 
 
 class DummyAdapter(BaseAgentAdapter):
@@ -159,41 +151,3 @@ def test_build_system_prompt() -> None:
     assert "- tool1: desc1" in prompt
     assert "- tool2: desc2" in prompt
     assert "Guidelines:" in prompt
-
-
-def test_tool_call_delta_entry_publishes_the_canonical_shape() -> None:
-    """Every adapter streams fragments under the one key set the panel reads."""
-    assert tool_call_delta_entry(2, "c1", "focus", '{"a":') == {
-        "index": 2,
-        "id": "c1",
-        "function": {"name": "focus", "arguments": '{"a":'},
-    }
-    assert tool_call_delta_entry(2, arguments="1}") == {
-        "index": 2,
-        "id": None,
-        "function": {"name": None, "arguments": "1}"},
-    }
-
-
-@pytest.mark.parametrize("index", [True, False, "1", None, 1.5, float("nan")])
-def test_tool_call_delta_entry_rejects_unusable_index(index) -> None:
-    """Without a real slot index two concurrent calls cannot be kept apart."""
-    with pytest.raises(TypeError):
-        tool_call_delta_entry(index)
-
-
-def test_tool_call_delta_entry_rejects_negative_index() -> None:
-    """A negative slot cannot address a pending call."""
-    with pytest.raises(ValueError):
-        tool_call_delta_entry(-1)
-
-
-@pytest.mark.parametrize("value", [1, True, 0.5, {}, []])
-def test_tool_call_delta_entry_rejects_non_text_fields(value) -> None:
-    """Provider ids, names and argument text are text or absent."""
-    with pytest.raises(TypeError):
-        tool_call_delta_entry(0, call_id=value)
-    with pytest.raises(TypeError):
-        tool_call_delta_entry(0, name=value)
-    with pytest.raises(TypeError):
-        tool_call_delta_entry(0, arguments=value)

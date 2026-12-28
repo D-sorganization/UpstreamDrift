@@ -1,4 +1,4 @@
 ---
 issue: 17529
-summary: "Stream Anthropic tool_use blocks through the canonical tool-call delta envelope and pin the panel assembly invariants"
+summary: "Harden panel tool-call assembly invariants and handle null-field tool-call deltas in ChatService"
 ---

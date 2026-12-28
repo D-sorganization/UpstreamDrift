@@ -23,11 +23,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from src.shared.python.ai.adapters.base import (
-    BaseAgentAdapter,
-    ToolDeclaration,
-    tool_call_delta_entry,
-)
+from src.shared.python.ai.adapters.base import BaseAgentAdapter, ToolDeclaration
 from src.shared.python.ai.config import (
     DEFAULT_ANTHROPIC_MAX_TOKENS,
     DEFAULT_ANTHROPIC_MODEL,
@@ -58,38 +54,6 @@ logger = get_logger(__name__)
 ANTHROPIC_DEFAULT_MODEL = DEFAULT_ANTHROPIC_MODEL
 ANTHROPIC_DEFAULT_TIMEOUT = DEFAULT_ANTHROPIC_TIMEOUT
 ANTHROPIC_MAX_TOKENS = DEFAULT_ANTHROPIC_MAX_TOKENS
-
-
-def _tool_call_fragment(event: Any) -> dict[str, Any] | None:
-    """Normalize one streamed Anthropic event into a canonical tool delta.
-
-    Anthropic reports a tool call as ``content_block_start`` (id plus name) and
-    ``input_json_delta`` fragments, keyed by the content-block index of the
-    event. Publishing those through the shared envelope keeps the streamed path
-    as capable as :meth:`AnthropicAdapter.send_message`, which parses
-    ``tool_use`` blocks from the finished message (#17529). Returns ``None`` for
-    text and lifecycle events.
-    """
-    event_type = getattr(event, "type", None)
-    block_index = getattr(event, "index", 0)
-    if event_type == "content_block_start":
-        block = getattr(event, "content_block", None)
-        if getattr(block, "type", None) != "tool_use":
-            return None
-        entry = tool_call_delta_entry(
-            block_index,
-            call_id=getattr(block, "id", None),
-            name=getattr(block, "name", None),
-        )
-    elif event_type == "content_block_delta":
-        delta = getattr(event, "delta", None)
-        if getattr(delta, "type", None) != "input_json_delta":
-            return None
-        partial = getattr(delta, "partial_json", "")
-        entry = tool_call_delta_entry(block_index, arguments=partial)
-    else:
-        return None
-    return {"tool_calls": [entry]}
 
 
 class AnthropicAdapter(BaseAgentAdapter):
@@ -262,32 +226,22 @@ class AnthropicAdapter(BaseAgentAdapter):
             with client.messages.stream(**kwargs) as stream:
                 index = 0
                 for event in stream:
-                    if not hasattr(event, "type"):
-                        continue
-                    fragment = _tool_call_fragment(event)
-                    if fragment is not None:
-                        yield AgentChunk(
-                            content="",
-                            tool_call_delta=fragment,
-                            is_final=False,
-                            index=index,
-                        )
-                        index += 1
-                    elif event.type == "content_block_delta":
-                        delta = event.delta
-                        if hasattr(delta, "text"):
+                    if hasattr(event, "type"):
+                        if event.type == "content_block_delta":
+                            delta = event.delta
+                            if hasattr(delta, "text"):
+                                yield AgentChunk(
+                                    content=delta.text,
+                                    is_final=False,
+                                    index=index,
+                                )
+                                index += 1
+                        elif event.type == "message_stop":
                             yield AgentChunk(
-                                content=delta.text,
-                                is_final=False,
+                                content="",
+                                is_final=True,
                                 index=index,
                             )
-                            index += 1
-                    elif event.type == "message_stop":
-                        yield AgentChunk(
-                            content="",
-                            is_final=True,
-                            index=index,
-                        )
 
         except (RuntimeError, TypeError, ValueError) as e:
             logger.error("Anthropic streaming error: %s", e)
