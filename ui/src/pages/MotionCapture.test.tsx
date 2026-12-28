@@ -539,3 +539,14 @@ describe('private kinematics review', () => {
     expect(await screen.findByText(/Cannot read the clip/)).toBeVisible();
   });
 });
+
+it('opens downswing review locally and returns without starting a capture', async () => {
+  mockApi([]);
+  render(<MotionCapturePage />);
+  await screen.findByLabelText('Review Local 3D Clip');
+  fireEvent.click(screen.getByRole('button', { name: 'Review downswing turns' }));
+  expect(await screen.findByLabelText('Trial A JSON')).toBeVisible();
+  expect(apiFetchForm).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Return to Capture' }));
+  expect(screen.getByLabelText('Review Local 3D Clip')).toBeInTheDocument();
+});

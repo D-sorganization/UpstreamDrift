@@ -30,6 +30,12 @@ import { extractSkeletonJoints, frameHasDepth } from '@/utils/skeletonJoints';
 
 // Lazy so three.js stays out of this route's chunk until the 3D view is
 // actually rendered (issue #8406; same code-splitting rationale as #7433).
+const CoordinationLab = lazy(() =>
+  import('@/components/analysis/coordination/CoordinationLab').then((module) => ({
+    default: module.CoordinationLab,
+  })),
+);
+
 const KinematicsViewer = lazy(() =>
   import('@/components/viewers/KinematicsViewer').then((module) => ({
     default: module.KinematicsViewer,
@@ -472,6 +478,7 @@ export function MotionCapturePage() {
     return () => window.clearInterval(timer);
   }, [playback, selectedRecording, recordings, loadFrame]);
 
+  const [reviewTurns, setReviewTurns] = useState(false);
   const [clip, setClip] = useState<{ document: unknown } | null>(null);
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState('');
@@ -489,6 +496,22 @@ export function MotionCapturePage() {
     } finally {
       setReading(false);
     }
+  }
+
+  if (reviewTurns) {
+    return (
+      <main className="h-screen overflow-auto bg-canvas p-3 text-token-text sm:p-6">
+        <div className="mx-auto max-w-6xl space-y-4">
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="heading-page">Downswing coordination</h1>
+            <Button variant="secondary" onClick={() => setReviewTurns(false)}>Return to Capture</Button>
+          </header>
+          <Suspense fallback="Loading coordination review…">
+            <CoordinationLab />
+          </Suspense>
+        </div>
+      </main>
+    );
   }
 
   if (clip) {
@@ -532,6 +555,10 @@ export function MotionCapturePage() {
               }} />
           </label>
           <p className="text-xs text-(--sidekick-color-text-muted)">Kinematics JSON (kinematics-3d/1) stays on this device.</p>
+          <Button variant="secondary"
+            disabled={reading || !!activeSession || loading || playback?.status === 'playing'}
+            disabledReason="Finish loading, recording or playback first"
+            onClick={() => setReviewTurns(true)}>Review downswing turns</Button>
           {readError && <p role="alert" className="text-red-300">{readError}</p>}
           <TrcPanel disabled={reading || !!activeSession || loading || playback?.status === 'playing'}
             open={(document) => setClip({ document })} />
