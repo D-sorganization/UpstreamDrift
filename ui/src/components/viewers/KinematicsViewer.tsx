@@ -1,6 +1,6 @@
 /**
  * Shared viewer for any tool result whose contract names `kinematics_3d`
- * (#17292): a split pane on wide screens, Scene and Data tabs on phones.
+ * (#17292): a split pane on wide screens, keyboard-accessible tabs on phones.
  */
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
@@ -18,6 +18,7 @@ import type { KinematicsDocument } from "./kinematicsDocument";
 import { CameraPanel } from "./camera/CameraPanel";
 import { OrbitReady, type ReplayOrbit } from "./camera/viewpoint";
 import { fitToScene, parseKinematicsDocument } from "./kinematicsDocument";
+import { PairedView } from "./pairedView/PairedView";
 
 // Lazy so that three.js stays out of the initial chunk.
 const MocapSkeleton3D = lazy(() => import("../visualization/MocapSkeleton3D"));
@@ -116,23 +117,34 @@ const Joints = memo(function Joints({ data, frame }: View) {
   );
 }, (a, b) => a.data === b.data && a.frame === b.frame);
 
-function PhoneTabs({ panels }: { panels: ReactNode[] }) {
+const TABS = ["Scene", "Data", "Paired Views"];
+const PAIRED = 2;
+
+/** One choice for both layouts, so turning a phone keeps the paired views and their pin. */
+function Views({ panels, paired, phone }: {
+  panels: ReactNode[];
+  paired: ReactNode;
+  phone: boolean;
+}) {
   const [active, setActive] = useState(0);
   const id = useId();
+  const open = active === PAIRED;
+  const recorded = phone ? panels[active] : <div className="grid grid-cols-3 gap-4">{panels}</div>;
   return (
     <>
-      <div
+      {phone ? <div
         role="tablist"
         aria-label="Kinematics Views"
         className="mb-3 flex"
         onKeyDown={({ key, currentTarget }) => {
           if (key !== "ArrowLeft" && key !== "ArrowRight") return;
-          const next = 1 - active; // Two tabs: either arrow reaches the other.
+          const step = key === "ArrowLeft" ? -1 : 1;
+          const next = (active + step + TABS.length) % TABS.length;
           setActive(next);
           currentTarget.querySelectorAll("button")[next].focus();
         }}
       >
-        {["Scene", "Data"].map((tab, index) => (
+        {TABS.map((tab, index) => (
           <button
             key={tab}
             type="button"
@@ -146,9 +158,10 @@ function PhoneTabs({ panels }: { panels: ReactNode[] }) {
             children={tab}
           />
         ))}
-      </div>
-      <div role="tabpanel" id={id} aria-labelledby={id + active}>
-        {panels[active]}
+      </div> : <Button className="mb-2" variant="secondary" aria-pressed={open}
+        onClick={() => setActive(open ? 0 : PAIRED)}>Paired Views</Button>}
+      <div id={id} {...(phone && { role: "tabpanel", "aria-labelledby": id + active })}>
+        {open ? paired : recorded}
       </div>
     </>
   );
@@ -206,7 +219,7 @@ function ReviewControls({ review, reduced, rate }: {
           onClick={() => seek(frame, { start: 0, end: last })}>Reset Range</Button>
       </div>
       {smooth && !reduced && <p className="text-xs">
-        Interpolated Scene · Smooth Motion applies to the 3D orbit view during playback. The table follows the preceding recorded
+        Interpolated Scene · Smooth Motion applies to the orbit and paired views. Measurements follow the preceding recorded
         frame. Pause to inspect the recorded pose.
       </p>}
     </div>
@@ -239,11 +252,11 @@ function Motion({ data }: { data: KinematicsDocument }) {
   ];
   return (
     <section aria-label="3D Kinematics" className={BOX}>
-      {phone ? (
-        <PhoneTabs panels={panels} />
-      ) : (
-        <div className="grid grid-cols-3 gap-4">{panels}</div>
-      )}
+      <Views phone={phone} panels={panels} paired={
+        <ErrorBoundary key="paired" fallback="Paired Views Unavailable">
+          <PairedView data={data} frame={frame} position={position} />
+        </ErrorBoundary>
+      } />
       <div className="mt-3 flex items-center gap-3">
         <Button
           onClick={press}
