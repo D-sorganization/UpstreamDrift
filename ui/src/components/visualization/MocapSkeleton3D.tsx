@@ -12,7 +12,7 @@
  * See issue #8406.
  */
 
-import { useMemo } from 'react';
+import { scene, type Edge, type Focus } from '@/components/markers/scene';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Grid, Line } from '@react-three/drei';
 import { MIN_DISTANCE, MAX_DISTANCE } from '@/components/viewers/camera/framing';
@@ -30,57 +30,30 @@ export interface MocapJoint {
   /** Detection confidence in [0, 1]. */
   confidence: number;
   parent: string | null;
+  color?: string;
 }
 
 interface MocapSkeleton3DProps {
   joints: MocapJoint[];
+  edges?: Edge[];
+  fit?: Focus | null;
 }
 
-/** Normalize a joint position into a 3-tuple (missing z treated as 0). */
-function toVec3(position: number[]): [number, number, number] {
-  return [position[0] ?? 0, position[1] ?? 0, position[2] ?? 0];
-}
-
-interface BoneSegment {
-  name: string;
-  start: [number, number, number];
-  end: [number, number, number];
-  confidence: number;
-}
-
-/**
- * Joints + bones as three.js objects. Split from the Canvas wrapper so it can
- * be reused inside an existing scene if ever needed.
- */
-export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
-  const bones = useMemo<BoneSegment[]>(() => {
-    const jointMap = new Map<string, MocapJoint>();
-    for (const joint of joints) {
-      jointMap.set(joint.name, joint);
-    }
-    const segments: BoneSegment[] = [];
-    for (const joint of joints) {
-      if (!joint.parent) continue;
-      const parent = jointMap.get(joint.parent);
-      if (!parent) continue;
-      segments.push({
-        name: joint.name,
-        start: toVec3(parent.position),
-        end: toVec3(joint.position),
-        confidence: Math.min(joint.confidence, parent.confidence),
-      });
-    }
-    return segments;
-  }, [joints]);
+/** Use prefiltered edges from the marker stage or the source parent graph. */
+export function MocapSkeletonJoints({ joints, edges, fit }: MocapSkeleton3DProps) {
+  const { points, edges: bones } = edges
+    ? { points: joints, edges }
+    : scene(joints, 'xy', 0, false);
+  const size = fit ? 0.024 * fit.radius : 0.04;
 
   return (
     <group>
       {/* Bones: parent → child segments, opacity scaled by confidence */}
-      {bones.map((bone) => (
+      {bones.map((bone, i) => (
         <Line
-          key={`bone-${bone.name}`}
+          key={i}
           points={[bone.start, bone.end]}
-          color="#3b82f6"
+          color={bone.color}
           lineWidth={2}
           transparent
           opacity={0.3 + bone.confidence * 0.7}
@@ -88,15 +61,17 @@ export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
       ))}
 
       {/* Joints: spheres sized and faded by confidence */}
-      {joints.map((joint) => (
+      {points.map((joint) => (
         <mesh
           key={`joint-${joint.name}`}
-          position={toVec3(joint.position)}
+          position={joint.position as [number, number, number]}
           name={joint.name}
         >
-          <sphereGeometry args={[0.02 + joint.confidence * 0.02, 12, 12]} />
+          <sphereGeometry args={[size * (0.5 + joint.confidence * 0.5), 12, 12]} />
           <meshStandardMaterial
-            color="#60a5fa"
+            color={joint.color ?? '#60a5fa'}
+            emissive={joint.color ?? '#60a5fa'}
+            emissiveIntensity={0.26}
             transparent
             opacity={0.4 + joint.confidence * 0.6}
           />
@@ -109,7 +84,13 @@ export function MocapSkeletonJoints({ joints }: MocapSkeleton3DProps) {
 /**
  * Full 3D skeleton view: Canvas + lights + orbit controls + grid + skeleton.
  */
-export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
+export function MocapSkeleton3D({ joints, edges, fit }: MocapSkeleton3DProps) {
+  const [x, y, z] = fit?.center ?? [0, 0, 0];
+  const r = fit?.radius ?? 1;
+  // A bounding sphere at 3 radii subtends less than the 25° half field.
+  const eye: [number, number, number] = fit
+    ? [x + r * 1.2, y + r * 0.6, z + r * 2.7]
+    : [1.6, 1.2, 1.6];
   return (
     <div
       role="img"
@@ -118,7 +99,7 @@ export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
       data-testid="mocap-skeleton-3d"
     >
       <Canvas
-        camera={{ position: [1.6, 1.2, 1.6], fov: 50 }}
+        camera={{ position: eye, fov: 50, near: r / 100, far: 1000 * r }}
         className="bg-gray-900 w-full h-full"
         frameloop={useReplayOrbit() ? 'demand' : 'always'}
       >
@@ -129,22 +110,25 @@ export function MocapSkeleton3D({ joints }: MocapSkeleton3DProps) {
           ref={useReplayOrbit()}
           enableDamping
           dampingFactor={0.05}
-          minDistance={MIN_DISTANCE}
-          maxDistance={MAX_DISTANCE}
+          target={fit?.center ?? [0, 0, 0]}
+          minDistance={MIN_DISTANCE * r}
+          maxDistance={MAX_DISTANCE * r}
         />
 
         <Grid
+          {...(fit
+            ? { cellColor: '#24354b', sectionColor: '#3c506b', fadeDistance: 8 * r }
+            : { fadeDistance: 20 })}
           infiniteGrid
           cellSize={0.25}
           cellThickness={0.5}
           sectionSize={1}
           sectionThickness={1}
-          fadeDistance={20}
         />
 
-        <MocapSkeletonJoints joints={joints} />
+        <MocapSkeletonJoints joints={joints} edges={edges} fit={fit} />
 
-        <axesHelper args={[0.5]} />
+        {!fit && <axesHelper args={[0.5]} />}
       </Canvas>
     </div>
   );

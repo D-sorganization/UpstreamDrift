@@ -1,10 +1,16 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { RoutedContent } from "@/App";
 import "@/components/viewers/DispersionChartViewer";
 import { exampleContract, exampleRun, listContract, withValue } from "@/test/toolContractExample";
+
+// Load the real route module before the first render. Under parallel CI load
+// a cold transform can outlast the DOM query while Suspense still shows its fallback.
+beforeAll(async () => {
+  await import("./ToolPage");
+});
 
 const fetchMock = vi.fn<typeof fetch>();
 const respond = (body: unknown, status = 200) =>
