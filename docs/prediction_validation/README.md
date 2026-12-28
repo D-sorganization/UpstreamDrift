@@ -169,6 +169,12 @@ three fields above.
   `grip_driven_shaft` prediction takes minutes: a request returns its `blocked`
   receipt while a prerequisite is open, and otherwise is refused with a message
   to use `ud-sim predict run`.
+- A `blocked` receipt is a succeeded run over MCP. The envelope carries
+  `prediction.status` and `prediction.blockers` outside `delivery`. It carries
+  them also when the receipt is delivered as an artifact. Read them to tell a
+  blocked prediction from a result. The copy holds at most 16 reasons of 512
+  characters; `prediction.blockers_truncated` says when it was shortened, and
+  the receipt always has them whole.
 - Invalid input is HTTP 422, or a failed run over MCP. A broken file on the
   server is HTTP 500, or a failed run, without any detail; see the server log.
 
