@@ -13,6 +13,8 @@ import pytest
 from src.shared.python.contracts import PostconditionError, PreconditionError
 from src.shared.python.swing_comparison import threshold_spans as spans
 
+pytestmark = pytest.mark.unit
+
 # Symmetric 7-sample hill, 10 ms apart, marked at the 12.0 reading.
 VALUES = [1.0, 4.0, 9.0, 12.0, 9.0, 4.0, 1.0]
 TIMES = [0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06]

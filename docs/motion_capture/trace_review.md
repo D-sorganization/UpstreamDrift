@@ -50,17 +50,16 @@ comparison itself.
 
 ## Threshold Span Bands
 
-How far before and after a marked sample did consecutive recorded samples stay at or
-above a fraction of that sample's own reading? A rolling mean answers a different question,
-and the highest sample alone cannot show how narrow a peak was. `measure_threshold_spans`
+How far before and after a marked sample did consecutive recorded samples stay at or above
+a fraction of that sample's own reading? A rolling mean answers a different question, and
+the highest sample alone cannot show how narrow a peak was. `measure_threshold_spans`
 answers it per recording; the Compare Two Swings panel surfacing it is a follow-up.
 
 Each band is `fraction * marked reading` for a fraction in (0, 1], so bands of the same
-fraction share one scale even when the two swings differ in amplitude or sample rate. The
+fraction share one scale even when the swings differ in amplitude or sample rate. The
 marked sample is a reference, never an assumed peak, so a taller neighbour stays inside. A
 walk that hits a missing value, an excessive interval, the selected window or the record's
-end is **unresolved**, so its width is a lower bound, and a lone qualifying sample carries
-no duration. Nothing is interpolated or graded.
+end is **unresolved**: its width is a lower bound, a lone mark carries no duration.
 
 ### Repeatable Synthetic Exercise
 
