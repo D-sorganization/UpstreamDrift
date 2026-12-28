@@ -215,6 +215,7 @@ class TestExportRoundTrip:
         "axis,coords", [("y", [1.0, 0.5, 2.5]), ("z", [1.0, 2.5, -0.5])]
     )
     @pytest.mark.parametrize("units,scale", [("m", 1.0), ("mm", 1000.0)])
+    @pytest.mark.unit
     def test_axis_and_dropout_survive_reopening(
         self, tmp_path: Path, axis: str, coords: list[float], units: str, scale: float
     ) -> None:
