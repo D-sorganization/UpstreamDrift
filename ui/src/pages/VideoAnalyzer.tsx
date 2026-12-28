@@ -38,6 +38,9 @@ export interface VideoAnalysisResult {
   pose_data: PoseFrame[];
 }
 
+import { useAngleLayout } from '@/components/video/angle/useAngleLayout';
+import { FrameAngleModes } from '@/components/video/angle/PairedAngles';
+
 /** A single pose frame. See issue #1206 */
 export interface PoseFrame extends ImageDetections {
   timestamp: number;
@@ -484,6 +487,7 @@ function VideoAnalyzer() {
     </div>
   );
 
+  const angleLayout = useAngleLayout(videoUrl);
   const rightPanel = (
     <div className="flex flex-col flex-1 min-h-0">
         {/* Summary */}
@@ -546,7 +550,7 @@ function VideoAnalyzer() {
         )}
 
         {/* Current Frame Data */}
-        <div className="p-4 flex-1">
+        <FrameAngleModes layout={angleLayout} available={!!analysis} frame={currentFrame}>
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
             Frame Joint Angles
           </h3>
@@ -564,7 +568,7 @@ function VideoAnalyzer() {
               {analysis ? 'No measured angles at this time' : 'Analyze a video to view joint data'}
             </div>
           )}
-        </div>
+        </FrameAngleModes>
     </div>
   );
 

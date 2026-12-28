@@ -148,18 +148,37 @@ export function insertionIndex(line: Point[], ms: number, skipEqual = false) {
   return left;
 }
 
+// Subtracting a seconds-based event origin can shift equal times by a few
+// trillionths of a millisecond. Never absorb a nearby distinct clock tick.
+function tolerance(interval: number) {
+  return Math.min(1e-8, interval * 1e-6);
+}
+
+function atTick(line: Point[], index: number, ms: number) {
+  const t = line[index].ms;
+  const before = t - (line[index - 1]?.ms ?? -Infinity);
+  const after = (line[index + 1]?.ms ?? Infinity) - t;
+  return Math.abs(t - ms) <= tolerance(Math.min(before, after));
+}
+
 /** Nearest recorded sample, earlier on ties. Never extend a recording. */
 export function sample(line: Point[], ms: number): Point | null {
-  if (!line.length || !Number.isFinite(ms) || ms < line[0].ms || ms > line[line.length - 1].ms)
-    return null;
+  if (!line.length || !Number.isFinite(ms)) return null;
   const right = insertionIndex(line, ms);
-  if (right === 0) return line[0];
-  const left = right - 1;
-  return ms - line[left].ms <= line[right].ms - ms ? line[left] : line[right];
+  if (right === 0 || right === line.length) {
+    const edge = right === 0 ? 0 : right - 1;
+    return atTick(line, edge, ms) ? line[edge] : null;
+  }
+  const a = line[right - 1];
+  const b = line[right];
+  return ms - a.ms <= b.ms - ms + tolerance(b.ms - a.ms) ? a : b;
 }
 
 /** Step to the immediately adjacent reference timestamp, even when it is a gap. */
 export function stepTime(line: Point[], ms: number, direction: -1 | 1): number {
   const index = insertionIndex(line, ms, direction === 1);
-  return line[direction === 1 ? index : index - 1]?.ms ?? ms;
+  const next = direction === 1 ? index : index - 1;
+  if (!line[next]) return ms;
+  if (atTick(line, next, ms)) return line[next + direction]?.ms ?? ms;
+  return line[next].ms;
 }
