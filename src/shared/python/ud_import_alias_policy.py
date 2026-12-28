@@ -81,6 +81,9 @@ PINNED_TOOLS_MODULES = frozenset(
         "sidekick.agent.cli_bridge",
     }
 )
+# Only the launcher panel and its continuation worker belong to UD. Keep
+# the rest of the split ai package on the normal provider search path.
+_UD_PANEL_MODULES = frozenset({"ai.gui.assistant_panel", "ai.gui._panel_stream"})
 _CANONICAL_PREFIX = "shared.python."
 _LEGACY_PREFIX = "src.shared.python."
 _TOOLS_SHARED_PYTHON = (
@@ -114,6 +117,14 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
         The pinned-provider path raises ``ModuleNotFoundError`` or
         ``ImportError`` when that provider cannot be loaded.
         """
+        tail = fullname.removeprefix(_LEGACY_PREFIX).removeprefix(_CANONICAL_PREFIX)
+        if tail in _UD_PANEL_MODULES:
+            local_name = _LEGACY_PREFIX + tail
+            if fullname != local_name:
+                return self._alias_spec(fullname, importlib.import_module(local_name))
+            source = Path(__file__).parent.joinpath(*tail.split(".")).with_suffix(".py")
+            return importlib.util.spec_from_file_location(fullname, source)
+
         if fullname.startswith(_CANONICAL_PREFIX):
             if fullname.removeprefix(_CANONICAL_PREFIX) in PINNED_TOOLS_MODULES:
                 return self._pinned_module_spec(fullname)

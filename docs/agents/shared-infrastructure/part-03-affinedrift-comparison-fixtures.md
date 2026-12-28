@@ -14,6 +14,10 @@ Part of the [Shared Infrastructure Directory](../shared-infrastructure.md) index
 
 `scripts/ci/runner_routing.py` resolves a workflow job's `runs-on` value to the concrete runner label GitHub would pick, for the expression subset the CI routing uses (`!`, `&&`, `||`, `==`, `!=`, string literals, `github.event.repository.private`, `vars.CI_RUNNER_MODE`). Tests assert on the resolved label instead of on the expression text, so a green assertion states which runner a job actually gets; anything outside that subset raises `ExpressionError` rather than passing vacuously. The closed sets of opt-in-hosted, sensitive-local, owner-pinned and vendored jobs are named in `tests/ci/test_fleet_runner_routing_offload.py`. Hosted execution is an explicit `vars.CI_RUNNER_MODE == 'hosted'` opt-in; publication, incident-reporting, credentialed and owner-pinned jobs stay on the local fleet lane.
 
+## Speed Peak Sensitivity
+
+`src/shared/python/biomechanics/peak_sensitivity.py` (#17580) compares raw and time-averaged speed maxima on a fixed event clock. `peak_sensitivity_plot.plot_peak_sensitivity` draws the figure. See [peak timing](../../motion_capture/peak_sensitivity.md) for the measurement contract and export example.
+
 ## Closed-Form Weld Reference
 
 `src/shared/python/simulation_backends/analytic_weld_reference.py` (`TiltedClubOnHub`) is the independently derived Newton-Euler reference for the ZTCF/ZVCF hand-on-club split (#15685). Test-only software reference, not a golfer or club model.
@@ -21,3 +25,11 @@ Part of the [Shared Infrastructure Directory](../shared-infrastructure.md) index
 ## Tool Contract
 
 `src/shared/python/tool_contract/` (#17271) is the one Qt-free, versioned description of a tool that schema-driven tool pages render: inputs as JSON Schema, `UiHints` (groups and field controls) and `ResultHint` viewers. Inconsistent contracts raise `ValueError` naming the tool or field. `ordered_fields` gives the render order, with inputs that have no hint last; `validate_against_manifest` rejects a `tool_id` that is not a launcher tile. `ToolContractRegistry` (#17282) holds the served contracts and refuses duplicate ids and ids that are not a launcher tile (from `launcher_manifest.json` or `models.yaml`); a tool's own contract lives in its package (`src/tools/<tool>/tool_contract.py`), or beside the API route whose request models it derives from (`src/api/routes/cross_engine_tool_contract.py`, #17330), and `src/api/routes/tool_contracts.py` registers and serves them read-only. `validate_inputs` (`inputs.py`, #17328) checks input values against a contract without running anything: it fills in defaults, returns the inputs in render order, and raises `InvalidToolInputsError` with every error keyed by field; `input_digest` is the SHA-256 that identifies the result. `POST /tool-contracts/{tool_id}/validate` serves both. `schemas/tool-contract-v1.json` is generated and byte-checked; regenerate it with `python3 -c "from src.shared.python.tool_contract import render_tool_contract_schema as r; print(r(), end='')" > schemas/tool-contract-v1.json`.
+
+## Impact-Aligned Coaching Sheet
+
+`src/shared/python/swing_comparison/coach_report.py` renders a single offline
+HTML document from the existing `ComparisonReport`. Use `report.to_html()`
+or the package function `comparison_to_html`. The sheet uses each swing's
+estimated impact time and suppresses comparisons across different thorax
+proxies. See the [usage and timing conventions](../../motion_capture/coach_report.md).
