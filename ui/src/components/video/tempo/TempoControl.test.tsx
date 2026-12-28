@@ -1,6 +1,7 @@
 import { createRef } from 'react';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { VideoAnalyzerPage } from '@/pages/VideoAnalyzer';
 import { TempoControl } from './TempoControl';
 import { useTempoStudy } from './useTempoStudy';
 
@@ -25,6 +26,10 @@ function workspace(source: string) {
 
 function open() {
   const subject = render(workspace('blob:first'));
+  return { subject, video: openTempoClip() };
+}
+
+function openTempoClip() {
   click('Compare tempo');
   const video = screen.getByLabelText('Tempo clip') as HTMLVideoElement;
   Object.defineProperties(video, {
@@ -33,7 +38,7 @@ function open() {
   });
   fireEvent.loadedMetadata(video);
   fireEvent.loadedData(video);
-  return { subject, video };
+  return video;
 }
 
 function mark(video: HTMLVideoElement, seconds: number, label: string) {
@@ -82,8 +87,7 @@ vi.mock('@/utils/nativeDialogRef', () => ({
   nativeDialogRef: (node: HTMLDialogElement | null) => node?.setAttribute('open', ''),
 }));
 
-it('offers the study in Video Analyzer only after selecting a clip', async () => {
-  const { VideoAnalyzerPage } = await import('@/pages/VideoAnalyzer');
+it('offers tempo after clip selection and preserves the marks across a lesson review', async () => {
   const original = URL.createObjectURL;
   URL.createObjectURL = () => 'blob:first';
   try {
@@ -92,7 +96,13 @@ it('offers the study in Video Analyzer only after selecting a clip', async () =>
     fireEvent.change(screen.getByTestId('video-file-input'), {
       target: { files: [new File(['fixture'], 'shot.mp4', { type: 'video/mp4' })] },
     });
-    expect(await screen.findByRole('button', { name: 'Compare tempo' })).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Compare tempo' });
+    complete(openTempoClip());
+    click('Close tempo');
+    click('Lesson cues');
+    click('Close lesson');
+    click('Compare tempo');
+    expect(screen.getByTestId('tempo-value')).toHaveTextContent('4.00');
   } finally {
     URL.createObjectURL = original;
   }

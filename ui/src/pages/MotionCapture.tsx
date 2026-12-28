@@ -18,6 +18,8 @@ import {
   useRef,
 } from 'react';
 import { apiFetch, apiFetchForm } from '@/api/fetch';
+import { hasClubTriangles } from '@/api/gripRelative';
+import { GripControl } from '@/components/analysis/gripRelative/GripControl';
 import { Button } from '@/components/ui/Button';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
@@ -897,6 +899,13 @@ export function MotionCapturePage() {
             3D
           </button>
         </div>
+
+        {selectedRecording && recordings.some((item) =>
+          item.name === selectedRecording && item.source_type === 'c3d' &&
+          hasClubTriangles(item.joint_names)
+        ) && (
+          <GripControl key={selectedRecording} recording={selectedRecording} />
+        )}
 
         {/* No data overlay */}
         {displayJoints.length === 0 && (

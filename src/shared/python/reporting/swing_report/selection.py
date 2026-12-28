@@ -13,7 +13,8 @@ from dataclasses import dataclass, replace
 import logging
 
 from .contract import PlotDescriptor, Section, SwingReport
-from .plots import PLOT_REGISTRY, PlotSpec, resolve_descriptor
+from .plots import PLOT_REGISTRY, PlotSpec, builder_plot_spec, resolve_descriptor
+from .policy import ADVERTISED
 from .validator import validate_swing_report
 
 logger = logging.getLogger(__name__)
@@ -21,6 +22,37 @@ logger = logging.getLogger(__name__)
 
 class UnknownPlotError(ValueError):
     """Raised when a requested plot id is not in the registry."""
+
+
+def _review_registry(
+    report: SwingReport, plot_ids: Collection[str]
+) -> Mapping[str, PlotSpec]:
+    """Extend Custom only with eligible builder rows present in this document.
+
+    A native row must match the builder's definition exactly by identity,
+    quantity and kind. Never reuse untrusted plot titles as export metadata.
+    Canonical entries retain registry order, then native rows use report order.
+    """
+    wanted = set(plot_ids)
+    specs = dict(PLOT_REGISTRY)
+    for row in report.plots:
+        if row.plot_id not in wanted:
+            continue
+        canonical = PLOT_REGISTRY.get(row.plot_id)
+        if canonical is not None:
+            if canonical.quantity_id != row.quantity_id:
+                raise ValueError("Plot ID conflicts with its registered quantity")
+            continue
+        if (
+            row.quantity_id not in ADVERTISED
+            or row.render != "values"
+            or not row.is_selectable
+        ):
+            continue
+        native = builder_plot_spec(row.quantity_id)
+        if native.plot_id == row.plot_id and native.kind == row.kind:
+            specs[native.plot_id] = native
+    return specs
 
 
 def _specs(
@@ -53,6 +85,8 @@ def resolve_plots(
         UnknownPlotError: a requested id is not in ``registry``.
         ValueError: ``plot_ids`` is given but empty.
     """
+    if plot_ids is not None and registry is PLOT_REGISTRY:
+        registry = _review_registry(report, plot_ids)
     return tuple(resolve_descriptor(s, report) for s in _specs(registry, plot_ids))
 
 

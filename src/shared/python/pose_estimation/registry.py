@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib.util import find_spec
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from src.shared.python.pose_estimation.interface import PoseEstimator
@@ -56,6 +56,8 @@ class EstimatorInfo:
             source to the web and desktop front ends (#7454 parity). Offline
             comparison estimators register with ``False`` and stay reachable
             through the registry for ingest and scripts.
+        coordinate_system: Image XY convention or None when unspecified.
+        third_is_score: Whether a third keypoint component is detector confidence.
     """
 
     name: str
@@ -66,8 +68,12 @@ class EstimatorInfo:
     skeleton: tuple[dict[str, Any], ...] = field(default_factory=tuple)
     factory: Callable[..., PoseEstimator] | None = None
     capture_source: bool = True
+    coordinate_system: Literal["normalized_image_xy", "image_pixels"] | None = None
+    third_is_score: bool = False
 
     def __post_init__(self) -> None:
+        if self.coordinate_system not in (None, "normalized_image_xy", "image_pixels"):
+            raise ValueError("Unknown image coordinate system")
         if not self.name or not self.name.strip():
             raise ValueError("estimator name must be non-empty")
         if not self.probe_module:
@@ -308,6 +314,7 @@ register_estimator(
         ),
         skeleton=_MEDIAPIPE_SKELETON,
         factory=_make_mediapipe,
+        coordinate_system="normalized_image_xy",
     )
 )
 register_estimator(
@@ -319,6 +326,8 @@ register_estimator(
         install_hint="OpenPose Python bindings are not installed on the server",
         skeleton=_OPENPOSE_SKELETON,
         factory=_make_openpose,
+        coordinate_system="image_pixels",
+        third_is_score=True,
     )
 )
 register_estimator(
@@ -333,6 +342,7 @@ register_estimator(
         ),
         skeleton=_OPENPOSE_DNN_SKELETON,
         factory=_make_openpose_dnn,
+        coordinate_system="normalized_image_xy",
         capture_source=False,  # offline comparison detector (#9628), CPU-only
     )
 )
@@ -352,6 +362,7 @@ register_estimator(
         ),
         skeleton=_RTMPOSE_COCO17_SKELETON,
         factory=_make_rtmpose_onnx,
+        coordinate_system="normalized_image_xy",
         capture_source=False,  # #9648: not qualified until real takes
     )
 )
