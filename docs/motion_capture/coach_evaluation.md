@@ -104,6 +104,14 @@ example("player", 200, 7)
   B. Play the loop twice, once in each view. Ask which body landmarks the
   player needs to see to explain the wrist path. Try a longer interval
   and fit again if the marker leaves the screen.
+- **Take home a session**. Use the printable session draft to load a
+  reference and three or more repeats with the same two events. Choose
+  **Compare Paired Changes**. Check the exclusions before confirming
+  the comparison. Under **Check Endpoint Timing**, try one sample and
+  then three. Ask which rows still have complete coverage. Select a row
+  and choose **Prepare Session Handout**. Preview the focused trial, then
+  include every swing. The session median should stay fixed. Check the
+  cue and labels for names and print with browser headers turned off.
 - **Read both elbows**. Use the local optical exporter on a Y-up clip
   with the required shoulder, elbow and wrist markers. Check the event
   estimates against the video. Open the export and a saved example in
@@ -268,6 +276,7 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 
 | Task | Pull requests |
 | --- | --- |
+| Run overlapping mobile audits | [fixture port contention #17776](https://github.com/D-sorganization/UpstreamDrift/pull/17776) |
 | Check mobile startup | [Lighthouse fixture #17764](https://github.com/D-sorganization/UpstreamDrift/pull/17764), [dashboard accessibility #17767](https://github.com/D-sorganization/UpstreamDrift/pull/17767), [deferred 3D engine #17769](https://github.com/D-sorganization/UpstreamDrift/pull/17769) |
 | Keep controls reachable | [compact menu #17581](https://github.com/D-sorganization/UpstreamDrift/pull/17581), [tablet details #17605](https://github.com/D-sorganization/UpstreamDrift/pull/17605), [keyboard return #17661](https://github.com/D-sorganization/UpstreamDrift/pull/17661), [mobile simulation #17664](https://github.com/D-sorganization/UpstreamDrift/pull/17664) |
 | Check launch and capture | [launcher manifest #17617](https://github.com/D-sorganization/UpstreamDrift/pull/17617), [lazy video analysis #17632](https://github.com/D-sorganization/UpstreamDrift/pull/17632), [iron clock #17601](https://github.com/D-sorganization/UpstreamDrift/pull/17601), [capture clock #17645](https://github.com/D-sorganization/UpstreamDrift/pull/17645) |
@@ -324,6 +333,7 @@ The tablet details fix matters at widths from 1024 through 1279 pixels.
 | Weight each reference golfer equally | [event distribution #17712](https://github.com/D-sorganization/UpstreamDrift/pull/17712) |
 | Navigate by signed time | [pin a time ruler #17734](https://github.com/D-sorganization/UpstreamDrift/pull/17734) |
 | Compare three points | [three-marker angle #17738](https://github.com/D-sorganization/UpstreamDrift/pull/17738) |
+| Follow a session from analysis to print | [paired changes #17771](https://github.com/D-sorganization/UpstreamDrift/pull/17771), [endpoint timing #17774](https://github.com/D-sorganization/UpstreamDrift/pull/17774), [printable session #17779](https://github.com/D-sorganization/UpstreamDrift/pull/17779) |
 | Read both arms from a local trial | [optical arm exporter #17762](https://github.com/D-sorganization/UpstreamDrift/pull/17762), [two-channel plot #17760](https://github.com/D-sorganization/UpstreamDrift/pull/17760) |
 | Open two measured example files | [driver and iron #17742](https://github.com/D-sorganization/UpstreamDrift/pull/17742) |
 | Compare progress between events | [phase checkpoints #17740](https://github.com/D-sorganization/UpstreamDrift/pull/17740) |
