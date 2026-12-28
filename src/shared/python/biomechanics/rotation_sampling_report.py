@@ -190,9 +190,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.hz is None and args.keep_every is None:
         args.hz = 120
-    render = {".csv": sampling_csv, ".html": sampling_html}.get(
-        args.output.suffix.lower()
-    )
+    output: Path = args.output
+    render = {".csv": sampling_csv, ".html": sampling_html}.get(output.suffix.lower())
     if render is None:
         parser.error("Choose an .html or .csv output")
 
@@ -211,7 +210,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             load(args.reference, args.reference_frame),
             load(args.swing, args.swing_frame),
         )
-        with args.output.open("x", encoding="utf-8", newline="") as out:
+        with output.open("x", encoding="utf-8", newline="") as out:
             out.write(text)
     except (OSError, ValueError, TypeError, OverflowError) as exc:
         parser.error(str(exc))

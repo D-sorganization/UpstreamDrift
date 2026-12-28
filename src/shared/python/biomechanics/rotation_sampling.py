@@ -40,6 +40,7 @@ class ClockStudy:
 
     @property
     def retained_hz(self) -> float:
+        """Effective samples per second after retaining one sample per stride."""
         return self.native_hz / len(self.phases)
 
 
