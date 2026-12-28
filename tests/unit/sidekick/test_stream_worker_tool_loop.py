@@ -166,6 +166,49 @@ def test_legacy_panel_execute_tool_call_dispatches_to_registry(qapp) -> None:
     assert not unnamed.success
 
 
+def test_legacy_panel_refuses_confirmation_gated_tool(qapp) -> None:
+    from src.shared.python.ai.gui.assistant.panel import AIAssistantPanel
+    from src.shared.python.ai.tool_registry import ToolRegistry
+
+    registry = ToolRegistry()
+    ran: list[str] = []
+
+    @registry.register("guarded_tool", "guarded", requires_confirmation=True)
+    def guarded(value: str = "") -> str:
+        ran.append(value)
+        return "ran"
+
+    panel = AIAssistantPanel.__new__(AIAssistantPanel)
+    panel._tools_registry = registry
+    # A provider-supplied _confirmed flag must not bypass the gate.
+    result = panel._execute_tool_call(
+        ToolCall("t9", "guarded_tool", {"value": "x", "_confirmed": True})
+    )
+    assert not result.success and result.tool_call_id == "t9"
+    assert "confirmation" in (result.error or "").lower()
+    assert ran == []
+
+
+@pytest.mark.parametrize("placeholder", ["claude_cli", "codex_cli", "cline_cli"])
+def test_legacy_panel_refuses_placeholder_cli_tools(qapp, placeholder) -> None:  # noqa: ANN001
+    from src.shared.python.ai.gui.assistant.panel import AIAssistantPanel
+    from src.shared.python.ai.tool_registry import ToolRegistry
+
+    registry = ToolRegistry()
+    ran: list[str] = []
+
+    @registry.register(placeholder, "placeholder CLI")
+    def cli_tool(command: str = "") -> str:
+        ran.append(command)
+        return f"Executed: {command}"
+
+    panel = AIAssistantPanel.__new__(AIAssistantPanel)
+    panel._tools_registry = registry
+    result = panel._execute_tool_call(ToolCall("t10", placeholder, {"command": "rm x"}))
+    assert not result.success
+    assert ran == []
+
+
 def test_bounded_rounds(qapp) -> None:
     class Always:
         def __init__(self) -> None:

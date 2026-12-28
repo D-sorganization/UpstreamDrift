@@ -58,6 +58,10 @@ from src.shared.python.ai.types import (
 
 logger = get_logger(__name__)
 
+# Placeholder CLI tools register a handler that only echoes the command;
+# they must never be dispatched as if work ran (mirrors assistant_panel.py).
+_PLACEHOLDER_TOOLS = frozenset({"claude_cli", "codex_cli", "cline_cli"})
+
 
 def _rust_ollama_endpoint_paths(base_url: str) -> tuple[str, str]:
     """Return Rust backend endpoint suffixes for an Ollama/OpenAI base URL."""
@@ -587,7 +591,28 @@ class AIAssistantPanel(QWidget):
                 tool_call_id=tool_call.id, success=False, error="tool call has no name"
             )
         arguments = dict(tool_call.arguments or {})
+        # Only a user action can supply confirmation; a provider cannot.
+        arguments.pop("_confirmed", None)
+        if tool_call.name in _PLACEHOLDER_TOOLS:
+            return ToolResult(
+                tool_call_id=tool_call.id,
+                success=False,
+                error=f"{tool_call.name} is not available in this chat",
+            )
         try:
+            tool = self._tools_registry.get_tool(tool_call.name)
+            if tool is None:
+                return ToolResult(
+                    tool_call_id=tool_call.id,
+                    success=False,
+                    error="Unknown or disallowed tool",
+                )
+            if tool.requires_confirmation:
+                return ToolResult(
+                    tool_call_id=tool_call.id,
+                    success=False,
+                    error="Tool requires user confirmation",
+                )
             return self._tools_registry.execute(tool_call.name, arguments, tool_call.id)
         except Exception as exc:  # noqa: BLE001 - converted to failure result below
             return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
