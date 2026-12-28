@@ -162,7 +162,9 @@ def test_hackmotion_plot_comparison_and_synchronized_export(tmp_path: Path) -> N
         {"A": p1, "B": p2}, tmp_path / "c.png", plot_settings=cfg
     )
     assert out_cmp.is_file()
-    frames = [np.full((64, 80, 3), 40 * (i + 1), dtype=np.uint8) for i in range(4)]
+    frames: list[np.ndarray] = [
+        np.full((64, 80, 3), 40 * (i + 1), dtype=np.uint8) for i in range(4)
+    ]
     out = plot_mod.export_synchronized_wrist_video(
         p1, frames, tmp_path / "s.gif", plot_settings=cfg, fps=10.0
     )

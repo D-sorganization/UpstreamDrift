@@ -16,6 +16,7 @@ from PIL import Image
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.layout_engine import ConstrainedLayoutEngine  # noqa: E402
 
 from src.shared.python.anatomical_angles import (  # noqa: E402
     swing_wrist_event_markers as event_markers,
@@ -163,7 +164,11 @@ def _init_wrist_axes(
     preset: WristConventionPreset, cfg: PlotSettings, title: str
 ) -> tuple[Any, Any]:
     fig, axes = plt.subplots(
-        len(preset.axes), 1, figsize=cfg.figsize, sharex=True, constrained_layout=True
+        len(preset.axes),
+        1,
+        figsize=cfg.figsize,
+        sharex=True,
+        layout=ConstrainedLayoutEngine(),
     )
     fig.suptitle(title, fontsize=cfg.title_size, fontweight="bold")
     for ax, spec in zip(axes, preset.axes, strict=True):

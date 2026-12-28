@@ -176,8 +176,8 @@ def _has_bool(v: Any) -> bool:
     if isinstance(v, (bool, np.bool_)):
         return True
     if isinstance(v, np.ndarray):
-        return v.dtype == np.bool_ or (
-            v.dtype == object and any(isinstance(x, (bool, np.bool_)) for x in v.flat)
+        return bool(v.dtype == np.bool_) or (
+            v.dtype == object and _has_bool(v.tolist())
         )
     return (
         isinstance(v, Sequence)
