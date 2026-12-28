@@ -12,6 +12,36 @@ import {
 } from "./support/mobileLayoutAudit";
 import { installLauncherApiMocks } from "./support/mockLauncherApi";
 
+test("inspect a threshold on two recording clocks at 320 px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 840 });
+  await installLauncherApiMocks(page);
+  await page.goto("/tools/analysis");
+  await page.getByText("Biomechanics and Convention Plots", { exact: true }).click();
+  await page.getByText("Compare Two Swings", { exact: true }).click();
+  async function choose(label: string, interval: number) {
+    const trace = {
+      times: [0, 1, 2, 3, 4, 5].map((i) => 7 + i * interval),
+      channels: { speed: { unit: "m/s", definition: "Speed", frame: "lab", values: [2, 5, 10, 9, 6, 4] } },
+      events: { peak: 2 },
+      provenance: { source: label, calibration_id: "demo", world_frame: "lab", convention: "SI" },
+    };
+    await page.getByLabel(label).setInputFiles({
+      name: "speed.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(trace)),
+    });
+  }
+  await choose("Reference Clip", 0.005);
+  await choose("Player Clip", 0.010);
+  const panel = page.getByRole("region", { name: "Event Bands" });
+  await panel.getByRole("button", { name: "Event Bands" }).click();
+  await expect(panel.getByText("2 samples · 10 ms")).toBeVisible();
+  await panel.getByRole("button", { name: "Inspect 50%" }).click();
+  await expect(panel.getByText("4 samples · 15 ms")).toBeVisible();
+  await expect(panel.getByText("4 samples · 30 ms")).toBeVisible();
+  await panel.getByLabel("Maximum Interval").selectOption("5");
+  await expect(panel.getByText("One sample · span unresolved")).toBeVisible();
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+});
+
 const allowlist = JSON.parse(
   readFileSync(
     join(dirname(fileURLToPath(import.meta.url)), "mobile_clip_allowlist.json"),
@@ -126,11 +156,31 @@ test.describe("mobile layout smoke (#14283)", () => {
           await page.goto(route, { waitUntil: "networkidle" });
           await expect(page.locator("#root")).toBeVisible();
 
+          if (route === "/simulation") {
+            // Do not measure the route error boundary in place of the scene.
+            const scene = page.getByRole("img", { name: /3D golf swing simulation/i });
+            await expect(scene).toBeVisible();
+            await expect(scene.locator("canvas")).toBeVisible();
+          }
+
           const clipViolations = await auditHorizontalClip(page, viewport.width);
           assertClipViolationsAllowlisted(route, clipViolations, allowlist);
 
           const smallTargets = await auditSmallPrimaryTargets(page, 44);
           assertSmallTargetsAllowlisted(route, smallTargets, allowlist);
+
+          if (route === "/simulation") {
+            const panel = page.locator("details").filter({ hasText: "Segment Force Colors" });
+            await panel.locator("summary").press("Enter");
+            await expect(panel.locator("fieldset")).toBeVisible();
+            const fits = await panel.evaluate((node) =>
+              node.scrollWidth <= node.clientWidth + 1 &&
+              node.getBoundingClientRect().left >= -1 &&
+              node.getBoundingClientRect().right <= window.innerWidth + 1
+            );
+            expect(fits).toBe(true);
+            assertSmallTargetsAllowlisted(route, await auditSmallPrimaryTargets(page, 44), allowlist);
+          }
         });
       }
     });
