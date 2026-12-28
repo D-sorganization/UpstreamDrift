@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -38,7 +39,13 @@ if not isinstance(qtcore.PYQT_VERSION_STR, str):
 
 from PyQt6.QtCore import QPoint, Qt, QTimer  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
-from PyQt6.QtWidgets import QMessageBox, QPushButton, QTableWidget  # noqa: E402
+from PyQt6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QDialog,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+)
 from pytestqt.qtbot import QtBot  # noqa: E402
 
 from src.shared.python.training import (  # noqa: E402
@@ -183,15 +190,14 @@ def _drive_dialog(
     seen: dict[str, Any] = {}
 
     def _inside() -> None:
-        # Closed dialogs stay parented to the window; pick the live one.
-        live = [
-            d
-            for d in dash.window.findChildren(SubmitDialog, "training-submit-dialog")
-            if d.isVisible()
-        ]
-        dialog = live[0] if live else None
+        # The nested event loop owns the live modal. A recursive scan also
+        # touches closed native widgets and was the crash site on two workers.
+        active = QApplication.activeModalWidget()
+        dialog = active if isinstance(active, SubmitDialog) else None
         try:
-            assert dialog is not None
+            assert dialog is not None and dialog.isVisible()
+            assert dialog.objectName() == "training-submit-dialog"
+            assert dialog.parentWidget() is dash.widget
             seen["dialog"] = dialog
             action(dialog)
             label = getattr(dialog, "error_label", None)
@@ -204,6 +210,10 @@ def _drive_dialog(
             if dialog is not None and dialog.isVisible():
                 seen["entry_at_exit"] = dialog.entry_edit.text()
                 dialog.reject()
+            elif dialog is None and isinstance(active, QDialog):
+                # An unexpected modal must fail this test, not hold exec() open
+                # until the timeout kills the whole worker.
+                active.reject()
 
     QTimer.singleShot(0, _inside)
     _click(dash.widget.submit_button)
@@ -268,7 +278,7 @@ def test_submit_start_inspect_and_complete(
         )
     qtbot.waitUntil(lambda: dash.widget.plot_stack.currentIndex() == 1, timeout=3000)
     (axes,) = dash.widget.figure.axes
-    assert len(axes.lines) >= 1 and len(axes.lines[0].get_xdata()) == 3
+    assert len(axes.lines) >= 1 and np.asarray(axes.lines[0].get_xdata()).shape == (3,)
 
     dash.runner.release.set()
     dash.scheduler.collect(job_id, timeout=5)
@@ -403,6 +413,21 @@ def test_dialog_cancel_creates_no_job(dash: _Dashboard) -> None:
 
     seen = _drive_dialog(dash, _cancel)
     assert seen["still_open"] is False
+    assert dash.widget.job_table.rowCount() == 0
+
+
+def test_reopening_targets_the_active_dialog_without_a_window_scan(
+    dash: _Dashboard,
+) -> None:
+    """Leave a closed dialog parented and exercise a fresh modal (#17705)."""
+    first = _drive_dialog(dash, lambda dialog: dialog.reject())
+    with patch.object(
+        dash.window, "findChildren", wraps=dash.window.findChildren
+    ) as scan:
+        second = _drive_dialog(dash, lambda dialog: dialog.reject())
+    scan.assert_not_called()
+    assert first["dialog"] is not second["dialog"]
+    assert not first["still_open"] and not second["still_open"]
     assert dash.widget.job_table.rowCount() == 0
 
 

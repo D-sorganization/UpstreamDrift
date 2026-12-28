@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { installDialogMethods } from '@/test/dialog';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { StillAlignment } from './StillAlignment';
 
@@ -24,20 +25,7 @@ beforeEach(() => {
     drawImage: draw,
   } as unknown as CanvasRenderingContext2D);
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA==');
-  // jsdom does not implement the native modal methods.
-  const proto = HTMLDialogElement.prototype;
-  const added = (['showModal', 'close'] as const).filter(
-    (name) => typeof proto[name] !== 'function',
-  );
-  for (const name of added) {
-    proto[name] = function () {
-      this.open = name === 'showModal';
-    };
-  }
-  return () => {
-    cleanup();
-    for (const name of added) Reflect.deleteProperty(proto, name);
-  };
+  return installDialogMethods();
 });
 
 afterEach(() => {
