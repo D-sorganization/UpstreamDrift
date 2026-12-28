@@ -100,3 +100,9 @@ describe('MocapSkeleton3D', () => {
     expect(screen.getAllByTestId('bone-line-mock')).toHaveLength(1);
   });
 });
+
+it('keeps zero-confidence placeholders and their edges out of the orbit view', () => {
+  const {container} = render(<MocapSkeleton3D joints={SAMPLE_JOINTS.map(j=>j.name==='spine'? {...j,confidence:0}:j)}/>);
+  expect(container.querySelectorAll('mesh')).toHaveLength(3);
+  expect(screen.queryByTestId('bone-line-mock')).toBeNull();
+});
