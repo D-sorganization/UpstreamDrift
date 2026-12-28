@@ -32,6 +32,7 @@ import {
   type MatchedSwingRun,
 } from '@/api/matchedSwings';
 import { ImpactParametersPanel } from '@/components/analysis/ImpactParametersPanel';
+import { EvidencePanel } from '@/components/analysis/matchEvidence/EvidencePanel';
 import { GripWrenchCharts } from '@/components/analysis/GripWrenchCharts';
 import { MatchedSwingGifPlayer } from '@/components/analysis/MatchedSwingGifPlayer';
 import { OutputStatusBadges } from '@/components/analysis/outputPolicy/OutputStatusBadges';
@@ -597,6 +598,7 @@ export function MatchedSwingsPage() {
     mainContent = (
       <div className="flex flex-col h-full gap-4 p-4 overflow-y-auto">
         <div className="grid lg:grid-cols-2 gap-4">
+          <EvidencePanel selected={selectedRun} visible={filteredRuns} />
           <section className="rounded border border-gray-700 bg-gray-800 p-3">
             <h3 className="text-sm font-medium text-white mb-2">GIF Playback</h3>
             <MatchedSwingGifPlayer
