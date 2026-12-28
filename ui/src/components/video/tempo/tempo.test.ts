@@ -72,9 +72,10 @@ describe('source and player balance', () => {
     contact: 30 + ratio * 10,
   });
   const rows = [
+    // Player a has source medians 4 and 6, giving 5. Pooling all four clips gives 4.5.
     at('a', 'v1', 1),
     at('a', 'v1', 4),
-    at('a', 'v1', 8),
+    at('a', 'v1', 5),
     at('a', 'v2', 6),
     at('b', 'v3', 2),
     at('c', 'v4', 3),
