@@ -8,6 +8,7 @@ import { KeypointOverlay } from '@/components/visualization/KeypointOverlay';
  * See issue #1206
  */
 
+import { VideoGuides } from '@/components/video/guides/VideoGuides';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { apiFetchForm } from '@/api/fetch';
 import { ToolShell } from '@/components/layout/ToolShell';
@@ -144,20 +145,30 @@ export function VideoAnalyzerPage() {
   const [forceScale, setForceScale] = useState(1.0);
   const [forceGlyphs, setForceGlyphs] = useState<ProjectedGlyphSetPayload | null>(null);
   const [videoDimensions, setVideoDimensions] = useState<{ width: number; height: number }>({
-    width: 640,
-    height: 480,
+    width: 0,
+    height: 0,
   });
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Handle video metadata loading (resolves actual video resolution)
-  const handleLoadedMetadata = useCallback(() => {
-    if (videoRef.current) {
-      const w = videoRef.current.videoWidth || 640;
-      const h = videoRef.current.videoHeight || 480;
-      setVideoDimensions({ width: w, height: h });
-    }
-  }, []);
+  // Read the decoded pixel grid once for guides, pose and calibrated overlays.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    const update = () => {
+      const { videoWidth: width, videoHeight: height } = video;
+      setVideoDimensions((old) =>
+        old.width === width && old.height === height ? old : { width, height },
+      );
+    };
+    update();
+    video.addEventListener('loadedmetadata', update);
+    video.addEventListener('resize', update);
+    return () => {
+      video.removeEventListener('loadedmetadata', update);
+      video.removeEventListener('resize', update);
+    };
+  }, [videoUrl]);
 
   // Frame synchronization: requestVideoFrameCallback with timeupdate fallback
   useEffect(() => {
@@ -234,6 +245,7 @@ export function VideoAnalyzerPage() {
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const selected = e.target.files?.[0];
       if (selected) {
+        setVideoDimensions({ width: 0, height: 0 });
         setFile(selected);
         setVideoUrl(URL.createObjectURL(selected));
         setAnalysis(null);
@@ -484,35 +496,40 @@ export function VideoAnalyzerPage() {
     </div>
   );
 
+  const image = videoDimensions.width > 0 && videoDimensions.height > 0 ? videoDimensions : null;
   const mainContent = (
     <div className="flex-1 flex items-center justify-center bg-gray-950 relative min-w-0 min-h-0 p-2 sm:p-4">
         {videoUrl ? (
-          <div className="relative w-full max-w-3xl aspect-video" data-testid="video-overlay-container">
-            <video
-              ref={videoRef}
-              src={videoUrl}
-              controls
-              onLoadedMetadata={handleLoadedMetadata}
-              onTimeUpdate={handleTimeUpdate}
-              className="w-full h-full rounded-lg"
-              data-testid="video-player"
-            />
-            {showOverlay && currentFrame && (
-              <PoseOverlay
-                frame={currentFrame}
-                width={videoDimensions.width}
-                height={videoDimensions.height}
-              />
+          <VideoGuides key={videoUrl} videoRef={videoRef} image={image}>
+            {(drawing) => (
+              <>
+                <video
+                  ref={videoRef}
+                  src={videoUrl}
+                  playsInline
+                  controls={!drawing}
+                  onTimeUpdate={handleTimeUpdate}
+                  className="block w-full h-full rounded-lg object-contain"
+                  data-testid="video-player"
+                />
+                {image && showOverlay && currentFrame && (
+                  <PoseOverlay
+                    frame={currentFrame}
+                    width={image.width}
+                    height={image.height}
+                  />
+                )}
+                {image && showForceOverlay && (
+                  <VideoForceOverlay
+                    glyphs={forceGlyphs}
+                    width={image.width}
+                    height={image.height}
+                    scale={forceScale}
+                  />
+                )}
+              </>
             )}
-            {showForceOverlay && (
-              <VideoForceOverlay
-                glyphs={forceGlyphs}
-                width={videoDimensions.width}
-                height={videoDimensions.height}
-                scale={forceScale}
-              />
-            )}
-          </div>
+          </VideoGuides>
         ) : (
           <div className="text-center">
             <div className="text-4xl mb-4 text-gray-600">
