@@ -31,6 +31,21 @@ it("rejects empty ranges, fractional markers and unusable capture rates", () => 
   expect(() => clock(0, 0, 0, 50)).toThrow();
   expect(() => clock(3, 2, 1, 30)).toThrow();
   expect(() => clock(0, 1, 0.2, 30)).toThrow();
-  for (const rate of [0, -1, Infinity, Number.MIN_VALUE])
+  for (const rate of [0, -1, Infinity, -Infinity, NaN, Number.MIN_VALUE])
     expect(() => clock(0, 1, 0, rate)).toThrow();
+});
+
+it("rejects booleans, non-finite values, out-of-range inputs and wrong types", () => {
+  const invalid: unknown[] = [true, false, NaN, Infinity, -Infinity, "5", null, undefined, {}];
+  const scale = clock(0, 10, 5, 100);
+  for (const bad of invalid) {
+    expect(() => clock(bad as number, 10, 5, 100)).toThrow(RangeError);
+    expect(() => clock(0, bad as number, 5, 100)).toThrow(RangeError);
+    expect(() => clock(0, 10, bad as number, 100)).toThrow(RangeError);
+    expect(() => clock(0, 10, 5, bad as number)).toThrow(RangeError);
+    expect(scale.frameAt(bad as number)).toBeNull();
+    expect(() => offsetText(bad as number)).toThrow(RangeError);
+  }
+  expect(() => clock(-1, 10, 0, 100)).toThrow(RangeError);
+  expect(() => clock(0, 10, -1, 100)).toThrow(RangeError);
 });
