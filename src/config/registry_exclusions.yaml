@@ -82,3 +82,11 @@ exclusions:
       CI lanes; it has no window, dock or standalone entry point to host in
       the launcher.
     issue: "#16109"
+  - package: injury_analysis
+    reason: >-
+      Headless versioned tool-contract library for the injury_analysis
+      launcher tile (whose models.yaml path resolves to the shared
+      src/shared/python/injury scorer); this package exposes only the
+      contract and evaluation entry points, with no window, dock, or
+      standalone entry point of its own.
+    issue: "#17252"
