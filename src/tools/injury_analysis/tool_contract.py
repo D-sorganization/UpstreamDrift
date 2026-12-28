@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.shared.python.injury.injury_risk import (
     InjuryRiskReport,
@@ -44,6 +44,22 @@ class InjuryAnalysisToolInputs(BaseModel):
     early_extension_cm: float = Field(default=3.0, ge=0.0, le=40.0)
     acwr: float = Field(default=1.0, ge=0.0, le=5.0)
     weekly_swings: int = Field(default=350, ge=0, le=5000, strict=True)
+
+    @field_validator(
+        "peak_compression_bw",
+        "peak_lateral_shear_bw",
+        "x_factor_stretch_deg",
+        "sequence_timing_error",
+        "tempo_ratio",
+        "early_extension_cm",
+        "acwr",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool_numbers(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("boolean is not a valid number")
+        return value
 
 
 _GROUPS: tuple[tuple[str, str], ...] = (

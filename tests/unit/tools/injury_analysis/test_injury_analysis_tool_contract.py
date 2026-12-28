@@ -117,6 +117,12 @@ def test_injury_analysis_defaults_run_and_every_input_reaches_the_scorer() -> No
         {"acwr": -0.2},
         {"weekly_swings": -5},
         {"unknown_key": 1},
+        {"peak_compression_bw": True},
+        {"tempo_ratio": False},
+        {"weekly_swings": True},
+        {"weekly_swings": 3.5},
+        {"acwr": "high"},
+        {"peak_compression_bw": 999.0},
     ],
 )
 def test_injury_analysis_contract_fails_closed_on_invalid_inputs(
@@ -128,3 +134,25 @@ def test_injury_analysis_contract_fails_closed_on_invalid_inputs(
     payload = {**_defaults(contract), **override}
     with pytest.raises((InvalidToolInputsError, ValueError)):
         validate_inputs(contract, payload)
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"peak_compression_bw": True},
+        {"tempo_ratio": False},
+        {"peak_compression_bw": float("nan")},
+        {"acwr": "high"},
+    ],
+)
+def test_evaluate_injury_risk_rejects_bool_and_wrong_types(
+    override: dict[str, Any],
+) -> None:
+    from src.tools.injury_analysis.tool_contract import (
+        evaluate_injury_risk,
+        injury_analysis_contract,
+    )
+
+    payload = {**_defaults(injury_analysis_contract()), **override}
+    with pytest.raises(ValueError):
+        evaluate_injury_risk(payload)
