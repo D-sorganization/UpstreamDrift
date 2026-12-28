@@ -89,4 +89,8 @@ exclusions:
       src/shared/python/injury scorer); this package exposes only the
       contract and evaluation entry points, with no window, dock, or
       standalone entry point of its own.
+  - package: swing_optimizer
+    reason: >-
+      Headless tool contract for the existing swing_optimizer tile, which
+      launches src/shared/python/optimization/swing_optimizer.py directly.
     issue: "#17252"
