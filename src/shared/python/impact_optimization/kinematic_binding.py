@@ -110,6 +110,19 @@ def over_limit(hits: tuple[KinematicBinding, ...]) -> bool:
     return any(h.utilisation > 1.0 + LIMIT_TOLERANCE for h in hits)
 
 
+def binding_label(hit: KinematicBinding) -> str:
+    """The one ``binding_constraints`` spelling of a ROM or velocity binding.
+
+    ``ROM:<joint>:<side>`` and ``velocity:<joint>`` match the keys
+    :meth:`PhysiologicalEnvelope.assumed_limits` already uses, so a label reads
+    straight back through ``limit_is_assumed`` without a second vocabulary.
+    """
+    require(hit.kind in ("ROM", "velocity"), "unknown binding kind", hit.kind)
+    if hit.kind == "ROM":
+        return f"ROM:{hit.joint}:{hit.side}"
+    return f"velocity:{hit.joint}"
+
+
 def require_kinematically_feasible(
     result: ContinuationResult,
     kinematic_by_rung: tuple[tuple[KinematicBinding, ...], ...],

@@ -8,11 +8,16 @@ import { useSyncExternalStore, type ReactNode } from "react";
 import { MarkerLinks } from "./markerLinks/MarkerLinks";
 import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
 import { useFrameReview } from "./useFrameReview";
+import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
 import { scenePoints } from "./playback";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
+import { PosePane } from "./PosePane";
+import { DEFAULT_POSE } from "./poseTrail";
 import type { KinematicsDocument } from "./kinematicsDocument";
+import { CameraPanel } from "./camera/CameraPanel";
+import { OrbitReady, type ReplayOrbit } from "./camera/viewpoint";
 import { fitToScene, parseKinematicsDocument } from "./kinematicsDocument";
 
 // Lazy so that three.js stays out of the initial chunk.
@@ -49,23 +54,32 @@ function Scene({ data, frame, position, links }: View & {
     position: place(points[index]),
     confidence: 1,
   }));
-  return (
+  const [orbit, setOrbit] = useState<ReplayOrbit | null>(null);
+  const scene = (
     <div
       role="img"
       aria-label={position === frame
         ? `3D Skeleton: Frame ${frame + 1} of ${data.frames.length}`
         : `3D Skeleton: Between Frames ${frame + 1} and ${frame + 2}`}
-      className="relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:col-span-2 md:h-96"
+      className="relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:h-96"
     >
       {/* The scene's camera looks at the floor: crop the empty part below it. */}
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
-          <MocapSkeleton3D joints={joints} />
+          <OrbitReady value={setOrbit}>
+            <MocapSkeleton3D joints={joints} />
+          </OrbitReady>
         </Suspense>
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
       </span>
+    </div>
+  );
+  return (
+    <div className="min-w-0 md:col-span-2">
+      {scene}
+      {orbit && <CameraPanel orbit={orbit} clip={data} />}
     </div>
   );
 }
@@ -194,6 +208,8 @@ function ReviewControls({ review, reduced, rate }: {
 }
 
 function Motion({ data }: { data: KinematicsDocument }) {
+  const [pose, setPose] = useState({ data, settings: DEFAULT_POSE });
+  if (pose.data !== data) setPose({ data, settings: DEFAULT_POSE });
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const editor = useMarkerLinks(data.joints);
@@ -203,7 +219,19 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
-  const panels = [<Scene key={0} {...view} links={editor.joints} />, <Joints key={1} {...view} />];
+  const panels = [
+    <PosePane
+      key={0}
+      data={view.data}
+      frame={frame}
+      settings={pose.settings}
+      change={(settings) => setPose({ data, settings })}
+      seek={(index) => setView({ data, frame: index })}
+    >
+      <Scene {...view} links={editor.joints} />
+    </PosePane>,
+    <Joints key={1} {...view} />,
+  ];
   return (
     <section aria-label="3D Kinematics" className={BOX}>
       {phone ? (
@@ -233,6 +261,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       </div>
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
       {data.joints.length > 1 && <MarkerLinks editor={editor} />}
+      <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
     </section>
   );
 }

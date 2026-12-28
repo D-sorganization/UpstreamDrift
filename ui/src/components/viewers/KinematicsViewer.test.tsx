@@ -115,6 +115,53 @@ it("switches keyboard-reachable tabs on a phone", async () => {
   expect(screen.getByTestId("scene")).toBeVisible();
 });
 
+it("pins a joint in a fixed plane and recomputes the trail on a backward seek", async () => {
+  const { rerender } = await show();
+  const choose = (name: string, value: string) =>
+    fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
+  choose("Camera", "XY");
+  choose("Trace Joint", "1");
+  choose("Trail Length", "100");
+  press("Pin Pose");
+  slide(3);
+  expect(screen.getByText("1.000 m")).toBeVisible();
+  expect(screen.getByText("+200.0 ms")).toBeVisible();
+  expect(screen.getByText("Y +1.000 m")).toBeVisible();
+  const path = () => screen.getByTestId("joint-trail").getAttribute("points");
+  const third = path();
+  slide(2);
+  expect(path()).not.toBe(third);
+  expect(screen.getByText("0.500 m")).toBeVisible();
+  choose("Camera", "ZX");
+  expect(screen.getByText("0.500 m")).toBeVisible();
+  press("Go to Pin");
+  expect(slider()).toHaveValue("0");
+  expect(screen.getByText("0.000 m")).toBeVisible();
+  press("Clear Pin");
+  expect(screen.queryByText("0.000 m")).toBeNull();
+  press("Pin Pose");
+  rerender(<KinematicsViewer document={{ ...CLIP, frames: CLIP.frames.slice(0, 1) }} />);
+  expect(screen.queryByText("Clear Pin")).toBeNull();
+  expect(slider()).toHaveValue("0");
+});
+
+it("keeps the pinned pose when switching phone tabs or temporarily orbiting", async () => {
+  matchMedia("max-width");
+  await show();
+  const camera = (value: string) =>
+    fireEvent.change(screen.getByRole("combobox", { name: "Camera" }), { target: { value } });
+  camera("ZY");
+  slide(2);
+  press("Pin Pose");
+  fireEvent.click(tab("Data"));
+  slide(1);
+  fireEvent.click(tab("Scene"));
+  camera("orbit");
+  expect(screen.getByTestId("scene")).toBeVisible();
+  camera("XY");
+  expect(screen.getByText("-100.0 ms")).toBeVisible();
+});
+
 it("keeps the numbers when the scene cannot be drawn", async () => {
   vi.spyOn(console, "error").mockReturnValue();
   drawn.mockReturnValue({}); // React throws when it is given an object.
@@ -255,4 +302,98 @@ it("ignores a late template read after the recording changes", async () => {
     await pending;
   });
   expectFrame(1);
+});
+
+const arm = {
+  ...CLIP,
+  joints: [HIP, HEAD, { name: "Tip", parent: null }],
+  frames: [[-1, 0, 0], [0, 0, 0], [0, 0, 2], [0, 0, 3]]
+    .map((tip) => [[1, 0, 0], ORIGIN, tip]),
+};
+
+it("supports every vertex, pins a recorded angle and resets it with the clip", async () => {
+  const view = render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  expect(screen.getByText("180.0°")).toBeVisible();
+  press("Pin Angle");
+  slide(2);
+  expect(screen.getByText("Undefined")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Pin Angle" })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("img", { name: /Angle trace/ }).querySelector("path")?.getAttribute("d")?.match(/M/g)).toHaveLength(2);
+  press("Go to Minimum");
+  expect(slider()).toHaveValue("2");
+  expect(screen.getByText("−90.0° from frame 1")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Angle Convention"), { target: { value: "bend" } });
+  expect(screen.getByText("+90.0° from frame 1")).toBeVisible();
+  press("Set Start");
+  press("Next Frame");
+  press("Go to Minimum");
+  expect(slider()).toHaveValue("2");
+  fireEvent.change(screen.getByLabelText("Angle Vertex"), { target: { value: "0" } });
+  expect(screen.getByLabelText("First Point")).toHaveValue("1");
+  expect(screen.queryByText(/from frame 1/)).toBeNull();
+  view.rerender(<KinematicsViewer document={{ ...arm, frames: [arm.frames[0]] }} />);
+  expect(screen.queryByLabelText("Angle Vertex")).toBeNull();
+  press("Marker Angle");
+  expect(screen.getByLabelText("Angle Vertex")).toHaveValue("1");
+  expect(screen.getByRole("button", { name: "Go to Maximum" })).toBeDisabled();
+  view.rerender(<KinematicsViewer document={CLIP} />);
+  expect(screen.queryByRole("button", { name: "Marker Angle" })).toBeNull();
+});
+
+it("keeps measured angles on the recorded frame while the scene interpolates", async () => {
+  render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  vi.useFakeTimers();
+  press("Marker Angle");
+  toggle("Smooth Motion");
+  press("Play");
+  act(() => vi.advanceTimersByTime(64));
+  expect(screen.getByText("180.0°")).toBeVisible();
+  act(() => vi.advanceTimersByTime(64));
+  expect(screen.getByText("Undefined")).toBeVisible();
+});
+
+it("retains the chosen measurement while switching tools", async () => {
+  render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  press("Pin Angle");
+  press("Marker Angle");
+  slide(3);
+  press("Marker Angle");
+  expect(screen.getByText("−90.0° from frame 1")).toBeVisible();
+  press("Clear Angle Pin");
+  expect(screen.queryByText(/from frame 1/)).toBeNull();
+});
+
+it("leaves an all-gap trace empty and disables both jumps", async () => {
+  render(<KinematicsViewer document={{ ...arm, frames: [arm.frames[1]] }} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  expect(screen.getByText("1 undefined")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Go to Minimum" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Go to Maximum" })).toBeDisabled();
+});
+
+it("keeps keyboard focus after an angle jump, on a gap and after clearing the pin", async () => {
+  render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  const button = (name: string) => screen.getByRole("button", { name });
+  button("Go to Minimum").focus();
+  press("Go to Minimum");
+  expect(slider()).toHaveValue("2");
+  expect(button("Go to Minimum")).toHaveFocus();
+  expect(button("Go to Minimum")).toBeEnabled();
+  expect(button("Go to Minimum")).toHaveAttribute("aria-disabled", "true");
+  slide(2);
+  press("Pin Angle"); // A gap has nothing to pin.
+  expect(screen.queryByRole("button", { name: "Clear Angle Pin" })).toBeNull();
+  slide(1);
+  press("Pin Angle");
+  button("Clear Angle Pin").focus();
+  press("Clear Angle Pin");
+  expect(button("Pin Angle")).toHaveFocus();
 });
