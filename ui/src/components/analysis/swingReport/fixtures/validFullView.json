@@ -39,5 +39,9 @@
       "unavailable_reason": "Not validated (#10382)."
     }
   ],
-  "default_custom_ids": ["clubhead_speed_ts"]
+  "default_custom_ids": ["clubhead_speed_ts"],
+  "plot_choice_keys": {
+    "clubhead_speed_ts": "clubhead_speed_ts",
+    "clubhead_path": "clubhead_path"
+  }
 }

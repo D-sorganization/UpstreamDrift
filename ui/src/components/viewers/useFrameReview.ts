@@ -6,7 +6,7 @@ function initial(data: KinematicsDocument) {
   return {
     data, start: 0, end: data.frames.length - 1,
     position: 0, playFrom: undefined as number | undefined,
-    speed: 1, smooth: false, repeat: false,
+    speed: 1, smooth: false, arcs: false, repeat: false,
   };
 }
 
@@ -49,7 +49,7 @@ export function useFrameReview(data: KinematicsDocument, reduced: boolean) {
     if (next.data !== data || !Number.isInteger(index) || index < 0 || index > last) return;
     seek(index, { start: Math.min(start, index), end: Math.max(end, index) });
   }
-  const adjust = (change: Partial<Pick<typeof state, "speed" | "smooth" | "repeat">>) =>
+  const adjust = (change: Partial<Pick<typeof state, "speed" | "smooth" | "repeat" | "arcs">>) =>
     setState({ ...state, ...change, position: frame, playFrom: playing ? frame : undefined });
   const step = (by: -1 | 1) => {
     const next = frame + by;
@@ -62,6 +62,7 @@ export function useFrameReview(data: KinematicsDocument, reduced: boolean) {
     setState({ ...state, position: from, playFrom: from });
   }
 
-  return { start, end, last, speed, repeat, smooth, frame, position, playing,
+  const linked = data.joints.some(({ parent }) => parent !== null);
+  return { start, end, last, speed, repeat, smooth, arcs: state.arcs, linked, frame, position, playing,
     press, step, seek, setView, adjust };
 }

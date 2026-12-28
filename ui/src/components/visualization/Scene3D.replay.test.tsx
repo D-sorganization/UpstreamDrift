@@ -15,8 +15,8 @@ const controls = {
 };
 
 vi.mock('@react-three/fiber', () => ({
-  Canvas: ({ children, dpr }: { children: React.ReactNode; dpr?: number }) => (
-    <div data-testid="canvas-mock" data-dpr={dpr}>{children}</div>
+  Canvas: ({ children, dpr, frameloop }: { children: React.ReactNode; dpr?: number; frameloop?: string }) => (
+    <div data-testid="canvas-mock" data-dpr={dpr} data-render={frameloop}>{children}</div>
   ),
   useFrame: (callback: () => void) => {
     frameCallbacks.push(callback);
@@ -66,6 +66,13 @@ describe('Scene3D replay', () => {
   beforeEach(() => {
     frameCallbacks.length = 0;
     controls.target.set(0, 0, 0);
+  });
+
+  it('redraws an empty simulation on demand and switches to continuous replay', () => {
+    const { rerender } = render(<Scene3D engine="mujoco" frame={null} />);
+    expect(screen.getByTestId('canvas-mock')).toHaveAttribute('data-render', 'demand');
+    rerender(<Scene3D engine="mujoco" frame={null} replay={replay} />);
+    expect(screen.getByTestId('canvas-mock')).toHaveAttribute('data-render', 'always');
   });
 
   it('mounts the golfer read-only, without editing or overlays', async () => {
