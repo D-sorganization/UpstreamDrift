@@ -137,6 +137,27 @@ def test_missing_or_ambiguous_table_is_not_a_valid_capture(
     assert result.frame_count_hint is None
 
 
+def test_empty_data_section_never_reads_the_next_section(tmp_path: Path) -> None:
+    """The heading and lines after an empty table are not labels and samples."""
+    header = HEADER.replace("[Samples]\n2", "[Samples]\n1").replace("\n2\n", "\n1\n")
+    file = _capture(tmp_path, header + "[Data]\n[Extra]\n12.5\n")
+    result = inspect_rw3(file).model_dump()
+    assert result["declared_items"] == result["declared_subitems"] == 1
+    assert result["observed_columns"] is None
+    assert result["observed_rows"] is None
+    assert result["frame_count_hint"] is None
+
+
+def test_bracketed_row_is_counted_as_malformed(tmp_path: Path) -> None:
+    """A damaged row must not end the table and certify the rows before it."""
+    header = HEADER.replace("[Samples]\n2", "[Samples]\n1")
+    table = LABELS + "0\t1\t2\t3\n[4\t5\t6\t7]\n8\t9\t10\t11\n"
+    result = inspect_rw3(_capture(tmp_path, header + "[Data]\n" + table)).model_dump()
+    assert result["observed_rows"] == 3
+    assert result["malformed_rows"] == 1
+    assert result["frame_count_hint"] is None
+
+
 def test_csv_manifest_keeps_its_original_shape(tmp_path: Path) -> None:
     """Non-sectioned records keep the v1 output contract."""
     file = _capture(tmp_path, "RATE_HZ: 100\nUNITS: m\ntime,x,y,z\n0,1,2,3\n")

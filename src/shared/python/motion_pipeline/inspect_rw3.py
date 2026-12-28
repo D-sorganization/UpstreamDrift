@@ -103,6 +103,12 @@ _TABLE_KEYS = frozenset(
 )
 
 
+def _is_section(line: bytes) -> bool:
+    """A heading is one bracketed cell. A tab marks a damaged data row instead."""
+    value = line.strip()
+    return value.startswith(b"[") and value.endswith(b"]") and b"\t" not in value
+
+
 def _table_fields(header: bytes) -> dict[bytes, bytes]:
     """Keep only short, unambiguous values immediately following allowed keys."""
     fields: dict[bytes, bytes] = {}
@@ -155,7 +161,10 @@ def _table_counts(raw: bytes, start: int) -> tuple[int | None, int | None, int |
     stream.seek(start)
     lines = (line.rstrip(b"\r\n") for line in stream if line.strip(b" \r\n"))
     # Some exports include a terminal tab on the names row only.
-    names = next(lines, b"").removesuffix(b"\t").split(b"\t")
+    first = next(lines, b"")
+    if _is_section(first):
+        return None, None, None  # the data block is empty
+    names = first.removesuffix(b"\t").split(b"\t")
     labels = {name.strip().lower() for name in names}
     if (
         b"" in labels
@@ -165,7 +174,7 @@ def _table_counts(raw: bytes, start: int) -> tuple[int | None, int | None, int |
         return None, None, None
     observed = bad = 0
     for line in lines:
-        if line.strip().startswith(b"[") and line.strip().endswith(b"]"):
+        if _is_section(line):
             break
         observed += 1
         if not _numeric_row(line, len(names)):
