@@ -100,10 +100,14 @@ class ChatService:
         self._backend_error: str | None = None
         self._lock = threading.Lock()
 
-        # Pinned Tools registrars type-check against the canonical Tools
-        # ``ToolRegistry``; UD's ``src.shared.python.ai`` copy is a distinct
-        # class, so build the registry from the canonical spelling (UD #12893).
-        from shared.python.ai.sample_tools import register_golf_suite_tools
+        # Register with the class used by the loaded registrar. When running
+        # from source the suite may resolve through UD's shared namespace
+        # while simulation tools use the pinned Tools namespace (#12893).
+        # A video import used to hide that class-identity difference.
+        from shared.python.ai.sample_tools import (
+            ToolRegistry as SuiteRegistry,
+            register_golf_suite_tools,
+        )
         from shared.python.ai.tool_registry import ToolRegistry
 
         from src.sim_run.chat_tools import (
@@ -111,7 +115,7 @@ class ChatService:
             register_sim_run_chat_tools,
         )
 
-        golf_suite = ToolRegistry()
+        golf_suite = SuiteRegistry()
         register_golf_suite_tools(golf_suite)
         self._tool_registry = ToolRegistry()
         for tool in golf_suite.list_tools():

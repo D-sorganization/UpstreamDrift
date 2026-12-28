@@ -13,7 +13,11 @@ These tests exercise the production entry point
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 import sys
+from copy import deepcopy
 from importlib import util
 from pathlib import Path
 from typing import Any
@@ -382,7 +386,12 @@ def test_main_writes_report_and_status_without_failing_the_lane(tmp_path: Path) 
     assert status["alert"] is True
     assert status["min_streak"] == 2
     assert status["workflows"] == [
-        {"workflow": "Weekly Lane", "consecutive_failures": 2, "latest_run_id": 5}
+        {
+            "workflow": "Weekly Lane",
+            "consecutive_failures": 2,
+            "latest_run_id": 5,
+            "first_error": None,
+        }
     ]
 
 
@@ -895,3 +904,407 @@ def test_genuine_non_scheduled_or_in_progress_run_is_still_ignored(
     run = _run("Weekly Lane", "failure", run_id=1)
     run[field] = other
     assert mod.scheduled_failure_streaks([run], min_streak=1) == []
+
+
+# --- first-error attribution (issue #17354) ---------------------------------
+
+_JOB_BASE: dict[str, Any] = {
+    "id": 1,
+    "run_id": 5,
+    "name": "code-quality",
+    "conclusion": "failure",
+    "html_url": "https://github.com/o/r/actions/runs/5/job/1",
+    "steps": [
+        {"number": 1, "name": "Checkout", "conclusion": "success"},
+        {"number": 2, "name": "MyPy Strict (src/api)", "conclusion": "failure"},
+    ],
+}
+
+
+def _job(**changes: Any) -> dict[str, Any]:
+    """Build one Actions job record shaped like the ``runs/{id}/jobs`` payload.
+
+    Deep-copied: a test that forges a step verdict must not reach the shared base
+    and quietly redefine what every later ``_job()`` means.
+    """
+    return {**deepcopy(_JOB_BASE), **changes}
+
+
+def _broken(**changes: Any) -> dict[str, Any]:
+    """Return a job record with one field deliberately unusable."""
+    return {**deepcopy(_JOB_BASE), "steps": [], **changes}
+
+
+def _streaks(mod: Any) -> list[Any]:
+    """The smallest alerting streak: two red scheduled runs of one lane."""
+    return mod.scheduled_failure_streaks(
+        _payload(
+            _run("Weekly Lane", "failure", run_id=5),
+            _run("Weekly Lane", "failure", run_id=4),
+        ),
+        min_streak=2,
+    )
+
+
+def _write_runs(tmp_path: Path) -> Path:
+    """Write the swept run payload the streaks above came from."""
+    path = tmp_path / "runs.json"
+    path.write_text(
+        json.dumps(
+            {
+                "workflow_runs": _payload(
+                    _run("Weekly Lane", "failure", run_id=5),
+                    _run("Weekly Lane", "failure", run_id=4),
+                )
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_the_cause_is_the_first_failing_step_of_the_earliest_failing_job() -> None:
+    """A red scheduled run must name its cause, not only its run id."""
+    mod = _load_module()
+    causes = mod.first_errors(
+        [
+            _job(
+                id=20,
+                name="quality-gate",
+                steps=[
+                    {"number": 3, "name": "Aggregate results", "conclusion": "failure"}
+                ],
+            ),
+            _job(
+                id=10,
+                steps=[
+                    {"number": 22, "name": "MyPy Baseline", "conclusion": "success"},
+                    {"number": 24, "name": "Later red", "conclusion": "failure"},
+                    {
+                        "number": 23,
+                        "name": "MyPy Strict (src/api)",
+                        "conclusion": "failure",
+                    },
+                ],
+            ),
+        ]
+    )
+    assert causes[5].job_name == "code-quality"
+    assert causes[5].step_name == "MyPy Strict (src/api)"
+
+
+def test_a_job_level_failure_without_a_failing_step_is_still_attributed() -> None:
+    mod = _load_module()
+    assert mod.first_errors([_job(steps=[])])[5].step_name is None
+
+
+def test_a_successful_job_is_not_reported_as_the_cause() -> None:
+    mod = _load_module()
+    with pytest.raises(KeyError):
+        mod.first_errors([_job(conclusion="success")])[5]
+
+
+def test_the_same_job_swept_twice_is_attributed_once() -> None:
+    mod = _load_module()
+    causes = mod.first_errors([_job(), _job()])
+    assert causes[5].step_name == "MyPy Strict (src/api)"
+
+
+def test_a_conflicting_duplicate_of_one_job_fails_closed() -> None:
+    mod = _load_module()
+    with pytest.raises(ValueError, match="Conflicting records"):
+        mod.first_errors([_job(), _job(name="other")])
+
+
+def test_forged_job_conclusion_recomputes_the_cause() -> None:
+    """The attribution is recomputed from the payload, never cached."""
+    mod = _load_module()
+    records = [_job()]
+    assert mod.first_errors(records)[5].step_name == "MyPy Strict (src/api)"
+    records[0]["steps"][1]["conclusion"] = "success"
+    # The job is still red, so it stays attributed -- at job level, because no
+    # step claims the failure any more.
+    assert mod.first_errors(records)[5].step_name is None
+    records[0]["conclusion"] = "success"
+    assert mod.first_errors(records) == {}
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {k: v for k, v in _JOB_BASE.items() if k != "run_id"},
+        _broken(run_id=0),
+        _broken(run_id=True),
+        _broken(name=" "),
+        _broken(conclusion="Failure"),
+        _broken(steps={}),
+        _broken(steps=[{"number": 1, "name": "x", "conclusion": "bogus"}]),
+        _broken(steps=[{"number": 1, "name": True, "conclusion": "failure"}]),
+        _broken(steps=[{"number": 0, "name": "x", "conclusion": "failure"}]),
+    ],
+)
+def test_a_malformed_job_record_fails_closed(record: dict[str, Any]) -> None:
+    """A cause the watcher cannot read is unknown, never a guess (#17354)."""
+    mod = _load_module()
+    with pytest.raises((TypeError, ValueError)):
+        mod.first_errors([record])
+
+
+def test_load_job_records_accepts_the_swept_payload_shapes() -> None:
+    """The workflow sweeps ``--jq '.jobs[]'`` per run, which streams JSON lines."""
+    mod = _load_module()
+    stream = "\n".join(
+        [json.dumps(_job(id=1)), json.dumps({"jobs": [_job(id=2, run_id=6)]})]
+    )
+    assert [record["id"] for record in mod.load_job_records(stream)] == [1, 2]
+
+
+def test_load_job_records_rejects_a_payload_without_jobs() -> None:
+    mod = _load_module()
+    with pytest.raises(ValueError):
+        mod.load_job_records("[]")
+
+
+def test_the_streak_carries_the_cause_of_the_run_it_links() -> None:
+    """The alert links the run a drain has to read, so that one is attributed."""
+    mod = _load_module()
+    (streak,) = mod.attach_causes(
+        _streaks(mod),
+        mod.first_errors(
+            [_job(run_id=4, id=1, name="older"), _job(run_id=5, id=2, name="newest")]
+        ),
+    )
+    assert streak.latest_run_id == 5
+    assert streak.cause is not None
+    assert streak.cause.job_name == "newest"
+
+
+def test_report_names_the_cause_and_never_leaves_it_blank() -> None:
+    mod = _load_module()
+    streaks = mod.attach_causes(_streaks(mod), mod.first_errors([_job()]))
+    assert "MyPy Strict (src/api)" in mod.render_report(streaks, min_streak=2)
+
+
+def test_an_unattributed_streak_says_so_instead_of_staying_silent() -> None:
+    """Silence about an unread job list must not read as "nothing is wrong"."""
+    mod = _load_module()
+    streaks = _streaks(mod)
+    assert streaks[0].cause is None
+    assert "not attributed" in mod.render_report(streaks, min_streak=2)
+
+
+def test_annotations_carry_the_cause(capsys: pytest.CaptureFixture[str]) -> None:
+    mod = _load_module()
+    streaks = mod.attach_causes(_streaks(mod), mod.first_errors([_job()]))
+    mod._emit_annotations(streaks, min_streak=2)
+    assert "MyPy Strict (src/api)" in capsys.readouterr().out
+
+
+def test_a_forged_cause_is_rejected_by_the_reporter() -> None:
+    mod = _load_module()
+    forged = mod.FailureStreak(
+        workflow="Weekly Lane",
+        consecutive_failures=2,
+        latest_run_id=5,
+        latest_html_url="https://github.com/o/r/actions/runs/5",
+        earliest_created_at="2026-12-05T02:00:00Z",
+        cause=mod.StreakCause(job_name=" ", step_name=None, job_html_url="u"),
+    )
+    with pytest.raises(ValueError):
+        mod.render_report([forged], min_streak=2)
+
+
+@pytest.mark.parametrize("causes", [{5: {"job_name": "code-quality"}}, {99: "no"}])
+def test_attach_causes_refuses_an_unusable_cause(causes: Any) -> None:
+    """Both the linked and the spare entries are re-checked, not passed through."""
+    mod = _load_module()
+    with pytest.raises((TypeError, ValueError)):
+        mod.attach_causes(_streaks(mod), causes)
+
+
+def test_a_cause_swept_for_a_run_that_no_longer_alerts_is_ignored() -> None:
+    mod = _load_module()
+    streaks = mod.attach_causes(_streaks(mod), {99: mod.StreakCause("j", "s", "u")})
+    assert streaks[0].cause is None
+
+
+def test_main_attributes_the_cause_end_to_end(tmp_path: Path) -> None:
+    mod = _load_module()
+    jobs_path = tmp_path / "jobs.jsonl"
+    jobs_path.write_text(json.dumps(_job()), encoding="utf-8")
+    report_path = tmp_path / "report.md"
+    status_path = tmp_path / "status.json"
+    code = mod.main(
+        [
+            "--runs-file",
+            str(_write_runs(tmp_path)),
+            "--jobs-file",
+            str(jobs_path),
+            "--report",
+            str(report_path),
+            "--status",
+            str(status_path),
+        ]
+    )
+    assert code == 0
+    assert "MyPy Strict (src/api)" in report_path.read_text(encoding="utf-8")
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    assert status["workflows"][0]["first_error"] == {
+        "job": "code-quality",
+        "step": "MyPy Strict (src/api)",
+    }
+
+
+def test_main_fails_closed_on_an_unreadable_jobs_file(tmp_path: Path) -> None:
+    mod = _load_module()
+    assert (
+        mod.main(
+            [
+                "--runs-file",
+                str(_write_runs(tmp_path)),
+                "--jobs-file",
+                str(tmp_path / "nope"),
+            ]
+        )
+        == 2
+    )
+
+
+def test_a_garbled_jobs_payload_costs_only_the_cause(tmp_path: Path) -> None:
+    """A red watchdog would bury the streak it exists to report (#17354)."""
+    mod = _load_module()
+    jobs_path = tmp_path / "jobs.jsonl"
+    jobs_path.write_text(json.dumps(_broken(conclusion="Failure")), encoding="utf-8")
+    report_path = tmp_path / "report.md"
+    code = mod.main(
+        [
+            "--runs-file",
+            str(_write_runs(tmp_path)),
+            "--jobs-file",
+            str(jobs_path),
+            "--report",
+            str(report_path),
+        ]
+    )
+    assert code == 0
+    assert "not attributed" in report_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        _broken(conclusion=[]),
+        _broken(conclusion={}),
+        _broken(conclusion=42),
+        _broken(conclusion=True),
+        _broken(steps=[{"number": 1, "name": "x", "conclusion": []}]),
+        _broken(steps=[{"number": 1, "name": "x", "conclusion": {}}]),
+    ],
+)
+def test_a_non_string_job_conclusion_costs_only_the_cause(
+    tmp_path: Path, record: dict[str, Any]
+) -> None:
+    """Unhashable/non-string conclusions degrade attribution, never crash it."""
+    mod = _load_module()
+    with pytest.raises(ValueError, match="conclusion"):
+        mod.first_errors([record])
+    jobs_path = tmp_path / "jobs.jsonl"
+    jobs_path.write_text(json.dumps(record), encoding="utf-8")
+    report_path = tmp_path / "report.md"
+    code = mod.main(
+        [
+            "--runs-file",
+            str(_write_runs(tmp_path)),
+            "--jobs-file",
+            str(jobs_path),
+            "--report",
+            str(report_path),
+        ]
+    )
+    assert code == 0
+    assert "not attributed" in report_path.read_text(encoding="utf-8")
+
+
+def test_workflow_collects_the_cause_of_each_streaking_run() -> None:
+    """The attribution must be wired, not an unwired seam (#17354)."""
+    text = _WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "--jobs-file" in text
+    assert "/jobs" in text
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None,
+    reason="runs the workflow's bash step",
+)
+def test_a_failed_job_sweep_costs_only_its_own_lane_and_reports_once(
+    tmp_path: Path,
+) -> None:
+    """``gh api`` prints its error body on stdout; it must not reach the payload."""
+    workflow = yaml.safe_load(_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["watch-scheduled-failures"]["steps"]
+    script = next(step["run"] for step in steps if step.get("id") == "evaluate")
+    runs = [
+        {
+            "id": run_id,
+            "name": name,
+            "event": "schedule",
+            "status": "completed",
+            "conclusion": "failure",
+            "created_at": f"2026-12-{day}T00:00:00Z",
+            "html_url": f"https://example.invalid/runs/{run_id}",
+        }
+        for run_id, name, day in (
+            (11, "Lane A", "01"),
+            (12, "Lane A", "02"),
+            (21, "Lane B", "01"),
+            (22, "Lane B", "02"),
+        )
+    ]
+    (tmp_path / "scheduled_runs.jsonl").write_text(
+        "".join(json.dumps(run) + "\n" for run in runs), encoding="utf-8"
+    )
+    (tmp_path / "sweep_errors.txt").write_text("", encoding="utf-8")
+    (tmp_path / "scripts").symlink_to(_REPO_ROOT / "scripts")
+    job = {
+        "id": 1,
+        "run_id": 12,
+        "html_url": "https://example.invalid/jobs/1",
+        "name": "build",
+        "conclusion": "failure",
+        "steps": [{"number": 1, "name": "compile", "conclusion": "failure"}],
+    }
+    fake_gh = tmp_path / "bin" / "gh"
+    fake_gh.parent.mkdir()
+    fake_gh.write_text(
+        "#!/bin/sh\n"
+        'case "$2" in\n'
+        f"  */runs/12/jobs*) echo '{json.dumps(job)}' ;;\n"
+        """  *) echo '{"message": "Not Found"}'; exit 1 ;;\n"""
+        "esac\n",
+        encoding="utf-8",
+    )
+    fake_gh.chmod(0o755)
+    summary = tmp_path / "summary.md"
+    env = {
+        **os.environ,
+        "PATH": os.pathsep.join([str(fake_gh.parent), os.environ["PATH"]]),
+        "GITHUB_REPOSITORY": "owner/repo",
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "GITHUB_OUTPUT": str(tmp_path / "output.txt"),
+    }
+
+    result = subprocess.run(
+        ["bash", "-c", script],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    report = (tmp_path / "scheduled_failure_report.md").read_text(encoding="utf-8")
+    assert "`build` / `compile`" in report
+    assert summary.read_text(encoding="utf-8") == report
+    assert result.stdout.count("::warning title=Scheduled failure streak::") == 2
