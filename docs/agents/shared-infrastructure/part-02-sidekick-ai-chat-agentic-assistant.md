@@ -352,6 +352,13 @@ Shared beside the spine packages:
 - `expected_putts.solve_expected_putts` and `optimize.optimal_expected_putts` give a player's own expected-putts curve E(d) by solving `(I - M) E = 1` exactly over every leave sample (no mean-leave Jensen bias); the second also returns the best `PuttAction` (aim, pace) per distance by policy iteration.
 - `optimize.evaluate_actions` scores candidates on common random numbers with standard errors; `best_action(..., "sg" | "must_make")` picks fewest expected strokes or highest make rate. `strokes_gained(d, outcomes, player, tour)` returns `sg_player` (against the player's own E(d), 0 for their best action) and `sg_tour` (against a reference field), each using one curve for both start and leave.
 
+## Hand Path Comparison
+
+`src/shared/python/biomechanics/hand_path.py` (#17626) projects bilateral
+positions into fixed stance coordinates. The standalone `hand_report.py`
+export uses `hand_report.html` for linked cameras, optional waist translation
+and native CSV. See [Compare Hand Paths](../../motion_capture/hand_path.md).
+
 ## Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)
 
 Epic #15122 (HRG-GB) is spread over several packages. Find the layer you need here before adding a module. Physics attachment status per engine is in `docs/development/full_body_models/HANDS_AUDIT.md`; the decision record is `docs/adr/0057-hrg-hx5-articulated-hand-option.md`.
