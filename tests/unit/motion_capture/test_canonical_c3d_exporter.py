@@ -29,10 +29,11 @@ _ezc3d_available = ezc3d_installed()
 class TestExportPreconditions:
     """Validate DbC preconditions; these run with or without ezc3d."""
 
-    def test_raises_type_error_on_non_array(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("invalid", ([[1, 2, 3]], None, (1.0, 2.0, 3.0)))
+    def test_raises_type_error_on_non_array(self, tmp_path: Path, invalid: Any) -> None:
         out = tmp_path / "out.c3d"
         with pytest.raises(TypeError, match="numpy.ndarray"):
-            export_markers_to_c3d([[1, 2, 3]], ["M1"], 100.0, out)
+            export_markers_to_c3d(invalid, ["M1"], 100.0, out)
 
     def test_raises_on_2d_array(self, tmp_path: Path) -> None:
         out = tmp_path / "out.c3d"
@@ -97,42 +98,51 @@ class TestExportPreconditions:
             export_markers_to_c3d(np.zeros((10, 1, 3)), ["M1"], 100.0, out)
 
 
+@pytest.fixture
+def captured_c3d(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Record parameters and arrays without a native C3D dependency."""
+    captured_c3d: dict[str, Any] = {}
+
+    class DummyC3D(dict[str, Any]):
+        def __init__(self) -> None:
+            super().__init__(
+                {
+                    "parameters": {
+                        "POINT": {
+                            "RATE": {},
+                            "LABELS": {},
+                            "UNITS": {},
+                            "DESCRIPTIONS": {},
+                        }
+                    },
+                    "data": {"points": None, "meta_points": {}},
+                }
+            )
+
+        def add_parameter(self, group: str, name: str, value: list[str]) -> None:
+            self["parameters"].setdefault(group, {})[name] = {"value": value}
+
+        def write(self, path: str) -> None:
+            captured_c3d["data"] = self["data"]
+            captured_c3d["parameters"] = self["parameters"]
+            Path(path).touch()
+
+    dummy_mod = type("DummyModule", (), {"c3d": DummyC3D})
+    monkeypatch.setattr(
+        "src.motion_capture.canonical_c3d_exporter.import_ezc3d",
+        lambda: dummy_mod,
+    )
+
+    return captured_c3d
+
+
 @pytest.mark.unit
 class TestExportLogicWithMock:
     """Test export logic with mocked ezc3d to verify residual and axis handling."""
 
     def test_nan_markers_export_as_negative_residual_and_homogeneous_ones(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, captured_c3d: dict[str, Any], tmp_path: Path
     ) -> None:
-        captured_c3d: dict[str, Any] = {}
-
-        class DummyC3D(dict):
-            def __init__(self) -> None:
-                super().__init__(
-                    {
-                        "parameters": {
-                            "POINT": {
-                                "RATE": {},
-                                "LABELS": {},
-                                "UNITS": {},
-                                "DESCRIPTIONS": {},
-                            }
-                        },
-                        "data": {"points": None, "meta_points": {}},
-                    }
-                )
-
-            def write(self, path: str) -> None:
-                captured_c3d["data"] = self["data"]
-                captured_c3d["parameters"] = self["parameters"]
-                Path(path).touch()
-
-        dummy_mod = type("DummyModule", (), {"c3d": DummyC3D})
-        monkeypatch.setattr(
-            "src.motion_capture.canonical_c3d_exporter.import_ezc3d",
-            lambda: dummy_mod,
-        )
-
         # 3 frames, 2 markers. Marker 1 in frame 1 has NaN.
         markers = np.zeros((3, 2, 3), dtype=np.float64)
         markers[1, 1] = [np.nan, 0.0, 0.0]
@@ -154,37 +164,8 @@ class TestExportLogicWithMock:
         assert residuals[0, 0, 1] == 0.0
 
     def test_y_up_to_z_up_axis_conversion_and_metadata(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, captured_c3d: dict[str, Any], tmp_path: Path
     ) -> None:
-        captured_c3d: dict[str, Any] = {}
-
-        class DummyC3D(dict):
-            def __init__(self) -> None:
-                super().__init__(
-                    {
-                        "parameters": {
-                            "POINT": {
-                                "RATE": {},
-                                "LABELS": {},
-                                "UNITS": {},
-                                "DESCRIPTIONS": {},
-                            }
-                        },
-                        "data": {"points": None, "meta_points": {}},
-                    }
-                )
-
-            def write(self, path: str) -> None:
-                captured_c3d["data"] = self["data"]
-                captured_c3d["parameters"] = self["parameters"]
-                Path(path).touch()
-
-        dummy_mod = type("DummyModule", (), {"c3d": DummyC3D})
-        monkeypatch.setattr(
-            "src.motion_capture.canonical_c3d_exporter.import_ezc3d",
-            lambda: dummy_mod,
-        )
-
         # Y-up coordinate: X=1.0, Y=2.5 (up), Z=-0.5 (depth)
         markers = np.array([[[1.0, 2.5, -0.5]]], dtype=np.float64)  # (1, 1, 3)
 
@@ -198,41 +179,13 @@ class TestExportLogicWithMock:
 
         # Check axis convention metadata stored
         params = captured_c3d["parameters"]
+        assert params["AXIS_CONVENTION"]["UP_AXIS"]["value"] == ["Z"]
         descs = params["POINT"]["DESCRIPTIONS"]["value"]
         assert any("Z" in d or "up_axis" in d for d in descs)
 
     def test_units_mm_scaling(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self, captured_c3d: dict[str, Any], tmp_path: Path
     ) -> None:
-        captured_c3d: dict[str, Any] = {}
-
-        class DummyC3D(dict):
-            def __init__(self) -> None:
-                super().__init__(
-                    {
-                        "parameters": {
-                            "POINT": {
-                                "RATE": {},
-                                "LABELS": {},
-                                "UNITS": {},
-                                "DESCRIPTIONS": {},
-                            }
-                        },
-                        "data": {"points": None, "meta_points": {}},
-                    }
-                )
-
-            def write(self, path: str) -> None:
-                captured_c3d["data"] = self["data"]
-                captured_c3d["parameters"] = self["parameters"]
-                Path(path).touch()
-
-        dummy_mod = type("DummyModule", (), {"c3d": DummyC3D})
-        monkeypatch.setattr(
-            "src.motion_capture.canonical_c3d_exporter.import_ezc3d",
-            lambda: dummy_mod,
-        )
-
         markers = np.array([[[1.2, 3.4, 5.6]]], dtype=np.float64)  # (1, 1, 3) in metres
         export_markers_to_c3d(markers, ["M1"], 100.0, tmp_path / "out.c3d", units="mm")
 
@@ -257,6 +210,41 @@ class TestExportLogicWithMock:
 @pytest.mark.skipif(not _ezc3d_available, reason="ezc3d not installed")
 class TestExportRoundTrip:
     """Round-trip correctness; skipped when ezc3d is not installed."""
+
+    @pytest.mark.parametrize(
+        "axis,coords", [("y", [1.0, 0.5, 2.5]), ("z", [1.0, 2.5, -0.5])]
+    )
+    @pytest.mark.parametrize("units,scale", [("m", 1.0), ("mm", 1000.0)])
+    def test_axis_and_dropout_survive_reopening(
+        self, tmp_path: Path, axis: str, coords: list[float], units: str, scale: float
+    ) -> None:
+        ezc3d = require_ezc3d()
+        markers = np.tile([1.0, 2.5, -0.5], (4, 2, 1))
+        markers[1, 0, 1] = np.nan
+        before = markers.copy()
+        out = export_markers_to_c3d(
+            markers,
+            ["Grip", "Head"],
+            359.0,
+            tmp_path / "markers.c3d",
+            up_axis=axis,
+            units=units,
+        )
+        reloaded = ezc3d.c3d(str(out))
+        params = reloaded["parameters"]
+        assert params["AXIS_CONVENTION"]["UP_AXIS"]["value"] == ["Z"]
+        assert (
+            params["POINT"]["DESCRIPTIONS"]["value"]
+            == [f"up_axis=Z (source={axis.upper()})"] * 2
+        )
+        assert params["POINT"]["UNITS"]["value"] == [units]
+        assert params["POINT"]["LABELS"]["value"] == ["Grip", "Head"]
+        assert reloaded["header"]["points"]["frame_rate"] == 359
+        data = reloaded["data"]
+        np.testing.assert_allclose(data["points"][:3, 1, 1], np.array(coords) * scale)
+        assert data["meta_points"]["residuals"][0, 0, 1] < 0
+        assert np.count_nonzero(data["meta_points"]["residuals"] < 0) == 1
+        np.testing.assert_equal(markers, before)
 
     def test_creates_file(self, tmp_path: Path) -> None:
         markers = np.zeros((5, 2, 3))
