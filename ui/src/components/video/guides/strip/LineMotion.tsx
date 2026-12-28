@@ -37,7 +37,6 @@ export function LineMotion({ videoRef, image, marks }: Props) {
     }
     const player = videoRef.current;
     if (!player) return;
-    show(null);
     fail('');
     setRunning(true);
     const run = ++generation.current;
@@ -46,8 +45,8 @@ export function LineMotion({ videoRef, image, marks }: Props) {
       generation.current++;
       session.current = null;
       setRunning(false);
-      fail(message);
-      show(result);
+      fail(!result && strip ? message + ' Previous strip retained.' : message);
+      if (result) show(result);
     }
     try {
       session.current = startCapture(player, image, points, {
@@ -81,7 +80,7 @@ export function LineMotion({ videoRef, image, marks }: Props) {
       <div className="space-y-2">
         <p>
           Use a fixed camera. Pause just before a glove or shaft crosses the line. Capture starts
-          playback and replaces the previous strip.
+          playback. A successful pass replaces the previous strip.
         </p>
         <label className="flex flex-wrap items-center gap-2">
           Sample Along
@@ -110,7 +109,7 @@ export function LineMotion({ videoRef, image, marks }: Props) {
         </Button>
         {running && <p role="status">Sampling up to {limit} pictures. Pause or stop to review.</p>}
         {error && <p role="alert">{error}</p>}
-        {strip && (
+        {!running && strip && (
           <StripView
             strip={strip}
             seek={seek}

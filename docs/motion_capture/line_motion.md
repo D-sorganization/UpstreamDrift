@@ -14,7 +14,7 @@ pixels beneath that line. Drawings and other overlays stay out of it.
 2. Pause shortly before the movement. Choose **Capture Playback**.
    The current clip plays at the player's rate. Choose **Stop and Review**
    after the glove crosses. Pausing, seeking or reaching 600 frame
-   callbacks ends the capture. A new capture replaces the previous one.
+   callbacks ends the capture. Only a successful capture replaces the previous one.
 3. Choose **Expand Strip** to see the entire width. Read left to right
    in observation order. A streak shows where the colors changed along
    the line. Select **Change From First** to see the absolute difference

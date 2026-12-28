@@ -128,3 +128,20 @@ it('carries the chosen column and mode through expansion, dismissal and a player
     for (const k of added) Reflect.deleteProperty(proto, k);
   }
 });
+
+it('retains a labeled prior strip when a new pass cannot be verified', () => {
+  mount();
+  press('Capture Playback');
+  press('Stop and Review');
+  start.mockImplementationOnce(() => {
+    throw new Error('Wait for playback');
+  });
+  press('Capture Playback');
+  expect(screen.getByRole('alert')).toHaveTextContent('Previous strip retained');
+  expect(screen.getByRole('slider', { name: 'Captured Picture' })).toBeVisible();
+  press('Capture Playback');
+  expect(screen.queryByRole('slider')).toBeNull();
+  act(() => start.mock.calls[2][3].error('Unverified frame'));
+  expect(screen.getByRole('alert')).toHaveTextContent('Previous strip retained');
+  expect(screen.getByRole('slider')).toBeVisible();
+});
