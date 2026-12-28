@@ -14,7 +14,7 @@
     "relative_path": "data/C3D_TA_Iron.c3d",
     "sha256": "00a70c1ec0a887c28f9c0397766904eb9e79dee9f6d2bbd0cbb0062445adf561",
     "bytes": 404480,
-    "sample_rate_hz": 360.0,
+    "sample_rate_hz": 359.0,
     "frame_count": 657
   },
   "capture-O": {

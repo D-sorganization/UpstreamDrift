@@ -25,7 +25,7 @@ vi.mock('@/components/visualization/MocapSkeleton3D', () => ({
   ),
 }));
 
-import { apiFetch } from '@/api/fetch';
+import { apiFetch, apiFetchForm } from '@/api/fetch';
 import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
 import { extractSkeletonJoints } from '@/utils/skeletonJoints';
 import { MotionCapturePage } from './MotionCapture';
@@ -495,5 +495,34 @@ describe('MotionCapture data structures', () => {
     expect(highConfidence).toHaveLength(2);
     expect(highConfidence.map((j) => j.name)).toContain('nose');
     expect(highConfidence.map((j) => j.name)).toContain('right_hip');
+  });
+});
+
+describe('private kinematics review', () => {
+  it('opens a local clip without an upload and returns to capture', async () => {
+    mockApi([]);
+    render(<MotionCapturePage />);
+    const clip = {
+      schema_version: 'kinematics-3d/1', frame_rate_hz: 120, up_axis: 'y',
+      joints: [{ name: 'Grip', parent: null }],
+      frames: [[[1, 2, 3]], [[2, 3, 4]]],
+    };
+    const input = screen.getByLabelText('Review Local 3D Clip');
+    const file = new File([JSON.stringify(clip)], 'review.json');
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(await screen.findByRole('slider', { name: 'Frame' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Play' })).toBeVisible();
+    expect(apiFetchForm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Return to Capture' }));
+    expect(screen.queryByRole('slider', { name: 'Frame' })).toBeNull();
+    expect(screen.getByLabelText('Review Local 3D Clip')).toBeInTheDocument();
+  });
+
+  it('explains unreadable JSON locally', async () => {
+    mockApi([]);
+    render(<MotionCapturePage />);
+    const input = screen.getByLabelText('Review Local 3D Clip');
+    fireEvent.change(input, { target: { files: [new File(['{'], 'bad.json')] } });
+    expect(await screen.findByText(/Cannot read the clip/)).toBeVisible();
   });
 });
