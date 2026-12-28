@@ -7,18 +7,17 @@
  */
 
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { Link } from 'react-router';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import {
-  fetchCandidatePreviewFrame,
   fetchMatchedSwingLedger,
   fetchMatchedSwingReceipt,
   fetchParityReport,
@@ -30,14 +29,11 @@ import {
   type MatchedSwingRun,
 } from '@/api/matchedSwings';
 import { ImpactParametersPanel } from '@/components/analysis/ImpactParametersPanel';
+import { EvidencePanel } from '@/components/analysis/matchEvidence/EvidencePanel';
 import { GripWrenchCharts } from '@/components/analysis/GripWrenchCharts';
 import { MatchedSwingGifPlayer } from '@/components/analysis/MatchedSwingGifPlayer';
 import { OutputStatusBadges } from '@/components/analysis/outputPolicy/OutputStatusBadges';
-import type { MocapJoint } from '@/components/visualization/MocapSkeleton3D';
-
-const MocapSkeleton3D = lazy(
-  () => import('@/components/visualization/MocapSkeleton3D'),
-);
+import { CandidateReview } from '@/components/analysis/markerReview/CandidateReview';
 
 type LoadState = 'loading' | 'ready' | 'error';
 
@@ -79,33 +75,15 @@ export function MatchedSwingsPage() {
   const [driveModeFilter, setDriveModeFilter] = useState('all');
   const [profileFilter, setProfileFilter] = useState('all');
   const [search, setSearch] = useState('');
-  const [previewJoints, setPreviewJoints] = useState<MocapJoint[]>([]);
-  const [previewFrame, setPreviewFrame] = useState(0);
-  const [previewFrameCount, setPreviewFrameCount] = useState(0);
   const [receiptJson, setReceiptJson] = useState<Record<string, unknown> | null>(null);
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const [parityJson, setParityJson] = useState<Record<string, unknown> | null>(null);
   const [parityError, setParityError] = useState<string | null>(null);
   const [viewerStatus, setViewerStatus] = useState<string | null>(null);
   const [viewerError, setViewerError] = useState<string | null>(null);
+  const parityRequest = useRef(0);
+  const viewerRequest = useRef(0);
   const [isLaunchingViewer, setIsLaunchingViewer] = useState(false);
-
-  const loadPreview = useCallback(async (run: MatchedSwingRun, frameIndex: number) => {
-    if (!run.capabilities.has_candidate_npz) {
-      setPreviewJoints([]);
-      setPreviewFrameCount(0);
-      return;
-    }
-    try {
-      const preview = await fetchCandidatePreviewFrame(run.id, frameIndex);
-      setPreviewJoints(preview.joints);
-      setPreviewFrame(preview.frame_index);
-      setPreviewFrameCount(preview.frame_count);
-    } catch {
-      setPreviewJoints([]);
-      setPreviewFrameCount(0);
-    }
-  }, []);
 
   const handleSelectRun = useCallback(
     (run: MatchedSwingRun) => {
@@ -116,9 +94,8 @@ export function MatchedSwingsPage() {
       setParityError(null);
       setViewerStatus(null);
       setViewerError(null);
-      void Promise.resolve().then(() => loadPreview(run, 0));
     },
-    [loadPreview],
+    [],
   );
 
   const handleResetFilters = useCallback(() => {
@@ -143,27 +120,37 @@ export function MatchedSwingsPage() {
   }, []);
 
   const handleViewParity = useCallback(async (runId: string) => {
+    const request = ++parityRequest.current;
+    setParityError(null);
+    setParityJson(null);
     try {
       const data = await fetchParityReport(runId);
+      if (request !== parityRequest.current) return;
       setParityJson(data);
-      setParityError(null);
     } catch (err: unknown) {
-      setParityJson(null);
+      if (request !== parityRequest.current) return;
       setParityError(err instanceof Error ? err.message : 'Failed to load parity report');
     }
   }, []);
 
   const handleOpenNativeViewer = useCallback(async (runId: string) => {
+    const request = ++viewerRequest.current;
     setIsLaunchingViewer(true);
     setViewerError(null);
     setViewerStatus(null);
     try {
       const res = await launchMatchedSwingNativeViewer(runId);
+      if (request !== viewerRequest.current) return;
+      if (res.run_id !== runId) {
+        throw new Error('Viewer response does not identify the selected run.');
+      }
+      if (!res.success) throw new Error(res.message || 'Failed to launch native viewer');
       setViewerStatus(res.message || `Launched native viewer (${res.backend})`);
     } catch (err: unknown) {
+      if (request !== viewerRequest.current) return;
       setViewerError(err instanceof Error ? err.message : 'Failed to launch native viewer');
     } finally {
-      setIsLaunchingViewer(false);
+      if (request === viewerRequest.current) setIsLaunchingViewer(false);
     }
   }, []);
 
@@ -184,7 +171,6 @@ export function MatchedSwingsPage() {
         if (data.runs.length > 0) {
           const first = data.runs[0];
           setSelectedId(first.id);
-          await loadPreview(first, 0);
         }
       } catch (err: unknown) {
         if (cancelled) return;
@@ -195,7 +181,7 @@ export function MatchedSwingsPage() {
     return () => {
       cancelled = true;
     };
-  }, [loadPreview, driveModeFilter, profileFilter]);
+  }, [driveModeFilter, profileFilter]);
 
   const filteredRuns = useMemo(
     () => filterRuns(runs, engineFilter, captureFilter, laneFilter, verdictFilter, search),
@@ -211,6 +197,18 @@ export function MatchedSwingsPage() {
     () => ['all', ...Array.from(new Set(runs.map((run) => run.engine))).sort()],
     [runs],
   );
+
+  // Filters may select a different row without an explicit click. Invalidate
+  // both requests before paint, including when a new ledger reuses a run ID.
+  useLayoutEffect(() => {
+    parityRequest.current += 1;
+    viewerRequest.current += 1;
+    setParityJson(null);
+    setParityError(null);
+    setViewerStatus(null);
+    setViewerError(null);
+    setIsLaunchingViewer(false);
+  }, [selectedRun, driveModeFilter, profileFilter]);
 
   const captureOptions = useMemo(
     () => [
@@ -571,6 +569,7 @@ export function MatchedSwingsPage() {
     mainContent = (
       <div className="flex flex-col h-full gap-4 p-4 overflow-y-auto">
         <div className="grid lg:grid-cols-2 gap-4">
+          <EvidencePanel selected={selectedRun} visible={filteredRuns} />
           <section className="rounded border border-gray-700 bg-gray-800 p-3">
             <h3 className="text-sm font-medium text-white mb-2">GIF Playback</h3>
             <MatchedSwingGifPlayer
@@ -580,41 +579,7 @@ export function MatchedSwingsPage() {
             />
           </section>
 
-          <section className="rounded border border-gray-700 bg-gray-800 p-3 min-h-[18rem]">
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="text-sm font-medium text-white">3D Marker Preview</h3>
-              {previewFrameCount > 1 && (
-                <input
-                  type="range"
-                  min={0}
-                  max={previewFrameCount - 1}
-                  value={previewFrame}
-                  aria-label="Preview frame"
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    setPreviewFrame(next);
-                    void loadPreview(selectedRun, next);
-                  }}
-                  className="w-32"
-                />
-              )}
-            </div>
-            {previewJoints.length > 0 ? (
-              <Suspense
-                fallback={
-                  <div className="h-64 flex items-center justify-center text-gray-400 text-xs">
-                    Loading 3D preview…
-                  </div>
-                }
-              >
-                <div className="h-64 rounded overflow-hidden border border-gray-700">
-                  <MocapSkeleton3D joints={previewJoints} />
-                </div>
-              </Suspense>
-            ) : (
-              <p className="text-xs text-gray-400">No candidate marker preview available.</p>
-            )}
-          </section>
+          <CandidateReview runId={selectedRun.capabilities.has_candidate_npz ? selectedRun.id : null} />
         </div>
       </div>
     );
