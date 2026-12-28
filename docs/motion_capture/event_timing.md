@@ -13,4 +13,6 @@ If both signs appear, even the direction of the comparison depends on the event 
 
 At a cursor of −50 ms and a shift of +1 on A, find the timestamp one sample after the original reference event and subtract 50 ms. Read the closest recorded observation, taking the earlier one on a tie. Repeat independently for B with its own shift. A sample spans about 4.17 ms at 240 Hz and 2.78 ms at 360 Hz.
 
-The grid uses the full source clocks, including observations outside the visible chart window. Missing anchors or values, extrapolation and times strictly inside gaps longer than three median sampling intervals give ×. An observation exactly on a gap boundary can still be used. Only available differences contribute to the range.
+Both the cursor and the grid read from the full recordings. Near the chart edge, the nearest observation can fall beyond the displayed window. The cursor labels its time **Outside window** and leaves its marker off the chart. Widen the window to see it.
+
+The grid also checks for gaps in the recording clock. Missing anchors or values, extrapolation and times strictly inside gaps longer than three median sampling intervals give ×. An observation exactly on a gap boundary can still be used. Only available differences contribute to the range.

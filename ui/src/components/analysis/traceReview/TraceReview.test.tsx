@@ -2,9 +2,15 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { BiomechanicsExplorer } from '../BiomechanicsExplorer';
 
-const load = (label: string, values: (number | null)[], offset = 0, unit = 'rad') => {
+const load = (
+  label: string,
+  values: (number | null)[],
+  offset = 0,
+  unit = 'rad',
+  times = [0, 0.1, 0.2, 0.3],
+) => {
   const payload = {
-    times: [0, 0.1, 0.2, 0.3].map((t) => t + offset),
+    times: times.map((t) => t + offset),
     provenance: { source: label, world_frame: 'Z up', convention: 'SI', calibration_id: 'test' },
     events: { impact: 2, top: 0 },
     channels: {
@@ -122,6 +128,24 @@ it('checks event placement without moving the plot and forgets scenarios on chan
   expect(screen.getByText('9 of 25 pairs')).toBeVisible();
   fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'top' } });
   expect(screen.queryByLabelText('Selected difference')).toBeNull();
+});
+
+it.each([
+  [-100, -110, '+7 rad'],
+  [100, 110, '-3 rad'],
+])('keeps the original pair at the %i ms chart edge without drawing offscreen', async (ms, at, delta) => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', [0, 2, 3, 5], 0, 'rad', [-0.2, -0.1, 0, 0.1]);
+  load('Player Clip', [8, 9, 4, 2], 0, 'rad', [-0.2, -0.11, 0, 0.11]);
+  fireEvent.change(await screen.findByLabelText('Window'), { target: { value: '100' } });
+  fireEvent.change(screen.getByLabelText('Review Time'), { target: { value: String(ms) } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check event timing' }));
+  expect(screen.getByText('Original ' + delta)).toBeVisible();
+  expect(screen.getByText(delta)).toBeVisible();
+  expect(screen.getByText(at + ' ms · Outside window')).toBeVisible();
+  const plot = screen.getByRole('img', { name: /Turn/ });
+  expect(plot.parentElement!.querySelectorAll('span')).toHaveLength(1);
 });
 
 it('distinguishes an unobserved scenario from a negative difference without color', async () => {
