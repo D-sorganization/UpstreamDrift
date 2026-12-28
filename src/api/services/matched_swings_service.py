@@ -470,11 +470,10 @@ class MatchedSwingsService:
     def candidate_preview_frame(
         self, run_id: str, frame_index: int = 0
     ) -> dict[str, Any]:
-        """Return complete preview data for a frame: model joints, observed dots, and residuals.
+        """Return model joints, observed markers and residuals for one frame.
 
-        A non-finite coordinate becomes ``None`` and marks its pair invalid, so
-        a marker lost in the recording never enters the RMS. Without a valid
-        pair, the RMS is undefined and serializes as JSON null.
+        Non-finite coordinates serialize as null and exclude the pair from
+        the RMS. With no valid pairs, the RMS also serializes as null.
         """
         row = self.get_row(run_id)
         npz_path = self.resolve_artifact_path(run_id, "candidate")
