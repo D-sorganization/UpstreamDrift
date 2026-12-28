@@ -1,3 +1,5 @@
-Find matching runs in the desktop Matched Swing Browser from a local
-C3D recording. See how many verified receipts identify their inputs,
-then narrow the results by engine, lane, verdict or search text.
+---
+issue: 17810
+summary: "Find Matched Runs From the Original C3D Recording"
+branch: "codex/17810-capture-lookup"
+---
