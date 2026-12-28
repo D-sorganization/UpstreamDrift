@@ -158,6 +158,57 @@ example("player", 200, 7)
   three medians are 3, 9 and 15. Check that the group median is 9 even
   though the first golfer supplied most of the swings.
 
+## Check a Recording Before Discussing a Fit
+
+Use the individual proposals below. A control described in one branch
+can be absent in another. Try the recording and the exported picture
+in the same lesson when evaluating a combined build.
+
+1. In the desktop **Matched Swing Browser**, choose **Find Runs by
+   C3D**. Try the bundled driver and iron recordings. Compare the count
+   of exact matches with the number of runs that identify their original
+   recording. Choose one engine. Does the coach still see the overall
+   count while narrowing the table? Check the verdict before interpreting
+   the fit. A match identifies the declared input. Judge fit quality separately.
+2. Select a multi-image animation. At a narrow window width choose
+   **Player height** of 320 pixels. Pause and drag the divider to widen
+   the player. Check that the axes, verdict, marker legend and plotted
+   points remain accessible. Use Select All on the receipt path to copy
+   the full identifier. Find an example with no animation and verify
+   that the prior image disappears.
+3. Choose quarter speed. **Pin image** near the point to discuss.
+   Resume playback, then return to the pinned image. Step backward and
+   forward. Compare the image number with any chart labels. A GIF can
+   show every sixth observation. In that case GIF image 26 could show
+   measurement index 150. Use the source clock to quote a time.
+4. Choose **Save Image** and a new filename. Open the PNG at native
+   resolution. Check that no browser controls appear in the image.
+   Inspect the chart itself for private annotations before sharing it.
+   Keep the recording, measurement method and verdict in the lesson notes.
+
+## Check a Measurement Across Views
+
+- In **Video Analyzer**, use **Line Motion** on a stationary clip.
+  Place the line where the glove crosses a contrasting background.
+  Start **Capture Playback**, then stop and inspect the strip.
+  Verify a change against the corresponding picture. A pixel change
+  alone does not identify which body part crossed the line.
+- For **Compare Lengths**, draw two strips of tape on the same flat
+  board facing the camera. If the reference spans 100 pixels and the
+  second strip spans 50, try a two-pixel endpoint radius. Expect a
+  central ratio of 50% and bounds near 44.2% and 56.3%. Increase the
+  radius to 12.5 pixels. The interval now permits equal lengths.
+- In **Compare Two Swings**, choose **Compare Paths** for compatible
+  world positions. Step on each recording's clock. Change projection
+  and check that the three-dimensional distance from the event stays
+  constant at the same sample. A change in the plotted span can be a
+  change in viewing angle.
+- On the displacement sheet, compare a 100 ms interval and a 200 ms
+  interval ending at the same event. Move each endpoint independently
+  by one sample. Keep the point definition, actual elapsed time and
+  missing-data count with each conclusion. Straight-line displacement
+  can be small even when the path loops through a large region.
+
 ## Check Two Views and Two Clocks
 
 Save each of these synthetic one-joint recordings as a separate JSON
@@ -388,3 +439,7 @@ current bases and the complete diff before testing or integrating.
 | Check interchange and rendering | [C3D axes and units #17787](https://github.com/D-sorganization/UpstreamDrift/pull/17787), [active plotting tests #17790](https://github.com/D-sorganization/UpstreamDrift/pull/17790), [grip model fragments #17791](https://github.com/D-sorganization/UpstreamDrift/pull/17791) |
 | Test a personal interval | [personal event range #17799](https://github.com/D-sorganization/UpstreamDrift/pull/17799) |
 | Check tool controls | [route test reliability #17801](https://github.com/D-sorganization/UpstreamDrift/pull/17801) |
+| Inspect video evidence | [line motion #17803](https://github.com/D-sorganization/UpstreamDrift/pull/17803), [compare lengths #17805](https://github.com/D-sorganization/UpstreamDrift/pull/17805) |
+| Compare position changes | [world paths #17807](https://github.com/D-sorganization/UpstreamDrift/pull/17807), [displacement sheet #17809](https://github.com/D-sorganization/UpstreamDrift/pull/17809) |
+| Trace a fit to its input | [recording lookup #17814](https://github.com/D-sorganization/UpstreamDrift/pull/17814) |
+| Inspect a desktop animation | [adaptive playback #17816](https://github.com/D-sorganization/UpstreamDrift/pull/17816), [image cue #17818](https://github.com/D-sorganization/UpstreamDrift/pull/17818), [PNG export #17820](https://github.com/D-sorganization/UpstreamDrift/pull/17820) |
