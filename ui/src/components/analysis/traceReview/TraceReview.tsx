@@ -7,6 +7,8 @@ import { PathReview } from './paths/PathReview';
 import { Select } from '@/components/ui/Select';
 import { PersonalRange } from './personalRange/PersonalRange';
 import { ClipPicker } from './ClipPicker';
+import { fmt, suffix } from './traceDisplay';
+import { SustainedPanel } from './SustainedPanel';
 import { graph, selectTime } from './tracePlot';
 import { align, compatible, sample, stepTime, type Clip, type Point } from './traceSamples';
 
@@ -14,8 +16,6 @@ import { EventGrid } from './EventGrid';
 import { EventBands } from './bands/EventBands';
 import { PhaseReview } from './phase/PhaseReview';
 const INK = ['#54dfd0', '#ffb36b'];
-const fmt = (n: number) => String(Number(n.toPrecision(5)));
-const suffix = (unit: string) => (unit === '1' ? '' : ` ${unit}`);
 const time = (n: number) => `${Number(n.toFixed(2))} ms`;
 const field = 'flex min-w-0 flex-1 flex-col gap-1';
 import { Coordination, type Comparison } from './coordination/Coordination';
@@ -271,6 +271,7 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
         channel={channel}
         span={span}
       />
+      <SustainedPanel lines={lines} span={span} label={label} unit={unit} colors={INK} />
       <p className="text-xs">
         A · {a.source} ({a.calibration})<br />B · {b.source} ({b.calibration})
       </p>
