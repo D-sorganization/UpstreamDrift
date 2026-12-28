@@ -140,7 +140,7 @@ export function ImpactParametersPanel({ runId = null }: { runId?: string | null 
             ))}
           </dl>
           <ImpactDiagram dPlane={data.d_plane ?? {}} />
-          <Link to={impactExplorerHref(data.rows ?? [])} className="text-xs text-blue-400 underline">
+          <Link to={impactExplorerHref(data.rows ?? [], data)} className="text-xs text-blue-400 underline">
             Open in Impact Explorer
           </Link>
         </>
