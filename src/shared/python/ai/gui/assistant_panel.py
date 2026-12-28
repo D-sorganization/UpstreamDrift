@@ -954,8 +954,8 @@ class AIAssistantPanel(QWidget):
                 in that case, so a wrong-typed host never ends up advertising
                 actions it cannot dispatch.
         """
-        self.confirmations.clear()
         if service is None:
+            self.confirmations.clear()
             if self._sidekick_action_service is not None:
                 self._sidekick_action_service.set_main_thread_dispatcher(None)
             self._sidekick_action_service = None
@@ -970,6 +970,7 @@ class AIAssistantPanel(QWidget):
                 f"{type(service).__name__} without "
                 f"{', '.join(_SIDEKICK_SERVICE_API)}"
             )
+        self.confirmations.clear()
         self._sidekick_action_service = service
         # Route every dispatch through the GUI thread so a tool call raised
         # from the background StreamWorker cannot touch Qt widgets off-thread.
@@ -1052,16 +1053,21 @@ class AIAssistantPanel(QWidget):
             else None
         )
         if action_id is not None:
-            gated = self.confirmations.gate(action_id, arguments, service)
-            if gated is not None:
-                self.action_confirmation_requested.emit(*gated)
-                return self.confirmations.refusal(tool_call.id, action_id)
+            # Dispatch through the service first so the attempt is schema-
+            # validated, policy-judged and audited exactly as on base.
+            # Park a confirmation chip only when the structured refusal
+            # says missing user confirmation was the sole reason.
             try:
                 result = self.invoke_sidekick_action(action_id, arguments)
             except TOOL_ERRORS as exc:
                 return ToolResult(
                     tool_call_id=tool_call.id, success=False, error=str(exc)
                 )
+            if not result.ok and result.metadata.get("requires_confirmation") is True:
+                gated = self.confirmations.gate(action_id, arguments, service)
+                if gated is not None:
+                    self.action_confirmation_requested.emit(*gated)
+                    return self.confirmations.refusal(tool_call.id, action_id)
             if not result.ok:
                 return ToolResult(
                     tool_call_id=tool_call.id,

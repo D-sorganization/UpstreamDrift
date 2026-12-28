@@ -37,6 +37,12 @@ logger = get_logger(__name__)
 # ``host_adapter``'s mapping of ``requires_confirmation`` onto ``destructive``.
 _DESTRUCTIVE = "destructive"
 
+# Upper bound on parked chips: a provider repeatedly requesting gated
+# actions must not grow the ledger (and its tokens) without limit.
+MAX_PENDING_CONFIRMATIONS = 32
+
+__all__ = ["MAX_PENDING_CONFIRMATIONS", "ActionConfirmationLedger"]
+
 
 class ActionConfirmationLedger:
     """Pending confirmation-gated actions, keyed by an opaque token.
@@ -84,6 +90,13 @@ class ActionConfirmationLedger:
             service=service,
         )
         if chip.state is not ActionChipState.LOCKED:
+            return None
+        if len(self._pending) >= MAX_PENDING_CONFIRMATIONS:
+            logger.warning(
+                "action %s not parked: %s confirmations already pending",
+                action_id,
+                MAX_PENDING_CONFIRMATIONS,
+            )
             return None
         token = uuid.uuid4().hex
         self._pending[token] = chip

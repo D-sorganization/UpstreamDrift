@@ -937,6 +937,101 @@ def test_pending_confirmations_are_independent_per_action(
     assert panel.confirmations.pending_tokens() == (second,)
 
 
+def _audit_records(tmp_path) -> list[dict[str, Any]]:  # noqa: ANN001
+    path = tmp_path / "sidekick_action_audit.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_gated_provider_attempt_is_audited_before_chip_is_parked(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The unconfirmed attempt goes through the service (audit/policy/schema)
+    first; a chip is parked only because missing confirmation was the sole
+    refusal reason (#17529 review)."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    chips: list[Any] = []
+    panel.action_confirmation_requested.connect(lambda _t, chip: chips.append(chip))
+
+    result = panel._execute_provider_tool_call(
+        ToolCall("call-1", "host.simulation.run", {"_confirmed": True})
+    )
+
+    assert result.success is False
+    assert "confirm" in (result.error or "").lower()
+    assert len(chips) == 1
+    assert panel.confirmations.pending_tokens()
+    records = _audit_records(tmp_path)
+    assert [(r["action_id"], r["ok"]) for r in records] == [
+        ("host.simulation.run", False)
+    ]
+
+
+def test_destructive_action_outside_allowlist_is_not_parked(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A policy-forbidden destructive call gets the policy error, no chip."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=_Host())
+    )
+    chips: list[Any] = []
+    panel.action_confirmation_requested.connect(lambda _t, chip: chips.append(chip))
+
+    result = panel._execute_provider_tool_call(
+        ToolCall("call-1", "subtab.state_profile.delete", {"name": "p1"})
+    )
+
+    assert result.success is False
+    assert "not in allowlist" in (result.error or "")
+    assert chips == []
+    assert panel.confirmations.pending_tokens() == ()
+    assert [(r["action_id"], r["ok"]) for r in _audit_records(tmp_path)] == [
+        ("subtab.state_profile.delete", False)
+    ]
+
+
+def test_destructive_action_with_invalid_params_is_not_parked(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Schema failure surfaces to the model immediately; no doomed chip."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    chips: list[Any] = []
+    panel.action_confirmation_requested.connect(lambda _t, chip: chips.append(chip))
+
+    result = panel._execute_provider_tool_call(
+        ToolCall("call-1", "host.simulation.configure", {"timestep": "abc"})
+    )
+
+    assert result.success is False
+    assert "params validation failed" in (result.error or "")
+    assert chips == []
+    assert panel.confirmations.pending_tokens() == ()
+    assert [(r["action_id"], r["ok"]) for r in _audit_records(tmp_path)] == [
+        ("host.simulation.configure", False)
+    ]
+
+
+def test_pending_confirmations_are_bounded(qapp, tmp_path, monkeypatch) -> None:
+    """Repeated gated calls cannot grow the ledger without limit."""
+    from src.shared.python.ai.gui._panel_confirmations import MAX_PENDING_CONFIRMATIONS
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    for i in range(MAX_PENDING_CONFIRMATIONS + 2):
+        panel._execute_provider_tool_call(
+            ToolCall(f"call-{i}", "host.simulation.run", {})
+        )
+    assert len(panel.confirmations.pending_tokens()) == MAX_PENDING_CONFIRMATIONS
+
+
 def test_ledger_requires_a_callable_dispatch() -> None:
     from src.shared.python.ai.gui._panel_confirmations import ActionConfirmationLedger
 

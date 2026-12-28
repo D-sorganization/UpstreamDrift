@@ -141,6 +141,7 @@ class CanonicalToolAdapter:
             return ActionResult(
                 ok=False,
                 error="canonical.run requires _confirmed=True after user approval",
+                metadata={"requires_confirmation": True},
             )
         return _to_action_result(self._port.run(_strip_control_params(params)))
 

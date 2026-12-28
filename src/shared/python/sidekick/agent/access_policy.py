@@ -41,10 +41,16 @@ _CONFIRMED_KEY = "_confirmed"
 
 @dataclass(frozen=True, slots=True)
 class PolicyDecision:
-    """Result of one policy check."""
+    """Result of one policy check.
+
+    ``requires_confirmation`` is the structured signal that the sole
+    refusal reason is a missing user confirmation, so callers can park
+    a confirmation chip instead of matching on ``reason`` text.
+    """
 
     allowed: bool
     reason: str
+    requires_confirmation: bool = False
 
     def __post_init__(self) -> None:
         if not self.reason:
@@ -108,10 +114,11 @@ class SidekickActionPolicy:
                 allowed=False,
                 reason=f"destructive not in allowlist: {descriptor.action_id}",
             )
-        if not bool(params.get(_CONFIRMED_KEY)):
+        if params.get(_CONFIRMED_KEY) is not True:
             return PolicyDecision(
                 allowed=False,
                 reason=f"destructive {descriptor.action_id} requires _confirmed=True",
+                requires_confirmation=True,
             )
         return PolicyDecision(
             allowed=True, reason=f"destructive confirmed: {descriptor.action_id}"
