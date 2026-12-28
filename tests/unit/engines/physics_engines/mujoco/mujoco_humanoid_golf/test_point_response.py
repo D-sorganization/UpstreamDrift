@@ -6,8 +6,15 @@ import mujoco as mj
 import numpy as np
 import pytest
 
+from src.engines.common.directional_authority import Authority
 from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf import (
     point_response,
+)
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.manipulability import (
+    ManipulabilityAnalyzer,
+)
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.rigid_body_dynamics.induced_acceleration import (
+    MuJoCoInducedAccelerationAnalyzer,
 )
 from src.shared.python.core.numerical_constants import EPSILON_FINITE_DIFF_JACOBIAN
 
@@ -141,3 +148,114 @@ def test_invalid_point_or_state() -> None:
     data.qpos[0] = np.nan
     with pytest.raises(ValueError):
         point_response.PointResponse(data, "club", OFFSET)
+
+
+def _authority(
+    data: mj.MjData, state: point_response.PointResponse, basis: np.ndarray
+) -> Authority:
+    return MuJoCoInducedAccelerationAnalyzer(data.model, data).compute_point_authority(
+        state,
+        basis=basis,
+        joints=("arm", "wrist"),
+        bounds=np.array([[-2, 1], [-1, 3]]),
+        world_direction=np.array([0.0, 0.0, 1.0]),
+    )
+
+
+def test_shared_authority_and_metrics_at_offset_site() -> None:
+    data = _chain()
+    mj.mj_forward(data.model, data)
+    metrics = ManipulabilityAnalyzer(data.model, data)
+    basis = np.array([[1.0, 0.3], [0.0, -0.5]])
+    with (
+        patch.object(mj, "mj_fwdPosition", wraps=mj.mj_fwdPosition) as position,
+        patch.object(mj, "mj_jac", wraps=mj.mj_jac) as jacobian,
+        patch.object(mj, "mj_forward", side_effect=AssertionError),
+        patch.object(mj, "mj_jacBody", side_effect=AssertionError),
+        patch.object(np.linalg, "solve", side_effect=AssertionError),
+    ):
+        state = point_response.PointResponse(data, "club", OFFSET)
+        result = _authority(data, state, basis)
+        measured = metrics.compute_point_metrics(state)
+        assert measured is not None and measured.body_name == "club"
+        np.testing.assert_allclose(
+            measured.velocity_ellipsoid.center, data.site_xpos[0]
+        )
+        np.testing.assert_allclose(measured.J_trans, state.jacobian)
+        np.testing.assert_allclose(
+            _authority(data, state, np.eye(2)).columns @ basis, result.columns
+        )
+        position.assert_called_once()
+        jacobian.assert_called_once()
+
+    step = EPSILON_FINITE_DIFF_JACOBIAN
+    probes = [
+        (_site_acceleration(b * step) - _site_acceleration(-b * step)) / (2 * step)
+        for b in basis.T
+    ]
+    np.testing.assert_allclose(result.columns, np.column_stack(probes), atol=step)
+    np.testing.assert_allclose(result.leverage, result.columns[2])
+    torque = np.array([0.5, -0.3])
+    np.testing.assert_allclose(
+        state.drift + result.columns @ torque, _site_acceleration(basis @ torque)
+    )
+
+
+def test_body_origin_agrees_with_legacy_analyzers() -> None:
+    data = _chain()
+    mj.mj_forward(data.model, data)
+    iaa = MuJoCoInducedAccelerationAnalyzer(data.model, data)
+    metrics = ManipulabilityAnalyzer(data.model, data)
+    components = iaa.compute_task_space_components("club")
+    assert components is not None
+    legacy = metrics.compute_metrics("club")
+    assert legacy is not None
+    state = point_response.PointResponse(data, "club", np.zeros(3))
+    shared = metrics.compute_point_metrics(state)
+    assert shared is not None
+    np.testing.assert_allclose(shared.mobility_matrix, legacy.mobility_matrix)
+    np.testing.assert_allclose(
+        shared.velocity_ellipsoid.center, legacy.velocity_ellipsoid.center
+    )
+    np.testing.assert_allclose(state.drift, components["total"])
+    np.testing.assert_allclose(
+        state.drift, components["gravity"] + components["velocity"]
+    )
+    torque = np.array([1.0, -0.25])
+    control = iaa.compute_components(torque)["control"]
+    np.testing.assert_allclose(
+        _authority(data, state, np.eye(2)).columns @ torque, legacy.J_trans @ control
+    )
+
+
+@pytest.mark.parametrize("mode", ["unsupported", "stale", "foreign"])
+def test_analyzers_reject_unusable_point_response(mode: str) -> None:
+    data = _chain('<geom type="plane" size="1 1 .1"/>' if mode == "unsupported" else "")
+    state = point_response.PointResponse(data, "club", OFFSET)
+    if mode == "foreign":
+        data = mj.MjData(data.model)
+    elif mode == "stale":
+        data.qvel[0] += 1
+    else:
+        assert state.status == "unsupported"
+    error = ValueError if mode == "foreign" else RuntimeError
+    with pytest.raises(error, match=mode):
+        _authority(data, state, np.eye(2))
+    with pytest.raises(error, match=mode):
+        ManipulabilityAnalyzer(data.model, data).compute_point_metrics(state)
+
+
+def test_linearity_sweep_flags_only_deviating_loads() -> None:
+    state = point_response.PointResponse(_chain(), "club", OFFSET)
+    loads = np.array([[0.0, 0.5, 1.0, 1.5], [0.0, 0.2, 0.4, 0.6]])
+    actual = np.column_stack([_site_acceleration(load) for load in loads.T])
+    tol = EPSILON_FINITE_DIFF_JACOBIAN
+    assert state.linearity_breakdowns(loads, actual, tolerance=tol) == ()
+    actual[1, [1, 3]] += 2 * tol
+    assert state.linearity_breakdowns(loads, actual, tolerance=tol) == (1, 3)
+    for invalid in (np.nan, -1, True):
+        with pytest.raises(ValueError):
+            state.linearity_breakdowns(loads, actual, tolerance=invalid)
+    for invalid_sample in (actual[:, :1], actual * np.nan, actual.astype(bool)):
+        with pytest.raises(ValueError):
+            state.linearity_breakdowns(loads, invalid_sample, tolerance=tol)
