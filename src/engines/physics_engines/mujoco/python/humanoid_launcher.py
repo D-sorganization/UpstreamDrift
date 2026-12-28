@@ -217,8 +217,7 @@ class HumanoidLauncher(UISetupMixin, SimulationMixin, AnalysisMixin, QMainWindow
         self.setWindowTitle("Humanoid Golf Simulation Suite")
         self.setMinimumSize(1000, 800)
 
-        # Apply Theme
-        QApplication.setStyle("Fusion")
+        # Keep the host application style when embedded in a lesson workspace.
         self.setPalette(ModernDarkPalette())
 
         # Paths
@@ -307,6 +306,7 @@ def main() -> None:
     exits the process with Qt's return code.
     """
     app = QApplication(sys.argv)
+    app.setStyle("Fusion")
 
     # Global Stylesheet for Rounded Buttons and Modern Look
     app.setStyleSheet("""

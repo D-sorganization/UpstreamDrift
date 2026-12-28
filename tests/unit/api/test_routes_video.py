@@ -187,6 +187,59 @@ def test_analyze_video(client: TestClient) -> None:
     assert response.status_code == 422  # Missing required field 'file'
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("failure", [False, True])
+@pytest.mark.parametrize("background", [False, True])
+def test_request_pipeline_released_on_completion_or_failure(
+    client,
+    mock_task_manager,
+    mock_video_pipeline,
+    monkeypatch,
+    tmp_path,
+    failure,
+    background,
+):
+    """Only the per-request pipeline owns the detector for this analysis."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from src.api.routes import video
+
+    pipeline = Mock()
+    pipeline.process_video.return_value = SimpleNamespace(
+        total_frames=1,
+        valid_frames=0,
+        average_confidence=0.0,
+        quality_metrics={},
+        pose_results=[],
+    )
+    if failure:
+        pipeline.process_video.side_effect = OSError("decoder unavailable")
+    mock_video_pipeline.close = Mock()
+    monkeypatch.setattr(
+        video, "_load_video_pipeline_classes", lambda: (lambda config: pipeline, dict)
+    )
+    if background:
+        src = tmp_path / "test.mp4"
+        src.write_bytes(_MP4_FTYP_BYTES)
+        asyncio.run(
+            video._process_video_background(
+                "item", src, src.name, "mediapipe", 0.5, "digest", mock_task_manager
+            )
+        )
+        assert mock_task_manager.get("item")["status"] == (
+            "failed" if failure else "completed"
+        )
+        assert not src.exists()
+    else:
+        response = client.post(
+            "/analyze/video", files={"file": ("test.mp4", _MP4_FTYP_BYTES, "video/mp4")}
+        )
+        assert response.status_code == (500 if failure else 200)
+    pipeline.close.assert_called_once_with()
+    mock_video_pipeline.close.assert_not_called()
+
+
 def test_video_signature_detection_accepts_mp4_header() -> None:
     assert _looks_like_supported_video_bytes(b"\x00\x00\x00\x20ftypisommore-bytes")
 

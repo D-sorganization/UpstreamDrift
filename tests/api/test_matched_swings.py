@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tokenize
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,7 @@ from src.shared.python.motion_matching.ledger_schema import (
     LedgerRow,
     SharedMetrics,
 )
+from tests.unit.tools.test_marker_error_map import damaged_archive
 
 pytestmark = pytest.mark.unit
 
@@ -319,6 +322,56 @@ def test_get_candidate_npz(
     assert response.headers["content-type"].startswith("application/octet-stream")
 
 
+def test_error_map_local_ledger_route(
+    video_client: TestClient, ledger_fixture_with_video: tuple[Path, str]
+) -> None:
+    """Exercise the local endpoint with a partial marker mask."""
+    path, run_id = ledger_fixture_with_video
+    npz = path.parent.parent / "evidence/matched/driver_test/candidate.npz"
+    with np.load(npz, allow_pickle=False) as data:
+        fields = dict(data)
+    np.savez(
+        npz, **fields, marker_validity=np.array([[1, 1, 1], [0, 1, 1], [0, 0, 0]], bool)
+    )
+    response = video_client.get(f"/api/v1/matched-swings/{run_id}/error-map")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    body = response.json()
+    assert body["schema_version"] == "marker-error-map/1"
+    assert body["id"] == run_id
+    assert body["marker_names"] == ["pelvis", "thorax", "head"]
+    assert body["distances_m"][1][0] is None
+    assert body["frame_rms_m"][2] is None
+
+
+def test_error_map_unavailable_hides_server_details(
+    client: TestClient, ledger_fixture: tuple[Path, str]
+) -> None:
+    """Keep archive paths and exception details local."""
+    path, run_id = ledger_fixture
+    response = client.get(f"/api/v1/matched-swings/{run_id}/error-map")
+    assert response.status_code == 422
+    assert "error_map_unavailable" in response.text
+    assert str(path.parent.parent) not in response.text
+    assert client.get("/api/v1/matched-swings/unknown/error-map").status_code == 404
+
+
+@pytest.mark.parametrize("damage", [zlib.error, tokenize.TokenError])
+def test_error_map_damaged_archive_returns_422(
+    ledger_fixture: tuple[Path, str],
+    client: TestClient,
+    damage: type[Exception],
+) -> None:
+    """Decoder failures use the documented response, not a bare 500."""
+    path, run_id = ledger_fixture
+    npz = path.parent.parent / "evidence/matched/driver_test/candidate.npz"
+    damaged_archive(npz, damage)
+    response = client.get(f"/api/v1/matched-swings/{run_id}/error-map")
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "error_map_unavailable"
+    assert str(path.parent.parent) not in response.text
+
+
 def test_get_candidate_preview(
     client: TestClient, ledger_fixture: tuple[Path, str]
 ) -> None:
@@ -559,6 +612,10 @@ def test_remote_client_blocked(ledger_fixture: tuple[Path, str]) -> None:
         )
         assert (
             remote_client.get(f"/api/matched-swings/{run_id}/video").status_code == 403
+        )
+        assert (
+            remote_client.get(f"/api/v1/matched-swings/{run_id}/error-map").status_code
+            == 403
         )
     finally:
         app.dependency_overrides.pop(get_matched_swings_service, None)
