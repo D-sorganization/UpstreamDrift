@@ -3288,6 +3288,7 @@
     "tests/unit/motion_pipeline/preprocessing/test_kalman_vectorize_parity.py": 0.94,
     "tests/unit/motion_pipeline/preprocessing/test_normalize_vectorize_parity.py": 23.72,
     "tests/unit/motion_pipeline/preprocessing/test_resample_grid.py": 0.88,
+    "tests/unit/motion_pipeline/scaling/test_body_models_17483.py": 48.15,
     "tests/unit/motion_pipeline/sources/test_c3d_adapter.py": 0.48,
     "tests/unit/motion_pipeline/sources/test_c3d_reference_fidelity.py": 0.16,
     "tests/unit/motion_pipeline/sources/test_deeplabcut_adapter.py": 1.58,
