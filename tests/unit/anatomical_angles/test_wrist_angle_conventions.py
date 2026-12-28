@@ -141,6 +141,33 @@ def test_conversion_rejects_invalid_inputs() -> None:
         swr.convert_wrist_angles(ok, ok, ok, source_zero_reference="address")
 
 
+def test_conversion_request_object_and_legacy_kwargs_agree() -> None:
+    f, u, p = (np.array([10.0, 20.0]), np.array([-8.0, 12.0]), np.array([5.0, -10.0]))
+    req = swr.WristConversionRequest(
+        source="isb", target="hackmotion", zero_reference="address"
+    )
+    via_req = swr.convert_wrist_angles(f, u, p, req)
+    via_kwargs = swr.convert_wrist_angles(
+        f, u, p, source="isb", target="hackmotion", zero_reference="address"
+    )
+    for key in ("flexion_deg", "ulnar_deg", "pronation_deg"):
+        assert np.allclose(via_req[key], via_kwargs[key])
+    with pytest.raises(TypeError, match="request"):
+        swr.convert_wrist_angles(f, u, p, req, source="amm")  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="unexpected"):
+        swr.convert_wrist_angles(f, u, p, bogus=True)  # type: ignore[call-arg]
+    with pytest.raises((TypeError, ValueError)):
+        swr.WristConversionRequest(
+            source="isb", target="hackmotion", address_frame=True
+        )  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="rates"):
+        swr.WristConversionRequest(
+            source="isb",
+            target="isb",
+            rates=(np.array([1.0]),),  # type: ignore[arg-type]
+        )
+
+
 def test_hackmotion_plot_comparison_and_synchronized_export(tmp_path: Path) -> None:
     p1, p2 = _ro(0.0), _ro(5.0)
     cfg = plot_mod.PlotSettings(convention="hackmotion", zero_reference="address")
