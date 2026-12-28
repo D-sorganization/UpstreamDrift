@@ -19,6 +19,7 @@ RELATIVE = OrientationView("arm", "base")
 
 
 def rotations(angles):
+    angles = np.asarray(angles, dtype=float).reshape(-1, 1)
     return Rotation.from_euler("z", angles, degrees=True).as_matrix()
 
 
