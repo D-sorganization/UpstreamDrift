@@ -26,6 +26,7 @@ import { Button } from '@/components/ui/Button';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import { TrcPanel } from '@/components/viewers/trc/TrcPanel';
 import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
+import { OpticalCompare } from '@/components/analysis/optical/OpticalCompare';
 import { extractSkeletonJoints, frameHasDepth } from '@/utils/skeletonJoints';
 
 // Lazy so three.js stays out of this route's chunk until the 3D view is
@@ -1034,6 +1035,7 @@ export function MotionCapturePage() {
       rightPanel={rightPanel}
       leftPanelLabel="Capture Controls"
       rightPanelLabel="Joint Data"
+      bottomPanel={<OpticalCompare />}
     >
       {mainContent}
     </WorkspaceShell>

@@ -43,6 +43,25 @@ it('compares locally, preserves a gap, re-anchors and removes both clips', async
   }
 });
 
+it('recalculates event bands for each clock and clears the view on replacement', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', [0, 5, 10, 4]);
+  load('Player Clip', [0, 10, 20, 19], 7);
+  fireEvent.click(await screen.findByText('Event Bands'));
+  expect(screen.getAllByText(/Sample interval exceeds/)[0]).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Maximum Interval'), { target: { value: '100' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect 50%' }));
+  expect(screen.getByText('A · 5 rad')).toBeVisible();
+  expect(screen.getByText('B · 10 rad')).toBeVisible();
+  expect(screen.getByText('3 samples · 200 ms')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'top' } });
+  expect(screen.getAllByText(/positive event reading/)).toHaveLength(2);
+  expect(screen.queryByText('B · 10 rad')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear Clips' }));
+  expect(screen.queryByText('Event Bands')).toBeNull();
+});
+
 it('forgets pending reads on clear and rejects broken replacements', async () => {
   render(<BiomechanicsExplorer />);
   fireEvent.click(screen.getByText('Compare Two Swings'));
