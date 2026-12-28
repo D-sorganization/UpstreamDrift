@@ -16,7 +16,7 @@ article{break-inside:avoid;padding:12px 0;border-bottom:1px solid #b6c8ce}
 article div{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px}
 article strong{color:#106762}
 article.reference strong{color:#895312}
-article.focus{border-left:3px solid #106762;padding-left:10px}
+article.focus h2{border-left:3px solid #106762;padding-left:10px}
 svg{display:block;width:100%;height:22px;margin:4px 0}
 footer,article p,header>p{font-size:.91em;color:#3d5661}
 footer{margin-top:12px;break-inside:avoid}
