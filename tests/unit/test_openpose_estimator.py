@@ -155,3 +155,43 @@ def test_estimate_from_video_not_found(estimator) -> None:
 
         with pytest.raises(FileNotFoundError):
             estimator.estimate_from_video(Path("test.mp4"))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("joint", "first", "raw_name"),
+    [
+        ("right_elbow_flexion", 2, "RShoulder"),
+        ("left_knee_flexion", 12, "LHip"),
+    ],
+)
+def test_included_angle_uses_pixel_geometry_only(
+    estimator, op_mock, joint: str, first: int, raw_name: str
+) -> None:
+    """A scored BODY_25 point must never supply a depth coordinate."""
+    image = np.zeros((100, 100, 3))
+    points = np.zeros((1, 25, 3))
+    op_mock.Datum.return_value.poseKeypoints = points
+    for scores in ((0.8, 0.8, 0.8), (0.15, 1.0, 0.25)):
+        points[0, first : first + 3] = (
+            (7, 55, scores[0]),
+            (10, 55, scores[1]),
+            (10, 59, scores[2]),
+        )
+        result = estimator.estimate_from_image(image)
+        assert result.joint_angles == {joint: pytest.approx(np.pi / 2)}
+        np.testing.assert_array_equal(result.raw_keypoints[raw_name], points[0, first])
+        assert result.confidence == pytest.approx(np.mean(scores))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("shoulder", [(20, 40, 0.1), (21, 41, 0.0)])
+def test_no_angle_from_collapsed_or_missing_segment(
+    estimator, op_mock, shoulder: tuple[int, int, float]
+) -> None:
+    """Unequal scores cannot supply a missing segment's length."""
+    points = np.zeros((1, 25, 3))
+    points[0, 2:5] = (shoulder, (20, 40, 0.7), (25, 40, 0.4))
+    op_mock.Datum.return_value.poseKeypoints = points
+    result = estimator.estimate_from_image(np.zeros((100, 100, 3)))
+    assert "right_elbow_flexion" not in result.joint_angles
