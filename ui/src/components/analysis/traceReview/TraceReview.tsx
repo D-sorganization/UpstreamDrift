@@ -1,6 +1,7 @@
 /** Two local GolfMetrics exports, aligned at a coach-selected recorded event. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
+import { PathReview } from './paths/PathReview';
 import { Select } from '@/components/ui/Select';
 import { align, compatible, parseClip, sample, stepTime, type Clip, type Point } from './traceSamples';
 
@@ -265,6 +266,8 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
     [a, b, event, channel],
   );
   if (!events.length) return <p role="alert">The recordings have no shared event.</p>;
+  const paths = <PathReview a={a} b={b} events={events} />;
+  if (!lines && (a.paths?.size || b.paths?.size)) return paths;
   if (!lines)
     return (
       <p role="alert">No matching scalar channel. Check units, definitions, frames and conventions.</p>
@@ -272,6 +275,7 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
   const { label, definition, frame, unit } = a.channels.get(channel)!;
   return (
     <>
+      {paths}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_1.5fr_1fr]">
         <label className={field}>
           Align At

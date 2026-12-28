@@ -4,7 +4,7 @@
  * See issue #1206
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
 import type { VideoAnalysisResult, PoseFrame, TaskStatus } from './VideoAnalyzer';
 
@@ -167,6 +167,7 @@ describe('VideoAnalyzer sizing and sync', () => {
       expect(container.textContent).toContain('Detail Lens');
       const video = container.querySelector('video') as HTMLVideoElement;
       expect(video).toBeDefined();
+      vi.spyOn(video, 'pause').mockImplementation(() => {});
 
       // Mock video dimensions: 1280x720 (different from legacy 640x480)
       Object.defineProperty(video, 'videoWidth', { value: 1280, configurable: true });
@@ -174,6 +175,19 @@ describe('VideoAnalyzer sizing and sync', () => {
 
       // Trigger loadedmetadata
       fireEvent.loadedMetadata(video);
+
+      const line = [...container.querySelectorAll('button')].find(button => button.textContent === 'Line');
+      expect(line).toBeVisible();
+      const box = container.querySelector<HTMLElement>('[data-testid="video-overlay-container"]')!;
+      expect(parseFloat(box.style.aspectRatio)).toBeCloseTo(1280 / 720);
+      fireEvent.click(line!);
+      expect(container.querySelector('[aria-label^="Place point"]')).toBeTruthy();
+      Object.defineProperty(video, 'videoWidth', { value: 360, configurable: true });
+      fireEvent.resize(video);
+      expect(parseFloat(box.style.aspectRatio)).toBeCloseTo(0.5);
+      expect(container.querySelector('[aria-label^="Place point"]')).toBeNull();
+      Object.defineProperty(video, 'videoWidth', { value: 1280, configurable: true });
+      fireEvent.resize(video);
 
       // Check if container or overlay uses 1280 and 720
       const overlaySvg = container.querySelector('[data-testid="video-overlay-container"] svg, [data-testid="pose-overlay"], [data-testid="video-force-overlay"]');

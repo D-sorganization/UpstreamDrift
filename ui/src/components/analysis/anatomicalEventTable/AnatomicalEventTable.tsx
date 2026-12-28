@@ -16,6 +16,7 @@ import {
   type AnatomicalEventTableDocument,
   type EventTableView,
 } from "./eventTableView";
+import { WristEventPlot } from "./WristEventPlot";
 
 const VALUE_COLUMN = EVENT_TABLE_COLUMNS.indexOf("Value (deg)");
 const NOTE_COLUMN = EVENT_TABLE_COLUMNS.indexOf("Note");
@@ -51,36 +52,39 @@ export function AnatomicalEventTable({ document }: AnatomicalEventTableProps) {
       >
         {view.caption}
       </p>
-      <table data-testid="anatomical-event-table" className="w-full text-xs">
-        <thead>
-          <tr>
-            {view.columns.map((column) => (
-              <th key={column} scope="col" className="px-2 py-1 text-left">
-                {column}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {view.rows.map((row) => (
-            <tr key={`${row[0]}-${row[3]}`}>
-              {row.map((text, c) => (
-                <td
-                  key={view.columns[c]}
-                  className="px-2 py-1"
-                  title={
-                    c === VALUE_COLUMN && text === MISSING_TEXT
-                      ? row[NOTE_COLUMN]
-                      : undefined
-                  }
-                >
-                  {text}
-                </td>
+      <WristEventPlot document={document} />
+      <div className="overflow-x-auto" role="region" aria-label="Event Readings" tabIndex={0}>
+        <table data-testid="anatomical-event-table" className="w-full text-xs">
+          <thead>
+            <tr>
+              {view.columns.map((column) => (
+                <th key={column} scope="col" className="px-2 py-1 text-left">
+                  {column}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {view.rows.map((row) => (
+              <tr key={`${row[0]}-${row[3]}`}>
+                {row.map((text, c) => (
+                  <td
+                    key={view.columns[c]}
+                    className="px-2 py-1"
+                    title={
+                      c === VALUE_COLUMN && text === MISSING_TEXT
+                        ? row[NOTE_COLUMN]
+                        : undefined
+                    }
+                  >
+                    {text}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
