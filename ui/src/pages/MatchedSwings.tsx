@@ -16,10 +16,10 @@ import {
   type ReactNode,
 } from 'react';
 import { Link } from 'react-router';
+import { ErrorMap } from '@/components/analysis/errorMap/ErrorMap';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 import {
   fetchMatchedSwingLedger,
-  fetchMatchedSwingReceipt,
   fetchParityReport,
   formatMetric,
   launchMatchedSwingNativeViewer,
@@ -28,6 +28,8 @@ import {
   verdictBadgeClass,
   type MatchedSwingRun,
 } from '@/api/matchedSwings';
+import { TurnPanel } from '@/components/analysis/turnReview/TurnPanel';
+import { useRunReceipt } from '@/components/analysis/turnReview/useRunReceipt';
 import { ImpactParametersPanel } from '@/components/analysis/ImpactParametersPanel';
 import { EvidencePanel } from '@/components/analysis/matchEvidence/EvidencePanel';
 import { GripWrenchCharts } from '@/components/analysis/GripWrenchCharts';
@@ -76,7 +78,7 @@ export function MatchedSwingsPage() {
   const [profileFilter, setProfileFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [receiptJson, setReceiptJson] = useState<Record<string, unknown> | null>(null);
-  const [receiptError, setReceiptError] = useState<string | null>(null);
+  const [expandedReceipt, setExpandedReceipt] = useState<string | null>(null);
   const [parityJson, setParityJson] = useState<Record<string, unknown> | null>(null);
   const [parityError, setParityError] = useState<string | null>(null);
   const [viewerStatus, setViewerStatus] = useState<string | null>(null);
@@ -88,8 +90,7 @@ export function MatchedSwingsPage() {
   const handleSelectRun = useCallback(
     (run: MatchedSwingRun) => {
       setSelectedId(run.id);
-      setReceiptJson(null);
-      setReceiptError(null);
+      setExpandedReceipt(null);
       setParityJson(null);
       setParityError(null);
       setViewerStatus(null);
@@ -106,17 +107,6 @@ export function MatchedSwingsPage() {
     setDriveModeFilter('all');
     setProfileFilter('all');
     setSearch('');
-  }, []);
-
-  const handleViewReceipt = useCallback(async (runId: string) => {
-    try {
-      const data = await fetchMatchedSwingReceipt(runId);
-      setReceiptJson(data);
-      setReceiptError(null);
-    } catch (err: unknown) {
-      setReceiptJson(null);
-      setReceiptError(err instanceof Error ? err.message : 'Failed to load receipt');
-    }
   }, []);
 
   const handleViewParity = useCallback(async (runId: string) => {
@@ -192,6 +182,9 @@ export function MatchedSwingsPage() {
     () => filteredRuns.find((run) => run.id === selectedId) ?? filteredRuns[0] ?? null,
     [filteredRuns, selectedId],
   );
+
+  const receipt = useRunReceipt(selectedRun?.id, receiptJson, setReceiptJson);
+  const { receiptJson: currentReceipt, receiptError } = receipt;
 
   const engineOptions = useMemo(
     () => ['all', ...Array.from(new Set(runs.map((run) => run.engine))).sort()],
@@ -444,7 +437,10 @@ export function MatchedSwingsPage() {
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={() => void handleViewReceipt(selectedRun.id)}
+            onClick={() => {
+              setExpandedReceipt(selectedRun.id);
+              if (!currentReceipt) void receipt.load();
+            }}
             className="text-xs rounded border border-gray-700 bg-gray-800 px-2 py-1 hover:border-gray-500"
           >
             View Receipt JSON
@@ -518,14 +514,19 @@ export function MatchedSwingsPage() {
         {viewerError && <p className="text-xs text-red-300" role="alert">{viewerError}</p>}
         {viewerStatus && <p className="text-xs text-emerald-300">{viewerStatus}</p>}
         {receiptError && <p className="text-xs text-red-300">{receiptError}</p>}
-        {receiptJson && (
-          <OutputStatusBadges payload={receiptJson.output_policy} receipt={receiptJson.receipt} />
+        {currentReceipt && (
+          <OutputStatusBadges payload={currentReceipt.output_policy} receipt={currentReceipt.receipt} />
         )}
-        {receiptJson && (
-          <details className="text-xs">
+        {currentReceipt && (
+          <details
+            key={selectedRun.id}
+            className="text-xs"
+            open={expandedReceipt === selectedRun.id}
+            onToggle={(event) => setExpandedReceipt(event.currentTarget.open ? selectedRun.id : null)}
+          >
             <summary className="cursor-pointer text-gray-300">Receipt JSON</summary>
             <pre className="mt-1 max-h-48 overflow-auto rounded bg-gray-950 p-2 text-xs text-gray-300">
-              {JSON.stringify(receiptJson, null, 2)}
+              {JSON.stringify(currentReceipt, null, 2)}
             </pre>
           </details>
         )}
@@ -568,6 +569,9 @@ export function MatchedSwingsPage() {
   } else {
     mainContent = (
       <div className="flex flex-col h-full gap-4 p-4 overflow-y-auto">
+        {selectedRun.capabilities.has_candidate_npz && (
+          <ErrorMap key={selectedRun.id} runId={selectedRun.id} verdict={selectedRun.verdict} />
+        )}
         <div className="grid lg:grid-cols-2 gap-4">
           <EvidencePanel selected={selectedRun} visible={filteredRuns} />
           <section className="rounded border border-gray-700 bg-gray-800 p-3">
@@ -581,6 +585,7 @@ export function MatchedSwingsPage() {
 
           <CandidateReview runId={selectedRun.capabilities.has_candidate_npz ? selectedRun.id : null} />
         </div>
+        <TurnPanel key={selectedRun.id} receipt={receipt} />
       </div>
     );
   }

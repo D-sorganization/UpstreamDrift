@@ -23,4 +23,23 @@ describe('BiomechanicsExplorer', () => {
     expect(screen.getByLabelText('Color for x_factor')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled();
   });
+
+  it('keeps the coaching layout when opening and clearing the local session map', async () => {
+    vi.mocked(apiFetch).mockResolvedValue({
+      times: [0, 1], source: 'kinematics', unavailable: {},
+      provenance: { world_frame: 'Z up', convention: 'native' },
+      channels: { elbow: { values: [12, 15], unit: 'deg', definition: 'Angle', frame: 'arm' } },
+    });
+    render(<BiomechanicsExplorer />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load Recorded Biomechanics' }));
+    fireEvent.click(await screen.findByText('Coaching layout'));
+    fireEvent.change(screen.getByLabelText('Color for elbow'), { target: { value: '#123abc' } });
+    const map = screen.getByRole('button', { name: 'Session Map' });
+    fireEvent.click(map);
+    expect(screen.getByLabelText('Map Reference')).toBeInTheDocument();
+    fireEvent.click(map);
+    expect(screen.queryByLabelText('Map Reference')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save layout' })).toBeEnabled();
+    expect(screen.getByLabelText('Color for elbow')).toHaveValue('#123abc');
+  });
 });
