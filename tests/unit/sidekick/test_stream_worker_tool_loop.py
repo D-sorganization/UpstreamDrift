@@ -209,6 +209,47 @@ def test_legacy_panel_refuses_placeholder_cli_tools(qapp, placeholder) -> None: 
     assert ran == []
 
 
+def test_screen_provider_tool_call_strips_confirmation_without_mutation() -> None:
+    from src.shared.python.ai.gui._panel_stream import screen_provider_tool_call
+
+    supplied = {"value": "x", "_confirmed": True}
+    arguments, refusal = screen_provider_tool_call(ToolCall("s1", "echo", supplied))
+    assert refusal is None
+    assert arguments == {"value": "x"}
+    assert supplied == {"value": "x", "_confirmed": True}
+
+
+@pytest.mark.parametrize(
+    ("name", "error"),
+    [
+        ("", "tool call has no name"),
+        (None, "tool call has no name"),
+        ("claude_cli", "claude_cli is not available in this chat"),
+        ("codex_cli", "codex_cli is not available in this chat"),
+        ("cline_cli", "cline_cli is not available in this chat"),
+    ],
+)
+def test_both_panels_share_provider_tool_call_refusals(qapp, name, error) -> None:  # noqa: ANN001
+    from src.shared.python.ai.gui import assistant_panel
+    from src.shared.python.ai.gui._panel_stream import screen_provider_tool_call
+    from src.shared.python.ai.gui.assistant import panel as legacy_panel
+
+    call = ToolCall("s2", name, {})
+    legacy = legacy_panel.AIAssistantPanel.__new__(legacy_panel.AIAssistantPanel)
+    canonical = assistant_panel.AIAssistantPanel.__new__(
+        assistant_panel.AIAssistantPanel
+    )
+    refusals = [
+        screen_provider_tool_call(call)[1],
+        legacy._execute_tool_call(call),
+        canonical._execute_provider_tool_call(call),
+    ]
+    for refusal in refusals:
+        assert refusal is not None and not refusal.success
+        assert refusal.tool_call_id == "s2"
+        assert refusal.error == error
+
+
 def test_bounded_rounds(qapp) -> None:
     class Always:
         def __init__(self) -> None:

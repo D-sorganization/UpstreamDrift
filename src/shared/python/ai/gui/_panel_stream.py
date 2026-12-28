@@ -28,6 +28,32 @@ TOOL_ERRORS = (
     ValueError,
 )
 
+# ``register_panel_tools`` shims that answer "Executed ..." and run nothing;
+# they must never be dispatched as if work ran.
+PLACEHOLDER_TOOLS = frozenset({"claude_cli", "codex_cli", "cline_cli"})
+
+
+def screen_provider_tool_call(
+    tool_call: ToolCall,
+) -> tuple[dict[str, Any], ToolResult | None]:
+    """Screen one provider tool call before a panel dispatches it.
+
+    Returns:
+        ``(arguments, refusal)``. ``refusal`` is a failed ToolResult when
+        the call is unnamed or names a placeholder tool, otherwise ``None``
+        and ``arguments`` is a copy without the ``_confirmed`` flag, which
+        only a user action may supply.
+    """
+    if not isinstance(tool_call.name, str) or not tool_call.name:
+        error = "tool call has no name"
+    elif tool_call.name in PLACEHOLDER_TOOLS:
+        error = f"{tool_call.name} is not available in this chat"
+    else:
+        arguments = dict(tool_call.arguments or {})
+        arguments.pop("_confirmed", None)
+        return arguments, None
+    return {}, ToolResult(tool_call_id=tool_call.id, success=False, error=error)
+
 
 class PanelStreamWorker(StreamWorker):
     """Worker thread for streaming AI responses.

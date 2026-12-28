@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from src.shared.python.ai.gui._panel_stream import screen_provider_tool_call
 from src.shared.python.ai.gui.assistant.composer import build_input_area
 from src.shared.python.ai.gui.assistant.streaming import StreamWorker
 from src.shared.python.ai.gui.assistant.transcript import (
@@ -57,10 +58,6 @@ from src.shared.python.ai.types import (
 )
 
 logger = get_logger(__name__)
-
-# Placeholder CLI tools register a handler that only echoes the command;
-# they must never be dispatched as if work ran (mirrors assistant_panel.py).
-_PLACEHOLDER_TOOLS = frozenset({"claude_cli", "codex_cli", "cline_cli"})
 
 
 def _rust_ollama_endpoint_paths(base_url: str) -> tuple[str, str]:
@@ -586,19 +583,9 @@ class AIAssistantPanel(QWidget):
         ToolResults (never raised, never silently dropped) so the worker
         loop can feed them to the provider on the continuation pass.
         """
-        if not isinstance(tool_call.name, str) or not tool_call.name:
-            return ToolResult(
-                tool_call_id=tool_call.id, success=False, error="tool call has no name"
-            )
-        arguments = dict(tool_call.arguments or {})
-        # Only a user action can supply confirmation; a provider cannot.
-        arguments.pop("_confirmed", None)
-        if tool_call.name in _PLACEHOLDER_TOOLS:
-            return ToolResult(
-                tool_call_id=tool_call.id,
-                success=False,
-                error=f"{tool_call.name} is not available in this chat",
-            )
+        arguments, refusal = screen_provider_tool_call(tool_call)
+        if refusal is not None:
+            return refusal
         try:
             tool = self._tools_registry.get_tool(tool_call.name)
             if tool is None:

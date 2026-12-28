@@ -39,7 +39,12 @@ from src.shared.python.ai.gui._indexing import IndexingController
 from src.shared.python.ai.gui._input_area import InputArea
 from src.shared.python.ai.gui._message_display import MessageDisplayController
 from src.shared.python.ai.gui._panel_header import PanelHeaderController
-from src.shared.python.ai.gui._panel_stream import TOOL_ERRORS, PanelStreamWorker
+from src.shared.python.ai.gui._panel_stream import (
+    PLACEHOLDER_TOOLS,
+    TOOL_ERRORS,
+    PanelStreamWorker,
+    screen_provider_tool_call,
+)
 from src.shared.python.ai.gui._panel_tools import register_panel_tools
 from src.shared.python.ai.gui.assistant_widgets import (
     MainThreadToolDispatcher,
@@ -121,8 +126,6 @@ _SIDEKICK_TOOL_PREFIX = "sidekick.action."
 _PROVIDERS_WITHOUT_STREAMED_CALLS = frozenset(
     {"anthropic", "bitnet", "cline", "github-cli", "google", "ollama", "rust"}
 )
-# ``register_panel_tools`` shims that answer "Executed ..." and run nothing.
-_PLACEHOLDER_TOOLS = frozenset({"claude_cli", "codex_cli", "cline_cli"})
 # File tools and their path argument; both accept any path on the machine.
 _PATH_ARGUMENTS = {"read_file": "file_path", "list_directory": "directory_path"}
 _SIDEKICK_PROMPT_KEY = "Launcher Actions"
@@ -885,7 +888,7 @@ class AIAssistantPanel(QWidget):
             *(
                 declaration
                 for declaration in map(_to_tool_declaration, declarations)
-                if declaration.name not in _PLACEHOLDER_TOOLS
+                if declaration.name not in PLACEHOLDER_TOOLS
             ),
             *self._sidekick_tool_declarations(),
         ]
@@ -1020,21 +1023,9 @@ class AIAssistantPanel(QWidget):
         ``ToolResult`` errors (never raised) so the model sees the refusal
         instead of the stream dying.
         """
-        if not isinstance(tool_call.name, str) or not tool_call.name:
-            return ToolResult(
-                tool_call_id=tool_call.id,
-                success=False,
-                error="tool call has no name",
-            )
-        arguments = dict(tool_call.arguments or {})
-        # Only a user action can supply confirmation. Keep the service audit path.
-        arguments.pop("_confirmed", None)
-        if tool_call.name in _PLACEHOLDER_TOOLS:
-            return ToolResult(
-                tool_call_id=tool_call.id,
-                success=False,
-                error=f"{tool_call.name} is not available in this chat",
-            )
+        arguments, refusal = screen_provider_tool_call(tool_call)
+        if refusal is not None:
+            return refusal
         service = self._sidekick_action_service
         action_id = (
             self._sidekick_action_id(tool_call.name, service)
