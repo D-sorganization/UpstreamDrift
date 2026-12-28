@@ -12,6 +12,36 @@ import {
 } from "./support/mobileLayoutAudit";
 import { installLauncherApiMocks } from "./support/mockLauncherApi";
 
+test("inspect a threshold on two recording clocks at 320 px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 840 });
+  await installLauncherApiMocks(page);
+  await page.goto("/tools/analysis");
+  await page.getByText("Biomechanics and Convention Plots", { exact: true }).click();
+  await page.getByText("Compare Two Swings", { exact: true }).click();
+  async function choose(label: string, interval: number) {
+    const trace = {
+      times: [0, 1, 2, 3, 4, 5].map((i) => 7 + i * interval),
+      channels: { speed: { unit: "m/s", definition: "Speed", frame: "lab", values: [2, 5, 10, 9, 6, 4] } },
+      events: { peak: 2 },
+      provenance: { source: label, calibration_id: "demo", world_frame: "lab", convention: "SI" },
+    };
+    await page.getByLabel(label).setInputFiles({
+      name: "speed.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(trace)),
+    });
+  }
+  await choose("Reference Clip", 0.005);
+  await choose("Player Clip", 0.010);
+  const panel = page.getByRole("region", { name: "Event Bands" });
+  await panel.getByRole("button", { name: "Event Bands" }).click();
+  await expect(panel.getByText("2 samples · 10 ms")).toBeVisible();
+  await panel.getByRole("button", { name: "Inspect 50%" }).click();
+  await expect(panel.getByText("4 samples · 15 ms")).toBeVisible();
+  await expect(panel.getByText("4 samples · 30 ms")).toBeVisible();
+  await panel.getByLabel("Maximum Interval").selectOption("5");
+  await expect(panel.getByText("One sample · span unresolved")).toBeVisible();
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+});
+
 const allowlist = JSON.parse(
   readFileSync(
     join(dirname(fileURLToPath(import.meta.url)), "mobile_clip_allowlist.json"),
@@ -61,34 +91,4 @@ test.describe("mobile layout smoke (#14283)", () => {
       }
     });
   }
-});
-
-test("inspect a threshold on two recording clocks at 320 px", async ({ page }) => {
-  await page.setViewportSize({ width: 320, height: 840 });
-  await installLauncherApiMocks(page);
-  await page.goto("/tools/analysis");
-  await page.getByText("Biomechanics and Convention Plots", { exact: true }).click();
-  await page.getByText("Compare Two Swings", { exact: true }).click();
-  async function choose(label: string, interval: number) {
-    const trace = {
-      times: [0, 1, 2, 3, 4, 5].map((i) => 7 + i * interval),
-      channels: { speed: { unit: "m/s", definition: "Speed", frame: "lab", values: [2, 5, 10, 9, 6, 4] } },
-      events: { peak: 2 },
-      provenance: { source: label, calibration_id: "demo", world_frame: "lab", convention: "SI" },
-    };
-    await page.getByLabel(label).setInputFiles({
-      name: "speed.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(trace)),
-    });
-  }
-  await choose("Reference Clip", 0.005);
-  await choose("Player Clip", 0.010);
-  const panel = page.getByRole("region", { name: "Event Bands" });
-  await panel.getByRole("button", { name: "Event Bands" }).click();
-  await expect(panel.getByText("2 samples · 10 ms")).toBeVisible();
-  await panel.getByRole("button", { name: "Inspect 50%" }).click();
-  await expect(panel.getByText("4 samples · 15 ms")).toBeVisible();
-  await expect(panel.getByText("4 samples · 30 ms")).toBeVisible();
-  await panel.getByLabel("Maximum Interval").selectOption("5");
-  await expect(panel.getByText("One sample · span unresolved")).toBeVisible();
-  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
 });

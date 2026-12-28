@@ -56,7 +56,7 @@ The difference at the selected event should still be zero.
 
 ## How Wide Is the Peak?
 
-Open **Event Bands** below the plot. Select a nonnegative signal such as
+Open **Event Bands** above the plot. Select a nonnegative signal such as
 speed. Choose a marked peak in **Align At** to study peak width. Each
 recording has its own threshold, set to 50, 75, 90 or 95 percent of its
 positive event reading. Choosing impact instead measures a band around
@@ -79,16 +79,20 @@ replace the times with `[0, 0.01, 0.02, 0.03, 0.04, 0.05]`.
 ```json
 {
   "times": [0, 0.005, 0.01, 0.015, 0.02, 0.025],
-  "events": {"peak": 2},
+  "events": { "peak": 2 },
   "channels": {
     "speed": {
-      "unit": "m/s", "definition": "Speed", "frame": "lab",
+      "unit": "m/s",
+      "definition": "Speed",
+      "frame": "lab",
       "values": [2, 5, 10, 9, 6, 4]
     }
   },
   "provenance": {
-    "source": "Synthetic", "calibration_id": "demo",
-    "world_frame": "lab", "convention": "SI"
+    "source": "Synthetic",
+    "calibration_id": "demo",
+    "world_frame": "lab",
+    "convention": "SI"
   }
 }
 ```
