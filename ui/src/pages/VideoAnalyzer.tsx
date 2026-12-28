@@ -28,6 +28,7 @@ import {
 } from '@/components/video/VideoForceOverlay';
 import { useTimedForces } from '@/components/video/useTimedForces';
 
+import { TraceButton, TraceWorkspace } from '@/components/video/tracing/VideoTrace';
 
 import { TempoControl } from '@/components/video/tempo/TempoControl';
 import { useTempoStudy } from '@/components/video/tempo/useTempoStudy';
@@ -148,6 +149,7 @@ function VideoAnalyzer() {
   const pending = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tracing, setTracing] = useState(false);
   const [estimatorType, setEstimatorType] = useState('mediapipe');
   const lesson = useLesson(file);
   const [minConfidence, setMinConfidence] = useState(0.5);
@@ -291,6 +293,9 @@ function VideoAnalyzer() {
             <div className="text-xs text-gray-400">
               Size: {(file.size / 1024 / 1024).toFixed(1)} MB
             </div>
+          )}
+          {videoUrl && (
+            <TraceButton open={() => setTracing(true)} />
           )}
         </div>
 
@@ -500,6 +505,16 @@ function VideoAnalyzer() {
               joint angles, and swing metrics.
             </p>
           </div>
+        )}
+        {videoUrl && (
+          <TraceWorkspace
+            // Prefixed: a sibling tool in this container is keyed by the same URL.
+            key={'trace:' + videoUrl}
+            open={tracing}
+            source={videoUrl}
+            player={videoRef}
+            close={() => setTracing(false)}
+          />
         )}
     </div>
   );
