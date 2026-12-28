@@ -70,13 +70,23 @@ test("a phone can export and reopen a recorded swing sheet", async ({ page }) =>
   const xml = Buffer.concat(chunks).toString("utf8");
   expect(xml).not.toMatch(/Private|do-not-publish/);
   expect(xml).toContain("−10 ms");
-  await page.goto("data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml));
+  // Reopen the exact download as a standalone SVG. Managed browsers can
+  // disallow top-level data URLs. Keep this response local and inert.
+  const path = "/__test__/swing-positions.svg";
+  await page.route(path, (route) => route.fulfill({
+    contentType: "image/svg+xml; charset=utf-8",
+    headers: { "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'" },
+    body: xml,
+  }), { times: 1 });
+  await page.goto(path);
+  await expect(page.locator("svg > g[transform]")).toHaveCount(10);
+  await expect(page.locator("g[transform] text")).not.toHaveCount(0);
   await expect(page.locator("circle")).toHaveCount(4);
   await expect(page.locator("script, a, image, foreignObject, parsererror")).toHaveCount(0);
   const overflow = await page.locator("g[transform] text").evaluateAll((nodes) =>
     nodes.flatMap((node) => {
       const box = (node as SVGTextElement).getBBox();
-      const fits = box.x >= 0 && box.x + box.width <= 228 && box.y + box.height <= 256;
+      const fits = box.x >= 0 && box.y >= 0 && box.x + box.width <= 228 && box.y + box.height <= 256;
       return fits ? [] : [{ text: node.textContent, x: box.x, y: box.y, width: box.width, height: box.height }];
     })
   );
