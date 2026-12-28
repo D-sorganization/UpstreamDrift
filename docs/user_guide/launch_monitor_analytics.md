@@ -297,6 +297,44 @@ Theil-Sen slopes, a p-value, rolling center/variation, EWMA, early/late means,
 and ranked candidate step changes. Candidate changes are prompts for review,
 not automatic proof of a swing change.
 
+### 7. Inspect a Coaching Window on the Web
+
+In **Launch Monitor Analytics**, load a CSV or import a session. Open
+**Coaching Window** beneath Trends. This view uses the current analysis
+table, including any applied treatment. It makes no analysis requests.
+
+1. Choose two different numeric columns. Use one observation per attempt and
+   verify units and measurement definitions before comparing. The view
+   assumes shot rows when the table lacks an `observation_kind` column.
+2. Select **Separate by** to isolate comparable conditions, such as one
+   club. When several monitor vendors contribute pairs, choose one vendor
+   or prefilter the source. Group labels alone cannot verify player identity.
+3. Enter all four limits in the source units. For example, with a coach’s
+   chosen carry interval of 90 to 100 metres and a launch angle interval
+   of 15 to 20 degrees, a measured pair of 100 and 15 is inside. These
+   illustrative values have no standing as performance targets.
+4. Check the count above the chart. Only pairs with two finite observations
+   enter the denominator. Expand **Skipped rows** to inspect exclusions.
+   An empty group has no rate. Changing axes or replacing the active table
+   clears the limits.
+5. Click a mark or step through individual pairs with the slider. The nearest
+   mark wins, with ties going to the first row. The slider reaches overlapping
+   points too. Row numbers start at one before group filtering.
+
+**Central 90% per axis** uses linearly interpolated fifth and 95th percentiles
+when at least 20 pairs are available. The fraction of points within both axes
+can differ from 90%. Diamonds at the border retain off-scale observations.
+Zoom never changes the counts. Constant limits receive display padding.
+When rounded ticks would repeat, the caption gives an offset and multiplier.
+
+**Save window JSON** uses Web Crypto in a secure context. The receipt records
+axis names, inclusive limits in X-min, X-max, Y-min, Y-max order, group field,
+counts, per-row decisions and skipped reasons. Group values and measured pairs
+are omitted. The SHA-256 fingerprint covers UTF-8 `JSON.stringify` of the active
+record array in its current order. Reordering rows or keys changes it. Keep the
+corresponding table and treatment history for auditing. The receipt is a local
+inspection aid, separate from the v2 evidence and publication workflow.
+
 ## Units and Direction Conventions
 
 Canonical numeric storage uses m/s, m, rad, rad/s, and s. The metric registry

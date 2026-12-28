@@ -15,6 +15,7 @@ import {
   pathSegments,
   type GripWrenchResponse,
 } from '@/api/gripWrench';
+import { GripComponents } from './grip/GripComponents';
 
 type Frame = 'world' | 'club';
 type Row = { trace: string; label: string; color: string };
@@ -218,6 +219,9 @@ export function GripWrenchCharts({ runId = null }: { runId?: string | null }) {
             <div className="text-xs text-amber-400/80 mb-2" data-testid="grip-unavailable-note">
               Gaps are unavailable samples (split or free torque not provided), not zero.
             </div>
+          )}
+          {(!runId || data.run_id === runId) && (
+            <GripComponents key={data.run_id} data={data} frame={frame} />
           )}
           {charts.map((c) => (
             <Chart key={c.id} spec={c} data={data} impact={data.events?.impact} field="magnitude" />
