@@ -67,3 +67,4 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Support Polygon Geometry
    - CI Runner Routing Evaluator
    - Tool Contract
+   - Swing Report Capture Manifest
