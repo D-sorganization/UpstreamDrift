@@ -101,6 +101,8 @@ _HAND_ASSET_DIRS: Final[dict[str, str]] = {
 _REQUIRED_ASSET_FILES: Final[dict[str, tuple[str, ...]]] = {
     "mujoco_shadow_hand_lab": (
         "scene_both.xml",
+        "left_hand_defaults.xml",
+        "right_hand_defaults.xml",
         "left_hand.xml",
         "right_hand.xml",
     ),
