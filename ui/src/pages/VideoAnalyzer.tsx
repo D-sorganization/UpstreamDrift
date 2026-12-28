@@ -19,6 +19,7 @@ import { usePosePlayback, validPoseClock } from '@/components/video/timeline/pla
 import { apiFetchForm } from '@/api/fetch';
 import { SwingSequence } from '@/components/video/SwingSequence';
 import { ToolShell } from '@/components/layout/ToolShell';
+import { AngleInspector } from '@/components/video/angle/AngleInspector';
 import {
   VideoForceOverlay,
   type ProjectedGlyphSetPayload,
@@ -413,6 +414,16 @@ function VideoAnalyzer() {
           >
             {loading ? 'Analyzing...' : 'Analyze Video'}
           </button>
+          {analysis && videoUrl && (
+            <div className="mt-3">
+              <AngleInspector
+                key={videoUrl}
+                source={videoUrl}
+                poses={analysis.pose_data}
+                videoRef={videoRef}
+              />
+            </div>
+          )}
         </div>
 
         {/* Error */}
@@ -553,9 +564,8 @@ function VideoAnalyzer() {
         {/* Current Frame Data */}
         <FrameAngleModes layout={angleLayout} available={!!analysis} frame={currentFrame}>
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
-            Frame Joint Angles
+            Frame Joint Angles (rad)
           </h3>
-
           {currentFrame ? (
             <>
               <div className="text-xs text-gray-400 mb-2">
