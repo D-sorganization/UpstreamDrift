@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-@@policy@@'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Club delivery · UpstreamDrift</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --paper: #0f1c29;
+        --ink: #edf4fa;
+        --muted: #b4c7d5;
+        --edge: #304357;
+        --grip: #76dfd2;
+        --head: #ffae69;
+        --wash: #182d40;
+        --panel: #122435;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: var(--paper);
+        color: var(--ink);
+        margin: 0;
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        max-width: 1280px;
+        margin: auto;
+        padding: clamp(12px, 3vw, 40px);
+      }
+      header,
+      .bar,
+      .buttons,
+      .row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      header,
+      .bar {
+        justify-content: space-between;
+      }
+      header {
+        margin-bottom: 20px;
+      }
+      h1 {
+        font-size: clamp(27px, 3vw, 40px);
+        letter-spacing: -0.04em;
+        margin: 0;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 0;
+      }
+      .eyebrow {
+        font-size: 11px;
+        color: var(--grip);
+        text-transform: uppercase;
+        letter-spacing: 0.16em;
+        font-weight: 750;
+      }
+      .workspace {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 310px;
+        gap: 18px;
+      }
+      section,
+      aside {
+        min-width: 0;
+        border: 1px solid var(--edge);
+        border-radius: 18px;
+        padding: 16px;
+        background: var(--panel);
+      }
+      aside {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      button,
+      select {
+        border: 1px solid var(--edge);
+        background: var(--wash);
+        color: var(--ink);
+        font: inherit;
+        font-size: 14px;
+        padding: 8px 12px;
+        min-height: 42px;
+        border-radius: 9px;
+        cursor: pointer;
+      }
+      button:hover,
+      select:hover,
+      button[aria-pressed='true'] {
+        border-color: var(--grip);
+      }
+      button[aria-pressed='true'],
+      .grip {
+        color: var(--grip);
+      }
+      button:disabled {
+        opacity: 0.46;
+        cursor: default;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible {
+        outline: 3px solid var(--head);
+        outline-offset: 2px;
+      }
+      select {
+        min-width: 0;
+        max-width: 100%;
+      }
+      label {
+        font-size: 13px;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        min-width: 0;
+      }
+      label.stack {
+        display: grid;
+        flex: auto;
+        gap: 4px;
+        grid-template-columns: minmax(0, 1fr);
+        color: var(--muted);
+      }
+      header label.stack {
+        max-width: min(360px, 100%);
+        min-width: min(230px, 100%);
+      }
+      input {
+        accent-color: var(--grip);
+      }
+      input[type='checkbox'] {
+        width: 18px;
+        height: 18px;
+      }
+      input[type='range'] {
+        display: block;
+        width: 100%;
+        margin: 0;
+        min-width: 0;
+        height: 36px;
+      }
+      #club {
+        cursor: grab;
+        touch-action: none;
+        display: block;
+        width: 100%;
+        border-radius: 12px;
+        margin: 12px 0;
+        aspect-ratio: 1.68;
+      }
+      #club:active {
+        cursor: grabbing;
+      }
+      #play {
+        background: var(--grip);
+        color: var(--paper);
+        font-weight: 750;
+        min-width: 75px;
+      }
+      #time {
+        font-size: 1.2rem;
+        font-weight: 700;
+      }
+      p,
+      summary,
+      small {
+        color: var(--muted);
+        font-size: 13px;
+        margin: 0;
+      }
+      details {
+        margin-top: 18px;
+        max-width: 880px;
+      }
+      summary {
+        font-weight: 700;
+        cursor: pointer;
+      }
+      details p {
+        margin-top: 10px;
+        line-height: 1.7;
+      }
+      .head {
+        color: var(--head);
+      }
+      dl {
+        margin: 0;
+      }
+      dl div {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--edge);
+      }
+      dt {
+        font-size: 14px;
+      }
+      dd {
+        margin: 0;
+        font-size: 21px;
+        font-weight: 630;
+      }
+      #coverage {
+        min-height: 2em;
+      }
+      #save {
+        width: 100%;
+      }
+      #rail {
+        display: block;
+        width: 100%;
+        height: 42px;
+      }
+      @media (max-width: 930px) {
+        .workspace {
+          grid-template-columns: 1fr;
+        }
+        aside {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+        }
+      }
+      @media (max-width: 580px) {
+        section,
+        aside {
+          padding: 10px;
+        }
+        #club {
+          aspect-ratio: 0.94;
+        }
+        button,
+        select {
+          font-size: 13px;
+          padding: 7px 9px;
+        }
+        .buttons {
+          gap: 6px;
+        }
+        #club {
+          margin: 8px 0;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          scroll-behavior: auto;
+        }
+      }
+    </style>
+  </head>
+  <body data-trials="@@trials@@">
+    <main>
+      <header>
+        <div>
+          <div class="eyebrow">UpstreamDrift &nbsp; / &nbsp; Optical markers</div>
+          <h1>Club delivery</h1>
+        </div>
+        <label class="stack">Trial<select id="trial"></select></label>
+      </header>
+      <div class="workspace">
+        <section aria-label="Delivery replay">
+          <div class="bar">
+            <div class="buttons">
+              <button id="front">Front</button><button id="end">End</button
+              ><button id="top">Top</button>
+            </div>
+            <small>Drag to rotate</small>
+          </div>
+          <canvas
+            id="club"
+            role="img"
+            aria-label="Projected head and grip paths with selected pose"
+          ></canvas>
+          <div class="bar"><output id="time"></output><small id="index"></small></div>
+          <canvas id="rail" role="img" aria-label="Head marker speed against elapsed time"></canvas>
+          <input id="cursor" type="range" aria-label="Delivery sample" />
+          <div class="buttons">
+            <button id="play">Play</button><button id="prev" aria-label="Previous sample">−1</button
+            ><button id="next" aria-label="Next sample">+1</button>
+            <button id="zero">Estimated impact</button>
+            <select id="speed" aria-label="Playback speed">
+              <option value=".025">1/40×</option>
+              <option value=".05" selected>1/20×</option>
+              <option value=".125">1/8×</option>
+              <option value=".25">1/4×</option>
+            </select>
+          </div>
+        </section>
+        <aside>
+          <div>
+            <h2>Marker centres</h2>
+            <dl>
+              <div class="head">
+                <dt>Head speed</dt>
+                <dd id="head"></dd>
+              </div>
+              <div class="grip">
+                <dt>Grip speed</dt>
+                <dd id="grip"></dd>
+              </div>
+              <div>
+                <dt>Separation</dt>
+                <dd id="span"></dd>
+              </div>
+            </dl>
+            <p id="coverage"></p>
+            <p>
+              Speeds use the distance from the previous sample. The orange trace shows head speed
+              over time.
+            </p>
+          </div>
+          <div>
+            <div class="row">
+              <label class="stack"
+                >Window<select id="window">
+                  <option value="30">−30 to +15 ms</option>
+                  <option value="80" selected>−80 to +40 ms</option>
+                  <option value="200">−200 to +100 ms</option>
+                </select></label
+              >
+              <label class="stack"
+                >Strobe<select id="step">
+                  <option value="1">Every sample</option>
+                  <option value="2">Every 2</option>
+                  <option value="4" selected>Every 4</option>
+                  <option value="8">Every 8</option>
+                  <option value="0">Off</option>
+                </select></label
+              >
+            </div>
+            <div class="row">
+              <label><input type="checkbox" id="ribbon" checked />Show ribbon</label>
+              <label><input type="checkbox" id="trail" checked />Paths</label>
+              <label><input type="checkbox" id="past" />Past only</label>
+            </div>
+            <label class="stack"
+              >Orbit<input id="yaw" type="range" min="-180" max="180" value="157"
+            /></label>
+            <label class="stack"
+              >Elevation<input id="pitch" type="range" min="-85" max="90" value="24"
+            /></label>
+            <button id="save">Save still</button>
+          </div>
+        </aside>
+      </div>
+      <details open>
+        <summary>What the paths measure</summary>
+        <p>
+          Each point is the mean of three markers. The connecting line and ribbon show the space
+          between the two groups. They cannot establish face orientation, shaft bend, ball contact
+          or sweet spot speed. Zero is the estimated impact sample. Strobe spacing counts samples
+          from zero. The white line marks the selection.
+        </p>
+        <p>
+          Front faces the golfer across the line between the outer ankles at address. End looks
+          along that line from the golfer’s right with the toes to the right. Top looks down with
+          the golfer’s right on the right and the toes up the page. The camera uses an orthographic projection with a fixed scale while playing. Each
+          trial fits its own window. Missing markers or long intervals break the trail. The speed
+          graph uses elapsed time. The slider steps by sample.
+        </p>
+      </details>
+    </main>
+    <script>
+      'use strict';
+      const $ = (id) => document.getElementById(id);
+      const trials = JSON.parse(document.body.dataset.trials);
+      const palette = getComputedStyle(document.documentElement);
+      const tone = (k) => palette.getPropertyValue('--' + k).trim();
+      const head = tone('head'),
+        grip = tone('grip'),
+        ink = tone('ink'),
+        faint = tone('muted');
+      const buttons = ['front', 'end', 'top'];
+      let trial,
+        rows,
+        at,
+        playing = 0,
+        lastTime,
+        playTime,
+        drag;
+      const ms = (t) => (t > 0.0001 ? '+' : '') + t.toFixed(1) + ' ms';
+      const moving = () => ($('past').checked ? rows.filter((s) => s.index <= at) : rows);
+      const linked = (a, b) => b.time_ms - a.time_ms <= trial.gap_ms + 1e-8;
+      function canvas(id) {
+        const node = $(id);
+        const w = node.clientWidth,
+          h = node.clientHeight;
+        const density = Math.min(3, Math.max(2, devicePixelRatio));
+        if (node.width !== Math.round(w * density) || node.height !== Math.round(h * density)) {
+          node.width = Math.round(w * density);
+          node.height = Math.round(h * density);
+        }
+        const ctx = node.getContext('2d');
+        ctx.setTransform(node.width / w, 0, 0, node.height / h, 0, 0);
+        ctx.fillStyle = tone('paper');
+        ctx.fillRect(0, 0, w, h);
+        return { ctx, w, h };
+      }
+      function stroke(ctx, a, b, color, width, opacity = 1) {
+        if (!a || !b) return;
+        ctx.globalAlpha = opacity;
+        ctx.lineWidth = width;
+        ctx.strokeStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(...a);
+        ctx.lineTo(...b);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      function disc(ctx, point, r, color) {
+        if (!point) return;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(...point, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      function text(ctx, s, x, y, size, color, max) {
+        ctx.font = '600 ' + size + 'px system-ui';
+        ctx.fillStyle = color;
+        ctx.fillText(s, x, y, max);
+      }
+      function projection(w, h) {
+        const yaw = (+$('yaw').value * Math.PI) / 180,
+          el = (+$('pitch').value * Math.PI) / 180;
+        function project([x, y, z]) {
+          const along = x * Math.cos(yaw) + y * Math.sin(yaw);
+          const toward = y * Math.cos(yaw) - x * Math.sin(yaw);
+          // Screen y runs down, so a raised camera puts the far side higher on the page.
+          return [along, -toward * Math.sin(el) - z * Math.cos(el)];
+        }
+        const pts = rows
+          .flatMap((r) => [r.head, r.grip])
+          .filter(Boolean)
+          .map(project);
+        let xmin = Infinity,
+          xmax = -Infinity,
+          ymin = Infinity,
+          ymax = -Infinity;
+        for (const [x, y] of pts) {
+          xmin = Math.min(xmin, x);
+          xmax = Math.max(xmax, x);
+          ymin = Math.min(ymin, y);
+          ymax = Math.max(ymax, y);
+        }
+        if (!pts.length) xmin = xmax = ymin = ymax = 0;
+        const scale = Math.max(
+          0.0001,
+          Math.min((w - 42) / Math.max(0.4, xmax - xmin), (h - 132) / Math.max(0.4, ymax - ymin)),
+        );
+        const map = (p) => {
+          if (!p) return null;
+          const [x, y] = project(p);
+          return [
+            w / 2 + (x - (xmin + xmax) / 2) * scale,
+            h / 2 + 5 + (y - (ymin + ymax) / 2) * scale,
+          ];
+        };
+        return { map, scale, project };
+      }
+      function traces(ctx, map) {
+        const sequence = moving(),
+          ribbon = $('ribbon').checked,
+          path = $('trail').checked;
+        for (let j = 1; j < sequence.length; j++) {
+          const a = sequence[j - 1],
+            b = sequence[j];
+          if (!linked(a, b)) continue;
+          const g = map(a.grip),
+            p = map(a.head),
+            u = map(b.head),
+            v = map(b.grip);
+          if (ribbon && g && p && u && v) {
+            const wash = ctx.createLinearGradient(...g, ...p);
+            wash.addColorStop(0, grip);
+            wash.addColorStop(1, head);
+            ctx.beginPath();
+            ctx.moveTo(...g);
+            ctx.lineTo(...p);
+            ctx.lineTo(...u);
+            ctx.lineTo(...v);
+            ctx.closePath();
+            ctx.fillStyle = wash;
+            ctx.globalAlpha = b.index <= at ? 0.2 : 0.09;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
+          if (path) {
+            stroke(ctx, g, v, grip, 2, b.index <= at ? 0.95 : 0.5);
+            stroke(ctx, p, u, head, 2, b.index <= at ? 0.95 : 0.5);
+          }
+        }
+        const stride = +$('step').value;
+        for (const s of sequence) {
+          if (!stride || (s.index - trial.impact_index) % stride !== 0 || s.index === at) continue;
+          const g = map(s.grip),
+            p = map(s.head);
+          stroke(ctx, p, g, faint, 1.2, s.index < at ? 0.58 : 0.32);
+          disc(ctx, g, 2.4, grip);
+          disc(ctx, p, 2.4, head);
+        }
+      }
+      function pose(ctx, map, s) {
+        const p = map(s.head),
+          g = map(s.grip);
+        ctx.lineCap = 'round';
+        stroke(ctx, p, g, tone('paper'), 7);
+        stroke(ctx, p, g, ink, 3.5);
+        for (const [site, color] of [
+          [p, head],
+          [g, grip],
+        ]) {
+          disc(ctx, site, 9, tone('paper'));
+          disc(ctx, site, 7, color);
+          disc(ctx, site, 2.5, tone('paper'));
+        }
+      }
+      function draw() {
+        const { ctx, w, h } = canvas('club'),
+          s = trial.samples[at];
+        const { map, scale } = projection(w, h);
+        const step = [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10].find((v) => v * scale >= 34) || 10;
+        const d = step * scale;
+        if (d >= 8) {
+          for (let x = (w / 2) % d; x < w; x += d)
+            stroke(ctx, [x, 52], [x, h - 42], faint, 0.6, 0.12);
+          for (let y = 52; y < h - 42; y += d) stroke(ctx, [0, y], [w, y], faint, 0.6, 0.12);
+        }
+        traces(ctx, map);
+        pose(ctx, map, s);
+        text(ctx, trial.name, 14, 21, 13, ink, w - 30);
+        text(ctx, ms(s.time_ms) + ' from estimated impact', 14, 40, 11, faint, w - 24);
+        text(ctx, '● Head', 14, h - 17, 12, head, 57);
+        text(ctx, '● Grip', 78, h - 17, 12, grip, 57);
+        stroke(ctx, [w - 14 - d, h - 19], [w - 14, h - 19], faint, 2);
+        text(ctx, step * 100 + ' cm', w - 15 - d, h - 26, 10, faint, d + 8);
+        if (!s.head || !s.grip) {
+          const note =
+            !s.head && !s.grip ? 'Both missing' : !s.head ? 'Head missing' : 'Grip missing';
+          ctx.fillStyle = tone('panel');
+          ctx.fillRect(8, 54, 115, 24);
+          text(ctx, note, 14, 71, 13, ink, 100);
+        }
+      }
+      function graph() {
+        const { ctx, w, h } = canvas('rail'),
+          s = trial.samples[at];
+        const start = rows[0].time_ms,
+          span = rows[rows.length - 1].time_ms - start;
+        const x = (t) => 5 + (w - 10) * (span ? (t - start) / span : 0.5);
+        const max = rows.reduce((m, r) => Math.max(m, r.head_mps || 0), 0.01);
+        const p = (r) => [x(r.time_ms), h - 4 - ((h - 9) * r.head_mps) / max];
+        for (let j = 0; j < rows.length; j++) {
+          const r = rows[j];
+          if (r.head_mps === null) continue;
+          disc(ctx, p(r), 1.3, head);
+          if (j && rows[j - 1].head_mps !== null && linked(rows[j - 1], r))
+            stroke(ctx, p(rows[j - 1]), p(r), head, 1.8);
+        }
+        ctx.setLineDash([3, 3]);
+        stroke(ctx, [x(0), 0], [x(0), h], faint, 1);
+        ctx.setLineDash([]);
+        stroke(ctx, [x(s.time_ms), 0], [x(s.time_ms), h], ink, 1.6);
+        if (s.head_mps !== null) disc(ctx, p(s), 4, ink);
+      }
+      function render() {
+        const s = trial.samples[at],
+          first = rows[0],
+          last = rows[rows.length - 1];
+        $('cursor').value = at;
+        $('cursor').setAttribute('aria-valuetext', ms(s.time_ms));
+        $('prev').disabled = at === first.index;
+        $('next').disabled = at === last.index;
+        $('play').disabled = rows.length < 2;
+        $('time').textContent = ms(s.time_ms);
+        $('index').textContent =
+          'Sample ' + s.index + ' · ' + ms(first.time_ms) + ' to ' + ms(last.time_ms);
+        $('coverage').textContent =
+          [!s.head ? 'Head missing' : '', !s.grip ? 'Grip missing' : '']
+            .filter(Boolean)
+            .join(' · ') || 'Both groups visible';
+        const measure = (v, k, unit) => (v === null ? '—' : (v * k).toFixed(1) + ' ' + unit);
+        $('span').textContent = measure(s.span_m, 100, 'cm');
+        $('head').textContent = measure(s.head_mps, 1, 'm/s');
+        $('grip').textContent = measure(s.grip_mps, 1, 'm/s');
+        draw();
+        graph();
+      }
+      function pause() {
+        cancelAnimationFrame(playing);
+        playing = 0;
+        $('play').textContent = 'Play';
+      }
+      function seek(i) {
+        pause();
+        at = Math.max(rows[0].index, Math.min(rows[rows.length - 1].index, i));
+        render();
+      }
+      function refresh() {
+        trial = trials[+$('trial').value];
+        const length = +$('window').value;
+        rows = trial.samples.filter(
+          (s) => s.time_ms >= -length - 1e-8 && s.time_ms <= length / 2 + 1e-8,
+        );
+        $('cursor').min = rows[0].index;
+        $('cursor').max = rows[rows.length - 1].index;
+        seek(trial.impact_index);
+      }
+      function advance(now) {
+        const start = rows[0].time_ms,
+          end = rows[rows.length - 1].time_ms;
+        playTime += (now - lastTime) * +$('speed').value;
+        lastTime = now;
+        if (playTime > end) playTime = start + ((playTime - start) % (end - start));
+        let i = rows[0].index;
+        for (const s of rows) {
+          if (s.time_ms - playTime > playTime - trial.samples[i].time_ms) break;
+          i = s.index;
+        }
+        if (i !== at) {
+          at = i;
+          render();
+        }
+        playing = requestAnimationFrame(advance);
+      }
+      $('play').onclick = () => {
+        if (playing) {
+          pause();
+          return;
+        }
+        lastTime = performance.now();
+        playTime = trial.samples[at].time_ms;
+        $('play').textContent = 'Pause';
+        playing = requestAnimationFrame(advance);
+      };
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) pause();
+      });
+      for (const [i, t] of trials.entries()) $('trial').add(new Option(t.name, i));
+      $('trial').onchange = refresh;
+      $('window').onchange = refresh;
+      $('prev').onclick = () => seek(at - 1);
+      $('next').onclick = () => seek(at + 1);
+      $('zero').onclick = () => seek(trial.impact_index);
+      $('cursor').oninput = (e) => seek(+e.target.value);
+      for (const key of ['ribbon', 'step', 'trail', 'past']) $(key).onchange = draw;
+      function orbit(az, el) {
+        $('yaw').value = az;
+        $('pitch').value = el;
+        for (const key of buttons)
+          $(key).setAttribute(
+            'aria-pressed',
+            String(key === 'top' ? el === 90 : el === 0 && az === (key === 'front' ? 180 : 90)),
+          );
+        draw();
+      }
+      $('front').onclick = () => orbit(180, 0);
+      $('end').onclick = () => orbit(90, 0);
+      $('top').onclick = () => orbit(0, 90);
+      $('yaw').oninput = $('pitch').oninput = () => orbit(+$('yaw').value, +$('pitch').value);
+      $('club').onpointerdown = (e) => {
+        if (!e.isPrimary || e.button !== 0) return;
+        e.target.setPointerCapture(e.pointerId);
+        drag = { x: e.clientX, y: e.clientY, az: +$('yaw').value, el: +$('pitch').value };
+      };
+      $('club').onpointermove = (e) => {
+        if (!drag || !e.target.hasPointerCapture(e.pointerId)) return;
+        const az = drag.az - (e.clientX - drag.x) * 0.6;
+        orbit(
+          az - 360 * Math.floor((az + 180) / 360),
+          Math.min(90, Math.max(-85, drag.el + (e.clientY - drag.y) * 0.5)),
+        );
+      };
+      $('club').onlostpointercapture = () => {
+        drag = null;
+      };
+      $('save').onclick = () => {
+        pause();
+        $('club').toBlob((blob) => {
+          if (!blob) return;
+          const a = document.createElement('a');
+          a.download = 'club-delivery.png';
+          a.href = URL.createObjectURL(blob);
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        });
+      };
+      refresh();
+      new ResizeObserver(() => {
+        draw();
+        graph();
+      }).observe($('club'));
+    </script>
+  </body>
+</html>

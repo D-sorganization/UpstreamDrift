@@ -25,6 +25,7 @@ vi.mock('@react-three/drei', () => ({
   ),
 }));
 
+import { OrbitReady } from '@/components/viewers/camera/viewpoint';
 import { MocapSkeleton3D } from './MocapSkeleton3D';
 import type { MocapJoint } from './MocapSkeleton3D';
 
@@ -52,6 +53,17 @@ describe('MocapSkeleton3D', () => {
     expect(screen.getByTestId('canvas-mock')).toBeInTheDocument();
     expect(screen.getByTestId('orbit-controls-mock')).toBeInTheDocument();
     expect(screen.getByTestId('grid-mock')).toBeInTheDocument();
+  });
+
+  it('uses demand rendering for replay and preserves live capture defaults', () => {
+    const { rerender } = render(<MocapSkeleton3D joints={SAMPLE_JOINTS} />);
+    expect(screen.getByTestId('canvas-mock')).toHaveAttribute('frameloop', 'always');
+    rerender(
+      <OrbitReady value={vi.fn()}>
+        <MocapSkeleton3D joints={SAMPLE_JOINTS} />
+      </OrbitReady>,
+    );
+    expect(screen.getByTestId('canvas-mock')).toHaveAttribute('frameloop', 'demand');
   });
 
   it('renders one sphere mesh per joint', () => {
@@ -99,4 +111,10 @@ describe('MocapSkeleton3D', () => {
     expect(container.querySelectorAll('mesh')).toHaveLength(2);
     expect(screen.getAllByTestId('bone-line-mock')).toHaveLength(1);
   });
+});
+
+it('keeps zero-confidence placeholders and their edges out of the orbit view', () => {
+  const {container} = render(<MocapSkeleton3D joints={SAMPLE_JOINTS.map(j=>j.name==='spine'? {...j,confidence:0}:j)}/>);
+  expect(container.querySelectorAll('mesh')).toHaveLength(3);
+  expect(screen.queryByTestId('bone-line-mock')).toBeNull();
 });
