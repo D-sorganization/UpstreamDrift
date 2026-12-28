@@ -118,6 +118,13 @@ class VideoPosePipeline:
             logger.error(f"Failed to load estimator: {e}")
             raise
 
+    def close(self) -> None:
+        """Release a pipeline-owned detector, including its native resources."""
+        estimator, self.estimator = self.estimator, None
+        close = getattr(estimator, "close", None)
+        if callable(close):
+            close()
+
     def process_video(
         self, video_path: Path, output_dir: Path | None = None
     ) -> VideoProcessingResult:
@@ -140,11 +147,13 @@ class VideoPosePipeline:
 
         # Get video info
         cap = cv2.VideoCapture(str(video_path))
-        if not cap.isOpened():
-            raise FileNotFoundError(f"Could not open video: {video_path}")
+        try:
+            if not cap.isOpened():
+                raise FileNotFoundError(f"Could not open video: {video_path}")
 
-        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        cap.release()
+            total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        finally:
+            cap.release()
 
         # Process frames
         pose_results = []
@@ -314,41 +323,43 @@ class VideoPosePipeline:
             raise ValueError("video_path must be provided")
         results = []
         cap = cv2.VideoCapture(str(video_path))
-        fps = cap.get(cv2.CAP_PROP_FPS)
+        try:
+            fps = cap.get(cv2.CAP_PROP_FPS)
 
-        frame_idx = 0
-        processed_count = 0
+            frame_idx = 0
+            processed_count = 0
 
-        while frame_idx < max_frames:
-            ret, frame = cap.read()
-            if not ret:
-                break
-
-            # Skip frames if configured
-            if frame_idx % (self.config.skip_frames + 1) != 0:
-                frame_idx += 1
-                continue
-
-            # Process frame
-            try:
-                if self.estimator is not None:
-                    result = self.estimator.estimate_from_image(frame)
-                    result.timestamp = frame_idx / fps
-                    results.append(result)
-                    processed_count += 1
-
-                    if processed_count % 100 == 0:
-                        logger.info(f"Processed {processed_count} frames")
-                else:
-                    logger.error("Estimator not initialized")
+            while frame_idx < max_frames:
+                ret, frame = cap.read()
+                if not ret:
                     break
 
-            except (RuntimeError, ValueError, OSError) as e:
-                logger.warning(f"Failed to process frame {frame_idx}: {e}")
+                # Skip frames if configured
+                if frame_idx % (self.config.skip_frames + 1) != 0:
+                    frame_idx += 1
+                    continue
 
-            frame_idx += 1
+                # Process frame
+                try:
+                    if self.estimator is not None:
+                        result = self.estimator.estimate_from_image(frame)
+                        result.timestamp = frame_idx / fps
+                        results.append(result)
+                        processed_count += 1
 
-        cap.release()
+                        if processed_count % 100 == 0:
+                            logger.info(f"Processed {processed_count} frames")
+                    else:
+                        logger.error("Estimator not initialized")
+                        break
+
+                except (RuntimeError, ValueError, OSError) as e:
+                    logger.warning(f"Failed to process frame {frame_idx}: {e}")
+
+                frame_idx += 1
+
+        finally:
+            cap.release()
         return results
 
     def _filter_by_quality(

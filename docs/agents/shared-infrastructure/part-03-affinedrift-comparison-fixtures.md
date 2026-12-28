@@ -1,26 +1,61 @@
 # Shared Infrastructure Directory (Part 3/3)
 
+## Swing Lesson PDF
+
+`src/shared/python/reporting/swing_report/lesson_pdf.py` (#17693) prints selected
+plot pages for the desktop dialog and CLI via `ReportViewModel.export_handout`.
+The [handout guide](../../motion_capture/swing_lesson_pdf.md) describes
+eligibility and the difference between this file and a technical package.
+
 Part of the [Shared Infrastructure Directory](../shared-infrastructure.md) index.
 
 ## AffineDrift Comparison Fixtures
 
 `src/shared/python/affine_drift/` (#15800) owns the public AffineDrift replay data. `fixture_exporter.export_affinedrift_fixture` publishes two impact-aligned runs as the allowlisted `affinedrift-compare/v1` fixture (<300 KB, no simulation archive references) and `validate_affinedrift_fixture` gates it. `viewer_fixture.to_viewer_fixture` derives the `affinedrift_compare.v1` data the React `AffineDriftCompareViewer` reads from a validated export, so every time, angle, joint and event it draws is an exported value; labels and the trunk-angle channel come from `viewer_fixture_settings.json`. `validate_viewer_fixture` refuses everything the viewer's TypeScript parser throws on, and `write_viewer_fixture` writes the converted file under the same ceiling. Checks raise `FixtureSchemaError` (a `ValueError`) and survive `python -O`. Do not hand-author viewer fixtures or add a second converter.
 
+## Paired Turn Comparisons
+
+`src/shared/python/swing_comparison/separation_report.py` (#17589) compares
+upper-trunk and shoulder-girdle separation at the same event using existing
+`TurnMetrics`. Use `separation_plot.separation_pages` for paginated figures.
+See [Comparing Trunk and Shoulder Separation](../../motion_capture/separation_report.md)
+for the Python API, matching rules and interpretation.
+
 ## Support Polygon Geometry
 
 `src/shared/python/humanoid_character_builder/core/support_polygon.py` (#16997) owns the one finite XY coordinate contract (`require_xy`) shared by direct `SupportPolygon` construction, the footprint hull factory (`SupportPolygon.from_points`) and query points, plus the named `SupportState` (`SUPPORTING`, `DEGENERATE`, `NO_VERIFIED_HULL`) and the signed-margin queries. Construction is the hull builder: both entry paths store only the ordered convex hull, so an unordered set cannot masquerade as a polygon. A hull Qhull rejects splits by what the fallback can measure: when the SVD rank probe answers that the set is flat — second singular value at or below `_COLLINEAR_RANK_RTOL` (1e-12) times the first, on coordinate-scaled points — the canonical sorted flat list is kept and the state is `DEGENERATE`, a numerical rank decision under a named tolerance rather than a proof of exact collinearity; otherwise the result is an empty unsupported polygon carrying a typed `HullFailure` (`qhull_rejected`, `invalid_points`, or `rank_probe_failed` when the probe itself cannot run) rather than anonymous `[]` or an escaping `LinAlgError`. `contains` is exactly `distance_to_edge(point) >= 0.0` (the boundary is closed), and an outside margin is the explicit `-1.0` sentinel rather than an implied precision. The finiteness, containment and distance rules come from `model_generation.core._support_geometry`; do not add a second copy. `humanoid_character_builder.core.model` re-exports `SupportPolygon` for existing importers.
+
+## Downswing Coordination
+
+`src/shared/python/motion_matching/turn_replay.py` (#17596) owns the local `downswing-turns/1` projection. Reuse `capture_turn_inputs` for native-world events and `marker_turn_lines` with zero body gap filling. The Motion Capture viewer checks this projection in `ui/src/components/analysis/coordination/trajectory.ts`. See `docs/motion_capture/downswing_turns.md` for example regeneration and clock conventions.
 
 ## CI Runner Routing Evaluator
 
 `scripts/ci/runner_routing.py` resolves a workflow job's `runs-on` value to the concrete runner label GitHub would pick, for the expression subset the CI routing uses (`!`, `&&`, `||`, `==`, `!=`, string literals, `github.event.repository.private`, `vars.CI_RUNNER_MODE`). Tests assert on the resolved label instead of on the expression text, so a green assertion states which runner a job actually gets; anything outside that subset raises `ExpressionError` rather than passing vacuously. The closed sets of opt-in-hosted, sensitive-local, owner-pinned and vendored jobs are named in `tests/ci/test_fleet_runner_routing_offload.py`. Hosted execution is an explicit `vars.CI_RUNNER_MODE == 'hosted'` opt-in; publication, incident-reporting, credentialed and owner-pinned jobs stay on the local fleet lane.
 
+## Speed Peak Sensitivity
+
+`src/shared/python/biomechanics/peak_sensitivity.py` (#17580) compares raw and time-averaged speed maxima on a fixed event clock. `peak_sensitivity_plot.plot_peak_sensitivity` draws the figure. See [peak timing](../../motion_capture/peak_sensitivity.md) for the measurement contract and export example.
+
 ## Closed-Form Weld Reference
 
 `src/shared/python/simulation_backends/analytic_weld_reference.py` (`TiltedClubOnHub`) is the independently derived Newton-Euler reference for the ZTCF/ZVCF hand-on-club split (#15685). Test-only software reference, not a golfer or club model.
 
+## Swing Repeatability
+
+`src/shared/python/biomechanics/swing_band.py` (#17571) computes event-relative scalar quartiles for a set of `GolfMetrics` recordings, with sample counts and timing discrepancies. Reuse `swing_band_plot.band_html` for the standalone report. See [measurement assumptions](../../motion_capture/swing_repeatability.md).
+
 ## Tool Contract
 
 `src/shared/python/tool_contract/` (#17271) is the one Qt-free, versioned description of a tool that schema-driven tool pages render: inputs as JSON Schema, `UiHints` (groups and field controls) and `ResultHint` viewers. Inconsistent contracts raise `ValueError` naming the tool or field. `ordered_fields` gives the render order, with inputs that have no hint last; `validate_against_manifest` rejects a `tool_id` that is not a launcher tile. `ToolContractRegistry` (#17282) holds the served contracts and refuses duplicate ids and ids that are not a launcher tile (from `launcher_manifest.json` or `models.yaml`); a tool's own contract lives in its package (`src/tools/<tool>/tool_contract.py`), or beside the API route whose request models it derives from (`src/api/routes/cross_engine_tool_contract.py`, #17330), and `src/api/routes/tool_contracts.py` registers and serves them read-only. `validate_inputs` (`inputs.py`, #17328) checks input values against a contract without running anything: it fills in defaults, returns the inputs in render order, and raises `InvalidToolInputsError` with every error keyed by field; `input_digest` is the SHA-256 that identifies the result. `POST /tool-contracts/{tool_id}/validate` serves both. `schemas/tool-contract-v1.json` is generated and byte-checked; regenerate it with `python3 -c "from src.shared.python.tool_contract import render_tool_contract_schema as r; print(r(), end='')" > schemas/tool-contract-v1.json`.
+
+## Angular Travel Timing
+
+`src/shared/python/biomechanics/rotation_timing.py` (#17604) integrates a
+`GolfMetrics` angular speed channel on its native clock. Use `rotation_timing`
+for central travel intervals, `timing_csv` for export and
+`rotation_timing_report.timing_html` for selectable offline reports.
+See [Rotation Timing](../../motion_capture/rotation_timing.md).
 
 ## Impact-Aligned Coaching Sheet
 
@@ -29,3 +64,17 @@ HTML document from the existing `ComparisonReport`. Use `report.to_html()`
 or the package function `comparison_to_html`. The sheet uses each swing's
 estimated impact time and suppresses comparisons across different thorax
 proxies. See the [usage and timing conventions](../../motion_capture/coach_report.md).
+
+## Optical Club Studies
+
+Use `src/shared/python/motion_matching/cluster_observations.py` to validate the
+clock and marker triangles and fit both clusters to their first shared
+observation with the existing pose solver. Each cluster keeps its own missing
+observations.
+
+Related studies in the same package are tracked separately. The relative
+motion study (#17655, `cluster_motion.py`) measures offsets in the moving
+grip frame and reports both fit errors. The component study (#17660,
+`club_rotation.py`) projects centered angular velocities onto the line
+between the two centroids. Its offline report uses `club_rotation_report.py`
+and `club_rotation_view.html` for pinning, CSV and print.

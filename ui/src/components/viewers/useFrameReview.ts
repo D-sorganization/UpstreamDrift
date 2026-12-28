@@ -7,7 +7,7 @@ function initial(data: KinematicsDocument) {
     data, start: 0, end: data.frames.length - 1,
     position: 0, playFrom: undefined as Origin | undefined,
     direction: DIRECTIONS[0] as Direction, returning: false,
-    speed: 1, smooth: false, repeat: false,
+    speed: 1, smooth: false, arcs: false, repeat: false,
   };
 }
 
@@ -50,7 +50,7 @@ export function useFrameReview(data: KinematicsDocument, reduced: boolean) {
     if (next.data !== data || !Number.isInteger(index) || index < 0 || index > last) return;
     seek(index, { start: Math.min(start, index), end: Math.max(end, index) });
   }
-  const adjust = (change: Partial<Pick<typeof state, "direction" | "speed" | "smooth" | "repeat">>) => {
+  const adjust = (change: Partial<Pick<typeof state, "direction" | "speed" | "smooth" | "repeat" | "arcs">>) => {
     const back = change.direction === undefined && returning;
     const origin = { from: frame, returning: back };
     setState({ ...state, ...change, position: frame, returning: back, playFrom: playing ? origin : undefined });
@@ -69,6 +69,7 @@ export function useFrameReview(data: KinematicsDocument, reduced: boolean) {
     setState({ ...state, position: from, returning: origin.returning, playFrom: origin });
   }
 
-  return { start, end, last, direction, speed, repeat, smooth, frame, position, playing,
+  const linked = data.joints.some(({ parent }) => parent !== null);
+  return { start, end, last, direction, speed, repeat, smooth, arcs: state.arcs, linked, frame, position, playing,
     press, step, seek, setView, adjust };
 }
