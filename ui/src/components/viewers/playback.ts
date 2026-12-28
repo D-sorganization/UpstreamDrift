@@ -39,7 +39,8 @@ export function replayPosition(
   if (direction === "Out and Back") {
     const period = 2 * span;
     const distance = from - start;
-    const phase = (returning && distance ? period - distance : distance) + elapsed;
+    // A control change can snap the final return interval to the start.
+    const phase = (returning ? period - distance : distance) + elapsed;
     const tick = repeat ? phase % period : Math.min(phase, period);
     return {
       position: start + (tick > span ? period - tick : tick),

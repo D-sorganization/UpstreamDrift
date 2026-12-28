@@ -252,6 +252,45 @@ it("preserves the return direction across a pause and speed change", async () =>
   expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
 });
 
+it.each([
+  { start: 1, elapsed: 350, edit: "speed" },
+  { start: 2, elapsed: 130, edit: "speed" },
+  { start: 2, elapsed: 130, edit: "smoothing" },
+])("finishes the return to frame $start after changing $edit", async ({ start, elapsed, edit }) => {
+  await show();
+  if (start !== 1) {
+    slide(start);
+    press("Set Start");
+  }
+  chooseDirection("Out and Back");
+  toggle("Smooth Motion");
+  press("Play");
+  act(() => vi.advanceTimersByTime(elapsed));
+  expect(screen.getByText(/Interpolated Scene/)).toBeVisible();
+  expect(slider()).toHaveValue(String(start - 1));
+  if (edit === "speed") {
+    fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "0.5" } });
+  } else {
+    toggle("Smooth Motion");
+  }
+  expectFrame(start, 80);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+});
+
+it("starts a fresh pass after pausing on the first recorded sample", async () => {
+  await show();
+  chooseDirection("Out and Back");
+  toggle("Smooth Motion");
+  press("Play");
+  act(() => vi.advanceTimersByTime(350));
+  press("Pause");
+  expectFrame(1);
+  press("Play");
+  act(() => vi.advanceTimersByTime(120));
+  press("Pause");
+  expectFrame(2);
+});
+
 it("keeps reduced motion on manual steps", async () => {
   matchMedia("prefers-reduced-motion: reduce");
   await show();

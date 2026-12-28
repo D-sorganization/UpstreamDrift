@@ -65,7 +65,8 @@ export function useFrameReview(data: KinematicsDocument, reduced: boolean) {
     let from = frame;
     if (direction === "Forward" && frame === end) from = start;
     if (direction === "Reverse" && frame === start) from = end;
-    setState({ ...state, position: from, playFrom: { from, returning } });
+    const origin = { from, returning: returning && from !== start };
+    setState({ ...state, position: from, returning: origin.returning, playFrom: origin });
   }
 
   return { start, end, last, direction, speed, repeat, smooth, frame, position, playing,
