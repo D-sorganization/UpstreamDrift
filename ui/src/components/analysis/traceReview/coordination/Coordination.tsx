@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Select } from '@/components/ui/Select';
 import { sample, stepTime, type Clip } from '../traceSamples';
-import { fmt, INK, suffix, time } from '../traceDisplay';
-import { buildChart, pairRows, position } from './model';
+import { fmt, suffix } from '../traceDisplay';
+import { buildChart, pairRows, position, time, type Pair, type Pairing } from './model';
 import { Diagram } from './Diagram';
 
 export interface Comparison {
@@ -12,16 +12,35 @@ export interface Comparison {
   event: string;
   channels: string[];
   channel: string;
+  pairing: Pairing;
+  setPairing: (next: Pairing) => void;
 }
-type Props = Comparison & { span: number; cursor: number; seek: (ms: number) => void };
-const MAX_ROWS = 12000;
 
-function Panel({ a, b, event, channel, channels, span, cursor, seek }: Props) {
-  const options = channels.filter((key) => key !== channel);
-  const [second, setSecond] = useState(options[0]);
-  const [direction, setDirection] = useState(true);
-  const [equal, setEqual] = useState(true);
-  const [step, setStep] = useState(20);
+type Props = Comparison & {
+  colors: string[];
+  span: number;
+  cursor: number;
+  seek: (ms: number) => void;
+};
+const MAX_ROWS = 12000;
+const AT_END = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50';
+
+function Panel({
+  a,
+  b,
+  event,
+  channel,
+  options,
+  second,
+  colors,
+  span,
+  cursor,
+  seek,
+  pairing,
+  setPairing,
+}: Props & { options: string[]; second: string }) {
+  const { direction, equal, step } = pairing;
+  const change = (patch: Partial<Pairing>) => setPairing({ ...pairing, ...patch });
   const x = a.channels.get(channel)!;
   const y = a.channels.get(second)!;
   const same = x.unit === y.unit;
@@ -34,7 +53,7 @@ function Panel({ a, b, event, channel, channels, span, cursor, seek }: Props) {
     () => (dense ? null : buildChart(rows, step, same && equal)),
     [dense, rows, step, same, equal],
   );
-  const current = rows.map((line) => sample(line, cursor));
+  const current = rows.map((line) => sample(line, cursor) as Pair | null);
   const dots = current.map((p) =>
     !p || !chart || p.value === null || p.other === null
       ? null
@@ -55,7 +74,7 @@ function Panel({ a, b, event, channel, channels, span, cursor, seek }: Props) {
           <Select
             aria-label="Vertical Channel"
             value={second}
-            onChange={(e) => setSecond(e.target.value)}
+            onChange={(e) => change({ second: e.target.value })}
           >
             {options.map((key) => (
               <option key={key} value={key}>
@@ -69,7 +88,7 @@ function Panel({ a, b, event, channel, channels, span, cursor, seek }: Props) {
           <Select
             aria-label="Connect Steps Up To"
             value={step}
-            onChange={(e) => setStep(+e.target.value)}
+            onChange={(e) => change({ step: +e.target.value })}
           >
             {[5, 10, 20, 50, 100].map((ms) => (
               <option key={ms} value={ms}>
@@ -79,12 +98,12 @@ function Panel({ a, b, event, channel, channels, span, cursor, seek }: Props) {
           </Select>
         </label>
         <label className="flex min-h-11 items-center gap-2">
-          <input type="checkbox" checked={direction} onChange={() => setDirection(!direction)} />
+          <input type="checkbox" checked={direction} onChange={() => change({ direction: !direction })} />
           Show Direction
         </label>
         {same && (
           <label className="flex min-h-11 items-center gap-2">
-            <input type="checkbox" checked={equal} onChange={() => setEqual(!equal)} />
+            <input type="checkbox" checked={equal} onChange={() => change({ equal: !equal })} />
             Equal Axis Scales
           </label>
         )}
@@ -106,6 +125,7 @@ function Panel({ a, b, event, channel, channels, span, cursor, seek }: Props) {
               chart={chart}
               direction={direction}
               dots={dots}
+              colors={colors}
               cursor={cursor}
               seek={seek}
               label={`X: ${horizontal}. Y: ${vertical}. Reference solid, player dashed.`}
@@ -116,7 +136,7 @@ function Panel({ a, b, event, channel, channels, span, cursor, seek }: Props) {
             <p className="font-semibold">From event · {time(cursor)}</p>
             {current.map((p, i) => (
               <div key={i} className="space-y-1 border-t border-[#40576b] pt-2">
-                <div className="font-semibold" style={{ color: INK[i] }}>
+                <div className="font-semibold" style={{ color: colors[i] }}>
                   {i ? 'B' : 'A'} · {p ? `Sample ${p.index + 1} · ${time(p.ms)}` : 'Outside Clip'}
                 </div>
                 {p && (
@@ -132,14 +152,21 @@ function Panel({ a, b, event, channel, channels, span, cursor, seek }: Props) {
               </div>
             ))}
             <div className="flex flex-wrap gap-2">
+              {/* Stay focusable at either end so that the keyboard keeps its place. */}
               <Button
                 variant="secondary"
-                disabled={previous === cursor}
+                className={AT_END}
+                aria-disabled={previous === cursor}
                 onClick={() => seek(previous)}
               >
                 Previous A Sample
               </Button>
-              <Button variant="secondary" disabled={next === cursor} onClick={() => seek(next)}>
+              <Button
+                variant="secondary"
+                className={AT_END}
+                aria-disabled={next === cursor}
+                onClick={() => seek(next)}
+              >
                 Next A Sample
               </Button>
               <Button variant="secondary" onClick={() => seek(0)}>
@@ -158,14 +185,20 @@ function Panel({ a, b, event, channel, channels, span, cursor, seek }: Props) {
 }
 
 export function Coordination(props: Props) {
-  const [open, setOpen] = useState(false);
-  if (props.channels.length < 2) return null;
+  const { pairing, setPairing } = props;
+  const options = props.channels.filter((key) => key !== props.channel);
+  if (!options.length) return null;
+  const second = options.find((key) => key === pairing.second) ?? options[0];
   return (
     <div className="mt-4 border-t border-[#40576b] pt-3">
-      <Button variant="secondary" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Button
+        variant="secondary"
+        aria-expanded={pairing.open}
+        onClick={() => setPairing({ ...pairing, open: !pairing.open })}
+      >
         Plot Two Channels
       </Button>
-      {open && <Panel {...props} />}
+      {pairing.open && <Panel {...props} options={options} second={second} />}
     </div>
   );
 }

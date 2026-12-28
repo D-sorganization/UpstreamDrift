@@ -1,17 +1,22 @@
 import { memo, type MouseEvent } from 'react';
-import { INK, fmt } from '../traceDisplay';
+import { fmt } from '../traceDisplay';
 import { nearest, type Chart } from './model';
 
 interface Props {
   chart: Chart;
   cursor: number;
   seek: (ms: number) => void;
+  colors: string[];
   dots: ({ x: number; y: number } | null)[];
   label: string;
   direction: boolean;
 }
 
-const Paths = memo(function Paths({ chart, direction }: Pick<Props, 'chart' | 'direction'>) {
+const Paths = memo(function Paths({
+  chart,
+  direction,
+  colors,
+}: Pick<Props, 'chart' | 'direction' | 'colors'>) {
   return (
     <>
       {[6, 28, 50, 72, 94].map((d) => (
@@ -21,7 +26,7 @@ const Paths = memo(function Paths({ chart, direction }: Pick<Props, 'chart' | 'd
         </g>
       ))}
       {chart.lines.map(({ path, event, arrows }, i) => (
-        <g key={i} stroke={INK[i]} fill="none">
+        <g key={i} stroke={colors[i]} fill="none">
           <path
             d={path}
             strokeWidth="2.25"
@@ -81,7 +86,7 @@ function Scale({ axis, vertical = false }: { axis: Chart['x']; vertical?: boolea
   );
 }
 
-export function Diagram({ chart, dots, label, cursor, seek, direction }: Props) {
+export function Diagram({ chart, dots, label, cursor, seek, direction, colors }: Props) {
   function pick(event: MouseEvent<SVGSVGElement>) {
     const transform = event.currentTarget.getScreenCTM();
     if (!transform) return;
@@ -99,7 +104,7 @@ export function Diagram({ chart, dots, label, cursor, seek, direction }: Props) 
         className="block aspect-square w-full cursor-crosshair rounded-lg bg-[#0a1522]"
         onClick={pick}
       >
-        <Paths chart={chart} direction={direction} />
+        <Paths chart={chart} direction={direction} colors={colors} />
         {dots.map(
           (p, i) =>
             p &&
@@ -110,7 +115,7 @@ export function Diagram({ chart, dots, label, cursor, seek, direction }: Props) 
                 y={p.y - 1.3}
                 width="2.6"
                 height="2.6"
-                fill={INK[i]}
+                fill={colors[i]}
                 stroke="white"
                 strokeWidth="0.4"
               />
@@ -120,7 +125,7 @@ export function Diagram({ chart, dots, label, cursor, seek, direction }: Props) 
                 cx={p.x}
                 cy={p.y}
                 r="2.1"
-                fill={INK[i]}
+                fill={colors[i]}
                 stroke="white"
                 strokeWidth="0.4"
               />

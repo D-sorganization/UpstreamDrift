@@ -45,3 +45,37 @@ it('offers only compatible second channels', async () => {
   await screen.findByLabelText('Review Time');
   expect(screen.queryByText('Plot Two Channels')).toBeNull();
 });
+
+it('keeps the paired plot open and its choices when the window or event changes', async () => {
+  render(<TraceReview />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', 100);
+  load('Player Clip', 80);
+  fireEvent.click(await screen.findByRole('button', { name: 'Plot Two Channels' }));
+  const choose = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  choose('Connect Steps Up To', '50');
+  choose('Window', '100');
+  choose('Align At', 'finish');
+  expect(screen.getByLabelText('Connect Steps Up To')).toHaveValue('50');
+  choose('Channel', 'left'); // The former vertical channel is now the horizontal one.
+  expect(screen.getByLabelText('Vertical Channel')).toHaveValue('right');
+  expect(screen.getByLabelText('Connect Steps Up To')).toHaveValue('50');
+});
+
+it('keeps keyboard focus on the step buttons at the ends of the clip', async () => {
+  render(<TraceReview />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', 100);
+  load('Player Clip', 80);
+  fireEvent.click(await screen.findByRole('button', { name: 'Plot Two Channels' }));
+  for (const name of ['Previous A Sample', 'Next A Sample']) {
+    const button = screen.getByRole('button', { name });
+    button.focus();
+    for (let i = 0; i < 3; i++) fireEvent.click(button);
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toBeEnabled();
+    expect(button).toHaveFocus();
+  }
+  expect(screen.getByText('Cursor · 10 ms')).toBeVisible();
+});

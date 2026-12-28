@@ -48,12 +48,6 @@ comparison itself.
   from timestamps alone. It accepts 2–100,000 increasing times in seconds.
   Event indices start at zero.
 
-## Verification
-
-Run `npm run test:run -- traceReview BiomechanicsExplorer` from `ui`.
-Compare an export against itself. Shift only the recording start time.
-The difference at the selected event should still be zero.
-
 ## Read Two Channels Together
 
 With two compatible scalar channels, choose **Plot Two Channels** below
@@ -84,3 +78,9 @@ should coincide. Mark one left elbow reading as null in a copy and load
 it in B. At that sample the right elbow reading remains on the time plot.
 The paired plot should show a gap for B while A is unchanged. A loop in
 this plot alone cannot establish which joint drove the motion.
+
+## Verification
+
+Run `npm run test:run -- traceReview BiomechanicsExplorer` from `ui`.
+Compare an export against itself. Shift only the recording start time.
+The difference at the selected event should still be zero.

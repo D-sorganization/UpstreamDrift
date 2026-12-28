@@ -1,6 +1,6 @@
 import { align, compatible, type Clip, type Point } from '../traceSamples';
 
-interface Pair extends Point {
+export interface Pair extends Point {
   index: number;
   other: number | null;
 }
@@ -12,6 +12,12 @@ interface Dot {
 }
 type Axis = { low: number; high: number };
 const CLOCK_EPSILON = 1e-8;
+
+export const time = (n: number) => `${Number(n.toFixed(2))} ms`;
+
+/** Held above the time plot, which starts over when the event, channel or window changes. */
+export const PAIRING = { open: false, second: '', direction: true, equal: true, step: 20 };
+export type Pairing = typeof PAIRING;
 
 /** Pair scalar readings by row within each clip, never by nearest time across axes. */
 export function pairRows(
