@@ -5,12 +5,18 @@
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { prepareArcs } from "./segmentArc";
 import { useFrameReview } from "./useFrameReview";
+import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
 import { scenePoints } from "./playback";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
+import { PosePane } from "./PosePane";
+import { DEFAULT_POSE } from "./poseTrail";
 import type { KinematicsDocument } from "./kinematicsDocument";
+import { CameraPanel } from "./camera/CameraPanel";
+import { OrbitReady, type ReplayOrbit } from "./camera/viewpoint";
 import { fitToScene, parseKinematicsDocument } from "./kinematicsDocument";
 import {
   createLessonFocus,
@@ -51,8 +57,10 @@ type LessonView = View & {
   onToggleGrid: () => void;
 };
 
-function Scene({ data, frame, position, focus, loopStart, onToggleGrid }: LessonView & { position: number }) {
-  const points = scenePoints(data.frames, position);
+function Scene({ data, frame, position, arcs, focus, loopStart, onToggleGrid }: LessonView & { position: number; arcs: boolean }) {
+  const sample = useMemo(() => arcs ? prepareArcs(data) : null, [data, arcs]);
+  const estimate = sample?.(position);
+  const points = estimate?.points ?? scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
   const joints = data.joints.map((joint, index) => ({
     ...joint,
@@ -66,33 +74,45 @@ function Scene({ data, frame, position, focus, loopStart, onToggleGrid }: Lesson
       points: ribbonHistory(data.frames, index, frame, loopStart).map((point) => place(point)),
     };
   });
-  return (
+  const [orbit, setOrbit] = useState<ReplayOrbit | null>(null);
+  const scene = (
     <div
       role="img"
       aria-label={position === frame
         ? `3D Skeleton: Frame ${frame + 1} of ${data.frames.length}`
         : `3D Skeleton: Between Frames ${frame + 1} and ${frame + 2}`}
-      className="relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:col-span-2 md:h-96"
+      className="relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:h-96"
     >
       {/* The scene's camera looks at the floor: crop the empty part below it. */}
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
-          <MocapSkeleton3D
-            joints={joints}
-            showGrid={focus.showGrid}
-            focusedMarkers={[focus.startMarker, focus.endMarker]}
-            extraLinks={focus.extraLinks}
-            trails={trails}
-          />
+          <OrbitReady value={setOrbit}>
+            <MocapSkeleton3D
+              joints={joints}
+              showGrid={focus.showGrid}
+              focusedMarkers={[focus.startMarker, focus.endMarker]}
+              extraLinks={focus.extraLinks}
+              trails={trails}
+            />
+          </OrbitReady>
         </Suspense>
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
+        {arcs && frame !== position && (estimate?.fallback
+          ? ` · Linear Fallback on ${estimate.fallback} ${estimate.fallback === 1 ? "Link" : "Links"}`
+          : " · Segment Arcs")}
       </span>
       <label className="absolute bottom-3 left-3 flex min-h-11 items-center gap-2 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         <input type="checkbox" checked={focus.showGrid} onChange={onToggleGrid} />
         Show Grid
       </label>
+    </div>
+  );
+  return (
+    <div className="min-w-0 md:col-span-2">
+      {scene}
+      {orbit && <CameraPanel orbit={orbit} clip={data} />}
     </div>
   );
 }
@@ -207,6 +227,11 @@ function ReviewControls({ review, reduced, rate }: {
             <input type="checkbox" checked={smooth} onChange={() => adjust({ smooth: !smooth })} />
             Smooth Motion
           </label>
+          {smooth && review.linked && <label className="flex min-h-11 items-center gap-2 px-1">
+            <input type="checkbox" checked={review.arcs}
+              onChange={() => adjust({ arcs: !review.arcs })} />
+            Segment Arcs
+          </label>}
         </>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -274,6 +299,8 @@ function focusFor(data: KinematicsDocument): LessonFocusState {
 }
 
 function Motion({ data }: { data: KinematicsDocument }) {
+  const [pose, setPose] = useState({ data, settings: DEFAULT_POSE });
+  if (pose.data !== data) setPose({ data, settings: DEFAULT_POSE });
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
   const review = useFrameReview(data, reduced);
@@ -283,11 +310,31 @@ function Motion({ data }: { data: KinematicsDocument }) {
   if (lesson.data !== data) setLesson({ data, focus: focusFor(data) });
   const focus = lesson.focus;
   const onFocus = (next: LessonFocusState) => setLesson({ data, focus: next });
-  const view = { data, frame, position, focus, loopStart: start, onToggleGrid: () => onFocus(toggleGrid(focus)) };
+  const view = {
+    data,
+    frame,
+    position,
+    arcs: review.smooth && review.arcs && !reduced,
+    focus,
+    loopStart: start,
+    onToggleGrid: () => onFocus(toggleGrid(focus)),
+  };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
-  const panels = [<Scene key={0} {...view} />, <Joints key={1} {...view} />];
+  const panels = [
+    <PosePane
+      key={0}
+      data={view.data}
+      frame={frame}
+      settings={pose.settings}
+      change={(settings) => setPose({ data, settings })}
+      seek={(index) => setView({ data, frame: index })}
+    >
+      <Scene {...view} />
+    </PosePane>,
+    <Joints key={1} {...view} />,
+  ];
   return (
     <section aria-label="3D Kinematics" className={BOX}>
       {phone ? (
@@ -319,6 +366,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
         <p className="w-28 text-right tabular-nums">{status}</p>
       </div>
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
     </section>
   );
 }
