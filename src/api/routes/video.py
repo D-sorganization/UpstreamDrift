@@ -11,6 +11,7 @@ import hashlib
 import os
 import tempfile
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -30,6 +31,8 @@ from src.shared.python.logging_pkg.logging_config import get_logger as get_modul
 
 from ..dependencies import get_logger, get_task_manager, get_video_pipeline
 from ..models.responses import VideoAnalysisResponse
+from ..services.video_runtime import detector_factory
+from src.shared.python.pose_estimation.registry import EstimatorInfo
 
 if TYPE_CHECKING:
     from src.shared.python.gui_pkg.video_pose_pipeline import VideoPosePipeline
@@ -43,7 +46,7 @@ VIDEO_SIGNATURE_READ_BYTES = 32
 SUPPORTED_VIDEO_SUFFIXES = frozenset({".mp4", ".mov", ".mkv", ".avi", ".webm"})
 
 
-def _load_video_pipeline_classes() -> tuple[type, type]:
+def _load_video_pipeline_classes() -> tuple[Callable[..., VideoPosePipeline], type]:
     """Lazily import the video pose pipeline classes.
 
     The pipeline transitively requires ``cv2`` (and ``mediapipe``). In the slim
@@ -57,7 +60,7 @@ def _load_video_pipeline_classes() -> tuple[type, type]:
     not installed.
 
     Returns:
-        ``(VideoPosePipeline, VideoProcessingConfig)`` classes.
+        Detector factory and processing configuration class.
 
     Raises:
         HTTPException: 503 when optional video dependencies are missing.
@@ -78,7 +81,7 @@ def _load_video_pipeline_classes() -> tuple[type, type]:
                 "use the video-enabled runtime image."
             ),
         ) from exc
-    return VideoPosePipeline, VideoProcessingConfig
+    return detector_factory(VideoPosePipeline), VideoProcessingConfig
 
 
 def _looks_like_supported_video_bytes(header: bytes) -> bool:
@@ -195,7 +198,7 @@ async def analyze_video(
     estimator_type: str = "mediapipe",
     min_confidence: float = 0.5,
     enable_smoothing: bool = True,
-    video_pipeline: VideoPosePipeline = Depends(get_video_pipeline),
+    video_pipeline: VideoPosePipeline | EstimatorInfo = Depends(get_video_pipeline),
     logger: Any = Depends(get_logger),
 ) -> VideoAnalysisResponse:
     """Analyze golf swing from uploaded video.
@@ -205,7 +208,7 @@ async def analyze_video(
         estimator_type: Pose estimation backend.
         min_confidence: Minimum confidence threshold.
         enable_smoothing: Enable temporal smoothing.
-        video_pipeline: Injected video pipeline.
+        video_pipeline: Backend availability guard or injected pipeline.
         logger: Injected logger.
 
     Returns:
@@ -292,7 +295,7 @@ async def analyze_video_async(
     file: UploadFile = File(...),
     estimator_type: str = "mediapipe",
     min_confidence: float = 0.5,
-    video_pipeline: VideoPosePipeline = Depends(get_video_pipeline),
+    video_pipeline: VideoPosePipeline | EstimatorInfo = Depends(get_video_pipeline),
     task_manager: Any = Depends(get_task_manager),
 ) -> dict[str, str]:
     """Start asynchronous video analysis.
@@ -302,7 +305,7 @@ async def analyze_video_async(
         file: Uploaded video file.
         estimator_type: Pose estimation backend.
         min_confidence: Minimum confidence threshold.
-        video_pipeline: Injected video pipeline (validates initialization).
+        video_pipeline: Backend availability guard or injected pipeline.
         task_manager: Injected task manager for tracking.
 
     Returns:
