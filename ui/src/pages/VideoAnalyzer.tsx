@@ -15,6 +15,8 @@ import {
   VideoForceOverlay,
   type ProjectedGlyphSetPayload,
 } from '@/components/video/VideoForceOverlay';
+import { ExposureReview } from '@/components/video/exposures/ExposureReview';
+import { Button } from '@/components/ui/Button';
 import { launcherFetch } from '../api/launcherFetch';
 
 
@@ -147,6 +149,8 @@ export function VideoAnalyzerPage() {
     width: 640,
     height: 480,
   });
+  const [clipReady, setClipReady] = useState(false);
+  const [exposure, setExposure] = useState<{ end: number; duration: number } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -156,6 +160,7 @@ export function VideoAnalyzerPage() {
       const w = videoRef.current.videoWidth || 640;
       const h = videoRef.current.videoHeight || 480;
       setVideoDimensions({ width: w, height: h });
+      setClipReady(Number.isFinite(videoRef.current.duration) && videoRef.current.duration > 0);
     }
   }, []);
 
@@ -234,6 +239,8 @@ export function VideoAnalyzerPage() {
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const selected = e.target.files?.[0];
       if (selected) {
+        setClipReady(false);
+        setExposure(null);
         setFile(selected);
         setVideoUrl(URL.createObjectURL(selected));
         setAnalysis(null);
@@ -341,6 +348,25 @@ export function VideoAnalyzerPage() {
             </div>
           )}
         </div>
+
+        {videoUrl && (
+          <div className="px-4 pb-3">
+            <Button
+              variant="secondary"
+              className="w-full"
+              disabled={!clipReady}
+              disabledReason="Wait for a playable clip with a known duration."
+              onClick={() => {
+                const video = videoRef.current;
+                if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+                video.pause();
+                setExposure({ end: Math.round(video.currentTime * 1000), duration: video.duration });
+              }}
+            >
+              Swing Exposures
+            </Button>
+          </div>
+        )}
 
         {/* Analysis Settings */}
         <div className="p-4 border-b border-gray-700 space-y-3">
@@ -493,6 +519,7 @@ export function VideoAnalyzerPage() {
               src={videoUrl}
               controls
               onLoadedMetadata={handleLoadedMetadata}
+              onDurationChange={handleLoadedMetadata}
               onTimeUpdate={handleTimeUpdate}
               className="w-full h-full rounded-lg"
               data-testid="video-player"
@@ -653,6 +680,9 @@ export function VideoAnalyzerPage() {
       }}
     >
       {mainContent}
+      {videoUrl && exposure && (
+        <ExposureReview source={videoUrl} {...exposure} onDismiss={() => setExposure(null)} />
+      )}
     </ToolShell>
   );
 }
