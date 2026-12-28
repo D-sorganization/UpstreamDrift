@@ -57,6 +57,9 @@ ALLOWED_SLSQP: dict[str, str] = {
     ),
     "src/shared/python/optimization/_swing_models.py": _NONCONVEX,
     "src/shared/python/optimization/swing_optimizer.py": _NONCONVEX,
+    "src/tools/swing_optimizer/tool_contract.py": (
+        "Schema mirrors the nonconvex swing optimizer's solver choices and default."
+    ),
     "src/shared/python/physics/swing_optimizer.py": _NONCONVEX,
     "src/shared/python/physics/rigid_contact.py": (
         "impulse-level contact resolution, not torque/contact-force allocation; "

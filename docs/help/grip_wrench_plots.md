@@ -30,6 +30,28 @@ Show how the hands load the club: the force of each hand at its grip point, the 
 
 Glyph colours: net `#56B4E9`; the left hand is lighter and the right hand darker. The couple is a curved arrow about the midpoint whose axis is the couple direction; each hand's free torque is a separate arc at its grip point. Use the `grip_per_hand`, `grip_net`, `grip_couple` and `grip_mof` toggles to show or hide each class.
 
+## Signed Grip Components on the Web
+
+In Analysis Tools or Matched Swings, expand **Signed Grip Components**.
+Start with **Equivalent Couple**. Switch **Couple frame** between World
+and Club while watching the three signed readings. A rotation can change
+each component while leaving the magnitude unchanged. Check the model’s
+local axes before interpreting a component as a twist about the shaft.
+The force and split torque traces always use world axes.
+
+- All three strips share one symmetric scale for the selected quantity.
+  Above the centre line is positive. A gap means the model supplied no
+  value. The chart never fills it with a zero.
+- Drag along a strip to select by elapsed time. Use the slider's arrow
+  keys to step by sample, including gaps. Spacing can be irregular.
+- The amber line marks impact when it falls within the recording.
+  **Nearest Impact** selects an actual sample. Read its offset to see
+  how far it lies before or after the event.
+- **Sample Split** shows how the hand loads were separated at this
+  instant. An allocated split depends on the model assumptions. These
+  vectors describe the load on the club and cannot determine finger
+  pressure or how hard the golfer squeezed the handle.
+
 ## Null-Space Exploration Tabs
 
 The window is tabbed. The grip wrench view above is the first tab. The Invariants, Envelopes, Hand Split and Diagnostics tabs show the closed-loop null-space analysis (NSX, #12575). They draw only the NSX plot model: every value, band, hatched or shaded segment, withheld quantity and reason is the display decision recorded in that model, and a quantity the model does not mark shown is listed with its reason and never plotted. Each tab carries an evidence badge (action, label, model and validation badges, hypothesis and conditioning chips). A representative allocation is drawn only as a dashed overlay on its band.
