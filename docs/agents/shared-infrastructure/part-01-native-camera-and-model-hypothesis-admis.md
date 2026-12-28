@@ -235,7 +235,7 @@ version, which refuses a recording whose mask promises a point that is missing.
 - `biomechanics/conventions.py` — one world angular velocity per segment, read four ways: `norm`, `global_z`, `axial_roll`, `fsp_normal` (default). `fit_functional_swing_plane` orients the plane normal along the club's rotation; `analyze_sequence` reports peaks, timing resolution and whether the conventions agree on peak order. `find_top` and `find_shaft_horizontal` locate Top and P6 from the shaft. Use it instead of differentiating Euler angles (#17822, #17824).
 - `biomechanics/x_factor_conventions.py` — X-Factor by `horizontal_projection` and `cardan_axial`, positive in the backswing for either handedness; `x_factor_stretch` takes one series, so conventions cannot be mixed (#17824).
 - `anatomical_angles/wrist_release.py` — wrist and forearm angles, rates resolved on the joint axes, and the unsigned helical release rate, with coaching and ISB labels (#17824).
-- `reporting/swing_report/capture.py` — `load_capture` turns markers or 3-D video keypoints into one `SwingCapture` through the source registry, with declared landmarks and orientation error. MuJoCo fits enter through `mujoco/python/swing_capture.py` (#17824).
+- `reporting/swing_report/capture.py`, `capture_manifest.py` — `load_capture` turns markers or 3-D video keypoints into one `SwingCapture`; `analyze_capture` turns that into a bounded capture manifest. MuJoCo fits enter through `mujoco/python/swing_capture.py`. See [Swing Capture Conventions](../../motion_capture/swing_capture_conventions.md) (#17824).
 
 ### Ground-Reaction Analysis Core
 
