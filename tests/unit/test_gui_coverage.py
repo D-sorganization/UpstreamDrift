@@ -247,6 +247,30 @@ class TestHumanoidLauncher:
     operations work correctly.
     """
 
+    def test_launcher_preserves_host_style(
+        self, qapp: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Neither repeated nor embedded review should repolish the host UI."""
+        from PyQt6.QtWidgets import QApplication
+
+        from src.engines.physics_engines.mujoco.python.humanoid_launcher import (
+            HumanoidLauncher,
+            get_dockable_ui,
+        )
+
+        # Intercept the native setter before it can invalidate other windows.
+        replacements: list[object] = []
+        monkeypatch.setattr(QApplication, "setStyle", staticmethod(replacements.append))
+        original = qapp.style()
+        for create in (HumanoidLauncher, get_dockable_ui, HumanoidLauncher):
+            view = create(config_path=tmp_path / "review.json")
+            try:
+                assert not replacements
+                assert qapp.style() is original
+            finally:
+                view.close()
+                view.deleteLater()
+
     def test_launcher_instantiation(self, qapp) -> None:
         """Test that HumanoidLauncher can be instantiated."""
         from src.engines.physics_engines.mujoco.python.humanoid_launcher import (

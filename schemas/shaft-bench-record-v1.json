@@ -1,0 +1,371 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/shaft-bench-record-v1.json",
+  "title": "UpstreamDrift Shaft Bench Record (v1)",
+  "type": "object",
+  "description": "Bench measurements of one golf shaft in SI units (epic #17175, issue #17186, deferred validation DV-17186).",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "shaft_id",
+    "description",
+    "trim_state",
+    "bending_plane",
+    "length",
+    "mass",
+    "balance_point",
+    "clamped_frequency",
+    "bending_stiffness",
+    "torsional_stiffness",
+    "measured_on",
+    "operator",
+    "raw_data_reference",
+    "raw_data_sha256",
+    "measured"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ud-shaft-bench-record/v1"
+    },
+    "shaft_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "description": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "trim_state": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "bending_plane": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "length": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/quantity"
+        },
+        {
+          "properties": {
+            "unit": {
+              "const": "m"
+            }
+          }
+        }
+      ]
+    },
+    "mass": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/quantity"
+        },
+        {
+          "properties": {
+            "unit": {
+              "const": "kg"
+            }
+          }
+        }
+      ]
+    },
+    "balance_point": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/quantity"
+        },
+        {
+          "properties": {
+            "unit": {
+              "const": "m"
+            }
+          }
+        }
+      ]
+    },
+    "clamped_frequency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["frequency", "clamp_length_m", "tip_mass_kg"],
+      "properties": {
+        "frequency": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/quantity"
+            },
+            {
+              "properties": {
+                "unit": {
+                  "const": "Hz"
+                }
+              }
+            }
+          ]
+        },
+        "clamp_length_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "tip_mass_kg": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "bending_stiffness": {
+      "$ref": "#/$defs/profile"
+    },
+    "torsional_stiffness": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/profile"
+        },
+        {
+          "$ref": "#/$defs/torsionGauge"
+        }
+      ]
+    },
+    "measured_on": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "operator": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "raw_data_reference": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "raw_data_sha256": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+        }
+      ]
+    },
+    "measured": {
+      "type": "boolean"
+    }
+  },
+  "if": {
+    "properties": {
+      "measured": {
+        "const": true
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "length": {
+        "$ref": "#/$defs/measuredItem"
+      },
+      "mass": {
+        "$ref": "#/$defs/measuredItem"
+      },
+      "balance_point": {
+        "$ref": "#/$defs/measuredItem"
+      },
+      "clamped_frequency": {
+        "$ref": "#/$defs/measuredItem"
+      },
+      "bending_stiffness": {
+        "$ref": "#/$defs/measuredItem"
+      },
+      "torsional_stiffness": {
+        "$ref": "#/$defs/measuredItem"
+      },
+      "raw_data_sha256": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "description": {
+        "type": "string",
+        "pattern": "[Ss][Yy][Nn][Tt][Hh][Ee][Tt][Ii][Cc]"
+      }
+    }
+  },
+  "$defs": {
+    "procedure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "instrument",
+        "calibration_date",
+        "method",
+        "repeats",
+        "remounted_between_repeats"
+      ],
+      "properties": {
+        "instrument": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "calibration_date": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "method": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "repeats": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "remounted_between_repeats": {
+          "type": "boolean"
+        }
+      }
+    },
+    "measuredProcedure": {
+      "description": "DV-17186: at least three repeats with the shaft removed and remounted.",
+      "properties": {
+        "repeats": {
+          "minimum": 3
+        },
+        "remounted_between_repeats": {
+          "const": true
+        }
+      }
+    },
+    "measuredItem": {
+      "properties": {
+        "procedure": {
+          "$ref": "#/$defs/measuredProcedure"
+        },
+        "stiffness": {
+          "properties": {
+            "procedure": {
+              "$ref": "#/$defs/measuredProcedure"
+            }
+          }
+        },
+        "frequency": {
+          "properties": {
+            "procedure": {
+              "$ref": "#/$defs/measuredProcedure"
+            }
+          }
+        }
+      }
+    },
+    "quantity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "unit",
+        "repeat_sd",
+        "standard_uncertainty",
+        "procedure"
+      ],
+      "properties": {
+        "value": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "unit": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "repeat_sd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "standard_uncertainty": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "procedure": {
+          "$ref": "#/$defs/procedure"
+        }
+      }
+    },
+    "station": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["position_m", "value", "repeat_sd", "standard_uncertainty"],
+      "properties": {
+        "position_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "value": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "repeat_sd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "standard_uncertainty": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "description": "Stiffness stations; positions are from the butt end and strictly increasing.",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "span_start_m",
+        "span_end_m",
+        "test_span_m",
+        "stations",
+        "procedure"
+      ],
+      "properties": {
+        "unit": {
+          "const": "N m^2"
+        },
+        "span_start_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "span_end_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "test_span_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "stations": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "$ref": "#/$defs/station"
+          }
+        },
+        "procedure": {
+          "$ref": "#/$defs/procedure"
+        }
+      }
+    },
+    "torsionGauge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stiffness", "gauge_length_m"],
+      "properties": {
+        "stiffness": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/quantity"
+            },
+            {
+              "properties": {
+                "unit": {
+                  "const": "N m^2"
+                }
+              }
+            }
+          ]
+        },
+        "gauge_length_m": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    }
+  }
+}
