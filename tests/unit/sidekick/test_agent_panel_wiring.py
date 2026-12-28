@@ -939,3 +939,22 @@ def test_unnamed_streamed_tool_call_is_never_silently_dropped(
 
     executor.assert_not_called()
     assert errors and "half-1" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "duplicate",
+    [
+        {"id": "X", "name": "", "arguments": '{"a":'},
+        {"id": "X", "name": "t", "arguments": "{"},
+    ],
+)
+def test_bad_duplicate_does_not_cancel_valid_call(duplicate) -> None:
+    """A truncated/malformed replay of a kept id must not poison the valid call."""
+    from src.shared.python.ai.gui._panel_stream import _assemble_tool_calls
+    from src.shared.python.ai.types import ToolCall
+
+    valid = ToolCall("X", "t", {"a": 1})
+    calls, malformed = _assemble_tool_calls([valid], {1: duplicate})
+
+    assert calls == [valid]
+    assert malformed == {}

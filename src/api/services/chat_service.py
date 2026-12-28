@@ -1026,16 +1026,34 @@ def _accumulate_tool_call_delta(
     for tc in delta.get("tool_calls") or []:
         if not isinstance(tc, dict):
             continue
-        raw_idx = tc.get("index", 0)
-        if isinstance(raw_idx, bool) or not isinstance(raw_idx, int) or raw_idx < 0:
-            idx = max(accumulator, default=-1) + 1
-        else:
-            idx = raw_idx
         raw_function = tc.get("function")
         function = raw_function if isinstance(raw_function, dict) else {}
         call_id = tc.get("id")
         name = function.get("name")
         arguments = function.get("arguments")
+        raw_idx = tc.get("index", 0)
+        if isinstance(raw_idx, bool) or not isinstance(raw_idx, int) or raw_idx < 0:
+            if not accumulator:
+                idx = 0
+            else:
+                # Index-less fragments of one call append to the most recent
+                # slot; only a new id/name opens a new slot (#17780 review A).
+                last_idx = next(reversed(accumulator))
+                last = accumulator[last_idx]
+                new_identity = (
+                    isinstance(call_id, str)
+                    and call_id
+                    and last.get("id")
+                    and call_id != last.get("id")
+                ) or (
+                    isinstance(name, str)
+                    and name
+                    and last.get("name")
+                    and name != last.get("name")
+                )
+                idx = max(accumulator) + 1 if new_identity else last_idx
+        else:
+            idx = raw_idx
         if idx not in accumulator:
             accumulator[idx] = {
                 "id": call_id,

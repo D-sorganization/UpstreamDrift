@@ -212,6 +212,8 @@ def _assemble_tool_calls(
     for index in sorted(pending):
         slot = pending[index]
         call_id = slot["id"] or f"tc_{index}"
+        if slot["id"] and slot["id"] in seen_ids:
+            continue
         if not slot["name"]:
             if slot["id"] or slot["arguments"]:
                 # A stream truncated before the name still carried a call; the

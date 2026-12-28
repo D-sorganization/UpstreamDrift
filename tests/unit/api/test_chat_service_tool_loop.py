@@ -262,3 +262,42 @@ def test_accumulate_tool_call_delta_edge_cases() -> None:
             },
         )
         assert bad_acc[1] == {"id": "keep", "name": "keep", "arguments": "{}"}
+
+
+@pytest.mark.unit
+def test_accumulate_tool_call_delta_null_index_fragments_one_call() -> None:
+    """Index-less fragments of one call stay in one slot; a new id/name opens one."""
+    from src.api.services.chat_service import _accumulate_tool_call_delta
+
+    acc: dict[int, dict[str, Any]] = {}
+    for fragment in ("", '{"a":', "1}"):
+        _accumulate_tool_call_delta(
+            acc,
+            {
+                "tool_calls": [
+                    {
+                        "index": None,
+                        "id": "t1" if fragment == "" else None,
+                        "function": {
+                            "name": "t" if fragment == "" else None,
+                            "arguments": fragment,
+                        },
+                    }
+                ]
+            },
+        )
+    assert acc == {0: {"id": "t1", "name": "t", "arguments": '{"a":1}'}}
+
+    _accumulate_tool_call_delta(
+        acc,
+        {
+            "tool_calls": [
+                {
+                    "index": None,
+                    "id": "t2",
+                    "function": {"name": "t", "arguments": "{}"},
+                }
+            ]
+        },
+    )
+    assert acc[1] == {"id": "t2", "name": "t", "arguments": "{}"}
