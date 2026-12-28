@@ -22,9 +22,8 @@ import { ToolShell } from '@/components/layout/ToolShell';
 import { AngleInspector } from '@/components/video/angle/AngleInspector';
 import {
   VideoForceOverlay,
-  type ProjectedGlyphSetPayload,
 } from '@/components/video/VideoForceOverlay';
-import { launcherFetch } from '../api/launcherFetch';
+import { useTimedForces } from '@/components/video/useTimedForces';
 
 
 import { useLesson } from '@/components/video/cues/useLesson';
@@ -149,7 +148,6 @@ function VideoAnalyzer() {
   const [showOverlay, setShowOverlay] = useState(true);
   const [forcesRequested, setShowForceOverlay] = useState(true);
   const [forceScale, setForceScale] = useState(1.0);
-  const [forceGlyphs, setForceGlyphs] = useState<ProjectedGlyphSetPayload | null>(null);
   const [videoDimensions, setVideoDimensions] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
@@ -183,29 +181,12 @@ function VideoAnalyzer() {
   useEffect(() => () => pending.current?.abort(), []);
 
 
-  // Fetch projected force glyphs when enabled
-  useEffect(() => {
-    if (!showForceOverlay || !analysis?.filename) {
-      setForceGlyphs(null);
-      return;
-    }
-    const sourceId = encodeURIComponent(analysis.filename);
-    const url = `/api/overlays/video/${sourceId}/frames/${currentFrameIdx}/glyphs?scale=${forceScale}`;
-    let isMounted = true;
-    launcherFetch(url)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: ProjectedGlyphSetPayload | null) => {
-        if (isMounted && data) {
-          setForceGlyphs(data);
-        }
-      })
-      .catch(() => {
-        if (isMounted) setForceGlyphs(null);
-      });
-    return () => {
-      isMounted = false;
-    };
-  }, [showForceOverlay, analysis?.filename, currentFrameIdx, forceScale]);
+  const { glyphs: forceGlyphs, message: forceMessage } = useTimedForces({
+    analysis,
+    index: currentFrameIdx,
+    enabled: showForceOverlay,
+    scale: forceScale,
+  });
 
   // Handle file selection
   const handleFileSelect = useCallback(
@@ -399,6 +380,7 @@ function VideoAnalyzer() {
                 aria-label="Force scale"
                 data-testid="force-scale-slider"
               />
+              {forceMessage && <p className="mt-1 text-xs text-token-muted">{forceMessage}</p>}
             </div>
           )}
         </div>
