@@ -264,6 +264,12 @@ MuJoCo `overlay_source` supplies its contact and kinematics. Epic #11673.
 
 `src/shared/python/lifting/barbell_bushing.py` (`BarbellBushingPlant`, `Barbell`) wraps any same-input `VectorPlant` with a rigid barbell held at both hands by the OSV-7 grip bushing (shared law, stiffness and modal damping design), coupled two-way through each engine's own kinematics; `BushingSample.grip_analysis()` gives the GCV-7 per-hand reduction. `barbell_runs.py` holds a pose, builds a loaded bundle and measures cross-engine parity. Record: `docs/development/lifting/BARBELL_BUSHING.md` (LIFT-4, #11744).
 
+## Optical Club Delivery
+
+`src/shared/python/motion_matching/delivery_strobe.py` projects complete grip and
+head marker groups into a stance frame and renders a self-contained browser
+report. See [Club delivery](../../motion_capture/delivery_strobe.md).
+
 ## Native OpenSim Marker Geometry
 
 `tour_matching/native_marker_geometry.py` supplies explicit native body-attached
@@ -397,6 +403,10 @@ clocks. See [Rotation Directions](../../motion_capture/rotation_directions.md).
 ## Two-Schema Angular-Speed and Energy-Transfer Reporting
 
 `src/shared/python/biomechanics/two_schema_reporting.py` (#16739, panel `th_2bfb9bb4448c`) is the canonical ingress for peak-speed and transfer receipts, so a MuJoCo, Pinocchio or Drake report cannot quietly mix frames or mint energy. `validate_record` enforces both closed key sets: Schema A (`angular_speed_schema`) separates the inertial `z_up_rh` frame from the body-fixed `segment_local_rh` one and allows an `axis` only for `quantity` `signed_component`, Schema B (`energy_transfer_schema`) closes the target work-energy balance per record. `canonical_sha256` fingerprints a record with signed zero normalised, `verify_body_world_angular_frame_parity` and `absolute_norm_bounds` gate an SO(3) claim, `validate_energy_ledger` closes the source side across a chain (role precedence: a segment's own outgoing record carries its authoritative external work), and `assess_energy_transfer_claim` fails closed on kinematic peak ordering, which proves sequencing rather than transfer (#16735). Guarded offline by `tests/unit/biomechanics/test_two_schema_parity_16739.py`.
+
+## Swing Report Plot Choices
+
+`src/shared/python/reporting/swing_report/plot_choices.py` (#17701) maps eligible plots to portable registry IDs. See [file contract and coaching workflow](../../motion_capture/plot_choices.md).
 
 ## Viewport Rendering Parity Contracts
 

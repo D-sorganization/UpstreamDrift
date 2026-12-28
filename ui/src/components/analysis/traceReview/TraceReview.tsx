@@ -7,11 +7,14 @@ import { ClipPicker } from './ClipPicker';
 import { graph, selectTime } from './tracePlot';
 import { align, compatible, sample, stepTime, type Clip, type Point } from './traceSamples';
 
+import { EventBands } from './bands/EventBands';
 const INK = ['#54dfd0', '#ffb36b'];
 const fmt = (n: number) => String(Number(n.toPrecision(5)));
 const suffix = (unit: string) => (unit === '1' ? '' : ` ${unit}`);
 const time = (n: number) => `${Number(n.toFixed(2))} ms`;
 const field = 'flex min-w-0 flex-1 flex-col gap-1';
+import { Coordination, type Comparison } from './coordination/Coordination';
+import { PAIRING } from './coordination/model';
 const title = (key: string) =>
   key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 
@@ -21,11 +24,13 @@ function reading(point: Point | null, unit: string) {
 }
 
 function Plot({
+  comparison,
   lines,
   label,
   unit,
   span,
 }: {
+  comparison: Comparison;
   lines: Point[][];
   label: string;
   unit: string;
@@ -158,6 +163,7 @@ function Plot({
           To Event
         </Button>
       </div>
+      <Coordination {...comparison} colors={INK} span={span} cursor={cursor} seek={setCursor} />
       <p className="mt-3 text-xs">
         Drag to inspect. Left and right arrows step along A. Values use the nearest recorded samples.
         Check both time offsets before interpreting a difference.
@@ -171,6 +177,7 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
   const [event, setEvent] = useState(events.includes('impact') ? 'impact' : events[0]);
   const [channel, setChannel] = useState(channels[0]);
   const [span, setSpan] = useState(500);
+  const [pairing, setPairing] = useState(PAIRING);
   const lines = useMemo(
     () => (event && channel ? align(a, b, event, channel) : null),
     [a, b, event, channel],
@@ -218,11 +225,13 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
           </Select>
         </label>
       </div>
+      <EventBands lines={lines} span={span} unit={unit} colors={INK} />
       <p>
         {definition} · {frame}
       </p>
       <Plot
         key={JSON.stringify([event, channel, String(span)])}
+        comparison={{ a, b, event, channel, channels, pairing, setPairing }}
         lines={lines}
         label={label}
         unit={unit}
