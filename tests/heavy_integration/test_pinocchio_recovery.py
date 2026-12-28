@@ -97,7 +97,10 @@ def test_recovery_harness_runs_with_identity_stub(mm) -> None:
         num_samples=5,
         n_joints=n_joints,
         seed=0,
-        bounds_scale=0.05,
+        # The largest coefficient bound is 1000. Keep this wiring fixture
+        # at the 1e-3 input scale used by test_pinocchio_fit_swing. At 0.05
+        # all five integrations diverge before the identity fitter runs.
+        bounds_scale=1e-6,
         tolerance=1e-9,
     )
     rng = np.random.default_rng(options.seed)
@@ -123,6 +126,7 @@ def test_recovery_harness_runs_with_identity_stub(mm) -> None:
     assert summary.num_samples == 5
     assert summary.num_success == 5
     assert summary.success_rate == pytest.approx(1.0)
+    assert summary.median_residual_inf <= 1e-9
     assert summary.max_residual_inf <= 1e-9
     for trial in summary.trials:
         assert trial.wallclock_s >= 0.0
