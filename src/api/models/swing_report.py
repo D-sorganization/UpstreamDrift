@@ -57,3 +57,6 @@ class SwingReportViewResponse(BaseModel):
     default_custom_ids: list[str] = Field(
         ..., description="Enabled plots selected by default in Custom mode"
     )
+    plot_choice_keys: dict[str, str] = Field(
+        default_factory=dict, description="Eligible local plot ID to portable choice ID"
+    )

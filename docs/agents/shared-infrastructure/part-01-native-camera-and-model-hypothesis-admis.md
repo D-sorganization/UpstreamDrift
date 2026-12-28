@@ -150,6 +150,14 @@ plot_setup_pose_skeletons}` — canonical clubhead-trace comparison.
 plot_cartesian_delta_summary, summarize_for_pr_comment}` —
     input-MAT requested-vs-resolved diagnostics.
 
+### Observed Marker Pairs
+
+`src/shared/python/motion_matching/observed_pairs.py` holds the one rule for
+which model and target markers may be compared: both points finite, and allowed
+by the recording's mask when it has one. Use it before any marker distance, RMS
+or peak that accepts gaps. `marker_replay_report.marker_errors` stays the strict
+version, which refuses a recording whose mask promises a point that is missing.
+
 ### Cross-Engine Pose Interchange
 
 `src/shared/python/pose_interchange/`
@@ -518,6 +526,14 @@ forward-dynamics matching. Design reference:
 - `typography.{get_qfont, get_display_font, Weights}` — font factory.
 - `matplotlib_style` — dark-theme matplotlib defaults.
 - `colors`, `stylesheets`, `theme_manager` — palette + QSS dispatch.
+
+### Stance Frame
+
+`src/shared/python/biomechanics/stance_frame.py` fixes X left to right foot, Y to
+the toes and Z up at one sample, and refuses swapped feet, wrong units and a
+wrong up axis. Project points with `StanceFrame.project` instead of building
+another basis. `tests/fixtures/motion_matching/stance_frame_cases.json` states
+the expected answers for the Python and TypeScript versions.
 
 ### Mocap Data Loading
 

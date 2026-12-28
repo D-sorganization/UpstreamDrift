@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { LineComparison } from './lengths/LineComparison';
 import { imagePoint, span, stepCursor, type Point, type Size } from './geometry';
+import { LineMotion } from './strip/LineMotion';
 import { GuideLayer } from './GuideLayer';
 import { description, TOOLS, type Mark, type Tool } from './marks';
 
@@ -189,7 +191,11 @@ export function VideoGuides({ videoRef, image, children }: Props) {
                   </li>
                 ))}
               </ol>
+              {!drawing && <LineMotion key={marks.length} videoRef={videoRef} image={image} marks={marks} />}
             </>
+          )}
+          {visible && !drawing && marks.length >= 2 && (
+            <LineComparison key={marks.length} marks={marks} />
           )}
         </section>
       )}

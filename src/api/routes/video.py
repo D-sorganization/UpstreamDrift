@@ -26,7 +26,9 @@ from src.api.config import (
 )
 from src.api.middleware.upload_limits import write_upload_file_to_path
 from src.api.utils.datetime_compat import UTC
+from src.api.utils.video_landmarks import detection_fields
 from src.shared.python.core.contracts import precondition
+from src.shared.python.pose_estimation.registry import get_estimator_info
 from src.shared.python.logging_pkg.logging_config import get_logger as get_module_logger
 
 from ..dependencies import get_logger, get_task_manager, get_video_pipeline
@@ -35,7 +37,11 @@ from ..services.video_runtime import detector_factory
 from src.shared.python.pose_estimation.registry import EstimatorInfo
 
 if TYPE_CHECKING:
-    from src.shared.python.gui_pkg.video_pose_pipeline import VideoPosePipeline
+    from src.shared.python.gui_pkg.video_pose_pipeline import (
+        VideoPosePipeline,
+        VideoProcessingConfig,
+        VideoProcessingResult,
+    )
 
 router = APIRouter()
 logger = get_module_logger(__name__)
@@ -82,6 +88,21 @@ def _load_video_pipeline_classes() -> tuple[Callable[..., VideoPosePipeline], ty
             ),
         ) from exc
     return detector_factory(VideoPosePipeline), VideoProcessingConfig
+
+
+def _process_upload(
+    make_pipeline: Callable[[VideoProcessingConfig], VideoPosePipeline],
+    config: VideoProcessingConfig,
+    path: Path,
+) -> VideoProcessingResult:
+    """Own the detector for one upload, with cleanup in the same worker."""
+    pipeline = make_pipeline(config)
+    try:
+        return pipeline.process_video(path)
+    finally:
+        close = getattr(pipeline, "close", None)
+        if callable(close):
+            close()
 
 
 def _looks_like_supported_video_bytes(header: bytes) -> bool:
@@ -252,9 +273,9 @@ async def analyze_video(
             min_confidence=min_confidence,
             enable_temporal_smoothing=enable_smoothing,
         )
-        pipeline = video_pipeline_cls(config)
-        result = pipeline.process_video(temp_path)
+        result = await asyncio.to_thread(_process_upload, video_pipeline_cls, config, temp_path)
 
+        estimator = get_estimator_info(estimator_type)
         response = VideoAnalysisResponse(
             filename=file.filename or "unknown",
             total_frames=result.total_frames,
@@ -263,10 +284,9 @@ async def analyze_video(
             quality_metrics=result.quality_metrics,
             pose_data=[
                 {
-                    "timestamp": pose.timestamp,
-                    "confidence": pose.confidence,
-                    "joint_angles": pose.joint_angles,
-                    "keypoints": pose.raw_keypoints or {},
+                    "timestamp": float(pose.timestamp),
+                    "confidence": float(pose.confidence),
+                    **detection_fields(pose, estimator),
                 }
                 for pose in _preview_poses(result.pose_results, pose_preview)
             ],
@@ -426,9 +446,7 @@ async def _process_video_background(
         config = video_config_cls(
             estimator_type=estimator_type, min_confidence=min_confidence
         )
-        pipeline = video_pipeline_cls(config)
-
-        result = await asyncio.to_thread(pipeline.process_video, video_path)
+        result = await asyncio.to_thread(_process_upload, video_pipeline_cls, config, video_path)
 
         task_data = task_manager.get(task_id) or {}
         created_at = task_data.get("created_at", datetime.now(UTC))

@@ -2597,6 +2597,7 @@
     "tests/unit/model_appearance/hand_backends/test_skinning.py": 1.16,
     "tests/unit/model_appearance/hand_backends/test_soft_pad_bulge_15180.py": 0.46,
     "tests/unit/model_appearance/hand_backends/test_subdivision.py": 0.68,
+    "tests/unit/model_appearance/hand_backends/test_swing_margins_15329.py": 0.18,
     "tests/unit/model_appearance/hand_backends/test_tapered_grip_15185.py": 0.35,
     "tests/unit/model_appearance/hand_backends/test_tapered_grip_render_mesh_15185.py": 5.22,
     "tests/unit/model_appearance/hand_backends/test_thumb_extension.py": 0.47,
