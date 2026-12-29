@@ -8,6 +8,7 @@ right in the anatomical position. Nothing here comes from a real capture.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import re
 from typing import Any
 
 import numpy as np
@@ -296,4 +297,31 @@ def portfolio(*reports: dict[str, Any]) -> dict[str, Any]:
             {"baseline": names[0], "comparison": name, "pairing": None}
             for name in names[1:]
         ],
+    }
+
+
+def thinned(report: dict[str, Any], step: int = 25) -> dict[str, Any]:
+    """Keep every ``step``-th sample of a few curves, for a small UI fixture."""
+    keep = re.compile(
+        r"(sequence|axial_roll|x_factor)_|lead_(flexion|ulnar_deviation|pronation)$"
+    )
+    curves, playback = report["curves"], report["playback"]
+    return {
+        **report,
+        "curves": {
+            "elapsed_ms": curves["elapsed_ms"][::step],
+            "series": {
+                name: {
+                    **curve,
+                    "values": curve["values"][::step],
+                    "limits": curve["limits"][::step],
+                }
+                for name, curve in curves["series"].items()
+                if keep.match(name)
+            },
+        },
+        "playback": {
+            "elapsed_ms": playback["elapsed_ms"][::step],
+            "lines": {n: line[::step] for n, line in playback["lines"].items()},
+        },
     }
