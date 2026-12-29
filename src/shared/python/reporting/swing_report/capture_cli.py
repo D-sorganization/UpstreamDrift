@@ -6,9 +6,11 @@ INPUT is a JSON file holding one of:
 - a capture manifest;
 - an averaged reference (only together with ``--compare``);
 - a capture declaration, which names a ``.c3d``, ``.trc`` or other motion file and
-  states its landmarks and events. Nothing about a capture is guessed.
+  states its landmarks and events. Nothing about a capture is guessed;
+- a portfolio (only together with ``--html``), which names several reports.
 
-Differences are the ``--compare`` input minus INPUT.
+Differences are the ``--compare`` input minus INPUT. ``--html`` writes one offline
+page that needs no other file.
 
 Exit codes: 0 success, 1 the content breaks its contract, 2 usage or unreadable
 input.
@@ -17,6 +19,7 @@ input.
 from __future__ import annotations
 
 import argparse
+import base64
 from collections.abc import Mapping, Sequence
 import json
 from pathlib import Path
@@ -33,10 +36,12 @@ from .capture import (
 from .capture_comparison import EXCEEDS, SHOT_TYPE, SWING_CHANGE, compare_reports
 from .capture_report import (
     AVERAGED,
+    REPORT_VERSION,
     Document,
     capture_report,
     read_report,
 )
+from .portfolio import PORTFOLIO, build_portfolio, render_portfolio
 from .cli import EXIT_OK, EXIT_USAGE, EXIT_VIOLATION, InputError, _emit, _read_json
 
 
@@ -88,6 +93,63 @@ def load_input(path: Path) -> Document:
     if type(doc) is dict and doc.get("kind") == "capture":
         return _report_from_declaration(path, doc)
     return read_report(doc).document
+
+
+def _video(folder: Path, video: Document) -> Document:
+    """Embed the video a portfolio names."""
+    source = folder / video["source"]
+    kind = source.suffix.lower().removeprefix(".")
+    if kind not in ("mp4", "webm"):
+        raise InputError(f"{source.name}: a video must be .mp4 or .webm")
+    try:
+        media = base64.b64encode(source.read_bytes()).decode("ascii")
+    except OSError as exc:
+        raise InputError(f"cannot read {source}: {exc}") from exc
+    rest = {key: value for key, value in video.items() if key != "source"}
+    return {"media": f"data:video/{kind};base64,{media}", **rest}
+
+
+def _embed_files(folder: Path, doc: Document) -> Document:
+    """Replace each file a portfolio names with its content.
+
+    Anything that is not a file name is left for the portfolio's own checks.
+    """
+    reports, what_if = doc.get("reports"), doc.get("what_if")
+    if type(reports) is list:
+        entries = []
+        for entry in reports:
+            if type(entry) is dict:
+                report, video = entry.get("report"), entry.get("video")
+                if type(report) is str:
+                    entry = {**entry, "report": load_input(folder / report)}
+                if type(video) is dict and type(video.get("source")) is str:
+                    entry = {**entry, "video": _video(folder, video)}
+            entries.append(entry)
+        doc = {**doc, "reports": entries}
+    if type(what_if) is dict:
+        found = {
+            name: _read_json(folder / value) if type(value) is str else value
+            for name, value in what_if.items()
+        }
+        doc = {**doc, "what_if": found}
+    return doc
+
+
+def _pair_portfolio(reports: list[Document], pairing: str | None) -> Document:
+    """The portfolio of one swing, or of a comparison."""
+    names = ["baseline", "comparison"][: len(reports)]
+    comparison = dict(zip(names, names, strict=True)) | {"pairing": pairing}
+    return {
+        "kind": PORTFOLIO,
+        "schema_version": REPORT_VERSION,
+        "title": " and ".join(report["label"] for report in reversed(reports)),
+        "reports": [
+            {"id": name, "report": report, "video": None}
+            for name, report in zip(names, reports, strict=True)
+        ],
+        "comparisons": [comparison] if len(reports) == 2 else [],
+        "what_if": {"dispersion": None, "sensitivity": None},
+    }
 
 
 def _number(value: float, units: str = "", signed: bool = False) -> str:
@@ -168,26 +230,49 @@ def _parser() -> argparse.ArgumentParser:
         help="what the two swings are (default: swing_change)",
     )
     parser.add_argument("--out", type=Path, help="new JSON file for the full result")
+    parser.add_argument("--html", type=Path, help="new offline HTML page")
     return parser
+
+
+def _create(path: Path, content: str) -> None:
+    try:
+        with path.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write(content)
+    except OSError as exc:
+        raise InputError(f"cannot create {path}: {exc}") from exc
+
+
+def _run_portfolio(args: argparse.Namespace, doc: Document) -> list[str]:
+    if args.html is None or args.compare is not None or args.out is not None:
+        raise InputError("a portfolio needs --html, and takes no --compare or --out")
+    page = build_portfolio(_embed_files(args.input.parent, doc))
+    _create(args.html, render_portfolio(page))
+    return [f"{page['title']}: {len(page['reports'])} reports"]
 
 
 def _run(args: argparse.Namespace) -> list[str]:
     if args.pairing is not None and args.compare is None:
         raise InputError("--pairing needs --compare")
-    report = load_input(args.input)
+    source: Path = args.input
+    if source.suffix.lower() == ".json":
+        doc = _read_json(source)
+        if type(doc) is dict and doc.get("kind") == PORTFOLIO:
+            return _run_portfolio(args, doc)
+    reports = [load_input(args.input)]
     if args.compare is not None:
-        report = compare_reports(report, load_input(args.compare), pairing=args.pairing)
-        lines = _describe_comparison(report)
-    elif report["kind"] == AVERAGED:
+        reports.append(load_input(args.compare))
+        result = compare_reports(*reports, pairing=args.pairing)
+        lines = _describe_comparison(result)
+    elif reports[0]["kind"] == AVERAGED:
         raise InputError("an averaged reference needs a swing: add --compare INPUT")
     else:
-        lines = _describe(report)
+        result = reports[0]
+        lines = _describe(result)
+    if args.html is not None:
+        page = build_portfolio(_pair_portfolio(reports, args.pairing))
+        _create(args.html, render_portfolio(page))
     if args.out is not None:
-        try:
-            with args.out.open("x", encoding="utf-8") as stream:
-                json.dump(report, stream, allow_nan=False)
-        except OSError as exc:
-            raise InputError(f"cannot create {args.out}: {exc}") from exc
+        _create(args.out, json.dumps(result, allow_nan=False))
     return lines
 
 

@@ -9,11 +9,13 @@ share one selection and export implementation (DRY):
 * ``POST /swing-report/export`` resolves a Full or Custom selection through
   ``select_plots`` and returns the S4 package (``export_package``) as a zip.
 
-Two routes serve the capture reports of #17825 through the same service as the
+These routes serve the capture reports of #17825 through the same service as the
 ``swing-report`` command. They take documents only and never open a file:
 
 * ``POST /swing-report/capture`` validates one swing and returns its report.
 * ``POST /swing-report/compare`` returns the Impact-aligned comparison of two.
+* ``POST /swing-report/portfolio`` returns the page data of a portfolio (#17826).
+* ``POST /swing-report/portfolio/html`` returns the same page as an offline file.
 
 The swing report package needs ``jsonschema`` and ``matplotlib``; it is
 imported inside the handlers so route discovery never depends on them, and a
@@ -32,13 +34,15 @@ from typing import Any
 import zipfile
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import HTMLResponse, Response
 
 from src.api.models.swing_report import (
     SwingCaptureReport,
     SwingCaptureReportRequest,
     SwingComparisonReport,
     SwingComparisonRequest,
+    SwingPortfolioPage,
+    SwingPortfolioRequest,
     SwingReportExportRequest,
     SwingReportPlotRow,
     SwingReportViewRequest,
@@ -84,6 +88,15 @@ def _capture_modules() -> tuple[ModuleType, ModuleType]:
     except ImportError as exc:
         raise _unavailable(exc) from exc
     return capture_report, capture_comparison
+
+
+def _portfolio_module() -> ModuleType:
+    """Return the ``portfolio`` module, or raise 503."""
+    try:
+        from src.shared.python.reporting.swing_report import portfolio
+    except ImportError as exc:
+        raise _unavailable(exc) from exc
+    return portfolio
 
 
 def _load_model(doc: dict[str, Any]) -> Any:
@@ -184,3 +197,26 @@ def compare_capture_reports(request: SwingComparisonRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return result
+
+
+def _portfolio_page(request: SwingPortfolioRequest) -> dict[str, Any]:
+    try:
+        page: dict[str, Any] = _portfolio_module().build_portfolio(request.document)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return page
+
+
+@router.post("/swing-report/portfolio", response_model=SwingPortfolioPage)
+def read_portfolio(request: SwingPortfolioRequest) -> dict[str, Any]:
+    """Validate a portfolio and return everything its page shows."""
+    return _portfolio_page(request)
+
+
+@router.post("/swing-report/portfolio/html", response_class=HTMLResponse)
+def export_portfolio(request: SwingPortfolioRequest) -> HTMLResponse:
+    """Return the portfolio as one offline HTML file."""
+    return HTMLResponse(
+        _portfolio_module().render_portfolio(_portfolio_page(request)),
+        headers={"Content-Disposition": 'attachment; filename="swing-portfolio.html"'},
+    )

@@ -237,6 +237,7 @@ version, which refuses a recording whose mask promises a point that is missing.
 - `anatomical_angles/wrist_release.py` — wrist and forearm angles, rates resolved on the joint axes, and the unsigned helical release rate, with coaching and ISB labels (#17824).
 - `reporting/swing_report/capture.py`, `capture_manifest.py` — `load_capture` turns markers or 3-D video keypoints into one `SwingCapture`; `analyze_capture` turns that into a bounded capture manifest. MuJoCo fits enter through `mujoco/python/swing_capture.py`. See [Swing Capture Conventions](../../motion_capture/swing_capture_conventions.md) (#17824).
 - `reporting/swing_report/capture_report.py`, `capture_comparison.py` — `capture_report` writes one swing as JSON with its curves, `read_report` validates every accepted input, and `compare_reports` aligns two at Impact. The `swing-report` command and the `/swing-report/capture` and `/swing-report/compare` routes call these same functions. See [Swing Report Command and API](../../motion_capture/swing_report_comparison.md) (#17825).
+- `reporting/swing_report/portfolio.py`, `portfolio.mjs`, `portfolio_parts.mjs` — `build_portfolio` turns reports, comparisons and simulated what-if results into page data; the one renderer draws it in the offline file from `render_portfolio` and in the web app through `mountPortfolio`. Extend the renderer instead of adding a second swing view. See [Swing Portfolio](../../motion_capture/swing_portfolio.md).
 
 ### Ground-Reaction Analysis Core
 

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
@@ -141,7 +141,8 @@ class SwingCapture:
     """Segment rotations (N, 3, 3) and clubhead path (N, 3) on one clock.
 
     An absent segment is left out; a missing frame is all NaN. Rotations are
-    validated where they are used.
+    validated where they are used. ``lines_m`` holds world polylines (N, points, 3)
+    for drawing only; nothing is computed from them. ``club`` ends at the clubhead.
     """
 
     times_s: Array
@@ -149,6 +150,7 @@ class SwingCapture:
     clubhead_m: Array
     provenance: Provenance
     context: SwingContext
+    lines_m: Mapping[str, Array] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         times = np.asarray(real_array(self.times_s, "times_s"), dtype=float)
@@ -172,6 +174,15 @@ class SwingCapture:
         if np.shape(self.clubhead_m) != (len(times), 3):
             raise ValueError("clubhead_m must have shape (N, 3)")
         real_array(self.clubhead_m, "clubhead_m")
+        for line in self.lines_m.values():
+            shape = np.shape(real_array(line, "lines_m"))
+            if (
+                len(shape) != 3
+                or shape[0] != len(times)
+                or shape[1] < 2
+                or shape[2] != 3
+            ):
+                raise ValueError("lines_m must have shape (N, two or more, 3)")
         declared = self.context
         last = declared.impact_s if declared.finish_s is None else declared.finish_s
         start, end = declared.plane_window_s
@@ -243,18 +254,23 @@ def _from_points(
         )
     to_z_up = _TO_Z_UP[axis].T
     world = {name: np.matmul(value, to_z_up) for name, value in points.items()}
-    rotations = {}
+    rotations, lines = {}, {}
     for name, pairs in landmarks.segments.items():
         if set(pairs.up + pairs.right) <= world.keys():
             frames = _segment_rotations(world, pairs)
             if np.isfinite(frames).any():
                 rotations[name] = frames
+                drawn = [*reversed(pairs.up)]
+                if name == "club":
+                    drawn.append(landmarks.clubhead)
+                lines[name] = np.stack([world[point] for point in drawn], axis=1)
     return SwingCapture(
         times_s=np.array(times, dtype=float),
         rotations=rotations,
         clubhead_m=world[landmarks.clubhead],
         provenance=provenance,
         context=context,
+        lines_m=lines,
     )
 
 

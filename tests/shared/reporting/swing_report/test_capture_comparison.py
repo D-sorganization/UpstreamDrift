@@ -26,13 +26,7 @@ LIMIT_RAD = float(np.radians(0.02))
 def _report(label: str, *, late: bool = False, flexion_deg: float = 0.0) -> dict:
     """The analytic swing, optionally started late or with a bowed lead wrist."""
     capture = syn.make_capture(rotation_limit_rad=LIMIT_RAD)
-    rotations = dict(capture.rotations)
-    if flexion_deg:
-        angle = np.radians(flexion_deg) * syn.SIDE_SIGN["L"][0]
-        bow = syn.Rotation.from_euler("z", angle).as_matrix()
-        forearm, hand = rotations["lead_forearm"], rotations["lead_hand"]
-        rotations["lead_hand"] = forearm @ bow @ forearm.transpose(0, 2, 1) @ hand
-    capture = replace(capture, rotations=rotations)
+    capture = syn.bow_lead_wrist(capture, flexion_deg)
     if late:
         hold = lambda a: np.concatenate([np.repeat(a[:1], DELAY_FRAMES, axis=0), a])  # noqa: E731
         shift = DELAY_FRAMES * syn.DT
@@ -40,8 +34,9 @@ def _report(label: str, *, late: bool = False, flexion_deg: float = 0.0) -> dict
         capture = replace(
             capture,
             times_s=syn.TIMES[0] + np.arange(len(syn.TIMES) + DELAY_FRAMES) * syn.DT,
-            rotations={k: hold(v) for k, v in rotations.items()},
+            rotations={k: hold(v) for k, v in capture.rotations.items()},
             clubhead_m=hold(capture.clubhead_m),
+            lines_m={k: hold(v) for k, v in capture.lines_m.items()},
             context=replace(
                 context,
                 address_s=context.address_s + shift,

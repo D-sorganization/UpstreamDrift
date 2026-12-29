@@ -4024,6 +4024,7 @@ export interface SwingCaptureReport {
   manifest: Record<string, unknown>;
   sequence_order: SwingSequenceOrder | null;
   curves: SwingCurves | null;
+  playback: SwingPlayback | null;
 }
 
 /**
@@ -4226,6 +4227,36 @@ export interface SwingObjectiveCompareRequest {
   node_count: number;
   /** Optional subset of objective keys to compare (minimum 2) */
   objective_keys?: string[] | null;
+}
+
+/**
+ * Lines to draw, in world metres with Z up; a missing point is null.
+ */
+export interface SwingPlayback {
+  elapsed_ms: number[];
+  /** Name to frames to points; ``club`` ends at the clubhead */
+  lines: Record<string, ((number[] | null)[])[]>;
+}
+
+/**
+ * What one portfolio page shows; ``portfolio.mjs`` draws it.
+ */
+export interface SwingPortfolioPage {
+  kind: "portfolio_page";
+  schema_version: string;
+  title: string;
+  reports: Record<string, unknown>[];
+  comparisons: Record<string, unknown>[];
+  what_if: Record<string, Record<string, unknown> | null>;
+  wrist_labels: Record<string, Record<string, string>>;
+}
+
+/**
+ * A portfolio with every report embedded; file names are refused (#17826).
+ */
+export interface SwingPortfolioRequest {
+  /** Portfolio document */
+  document: Record<string, unknown>;
 }
 
 /**

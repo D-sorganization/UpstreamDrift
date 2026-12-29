@@ -97,6 +97,15 @@ class SwingSequenceOrder(BaseModel):
     order: dict[str, list[str]]
 
 
+class SwingPlayback(BaseModel):
+    """Lines to draw, in world metres with Z up; a missing point is null."""
+
+    elapsed_ms: list[float]
+    lines: dict[str, list[list[list[float] | None]]] = Field(
+        ..., description="Name to frames to points; ``club`` ends at the clubhead"
+    )
+
+
 class SwingCaptureReport(BaseModel):
     """One swing: the capture manifest, its peak order and its curves."""
 
@@ -108,6 +117,7 @@ class SwingCaptureReport(BaseModel):
     )
     sequence_order: SwingSequenceOrder | None
     curves: SwingCurves | None
+    playback: SwingPlayback | None
 
 
 class SwingComparisonRequest(BaseModel):
@@ -202,3 +212,21 @@ class SwingComparisonReport(BaseModel):
     sequence_order: SwingComparisonOrder | None
     curves: SwingComparisonCurves | None
     notes: list[str]
+
+
+class SwingPortfolioRequest(BaseModel):
+    """A portfolio with every report embedded; file names are refused (#17826)."""
+
+    document: dict[str, Any] = Field(..., description="Portfolio document")
+
+
+class SwingPortfolioPage(BaseModel):
+    """What one portfolio page shows; ``portfolio.mjs`` draws it."""
+
+    kind: Literal["portfolio_page"]
+    schema_version: str
+    title: str
+    reports: list[dict[str, Any]]
+    comparisons: list[dict[str, Any]]
+    what_if: dict[str, dict[str, Any] | None]
+    wrist_labels: dict[str, dict[str, str]]

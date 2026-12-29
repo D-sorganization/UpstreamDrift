@@ -22,12 +22,14 @@ content breaks its contract, `2` usage or unreadable input.
 | `POST /swing-report/capture` | `input`                              | Swing report    |
 | `POST /swing-report/compare` | `baseline`, `comparison`, `pairing?` | Comparison JSON |
 
-The routes take documents only. They never open a file named in a request.
+The routes take documents only. They never open a file named in a request. To see
+the results as a page, use `--html`; see [Swing Portfolio](swing_portfolio.md).
 
 ## Inputs
 
 - **Swing report** (`kind: swing`): saved with `--out`. Holds the capture
-  manifest, the peak order in each sequence convention, and the curves.
+  manifest, the peak order in each sequence convention, the curves, and the lines
+  for 3D playback.
 - **Capture manifest**: `swing-report-manifest-v1`. Event values only, so a
   comparison has no curves.
 - **Averaged reference** (`kind: averaged`): event values with bounds, for
