@@ -202,41 +202,49 @@ def _check_cones(reactions: Array, box: Array, preload: Array, mu: Array) -> Non
         raise ValueError("friction cone cannot be guaranteed")
 
 
+class ContactState(NamedTuple):
+    mode: str
+    jacobian: Array
+    preload: Array
+    friction: Array
+
+
+class TorqueTask(NamedTuple):
+    loads: Array
+    joints: tuple[str, ...]
+    bounds: Array
+    direction: Array
+
+
 def contact_authority(
     *,
     pin: Any,
     model: Any,
     q: Array,
     frame_id: int,
-    loads: Array,
-    contact: Array,
-    mode: str,
-    preload: Array,
-    friction: Array,
-    bounds: Array,
-    direction: Array,
-    joints: tuple[str, ...],
+    constraints: ContactState,
+    task: TorqueTask,
     thresholds: Path,
     sha256: str,
 ) -> ContactAuthority:
     """Compute world-frame authority at a fixed pose and fixed contact mode.
 
-    Supply hard constraint rows in tangent, tangent, normal triples, base
-    reactions in N and one Coulomb coefficient per triple. Free motion takes
-    empty arrays. Refuse unsupported modes or an uncertifiable torque box.
+    Each tangent/tangent/normal triple needs a preload (N) and a friction
+    coefficient. Free motion takes empty contact arrays.
     """
     limits = _contact_thresholds(thresholds, sha256)
-    q, loads, contact, preload, friction = map(
-        _real, (q, loads, contact, preload, friction)
+    q, loads = _real(q), _real(task.loads)
+    contact, preload, friction = map(
+        _real, (constraints.jacobian, constraints.preload, constraints.friction)
     )
     count = friction.size
-    if mode != ("hard" if count else "free"):
+    if constraints.mode != ("hard" if count else "free"):
         raise ValueError("unsupported or inconsistent contact mode")
     if (
         q.shape != (model.nq,)
         or not pin.isNormalized(model, q)
-        or not joints
-        or loads.shape != (model.nv, len(joints))
+        or not task.joints
+        or loads.shape != (model.nv, len(task.joints))
         or contact.shape != (3 * count, model.nv)
         or preload.shape != (count, 3)
         or friction.shape != (count,)
@@ -258,9 +266,9 @@ def contact_authority(
         indices = directional_authority(
             jacobian=jacobian.reshape(6, model.nv)[:3],
             response=response,
-            direction=direction,
-            bounds=bounds,
-            joints=joints,
+            direction=task.direction,
+            bounds=task.bounds,
+            joints=task.joints,
             frame="world",
             direction_frame="world",
             units=("m", "N m"),

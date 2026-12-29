@@ -34,8 +34,9 @@ impact-speed effects require the separate engine and protocol work in #17553.
 ## Pinocchio Hard Contacts
 
 For #17550, call `contact_authority` in Pinocchio's `contact_derivatives.py`
-with a normalized pose, a frame origin and load columns $B$ in tangent order.
-Specify `free` with zero contact rows or `hard` for sticking contacts.
+with a normalized pose and frame origin. `TorqueTask` groups load columns $B$
+in tangent order with joint names, torque bounds and the world direction.
+Use `ContactState` with `free` and zero rows or `hard` for sticking contacts.
 Each three-row block of $C$ maps velocity into two orthogonal tangents and
 the outward normal (m/s). Supply baseline reactions in that basis (N) and
 one nonnegative Coulomb coefficient per block. The caller must establish
