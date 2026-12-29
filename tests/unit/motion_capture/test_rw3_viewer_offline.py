@@ -1,0 +1,82 @@
+"""Exercise the shareable RW3 artifact in isolation, with synthetic input only."""
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+VIEWER = Path(__file__).resolve().parents[3] / "src/motion_capture/rw3_viewer"
+
+
+@pytest.fixture()
+def bundle(tmp_path: Path) -> Path:
+    """Move only the built HTML to the browser's working directory."""
+    node = shutil.which("node")
+    assert node, "Node is required to package the viewer"
+    target = tmp_path / "viewer.html"
+    subprocess.run(
+        [node, str(VIEWER / "build.mjs"), str(target)],
+        check=True,
+        cwd=tmp_path,
+        timeout=15,
+    )
+    assert list(tmp_path.iterdir()) == [target]
+    assert (VIEWER / "core.mjs").read_bytes() in target.read_bytes()
+    return target
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_offline_inspection(bundle: Path, width: int) -> None:
+    """Scrub, inspect and export locally at both required viewport sizes."""
+    api = pytest.importorskip("playwright.sync_api")
+    with api.sync_playwright() as pw:
+        browser = (
+            shutil.which("google-chrome")
+            or shutil.which("chromium")
+            or pw.chromium.executable_path
+        )
+        if not Path(browser).is_file():
+            pytest.skip("Install Chromium for offline browser checks")
+        with pw.chromium.launch(executable_path=browser) as chrome:
+            page = chrome.new_page(
+                viewport={"width": width, "height": 844}, offline=True
+            )
+            page.set_default_timeout(4000)
+            problems: list[str] = []
+            page.on(
+                "request",
+                lambda r: problems.append(r.url) if r.url != bundle.as_uri() else None,
+            )
+            page.on("pageerror", lambda e: problems.append(str(e)))
+            page.on(
+                "console",
+                lambda m: problems.append(m.text) if m.type == "error" else None,
+            )
+            page.goto(bundle.as_uri())
+            page.locator("#demo").click()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert page.locator("canvas").count() == 2
+            for canvas in page.locator("canvas").all():
+                assert canvas.evaluate("""c => new Set(new Uint32Array(
+                    c.getContext('2d').getImageData(0,0,c.width,c.height).data.buffer)).size > 20""")
+            page.locator("#plot").click(position={"x": 100, "y": 40})
+            assert 0 < int(page.locator("#frame").input_value()) < 239
+            page.locator("#play").click()
+            page.wait_for_function("document.querySelector('#frame').value === '239'")
+            page.locator("#item").select_option(label="Club")
+            page.locator("#search").fill("|Z")
+            assert "Club|Z" in page.locator("#data").inner_text()
+            assert "Head|" not in page.locator("#data").inner_text()
+            with page.expect_download() as download:
+                page.locator("#full").click()
+            csv = download.value.path().read_text().splitlines()
+            assert len(csv) == 241 and csv[0].startswith("frame,time_s,Club|X")
+            payload = b"[Samples]\n1\n[Data]\nA|X\tA|Y\t\n0\t2\n1\tNaN\n"
+            page.locator("#file").set_input_files(
+                {"name": "test.rw3", "mimeType": "text/plain", "buffer": payload}
+            )
+            api.expect(page.locator("#summary")).to_contain_text("1 malformed")
+            assert page.locator("#frame").get_attribute("max") == "1"
+            assert not problems
