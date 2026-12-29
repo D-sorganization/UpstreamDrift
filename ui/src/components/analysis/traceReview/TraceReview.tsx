@@ -5,6 +5,7 @@ import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { PathReview } from './paths/PathReview';
 import { Select } from '@/components/ui/Select';
+import { ExamplePair } from './examples/ExamplePair';
 import { PersonalRange } from './personalRange/PersonalRange';
 import { ClipPicker } from './ClipPicker';
 import { fmt, suffix } from './traceDisplay';
@@ -303,6 +304,12 @@ export function TraceReview() {
       <summary className="cursor-pointer font-semibold">Compare Two Swings</summary>
       <div className="mt-3 space-y-3">
         <p>Choose a player GolfMetrics JSON for a personal range. Add a reference to compare two swings. Both files stay on this device.</p>
+        <ExamplePair key={'examples-' + version} a={a} b={b} empty={revision === 0}
+          load={(driver, iron) => {
+            setA(driver);
+            setB(iron);
+            revise(n => n + 1);
+          }} />
         <div key={version} className="grid gap-3 sm:grid-cols-2">
           <ClipPicker
             label="Reference Clip"
@@ -327,6 +334,7 @@ export function TraceReview() {
           onClick={() => {
             setA(null);
             setB(null);
+            revise(0);
             setVersion(version + 1);
           }}
         >

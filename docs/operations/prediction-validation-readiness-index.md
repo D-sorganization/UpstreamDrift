@@ -14,9 +14,9 @@ qualification are recorded separately, through the design-manual
 governance pathway.
 
 - **Release status:** 🔴 blocked
-- **Reconciled against:** `40a197df1df3630400a7d22e4448dd22221c554b` on 2026-12-28
+- **Reconciled against:** `9ec139b9a5848725e324806263902bce61c5a0ed` on 2026-12-29
 - **Audit snapshot:** `06eb3654b6e3d92c4af002e5fe4f95a20a7621c1` (context, not current branch identity)
-- **Queue:** 1 merged · 15 open
+- **Queue:** 3 merged · 13 open
 
 ## Priority Implementation Queue
 
@@ -25,7 +25,7 @@ governance pathway.
 - **M3** · [#17178](https://github.com/D-sorganization/UpstreamDrift/issues/17178) · P0 · 🔴 open · owner claude-interactive-session, depends on [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
 - **M4** · [#17179](https://github.com/D-sorganization/UpstreamDrift/issues/17179) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
 - **M5** · [#17180](https://github.com/D-sorganization/UpstreamDrift/issues/17180) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
-- **M6** · [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181) · P0 · 🔴 open · owner claude-interactive-session, depends on [#17179](https://github.com/D-sorganization/UpstreamDrift/issues/17179), [#17180](https://github.com/D-sorganization/UpstreamDrift/issues/17180)
+- **M6** · [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181) · P0 · ✅ merged
 - **M7** · [#17182](https://github.com/D-sorganization/UpstreamDrift/issues/17182) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181)
 - **M8** · [#17183](https://github.com/D-sorganization/UpstreamDrift/issues/17183) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17177](https://github.com/D-sorganization/UpstreamDrift/issues/17177)
 - **M9** · [#17184](https://github.com/D-sorganization/UpstreamDrift/issues/17184) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17183](https://github.com/D-sorganization/UpstreamDrift/issues/17183), [#17178](https://github.com/D-sorganization/UpstreamDrift/issues/17178)
@@ -33,7 +33,7 @@ governance pathway.
 - **M11** · [#17186](https://github.com/D-sorganization/UpstreamDrift/issues/17186) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17177](https://github.com/D-sorganization/UpstreamDrift/issues/17177)
 - **M12** · [#17187](https://github.com/D-sorganization/UpstreamDrift/issues/17187) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17177](https://github.com/D-sorganization/UpstreamDrift/issues/17177), [#17186](https://github.com/D-sorganization/UpstreamDrift/issues/17186)
 - **M13** · [#17188](https://github.com/D-sorganization/UpstreamDrift/issues/17188) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17185](https://github.com/D-sorganization/UpstreamDrift/issues/17185), [#17187](https://github.com/D-sorganization/UpstreamDrift/issues/17187)
-- **M14** · [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17185](https://github.com/D-sorganization/UpstreamDrift/issues/17185)
+- **M14** · [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189) · P1 · ✅ merged
 - **M15** · [#17190](https://github.com/D-sorganization/UpstreamDrift/issues/17190) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189)
 - **M16** · [#17191](https://github.com/D-sorganization/UpstreamDrift/issues/17191) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17188](https://github.com/D-sorganization/UpstreamDrift/issues/17188)
 
@@ -67,7 +67,7 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/prerequisites.py` · `src/config/prediction_validation_readiness.json`
 - **Existing tests:** `tests/unit/prediction_validation/test_prerequisites.py` · `tests/config/prediction_validation_readiness/test_prediction_validation_ledger.py` · `tests/unit/prediction_validation/test_prediction_rules.py`
 
-**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the prerequisite block and the gate that returns a blocked receipt with no numbers. Re-read at that commit: the three resolved findings point at commits that are ancestors of main (the gate itself checks only the form of a merge SHA), and the five open findings are still open in the source. Report owed by the third criterion of #17178, made here because nothing in the repository carried it: the sibling ledgers list #9417 (industrial readiness U4) and #9549 (impact zone I3) as open, while both issues were closed on 2026-10-14 and carry `verified-closed`. For #9549 the entry's own marker still holds at the vendored pin 44c89cc67d41a9e1ed64788589e98a5244f7507f: no module under `vendor/ud-tools/src/rate_of_closure` refers to `impact_interval`. For #9417 the closing pull request #12489 changed `deploy/README.md`, one packaging extra and its test; the release artifacts were not re-checked. Neither sibling ledger was changed; reconciling them belongs to epics #9539 and #9546. Remaining: record the merge commit of this report. Closing the open findings UD-C-01, UD-Q-02, UD-C-23, UD-L-19 and UD-A-10 is separate work in their own pull requests, tracked in the prerequisites block.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the prerequisite block and the gate that returns a blocked receipt with no numbers. Re-read at that commit: the three resolved findings point at commits that are ancestors of main (the gate itself checks only the form of a merge SHA), and the five open findings are still open in the source. Report owed by the third criterion of #17178, made here because nothing in the repository carried it: the sibling ledgers list #9417 (industrial readiness U4) and #9549 (impact zone I3) as open, while both issues were closed on 2026-10-14 and carry `verified-closed`. For #9549 the entry's own marker still holds at the vendored pin 44c89cc67d41a9e1ed64788589e98a5244f7507f: no module under `vendor/ud-tools/src/rate_of_closure` refers to `impact_interval`. For #9417 the closing pull request #12489 changed `deploy/README.md`, one packaging extra and its test; the release artifacts were not re-checked. Neither sibling ledger was changed; reconciling them belongs to epics #9539 and #9546. That report is on main since #17839 (9ec139b9a5848725e324806263902bce61c5a0ed), so the three acceptance criteria of #17178 hold. This entry stays open because #17178 is the only open issue that tracks the open findings UD-C-01, UD-Q-02, UD-C-23, UD-L-19 and UD-A-10, and the criterion `prerequisites-resolved` names it. Remaining: closing those findings, which is separate work in their own pull requests, tracked in the prerequisites block.
 
 ### M4 — Zero-Intervention Identity
 
@@ -93,14 +93,13 @@ governance pathway.
 
 ### M6 — Synthetic Recovery on a Manufactured Plant
 
-🔴 open · P0 · [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181)
+✅ merged · P0 · [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181)
 
-- **Owner:** claude-interactive-session
-- **Depends on:** [#17179](https://github.com/D-sorganization/UpstreamDrift/issues/17179), [#17180](https://github.com/D-sorganization/UpstreamDrift/issues/17180)
-- **Source:** `src/shared/python/prediction_validation/manufactured_plant.py` · `src/shared/python/prediction_validation/synthetic_study.py` · `src/shared/python/prediction_validation/calibration.py` · `src/shared/python/prediction_validation/prediction.py` · `src/shared/python/prediction_validation/synthetic_validation.py`
-- **Existing tests:** `tests/unit/prediction_validation/test_manufactured_plant.py` · `tests/unit/prediction_validation/test_synthetic_study.py` · `tests/unit/prediction_validation/test_calibration.py` · `tests/unit/prediction_validation/test_prediction_coverage.py` · `tests/unit/prediction_validation/test_synthetic_validation.py` · `tests/unit/prediction_validation/test_calibration_design.py` · `tests/unit/prediction_validation/test_documented_calibration_evidence.py` · `tests/unit/prediction_validation/test_software_rung_gate.py` · `tests/unit/prediction_validation/open_data/test_rung2_software_gate.py` · `tests/unit/sim_run/test_predict_study_gate.py`
+- **Merge SHA:** `40a197df1df3630400a7d22e4448dd22221c554b` · `9ec139b9a5848725e324806263902bce61c5a0ed`
+- **Implementation:** `src/shared/python/prediction_validation/manufactured_plant.py` · `src/shared/python/prediction_validation/synthetic_study.py` · `src/shared/python/prediction_validation/calibration.py` · `src/shared/python/prediction_validation/prediction.py` · `src/shared/python/prediction_validation/synthetic_validation.py`
+- **Tests:** `tests/unit/prediction_validation/test_manufactured_plant.py` · `tests/unit/prediction_validation/test_synthetic_study.py` · `tests/unit/prediction_validation/test_calibration.py` · `tests/unit/prediction_validation/test_prediction_coverage.py` · `tests/unit/prediction_validation/test_synthetic_validation.py` · `tests/unit/prediction_validation/test_calibration_design.py` · `tests/unit/prediction_validation/test_documented_calibration_evidence.py` · `tests/unit/prediction_validation/test_software_rung_gate.py` · `tests/unit/prediction_validation/open_data/test_rung2_software_gate.py` · `tests/unit/sim_run/test_predict_study_gate.py`
 
-**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the manufactured plant, calibration with misfit and design refusals, recovery, interval coverage and the adaptation negative control, run as the software-rung self-check. A check after the merge found the stop condition unenforced: the open-data driver read calibration data without running the self-check, sealing and scoring of a paired study ran it after measured records had been examined, and no committed test checked recovery over several study seeds. The change that carries this text runs the self-check first in `run_rung2`, `seal_predictions`, `check_seal` and the study commands that read calibration or pilot shots, and adds a recovery test over 30 study seeds, five by default and the rest marked slow. Not gated, by decision: commands that record, hash, describe or plan from measured files without computing from outcomes (`bench-record`, `conditions`, `data-manifest`, `plan-draft`), and library functions that carry no rules, which the self-check itself uses. Remaining: record the merge commit of that change.
+**Acceptance evidence.** `ud-sim predict self-check` runs the manufactured study and exits 0 with verdict `passed`: every manufactured outcome is recovered and the count of units inside their predictive interval lies in the band expected at the nominal level. Recovery holds for each of 30 study seeds, numbered from zero, at no more than 0.231 of the noise floor against a tolerance of 0.5 (`test_the_effect_is_recovered_in_every_replication`, five seeds by default and 25 marked slow). A golfer who adapts fails the scorecard under test. Since #17839 the self-check runs before any measured value on the open-data route (`run_rung2`), in sealing and scoring of a paired study, and in the study commands that read calibration or pilot shots; a failed self-check exits 2 with `the software rung is failed` and leaves the shot, conditions and bench files unopened (`test_rung2_software_gate.py`, `test_software_rung_gate.py`, `test_predict_study_gate.py`). Not gated, by decision: `bench-record`, `conditions`, `data-manifest` and `plan-draft`, which record, hash, describe or plan from measured files without computing from outcomes, and library functions that carry no rules. The self-check uses the manufactured plant only; the full-body plants of #17179 and #17180 are not part of it. Every number is synthetic: a pass shows that the software recovers a known answer and says nothing about golfers.
 
 ### M7 — Cross-Engine Comparison of Predicted Changes
 
@@ -181,14 +180,13 @@ governance pathway.
 
 ### M14 — Headless Prediction Surface: `ud-sim predict`, REST, and MCP
 
-🔴 open · P1 · [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189)
+✅ merged · P1 · [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189)
 
-- **Owner:** claude-interactive-session
-- **Depends on:** [#17185](https://github.com/D-sorganization/UpstreamDrift/issues/17185)
-- **Source:** `src/sim_run/predict_command.py` · `src/sim_run/predict_inputs.py` · `src/api/routes/prediction.py` · `src/sim_run/agent_capabilities.py` · `src/sim_run/agent_capability_tools.py` · `src/sim_run/cli.py` · `src/sim_run/predict_study_command.py` · `src/sim_run/predict_study_inputs.py` · `src/sim_run/predict_study_authoring.py`
-- **Existing tests:** `tests/unit/sim_run/test_predict_command.py` · `tests/unit/api/test_routes_prediction.py` · `tests/unit/sim_run/test_predict_study_command.py` · `tests/unit/sim_run/test_predict_study_authoring.py` · `tests/unit/sim_run/test_predict_study_noise.py` · `tests/unit/sim_run/test_predict_study_ceilings.py` · `tests/unit/sim_run/test_prediction_surfaces_headless.py`
+- **Merge SHA:** `40a197df1df3630400a7d22e4448dd22221c554b` · `9ec139b9a5848725e324806263902bce61c5a0ed`
+- **Implementation:** `src/sim_run/predict_command.py` · `src/sim_run/predict_inputs.py` · `src/api/routes/prediction.py` · `src/sim_run/agent_capabilities.py` · `src/sim_run/agent_capability_tools.py` · `src/sim_run/cli.py` · `src/sim_run/predict_study_command.py` · `src/sim_run/predict_study_inputs.py` · `src/sim_run/predict_study_authoring.py`
+- **Tests:** `tests/unit/sim_run/test_predict_command.py` · `tests/unit/api/test_routes_prediction.py` · `tests/unit/sim_run/test_predict_study_command.py` · `tests/unit/sim_run/test_predict_study_authoring.py` · `tests/unit/sim_run/test_predict_study_noise.py` · `tests/unit/sim_run/test_predict_study_ceilings.py` · `tests/unit/sim_run/test_prediction_surfaces_headless.py`
 
-**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the CLI, REST and MCP adapters over the shared package. The external issue #15019 closed on 2026-12-27 and asks nothing more of this work: `predict_intervention` is in the generated capability inventory and in the conformance template. A check after the merge found that a blocked prediction over MCP read `succeeded`, with the block visible only inside `delivery` and not at all when the receipt was delivered as an artifact, and that no test covered GUI imports of the REST and MCP modules. The change that carries this text adds `prediction.status` and `prediction.blockers` to the envelope outside `delivery`, with tests for the inline and the artifact case, and import tests for those modules. Remaining: record the merge commit of that change.
+**Acceptance evidence.** The three surfaces are adapters over the shared package and load no GUI module (`test_prediction_surfaces_headless.py`). A blocked prediction cannot be mistaken for a result on any of them: `ud-sim predict run --plant grip_driven_shaft` exits 1 and writes a receipt with status `blocked` and no predicted change; `POST /api/prediction/receipts` answers with status `blocked` and an empty list of changes; and since #17839 the MCP tool `predict_intervention` states `prediction.status` and `prediction.blockers` in the envelope outside `delivery`, also when the receipt is delivered as an artifact (`test_predict_command.py`). `predict_intervention` is in the generated capability inventory and the Agent API conformance run passes.
 
 ### M15 — DOE Sweep Runner Emits Per-Point Receipts
 
@@ -234,9 +232,9 @@ UD-A-02, UD-G-01 and UD-H-02 are resolved. UD-C-01, UD-Q-02, UD-C-23, UD-L-19 an
 
 ### 🟡 Partial — The Software Rung Recovers a Known Intervention Effect With Nominal Coverage and Fails the Adaptation Negative Control.
 
-- **Blockers:** [#17179](https://github.com/D-sorganization/UpstreamDrift/issues/17179), [#17180](https://github.com/D-sorganization/UpstreamDrift/issues/17180), [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181), [#17182](https://github.com/D-sorganization/UpstreamDrift/issues/17182)
+- **Blockers:** [#17179](https://github.com/D-sorganization/UpstreamDrift/issues/17179), [#17180](https://github.com/D-sorganization/UpstreamDrift/issues/17180), [#17182](https://github.com/D-sorganization/UpstreamDrift/issues/17182)
 
-On main since #17201: `ud-sim predict self-check` recovers the manufactured effect with interval coverage inside its band and exits 0, and the adaptation negative control fails under test. Open: the merge record of the stop-condition fix (#17181), the full-body replay identity (#17179), full-body rollouts (#17180) and the MuJoCo against Pinocchio run (#17182), the last three each waiting on an external issue.
+On main since #17201 and #17839: `ud-sim predict self-check` recovers the manufactured effect with interval coverage inside its band and exits 0, the adaptation negative control fails under test, and the self-check runs before any measured data on the open-data and paired-study routes. Open: the full-body replay identity (#17179), full-body rollouts (#17180) and the MuJoCo against Pinocchio run (#17182), each waiting on an external issue.
 
 ### 🔴 Unmet — A Scorecard on Open Data Is Published Against Both Baselines, Pass or Fail.
 
@@ -258,9 +256,9 @@ No paired study has been run (deferred validation DV-17187).
 
 ### 🟡 Partial — A Headless CLI, REST and MCP Surface Returns Receipts With Tier and Evidence, Including per Sweep Point.
 
-- **Blockers:** [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189), [#17190](https://github.com/D-sorganization/UpstreamDrift/issues/17190)
+- **Blockers:** [#17190](https://github.com/D-sorganization/UpstreamDrift/issues/17190)
 
-On main since #17201: `ud-sim predict run` and `ud-sim predict sweep`, the REST route `POST /api/prediction/receipts` and the MCP tool `predict_intervention` return receipts with tier and evidence reference, one receipt per sweep point. Open: the merge record of the blocked-envelope fix for MCP (#17189), and integration with the DOE sweep runner of #16492, which does not exist yet (#17190).
+On main since #17201 and #17839: `ud-sim predict run` and `ud-sim predict sweep`, the REST route `POST /api/prediction/receipts` and the MCP tool `predict_intervention` return receipts with tier and evidence reference, one receipt per sweep point, and a blocked prediction is stated outside the delivery. Open: integration with the DOE sweep runner of #16492, which does not exist yet (#17190).
 
 ### 🔴 Unmet — The Design-Manual Chapter and Calculation Registry Entries Are Reviewed and Approved.
 
