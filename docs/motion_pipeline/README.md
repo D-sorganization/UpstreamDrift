@@ -69,9 +69,11 @@ its IK targets.
 
 Check `body_model_schema`, the zero-based `reference_frame` and
 `unmodelled_markers` in the inferred rig's metadata. Geometric IK reports
-`marker_fit` in the input coordinates and units, over matched markers only.
-A moving pelvis can leave a large residual. Neither a small residual nor a
-successful match validates anatomical angles or torques.
+`marker_fit` in the input coordinates and units. Both the solver and the
+fit calculation ignore occluded markers. Each frame needs at least one
+visible marker that matches a joint. A moving pelvis can leave a large
+residual. Neither a small residual nor a successful match validates
+anatomical angles or torques.
 
 The synthetic fixed-pelvis swing in
 `tests/unit/motion_pipeline/scaling/test_body_models_17483.py` checks that

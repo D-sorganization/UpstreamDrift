@@ -45,6 +45,7 @@ import numpy as np
 from ..contracts import (
     JointStateFrame,
     JointTrajectory,
+    MarkerFrame,
     MarkerTrajectory,
     SkeletonRig,
 )
@@ -297,6 +298,15 @@ def forward_kinematics(rig: SkeletonRig, q: list[float]) -> dict[str, _Vec3]:
     }
 
 
+def _visible_positions(frame: MarkerFrame) -> dict[str, _Vec3]:
+    """Use the same observed targets for solving and reporting marker fit."""
+    return {
+        name: (marker.x, marker.y, marker.z)
+        for name, marker in frame.markers.items()
+        if not marker.occluded
+    }
+
+
 def marker_fit_error(
     markers: MarkerTrajectory, trajectory: JointTrajectory
 ) -> dict[str, float]:
@@ -309,7 +319,7 @@ def marker_fit_error(
     gaps: list[float] = []
     for frame, state in zip(markers.frames, trajectory.frames, strict=True):
         positions = forward_kinematics(rig, state.q)
-        observed = {name: (m.x, m.y, m.z) for name, m in frame.markers.items()}
+        observed = _visible_positions(frame)
         for joint, target in GeometricIKSolver._match_targets(observed, rig):
             gaps.append(math.dist(positions[joint], target))
     if not gaps:
@@ -346,11 +356,12 @@ class GeometricIKSolver(BaseIKSolver):
         frames: list[JointStateFrame] = []
         warm_start: list[float] | None = None
         for frame in markers.frames:
-            marker_positions = {
-                name: (m.x, m.y, m.z) for name, m in frame.markers.items()
-            }
             q = self.solve_frame(
-                marker_positions, rig, weights, initial_q=warm_start, config=config
+                _visible_positions(frame),
+                rig,
+                weights,
+                initial_q=warm_start,
+                config=config,
             )
             warm_start = q
             frames.append(
