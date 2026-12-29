@@ -181,3 +181,10 @@ async def test_portfolio_stops_reading_at_the_first_excess_chunk(
     assert schema["content"]["application/json"]["schema"]["$ref"].endswith(
         "/SwingPortfolioRequest"
     )
+
+
+def test_chunked_portfolio_respects_api_upload_limit(client: TestClient) -> None:
+    from src.api.config import MAX_UPLOAD_SIZE_BYTES
+
+    chunks = iter([b" " * MAX_UPLOAD_SIZE_BYTES, b"{}"])
+    assert client.post(_PORTFOLIO, content=chunks).status_code == 413
