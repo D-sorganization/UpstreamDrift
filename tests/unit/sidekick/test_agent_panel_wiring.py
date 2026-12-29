@@ -777,6 +777,338 @@ def test_model_file_read_stays_inside_project(qapp, tmp_path, monkeypatch) -> No
     assert shim.success is False
 
 
+def test_replayed_complete_tool_call_dispatches_once(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Issue #17529: one identifier runs one action, never two.
+
+    Some adapters ship the complete tool call on every chunk of a turn, so a
+    replay must not duplicate a side-effecting action.
+    """
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import ToolCall, ToolResult
+
+    call = ToolCall("dup-1", "read_file", {"file_path": "notes.md"})
+
+    class Adapter:
+        def __init__(self) -> None:
+            self.messages: list[str] = []
+
+        def stream_response(self, message, context, tools):
+            self.messages.append(message)
+            if message:
+                yield types.SimpleNamespace(content="", tool_calls=[call])
+                yield types.SimpleNamespace(content="", tool_calls=[call])
+            else:
+                yield types.SimpleNamespace(content="done", tool_calls=[])
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    executed: list[str] = []
+
+    def execute(tool_call):
+        executed.append(tool_call.id)
+        return ToolResult(tool_call.id, True, result="ok")
+
+    adapter = Adapter()
+    emitted: list[str] = []
+    worker = PanelStreamWorker(
+        Mock(wraps=adapter), "read notes", panel._context, [], tool_executor=execute
+    )
+    worker.chunk_received.connect(emitted.append)
+
+    worker.run()
+
+    assert executed == ["dup-1"]
+    assert emitted == ["done"]
+    assert adapter.messages == ["read notes", ""]
+
+
+def test_null_field_streamed_tool_deltas_reach_the_action_service(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The panel loop assembles null-field incremental deltas end to end.
+
+    Anthropic-style start chunks carry ``id`` and ``name`` with ``arguments:
+    None``, followed by argument chunks with ``id: None`` and ``name: None``.
+    The loop must assemble them, dispatch through the action service, bind the
+    tool reply to ``toolu_1``, and stream the continuation text.
+    """
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk
+
+    tool_deltas = [
+        {
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": "toolu_1",
+                    "function": {
+                        "name": "sidekick-action-subtab-focus",
+                        "arguments": None,
+                    },
+                }
+            ]
+        },
+        {
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": None,
+                    "function": {"name": None, "arguments": '{"tab_id": "works'},
+                }
+            ]
+        },
+        {
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": None,
+                    "function": {"name": None, "arguments": 'pace"}'},
+                }
+            ]
+        },
+    ]
+
+    class Adapter:
+        def __init__(self) -> None:
+            self.messages: list[str] = []
+
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            self.messages.append(message)
+            if message:
+                for idx, delta in enumerate(tool_deltas):
+                    yield AgentChunk(content="", tool_call_delta=delta, index=idx)
+            else:
+                yield AgentChunk(content="Focused the workspace tab.", index=0)
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    host = _Host()
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
+    )
+    adapter = Adapter()
+    emitted: list[str] = []
+    worker = PanelStreamWorker(
+        Mock(wraps=adapter),
+        "focus workspace",
+        panel._context,
+        panel._build_tool_declarations(),
+        tool_executor=panel._execute_provider_tool_call,
+    )
+    worker.chunk_received.connect(emitted.append)
+
+    worker.run()
+
+    assert host.focused == ["workspace"]
+    assert emitted == ["Focused the workspace tab."]
+    assert adapter.messages == ["focus workspace", ""]
+    tool_reply = next(m for m in panel._context.messages if m.role == "tool")
+    assert tool_reply.tool_call_id == "toolu_1"
+    assert "workspace" in tool_reply.content
+
+
+def test_unnamed_streamed_tool_call_is_never_silently_dropped(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Issue #17529: a fragment that never names a tool must still be visible.
+
+    A stream truncated before the name carries an id and argument text but no
+    callable tool; dropping it lets the turn end like a normal short answer.
+    """
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk
+
+    fragment = {
+        "tool_calls": [
+            {"index": 0, "id": "half-1", "function": {"arguments": '{"tab":'}}
+        ]
+    }
+
+    class Adapter:
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            yield AgentChunk(content="", tool_call_delta=fragment, index=0)
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    executor, errors = Mock(), []
+    worker = PanelStreamWorker(
+        Mock(wraps=Adapter()), "hi", panel._context, [], tool_executor=executor
+    )
+    worker.error.connect(errors.append)
+
+    worker.run()
+
+    executor.assert_not_called()
+    assert errors and "half-1" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "duplicate",
+    [
+        {"id": "X", "name": "", "arguments": '{"a":'},
+        {"id": "X", "name": "t", "arguments": "{"},
+    ],
+)
+def test_bad_duplicate_does_not_cancel_valid_call(duplicate) -> None:
+    """A truncated/malformed replay of a kept id must not poison the valid call."""
+    from src.shared.python.ai.gui._panel_stream import _assemble_tool_calls
+    from src.shared.python.ai.types import ToolCall
+
+    valid = ToolCall("X", "t", {"a": 1})
+    calls, malformed = _assemble_tool_calls([valid], {1: duplicate})
+
+    assert calls == [valid]
+    assert malformed == {}
+
+
+@pytest.mark.unit
+def test_index_less_fragments_assemble_one_panel_call() -> None:
+    """Fragments with no ``index`` key stay in one slot (PR #17780 Bug A2)."""
+    from src.shared.python.ai.gui._panel_stream import (
+        _absorb_tool_call_delta,
+        _assemble_tool_calls,
+    )
+
+    pending: dict[int, dict[str, str]] = {}
+    for entry in (
+        {"id": "t1", "function": {"name": "t", "arguments": ""}},
+        {"function": {"arguments": '{"a":'}},
+        {"id": None, "function": {"name": None, "arguments": "1}"}},
+    ):
+        _absorb_tool_call_delta({"tool_calls": [entry]}, pending)
+    calls, malformed = _assemble_tool_calls([], pending)
+    assert [(c.id, c.name, c.arguments) for c in calls] == [("t1", "t", {"a": 1})]
+    assert malformed == {}
+
+
+@pytest.mark.unit
+def test_index_less_second_panel_call_opens_new_slot() -> None:
+    """A new id on an index-less fragment opens a slot instead of merging."""
+    from src.shared.python.ai.gui._panel_stream import (
+        _absorb_tool_call_delta,
+        _assemble_tool_calls,
+    )
+
+    pending: dict[int, dict[str, str]] = {}
+    for entry in (
+        {"id": "t1", "function": {"name": "t", "arguments": '{"a":1}'}},
+        {"id": "t2", "function": {"name": "t", "arguments": "{}"}},
+    ):
+        _absorb_tool_call_delta({"tool_calls": [entry]}, pending)
+    calls, malformed = _assemble_tool_calls([], pending)
+    assert [(c.id, c.arguments) for c in calls] == [("t1", {"a": 1}), ("t2", {})]
+    assert malformed == {}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bad_first",
+    [
+        {"id": "X", "name": "t", "arguments": "{"},
+        {"id": "X", "name": "", "arguments": '{"a":'},
+    ],
+    ids=["named-malformed", "nameless-truncated"],
+)
+def test_good_duplicate_after_bad_duplicate_wins(bad_first: dict[str, str]) -> None:
+    """A well-formed replay replaces an earlier malformed or nameless slot with the same id."""
+    from src.shared.python.ai.gui._panel_stream import _assemble_tool_calls
+
+    pending = {
+        0: bad_first,
+        1: {"id": "X", "name": "t", "arguments": '{"a":1}'},
+    }
+    calls, malformed = _assemble_tool_calls([], pending)
+    assert [(c.id, c.name, c.arguments) for c in calls] == [("X", "t", {"a": 1})]
+    assert malformed == {}
+
+
+def test_panel_worker_executes_good_call_after_nameless_bad_slot_with_same_id(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """End-to-end: a nameless bad slot must not poison a later valid call with the same id."""
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk, ToolResult
+
+    delta = {
+        "tool_calls": [
+            {"index": 0, "id": "X", "function": {"arguments": '{"a":'}},
+            {"index": 1, "id": "X", "function": {"name": "t", "arguments": '{"a":1}'}},
+        ]
+    }
+
+    class Adapter:
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            if message:
+                yield AgentChunk(content="", tool_call_delta=delta, index=0)
+            else:
+                yield AgentChunk(content="done", index=0)
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    executed: list[tuple[str, str, dict[str, object]]] = []
+    errors: list[str] = []
+    emitted: list[str] = []
+
+    def execute(call):  # noqa: ANN001, ANN202
+        executed.append((call.id, call.name, dict(call.arguments)))
+        return ToolResult(call.id, True, result="ok")
+
+    worker = PanelStreamWorker(
+        Mock(wraps=Adapter()),
+        "hi",
+        panel._context,
+        [],
+        tool_executor=execute,
+    )
+    worker.error.connect(errors.append)
+    worker.chunk_received.connect(emitted.append)
+
+    worker.run()
+
+    assert executed == [("X", "t", {"a": 1})]
+    assert errors == []
+    assert emitted == ["done"]
+
+
+def test_dropped_call_beside_a_good_call_does_not_end_the_turn(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """``error`` detaches the panel, so it must not fire while tools still run."""
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk, ToolResult
+
+    delta = {
+        "tool_calls": [
+            {"index": 0, "id": "good-1", "function": {"name": "t", "arguments": "{}"}},
+            {"index": 1, "id": "half-1", "function": {"arguments": '{"tab":'}},
+        ]
+    }
+
+    class Adapter:
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            if message:
+                yield AgentChunk(content="", tool_call_delta=delta, index=0)
+            else:
+                yield AgentChunk(content="done", index=0)
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    errors: list[str] = []
+    emitted: list[str] = []
+    worker = PanelStreamWorker(
+        Mock(wraps=Adapter()),
+        "hi",
+        panel._context,
+        [],
+        tool_executor=lambda call: ToolResult(call.id, True, result="ok"),
+    )
+    worker.error.connect(errors.append)
+    worker.chunk_received.connect(emitted.append)
+
+    worker.run()
+
+    assert errors == []
+    assert "half-1" in "".join(emitted)
+    assert emitted[-1] == "done"
+
+
 # ---------------------------------------------------------------------------
 # Confirmation chips for gated actions in the StreamWorker tool loop (#17529)
 # ---------------------------------------------------------------------------
