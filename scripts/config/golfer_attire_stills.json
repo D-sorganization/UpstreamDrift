@@ -1,0 +1,42 @@
+{
+  "_about": "#17211: before and after face-on stills of the skinned golfer's attire. Drawn by docs/development/full_body_models/evidence/golfer_attire/render_golfer_attire_stills.py.",
+  "output_dir": "docs/development/full_body_models/evidence/golfer_attire",
+  "receipt": "golfer_attire_stills.json",
+  "still_name": "golfer_attire_{view}_before_after.png",
+  "_keyframes": "Keyframe -> [swing pose of tests/fixtures/model_appearance/swing_poses.json, share of its change from address]. Mid-backswing is half way to the top. Synthetic poses, not a fitted swing.",
+  "keyframes": {
+    "address": ["address", 1.0],
+    "mid_backswing": ["top", 0.5],
+    "top": ["top", 1.0],
+    "impact": ["impact", 1.0],
+    "finish": ["finish", 1.0]
+  },
+  "_views": "View -> [camera azimuth, elevation] in degrees.",
+  "views": { "face_on": [0.0, 5.0] },
+  "frame_px": [260, 360],
+  "camera_distance_m": 2.9,
+  "_before": "Before #17211 the garment skins wore the library's noise-textured garment materials; the before row re-points them at those materials in today's export.",
+  "before_materials": {
+    "body_skin_shirt": "mat_polo_white",
+    "body_skin_trousers": "mat_trousers_charcoal"
+  },
+  "_dropped_skins": "The collar and cuffs (golfer_trim_stills.json) and the belt (golfer_belt_stills.json) came with later slices; left out of both rows.",
+  "dropped_skins": {
+    "before": [
+      "body_skin_collar",
+      "body_skin_collar_tip",
+      "body_skin_cuff_l",
+      "body_skin_cuff_r",
+      "body_skin_belt",
+      "body_skin_buckle"
+    ],
+    "after": [
+      "body_skin_collar",
+      "body_skin_collar_tip",
+      "body_skin_cuff_l",
+      "body_skin_cuff_r",
+      "body_skin_belt",
+      "body_skin_buckle"
+    ]
+  }
+}

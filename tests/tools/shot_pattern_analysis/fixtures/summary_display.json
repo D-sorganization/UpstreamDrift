@@ -1,0 +1,207 @@
+{
+  "driver_fixed_loft_sd1_scale1": {
+    "headers": [
+      "Pattern",
+      "Nominal Delivered Loft (°)",
+      "Lateral SD",
+      "Aimed Hit Rate",
+      "Aimed RMSE",
+      "Mean Carry",
+      "Model SG"
+    ],
+    "rows": [
+      [
+        "Straight",
+        "12.8°",
+        "8.60 m",
+        "91.8%",
+        "8.62 m",
+        "198.4 m",
+        "-0.270"
+      ],
+      [
+        "Draw",
+        "12.8°",
+        "8.53 m",
+        "92.0%",
+        "8.58 m",
+        "198.0 m",
+        "-0.272"
+      ],
+      [
+        "Fade",
+        "12.8°",
+        "8.53 m",
+        "91.9%",
+        "8.58 m",
+        "198.0 m",
+        "-0.272"
+      ]
+    ],
+    "scoring": "Model-Conditional Strokes Gained: Historical PGA tee shot on a flat 400 m hole with a 30 m fairway corridor. It Is Not a Player-Score Prediction. Paired Difference vs. Straight (95% Monte Carlo Interval): Draw: -0.002 [-0.002, -0.002] strokes; Fade: -0.002 [-0.002, -0.002] strokes."
+  },
+  "seven_iron_fixed_loft_sd1_scale1": {
+    "headers": [
+      "Pattern",
+      "Nominal Delivered Loft (°)",
+      "Lateral SD",
+      "Aimed Hit Rate",
+      "Aimed RMSE",
+      "Mean Carry",
+      "Model SG"
+    ],
+    "rows": [
+      [
+        "Straight",
+        "24.0°",
+        "4.22 m",
+        "100.0%",
+        "4.22 m",
+        "149.7 m",
+        "+0.488"
+      ],
+      [
+        "Draw",
+        "24.0°",
+        "4.20 m",
+        "100.0%",
+        "4.21 m",
+        "149.6 m",
+        "+0.489"
+      ],
+      [
+        "Fade",
+        "24.0°",
+        "4.20 m",
+        "100.0%",
+        "4.21 m",
+        "149.6 m",
+        "+0.489"
+      ]
+    ],
+    "scoring": "Model-Conditional Strokes Gained: Historical PGA approach to a centered circular green with rough outside. It Is Not a Player-Score Prediction. Paired Difference vs. Straight (95% Monte Carlo Interval): Draw: +0.000 [+0.000, +0.000] strokes; Fade: +0.000 [+0.000, +0.000] strokes."
+  },
+  "pitching_wedge_shaft_rotation_sd2_scale2": {
+    "headers": [
+      "Pattern",
+      "Nominal Delivered Loft (°)",
+      "Lateral SD",
+      "Aimed Hit Rate",
+      "Aimed RMSE",
+      "Mean Carry",
+      "Model SG"
+    ],
+    "rows": [
+      [
+        "Straight",
+        "36.7°",
+        "3.94 m",
+        "99.9%",
+        "4.58 m",
+        "101.0 m",
+        "+0.287"
+      ],
+      [
+        "Draw",
+        "36.7°",
+        "4.02 m",
+        "99.9%",
+        "4.51 m",
+        "100.8 m",
+        "+0.291"
+      ],
+      [
+        "Fade",
+        "36.7°",
+        "3.80 m",
+        "99.9%",
+        "4.65 m",
+        "100.8 m",
+        "+0.281"
+      ]
+    ],
+    "scoring": "Model-Conditional Strokes Gained: Historical PGA approach to a centered circular green with rough outside. It Is Not a Player-Score Prediction. Paired Difference vs. Straight (95% Monte Carlo Interval): Draw: +0.004 [+0.003, +0.004] strokes; Fade: -0.006 [-0.007, -0.006] strokes."
+  },
+  "unavailable": {
+    "headers": [
+      "Pattern",
+      "Nominal Delivered Loft (°)",
+      "Lateral SD",
+      "Aimed Hit Rate",
+      "Aimed RMSE",
+      "Mean Carry",
+      "Model SG"
+    ],
+    "rows": [
+      [
+        "Straight",
+        "12.8°",
+        "8.60 m",
+        "91.8%",
+        "8.62 m",
+        "198.4 m",
+        "Unavailable"
+      ],
+      [
+        "Draw",
+        "12.8°",
+        "8.53 m",
+        "92.0%",
+        "8.58 m",
+        "198.0 m",
+        "Unavailable"
+      ],
+      [
+        "Fade",
+        "12.8°",
+        "8.53 m",
+        "91.9%",
+        "8.58 m",
+        "198.0 m",
+        "Unavailable"
+      ]
+    ],
+    "scoring": "Model-Conditional Strokes Gained Is Unavailable for This Configuration: unsupported target geometry"
+  },
+  "approach_scoring_defaults": {
+    "headers": [
+      "Pattern",
+      "Nominal Delivered Loft (°)",
+      "Lateral SD",
+      "Aimed Hit Rate",
+      "Aimed RMSE",
+      "Mean Carry",
+      "Model SG"
+    ],
+    "rows": [
+      [
+        "Straight",
+        "12.8°",
+        "8.60 m",
+        "91.8%",
+        "8.62 m",
+        "198.4 m",
+        "-0.270"
+      ],
+      [
+        "Draw",
+        "12.8°",
+        "8.53 m",
+        "92.0%",
+        "8.58 m",
+        "198.0 m",
+        "-0.272"
+      ],
+      [
+        "Fade",
+        "12.8°",
+        "8.53 m",
+        "91.9%",
+        "8.58 m",
+        "198.0 m",
+        "-0.272"
+      ]
+    ],
+    "scoring": "Model-Conditional Strokes Gained: Historical Tour Course Scoring Hypothesis. It Is Not a Player-Score Prediction. Paired Difference vs. Straight (95% Monte Carlo Interval): Draw: -0.002 [-0.002, -0.002] strokes; Fade: -0.002 [-0.002, -0.002] strokes."
+  }
+}

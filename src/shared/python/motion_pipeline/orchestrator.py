@@ -36,6 +36,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from .contracts import (
+    JointTrajectory,
     KeypointSequence,
     MarkerTrajectory,
     MotionMatchingResult,
@@ -112,8 +113,9 @@ class StageResult:
     """Result of a pipeline stage.
 
     ``error_kind`` classifies a failure as ``"invalid_input"`` (a caller
-    contract violation -> HTTP 4xx) or ``"internal"`` (a server-side fault
-    -> HTTP 5xx); see issue #6932.
+    contract violation -> HTTP 400), ``"unverified_schema"`` (fail-closed
+    unverified input schema such as ``.rw3`` -> HTTP 422), or ``"internal"``
+    (a server-side fault -> HTTP 5xx); see issue #6932 and #17412.
     """
 
     success: bool
@@ -306,7 +308,12 @@ class MotionPipeline:
     # -------------------------------------------------------------------------
 
     def _run_adapter(
-        self, source: Path | KeypointSequence | MarkerTrajectory
+        self,
+        source: Path
+        | KeypointSequence
+        | MarkerTrajectory
+        | JointTrajectory
+        | MotionTrajectory,
     ) -> StageResult:
         """
         Run adapter stage: convert source to canonical format.
@@ -315,8 +322,12 @@ class MotionPipeline:
         """
         from .sources.base import UnsupportedFormatError
         from .sources.loader import load_source
+        from .sources.rw3_adapter import UnverifiedRW3SchemaError
 
-        if isinstance(source, (KeypointSequence, MarkerTrajectory)):
+        if isinstance(
+            source,
+            (KeypointSequence, MarkerTrajectory, JointTrajectory, MotionTrajectory),
+        ):
             # Already in canonical format
             return StageResult(
                 success=True,
@@ -347,6 +358,16 @@ class MotionPipeline:
                     "adapter": self.config.adapter.format,
                     "source_path": str(source),
                 },
+            )
+        except UnverifiedRW3SchemaError as e:
+            # Preserve fail-closed schema refusal so the API maps it to 422
+            # instead of flattening it into InvalidInputError (400) (#17412).
+            return StageResult(
+                success=False,
+                data=None,
+                metadata={},
+                error=f"Adapter failed: {e}",
+                error_kind="unverified_schema",
             )
         except (ValueError, FileNotFoundError, UnsupportedFormatError) as e:
             # Caller-supplied contract violations: bad format hint,
@@ -399,19 +420,58 @@ class MotionPipeline:
         """
         Run scaling stage: scale skeleton to subject.
 
-        Uses marker map from config to scale the skeleton.
+        Uses marker map from config to scale the skeleton. Joint-space
+        payloads (BVH, OpenSim STO/MOT) already carry a native skeleton and
+        have no calibration markers unless ``marker_reference`` is attached.
         """
-        from .scaling import scale_skeleton
+        from .scaling import keypoints_to_marker_trajectory, scale_skeleton
 
         try:
-            scaled_skeleton = scale_skeleton(skeleton, data, **self.config.scaling)
+            if isinstance(data, MotionTrajectory) and data.marker_reference is not None:
+                marker_ref = data.marker_reference
+                scaled_skeleton = scale_skeleton(
+                    skeleton, marker_ref, **self.config.scaling
+                )
+                scaled_traj = data.trajectory.model_copy(
+                    update={"skeleton": scaled_skeleton}
+                )
+                scaled_data = data.model_copy(
+                    update={"skeleton": scaled_skeleton, "trajectory": scaled_traj}
+                )
+                return StageResult(
+                    success=True,
+                    data=(scaled_data, scaled_skeleton),
+                    metadata={
+                        "scale_factor": getattr(scaled_skeleton, "scale", 1.0),
+                        "markers_used": len(getattr(marker_ref, "marker_names", [])),
+                    },
+                )
+            if isinstance(data, (JointTrajectory, MotionTrajectory)):
+                return StageResult(
+                    success=True,
+                    data=(data, skeleton),
+                    metadata={
+                        "scale_factor": getattr(skeleton, "scale", 1.0),
+                        "markers_used": 0,
+                        "skipped": True,
+                    },
+                )
+
+            scaling_data = (
+                keypoints_to_marker_trajectory(data)
+                if isinstance(data, KeypointSequence)
+                else data
+            )
+            scaled_skeleton = scale_skeleton(
+                skeleton, scaling_data, **self.config.scaling
+            )
 
             return StageResult(
                 success=True,
-                data=(data, scaled_skeleton),
+                data=(scaling_data, scaled_skeleton),
                 metadata={
                     "scale_factor": getattr(scaled_skeleton, "scale", 1.0),
-                    "markers_used": len(getattr(data, "marker_names", [])),
+                    "markers_used": len(getattr(scaling_data, "marker_names", [])),
                 },
             )
 
@@ -425,9 +485,9 @@ class MotionPipeline:
         """
         Run IK stage: compute joint angles from markers/keypoints.
 
-        Uses the ``make_ik_solver`` factory rather than a per-backend
-        ``run_ik`` function (the latter was removed in #4566 but the
-        orchestrator was not updated; tracked under #5911 follow-ups).
+        Joint-space payloads (``JointTrajectory`` / ``MotionTrajectory``) pass
+        their existing joint trajectory through directly. Marker/keypoint
+        payloads run through ``make_ik_solver``.
         """
         backend = self.config.ik_backend
         if backend not in {"mujoco", "drake", "pinocchio", "opensim", "geometric"}:
@@ -439,18 +499,45 @@ class MotionPipeline:
                 error_kind="invalid_input",
             )
 
+        if isinstance(data, (JointTrajectory, MotionTrajectory)):
+            joint_traj = data.trajectory if isinstance(data, MotionTrajectory) else data
+            num_frames = len(joint_traj.frames)
+            num_dofs = len(joint_traj.frames[0].q) if joint_traj.frames else 0
+            return StageResult(
+                success=True,
+                data=joint_traj,
+                metadata={
+                    "backend": "passthrough",
+                    "skipped": True,
+                    "num_frames": num_frames,
+                    "num_dofs": num_dofs,
+                },
+            )
+
         try:
             from .ik.base import MarkerWeights, make_ik_solver
+            from .ik.geometric_backend import marker_fit_error
+            from .scaling import keypoints_to_marker_trajectory
 
+            ik_input = (
+                keypoints_to_marker_trajectory(data)
+                if isinstance(data, KeypointSequence)
+                else data
+            )
             solver = make_ik_solver(backend)
             weights = MarkerWeights(
                 marker_weights=dict(self.config.cost_weights),
             )
-            trajectory = solver.solve(data, skeleton, weights=weights)
+            trajectory = solver.solve(ik_input, skeleton, weights=weights)
 
             num_frames = len(trajectory.frames) if trajectory else 0
             num_dofs = (
                 len(trajectory.frames[0].q) if trajectory and trajectory.frames else 0
+            )
+            fit = (
+                marker_fit_error(ik_input, trajectory)
+                if backend == "geometric" and trajectory
+                else {}
             )
             return StageResult(
                 success=True,
@@ -459,6 +546,7 @@ class MotionPipeline:
                     "backend": backend,
                     "num_frames": num_frames,
                     "num_dofs": num_dofs,
+                    "marker_fit": fit,
                 },
             )
 
@@ -586,7 +674,12 @@ class MotionPipeline:
     # -------------------------------------------------------------------------
 
     def run(
-        self, source: Path | KeypointSequence | MarkerTrajectory
+        self,
+        source: Path
+        | KeypointSequence
+        | MarkerTrajectory
+        | JointTrajectory
+        | MotionTrajectory,
     ) -> MotionMatchingResult:
         """
         Run the full pipeline.
@@ -631,11 +724,7 @@ class MotionPipeline:
         data = preprocess_result.data
 
         # Stage 3: Scaling (requires skeleton)
-        # Use an explicit sentinel so adapter-provided skeletons do not trigger
-        # the default loader/error path before getattr can return.
-        skeleton = getattr(data, "skeleton", None)
-        if skeleton is None:
-            skeleton = self._get_default_skeleton()
+        skeleton = self._resolve_skeleton(data)
 
         scaling_result = self._run_scaling(data, skeleton)
         if not scaling_result.success:
@@ -685,6 +774,19 @@ class MotionPipeline:
                 **result.matched_trajectory.source_provenance,
             }
 
+        # The matching metrics compare the joint trajectory with itself; the
+        # marker fit is what tells whether it follows the capture at all.
+        fit = ik_result.metadata.get("marker_fit", {})
+        result.metadata["marker_fit"] = fit
+        inferred = bool(scaled_skeleton.metadata.get("inferred_default"))
+        result.metadata["skeleton_inferred"] = inferred
+        if inferred:
+            result.message = (
+                f"{result.message or 'Done'}. The skeleton was inferred from the "
+                "markers, so its joint angles and torques are not anatomical. "
+                f"Marker fit: {fit}"
+            )
+
         # Add audit log to result metadata
         result.metadata["audit_log"] = self._audit_log
         result.metadata["config"] = self.config.model_dump()
@@ -701,9 +803,37 @@ class MotionPipeline:
         for internal faults (issue #6932). Always raises.
         """
         message = f"{stage_label} failed: {result.error}"
+        if result.error_kind == "unverified_schema":
+            from .sources.rw3_adapter import UnverifiedRW3SchemaError
+
+            raise UnverifiedRW3SchemaError(message)
         if result.error_kind == "invalid_input":
             raise InvalidInputError(message)
         raise RuntimeError(message)
+
+    def _resolve_skeleton(self, data: Any) -> SkeletonRig:
+        """Resolve the skeleton rig for ``data`` without triggering unnecessary fallbacks."""
+        skeleton = getattr(data, "skeleton", None)
+        if skeleton is not None:
+            return skeleton
+
+        has_custom_default = (
+            "_get_default_skeleton" in self.__dict__
+            or type(self)._get_default_skeleton
+            is not MotionPipeline._get_default_skeleton
+        )
+        if has_custom_default:
+            return self._get_default_skeleton()
+
+        if isinstance(data, (MarkerTrajectory, KeypointSequence)):
+            from .scaling import build_default_skeleton
+
+            try:
+                return build_default_skeleton(data)
+            except ValueError as exc:
+                raise InvalidInputError(str(exc)) from exc
+
+        return self._get_default_skeleton()
 
     def _get_default_skeleton(self) -> SkeletonRig:
         """Get default skeleton for pipeline."""

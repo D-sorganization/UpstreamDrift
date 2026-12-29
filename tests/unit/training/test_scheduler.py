@@ -240,6 +240,134 @@ class TestSchedulerLifecycle:
         finally:
             scheduler.shutdown()
 
+    def test_collect_marks_job_failed_on_uncaught_driver_exception(self) -> None:
+        class _UncaughtError(Exception):
+            pass
+
+        class _UncaughtRunner(_SuccessRunner):
+            def run(
+                self,
+                config: TrainingConfig,
+                *,
+                progress: ProgressSink,
+                cancel: CancelToken,
+            ) -> RunResult:
+                raise _UncaughtError("driver boom")
+
+        runners = RunnerRegistry()
+        runners.register(_UncaughtRunner())
+        scheduler = Scheduler(
+            registry=JobRegistry(),
+            runners=runners,
+            driver=InProcessDriver(runners),
+        )
+        events: list[StatusChangeEvent] = []
+        scheduler.on_status_change(events.append)
+        try:
+            job = scheduler.submit(_config())
+            scheduler.start(job.job_id)
+            result = scheduler.collect(job.job_id, timeout=2.0)
+            assert result.status is TrainingStatus.FAILED
+            assert "_UncaughtError" in (result.error or "")
+            assert "driver boom" in (result.error or "")
+            final = scheduler.get(job.job_id)
+            assert final.status is TrainingStatus.FAILED
+            assert "_UncaughtError" in (final.error_message or "")
+            assert "driver boom" in (final.error_message or "")
+            transitions = [(e.previous_status, e.new_status) for e in events]
+            assert (TrainingStatus.RUNNING, TrainingStatus.FAILED) in transitions
+        finally:
+            scheduler.shutdown()
+
+    def test_collect_timeout_preserves_running_status(self) -> None:
+        from training.runtime.driver import DriverError
+
+        runners = RunnerRegistry()
+        blocking = _BlockingRunner()
+        runners.register(blocking)
+        scheduler = Scheduler(
+            registry=JobRegistry(),
+            runners=runners,
+            driver=InProcessDriver(runners),
+        )
+        try:
+            job = scheduler.submit(_config())
+            scheduler.start(job.job_id)
+            assert blocking.started.wait(timeout=2.0)
+            with pytest.raises(DriverError, match="not finished"):
+                scheduler.collect(job.job_id, timeout=0.05)
+            assert scheduler.get(job.job_id).status is TrainingStatus.RUNNING
+            scheduler.cancel(job.job_id)
+            scheduler.collect(job.job_id, timeout=2.0)
+        finally:
+            scheduler.shutdown()
+
+    def test_fail_marks_active_job_failed_and_preserves_terminal(self) -> None:
+        runners = RunnerRegistry()
+        blocking = _BlockingRunner()
+        runners.register(blocking)
+        scheduler = Scheduler(
+            registry=JobRegistry(),
+            runners=runners,
+            driver=InProcessDriver(runners),
+        )
+        try:
+            queued = scheduler.submit(_config())
+            with pytest.raises(ValueError, match="non-empty"):
+                scheduler.fail(queued.job_id, "   ")
+            failed_queued = scheduler.fail(queued.job_id, "queued boom")
+            assert failed_queued.status is TrainingStatus.FAILED
+            assert failed_queued.error_message == "queued boom"
+            assert failed_queued.started_at is not None
+
+            cancelled = scheduler.submit(_config())
+            scheduler.cancel(cancelled.job_id)
+            preserved = scheduler.fail(cancelled.job_id, "late boom")
+            assert preserved.status is TrainingStatus.CANCELLED
+            assert preserved.error_message is None
+
+            running = scheduler.submit(_config())
+            scheduler.start(running.job_id)
+            assert blocking.started.wait(timeout=2.0)
+            failed_running = scheduler.fail(running.job_id, "running boom")
+            assert failed_running.status is TrainingStatus.FAILED
+            assert failed_running.error_message == "running boom"
+        finally:
+            scheduler.shutdown()
+
+    def test_run_job_marks_failed_on_unexpected_start_exception(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class _StartCrash(Exception):
+            pass
+
+        runners = RunnerRegistry()
+        runners.register(_SuccessRunner())
+        driver = InProcessDriver(runners)
+        scheduler = Scheduler(
+            registry=JobRegistry(),
+            runners=runners,
+            driver=driver,
+        )
+
+        def boom_start(self_driver, job, *, progress):  # type: ignore[no-untyped-def]
+            raise _StartCrash("start exploded")
+
+        monkeypatch.setattr(InProcessDriver, "start", boom_start)
+        try:
+            job = scheduler.submit(_config())
+            result = scheduler.run_job(job.job_id)
+            assert result is not None
+            assert result.status is TrainingStatus.FAILED
+            assert "_StartCrash" in (result.error or "")
+            assert "start exploded" in (result.error or "")
+            final = scheduler.get(job.job_id)
+            assert final.status is TrainingStatus.FAILED
+            assert "_StartCrash" in (final.error_message or "")
+            assert "start exploded" in (final.error_message or "")
+        finally:
+            scheduler.shutdown()
+
 
 class TestSchedulerPauseResume:
     def test_pause_resume_round_trip(self) -> None:

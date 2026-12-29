@@ -63,14 +63,16 @@ def test_the_default_ei_provenance_is_not_measured() -> None:
     )
 
 
-def test_the_two_owner_limits_are_disclosed() -> None:
+def test_the_owner_limits_are_disclosed() -> None:
     text = " ".join(DISCLOSURES.values()).lower()
     assert "same" in text and "adapt" in text
     assert "capture" in text and "bend" in text
     assert set(DISCLOSURES) == {
         "open_loop_same_motion_assumption",
         "capture_absorbed_bend_caveat",
+        "start_state_lead_in_sensitivity",
     }
+    assert "lead-in" in DISCLOSURES["start_state_lead_in_sensitivity"].lower()
     assert all(value.strip() for value in DISCLOSURES.values())
 
 

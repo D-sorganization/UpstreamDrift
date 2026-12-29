@@ -31,6 +31,62 @@
 
 ## Source-Specific Quirks
 
+### RW3 Structural Inspection
+
+See the [offline viewer quick start](rw3_quickstart.md) and [local agent guide](rw3_agent_guide.md).
+
+Run `python3 -m src.shared.python.motion_pipeline.inspect_rw3 recording.rw3`
+locally. Inspection is read-only.
+Do not publish a source file or its identifying metadata. The manifest
+includes a file digest and size. Treat those as potentially linkable.
+
+For a sectioned text export, the inspector accepts numeric declarations
+immediately below bracketed headings and a tab-separated table under
+`[Data]`. Inspect the JSON before deciding whether two recordings can
+be compared.
+
+- `rate_hz_hint` and `units_hint` come from the declared sample rate and
+  units. The centimetre spelling `cms` is recognized. Coordinate frames,
+  handedness and contact events remain unverified.
+- `column_count_delta` is the observed number of labelled columns minus
+  items times subitems. A disagreement suppresses the channel count hint.
+- `sample_count_delta` is the number of nonblank data rows minus the
+  declared sample count. A value of +1 can indicate a count convention
+  or an extra record. Keep the source intact until that is resolved.
+- `malformed_rows` counts records with missing, extra or non-finite cells.
+  A frame count hint requires a nonempty table with both deltas zero and
+  no malformed rows. Missing or ambiguous fields remain null. Null does
+  not mean zero.
+
+The extra diagnostic fields appear only on sectioned manifests. No item
+names, notes, dates or numeric trajectories are included. Passing these
+checks establishes table shape only. It cannot validate a sensor mounting,
+rotation convention or professional reference match.
+
+### Sectioned RW3 Poses
+
+`RW3Adapter.load(path)` reads ordered X, Y, Z, Xx, Xy, Xz, Yx, Yy, Yz blocks.
+Segment origins use metres and timestamps use sample index divided by Hz.
+The two direction vectors are local axes in capture coordinates. Their
+cross product supplies the third column. The adapter retains a possible
+extra final sample and reports the discrepancy in metadata. Larger
+discrepancies, missing samples and binary layouts fail closed.
+
+The optional neutral transform is a row-major homogeneous matrix. Each
+sensor row stores nine basis entries in file order followed by XYZ.
+A twelve-zero row means unavailable calibration. No mounting direction
+or anatomical zero is inferred. Before polar decomposition, the maximum
+absolute errors in both the Gram matrix and determinant must be within
+0.0004 for four-decimal measured axes or 0.003 for three-decimal calibration
+matrices. These bounds allow rounding and cross-product propagation.
+These checks establish proper rotations, leaving wrist accuracy untested.
+
+`RW3Adapter.export(stream, path)` checks the SI pose and calibration round
+trip before writing. It omits unrelated sections, including notes and
+digitized landmarks. Keep originals private. Reproduce the synthetic
+static-neutral baseline (50 mm, π/2 rad) with
+`python3 -m pytest tests/unit/motion_pipeline/test_rw3_poses.py`.
+
 ### Theia
 
 - **World Axis**: Y-up, Z-forward (differs from MuJoCo's Z-up)
@@ -73,12 +129,20 @@
 - **Evidence Level**: OpenCap kinematics are model-conditioned estimates
   (learned augmenter plus IK), not observed 3-D markers (ADR-0053).
 
+### Detector JSON Values
+
+AlphaPose, HRNet, OpenPose and MediaPipe require finite JSON numbers for point
+coordinates and confidence. Scores range from 0 through 1. Zero preserves the
+point's position in the detector sequence and marks it as undetected.
+Booleans, numeric strings, non-finite numbers and out-of-range scores cause
+the upload to fail with HTTP 400.
+
+HRNet pairs and MediaPipe landmarks may omit confidence, which defaults to 1.
+For MediaPipe objects the reader uses `visibility`, then `presence` if
+`visibility` is absent. An explicit null score is invalid.
+
 ### OpenPose
 
-- **Confidence Semantics**:
-  - `0`: Not detected
-  - `1`: Low confidence (occluded)
-  - `2`: High confidence
 - **Keypoint Order**: COCO (18 keypoints) or Body25 (25 keypoints)
 - **2D Only**: Requires lifting to 3D via triangulation or learned methods
 - **Example**:
@@ -156,14 +220,19 @@
 
 ### BVH
 
-- **Euler Order**: Varies by source (XYZ, XZY, YXZ, YZX, ZXY, ZYX)
-- **Root Motion**: First 3 channels = translation, next 3 = rotation
+- **Euler Order**: Read per joint from the file's `CHANNELS` lines; each joint's
+  `axes` and `metadata["rotation_order_by_joint"]` keep the declared order
+- **Offsets**: `OFFSET` values become `tpose_offset`, unscaled in the file's units
+- **Root Motion**: Position channels never enter `q`; they are stored per frame in
+  `metadata["root_translation"]` (other joints: `metadata["joint_translations"]`)
+- **Units**: BVH declares no length unit; pass `BVHAdapter(length_unit="cm")` to
+  label it (values are not rescaled), otherwise it is recorded as `"unknown"`
+- **Malformed Files**: Unknown channels or rows of the wrong width raise `ValueError`
 - **Frame Time**: Specified in header (e.g., `FRAME TIME: 0.0333` for 30fps)
-- **Conversion**:
+- **Example**:
   ```python
-  from src.shared.python.motion_pipeline.converters import BVHConverter
-  converter = BVHConverter(euler_order="ZXY")
-  motion = converter.load("motion.bvh")
+  from src.shared.python.motion_pipeline.sources import load_any
+  trajectory = load_any("motion.bvh")
   ```
 
 ### C3D

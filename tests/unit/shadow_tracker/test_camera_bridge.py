@@ -14,7 +14,7 @@ from pose_estimation.observations import (
     CameraExtrinsics as ObsExtrinsics,
     CameraIntrinsics as ObsIntrinsics,
 )
-from shared.python.shadow_tracker.camera_bridge import (
+from src.shared.python.shadow_tracker.camera_bridge import (
     from_pipeline_camera,
     to_pipeline_camera,
 )

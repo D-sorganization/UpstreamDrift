@@ -109,17 +109,14 @@ def _populate_c3d_data(
     c["parameters"]["POINT"]["LABELS"]["value"] = list(marker_names)
     c["parameters"]["POINT"]["UNITS"]["value"] = [norm_units]
 
-    if "DESCRIPTIONS" not in c["parameters"]["POINT"]:
-        c["parameters"]["POINT"]["DESCRIPTIONS"] = {}
-    c["parameters"]["POINT"]["DESCRIPTIONS"]["value"] = [
-        f"up_axis=Z (source={up_axis.upper()})" for _ in marker_names
-    ]
-
-    if "AXIS_CONVENTION" not in c["parameters"]:
-        c["parameters"]["AXIS_CONVENTION"] = {}
-    if "UP_AXIS" not in c["parameters"]["AXIS_CONVENTION"]:
-        c["parameters"]["AXIS_CONVENTION"]["UP_AXIS"] = {}
-    c["parameters"]["AXIS_CONVENTION"]["UP_AXIS"]["value"] = ["Z"]
+    # Register parameters through ezc3d so new groups carry the metadata
+    # required by the native writer, including the group description.
+    c.add_parameter(
+        "POINT",
+        "DESCRIPTIONS",
+        [f"up_axis=Z (source={up_axis.upper()})" for _ in marker_names],
+    )
+    c.add_parameter("AXIS_CONVENTION", "UP_AXIS", ["Z"])
 
     # Point data with homogeneous 4th row
     data_xyz = np.transpose(coords, (2, 1, 0))  # (3, n_markers, T)

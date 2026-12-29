@@ -449,6 +449,59 @@ def test_row_schema_and_generated_at_come_from_snapshot_clock():
         assert set(row) == ROW_FIELDS
 
 
+def test_s6_claimed_issue_without_devlog_entry_is_stagnant():
+    digest = generate_digest(
+        snapshot(
+            in_flight_issues=[
+                {"subject_id": "issue:#17211", "has_devlog_entry": False},
+                {"subject_id": "issue:#17132", "has_devlog_entry": True},
+            ]
+        )
+    )
+    by_id = {row["subject_id"]: row for row in rows_of(digest, "S6")}
+    assert by_id["issue:#17211"]["state"] == "stagnant"
+    assert by_id["issue:#17211"]["substate"] == "claimed-without-devlog-entry"
+    assert by_id["issue:#17211"]["metrics"] == {"has_devlog_entry": False}
+    assert by_id["issue:#17211"]["threshold_hours"] is None
+    assert by_id["issue:#17211"]["age_hours"] is None
+    assert by_id["issue:#17132"]["state"] == "healthy"
+    assert by_id["issue:#17132"]["metrics"] == {"has_devlog_entry": True}
+    assert by_id["issue:#17132"]["threshold_basis"].startswith("audit-rule:")
+
+
+def test_s6_omitted_without_in_flight_source():
+    assert rows_of(generate_digest(snapshot()), "S6") == []
+
+
+@pytest.mark.parametrize("bad_flag", [1, 0, "yes", None, float("nan"), float("inf")])
+def test_s6_non_bool_devlog_flag_is_unknown(bad_flag):
+    digest = generate_digest(
+        snapshot(
+            in_flight_issues=[{"subject_id": "issue:#1", "has_devlog_entry": bad_flag}]
+        )
+    )
+    (row,) = rows_of(digest, "S6")
+    assert row["state"] == "unknown"
+    assert row["metrics"] == {}
+    (err,) = errors_of(digest, "in_flight_issues")
+    assert "has_devlog_entry must be a bool" in err["error"]
+
+
+def test_s6_missing_devlog_flag_is_unknown():
+    digest = generate_digest(snapshot(in_flight_issues=[{"subject_id": "issue:#1"}]))
+    (row,) = rows_of(digest, "S6")
+    assert row["state"] == "unknown"
+    assert errors_of(digest, "in_flight_issues")
+
+
+def test_s6_duplicate_subject_is_unknown():
+    record = {"subject_id": "issue:#1", "has_devlog_entry": True}
+    digest = generate_digest(snapshot(in_flight_issues=[record, dict(record)]))
+    (row,) = rows_of(digest, "S6")
+    assert row["state"] == "unknown"
+    assert errors_of(digest, "in_flight_issues")
+
+
 def test_rendered_rows_sorted_by_signal_then_subject():
     digest = generate_digest(
         snapshot(

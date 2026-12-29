@@ -47,6 +47,31 @@ so executable initiatives below are evidenced by issues and pull requests.
      Board decisions pending per STATUS.md.
    - Next measurable step: a Board decision recorded on any one parked record.
 
+## Tailnet Access and the GUI Freeze
+
+The 2026-12-24 owner directive amends the six-month GUI feature freeze
+in [#16492](https://github.com/D-sorganization/UpstreamDrift/issues/16492)
+and RM#3247 only for [#17251](https://github.com/D-sorganization/UpstreamDrift/issues/17251).
+It permits access to existing workflows from phones and fleet devices
+on the tailnet. The freeze continues to apply to unrelated GUI features.
+No new PyQt6 widgets are authorized.
+
+**A0 must merge before any code PR for #17251 can merge.** This amendment
+does not enable access. Implement the server boundary first, in this order.
+
+1. **A1** defines the security tests for identity, request origin and listeners.
+2. **A2** keeps the backend bound to loopback. Tailnet ingress is off by
+   default and must verify identity and authenticate its channel to the
+   backend. Public ingress remains disabled.
+3. **A3** requires authorization for each operation, artifact, download and
+   stream. **A4** maps evidence to the private review requirements. Keep
+   that evidence private and make no compliance claim before review.
+
+Both A3 and A4 must be complete before the responsive shell (A5) or the
+real-phone check (A6) can start. Existing holds on Capture Rig authoring,
+Sidekick packaging (#14276), the capsuled-hand pathway and the canonical
+driver head remain in force.
+
 ## How to Read This
 
 - Rank 1 is the only row with a PRD this week. Lower rows get a PRD when they

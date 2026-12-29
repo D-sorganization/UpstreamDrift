@@ -19,7 +19,10 @@ import mujoco
 import numpy as np
 
 from src.shared.python.contracts import ensure, require
-from src.shared.python.motion_datasets.canonical import CanonicalSwingTrajectory
+from src.shared.python.motion_datasets.canonical import (
+    CanonicalSwingTrajectory,
+    has_bool_or_string_element,
+)
 from src.shared.python.motion_matching.full_body_migration import RegionalPrior
 from src.shared.python.motion_matching.full_body_v2_coupling import (
     trunk_coupling_ratios,
@@ -103,6 +106,7 @@ class _Selection:
         model: mujoco.MjModel,
         swing: CanonicalSwingTrajectory,
         site_map: Mapping[str, str],
+        keypoint_weights: np.ndarray | None = None,
     ) -> _Selection:
         """Resolve mapped MuJoCo sites to ids, positions and weights.
 
@@ -127,7 +131,42 @@ class _Selection:
         cols = [keypoints.names.index(n) for n in names]
         positions, conf = keypoints.positions_m[:, cols], keypoints.confidence
         weights = np.ones(positions.shape[:2]) if conf is None else conf[:, cols]
+        if keypoint_weights is not None:
+            weights = _validated_keypoint_weights(
+                keypoint_weights,
+                (int(positions.shape[0]), int(positions.shape[1])),
+            )
         return cls(names, ids, positions, weights)
+
+
+def _validated_keypoint_weights(
+    keypoint_weights: np.ndarray,
+    shape: tuple[int, int],
+) -> np.ndarray:
+    """Validate ``(T, len(site_map))`` weights; return a private float64 copy.
+
+    Columns are in ``site_map`` order, the only accepted order: a second one
+    could not be told apart when the column counts match. Any other shape and
+    bool/string/non-finite/negative values fail the precondition.
+    """
+    require(
+        not has_bool_or_string_element(keypoint_weights),
+        "keypoint_weights must be numeric, got a bool/string element",
+    )
+    raw = np.asarray(keypoint_weights)
+    require(
+        raw.dtype != bool and raw.dtype.kind not in "USO",
+        "keypoint_weights must be numeric",
+    )
+    require(
+        raw.shape == shape,
+        f"keypoint_weights shape {raw.shape} != {shape}: expected (frames, "
+        "len(site_map)) with columns in site_map order",
+    )
+    weights = np.array(raw, dtype=np.float64, copy=True)
+    require(bool(np.all(np.isfinite(weights))), "keypoint_weights must be finite")
+    require(bool(np.all(weights >= 0.0)), "keypoint_weights must be >= 0")
+    return weights
 
 
 def _similarity(
@@ -269,8 +308,13 @@ def retarget_two_stage(
     site_map: Mapping[str, str],
     *,
     options: RetargetOptions | None = None,
+    keypoint_weights: np.ndarray | None = None,
 ) -> RetargetResult:
     """Retarget ``trajectory`` onto ``model`` via ``site_map`` (keypoint -> site).
+
+    ``keypoint_weights`` optionally replaces the trajectory confidence with
+    finite, non-negative weights of shape ``(frames, len(site_map))``. Columns
+    follow ``site_map`` iteration order, not trajectory keypoint order.
 
     Preconditions (``PreconditionError``): free-joint model root; >= 3
     ``site_map`` entries naming trajectory keypoints and model sites, >= 3
@@ -280,7 +324,7 @@ def retarget_two_stage(
     Postconditions: finite ``(T, nq)`` qpos, thoracic = ratio * lumbar exactly.
     """
     options = options or RetargetOptions()
-    sel = _Selection.resolve(model, trajectory, site_map)
+    sel = _Selection.resolve(model, trajectory, site_map, keypoint_weights)
     reduced = _ReducedCoordinates.build(model, options.trunk_coupling)
     alignment = _align(model, trajectory, sel)
     targets = alignment.scale * sel.positions_m

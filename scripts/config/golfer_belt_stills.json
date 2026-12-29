@@ -1,0 +1,28 @@
+{
+  "_about": "#17211: before and after stills of the belt and its buckle, face-on and close up. Drawn by docs/development/full_body_models/evidence/golfer_attire/render_golfer_attire_stills.py scripts/config/golfer_belt_stills.json.",
+  "output_dir": "docs/development/full_body_models/evidence/golfer_attire",
+  "receipt": "golfer_belt_stills.json",
+  "still_name": "golfer_belt_{view}_before_after.png",
+  "_keyframes": "Keyframe -> [swing pose of tests/fixtures/model_appearance/swing_poses.json, share of its change from address]. Mid-backswing is half way to the top. Synthetic poses, not a fitted swing.",
+  "keyframes": {
+    "address": ["address", 1.0],
+    "mid_backswing": ["top", 0.5],
+    "top": ["top", 1.0],
+    "impact": ["impact", 1.0],
+    "finish": ["finish", 1.0]
+  },
+  "_views": "View -> [camera azimuth, elevation in degrees, and for a close-up its distance in metres]; the close-up azimuth is from the heading of close_up_body.",
+  "views": { "face_on": [0.0, 5.0], "close_up": [205.0, -5.0, 0.8] },
+  "_close_up_body": "Body whose origin a close-up looks at in every keyframe.",
+  "close_up_body": "solid_reference:GolfSwing3D_Kinetic/Hips and Torso Inputs/LowerTorso",
+  "_close_up_turns": "The close-up camera turns with that body's heading, so the front of the waist faces it in every keyframe.",
+  "close_up_turns": true,
+  "frame_px": [260, 360],
+  "camera_distance_m": 2.9,
+  "_before": "Before this slice the attire had no belt: the before row leaves the belt skins out of today's export.",
+  "before_materials": {},
+  "dropped_skins": {
+    "before": ["body_skin_belt", "body_skin_buckle"],
+    "after": []
+  }
+}

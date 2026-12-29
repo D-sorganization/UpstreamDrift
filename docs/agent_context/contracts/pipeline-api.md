@@ -16,11 +16,24 @@ frame or units across imported formats: inspect the selected source adapter
 and canonical contract. Production MuJoCo matching requires a real model;
 experimental backend declarations are not proof of supported execution.
 
+A `MarkerTrajectory` may carry segment rotations aligned to its marker frames.
+Columns are local axes in the source frame. MVNX uses scalar-first quaternions.
+An empty sample map means no orientation was measured at that instant.
+Missing sensor mounts, neutral transforms and camera calibration stay absent.
+JSON retains these channels. Position-only writers require `allow_lossy=True`
+to drop them and identify the losses in the receipt. Neither upload route
+requires new parameters.
+
 ## Lifecycle and Failures
 
 The request creates pipeline configuration and runs the ordered stages.
 `InvalidInputError` identifies caller contract violations; internal stage faults
-must remain distinguishable from HTTP client errors. Strict hook failures use
+must remain distinguishable from HTTP client errors. `UnverifiedRW3SchemaError` is preserved through `StageResult(error_kind="unverified_schema")`
+and `_raise_stage_failure`, and `_raise_http_for_pipeline_error` maps it to HTTP `422`
+on both `/run` and `/run-config` (distinct from generic `ValueError -> 400` and
+`RuntimeError -> 500`). `_SOURCE_FORMAT_DESCRIPTION` is shared by `PipelineRequest`
+and `run_pipeline` and lists all registered source formats (including `mvnx`,
+`qtm_tsv`, and `rw3`). Strict hook failures use
 `HookExecutionError`. Inspect the API response mapping when changing stage
 failure classification; do not flatten failures into successful empty results.
 

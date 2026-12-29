@@ -122,3 +122,51 @@ def test_concurrent_resolve_downloads_isolated_and_publishes_intact_binary(
 def test_module_does_not_import_urllib() -> None:
     source = MODULE_PATH.read_text(encoding="utf-8")
     assert "urllib" not in source
+
+
+def test_fetch_download_script_retries_transient_http_errors() -> None:
+    """curl must retry transient HTTP errors (exit 22 / 429 / 5xx) in CI."""
+    module = _load_module()
+    with patch.object(module.subprocess, "run") as run:
+        run.return_value = type("R", (), {"stdout": b"#!/bin/bash\n"})()
+        module._fetch_download_script()
+    cmd = run.call_args[0][0]
+    assert "--retry" in cmd
+    assert "--retry-all-errors" in cmd
+    assert "--connect-timeout" in cmd
+    assert "--max-time" in cmd
+
+
+def test_resolve_retries_transient_download_script_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Transient download-script curl failures (exit 22) must be retried."""
+    import subprocess
+
+    module = _load_module()
+    root = tmp_path / "repo"
+    root.mkdir()
+    cache_dir = tmp_path / "runner-temp"
+    cache_dir.mkdir()
+    monkeypatch.setenv("RUNNER_TEMP", str(cache_dir))
+    monkeypatch.delenv("ACTIONLINT_PATH", raising=False)
+    attempts = 0
+
+    def flaky_run(cmd, cwd=None, **kwargs):  # noqa: ANN001, ANN202
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise subprocess.CalledProcessError(22, cmd)
+        (Path(cwd) / "actionlint").write_bytes(b"recovered-actionlint")
+        return type("R", (), {"stdout": b""})()
+
+    with (
+        patch.object(module.shutil, "which", return_value=None),
+        patch.object(module, "_fetch_download_script", return_value=b"#!/bin/bash\n"),
+        patch.object(module.subprocess, "run", side_effect=flaky_run),
+        patch.object(module.time, "sleep"),
+    ):
+        resolved = module.resolve_actionlint_binary(root=root)
+
+    assert attempts == 2
+    assert resolved.read_bytes() == b"recovered-actionlint"
