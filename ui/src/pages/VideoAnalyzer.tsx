@@ -16,6 +16,7 @@ import { Button as PositionButton } from '@/components/ui/Button';
 import { PositionStudio } from '@/components/video/positions/PositionStudio';
 
 import { VideoGuides } from '@/components/video/guides/VideoGuides';
+import { VideoLens } from '@/components/video/lens/VideoLens';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { PoseTimeline } from '@/components/video/timeline/PoseTimeline';
 import { usePosePlayback, validPoseClock } from '@/components/video/timeline/playback';
@@ -444,6 +445,8 @@ function VideoAnalyzer() {
             </div>
           )}
         </div>
+
+        {videoUrl && <VideoLens source={videoUrl} player={videoRef} />}
 
         {/* Error */}
         {error && (
