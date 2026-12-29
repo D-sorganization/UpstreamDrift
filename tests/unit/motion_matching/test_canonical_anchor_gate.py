@@ -23,6 +23,7 @@ from src.shared.python.motion_matching.canonical_anchor_gate import (
     BandTolerance,
     BandedToleranceProfile,
     CanonicalAnchorError,
+    VariantEvaluationContext,
     _arrays_bit_identical,
     _artifact_digest,
     array_sha256,
@@ -185,7 +186,7 @@ def test_variant_schema_never_overwrites_anchor_and_fails_closed(
         output_path=tmp_path / "e2_rom_v1.json",
         event_indices=VALID_EVENTS,
         measured_deltas=_passing_deltas(),
-        anchor_path=ANCHOR_PATH,
+        context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
     )
     assert (
         art.schema_version == VARIANT_SCHEMA_VERSION
@@ -213,7 +214,7 @@ def test_variant_schema_never_overwrites_anchor_and_fails_closed(
         output_path=tmp_path / "e2_bad.json",
         event_indices=VALID_EVENTS,
         measured_deltas=bad_deltas,
-        anchor_path=ANCHOR_PATH,
+        context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
     )
     assert not bad_art.passed and len(bad_art.violations) == 2
     with pytest.raises(CanonicalAnchorError):
@@ -229,7 +230,7 @@ def test_variant_schema_never_overwrites_anchor_and_fails_closed(
                 output_path=tmp_path / "bad.json",
                 event_indices=VALID_EVENTS,
                 measured_deltas={**_passing_deltas(), "face_angle_delta_deg": bad_val},
-                anchor_path=ANCHOR_PATH,
+                context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
             )
     with pytest.raises(CanonicalAnchorError, match="limits_enabled"):
         evaluate_variant_against_anchor(
@@ -239,7 +240,7 @@ def test_variant_schema_never_overwrites_anchor_and_fails_closed(
             output_path=tmp_path / "bad2.json",
             event_indices=VALID_EVENTS,
             measured_deltas=_passing_deltas(),
-            anchor_path=ANCHOR_PATH,
+            context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
         )
 
 
@@ -287,7 +288,7 @@ def test_p0_1_artifact_key_smuggling_non_rfc_dos_and_resigned_forgery(
         output_path=tmp_path / "e2_rom_v1.json",
         event_indices=VALID_EVENTS,
         measured_deltas=_passing_deltas(),
-        anchor_path=ANCHOR_PATH,
+        context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
     )
     payload = art.to_dict()
 
@@ -346,7 +347,7 @@ def test_p0_2_mode_limit_biconditional_and_unknown_metric_rejection(
             output_path=tmp_path / "contradict.json",
             event_indices=VALID_EVENTS,
             measured_deltas=_passing_deltas(),
-            anchor_path=ANCHOR_PATH,
+            context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
         )
 
     # limits_off_anchor with limits_enabled=False is valid.
@@ -357,7 +358,7 @@ def test_p0_2_mode_limit_biconditional_and_unknown_metric_rejection(
         output_path=tmp_path / "anchor_ok.json",
         event_indices=VALID_EVENTS,
         measured_deltas=_passing_deltas(),
-        anchor_path=ANCHOR_PATH,
+        context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
     )
     assert anchor_art.passed and not anchor_art.limits_enabled
 
@@ -370,7 +371,7 @@ def test_p0_2_mode_limit_biconditional_and_unknown_metric_rejection(
             output_path=tmp_path / "unknown.json",
             event_indices=VALID_EVENTS,
             measured_deltas={**_passing_deltas(), "mystery_metric": 0.0},
-            anchor_path=ANCHOR_PATH,
+            context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
         )
 
 
@@ -555,7 +556,7 @@ def test_p1_overflow_swing_events_zero_at_takeaway_and_frozen_artifact(
         output_path=tmp_path / "frozen.json",
         event_indices=VALID_EVENTS,
         measured_deltas=_passing_deltas(),
-        anchor_path=ANCHOR_PATH,
+        context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
     )
     assert isinstance(art.event_indices, MappingProxyType)
     assert isinstance(art.measured_deltas, MappingProxyType)

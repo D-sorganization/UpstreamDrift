@@ -446,23 +446,29 @@ def verify_mujoco_limits_off(plant: Any) -> None:
         )
 
 
-def verify_canonical_anchor_replay(
-    bundle_path: Path | str | None = None,
-    *,
-    checkpoints: Sequence[int] = DEFAULT_REPLAY_CHECKPOINTS,
-    steps_per_checkpoint: int = 3,
-    rel_tol_q: float = CANONICAL_REPLAY_REL_TOL_Q,
-    rel_tol_v: float = CANONICAL_REPLAY_REL_TOL_V,
-    require_reference_bit_exact: bool = False,
-) -> AnchorReplayReceipt:
-    """Replay the canonical anchor in MuJoCo (limits OFF) and verify bit-exactness."""
-    from src.shared.python.motion_matching.same_input.bundle import InputBundle
-    from src.shared.python.motion_matching.same_input.integrator import open_loop
-    from src.shared.python.motion_matching.same_input.plant import VectorPlant
+@dataclass(frozen=True, slots=True)
+class _ReplayContext:
+    """Owned inputs for one canonical-anchor replay checkpoint."""
 
-    path = _anchor_path(bundle_path)
-    integrity = verify_canonical_anchor_integrity(path)
-    steps = _req_int("steps_per_checkpoint", steps_per_checkpoint, 1, integrity.steps)
+    bundle: Any
+    plant_a: Any
+    plant_b: Any
+    steps: int
+    rel_tol_q: float
+    rel_tol_v: float
+    require_reference_bit_exact: bool
+
+
+def _validate_replay_inputs(
+    checkpoints: Sequence[int],
+    steps_per_checkpoint: int,
+    rel_tol_q: float,
+    rel_tol_v: float,
+    require_reference_bit_exact: bool,
+    max_steps: int,
+) -> tuple[tuple[int, ...], int, float, float]:
+    """Validate replay arguments fail-closed and return normalized values."""
+    steps = _req_int("steps_per_checkpoint", steps_per_checkpoint, 1, max_steps)
     rq_tol = _req_float("rel_tol_q", rel_tol_q, min_val=0.0)
     rv_tol = _req_float("rel_tol_v", rel_tol_v, min_val=0.0)
     _pre(
@@ -475,81 +481,114 @@ def verify_canonical_anchor_replay(
         and len(checkpoints) > 0,
         "checkpoints required",
     )
-    ckpts = tuple(
-        _req_int("checkpoint", c, 0, integrity.steps - steps) for c in checkpoints
+    ckpts = tuple(_req_int("checkpoint", c, 0, max_steps - steps) for c in checkpoints)
+    _pre(len(set(ckpts)) == len(ckpts), "checkpoints must be unique")
+    return ckpts, steps, rq_tol, rv_tol
+
+
+def _replay_checkpoint(
+    ctx: _ReplayContext, start: int
+) -> tuple[float, float, float, float, str, str]:
+    """Replay both plants at one checkpoint and verify repeat/reference parity."""
+    from src.shared.python.motion_matching.same_input.integrator import open_loop
+
+    bundle, steps = ctx.bundle, ctx.steps
+    roll_a = open_loop(
+        ctx.plant_a,
+        bundle.reference_q[start],
+        bundle.reference_v[start],
+        bundle.efforts[start : start + steps],
+        dt_s=bundle.dt_s,
+        policy=bundle.step_policy(),
+    )
+    roll_b = open_loop(
+        ctx.plant_b,
+        bundle.reference_q[start],
+        bundle.reference_v[start],
+        bundle.efforts[start : start + steps],
+        dt_s=bundle.dt_s,
+        policy=bundle.step_policy(),
+    )
+    _pre(
+        roll_a.failure is None, f"canonical replay failed at {start}: {roll_a.failure}"
+    )
+    _pre(
+        roll_b.failure is None,
+        f"canonical repeat replay failed at {start}: {roll_b.failure}",
+    )
+    _pre(
+        _arrays_bit_identical(roll_a.q, roll_b.q), f"non-bit-exact repeat q at {start}"
+    )
+    _pre(
+        _arrays_bit_identical(roll_a.v, roll_b.v), f"non-bit-exact repeat v at {start}"
+    )
+    exp_q = bundle.reference_q[start : start + steps + 1]
+    exp_v = bundle.reference_v[start : start + steps + 1]
+    dq = float(np.abs(roll_a.q - exp_q).max())
+    dv = float(np.abs(roll_a.v - exp_v).max())
+    rel_dq = dq / max(float(np.linalg.norm(exp_q, ord=np.inf)), 1.0)
+    rel_dv = dv / max(float(np.linalg.norm(exp_v, ord=np.inf)), 1.0)
+    if ctx.require_reference_bit_exact:
+        _pre(
+            _arrays_bit_identical(roll_a.q, exp_q),
+            f"non-bit-exact q at {start} (max_dq={dq:.3e})",
+        )
+        _pre(
+            _arrays_bit_identical(roll_a.v, exp_v),
+            f"non-bit-exact v at {start} (max_dv={dv:.3e})",
+        )
+    else:
+        _pre(
+            rel_dq <= ctx.rel_tol_q,
+            f"canonical replay q drift at {start}: rel={rel_dq:.3e} > {ctx.rel_tol_q:.3e}",
+        )
+        _pre(
+            rel_dv <= ctx.rel_tol_v,
+            f"canonical replay v drift at {start}: rel={rel_dv:.3e} > {ctx.rel_tol_v:.3e}",
+        )
+    return dq, dv, rel_dq, rel_dv, array_sha256(roll_a.q), array_sha256(roll_a.v)
+
+
+def verify_canonical_anchor_replay(
+    bundle_path: Path | str | None = None,
+    *,
+    checkpoints: Sequence[int] = DEFAULT_REPLAY_CHECKPOINTS,
+    steps_per_checkpoint: int = 3,
+    rel_tol_q: float = CANONICAL_REPLAY_REL_TOL_Q,
+    rel_tol_v: float = CANONICAL_REPLAY_REL_TOL_V,
+    require_reference_bit_exact: bool = False,
+) -> AnchorReplayReceipt:
+    """Replay the canonical anchor in MuJoCo (limits OFF) and verify bit-exactness."""
+    from src.shared.python.motion_matching.same_input.bundle import InputBundle
+    from src.shared.python.motion_matching.same_input.plant import VectorPlant
+
+    path = _anchor_path(bundle_path)
+    integrity = verify_canonical_anchor_integrity(path)
+    ckpts, steps, rq_tol, rv_tol = _validate_replay_inputs(
+        checkpoints,
+        steps_per_checkpoint,
+        rel_tol_q,
+        rel_tol_v,
+        require_reference_bit_exact,
+        integrity.steps,
     )
     bundle = InputBundle.load(path)
     plant_a = VectorPlant(CANONICAL_ANCHOR_ENGINE, bundle.spec_bytes)
     plant_b = VectorPlant(CANONICAL_ANCHOR_ENGINE, bundle.spec_bytes)
     verify_mujoco_limits_off(plant_a)
     verify_mujoco_limits_off(plant_b)
+    ctx = _ReplayContext(
+        bundle, plant_a, plant_b, steps, rq_tol, rv_tol, require_reference_bit_exact
+    )
     max_dq, max_dv, max_rel_dq, max_rel_dv = 0.0, 0.0, 0.0, 0.0
     q_dig: dict[int, str] = {}
     v_dig: dict[int, str] = {}
     for start in ckpts:
-        roll_a = open_loop(
-            plant_a,
-            bundle.reference_q[start],
-            bundle.reference_v[start],
-            bundle.efforts[start : start + steps],
-            dt_s=bundle.dt_s,
-            policy=bundle.step_policy(),
+        dq, dv, rel_dq, rel_dv, q_dig[start], v_dig[start] = _replay_checkpoint(
+            ctx, start
         )
-        roll_b = open_loop(
-            plant_b,
-            bundle.reference_q[start],
-            bundle.reference_v[start],
-            bundle.efforts[start : start + steps],
-            dt_s=bundle.dt_s,
-            policy=bundle.step_policy(),
-        )
-        _pre(
-            roll_a.failure is None,
-            f"canonical replay failed at {start}: {roll_a.failure}",
-        )
-        _pre(
-            roll_b.failure is None,
-            f"canonical repeat replay failed at {start}: {roll_b.failure}",
-        )
-        _pre(
-            _arrays_bit_identical(roll_a.q, roll_b.q),
-            f"non-bit-exact repeat q at {start}",
-        )
-        _pre(
-            _arrays_bit_identical(roll_a.v, roll_b.v),
-            f"non-bit-exact repeat v at {start}",
-        )
-        exp_q = bundle.reference_q[start : start + steps + 1]
-        exp_v = bundle.reference_v[start : start + steps + 1]
-        dq = float(np.abs(roll_a.q - exp_q).max())
-        dv = float(np.abs(roll_a.v - exp_v).max())
-        q_scale = max(float(np.linalg.norm(exp_q, ord=np.inf)), 1.0)
-        v_scale = max(float(np.linalg.norm(exp_v, ord=np.inf)), 1.0)
-        rel_dq = dq / q_scale
-        rel_dv = dv / v_scale
-        max_dq = max(max_dq, dq)
-        max_dv = max(max_dv, dv)
-        max_rel_dq = max(max_rel_dq, rel_dq)
-        max_rel_dv = max(max_rel_dv, rel_dv)
-        if require_reference_bit_exact:
-            _pre(
-                _arrays_bit_identical(roll_a.q, exp_q),
-                f"non-bit-exact q at {start} (max_dq={dq:.3e})",
-            )
-            _pre(
-                _arrays_bit_identical(roll_a.v, exp_v),
-                f"non-bit-exact v at {start} (max_dv={dv:.3e})",
-            )
-        else:
-            _pre(
-                rel_dq <= rq_tol,
-                f"canonical replay q drift at {start}: rel={rel_dq:.3e} > {rq_tol:.3e}",
-            )
-            _pre(
-                rel_dv <= rv_tol,
-                f"canonical replay v drift at {start}: rel={rel_dv:.3e} > {rv_tol:.3e}",
-            )
-        q_dig[start], v_dig[start] = array_sha256(roll_a.q), array_sha256(roll_a.v)
+        max_dq, max_dv = max(max_dq, dq), max(max_dv, dv)
+        max_rel_dq, max_rel_dv = max(max_rel_dq, rel_dq), max(max_rel_dv, rel_dv)
     post_sha = hashlib.sha256(path.read_bytes()).hexdigest()
     _pre(
         hmac.compare_digest(post_sha, CANONICAL_ANCHOR_SHA256),
@@ -935,6 +974,15 @@ class VariantArtifact:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class VariantEvaluationContext:
+    """Owned evaluation context: tolerance profile plus anchor confinement roots."""
+
+    tolerance_profile: BandedToleranceProfile = DEFAULT_BANDED_TOLERANCES
+    anchor_path: Path | str | None = None
+    allowed_root: Path | str | None = None
+
+
 def evaluate_variant_against_anchor(
     *,
     variant_id: str,
@@ -943,9 +991,7 @@ def evaluate_variant_against_anchor(
     output_path: Path | str,
     event_indices: Mapping[str, Any],
     measured_deltas: Mapping[str, Any],
-    tolerance_profile: BandedToleranceProfile = DEFAULT_BANDED_TOLERANCES,
-    anchor_path: Path | str | None = None,
-    allowed_root: Path | str | None = None,
+    context: VariantEvaluationContext = VariantEvaluationContext(),
 ) -> VariantArtifact:
     """Evaluate a capped variant against predeclared bands and seal a versioned receipt."""
     _pre(
@@ -959,9 +1005,11 @@ def evaluate_variant_against_anchor(
         limits_enabled is expected_limits,
         f"limits_enabled={limits_enabled} contradicts controller_mode={controller_mode!r}",
     )
+    _pre(isinstance(context, VariantEvaluationContext), "context required")
+    tolerance_profile = context.tolerance_profile
     _pre(isinstance(tolerance_profile, BandedToleranceProfile), "profile required")
     safe_out = validate_variant_output_path(
-        output_path, anchor_path, allowed_root=allowed_root
+        output_path, context.anchor_path, allowed_root=context.allowed_root
     )
     _pre(
         isinstance(event_indices, Mapping)
@@ -1065,9 +1113,11 @@ def verify_variant_artifact_dict(
         output_path=payload["output_path"],
         event_indices=payload["event_indices"],
         measured_deltas=payload["measured_deltas"],
-        tolerance_profile=tolerance_profile,
-        anchor_path=anchor_path,
-        allowed_root=allowed_root,
+        context=VariantEvaluationContext(
+            tolerance_profile=tolerance_profile,
+            anchor_path=anchor_path,
+            allowed_root=allowed_root,
+        ),
     )
     _pre(payload["output_path"] == rebuilt.output_path, "non-canonical output_path")
     _pre(payload["passed"] is rebuilt.passed, "forged passed verdict rejected")
