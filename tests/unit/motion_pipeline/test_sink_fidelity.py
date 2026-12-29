@@ -10,6 +10,7 @@ from src.shared.python.motion_pipeline import sinks
 from src.shared.python.motion_pipeline.sources import load_any
 
 from .test_sinks_bvh_17412 import _make_bvh_trajectory
+from .test_sinks_mvnx_17412 import _sample_trajectory
 from .test_sinks_opensim_17412 import _make_joint_trajectory
 from .test_sinks_trc_17412 import _sample_markers
 
@@ -24,7 +25,7 @@ def test_preview_matches_receipt(name: str, tmp_path: Path) -> None:
     payload = (
         factories[name](with_qdot=True)
         if name in factories
-        else _sample_markers(with_calibration=True)
+        else _sample_trajectory(with_calibration=True)
     )
     plan = sinks.inspect_conversion(payload, name)
     assert not list(tmp_path.iterdir())
@@ -46,7 +47,7 @@ def test_preview_matches_receipt(name: str, tmp_path: Path) -> None:
 
 
 def test_chain_checks_intermediate_bytes(tmp_path: Path) -> None:
-    src, mid, dst = (tmp_path / name for name in ("a.trc", "b.csv", "c.json"))
+    src, mid, dst = (tmp_path / name for name in ("a.trc", "b.trc", "c.json"))
     sinks.write_any(_sample_markers(), src)
     Path(f"{src}.receipt.json").unlink()  # first external input
     first = sinks.write_any(load_any(src), mid, source_path=src)
@@ -56,7 +57,7 @@ def test_chain_checks_intermediate_bytes(tmp_path: Path) -> None:
         == first.source_hash
         == hashlib.sha256(src.read_bytes()).hexdigest()
     )
-    assert second.transform_chain == ("csv", "json")
+    assert second.transform_chain == ("trc", "json")
     payload = load_any(mid)
     mid.write_bytes(mid.read_bytes() + b"\n")
     with pytest.raises(ValueError, match="hash"):
@@ -72,3 +73,16 @@ def test_loss_history_survives_exact_step(tmp_path: Path) -> None:
     assert plan.fidelity == result.fidelity == "lossy"
     assert result.dropped_fields == ("calibration",)
     assert not plan.remedies  # consent was required at the loss, not again on reload
+
+
+@pytest.mark.parametrize("key", ["schema_version", "source_hash", "transform_chain"])
+def test_incomplete_history_cannot_certify_a_chain(tmp_path: Path, key: str) -> None:
+    mid, dst = tmp_path / "b.trc", tmp_path / "c.json"
+    sinks.write_any(_sample_markers(), mid)
+    sidecar = Path(f"{mid}.receipt.json")
+    doc = json.loads(sidecar.read_text())
+    del doc[key]
+    sidecar.write_text(json.dumps(doc))
+    with pytest.raises(ValueError):
+        sinks.write_any(load_any(mid), dst, source_path=mid)
+    assert not dst.exists()
