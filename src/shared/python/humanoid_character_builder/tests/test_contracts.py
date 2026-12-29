@@ -71,7 +71,7 @@ def test_postcondition_invalid() -> Any:
 def test_invariant() -> Any:
     @invariant(lambda self: self.value > 0)
     class Counter:
-        def __init__(self, value):
+        def __init__(self, value: int) -> None:
             self.value = value
 
         def increment(self) -> Any:
