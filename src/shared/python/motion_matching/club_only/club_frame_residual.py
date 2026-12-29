@@ -169,6 +169,7 @@ def club_frame_residual(
         TypeError: On non-array or non-numeric inputs or wrong settings type.
         ValueError: On wrong shapes, non-finite values, improper rotations, or
             a non-symmetric / non-positive-definite covariance.
+            Also raised for covariance condition numbers above 1e12.
 
     Postconditions:
         ``mahalanobis >= 0``, ``0 <= weights <= 1`` and ``robust_cost >= 0``.
@@ -224,6 +225,7 @@ def covariance_from_held_out(
         TypeError: On a non-array input or wrong settings type.
         ValueError: On too few held-out rows, non-finite values, or a
             degenerate (not positive definite) covariance.
+            Also raised for covariance condition numbers above 1e12.
     """
     cfg = ClubFrameResidualSettings() if settings is None else settings
     if not isinstance(cfg, ClubFrameResidualSettings):

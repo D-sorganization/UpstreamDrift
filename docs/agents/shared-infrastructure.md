@@ -67,7 +67,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Support Polygon Geometry
    - CI Runner Routing Evaluator
    - Measured Prediction Loop
+   - [Twelve-Sensor RW3 Inverse Kinematics](../motion_pipeline/rw3_ik.md)
    - Tool Contract
    - Swing Report Capture Manifest
-   - [Twelve-Sensor RW3 Inverse Kinematics](../motion_pipeline/rw3_ik.md)
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
