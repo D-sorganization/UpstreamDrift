@@ -5,6 +5,7 @@
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { TimeRuler } from "./timeRuler/TimeRuler";
 import { MarkerLinks } from "./markerLinks/MarkerLinks";
 import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
 import { MarkerStyling } from "./MarkerStyling";
@@ -397,26 +398,28 @@ function Motion({ data }: { data: KinematicsDocument }) {
       {data.joints.length >= 2 && (
         <div className="mt-3"><LessonControls data={data} focus={focus} onFocus={onFocus} /></div>
       )}
-      <div className="mt-3 flex items-center gap-3">
-        <Button
-          onClick={press}
-          disabled={!last}
-          className="min-w-20"
-        >
-          {reduced ? "Next Frame" : playing ? "Pause" : "Play"}
-        </Button>
-        <input
-          type="range"
-          aria-label="Frame"
-          aria-valuetext={status}
-          min={start}
-          max={end}
-          value={frame}
-          onChange={(event) => setView({ data, frame: +event.target.value })}
-          className="sidekick-focus-ring min-h-11 min-w-0 flex-1 accent-(--sidekick-color-focus)"
-        />
-        <p className="w-28 text-right tabular-nums">{status}</p>
-      </div>
+      <TimeRuler data={data} start={start} end={end} frame={frame} seek={review.seek}>
+        <div className="mt-3 flex items-center gap-3">
+          <Button
+            onClick={press}
+            disabled={!last}
+            className="min-w-20"
+          >
+            {reduced ? "Next Frame" : playing ? "Pause" : "Play"}
+          </Button>
+          <input
+            type="range"
+            aria-label="Frame"
+            aria-valuetext={status}
+            min={start}
+            max={end}
+            value={frame}
+            onChange={(event) => setView({ data, frame: +event.target.value })}
+            className="sidekick-focus-ring min-h-11 min-w-0 flex-1 accent-(--sidekick-color-focus)"
+          />
+          <p className="w-28 text-right tabular-nums">{status}</p>
+        </div>
+      </TimeRuler>
       <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
       <MarkerStyling

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.shared.python.reporting.curve_limits import (
     MAX_CURVE_CHANNELS as MAX_CURVE_CHANNELS,
@@ -235,6 +235,8 @@ class SwingComparisonReport(BaseModel):
 
 class SwingPortfolioRequest(BaseModel):
     """A portfolio with every report embedded; file names are refused (#17826)."""
+
+    model_config = ConfigDict(extra="forbid")
 
     document: dict[str, Any] = Field(..., description="Portfolio document")
 

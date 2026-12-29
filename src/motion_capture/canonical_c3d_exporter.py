@@ -49,6 +49,18 @@ _CANONICAL_TO_ADR0041 = np.array(
 _ADR0041_TO_CANONICAL = _CANONICAL_TO_ADR0041.T
 
 
+def _require_float32_range(coords: np.ndarray) -> None:
+    """C3D stores float32 coordinates, so refuse values it cannot hold."""
+    if np.isinf(coords).any():
+        raise ValueError("C3D coordinates must be finite or missing (NaN)")
+    with np.errstate(over="ignore", invalid="ignore"):
+        narrowed = coords.astype(np.float32)
+    if not np.isfinite(narrowed)[np.isfinite(coords)].all():
+        raise ValueError(
+            "C3D stores float32 coordinates; a marker value overflows float32"
+        )
+
+
 def _validate_c3d_export_preconditions(
     markers: np.ndarray,
     marker_names: list[str],
@@ -76,6 +88,7 @@ def _validate_c3d_export_preconditions(
             f"markers must contain at least one marker (n_markers >= 1), "
             f"got n_markers={n_markers}"
         )
+    _require_float32_range(markers)
     if len(marker_names) != n_markers:
         raise ValueError(
             f"len(marker_names)={len(marker_names)!r} does not match "
@@ -138,6 +151,7 @@ def export_markers_to_c3d(
     *,
     up_axis: str = "z",
     units: str = "m",
+    triad_parameters: dict[str, list[str] | list[float]] | None = None,
 ) -> Path:
     """Export marker position data to a C3D file."""
     dest = _validate_c3d_export_preconditions(
@@ -160,6 +174,7 @@ def export_markers_to_c3d(
         coords = coords @ _ADR0041_TO_CANONICAL.T
     if norm_units == "mm":
         coords = coords * 1000.0
+    _require_float32_range(coords)
 
     is_nan = np.isnan(markers).any(axis=-1)
     c = ezc3d.c3d()
@@ -167,6 +182,8 @@ def export_markers_to_c3d(
         c, coords, is_nan, marker_names, sample_rate, norm_units, up_axis
     )
 
+    for key, values in (triad_parameters or {}).items():
+        c.add_parameter("UD_TRIAD", key, values)
     c.write(str(dest))
     logger.info(
         "Exported %d-frame C3D (%d markers) → %s",
