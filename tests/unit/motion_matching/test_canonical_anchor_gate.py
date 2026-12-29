@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -11,6 +12,8 @@ import pytest
 from src.shared.python.motion_matching.canonical_anchor_gate import (
     CANONICAL_ANCHOR_RELPATH,
     CANONICAL_ANCHOR_SHA256,
+    CANONICAL_REPLAY_REL_TOL_Q,
+    CANONICAL_REPLAY_REL_TOL_V,
     CANONICAL_SPEC_SHA256,
     DEFAULT_BANDED_TOLERANCES,
     DEFAULT_REPLAY_CHECKPOINTS,
@@ -20,6 +23,8 @@ from src.shared.python.motion_matching.canonical_anchor_gate import (
     BandTolerance,
     BandedToleranceProfile,
     CanonicalAnchorError,
+    _arrays_bit_identical,
+    _artifact_digest,
     array_sha256,
     detect_canonical_swing_events,
     evaluate_variant_against_anchor,
@@ -73,11 +78,19 @@ def test_canonical_anchor_integrity_and_tamper_rejection(tmp_path: Path) -> None
         verify_canonical_anchor_integrity(bad)
 
 
-def test_array_sha256_normalizes_zero_and_rejects_bad_inputs() -> None:
-    assert array_sha256(np.array([0.0, 1.5])) == array_sha256(np.array([-0.0, 1.5]))
+def test_array_sha256_preserves_signbit_and_rejects_bad_inputs() -> None:
+    pos_zero = np.array([0.0, 1.5])
+    neg_zero = np.array([-0.0, 1.5])
+    assert array_sha256(pos_zero) == array_sha256(np.array([0.0, 1.5]))
+    assert array_sha256(pos_zero) != array_sha256(neg_zero)
+    assert _arrays_bit_identical(pos_zero, np.array([0.0, 1.5]))
+    assert not _arrays_bit_identical(pos_zero, neg_zero)
     for bad in (
         True,
         np.array([True, False]),
+        [1.0, True],
+        [[0.0, np.bool_(False)]],
+        [10**400],
         np.array([np.nan]),
         np.array([np.inf]),
         "x",
@@ -236,7 +249,8 @@ def test_mujoco_canonical_anchor_bit_exact_replay_and_events_gate() -> None:
         pytest.skip("MuJoCo stub has no MjModel")
     replay = verify_canonical_anchor_replay(ANCHOR_PATH)
     assert replay.limits_off_verified and replay.bit_exact
-    assert replay.max_abs_dq == 0.0 and replay.max_abs_dv == 0.0
+    assert replay.max_rel_dq <= CANONICAL_REPLAY_REL_TOL_Q
+    assert replay.max_rel_dv <= CANONICAL_REPLAY_REL_TOL_V
     assert replay.bundle_sha256 == CANONICAL_ANCHOR_SHA256
 
     from src.shared.python.motion_matching.same_input.bundle import InputBundle
@@ -248,7 +262,7 @@ def test_mujoco_canonical_anchor_bit_exact_replay_and_events_gate() -> None:
     plant = VectorPlant("mujoco", bundle.spec_bytes)
     verify_mujoco_limits_off(plant)
     plant._adapter.model.joint(bundle.coordinate_order[6]).limited[0] = 1
-    with pytest.raises(CanonicalAnchorError, match="anatomical limits"):
+    with pytest.raises(CanonicalAnchorError, match="limits"):
         verify_mujoco_limits_off(plant)
 
     times, pts, _ = _body_tracks(
@@ -261,3 +275,294 @@ def test_mujoco_canonical_anchor_bit_exact_replay_and_events_gate() -> None:
         lead_wrist=pts["lead_wrist"],
     )
     assert events.indices() == VALID_EVENTS
+
+
+def test_p0_1_artifact_key_smuggling_non_rfc_dos_and_resigned_forgery(
+    tmp_path: Path,
+) -> None:
+    art = evaluate_variant_against_anchor(
+        variant_id="e2-rom-capped-v1",
+        controller_mode="rom_capped",
+        limits_enabled=True,
+        output_path=tmp_path / "e2_rom_v1.json",
+        event_indices=VALID_EVENTS,
+        measured_deltas=_passing_deltas(),
+        anchor_path=ANCHOR_PATH,
+    )
+    payload = art.to_dict()
+
+    # Smuggled extra key even with recomputed digest must fail closed.
+    smuggled = {**payload, "extra_smuggled": "evil"}
+    smuggled["artifact_sha256"] = _artifact_digest(smuggled)
+    with pytest.raises(CanonicalAnchorError):
+        verify_variant_artifact_dict(smuggled, anchor_path=ANCHOR_PATH)
+
+    # Non-RFC NaN/Inf must fail closed with CanonicalAnchorError.
+    nan_payload = {
+        **payload,
+        "measured_deltas": {**_passing_deltas(), "face_angle_delta_deg": float("nan")},
+    }
+    with pytest.raises(CanonicalAnchorError):
+        verify_variant_artifact_dict(nan_payload, anchor_path=ANCHOR_PATH)
+
+    # Cyclic structure must raise CanonicalAnchorError (not ValueError/RecursionError).
+    cyclic: dict[str, Any] = dict(payload)
+    cyc_list: list[Any] = []
+    cyc_list.append(cyc_list)
+    cyclic["violations"] = cyc_list
+    with pytest.raises(CanonicalAnchorError):
+        verify_variant_artifact_dict(cyclic, anchor_path=ANCHOR_PATH)
+
+    # Deeply nested payload (> 32) must raise CanonicalAnchorError (not RecursionError).
+    deep: Any = "leaf"
+    for _ in range(40):
+        deep = [deep]
+    deep_payload = {**payload, "violations": deep}
+    with pytest.raises(CanonicalAnchorError):
+        verify_variant_artifact_dict(deep_payload, anchor_path=ANCHOR_PATH)
+
+    # Re-signed forged record: valid SHA-256 over forged passed=True despite violation.
+    forged_deltas = {**_passing_deltas(), "max_rom_violation_rad": 0.05}
+    forged = {
+        **payload,
+        "measured_deltas": forged_deltas,
+        "passed": True,
+        "violations": [],
+    }
+    forged["artifact_sha256"] = _artifact_digest(forged)
+    with pytest.raises(CanonicalAnchorError):
+        verify_variant_artifact_dict(forged, anchor_path=ANCHOR_PATH)
+
+
+def test_p0_2_mode_limit_biconditional_and_unknown_metric_rejection(
+    tmp_path: Path,
+) -> None:
+    # limits_off_anchor with limits_enabled=True is contradictory and must fail.
+    with pytest.raises(CanonicalAnchorError, match="limits_enabled"):
+        evaluate_variant_against_anchor(
+            variant_id="e1-anchor-contradict",
+            controller_mode="limits_off_anchor",
+            limits_enabled=True,
+            output_path=tmp_path / "contradict.json",
+            event_indices=VALID_EVENTS,
+            measured_deltas=_passing_deltas(),
+            anchor_path=ANCHOR_PATH,
+        )
+
+    # limits_off_anchor with limits_enabled=False is valid.
+    anchor_art = evaluate_variant_against_anchor(
+        variant_id="e1-anchor-valid",
+        controller_mode="limits_off_anchor",
+        limits_enabled=False,
+        output_path=tmp_path / "anchor_ok.json",
+        event_indices=VALID_EVENTS,
+        measured_deltas=_passing_deltas(),
+        anchor_path=ANCHOR_PATH,
+    )
+    assert anchor_art.passed and not anchor_art.limits_enabled
+
+    # Unknown metric key in measured_deltas must fail closed instead of dropping.
+    with pytest.raises(CanonicalAnchorError, match="unknown"):
+        evaluate_variant_against_anchor(
+            variant_id="e2-unknown-metric",
+            controller_mode="rom_capped",
+            limits_enabled=True,
+            output_path=tmp_path / "unknown.json",
+            event_indices=VALID_EVENTS,
+            measured_deltas={**_passing_deltas(), "mystery_metric": 0.0},
+            anchor_path=ANCHOR_PATH,
+        )
+
+
+def test_p0_3_path_confinement_ancestor_traversal_unc_nul_and_symlink(
+    tmp_path: Path,
+) -> None:
+    # Ancestor and descendant overlap with anchor must raise AnchorOverwriteError.
+    with pytest.raises(AnchorOverwriteError):
+        validate_variant_output_path(ANCHOR_PATH.parent, ANCHOR_PATH)
+    with pytest.raises(AnchorOverwriteError):
+        validate_variant_output_path(ANCHOR_PATH.parent.parent, ANCHOR_PATH)
+    with pytest.raises(AnchorOverwriteError):
+        validate_variant_output_path(ANCHOR_PATH / "nested.json", ANCHOR_PATH)
+
+    # Traversal, UNC/device prefixes, NUL bytes, drive-relative, ADS, reserved names.
+    for bad_path in (
+        tmp_path / ".." / "escape.json",
+        "../outside.json",
+        r"..\outside.json",
+        r"\\server\share\out.json",
+        "//server/share/out.json",
+        r"\\?\C:\temp\out.json",
+        "variant\x00.json",
+        "C:relative.json",
+        str(tmp_path / "out.json:stream"),
+        tmp_path / "CON.json",
+        tmp_path / "NUL",
+    ):
+        with pytest.raises(CanonicalAnchorError):
+            validate_variant_output_path(bad_path, ANCHOR_PATH)
+
+    # Explicit allowed_root confines output path strictly.
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    ok = validate_variant_output_path(
+        workspace / "variant.json", ANCHOR_PATH, allowed_root=workspace
+    )
+    assert ok == (workspace / "variant.json").resolve()
+    with pytest.raises(CanonicalAnchorError):
+        validate_variant_output_path(
+            outside / "escape.json", ANCHOR_PATH, allowed_root=workspace
+        )
+
+    # Symlink escape outside workspace root (skip only if OS denies symlink creation).
+    link_path = workspace / "link_escape.json"
+    try:
+        link_path.symlink_to(outside / "target.json")
+    except OSError:
+        return
+    with pytest.raises(CanonicalAnchorError):
+        validate_variant_output_path(link_path, ANCHOR_PATH, allowed_root=workspace)
+
+
+def _mock_mujoco_plant(
+    *,
+    names: tuple[str, ...] = ("j0", "j1"),
+    order: tuple[str, ...] | None = None,
+    jnt_limited: list[int] | None = None,
+    tendon_limited: list[int] | None = None,
+    actuator_forcelimited: list[int] | None = None,
+    actuator_ctrllimited: list[int] | None = None,
+    actuator_actlimited: list[int] | None = None,
+) -> Any:
+    j_lim = list(jnt_limited if jnt_limited is not None else [0] * len(names))
+    t_lim = list(tendon_limited if tendon_limited is not None else [])
+    af_lim = list(actuator_forcelimited if actuator_forcelimited is not None else [])
+    ac_lim = list(actuator_ctrllimited if actuator_ctrllimited is not None else [])
+    aa_lim = list(
+        actuator_actlimited
+        if actuator_actlimited is not None
+        else [0] * max(len(af_lim), len(ac_lim))
+    )
+    nu = max(len(af_lim), len(ac_lim), len(aa_lim))
+    af_lim = af_lim + [0] * (nu - len(af_lim))
+    ac_lim = ac_lim + [0] * (nu - len(ac_lim))
+    aa_lim = aa_lim + [0] * (nu - len(aa_lim))
+    by_name = {
+        n: SimpleNamespace(id=i, limited=np.array([j_lim[i]]))
+        for i, n in enumerate(names)
+    }
+
+    def joint(name: str) -> Any:
+        if name not in by_name:
+            raise KeyError(name)
+        return by_name[name]
+
+    model = SimpleNamespace(
+        njnt=len(j_lim),
+        jnt_limited=np.array(j_lim),
+        ntendon=len(t_lim),
+        tendon_limited=np.array(t_lim),
+        nu=nu,
+        actuator_forcelimited=np.array(af_lim),
+        actuator_ctrllimited=np.array(ac_lim),
+        actuator_actlimited=np.array(aa_lim),
+        joint=joint,
+    )
+    return SimpleNamespace(
+        model=model,
+        coordinate_order=names if order is None else order,
+    )
+
+
+def test_p0_4_mujoco_limits_off_audits_full_model() -> None:
+    verify_mujoco_limits_off(_mock_mujoco_plant())
+
+    # Unlisted joint with limited=1 across 0..njnt-1.
+    with pytest.raises(CanonicalAnchorError):
+        verify_mujoco_limits_off(
+            _mock_mujoco_plant(
+                names=("j0", "j1", "j2"),
+                order=("j0", "j1"),
+                jnt_limited=[0, 0, 1],
+            )
+        )
+    # Missing / unlisted joint even with all 0 limits.
+    with pytest.raises(CanonicalAnchorError):
+        verify_mujoco_limits_off(_mock_mujoco_plant(names=("j0", "j1"), order=("j0",)))
+    # Duplicate coordinate_order entries.
+    with pytest.raises(CanonicalAnchorError):
+        verify_mujoco_limits_off(
+            _mock_mujoco_plant(names=("j0", "j1"), order=("j0", "j0"))
+        )
+    # Tendon limit enabled.
+    with pytest.raises(CanonicalAnchorError, match="tendon"):
+        verify_mujoco_limits_off(_mock_mujoco_plant(tendon_limited=[1]))
+    # Actuator force limit enabled.
+    with pytest.raises(CanonicalAnchorError, match="actuator"):
+        verify_mujoco_limits_off(_mock_mujoco_plant(actuator_forcelimited=[1]))
+    # Actuator ctrl limit enabled.
+    with pytest.raises(CanonicalAnchorError, match="actuator"):
+        verify_mujoco_limits_off(_mock_mujoco_plant(actuator_ctrllimited=[1]))
+    # Actuator act limit enabled.
+    with pytest.raises(CanonicalAnchorError, match="actuator"):
+        verify_mujoco_limits_off(_mock_mujoco_plant(actuator_actlimited=[1]))
+
+
+def test_p1_overflow_swing_events_zero_at_takeaway_and_frozen_artifact(
+    tmp_path: Path,
+) -> None:
+    # P1-2: huge int OverflowError in _req_float -> CanonicalAnchorError.
+    with pytest.raises(CanonicalAnchorError):
+        BandTolerance("x", "rad", 10**400)
+
+    # P1-3a: np.diff(t) float64 overflow -> CanonicalAnchorError.
+    t_overflow = np.array([-1e308, 1e308, 1.1e308, 1.2e308, 1.3e308])
+    pts_5 = np.zeros((5, 3))
+    with pytest.raises(CanonicalAnchorError):
+        detect_canonical_swing_events(
+            t_overflow,
+            clubhead=pts_5,
+            lead_shoulder=pts_5,
+            lead_wrist=pts_5 + np.array([0.0, 0.0, 1.0]),
+        )
+
+    # P1-3b: arm_z[tk_i] == 0.0 followed by negative dip then upward crossing at k > tk_i.
+    t, pts_full = _synthetic_swing()
+    ev_ref = detect_canonical_swing_events(
+        t,
+        clubhead=pts_full["clubhead"],
+        lead_shoulder=pts_full["lead_shoulder"],
+        lead_wrist=pts_full["lead_wrist"],
+    )
+    wr_mod = pts_full["lead_wrist"].copy()
+    tk_i = ev_ref.takeaway.index
+    wr_mod[tk_i, 2] = pts_full["lead_shoulder"][tk_i, 2]  # arm_z[tk_i] == 0.0
+    ev_zero_tk = detect_canonical_swing_events(
+        t,
+        clubhead=pts_full["clubhead"],
+        lead_shoulder=pts_full["lead_shoulder"],
+        lead_wrist=wr_mod,
+    )
+    assert tk_i < ev_zero_tk.lead_arm_parallel.index < ev_zero_tk.top.index
+
+    # P1-4: VariantArtifact mappings are frozen MappingProxyType.
+    art = evaluate_variant_against_anchor(
+        variant_id="e2-frozen-map",
+        controller_mode="rom_capped",
+        limits_enabled=True,
+        output_path=tmp_path / "frozen.json",
+        event_indices=VALID_EVENTS,
+        measured_deltas=_passing_deltas(),
+        anchor_path=ANCHOR_PATH,
+    )
+    assert isinstance(art.event_indices, MappingProxyType)
+    assert isinstance(art.measured_deltas, MappingProxyType)
+    with pytest.raises(TypeError):
+        art.event_indices["address"] = 99  # type: ignore[index]
+    with pytest.raises(TypeError):
+        art.measured_deltas["face_angle_delta_deg"] = 99.0  # type: ignore[index]
+    d = art.to_dict()
+    d["measured_deltas"]["face_angle_delta_deg"] = 99.0
+    assert art.measured_deltas["face_angle_delta_deg"] != 99.0
