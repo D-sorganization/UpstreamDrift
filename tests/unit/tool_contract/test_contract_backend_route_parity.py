@@ -414,6 +414,44 @@ def test_only_a_looser_bound_is_caught(cprop: dict, mprop: dict, caught: bool) -
 
 
 @pytest.mark.parametrize(
+    ("offered", "required", "reject"),
+    [
+        (_prop("string"), _BOTH_AB, True),
+        (_BOTH_AB, _prop("string", const="a"), True),
+        (_prop("string", const="z"), _BOTH_AB, True),
+        ({"enum": [True]}, {"enum": [1]}, True),
+        (_prop("string", const="a"), _BOTH_AB, False),
+        (_SCALAR, _prop("string", const="a"), False),
+        (_BOTH_AB, _prop("string"), False),
+    ],
+)
+@pytest.mark.parametrize("as_items", [False, True], ids=["scalar", "array"])
+def test_route_choices_survive_nullable_wrappers(
+    offered: dict, required: dict, reject: bool, as_items: bool
+) -> None:
+    """Losing a finite choice list must fail even when the default remains valid."""
+    if as_items:
+        offered = _prop("array", items=offered)
+        required = _prop("array", items=required)
+    faults = _constraint_faults("mode", _nullable(offered), _nullable(required))
+    if reject:
+        path = "mode[]" if as_items else "mode"
+        assert faults and path in faults[0], faults
+    else:
+        assert faults == []
+
+
+def test_a_nullable_choice_cannot_drive_a_nonnullable_route() -> None:
+    assert _constraint_faults("mode", _nullable(_SCALAR), _BOTH_AB)
+    assert not _constraint_faults("mode", _SCALAR, _nullable(_BOTH_AB))
+
+
+def test_removing_the_entire_item_schema_does_not_hide_a_choice_list() -> None:
+    faults = _constraint_faults("groups", _prop("array"), _prop("array", items=_SCALAR))
+    assert faults and "groups[]" in faults[0]
+
+
+@pytest.mark.parametrize(
     ("cprops", "creq", "mprops", "mreq", "needle"),
     [
         ({"gone": _SCALAR}, frozenset(), {"kept": _SCALAR}, frozenset(), "gone"),
