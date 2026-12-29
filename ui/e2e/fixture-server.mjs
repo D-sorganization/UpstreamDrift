@@ -1,13 +1,13 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { once } from 'node:events';
-import { fixtureOrigin, fixturePort, lighthouseFlag, verifyFixture } from './fixture-startup.mjs';
+import {
+  bindFixture, fixtureHost as host, fixtureOrigin, fixturePort, lighthouseFlag, portWaitMs, verifyFixture,
+} from './fixture-startup.mjs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBrowserProxy } from './browser-egress-proxy.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
-const host = '127.0.0.1';
 const args = process.argv.slice(2);
 const port = fixturePort(args, process.env.PORT);
 const proxyPort = 4174;
@@ -74,9 +74,8 @@ const server = createServer((request, response) => {
   createReadStream(resolvedFile).pipe(response);
 });
 const dashboard = args.includes(lighthouseFlag) ? await readFile(path.join(root, 'index.html')) : null;
-await once(server.listen(port, host), 'listening');
+await bindFixture(server, port, proxy, proxyPort, dashboard ? portWaitMs : 0);
 try {
-  await once(proxy.listen(proxyPort, host), 'listening');
   if (dashboard) await verifyFixture(proxyPort, fixtureOrigin, dashboard);
   process.stdout.write('fixture server ready\n');
 } catch (error) {

@@ -49,6 +49,44 @@ const allowlist = JSON.parse(
   ),
 ) as MobileAllowlistFile;
 
+test("review unequal swing durations without filling a missed checkpoint", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 850 });
+  await installLauncherApiMocks(page);
+  await page.goto("/tools/analysis");
+  await page.getByText("Biomechanics and Convention Plots", { exact: true }).click();
+  await page.getByText("Compare Two Swings", { exact: true }).click();
+  const open = (label: string, times: number[]) => page.getByLabel(label, { exact: true }).setInputFiles({
+    name: "phase.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      times, events: { top: 0, impact: 4, ["checkpoint".repeat(12)]: 1 },
+      provenance: { source: label, world_frame: "world", convention: "SI", calibration_id: "test" },
+      channels: { speed: { label: "Grip speed", unit: "m/s", frame: "lab",
+        definition: "Grip centre speed", values: [0, 3, 7, 8, 10] } },
+    })),
+  });
+  await open("Reference Clip", [0, 0.05, 0.1, 0.15, 0.2]);
+  await open("Player Clip", [7, 7.075, 7.147, 7.225, 7.3]);
+  await page.getByRole("button", { name: "Phase Checkpoints" }).click();
+  const panel = page.getByRole("region", { name: "Compare Phase" });
+  await expect(panel.getByText("Duration B − A · +100 ms")).toBeVisible();
+  await expect(panel.getByText("147 ms · 49% · #2")).toBeVisible();
+  await expect(panel.getByText("100 ms · 50% · #2")).toBeVisible();
+  await panel.getByLabel("Tolerance").selectOption("0");
+  await expect(panel.getByText("No sample in tolerance")).toHaveCount(1);
+  await panel.getByLabel("Phase Intervals").selectOption("20");
+  const slider = panel.getByLabel("Checkpoint", { exact: true });
+  const plot = panel.getByRole("img", { name: /Measurements by phase/ });
+  const centre = (el: typeof slider) => el.evaluate((node) => {
+    const { left, width } = node.getBoundingClientRect();
+    return left + width / 2;
+  });
+  expect(Math.abs(await centre(plot) - await centre(slider))).toBeLessThan(1);
+  await slider.press("End");
+  await expect(slider).toHaveAttribute("aria-valuetext", "100% of phase");
+  await expect(panel.getByText("300 ms · 100% · #4")).toBeVisible();
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+});
+
 const MOBILE_ROUTES = [
   "/",
   "/simulation",
