@@ -111,8 +111,13 @@ class TestMatchedSwingBrowserWidget:
         """A filtered-in first row must not keep the previous run's details."""
         template = MatchedSwingBrowserModel().load_ledger()[0]
         rows = []
+        minimal_gif = (
+            b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff"
+            b"!\xf9\x04\x00\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00"
+            b"\x00\x02\x02D\x01\x00;"
+        )
         for name, rmse in (("first", 0.010), ("second", 0.020)):
-            (tmp_path / f"{name}.gif").write_bytes(b"GIF89a")
+            (tmp_path / f"{name}.gif").write_bytes(minimal_gif)
             rows.append(
                 template.model_copy(
                     update={
