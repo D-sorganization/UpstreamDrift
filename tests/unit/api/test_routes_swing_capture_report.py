@@ -83,31 +83,3 @@ def test_routes_never_open_a_file_named_in_a_request(
     response = client.post("/swing-report/capture", json={"input": declaration})
     assert response.status_code == 422
     assert str(tmp_path) not in response.text
-
-
-def test_portfolio_routes_share_one_page(client: TestClient, swing) -> None:
-    from src.shared.python.reporting.swing_report.portfolio import (
-        build_portfolio,
-        render_portfolio,
-    )
-
-    document = syn.portfolio(swing, {**swing, "label": "After"})
-    page = client.post("/swing-report/portfolio", json={"document": document})
-    assert page.status_code == 200, page.text
-    assert page.json() == build_portfolio(document)
-    html = client.post("/swing-report/portfolio/html", json={"document": document})
-    assert html.headers["content-type"].startswith("text/html")
-    assert "attachment" in html.headers["content-disposition"]
-    assert html.text == render_portfolio(build_portfolio(document))
-
-
-@pytest.mark.parametrize("path", ["portfolio", "portfolio/html"])
-def test_portfolio_routes_refuse_files_and_invalid_documents(
-    client: TestClient, tmp_path: Path, swing, path: str
-) -> None:
-    document = syn.portfolio(swing)
-    document["reports"][0]["report"] = str(tmp_path / "before.json")
-    for body in ({"document": document}, {"document": {}}):
-        response = client.post(f"/swing-report/{path}", json=body)
-        assert response.status_code == 422
-        assert str(tmp_path) not in response.text

@@ -5,15 +5,7 @@ import { resolve } from 'path';
 export default defineConfig({
   plugins: [react()],
   // Mirrors vite.config.ts: staged club meshes live in the repo-level assets/.
-  server: {
-    fs: {
-      allow: [
-        resolve(__dirname),
-        resolve(__dirname, '../assets'),
-        resolve(__dirname, '../src/shared/python/reporting/swing_report'),
-      ],
-    },
-  },
+  server: { fs: { allow: [resolve(__dirname), resolve(__dirname, '../assets')] } },
   test: {
     globals: true,
     environment: 'jsdom',

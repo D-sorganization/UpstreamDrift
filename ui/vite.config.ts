@@ -34,8 +34,6 @@ export default defineConfig({
         path.resolve(__dirname),
         path.resolve(__dirname, '../assets'),
         path.resolve(__dirname, '../src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/models/gs3dx_driver_head.stl'),
-        // The swing portfolio renderer is shared with the offline page (#17826).
-        path.resolve(__dirname, '../src/shared/python/reporting/swing_report'),
       ],
     },
     // Proxy API requests to the local Python API during development.

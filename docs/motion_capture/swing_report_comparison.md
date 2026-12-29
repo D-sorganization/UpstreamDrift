@@ -22,8 +22,7 @@ content breaks its contract, `2` usage or unreadable input.
 | `POST /swing-report/capture` | `input`                              | Swing report    |
 | `POST /swing-report/compare` | `baseline`, `comparison`, `pairing?` | Comparison JSON |
 
-The routes take documents only. They never open a file named in a request. To see
-the results as a page, use `--html`; see [Swing Portfolio](swing_portfolio.md).
+The routes take documents only. They never open a file named in a request.
 
 ## Inputs
 

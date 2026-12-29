@@ -38,8 +38,7 @@ _GRID_TOLERANCE_MS = 1e-6
 _NOT_REPORTED: Mapping[str, Any] = MappingProxyType({"detail": "not reported"})
 
 
-def uncertainty_status(low: float, high: float) -> str:
-    """Say whether a difference with these limits is distinguishable from zero."""
+def _status(low: float, high: float) -> str:
     return EXCEEDS if low > 0 or high < 0 else WITHIN
 
 
@@ -59,9 +58,7 @@ def _event_rows(baseline: SwingReading, comparison: SwingReading) -> list[Docume
                 "comparison_ms": second.from_impact_ms,
                 "delta_ms": delta,
                 "bounds_ms": [low, high],
-                "status": "aligned"
-                if name == "Impact"
-                else uncertainty_status(low, high),
+                "status": "aligned" if name == "Impact" else _status(low, high),
             }
         )
     return sorted(rows, key=lambda row: row["baseline_ms"])
@@ -106,7 +103,7 @@ def _metric_row(
     row |= {
         "delta": second["value"] - first["value"],
         "bounds": [low, high],
-        "status": uncertainty_status(low, high),
+        "status": _status(low, high),
     }
     if name.endswith(_RATIO_SCALE):
         percent = percent_difference(first["value"], second["value"])

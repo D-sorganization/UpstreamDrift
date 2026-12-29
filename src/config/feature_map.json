@@ -55,12 +55,10 @@
       "entry": "src.shared.python.reporting.swing_report.capture_cli:main",
       "path": [
         "src.shared.python.reporting.swing_report.capture_report:read_report",
-        "src.shared.python.reporting.swing_report.capture_comparison:compare_reports",
-        "src.shared.python.reporting.swing_report.portfolio:build_portfolio"
+        "src.shared.python.reporting.swing_report.capture_comparison:compare_reports"
       ],
       "outcomes": [
-        "One swing, or the Impact-aligned difference of two, is printed and saved.",
-        "An offline HTML page shows one swing, a comparison or a whole portfolio."
+        "One swing, or the Impact-aligned difference of two, is printed and saved."
       ],
       "probe": null
     },
