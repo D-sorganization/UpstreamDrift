@@ -108,7 +108,9 @@ test('preconditions fail with a reason', () => {
   assert.throws(() => traces.buildTrack(parsed, 'Nope'), /lacks X, Y, Z/);
   assert.throws(() => traces.buildTrack(capture(5, [], { units: 'furlongs' }), 'Club'), /units/);
   assert.throws(() => traces.buildTrack({ ...parsed, unitScaleMeters: 0 }, 'Club'), /units/);
-  assert.throws(() => traces.pickSample([], () => null, { x: 0, y: 0, radius: -1, from: 0, to: 0 }), RangeError);
+  for (const radius of [-1, NaN, Infinity, true, false, null, '', '12', undefined]) {
+    assert.throws(() => traces.pickSample([], () => null, { x: 0, y: 0, radius, from: 0, to: 0 }), RangeError, String(radius));
+  }
   assert.throws(() => traces.railColumns(new Uint8Array(4), 0), RangeError);
   assert.throws(() => traces.worstStatus([]), RangeError);
   const track = traces.buildTrack(parsed, 'Club');

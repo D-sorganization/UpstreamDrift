@@ -26,6 +26,8 @@ test('the bundle is one valid script with no import left and no HTML sink', () =
   fs.writeFileSync(script, app);
   execFileSync(process.execPath, ['--check', script]);
   assert.doesNotMatch(app, /^\s*import\b|innerHTML|insertAdjacentHTML|https?:/m);
+  const module = "import {\n  a,\n} from './a.mjs';\nexport const b = a;\n";
+  assert.equal(inlineModule(module.replaceAll('\n', '\r\n'), 'b.mjs'), inlineModule(module, 'b.mjs'), 'a Windows checkout builds the same bundle');
   assert.throws(() => inlineModule("import fs from 'node:fs';\n", 'x.mjs'), /cannot be inlined/);
 });
 
@@ -45,6 +47,7 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
       await page.locator('#gap').click();
       assert.equal(await frame.inputValue(), start);
     }
+    assert.match(await status.textContent(), /^LHand · frame 60 · .*short gap, no measurement · frames 60–62 \(3\)$/, 'the joint with the gap is named');
     await page.locator('#joint').selectOption('Club');
     await page.locator('#gap').click();
     assert.match(await status.textContent(), /^Club · frame 126 · .*short gap, no measurement · frames 126–129 \(4\)$/);
