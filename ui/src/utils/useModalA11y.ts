@@ -195,10 +195,10 @@ function restoreFocus(
     return;
   }
 
-  // If another managed modal remains open underneath, return focus into it.
+  // If another visible managed modal remains open underneath, return focus into it.
   for (let i = modalStack.length - 1; i >= 0; i -= 1) {
     const entry = modalStack[i];
-    if (entry.node !== closingNode && entry.node.isConnected) {
+    if (entry.node !== closingNode && !isHiddenOrInert(entry.node)) {
       const parentFocusable = entry.getFocusable();
       if (parentFocusable.length > 0 && tryFocus(parentFocusable[0])) {
         return;
@@ -269,9 +269,21 @@ function restoreFocus(
   }
 }
 
+function getTopActiveModal(): ModalEntry | null {
+  for (let i = modalStack.length - 1; i >= 0; i -= 1) {
+    const entry = modalStack[i];
+    if (!isHiddenOrInert(entry.node)) {
+      return entry;
+    }
+  }
+  return null;
+}
+
 function isManagedDialog(el: Element): boolean {
   return modalStack.some(
-    (entry) => entry.node === el || el.contains(entry.node),
+    (entry) =>
+      !isHiddenOrInert(entry.node) &&
+      (entry.node === el || el.contains(entry.node)),
   );
 }
 
@@ -305,8 +317,8 @@ function handleDocumentKeyDown(e: KeyboardEvent): void {
     return;
   }
 
-  const top = modalStack[modalStack.length - 1];
-  if (!top.node.isConnected || hasUnmanagedOpenDialogAbove(e.target)) {
+  const top = getTopActiveModal();
+  if (!top || hasUnmanagedOpenDialogAbove(e.target)) {
     return;
   }
 
@@ -398,12 +410,14 @@ export function useModalA11y<T extends HTMLElement = HTMLDivElement>(
     const entry: ModalEntry = { node, onCloseRef, getFocusable };
     registerModal(entry);
 
-    const focusable = getFocusable();
-    if (focusable.length > 0) {
-      focusControl(focusable[0]);
-    } else {
-      node.tabIndex = -1;
-      node.focus();
+    if (!isHiddenOrInert(node)) {
+      const focusable = getFocusable();
+      if (focusable.length > 0) {
+        focusControl(focusable[0]);
+      } else {
+        node.tabIndex = -1;
+        node.focus();
+      }
     }
 
     return () => {

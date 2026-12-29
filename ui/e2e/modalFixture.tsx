@@ -167,8 +167,54 @@ function AuditHarness() {
   );
 }
 
+function BreakpointDrawerHarness() {
+  const [open, setOpen] = useState(false);
+  const drawerRef = useModalA11y<HTMLElement>(open, () => setOpen(false));
+
+  return (
+    <main>
+      <style>{`
+        @media (min-width: 1024px) {
+          .breakpoint-drawer-wrapper {
+            display: none;
+          }
+        }
+      `}</style>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open Breakpoint Drawer
+      </button>
+      <button type="button">Page Stop 1</button>
+      <button type="button">Page Stop 2</button>
+      <button type="button">Page Stop 3</button>
+      {open && (
+        <div
+          className="breakpoint-drawer-wrapper"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Breakpoint Drawer"
+        >
+          <aside ref={drawerRef}>
+            <button type="button" onClick={() => setOpen(false)}>
+              Close Drawer
+            </button>
+            <button type="button">Drawer Control</button>
+          </aside>
+        </div>
+      )}
+    </main>
+  );
+}
+
 const mode = (window as { __MODAL_FIXTURE_MODE__?: string })
   .__MODAL_FIXTURE_MODE__;
 createRoot(document.body.appendChild(document.createElement('div'))).render(
-  <StrictMode>{mode === 'audit' ? <AuditHarness /> : <Drawer />}</StrictMode>,
+  <StrictMode>
+    {mode === 'audit' ? (
+      <AuditHarness />
+    ) : mode === 'breakpoint' ? (
+      <BreakpointDrawerHarness />
+    ) : (
+      <Drawer />
+    )}
+  </StrictMode>,
 );

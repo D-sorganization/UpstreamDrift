@@ -136,3 +136,53 @@ test('nativeDialogRef guards pre-opened non-modal and detached dialogs without t
   await expect(page.getByTestId('detached-ok')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('breakpoint-hidden open drawer does not lock page Tab navigation', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await page.evaluate(() => {
+    (window as { __MODAL_FIXTURE_MODE__?: string }).__MODAL_FIXTURE_MODE__ =
+      'breakpoint';
+  });
+  await page.addScriptTag({ content: fixture });
+
+  const openDrawer = page.getByRole('button', {
+    name: 'Open Breakpoint Drawer',
+  });
+  await openDrawer.click();
+  await expect(
+    page.getByRole('button', { name: 'Close Drawer' }),
+  ).toBeFocused();
+
+  // Rotate to desktop width where CSS hides the drawer wrapper while open stays true.
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await expect(
+    page.getByRole('dialog', { name: 'Breakpoint Drawer' }),
+  ).toBeHidden();
+
+  const stop1 = page.getByRole('button', { name: 'Page Stop 1' });
+  const stop2 = page.getByRole('button', { name: 'Page Stop 2' });
+  const stop3 = page.getByRole('button', { name: 'Page Stop 3' });
+
+  await stop1.focus();
+  await expect(stop1).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(stop2).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(stop3).toBeFocused();
+
+  // Escape must not close the hidden drawer.
+  await page.keyboard.press('Escape');
+
+  // Rotating back to portrait shows the still-open drawer and restores Escape handling.
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await expect(
+    page.getByRole('dialog', { name: 'Breakpoint Drawer' }),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(
+    page.getByRole('dialog', { name: 'Breakpoint Drawer' }),
+  ).toHaveCount(0);
+  await expect(openDrawer).toBeFocused();
+});
