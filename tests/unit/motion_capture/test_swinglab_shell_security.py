@@ -207,3 +207,51 @@ def test_measure_does_not_gc_mask_cyclic_per_frame_allocations() -> None:
 
     with pytest.raises(mod.PlaybackAllocationError):
         mod.measure_playback_allocations(cyclic_leak, frames=20, warmup=0)
+
+
+def test_audit_rejects_chromium_csp_placement_and_duplicate_attr_bypasses() -> None:
+    audit = mod.audit_offline_html_shell
+    csp = mod.STRICT_OFFLINE_CSP
+    meta_csp = f'<meta http-equiv="Content-Security-Policy" content="{csp}">'
+    bypasses = (
+        f"<!DOCTYPE html><html><head><noscript>{meta_csp}</noscript></head><body></body></html>",
+        f"<!DOCTYPE html><html><head><template>{meta_csp}</template></head><body></body></html>",
+        f"<!DOCTYPE html><html><head><svg>{meta_csp}</svg></head><body></body></html>",
+        f"<!DOCTYPE html><html><head><div></div>{meta_csp}</head><body></body></html>",
+        f"<!DOCTYPE html><html><head>hello{meta_csp}</head><body></body></html>",
+        f"<!DOCTYPE html><html><head>&nbsp;{meta_csp}</head><body></body></html>",
+        f"<!DOCTYPE html><html><head><title>{meta_csp}</title></head><body></body></html>",
+        f"<!DOCTYPE html><html><p>x</p><head>{meta_csp}</head><body></body></html>",
+        f'<!DOCTYPE html><html><head><meta http-equiv="x-foo" http-equiv="Content-Security-Policy" content="{csp}"></head><body></body></html>',
+        f'<!DOCTYPE html><html><head><meta content="x" http-equiv="Content-Security-Policy" content="{csp}"></head><body></body></html>',
+    )
+    _rejects(mod.CspViolationError, audit, bypasses)
+
+    valid_with_title = (
+        f"<!DOCTYPE html><html>\n<head>\n<title>SwingLab Viewer</title>\n"
+        f'<meta charset="utf-8">{meta_csp}</head><body></body></html>'
+    )
+    assert audit(valid_with_title).csp_verified
+
+
+def test_audit_rejects_duplicate_attr_refresh_and_script_type_bypasses() -> None:
+    audit = mod.audit_offline_html_shell
+    dup_refresh = _shell(
+        '<meta http-equiv="refresh" http-equiv="x" content="0;url=https://e.example/">'
+    )
+    with pytest.raises(mod.CspViolationError):
+        audit(dup_refresh)
+
+    dup_script_sink = _shell(
+        '<script type="text/javascript" type="application/json">'
+        'document.body.innerHTML="x"</script>'
+    )
+    with pytest.raises(mod.XssPayloadError):
+        audit(dup_script_sink)
+
+    dup_script_net = _shell(
+        '<script type="text/javascript" type="application/json">'
+        "fetch('https://evil.example/x')</script>"
+    )
+    with pytest.raises(mod.CspViolationError):
+        audit(dup_script_net)

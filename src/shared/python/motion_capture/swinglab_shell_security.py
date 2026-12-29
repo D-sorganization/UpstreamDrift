@@ -46,22 +46,8 @@ _URL_ATTRS: Final[frozenset[str]] = frozenset(
         "background",
     }
 )
-_PRE_CSP_RESOURCE_TAGS: Final[frozenset[str]] = frozenset(
-    {
-        "script",
-        "style",
-        "link",
-        "img",
-        "iframe",
-        "audio",
-        "video",
-        "source",
-        "object",
-        "embed",
-        "base",
-        "frame",
-        "frameset",
-    }
+_PRE_CSP_ALLOWED_TAGS: Final[frozenset[str]] = frozenset(
+    {"html", "head", "meta", "title"}
 )
 _JS_NET_RE = re.compile(
     r"""(?:\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b"""
@@ -209,7 +195,8 @@ class _OfflineShellParser(HTMLParser):
         self.in_head = False
         self.head_closed = False
         self.in_body = False
-        self.seen_pre_csp_resource = False
+        self._in_title = False
+        self.seen_pre_csp_disallowed = False
         self.csp_verified = False
         self._raw_tag: str | None = None
         self._script_type = ""
@@ -232,7 +219,10 @@ class _OfflineShellParser(HTMLParser):
                 _audit_srcset(aval, tag=t)
             elif aname in _URL_ATTRS:
                 _audit_url_value(aval, tag=t, attr=aname)
-            attr_map[aname] = aval
+            attr_map.setdefault(aname, aval)
+
+        if not self.csp_verified and t not in _PRE_CSP_ALLOWED_TAGS:
+            self.seen_pre_csp_disallowed = True
 
         if t == "head":
             if not self.head_closed and not self.in_body:
@@ -241,6 +231,8 @@ class _OfflineShellParser(HTMLParser):
             self.in_head = False
             self.head_closed = True
             self.in_body = True
+        elif t == "title":
+            self._in_title = True
         elif t == "base":
             raise CspViolationError("Disallowed <base> element in offline shell")
         elif t == "meta":
@@ -248,20 +240,22 @@ class _OfflineShellParser(HTMLParser):
             if http_equiv == "refresh":
                 raise CspViolationError("Meta refresh navigation is disallowed")
             if http_equiv == "content-security-policy":
-                if not self.in_head or self.in_body or self.head_closed:
+                if (
+                    not self.in_head
+                    or self.in_body
+                    or self.head_closed
+                    or self._in_title
+                ):
                     raise CspViolationError("CSP meta tag must appear inside <head>")
-                if self.seen_pre_csp_resource:
+                if self.seen_pre_csp_disallowed:
                     raise CspViolationError(
-                        "CSP meta tag must precede scripts, styles, and resources"
+                        "CSP meta tag must precede non-metadata tags and text in <head>"
                     )
                 raw_c = attr_map.get("content", "")
                 dirs = [" ".join(p.split()) for p in raw_c.split(";") if p.strip()]
                 if len(dirs) != len(_EXPECTED_CSP) or frozenset(dirs) != _EXPECTED_CSP:
                     raise CspViolationError("CSP mismatch with STRICT_OFFLINE_CSP")
                 self.csp_verified = True
-
-        if t in _PRE_CSP_RESOURCE_TAGS and not self.csp_verified:
-            self.seen_pre_csp_resource = True
 
         if t == "script":
             self._raw_tag = "script"
@@ -274,16 +268,20 @@ class _OfflineShellParser(HTMLParser):
             self._raw_chunks = []
 
     def handle_data(self, data: str) -> None:
-        """Buffer raw text chunks inside open ``<script>`` or ``<style>`` tags."""
+        """Buffer raw script/style text and flag pre-CSP text outside ``<title>``."""
         if self._raw_tag is not None:
             self._raw_chunks.append(data)
+        elif not self.csp_verified and not self._in_title and data.strip(" \t\n\r\f"):
+            self.seen_pre_csp_disallowed = True
 
     def handle_endtag(self, tag: str) -> None:
-        """Close ``<head>`` state and flush buffered ``<script>``/``<style>`` content."""
+        """Close ``<head>``/``<title>`` state and flush buffered ``<script>``/``<style>`` content."""
         t = tag.lower()
         if t == "head":
             self.in_head = False
             self.head_closed = True
+        elif t == "title":
+            self._in_title = False
         if t == self._raw_tag:
             self._flush_raw()
 
