@@ -691,6 +691,20 @@
       "id": "platform.aip_protocol"
     },
     {
+      "feature_id": "prediction_validation.headless_surface",
+      "title": "Measured Prediction Loop Headless Surface (Receipts and Sweeps)",
+      "status": "exempt",
+      "pyqt": null,
+      "api": "src/sim_run/predict_command.py",
+      "web": null,
+      "issue": null,
+      "reason": "Headless core only: prediction receipts, sweeps, the synthetic self-check and pre-registration status and the paired study run in prediction_validation and its ud-sim predict commands, and a PyQt6 view of them is frozen by the #16492 PyQt6 feature freeze.",
+      "pending_decision": false,
+      "tiles": [],
+      "notes": "Experimental predictions only, not physical validation: a blocked receipt carries reasons and no numbers, and the grip-driven shaft plant replays a synthetic demonstration grip track. One receipt is also served by POST /api/prediction/receipts and the MCP tool predict_intervention. The ud-sim predict study commands are command line only, with no REST route or MCP tool: they are owner-run, file-based and long-running, and signing must never be reachable remotely.",
+      "id": "prediction_validation.headless_surface"
+    },
+    {
       "feature_id": "render.body_appearance",
       "title": "Golfer body appearance with a visible head, face and neck in every engine render",
       "status": "parity",
@@ -3719,7 +3733,7 @@
   "inputs": {
     "src/config/models.yaml": "c5c3fa8bf58ceed736ae7b11e9096bc8860c2a07c7d79ca5710a20a21e00789c",
     "src/config/launcher_manifest.json": "5239723058a1257cd5ba1da9bb1c346b0e6655764c58ccd2d0c904d17d8d19cf",
-    "src/config/feature_parity.json": "16ac53fa8a75403722da5b5487bd92ebcc5f8b63dc839d72a22bbf93430fb5a6",
+    "src/config/feature_parity.json": "bf9a054706f2a1d3f6af6c96dc666d138ad5b7141f881ed535e3f6fcc585b5cf",
     "src/config/capability_connections.json": "bba247064cb61eecaf3d4a45e929375d8c87b405dafb4e53e8941c29fb571337",
     "src/tools/capture_rig/workflow.py": "3349112bcc3c5b13930dc0feb9ea67f8b796cb13bfcac1071dd418014352dfdd"
   }

@@ -912,6 +912,20 @@
       "status": "parity",
       "tiles": [],
       "notes": "SwingPlaneTab draws the transverse ribbon and MacKenzie force arrows from an isp_scene.v1 record. The Analysis Tools page mounts the same ribbon, the serialized force arrows, and the live readout when the loaded payload is isp_scene.v1, world_z_up, and tension-positive, with force in N, length in m, and time in s. A payload that does not declare that contract stays unavailable and draws nothing. The frame control updates the readout and the arrows together. Arrow geometry is the payload's ADR-0052 glyphs; the view does not invent magnitudes."
+    },
+    "prediction_validation.headless_surface": {
+      "title": "Measured Prediction Loop Headless Surface (Receipts and Sweeps)",
+      "pyqt": null,
+      "api": "src/sim_run/predict_command.py",
+      "web": null,
+      "status": "exempt",
+      "reason": "Headless core only: prediction receipts, sweeps, the synthetic self-check and pre-registration status and the paired study run in prediction_validation and its ud-sim predict commands, and a PyQt6 view of them is frozen by the #16492 PyQt6 feature freeze.",
+      "tiles": [],
+      "headless_supported": true,
+      "headless_api_only": true,
+      "pyqt6_freeze_issue": 16492,
+      "pyqt6_widget_pr_allowed": false,
+      "notes": "Experimental predictions only, not physical validation: a blocked receipt carries reasons and no numbers, and the grip-driven shaft plant replays a synthetic demonstration grip track. One receipt is also served by POST /api/prediction/receipts and the MCP tool predict_intervention. The ud-sim predict study commands are command line only, with no REST route or MCP tool: they are owner-run, file-based and long-running, and signing must never be reachable remotely."
     }
   }
 }

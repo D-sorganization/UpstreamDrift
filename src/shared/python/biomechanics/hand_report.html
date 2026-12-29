@@ -1,0 +1,1054 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none';script-src 'sha256-@@policy@@';style-src 'unsafe-inline';connect-src 'none';base-uri 'none';form-action 'none'"
+    />
+    <title>Hand paths · Swing comparison</title>
+    <style>
+      :root {
+        --ink: #132d40;
+        --quiet: #466073;
+        --a: #006d76;
+        --b: #b3481e;
+        --rule: #cedde4;
+        --page: #f2f6f8;
+        --paper: white;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+        background: var(--page);
+        color: var(--ink);
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+      main {
+        width: min(100%, 1290px);
+        margin: auto;
+        padding: clamp(10px, 2.3vw, 30px);
+      }
+      h1,
+      h2,
+      p,
+      figure {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(1.8rem, 4vw, 2.6rem);
+        line-height: 1.12;
+        letter-spacing: -0.04em;
+      }
+      h2 {
+        font-size: 1rem;
+      }
+      header,
+      .row,
+      nav,
+      .play,
+      .settings,
+      footer,
+      .stat {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      header,
+      .row,
+      .stat {
+        justify-content: space-between;
+      }
+      header,
+      nav,
+      .settings {
+        margin-bottom: 12px;
+      }
+      nav {
+        gap: 6px;
+      }
+      small,
+      summary,
+      .hint,
+      #event {
+        color: var(--quiet);
+        font-size: 0.86rem;
+      }
+      #event {
+        margin-top: 0.25rem;
+      }
+      button,
+      select,
+      a {
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        background: var(--paper);
+        border-radius: 9px;
+        padding: 0.5rem 0.8rem;
+        border: 1px solid #94aab6;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        max-width: 100%;
+        min-height: 42px;
+        font-size: 0.89rem;
+        font-weight: 600;
+      }
+      button:hover,
+      select:hover,
+      a:hover {
+        border-color: var(--ink);
+      }
+      button[aria-pressed='true'],
+      #play {
+        background: var(--ink);
+        color: white;
+        border-color: transparent;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      :focus-visible {
+        outline: 3px solid #127ab7;
+        outline-offset: 3px;
+      }
+      label {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        font-size: 0.9rem;
+        min-height: 42px;
+        cursor: pointer;
+      }
+      input {
+        accent-color: var(--ink);
+        cursor: pointer;
+        margin: 0;
+        min-width: 0;
+      }
+      input[type='checkbox'] {
+        width: 17px;
+        height: 17px;
+      }
+      #play {
+        min-width: 5rem;
+      }
+      .pair {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+      figure,
+      .chart {
+        background: var(--paper);
+        border: 1px solid var(--rule);
+        border-radius: 16px;
+        min-width: 0;
+        overflow: hidden;
+      }
+      figure {
+        --tone: var(--a);
+      }
+      figure + figure {
+        --tone: var(--b);
+      }
+      figure header {
+        margin: 0;
+        padding: 12px 14px;
+        gap: 6px;
+      }
+      figure label {
+        flex: 1;
+        min-width: 0;
+        gap: 9px;
+      }
+      figure select {
+        min-width: 0;
+        flex: 1;
+        font-size: 1rem;
+      }
+      .badge {
+        font-weight: bold;
+        font-size: 1.25rem;
+        color: var(--tone);
+        width: 1.3rem;
+        text-align: center;
+      }
+      .readout {
+        font-weight: 720;
+        font-size: clamp(1.2rem, 2.7vw, 1.6rem);
+        letter-spacing: -0.035em;
+        color: var(--tone);
+        min-width: 7rem;
+        text-align: right;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+      }
+      .scene {
+        height: clamp(265px, 40vh, 420px);
+        touch-action: none;
+        cursor: grab;
+        background: linear-gradient(#f8fbfc, #e8f1f5);
+      }
+      .scene:active {
+        cursor: grabbing;
+      }
+      figcaption {
+        padding: 10px 14px;
+      }
+      .stat {
+        font-size: 0.83rem;
+        color: var(--quiet);
+        gap: 5px;
+      }
+      .stat strong {
+        color: var(--ink);
+      }
+      .site {
+        display: block;
+        margin-top: 4px;
+      }
+      .chart {
+        margin-top: 14px;
+        padding: 10px 16px 14px;
+      }
+      #graph {
+        height: 118px;
+        cursor: crosshair;
+        touch-action: pan-y;
+      }
+      #time {
+        height: 30px;
+        display: block;
+        width: calc(100% - 42px);
+        margin-left: 38px;
+      }
+      #clock {
+        font-size: 1.17rem;
+        letter-spacing: -0.02em;
+      }
+      .play {
+        gap: 6px;
+      }
+      .settings {
+        margin-top: 8px;
+        gap: 8px 20px;
+      }
+      .hint {
+        margin-block: 8px;
+      }
+      details {
+        margin: 10px 0;
+      }
+      summary {
+        font-weight: bold;
+        cursor: pointer;
+        padding: 0.6rem 0;
+      }
+      details p {
+        margin-bottom: 0.5rem;
+      }
+      #note:empty,
+      .print {
+        display: none;
+      }
+      @media (max-width: 770px) {
+        .pair {
+          gap: 8px;
+        }
+        figure header {
+          display: block;
+          padding: 8px;
+        }
+        figure label {
+          display: flex;
+          gap: 4px;
+        }
+        figure select {
+          font-size: 0.85rem;
+          padding: 0.25rem;
+        }
+        .readout {
+          text-align: left;
+          min-width: 0;
+        }
+        .scene {
+          height: clamp(175px, 51vw, 350px);
+        }
+        figcaption {
+          padding: 8px;
+        }
+        .stat {
+          display: block;
+        }
+        .stat strong {
+          display: block;
+        }
+        .site,
+        .stat {
+          font-size: 0.77rem;
+        }
+        .chart {
+          padding: 9px;
+        }
+        .settings {
+          gap: 2px 12px;
+        }
+        button,
+        a,
+        select {
+          min-height: 44px;
+          padding: 0.4rem 0.6rem;
+        }
+        header .row {
+          gap: 5px;
+        }
+        .row h2 {
+          font-size: 0.92rem;
+        }
+      }
+      @media (max-width: 420px) {
+        #graph {
+          height: 100px;
+        }
+        .badge {
+          font-size: 1rem;
+          width: 1rem;
+        }
+        .play {
+          gap: 5px;
+        }
+        .stat {
+          min-height: 58px;
+        }
+        .site {
+          min-height: 34px;
+        }
+      }
+      @media print {
+        @page {
+          size: A4 landscape;
+          margin: 9mm;
+        }
+        body {
+          background: white;
+          font-size: 11px;
+        }
+        main {
+          padding: 0;
+        }
+        .play,
+        .settings,
+        button,
+        .hint,
+        nav,
+        input,
+        label,
+        a,
+        details {
+          display: none !important;
+        }
+        h1 {
+          font-size: 1.6rem;
+        }
+        .print {
+          display: block;
+          font-size: 0.91rem;
+        }
+        .pair {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        figure header {
+          display: flex;
+          padding: 6px 12px;
+        }
+        .scene {
+          height: 263px;
+          object-fit: contain;
+        }
+        figcaption,
+        .chart {
+          padding: 6px 12px;
+        }
+        #graph {
+          height: 93px;
+          object-fit: contain;
+        }
+        #time {
+          display: none;
+        }
+        .chart {
+          margin: 8px 0;
+        }
+        .site {
+          font-size: 0.75rem;
+        }
+        #note {
+          margin: 6px 0;
+        }
+      }
+    </style>
+  </head>
+  <body data-study="@@study@@">
+    <main>
+      <header>
+        <div>
+          <h1>Hand paths</h1>
+          <p id="event"></p>
+        </div>
+        <div class="row">
+          <a id="csv-a" download="hand-path-a.csv">CSV A</a
+          ><a id="csv-b" download="hand-path-b.csv">CSV B</a><button id="print">Print</button>
+        </div>
+      </header>
+      <nav aria-label="Camera and trail">
+        <button data-camera="180,0">Front</button>
+        <button data-camera="90,0">Side</button>
+        <button data-camera="0,90">Top</button>
+        <button data-camera="146,18">Oblique</button>
+        <label
+          >Trail
+          <select id="trail">
+            <option value="50">50 ms</option>
+            <option value="120">120 ms</option>
+            <option value="250" selected>250 ms</option>
+            <option value="all">All past</option>
+          </select></label
+        >
+        <label><input type="checkbox" id="moving" /> Moving waist origin</label>
+        <label><input type="checkbox" id="context" /> Full view</label>
+      </nav>
+      <div class="pair">
+        <figure>
+          <header>
+            <label
+              ><span class="badge">A</span
+              ><select id="first" aria-label="First swing"></select
+            ></label>
+            <h2 class="print" id="name-a"></h2>
+            <span class="readout" id="reach-a"></span>
+          </header>
+          <canvas
+            class="scene"
+            id="scene-a"
+            tabindex="0"
+            aria-label="First hand path, use arrow keys to rotate both views"
+          ></canvas>
+          <figcaption>
+            <div class="stat"><strong id="sample-a"></strong><span id="source-a"></span></div>
+            <small class="site" id="sites-a"></small>
+          </figcaption>
+        </figure>
+        <figure>
+          <header>
+            <label
+              ><span class="badge">B</span
+              ><select id="second" aria-label="Comparison swing"></select
+            ></label>
+            <h2 class="print" id="name-b"></h2>
+            <span class="readout" id="reach-b"></span>
+          </header>
+          <canvas
+            class="scene"
+            id="scene-b"
+            tabindex="0"
+            aria-label="Second hand path, use arrow keys to rotate both views"
+          ></canvas>
+          <figcaption>
+            <div class="stat"><strong id="sample-b"></strong><span id="source-b"></span></div>
+            <small class="site" id="sites-b"></small>
+          </figcaption>
+        </figure>
+      </div>
+      <section class="chart">
+        <div class="row">
+          <h2>Waist to hand midpoint (cm)</h2>
+          <strong id="clock"></strong>
+        </div>
+        <canvas
+          id="graph"
+          aria-label="Distance in centimetres over time. Solid line for A and dashed line for B."
+        ></canvas>
+        <input type="range" id="time" aria-label="Replay time in milliseconds" step="any" />
+        <div class="play">
+          <button id="play">Play</button><button id="prev">Back</button
+          ><button id="next">Next</button><button id="eventJump">Event</button>
+          <label
+            >Speed
+            <select id="rate">
+              <option value=".05">1/20×</option>
+              <option value=".1" selected>1/10×</option>
+              <option value=".25">1/4×</option>
+              <option value=".5">1/2×</option>
+              <option value="1">1×</option>
+            </select></label
+          >
+          <label><input type="checkbox" id="smooth" /> Smooth playback</label>
+          <label><input type="checkbox" id="repeat" /> Repeat</label>
+        </div>
+      </section>
+      <p class="print" id="printInfo"></p>
+      <p class="hint">
+        Drag either view or use the arrow keys to rotate both cameras. The line from the waist ends
+        at the midpoint of the two hand sites. A and B share one physical scale. Back and Next
+        follow A’s samples.
+      </p>
+      <p id="note">@@note@@</p>
+      <details>
+        <summary>Reading the paths and source definitions</summary>
+        <p>
+          The origin starts midway between the feet at the selected stance sample. The horizontal
+          axis runs from the left foot to the right foot. The vertical axis comes from the supplied
+          up direction. The remaining axis completes a right-handed frame and points toward the
+          toes. Front faces the golfer. Side looks along the foot line from the golfer’s right with
+          the toes to the right. Top looks down with the golfer’s right on the right and the toes up
+          the page. Swapped foot names turn every view around, so confirm the setup before
+          interpreting depth.
+        </p>
+        <p>
+          The moving view subtracts each sample’s waist position and keeps the axes fixed. The path
+          changes as the waist moves. The 3D distance stays the same. This distance cannot locate
+          the club’s grip center, measure path curvature or establish energy transfer.
+        </p>
+        <p>
+          During smooth playback, positions interpolate only between adjacent available
+          observations. A gap longer than 1.5 times the recording’s median interval breaks the path.
+          Native playback uses the nearest observation within half the median interval. CSV files
+          preserve recorded sample times and coordinates in metres.
+        </p>
+        <div id="details"></div>
+      </details>
+    </main>
+    <script>
+      'use strict';
+      const $ = (id) => document.getElementById(id);
+      const source = JSON.parse(document.body.dataset.study);
+      const sides = ['a', 'b'];
+      const ink = '#132d40',
+        rule = '#cedde4',
+        tones = ['#006d76', '#b3481e'];
+      const eps = 1e-8;
+      const slider = $('time');
+      const fields = [
+        'left',
+        'right',
+        'left_foot',
+        'right_foot',
+        'waist',
+        'upper',
+        'head',
+        'midpoint',
+      ];
+      const format = (t) => (t > 0 ? '+' : '') + Number(t.toFixed(1)) + ' ms';
+      const shown = (v) => (v === null ? '—' : (100 * v).toFixed(1) + ' cm');
+      const sub = (v, a) => v.map((x, i) => x - a[i]);
+      const distance = (v, w) => (v && w ? Math.hypot(...sub(v, w)) : null);
+      let pair = [],
+        views = [],
+        positions = [],
+        start,
+        end,
+        time = 0,
+        request = null,
+        last = null;
+      let yaw = 146,
+        pitch = 18,
+        scale = 1,
+        center = [0, 0],
+        maxReach = 1;
+      for (const item of source) {
+        for (const id of ['first', 'second'])
+          $(id).add(new Option(item.source, $(id).options.length));
+      }
+      $('second').selectedIndex = 1;
+      $('event').textContent = 'Time zero · ' + source[0].event;
+
+      function lowerBound(samples, t) {
+        let lo = 0,
+          hi = samples.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (samples[mid].time_ms < t) lo = mid + 1;
+          else hi = mid;
+        }
+        return lo;
+      }
+
+      function interpolate(a, b, f) {
+        const out = {};
+        for (const key of fields) {
+          out[key] = a[key] && b[key] ? a[key].map((x, i) => x + f * (b[key][i] - x)) : null;
+        }
+        out.reach_m = distance(out.midpoint, out.waist);
+        return out;
+      }
+
+      function sample(trial, t) {
+        const rows = trial.samples;
+        const i = lowerBound(rows, t);
+        const a = rows[i - 1],
+          b = rows[i];
+        const nearest = a && (!b || t - a.time_ms <= b.time_ms - t + eps) ? a : b;
+        const diff = Math.abs(nearest.time_ms - t);
+        if (diff <= eps || !$('smooth').checked) {
+          if (diff > trial.gap_ms / 3 + eps) return null;
+          return { row: nearest, offset: nearest.time_ms, label: 'Sample ' + nearest.index };
+        }
+        if (!a || !b || b.time_ms - a.time_ms > trial.gap_ms + eps) return null;
+        const f = (t - a.time_ms) / (b.time_ms - a.time_ms);
+        return {
+          row: interpolate(a, b, f),
+          offset: t,
+          label: 'Interpolated ' + a.index + '–' + b.index,
+        };
+      }
+
+      function inFrame(row) {
+        if (!$('moving').checked) return row;
+        if (!row.waist) return null;
+        const out = {};
+        for (const key of fields) out[key] = row[key] ? sub(row[key], row.waist) : null;
+        return out;
+      }
+
+      // Screen x runs right and y runs down. Positive pitch raises the camera above the stance.
+      function plane() {
+        const r = Math.PI / 180;
+        const u = Math.cos(yaw * r),
+          v = Math.sin(yaw * r),
+          s = Math.sin(pitch * r),
+          c = Math.cos(pitch * r);
+        return ([x, y, z]) => [u * x + v * y, s * (v * x - u * y) - c * z];
+      }
+
+      function context(canvas) {
+        const { width: w, height: h } = canvas.getBoundingClientRect();
+        const dpr = Math.min(devicePixelRatio || 1, 3);
+        const cw = Math.round(w * dpr),
+          ch = Math.round(h * dpr);
+        if (canvas.width !== cw || canvas.height !== ch) {
+          canvas.width = cw;
+          canvas.height = ch;
+        }
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.font = '12px system-ui';
+        return { ctx, w, h };
+      }
+
+      function line(c, p, q, color, width = 1, dash = []) {
+        c.strokeStyle = color;
+        c.lineWidth = width;
+        c.setLineDash(dash);
+        c.beginPath();
+        c.moveTo(...p);
+        c.lineTo(...q);
+        c.stroke();
+        c.setLineDash([]);
+      }
+      function dot(c, p, color, r, border = 'white') {
+        c.beginPath();
+        c.arc(...p, r, 0, 2 * Math.PI);
+        c.fillStyle = color;
+        c.fill();
+        c.strokeStyle = border;
+        c.lineWidth = 1.3;
+        c.stroke();
+      }
+      function label(c, p, text, align = 'left') {
+        c.fillStyle = ink;
+        c.textAlign = align;
+        c.fillText(text, ...p);
+      }
+      function project() {
+        const camera = plane();
+        const points = [];
+        const sites = $('context').checked ? fields : ['left', 'right', 'waist', 'midpoint'];
+        views = positions.map((list) =>
+          list.map(({ t, row }) => {
+            if (!row) return { t, p: null };
+            const point = row.midpoint ? camera(row.midpoint) : null;
+            for (const key of sites) if (row[key]) points.push(camera(row[key]));
+            return { t, p: point };
+          }),
+        );
+        let x0 = Infinity,
+          x1 = -Infinity,
+          y0 = Infinity,
+          y1 = -Infinity;
+        if (!points.length) points.push([0, 0]);
+        for (const [x, y] of points) {
+          x0 = Math.min(x, x0);
+          x1 = Math.max(x, x1);
+          y0 = Math.min(y, y0);
+          y1 = Math.max(y, y1);
+        }
+        center = [(x0 + x1) / 2, (y0 + y1) / 2];
+        const rect = $('scene-a').getBoundingClientRect();
+        scale = Math.max(
+          1,
+          Math.min(
+            (rect.width - 34) / Math.max(x1 - x0, 0.4),
+            (rect.height - 86) / Math.max(y1 - y0, 0.4),
+          ),
+        );
+        document
+          .querySelectorAll('[data-camera]')
+          .forEach((el) =>
+            el.setAttribute('aria-pressed', el.dataset.camera === [yaw, pitch].join(',')),
+          );
+        render();
+      }
+
+      function ruler(c, w, h) {
+        const lengths = [1, 0.5, 0.25, 0.1, 0.05, 0.01];
+        const unit = lengths.find((v) => scale * v <= w * 0.25) ?? 0.01;
+        const x = 12 + unit * scale,
+          y = h - 16;
+        line(c, [12, y], [x, y], ink, 1.5);
+        for (const px of [12, x]) line(c, [px, y - 3], [px, y + 3], ink, 1.5);
+        label(c, [x + 6, y + 4], Math.round(unit * 100) + ' cm');
+      }
+
+      function path(c, screen, side, point, t) {
+        const rows = views[side],
+          gap = pair[side].gap_ms;
+        const span = $('trail').value === 'all' ? Infinity : Number($('trail').value);
+        let previous = null;
+        c.save();
+        for (const sample of rows) {
+          if (sample.t > t + eps) break;
+          if (sample.t < t - span - eps || !sample.p) {
+            previous = null;
+            continue;
+          }
+          c.globalAlpha = Number.isFinite(span) ? Math.max(0.18, 1 - (t - sample.t) / span) : 0.8;
+          if (previous && sample.t - previous.t <= gap + eps) {
+            line(c, screen(previous.p), screen(sample.p), tones[side], 3);
+          }
+          c.fillStyle = tones[side];
+          c.beginPath();
+          c.arc(...screen(sample.p), 1.9, 0, 2 * Math.PI);
+          c.fill();
+          previous = sample;
+        }
+        c.restore();
+        if (previous && point && t - previous.t <= gap + eps && t > previous.t + eps)
+          line(c, screen(previous.p), point, tones[side], 3);
+      }
+
+      function body(c, row, pixel, color, full) {
+        if (!row) return;
+        if (full) {
+          for (const [a, b] of [
+            ['left_foot', 'right_foot'],
+            ['waist', 'upper'],
+            ['upper', 'head'],
+          ]) {
+            if (row[a] && row[b]) line(c, pixel(row[a]), pixel(row[b]), '#718996', 2, [4, 4]);
+          }
+          for (const name of ['left_foot', 'right_foot', 'upper', 'head']) {
+            if (row[name]) dot(c, pixel(row[name]), '#72899b', name === 'head' ? 6 : 4);
+          }
+        }
+        if (row.waist) dot(c, pixel(row.waist), ink, 5);
+        if (row.left && row.right) line(c, pixel(row.left), pixel(row.right), ink, 2);
+        for (const name of ['left', 'right']) {
+          if (!row[name]) continue;
+          const p = pixel(row[name]);
+          dot(c, p, 'white', 4, color);
+          const lower =
+            row.left && row.right
+              ? pixel(row.left)[1] > pixel(row.right)[1]
+                ? 'left'
+                : 'right'
+              : 'right';
+          label(
+            c,
+            [p[0], p[1] + (name === lower ? 18 : -11)],
+            name === 'right' ? 'R' : 'L',
+            'center',
+          );
+        }
+        if (row.midpoint) {
+          const p = pixel(row.midpoint);
+          c.fillStyle = color + '24';
+          c.beginPath();
+          c.arc(...p, 14, 0, 2 * Math.PI);
+          c.fill();
+          dot(c, p, color, 7);
+        }
+      }
+
+      function scene(item, i) {
+        const key = sides[i];
+        const { ctx: c, w, h } = context($('scene-' + key));
+        const screen = ([x, y]) => [
+          (x - center[0]) * scale + w / 2,
+          (y - center[1]) * scale + h / 2 - 2,
+        ];
+        const camera = plane();
+        const pixel = (v) => screen(camera(v));
+        const row = item && inFrame(item.row);
+        const reach = item ? item.row.reach_m : null;
+        const point = row?.midpoint ? pixel(row.midpoint) : null;
+        const message = !item
+          ? 'Gap'
+          : !row
+            ? 'Waist missing'
+            : !point
+              ? 'Hand site missing'
+              : item.label;
+        $('sample-' + key).textContent = message;
+        $('source-' + key).textContent = item ? format(item.offset) : '—';
+        $('reach-' + key).textContent = shown(reach);
+        if (point && row.waist) line(c, pixel(row.waist), point, '#708898', 2, [5, 4]);
+        path(c, screen, i, point, item?.offset ?? time);
+        body(c, row, pixel, tones[i], $('context').checked);
+        ruler(c, w, h);
+        label(c, [w - 12, 18], $('moving').checked ? 'Waist frame' : 'Stance frame', 'right');
+        if (!point) label(c, [w / 2, h / 2], message, 'center');
+      }
+      function inWindow(t) {
+        return t >= start - eps && t <= end + eps;
+      }
+      function graph(samples) {
+        const { ctx: c, w, h } = context($('graph'));
+        const x = (t) => 46 + ((w - 54) * (t - start)) / (end - start);
+        const y = (d) => 13 + (h - 36) * (1 - d / maxReach);
+        c.save();
+        for (const value of [0, maxReach / 2, maxReach]) {
+          line(c, [46, y(value)], [w - 8, y(value)], rule);
+          label(c, [39, y(value) + 4], Math.round(value * 100) + '', 'right');
+        }
+        label(c, [46, h - 3], format(start));
+        label(c, [w - 8, h - 3], format(end), 'right');
+        if (Math.min(x(0) - 46, w - 8 - x(0)) > 85) label(c, [x(0), h - 3], '0 ms', 'center');
+        line(c, [x(0), 8], [x(0), y(0)], '#8299a7', 1, [4, 4]);
+        pair.forEach((trial, i) => {
+          const color = tones[i];
+          let last = null;
+          c.beginPath();
+          for (const s of trial.samples) {
+            if (!inWindow(s.time_ms) || s.reach_m === null) {
+              last = null;
+              continue;
+            }
+            if (last === null || s.time_ms - last > trial.gap_ms + eps)
+              c.moveTo(x(s.time_ms), y(s.reach_m));
+            else c.lineTo(x(s.time_ms), y(s.reach_m));
+            last = s.time_ms;
+          }
+          c.strokeStyle = color;
+          c.lineWidth = 2;
+          c.setLineDash(i ? [6, 4] : []);
+          c.stroke();
+          c.setLineDash([]);
+          c.fillStyle = color;
+          for (const s of trial.samples) {
+            if (inWindow(s.time_ms) && s.reach_m !== null) {
+              c.beginPath();
+              c.arc(x(s.time_ms), y(s.reach_m), 1.4, 0, Math.PI * 2);
+              c.fill();
+            }
+          }
+        });
+        line(c, [x(time), 6], [x(time), y(0)], ink, 1.5);
+        samples.forEach((item, i) => {
+          if (item && item.row.reach_m !== null)
+            dot(c, [x(item.offset), y(item.row.reach_m)], tones[i], 5);
+        });
+        c.restore();
+      }
+
+      function render() {
+        const samples = pair.map((trial) => sample(trial, time));
+        samples.forEach(scene);
+        graph(samples);
+        slider.value = time;
+        slider.setAttribute('aria-valuetext', format(time));
+        $('clock').textContent = format(time);
+        $('prev').disabled = time <= start + eps;
+        $('next').disabled = time >= end - eps;
+      }
+
+      function rebuild(change) {
+        pause();
+        const a = $('first').selectedIndex,
+          b = $('second').selectedIndex;
+        if (a === b) {
+          const other = change?.target === $('first') ? 1 : 0;
+          $(other ? 'second' : 'first').selectedIndex = source.indexOf(pair[1 - other]);
+        }
+        pair = [$('first'), $('second')].map((select) => source[select.selectedIndex]);
+        start = Math.max(...pair.map((p) => p.samples[0].time_ms));
+        end = Math.min(...pair.map((p) => p.samples[p.samples.length - 1].time_ms));
+        slider.min = start;
+        slider.max = end;
+        time = Math.min(end, Math.max(start, time));
+        $('details').replaceChildren();
+        let peak = 0.1;
+        positions = pair.map((trial, i) => {
+          const side = sides[i],
+            sites = trial.sites;
+          $('sites-' + side).textContent = sites.left + ' + ' + sites.right + ' · ' + sites.waist;
+          $('name-' + side).textContent = side.toUpperCase() + ' · ' + trial.source;
+          $('csv-' + side).href = 'data:text/csv;base64,' + trial.csv;
+          const observed = trial.samples.filter((row) => inWindow(row.time_ms));
+          const count = observed.filter((row) => row.reach_m !== null).length;
+          const p = document.createElement('p');
+          p.textContent = [
+            trial.source,
+            count + ' of ' + observed.length + ' distances',
+            trial.world,
+            trial.calibration,
+            'Stance sample ' + trial.stance_index,
+            'Event sample ' + trial.event_index,
+            'Stance width ' + shown(trial.stance_width_m),
+            'Gap limit ' + format(trial.gap_ms),
+            Object.values(sites).join(', '),
+          ].join(' · ');
+          $('details').append(p);
+          return observed.map((row) => {
+            if (row.reach_m !== null) peak = Math.max(peak, row.reach_m);
+            return { row: inFrame(row), t: row.time_ms };
+          });
+        });
+        maxReach = Math.ceil(peak * 5) / 5;
+        project();
+      }
+
+      function pause() {
+        if (request !== null) cancelAnimationFrame(request);
+        request = null;
+        last = null;
+        $('play').textContent = 'Play';
+      }
+      function move(t) {
+        time = Math.min(end, Math.max(start, t));
+        render();
+      }
+      function seek(t) {
+        pause();
+        move(t);
+      }
+      function tick(now) {
+        let target = time + (last === null ? 0 : now - last) * Number($('rate').value);
+        last = now;
+        if (target >= end) {
+          if (!$('repeat').checked) {
+            move(end);
+            pause();
+            return;
+          }
+          target = start + ((target - start) % (end - start));
+        }
+        move(target);
+        request = requestAnimationFrame(tick);
+      }
+      function step(direction) {
+        const rows = pair[0].samples;
+        const index =
+          direction > 0 ? lowerBound(rows, time + eps) : lowerBound(rows, time - eps) - 1;
+        seek(rows[index]?.time_ms ?? (direction > 0 ? end : start));
+      }
+      $('play').onclick = () => {
+        if (request !== null) {
+          pause();
+          return;
+        }
+        if (time >= end - eps) move(start);
+        $('play').textContent = 'Pause';
+        request = requestAnimationFrame(tick);
+      };
+      $('prev').onclick = () => step(-1);
+      $('next').onclick = () => step(1);
+      $('eventJump').onclick = () => seek(0);
+      slider.oninput = () => seek(slider.valueAsNumber);
+      slider.onkeydown = (e) => {
+        const keys = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 };
+        if (keys[e.key]) {
+          e.preventDefault();
+          step(keys[e.key]);
+        }
+      };
+      function scrub(e) {
+        const r = $('graph').getBoundingClientRect();
+        seek(start + ((end - start) * (e.clientX - r.left - 46)) / (r.width - 54));
+      }
+      $('graph').onpointerdown = (e) => {
+        $('graph').setPointerCapture(e.pointerId);
+        scrub(e);
+      };
+      $('graph').onpointermove = (e) => {
+        if ($('graph').hasPointerCapture(e.pointerId)) scrub(e);
+      };
+      function orbit(horizontal, vertical) {
+        yaw = horizontal % 360;
+        pitch = Math.max(-90, Math.min(90, vertical));
+        project();
+      }
+      for (const b of document.querySelectorAll('[data-camera]'))
+        b.onclick = () => orbit(...b.dataset.camera.split(',').map(Number));
+      for (const el of document.querySelectorAll('.scene')) {
+        let drag;
+        el.onpointerdown = (e) => {
+          el.setPointerCapture(e.pointerId);
+          drag = { x: e.clientX, y: e.clientY, yaw, pitch };
+        };
+        el.onpointermove = (e) => {
+          if (!el.hasPointerCapture(e.pointerId) || !drag) return;
+          orbit(drag.yaw - (e.clientX - drag.x) * 0.55, drag.pitch + (e.clientY - drag.y) * 0.55);
+        };
+        el.onkeydown = (e) => {
+          const delta = {
+            ArrowLeft: [-5, 0],
+            ArrowRight: [5, 0],
+            ArrowUp: [0, 5],
+            ArrowDown: [0, -5],
+          }[e.key];
+          if (!delta) return;
+          e.preventDefault();
+          orbit(yaw + delta[0], pitch + delta[1]);
+        };
+      }
+      for (const id of ['first', 'second', 'moving']) $(id).onchange = rebuild;
+      $('context').onchange = project;
+      $('trail').onchange = render;
+      $('smooth').onchange = render;
+      $('print').onclick = () => window.print();
+      window.onbeforeprint = () => {
+        pause();
+        $('printInfo').textContent = [
+          $('moving').checked ? 'Moving waist origin' : 'Fixed stance origin',
+          'Trail ' + $('trail').selectedOptions[0].textContent,
+          'Yaw ' + Math.round(yaw) + '°, pitch ' + Math.round(pitch) + '°',
+          'Solid line A · dashed line B · centimetres',
+        ].join(' · ');
+        project();
+      };
+      window.onafterprint = project;
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) pause();
+      });
+      rebuild();
+      new ResizeObserver(project).observe($('scene-a'));
+    </script>
+  </body>
+</html>

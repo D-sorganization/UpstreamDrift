@@ -113,7 +113,18 @@ def test_ci_standard_runs_a_blocking_cargo_audit_gate() -> None:
     assert "security-scans" not in str(job.get("needs", "")), (
         "the advisory audit inherits security-scans' fast-tier skip"
     )
-    for gate in (job, *[step for step in job["steps"] if isinstance(step, dict)]):
+    # Only the first checkout attempt may tolerate failure: its fail-closed retry
+    # decides the job (#17831, tests/ci/test_ci_checkout_retry_17831.py).
+    strict_steps = [
+        step
+        for step in job["steps"]
+        if isinstance(step, dict)
+        and not (
+            step.get("id") == "checkout"
+            and str(step.get("uses", "")).startswith("actions/checkout@")
+        )
+    ]
+    for gate in (job, *strict_steps):
         assert gate.get("continue-on-error") is not True, (
             "cargo audit must fail the build; continue-on-error recreates the "
             "blind-green gate this issue is about"

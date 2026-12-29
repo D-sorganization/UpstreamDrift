@@ -43,7 +43,7 @@ def _draw_band(ax, quantity: Quantity) -> None:
     if unc is None:
         return
     time_s = np.array(quantity.series[0].time_s, dtype=float)
-    lower, upper = np.array(unc.lower), np.array(unc.upper)
+    lower, upper = _array(unc.lower), _array(unc.upper)
     covered = np.array(
         [
             any(s.values[i] is not None for s in quantity.series)

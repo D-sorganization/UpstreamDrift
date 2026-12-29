@@ -9,6 +9,12 @@ share one selection and export implementation (DRY):
 * ``POST /swing-report/export`` resolves a Full or Custom selection through
   ``select_plots`` and returns the S4 package (``export_package``) as a zip.
 
+Two routes serve the capture reports of #17825 through the same service as the
+``swing-report`` command. They take documents only and never open a file:
+
+* ``POST /swing-report/capture`` validates one swing and returns its report.
+* ``POST /swing-report/compare`` returns the Impact-aligned comparison of two.
+
 The swing report package needs ``jsonschema`` and ``matplotlib``; it is
 imported inside the handlers so route discovery never depends on them, and a
 runtime without them answers 503.
@@ -29,6 +35,10 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
 from src.api.models.swing_report import (
+    SwingCaptureReport,
+    SwingCaptureReportRequest,
+    SwingComparisonReport,
+    SwingComparisonRequest,
     SwingReportExportRequest,
     SwingReportPlotRow,
     SwingReportViewRequest,
@@ -47,17 +57,33 @@ def package_filename(report_id: str) -> str:
     return f"swing-report-{_UNSAFE_FILENAME.sub('_', report_id)}.zip"
 
 
+def _unavailable(exc: ImportError) -> HTTPException:
+    logger.warning("Swing report runtime unavailable: %s", exc)
+    return HTTPException(
+        status_code=503,
+        detail=f"Swing report support is unavailable in this runtime: {exc}",
+    )
+
+
 def _swing_report_modules() -> tuple[ModuleType, ModuleType]:
     """Return the ``(validator, view_model)`` modules, or raise 503."""
     try:
         from src.shared.python.reporting.swing_report import validator, view_model
     except ImportError as exc:
-        logger.warning("Swing report runtime unavailable: %s", exc)
-        raise HTTPException(
-            status_code=503,
-            detail=f"Swing report support is unavailable in this runtime: {exc}",
-        ) from exc
+        raise _unavailable(exc) from exc
     return validator, view_model
+
+
+def _capture_modules() -> tuple[ModuleType, ModuleType]:
+    """Return the ``(capture_report, capture_comparison)`` modules, or raise 503."""
+    try:
+        from src.shared.python.reporting.swing_report import (
+            capture_comparison,
+            capture_report,
+        )
+    except ImportError as exc:
+        raise _unavailable(exc) from exc
+    return capture_report, capture_comparison
 
 
 def _load_model(doc: dict[str, Any]) -> Any:
@@ -88,6 +114,7 @@ def view_swing_report(request: SwingReportViewRequest) -> SwingReportViewRespons
         package_filename=package_filename(report_id),
         rows=rows,
         default_custom_ids=list(model.selected_ids),
+        plot_choice_keys=model.plot_choice_keys,
     )
 
 
@@ -124,3 +151,36 @@ def export_swing_report(request: SwingReportExportRequest) -> Response:
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
+
+
+@router.post("/swing-report/capture", response_model=SwingCaptureReport)
+def read_capture_report(request: SwingCaptureReportRequest) -> dict[str, Any]:
+    """Validate one swing report or capture manifest and return the full report.
+
+    An averaged reference is not a swing, so it answers 422 here.
+    """
+    reports, _ = _capture_modules()
+    try:
+        reading = reports.read_report(request.input)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if reading.kind != reports.SWING:
+        raise HTTPException(
+            status_code=422,
+            detail="an averaged reference can only be compared with a swing",
+        )
+    document: dict[str, Any] = reading.document
+    return document
+
+
+@router.post("/swing-report/compare", response_model=SwingComparisonReport)
+def compare_capture_reports(request: SwingComparisonRequest) -> dict[str, Any]:
+    """Compare two reports; every difference is comparison minus baseline."""
+    _, comparisons = _capture_modules()
+    try:
+        result: dict[str, Any] = comparisons.compare_reports(
+            request.baseline, request.comparison, pairing=request.pairing
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return result
