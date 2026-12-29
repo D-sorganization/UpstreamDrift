@@ -29,6 +29,7 @@ CapabilityId = Literal[
 ]
 
 CapabilityExecutor = Callable[[dict[str, Any] | None], dict[str, Any]]
+EnvelopeFields = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 def _native_export_describe(request: dict[str, Any] | None) -> dict[str, Any]:
@@ -59,6 +60,39 @@ _EXECUTORS: dict[CapabilityId, CapabilityExecutor] = {
     "native_export_status": export_status,
     "kinetic_match": run_kinetic_match_capability,
     "predict_intervention": _predict_intervention,
+}
+
+
+#: Bounds on the blockers repeated outside ``delivery``. A blocker can echo a
+#: name from the request, and the envelope has to stay small when the receipt
+#: itself is spilled to an artifact. The receipt always holds them whole.
+_SUMMARY_BLOCKERS = 16
+_SUMMARY_BLOCKER_CHARS = 512
+
+
+def _prediction_fields(receipt: dict[str, Any]) -> dict[str, Any]:
+    """Say outside ``delivery`` whether the receipt predicts or is blocked.
+
+    Returns:
+        ``{"prediction": {"status", "blockers", "blockers_truncated"}}``. The
+        blockers are at most ``_SUMMARY_BLOCKERS`` texts of at most
+        ``_SUMMARY_BLOCKER_CHARS`` characters; the flag is true when any text
+        or entry was cut.
+    """
+    blockers = [str(blocker) for blocker in receipt["blockers"]]
+    shown = [text[:_SUMMARY_BLOCKER_CHARS] for text in blockers[:_SUMMARY_BLOCKERS]]
+    summary = {
+        "status": receipt["status"],
+        "blockers": shown,
+        "blockers_truncated": shown != blockers,
+    }
+    return {"prediction": summary}
+
+
+#: Top-level fields a capability adds to its succeeded envelope, read from the
+#: whole result body so that they survive an artifact spill.
+_ENVELOPE_FIELDS: dict[CapabilityId, EnvelopeFields] = {
+    "predict_intervention": _prediction_fields,
 }
 
 
@@ -138,6 +172,8 @@ def run_agent_capability(
             "error": _error_body(exc),
         }
 
+    summarise = _ENVELOPE_FIELDS.get(capability_id)
+    extra_fields = summarise(result_body) if summarise else {}
     delivery = bound_payload(
         result_body,
         store=store,
@@ -155,4 +191,5 @@ def run_agent_capability(
         "completed_at": _iso_now(),
         "provenance": {"repo_sha": get_repo_sha()},
         "delivery": delivery,
+        **extra_fields,
     }

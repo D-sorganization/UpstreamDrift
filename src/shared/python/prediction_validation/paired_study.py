@@ -189,6 +189,10 @@ def seal_predictions(
 ) -> SealingResult:
     """Predict every held-out shaft and seal the predictions.
 
+    Unsigned documents and a plant with open findings stop the sealing first. The
+    software self-check comes next, before any bench record or calibration value is
+    examined. If it does not pass, nothing is logged, because no noise was computed.
+
     Args:
         study: Plan, rules, plant, calibration data, conditions and fit settings.
         bench_records: Measured bench record of every shaft of the plan.
@@ -204,8 +208,9 @@ def seal_predictions(
         PredictionValidationError: If a document is not signed, a digest does not
             match, a bench record is not measured evidence or not the shaft that the
             conditions describe, a record is held out,
-            generated, open data, missing or unplanned, or the software rung did
-            not pass.
+            generated, open data, missing or unplanned.
+        ScoringRefusedError: If the software self-check did not pass, whatever is
+            wrong with the measured records.
     """
     study = rebuilt_study(study)
     plan = study.plan
@@ -213,6 +218,7 @@ def seal_predictions(
     blockers = physical_blockers(study.plant)
     if blockers:
         return SealingResult(None, (), blockers)
+    software = software_rung_digest(study.preregistration)
     benched = _check_bench_records(plan, bench_records)
     check_bench_conditions(
         study.plant, plan.reference_shaft_id, benched, study.conditions
@@ -239,7 +245,6 @@ def seal_predictions(
     prior = current_log_digest(directory)
     for reason in unscored.values():
         logger.warning("will not be scored: %s", reason)
-    software = software_rung_digest(study.preregistration)
     receipts = predict_targets(study)
     if all(receipt.status is PredictionStatus.BLOCKED for receipt in receipts):
         # Reading the held-out data now would spend it without testing anything.

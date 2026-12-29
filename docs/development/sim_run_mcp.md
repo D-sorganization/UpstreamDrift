@@ -42,7 +42,9 @@ population?, club?, flight_model?}`, run synchronously with at most 5000 `sample
    plant returns its `blocked` receipt while a prerequisite is open and is otherwise
    refused in favour of `ud-sim predict run`. A `blocked` receipt (reasons, no numbers) is
    a succeeded run; invalid input or a broken server file is a failed run, the latter
-   without detail. REST `POST /api/prediction/receipts` takes the same document (invalid
+   without detail. Over MCP, a succeeded run also carries `prediction.status` and
+   `prediction.blockers` outside `delivery`, also when the receipt is delivered as an
+   artifact; `prediction.blockers_truncated` says when that copy was shortened. REST `POST /api/prediction/receipts` takes the same document (invalid
    input is 422, a broken server file 500).
 
 The paired-study commands `ud-sim predict study plan-status`, `plan-sign`, `seal` and

@@ -953,3 +953,97 @@ def test_mcp_blocks_an_estimate_of_another_plant(tmp_path: Path) -> None:
     receipt = json.loads(envelope["content"][0]["text"])["delivery"]["value"]
     assert receipt["status"] == "blocked" and receipt["changes"] == []
     assert "fitted on plant" in receipt["blockers"][0]
+
+
+# --- envelope outside the delivery (M14, #17189) -----------------------------
+
+
+def _mcp_predict(tmp_path: Path, request: dict[str, Any]) -> dict[str, Any]:
+    from src.sim_run.mcp import SimulationMcpServer
+    from src.sim_run.store import SimulationRunStore
+
+    server = SimulationMcpServer(store=SimulationRunStore(tmp_path / "runs"))
+    envelope = server.invoke_tool("predict_intervention", {"request": request})
+    return json.loads(envelope["content"][0]["text"])
+
+
+def _blocked_request(**spec_changes: Any) -> dict[str, Any]:
+    return {
+        "plant": "manufactured",
+        "intervention": _spec(**spec_changes),
+        "estimate": _other_plant_estimate(),
+    }
+
+
+def test_mcp_envelope_says_a_prediction_is_blocked(tmp_path: Path) -> None:
+    record = _mcp_predict(tmp_path, _blocked_request())
+    receipt = record["delivery"]["value"]
+    assert record["status"] == "succeeded"
+    assert receipt["blockers"]
+    assert record["prediction"] == {
+        "status": "blocked",
+        "blockers": receipt["blockers"],
+        "blockers_truncated": False,
+    }
+
+
+def test_mcp_envelope_says_a_spilled_prediction_is_blocked(tmp_path: Path) -> None:
+    record = _mcp_predict(tmp_path, _blocked_request(description="x" * 70_000))
+    assert record["status"] == "succeeded"
+    assert record["delivery"]["encoding"] == "artifact"
+    assert record["prediction"]["status"] == "blocked"
+    assert "fitted on plant" in record["prediction"]["blockers"][0]
+
+
+def test_mcp_envelope_says_a_prediction_is_predicted(tmp_path: Path) -> None:
+    request = {
+        "plant": "manufactured",
+        "intervention": _spec(),
+        "estimate": _estimate(),
+        "samples": int(_SAMPLES),
+    }
+    record = _mcp_predict(tmp_path, request)
+    assert record["prediction"] == {
+        "status": "predicted",
+        "blockers": [],
+        "blockers_truncated": False,
+    }
+
+
+def test_envelope_summary_of_blockers_is_bounded() -> None:
+    # Requests are validated, so no public route yields an over-long blocker;
+    # the bound guards the envelope against a later one that echoes free text.
+    from src.sim_run import agent_capabilities as capabilities
+
+    limit = capabilities._SUMMARY_BLOCKER_CHARS
+    many = [f"blocker {n}" for n in range(capabilities._SUMMARY_BLOCKERS + 1)]
+    for blockers in (["b" * (limit + 1)], many):
+        fields = capabilities._prediction_fields(
+            {"status": "blocked", "blockers": blockers}
+        )
+        summary = fields["prediction"]
+        assert summary["blockers_truncated"] is True
+        assert len(summary["blockers"]) <= capabilities._SUMMARY_BLOCKERS
+        assert all(len(text) <= limit for text in summary["blockers"])
+        assert summary["blockers"][0] == blockers[0][:limit]
+
+
+def test_other_and_failed_envelopes_have_no_prediction_block(tmp_path: Path) -> None:
+    from src.sim_run.agent_capabilities import run_agent_capability
+
+    common = {
+        "schema",
+        "schema_version",
+        "run_id",
+        "capability_id",
+        "status",
+        "input_sha256",
+        "created_at",
+        "completed_at",
+        "provenance",
+    }
+    other = run_agent_capability("native_export_describe", {})
+    assert set(other) == common | {"delivery"}
+    failed = _mcp_predict(tmp_path, {"plant": "manufactured"})
+    assert failed["status"] == "failed"
+    assert set(failed) == common | {"error"}

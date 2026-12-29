@@ -8,6 +8,8 @@ from numpy.typing import ArrayLike, NDArray
 
 from src.shared.python.engine_core.mujoco_compat import require_strict_float64_vector
 
+from .jacobian_utils import _world_point_kinematics
+
 Array = NDArray[np.float64]
 _STATE = mj.mjtState.mjSTATE_INTEGRATION
 
@@ -35,6 +37,7 @@ class PointResponse:
                 "need a non-world body and a model with degrees of freedom"
             )
         offset = require_strict_float64_vector(local_point, "local_point", length=3)
+        self._body_name = body_name
         self._source = data
         self._initial = _snapshot(data)
         if not np.isfinite(self._initial).all():
@@ -48,11 +51,7 @@ class PointResponse:
             return
 
         mj.mj_fwdVelocity(model, work)
-        point = work.xpos[body] + work.xmat[body].reshape(3, 3) @ offset
-        self._jac = np.empty((3, model.nv))
-        derivative = np.empty_like(self._jac)
-        mj.mj_jac(model, work, self._jac, None, point, body)
-        mj.mj_jacDot(model, work, derivative, None, point, body)
+        self._point, self._jac, derivative = _world_point_kinematics(work, body, offset)
         autonomous = work.qfrc_passive - work.qfrc_bias
         self._drift = self.columns(autonomous[:, None])[:, 0] + derivative @ work.qvel
         if not np.isfinite(self._drift).all():
@@ -70,6 +69,23 @@ class PointResponse:
     def _require_supported(self) -> None:
         if self.status != "supported":
             raise RuntimeError("unsupported contact or constraint")
+
+    def require_source(self, model: mj.MjModel, data: mj.MjData) -> None:
+        """Prevent reuse across analyzers attached to different live states."""
+        if self._source is not data or data.model is not model:
+            raise ValueError("foreign model or data for point response")
+        self._require_supported()
+
+    @property
+    def body_name(self) -> str:
+        """Name of the body carrying the point."""
+        return self._body_name
+
+    @property
+    def position(self) -> Array:
+        """World coordinates of the analyzed point in metres."""
+        self._require_supported()
+        return self._point.copy()
 
     @property
     def jacobian(self) -> Array:
@@ -108,3 +124,32 @@ class PointResponse:
         """Return world acceleration increments J M^-1 loads in m/s²."""
         response = self.solve(loads)
         return self._jac @ response
+
+    def linearity_breakdowns(
+        self, loads: Array, observed: Array, *, tolerance: float
+    ) -> tuple[int, ...]:
+        """Index samples exceeding the supplied absolute world acceleration error.
+
+        Pair each generalized load column with a measured (3, k) acceleration
+        column at the captured state. The tolerance is in m/s².
+        """
+        limit = np.asarray(tolerance)
+        if (
+            limit.ndim != 0
+            or limit.dtype.kind not in "iuf"
+            or not np.isfinite(limit)
+            or limit < 0
+        ):
+            raise ValueError("expected a finite nonnegative scalar tolerance")
+        predicted = self.drift[:, None] + self.columns(loads)
+        if (
+            not isinstance(observed, np.ndarray)
+            or observed.shape != predicted.shape
+            or observed.dtype.kind not in "iuf"
+            or not np.isfinite(observed).all()
+        ):
+            raise ValueError("expected finite real (3, k) observed accelerations")
+        errors = np.hypot.reduce(observed - predicted, axis=0)
+        if not np.isfinite(errors).all():
+            raise ArithmeticError("non-finite acceleration error")
+        return tuple(int(i) for i in np.flatnonzero(errors > limit))

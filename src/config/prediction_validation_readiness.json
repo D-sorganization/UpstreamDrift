@@ -2,8 +2,8 @@
   "version": "1.0.0",
   "epic": 17175,
   "audit_snapshot": "06eb3654b6e3d92c4af002e5fe4f95a20a7621c1",
-  "reconciled_against": "39fc41e0db20cf3f5b9689f7c9c37219b42d6693",
-  "reconciled_on": "2026-12-23",
+  "reconciled_against": "40a197df1df3630400a7d22e4448dd22221c554b",
+  "reconciled_on": "2026-12-28",
   "release_status": "blocked",
   "queue": [
     {
@@ -11,8 +11,8 @@
       "issue": 17176,
       "priority": "P0",
       "title": "ADR, Schemas, and Readiness Ledger for the Measured Prediction Loop",
-      "status": "open",
-      "merge_shas": [],
+      "status": "merged",
+      "merge_shas": ["40a197df1df3630400a7d22e4448dd22221c554b"],
       "implementation": [
         "src/shared/python/prediction_validation/errors.py",
         "src/shared/python/prediction_validation/vocabulary.py",
@@ -27,6 +27,7 @@
         "schemas/prediction-receipt-v1.json",
         "schemas/prediction-outcome-measurement-v1.json",
         "schemas/prediction-claim-record-v1.json",
+        "schemas/prediction-scorecard-v1.json",
         "src/config/industrial_readiness_loader.py",
         "scripts/generate_industrial_readiness_index.py",
         "src/config/prediction_validation_readiness.json",
@@ -42,12 +43,13 @@
         "tests/unit/prediction_validation/test_plant.py",
         "tests/unit/prediction_validation/test_headless_imports.py",
         "tests/config/prediction_validation_readiness/test_prediction_validation_ledger.py",
-        "tests/unit/prediction_validation/test_schemas.py"
+        "tests/unit/prediction_validation/test_schemas.py",
+        "tests/unit/prediction_validation/test_scorecard.py"
       ],
-      "acceptance_evidence": null,
-      "owner": "claude-interactive-session",
+      "acceptance_evidence": "ADR-0065 fixes the contract, and the five schemas (intervention spec, prediction receipt, outcome measurement, scorecard and scoped claim record) each have a validating and a rejecting document under test in `test_schemas.py` and `test_scorecard.py`. A user sees the blocked contract from `ud-sim predict run --plant grip_driven_shaft`: it exits 1 and writes a receipt with status `blocked`, the reason `UD-L-19 is open` and no predicted change. `ud-sim predict sweep --plant manufactured` writes one receipt per intervention, each claim carrying tier `experimental`, its quantity and a null evidence reference. The claim record carries tier, quantity, population, tolerance and evidence reference, follows Provenance v1 from #16492, and refuses a joint-torque quantity as a scored outcome (`test_claim_record.py`). This ledger loads through `IndustrialReadinessLedger.load` and reads `blocked`. Issue #17176 stays open under `do-not-automate` until the Board disposes of Repository_Management#3346; the issue state is not the evidence.",
+      "owner": null,
       "depends_on": [],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: ADR-0065, the record contracts with their schemas, this ledger, its index and its tests. Remaining: merge. The scoped claim record follows Provenance v1 from #16492."
+      "plan": null
     },
     {
       "key": "M2",
@@ -80,7 +82,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17176],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the draft pre-registration with its digest, pin and sign-off rules, the threshold rules, the split plan and the status and sign commands. Remaining needs a human: the owner reviews the proposed values, enters the paired-study split digest and signs. No agent may sign it, and a signer that is an agent identity is refused."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the draft pre-registration with its digest, pin and sign-off rules, the threshold rules, the split plan and the status and sign commands. Remaining needs a human: the owner reviews the proposed values, enters the paired-study split digest and signs. No agent may sign it, and a signer that is an agent identity is refused."
     },
     {
       "key": "M3",
@@ -101,7 +103,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17176],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the prerequisite block and the gate that returns a blocked receipt with no numbers. Remaining: merge, then close the open findings UD-C-01, UD-Q-02, UD-C-23, UD-L-19 and UD-A-10 in their own pull requests."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the prerequisite block and the gate that returns a blocked receipt with no numbers. Re-read at that commit: the three resolved findings point at commits that are ancestors of main (the gate itself checks only the form of a merge SHA), and the five open findings are still open in the source. Report owed by the third criterion of #17178, made here because nothing in the repository carried it: the sibling ledgers list #9417 (industrial readiness U4) and #9549 (impact zone I3) as open, while both issues were closed on 2026-10-14 and carry `verified-closed`. For #9549 the entry's own marker still holds at the vendored pin 44c89cc67d41a9e1ed64788589e98a5244f7507f: no module under `vendor/ud-tools/src/rate_of_closure` refers to `impact_interval`. For #9417 the closing pull request #12489 changed `deploy/README.md`, one packaging extra and its test; the release artifacts were not re-checked. Neither sibling ledger was changed; reconciling them belongs to epics #9539 and #9546. Remaining: record the merge commit of this report. Closing the open findings UD-C-01, UD-Q-02, UD-C-23, UD-L-19 and UD-A-10 is separate work in their own pull requests, tracked in the prerequisites block."
     },
     {
       "key": "M4",
@@ -118,7 +120,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17176],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the exact no-op identity on the fixed-hand path, taken from the same code path as a real intervention. Remaining: the full-body admitted-baseline replay identity, which waits on the external issues #15493 and #15808."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the exact no-op identity on the fixed-hand path, taken from the same code path as a real intervention. Remaining: the full-body admitted-baseline replay identity, which waits on the external issues #15493 and #15808."
     },
     {
       "key": "M5",
@@ -138,7 +140,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17176],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the grip-driven shaft to flight chain with stage provenance, plant identity and a declared numerical allowance for the lead-in time. Main now starts the shaft at the rate of its static bend; the club-speed change of a softer shaft still varies by 0.037 m/s with the lead-in on the reference arc, so the allowance stays; #17197 is closed with that remainder disclosed, not removed. Remaining: full-body rollouts wait on work package 3 of the external issue #15824; the shaft stiffness stays declared as not bench-measured until #17186 has data; every receipt from this plant is blocked while UD-L-19 is open."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the grip-driven shaft to flight chain with stage provenance, plant identity and a declared numerical allowance for the lead-in time. Main now starts the shaft at the rate of its static bend; the club-speed change of a softer shaft still varies by 0.037 m/s with the lead-in on the reference arc, so the allowance stays; #17197 is closed with that remainder disclosed, not removed. Remaining: full-body rollouts wait on work package 3 of the external issue #15824; the shaft stiffness stays declared as not bench-measured until #17186 has data; every receipt from this plant is blocked while UD-L-19 is open."
     },
     {
       "key": "M6",
@@ -161,12 +163,15 @@
         "tests/unit/prediction_validation/test_prediction_coverage.py",
         "tests/unit/prediction_validation/test_synthetic_validation.py",
         "tests/unit/prediction_validation/test_calibration_design.py",
-        "tests/unit/prediction_validation/test_documented_calibration_evidence.py"
+        "tests/unit/prediction_validation/test_documented_calibration_evidence.py",
+        "tests/unit/prediction_validation/test_software_rung_gate.py",
+        "tests/unit/prediction_validation/open_data/test_rung2_software_gate.py",
+        "tests/unit/sim_run/test_predict_study_gate.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17179, 17180],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the manufactured plant, calibration with misfit and design refusals, recovery, interval coverage and the adaptation negative control, run as the software-rung self-check. Remaining: merge. If recovery fails, no measured data is touched."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the manufactured plant, calibration with misfit and design refusals, recovery, interval coverage and the adaptation negative control, run as the software-rung self-check. A check after the merge found the stop condition unenforced: the open-data driver read calibration data without running the self-check, sealing and scoring of a paired study ran it after measured records had been examined, and no committed test checked recovery over several study seeds. The change that carries this text runs the self-check first in `run_rung2`, `seal_predictions`, `check_seal` and the study commands that read calibration or pilot shots, and adds a recovery test over 30 study seeds, five by default and the rest marked slow. Not gated, by decision: commands that record, hash, describe or plan from measured files without computing from outcomes (`bench-record`, `conditions`, `data-manifest`, `plan-draft`), and library functions that carry no rules, which the self-check itself uses. Remaining: record the merge commit of that change."
     },
     {
       "key": "M7",
@@ -182,7 +187,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17181],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the comparison of predicted changes, which can never promote a tier. Remaining: the MuJoCo against Pinocchio full-body run, which waits on the external issue #15794."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the comparison of predicted changes, which can never promote a tier. Remaining: the MuJoCo against Pinocchio full-body run, which waits on the external issue #15794."
     },
     {
       "key": "M8",
@@ -211,7 +216,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17177],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the root resolver, manifest, stream reader, feature extraction and identifiability audit against synthetic fixtures labelled as an assumed layout. Remaining needs data: the MultiSenseGolf per-swing streams must be fetched on a fleet host and their layout confirmed against the real files."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the root resolver, manifest, stream reader, feature extraction and identifiability audit against synthetic fixtures labelled as an assumed layout. Remaining needs data: the MultiSenseGolf per-swing streams must be fetched on a fleet host and their layout confirmed against the real files."
     },
     {
       "key": "M9",
@@ -232,7 +237,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17183, 17178],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the calibration-only per-participant baseline fits and the repeatability estimate. Remaining needs data: no participant fit exists until the MultiSenseGolf streams from #17183 are available."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the calibration-only per-participant baseline fits and the repeatability estimate. Remaining needs data: no participant fit exists until the MultiSenseGolf streams from #17183 are available."
     },
     {
       "key": "M10",
@@ -269,7 +274,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17177, 17181, 17184],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the scorecard engine and the open-data driver, which seals its predictions before it reads a held-out outcome; tested on synthetic data only. Remaining needs a human and data: the signed pre-registration (#17177) and the MultiSenseGolf streams (#17183). No open-data result exists."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the scorecard engine and the open-data driver, which seals its predictions before it reads a held-out outcome; tested on synthetic data only. Remaining needs a human and data: the signed pre-registration (#17177) and the MultiSenseGolf streams (#17183). No open-data result exists."
     },
     {
       "key": "M11",
@@ -294,7 +299,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17177],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: deferred-validation record DV-17186 and the bench-record contract, loader and consistency check. Remaining is physical work that no agent can execute: bench measurement of EI(s), GJ, clamped frequency, mass and balance point, and a shaft model that accepts the measured profile. No bench data exists."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: deferred-validation record DV-17186 and the bench-record contract, loader and consistency check. Remaining is physical work that no agent can execute: bench measurement of EI(s), GJ, clamped frequency, mass and balance point, and a shaft model that accepts the measured profile. No bench data exists."
     },
     {
       "key": "M12",
@@ -331,7 +336,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17177, 17186],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: deferred-validation record DV-17187, the study design calculations and the signed study plan and data manifest records. Remaining is physical work that no agent can execute: owner approval, a golfer, a capture rig and a launch monitor. No study data has been collected."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: deferred-validation record DV-17187, the study design calculations and the signed study plan and data manifest records. Remaining is physical work that no agent can execute: owner approval, a golfer, a capture rig and a launch monitor. No study data has been collected."
     },
     {
       "key": "M13",
@@ -383,7 +388,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17185, 17187],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the two-phase driver that seals predictions before unblinding and scores the paired study, exercised only by tests that forge measured provenance. Remaining needs data: the paired-study measurements from #17187. No tier can move to validated."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the two-phase driver that seals predictions before unblinding and scores the paired study, exercised only by tests that forge measured provenance. Remaining needs data: the paired-study measurements from #17187. No tier can move to validated."
     },
     {
       "key": "M14",
@@ -409,12 +414,13 @@
         "tests/unit/sim_run/test_predict_study_command.py",
         "tests/unit/sim_run/test_predict_study_authoring.py",
         "tests/unit/sim_run/test_predict_study_noise.py",
-        "tests/unit/sim_run/test_predict_study_ceilings.py"
+        "tests/unit/sim_run/test_predict_study_ceilings.py",
+        "tests/unit/sim_run/test_prediction_surfaces_headless.py"
       ],
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17185],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the CLI, REST and MCP adapters over the shared package. Remaining: merge, and integration with the external issue #15019."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the CLI, REST and MCP adapters over the shared package. The external issue #15019 closed on 2026-12-27 and asks nothing more of this work: `predict_intervention` is in the generated capability inventory and in the conformance template. A check after the merge found that a blocked prediction over MCP read `succeeded`, with the block visible only inside `delivery` and not at all when the receipt was delivered as an artifact, and that no test covered GUI imports of the REST and MCP modules. The change that carries this text adds `prediction.status` and `prediction.blockers` to the envelope outside `delivery`, with tests for the inline and the artifact case, and import tests for those modules. Remaining: record the merge commit of that change."
     },
     {
       "key": "M15",
@@ -434,7 +440,7 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17189],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: per-point receipts that share one calibration digest and one draw set. Remaining: integration with the DOE sweep runner from #16492, which does not exist yet."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: per-point receipts that share one calibration digest and one draw set. Remaining: integration with the DOE sweep runner from #16492, which does not exist yet."
     },
     {
       "key": "M16",
@@ -453,16 +459,16 @@
       "acceptance_evidence": null,
       "owner": "claude-interactive-session",
       "depends_on": [17188],
-      "plan": "In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the method chapter, the calculation registry entries and the user guides, marked unapproved. Remaining needs a human: scientific review, and final numbers from #17188."
+      "plan": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the method chapter, the calculation registry entries and the user guides, marked unapproved. Remaining needs a human: scientific review, and final numbers from #17188."
     }
   ],
   "acceptance": [
     {
       "id": "contract-and-schemas-merged",
       "criterion": "The Prediction Contract, Schemas and Readiness Ledger Are Merged on Main.",
-      "status": "unmet",
-      "evidence": "Being written on branch claude/inspiring-euler-a53vi3; nothing is merged.",
-      "blockers": [17176]
+      "status": "met",
+      "evidence": "Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b): ADR-0065, the five record schemas, the Python contracts that implement them, this ledger, its generated index and their tests.",
+      "blockers": []
     },
     {
       "id": "preregistration-signed-and-pinned",
@@ -481,8 +487,8 @@
     {
       "id": "software-rung-recovers-known-effect",
       "criterion": "The Software Rung Recovers a Known Intervention Effect With Nominal Coverage and Fails the Adaptation Negative Control.",
-      "status": "unmet",
-      "evidence": "Not merged. On the branch the self-check recovers the manufactured effect and the adaptation negative control fails, but no recovery result is recorded as evidence until the code is on main.",
+      "status": "partial",
+      "evidence": "On main since #17201: `ud-sim predict self-check` recovers the manufactured effect with interval coverage inside its band and exits 0, and the adaptation negative control fails under test. Open: the merge record of the stop-condition fix (#17181), the full-body replay identity (#17179), full-body rollouts (#17180) and the MuJoCo against Pinocchio run (#17182), the last three each waiting on an external issue.",
       "blockers": [17179, 17180, 17181, 17182]
     },
     {
@@ -509,8 +515,8 @@
     {
       "id": "headless-surface-shipped",
       "criterion": "A Headless CLI, REST and MCP Surface Returns Receipts With Tier and Evidence, Including per Sweep Point.",
-      "status": "unmet",
-      "evidence": "Not merged.",
+      "status": "partial",
+      "evidence": "On main since #17201: `ud-sim predict run` and `ud-sim predict sweep`, the REST route `POST /api/prediction/receipts` and the MCP tool `predict_intervention` return receipts with tier and evidence reference, one receipt per sweep point. Open: the merge record of the blocked-envelope fix for MCP (#17189), and integration with the DOE sweep runner of #16492, which does not exist yet (#17190).",
       "blockers": [17189, 17190]
     },
     {
