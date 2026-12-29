@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from src.shared.python.reporting.swing_report import portfolio
 from src.shared.python.reporting.swing_report.capture_comparison import (
     compare_reports,
 )
@@ -19,6 +20,9 @@ from src.shared.python.reporting.swing_report.portfolio import (
 from tests.shared.reporting.swing_report import _synthetic_swing as syn
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+
+_MP4 = "data:video/mp4;base64,"
+_NORMAL = ("reports", 0, "report", "manifest", "conventions", "plane", "normal")
 
 
 @pytest.fixture(scope="module")
@@ -69,9 +73,14 @@ def _set(doc: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
         (("reports", 0, "report"), "before.json"),
         (("reports", 0, "video"), {"media": "file:///swing.mp4", "impact_s": 1.0}),
         (("reports", 0, "video"), {"media": "https://a.test/b.mp4", "impact_s": 1.0}),
+        (("reports", 0, "video"), {"media": _MP4 + "AAA", "impact_s": 1.0}),
+        (("reports", 0, "video"), {"media": _MP4 + "A==", "impact_s": 1.0}),
         (("reports", 0, "video"), {"media": syn.VIDEO, "impact_s": -1.0}),
         (("reports", 0, "video"), {"media": syn.VIDEO, "impact_s": True}),
         (("reports", 0, "video"), {"media": syn.VIDEO, "impact_s": float("nan")}),
+        (_NORMAL, [0.0, 0.0, 0.0]),
+        (_NORMAL, [1e200, 1e200, 0.0]),
+        (_NORMAL, [1e-200, 0.0, 0.0]),
         (("reports", 2, "video"), {"media": syn.VIDEO, "impact_s": 1.0}),
         (("comparisons", 0, "baseline"), "swing-9"),
         (("comparisons", 0, "comparison"), "swing-1"),
@@ -101,6 +110,16 @@ def test_a_pair_is_compared_once(doc: dict[str, Any]) -> None:
 def test_a_portfolio_has_a_size_limit(doc: dict[str, Any], name: str) -> None:
     doc[name] = doc[name][:1] * (MAX_ENTRIES + 1)
     with pytest.raises(ValueError, match=f"{name} takes at most {MAX_ENTRIES}"):
+        build_portfolio(doc)
+
+
+def test_videos_share_a_size_limit(doc: dict[str, Any], monkeypatch) -> None:
+    video = {"media": syn.VIDEO, "impact_s": 1.0}
+    doc["reports"][0]["video"] = doc["reports"][1]["video"] = video
+    monkeypatch.setattr(portfolio, "MAX_VIDEO_CHARACTERS", 2 * len(syn.VIDEO))
+    build_portfolio(doc)
+    monkeypatch.setattr(portfolio, "MAX_VIDEO_CHARACTERS", 2 * len(syn.VIDEO) - 1)
+    with pytest.raises(ValueError, match="videos are too large"):
         build_portfolio(doc)
 
 
