@@ -202,6 +202,8 @@ def test_forward_kinematics_frames_and_so3_validator() -> None:
     scaled = 2.0 * np.eye(3)
     with pytest.raises(RuntimeError, match="SO\\(3\\)"):
         _validate_so3_frame(scaled, "shoulder")
+    with pytest.raises(RuntimeError, match=r"SO\(3\)"):
+        _validate_so3_frame(np.diag([1.000004, 1.0, 1.0]), "shoulder")
 
 
 @pytest.mark.unit
