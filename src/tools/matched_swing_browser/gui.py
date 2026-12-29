@@ -39,7 +39,6 @@ from src.shared.python.motion_matching.ledger_schema import LedgerRow
 from src.shared.python.motion_matching.video_frame_source import (
     video_source_blocker,
 )
-from src.tools.matched_swing_browser.capture_filter import CaptureFilter
 from src.tools.matched_swing_browser.model import (
     MatchedSwingBrowserModel,
     MatchedSwingFilter,
@@ -253,9 +252,6 @@ class MatchedSwingBrowserWidget(QWidget):
         self._reset_btn = QPushButton("Reset", group)
         self._reset_btn.clicked.connect(self._on_reset_filters)
         grid.addWidget(self._reset_btn, 2, 3)
-        self._recording = CaptureFilter(group)
-        self._recording.changed.connect(self._apply_filters)
-        grid.addWidget(self._recording, 3, 0, 1, 4)
         return group
 
     def _create_right_panel(self) -> QWidget:
@@ -442,7 +438,6 @@ class MatchedSwingBrowserWidget(QWidget):
     def reload_ledger(self) -> None:
         """Load rows from ledger and populate table and combo filters."""
         self._all_rows = self._model.load_ledger(self._ledger_path)
-        self._recording.set_ledger(self._model.repo_root, self._all_rows)
         self._populate_combo_boxes()
         self._apply_filters()
 
@@ -491,7 +486,7 @@ class MatchedSwingBrowserWidget(QWidget):
             verdict=verdict,
             text=text,
         )
-        filtered = self._model.filter_rows(self._recording.candidates(), criteria)
+        filtered = self._model.filter_rows(self._all_rows, criteria)
         # Best-candidate wiring (MMR-16 #11102): order the user-filtered rows
         # with rank_candidates so the auto-selected first row is the best
         # comparable candidate (ascending whole_marker_rmse_m among rows that
@@ -510,7 +505,6 @@ class MatchedSwingBrowserWidget(QWidget):
     def _populate_table(self, rows: list[LedgerRow]) -> None:
         """Render rows into QTableWidget."""
         self._table.blockSignals(True)
-        self._table.clearSelection()
         self._table.setRowCount(len(rows))
 
         for idx, row in enumerate(rows):
@@ -742,7 +736,6 @@ class MatchedSwingBrowserWidget(QWidget):
 
     def _on_reset_filters(self) -> None:
         """Reset the filters and show every row."""
-        self._recording.reset(notify=False)
         self._engine_combo.setCurrentIndex(0)
         self._capture_combo.setCurrentIndex(0)
         self._lane_combo.setCurrentIndex(0)
@@ -942,7 +935,6 @@ class MatchedSwingBrowserWidget(QWidget):
 
     def cleanup(self) -> None:
         """Halt playback and clean up resources."""
-        self._recording.reset(notify=False)
         self._stop_movie()
 
 

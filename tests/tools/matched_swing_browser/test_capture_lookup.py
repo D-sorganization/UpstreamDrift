@@ -5,6 +5,8 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
+import sys
 from threading import Event
 
 import pytest
@@ -124,3 +126,13 @@ def test_alternate_or_bulk_receipts(tmp_path: Path, recording: Path) -> None:
     too_large = receipt(root, content + b" " * 4_194_304, "big.json")
     result = find_capture(root, recording, [outside, too_large], Event())
     assert result.total == result.unverified == 2
+
+
+def test_lookup_loads_without_qt() -> None:
+    code = (
+        "import sys; import src.tools.matched_swing_browser.capture_lookup; "
+        "sys.exit(any(name.startswith('PyQt6') for name in sys.modules))"
+    )
+    root = Path(__file__).resolve().parents[3]
+    done = subprocess.run([sys.executable, "-c", code], cwd=root, timeout=50)
+    assert done.returncode == 0
