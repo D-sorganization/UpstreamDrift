@@ -46,9 +46,11 @@ def test_changed_paths_checkout_avoids_full_fetch() -> None:
     checkout_steps = [
         s for s in job["steps"] if "actions/checkout" in s.get("uses", "")
     ]
-    assert len(checkout_steps) == 1
-    fetch_depth = checkout_steps[0].get("with", {}).get("fetch-depth")
-    assert fetch_depth == 1, "fetch-depth must be shallow (1) to prevent checkout hang"
+    # One bounded attempt and its retry (#17831); both must stay shallow.
+    assert len(checkout_steps) == 2
+    for step in checkout_steps:
+        fetch_depth = step.get("with", {}).get("fetch-depth")
+        assert fetch_depth == 1, "checkout must be shallow (1) to prevent a hang"
     detect_step = _step(job, "Detect non-docs changes")["run"]
     assert 'git fetch --no-tags --depth=1 origin "${BASE_REF}"' in detect_step
     assert 'changed=$(git diff --name-only "origin/${BASE_REF}" HEAD)' in detect_step

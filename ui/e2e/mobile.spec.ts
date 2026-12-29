@@ -49,6 +49,44 @@ const allowlist = JSON.parse(
   ),
 ) as MobileAllowlistFile;
 
+test("review unequal swing durations without filling a missed checkpoint", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 850 });
+  await installLauncherApiMocks(page);
+  await page.goto("/tools/analysis");
+  await page.getByText("Biomechanics and Convention Plots", { exact: true }).click();
+  await page.getByText("Compare Two Swings", { exact: true }).click();
+  const open = (label: string, times: number[]) => page.getByLabel(label, { exact: true }).setInputFiles({
+    name: "phase.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      times, events: { top: 0, impact: 4, ["checkpoint".repeat(12)]: 1 },
+      provenance: { source: label, world_frame: "world", convention: "SI", calibration_id: "test" },
+      channels: { speed: { label: "Grip speed", unit: "m/s", frame: "lab",
+        definition: "Grip centre speed", values: [0, 3, 7, 8, 10] } },
+    })),
+  });
+  await open("Reference Clip", [0, 0.05, 0.1, 0.15, 0.2]);
+  await open("Player Clip", [7, 7.075, 7.147, 7.225, 7.3]);
+  await page.getByRole("button", { name: "Phase Checkpoints" }).click();
+  const panel = page.getByRole("region", { name: "Compare Phase" });
+  await expect(panel.getByText("Duration B − A · +100 ms")).toBeVisible();
+  await expect(panel.getByText("147 ms · 49% · #2")).toBeVisible();
+  await expect(panel.getByText("100 ms · 50% · #2")).toBeVisible();
+  await panel.getByLabel("Tolerance").selectOption("0");
+  await expect(panel.getByText("No sample in tolerance")).toHaveCount(1);
+  await panel.getByLabel("Phase Intervals").selectOption("20");
+  const slider = panel.getByLabel("Checkpoint", { exact: true });
+  const plot = panel.getByRole("img", { name: /Measurements by phase/ });
+  const centre = (el: typeof slider) => el.evaluate((node) => {
+    const { left, width } = node.getBoundingClientRect();
+    return left + width / 2;
+  });
+  expect(Math.abs(await centre(plot) - await centre(slider))).toBeLessThan(1);
+  await slider.press("End");
+  await expect(slider).toHaveAttribute("aria-valuetext", "100% of phase");
+  await expect(panel.getByText("300 ms · 100% · #4")).toBeVisible();
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+});
+
 const MOBILE_ROUTES = [
   "/",
   "/simulation",
@@ -163,6 +201,41 @@ test.describe("mobile layout smoke (#14283)", () => {
     await page.getByLabel("From Marker").selectOption("Grip");
     await expect(page.getByLabel("Connect To")).toHaveValue("Tip");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  });
+
+  test("a phone can rewind inside the current review range", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+    await page.goto("/tools/motion-capture");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    await button("Capture Controls").click();
+    await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+      name: "demo.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({
+        schema_version: "kinematics-3d/1", frame_rate_hz: 20, up_axis: "y",
+        joints: [{ name: "Point", parent: null }],
+        frames: Array.from({ length: 8 }, (_, i) => [[i / 10, 0, 0]]),
+      })),
+    });
+    await page.getByRole("tab", { name: "Data" }).click();
+    await button("Next Frame").click();
+    await button("Set Start").click();
+    const slider = page.getByRole("slider", { name: "Frame", exact: true });
+    await slider.press("End");
+    await expect(slider).toHaveValue("7");
+    await page.getByLabel("Playback Direction").selectOption({ label: "Reverse" });
+    await page.getByLabel("Smooth Motion").check();
+    await button("Play").click();
+    await expect(slider).toHaveValue("1");
+    await expect(button("Play")).toBeVisible();
+    await expect(page.getByRole("row", { name: "Point 0.100 0.000 0.000" })).toBeVisible();
+    await page.getByLabel("Playback Direction").selectOption({ label: "Out and Back" });
+    await slider.press("End");
+    await button("Play").click();
+    await expect(slider).toHaveValue("1");
+    await expect(button("Play")).toBeVisible();
+    await expect(slider).toHaveAttribute("min", "1");
   });
 
   test("review a golden TRC file and its local JSON export on a phone", async ({ page }) => {
@@ -283,6 +356,48 @@ test.describe("mobile layout smoke (#14283)", () => {
           }
         });
       }
+    });
+  }
+});
+
+test.describe("local swing comparison", () => {
+  for (const width of [320, 1280]) {
+    test(`reference timing at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 820 });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await installLauncherApiMocks(page);
+      await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+      await page.goto("/tools/motion-capture");
+      if (width < 1024) await page.getByRole("button", { name: "Capture Controls" }).click();
+      const select = (label: string, rate: number, up: string, points: number[][]) =>
+        page.getByLabel(label, { exact: true }).filter({ visible: true }).setInputFiles({
+          name: "synthetic.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify({
+            schema_version: "kinematics-3d/1", up_axis: up, frame_rate_hz: rate,
+            joints: [{ name: "Hand", parent: null }],
+            frames: points.map((point) => [point]),
+          })),
+        });
+      await select("Review Local 3D Clip", 100, "z", [[1, 1, 1], [2, 3, 4], [3, 3, 5], [4, 3, 6]]);
+      await page.getByRole("button", { name: "Compare Local Swing" }).click();
+      await select("Reference Clip", 50, "y", [[10, 6, 4], [12, 10, 2]]);
+      const plot = page.getByRole("img", { name: /Height Change against/ });
+      await expect(plot).toBeVisible();
+      const next = page.getByRole("button", { name: "Next Frame" });
+      await next.click();
+      await expect(page.getByText("Frame 1 · Offset −10 ms")).toBeVisible();
+      await next.click();
+      await expect(page.getByText("4.000 m", { exact: true })).toHaveCount(2);
+      await expect(page.getByText("Frame 2 · Offset 0 ms")).toBeVisible();
+      const bounds = await plot.boundingBox();
+      expect(bounds!.width).toBeGreaterThan(160);
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
+      await next.click();
+      await expect(page.getByText("Outside Reference Clip")).toBeVisible();
+      await expect(plot.locator("circle")).toHaveCount(2);
+      await page.getByRole("button", { name: "Remove Reference" }).click();
+      await expect(plot).toHaveCount(0);
     });
   }
 });
