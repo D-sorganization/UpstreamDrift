@@ -246,6 +246,21 @@ def _finite_choices(schema: Mapping | bool) -> list[Any] | None:
     return values
 
 
+def _array_items(schema: Mapping | bool) -> list[Mapping | bool]:
+    """Collect possible element schemas across array branches, ignoring null."""
+    if isinstance(schema, bool):
+        return [schema] if schema else []
+    if "items" in schema:
+        return [schema["items"]]
+    if "anyOf" in schema:
+        return [item for branch in schema["anyOf"] for item in _array_items(branch)]
+    kind = schema.get("type")
+    if kind is None:
+        return [True] if _finite_choices(schema) is None else []
+    allows_array = "array" in kind if isinstance(kind, list) else kind == "array"
+    return [True] if allows_array else []
+
+
 def _choice_faults(name: str, offered: Mapping, required: Mapping) -> list[str]:
     """Check finite choices with JSON equality, including array elements."""
     if _finite_choices(required) is not None:
@@ -259,16 +274,15 @@ def _choice_faults(name: str, offered: Mapping, required: Mapping) -> list[str]:
             if offers(value) and not accepts(value):
                 label = "null" if value is None else repr(value)
                 return [f"{name}: offers {label}, which the request refuses"]
-    page, route = _flatten(offered), _flatten(required)
-    items = route.get("items")
-    if isinstance(items, dict):
-        offered_items = page.get("items", {})
-        if offered_items is False:  # No array element can be submitted.
-            return []
-        return _choice_faults(
-            f"{name}[]", {} if offered_items is True else offered_items, items
-        )
-    return []
+    required_items = _array_items(required)
+    if not required_items or True in required_items:
+        return []
+    offered_items = _array_items(offered)
+    if not offered_items:
+        return []
+    return _choice_faults(
+        f"{name}[]", {"anyOf": offered_items}, {"anyOf": required_items}
+    )
 
 
 def _constraint_faults(name: str, cprop: Mapping, mprop: Mapping) -> list[str]:
@@ -515,6 +529,8 @@ def test_every_union_branch_must_respect_route_choices(
         (_prop("array", items=_BOTH_AB), False),
         (_prop("array", items=_prop("string", const="z")), True),
         (_prop("array"), True),
+        ({"type": ["array", "null"]}, True),
+        ({}, True),
     ],
 )
 def test_array_alternatives_keep_their_item_choices(later: dict, reject: bool) -> None:
