@@ -54,6 +54,29 @@ _HARD_CAPS: dict[str, float] = {
     "max_trail_elbow_swivel_deg": 20.0,
     "max_joint_vel_jump_deg_s": 1000.0,
 }
+FROZEN_TOLERANCES_SOURCE = "frozen_measured_canonical_v2"
+REPEATABILITY_TOLERANCES_SOURCE = "canonical_replay_repeatability_v3"
+_ALLOWED_TOLERANCE_SOURCES: frozenset[str] = frozenset(
+    {FROZEN_TOLERANCES_SOURCE, REPEATABILITY_TOLERANCES_SOURCE}
+)
+#: Measured canonical swing baseline (driver_v2_bundle.npz[::50], dt_s=0.05)
+#: justifying each frozen limit independently of any gated candidate.
+FROZEN_CANONICAL_MEASUREMENTS: dict[str, float] = {
+    "max_shoulder_center_mm": 84.052,
+    "max_elbow_center_mm": 126.407,
+    "max_wrist_center_mm": 0.0001,
+    "max_forearm_hand_deg": 28.787,
+    "max_trail_elbow_swivel_deg": 13.607,
+    "max_joint_vel_jump_deg_s": 790.562,
+}
+FROZEN_DEFAULT_TOLERANCES: dict[str, float] = {
+    "max_shoulder_center_mm": 85.0,
+    "max_elbow_center_mm": 130.0,
+    "max_wrist_center_mm": 3.0,
+    "max_forearm_hand_deg": 32.0,
+    "max_trail_elbow_swivel_deg": 15.0,
+    "max_joint_vel_jump_deg_s": 850.0,
+}
 _ERR_SPECS: tuple[tuple[str, str, float], ...] = (
     ("max_shoulder_center_mm", "sh", 5.0),
     ("max_elbow_center_mm", "el", 5.0),
@@ -375,17 +398,58 @@ def _validate_receipt_envelope(
         raise RefitGateError("receipt did not pass kinematic gate")
 
 
+def _validate_tolerances_contract(receipt: Mapping[str, Any]) -> dict[str, float]:
+    source = receipt.get("tolerances_source")
+    if not isinstance(source, str) or source not in _ALLOWED_TOLERANCE_SOURCES:
+        raise RefitGateError(
+            f"tolerances_source {source!r} is not an allowed verified source"
+        )
+    tol = receipt.get("tolerances")
+    meas = receipt.get("tolerances_measurements")
+    if not isinstance(tol, Mapping):
+        raise RefitGateError("receipt missing tolerances mapping")
+    if not isinstance(meas, Mapping):
+        raise RefitGateError("receipt missing tolerances_measurements mapping")
+    tols: dict[str, float] = {}
+    for key in _HARD_CAPS:
+        lim = _finite_real(tol.get(key), f"tolerances.{key}")
+        mval = _finite_real(meas.get(key), f"tolerances_measurements.{key}")
+        frozen_lim = FROZEN_DEFAULT_TOLERANCES[key]
+        if not (0.0 < lim <= frozen_lim):
+            raise RefitGateError(
+                f"tolerances.{key} ({lim}) exceeds frozen limit ({frozen_lim})"
+            )
+        if mval < 0.0 or mval > lim:
+            raise RefitGateError(
+                f"tolerances_measurements.{key} ({mval}) outside [0, {lim}]"
+            )
+        if source == FROZEN_TOLERANCES_SOURCE:
+            if not _rel_close(lim, frozen_lim):
+                raise RefitGateError(
+                    f"tolerances.{key} ({lim}) mismatches frozen limit ({frozen_lim})"
+                )
+            if not _rel_close(mval, FROZEN_CANONICAL_MEASUREMENTS[key]):
+                raise RefitGateError(
+                    f"tolerances_measurements.{key} mismatches frozen baseline"
+                )
+        tols[key] = lim
+    return tols
+
+
 def _validate_receipt_metrics_and_events(
     receipt: Mapping[str, Any],
 ) -> tuple[dict[str, float], Mapping[str, Any]]:
-    events, tol = receipt.get("events"), receipt.get("tolerances")
-    if (
-        not isinstance(events, Mapping)
-        or set(events) != set(REQUIRED_EVENTS)
-        or not isinstance(tol, Mapping)
-    ):
-        raise RefitGateError("receipt missing required events or tolerances")
-    tols = {k: _finite_real(tol.get(k), f"tolerances.{k}") for k in _HARD_CAPS}
+    tols = _validate_tolerances_contract(receipt)
+    events = receipt.get("events")
+    if not isinstance(events, Mapping) or set(events) != set(REQUIRED_EVENTS):
+        raise RefitGateError("receipt missing required events")
+    metrics = {
+        k: _finite_real(receipt.get(k), k)
+        for k in ("max_closure_refit_mm", "max_club_carry_mm", *_HARD_CAPS)
+    }
+    failures = _check_gate_values(metrics, tols)
+    if failures:
+        raise RefitGateError("Receipt gate violation: " + "; ".join(failures))
     for name in REQUIRED_EVENTS:
         ev = events[name]
         if not isinstance(ev, Mapping):
@@ -395,21 +459,16 @@ def _validate_receipt_metrics_and_events(
         if (
             ev_clos < 0.0
             or ev_clos > CLOSURE_TOL_MM
+            or ev_clos > metrics["max_closure_refit_mm"] + 1e-9
             or ev_carry < 0.0
             or ev_carry > CLUB_CARRY_TOL_MM
+            or ev_carry > metrics["max_club_carry_mm"] + 1e-9
         ):
             raise RefitGateError(f"event {name} failed 2.0 mm gate")
         for short, tol_key in _ERR_TOL_KEYS.items():
             val = _finite_real(ev.get(short), f"{name}.{short}")
-            if val < 0.0 or val > tols[tol_key]:
+            if val < 0.0 or val > tols[tol_key] or val > metrics[tol_key] + 1e-9:
                 raise RefitGateError(f"event {name}.{short} exceeds tolerance")
-    metrics = {
-        k: _finite_real(receipt.get(k), k)
-        for k in ("max_closure_refit_mm", "max_club_carry_mm", *_HARD_CAPS)
-    }
-    failures = _check_gate_values(metrics, tols)
-    if failures:
-        raise RefitGateError("Receipt gate violation: " + "; ".join(failures))
     return metrics, events
 
 
@@ -512,28 +571,32 @@ def verify_refit_receipt(
     )
 
 
-def diagnostic_watermark_stamp(receipt: Mapping[str, Any]) -> str:
-    """Format WIP / diagnostic stamp with exact closure/carry (never verified on fail)."""
+def diagnostic_watermark_stamp(
+    receipt: Mapping[str, Any],
+    *,
+    model_spec: Mapping[str, Any] | None = None,
+    trajectory_q: NDArray[Any] | None = None,
+    canonical: CanonicalReference | None = None,
+    shaft_config: Mapping[str, Any] | None = None,
+) -> str:
+    """Format watermark stamp; emit ``verified`` only after bound verification."""
     clos = _finite_real(receipt.get("max_closure_refit_mm"), "max_closure_refit_mm")
     carry = _finite_real(receipt.get("max_club_carry_mm"), "max_club_carry_mm")
     if clos < 0.0 or carry < 0.0:
         raise RefitGateError("closure/carry metrics must be non-negative")
     verified = False
-    if (
-        receipt.get("schema_version") == SCHEMA_VERSION
-        and receipt.get("passed") is True
-        and not receipt.get("failures")
-        and clos <= CLOSURE_TOL_MM
-        and carry <= CLUB_CARRY_TOL_MM
-    ):
-        seal = receipt.get(_SEAL_KEY)
+    if model_spec is not None and trajectory_q is not None and canonical is not None:
         try:
-            seal_ok = isinstance(seal, str) and hmac.compare_digest(
-                seal, _seal_receipt(receipt)
+            verify_refit_receipt(
+                receipt,
+                model_spec=model_spec,
+                trajectory_q=trajectory_q,
+                shaft_config=shaft_config,
+                canonical_spec=canonical.spec,
+                canonical_q=canonical.trajectory_q,
+                dt_s=canonical.dt_s,
             )
-            if seal_ok:
-                _validate_receipt_metrics_and_events(receipt)
-                verified = True
+            verified = True
         except (ValueError, TypeError, RefitGateError):
             verified = False
     tag = "verified" if verified else "WIP / diagnostic"

@@ -61,8 +61,7 @@ def canonical_gated(
 ) -> tuple[np.ndarray, dict[str, Any]]:
     spec_from, spec_to, q_sub, dt_s = canonical_inputs
     cfg = CanonicalRefitConfig(dt_s=dt_s)
-    tols = derive_tolerances_from_repeatability(spec_from, spec_to, q_sub, config=cfg)
-    return refit_and_gate_swing(spec_from, spec_to, q_sub, config=cfg, tolerances=tols)
+    return refit_and_gate_swing(spec_from, spec_to, q_sub, config=cfg)
 
 
 def test_stale_swing_q_driver_refused_with_no_mp4(tmp_path: Path) -> None:
@@ -112,7 +111,10 @@ def test_canonical_warm_start_passes_gate_and_renders_verified_mp4(
     assert rec["max_closure_refit_mm"] <= CLOSURE_TOL_MM
     assert rec["max_club_carry_mm"] <= CLUB_CARRY_TOL_MM
     assert set(rec["events"]) == set(REQUIRED_EVENTS)
-    assert rec["tolerances_source"].startswith("canonical_replay_repeatability")
+    assert rec["tolerances_source"] == "frozen_measured_canonical_v2"
+    meas = rec["tolerances_measurements"]
+    assert set(meas) == set(rec["tolerances"])
+    assert all(0.0 <= meas[k] <= rec["tolerances"][k] for k in rec["tolerances"])
     out_mp4 = tmp_path / "driver_base_verified.mp4"
     render_verified_preview_mp4(
         spec_to,
@@ -379,3 +381,159 @@ def test_watermark_rejects_resealed_receipt_missing_events(
     stripped.pop("events", None)
     stripped["receipt_sha256"] = _seal_receipt(stripped)
     assert "verified" not in diagnostic_watermark_stamp(stripped).lower()
+
+
+def test_watermark_rejects_edited_resealed_forged_and_inconsistent_receipts(
+    canonical_inputs: tuple[dict[str, Any], dict[str, Any], np.ndarray, float],
+    canonical_gated: tuple[np.ndarray, dict[str, Any]],
+) -> None:
+    """Blocking finding #1: never stamp verified without full bound verification."""
+    spec_from, spec_to, q_sub, dt_s = canonical_inputs
+    q_refit, rec = canonical_gated
+    canon = CanonicalReference(spec=spec_from, trajectory_q=q_sub, dt_s=dt_s)
+
+    # 1. Failing receipt edited to pass and resealed must never be stamped verified.
+    q_zero = np.zeros_like(q_refit)
+    edited_pass = copy.deepcopy(rec)
+    edited_pass["trajectory_sha256"] = trajectory_sha256(q_zero)
+    edited_pass["passed"] = True
+    edited_pass["failures"] = []
+    edited_pass["max_closure_refit_mm"] = 0.0
+    edited_pass["max_club_carry_mm"] = 0.0
+    edited_pass["receipt_sha256"] = _seal_receipt(edited_pass)
+    assert "verified" not in diagnostic_watermark_stamp(edited_pass).lower()
+    assert (
+        "verified"
+        not in diagnostic_watermark_stamp(
+            edited_pass,
+            model_spec=spec_to,
+            trajectory_q=q_zero,
+            canonical=canon,
+        ).lower()
+    )
+
+    # 2. Hand-written sealed receipt with no model/trajectory/shaft hashes.
+    handwritten: dict[str, Any] = {
+        "schema_version": rec["schema_version"],
+        "tolerances_source": rec["tolerances_source"],
+        "tolerances": copy.deepcopy(rec["tolerances"]),
+        "events": copy.deepcopy(rec["events"]),
+        "max_closure_refit_mm": 0.0,
+        "max_club_carry_mm": 0.0,
+        "max_shoulder_center_mm": 0.0,
+        "max_elbow_center_mm": 0.0,
+        "max_wrist_center_mm": 0.0,
+        "max_forearm_hand_deg": 0.0,
+        "max_trail_elbow_swivel_deg": 0.0,
+        "max_joint_vel_jump_deg_s": 0.0,
+        "passed": True,
+        "failures": [],
+    }
+    handwritten["receipt_sha256"] = _seal_receipt(handwritten)
+    assert "verified" not in diagnostic_watermark_stamp(handwritten).lower()
+
+    # 3. Sealed receipt with event closure 1.9 mm > stated max 0.0 mm.
+    inconsistent = copy.deepcopy(rec)
+    inconsistent["max_closure_refit_mm"] = 0.0
+    inconsistent["events"]["impact"]["closure_mm"] = 1.9
+    inconsistent["receipt_sha256"] = _seal_receipt(inconsistent)
+    assert "verified" not in diagnostic_watermark_stamp(inconsistent).lower()
+    with pytest.raises(RefitGateError):
+        verify_refit_receipt(
+            inconsistent,
+            model_spec=spec_to,
+            trajectory_q=q_refit,
+            canonical_spec=spec_from,
+            canonical_q=q_sub,
+            dt_s=dt_s,
+        )
+
+    # 4. Genuine receipt is WIP/diagnostic without bound inputs, verified with them.
+    assert "verified" not in diagnostic_watermark_stamp(rec).lower()
+    verified_stamp = diagnostic_watermark_stamp(
+        rec, model_spec=spec_to, trajectory_q=q_refit, canonical=canon
+    )
+    assert verified_stamp.startswith("verified |")
+
+
+def test_degraded_refit_below_hard_caps_rejected_by_frozen_and_derived_gates(
+    canonical_inputs: tuple[dict[str, Any], dict[str, Any], np.ndarray, float],
+) -> None:
+    """Blocking finding #2: degraded refit below hard caps must fail closed."""
+    spec_from, spec_to, q_sub, dt_s = canonical_inputs
+    degraded_cfg = CanonicalRefitConfig(twist_weight=2.0, dt_s=dt_s)
+    frozen = KinematicGateTolerances()
+
+    with pytest.raises(RefitGateError) as exc_info:
+        refit_and_gate_swing(spec_from, spec_to, q_sub, config=degraded_cfg)
+
+    rec = exc_info.value.receipt
+    assert rec is not None and rec["passed"] is False
+    assert rec["max_closure_refit_mm"] <= CLOSURE_TOL_MM
+    assert rec["max_club_carry_mm"] <= CLUB_CARRY_TOL_MM
+    # Every metric is below the hard caps, yet exceeds the frozen limit.
+    assert rec["max_joint_vel_jump_deg_s"] > frozen.max_joint_vel_jump_deg_s
+    assert rec["max_joint_vel_jump_deg_s"] < 1000.0
+    assert rec["max_shoulder_center_mm"] <= 85.0
+    assert rec["max_elbow_center_mm"] <= 135.0
+    assert rec["max_wrist_center_mm"] <= 4.0
+    assert rec["max_forearm_hand_deg"] <= 35.0
+    assert rec["max_trail_elbow_swivel_deg"] <= 20.0
+
+    # Derived tolerances must never widen beyond frozen limits to admit it.
+    derived = derive_tolerances_from_repeatability(
+        spec_from, spec_to, q_sub, config=degraded_cfg
+    )
+    assert derived.max_joint_vel_jump_deg_s <= frozen.max_joint_vel_jump_deg_s
+    with pytest.raises(RefitGateError):
+        refit_and_gate_swing(
+            spec_from, spec_to, q_sub, config=degraded_cfg, tolerances=derived
+        )
+
+
+def test_verify_receipt_rejects_arbitrary_tolerance_source_and_loosened_limits(
+    canonical_inputs: tuple[dict[str, Any], dict[str, Any], np.ndarray, float],
+    canonical_gated: tuple[np.ndarray, dict[str, Any]],
+) -> None:
+    """Blocking finding #2: verification checks tolerance limits, source, and measurements."""
+    spec_from, spec_to, q_sub, dt_s = canonical_inputs
+    q_refit, rec = canonical_gated
+
+    bad_source = copy.deepcopy(rec)
+    bad_source["tolerances_source"] = "arbitrary_unverified_source"
+    bad_source["receipt_sha256"] = _seal_receipt(bad_source)
+    with pytest.raises(RefitGateError, match="tolerances_source"):
+        verify_refit_receipt(
+            bad_source,
+            model_spec=spec_to,
+            trajectory_q=q_refit,
+            canonical_spec=spec_from,
+            canonical_q=q_sub,
+            dt_s=dt_s,
+        )
+
+    loosened = copy.deepcopy(rec)
+    loosened["tolerances"]["max_joint_vel_jump_deg_s"] = 999.0
+    loosened["receipt_sha256"] = _seal_receipt(loosened)
+    with pytest.raises(RefitGateError, match="tolerances"):
+        verify_refit_receipt(
+            loosened,
+            model_spec=spec_to,
+            trajectory_q=q_refit,
+            canonical_spec=spec_from,
+            canonical_q=q_sub,
+            dt_s=dt_s,
+        )
+
+    missing_meas = copy.deepcopy(rec)
+    missing_meas.pop("tolerances_measurements", None)
+    missing_meas["receipt_sha256"] = _seal_receipt(missing_meas)
+    with pytest.raises(RefitGateError, match="tolerances_measurements"):
+        verify_refit_receipt(
+            missing_meas,
+            model_spec=spec_to,
+            trajectory_q=q_refit,
+            canonical_spec=spec_from,
+            canonical_q=q_sub,
+            dt_s=dt_s,
+        )

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import numpy as np
@@ -25,6 +25,10 @@ from src.engines.physics_engines.mujoco.python.refit_gate_receipt import (
     _SEAL_KEY,
     CLOSURE_TOL_MM,
     CLUB_CARRY_TOL_MM,
+    FROZEN_CANONICAL_MEASUREMENTS,
+    FROZEN_DEFAULT_TOLERANCES,
+    FROZEN_TOLERANCES_SOURCE,
+    REPEATABILITY_TOLERANCES_SOURCE,
     REQUIRED_EVENTS,
     SCHEMA_VERSION,
     Array,
@@ -133,17 +137,24 @@ class CanonicalRefitConfig:
 
 @dataclass(frozen=True)
 class KinematicGateTolerances:
-    """Repeatability-derived kinematic limits plus fixed 2.0 mm closure/carry."""
+    """Frozen canonical kinematic limits plus fixed 2.0 mm closure/carry."""
 
-    # Frozen measured canonical values (2026-12-29): shoulder error 84.05 mm
-    # on the canonical swing, so the previous 80 mm default failed it.
-    max_shoulder_center_mm: float = 85.0
-    max_elbow_center_mm: float = 130.0
-    max_wrist_center_mm: float = 3.0
-    max_forearm_hand_deg: float = 32.0
-    max_trail_elbow_swivel_deg: float = 15.0
-    max_joint_vel_jump_deg_s: float = 850.0
-    source: str = "frozen_measured_canonical_v2"
+    # Frozen measured canonical values (driver_v2_bundle.npz[::50], dt_s=0.05);
+    # see FROZEN_CANONICAL_MEASUREMENTS for the exact baseline measurements.
+    max_shoulder_center_mm: float = FROZEN_DEFAULT_TOLERANCES["max_shoulder_center_mm"]
+    max_elbow_center_mm: float = FROZEN_DEFAULT_TOLERANCES["max_elbow_center_mm"]
+    max_wrist_center_mm: float = FROZEN_DEFAULT_TOLERANCES["max_wrist_center_mm"]
+    max_forearm_hand_deg: float = FROZEN_DEFAULT_TOLERANCES["max_forearm_hand_deg"]
+    max_trail_elbow_swivel_deg: float = FROZEN_DEFAULT_TOLERANCES[
+        "max_trail_elbow_swivel_deg"
+    ]
+    max_joint_vel_jump_deg_s: float = FROZEN_DEFAULT_TOLERANCES[
+        "max_joint_vel_jump_deg_s"
+    ]
+    source: str = FROZEN_TOLERANCES_SOURCE
+    measurements: Mapping[str, float] = field(
+        default_factory=lambda: dict(FROZEN_CANONICAL_MEASUREMENTS)
+    )
 
     def __post_init__(self) -> None:
         for key, cap in _HARD_CAPS.items():
@@ -152,6 +163,14 @@ class KinematicGateTolerances:
                 raise ValueError(f"{key}={val} must lie in (0, {cap}]")
         if not isinstance(self.source, str) or not self.source.strip():
             raise ValueError("source must be a non-empty string")
+        if not isinstance(self.measurements, Mapping):
+            raise ValueError("measurements must be a mapping")
+        for key in _HARD_CAPS:
+            mval = _coerce_finite(self.measurements.get(key), f"measurements.{key}")
+            if mval < 0.0 or mval > getattr(self, key):
+                raise ValueError(
+                    f"measurements.{key}={mval} must lie in [0, {getattr(self, key)}]"
+                )
 
 
 def _clip_interior(values: Array, low: Array, high: Array) -> Array:
@@ -293,44 +312,65 @@ def derive_tolerances_from_repeatability(
     *,
     config: CanonicalRefitConfig | None = None,
 ) -> KinematicGateTolerances:
-    """Derive kinematic gate tolerances from canonical replay repeatability."""
-    cfg = config or CanonicalRefitConfig()
-    q_nom, carry_n, clos_n, _ = refit_swing_canonical_warm_start(
-        spec_from, spec_to, q_canonical, config=cfg
+    """Derive repeatability tolerances from canonical perturbed baselines.
+
+    Uses fixed canonical reference tuning with symmetric perturbed starts
+    (+/-0.5 deg), never the nominal candidate refit, and caps every limit at
+    ``FROZEN_DEFAULT_TOLERANCES`` so derived limits can never widen past the
+    frozen canonical gate.
+    """
+    dt_s = CanonicalRefitConfig().dt_s if config is None else config.dt_s
+    ref_cfg = CanonicalRefitConfig(dt_s=dt_s)
+    q_pos, carry_p, clos_p, _ = refit_swing_canonical_warm_start(
+        spec_from,
+        spec_to,
+        q_canonical,
+        config=ref_cfg,
+        start_offset_rad=np.radians(0.5),
+    )
+    if float(carry_p.max()) > CLUB_CARRY_TOL_MM or float(clos_p.max()) > CLOSURE_TOL_MM:
+        raise RefitGateError(
+            f"positive-offset baseline failed 2.0 mm gate ({clos_p.max():.3f}/{carry_p.max():.3f} mm)"
+        )
+    q_neg, carry_n, clos_n, _ = refit_swing_canonical_warm_start(
+        spec_from,
+        spec_to,
+        q_canonical,
+        config=ref_cfg,
+        start_offset_rad=np.radians(-0.5),
     )
     if float(carry_n.max()) > CLUB_CARRY_TOL_MM or float(clos_n.max()) > CLOSURE_TOL_MM:
         raise RefitGateError(
-            f"canonical baseline failed 2.0 mm gate ({clos_n.max():.3f}/{carry_n.max():.3f} mm)"
-        )
-    # Independent baseline: an offset-start refit (different warm start from
-    # the nominal candidate later gated). Tolerances derive from baseline
-    # errors plus replay spread, never from the gated candidate itself.
-    q_rep, carry_r, clos_r, _ = refit_swing_canonical_warm_start(
-        spec_from, spec_to, q_canonical, config=cfg, start_offset_rad=np.radians(0.5)
-    )
-    if float(carry_r.max()) > CLUB_CARRY_TOL_MM or float(clos_r.max()) > CLOSURE_TOL_MM:
-        raise RefitGateError(
-            f"offset baseline failed 2.0 mm gate ({clos_r.max():.3f}/{carry_r.max():.3f} mm)"
+            f"negative-offset baseline failed 2.0 mm gate ({clos_n.max():.3f}/{carry_n.max():.3f} mm)"
         )
     q_c = np.asarray(q_canonical, dtype=np.float64)
-    eb, vb = _per_frame_errors(spec_from, q_c, spec_to, q_rep, cfg.dt_s)
-    er, vr = _per_frame_errors(spec_to, q_nom, spec_to, q_rep, cfg.dt_s)
+    eb, vb = _per_frame_errors(spec_from, q_c, spec_to, q_pos, ref_cfg.dt_s)
+    er, vr = _per_frame_errors(spec_to, q_pos, spec_to, q_neg, ref_cfg.dt_s)
+    meas: dict[str, float] = {name: float(eb[k].max()) for name, k, _ in _ERR_SPECS}
+    meas["max_joint_vel_jump_deg_s"] = float(vb)
     kw = {
         name: min(
-            _HARD_CAPS[name],
+            FROZEN_DEFAULT_TOLERANCES[name],
             max(
-                float(eb[k].max()) + 3.0 * float(er[k].max()) + pad,
-                float(eb[k].max()) * 1.2 + pad,
+                meas[name] + 3.0 * float(er[k].max()) + pad,
+                meas[name] * 1.2 + pad,
             ),
         )
         for name, k, pad in _ERR_SPECS
     }
     kw["max_joint_vel_jump_deg_s"] = min(
-        _HARD_CAPS["max_joint_vel_jump_deg_s"],
+        FROZEN_DEFAULT_TOLERANCES["max_joint_vel_jump_deg_s"],
         max(vb + 3.0 * vr + 50.0, vb * 1.2 + 50.0),
     )
+    for key, lim in kw.items():
+        if meas[key] > lim:
+            raise RefitGateError(
+                f"canonical repeatability baseline {key}={meas[key]:.3f} exceeds frozen limit {lim:.3f}"
+            )
     return KinematicGateTolerances(
-        **kw, source="canonical_replay_repeatability_offset_baseline_v2"
+        **kw,
+        source=REPEATABILITY_TOLERANCES_SOURCE,
+        measurements=meas,
     )
 
 
@@ -366,6 +406,7 @@ def refit_and_gate_swing(
         "max_joint_vel_jump_deg_s": float(vel_jump),
     }
     tol_dict = {k: float(getattr(tol, k)) for k in _HARD_CAPS}
+    meas_dict = {k: float(tol.measurements[k]) for k in _HARD_CAPS}
     failures = _check_gate_values(summary, tol_dict)
     receipt: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
@@ -378,6 +419,7 @@ def refit_and_gate_swing(
         "grip_wrist_diagnosis": asdict(diag),
         "tolerances_source": tol.source,
         "tolerances": tol_dict,
+        "tolerances_measurements": meas_dict,
         "events": events,
         **summary,
         "passed": len(failures) == 0,
