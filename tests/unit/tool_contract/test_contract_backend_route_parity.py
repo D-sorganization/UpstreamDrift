@@ -464,6 +464,35 @@ def test_route_choices_survive_nullable_wrappers(
         assert faults == []
 
 
+@pytest.mark.parametrize("as_items", [False, True], ids=["scalar", "array"])
+@pytest.mark.parametrize(
+    ("later", "reject"),
+    [
+        (_prop("string", const="b"), False),
+        (_prop("string", const="z"), True),
+        (_prop("string"), True),
+    ],
+)
+def test_every_union_branch_must_respect_route_choices(
+    later: dict, reject: bool, as_items: bool
+) -> None:
+    """A valid first literal must not hide later choices in a nullable union."""
+    offered = {"anyOf": [_SCALAR, later, _prop("null")]}
+    required = _nullable(_BOTH_AB)
+    if as_items:
+        offered = _prop("array", items=offered)
+        required = _prop("array", items=required)
+    faults = _constraint_faults("mode", offered, required)
+    assert bool(faults) is reject, faults
+    if reject:
+        assert faults[0].startswith("mode[]:" if as_items else "mode:")
+
+
+def test_unrestricted_route_branch_allows_an_unrestricted_page() -> None:
+    route = {"anyOf": [_SCALAR, _prop("string")]}
+    assert not _constraint_faults("mode", _prop("string"), route)
+
+
 def test_forbidding_all_items_does_not_widen_choices() -> None:
     empty = _prop("array", items=False)
     assert not _constraint_faults("groups", empty, _prop("array", items=_SCALAR))
