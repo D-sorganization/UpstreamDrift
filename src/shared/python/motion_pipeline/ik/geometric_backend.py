@@ -526,6 +526,23 @@ class GeometricIKSolver(BaseIKSolver):
                 raise ValueError("initial_q values must be finite")
         q = self._clamp_array(q, rig, layout)
 
+        return self._iterate_frame(
+            rig, topo, config, q, joint_names, target_vec, weight_vec
+        )
+
+    def _iterate_frame(
+        self,
+        rig: SkeletonRig,
+        topo: _RigTopology,
+        config: IKConfig,
+        q: np.ndarray,
+        joint_names: list[str],
+        target_vec: np.ndarray,
+        weight_vec: np.ndarray,
+    ) -> tuple[list[float], _FrameSolveDiagnostics]:
+        """Fit validated targets from a clamped pose and check the final frame."""
+        layout = topo.layout
+        n_dof = len(layout)
         lam = 1e-2  # Levenberg-Marquardt damping
         prev_cost = np.inf
         initial_cost: float | None = None
