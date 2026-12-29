@@ -149,6 +149,51 @@ def _normalize_rust_force_platforms(
     return platforms
 
 
+def _build_ezc3d_frames(
+    points: Any,
+    residuals: Any,
+    labels: list[str],
+    fps: float,
+    scale: float,
+) -> list[MarkerFrame]:
+    """Build MarkerFrame sequence from ezc3d XYZ1 points and optional residuals."""
+    n_frames = int(points.shape[2])
+    n_labelled_markers = len(labels)
+    # Bypass pydantic validation on the inner Marker objects via
+    # model_construct: coordinates are already known-finite (checked
+    # per-frame below via has_nan_coordinate) and residual/occluded use
+    # their model defaults, so validation would be redundant. Slicing a
+    # whole frame at once (instead of scalar-indexing the strided
+    # (4, M, N) array per marker) avoids ~3x redundant strided reads per
+    # marker. This mirrors the ≥10x-faster pattern documented on the
+    # Rust ingestion path (`_load_via_rust` below).
+    marker_ctor = Marker.model_construct
+    frames: list[MarkerFrame] = []
+    for fi in range(n_frames):
+        xs = points[0, :n_labelled_markers, fi] * scale
+        ys = points[1, :n_labelled_markers, fi] * scale
+        zs = points[2, :n_labelled_markers, fi] * scale
+        markers: dict[str, Marker] = {}
+        for mi, name in enumerate(labels):
+            x = float(xs[mi])
+            y = float(ys[mi])
+            z = float(zs[mi])
+            # ezc3d points are XYZ1 homogeneous coordinates. Residuals
+            # live in meta_points, not in the fourth coordinate row.
+            residual = float(residuals[0, mi, fi]) if residuals is not None else 0.0
+            if (
+                has_nan_coordinate(x, y, z)
+                or residual < 0
+                or not math.isfinite(residual)
+            ):
+                continue
+            markers[name] = marker_ctor(
+                name=name, x=x, y=y, z=z, residual=None, occluded=False
+            )
+        frames.append(MarkerFrame(timestamp=fi / fps, markers=markers, frame_index=fi))
+    return frames
+
+
 class C3DAdapter(MocapSourceAdapter):
     """C3D file adapter using ezc3d."""
 
@@ -157,12 +202,14 @@ class C3DAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Return True when a C3D backend is available and path is an existing .c3d file."""
         if not _HAS_C3D_BACKEND:
             return False
         p = Path(path)
         return p.suffix.lower() in cls.file_extensions and p.exists()
 
     def metadata(self, path: Path) -> SourceMetadata:  # pragma: no cover
+        """Read lightweight C3D header metadata without building marker frames."""
         if _HAS_RUST:
             try:
                 r = _rust_io.parse_c3d(str(path))
@@ -232,6 +279,7 @@ class C3DAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> MarkerTrajectory:
+        """Load marker trajectories from a C3D file via the Rust or ezc3d backend."""
         if not _HAS_C3D_BACKEND:
             raise RuntimeError(
                 "No C3D backend available (install upstream-mocap-io or ezc3d)"
@@ -358,43 +406,9 @@ class C3DAdapter(MocapSourceAdapter):
             format_name="C3D",
             path=p,
         ).scale_to_meters
-        n_frames = int(points.shape[2])
         n_labelled_markers = min(len(labels), points.shape[1])
         labels = labels[:n_labelled_markers]
-        # Bypass pydantic validation on the inner Marker objects via
-        # model_construct: coordinates are already known-finite (checked
-        # per-frame below via has_nan_coordinate) and residual/occluded use
-        # their model defaults, so validation would be redundant. Slicing a
-        # whole frame at once (instead of scalar-indexing the strided
-        # (4, M, N) array per marker) avoids ~3x redundant strided reads per
-        # marker. This mirrors the ≥10x-faster pattern documented on the
-        # Rust ingestion path (`_load_via_rust` above).
-        marker_ctor = Marker.model_construct
-        frames: list[MarkerFrame] = []
-        for fi in range(n_frames):
-            xs = points[0, :n_labelled_markers, fi] * scale
-            ys = points[1, :n_labelled_markers, fi] * scale
-            zs = points[2, :n_labelled_markers, fi] * scale
-            markers: dict[str, Marker] = {}
-            for mi, name in enumerate(labels):
-                x = float(xs[mi])
-                y = float(ys[mi])
-                z = float(zs[mi])
-                # ezc3d points are XYZ1 homogeneous coordinates. Residuals
-                # live in meta_points, not in the fourth coordinate row.
-                residual = float(residuals[0, mi, fi]) if residuals is not None else 0.0
-                if (
-                    has_nan_coordinate(x, y, z)
-                    or residual < 0
-                    or not math.isfinite(residual)
-                ):
-                    continue
-                markers[name] = marker_ctor(
-                    name=name, x=x, y=y, z=z, residual=None, occluded=False
-                )
-            frames.append(
-                MarkerFrame(timestamp=fi / fps, markers=markers, frame_index=fi)
-            )
+        frames = _build_ezc3d_frames(points, residuals, labels, fps, scale)
         if not frames:
             raise ValueError(f"C3D {p} produced no frames")
         point_params = params["POINT"]
