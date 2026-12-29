@@ -458,7 +458,7 @@ class MotionPipeline:
                 )
 
             scaling_data = (
-                keypoints_to_marker_trajectory(data)
+                keypoints_to_marker_trajectory(data, skeleton)
                 if isinstance(data, KeypointSequence)
                 else data
             )
@@ -520,7 +520,7 @@ class MotionPipeline:
             from .scaling import keypoints_to_marker_trajectory
 
             ik_input = (
-                keypoints_to_marker_trajectory(data)
+                keypoints_to_marker_trajectory(data, skeleton)
                 if isinstance(data, KeypointSequence)
                 else data
             )

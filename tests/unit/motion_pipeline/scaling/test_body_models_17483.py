@@ -371,14 +371,14 @@ def _asymmetric_trajectory(
                 if name in points:
                     points[name] = pivot + rot @ (points[name] - pivot)
         # Asymmetric arms: reuse _ARMS but angle differs per side by order.
-        for index, (shoulders, distal) in enumerate(_ARMS):
+        for index, (shoulders, arm_markers) in enumerate(_ARMS):
             shoulder = next((s for s in shoulders if s in points), None)
             if shoulder is None:
                 continue
             angle = (1.1 if index % 2 == 0 else 2.0) * phase
             rot = _rotation("Z", angle)
             sp = points[shoulder]
-            for name in distal:
+            for name in arm_markers:
                 if name in points:
                     points[name] = sp + rot @ (points[name] - sp)
         poses.append(points)

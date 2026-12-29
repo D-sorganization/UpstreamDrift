@@ -13,6 +13,7 @@ from ..contracts import (
     MarkerTrajectory,
     SkeletonRig,
 )
+from .body_models import BODY_MODELS, PELVIS, build_body_model
 
 _DEFAULT_ROOT_NAME = "root"
 _FALLBACK_ROOT_NAME = "_pipeline_root"
@@ -30,8 +31,30 @@ def _require_finite_coord(value: object, label: str) -> float:
     return coord
 
 
-def keypoints_to_marker_trajectory(sequence: KeypointSequence) -> MarkerTrajectory:
-    """Convert a non-empty :class:`KeypointSequence` into a :class:`MarkerTrajectory`."""
+def _detector_names(schema: str) -> dict[int, str]:
+    """Use the same detector order as the pose and multi-camera adapters."""
+    if schema == "COCO_17":
+        from src.shared.python.pose_estimation.rtmpose_onnx_estimator import (
+            COCO17_KEYPOINTS,
+        )
+
+        return dict(enumerate(COCO17_KEYPOINTS))
+    from ..sources.pose2sim_adapter import (
+        BODY_25_KEYPOINT_MAP,
+        MEDIAPIPE_33_LANDMARK_MAP,
+    )
+
+    if schema in {"BODY_25", "OpenPose_25"}:
+        return BODY_25_KEYPOINT_MAP
+    if schema == "MediaPipe_33":
+        return MEDIAPIPE_33_LANDMARK_MAP
+    return {}
+
+
+def keypoints_to_marker_trajectory(
+    sequence: KeypointSequence, rig: SkeletonRig | None = None
+) -> MarkerTrajectory:
+    """Name detector points for inference, retaining index labels for supplied rigs."""
     if not isinstance(sequence, KeypointSequence):
         raise TypeError(
             f"sequence must be a KeypointSequence, got {type(sequence).__name__}"
@@ -39,16 +62,21 @@ def keypoints_to_marker_trajectory(sequence: KeypointSequence) -> MarkerTrajecto
     if not sequence.frames:
         raise ValueError("KeypointSequence must contain at least one frame")
 
+    names: dict[int, str] = {}
+    if rig is None or rig.metadata.get("inferred_default"):
+        names = _detector_names(sequence.frames[0].schema_name)
+    # A shortened list may have lost arbitrary indices during ingestion.
+    # Keep a single label convention throughout the recording.
+    if names and any(len(frame.keypoints) != len(names) for frame in sequence.frames):
+        names = {}
     marker_frames: list[MarkerFrame] = []
     for frame in sequence.frames:
-        used: set[str] = set()
         markers: dict[str, Marker] = {}
         for idx, kp in enumerate(frame.keypoints):
             if kp.confidence <= 0.0:
                 continue  # not detected; the source adapters omit these too
-            base = kp.name or f"{frame.schema_name.lower()}_{idx}"
-            label = f"{base}_{idx}" if base in used else base
-            used.add(label)
+            base = kp.name or names.get(idx) or f"{frame.schema_name.lower()}_{idx}"
+            label = f"{base}_{idx}" if base in markers else base
             x = _require_finite_coord(kp.x, f"{label}.x")
             y = _require_finite_coord(kp.y, f"{label}.y")
             z = 0.0 if kp.z is None else _require_finite_coord(kp.z, f"{label}.z")
@@ -73,13 +101,51 @@ def keypoints_to_marker_trajectory(sequence: KeypointSequence) -> MarkerTrajecto
     )
 
 
+def _articulated_rig(
+    trajectory: MarkerTrajectory, observed: set[str]
+) -> SkeletonRig | None:
+    """Use a single neutral pose so offsets never mix different capture times."""
+    metadata = trajectory.metadata
+    schema = metadata.get(
+        "source_schema",
+        metadata.get("marker_set_name", metadata.get("source_marker_set")),
+    )
+    if schema is None:
+        # Untagged TRC/C3D files need the complete four-marker pelvis signature.
+        schema = "plug-in-gait"
+    if not isinstance(schema, str):
+        return None
+    model = BODY_MODELS.get(schema.lower())
+    if model is None:
+        return None
+
+    # Keep the generic rig if a frame would lose its only IK targets.
+    modelled = observed.intersection(model.parents)
+    if any(modelled.isdisjoint(frame.markers) for frame in trajectory.frames):
+        return None
+    required = modelled.union(model.centres[PELVIS])
+    for index, frame in enumerate(trajectory.frames):
+        if not all(
+            name in frame.markers and not frame.markers[name].occluded
+            for name in required
+        ):
+            continue
+        reference = trajectory.model_copy(update={"frames": [frame]})
+        rig = build_body_model(reference, schema)
+        rig.metadata.update(
+            reference_frame=index,
+            unmodelled_markers=sorted(observed.difference(model.parents)),
+        )
+        return rig
+    return None
+
+
 def build_default_skeleton(
     observations: MarkerTrajectory | KeypointSequence,
 ) -> SkeletonRig:
-    """Build a root-anchored rig aligned to each marker's first observation.
+    """Infer a schema-specific rig, falling back to first-seen marker offsets.
 
-    The joints only rotate, so this rig can't follow markers that move apart or
-    travel; read the result's ``marker_fit`` before you use its angles or torques.
+    Both models have fixed roots. Check ``marker_fit`` before using a result.
     """
     if isinstance(observations, KeypointSequence):
         marker_traj = keypoints_to_marker_trajectory(observations)
@@ -100,6 +166,16 @@ def build_default_skeleton(
                 first_seen.setdefault(name, marker)
     if not first_seen:
         raise ValueError("Cannot build default skeleton from empty marker frames")
+
+    provenance = {
+        "inferred_default": True,
+        "source_id": observations.id,
+        "marker_count": len(first_seen),
+    }
+    rig = _articulated_rig(marker_traj, set(first_seen))
+    if rig is not None:
+        rig.metadata.update(provenance)
+        return rig
 
     marker_names = list(first_seen)
     root_name = (
@@ -136,9 +212,5 @@ def build_default_skeleton(
         id=f"{marker_traj.id}-default-rig",
         joints=joints,
         root_joint=root_name,
-        metadata={
-            "inferred_default": True,
-            "source_id": observations.id,
-            "marker_count": len(marker_names),
-        },
+        metadata=provenance,
     )

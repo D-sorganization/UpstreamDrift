@@ -47,6 +47,38 @@ playback-only recording; add `?run_pipeline=true` (optionally with
 parsed trajectory to the pipeline and receive the tracked-motion result in
 the response's `pipeline` field alongside the recording.
 
+### How the Pipeline Infers a Skeleton
+
+When a capture has no rig, the pipeline can link elbows to shoulders, wrists
+to elbows and knees to hips. It uses the existing COCO-17, BODY_25, OpenPose_25,
+MediaPipe-33 and Plug-in-Gait models. A supplied rig takes precedence.
+
+For raw marker trajectories, set `metadata["source_schema"]` to `COCO_17`,
+`BODY_25`, `OpenPose_25`, `MediaPipe_33` or `plug-in-gait`. Untagged trajectories
+with LASI, RASI, LPSI and RPSI use Plug-in-Gait. For ordered detector output,
+the adapter's index supplies a missing name only when every frame has the
+expected point count. Zero-confidence points keep their slots but supply no
+target.
+
+The first frame with all observed model markers and the required pelvis
+markers sets the neutral pose. Each offset is the child position minus the
+parent position in that frame. The root stays fixed at the pelvis centre.
+The pipeline keeps the generic rig anchored at the origin if the schema is
+unsupported, no common reference frame exists or a frame would lose all
+its IK targets.
+
+Check `body_model_schema`, the zero-based `reference_frame` and
+`unmodelled_markers` in the inferred rig's metadata. Geometric IK reports
+`marker_fit` in the input coordinates and units, over matched markers only.
+A moving pelvis can leave a large residual. Neither a small residual nor a
+successful match validates anatomical angles or torques.
+
+The synthetic fixed-pelvis swing in
+`tests/unit/motion_pipeline/scaling/test_body_models_17483.py` checks that
+maximum marker error stays below 1 cm for each supported schema. Run it with
+`python3 -m pytest tests/unit/motion_pipeline/scaling/test_body_models_17483.py`
+with MuJoCo installed for the end-to-end checks.
+
 ### Solving a Keypoint IK Seed
 
 `POST /api/v1/tools/motion-capture/keypoint-ik` turns body-plus-club keypoints
