@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, Unpack
 
 import numpy as np
 
@@ -37,9 +37,32 @@ from src.shared.python.motion_pipeline.coordinate_frame import (
     CoordinateFrameSpec,
 )
 
-__all__ = ["export_markers_to_c3d"]
+__all__ = ["C3DExportOptions", "export_markers_to_c3d"]
 
 logger = logging.getLogger(__name__)
+
+
+class C3DExportOptions(TypedDict, total=False):
+    """Optional keyword arguments for :func:`export_markers_to_c3d`."""
+
+    source_frame: CoordinateFrameSpec | None
+    export_frame: CoordinateFrameSpec | None
+    triad_parameters: dict[str, list[str] | list[float]] | None
+
+
+_ALLOWED_EXPORT_OPTIONS = frozenset(C3DExportOptions.__annotations__)
+
+
+def _require_float32_range(coords: np.ndarray) -> None:
+    """C3D stores float32 coordinates, so refuse values it cannot hold."""
+    if np.isinf(coords).any():
+        raise ValueError("C3D coordinates must be finite or missing (NaN)")
+    with np.errstate(over="ignore", invalid="ignore"):
+        narrowed = coords.astype(np.float32)
+    if not np.isfinite(narrowed)[np.isfinite(coords)].all():
+        raise ValueError(
+            "C3D stores float32 coordinates; a marker value overflows float32"
+        )
 
 
 def _validate_c3d_export_preconditions(
@@ -71,6 +94,7 @@ def _validate_c3d_export_preconditions(
             f"markers must contain at least one marker (n_markers >= 1), "
             f"got n_markers={n_markers}"
         )
+    _require_float32_range(markers)
     if len(marker_names) != n_markers:
         raise ValueError(
             f"len(marker_names)={len(marker_names)!r} does not match "
@@ -152,10 +176,18 @@ def export_markers_to_c3d(
     *,
     up_axis: str = "z",
     units: str = "m",
-    source_frame: CoordinateFrameSpec | None = None,
-    export_frame: CoordinateFrameSpec | None = None,
+    **options: Unpack[C3DExportOptions],
 ) -> Path:
     """Export marker position data to a C3D file with truthful axis metadata."""
+    unknown = set(options) - _ALLOWED_EXPORT_OPTIONS
+    if unknown:
+        bad = sorted(unknown)[0]
+        raise TypeError(
+            f"export_markers_to_c3d() got an unexpected keyword argument {bad!r}"
+        )
+    source_frame = options.get("source_frame")
+    export_frame = options.get("export_frame")
+    triad_parameters = options.get("triad_parameters")
     dest = _validate_c3d_export_preconditions(
         markers,
         marker_names,
@@ -192,6 +224,7 @@ def export_markers_to_c3d(
     coords = src_spec.transform_points(markers, target=dst_spec)
     if norm_units == "mm":
         coords = coords * 1000.0
+    _require_float32_range(coords)
 
     is_nan = np.isnan(markers).any(axis=-1)
     c = ezc3d.c3d()
@@ -199,6 +232,8 @@ def export_markers_to_c3d(
         c, coords, is_nan, marker_names, sample_rate, norm_units, src_label, dst_spec
     )
 
+    for key, values in (triad_parameters or {}).items():
+        c.add_parameter("UD_TRIAD", key, values)
     c.write(str(dest))
     logger.info(
         "Exported %d-frame C3D (%d markers) → %s",

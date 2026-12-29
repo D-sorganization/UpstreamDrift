@@ -349,6 +349,19 @@ def _pick_orthogonal_target(
     return default_target_axis_for_up(up)
 
 
+def _optional_anatomical_axes(
+    markers: np.ndarray | None,
+    marker_names: Sequence[str] | None,
+    *,
+    golfer_handedness: GolferHandedness = "right",
+) -> tuple[SignedAxis | None, SignedAxis | None]:
+    if markers is None or marker_names is None:
+        return None, None
+    return infer_anatomical_axes(
+        markers, marker_names, golfer_handedness=golfer_handedness
+    )
+
+
 def resolve_coordinate_frame(
     markers: np.ndarray | None = None,
     marker_names: Sequence[str] | None = None,
@@ -366,12 +379,8 @@ def resolve_coordinate_frame(
             f"user_confirmed must be bool, got {type(user_confirmed).__name__!r}"
         )
     decl_x, decl_y = _parse_optional_axis(x_screen), _parse_optional_axis(y_screen)
-    anat_up, anat_tgt = (
-        infer_anatomical_axes(
-            markers, marker_names, golfer_handedness=golfer_handedness
-        )
-        if markers is not None and marker_names is not None
-        else (None, None)
+    anat_up, anat_tgt = _optional_anatomical_axes(
+        markers, marker_names, golfer_handedness=golfer_handedness
     )
     mismatch = bool(decl_y is not None and anat_up is not None and decl_y != anat_up)
 
@@ -527,12 +536,8 @@ def init_viewer_frame_state(
     golfer_handedness: GolferHandedness = "right",
 ) -> ViewerFrameState:
     """Initialize SwingLab Viewer frame state, auto-applying anatomical axes."""
-    anat_up, anat_tgt = (
-        infer_anatomical_axes(
-            markers, marker_names, golfer_handedness=golfer_handedness
-        )
-        if markers is not None and marker_names is not None
-        else (None, None)
+    anat_up, anat_tgt = _optional_anatomical_axes(
+        markers, marker_names, golfer_handedness=golfer_handedness
     )
     spec = resolve_coordinate_frame(
         markers,

@@ -1,0 +1,95 @@
+/* Swing portfolio (#17826). Everything is scoped to .sp, so any page can host it. */
+.sp {
+  color-scheme: light dark;
+  --sp-page: light-dark(#f9f9f9, #0b0b0b);
+  --sp-surface: light-dark(#ffffff, #191919);
+  --sp-ink: light-dark(#191919, #efefef);
+  --sp-ink-2: light-dark(#666666, #9c9c9c);
+  --sp-axis: light-dark(#c2c2c2, #474747);
+  --sp-border: light-dark(rgba(11, 11, 11, 0.1), rgba(255, 255, 255, 0.1));
+  --sp-warning: #fbb315;
+  --sp-good: #0aac23;
+  background: var(--sp-page);
+  color: var(--sp-ink);
+  font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+.sp * {
+  box-sizing: border-box;
+  margin: 0;
+}
+.sp main {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 auto;
+  max-width: 1240px;
+  padding: 20px 16px 48px;
+}
+.sp h1,
+.sp h2,
+.sp h3 {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sp h1 {
+  font-size: 26px;
+}
+.sp h2 {
+  font-size: 19px;
+  margin-top: 10px;
+}
+.sp h3 {
+  font-size: 15px;
+}
+.sp .sp-card {
+  align-content: start;
+  background: var(--sp-surface);
+  border: 1px solid var(--sp-border);
+  border-radius: 10px;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 14px;
+}
+.sp .sp-tiles {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+}
+.sp .sp-note,
+.sp .sp-small {
+  color: var(--sp-ink-2);
+  font-size: 13px;
+}
+.sp .sp-badge {
+  border: 1px solid var(--sp-axis);
+  border-radius: 999px;
+  color: var(--sp-ink);
+  display: inline-block;
+  font-size: 12px;
+  margin: 1px 4px 1px 0;
+  padding: 2px 9px;
+  white-space: nowrap;
+  width: fit-content;
+}
+.sp .sp-order-consistent {
+  border-color: var(--sp-good);
+}
+.sp .sp-order-differs,
+.sp .sp-order-unresolved {
+  border-color: var(--sp-warning);
+}
+.sp .sp-kpis {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+}
+.sp .sp-kpis dt {
+  color: var(--sp-ink-2);
+  font-size: 13px;
+}
+.sp .sp-kpis dd:not(.sp-small) {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
