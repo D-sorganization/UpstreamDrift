@@ -4,7 +4,7 @@
 
 [Open the Interactive Reference](../../ui/public/capability-atlas/index.html)
 
-**73 launcher tiles · 92 feature contracts.**
+**73 launcher tiles · 93 feature contracts.**
 This catalog follows the existing launcher and parity registries. A registry
 status is not a runtime health check or scientific validation.
 
@@ -236,6 +236,7 @@ flowchart LR
 | OpenCap session import action and OpenSim engine handoff | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/engines/physics_engines/opensim/python/opencap_import_action.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/opencap.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/opencap/OpenCapImportModal.tsx) |
 | Swing Optimizer (trajectory optimization GUI) | exempt | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/shared/python/optimization/swing_optimizer.py) |
 | AI Protocol (AIP) structured method dispatch | parity | [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/aip.py) |
+| Measured Prediction Loop Headless Surface (Receipts and Sweeps) | exempt | [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/sim_run/predict_command.py) |
 | Golfer body appearance with a visible head, face and neck in every engine render | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/shared/python/model_appearance/head.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/visualization/HeadModel.tsx) |
 | Realistic Club Head And Ball Rendering | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/shared/python/model_appearance/club_head_mesh.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/visualization/ClubHead.tsx) |
 | Swing Report Full/Custom Plot Selection and Package Export | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/shared/python/ui/swing_report_dialog.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/swing_report.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/analysis/swingReport/SwingReportDialog.tsx) |

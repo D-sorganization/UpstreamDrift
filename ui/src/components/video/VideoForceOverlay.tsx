@@ -87,6 +87,14 @@ export function VideoForceOverlay({
     return null;
   }
 
+  if (glyphs.image_size_px[0] !== width || glyphs.image_size_px[1] !== height) {
+    return (
+      <span className="pointer-events-none absolute left-2 top-2 rounded bg-surface p-2 text-xs text-token-text">
+        Camera calibration and video resolution differ. Forces hidden.
+      </span>
+    );
+  }
+
   const { arrows = [], torque_arcs = [], legend } = glyphs;
   const heightRatio = Math.max(0.1, height / 1080.0);
 
