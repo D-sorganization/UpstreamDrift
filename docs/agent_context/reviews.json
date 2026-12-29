@@ -51,15 +51,15 @@
       "rationale": "Reviewed NSX-30 (#12570) addition of ConstrainedEquationsOfMotionProvider to protocol.py: a runtime_checkable sub-protocol of EquationsOfMotionProvider adding closure_jacobian(q) (m x n) and closure_drift(q, v) (m,) in the NSX-02 grip-frame convention. Parent protocol signatures, factory, mjcf and model_params are unchanged; the contract now documents the new optional capability. Verified by tests/unit/simulation_backends including test_constrained_ztcf_zvcf.py and test_foundation.py. No scientific approval is implied."
     },
     "pipeline-api": {
-      "fingerprint": "4c1c2523fddc3941ab8e3e3d20701a5515c5571696fafbea5c4b089f3cb8d3a0",
+      "fingerprint": "ad07c5675784c006226679f293fae79401a2a6a55f98c79d57a04f20841b991d",
       "inputs": {
-        "docs/agent_context/contracts/pipeline-api.md": "392d44714cffad377e28ad64addbca3b576a0a2a963c00a6ca5a3e43a7834d8c",
+        "docs/agent_context/contracts/pipeline-api.md": "4df667c7e43db3a6a45e0472b19fb19c79c8c08388f16d83f99c04e08ca764ff",
         "src/shared/python/motion_pipeline/api.py": "feaa9a3f7f903972fcb339fbaa86ee3d9301e4e53c5a312cf1b13dd59f81dffd",
-        "src/shared/python/motion_pipeline/contracts.py": "ca964077a707344fe5f2898f34488f68781802a7cb85c875a36ccbaee1bcf30f",
-        "src/shared/python/motion_pipeline/orchestrator.py": "5235703cd3dda0d3347c590f21d7ae66178cd52d296bed2fd1f211719a6260d8",
+        "src/shared/python/motion_pipeline/contracts.py": "8dc6d300c96f8a96129ee233644806d3607d17ef94106d1570c5395387e8c0bd",
+        "src/shared/python/motion_pipeline/orchestrator.py": "fcd4ea86d5109445545a6cd6e82e97da472c8433e9c6c8adf16b587bd0f59e89",
         "tests/unit/motion_pipeline/orchestrator/test_api.py": "5d059d69c720182436454c0ec45efe567aa45b9b5aa527caab991fd782bd984d"
       },
-      "rationale": "Reviewed #17894 against both upload routes and the orchestrator passthrough. MarkerTrajectory carries frame-aligned segment axes and optional calibration. Synthetic RW3 and MVNX tests cover missing observations and lossy export. Both API suites pass with the existing request schema and error mapping."
+      "rationale": "Reviewed the merged #17894 and #17863 API, orchestration, model and tests. Keypoint and Marker reuse pose boolean rejection. Keypoint validation and conversion share check_confidence. Scaling and IK use the selected rig, and marker frames retain segment axes. The 288 passing cases include both orientation formats, API error mapping, geometric IK and golden captures. Raw file validation is separate in #17926."
     },
     "pose-conventions": {
       "fingerprint": "a967be96dead4f816e7e2046cc950985d5da2d007ac1eded50915a8fbb9db15c",
