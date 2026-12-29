@@ -225,20 +225,41 @@ def _looser(side: str, given: Any, allowed: Any) -> bool:
     return outward or (value == floor and inclusive and not on_floor)
 
 
+def _finite_choices(schema: Mapping | bool) -> list[Any] | None:
+    """List candidates for a finite union, or None if a branch is unrestricted."""
+    if isinstance(schema, bool):
+        return None if schema else []
+    if "const" in schema:
+        return [schema["const"]]
+    if "enum" in schema:
+        return schema["enum"]
+    if schema.get("type") == "null":
+        return [None]
+    if "anyOf" not in schema:
+        return None
+    values = []
+    for branch in schema["anyOf"]:
+        choices = _finite_choices(branch)
+        if choices is None:
+            return None
+        values.extend(choices)
+    return values
+
+
 def _choice_faults(name: str, offered: Mapping, required: Mapping) -> list[str]:
     """Check finite choices with JSON equality, including array elements."""
-    page, route = _flatten(offered), _flatten(required)
-    if "enum" in route or "const" in route:
-        values = [page["const"]] if "const" in page else page.get("enum")
-        if not isinstance(values, list):
+    if _finite_choices(required) is not None:
+        values = _finite_choices(offered)
+        if values is None:
             return [f"{name}: missing the request's choice restriction"]
         # Python set membership would accept True as 1 and False as 0.
+        offers = Draft202012Validator(offered).is_valid
         accepts = Draft202012Validator(required).is_valid
-        if Draft202012Validator(offered).is_valid(None) and not accepts(None):
-            return [f"{name}: offers null, which the request refuses"]
         for value in values:
-            if not accepts(value):
-                return [f"{name}: offers {value!r}, which the request refuses"]
+            if offers(value) and not accepts(value):
+                label = "null" if value is None else repr(value)
+                return [f"{name}: offers {label}, which the request refuses"]
+    page, route = _flatten(offered), _flatten(required)
     items = route.get("items")
     if isinstance(items, dict):
         offered_items = page.get("items", {})
