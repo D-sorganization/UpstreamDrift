@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from src.shared.python.motion_pipeline.contracts import (
@@ -312,3 +313,14 @@ def test_custom_rig_keeps_the_existing_index_labels_for_anonymous_points() -> No
     scaled = _pipeline()._run_scaling(source, rig)
     assert scaled.success
     assert "coco_17_0" in scaled.data[0].frames[0].markers
+
+
+@pytest.mark.parametrize("value", [True, np.bool_(False), np.inf, -np.inf, np.nan])
+def test_bad_confidence_fails_before_and_after_conversion(value: float) -> None:
+    source = load_any(GOLDEN_DIR / "hrnet.json")
+    assert isinstance(source, KeypointSequence)
+    source.frames[0].keypoints[0].confidence = value
+    with pytest.raises(ValueError, match="confidence"):
+        keypoints_to_marker_trajectory(source)
+    with pytest.raises(ValueError, match="confidence"):
+        Keypoint(x=0, y=0, confidence=value)

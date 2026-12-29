@@ -446,13 +446,14 @@ def test_inference_keeps_late_markers_and_reports_unknowns() -> None:
     assert rig.metadata["unmodelled_markers"] == ["club"]
 
 
-@pytest.mark.parametrize("schema", ["custom", "plug-in-gait"])
+@pytest.mark.parametrize("schema", ["custom", "plug-in-gait", "untagged"])
 def test_incomplete_or_unrecognised_capture_keeps_generic_rig(schema: str) -> None:
     from src.shared.python.motion_pipeline.scaling import build_default_skeleton
 
     markers = _swing(_PLUG_IN_GAIT_POSE, frames=2)
-    markers.metadata["source_schema"] = schema
-    if schema == "plug-in-gait":
+    if schema != "untagged":
+        markers.metadata["source_schema"] = schema
+    if schema != "custom":
         for frame in markers.frames:
             del frame.markers["LASI"]
     rig = build_default_skeleton(markers)
@@ -524,3 +525,13 @@ def test_fully_occluded_frame_cannot_supply_ik_targets() -> None:
         marker.occluded = True
     with pytest.raises(ValueError, match="No marker matches"):
         GeometricIKSolver().solve(markers, rig)
+
+
+@pytest.mark.parametrize("value", [None, 1, False, []])
+def test_malformed_schema_cannot_select_a_fallback(value: object) -> None:
+    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
+
+    markers = _swing(_PLUG_IN_GAIT_POSE, frames=2)
+    markers.metadata["source_schema"] = value
+    with pytest.raises(ValueError, match="schema"):
+        build_default_skeleton(markers)
