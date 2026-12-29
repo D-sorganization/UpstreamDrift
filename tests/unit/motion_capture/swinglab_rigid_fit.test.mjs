@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import * as fit from '../../../src/motion_capture/swinglab_viewer/rigid_fit.mjs';
-import { quatRotate } from '../../../src/motion_capture/swinglab_viewer/quaternion.mjs';
+import { dominantEigenvector, quatRotate } from '../../../src/motion_capture/swinglab_viewer/quaternion.mjs';
 import { CLUB_MARKERS, rotatingClub } from './swinglab_club_fixture.mjs';
 
 const ENDS = { grip: 'GripEnd', hosel: 'Hosel' };
@@ -92,4 +92,65 @@ test('calibration refuses a club that changes length, or too little evidence', (
   assert.throws(() => calibrate(rotatingClub({ missing: { Toe: all(55) } })), /at least 10 frames/);
   assert.throws(() => fit.calibrateClub(rotatingClub().tracks, { grip: 'Nope', hosel: 'Hosel' }), /'Nope'/);
   assert.throws(() => fit.fitClub(rotatingClub().tracks.slice(1), calibrate(rotatingClub())), /GripEnd/);
+});
+
+test('dominantEigenvector rejects NaN, Infinity, asymmetry, and all-zero matrices', () => {
+  assert.throws(() => dominantEigenvector(Array.from({ length: 4 }, () => [0, 0, 0, 0])), RangeError);
+  assert.throws(() => dominantEigenvector([[NaN, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]), RangeError);
+  assert.throws(() => dominantEigenvector([[1, NaN, 0, 0], [NaN, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]), RangeError);
+  assert.throws(() => dominantEigenvector([[Infinity, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]), RangeError);
+  assert.throws(() => dominantEigenvector([[1, 2, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]), RangeError);
+  assert.throws(() => quatRotate([NaN, 0, 0, 0], [1, 0, 0]), RangeError);
+  for (const s of [1e-200, 1e200]) {
+    const v = dominantEigenvector([[s, 0, 0, 0], [0, 2 * s, 0, 0], [0, 0, -s, 0], [0, 0, 0, 0]]);
+    assert.ok(Math.abs(Math.hypot(...v) - 1) < 1e-12 && Math.abs(Math.abs(v[1]) - 1) < 1e-12);
+  }
+});
+
+test('kabsch rejects non-finite coordinates and collinear point sets', () => {
+  const tri = [[0, 0, 0], [0.1, 0, 0], [0, 0.1, 0]], line = [[0, 0, 0], [0, 0, 0.5], [0.004, 0, 1]];
+  assert.throws(() => fit.kabsch([[NaN, 0, 0], [0.1, 0, 0], [0, 0.1, 0]], tri), RangeError);
+  assert.throws(() => fit.kabsch(tri, [[0, Infinity, 0], [0.1, 0, 0], [0, 0.1, 0]]), RangeError);
+  assert.throws(() => fit.kabsch(line, tri), RangeError);
+  assert.throws(() => fit.kabsch(tri, line), RangeError);
+  assert.throws(() => fit.offLineDistance([[NaN, 0, 0], [0.1, 0, 0], [0, 0.1, 0]]), RangeError);
+});
+
+test('calibrateClub rejects NaN bypasses, identical/coincident grip and hosel, and bad tracks', () => {
+  assert.throws(() => fit.calibrateClub(rotatingClub().tracks, { ...ENDS, tolerance: NaN }), RangeError);
+  assert.throws(() => fit.calibrateClub(rotatingClub().tracks, { ...ENDS, tolerance: -0.01 }), RangeError);
+  assert.throws(() => fit.calibrateClub(rotatingClub().tracks, { grip: 'Hosel', hosel: 'Hosel' }), RangeError);
+  for (const frame of [0, 5]) {
+    const nanClub = rotatingClub(); nanClub.tracks[2].positions[3 * frame] = Number.NaN;
+    assert.throws(() => calibrate(nanClub), RangeError);
+  }
+  const coincident = rotatingClub();
+  for (let f = 0; f < 60; f++) coincident.tracks[2].positions.set(at(coincident.tracks[0].positions, f), 3 * f);
+  assert.throws(() => calibrate(coincident), /coincide|distinct|rigid/i);
+  const collinear = ['GripEnd', 'Mid', 'Hosel'].map((item, i) => ({
+    item, frames: 12, valid: new Uint8Array(12).fill(1), positions: Float32Array.from(all(12).flatMap(() => [0, 0, 0.5 * i])),
+  }));
+  assert.throws(() => fit.calibrateClub(collinear, ENDS), /collinear/i);
+  const dup = rotatingClub().tracks;
+  assert.throws(() => fit.calibrateClub([...dup, dup[0]], ENDS), /duplicate/i);
+});
+
+test('consensus verifies refit residuals and finiteness, and fitClub guards bad inputs', () => {
+  const local = [[0, 0, 0], [0.2, 0, 0], [0.1, 0.2, 0], [0.1, -0.2, 0]];
+  const cal = { labels: ['a', 'b', 'c', 'd'], local, grip: 0, hosel: 1, length: 0.2, rms: 0 };
+  const obs = [[-0.009, 0, 0], [0.209, 0, 0], [0.1, 0.2, 0], [0.1095, -0.2, 0]];
+  const mk = (pts) => pts.map((p, i) => ({ item: cal.labels[i], frames: 1, positions: Float32Array.from(p), valid: Uint8Array.of(1) }));
+  const pose = fit.fitClub(mk(obs), cal, { tolerance: 0.01 });
+  assert.equal(pose.valid[0], 1);
+  assert.equal(pose.inliers[0], 3, '4-marker refit pushes marker a past 10 mm and must not be accepted');
+  const q = pose.quaternions.subarray(0, 4), g = at(pose.grip, 0);
+  assert.ok(obs.filter((p, i) => distance(quatRotate(q, local[i]).map((v, k) => v + g[k]), p) <= 0.01 + 1e-6).length >= pose.inliers[0]);
+  const collapsed = fit.fitClub(mk([[0, 0, 0], [0, 0, 0.5], [0, 0, 1], [0, 0, 1.5]]), cal);
+  assert.equal(collapsed.valid[0], 0); assert.equal(collapsed.reasons[0], fit.FIT_REASON.COLLINEAR);
+  const nanFrame = rotatingClub();
+  for (const track of nanFrame.tracks.slice(0, 4)) track.positions[0] = Number.NaN;
+  const nanPose = fit.fitClub(nanFrame.tracks, calibrate(rotatingClub()));
+  assert.equal(nanPose.valid[0], 0); assert.equal(nanPose.reasons[0], fit.FIT_REASON.TOO_FEW_MARKERS);
+  assert.equal(fit.clusterMean(nanFrame.tracks.slice(0, 2), 0), null);
+  assert.throws(() => fit.fitClub(rotatingClub().tracks, calibrate(rotatingClub()), { tolerance: NaN }), RangeError);
 });
