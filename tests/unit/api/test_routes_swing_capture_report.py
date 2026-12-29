@@ -103,3 +103,52 @@ def test_portfolio_route_refuses_files_and_invalid_documents(
         response = client.post("/swing-report/portfolio", json=body)
         assert response.status_code == 422
         assert str(tmp_path) not in response.text
+
+
+_PORTFOLIO = "/swing-report/portfolio"
+
+
+def test_portfolio_http_contract(client: TestClient, swing: dict[str, Any]) -> None:
+    doc = syn.portfolio(swing, {**swing, "label": "After"})
+    assert (
+        client.post(_PORTFOLIO, json={"document": doc, "extra": 1}).status_code == 422
+    )
+    doc["comparisons"][0]["pairing"] = []
+    assert client.post(_PORTFOLIO, json={"document": doc}).status_code == 422
+
+
+def test_portfolio_excessive_depth(client: TestClient) -> None:
+    raw = b'{"document":{"reports":' + b"[" * 1500 + b"]" * 1500 + b"}}"
+    response = client.post(
+        _PORTFOLIO, content=raw, headers={"Content-Type": "application/json"}
+    )
+    assert response.status_code == 422
+
+
+def test_portfolio_http_body_budget(
+    client: TestClient, swing: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = json.dumps({"document": syn.portfolio(swing)}).encode()
+    monkeypatch.setattr(route, "MAX_PORTFOLIO_BYTES", len(raw), raising=False)
+    headers = {"Content-Type": "application/json"}
+    assert client.post(_PORTFOLIO, content=raw, headers=headers).status_code == 200
+    for content in (raw + b" ", iter([raw, b" "])):
+        assert (
+            client.post(_PORTFOLIO, content=content, headers=headers).status_code == 413
+        )
+
+
+@pytest.mark.parametrize(
+    "normal", [[0, 0, 0], [True, 0, 0], [1, 0], [1e200] * 3, [float("nan"), 0, 1]]
+)
+def test_invalid_normal_is_refused_by_http(
+    client: TestClient, swing: dict[str, Any], normal: list[float]
+) -> None:
+    doc = syn.portfolio(json.loads(json.dumps(swing)))
+    doc["reports"][0]["report"]["manifest"]["conventions"]["plane"]["normal"] = normal
+    response = client.post(
+        _PORTFOLIO,
+        content=json.dumps({"document": doc}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422

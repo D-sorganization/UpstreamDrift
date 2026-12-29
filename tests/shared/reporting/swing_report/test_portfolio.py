@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from src.shared.python.reporting.swing_report import portfolio
 from src.shared.python.reporting.swing_report.capture_comparison import (
     compare_reports,
 )
@@ -66,6 +67,7 @@ def _set(doc: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
         (("reports", 0, "id"), "swing-2"),
         (("reports", 0, "id"), "a b"),
         (("reports", 0, "id"), 3),
+        (("comparisons", 0, "pairing"), []),
         (("reports", 0, "report"), "before.json"),
         (("reports", 0, "video"), {"media": "file:///swing.mp4", "impact_s": 1.0}),
         (("reports", 0, "video"), {"media": "https://a.test/b.mp4", "impact_s": 1.0}),
@@ -94,7 +96,8 @@ def test_a_pair_is_compared_once(doc: dict[str, Any]) -> None:
         build_portfolio(doc)
     swapped = {"baseline": pair["comparison"], "comparison": pair["baseline"]}
     doc["comparisons"][2] = {**swapped, "pairing": None}
-    assert len(build_portfolio(doc)["comparisons"]) == 3
+    with pytest.raises(ValueError, match="comparisons/2 repeats"):
+        build_portfolio(doc)
 
 
 @pytest.mark.parametrize("name", ["reports", "comparisons"])
@@ -107,4 +110,89 @@ def test_a_portfolio_has_a_size_limit(doc: dict[str, Any], name: str) -> None:
 def test_a_portfolio_needs_a_swing() -> None:
     doc = syn.portfolio(syn.averaged_reference())
     with pytest.raises(ValueError, match="swing"):
+        build_portfolio(doc)
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1e200, -1e308])
+def test_inclination_is_scale_independent(swing: dict[str, Any], scale: float) -> None:
+    reading = portfolio.read_report(deepcopy(swing))
+    reading.document["manifest"]["conventions"]["plane"]["normal"] = [scale] * 3
+    assert portfolio._inclination_deg(reading) == pytest.approx(54.735610317245346)
+
+
+@pytest.mark.parametrize(
+    "normal",
+    [
+        [0, 0, 0],
+        [True, 0, 1],
+        [1, 2],
+        [1] * 4,
+        [1, 0, float("nan")],
+        [1, 0, float("inf")],
+        "xyz",
+    ],
+)
+def test_inclination_requires_a_normal(swing: dict[str, Any], normal: Any) -> None:
+    reading = portfolio.read_report(deepcopy(swing))
+    reading.document["manifest"]["conventions"]["plane"]["normal"] = normal
+    with pytest.raises(ValueError, match="normal"):
+        portfolio._inclination_deg(reading)
+
+
+@pytest.mark.parametrize("payload", ["A", "AAA", "A===", "AAAA=", "AA=A", "A" * 12])
+def test_video_bounds_and_padding(
+    payload: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        portfolio, "MAX_VIDEO_MEDIA_CHARS", len(syn.VIDEO), raising=False
+    )
+    video = {"media": syn.VIDEO, "impact_s": 0}
+    assert portfolio._video(video, "clip") == video
+    video["media"] = syn.VIDEO.replace("AAAA", payload)
+    with pytest.raises(ValueError, match="media"):
+        portfolio._video(video, "clip")
+
+
+def test_title_precedes_report_validation(doc: dict[str, Any]) -> None:
+    doc.update(title="x" * 257, reports=[None])
+    with pytest.raises(ValueError, match="title"):
+        build_portfolio(doc)
+
+
+def test_labels_are_isolated(doc: dict[str, Any]) -> None:
+    labels = build_portfolio(doc)["wrist_labels"]
+    labels["flexion"]["isb"] = "changed"
+    assert build_portfolio(doc)["wrist_labels"]["flexion"]["isb"] != "changed"
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+def test_container_guard(doc: dict[str, Any], cycle: bool) -> None:
+    nested: list[Any] = []
+    doc["reports"][0]["report"]["manifest"]["metrics"] = nested
+    if cycle:
+        nested.append(doc)
+    else:
+        for _ in range(33):
+            nested.append([])
+            nested = nested[0]
+    with pytest.raises(ValueError, match="depth|cycle"):
+        build_portfolio(doc)
+
+
+@pytest.mark.parametrize("error", [IndexError, TypeError, KeyError, RecursionError])
+def test_structural_errors_are_invalid_input(
+    doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    def broken(_: Any) -> None:
+        raise error("internal detail")
+
+    monkeypatch.setattr(portfolio, "read_report", broken)
+    with pytest.raises(ValueError, match="portfolio"):
+        build_portfolio(doc)
+
+
+def test_long_id_without_comparisons(doc: dict[str, Any]) -> None:
+    doc["reports"][0]["id"] = "a" * 65
+    doc["comparisons"] = []
+    with pytest.raises(ValueError, match="id"):
         build_portfolio(doc)
