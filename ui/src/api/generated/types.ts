@@ -4014,6 +4014,121 @@ export interface SurfaceMaterialResponse {
 }
 
 /**
+ * One swing: the capture manifest, its peak order and its curves.
+ */
+export interface SwingCaptureReport {
+  kind: "swing";
+  schema_version: string;
+  label: string;
+  /** swing-report-manifest-v1 document */
+  manifest: Record<string, unknown>;
+  sequence_order: SwingSequenceOrder | null;
+  curves: SwingCurves | null;
+}
+
+/**
+ * One swing to validate and complete (#17825).
+ */
+export interface SwingCaptureReportRequest {
+  /** Swing report or swing-report-manifest-v1 document */
+  input: Record<string, unknown>;
+}
+
+/**
+ * One quantity in both swings on the shared Impact clock.
+ */
+export interface SwingComparisonCurve {
+  units: string;
+  baseline: (number | null)[];
+  comparison: (number | null)[];
+  delta: (number | null)[];
+  /** Combined error of the delta */
+  limit: (number | null)[];
+  /** Shade the difference only where this is true */
+  exceeds: (boolean | null)[];
+}
+
+/**
+ * Overlaid curves; each swing keeps its own elapsed milliseconds.
+ */
+export interface SwingComparisonCurves {
+  from_impact_ms: number[];
+  baseline_elapsed_ms: number[];
+  comparison_elapsed_ms: number[];
+  series: Record<string, SwingComparisonCurve>;
+}
+
+/**
+ * One event in both swings, in milliseconds from Impact.
+ */
+export interface SwingComparisonEvent {
+  name: string;
+  baseline_ms: number;
+  comparison_ms: number;
+  delta_ms: number;
+  /** Limits of the difference */
+  bounds_ms: number[];
+  status: "aligned" | "exceeds_uncertainty" | "within_uncertainty";
+}
+
+/**
+ * One metric in both swings, or the reason there is no difference.
+ */
+export interface SwingComparisonMetric {
+  name: string;
+  units: string;
+  event: string | null;
+  baseline: number | null;
+  comparison: number | null;
+  baseline_provenance: string | null;
+  comparison_provenance: string | null;
+  delta: number | null;
+  /** Limits of the difference */
+  bounds: number[] | null;
+  /** Peak speeds and gains only */
+  percent: number | null;
+  status: "exceeds_uncertainty" | "within_uncertainty" | "unavailable";
+  reason: string | null;
+}
+
+/**
+ * Peak order of each swing; never given for an averaged reference.
+ */
+export interface SwingComparisonOrder {
+  baseline: SwingSequenceOrder;
+  comparison: SwingSequenceOrder;
+}
+
+/**
+ * Impact-aligned comparison of two reports.
+ */
+export interface SwingComparisonReport {
+  kind: "comparison";
+  schema_version: string;
+  pairing: "swing_change" | "shot_type" | "averaged_reference";
+  sign: "comparison minus baseline";
+  baseline: SwingComparisonSide;
+  comparison: SwingComparisonSide;
+  events: SwingComparisonEvent[];
+  metrics: SwingComparisonMetric[];
+  sequence_order: SwingComparisonOrder | null;
+  curves: SwingComparisonCurves | null;
+  notes: string[];
+}
+
+/**
+ * Two reports to compare; differences are comparison minus baseline.
+ */
+export interface SwingComparisonRequest {
+  /** Swing report, capture manifest or averaged reference */
+  baseline: Record<string, unknown>;
+  /** Swing report, capture manifest or averaged reference */
+  comparison: Record<string, unknown>;
+  /** Defaults to swing_change, or to averaged_reference */
+  pairing?: "swing_change" | "shot_type" | "averaged_reference" | null;
+}
+
+/**
  * Wire payload matching comparison schema 1.0.0.
  */
 export interface SwingComparisonResponse {
@@ -4026,6 +4141,32 @@ export interface SwingComparisonResponse {
   swing_distance: number[][];
   is_degenerate: boolean;
   diagnostics: Record<string, Record<string, unknown>>;
+}
+
+/**
+ * Which report stands on one side of a comparison.
+ */
+export interface SwingComparisonSide {
+  kind: "swing" | "averaged";
+  label: string;
+}
+
+/**
+ * One quantity on the capture clock; a missing frame is null.
+ */
+export interface SwingCurve {
+  units: string;
+  values: (number | null)[];
+  /** Largest error of each value, in the same units */
+  limits: (number | null)[];
+}
+
+/**
+ * Every curve of one swing on its elapsed capture clock.
+ */
+export interface SwingCurves {
+  elapsed_ms: number[];
+  series: Record<string, SwingCurve>;
 }
 
 /**
@@ -4133,12 +4274,22 @@ export interface SwingReportViewResponse {
   rows: SwingReportPlotRow[];
   /** Enabled plots selected by default in Custom mode */
   default_custom_ids: string[];
+  /** Eligible local plot ID to portable choice ID */
+  plot_choice_keys?: Record<string, string>;
 }
 
 export interface SwingRequest {
   id: string;
   name: string;
   player_id: string;
+}
+
+/**
+ * Peak order in each sequence convention, and whether they agree.
+ */
+export interface SwingSequenceOrder {
+  check: "consistent" | "differs" | "unresolved";
+  order: Record<string, string[]>;
 }
 
 /**

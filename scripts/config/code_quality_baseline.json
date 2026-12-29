@@ -514,8 +514,6 @@
     "src/api/routes/theme.py|Function <id> missing docstring|9",
     "src/api/routes/video_overlays.py|Function <id> missing docstring|2",
     "src/api/services/loop_nullspace_service.py|Ellipsis placeholder|2",
-    "src/api/services/matched_swings_service.py|Empty pass statement - consider adding logic or comment|1",
-    "src/api/services/matched_swings_service.py|Function <id> missing docstring|5",
     "src/api/services/simulation_runs.py|Function <id> missing docstring|1",
     "src/bunkershot3d/__init__.py|NotImplementedError placeholder|2",
     "src/bunkershot3d/backends/chrono/driver.py|Define GRAVITY_M_S2 constant|1",

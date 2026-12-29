@@ -775,3 +775,353 @@ def test_model_file_read_stays_inside_project(qapp, tmp_path, monkeypatch) -> No
         ToolCall("id2", "claude_cli", {"command": "anything"})
     )
     assert shim.success is False
+
+
+# ---------------------------------------------------------------------------
+# Confirmation chips for gated actions in the StreamWorker tool loop (#17529)
+# ---------------------------------------------------------------------------
+
+
+def _gated_panel(qapp, tmp_path, monkeypatch):  # noqa: ANN001, ANN202
+    """Panel with the launcher service, whose simulation actions are gated."""
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(
+            launcher=types.SimpleNamespace(orchestrator=types.SimpleNamespace())
+        )
+    )
+    return panel
+
+
+def test_provider_destructive_action_yields_a_locked_confirmation_chip(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A gated call must reach the user as a chip, not die as a bare error."""
+    from src.shared.python.ai.types import ToolCall
+    from src.shared.python.sidekick.agent.chat_surface import ActionChipState
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    chips: list[tuple[str, Any]] = []
+    panel.action_confirmation_requested.connect(
+        lambda token, chip: chips.append((token, chip))
+    )
+
+    result = panel._execute_provider_tool_call(
+        ToolCall("call-1", "host.simulation.run", {})
+    )
+
+    assert result.success is False
+    assert "confirm" in (result.error or "").lower()
+    assert len(chips) == 1
+    token, chip = chips[0]
+    assert isinstance(token, str) and token
+    assert chip.action_id == "host.simulation.run"
+    assert chip.state is ActionChipState.LOCKED
+    assert panel.confirmations.pending_tokens() == (token,)
+
+
+def test_user_confirmation_dispatches_the_pending_action_exactly_once(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The confirmation flag is supplied by the user, then consumed."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    panel._execute_provider_tool_call(ToolCall("call-1", "host.simulation.run", {}))
+    (token,) = panel.confirmations.pending_tokens()
+
+    outcome = panel.confirmations.confirm(token)
+
+    # "not implemented" is the host stub's honest answer, which proves the
+    # user confirmation reached the handler instead of being refused for a
+    # lack of it.
+    assert outcome.ok is False
+    assert "not implemented" in (outcome.error or "")
+    assert panel.confirmations.pending_tokens() == ()
+    with pytest.raises(KeyError):
+        panel.confirmations.confirm(token)
+
+
+def test_declining_a_pending_confirmation_runs_nothing(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    panel._execute_provider_tool_call(ToolCall("call-1", "host.simulation.run", {}))
+    (token,) = panel.confirmations.pending_tokens()
+
+    panel.confirmations.decline(token)
+
+    assert panel.confirmations.pending_tokens() == ()
+    with pytest.raises(KeyError):
+        panel.confirmations.confirm(token)
+
+
+@pytest.mark.parametrize("token", [None, "", 7, [], 1.5, True])
+def test_confirm_pending_action_rejects_a_bad_token_without_running_anything(
+    qapp, tmp_path, monkeypatch, token
+) -> None:
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+
+    with pytest.raises(ValueError):
+        panel.confirmations.confirm(token)
+
+    assert panel.confirmations.pending_tokens() == ()
+
+
+def test_confirm_pending_action_reports_an_unknown_token(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+
+    with pytest.raises(KeyError):
+        panel.confirmations.confirm("never-issued")
+
+
+def test_detaching_the_service_drops_pending_confirmations(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A token must never outlive the service that issued it."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    panel._execute_provider_tool_call(ToolCall("call-1", "host.simulation.run", {}))
+    assert panel.confirmations.pending_tokens()
+
+    panel.set_action_service(None)
+
+    assert panel.confirmations.pending_tokens() == ()
+
+
+def test_ungated_action_runs_without_producing_a_chip(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Only confirmation-gated actions become chips."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    host = _Host()
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=host)
+    )
+    chips: list[Any] = []
+    panel.action_confirmation_requested.connect(lambda _token, chip: chips.append(chip))
+
+    result = panel._execute_provider_tool_call(
+        ToolCall("call-1", "subtab.focus", {"tab_id": "workspace"})
+    )
+
+    assert result.success is True
+    assert host.focused == ["workspace"]
+    assert chips == []
+    assert panel.confirmations.pending_tokens() == ()
+
+
+def test_pending_confirmations_are_independent_per_action(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Two gated calls produce two independently consumable chips."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    panel._execute_provider_tool_call(ToolCall("a", "host.simulation.run", {}))
+    panel._execute_provider_tool_call(
+        ToolCall("b", "host.simulation.configure", {"timestep": 0.01})
+    )
+
+    first, second = panel.confirmations.pending_tokens()
+    assert first != second
+
+    panel.confirmations.decline(first)
+    assert panel.confirmations.pending_tokens() == (second,)
+
+
+def _audit_records(tmp_path) -> list[dict[str, Any]]:  # noqa: ANN001
+    path = tmp_path / "sidekick_action_audit.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def test_gated_provider_attempt_is_audited_before_chip_is_parked(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """The unconfirmed attempt goes through the service (audit/policy/schema)
+    first; a chip is parked only because missing confirmation was the sole
+    refusal reason (#17529 review)."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    chips: list[Any] = []
+    panel.action_confirmation_requested.connect(lambda _t, chip: chips.append(chip))
+
+    result = panel._execute_provider_tool_call(
+        ToolCall("call-1", "host.simulation.run", {"_confirmed": True})
+    )
+
+    assert result.success is False
+    assert "confirm" in (result.error or "").lower()
+    assert len(chips) == 1
+    assert panel.confirmations.pending_tokens()
+    records = _audit_records(tmp_path)
+    assert [(r["action_id"], r["ok"]) for r in records] == [
+        ("host.simulation.run", False)
+    ]
+
+
+def test_destructive_action_outside_allowlist_is_not_parked(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """A policy-forbidden destructive call gets the policy error, no chip."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    panel.set_action_service(
+        create_launcher_action_service(launcher=_Launcher(), embedded_host=_Host())
+    )
+    chips: list[Any] = []
+    panel.action_confirmation_requested.connect(lambda _t, chip: chips.append(chip))
+
+    result = panel._execute_provider_tool_call(
+        ToolCall("call-1", "subtab.state_profile.delete", {"name": "p1"})
+    )
+
+    assert result.success is False
+    assert "not in allowlist" in (result.error or "")
+    assert chips == []
+    assert panel.confirmations.pending_tokens() == ()
+    assert [(r["action_id"], r["ok"]) for r in _audit_records(tmp_path)] == [
+        ("subtab.state_profile.delete", False)
+    ]
+
+
+def test_destructive_action_with_invalid_params_is_not_parked(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """Schema failure surfaces to the model immediately; no doomed chip."""
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    chips: list[Any] = []
+    panel.action_confirmation_requested.connect(lambda _t, chip: chips.append(chip))
+
+    result = panel._execute_provider_tool_call(
+        ToolCall("call-1", "host.simulation.configure", {"timestep": "abc"})
+    )
+
+    assert result.success is False
+    assert "params validation failed" in (result.error or "")
+    assert chips == []
+    assert panel.confirmations.pending_tokens() == ()
+    assert [(r["action_id"], r["ok"]) for r in _audit_records(tmp_path)] == [
+        ("host.simulation.configure", False)
+    ]
+
+
+def test_pending_confirmations_are_bounded(qapp, tmp_path, monkeypatch) -> None:
+    """Repeated gated calls cannot grow the ledger without limit."""
+    from src.shared.python.ai.gui._panel_confirmations import MAX_PENDING_CONFIRMATIONS
+    from src.shared.python.ai.types import ToolCall
+
+    panel = _gated_panel(qapp, tmp_path, monkeypatch)
+    for i in range(MAX_PENDING_CONFIRMATIONS + 2):
+        panel._execute_provider_tool_call(
+            ToolCall(f"call-{i}", "host.simulation.run", {})
+        )
+    assert len(panel.confirmations.pending_tokens()) == MAX_PENDING_CONFIRMATIONS
+
+
+def test_ledger_requires_a_callable_dispatch() -> None:
+    from src.shared.python.ai.gui._panel_confirmations import ActionConfirmationLedger
+
+    for bad in (None, 3, "dispatch"):
+        with pytest.raises(TypeError):
+            ActionConfirmationLedger(bad)  # type: ignore[arg-type]
+
+
+class _ClassifierService:
+    """Minimal service double for ``is_unconfirmed_refusal`` verdicts."""
+
+    def __init__(self, descriptor: Any, policy: Any = None) -> None:
+        self._descriptor = descriptor
+        self._policy = policy
+
+    def list_actions(self) -> tuple[Any, ...]:
+        return (self._descriptor,)
+
+
+def _classifier_ledger() -> Any:
+    from src.shared.python.ai.gui._panel_confirmations import ActionConfirmationLedger
+
+    return ActionConfirmationLedger(lambda _aid, _params: None)  # type: ignore[arg-type]
+
+
+def test_classifier_parks_only_when_confirmation_is_the_sole_refusal() -> None:
+    """Policy probe: confirmed allowed + unconfirmed denied parks; a
+    policy that also denies the confirmed call (allowlist) does not."""
+    from src.shared.python.sidekick.agent.action_contracts import (
+        ActionDescriptor,
+        ActionResult,
+    )
+
+    descriptor = ActionDescriptor(
+        action_id="host.simulation.run",
+        summary="run",
+        params_schema={
+            "type": "object",
+            "properties": {"timestep": {"type": "number"}},
+        },
+        side_effects="destructive",
+    )
+    refusal = ActionResult(ok=False, error="forbidden by policy: ...")
+
+    class _Policy:
+        def __init__(self, confirmed_allowed: bool) -> None:
+            self._confirmed_allowed = confirmed_allowed
+
+        def decide(self, _desc: Any, params: Any) -> Any:
+            allowed = self._confirmed_allowed and params.get("_confirmed") is True
+            return types.SimpleNamespace(allowed=allowed)
+
+    ledger = _classifier_ledger()
+    allowlisted = _ClassifierService(descriptor, _Policy(confirmed_allowed=True))
+    assert ledger.is_unconfirmed_refusal(
+        "host.simulation.run", {}, allowlisted, refusal
+    )
+    denied = _ClassifierService(descriptor, _Policy(confirmed_allowed=False))
+    assert not ledger.is_unconfirmed_refusal("host.simulation.run", {}, denied, refusal)
+    # Schema-invalid params never park, even with an allowing policy probe.
+    assert not ledger.is_unconfirmed_refusal(
+        "host.simulation.run", {"timestep": "abc"}, allowlisted, refusal
+    )
+
+
+def test_classifier_without_policy_matches_only_pinned_handler_refusals() -> None:
+    """No policy: only the pinned handlers' confirmation refusals park."""
+    from src.shared.python.sidekick.agent.action_contracts import (
+        ActionDescriptor,
+        ActionResult,
+    )
+
+    descriptor = ActionDescriptor(
+        action_id="host.simulation.run",
+        summary="run",
+        params_schema={"type": "object", "properties": {}},
+        side_effects="destructive",
+    )
+    service = _ClassifierService(descriptor)
+    ledger = _classifier_ledger()
+    pinned = ActionResult(
+        ok=False,
+        error="'host.simulation.run' requires confirmation; pass _confirmed=True",
+    )
+    assert ledger.is_unconfirmed_refusal("host.simulation.run", {}, service, pinned)
+    other = ActionResult(
+        ok=False, error="no host port registered; host actions unavailable"
+    )
+    assert not ledger.is_unconfirmed_refusal("host.simulation.run", {}, service, other)
+    ok_result = ActionResult(ok=True, value=1)
+    assert not ledger.is_unconfirmed_refusal(
+        "host.simulation.run", {}, service, ok_result
+    )

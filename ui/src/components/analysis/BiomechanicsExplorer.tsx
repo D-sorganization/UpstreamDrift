@@ -1,7 +1,9 @@
 /** Scientific values and conversions are supplied by the shared Python service. */
 import { PlotLayoutPanel } from './plotLayout/PlotLayoutPanel';
 import { axisText, chartDomain, validLimits, type Layout, type Plot } from './plotLayout/layout';
+import { SessionMap } from './sessionMap/SessionMap';
 import { TraceReview } from './traceReview/TraceReview';
+import { SignalStrips } from './signalStrips/SignalStrips';
 import { useRef, useState } from 'react';
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { apiFetch } from '@/api/fetch';
@@ -69,6 +71,7 @@ export function BiomechanicsExplorer() {
   return <section className="space-y-3 p-3" aria-label="Biomechanics Explorer">
     <h3 className="font-semibold">Biomechanics Explorer</h3>
     <TraceReview />
+    <SessionMap />
     <p className="text-sm text-token-muted">Compare joint conventions, segment motion, golf metrics and centers of mass. Missing samples remain gaps. Each unit has its own plot.</p>
     <div className="flex flex-wrap gap-3">
       <label className="min-w-0 max-w-full">Import Model Binding<input className="max-w-full" aria-label="Import Model Binding JSON" type="file" accept=".json,application/json" disabled={busy} onChange={(event) => {
@@ -101,6 +104,13 @@ export function BiomechanicsExplorer() {
     {error && <p role="alert">{error}</p>}
     {result && <>
       <p className="text-xs">Source: {result.source}</p>
+      <SignalStrips
+        trial={result}
+        selected={selected}
+        colors={Object.fromEntries(Object.keys(result.channels).map((key, i) => [
+          key, colors[key] ?? COLORS[i % COLORS.length],
+        ]))}
+      />
       <details><summary>Availability and Definitions</summary>
         {Object.entries(result.unavailable ?? {}).map(([key, reason]) => <p key={key}>{key}: {reason}</p>)}
         {Object.entries(result.channels).map(([key, channel]) => <p key={key}>{key}: {channel.definition} · Frame: {channel.frame} · Unit: {channel.unit}</p>)}
