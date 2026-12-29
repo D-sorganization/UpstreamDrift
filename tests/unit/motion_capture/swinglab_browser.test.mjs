@@ -31,6 +31,34 @@ test('the bundle is one valid script with no import left and no HTML sink', () =
   assert.throws(() => inlineModule("import fs from 'node:fs';\n", 'x.mjs'), /cannot be inlined/);
 });
 
+test('backdrop toggle switches modes, persists across reload, and renders at both viewports (#17980)', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const context = await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    const problems = [];
+    page.on('pageerror', (error) => problems.push(String(error)));
+    await page.goto(pathToFileURL(html).href);
+    const shots = {};
+    for (const mode of ['studio-dark', 'studio-light', 'parkland']) {
+      await page.locator('#backdrop').selectOption(mode);
+      assert.equal(await page.locator('body').getAttribute('data-backdrop'), mode);
+      assert.equal(await page.locator('#backdrop').inputValue(), mode);
+      assert.equal(await page.evaluate(() => localStorage.getItem('swinglab.backdrop.v1')), mode);
+      shots[mode] = await page.locator('#scene').screenshot();
+      assert.ok(shots[mode].length > 1000, `${mode} renders a non-blank scene`);
+    }
+    assert.ok(!shots['studio-dark'].equals(shots['studio-light']) && !shots['studio-light'].equals(shots['parkland']), 'each mode renders differently');
+    await page.reload();
+    assert.equal(await page.locator('#backdrop').inputValue(), 'parkland', 'persisted mode is restored on reload');
+    const phone = await (await browser.newContext({ offline: true, viewport: { width: 390, height: 844 } })).newPage();
+    await phone.goto(pathToFileURL(html).href);
+    await phone.locator('#backdrop').selectOption('parkland');
+    assert.ok((await phone.locator('#scene').screenshot()).length > 1000, 'parkland renders at phone size');
+    assert.deepEqual(problems, []);
+  } finally { await browser.close(); }
+});
+
 test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
