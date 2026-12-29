@@ -1000,17 +1000,72 @@ def test_index_less_second_panel_call_opens_new_slot() -> None:
 
 
 @pytest.mark.unit
-def test_good_duplicate_after_bad_duplicate_wins() -> None:
-    """A well-formed replay replaces a malformed kept call with the same id."""
+@pytest.mark.parametrize(
+    "bad_first",
+    [
+        {"id": "X", "name": "t", "arguments": "{"},
+        {"id": "X", "name": "", "arguments": '{"a":'},
+    ],
+    ids=["named-malformed", "nameless-truncated"],
+)
+def test_good_duplicate_after_bad_duplicate_wins(bad_first: dict[str, str]) -> None:
+    """A well-formed replay replaces an earlier malformed or nameless slot with the same id."""
     from src.shared.python.ai.gui._panel_stream import _assemble_tool_calls
 
     pending = {
-        0: {"id": "X", "name": "t", "arguments": "{"},
+        0: bad_first,
         1: {"id": "X", "name": "t", "arguments": '{"a":1}'},
     }
     calls, malformed = _assemble_tool_calls([], pending)
     assert [(c.id, c.name, c.arguments) for c in calls] == [("X", "t", {"a": 1})]
     assert malformed == {}
+
+
+def test_panel_worker_executes_good_call_after_nameless_bad_slot_with_same_id(
+    qapp, tmp_path, monkeypatch
+) -> None:
+    """End-to-end: a nameless bad slot must not poison a later valid call with the same id."""
+    from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
+    from src.shared.python.ai.types import AgentChunk, ToolResult
+
+    delta = {
+        "tool_calls": [
+            {"index": 0, "id": "X", "function": {"arguments": '{"a":'}},
+            {"index": 1, "id": "X", "function": {"name": "t", "arguments": '{"a":1}'}},
+        ]
+    }
+
+    class Adapter:
+        def stream_response(self, message, context, tools):  # noqa: ANN001, ANN202
+            if message:
+                yield AgentChunk(content="", tool_call_delta=delta, index=0)
+            else:
+                yield AgentChunk(content="done", index=0)
+
+    panel = _panel(qapp, tmp_path, monkeypatch)
+    executed: list[tuple[str, str, dict[str, object]]] = []
+    errors: list[str] = []
+    emitted: list[str] = []
+
+    def execute(call):  # noqa: ANN001, ANN202
+        executed.append((call.id, call.name, dict(call.arguments)))
+        return ToolResult(call.id, True, result="ok")
+
+    worker = PanelStreamWorker(
+        Mock(wraps=Adapter()),
+        "hi",
+        panel._context,
+        [],
+        tool_executor=execute,
+    )
+    worker.error.connect(errors.append)
+    worker.chunk_received.connect(emitted.append)
+
+    worker.run()
+
+    assert executed == [("X", "t", {"a": 1})]
+    assert errors == []
+    assert emitted == ["done"]
 
 
 def test_dropped_call_beside_a_good_call_does_not_end_the_turn(

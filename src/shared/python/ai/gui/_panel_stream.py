@@ -260,6 +260,8 @@ def _assemble_tool_calls(
             continue
         if error is not None:
             malformed[call_id] = error
+        else:
+            malformed.pop(call_id, None)
         _keep(call)
     return calls, malformed
 
