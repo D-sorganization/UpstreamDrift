@@ -3,7 +3,7 @@ import type { Vector3 } from "three";
 
 /** Narrow interface to the replay's perspective camera and orbit controls. */
 export interface ReplayOrbit {
-  object: { position: Vector3; zoom?: number; updateProjectionMatrix?: () => void };
+  object: { position: Vector3; fov?: number; aspect?: number; zoom?: number; updateProjectionMatrix?: () => void };
   target: Vector3;
   enableDamping: boolean;
   update: () => unknown;
