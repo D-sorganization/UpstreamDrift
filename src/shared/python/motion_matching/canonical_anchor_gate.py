@@ -325,6 +325,7 @@ class CanonicalSwingEvents:
         _pre(all(a < b for a, b in pairwise(ts)), f"non-increasing times: {ts}")
 
     def by_name(self) -> dict[str, SwingEvent]:
+        """Map each event name to its event, in swing order."""
         return {
             e.name: e
             for e in (
@@ -337,6 +338,7 @@ class CanonicalSwingEvents:
         }
 
     def indices(self) -> dict[str, int]:
+        """Map each event name to its frame index, in swing order."""
         return {name: ev.index for name, ev in self.by_name().items()}
 
 
@@ -452,6 +454,7 @@ class BandedToleranceProfile:
         _pre(len(set(names)) == len(names), "duplicate metric in profile")
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the profile and its bands as a plain dictionary."""
         return asdict(self)
 
 
@@ -512,6 +515,7 @@ class VariantArtifact:
     artifact_sha256: str
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the sealed receipt as a JSON-serializable dictionary."""
         out = asdict(self)
         out["violations"] = list(self.violations)
         return out
