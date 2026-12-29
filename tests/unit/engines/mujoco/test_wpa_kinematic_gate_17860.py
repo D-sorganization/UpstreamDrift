@@ -20,12 +20,15 @@ from src.engines.physics_engines.mujoco.python.refit_kinematic_gate import (  # 
     CanonicalRefitConfig,
     KinematicGateTolerances,
     RefitGateError,
+    _check_gate_values,
     _seal_receipt,
     derive_tolerances_from_repeatability,
+    detect_swing_events,
     diagnose_grip_and_wrist_axes,
     diagnostic_watermark_stamp,
     refit_and_gate_swing,
     render_verified_preview_mp4,
+    trajectory_sha256,
     verify_refit_receipt,
 )
 from src.shared.python.motion_matching.execution.skinned_hand_wrists import (  # noqa: E402
@@ -102,16 +105,24 @@ def test_canonical_warm_start_passes_gate_and_renders_verified_mp4(
     canonical_gated: tuple[np.ndarray, dict[str, Any]],
     tmp_path: Path,
 ) -> None:
-    _, spec_to, _, _ = canonical_inputs
+    spec_from, spec_to, q_sub, dt_s = canonical_inputs
     q_refit, rec = canonical_gated
     assert rec["passed"] is True
     assert rec["max_closure_refit_mm"] <= CLOSURE_TOL_MM
     assert rec["max_club_carry_mm"] <= CLUB_CARRY_TOL_MM
     assert set(rec["events"]) == set(REQUIRED_EVENTS)
-    assert rec["tolerances_source"] == "canonical_replay_repeatability"
+    assert rec["tolerances_source"].startswith("canonical_replay_repeatability")
     out_mp4 = tmp_path / "driver_base_verified.mp4"
     render_verified_preview_mp4(
-        spec_to, q_refit, out_mp4, rec, encode_fn=lambda p, _q: p.write_bytes(b"ok")
+        spec_to,
+        q_refit,
+        out_mp4,
+        rec,
+        encode_fn=lambda p, _q: p.write_bytes(b"ok"),
+        canonical_spec=spec_from,
+        canonical_q=q_sub,
+        dt_s=dt_s,
+        allowed_root=tmp_path,
     )
     assert out_mp4.exists()
 
@@ -187,3 +198,168 @@ def test_config_and_tolerance_contracts_fail_closed(
     forged["receipt_sha256"] = _seal_receipt(forged)
     with pytest.raises(RefitGateError, match="did not pass"):
         verify_refit_receipt(forged, model_spec=spec_to, trajectory_q=q_refit)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"stay_weight": True},
+        {"stay_weight": float("nan")},
+        {"stay_weight": float("inf")},
+        {"stay_weight": "1.5"},
+        {"stay_weight": 10**400},
+        {"dt_s": True},
+        {"dt_s": 0.0},
+        {"alignment_weight": -1.0},
+        {"alignment_weight": float("nan")},
+    ],
+)
+def test_refit_config_rejects_bool_nan_inf_and_wrong_types(
+    kwargs: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError):
+        CanonicalRefitConfig(**kwargs)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"max_wrist_center_mm": True},
+        {"max_wrist_center_mm": float("nan")},
+        {"max_wrist_center_mm": float("inf")},
+        {"max_wrist_center_mm": "3"},
+        {"max_wrist_center_mm": 10**400},
+        {"max_wrist_center_mm": 0.0},
+        {"max_wrist_center_mm": -1.0},
+    ],
+)
+def test_tolerances_reject_bool_nan_inf_and_wrong_types(kwargs: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        KinematicGateTolerances(**kwargs)
+
+
+def test_negative_metrics_fail_gate_values() -> None:
+    metrics = {
+        "max_closure_refit_mm": -5.0,
+        "max_club_carry_mm": -1.0,
+        "max_shoulder_center_mm": 1.0,
+        "max_elbow_center_mm": 1.0,
+        "max_wrist_center_mm": 1.0,
+        "max_forearm_hand_deg": 1.0,
+        "max_trail_elbow_swivel_deg": 1.0,
+        "max_joint_vel_jump_deg_s": 1.0,
+    }
+    tol = {
+        k: 10.0
+        for k in metrics
+        if k not in ("max_closure_refit_mm", "max_club_carry_mm")
+    }
+    assert _check_gate_values(metrics, tol)  # non-empty: negatives fail closed
+
+
+def test_watermark_forged_unsealed_and_negative_never_verified() -> None:
+    forged = {"passed": True, "max_closure_refit_mm": 0.0, "max_club_carry_mm": 0.0}
+    assert "verified" not in diagnostic_watermark_stamp(forged).lower()
+    with pytest.raises(RefitGateError):
+        diagnostic_watermark_stamp(
+            {"passed": True, "max_closure_refit_mm": -5.0, "max_club_carry_mm": 0.0}
+        )
+
+
+def test_trajectory_sha256_normalizes_negative_zero() -> None:
+    q = np.zeros((3, 4))
+    q_neg = q.copy()
+    q_neg[0, 0] = -0.0
+    assert trajectory_sha256(q) == trajectory_sha256(q_neg)
+
+
+def test_diagnose_rejects_non_orthonormal_and_reflection_frames(
+    canonical_inputs: tuple[dict[str, Any], dict[str, Any], np.ndarray, float],
+) -> None:
+    spec_from, spec_to, _, _ = canonical_inputs
+    bad = copy.deepcopy(spec_to)
+    bad["closure"]["placement_a"][0][0] += 0.5
+    with pytest.raises(ValueError):
+        diagnose_grip_and_wrist_axes(spec_from, bad)
+    refl = copy.deepcopy(spec_to)
+    refl["closure"]["placement_a"][0][0] = -refl["closure"]["placement_a"][0][0]
+    with pytest.raises(ValueError):
+        diagnose_grip_and_wrist_axes(spec_from, refl)
+
+
+def test_detect_events_rejects_bad_dt(
+    canonical_inputs: tuple[dict[str, Any], dict[str, Any], np.ndarray, float],
+) -> None:
+    spec_from, _, q_sub, _ = canonical_inputs
+    for bad_dt in (True, 0.0, -1.0, float("nan"), float("inf"), "0.05"):
+        with pytest.raises((ValueError, RefitGateError)):
+            detect_swing_events(spec_from, q_sub, bad_dt)  # type: ignore[arg-type]
+
+
+def test_forged_resealed_receipt_on_bad_trajectory_rejected_by_recomputation(
+    canonical_inputs: tuple[dict[str, Any], dict[str, Any], np.ndarray, float],
+    canonical_gated: tuple[np.ndarray, dict[str, Any]],
+) -> None:
+    spec_from, spec_to, q_sub, dt_s = canonical_inputs
+    q_refit, rec = canonical_gated
+    q_zero = np.zeros_like(q_refit)
+    forged = copy.deepcopy(rec)
+    forged["trajectory_sha256"] = trajectory_sha256(q_zero)
+    forged["receipt_sha256"] = _seal_receipt(forged)
+    with pytest.raises(RefitGateError):
+        verify_refit_receipt(
+            forged,
+            model_spec=spec_to,
+            trajectory_q=q_zero,
+            canonical_spec=spec_from,
+            canonical_q=q_sub,
+            dt_s=dt_s,
+        )
+    # The genuine receipt verifies only with recomputation inputs.
+    verify_refit_receipt(
+        rec,
+        model_spec=spec_to,
+        trajectory_q=q_refit,
+        canonical_spec=spec_from,
+        canonical_q=q_sub,
+        dt_s=dt_s,
+    )
+    with pytest.raises(RefitGateError):
+        verify_refit_receipt(rec, model_spec=spec_to, trajectory_q=q_refit)
+
+
+def test_render_confines_output_to_allowed_root(
+    canonical_inputs: tuple[dict[str, Any], dict[str, Any], np.ndarray, float],
+    canonical_gated: tuple[np.ndarray, dict[str, Any]],
+    tmp_path: Path,
+) -> None:
+    spec_from, spec_to, q_sub, dt_s = canonical_inputs
+    q_refit, rec = canonical_gated
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "escape.mp4"
+    with pytest.raises(RefitGateError):
+        render_verified_preview_mp4(
+            spec_to,
+            q_refit,
+            outside,
+            rec,
+            encode_fn=lambda p, _q: p.write_bytes(b"x"),
+            canonical_spec=spec_from,
+            canonical_q=q_sub,
+            dt_s=dt_s,
+            allowed_root=root,
+        )
+    assert not outside.exists()
+    with pytest.raises((ValueError, RefitGateError)):
+        render_verified_preview_mp4(
+            spec_to,
+            q_refit,
+            root / "bad.txt",
+            rec,
+            encode_fn=lambda p, _q: p.write_bytes(b"x"),
+            canonical_spec=spec_from,
+            canonical_q=q_sub,
+            dt_s=dt_s,
+            allowed_root=root,
+        )
