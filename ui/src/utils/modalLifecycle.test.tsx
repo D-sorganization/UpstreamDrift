@@ -71,3 +71,32 @@ it.each(['closed', 'detached'])('skips cleanup for a %s dialog', (state) => {
     dialog.remove();
   }
 });
+
+it('returns early without calling showModal for null, detached, or already-open dialogs', () => {
+  expect(nativeDialogRef(null)).toBeUndefined();
+
+  const detached = document.createElement('dialog');
+  detached.showModal = vi.fn(() => {
+    throw new DOMException('detached', 'InvalidStateError');
+  });
+  detached.close = vi.fn();
+  expect(() => nativeDialogRef(detached)).not.toThrow();
+  expect(nativeDialogRef(detached)).toBeUndefined();
+  expect(detached.showModal).not.toHaveBeenCalled();
+
+  const alreadyOpen = document.createElement('dialog');
+  alreadyOpen.open = true;
+  alreadyOpen.showModal = vi.fn(() => {
+    throw new DOMException('already open', 'InvalidStateError');
+  });
+  alreadyOpen.close = vi.fn();
+  document.body.append(alreadyOpen);
+  try {
+    const cleanup = nativeDialogRef(alreadyOpen);
+    expect(cleanup).toBeUndefined();
+    expect(alreadyOpen.showModal).not.toHaveBeenCalled();
+    expect(alreadyOpen.open).toBe(true);
+  } finally {
+    alreadyOpen.remove();
+  }
+});
