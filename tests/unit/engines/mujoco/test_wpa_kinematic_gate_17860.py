@@ -17,6 +17,7 @@ from src.engines.physics_engines.mujoco.python.refit_kinematic_gate import (  # 
     CLOSURE_TOL_MM,
     CLUB_CARRY_TOL_MM,
     REQUIRED_EVENTS,
+    CanonicalReference,
     CanonicalRefitConfig,
     KinematicGateTolerances,
     RefitGateError,
@@ -119,9 +120,7 @@ def test_canonical_warm_start_passes_gate_and_renders_verified_mp4(
         out_mp4,
         rec,
         encode_fn=lambda p, _q: p.write_bytes(b"ok"),
-        canonical_spec=spec_from,
-        canonical_q=q_sub,
-        dt_s=dt_s,
+        canonical=CanonicalReference(spec=spec_from, trajectory_q=q_sub, dt_s=dt_s),
         allowed_root=tmp_path,
     )
     assert out_mp4.exists()
@@ -335,6 +334,7 @@ def test_render_confines_output_to_allowed_root(
 ) -> None:
     spec_from, spec_to, q_sub, dt_s = canonical_inputs
     q_refit, rec = canonical_gated
+    canon = CanonicalReference(spec=spec_from, trajectory_q=q_sub, dt_s=dt_s)
     root = tmp_path / "root"
     root.mkdir()
     outside = tmp_path / "escape.mp4"
@@ -345,9 +345,7 @@ def test_render_confines_output_to_allowed_root(
             outside,
             rec,
             encode_fn=lambda p, _q: p.write_bytes(b"x"),
-            canonical_spec=spec_from,
-            canonical_q=q_sub,
-            dt_s=dt_s,
+            canonical=canon,
             allowed_root=root,
         )
     assert not outside.exists()
@@ -358,8 +356,26 @@ def test_render_confines_output_to_allowed_root(
             root / "bad.txt",
             rec,
             encode_fn=lambda p, _q: p.write_bytes(b"x"),
-            canonical_spec=spec_from,
-            canonical_q=q_sub,
-            dt_s=dt_s,
+            canonical=canon,
             allowed_root=root,
         )
+    with pytest.raises(ValueError, match="traversal"):
+        render_verified_preview_mp4(
+            spec_to,
+            q_refit,
+            root / ".." / "escape.mp4",
+            rec,
+            encode_fn=lambda p, _q: p.write_bytes(b"x"),
+            canonical=canon,
+            allowed_root=root,
+        )
+
+
+def test_watermark_rejects_resealed_receipt_missing_events(
+    canonical_gated: tuple[np.ndarray, dict[str, Any]],
+) -> None:
+    _, rec = canonical_gated
+    stripped = copy.deepcopy(rec)
+    stripped.pop("events", None)
+    stripped["receipt_sha256"] = _seal_receipt(stripped)
+    assert "verified" not in diagnostic_watermark_stamp(stripped).lower()
