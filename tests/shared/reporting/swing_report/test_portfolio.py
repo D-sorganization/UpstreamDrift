@@ -196,3 +196,11 @@ def test_long_id_without_comparisons(doc: dict[str, Any]) -> None:
     doc["comparisons"] = []
     with pytest.raises(ValueError, match="id"):
         build_portfolio(doc)
+
+
+def test_reject_too_many_reports_before_traversal(doc: dict[str, Any]) -> None:
+    reports: list[Any] = [None] * (MAX_ENTRIES + 1)
+    doc["reports"] = reports
+    reports[0] = doc
+    with pytest.raises(ValueError, match="reports takes at most"):
+        build_portfolio(doc)

@@ -99,6 +99,7 @@ def test_portfolio_route_refuses_files_and_invalid_documents(
 ) -> None:
     document = syn.portfolio(swing)
     document["reports"][0]["report"] = str(tmp_path / "before.json")
+    body: dict[str, Any]
     for body in ({"document": document}, {"document": {}}):
         response = client.post("/swing-report/portfolio", json=body)
         assert response.status_code == 422
@@ -152,3 +153,31 @@ def test_invalid_normal_is_refused_by_http(
         headers={"Content-Type": "application/json"},
     )
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_portfolio_stops_reading_at_the_first_excess_chunk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import AsyncIterator
+
+    from httpx import ASGITransport, AsyncClient
+
+    app = FastAPI()
+    app.include_router(route.router)
+    monkeypatch.setattr(route, "MAX_PORTFOLIO_BYTES", 4)
+
+    async def chunks() -> AsyncIterator[bytes]:
+        yield b"1234"
+        yield b"5"
+        pytest.fail("read beyond the first oversized chunk")
+
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(_PORTFOLIO, content=chunks())
+    assert response.status_code == 413
+    schema = app.openapi()["paths"][_PORTFOLIO]["post"]["requestBody"]
+    assert schema["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/SwingPortfolioRequest"
+    )
