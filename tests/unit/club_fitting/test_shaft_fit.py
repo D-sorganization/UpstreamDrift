@@ -3,6 +3,7 @@
 from dataclasses import replace
 import json
 import math
+from pathlib import Path
 import subprocess
 import sys
 
@@ -118,16 +119,37 @@ def test_grip_driven_deltas_match_the_same_hand_motion() -> None:
     assert np.linalg.norm(row.tip_mm) > 0
 
 
+def test_droop_is_positive_down_and_not_lead() -> None:
+    chain = cs.build_shaft_chain(IRON_7, 2)
+    run = _run(chain, 0.1)
+    points = run.impact_chain_club_m
+    assert points is not None
+    points[-1, 2], points[-1, 0] = -points[-1, 0], 0.0
+    row = extract_shaft_fit(chain, run, HEAD, 0.0, source="droop")
+    assert row.tip_mm[0] == 0 and row.tip_mm[1] > 0
+    assert row.tangent_deg == pytest.approx((0.0, math.degrees(0.1)))
+
+
 def test_no_plotting_or_blender_dependency() -> None:
+    # Chain calibration may load simulator UI. Only pass the resulting data
+    # into a clean process, then exercise the entire extraction path.
+    chain = cs.build_shaft_chain(IRON_7, 2)
     subprocess.run(
         [
             sys.executable,
             "-c",
             """
-import sys
-from src.shared.python.club_fitting import shaft_fit
-assert not {'matplotlib', 'bpy', 'plotly', 'seaborn'}.intersection(sys.modules)
+import json, sys
+from tests.unit.club_fitting.test_shaft_fit import HEAD, IRON_7, _run, cs, extract_shaft_fit
+chain = cs.ShaftChain(IRON_7, **json.load(sys.stdin))
+extract_shaft_fit(chain, _run(chain), HEAD, 0.0, source="clean process")
+forbidden = {"matplotlib", "bpy", "plotly", "seaborn"}.intersection(sys.modules)
+if forbidden:
+    raise RuntimeError(sorted(forbidden))
 """,
         ],
+        cwd=Path(__file__).resolve().parents[3],
+        input=json.dumps({k: v for k, v in vars(chain).items() if k != "club"}),
+        text=True,
         check=True,
     )
