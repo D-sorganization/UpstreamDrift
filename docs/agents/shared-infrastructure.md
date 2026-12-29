@@ -68,5 +68,6 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - CI Runner Routing Evaluator
    - Measured Prediction Loop
    - Tool Contract
+   - Grip Load Reports
    - Swing Report Capture Manifest
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)

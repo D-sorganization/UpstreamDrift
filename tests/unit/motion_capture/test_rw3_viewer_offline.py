@@ -8,6 +8,22 @@ import pytest
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 VIEWER = Path(__file__).resolve().parents[3] / "src/motion_capture/rw3_viewer"
+NODE_TEST = Path(__file__).resolve().with_name("rw3_viewer.test.mjs")
+
+
+def test_rw3_viewer_node_suite() -> None:
+    """Run Node unit tests covering viewer guards, build.mjs safety, and core edges."""
+    node = shutil.which("node")
+    assert node, "Node is required to run rw3_viewer.test.mjs"
+    proc = subprocess.run(
+        [node, "--test", str(NODE_TEST)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=30,
+    )
+    assert proc.returncode == 0, f"{proc.stdout}\n{proc.stderr}"
 
 
 @pytest.fixture()

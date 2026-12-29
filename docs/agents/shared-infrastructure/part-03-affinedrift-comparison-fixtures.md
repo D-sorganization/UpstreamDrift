@@ -89,6 +89,12 @@ or the package function `comparison_to_html`. The sheet uses each swing's
 estimated impact time and suppresses comparisons across different thorax
 proxies. See the [usage and timing conventions](../../motion_capture/coach_report.md).
 
+## Grip Load Reports
+
+Use `src.shared.python.reporting.swing_report.hub.hub_report(manifest, samples)`
+for optional grip loads. The [input contract and reversal calculation](../../research/grip_hub_reference_frames/README.md#optional-grip-load-report)
+cover the shared capture clock, units and unresolved crossings.
+
 ## Swing Report Capture Manifest
 
 Use `src.shared.python.reporting.swing_report.validate_manifest(document)` to
