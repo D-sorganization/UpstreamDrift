@@ -60,7 +60,7 @@ export function AnatomicalEventTable({ document }: AnatomicalEventTableProps) {
         {view.caption}
       </p>
       {enabled && (
-        <div className="flex flex-wrap items-end gap-3 rounded-lg border border-white/10 bg-slate-800/60 p-3 text-xs text-white">
+        <div className="flex flex-wrap items-end gap-3 rounded-lg border border-white/10 bg-black/25 p-3 text-xs text-white">
           <label className="flex min-w-0 flex-col gap-1 font-medium">
             Wrist Convention
             <Select
@@ -90,7 +90,7 @@ export function AnatomicalEventTable({ document }: AnatomicalEventTableProps) {
               </Select>
             </label>
           )}
-          <span className="pb-1 text-slate-300" aria-live="polite">
+          <span className="pb-1 text-white/80" aria-live="polite">
             {convention === "isb"
               ? "Flexion + · Ulnar +"
               : convention === "amm"
@@ -129,7 +129,7 @@ export function AnatomicalEventTable({ document }: AnatomicalEventTableProps) {
                     display.terms[text] !== document.terms[text] ? (
                       <span className="block min-w-40" title={display.terms[text].sign_convention}>
                         {text.replace(/^(lead|trail)_/, "").replace(/_/g, " ")}
-                        <span className="block text-slate-300">
+                        <span className="block opacity-80">
                           {display.terms[text].sign_convention.split(" / ")[0]}
                         </span>
                       </span>

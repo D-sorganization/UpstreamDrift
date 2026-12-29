@@ -113,7 +113,7 @@ function EventTrace({
     : { lead: "#67e8f9", trail: "#fdba74" };
   return (
     <div className="mx-auto max-w-xl rounded-lg bg-white/[.03] p-2">
-      <div className="flex flex-wrap justify-between gap-2 text-slate-300">
+      <div className="flex flex-wrap justify-between gap-2 text-white/80">
         <span>Event angles (°)</span>
         <div className="flex gap-4">
           {hands.map((hand) => (
@@ -128,11 +128,11 @@ function EventTrace({
         viewBox="0 0 360 120"
         role="img"
         aria-label={title(id) + " by event"}
-        className="w-full fill-slate-300 text-[10px]"
+        className="w-full fill-current text-sm text-white/80"
       >
         {[limit, 0, -limit].map((level) => (
           <g key={level}>
-            <text x="27" y={y(level) + 3} textAnchor="end">
+            <text x="33" y={y(level) + 3} textAnchor="end">
               {level}
             </text>
             <line
