@@ -8,7 +8,7 @@ subtract the instantaneous waist site without rotating the frame.
 from __future__ import annotations
 
 from dataclasses import astuple, dataclass
-from typing import TypeAlias, cast
+from typing import TypeAlias
 
 import numpy as np
 
@@ -159,8 +159,8 @@ def hand_path(
     xyz = np.stack([swing.segments[name].positions[selected] for name in names], axis=1)
     positions = (xyz - origin) @ basis
     samples = tuple(
-        _sample(cast(Array, points), int(i), float(offsets[i]))
-        for i, points in zip(selected, positions, strict=True)
+        _sample(positions[row], int(i), float(offsets[i]))
+        for row, i in enumerate(selected)
     )
     return HandPath(
         swing.source,

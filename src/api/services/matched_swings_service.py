@@ -391,6 +391,19 @@ class MatchedSwingsService:
         return path
 
     @precondition(lambda self, run_id: isinstance(run_id, str) and bool(run_id.strip()))
+    @postcondition(lambda result: isinstance(result, dict) and "distances_m" in result)
+    def marker_error_map(self, run_id: str) -> dict[str, Any]:
+        """Load observed distances only for a candidate resolved by this ledger."""
+        from src.tools.matched_swing_browser.error_map import marker_error_map
+
+        path = self.resolve_artifact_path(run_id, "candidate")
+        return {
+            "schema_version": "marker-error-map/1",
+            "id": run_id,
+            **marker_error_map(path),
+        }
+
+    @precondition(lambda self, run_id: isinstance(run_id, str) and bool(run_id.strip()))
     @postcondition(lambda result: isinstance(result, dict))
     def animation_frame_info(self, run_id: str) -> dict[str, Any]:
         """Return frame count, per-frame durations, and size for a run's GIF.
