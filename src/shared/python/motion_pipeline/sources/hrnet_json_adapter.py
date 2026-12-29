@@ -16,7 +16,10 @@ from src.shared.python.motion_pipeline.contracts import (
     KeypointFrame,
     KeypointSequence,
 )
-from src.shared.python.motion_pipeline.sources._detector_json import detector_keypoint
+from src.shared.python.motion_pipeline.sources._detector_json import (
+    detector_keypoint,
+    flat_keypoints,
+)
 from src.shared.python.motion_pipeline.sources.base import (
     MocapSourceAdapter,
     SourceMetadata,
@@ -42,10 +45,7 @@ def _parse_keypoints(data: object) -> list[Keypoint]:
                 continue
             kps.append(detector_keypoint(*triplet[:3]))
         return kps
-    # Flat form fallback.
-    for i in range(0, len(data) - 2, 3):
-        kps.append(detector_keypoint(*data[i : i + 3]))
-    return kps
+    return flat_keypoints(data)
 
 
 @register_adapter

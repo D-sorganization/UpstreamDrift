@@ -22,11 +22,10 @@ from pathlib import Path
 
 from src.shared.python.motion_pipeline.contracts import (
     Calibration,
-    Keypoint,
     KeypointFrame,
     KeypointSequence,
 )
-from src.shared.python.motion_pipeline.sources._detector_json import detector_keypoint
+from src.shared.python.motion_pipeline.sources._detector_json import flat_keypoints
 from src.shared.python.motion_pipeline.sources.base import (
     MocapSourceAdapter,
     SourceMetadata,
@@ -118,12 +117,7 @@ class AlphaPoseJSONAdapter(MocapSourceAdapter):
         frames: list[KeypointFrame] = []
         for idx, (_fid, item) in enumerate(ordered):
             flat = item["keypoints"]
-            keypoints: list[Keypoint] = []
-            for i in range(0, len(flat), 3):
-                triplet = flat[i : i + 3]
-                if len(triplet) < 3:
-                    continue
-                keypoints.append(detector_keypoint(*triplet))
+            keypoints = flat_keypoints(flat)
             if not keypoints:
                 continue
             frames.append(

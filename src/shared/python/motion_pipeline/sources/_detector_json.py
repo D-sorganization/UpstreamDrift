@@ -36,3 +36,11 @@ def detector_keypoint(
         confidence=_number(confidence, "confidence"),
         name=name,
     )
+
+
+def flat_keypoints(values: list[object]) -> list[Keypoint]:
+    """Read complete x, y, score triples in order, ignoring an incomplete tail."""
+    return [
+        detector_keypoint(values[i], values[i + 1], values[i + 2])
+        for i in range(0, len(values) - 2, 3)
+    ]
