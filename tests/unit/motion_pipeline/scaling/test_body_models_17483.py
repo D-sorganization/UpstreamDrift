@@ -468,12 +468,20 @@ def test_explicit_other_marker_set_is_not_mistaken_for_plug_in_gait() -> None:
     assert build_default_skeleton(markers).root_joint == "root"
 
 
-def test_frame_with_only_an_unknown_marker_still_has_an_ik_target() -> None:
+@pytest.mark.parametrize("occluded_wrist", [False, True])
+def test_frame_with_only_an_unknown_visible_marker_keeps_an_ik_target(
+    occluded_wrist: bool,
+) -> None:
     from src.shared.python.motion_pipeline.scaling import build_default_skeleton
 
     markers = _swing(_COCO_POSE, frames=3)
     markers.metadata["source_schema"] = "COCO_17"
-    markers.frames[1].markers = {"club": Marker(name="club", x=1, y=2, z=3)}
+    sparse = markers.frames[1]
+    wrist = sparse.markers["left_wrist"]
+    sparse.markers = {"club": Marker(name="club", x=1, y=2, z=3)}
+    if occluded_wrist:
+        wrist.occluded = True
+        sparse.markers["left_wrist"] = wrist
     rig = build_default_skeleton(markers)
     assert len(GeometricIKSolver().solve(markers, rig).frames) == 3
     assert "club" in rig.joints
