@@ -197,3 +197,12 @@ def test_pose_channels_align_with_samples(tmp_path: Path, defect: str) -> None:
         data["neutral_frame"][3][0] = 1
     with pytest.raises(ValueError):
         MarkerTrajectory.model_validate(data)
+
+
+@pytest.mark.parametrize("flag", [True, np.bool_(True)])
+def test_camera_rate_is_not_a_flag(flag: object) -> None:
+    """The optional calibration must not convert flags into one hertz."""
+    from src.shared.python.motion_pipeline.contracts import Calibration
+
+    with pytest.raises(ValueError):
+        Calibration.model_validate({"id": "camera", "source_fps": flag})
