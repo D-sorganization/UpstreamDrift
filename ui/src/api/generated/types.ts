@@ -4024,6 +4024,7 @@ export interface SwingCaptureReport {
   manifest: Record<string, unknown>;
   sequence_order: SwingSequenceOrder | null;
   curves: SwingCurves | null;
+  playback: SwingPlayback | null;
 }
 
 /**
@@ -4226,6 +4227,15 @@ export interface SwingObjectiveCompareRequest {
   node_count: number;
   /** Optional subset of objective keys to compare (minimum 2) */
   objective_keys?: string[] | null;
+}
+
+/**
+ * Lines to draw, in world metres with Z up; a missing point is null.
+ */
+export interface SwingPlayback {
+  elapsed_ms: number[];
+  /** Name to frames to points; ``club`` ends at the clubhead */
+  lines: Record<string, ((number[] | null)[])[]>;
 }
 
 /**

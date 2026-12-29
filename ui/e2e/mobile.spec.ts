@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import {
   assertClipViolationsAllowlisted,
   assertSmallTargetsAllowlisted,
@@ -155,9 +155,112 @@ const VIEWPORTS = [
   { name: "tablet", width: 768, height: 1024 },
 ] as const;
 
+test("a phone can export and reopen a recorded swing sheet", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await installLauncherApiMocks(page);
+  await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+  await page.goto("/tools/motion-capture");
+  await page.getByRole("button", { name: "Capture Controls" }).click();
+  await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+    name: "do-not-publish.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      schema_version: "kinematics-3d/1", frame_rate_hz: 100, up_axis: "y",
+      joints: [{ name: "Private 1", parent: null }, { name: "Private 2", parent: "Private 1" }],
+      frames: [[[0, 0, 0], [1, 0, 0]], [[0, 0, 0], [0, 1, 0]]],
+    })),
+  });
+  const button = (name: string | RegExp) => page.getByRole("button", { name });
+  await button("Position Sheet").click();
+  await button(/^P4 /).click();
+  await button("Mark Position").click();
+  await button("Next Frame").click();
+  await button(/^P7 /).click();
+  await button("Mark Position").click();
+  await button(/^P4 /).click();
+  await button("Go to Pose").click();
+  await expect(page.getByRole("slider", { name: "Frame" })).toHaveValue("0");
+  const sheet = page.getByRole("group", { name: "Swing Positions" });
+  expect(await sheet.evaluate((node) => node.getBoundingClientRect().right <= innerWidth + 1)).toBe(true);
+
+  const pending = page.waitForEvent("download");
+  await button("Save Sequence SVG").click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe("swing-positions.svg");
+  const chunks: Buffer[] = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  const xml = Buffer.concat(chunks).toString("utf8");
+  expect(xml).not.toMatch(/Private|do-not-publish/);
+  expect(xml).toContain("−10 ms");
+  // Reopen the exact download as a standalone SVG. Managed browsers can
+  // disallow top-level data URLs. Keep this response local and inert.
+  const path = "/__test__/swing-positions.svg";
+  await page.route(path, (route) => route.fulfill({
+    contentType: "image/svg+xml; charset=utf-8",
+    headers: { "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'" },
+    body: xml,
+  }), { times: 1 });
+  await page.goto(path);
+  await expect(page.locator("svg > g[transform]")).toHaveCount(10);
+  await expect(page.locator("g[transform] text")).not.toHaveCount(0);
+  await expect(page.locator("circle")).toHaveCount(4);
+  await expect(page.locator("script, a, image, foreignObject, parsererror")).toHaveCount(0);
+  const overflow = await page.locator("g[transform] text").evaluateAll((nodes) =>
+    nodes.flatMap((node) => {
+      const box = (node as SVGTextElement).getBBox();
+      const fits = box.x >= 0 && box.y >= 0 && box.x + box.width <= 228 && box.y + box.height <= 256;
+      return fits ? [] : [{ text: node.textContent, x: box.x, y: box.y, width: box.width, height: box.height }];
+    })
+  );
+  expect(overflow).toEqual([]);
+});
+
 test.describe("mobile layout smoke (#14283)", () => {
   test.beforeEach(async ({ page }) => {
     await installLauncherApiMocks(page);
+  });
+
+  test("a coach can reuse a marker layout on a reordered phone recording", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 820 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+    await page.goto("/tools/motion-capture");
+    const button = (name: string) => page.getByRole("button", { name });
+    await button("Capture Controls").click();
+    const open = (names: string[]) =>
+      page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+        name: "local.json", mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify({
+          schema_version: "kinematics-3d/1", frame_rate_hz: 100, up_axis: "y",
+          joints: names.map((name) => ({ name, parent: null })),
+          frames: [[[0, 0, 0], [1, 0, 0]], [[0, 0, 0], [0, 1, 0]]],
+        })),
+      });
+    await open(["Grip", "Tip"]);
+    await button("Marker Links").click();
+    await page.getByLabel("Connect To").selectOption("Tip");
+    const pending = page.waitForEvent("download");
+    await button("Save Link Template").click();
+    const download = await pending;
+    const chunks: Buffer[] = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    const buffer = Buffer.concat(chunks);
+    expect(JSON.parse(buffer.toString("utf8"))).toEqual({
+      schema_version: "marker-links/1",
+      joints: [{ name: "Grip", parent: "Tip" }, { name: "Tip", parent: null }],
+    });
+    await button("Return to Capture").click();
+    await button("Capture Controls").click();
+    await open(["Tip", "Grip"]);
+    await expect(button("Marker Links")).toHaveAttribute("aria-expanded", "false");
+    await button("Marker Links").click();
+    await page.getByLabel("Load Link Template").setInputFiles({
+      name: download.suggestedFilename(), mimeType: "application/json", buffer,
+    });
+    await expect(page.getByText("1 link", { exact: true })).toBeVisible();
+    await page.getByLabel("From Marker").selectOption("Grip");
+    await expect(page.getByLabel("Connect To")).toHaveValue("Tip");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   });
 
   test("a phone can rewind inside the current review range", async ({ page }) => {
@@ -285,6 +388,9 @@ test.describe("mobile layout smoke (#14283)", () => {
         test(`clip and touch targets ${route}`, async ({ page }) => {
           await page.goto(route, { waitUntil: "networkidle" });
           await expect(page.locator("#root")).toBeVisible();
+          if (route === "/") {
+            await expect(page.getByRole("link", { name: "Import swing video" })).toBeVisible();
+          }
 
           if (route === "/simulation") {
             // Do not measure the route error boundary in place of the scene.
@@ -315,6 +421,52 @@ test.describe("mobile layout smoke (#14283)", () => {
       }
     });
   }
+});
+
+function trackThreeRequests(page: Page): string[] {
+  const three: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (/\/assets\/three-[\w-]+\.js$/.test(path)) three.push(path);
+  });
+  return three;
+}
+
+test("keeps 3D off the initial Analysis Tools route", async ({ page }) => {
+  await installLauncherApiMocks(page);
+  const three = trackThreeRequests(page);
+  await page.goto("/tools/analysis", { waitUntil: "networkidle" });
+  await expect(page.getByRole("heading", { name: "Analysis Tools", exact: true })).toBeVisible();
+  expect(three).toEqual([]);
+});
+
+test("downloads the 3D runtime only when the coach opens a local scene", async ({ page }) => {
+  await installLauncherApiMocks(page);
+  const three = trackThreeRequests(page);
+  await page.goto("/", { waitUntil: "networkidle" });
+  const open = page.getByRole("link", { name: "Import C3D / OpenCap" });
+  await expect(open).toBeVisible();
+  expect(three).toEqual([]);
+  await open.click();
+  const input = page.getByLabel("Review Local 3D Clip").first();
+  await expect(input).toBeAttached();
+  await page.waitForLoadState("networkidle");
+  expect(three).toEqual([]);
+  await input.setInputFiles({
+    name: "wrist.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({
+        schema_version: "kinematics-3d/1",
+        frame_rate_hz: 100,
+        up_axis: "y",
+        joints: [{ name: "Wrist", parent: null }],
+        frames: [[[0, 0, 0]], [[0.2, 0.1, 0]]],
+      }),
+    ),
+  });
+  await expect(page.getByRole("slider", { name: "Frame", exact: true })).toBeVisible();
+  await expect.poll(() => three.length).toBe(1);
 });
 
 test("save and reopen both optical examples without a capture service", async ({ page }) => {

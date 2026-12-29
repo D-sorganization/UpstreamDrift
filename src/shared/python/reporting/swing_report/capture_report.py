@@ -1,7 +1,8 @@
 """One swing as a portable JSON report, and the reader for every input (#17825).
 
 A swing report is the capture manifest plus what the manifest has no field for:
-the curves behind its numbers and the peak order in each sequence convention.
+the curves behind its numbers, the peak order in each sequence convention, and
+the lines a page draws to play the swing back.
 ``read_report`` accepts three documents and nothing else:
 
 - a swing report, as written by :func:`capture_report`;
@@ -79,6 +80,20 @@ def nullable(values: Array) -> list[float | None]:
     return [float(v) if np.isfinite(v) else None for v in values]
 
 
+def _playback(capture: SwingCapture, elapsed_ms: list[float]) -> Document | None:
+    """Encode the drawn lines to a tenth of a millimetre; a missing point is null."""
+    if not capture.lines_m:
+        return None
+    lines = {}
+    for name, line in capture.lines_m.items():
+        points: list[Any] = np.round(line, 4).tolist()
+        missing = ~np.isfinite(line).all(axis=2)
+        for frame, index in np.argwhere(missing).tolist():
+            points[frame][index] = None
+        lines[name] = points
+    return {"elapsed_ms": elapsed_ms, "lines": lines}
+
+
 def capture_report(capture: SwingCapture, *, label: str) -> Document:
     """Analyze one capture and return its report as a JSON document.
 
@@ -97,7 +112,7 @@ def capture_report(capture: SwingCapture, *, label: str) -> Document:
             "values": nullable(np.where(seen, curve.values, np.nan)),
             "limits": nullable(np.where(seen, curve.slope * limit_rad, np.nan)),
         }
-    elapsed_ms = (capture.times_s - capture.times_s[0]) * 1e3
+    elapsed_ms = ((capture.times_s - capture.times_s[0]) * 1e3).tolist()
     document = {
         "kind": SWING,
         "schema_version": REPORT_VERSION,
@@ -110,7 +125,8 @@ def capture_report(capture: SwingCapture, *, label: str) -> Document:
                 for convention, names in sequence.peak_order.items()
             },
         },
-        "curves": {"elapsed_ms": elapsed_ms.tolist(), "series": series},
+        "curves": {"elapsed_ms": elapsed_ms, "series": series},
+        "playback": _playback(capture, elapsed_ms),
     }
     return read_report(document).document
 
@@ -134,13 +150,38 @@ def _text(value: Any, where: str) -> str:
 def _numbers(value: Any, where: str, count: int | None = None) -> Array:
     """Read a JSON list of finite numbers; ``None`` becomes NaN."""
     if type(value) is not list or (count is not None and len(value) != count):
-        raise ValueError(f"{where} must be a list with one entry per frame")
+        raise ValueError(f"{where} must be a list of the right length")
     if len(value) > MAX_CURVE_FRAMES:
         raise ValueError(f"{where} must have at most {MAX_CURVE_FRAMES} frames")
     return np.array(
         [np.nan if item is None else finite_scalar(item, where) for item in value],
         dtype=float,
     )
+
+
+def _clock(value: Any, where: str) -> Array:
+    clock = _numbers(value, f"{where}/elapsed_ms")
+    if len(clock) < 2 or not clock[0] >= 0 or not (np.diff(clock) > 0).all():
+        raise ValueError(f"{where}/elapsed_ms must increase from zero or later")
+    return clock
+
+
+def _check_playback(value: Any) -> None:
+    doc = _object(value, {"elapsed_ms", "lines"}, "playback")
+    count = len(_clock(doc["elapsed_ms"], "playback"))
+    if type(doc["lines"]) is not dict or not doc["lines"]:
+        raise ValueError("playback/lines must be a JSON object with a line to draw")
+    for name, frames in doc["lines"].items():
+        where = f"playback/lines/{name}"
+        if type(frames) is not list or len(frames) != count:
+            raise ValueError(f"{where} must be a list with one entry per frame")
+        if any(type(points) is not list for points in frames):
+            raise ValueError(f"{where} must list the points of each frame")
+        if len(frames[0]) < 2 or len({len(points) for points in frames}) != 1:
+            raise ValueError(f"{where} needs the same two or more points every frame")
+        for point in (p for points in frames for p in points if p is not None):
+            if np.isnan(_numbers(point, where, 3)).any():
+                raise ValueError(f"{where} must give each point as X, Y and Z")
 
 
 def _read_curves(value: Any) -> CurveSet:
@@ -152,9 +193,7 @@ def _read_curves(value: Any) -> CurveSet:
         raise ValueError(
             f"curves/series must have at most {MAX_CURVE_CHANNELS} channels"
         )
-    clock = _numbers(doc["elapsed_ms"], "curves/elapsed_ms")
-    if len(clock) < 2 or not clock[0] >= 0 or not (np.diff(clock) > 0).all():
-        raise ValueError("curves/elapsed_ms must increase from zero or later")
+    clock = _clock(doc["elapsed_ms"], "curves")
     series = {}
     for name, item in doc["series"].items():
         where = f"curves/series/{name}"
@@ -193,8 +232,12 @@ def _read_swing(value: Document) -> SwingReading:
         "manifest",
         "sequence_order",
         "curves",
+        "playback",
     }
-    doc = _object(value, keys, "swing report")
+    # Reports saved before playback existed have no such field.
+    doc = _object({"playback": None} | value, keys, "swing report")
+    if doc["playback"] is not None:
+        _check_playback(doc["playback"])
     manifest = validate_manifest(doc["manifest"])
     offset, frame = (manifest.clock[k] for k in ("impact_offset_ms", "dt_ms"))
     return SwingReading(

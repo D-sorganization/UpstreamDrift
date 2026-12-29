@@ -145,8 +145,8 @@ export function computeBounds(parsed) {
   for (let f = 0; f < parsed.rows.length; f += step) {
     const row = parsed.rows[f];
     for (const item of parsed.items) {
-      const m = parsed.itemMap[item];
-      if (!('X' in m && 'Y' in m && 'Z' in m)) continue;
+      const m = parsed.itemMap?.[item];
+      if (!m || !('X' in m && 'Y' in m && 'Z' in m)) continue;
       const x = row[m.X], y = row[m.Y], z = row[m.Z];
       if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
         if (x < minX) minX = x; if (x > maxX) maxX = x;

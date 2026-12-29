@@ -13,6 +13,7 @@
  */
 
 import { scene, type Edge, type Focus } from '@/components/markers/scene';
+import { appearance, DEFAULT_MARKERS, type Appearance } from './markerStyle';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Grid, Line } from '@react-three/drei';
 import { MIN_DISTANCE, MAX_DISTANCE } from '@/components/viewers/camera/framing';
@@ -43,6 +44,7 @@ interface MocapSkeleton3DProps {
   joints: MocapJoint[];
   edges?: Edge[];
   fit?: Focus | null;
+  look?: Appearance;
   showGrid?: boolean;
   focusedMarkers?: readonly string[];
   extraLinks?: readonly (readonly [string, string])[];
@@ -54,11 +56,14 @@ function toVec3(position: readonly number[]): [number, number, number] {
   return [position[0] ?? 0, position[1] ?? 0, position[2] ?? 0];
 }
 
+const standard = appearance([], DEFAULT_MARKERS);
+
 /** Use prefiltered edges from the marker stage or the source parent graph. */
 export function MocapSkeletonJoints({
   joints,
   edges,
   fit,
+  look = standard,
   focusedMarkers = [],
   extraLinks = [],
   trails = [],
@@ -66,7 +71,8 @@ export function MocapSkeletonJoints({
   const { points, edges: bones } = edges
     ? { points: joints, edges }
     : scene(joints, 'xy', 0, false);
-  const size = fit ? 0.024 * fit.radius : 0.04;
+  // Appearance radii are relative to the unfitted scene.
+  const unit = fit ? 0.6 * fit.radius : 1;
   const focused = new Set(focusedMarkers);
   const byName = new Map(points.map((joint) => [joint.name, joint]));
   const links = extraLinks.flatMap(([a, b]) => {
@@ -80,16 +86,20 @@ export function MocapSkeletonJoints({
   return (
     <group>
       {/* Bones: parent → child segments, opacity scaled by confidence */}
-      {bones.map((bone, i) => (
-        <Line
-          key={i}
-          points={[bone.start, bone.end]}
-          color={bone.color}
-          lineWidth={2}
-          transparent
-          opacity={0.3 + bone.confidence * 0.7}
-        />
-      ))}
+      {bones.map((bone, i) => {
+        const style = look.link(bone.child, bone.confidence, bone.color);
+        return (
+          <Line
+            key={i}
+            points={[bone.start, bone.end]}
+            color={style.color}
+            lineWidth={style.width}
+            transparent
+            depthWrite={style.depthWrite}
+            opacity={style.opacity}
+          />
+        );
+      })}
 
       {links.map((link) => (
         <Line
@@ -112,28 +122,26 @@ export function MocapSkeletonJoints({
           />
         ))}
 
-      {/* Joints: spheres sized and faded by confidence; focused markers enlarged */}
+      {/* Change the mesh scale without replacing its geometry. */}
       {points.map((joint) => {
+        const style = look.marker(joint.name, joint.confidence, joint.color);
         const isFocused = focused.has(joint.name);
-        const color = isFocused ? '#fbbf24' : (joint.color ?? '#60a5fa');
+        const color = isFocused ? '#fbbf24' : style.color;
         return (
           <mesh
             key={`joint-${joint.name}`}
             position={toVec3(joint.position)}
+            scale={unit * style.radius * (isFocused ? 1.8 : 1)}
             name={joint.name}
           >
-            <sphereGeometry
-              args={[size * (0.5 + joint.confidence * 0.5) * (isFocused ? 1.8 : 1), 12, 12]}
-            />
+            <sphereGeometry args={[1, 12, 12]} />
             <meshStandardMaterial
               color={color}
               emissive={color}
               emissiveIntensity={0.26}
               transparent
-              opacity={
-                (0.4 + joint.confidence * 0.6) *
-                (focused.size > 0 && !isFocused ? 0.45 : 1)
-              }
+              depthWrite={style.depthWrite}
+              opacity={style.opacity * (focused.size > 0 && !isFocused ? 0.45 : 1)}
             />
           </mesh>
         );
@@ -149,6 +157,7 @@ export function MocapSkeleton3D({
   joints,
   edges,
   fit,
+  look = standard,
   showGrid = true,
   focusedMarkers,
   extraLinks,
@@ -156,6 +165,7 @@ export function MocapSkeleton3D({
 }: MocapSkeleton3DProps) {
   const [x, y, z] = fit?.center ?? [0, 0, 0];
   const r = fit?.radius ?? 1;
+  const gridVisible = showGrid && look.grid;
   // A bounding sphere at 3 radii subtends less than the 25° half field.
   const eye: [number, number, number] = fit
     ? [x + r * 1.2, y + r * 0.6, z + r * 2.7]
@@ -184,7 +194,7 @@ export function MocapSkeleton3D({
           maxDistance={MAX_DISTANCE * r}
         />
 
-        {showGrid && (
+        {gridVisible && (
           <Grid
             {...(fit
               ? { cellColor: '#24354b', sectionColor: '#3c506b', fadeDistance: 8 * r }
@@ -201,12 +211,13 @@ export function MocapSkeleton3D({
           joints={joints}
           edges={edges}
           fit={fit}
+          look={look}
           focusedMarkers={focusedMarkers}
           extraLinks={extraLinks}
           trails={trails}
         />
 
-        {!fit && <axesHelper args={[0.5]} />}
+        {gridVisible && !fit && <axesHelper args={[0.5]} />}
       </Canvas>
     </div>
   );

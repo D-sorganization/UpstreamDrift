@@ -4,7 +4,7 @@ import body from './body.json';
 export type Plane = 'xy' | 'xz' | 'zy';
 type Vector = [number, number, number];
 export type Focus = { center: Vector; radius: number };
-export type Edge = { start: Vector; end: Vector; confidence: number; color: string };
+export type Edge = { child: string; start: Vector; end: Vector; confidence: number; color: string };
 
 const labels = new Set(body.flatMap(([a, b]) => [a, b]));
 export const hues = { left: '#56d6c1', right: '#ffb568', middle: '#b6c9ec', source: '#60a5fa' };
@@ -55,6 +55,7 @@ export function scene(joints: Joint[], plane: Plane, minimum: number, bodyOnly: 
       to = byName.get(b);
     if (from && to)
       edges.push({
+        child: b,
         start: from.position,
         end: to.position,
         confidence: Math.min(from.confidence, to.confidence),

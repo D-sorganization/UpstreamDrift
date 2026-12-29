@@ -27,7 +27,8 @@ The routes take documents only. They never open a file named in a request.
 ## Inputs
 
 - **Swing report** (`kind: swing`): saved with `--out`. Holds the capture
-  manifest, the peak order in each sequence convention, and the curves.
+  manifest, the peak order in each sequence convention, the curves, and the lines
+  for 3D playback.
 - **Capture manifest**: `swing-report-manifest-v1`. Event values only, so a
   comparison has no curves.
 - **Averaged reference** (`kind: averaged`): event values with bounds, for
@@ -82,6 +83,15 @@ An averaged reference looks like this:
   }
 }
 ```
+
+## 3D Playback
+
+A swing report carries `playback`: world lines in metres with Z up, to a tenth of a
+millimetre. A line runs through the points that define each captured segment, and
+the club ends at the clubhead. For a MuJoCo fit, pass `lines` to
+`capture_from_mujoco` and list the flexible-shaft bodies under `club` to include the
+bending shaft. A missing point is null. The lines are for drawing only, and reports
+saved without them still load.
 
 ## Comparison Rules
 
