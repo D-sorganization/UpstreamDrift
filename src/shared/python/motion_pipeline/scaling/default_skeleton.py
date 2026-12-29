@@ -121,8 +121,12 @@ def _articulated_rig(
 
     # Keep the generic rig if a frame would lose its only IK targets.
     modelled = observed.intersection(model.parents)
-    if any(modelled.isdisjoint(frame.markers) for frame in trajectory.frames):
-        return None
+    for frame in trajectory.frames:
+        if not any(
+            name in modelled and not marker.occluded
+            for name, marker in frame.markers.items()
+        ):
+            return None
     required = modelled.union(model.centres[PELVIS])
     for index, frame in enumerate(trajectory.frames):
         if not all(
