@@ -536,3 +536,47 @@ def test_worker_env_applies_interpreter_libdir(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(_subprocess, "with_interpreter_libdir", spy)
     assert _subprocess.worker_env()["SPY"] == "1"
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize("starting", [True, False])
+def test_stalled_visualizer_retries_once_inside_original_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, starting: bool
+) -> None:
+    """Recover a stuck native handshake without restarting a slow motion solve."""
+    from src.engines.physics_engines.opensim.python import msk_lift_video as video
+
+    killed = []
+    clock = [100.0]
+    monkeypatch.setattr(video, "monotonic", lambda: clock[0], raising=False)
+    monkeypatch.setattr(
+        os, "killpg", lambda pid, sig: killed.append(pid), raising=False
+    )
+    _install_render_worker(monkeypatch)
+    attempts: list[float] = []
+
+    def communicate(worker: _FakeRenderWorker, timeout: float) -> tuple[str, str]:
+        if worker is _FakeRenderWorker.instances[-1] and (
+            not killed or len(_FakeRenderWorker.instances) == 2
+        ):
+            attempts.append(timeout)
+            if len(attempts) == 1:
+                if starting:
+                    Path(worker.args[-1]).with_suffix(".starting").write_text(
+                        str(clock[0])
+                    )
+                clock[0] += timeout
+                raise subprocess.TimeoutExpired(worker.args, timeout)
+        worker.returncode = 0
+        return "", ""
+
+    monkeypatch.setattr(_FakeRenderWorker, "communicate", communicate)
+    with pytest.raises(RuntimeError, match="no result.json"):
+        render_opensim_lift_video(_squat_config(timeout_s=240), tmp_path / "squat.mp4")
+    workers = _FakeRenderWorker.instances
+    assert attempts[0] == 120
+    if starting:
+        assert killed == [workers[0].pid] and len(workers) == 2
+        assert attempts == [120, 120]
+        assert workers[1].kwargs["env"]["GALLIUM_DRIVER"] == "softpipe"
+    else:
+        assert not killed and attempts == [120, 120]
