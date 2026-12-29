@@ -138,6 +138,7 @@ def object_with(value: Any, keys: set[str], where: str) -> Document:
 
 
 def text(value: Any, where: str) -> str:
+    """Return ``value`` if it is non-empty text."""
     if type(value) is not str or not value.strip():
         raise ValueError(f"{where} must be non-empty text")
     return value
