@@ -161,6 +161,19 @@ def test_compare_curves_nan_does_not_leak() -> None:
     assert comparison[3] == pytest.approx(3.5)
 
 
+@pytest.mark.parametrize("jitter_ms", [-1e-9, 1e-9])
+def test_compare_curves_tolerates_clock_rounding(jitter_ms: float) -> None:
+    """Rounding between two clocks neither drops an end nor fills a gap."""
+    clock = np.array([0.0, 5.0, 10.0, 15.0, 20.0])
+    base = _curve_set(clock, [1.0] * 5)
+    other = _curve_set(clock + jitter_ms, [2.0, 2.0, np.nan, 2.0, 2.0])
+    result = capture_comparison._compare_curves(base, other, (0.0, 0.0))
+    assert result is not None
+    comparison = result["series"]["s"]["comparison"]
+    assert comparison[2] is None
+    assert [comparison[i] for i in (0, 1, 3, 4)] == pytest.approx([2.0] * 4)
+
+
 def test_bool_payload_to_route_fails_closed() -> None:
     with pytest.raises((TypeError, ValueError)):
         route.read_capture_report(True)  # type: ignore[arg-type]

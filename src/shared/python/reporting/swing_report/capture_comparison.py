@@ -169,19 +169,22 @@ def _checked_impact(impact_ms: Any) -> tuple[float, float]:
 
 
 def _interp_finite(grid: Array, clock: Array, values: Array) -> Array:
-    """Interpolate over finite samples only; NaN never leaks to neighbours."""
+    """Interpolate over finite samples only; NaN never leaks to neighbours.
+
+    Clocks aligned at Impact differ by rounding, so the ends and the missing
+    samples match within ``_GRID_TOLERANCE_MS``, as the overlap itself does.
+    """
     finite = np.isfinite(values)
     if int(finite.sum()) < 2:
         return np.full(grid.shape, np.nan)
-    finite_clock = clock[finite]
+    finite_clock, missing = clock[finite], clock[~finite]
+    low, high = grid - _GRID_TOLERANCE_MS, grid + _GRID_TOLERANCE_MS
     out = np.interp(grid, finite_clock, values[finite])
-    out[(grid < finite_clock[0]) | (grid > finite_clock[-1])] = np.nan
-    index = np.searchsorted(clock, grid)
-    clipped = np.clip(index, 0, len(clock) - 1)
-    exact = (index < len(clock)) & (grid == clock[clipped])
-    invalid = np.zeros(grid.shape, dtype=bool)
-    invalid[exact] = ~finite[clipped[exact]]
-    out[invalid] = np.nan
+    out[(high < finite_clock[0]) | (low > finite_clock[-1])] = np.nan
+    on_missing = np.searchsorted(missing, high, side="right") > np.searchsorted(
+        missing, low, side="left"
+    )
+    out[on_missing] = np.nan
     return out
 
 

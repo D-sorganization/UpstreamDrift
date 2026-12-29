@@ -112,6 +112,7 @@ class _CappedRoute(APIRoute):
     """Route whose body cap runs before FastAPI parses the payload (#17870)."""
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """Return FastAPI's handler wrapped so the body cap is enforced first."""
         original = super().get_route_handler()
 
         async def capped(request: Request) -> Any:
