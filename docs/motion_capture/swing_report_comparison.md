@@ -110,7 +110,20 @@ comparison, and the wrist labels.
   are refused.
 - `video` is null, or `media` (an embedded MP4 or WebM as a `data:` address) and
   `impact_s`, the time of Impact in the video.
-- A portfolio takes at most 50 reports and 50 comparisons, and each pair once.
+- A portfolio takes at most 50 reports and 50 comparisons. A pair may appear
+  once in either order. The order still determines the sign of the difference.
+- Titles take up to 256 characters and IDs up to 64. A video data URL takes up
+  to 8,388,608 characters, including its prefix and padded Base64 payload.
+- The endpoint stops reading after 16 MiB and returns HTTP 413 for excess data.
+  Invalid documents, nesting beyond 32 containers and unknown request fields
+  return HTTP 422. The only request field is `document`.
+
+Inclination is the unsigned angle in degrees between the plane and the ground
+in the Z-up frame. For a unit normal, divide all three components by their
+largest absolute value to get `(x, y, z)`, then evaluate
+`degrees(atan2(hypot(x, y), abs(z)))`. This keeps the angle in [0, 90] and
+avoids squaring extreme inputs. The manifest still requires a unit normal.
+An averaged reference has no plane inclination.
 
 ## 3D Playback
 

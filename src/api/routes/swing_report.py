@@ -23,6 +23,7 @@ runtime without them answers 503.
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator, Callable, Coroutine
 import io
 import logging
 from pathlib import Path
@@ -32,7 +33,9 @@ from types import ModuleType
 from typing import Any
 import zipfile
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from fastapi.responses import Response
 
 from src.api.models.swing_report import (
@@ -198,7 +201,41 @@ def compare_capture_reports(request: SwingComparisonRequest) -> dict[str, Any]:
     return result
 
 
-@router.post("/swing-report/portfolio", response_model=SwingPortfolioPage)
+MAX_PORTFOLIO_BYTES = 16 * 1024 * 1024
+
+
+class _PortfolioRequest(Request):
+    """Limit the stream before FastAPI buffers the body for model validation."""
+
+    async def stream(self) -> AsyncGenerator[bytes, None]:
+        total = 0
+        async for chunk in super().stream():
+            total += len(chunk)
+            if total > MAX_PORTFOLIO_BYTES:
+                raise HTTPException(413, "Portfolio exceeds the request size limit")
+            yield chunk
+
+    async def json(self) -> Any:
+        try:
+            return await super().json()
+        except (RecursionError, ValueError) as exc:
+            raise HTTPException(422, "Invalid portfolio JSON") from exc
+
+
+class _PortfolioRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def limited(request: Request) -> Response:
+            try:
+                return await handler(_PortfolioRequest(request.scope, request.receive))
+            except RequestValidationError as exc:
+                # Do not echo large or non-finite rejected fields into an error response.
+                raise HTTPException(422, "Expected a portfolio document") from exc
+
+        return limited
+
+
 def read_portfolio(request: SwingPortfolioRequest) -> dict[str, Any]:
     """Validate a portfolio and return everything its page shows."""
     try:
@@ -206,3 +243,12 @@ def read_portfolio(request: SwingPortfolioRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return page
+
+
+router.add_api_route(
+    "/swing-report/portfolio",
+    read_portfolio,
+    methods=["POST"],
+    response_model=SwingPortfolioPage,
+    route_class_override=_PortfolioRoute,
+)
