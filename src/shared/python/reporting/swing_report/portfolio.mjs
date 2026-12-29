@@ -9,6 +9,7 @@
 import {
   badge,
   card,
+  choice,
   el,
   flat,
   isNumber,
@@ -29,10 +30,26 @@ const SEGMENTS = {
   lead_forearm: 'Lead Forearm',
 };
 const CONVENTIONS = {
-  norm: { letter: 'a', title: 'Total Speed' },
-  global_z: { letter: 'b', title: 'Global Z' },
-  axial_roll: { letter: 'c', title: 'Axial Roll' },
-  fsp_normal: { letter: 'd', title: 'Swing Plane (FSP Normal)' },
+  norm: {
+    letter: 'a',
+    title: 'Total Speed',
+    caveat: 'Has no direction and includes roll about the segment’s own axis.',
+  },
+  global_z: {
+    letter: 'b',
+    title: 'Global Z',
+    caveat: 'Turn about the vertical. Understates segments on an inclined plane, most of all the club.',
+  },
+  axial_roll: {
+    letter: 'c',
+    title: 'Axial Roll',
+    caveat: 'Roll about the segment’s own long axis. Not a sequence measure, so it is left out of the order check.',
+  },
+  fsp_normal: {
+    letter: 'd',
+    title: 'Swing Plane (FSP Normal)',
+    caveat: 'Turn within the functional swing plane. The default. Depends on the plane fitted to the clubhead path.',
+  },
 };
 const X_FACTOR = {
   horizontal_projection: 'Horizontal Projection',
@@ -42,6 +59,7 @@ const SHAFT = {
   shaft_lead_lag: 'Shaft Kick · Lead (+) / Lag (−)',
   shaft_toe_up_droop: 'Shaft Droop · Toe Up (+) / Down (−)',
 };
+const WRIST = ['flexion', 'ulnar_deviation', 'pronation'];
 const KPIS = [
   ['sequence_fsp_normal_club_peak_speed', 'Club Peak Speed'],
   ['x_factor_cardan_axial_top', 'X-Factor at Top'],
@@ -117,6 +135,9 @@ function metricTable(caption, metrics) {
   return table(caption, ['Metric', 'Value', 'Limits', 'Source'], rows);
 }
 
+const pick = (metrics, test) => Object.fromEntries(Object.entries(metrics).filter(([key, c]) => test(key, c)));
+const starts = (prefix) => (key) => key.startsWith(prefix);
+
 function orderBadge(order) {
   if (!order) return badge('source', '–', 'Peak Order Not Reported', 'The report was saved without a peak order.');
   const [icon, text, title] = ORDER[order.check];
@@ -166,6 +187,93 @@ function kpiStrip(report) {
   );
 }
 
+// ---------------------------------------------------------------- Swing page
+
+function sequenceTab({ report }) {
+  const body = el('div', { class: 'sp-stack' });
+  const show = (id) =>
+    body.replaceChildren(
+      note(CONVENTIONS[id].caveat),
+      metricTable(
+        CONVENTIONS[id].title,
+        pick(metricsOf(report), starts(id === 'axial_roll' ? 'axial_roll_' : `sequence_${id}_`)),
+      ),
+    );
+  show('fsp_normal');
+  return [
+    orderList(report.sequence_order),
+    choice(
+      'Angular Velocity Convention',
+      Object.entries(CONVENTIONS).map(([id, { letter, title }]) => [id, `(${letter}) ${title}`]),
+      'fsp_normal',
+      show,
+    ),
+    body,
+  ];
+}
+
+const wristTab = ({ page, report }) => [
+  WRIST.map((name) => note(`${page.wrist_labels[name].coaching} · ISB: ${page.wrist_labels[name].isb}`)),
+  metricTable('Wrist and Forearm at Events', pick(metricsOf(report), (key) => /^(lead|trail)_/.test(key))),
+];
+
+const xFactorTab = ({ report }) => [
+  note('Stretch is the peak from Top to P6 minus the value at Top. Compare values within one convention only.'),
+  metricTable('X-Factor and Stretch', pick(metricsOf(report), starts('x_factor_'))),
+];
+
+const shaftTab = ({ report }) => [
+  note('Flexible-shaft tip deflection at Impact in the club frame. Positive kick is the head ahead of the hands; positive droop is toe-up. The manifest holds no deflection curve.'),
+  metricTable('Shaft Kick and Deflection', pick(metricsOf(report), starts('shaft_'))),
+];
+
+const TABS = {
+  'Kinematic Sequence': sequenceTab,
+  Wrists: wristTab,
+  'X-Factor Stretch': xFactorTab,
+  Shaft: shaftTab,
+  'All Metrics': ({ report }) => metricTable('All Metrics', metricsOf(report)),
+};
+
+function tabs(context) {
+  const names = Object.keys(TABS);
+  const id = `sp-${context.id}`;
+  const panel = el('div', { id: `${id}-panel`, class: 'sp-stack', role: 'tabpanel', tabindex: '0' });
+  const list = el('div', { class: 'sp-tabs', role: 'tablist', 'aria-label': 'Biomechanics' });
+  const buttons = names.map((name, i) =>
+    el(
+      'button',
+      {
+        type: 'button',
+        role: 'tab',
+        id: `${id}-tab-${i}`,
+        'aria-controls': panel.id,
+        onclick: () => open(i),
+        onkeydown: (event) => {
+          const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: names.length - 1 }[event.key];
+          if (next === undefined) return;
+          event.preventDefault();
+          const target = (next + names.length) % names.length;
+          open(target);
+          buttons[target].focus();
+        },
+      },
+      name,
+    ),
+  );
+  function open(index) {
+    buttons.forEach((button, i) => {
+      button.setAttribute('aria-selected', String(i === index));
+      button.tabIndex = i === index ? 0 : -1;
+    });
+    panel.setAttribute('aria-labelledby', buttons[index].id);
+    panel.replaceChildren(...flat([TABS[names[index]](context)]));
+  }
+  list.append(...buttons);
+  open(0);
+  return card('Biomechanics', list, panel);
+}
+
 // ---------------------------------------------------------------- Page
 
 const isSwing = (entry) => entry.report.kind === 'swing';
@@ -201,11 +309,10 @@ function hubView(page, link) {
   ];
 }
 
-const swingView = ({ report }) => [
+const swingView = (page, { id, report }) => [
   el('p', null, orderBadge(report.sequence_order), badge('source', null, `${words(report.manifest.handedness)}-Handed`)),
   card('Key Numbers', kpiStrip(report)),
-  card('Peak Order by Convention', orderList(report.sequence_order)),
-  card('All Metrics', metricTable('Values with their limits and source', metricsOf(report))),
+  tabs({ page, id, report }),
 ];
 
 /**
@@ -238,7 +345,7 @@ export function mountPortfolio(root, page, { links = false } = {}) {
       ...flat([
         entry && link('', 'sp-back', ['← Portfolio']),
         el('h1', null, entry ? entry.report.label : page.title),
-        entry ? swingView(entry) : hubView(page, link),
+        entry ? swingView(page, entry) : hubView(page, link),
       ]),
     );
     if (focus) {
