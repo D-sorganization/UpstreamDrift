@@ -23,6 +23,14 @@ rig, the [inference rules](../../motion_pipeline/README.md#how-the-pipeline-infe
 can produce an articulated skeleton or a generic fallback. The detector point
 count alone does not determine the number of joint coordinates.
 
+A `MarkerTrajectory` may carry segment rotations aligned to its marker frames.
+Columns are local axes in the source frame. MVNX uses scalar-first quaternions.
+An empty sample map means no orientation was measured at that instant.
+Missing sensor mounts, neutral transforms and camera calibration stay absent.
+JSON retains these channels. Position-only writers require `allow_lossy=True`
+to drop them and identify the losses in the receipt. Neither upload route
+requires new parameters.
+
 ## Lifecycle and Failures
 
 The request creates pipeline configuration and runs the ordered stages.

@@ -5,6 +5,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from src.shared.python.motion_pipeline.contracts import Calibration, MarkerTrajectory
+from src.shared.python.motion_pipeline.sinks import (
+    LossyConversionError,
+    get_sink,
+    list_sinks,
+    write_any,
+)
 from src.shared.python.motion_pipeline.sources import (
     RW3Adapter,
     UnverifiedRW3SchemaError,
@@ -62,6 +69,13 @@ def test_frozen_neutral_discrepancy_and_round_trip(tmp_path: Path) -> None:
     adapter.export(stream, output)
     assert adapter.load(output) == stream
     assert adapter.metadata(output).unit_system == "meters"
+
+    path = tmp_path / "pose.json"
+    assert not write_any(stream, path).lossy
+    restored = MarkerTrajectory.model_validate_json(path.read_bytes())
+    assert restored.rotations == stream.rotations
+    assert restored.sensor_frames == stream.sensor_frames
+    assert restored.neutral_frame == stream.neutral_frame
 
 
 @pytest.mark.parametrize("bad", ["True", "nan", "inf", "2", "0", ""])
@@ -122,3 +136,63 @@ def test_rounded_axes_and_missing_calibration(tmp_path: Path) -> None:
     rotation = np.array(stream.rotations[1]["RHand"])
     np.testing.assert_allclose(rotation.T @ rotation, np.eye(3), atol=1e-12)
     assert np.linalg.det(rotation) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("bad", [True, np.bool_(True), np.nan, np.inf, -1, 0.5])
+@pytest.mark.parametrize("channel", ["sample", "mount", "neutral"])
+def test_cir_validates_every_rotation(tmp_path: Path, channel: str, bad: float) -> None:
+    """Reject invalid bases including reflections at the common boundary."""
+    data = RW3Adapter().load(_fixture(tmp_path)).model_dump()
+    matrix = {
+        "sample": data["rotations"][0]["RHand"],
+        "mount": data["sensor_frames"]["RHand"]["rotation"],
+        "neutral": data["neutral_frame"],
+    }[channel]
+    matrix[2][2] = bad
+    with pytest.raises(ValueError):
+        MarkerTrajectory.model_validate(data)
+
+
+@pytest.mark.parametrize("suffix", [".trc", ".csv", ".tsv", ".mvnx"])
+def test_marker_only_writes_report_pose_loss(tmp_path: Path, suffix: str) -> None:
+    """Refuse silent losses before opening the destination."""
+    stream = RW3Adapter().load(_fixture(tmp_path))
+    path = tmp_path / ("pose" + suffix)
+    with pytest.raises(LossyConversionError):
+        write_any(stream, path)
+    assert not path.exists()
+    result = write_any(stream, path, allow_lossy=True)
+    assert {"rotations", "sensor_frames", "neutral_frame"} <= set(result.dropped_fields)
+
+
+def test_registered_sink_requirements() -> None:
+    """Each built-in declares the CIR capability it consumes."""
+    for name in list_sinks():
+        joints = name in {"bvh", "opensim_sto_mot"}
+        expected = "joint_trajectory" if joints else "marker_trajectory"
+        assert get_sink(name).required_capability == expected
+
+
+@pytest.mark.parametrize("defect", ["count", "label", "mount", "translation", "bottom"])
+def test_pose_channels_align_with_samples(tmp_path: Path, defect: str) -> None:
+    """Invalid indexing and non-rigid calibration must fail before export."""
+    data = RW3Adapter().load(_fixture(tmp_path)).model_dump()
+    if defect == "count":
+        data["rotations"].pop()
+    elif defect == "label":
+        data["rotations"][0]["unknown"] = np.eye(3).tolist()
+    elif defect == "mount":
+        data["sensor_frames"]["unknown"] = None
+    elif defect == "translation":
+        data["sensor_frames"]["RHand"]["position_m"] = (0, True, 0)
+    else:
+        data["neutral_frame"][3][0] = 1
+    with pytest.raises(ValueError):
+        MarkerTrajectory.model_validate(data)
+
+
+@pytest.mark.parametrize("flag", [True, np.bool_(True)])
+def test_camera_rate_is_not_a_flag(flag: object) -> None:
+    """The optional calibration must not convert flags into one hertz."""
+    with pytest.raises(ValueError):
+        Calibration.model_validate({"id": "camera", "source_fps": flag})

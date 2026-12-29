@@ -22,26 +22,11 @@ def _has_populated_residual(traj: MarkerTrajectory) -> bool:
     return False
 
 
-def _extract_marker_trajectory(payload: Any) -> tuple[MarkerTrajectory, list[str]]:
-    """Extract a ``MarkerTrajectory`` and record fields dropped by QTM TSV."""
-    dropped: list[str] = []
-    if isinstance(payload, MarkerTrajectory):
-        traj = payload
-    elif callable(getattr(payload, "to_marker_trajectory", None)):
-        projected = payload.to_marker_trajectory()
-        if not isinstance(projected, MarkerTrajectory):
-            raise TypeError(
-                "to_marker_trajectory() must return MarkerTrajectory, "
-                f"got {type(projected).__name__}"
-            )
-        traj = projected
-        dropped.append("projected_to_markers")
-    else:
-        raise TypeError(
-            "QTMTSVSinkAdapter requires MarkerTrajectory or a payload with "
-            f"to_marker_trajectory(), got {type(payload).__name__}"
-        )
-
+def _extract_marker_trajectory(
+    sink: MocapSinkAdapter, payload: Any, allow_lossy: bool
+) -> tuple[MarkerTrajectory, list[str]]:
+    """Record marker losses common to QTM and MVNX."""
+    traj, dropped = sink.resolve_channel(payload, allow_lossy)
     if traj.calibration is not None:
         dropped.append("calibration")
     if _has_populated_residual(traj):
@@ -126,7 +111,7 @@ class QTMTSVSinkAdapter(MocapSinkAdapter):
         allow_lossy: bool = False,
     ) -> SinkWriteResult:
         """Write *payload* as QTM ASCII TSV, failing closed on lossy drops."""
-        traj, dropped = _extract_marker_trajectory(payload)
+        traj, dropped = _extract_marker_trajectory(self, payload, allow_lossy)
         if dropped and not allow_lossy:
             raise LossyConversionError(
                 f"Writing to QTM TSV drops fields {tuple(dropped)}; "

@@ -51,15 +51,15 @@
       "rationale": "Reviewed NSX-30 (#12570) addition of ConstrainedEquationsOfMotionProvider to protocol.py: a runtime_checkable sub-protocol of EquationsOfMotionProvider adding closure_jacobian(q) (m x n) and closure_drift(q, v) (m,) in the NSX-02 grip-frame convention. Parent protocol signatures, factory, mjcf and model_params are unchanged; the contract now documents the new optional capability. Verified by tests/unit/simulation_backends including test_constrained_ztcf_zvcf.py and test_foundation.py. No scientific approval is implied."
     },
     "pipeline-api": {
-      "fingerprint": "0e7bbb73aa04ff6b973f47e57aaedf9a2893202cb41fbedf8b698bb050dbbf19",
+      "fingerprint": "503c10f6cf28f1afdfaa6f83699b59d933aec6f5c9c0e09cdd6a96c28682092d",
       "inputs": {
-        "docs/agent_context/contracts/pipeline-api.md": "030a4d9fb0dc46892ca7d6369e7a525f0758673c13ab39c7731e4e639572b75e",
+        "docs/agent_context/contracts/pipeline-api.md": "4df667c7e43db3a6a45e0472b19fb19c79c8c08388f16d83f99c04e08ca764ff",
         "src/shared/python/motion_pipeline/api.py": "feaa9a3f7f903972fcb339fbaa86ee3d9301e4e53c5a312cf1b13dd59f81dffd",
-        "src/shared/python/motion_pipeline/contracts.py": "ccd91a630ed8771b1452b5378d513b1fc4ba1ddb781ddcb8b73588478b16ec14",
+        "src/shared/python/motion_pipeline/contracts.py": "0faff2fe1641f6f95d53fd1adaf5cfd242829f7298809addf15662a6160407d4",
         "src/shared/python/motion_pipeline/orchestrator.py": "fcd4ea86d5109445545a6cd6e82e97da472c8433e9c6c8adf16b587bd0f59e89",
         "tests/unit/motion_pipeline/orchestrator/test_api.py": "5d059d69c720182436454c0ec45efe567aa45b9b5aa527caab991fd782bd984d"
       },
-      "rationale": "Reviewed the new before-mode boolean rejection on Keypoint and Marker coordinates and the confidence guard for #17863. Scaling and IK use the selected rig when converting keypoints. The API still maps ValueError to 400 and RuntimeError to 500. The 186 passing focused cases include contracts, API, golden files and geometric IK. File adapters that pre-coerce raw data are tracked separately in #17926."
+      "rationale": "Reviewed #17863 with #17894. Both uploads preserve the API error mapping. Keypoint and Marker reject boolean coordinates before conversion. Scaling and IK use the selected rig while MarkerTrajectory retains frame-aligned segment orientations. All 288 focused tests passed including RW3, MVNX, API, golden captures and geometric IK. Raw detector validation remains in #17926."
     },
     "pose-conventions": {
       "fingerprint": "a967be96dead4f816e7e2046cc950985d5da2d007ac1eded50915a8fbb9db15c",

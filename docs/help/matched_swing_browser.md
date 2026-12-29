@@ -18,6 +18,40 @@ The Matched Swing Browser catalogs, filters, and previews certified swing trajec
 | Search Query    | string   | Identifier, player name, or experiment tags               |
 | Sort Attribute  | key      | Peak speed, impact consistency, or parity score           |
 
+## Find Runs by Recording From Python
+
+The run list has no control for this lookup. Call it from Python to find
+the runs whose receipts name an original C3D recording:
+
+```python
+from pathlib import Path
+from threading import Event
+
+from src.tools.matched_swing_browser.capture_lookup import find_capture
+from src.tools.matched_swing_browser.model import MatchedSwingBrowserModel
+
+model = MatchedSwingBrowserModel()
+result = find_capture(
+    model.repo_root, Path("data/C3D_TA_Driver.c3d"), model.load_ledger(), Event()
+)
+```
+
+| Field         | How to read it                                                      |
+| ------------- | ------------------------------------------------------------------- |
+| `matches`     | Rows whose receipt declares the SHA-256 digest of this file         |
+| `different`   | Receipts that declare another digest; a re-export can change it     |
+| `unspecified` | Receipts with no top-level `capture_sha256`                         |
+| `unverified`  | Receipts that are missing, changed, malformed, or larger than 4 MiB |
+
+Only the first two groups are comparable, so zero matches does not show
+that no run used the recording. The lookup follows the file's bytes, not
+its name, and sends nothing to a server. Set the event from another
+thread to cancel.
+
+The lookup trusts the ledger. A match does not validate the C3D
+structure, identify a player, or show that the model fit passed. Check
+the run verdict separately.
+
 ## Outputs
 
 | Output                | Units    | Description                                             |

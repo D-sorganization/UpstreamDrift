@@ -7,17 +7,21 @@ import logging
 import math
 import re
 from pathlib import Path
-from typing import Annotated, ClassVar
+from typing import ClassVar
 
 import numpy as np
 from numpy.typing import NDArray
-from pydantic import BaseModel, BeforeValidator, StrictFloat
+from pydantic import Field, StrictFloat
 
 from src.shared.python.motion_pipeline.contracts import (
     Calibration,
     Marker,
     MarkerFrame,
     MarkerTrajectory,
+    Matrix,
+    NeutralFrame,
+    RotationMatrix,
+    SensorFrame,
 )
 from src.shared.python.motion_pipeline.sources._unit_contracts import (
     normalize_spatial_units,
@@ -35,13 +39,6 @@ _UNIT_ALIASES = {"cms": "cm"}
 _RATE_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
 
-def _reject_bool(value: object) -> object:
-    if isinstance(value, (bool, np.bool_)):
-        raise ValueError("Boolean rotation entry")
-    return value
-
-
-Matrix = list[list[Annotated[StrictFloat, BeforeValidator(_reject_bool)]]]
 Array = NDArray[np.float64]
 
 
@@ -49,21 +46,14 @@ class UnverifiedRW3SchemaError(AdapterContractError):
     """Unknown or invalid RW3 input, including unsupported binary formats."""
 
 
-class SensorFrame(BaseModel):
-    """Stored basis in file order and translation in metres."""
-
-    rotation: Matrix
-    position_m: tuple[StrictFloat, StrictFloat, StrictFloat]
-
-
 class RW3Trajectory(MarkerTrajectory):
     """Segment origins in metres, with local axes as columns per sampled pose."""
 
     rate_hz: StrictFloat
     declared_samples: int
-    rotations: list[dict[str, Matrix]]
-    neutral_frame: Matrix | None
-    sensor_frames: dict[str, SensorFrame | None]
+    rotations: list[dict[str, RotationMatrix]] = Field(...)
+    neutral_frame: NeutralFrame | None
+    sensor_frames: dict[str, SensorFrame | None] = Field(...)
 
 
 def _proper(matrix: Array, tolerance: float) -> Array:

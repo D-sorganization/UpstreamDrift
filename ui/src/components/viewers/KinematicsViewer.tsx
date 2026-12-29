@@ -5,6 +5,8 @@
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { MarkerLinks } from "./markerLinks/MarkerLinks";
+import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
 import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
 import { prepareArcs } from "./segmentArc";
 import { useFrameReview } from "./useFrameReview";
@@ -62,8 +64,9 @@ type LessonView = View & {
   onToggleGrid: () => void;
 };
 
-function Scene({ data, frame, position, start, end, arcs, focus, loopStart, onToggleGrid }: LessonView & {
+function Scene({ data, frame, position, links, start, end, arcs, focus, loopStart, onToggleGrid }: LessonView & {
   position: number;
+  links: KinematicsDocument["joints"];
   start: number;
   end: number;
   arcs: boolean;
@@ -72,7 +75,7 @@ function Scene({ data, frame, position, start, end, arcs, focus, loopStart, onTo
   const estimate = sample?.(position);
   const points = estimate?.points ?? scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
-  const joints = data.joints.map((joint, index) => ({
+  const joints = links.map((joint, index) => ({
     ...joint,
     position: place(points[index]),
     confidence: 1,
@@ -342,6 +345,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
   if (pose.data !== data) setPose({ data, settings: DEFAULT_POSE });
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
+  const editor = useMarkerLinks(data.joints);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
   // Preferences survive edits/panel switches; a replaced recording clears them (#17754).
@@ -370,7 +374,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       change={(settings) => setPose({ data, settings })}
       seek={(index) => setView({ data, frame: index })}
     >
-      <Scene {...view} start={start} end={end} />
+      <Scene {...view} links={editor.joints} start={start} end={end} />
     </PosePane>,
     <Joints key={1} {...view} />,
   ];
@@ -406,6 +410,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       </div>
       <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      {data.joints.length > 1 && <MarkerLinks editor={editor} />}
       {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
       <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
       {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
