@@ -284,6 +284,57 @@ def _usable_site_map(
     return usable, excluded
 
 
+@dataclass(frozen=True)
+class FrameWeightOptions:
+    """Per-frame confidence weighting settings for :func:`fit_golfpose_sequence`."""
+
+    min_frame_confidence: float = 0.0
+    confidence_power: float = 1.0
+    fail_on_empty_frame: bool = True
+    strict_frame_floor: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "min_frame_confidence",
+            _validated_threshold("min_frame_confidence", self.min_frame_confidence),
+        )
+        object.__setattr__(
+            self,
+            "confidence_power",
+            _validated_power(self.confidence_power),
+        )
+        object.__setattr__(
+            self,
+            "fail_on_empty_frame",
+            _validated_bool("fail_on_empty_frame", self.fail_on_empty_frame),
+        )
+        object.__setattr__(
+            self,
+            "strict_frame_floor",
+            _validated_bool("strict_frame_floor", self.strict_frame_floor),
+        )
+
+
+def _resolve_weight_options(
+    min_frame_confidence: Any,
+    weight_options: FrameWeightOptions | None,
+) -> FrameWeightOptions:
+    if weight_options is not None:
+        if not isinstance(weight_options, FrameWeightOptions):
+            raise GolfPoseContractError(
+                "weight_options: expected FrameWeightOptions, "
+                f"got {type(weight_options).__name__}"
+            )
+        if min_frame_confidence is not None:
+            raise GolfPoseContractError(
+                "Specify either weight_options or min_frame_confidence, not both"
+            )
+        return weight_options
+    threshold = 0.0 if min_frame_confidence is None else min_frame_confidence
+    return FrameWeightOptions(min_frame_confidence=threshold)
+
+
 def fit_golfpose_sequence(
     model: mujoco.MjModel,
     sequence: GolfPoseSequenceV1,
@@ -291,22 +342,23 @@ def fit_golfpose_sequence(
     *,
     options: RetargetOptions | None = None,
     min_mean_confidence: Any = 0.0,
-    min_frame_confidence: Any = 0.0,
-    confidence_power: Any = 1.0,
-    fail_on_empty_frame: Any = True,
-    strict_frame_floor: Any = False,
+    min_frame_confidence: Any = None,
+    weight_options: FrameWeightOptions | None = None,
 ) -> GolfPoseFitResult:
     """Fit ``sequence`` onto ``model`` through ``site_map`` (keypoint -> site).
 
     Per-frame confidence weights (see
     :func:`compute_frame_confidence_weights`) are passed to the
     retargeter, so a locally occluded keypoint is down-weighted in that
-    frame only. Legacy compat: a non-zero ``min_mean_confidence``
-    excludes whole keypoints and reports them in ``excluded_keypoints``;
-    otherwise it stays empty. Excluding below three keypoints fails
-    closed.
+    frame only. Configure weighting via ``weight_options`` (a
+    :class:`FrameWeightOptions` instance) or the shorthand
+    ``min_frame_confidence`` threshold. Legacy compat: a non-zero
+    ``min_mean_confidence`` excludes whole keypoints and reports them in
+    ``excluded_keypoints``; otherwise it stays empty. Excluding below
+    three keypoints fails closed.
     """
     mean_threshold = _validated_threshold("min_mean_confidence", min_mean_confidence)
+    resolved_weights = _resolve_weight_options(min_frame_confidence, weight_options)
     _check_depth_and_cycles(site_map, "site_map")
     usable, excluded = _usable_site_map(sequence, site_map, mean_threshold)
     keypoint_weights: np.ndarray | None = None
@@ -314,11 +366,11 @@ def fit_golfpose_sequence(
         cols = [GOLFPOSE_KEYPOINTS.index(name) for name in usable]
         keypoint_weights = compute_frame_confidence_weights(
             sequence.confidence[:, cols],
-            min_frame_confidence=min_frame_confidence,
-            confidence_power=confidence_power,
+            min_frame_confidence=resolved_weights.min_frame_confidence,
+            confidence_power=resolved_weights.confidence_power,
             expected_frames=len(sequence.frames),
-            fail_on_empty_frame=fail_on_empty_frame,
-            strict_frame_floor=strict_frame_floor,
+            fail_on_empty_frame=resolved_weights.fail_on_empty_frame,
+            strict_frame_floor=resolved_weights.strict_frame_floor,
         )
     trajectory = adapt_golfpose(sequence)
     result = retarget_two_stage(

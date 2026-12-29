@@ -31,6 +31,7 @@ from src.shared.python.motion_datasets.golfpose_contract import (
 )
 from src.shared.python.motion_datasets.golfpose_fit import (
     DEFAULT_GOLFPOSE_CLUB_HAND_SITE_MAP,
+    FrameWeightOptions,
     GolfPoseFitResult,
     compute_frame_confidence_weights,
     fit_golfpose_sequence,
@@ -343,6 +344,61 @@ def test_fit_downweights_local_occlusion_without_excluding_keypoint(model) -> No
     col = result.retarget.keypoint_names.index("club_head")
     assert result.retarget.weights[2, col] == 0.0
     assert result.retarget.weights[0, col] > 0.0
+
+
+def test_frame_weight_options_validates_contract_edges() -> None:
+    opts = FrameWeightOptions(
+        min_frame_confidence=0.25,
+        confidence_power=2.0,
+        fail_on_empty_frame=True,
+        strict_frame_floor=True,
+    )
+    assert opts.min_frame_confidence == 0.25
+    assert opts.confidence_power == 2.0
+    assert opts.fail_on_empty_frame is True
+    assert opts.strict_frame_floor is True
+
+    for bad_kwargs in (
+        {"min_frame_confidence": True},
+        {"min_frame_confidence": float("nan")},
+        {"min_frame_confidence": float("inf")},
+        {"min_frame_confidence": -0.1},
+        {"min_frame_confidence": 1.1},
+        {"min_frame_confidence": "0.5"},
+        {"confidence_power": False},
+        {"confidence_power": 0.0},
+        {"confidence_power": float("nan")},
+        {"confidence_power": float("inf")},
+        {"fail_on_empty_frame": 1},
+        {"strict_frame_floor": "yes"},
+    ):
+        with pytest.raises(GolfPoseContractError):
+            FrameWeightOptions(**bad_kwargs)  # type: ignore[arg-type]
+
+
+def test_fit_accepts_weight_options_and_rejects_conflict_or_bad_type(model) -> None:
+    seq = _sequence(model, frame_occlusions=((2, "club_head"),))
+    opts = FrameWeightOptions(min_frame_confidence=0.25, confidence_power=2.0)
+    result = fit_golfpose_sequence(model, seq, SITE_MAP, weight_options=opts)
+    col = result.retarget.keypoint_names.index("club_head")
+    assert result.retarget.weights[2, col] == 0.0
+    assert np.isclose(result.retarget.weights[0, col], 0.95**2)
+
+    with pytest.raises(GolfPoseContractError, match="not both"):
+        fit_golfpose_sequence(
+            model,
+            seq,
+            SITE_MAP,
+            min_frame_confidence=0.25,
+            weight_options=opts,
+        )
+    with pytest.raises(GolfPoseContractError, match="weight_options"):
+        fit_golfpose_sequence(
+            model,
+            seq,
+            SITE_MAP,
+            weight_options={"min_frame_confidence": 0.25},  # type: ignore[arg-type]
+        )
 
 
 def test_render_keyframes_script_public_functions_have_docstrings() -> None:
