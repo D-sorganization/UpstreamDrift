@@ -1,14 +1,22 @@
 /** Narrow, local reader for GolfMetrics.to_dict(). Events are sample indices. */
 import { isRecord } from '@/api/schemas';
 
-interface Trace {
+export interface Trace {
   unit: string;
   frame: string;
   definition: string;
   label: string;
   values: (number | null)[];
 }
+export type XYZ = readonly [number, number, number];
+export interface PositionTrace {
+  definition: string;
+  label: string;
+  values: (XYZ | null)[];
+}
+
 export interface Clip {
+  paths?: Map<string, PositionTrace>;
   source: string;
   calibration: string;
   world: string;
@@ -26,11 +34,29 @@ function text(value: unknown, key: string) {
 
 function readChannels(raw: Record<string, unknown>, count: number) {
   const channels = new Map<string, Trace>();
+  const paths = new Map<string, PositionTrace>();
   for (const [key, item] of Object.entries(raw)) {
     if (!isRecord(item) || !Array.isArray(item.values) || item.values.length !== count)
       throw new TypeError('Each channel needs one value per timestamp');
     const values: unknown[] = item.values;
-    if (values.every(Array.isArray)) continue; // XYZ channels need a separate projection.
+    // Keep unsupported vectors out of both the scalar and world-position menus.
+    if (values.every(Array.isArray)) {
+      const definition = item.definition;
+      if (
+        item.unit === 'm' && item.frame === 'world' && key.trim() &&
+        typeof definition === 'string' && definition.trim() &&
+        values.every((v) =>
+          v.length === 3 && v.every((x: unknown) => x === null || Number.isFinite(x))
+        )
+      ) {
+        paths.set(key, {
+          label: typeof item.label === 'string' && item.label.trim() ? item.label : key,
+          definition,
+          values: values.map((v) => v.includes(null) ? null : [v[0], v[1], v[2]]),
+        });
+      }
+      continue;
+    }
     if (!values.every((v): v is number | null => v === null || Number.isFinite(v)))
       throw new TypeError('Expected finite scalar measurements or null');
     channels.set(text(key, 'channel name'), {
@@ -41,7 +67,7 @@ function readChannels(raw: Record<string, unknown>, count: number) {
       values,
     });
   }
-  return channels;
+  return { channels, paths };
 }
 
 /** Reject ambiguous clocks, malformed channels, and event times in place of indices. */
@@ -71,7 +97,7 @@ export function parseClip(raw: unknown): Clip {
   return {
     times,
     events,
-    channels: readChannels(raw.channels, times.length),
+    ...readChannels(raw.channels, times.length),
     source: text(provenance.source, 'source'),
     calibration: text(provenance.calibration_id, 'calibration ID'),
     world: text(provenance.world_frame, 'world frame'),
@@ -110,7 +136,7 @@ export function align(a: Clip, b: Clip, event: string, channel: string): Point[]
 }
 
 /** First sample at the cursor or beyond it, using the original sorted clock. */
-function insertionIndex(line: Point[], ms: number, skipEqual = false) {
+export function insertionIndex(line: Point[], ms: number, skipEqual = false) {
   let left = 0;
   let right = line.length;
   while (left < right) {
@@ -122,18 +148,37 @@ function insertionIndex(line: Point[], ms: number, skipEqual = false) {
   return left;
 }
 
+// Subtracting a seconds-based event origin can shift equal times by a few
+// trillionths of a millisecond. Never absorb a nearby distinct clock tick.
+function tolerance(interval: number) {
+  return Math.min(1e-8, interval * 1e-6);
+}
+
+function atTick(line: Point[], index: number, ms: number) {
+  const t = line[index].ms;
+  const before = t - (line[index - 1]?.ms ?? -Infinity);
+  const after = (line[index + 1]?.ms ?? Infinity) - t;
+  return Math.abs(t - ms) <= tolerance(Math.min(before, after));
+}
+
 /** Nearest recorded sample, earlier on ties. Never extend a recording. */
 export function sample(line: Point[], ms: number): Point | null {
-  if (!line.length || !Number.isFinite(ms) || ms < line[0].ms || ms > line[line.length - 1].ms)
-    return null;
+  if (!line.length || !Number.isFinite(ms)) return null;
   const right = insertionIndex(line, ms);
-  if (right === 0) return line[0];
-  const left = right - 1;
-  return ms - line[left].ms <= line[right].ms - ms ? line[left] : line[right];
+  if (right === 0 || right === line.length) {
+    const edge = right === 0 ? 0 : right - 1;
+    return atTick(line, edge, ms) ? line[edge] : null;
+  }
+  const a = line[right - 1];
+  const b = line[right];
+  return ms - a.ms <= b.ms - ms + tolerance(b.ms - a.ms) ? a : b;
 }
 
 /** Step to the immediately adjacent reference timestamp, even when it is a gap. */
 export function stepTime(line: Point[], ms: number, direction: -1 | 1): number {
   const index = insertionIndex(line, ms, direction === 1);
-  return line[direction === 1 ? index : index - 1]?.ms ?? ms;
+  const next = direction === 1 ? index : index - 1;
+  if (!line[next]) return ms;
+  if (atTick(line, next, ms)) return line[next + direction]?.ms ?? ms;
+  return line[next].ms;
 }
