@@ -87,6 +87,7 @@ def _welded(tris: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def volume_cc(tris: np.ndarray) -> float:
+    """Return the signed enclosed volume of ``tris`` in cubic centimetres."""
     return float(
         np.einsum("ij,ij->", tris[:, 0], np.cross(tris[:, 1], tris[:, 2])) * 1e6 / 6
     )

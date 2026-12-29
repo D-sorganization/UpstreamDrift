@@ -1,4 +1,4 @@
-# Driver Head 460 cc Visual QC
+# Driver Head 460 Cc Visual QC
 
 The owner lifted the visual hold on #16387 after approving the v4 baseline.
 Revision 5 uses that swept section design with a new face, crown, skirt,
