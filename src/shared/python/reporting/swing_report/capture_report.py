@@ -82,6 +82,7 @@ def capture_report(capture: SwingCapture, *, label: str) -> Document:
         ValueError: For an empty label or a capture that cannot be analyzed.
     """
     result = analyze_capture(capture)
+    sequence = result.sequence
     limit_rad = capture.context.rotation_limit_rad
     series = {}
     for name, curve in result.curves.items():
@@ -99,10 +100,10 @@ def capture_report(capture: SwingCapture, *, label: str) -> Document:
         "label": label,
         "manifest": result.manifest.to_dict(),
         "sequence_order": {
-            "check": result.sequence.order_check,
+            "check": sequence.order_check,
             "order": {
                 convention.value: list(names)
-                for convention, names in result.sequence.peak_order.items()
+                for convention, names in sequence.peak_order.items()
             },
         },
         "curves": {"elapsed_ms": elapsed_ms.tolist(), "series": series},
