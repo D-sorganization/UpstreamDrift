@@ -47,11 +47,14 @@ function createSkeleton(tracks) {
   };
 }
 
+/** The joint the rail speaks for at `frame`: the chosen one, else the one in the worst state. */
+const railTrackAt = (frame) => railTrack() ?? swing.tracks.reduce((worst, track) => (track.status[frame] > worst.status[frame] ? track : worst));
+
 function show(frame) {
   swing.frame = frame;
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
-  $('status').textContent = describeFrame(railTrack() ?? swing.tracks[0], frame, swing.rate);
+  $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
   swing.skeleton.show(frame);
   for (const view of swing.traces) view.show(trailStart(), frame);
   render();
@@ -161,8 +164,8 @@ $('scene').onpointermove = (e) => {
 $('scene').onpointerleave = $('rail').onpointerleave = () => hoverAt(null);
 $('scene').onwheel = (e) => { e.preventDefault(); orbit.distance = Math.max(0.3, Math.min(30, orbit.distance * (e.deltaY > 0 ? 1.1 : 1 / 1.1))); render(); };
 $('rail').onpointermove = (e) => {
-  const frame = railFrame(e), track = railTrack() ?? swing.tracks.reduce((worst, t) => (t.status[frame] > worst.status[frame] ? t : worst));
-  hoverAt(track, frame, e.offsetX, $('stage').clientHeight);
+  const frame = railFrame(e);
+  hoverAt(railTrackAt(frame), frame, e.offsetX, $('stage').clientHeight);
 };
 $('rail').onclick = (e) => seek(railFrame(e));
 $('frame').oninput = (e) => seek(Number(e.target.value));

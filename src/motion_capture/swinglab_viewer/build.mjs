@@ -14,9 +14,9 @@ const THREE_SHA256 = '9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a
 export const MODULES = Object.freeze(['../rw3_viewer/core.mjs', 'traces.mjs', 'trace_view.mjs', 'app.mjs']);
 const BUNDLE_MARKER = '<!-- bundle -->';
 
-/** Drop relative imports, which the shared scope already satisfies. */
+/** Drop relative imports, which the shared scope already satisfies. Line ends become LF. */
 export function inlineModule(source, name) {
-  const text = source.replace(/^import \{[^}]*\} from '\.[^']*';\n/gm, '');
+  const text = source.replaceAll('\r\n', '\n').replace(/^import \{[^}]*\} from '\.[^']*';\n/gm, '');
   if (/^\s*import\b/m.test(text)) throw new Error(`Module '${name}' has an import that cannot be inlined.`);
   return text;
 }

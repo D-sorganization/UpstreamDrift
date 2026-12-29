@@ -100,7 +100,7 @@ export function describeFrame(track, frame, sampleRate) {
 /** Nearest measured sample on screen. `project(x, y, z, out)` writes pixels and returns visibility. */
 export function pickSample(tracks, project, { x, y, radius, from, to }) {
   const pixel = { x: 0, y: 0 };
-  if (!(radius >= 0)) throw new RangeError('The pick radius must not be negative.');
+  if (!(Number.isFinite(radius) && radius >= 0)) throw new RangeError('The pick radius must be a finite number, not negative.');
   let best = null, nearest = radius * radius;
   for (const track of tracks) {
     for (let f = Math.max(0, from); f <= Math.min(to, track.frames - 1); f++) {
