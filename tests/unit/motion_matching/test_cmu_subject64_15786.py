@@ -476,6 +476,9 @@ def test_wrong_declared_up_axis_fails_closed(
         ("club_markers", "Subject1:WEP1", "club_markers"),
         ("club_markers", [1, 2], "club_markers"),
         ("marker_map", [], "marker_map"),
+        ("marker_aliases", True, "marker_aliases"),
+        ("marker_aliases", [], "marker_aliases"),
+        ("marker_aliases", {"Subject1:RHEE-1": "Subject1:LHEE"}, "RHEE-1"),
     ],
 )
 def test_bad_settings_are_rejected(
@@ -510,6 +513,7 @@ def _raw_config() -> dict[str, Any]:
         "min_valid_frame_fraction",
         "orientation_upper_targets",
         "marker_map",
+        "marker_aliases",
         "unmapped_reasons",
         "trials",
     ],
@@ -791,3 +795,33 @@ def test_unexpected_or_missing_label_fails_closed(
     path, cfg = _install_fake(monkeypatch, tmp_path, points=(df, meta))
     with pytest.raises(ValueError, match=label):
         load_cmu_subject64_body_target(path, config=cfg)
+
+
+def test_partial_nan_heel_alias_does_not_mix_axes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    df, meta = _fake_points(False)
+    heel = df.marker == "Subject1:RHEE"
+    duplicate = df.loc[heel].assign(marker=_DUPLICATE, x=1.2)
+    df.loc[heel & (df.frame == 1), "x"] = np.nan
+    duplicate.loc[duplicate.frame == 1, "y"] = np.nan
+    meta.marker_labels.append(_DUPLICATE)
+    path, cfg = _install_fake(
+        monkeypatch, tmp_path, points=(pd.concat([df, duplicate]), meta)
+    )
+    result = load_cmu_subject64_body_target(path, _short_opts(), config=cfg)
+    heel_xyz = result.body_target.marker_xyz[
+        :, result.body_target.marker_names.index("RHeel")
+    ]
+    # Frame 1 must come from gap-filling primary RHEE, not from partial-NaN alternate x=1.2.
+    assert not np.isclose(heel_xyz[1, 0], 1.2, rtol=1e-6, atol=1e-9)
+
+
+def test_heel_alias_cannot_be_mapped_or_club_marker(tmp_path: Path) -> None:
+    raw = _raw_config()
+    raw["club_markers"].append(_DUPLICATE)
+    with pytest.raises(ValueError, match=_DUPLICATE):
+        load_cmu_subject64_config(_write_config(tmp_path, raw))
+    bad_map = dict(CMU_SUBJECT64_MARKER_MAP) | {_DUPLICATE: "HeadFront"}
+    with pytest.raises(ValueError, match=_DUPLICATE):
+        load_cmu_subject64_body_target(CMU_64_01, marker_map=bad_map)
