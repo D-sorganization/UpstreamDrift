@@ -180,19 +180,34 @@ def swing() -> dict:
     }
 
 
-def test_hub_crossing(capture: dict, swing: dict) -> None:
+@pytest.mark.parametrize("left", [False, True])
+def test_hub_crossing(capture: dict, swing: dict, left: bool) -> None:
     from src.shared.python.reporting.swing_report.hub import hub_report
 
+    sign = -1 if left else 1
+    swing["torque_nm"][0][1] = 3  # mirror an axial vector with det(R) R
+    if left:
+        capture.update(handedness="left", signs={"lead": [-1, -1], "trail": [1, 1]})
+        for key in (
+            "clubhead_m",
+            "clubhead_velocity_m_s",
+            "clubhead_acceleration_m_s2",
+            "point_m",
+        ):
+            swing[key] = [[-x, y, z] for x, y, z in swing[key]]
+        swing["torque_nm"] = [[x, -y, -z] for x, y, z in swing["torque_nm"]]
     manifest = validate_manifest(capture)
     result = hub_report(manifest, swing)
+    assert result["lateral"] == ("Toe" if left else "Heel")
     assert result == hub_report(manifest, swing)
     assert result["reversal"] == pytest.approx(-119)
     assert result["values"][1][2] == pytest.approx(0)
     assert result["values"][3][2] == pytest.approx(0)
     assert result["plots"][0][0] == pytest.approx([2, 0, 0])
-    assert result["plots"][2][0] == pytest.approx([0, 2, 0])
-    assert result["couple"][0] == pytest.approx([0, 0, 30.25])
-    assert result["loads"][0] == pytest.approx([2, 30.25])
+    assert result["plots"][2][0] == pytest.approx([0, sign * 2, 0])
+    assert result["plots"][3][0][1] == pytest.approx(3)
+    assert result["couple"][0] == pytest.approx([0, sign * 3, sign * 30.25])
+    assert result["loads"][0] == pytest.approx([2, (3**2 + 30.25**2) ** 0.5])
 
 
 @pytest.mark.parametrize("case", ["gap", "flip", "touch", "outside", "exact"])
@@ -239,22 +254,12 @@ def test_hub_cli(capture: dict, swing: dict, tmp_path: Any) -> None:
     import json
     from src.shared.python.reporting.swing_report.cli import main
 
-    names = [
-        tmp_path / name for name in ("manifest.json", "samples.json", "report.html")
-    ]
-    names[0].write_text(json.dumps(capture))
-    names[1].write_text(json.dumps(swing))
-    argv = [
-        "capture",
-        "--manifest",
-        str(names[0]),
-        "--net-wrench",
-        str(names[1]),
-        "--out",
-        str(names[2]),
-    ]
+    m, s, out = (tmp_path / name for name in ("meta.json", "data.json", "load.html"))
+    m.write_text(json.dumps(capture))
+    s.write_text(json.dumps(swing))
+    argv = ["capture", "--manifest", str(m), "--net-wrench", str(s), "--out", str(out)]
     assert main(argv) == 0
-    html = names[2].read_text(encoding="utf-8")
+    html = out.read_text(encoding="utf-8")
     assert "MacKenzie" in html and "NaN" not in html and "https:" not in html
     assert main(argv) != 0
 

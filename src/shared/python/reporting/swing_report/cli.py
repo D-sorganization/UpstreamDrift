@@ -5,7 +5,7 @@
     python -m src.shared.python.reporting.swing_report handout \\
         --report REPORT.json --plot PLOT_ID [--plot PLOT_ID ...] --out NEW.pdf
     python -m src.shared.python.reporting.swing_report verify DIR
-    python -m src.shared.python.reporting.swing_report capture --manifest CAPTURE.json \
+    python -m src.shared.python.reporting.swing_report capture --manifest CAPTURE.json \\
         --net-wrench SAMPLES.json --out NEW.html
 
 Exit codes: 0 success, 1 contract/package violation, 2 usage or unreadable input.

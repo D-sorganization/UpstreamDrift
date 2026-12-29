@@ -38,8 +38,8 @@ Arrows use separate peak scales. The club line joins the hub and face centre.</d
 <p><i>+ Tangent</i><i>+ Inward</i><i>+ Normal (v × a)</i></p>
 <p>Gaps indicate an undefined swing plane.</p></section>
 <section><h2>Grip midpoint · Club</h2>
-<p><i>+ Head</i><i>+ Heel</i><i>+ Face normal</i></p>
-<p>Heel is opposite toe. Face is orthogonal to shaft.</p></section>
+<p><i>+ Head</i><i id="lateral"></i><i>+ Face normal</i></p>
+<p>Lateral axis = face normal × shaft. Face is orthogonal to shaft.</p></section>
 </main>
 <p>Dashed line and readings mark the reversal. The thin cursor tracks the selected sample.
 Time is in ms relative to impact. Capture analysis only. No cross-engine validation.</p>
@@ -47,6 +47,7 @@ Time is in ms relative to impact. Capture analysis only. No cross-engine validat
 "use strict";
 const d = __DATA__;
 const get = id => document.getElementById(id);
+get("lateral").textContent = "+ " + d.lateral;
 const colors = ["#007672","#af500f","#594bc8"];
 const fmt = x => Number(x.toFixed(3)).toString();
 const t = d.ms, eventTime = d.reversal;

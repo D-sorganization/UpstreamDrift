@@ -53,7 +53,11 @@ Use a JSON object with exactly these fields, all arrays on the same sample clock
   the instantaneous chord. Shaft deformation is not inferred.
 
 The frame engine transports the couple by adding (point − hub) × force.
-During Top through Impact, find the first sign change of that moment along
+The lateral axis (face normal × shaft) points toward the heel for right-handed
+geometry and toward the toe for its left-handed mirror. The manifest selects
+the label for both loads. Neither frame is reflected to change a sign.
+Only samples inside [Top, Impact] participate. A crossing in a partial frame
+at either boundary can be missed. Find the first sign change of the moment along
 the ISP normal. Reject tangencies, gaps and adjacent normals ≥90° apart.
 Use the first exact zero between opposite signs or interpolate the bracket
 with fraction M₀/(M₀ − M₁). Apply this fraction to both frames' components

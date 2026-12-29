@@ -80,11 +80,8 @@ def _project(manifest: SwingReportManifest, samples: dict) -> dict[str, Any]:
         raise ValueError("Samples must span Top to Impact at manifest cadence")
     mask = (ms >= start - 1e-8) & (ms <= stop + 1e-8)
     body = _array(samples, "segments_m")
-    if (
-        body.ndim != 4
-        or body.shape != (times.size, body.shape[1], 2, 3)
-        or not body.size
-    ):
+    shape = body.shape
+    if len(shape) != 4 or shape[0] != ms.size or shape[2:] != (2, 3) or not shape[1]:
         raise ValueError("Expected player segments_m (frames, links, 2, 3)")
     fields = (
         "grip_hub_m",
@@ -122,6 +119,7 @@ def _project(manifest: SwingReportManifest, samples: dict) -> dict[str, Any]:
         np.linalg.norm(body[mask] - hub[mask, None, None, :], axis=-1).max(),
     )
     return {
+        "lateral": "Toe" if manifest.handedness == "left" else "Heel",
         "radius": float(radius),
         "loads": loads.tolist(),
         "ms": relative.tolist(),
