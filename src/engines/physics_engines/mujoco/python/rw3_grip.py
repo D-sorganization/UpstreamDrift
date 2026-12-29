@@ -170,9 +170,13 @@ class RW3GripIK(RW3SensorIK):
         def derivative(x: Array) -> Array:
             return evaluate(x)[1]
 
+        # TRF scales its initial radius with a nonzero seed, even roundoff.
+        seed = pose[ids]
+        if np.linalg.norm(seed) < 1e-7:
+            seed.fill(0)
         result = least_squares(
             residual,
-            pose[ids],
+            seed,
             jac=derivative,
             bounds=tuple(m.jnt_range[joints].T),
         )
