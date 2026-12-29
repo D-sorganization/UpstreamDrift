@@ -28,6 +28,7 @@ import { AngleInspector } from '@/components/video/angle/AngleInspector';
 import {
   VideoForceOverlay,
 } from '@/components/video/VideoForceOverlay';
+import { ExposureReview } from '@/components/video/exposures/ExposureReview';
 import { useTimedForces } from '@/components/video/useTimedForces';
 
 import { TraceButton, TraceWorkspace } from '@/components/video/tracing/VideoTrace';
@@ -164,6 +165,8 @@ function VideoAnalyzer() {
     width: 0,
     height: 0,
   });
+  const [clipReady, setClipReady] = useState(false);
+  const [exposure, setExposure] = useState<{ end: number; duration: number } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [positionsOpen, setPositionsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -174,6 +177,7 @@ function VideoAnalyzer() {
     if (!video) return;
     const update = () => {
       const { videoWidth: width, videoHeight: height } = video;
+      setClipReady(Number.isFinite(video.duration) && video.duration > 0);
       setVideoDimensions((old) =>
         old.width === width && old.height === height ? old : { width, height },
       );
@@ -181,9 +185,11 @@ function VideoAnalyzer() {
     update();
     video.addEventListener('loadedmetadata', update);
     video.addEventListener('resize', update);
+    video.addEventListener('durationchange', update);
     return () => {
       video.removeEventListener('loadedmetadata', update);
       video.removeEventListener('resize', update);
+      video.removeEventListener('durationchange', update);
     };
   }, [videoUrl]);
 
@@ -205,6 +211,8 @@ function VideoAnalyzer() {
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const selected = e.target.files?.[0];
       if (selected) {
+        setClipReady(false);
+        setExposure(null);
         setVideoDimensions({ width: 0, height: 0 });
         setFile(selected);
         setReviewing(false);
@@ -310,7 +318,21 @@ function VideoAnalyzer() {
         </div>
 
         {videoUrl && (
-          <div className="px-4 pt-3">
+          <div className="px-4 pt-3 space-y-2">
+            <Button
+              variant="secondary"
+              className="w-full"
+              disabled={!clipReady}
+              disabledReason="Wait for a playable clip with a known duration."
+              onClick={() => {
+                const video = videoRef.current;
+                if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+                video.pause();
+                setExposure({ end: Math.round(video.currentTime * 1000), duration: video.duration });
+              }}
+            >
+              Swing Exposures
+            </Button>
             <Button className="w-full" onClick={() => {
               videoRef.current?.pause();
               setReviewing(true);
@@ -665,6 +687,9 @@ function VideoAnalyzer() {
         <PoseTimeline poses={analysis.pose_data} valid={analysis.valid_frames} clock={clock} />
       )}
       {mainContent}
+      {videoUrl && exposure && (
+        <ExposureReview source={videoUrl} {...exposure} onDismiss={() => setExposure(null)} />
+      )}
       {aligning && <StillAlignment onDismiss={() => setAligning(false)} />}
       {reviewing && videoUrl && (
         <VideoReviewDialog primary={videoUrl} close={() => setReviewing(false)} />
