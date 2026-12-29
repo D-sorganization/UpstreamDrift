@@ -37,34 +37,6 @@ def _build_write_result(
     )
 
 
-def _resolve_marker_trajectory(
-    payload: Any,
-    *,
-    format_label: str,
-    allow_lossy: bool,
-) -> tuple[MarkerTrajectory, list[str]]:
-    """Return ``(trajectory, dropped_fields)`` or fail closed on lossy projection."""
-    if isinstance(payload, MarkerTrajectory):
-        return payload, []
-    projector = getattr(payload, "to_marker_trajectory", None)
-    if callable(projector):
-        if not allow_lossy:
-            raise LossyConversionError(
-                f"Projecting payload to {format_label} drops orientation/non-marker channels; "
-                "pass allow_lossy=True to opt in"
-            )
-        projected = projector()
-        if not isinstance(projected, MarkerTrajectory):
-            raise TypeError(
-                f"to_marker_trajectory() must return MarkerTrajectory, "
-                f"got {type(projected).__name__}"
-            )
-        return projected, ["projected_to_markers"]
-    raise LossyConversionError(
-        f"{format_label} sink cannot losslessly serialize {type(payload).__name__}"
-    )
-
-
 def _check_finite_marker_trajectory(traj: MarkerTrajectory) -> None:
     """Validate that every timestamp and non-occluded marker coordinate is finite."""
     if not traj.frames:
@@ -130,6 +102,7 @@ def _check_finite_values(value: Any, path: str) -> None:
 class CSVSinkAdapter(MocapSinkAdapter):
     """Write a :class:`MarkerTrajectory` as a generic mocap CSV (units: meters)."""
 
+    unsupported_error = LossyConversionError
     format_name: ClassVar[str] = "csv"
     file_extensions: ClassVar[tuple[str, ...]] = (".csv",)
 
@@ -141,9 +114,7 @@ class CSVSinkAdapter(MocapSinkAdapter):
         allow_lossy: bool = False,
     ) -> SinkWriteResult:
         """Write *payload* as ``frame,timestamp,x_*,y_*,z_*`` CSV, failing closed."""
-        traj, dropped = _resolve_marker_trajectory(
-            payload, format_label="CSV", allow_lossy=allow_lossy
-        )
+        traj, dropped = self.resolve_channel(payload, allow_lossy)
         dropped.extend(_csv_unsupported_fields(traj))
         if dropped and not allow_lossy:
             raise LossyConversionError(
@@ -184,6 +155,8 @@ class CSVSinkAdapter(MocapSinkAdapter):
 class JSONSinkAdapter(MocapSinkAdapter):
     """Write a :class:`MarkerTrajectory` losslessly as canonical UTF-8 JSON."""
 
+    unsupported_error = LossyConversionError
+    preserves_pose = True
     format_name: ClassVar[str] = "json"
     file_extensions: ClassVar[tuple[str, ...]] = (".json",)
 
@@ -195,9 +168,7 @@ class JSONSinkAdapter(MocapSinkAdapter):
         allow_lossy: bool = False,
     ) -> SinkWriteResult:
         """Write *payload* as strict JSON (``allow_nan=False``), failing closed."""
-        traj, dropped = _resolve_marker_trajectory(
-            payload, format_label="JSON", allow_lossy=allow_lossy
-        )
+        traj, dropped = self.resolve_channel(payload, allow_lossy)
         _check_finite_marker_trajectory(traj)
         _check_finite_values(traj.model_dump(mode="python"), "trajectory")
         serialized = json.dumps(

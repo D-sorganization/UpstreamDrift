@@ -30,6 +30,7 @@ def _infer_fps(traj: MarkerTrajectory) -> float:
 class TRCSinkAdapter(MocapSinkAdapter):
     """Write a :class:`MarkerTrajectory` as an OpenSim TRC v4 file (units: meters)."""
 
+    unsupported_error = LossyConversionError
     format_name: ClassVar[str] = "trc"
     file_extensions: ClassVar[tuple[str, ...]] = (".trc",)
 
@@ -41,27 +42,7 @@ class TRCSinkAdapter(MocapSinkAdapter):
         allow_lossy: bool = False,
     ) -> SinkWriteResult:
         """Write *payload* as a TRC v4 file, failing closed on lossy drops."""
-        dropped: list[str] = []
-        if isinstance(payload, MarkerTrajectory):
-            traj = payload
-        elif callable(getattr(payload, "to_marker_trajectory", None)):
-            if not allow_lossy:
-                raise LossyConversionError(
-                    "Projecting payload to TRC drops orientation/non-marker channels; "
-                    "pass allow_lossy=True to opt in"
-                )
-            projected = payload.to_marker_trajectory()
-            if not isinstance(projected, MarkerTrajectory):
-                raise TypeError(
-                    f"to_marker_trajectory() must return MarkerTrajectory, got {type(projected).__name__}"
-                )
-            traj = projected
-            dropped.append("projected_to_markers")
-        else:
-            raise LossyConversionError(
-                f"TRCSinkAdapter cannot losslessly serialize {type(payload).__name__}"
-            )
-
+        traj, dropped = self.resolve_channel(payload, allow_lossy)
         if traj.calibration is not None:
             if not allow_lossy:
                 raise LossyConversionError(
