@@ -7,17 +7,19 @@ from typing import Any
 
 import numpy as np
 import pytest
+from numpy.testing import assert_allclose
 
 from src.engines.physics_engines.pinocchio.python import contact_derivatives as cd
+from tests.support.real_engines import real_module
 
 pytestmark = pytest.mark.unit
-PIN = "c0d952b09749fc16adcdcb44183c31587bfdd67f2694b5928879084eab12921e"
+PIN = "083ea9818ae11282670bc911ee72e409348499e5dd79d2cac76793838f78f246"
 
 
 @pytest.fixture
 def state() -> dict[str, Any]:
-    pin = pytest.importorskip("pinocchio")
-    if not isinstance(getattr(pin, "__version__", None), str):
+    pin = real_module("pinocchio")
+    if not hasattr(pin, "buildSampleModelManipulator"):
         pytest.skip("Native Pinocchio bindings required")
     model = pin.buildSampleModelManipulator()
     return {
@@ -49,23 +51,27 @@ def _solve(**inputs: Any) -> cd.ContactAuthority:
     return cd.contact_authority(constraints=constraints, task=task, **inputs)
 
 
+def _free(state: dict[str, Any], nv: int) -> None:
+    state.update(
+        mode="free",
+        contact=np.empty((0, nv)),
+        preload=np.empty((0, 3)),
+        friction=np.empty(0),
+    )
+
+
 @pytest.mark.parametrize("hard", [True, False])
 def test_kkt_and_native_torque_differences(state: dict[str, Any], hard: bool) -> None:
     pin, model, q = state["pin"], state["model"], state["q"]
     if not hard:
-        state.update(
-            mode="free",
-            contact=np.empty((0, 6)),
-            preload=np.empty((0, 3)),
-            friction=np.empty(0),
-        )
+        _free(state, 6)
     c = state["contact"]
     result = _solve(**state)
     mass = pin.crba(model, model.createData(), q)
     kkt = np.block([[mass, -c.T], [c, np.zeros((len(c), len(c)))]])
     expected = np.linalg.solve(kkt, np.eye(len(kkt), 6))
-    np.testing.assert_allclose(result.response, expected[:6], atol=1e-12)
-    np.testing.assert_allclose(result.reactions, expected[6:], atol=1e-12)
+    assert_allclose(result.response, expected[:6], atol=1e-12)
+    assert_allclose(result.reactions, expected[6:], atol=1e-12)
     assert result.rank == len(c) and np.isfinite(result.condition)
     assert result.residual < 1e-12
 
@@ -78,7 +84,7 @@ def test_kkt_and_native_torque_differences(state: dict[str, Any], hard: bool) ->
     )[:3]
     for column, axis in zip(result.authority.columns.T, np.eye(6), strict=True):
         probe = axis / 2
-        np.testing.assert_allclose(
+        assert_allclose(
             column, j @ (acceleration(probe) - acceleration(-probe)), atol=1e-12
         )
 
@@ -90,10 +96,8 @@ def test_redundancy_preserves_response(state: dict[str, Any]) -> None:
     duplicate = _solve(**state)
     assert duplicate.rank == 3
     assert duplicate.condition == pytest.approx(original.condition)
-    np.testing.assert_allclose(duplicate.response, original.response, atol=1e-12)
-    np.testing.assert_allclose(
-        duplicate.reactions[:3], original.reactions / 2, atol=1e-12
-    )
+    assert_allclose(duplicate.response, original.response, atol=1e-12)
+    assert_allclose(duplicate.reactions[:3], original.reactions / 2, atol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -121,7 +125,7 @@ def test_large_loads(state: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    "key", "q loads contact preload friction bounds direction".split()
+    "key", ["q", "loads", "contact", "preload", "friction", "bounds", "direction"]
 )
 @pytest.mark.parametrize("bad", [True, np.nan, np.inf, "1"])
 def test_numeric_inputs(state: dict[str, Any], key: str, bad: Any) -> None:
@@ -139,9 +143,7 @@ def test_missing_contact_thresholds(state: dict[str, Any], tmp_path: Path) -> No
 
 
 def test_matched_free_hinge(state: dict[str, Any]) -> None:
-    mj = pytest.importorskip("mujoco")
-    if not isinstance(getattr(mj, "__version__", None), str):
-        pytest.skip("Native MuJoCo bindings required")
+    mj = real_module("mujoco")
     pin = state["pin"]
     model = pin.Model()
     joint = model.addJoint(0, pin.JointModelRZ(), pin.SE3.Identity(), "hinge")
@@ -150,18 +152,9 @@ def test_matched_free_hinge(state: dict[str, Any]) -> None:
     frame = model.addFrame(
         pin.Frame("head", joint, pin.SE3(np.eye(3), offset), pin.OP_FRAME)
     )
-    state.update(
-        model=model,
-        frame_id=frame,
-        q=np.array([0.4]),
-        loads=np.eye(1),
-        joints=("hinge",),
-        bounds=np.array([[-1.0, 1.0]]),
-        mode="free",
-        contact=np.empty((0, 1)),
-        preload=np.empty((0, 3)),
-        friction=np.empty(0),
-    )
+    state.update(model=model, frame_id=frame, q=np.array([0.4]))
+    state.update(loads=np.eye(1), joints=("hinge",), bounds=[[-1.0, 1.0]])
+    _free(state, 1)
     other = mj.MjModel.from_xml_string("""
         <mujoco><worldbody><body><joint axis="0 0 1"/>
         <geom type="sphere" size=".1" mass="2"/>
@@ -172,7 +165,7 @@ def test_matched_free_hinge(state: dict[str, Any]) -> None:
     jac = np.empty((3, 1))
     mj.mj_jacSite(other, data, jac, None, 0)
     result = _solve(**state)
-    np.testing.assert_allclose(result.authority.columns, jac / data.qM[0], atol=1e-12)
+    assert_allclose(result.authority.columns, jac / data.qM[0], atol=1e-12)
 
 
 def test_invalid_configuration(state: dict[str, Any]) -> None:
@@ -194,9 +187,7 @@ def test_rectangular_loads_and_one_sided_bounds(state: dict[str, Any]) -> None:
         bounds=[[0.0, 0.5], [-3.0, 0.0]],
     )
     one_sided = _solve(**state)
-    np.testing.assert_allclose(
-        one_sided.response, original.response @ loads, atol=1e-12
-    )
+    assert_allclose(one_sided.response, original.response @ loads, atol=1e-12)
     state["bounds"][1] = [0.0, 3.0]
     with pytest.raises(ValueError, match="unilateral"):
         _solve(**state)
@@ -205,7 +196,7 @@ def test_rectangular_loads_and_one_sided_bounds(state: dict[str, Any]) -> None:
 @pytest.mark.parametrize("limits", [(0.1, 0.01, 0.1), (True, 0.5, 1), (0.1, 0.2, 0)])
 def test_threshold_ranges(tmp_path: Path, limits: tuple[float, ...]) -> None:
     path = tmp_path / "limits.json"
-    keys = ("drop_relative", "retain_relative", "residual_absolute")
+    keys = ("drop_relative", "retain_relative", "residual_relative")
     path.write_text(
         json.dumps({"pinocchio_contact": dict(zip(keys, limits, strict=True))})
     )

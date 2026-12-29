@@ -152,13 +152,8 @@ def _contact_thresholds(path: Path, digest: str) -> tuple[float, float, float]:
         raise ValueError("contact thresholds digest mismatch")
     try:
         fields = json.loads(raw)["pinocchio_contact"]
-        values = _real(
-            [
-                fields["drop_relative"],
-                fields["retain_relative"],
-                fields["residual_absolute"],
-            ]
-        )
+        keys = ("drop_relative", "retain_relative", "residual_relative")
+        values = _real([fields[key] for key in keys])
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError("missing or invalid contact thresholds") from exc
     if values.shape != (3,) or not 0 < values[0] < values[1] < 1 or values[2] <= 0:
@@ -184,7 +179,8 @@ def _hard_response(
     reactions = -u[:, :rank] @ (projected / s[:rank, None])
     response = np.linalg.solve(lower.T, y - vt[:rank].T @ projected)
     errors = np.vstack((c @ response, mass @ response - c.T @ reactions - loads))
-    residual = float(np.max(np.abs(errors)))
+    scales = np.maximum(1.0, np.max(np.abs(loads), axis=0))
+    residual = float(np.max(np.abs(errors) / scales))
     if not np.isfinite(residual) or residual > tolerance:
         raise ValueError("constraint or dynamics residual exceeds threshold")
     return response, reactions, rank, condition, residual
