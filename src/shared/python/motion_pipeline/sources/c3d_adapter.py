@@ -25,8 +25,6 @@ from src.shared.python.motion_pipeline.contracts import (
     Marker,
     MarkerFrame,
     MarkerTrajectory,
-)
-from src.shared.python.motion_pipeline.coordinate_frame import (
     resolve_coordinate_frame,
 )
 from src.shared.python.motion_pipeline.sources.base import (

@@ -34,6 +34,10 @@ from pydantic import (
     ValidationInfo,
 )
 
+from .coordinate_frame import (
+    CoordinateFrameSpec as CoordinateFrameSpec,
+    resolve_coordinate_frame as resolve_coordinate_frame,
+)
 from .pose_contracts import (
     Matrix as Matrix,
     NeutralFrame,
@@ -1152,6 +1156,8 @@ __all__ = [
     "Calibration",
     "CameraIntrinsics",
     "CameraExtrinsics",
+    "CoordinateFrameSpec",
+    "resolve_coordinate_frame",
     # Keypoint types
     "Keypoint",
     "KeypointFrame",
