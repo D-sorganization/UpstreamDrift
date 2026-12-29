@@ -250,6 +250,15 @@ def _array_items(schema: Mapping | bool) -> list[Mapping | bool]:
     """Collect possible element schemas across array branches, ignoring null."""
     if isinstance(schema, bool):
         return [schema] if schema else []
+    if "const" in schema or "enum" in schema:
+        # A sibling constraint can exclude a whole literal from the choices.
+        accepts = Draft202012Validator(schema).is_valid
+        return [
+            {"const": item}
+            for value in _finite_choices(schema) or []
+            if isinstance(value, list) and accepts(value)
+            for item in value
+        ]
     if "items" in schema:
         return [schema["items"]]
     if "anyOf" in schema:
