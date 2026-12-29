@@ -17,8 +17,11 @@ fast golfer also hits far) then cannot pass for skill at predicting one golfer's
 swing-to-swing change. Held-out swings are centred with the same calibration
 means, never with their own.
 
-**Order.** Everything decidable without held-out data is decided first: the
-rules, the split, copies across roles and the exclusions. Held-out kinematics are
+**Order.** The rules and the split come first, because they need no dataset
+content. The software self-check of the same pre-registration must then pass, or the
+run stops before it looks at a content digest, a kinematic feature or an outcome.
+Everything else that is decidable without held-out data follows: copies across
+roles, the calibration records and the exclusions. Held-out kinematics are
 loaded only once the pre-registration is signed and pinned and no prerequisite is
 open. From them and the calibration fit every prediction is computed and sealed
 under one digest, the reading is logged in the run directory, and only then is
@@ -117,6 +120,9 @@ from src.shared.python.prediction_validation.split import (
     assert_disjoint,
     assert_no_duplicate_content,
     verify_plan,
+)
+from src.shared.python.prediction_validation.synthetic_validation import (
+    software_rung_digest,
 )
 from src.shared.python.prediction_validation.vocabulary import (
     EvidenceRung,
@@ -254,6 +260,11 @@ def _check_rules(inputs: Rung2Inputs) -> None:
         )
     assert_disjoint(plan)
     verify_plan(plan, inputs.swings_by_participant)
+
+
+def _check_separation(inputs: Rung2Inputs) -> None:
+    """Refuse content that sits in both roles, by digest or by feature table."""
+    plan = inputs.split
     assert_no_duplicate_content(plan, inputs.content_digest_by_swing)
     leaked = set(inputs.calibration_features) & set(plan.held_out_ids)
     if leaked:
@@ -622,14 +633,19 @@ def run_rung2(inputs: Rung2Inputs) -> Rung2Result:
 
     Raises:
         PreRegistrationError: If the sign-off is invalid, or the split, features,
-            unit or exclusions differ from the pre-registration.
+            unit or exclusions differ from the pre-registration, or the self-check
+            can test none of its quantities.
+        ScoringRefusedError: If the software self-check of the pre-registration did
+            not pass; no source has then been called. Also if the log of earlier
+            readings cannot be read.
         SplitLeakError: If calibration and held-out data mix, a swing's content
             sits in both roles, or a swing has no content digest.
         ContractError: If records or features are missing, malformed or not
             covered by the dataset manifest.
-        ScoringRefusedError: If the log of earlier readings cannot be read.
     """
     _check_rules(inputs)
+    software_rung_digest(inputs.preregistration)
+    _check_separation(inputs)
     calibration = _admit(inputs, SplitRole.CALIBRATION, inputs.load_calibration())
     protocol = inputs.preregistration.resolve(
         EvidenceRung.OPEN_DATA,

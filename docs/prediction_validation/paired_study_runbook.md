@@ -699,6 +699,7 @@ cannot be parsed counts as opened.
 | `may be hit twice`                             | Only the reference shaft, only in a calibration block.              |
 | `is retired on the paired rung`                | The document names the earlier noise rule.                          |
 | `disagree with their bench record`             | A condition does not describe the shaft that was measured.          |
+| `the software rung is`                         | The self-check failed. No shot was read; tell the maintainers.      |
 | `can never support a physical claim`           | The manufactured plant cannot be used for a study.                  |
 | `is larger than 1000000 bytes`                 | Split the records over several files.                               |
 | `records that are not calibration data`        | A held-out record was offered to the fit.                           |

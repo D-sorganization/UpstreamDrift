@@ -337,15 +337,22 @@ def _plan_sign(args: argparse.Namespace) -> int:
     return 0
 
 
+def _sheets(args: argparse.Namespace) -> SheetContext:
+    """Read the rules of the study and run their software self-check."""
+    return calibration_sheets(args.plan, args.preregistration, args.data_manifest)
+
+
 def _study(
-    args: argparse.Namespace, plant: dict[str, str], setup: StudySetup
+    args: argparse.Namespace,
+    plant: dict[str, str],
+    setup: StudySetup,
+    sheets: SheetContext,
 ) -> PairedStudyInputs:
     """Read what both phases share. None of it holds a held-out outcome."""
     from src.shared.python.prediction_validation.paired_study import (
         PairedStudyInputs,
     )
 
-    sheets = calibration_sheets(args.plan, args.preregistration, args.data_manifest)
     return PairedStudyInputs(
         plan=sheets.plan,
         preregistration=sheets.preregistration,
@@ -397,10 +404,12 @@ def _seal(args: argparse.Namespace) -> int:
         "flight_model": args.flight_model,
     }
     _check_log(args.out)
+    # Before the conditions: they hold what was measured on the shafts.
+    sheets = _sheets(args)
     setup = StudySetup(
         read_conditions(args.conditions), read_fit_settings(args.fit_settings), samples
     )
-    study = _study(args, plant, setup)
+    study = _study(args, plant, setup, sheets)
     sealed = paired_study.seal_predictions(
         study, read_bench_records(args.bench), args.out
     )
@@ -434,7 +443,7 @@ def _result(args: argparse.Namespace, *, recompute: bool) -> StudyResult:
 
     sealed = read_seal(args.seal)
     _check_log(args.seal)
-    study = _study(args, sealed.plant, sealed.setup)
+    study = _study(args, sealed.plant, sealed.setup, _sheets(args))
     sheets = SheetContext(
         study.plan, study.preregistration, study.data_manifest, SplitRole.HELD_OUT
     )

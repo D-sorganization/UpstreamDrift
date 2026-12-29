@@ -213,3 +213,31 @@ def make_capture(handedness: str = "right", **changes: Any) -> SwingCapture:
         provenance="measured",
         context=make_context(handedness, **changes),
     )
+
+
+def averaged_reference() -> dict[str, Any]:
+    """An invented averaged profile: event values with their spread, no curves."""
+
+    def channel(value: float, spread: float) -> dict[str, Any]:
+        return {
+            "units": "deg",
+            "value": value,
+            "bounds": [value - spread, value + spread],
+            "provenance": "measured",
+            "event": "Top",
+        }
+
+    return {
+        "kind": "averaged",
+        "schema_version": "1.0.0",
+        "label": "Synthetic Average",
+        "sample_count": 12,
+        "events": {
+            "Top": {"from_impact_ms": -270.0, "limit_ms": 15.0},
+            "Impact": {"from_impact_ms": 0.0, "limit_ms": 0.0},
+        },
+        "metrics": {
+            "lead_flexion_top": channel(5.0, 4.0),
+            "x_factor_cardan_axial_top": channel(45.0, 6.0),
+        },
+    }
