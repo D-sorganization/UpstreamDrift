@@ -8,7 +8,7 @@ the command line, the API and the report pages all read that decision from here.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import math
 from types import MappingProxyType
 from typing import Any
@@ -117,14 +117,84 @@ def _frame_change(values: Array) -> Array:
     return np.fmax(np.append(np.nan, step), np.append(step, np.nan))
 
 
+def _numeric_array(raw: Any, what: str) -> Array:
+    """Return ``raw`` as a 1-D float array, rejecting bools and other kinds."""
+    arr = np.asarray(raw)
+    if arr.dtype.kind == "b" or arr.dtype.kind not in "fiu":
+        raise ValueError(f"{what} must be a numeric array")
+    return arr.astype(float, copy=False)
+
+
+def _checked_clock(raw: Any, what: str) -> Array | None:
+    """A finite, strictly increasing 1-D clock, or ``None`` when too short."""
+    clock = _numeric_array(raw, what)
+    if clock.ndim != 1:
+        raise ValueError(f"{what} must be one-dimensional")
+    if len(clock) < 2:
+        return None
+    if not np.all(np.isfinite(clock)):
+        raise ValueError(f"{what} must be finite")
+    if not np.all(np.diff(clock) > 0.0):
+        raise ValueError(f"{what} must be strictly increasing")
+    return clock
+
+
+def _checked_series(raw: Any, what: str, length: int, *, allow_nan: bool) -> Array:
+    """A 1-D series matching the clock; infinities are always corrupt (#17870)."""
+    arr = _numeric_array(raw, what)
+    if arr.ndim != 1 or len(arr) != length:
+        raise ValueError(f"{what} must have one value per clock sample")
+    if np.any(np.isinf(arr)) or (not allow_nan and np.any(np.isnan(arr))):
+        raise ValueError(f"{what} must not contain infinities")
+    return arr
+
+
+def _checked_impact(impact_ms: Any) -> tuple[float, float]:
+    if isinstance(impact_ms, (str, bytes)) or not isinstance(impact_ms, Sequence):
+        raise ValueError("impact_ms must be a pair of finite numbers")
+    if len(impact_ms) != 2:
+        raise ValueError("impact_ms must be a pair of finite numbers")
+    values = []
+    for value in impact_ms:
+        if isinstance(value, (bool, np.bool_)):
+            raise ValueError("impact_ms must not be boolean")
+        try:
+            number = float(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError) as exc:
+            raise ValueError("impact_ms must be a pair of finite numbers") from exc
+        if not math.isfinite(number):
+            raise ValueError("impact_ms must be finite")
+        values.append(number)
+    return values[0], values[1]
+
+
+def _interp_finite(grid: Array, clock: Array, values: Array) -> Array:
+    """Interpolate over finite samples only; NaN never leaks to neighbours."""
+    finite = np.isfinite(values)
+    if int(finite.sum()) < 2:
+        return np.full(grid.shape, np.nan)
+    finite_clock = clock[finite]
+    out = np.interp(grid, finite_clock, values[finite])
+    out[(grid < finite_clock[0]) | (grid > finite_clock[-1])] = np.nan
+    index = np.searchsorted(clock, grid)
+    clipped = np.clip(index, 0, len(clock) - 1)
+    exact = (index < len(clock)) & (grid == clock[clipped])
+    invalid = np.zeros(grid.shape, dtype=bool)
+    invalid[exact] = ~finite[clipped[exact]]
+    out[invalid] = np.nan
+    return out
+
+
 def _compare_curves(
     baseline: CurveSet, comparison: CurveSet, impact_ms: tuple[float, float]
 ) -> Document | None:
     """Subtract curves on the baseline's frames, where the two overlap."""
-    own, other = (
-        curves.elapsed_ms - impact
-        for curves, impact in zip((baseline, comparison), impact_ms, strict=True)
-    )
+    impacts = _checked_impact(impact_ms)
+    own_clock = _checked_clock(baseline.elapsed_ms, "baseline elapsed_ms")
+    other_clock = _checked_clock(comparison.elapsed_ms, "comparison elapsed_ms")
+    if own_clock is None or other_clock is None:
+        return None
+    own, other = own_clock - impacts[0], other_clock - impacts[1]
     inside = (own >= other[0] - _GRID_TOLERANCE_MS) & (
         own <= other[-1] + _GRID_TOLERANCE_MS
     )
@@ -132,16 +202,34 @@ def _compare_curves(
     if len(grid) < 2:
         return None
     series = {}
-    for name, (units, values, limits) in baseline.series.items():
+    for name, (units, raw_values, raw_limits) in baseline.series.items():
         if name not in comparison.series or comparison.series[name][0] != units:
             continue
-        _, other_values, other_limits = comparison.series[name]
+        _, raw_other_values, raw_other_limits = comparison.series[name]
+        values = _checked_series(
+            raw_values, f"{name} values", len(own_clock), allow_nan=True
+        )
+        limits = _checked_series(
+            raw_limits, f"{name} limits", len(own_clock), allow_nan=True
+        )
+        other_values = _checked_series(
+            raw_other_values,
+            f"{name} comparison values",
+            len(other_clock),
+            allow_nan=True,
+        )
+        other_limits = _checked_series(
+            raw_other_limits,
+            f"{name} comparison limits",
+            len(other_clock),
+            allow_nan=True,
+        )
         # Impact is known to one frame, so a steep curve may slide by that much.
         first_error = (limits + _frame_change(values))[inside]
-        second_error = np.interp(
+        second_error = _interp_finite(
             grid, other, other_limits + _frame_change(other_values)
         )
-        first, second = values[inside], np.interp(grid, other, other_values)
+        first, second = values[inside], _interp_finite(grid, other, other_values)
         delta, limit = second - first, first_error + second_error
         series[name] = {
             "units": units,
@@ -158,8 +246,8 @@ def _compare_curves(
         return None
     return {
         "from_impact_ms": grid.tolist(),
-        "baseline_elapsed_ms": (grid + impact_ms[0]).tolist(),
-        "comparison_elapsed_ms": (grid + impact_ms[1]).tolist(),
+        "baseline_elapsed_ms": (grid + impacts[0]).tolist(),
+        "comparison_elapsed_ms": (grid + impacts[1]).tolist(),
         "series": series,
     }
 

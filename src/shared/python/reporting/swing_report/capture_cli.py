@@ -19,7 +19,8 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping, Sequence
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
 import sys
 from typing import Any
 
@@ -55,15 +56,71 @@ def _context(raw: Any) -> SwingContext:
     return SwingContext(**values)
 
 
+_MAX_DECLARATION_DEPTH = 32
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+
+
+def _validate_declaration_shape(doc: Any) -> None:
+    """Reject bools, cycles and deep nesting before any other parsing (#17870)."""
+    ancestors: set[int] = set()
+    stack: list[tuple[Any, int, bool]] = [(doc, 0, False)]
+    while stack:
+        value, depth, closing = stack.pop()
+        if closing:
+            ancestors.discard(id(value))
+            continue
+        if depth > _MAX_DECLARATION_DEPTH:
+            raise InputError("capture declaration is nested too deeply")
+        if isinstance(value, bool):
+            raise InputError("capture declaration must not contain booleans")
+        if isinstance(value, Mapping):
+            children = list(value.values())
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            children = list(value)
+        else:
+            continue
+        if id(value) in ancestors:
+            raise InputError("capture declaration is cyclic")
+        ancestors.add(id(value))
+        stack.append((value, depth, True))
+        stack.extend((child, depth + 1, False) for child in children)
+
+
+def _confined_source(path: Path, raw: Any) -> Path:
+    """Resolve ``raw`` inside the declaration directory or raise ``InputError``."""
+    if type(raw) is not str or not raw or "\x00" in raw:
+        raise InputError("a capture declaration source must be a non-empty string")
+    windows = PureWindowsPath(raw)
+    if (
+        raw.startswith(("\\\\", "//", "/", "\\"))
+        or _DRIVE_PREFIX.match(raw)
+        or windows.drive
+        or windows.anchor
+        or windows.root
+        or Path(raw).is_absolute()
+    ):
+        raise InputError(f"capture source must be relative: {raw!r}")
+    if ".." in re.split(r"[\\/]+", raw):
+        raise InputError(f"capture source must not traverse: {raw!r}")
+    base_dir = path.parent.resolve()
+    candidate = (base_dir / raw).resolve()
+    if candidate == base_dir or not candidate.is_relative_to(base_dir):
+        raise InputError(f"capture source escapes the declaration directory: {raw!r}")
+    return candidate
+
+
 def _report_from_declaration(path: Path, doc: Document) -> Document:
     """Load the capture a declaration names, relative to the declaration."""
+    _validate_declaration_shape(doc)
     keys = {"kind", "label", "source", "landmarks", "context"}
-    if set(doc) != keys:
+    if not isinstance(doc, Mapping) or set(doc) != keys:
         raise InputError(f"a capture declaration needs exactly: {', '.join(keys)}")
     try:
-        source = path.parent / doc["source"]
+        source = _confined_source(path, doc["source"])
         landmarks, context = _landmarks(doc["landmarks"]), _context(doc["context"])
-    except (AttributeError, KeyError, TypeError) as exc:
+    except InputError:
+        raise
+    except (AttributeError, KeyError, TypeError, RecursionError) as exc:
         raise InputError(f"{path} is not a capture declaration: {exc!r}") from exc
     try:
         capture = load_capture(source, landmarks, context)
