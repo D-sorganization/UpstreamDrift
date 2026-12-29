@@ -5,12 +5,11 @@ from __future__ import annotations
 import math
 from html import escape as _xml_escape
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 
-from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
-from .qtm_tsv_sink import _extract_marker_trajectory
+from .base import MocapSinkAdapter, SinkWriteResult
 from .trc_sink import _infer_fps
 
 
@@ -165,20 +164,9 @@ class MVNXSinkAdapter(MocapSinkAdapter):
     format_name: ClassVar[str] = "mvnx"
     file_extensions: ClassVar[tuple[str, ...]] = (".mvnx",)
 
-    def write(
-        self,
-        payload: Any,
-        dst: Path,
-        *,
-        allow_lossy: bool = False,
+    def _serialize(
+        self, traj: MarkerTrajectory, dst: Path, dropped: list[str]
     ) -> SinkWriteResult:
-        """Write *payload* as MVNX v4 XML, failing closed on lossy drops."""
-        traj, dropped = _extract_marker_trajectory(self, payload, allow_lossy)
-        if dropped and not allow_lossy:
-            raise LossyConversionError(
-                f"Writing to MVNX drops fields {tuple(dropped)}; "
-                "pass allow_lossy=True to opt in"
-            )
         labels = _collect_segment_labels(traj)
         _validate_timestamps(traj)
         fps = _infer_fps(traj)
