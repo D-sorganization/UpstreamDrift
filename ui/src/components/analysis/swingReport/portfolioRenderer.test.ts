@@ -6,6 +6,8 @@ import page from './fixtures/portfolioPage.json';
 let root: HTMLElement;
 let unmount: () => void;
 
+const button = (name: string) => screen.getByRole('button', { name });
+const tab = (name: string) => fireEvent.click(screen.getByRole('tab', { name }));
 const open = (name: RegExp) => fireEvent.click(screen.getByRole('link', { name }));
 
 function mount(data: object = page, links = false) {
@@ -68,13 +70,40 @@ describe('swing page', () => {
     expect(orders).toContain('(d) Swing Plane (FSP Normal): Pelvis → Thorax → Lead Arm → Club');
   });
 
+  it('opens on the swing plane and switches to Global Z with one click', () => {
+    expect(screen.getByRole('rowheader', { name: 'Swing Plane (FSP Normal) · Club · Peak Speed' })).toBeVisible();
+    fireEvent.click(button('(b) Global Z'));
+    expect(button('(b) Global Z')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('rowheader', { name: 'Global Z · Club · Peak Speed' })).toBeVisible();
+    expect(screen.queryByRole('rowheader', { name: /^Swing Plane/ })).toBeNull();
+  });
+
+  it('keeps axial roll out of the sequence', () => {
+    fireEvent.click(button('(c) Axial Roll'));
+    expect(screen.getByText(/Not a sequence measure/)).toBeVisible();
+    expect(screen.queryByRole('rowheader', { name: /Pelvis/ })).toBeNull();
+  });
+
+  it('gives each wrist angle its coaching and ISB names', () => {
+    tab('Wrists');
+    expect(screen.getByText(/Bow \(\+\) \/ Cup \(-\).*ISB:/)).toBeVisible();
+  });
+
+  it('moves between tabs with the arrow keys', () => {
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Kinematic Sequence' }), { key: 'ArrowLeft' });
+    expect(screen.getByRole('tab', { name: 'All Metrics' })).toHaveFocus();
+    expect(screen.getByRole('table', { name: 'All Metrics' })).toBeVisible();
+  });
+
   it('lists every metric with its source, or the reason it is missing', () => {
+    tab('All Metrics');
     const name = 'Swing Plane (FSP Normal) · Club · Peak Speed';
     expect(screen.getByRole('row', { name: new RegExp(name.replace(/[()]/g, '\\$&')) })).toHaveTextContent(/deg\/s.*Measured/);
     const metrics = Object.keys(page.reports[0].report.manifest!.metrics).length;
     expect(screen.getAllByRole('rowheader')).toHaveLength(metrics + 2);
     open(/Portfolio/);
     open(/^After/);
+    tab('Shaft');
     expect(screen.getAllByText('Not available: No flexible-shaft fit was supplied')).toHaveLength(2);
   });
 });
