@@ -188,6 +188,7 @@ class Keypoint(BaseModel):
     @field_validator("confidence", mode="before")
     @classmethod
     def check_confidence(cls, value: object) -> float:
+        """Reject boolean and out-of-range scores before coercion and after mutation."""
         if isinstance(value, (bool, np.bool_)) or not isinstance(
             value, (int, float, np.integer, np.floating)
         ):

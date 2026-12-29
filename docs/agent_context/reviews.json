@@ -51,15 +51,15 @@
       "rationale": "Reviewed NSX-30 (#12570) addition of ConstrainedEquationsOfMotionProvider to protocol.py: a runtime_checkable sub-protocol of EquationsOfMotionProvider adding closure_jacobian(q) (m x n) and closure_drift(q, v) (m,) in the NSX-02 grip-frame convention. Parent protocol signatures, factory, mjcf and model_params are unchanged; the contract now documents the new optional capability. Verified by tests/unit/simulation_backends including test_constrained_ztcf_zvcf.py and test_foundation.py. No scientific approval is implied."
     },
     "pipeline-api": {
-      "fingerprint": "819b1a58b19b99807af04f644fb9e356abc03dcc7a140ff8565a4ccf2a81e5bf",
+      "fingerprint": "64a6823f592bbff1fc27b41a69b838bf40f1b16b97290a07160953f3e31af968",
       "inputs": {
         "docs/agent_context/contracts/pipeline-api.md": "030a4d9fb0dc46892ca7d6369e7a525f0758673c13ab39c7731e4e639572b75e",
         "src/shared/python/motion_pipeline/api.py": "feaa9a3f7f903972fcb339fbaa86ee3d9301e4e53c5a312cf1b13dd59f81dffd",
-        "src/shared/python/motion_pipeline/contracts.py": "7090fa8a9476171f56bd8b969339766a16ebedb47d7fb36476f4ef6f8086b30e",
+        "src/shared/python/motion_pipeline/contracts.py": "da55ba6e2064075395ced9e4b4f2749303f969aabe3642d80d3dff194a9141f7",
         "src/shared/python/motion_pipeline/orchestrator.py": "fcd4ea86d5109445545a6cd6e82e97da472c8433e9c6c8adf16b587bd0f59e89",
         "tests/unit/motion_pipeline/orchestrator/test_api.py": "5d059d69c720182436454c0ec45efe567aa45b9b5aa527caab991fd782bd984d"
       },
-      "rationale": "Reviewed #17863 against Keypoint, the conversion and scaling stages, and the error handlers for /run and /run-config. Supplied rigs retain index labels. Inferred rigs can change the joint layout. Boolean and invalid confidence values are rejected before conversion, and malformed marker tags raise ValueError. Both endpoints retain the existing ValueError and RuntimeError mapping. All 274 scoped contract, API, scaling, orchestration and geometric IK tests passed."
+      "rationale": "Rechecked the #17863 Keypoint confidence validator after documenting its pre-coercion and mutation checks. The docstring does not change execution. The 274 passing contract, API, scaling, orchestration and geometric IK cases cover the same implementation. Both upload routes still map invalid input to 400 and internal failure to 500. Explicit rigs retain index labels and inferred layouts depend on visible targets."
     },
     "pose-conventions": {
       "fingerprint": "a967be96dead4f816e7e2046cc950985d5da2d007ac1eded50915a8fbb9db15c",
