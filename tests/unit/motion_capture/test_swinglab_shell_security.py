@@ -304,3 +304,18 @@ def test_audit_rejects_parser_differential_refresh_and_script_bypasses() -> None
     )
     with pytest.raises(mod.XssPayloadError):
         audit(script_comment_escape)
+
+
+def test_audit_rejects_textarea_parser_differential_bypasses() -> None:
+    audit = mod.audit_offline_html_shell
+    bypasses = (
+        "<textarea/><p title='</textarea>"
+        '<meta http-equiv="refresh" content="0;url=https://evil.example/nav">\'>'
+        "</p>",
+        "<textarea/><script type=application/json></textarea>"
+        '<script>document.body.innerHTML="x"</script>',
+        "<textarea/><p title='</textarea>"
+        '<script>document.body.innerHTML="x"</script>\'></p>',
+        "<textarea>plain</textarea>",
+    )
+    _rejects(mod.CspViolationError, lambda body: audit(_shell(body)), bypasses)

@@ -60,6 +60,7 @@ _DISALLOWED_TAGS: Final[frozenset[str]] = frozenset(
         "plaintext",
         "svg",
         "template",
+        "textarea",
         "xmp",
     }
 )
