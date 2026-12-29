@@ -4239,6 +4239,26 @@ export interface SwingPlayback {
 }
 
 /**
+ * Everything one portfolio page shows.
+ */
+export interface SwingPortfolioPage {
+  kind: "portfolio_page";
+  schema_version: string;
+  title: string;
+  reports: Record<string, unknown>[];
+  comparisons: Record<string, unknown>[];
+  wrist_labels: Record<string, Record<string, string>>;
+}
+
+/**
+ * A portfolio with every report embedded; file names are refused (#17826).
+ */
+export interface SwingPortfolioRequest {
+  /** Portfolio document */
+  document: Record<string, unknown>;
+}
+
+/**
  * Export a Full or Custom selection of a report as the S4 package.
  */
 export interface SwingReportExportRequest {
