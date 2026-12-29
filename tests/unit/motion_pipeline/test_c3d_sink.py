@@ -148,3 +148,41 @@ def test_cc16_no_intermediate_c3d_reads() -> None:
                             "read_c3d",
                         }
                     ), (path, name)
+
+
+def test_single_sample_retains_rw3_rate(tmp_path: Path) -> None:
+    """One sample has no time delta, so use the measured file rate."""
+    ezc3d = require_ezc3d()
+    traj = RW3Adapter().load(_fixture(tmp_path))
+    traj.frames.pop()
+    traj.rotations.pop()
+    dst = tmp_path / "single.c3d"
+    sinks.write_any(traj, dst, allow_lossy=True)
+    assert ezc3d.c3d(str(dst))["parameters"]["POINT"]["RATE"]["value"][0] == 200
+
+
+def test_y_up_rotates_endpoints_with_origin(tmp_path: Path) -> None:
+    """The canonical writer must rotate both the segment and its local basis."""
+    ezc3d = require_ezc3d()
+    traj = _sample_trajectory(with_calibration=True)
+    traj.rotations = [{"Pelvis": np.eye(3).tolist()} for _ in traj.frames]
+    dst = tmp_path / "converted.c3d"
+    sinks.write_any(traj, dst, allow_lossy=True)
+    points = ezc3d.c3d(str(dst))["data"]["points"][:3, :3, 0].T
+    np.testing.assert_allclose(points[0], [-0.123456789, -0.987654321, 0.3], atol=1e-7)
+    np.testing.assert_allclose(
+        points[1:] - points[0], [[0.1, 0, 0], [0, 0, 0.1]], atol=1e-7
+    )
+
+
+def test_schema_fits_one_c3d_parameter() -> None:
+    """A C3D parameter dimension has only one byte for the label count."""
+    traj = _sample_trajectory()
+    frame = traj.frames[0]
+    frame.markers = {
+        str(i): frame.markers["Pelvis"].model_copy(update={"name": str(i)})
+        for i in range(86)
+    }
+    traj.rotations = [{key: np.eye(3).tolist() for key in frame.markers}, {}, {}]
+    with pytest.raises(ValueError, match="label"):
+        sinks.inspect_conversion(traj, "c3d")
