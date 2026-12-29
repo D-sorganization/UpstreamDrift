@@ -15,12 +15,16 @@ main{margin-bottom:16px;display:grid;grid-template-columns:1.1fr 1fr;gap:16px}se
 #scene{background:#102937;color:#f2fbfa;position:relative}#scene button{background:#1f3d4b;border-color:#385765;font-size:14px;padding:6px 10px}
 #scene button[aria-pressed=true],#scene button:hover{background:#bdf3de;color:#103338}#scene nav{justify-content:space-between}
 canvas{display:block;width:100%;height:310px;cursor:crosshair}#pose{touch-action:none;cursor:grab;height:335px}#plot{height:233px}
-#scene label{padding:10px 0}input{accent-color:#098472}#frame{flex:1;padding:0}#jump{width:92px}output,#summary{overflow-wrap:anywhere}output,table{font:13px/1.6 ui-monospace,monospace}
+#scene label{padding:10px 0}input{accent-color:#098472}.scrubber{flex:1;min-width:180px;display:flex;flex-direction:column;gap:4px}#frame{width:100%;padding:0}#jump{width:92px}output,#summary{overflow-wrap:anywhere}output,table{font:13px/1.6 ui-monospace,monospace}
+#rail{position:relative;display:flex;width:100%;height:12px;border-radius:6px;overflow:hidden;background:#dce7ea;cursor:pointer;border:1px solid #cbd8db}
+.rail-seg{height:100%;min-width:3px}.rail-seg[data-state=tracked]{background:#0d9488}.rail-seg[data-state=interpolated]{background:repeating-linear-gradient(135deg,#f59e0b 0 4px,#b45309 4px 8px)}.rail-seg[data-state=dropout]{background:#dc2626}
+#rail-head{position:absolute;top:0;bottom:0;width:2px;background:#0f172a;pointer-events:none;transform:translateX(-1px)}
+#diag{width:100%;color:#334e5a;font-size:12px}
 #channels{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}#channels button{border-left:5px solid var(--ink);font-size:13px}
 #signals h2,#inspect h2{margin-right:auto}#signals select{flex:1}#signals nav{margin-top:14px}
 #inspect,footer{margin-top:16px}.scroll{overflow:auto;max-height:330px;margin:12px 0}table{border-collapse:separate;border-spacing:0;width:100%;text-align:right;white-space:nowrap}
 td,th{padding:6px 12px;border-bottom:1px solid #e7edef}th{position:sticky;top:0;background:#e3edef}tr:nth-child(even){background:#f6f9fa}tr.active{background:#c8f4e6}
-@media(max-width:860px){body{padding:12px}main{grid-template-columns:100%}section{padding:12px}#pose{height:300px}#scene button{padding:6px 9px}#frame{flex-basis:100%}#channels button{overflow-wrap:anywhere}h1{font-size:24px}}
+@media(max-width:860px){body{padding:12px}main{grid-template-columns:100%}section{padding:12px}#pose{height:300px}#scene button{padding:6px 9px}.scrubber{flex-basis:100%}#channels button{overflow-wrap:anywhere}h1{font-size:24px}}
 </style>
 <header><div><b>UPSTREAMDRIFT &nbsp; / &nbsp; OFFLINE</b><h1>RW3 Motion Viewer</h1></div>
 <nav><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open" class="primary">Open RW3 file</button></nav></header>
@@ -37,7 +41,8 @@ td,th{padding:6px 12px;border-bottom:1px solid #e7edef}th{position:sticky;top:0;
 <div id="channels"></div><canvas id="plot" aria-label="Channel values by frame"></canvas><output id="readout"></output>
 </section></main>
 <section class="row"><button class="primary" id="play">Play</button><select id="rate" aria-label="Playback speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
-<input id="frame" type="range" min="0" aria-label="Frame"><label>Frame <input id="jump" type="number" min="0"></label><output id="time"></output></section>
+<div class="scrubber"><div id="rail" role="img" aria-label="Scrubber frame status rail"></div><input id="frame" type="range" min="0" aria-label="Frame"></div>
+<button id="next-gap" type="button" disabled>Next gap</button><label>Frame <input id="jump" type="number" min="0"></label><output id="time"></output><output id="diag" aria-live="polite"></output></section>
 <section id="inspect"><nav><h2>Sample inspector</h2><select id="item" aria-label="Item"></select><input id="search" type="search" placeholder="Find a column" aria-label="Find a column">
 <button id="stats" aria-pressed="false">Statistics</button></nav>
 <div class="scroll"><table id="data"></table></div><nav><button id="prev">Previous</button><output id="page"></output><button id="next">Next</button></nav></section>

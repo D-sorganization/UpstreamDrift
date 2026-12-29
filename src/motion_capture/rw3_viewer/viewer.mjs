@@ -4,8 +4,9 @@ const colors = ['#06786d','#ba5121','#3754b0','#a03475','#6d761b'];
 const active = id => $(id).ariaPressed === 'true';
 const toggle = id => $(id).ariaPressed = String(!active(id));
 const fmt = n => Number.isFinite(n) ? String(+n.toFixed(4)) : '—';
-let capture, bounds, cam, series, stats, frame, last, pageStart, timer, generation = 0;
+let capture, bounds, cam, series, stats, rail, frame, last, pageStart, timer, generation = 0, projectedTraces = [];
 const channels = [], xyz = ['X','Y','Z'], triadX = ['Xx','Xy','Xz'], triadY = ['Yx','Yy','Yz'];
+const TRACE_JOINTS = ['Club', 'RHand', 'LHand'];
 const hasRows = (cap = capture) => Array.isArray(cap?.rows) && cap.rows.length > 0;
 const isValidFrame = (i, cap = capture) => hasRows(cap) && Number.isInteger(i) && i >= 0 && i < cap.rows.length;
 function timeAt(i) {
@@ -49,10 +50,20 @@ function pose() {
     stroke(ctx,[-r,r].map(d=>project([cx+offset,cy+d,minZ])),'#244251');
     stroke(ctx,[-r,r].map(d=>project([cx+d,cy+offset,minZ])),'#244251');
   }
-  if ($('trail').checked) for (const item of ['Club','RHand','LHand']) {
-    const path = [];
-    for (let i=Math.max(0,frame-120);i<=frame;i++) path.push(project(vector(i,item)));
-    stroke(ctx,path,item==='Club'?'#ffc461':'#88cbdb',2);
+  projectedTraces = [];
+  if ($('trail').checked) {
+    const activeJoints = TRACE_JOINTS.filter(j => capture.itemMap?.[j]);
+    if (activeJoints.length) {
+      const traces = buildSegmentedJointTraces(capture, activeJoints, { startFrame: Math.max(0, frame - 120), endFrame: frame, scale: capture.scale });
+      for (const trace of traces) {
+        const color = trace.joint === 'Club' ? '#ffc461' : '#88cbdb';
+        for (const seg of trace.segments) {
+          const projected = seg.points.map(pt => project(pt));
+          stroke(ctx, projected, seg.hasInterpolated ? '#f59e0b' : color, 2);
+          projectedTraces.push({ ...seg, projected });
+        }
+      }
+    }
   }
   const points = new Map(capture.items.map(name=>[name,project(vector(frame,name))]));
   for (const [a,b,color] of SKELETON_PAIRS) stroke(ctx,[points.get(a),points.get(b)],color,4);
@@ -99,7 +110,13 @@ let drag;
 $('pose').onpointerdown=e=>{e.target.setPointerCapture(e.pointerId); drag=e;};
 $('pose').onlostpointercapture=()=>drag=null;
 $('pose').onpointermove=e=>{
-  if (!drag || e.pointerId!==drag.pointerId) return;
+  if (!drag || e.pointerId!==drag.pointerId) {
+    if (!drag && projectedTraces.length) {
+      const hit = hitTestProjectedTraces(projectedTraces, e.offsetX, e.offsetY);
+      showDiagnostic(hit ?? scrubberTarget(frame));
+    }
+    return;
+  }
   const dx=e.clientX-drag.clientX, dy=e.clientY-drag.clientY; drag=e;
   if (active('pan') || e.shiftKey) {
     const s=cam.dist/(1.15*Math.min(e.target.clientWidth,e.target.clientHeight));
@@ -108,6 +125,7 @@ $('pose').onpointermove=e=>{
   } else {cam.yaw+=dx/100; cam.pitch+=dy/100;}
   pose();
 };
+$('pose').onpointerleave=()=>showDiagnostic(scrubberTarget(frame));
 
 function readout(i) {
   if (!isValidFrame(i) || !series.length) {
@@ -213,20 +231,75 @@ $('stats').onclick=()=>{toggle('stats');pageStart=0;table();};
 function stop() {
   cancelAnimationFrame(timer); timer=null; $('play').textContent='Play';
 }
+function scrubberTarget(i) {
+  if (!rail || !isValidFrame(i)) return null;
+  const state = rail.frameStates[i];
+  const gap = state === FRAME_STATES.TRACKED ? null : (rail.gaps.find(g => i >= g.startFrame && i <= g.endFrame) ?? null);
+  return { kind: 'scrubber', frame: i, state, gap, affectedJoints: rail.frameAffectedJoints[i] ?? [] };
+}
+function showDiagnostic(target) {
+  $('diag').textContent = formatHoverDiagnostic(target, { sampleRate: capture?.sampleRate ?? null }).text;
+}
+function updateRailHead() {
+  const head = $('rail-head');
+  if (head && hasRows()) head.style.left = (last > 0 ? (frame / last) * 100 : 0) + '%';
+}
+function renderStatusRail() {
+  const el = $('rail');
+  if (!rail || !hasRows()) {
+    el.replaceChildren(); $('next-gap').disabled = true; $('next-gap').textContent = 'Next gap'; showDiagnostic(null); return;
+  }
+  const segs = rail.runs.map(run => {
+    const span = document.createElement('span');
+    span.className = 'rail-seg';
+    span.dataset.state = run.state; span.dataset.start = String(run.startFrame); span.dataset.end = String(run.endFrame);
+    span.style.flex = `${run.length} 0 0%`;
+    return span;
+  });
+  const head = document.createElement('span');
+  head.id = 'rail-head';
+  el.replaceChildren(...segs, head);
+  const gapCount = rail.gaps.length;
+  $('next-gap').disabled = gapCount === 0;
+  $('next-gap').textContent = gapCount ? `Next gap (${gapCount})` : 'Next gap';
+  updateRailHead();
+}
+function railFrameFromEvent(e) {
+  if (!hasRows()) return -1;
+  const target = e.target?.dataset?.start !== undefined ? e.target : null;
+  const w = $('rail').clientWidth;
+  if (w > 0 && Number.isFinite(e.clientX) && typeof $('rail').getBoundingClientRect === 'function') {
+    const rect = $('rail').getBoundingClientRect();
+    if (rect.width > 0) return Math.min(last, Math.max(0, Math.round(last * (e.clientX - rect.left) / rect.width)));
+  }
+  return target ? Number(target.dataset.start) : frame;
+}
+$('rail').onpointermove = e => {
+  const idx = railFrameFromEvent(e);
+  if (isValidFrame(idx)) showDiagnostic(scrubberTarget(idx));
+};
+$('rail').onpointerleave = () => showDiagnostic(scrubberTarget(frame));
+$('rail').onclick = e => { const idx = railFrameFromEvent(e); if (isValidFrame(idx)) seek(idx); };
+$('next-gap').onclick = () => {
+  if (!rail || !hasRows()) return;
+  const target = findNextGapFrame(rail, Math.max(0, frame));
+  if (target >= 0) seek(target);
+};
 function setPlaybackEnabled(enabled) {
   $('frame').disabled=$('jump').disabled=$('play').disabled=!enabled;
+  if (!enabled) $('next-gap').disabled = true;
 }
 function renderEmptyState(message='Capture contains no frames (0 rows).') {
-  frame=-1; last=-1; pageStart=0; setPlaybackEnabled(false);
+  frame=-1; last=-1; pageStart=0; rail=null; projectedTraces=[]; setPlaybackEnabled(false);
   $('frame').max=$('jump').max='0'; $('frame').value=$('jump').value='0';
   $('time').textContent='No frames'; $('error').textContent=message;
-  pose(); plot(); table();
+  renderStatusRail(); pose(); plot(); table();
 }
 function show(i) {
   if (!hasRows()) { renderEmptyState($('error').textContent||'Capture contains no frames (0 rows).'); return; }
   if (!isValidFrame(i)) return;
   frame=i; $('frame').value=$('jump').value=i;
-  $('time').textContent=timeAt(i)+' / '+timeAt(last); pose(); plot();
+  $('time').textContent=timeAt(i)+' / '+timeAt(last); updateRailHead(); showDiagnostic(scrubberTarget(i)); pose(); plot();
 }
 function seek(i) {
   stop();
@@ -249,7 +322,7 @@ $('play').onclick=()=>{
 function load(text,source) {
   stop();
   const data=parseRW3(text), report=computeIntegrity(data);
-  capture=data; stats=computeChannelStats(data);
+  capture=data; stats=computeChannelStats(data); rail=classifyCaptureStatusRail(data);
   // Express positions in centimetres for the core camera's near plane.
   data.scale=(data.unitScaleMeters??0.01)*100;
   const stride=Math.max(1,Math.floor(data.rows.length/60));
@@ -272,7 +345,7 @@ function load(text,source) {
   if (!hasRows(data)) {
     $('channels').replaceChildren(); preset(0); renderEmptyState('Capture contains no frames (0 rows).'); return;
   }
-  $('error').textContent=''; setPlaybackEnabled(true); $('frame').max=$('jump').max=last;
+  $('error').textContent=''; setPlaybackEnabled(true); $('frame').max=$('jump').max=last; renderStatusRail();
   const speed=channels.findIndex(s=>s.label==='Club speed (m/s)');
   $('channel').selectedIndex=Math.max(0,speed);
   selectSeries($('channel').selectedIndex);

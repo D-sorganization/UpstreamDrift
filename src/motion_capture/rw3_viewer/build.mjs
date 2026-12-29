@@ -70,7 +70,7 @@ export function readSourceUtf8(sourceDir, fileName) {
 
 export function buildViewerHtml({ sourceDir = path.dirname(fileURLToPath(import.meta.url)), outputPath = 'rw3_viewer.html', baseDir = process.cwd() } = {}) {
   const safeOut = resolveSafeOutputPath(outputPath, baseDir);
-  const script = `${readSourceUtf8(sourceDir, 'core.mjs')}\n${readSourceUtf8(sourceDir, 'viewer.mjs')}`;
+  const script = ['core.mjs', 'traces_rail.mjs', 'viewer.mjs'].map((name) => readSourceUtf8(sourceDir, name)).join('\n');
   if (/<\/script/i.test(script)) throw new Error('Unsafe inline script boundary');
   const template = readSourceUtf8(sourceDir, 'viewer.html');
   if (!template.includes(BUNDLE_MARKER)) throw new Error(`RW3 viewer template 'viewer.html' in '${sourceDir}' is missing '${BUNDLE_MARKER}'.`);

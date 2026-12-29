@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 import * as core from '../../../src/motion_capture/rw3_viewer/core.mjs';
+import * as tracesRail from '../../../src/motion_capture/rw3_viewer/traces_rail.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const VIEWER_DIR = path.join(REPO_ROOT, 'src', 'motion_capture', 'rw3_viewer');
@@ -21,7 +22,7 @@ function makeEl(tag = 'div') {
   const el = {
     tagName: tag.toUpperCase(), textContent: '', value: '', min: '0', max: '0', checked: false,
     disabled: false, ariaPressed: 'false', selectedIndex: 0, clientWidth: 640, clientHeight: 320,
-    width: 640, height: 320, children: [], rows: [], style: { setProperty: noop }, texts,
+    width: 640, height: 320, children: [], rows: [], dataset: {}, style: { setProperty: noop }, texts,
     classList: { toggle: noop }, getContext: () => ctx, setPointerCapture: noop,
     replaceChildren(...kids) { el.children = kids; el.rows = []; },
     append(...kids) { el.children.push(...kids); },
@@ -45,7 +46,7 @@ function mountViewer() {
   };
   let activeParse = core.parseRW3;
   const sandbox = {
-    ...core, parseRW3: (...args) => activeParse(...args),
+    ...core, ...tracesRail, parseRW3: (...args) => activeParse(...args),
     document: { getElementById: $, createElement: makeEl }, window: {},
     Option: class { constructor(text, value = text) { this.text = text; this.value = value; } },
     devicePixelRatio: 1, performance: { now: () => 0 }, requestAnimationFrame: () => 1,
@@ -123,7 +124,7 @@ test('P1: build.mjs emits context-rich errors for missing and non-UTF8 source fi
   try {
     const copyFixture = (dir) => {
       fs.mkdirSync(dir, { recursive: true });
-      for (const name of ['build.mjs', 'core.mjs', 'viewer.mjs', 'viewer.html']) {
+      for (const name of ['build.mjs', 'core.mjs', 'traces_rail.mjs', 'viewer.mjs', 'viewer.html']) {
         fs.copyFileSync(path.join(VIEWER_DIR, name), path.join(dir, name));
       }
     };
