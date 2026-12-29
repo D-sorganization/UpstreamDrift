@@ -10,7 +10,6 @@ from src.shared.python.biomechanics.frames import (
     ISP_FRAME,
     ClubKinematics,
     ClubWrench,
-    build_isp_frame,
     compute_reference_frames,
 )
 
@@ -108,7 +107,7 @@ def _project(manifest: SwingReportManifest, samples: dict) -> dict[str, Any]:
         ClubWrench(force, torque, point),
         fsp_mask=mask,
     )
-    normals = build_isp_frame(vel, acc).rotations[mask, :, 2]
+    normals = dto.isp_normal_world[mask]
     plots = [
         dto.series(frame, quantity)[mask]
         for frame in (ISP_FRAME, CLUB_FRAME)

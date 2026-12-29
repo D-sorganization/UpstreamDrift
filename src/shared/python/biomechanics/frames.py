@@ -186,6 +186,7 @@ class ReferenceFrameDTO:
 
     times_s: Arr
     isp_valid: NDArray[np.bool_]
+    isp_normal_world: Arr  # oriented v × a unit axis, NaN at singular samples
     origin_m: Arr
     origin_torque_world_nm: Arr
     clubhead_world_m: Arr
@@ -320,6 +321,7 @@ def compute_reference_frames(
     return ReferenceFrameDTO(
         times_s=_frozen(times),
         isp_valid=frames[0].valid,
+        isp_normal_world=frames[0].rotations[:, :, 2],
         origin_m=_frozen(s["grip_hub_m"]),
         origin_torque_world_nm=_frozen(s["torque_nm"]),
         clubhead_world_m=_frozen(s["clubhead_m"]),
