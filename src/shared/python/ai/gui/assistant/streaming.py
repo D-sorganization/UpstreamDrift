@@ -7,68 +7,20 @@
 
 Provides StreamWorker, a QThread subclass that streams chunks from the
 selected AI adapter and emits chunk_received / finished / error signals.
+The worker delegates to UD's ``PanelStreamWorker`` so streamed provider
+tool calls (populated ``tool_calls`` and fragmented ``tool_call_delta``
+dicts) are assembled and executed through the supplied ``tool_executor``
+instead of being dropped (#17529). Without an executor it keeps the
+legacy single-pass behaviour.
 """
 
 from __future__ import annotations
 
-from src.shared.python.ai.gui.assistant._guards import require_not_none
-
-from typing import TYPE_CHECKING, Any
-
-from PyQt6.QtCore import QThread, pyqtSignal
-
-from src.shared.python.logging_pkg.logging_config import get_logger
-from src.shared.python.ai.exceptions import AIError
-
-if TYPE_CHECKING:
-    from src.shared.python.ai.adapters.base import BaseAgentAdapter
-
-from src.shared.python.ai.types import ConversationContext
-
-logger = get_logger(__name__)
+from src.shared.python.ai.gui._panel_stream import PanelStreamWorker
 
 
-class StreamWorker(QThread):
-    """Worker thread for streaming AI responses."""
+class StreamWorker(PanelStreamWorker):
+    """Panel stream worker exposed under the streaming module path."""
 
-    chunk_received = pyqtSignal(str)  # Emits content chunk
-    finished = pyqtSignal()  # Emits when complete
-    error = pyqtSignal(str)  # Emits error message
 
-    def __init__(
-        self,
-        adapter: BaseAgentAdapter,
-        message: str,
-        context: ConversationContext,
-        tools: list[Any],
-    ) -> None:
-        """Initialize stream worker.
-
-        Args:
-            adapter: AI adapter to use.
-            message: User message.
-            context: Conversation context.
-            tools: Available tools.
-        """
-        require_not_none(adapter, "adapter")
-        super().__init__()
-        self._adapter = adapter
-        self._message = message
-        self._context = context
-        self._tools = tools
-
-    def run(self) -> None:
-        """Execute streaming in background thread."""
-        try:
-            for chunk in self._adapter.stream_response(
-                self._message,
-                self._context,
-                self._tools,
-            ):
-                if chunk.content:
-                    self.chunk_received.emit(chunk.content)
-        except (RuntimeError, ValueError, OSError, AIError) as e:
-            logger.exception("Streaming error")
-            self.error.emit(str(e))
-        finally:
-            self.finished.emit()
+__all__ = ["StreamWorker"]

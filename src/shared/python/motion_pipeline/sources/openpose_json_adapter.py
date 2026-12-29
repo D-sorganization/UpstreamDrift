@@ -23,6 +23,7 @@ from src.shared.python.motion_pipeline.contracts import (
     KeypointFrame,
     KeypointSequence,
 )
+from src.shared.python.motion_pipeline.sources._detector_json import flat_keypoints
 from src.shared.python.motion_pipeline.sources.base import (
     MocapSourceAdapter,
     SourceMetadata,
@@ -43,6 +44,7 @@ class OpenPoseJSONAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Identify OpenPose JSON by name or payload structure."""
         p = Path(path)
         if p.suffix.lower() != ".json":
             return False
@@ -69,6 +71,7 @@ class OpenPoseJSONAdapter(MocapSourceAdapter):
         raise ValueError("OpenPose JSON must be an object or list of objects")
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Report the schema, units, frame rate and count of single or concatenated frames."""
         p = Path(path)
         data = json.loads(p.read_text(encoding="utf-8"))
         frames = self._frames_from_payload(data)
@@ -86,6 +89,7 @@ class OpenPoseJSONAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> KeypointSequence:
+        """Load the selected person in each frame and validate raw point values."""
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(f"OpenPose JSON not found: {p}")
@@ -113,13 +117,7 @@ class OpenPoseJSONAdapter(MocapSourceAdapter):
             flat = person.get("pose_keypoints_2d") or person.get("pose_keypoints")
             if not flat:
                 continue
-            keypoints: list[Keypoint] = []
-            for i in range(0, len(flat), 3):
-                triplet = flat[i : i + 3]
-                if len(triplet) < 3:
-                    continue
-                x, y, c = float(triplet[0]), float(triplet[1]), float(triplet[2])
-                keypoints.append(Keypoint(x=x, y=y, confidence=max(0.0, min(1.0, c))))
+            keypoints = flat_keypoints(flat)
             if keypoints:
                 kp_frames.append(
                     KeypointFrame(

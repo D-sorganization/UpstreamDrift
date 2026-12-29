@@ -129,12 +129,20 @@ static-neutral baseline (50 mm, π/2 rad) with
 - **Evidence Level**: OpenCap kinematics are model-conditioned estimates
   (learned augmenter plus IK), not observed 3-D markers (ADR-0053).
 
+### Detector JSON Values
+
+AlphaPose, HRNet, OpenPose and MediaPipe require finite JSON numbers for point
+coordinates and confidence. Scores range from 0 through 1. Zero preserves the
+point's position in the detector sequence and marks it as undetected.
+Booleans, numeric strings, non-finite numbers and out-of-range scores cause
+the upload to fail with HTTP 400.
+
+HRNet pairs and MediaPipe landmarks may omit confidence, which defaults to 1.
+For MediaPipe objects the reader uses `visibility`, then `presence` if
+`visibility` is absent. An explicit null score is invalid.
+
 ### OpenPose
 
-- **Confidence Semantics**:
-  - `0`: Not detected
-  - `1`: Low confidence (occluded)
-  - `2`: High confidence
 - **Keypoint Order**: COCO (18 keypoints) or Body25 (25 keypoints)
 - **2D Only**: Requires lifting to 3D via triangulation or learned methods
 - **Example**:

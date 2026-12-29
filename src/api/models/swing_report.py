@@ -227,3 +227,20 @@ class SwingComparisonReport(BaseModel):
     sequence_order: SwingComparisonOrder | None
     curves: SwingComparisonCurves | None
     notes: list[str]
+
+
+class SwingPortfolioRequest(BaseModel):
+    """A portfolio with every report embedded; file names are refused (#17826)."""
+
+    document: dict[str, Any] = Field(..., description="Portfolio document")
+
+
+class SwingPortfolioPage(BaseModel):
+    """Everything one portfolio page shows."""
+
+    kind: Literal["portfolio_page"]
+    schema_version: str
+    title: str
+    reports: list[dict[str, Any]]
+    comparisons: list[dict[str, Any]]
+    wrist_labels: dict[str, dict[str, str]]

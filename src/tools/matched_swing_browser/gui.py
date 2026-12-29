@@ -505,6 +505,8 @@ class MatchedSwingBrowserWidget(QWidget):
     def _populate_table(self, rows: list[LedgerRow]) -> None:
         """Render rows into QTableWidget."""
         self._table.blockSignals(True)
+        # Without this, reselecting row 0 emits no change and the details go stale.
+        self._table.clearSelection()
         self._table.setRowCount(len(rows))
 
         for idx, row in enumerate(rows):
