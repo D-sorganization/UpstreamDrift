@@ -8,6 +8,7 @@ export function createTraceView(THREE, track, color) {
   const line = new THREE.LineBasicMaterial({ color }), dot = new THREE.PointsMaterial({ color, size: 5, sizeAttenuation: false });
   for (const { start, end } of track.segments) {
     const geometry = new THREE.BufferGeometry().setAttribute('position', position);
+    geometry.setDrawRange(start, end - start + 1);
     const child = start === end ? new THREE.Points(geometry, dot) : new THREE.Line(geometry, line);
     // The shared buffer holds unmeasured frames, so its bounding sphere means nothing.
     child.frustumCulled = false;

@@ -31,7 +31,7 @@ export function buildTrack(parsed, item) {
   const map = parsed.itemMap[item];
   if (!map || !['X', 'Y', 'Z'].every((axis) => axis in map)) throw new Error(`Item '${item}' lacks X, Y, Z channels.`);
   const scale = parsed.unitScaleMeters;
-  if (!Number.isFinite(scale)) throw new Error(`Unrecognized or missing units '${parsed.units}'; cannot place '${item}' in metres.`);
+  if (!(Number.isFinite(scale) && scale > 0)) throw new Error(`Unrecognized or missing units '${parsed.units}'; cannot place '${item}' in metres.`);
   const n = parsed.rows.length, positions = new Float32Array(3 * n), valid = new Uint8Array(n), status = new Uint8Array(n);
   parsed.rows.forEach((row, f) => {
     const x = row[map.X], y = row[map.Y], z = row[map.Z];
@@ -100,6 +100,7 @@ export function describeFrame(track, frame, sampleRate) {
 /** Nearest measured sample on screen. `project(x, y, z, out)` writes pixels and returns visibility. */
 export function pickSample(tracks, project, { x, y, radius, from, to }) {
   const pixel = { x: 0, y: 0 };
+  if (!(radius >= 0)) throw new RangeError('The pick radius must not be negative.');
   let best = null, nearest = radius * radius;
   for (const track of tracks) {
     for (let f = Math.max(0, from); f <= Math.min(to, track.frames - 1); f++) {
