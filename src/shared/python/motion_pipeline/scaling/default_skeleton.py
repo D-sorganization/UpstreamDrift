@@ -14,7 +14,7 @@ from ..contracts import (
     MarkerTrajectory,
     SkeletonRig,
 )
-from .body_models import BODY_MODELS, PELVIS, build_body_model
+from .body_models import BODY_MODELS, PELVIS, BodyModel, build_body_model
 
 _DEFAULT_ROOT_NAME = "root"
 _FALLBACK_ROOT_NAME = "_pipeline_root"
@@ -102,6 +102,25 @@ def keypoints_to_marker_trajectory(
     )
 
 
+def _has_positive_bone_lengths(rig: SkeletonRig, model: BodyModel) -> bool:
+    """Require strictly positive, finite bone lengths for anatomical segments."""
+    has_bone = False
+    for name, joint in rig.joints.items():
+        if joint.parent is None:
+            continue
+        if name == "mid_hip" and joint.parent == PELVIS:
+            continue
+        if name in model.centres and model.centres[name] == model.centres.get(
+            joint.parent
+        ):
+            continue
+        length = math.hypot(*joint.tpose_offset)
+        if not math.isfinite(length) or length <= 0.0:
+            return False
+        has_bone = True
+    return has_bone
+
+
 def _articulated_rig(
     trajectory: MarkerTrajectory, observed: set[str]
 ) -> SkeletonRig | None:
@@ -112,6 +131,7 @@ def _articulated_rig(
             schema = metadata[key]
             if not isinstance(schema, str) or not schema.strip():
                 raise ValueError(f"Invalid marker schema in {key}")
+            schema = schema.strip()
             break
     else:
         schema = "plug-in-gait"
@@ -138,6 +158,8 @@ def _articulated_rig(
             continue
         reference = trajectory.model_copy(update={"frames": [frame]})
         rig = build_body_model(reference, schema)
+        if not _has_positive_bone_lengths(rig, model):
+            continue
         rig.metadata.update(
             reference_frame=index,
             unmodelled_markers=sorted(observed.difference(model.parents)),

@@ -57,6 +57,35 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _Vec3 = tuple[float, float, float]
+_SO3_ATOL = 1e-6
+
+
+def _validate_so3_frame(rotation: np.ndarray, joint_name: str) -> None:
+    """Enforce the SO(3) postcondition: finite, orthonormal, det == +1."""
+    if rotation.shape != (3, 3) or not np.all(np.isfinite(rotation)):
+        raise RuntimeError(
+            f"Joint {joint_name!r} rotation is not a finite 3x3 SO(3) matrix"
+        )
+    if not np.allclose(rotation.T @ rotation, np.eye(3), atol=_SO3_ATOL):
+        raise RuntimeError(
+            f"Joint {joint_name!r} rotation is not orthonormal (SO(3) violated)"
+        )
+    if not np.isclose(np.linalg.det(rotation), 1.0, atol=_SO3_ATOL):
+        raise RuntimeError(
+            f"Joint {joint_name!r} rotation has det != +1 (SO(3) violated)"
+        )
+
+
+@dataclass(frozen=True)
+class _FrameSolveDiagnostics:
+    """Per-frame convergence and monotonic-descent postcondition summary."""
+
+    converged: bool
+    iterations: int
+    initial_cost: float
+    final_cost: float
+    monotonic_descent: bool
+
 
 _AXIS_UNIT: dict[str, np.ndarray] = {
     "X": np.array([1.0, 0.0, 0.0]),
@@ -203,31 +232,12 @@ def _get_rig_topology(rig: SkeletonRig) -> _RigTopology:
     return topo
 
 
-def _forward_kinematics_full(
+def _compute_fk(
     rig: SkeletonRig,
     q: Sequence[float] | np.ndarray,
     topo: _RigTopology,
-) -> tuple[np.ndarray, dict[str, int], list[np.ndarray]]:
-    """Single forward-kinematics pass used by the IK hot path.
-
-    Unlike :func:`forward_kinematics` (the public, dict-returning API) this
-    returns plain NumPy arrays so callers (the LM residual and Jacobian) do
-    not pay for a dict-of-Python-float-tuples round trip on every call, and
-    it also returns the world-frame rotation axis of every DOF so the
-    analytic Jacobian can be built from this one pass instead of
-    ``2 * n_dof`` extra forward-kinematics evaluations.
-
-    Returns:
-        positions: ``(n_joints, 3)`` world positions, row order matches
-            ``topo.order``.
-        name_to_row: joint name -> row index into ``positions``.
-        dof_axis_world: length ``len(topo.layout)`` list of ``(3,)``
-            world-frame unit rotation axes, aligned with ``topo.layout``
-            (and therefore with ``q``).
-
-    Raises:
-        ValueError: If ``len(q)`` does not match the rig DOF count.
-    """
+) -> tuple[np.ndarray, dict[str, int], list[np.ndarray], dict[str, np.ndarray]]:
+    """Compute world positions, DOF world axes, and composed world rotation frames."""
     layout = topo.layout
     if len(q) != len(layout):
         raise ValueError(f"q has {len(q)} entries, expected {len(layout)} DOFs for rig")
@@ -264,7 +274,47 @@ def _forward_kinematics_full(
 
         world_rot[jname] = parent_rot @ local_partial
 
+    return positions, name_to_row, dof_axis_world, world_rot
+
+
+def _forward_kinematics_full(
+    rig: SkeletonRig,
+    q: Sequence[float] | np.ndarray,
+    topo: _RigTopology,
+) -> tuple[np.ndarray, dict[str, int], list[np.ndarray]]:
+    """Single forward-kinematics pass used by the IK hot path.
+
+    Unlike :func:`forward_kinematics` (the public, dict-returning API) this
+    returns plain NumPy arrays so callers (the LM residual and Jacobian) do
+    not pay for a dict-of-Python-float-tuples round trip on every call, and
+    it also returns the world-frame rotation axis of every DOF so the
+    analytic Jacobian can be built from this one pass instead of
+    ``2 * n_dof`` extra forward-kinematics evaluations.
+
+    Returns:
+        positions: ``(n_joints, 3)`` world positions, row order matches
+            ``topo.order``.
+        name_to_row: joint name -> row index into ``positions``.
+        dof_axis_world: length ``len(topo.layout)`` list of ``(3,)``
+            world-frame unit rotation axes, aligned with ``topo.layout``
+            (and therefore with ``q``).
+
+    Raises:
+        ValueError: If ``len(q)`` does not match the rig DOF count.
+    """
+    positions, name_to_row, dof_axis_world, _ = _compute_fk(rig, q, topo)
     return positions, name_to_row, dof_axis_world
+
+
+def forward_kinematics_frames(
+    rig: SkeletonRig, q: Sequence[float] | np.ndarray
+) -> dict[str, np.ndarray]:
+    """Compute validated SO(3) world rotation matrices for every joint."""
+    topo = _get_rig_topology(rig)
+    _, _, _, world_rot = _compute_fk(rig, q, topo)
+    for jname, rot in world_rot.items():
+        _validate_so3_frame(rot, jname)
+    return world_rot
 
 
 def forward_kinematics(rig: SkeletonRig, q: list[float]) -> dict[str, _Vec3]:
@@ -354,9 +404,10 @@ class GeometricIKSolver(BaseIKSolver):
         config = config or self.config
 
         frames: list[JointStateFrame] = []
+        diagnostics: list[_FrameSolveDiagnostics] = []
         warm_start: list[float] | None = None
         for frame in markers.frames:
-            q = self.solve_frame(
+            q, diag = self._solve_frame_with_diagnostics(
                 _visible_positions(frame),
                 rig,
                 weights,
@@ -364,6 +415,7 @@ class GeometricIKSolver(BaseIKSolver):
                 config=config,
             )
             warm_start = q
+            diagnostics.append(diag)
             frames.append(
                 JointStateFrame(
                     timestamp=frame.timestamp,
@@ -383,6 +435,18 @@ class GeometricIKSolver(BaseIKSolver):
                 "config": {
                     "max_iterations": config.max_iterations,
                     "tolerance": config.tolerance,
+                },
+                "convergence": {
+                    "converged_frames": sum(1 for d in diagnostics if d.converged),
+                    "total_frames": len(diagnostics),
+                    "all_converged": all(d.converged for d in diagnostics),
+                    "max_iterations_used": max(
+                        (d.iterations for d in diagnostics), default=0
+                    ),
+                    "max_final_cost": max(
+                        (d.final_cost for d in diagnostics), default=0.0
+                    ),
+                    "monotonic_descent": all(d.monotonic_descent for d in diagnostics),
                 },
             },
         )
@@ -413,9 +477,27 @@ class GeometricIKSolver(BaseIKSolver):
 
         Raises:
             ValueError: If no marker maps to a joint in the rig (DbC: there
-                must be at least one usable target).
+                must be at least one usable target), or if inputs are non-finite.
         """
+        result, _ = self._solve_frame_with_diagnostics(
+            markers, rig, weights, initial_q=initial_q, config=config
+        )
+        return result
+
+    def _solve_frame_with_diagnostics(
+        self,
+        markers: dict[str, tuple[float, float, float]],
+        rig: SkeletonRig,
+        weights: MarkerWeights | None = None,
+        initial_q: list[float] | None = None,
+        config: IKConfig | None = None,
+    ) -> tuple[list[float], _FrameSolveDiagnostics]:
+        """Solve one frame and verify finite, SO(3), and monotonic-descent postconditions."""
         config = config or self.config
+        if config.max_iterations < 0:
+            raise ValueError(
+                f"max_iterations must be >= 0, got {config.max_iterations}"
+            )
         targets = self._match_targets(markers, rig)
         if not targets:
             raise ValueError(
@@ -427,18 +509,31 @@ class GeometricIKSolver(BaseIKSolver):
         n_dof = len(layout)
         joint_names = [name for name, _ in targets]
         target_vec = np.concatenate([np.asarray(p, dtype=float) for _, p in targets])
+        if not np.all(np.isfinite(target_vec)):
+            raise ValueError("Marker target coordinates must be finite")
         weight_vec = self._weight_vector(joint_names, weights)
 
-        q = (
-            np.zeros(n_dof)
-            if initial_q is None
-            else np.asarray(initial_q, dtype=float).copy()
-        )
+        q: np.ndarray
+        if initial_q is None:
+            q = np.zeros(n_dof)
+        else:
+            if len(initial_q) != n_dof:
+                raise ValueError(
+                    f"initial_q has {len(initial_q)} entries, expected {n_dof}"
+                )
+            q = np.asarray(initial_q, dtype=float).copy()
+            if not np.all(np.isfinite(q)):
+                raise ValueError("initial_q values must be finite")
         q = self._clamp_array(q, rig, layout)
 
         lam = 1e-2  # Levenberg-Marquardt damping
         prev_cost = np.inf
-        for _ in range(config.max_iterations):
+        initial_cost: float | None = None
+        final_cost: float | None = None
+        iterations_used = 0
+        converged = False
+        for iteration in range(1, config.max_iterations + 1):
+            iterations_used = iteration
             positions, name_to_row, dof_axis_world = _forward_kinematics_full(
                 rig, q, topo
             )
@@ -446,7 +541,11 @@ class GeometricIKSolver(BaseIKSolver):
                 positions, name_to_row, joint_names, target_vec, weight_vec
             )
             cost = float(residual @ residual)
+            if initial_cost is None:
+                initial_cost = cost
+            final_cost = cost
             if cost < config.tolerance:
+                converged = True
                 break
 
             jac = self._analytic_jacobian(
@@ -470,8 +569,13 @@ class GeometricIKSolver(BaseIKSolver):
             new_cost = float(new_residual @ new_residual)
             if new_cost < cost:
                 q = q_new
+                final_cost = new_cost
                 lam = max(lam * 0.5, 1e-9)
-                if abs(prev_cost - new_cost) < config.tolerance:
+                if (
+                    new_cost < config.tolerance
+                    or abs(prev_cost - new_cost) < config.tolerance
+                ):
+                    converged = True
                     break
                 prev_cost = new_cost
             else:
@@ -480,7 +584,32 @@ class GeometricIKSolver(BaseIKSolver):
         result = q.tolist()
         if not self._validate_result(result, rig):
             raise RuntimeError("Geometric IK produced an invalid (non-finite) pose")
-        return result
+
+        final_positions, final_name_to_row, _, world_rot = _compute_fk(rig, q, topo)
+        for jname, rot in world_rot.items():
+            _validate_so3_frame(rot, jname)
+
+        if initial_cost is None or final_cost is None:
+            residual0 = self._residual_from_positions(
+                final_positions, final_name_to_row, joint_names, target_vec, weight_vec
+            )
+            initial_cost = float(residual0 @ residual0)
+            final_cost = initial_cost
+            converged = final_cost < config.tolerance
+
+        if not (np.isfinite(initial_cost) and np.isfinite(final_cost)):
+            raise RuntimeError("Geometric IK produced a non-finite residual cost")
+        monotonic_descent = final_cost <= initial_cost + 1e-12
+        if not monotonic_descent:
+            raise RuntimeError("Geometric IK violated monotonic cost postcondition")
+
+        return result, _FrameSolveDiagnostics(
+            converged=converged,
+            iterations=iterations_used,
+            initial_cost=initial_cost,
+            final_cost=final_cost,
+            monotonic_descent=monotonic_descent,
+        )
 
     # ------------------------------------------------------------------
     # Helpers

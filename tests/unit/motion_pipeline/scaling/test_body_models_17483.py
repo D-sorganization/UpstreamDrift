@@ -21,9 +21,8 @@ from src.shared.python.motion_pipeline.contracts import (
 from src.shared.python.motion_pipeline.ik.base import IKConfig
 from src.shared.python.motion_pipeline.ik.geometric_backend import (
     GeometricIKSolver,
-    _axis_rotation,
-    _dof_layout,
     forward_kinematics,
+    forward_kinematics_frames,
     marker_fit_error,
 )
 
@@ -518,6 +517,34 @@ def test_malformed_schema_cannot_select_a_fallback(value: object) -> None:
         build_default_skeleton(markers)
 
 
+def test_degenerate_zero_length_reference_frame_is_skipped() -> None:
+    """A reference frame with zero-length anatomical bones must be skipped."""
+    markers = _swing(_COCO_POSE, frames=3)
+    markers.metadata["source_schema"] = "COCO_17"
+    shoulder = markers.frames[0].markers["left_shoulder"]
+    markers.frames[0].markers["left_elbow"] = Marker(
+        name="left_elbow", x=shoulder.x, y=shoulder.y, z=shoulder.z
+    )
+    rig = build_default_skeleton(markers)
+    assert rig.metadata["body_model_schema"] == "coco_17"
+    assert rig.metadata["reference_frame"] == 1
+    assert np.linalg.norm(rig.joints["left_elbow"].tpose_offset) > 0.0
+
+
+def test_all_degenerate_zero_length_frames_fall_back_to_generic_rig() -> None:
+    """If no frame has strictly positive anatomical bone lengths, keep generic rig."""
+    markers = _swing(_COCO_POSE, frames=2)
+    markers.metadata["source_schema"] = "COCO_17"
+    for frame in markers.frames:
+        shoulder = frame.markers["left_shoulder"]
+        frame.markers["left_elbow"] = Marker(
+            name="left_elbow", x=shoulder.x, y=shoulder.y, z=shoulder.z
+        )
+    rig = build_default_skeleton(markers)
+    assert "body_model_schema" not in rig.metadata
+    assert rig.root_joint == "root"
+
+
 def test_articulated_fit_preserves_rigid_segments() -> None:
     markers = _swing(_COCO_POSE, frames=9)
     markers.metadata["source_schema"] = "COCO_17"
@@ -526,14 +553,21 @@ def test_articulated_fit_preserves_rigid_segments() -> None:
     step = GeometricIKSolver(IKConfig(max_iterations=1)).solve(markers, rig)
     error = marker_fit_error(markers, solved)["ik_marker_rmse"]
     assert error < marker_fit_error(markers, step)["ik_marker_rmse"]
+    assert solved.metadata["convergence"]["all_converged"] is True
+    assert solved.metadata["convergence"]["monotonic_descent"] is True
+    assert step.metadata["convergence"]["monotonic_descent"] is True
     for state in solved.frames:
         xyz = forward_kinematics(rig, state.q)
+        frames = forward_kinematics_frames(rig, state.q)
         for name, joint in rig.joints.items():
+            rot = frames[name]
+            assert np.all(np.isfinite(rot))
+            assert np.allclose(rot.T @ rot, np.eye(3), atol=1e-6)
+            assert np.linalg.det(rot) == pytest.approx(1.0, abs=1e-6)
             if joint.parent:
+                bone_len = float(np.linalg.norm(joint.tpose_offset))
+                if name != "_thorax":
+                    assert bone_len > 0.0, f"{name} must have positive bone length"
                 assert math.dist(xyz[name], xyz[joint.parent]) == pytest.approx(
-                    np.linalg.norm(joint.tpose_offset)
+                    bone_len
                 )
-        for (_, axis), angle in zip(_dof_layout(rig), state.q, strict=True):
-            rotation = _axis_rotation(axis, angle)
-            assert np.allclose(rotation.T @ rotation, np.eye(3))
-            assert np.linalg.det(rotation) == pytest.approx(1)
