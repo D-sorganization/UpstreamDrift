@@ -39,6 +39,7 @@ from .pose_contracts import (
     NeutralFrame,
     RotationMatrix as RotationMatrix,
     SensorFrame as SensorFrame,
+    check_confidence,
     check_rotation,
     reject_boolean,
 )
@@ -175,12 +176,6 @@ class Calibration(BaseModel):
 # =============================================================================
 
 
-def _coordinate(value: object) -> object:
-    if isinstance(value, (bool, np.bool_)):
-        raise ValueError("Boolean coordinate")
-    return value
-
-
 class Keypoint(BaseModel):
     """Single keypoint with optional confidence."""
 
@@ -194,21 +189,8 @@ class Keypoint(BaseModel):
     )
     name: str | None = Field(default=None, description="Keypoint name (e.g., 'nose')")
 
-    @field_validator("confidence", mode="before")
-    @classmethod
-    def check_confidence(cls, value: object) -> float:
-        """Reject boolean and out-of-range scores before coercion and after mutation."""
-        if isinstance(value, (bool, np.bool_)) or not isinstance(
-            value, (int, float, np.integer, np.floating)
-        ):
-            raise ValueError("confidence must be numeric")
-        if not value >= 0:
-            raise ValueError("confidence must be greater than or equal to 0")
-        if not value <= 1:
-            raise ValueError("confidence must be less than or equal to 1")
-        return float(value)
-
-    _numeric = field_validator("x", "y", "z", mode="before")(_coordinate)
+    _score = field_validator("confidence", mode="before")(check_confidence)
+    _numeric = field_validator("x", "y", "z", mode="before")(reject_boolean)
 
     @field_validator("x", "y", "z")
     @classmethod
@@ -319,7 +301,7 @@ class Marker(BaseModel):
     )
     occluded: bool = Field(default=False, description="Marker is occluded")
 
-    _numeric = field_validator("x", "y", "z", mode="before")(_coordinate)
+    _numeric = field_validator("x", "y", "z", mode="before")(reject_boolean)
 
     @field_validator("x", "y", "z", "residual")
     @classmethod

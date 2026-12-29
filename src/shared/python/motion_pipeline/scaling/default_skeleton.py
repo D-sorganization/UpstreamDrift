@@ -7,13 +7,13 @@ import math
 from ..contracts import (
     JointDef,
     JointLimit,
-    Keypoint,
     KeypointSequence,
     Marker,
     MarkerFrame,
     MarkerTrajectory,
     SkeletonRig,
 )
+from ..pose_contracts import check_confidence
 from .body_models import BODY_MODELS, PELVIS, BodyModel, build_body_model
 
 _DEFAULT_ROOT_NAME = "root"
@@ -67,7 +67,7 @@ def keypoints_to_marker_trajectory(
         used: set[str] = set()
         markers: dict[str, Marker] = {}
         for idx, kp in enumerate(frame.keypoints):
-            if Keypoint.check_confidence(kp.confidence) == 0:
+            if check_confidence(kp.confidence) == 0:
                 continue  # not detected; the source adapters omit these too
             base = kp.name or names.get(idx) or f"{frame.schema_name.lower()}_{idx}"
             label = f"{base}_{idx}" if base in used else base
