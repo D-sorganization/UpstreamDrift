@@ -4,6 +4,11 @@ How far before and after a marked sample did consecutive recorded samples stay a
 above a fraction of that sample's own reading? A rolling mean answers a different
 question, and the highest sample alone cannot show how narrow a peak was.
 
+This module is the Python counterpart to the shipped browser **Event Bands** model
+(``ui/src/components/analysis/traceReview/bands/model.ts``, merged in #17746 for
+#17745), sharing its default fractions, default interval limit, and inclusive
+floating-point boundary tolerances.
+
 A band is ``fraction * marked reading`` for a fraction in (0, 1], so measuring each
 recording separately puts both on one shared scale at any amplitude or sample rate. The
 marked reading is never assumed to be the peak, so taller neighbours stay inside. Spans
@@ -15,17 +20,24 @@ from __future__ import annotations
 
 import math
 import numbers
+import sys
 from dataclasses import dataclass
 from typing import Any, Sequence
 
 from src.shared.python.contracts import ensure, require
 
-# Band detail levels; NARROW is a subset for narrow displays. Defaults bound the
-# search: the +/- window from the marked sample and the widest accepted stamp gap.
-STANDARD_FRACTIONS: tuple[float, ...] = (0.25, 0.50, 0.75, 0.90)
+# Band detail levels; STANDARD_FRACTIONS and MAX_SAMPLE_INTERVAL_S match the shipped
+# browser Event Bands panel (EventBands.tsx / bands/model.ts). NARROW is a subset for
+# narrow displays. Defaults bound the +/- window and widest accepted stamp gap.
+STANDARD_FRACTIONS: tuple[float, ...] = (0.50, 0.75, 0.90, 0.95)
 NARROW_FRACTIONS: tuple[float, ...] = (0.50, 0.90)
 MAX_SPAN_S = 0.25
-MAX_SAMPLE_INTERVAL_S = 0.05
+MAX_SAMPLE_INTERVAL_S = 0.01
+
+# Match bands/model.ts inclusive floating-point tolerances (1e-9 ms == 1e-12 s for
+# subtracted timestamps, and 2 * epsilon * level for the cutoff product).
+_TIME_EPSILON_S = 1e-12
+_LEVEL_EPSILON = 2.0 * sys.float_info.epsilon
 
 # Why a side walk stopped. Only STOP_CROSSING proves a below-threshold sample.
 STOP_CROSSING = "crossing"
@@ -154,6 +166,16 @@ def _checked_fractions(fractions: Sequence[float]) -> tuple[float, ...]:
     return tuple(checked)
 
 
+def _exceeds(delta_s: float, limit_s: float) -> bool:
+    """Return True when *delta_s* exceeds *limit_s* beyond timestamp rounding noise."""
+    return delta_s - limit_s > _TIME_EPSILON_S
+
+
+def _below_level(value: float, level: float) -> bool:
+    """Return True when *value* falls below *level* beyond cutoff rounding noise."""
+    return level - value > _LEVEL_EPSILON * level
+
+
 def _walk_side(
     values: Sequence[float | None],
     times: Sequence[float],
@@ -180,14 +202,14 @@ def _walk_side(
         )
 
     while 0 <= index < len(values):
-        if abs(times[index] - marked_time) > max_span_s:
+        if _exceeds(abs(times[index] - marked_time), max_span_s):
             return stop(STOP_WINDOW, None)
-        if abs(times[index] - times[index - step]) > max_interval_s:
+        if _exceeds(abs(times[index] - times[index - step]), max_interval_s):
             return stop(STOP_GAP, None)
         value = values[index]
         if value is None:
             return stop(STOP_NULL, None)
-        if value < level:
+        if _below_level(value, level):
             return stop(STOP_CROSSING, index)
         samples += 1
         outer = index
@@ -206,12 +228,13 @@ def _measure_band(
 ) -> ThresholdBand:
     """Measure both sides of one band and bound them by the selected window."""
     level = fraction * marked_value
+    require(level > 0.0, "the marked sample reading is too small to resolve", fraction)
     sides = [
         _walk_side(values, times, event_index, level, step, max_span_s, max_interval_s)
         for step in (-1, 1)
     ]
     widths = [side.duration_s for side in sides]
-    bounded = all(width is None or width <= max_span_s for width in widths)
+    bounded = all(width is None or not _exceeds(width, max_span_s) for width in widths)
     ensure(bounded, "a measured span must stay inside the selected window")
     return ThresholdBand(fraction, level, sides[0], sides[1])
 
@@ -241,6 +264,11 @@ def measure_threshold_spans(
     count = _length(values)
     require(count > 0, "values must hold at least one sample", count)
     require(count == _length(times), "values and times must be equally long")
+    require(
+        isinstance(event_index, int) and not isinstance(event_index, bool),
+        "event_index must be an int",
+        event_index,
+    )
     require(0 <= event_index < count, "event_index is out of range", event_index)
     span = _checked_limit("max_span_s", max_span_s, MAX_SPAN_S)
     interval = _checked_limit(

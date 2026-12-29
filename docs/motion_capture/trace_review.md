@@ -80,11 +80,17 @@ it in B. At that sample the right elbow reading remains on the time plot.
 The paired plot should show a gap for B while A is unchanged. A loop in
 this plot alone cannot establish which joint drove the motion.
 
-## Threshold Span Bands
+## Threshold Span Bands (Python API)
+
+The browser **Event Bands** panel documented under **How Wide Is the Peak?** below is
+already shipped (merged in #17746 for #17745). `measure_threshold_spans` in
+`src/shared/python/swing_comparison/threshold_spans.py` is its standalone Python
+counterpart and shares the same defaults (`50, 75, 90, 95%` and a `10 ms` maximum
+interval) and inclusive boundary tolerances.
 
 How far before and after a marked sample did consecutive samples stay at or above a fraction
 of that sample's own reading? A rolling mean answers a different question, and the highest
-sample alone cannot show how narrow a peak was. The panel surfacing it is a follow-up.
+sample alone cannot show how narrow a peak was.
 
 Each band is `fraction * marked reading` for a fraction in (0, 1], so bands of the same
 fraction share one scale even when the swings differ in amplitude or sample rate. The

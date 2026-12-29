@@ -121,7 +121,9 @@ def test_the_walk_stops_where_the_record_runs_out(case):
     """Uneven stamps, a pinched window, a dropout and a null each report a lower bound
     instead of a measured crossing."""
     values, times, window, before, before_ms, after, after_ms = case
-    band = spans.measure_threshold_spans(values, times, 2, (0.25,), window)[0]
+    band = spans.measure_threshold_spans(
+        values, times, 2, (0.25,), window, max_sample_interval_s=0.05
+    )[0]
 
     assert band.before.stop_reason == before
     assert band.after.stop_reason == after
@@ -187,3 +189,96 @@ def test_malformed_search_limits_are_refused() -> None:
             spans.measure_threshold_spans(V, T, 0, OK, bad, FULL)
         with pytest.raises(PreconditionError):
             spans.measure_threshold_spans(V, T, 0, OK, FULL, bad)
+
+
+def test_defaults_match_shipped_event_bands_panel() -> None:
+    """Python defaults match EventBands.tsx (50/75/90/95% and 10 ms max interval)."""
+    assert spans.STANDARD_FRACTIONS == (0.50, 0.75, 0.90, 0.95)
+    assert spans.MAX_SAMPLE_INTERVAL_S == 0.01
+
+
+@pytest.mark.parametrize("pair", [(0.09, 0.1), (0.27, 0.3)])
+def test_decimal_threshold_ties_stay_inside_band(pair: tuple[float, float]) -> None:
+    """Inclusive ties rounded in binary float must not trigger a false crossing."""
+    edge, mark = pair
+    band = spans.measure_threshold_spans(
+        [edge, mark, edge], [0.0, 0.002, 0.004], 1, (0.9,)
+    )[0]
+
+    assert band.before.samples == 1
+    assert band.after.samples == 1
+    assert band.total_duration_s == pytest.approx(0.004)
+    assert band.before.stop_reason == spans.STOP_START
+    assert band.after.stop_reason == spans.STOP_END
+    assert band.before.resolved is False
+    assert band.after.resolved is False
+
+
+def test_exact_decimal_tie_sweep_excludes_none() -> None:
+    """No exact two-decimal marked reading excludes its decimal-rounded band tie."""
+    for hundredths in range(1, 2001):
+        mark = hundredths / 100.0
+        for fraction in spans.STANDARD_FRACTIONS:
+            tie = float(f"{mark * fraction:.10f}")
+            band = spans.measure_threshold_spans(
+                [tie, mark, tie], [0.0, 0.002, 0.004], 1, (fraction,)
+            )[0]
+            assert band.before.samples == 1, (mark, fraction, tie)
+            assert band.after.samples == 1, (mark, fraction, tie)
+
+
+def test_nominal_sample_interval_ties_do_not_trigger_gap_stops() -> None:
+    """Adjacent stamps spaced at 1/hz pass max_sample_interval_s = 1/hz."""
+    for hz in range(100, 1001):
+        period = 1.0 / hz
+        times = [k * period for k in range(5)]
+        band = spans.measure_threshold_spans(
+            [1.0] * 5, times, 2, (0.5,), max_span_s=1.0, max_sample_interval_s=period
+        )[0]
+        assert band.before.stop_reason == spans.STOP_START, hz
+        assert band.after.stop_reason == spans.STOP_END, hz
+
+
+def test_worked_example_recording_b_matches_docs_and_ui() -> None:
+    """Recording B from trace_review.md at 50% and 10 ms spans 4 samples / 30 ms."""
+    values = [2, 5, 10, 9, 6, 4]
+    times = [0.0, 0.01, 0.02, 0.03, 0.04, 0.05]
+    band = spans.measure_threshold_spans(
+        values, times, 2, (0.5,), max_span_s=0.1, max_sample_interval_s=0.01
+    )[0]
+
+    assert band.before.samples == 1
+    assert band.after.samples == 2
+    assert band.total_duration_s == pytest.approx(0.03)
+    assert band.before.stop_reason == spans.STOP_CROSSING
+    assert band.after.stop_reason == spans.STOP_CROSSING
+
+
+def test_window_edge_ulp_stays_inside_and_satisfies_postcondition() -> None:
+    """A stamp right on the window edge with floating-point subtraction noise fits."""
+    times = [0.0, 0.005, 0.01, 0.015]
+    band = spans.measure_threshold_spans(
+        [10.0, 10.0, 10.0, 10.0],
+        times,
+        2,
+        (0.5,),
+        max_span_s=0.01,
+        max_sample_interval_s=0.01,
+    )[0]
+    assert band.before.samples == 2
+    assert band.before.stop_reason == spans.STOP_START
+    assert band.before.duration_s == pytest.approx(0.01)
+
+
+def test_tiny_reading_underflowing_level_to_zero_is_refused() -> None:
+    """A subnormal mark whose band underflows to 0.0 fails the precondition."""
+    tiny = math.ulp(0.0)
+    with pytest.raises(PreconditionError):
+        spans.measure_threshold_spans([0.0, tiny, 0.0], [0.0, 0.01, 0.02], 1, (0.5,))
+
+
+@pytest.mark.parametrize("bad_index", [1.0, None, True, False, "0"])
+def test_non_integer_event_index_raises_precondition_error(bad_index: object) -> None:
+    """event_index must be a real int, not float, None, bool, or str."""
+    with pytest.raises(PreconditionError):
+        spans.measure_threshold_spans(V, T, bad_index, OK)  # type: ignore[arg-type]
