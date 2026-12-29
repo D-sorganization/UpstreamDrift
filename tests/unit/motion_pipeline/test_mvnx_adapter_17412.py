@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 from src.shared.python.motion_pipeline.sources import (
     AdapterContractError,
     MVNXAdapter,
@@ -79,6 +80,7 @@ def test_supports_detect_metadata_and_load(tmp_path: Path) -> None:
     assert meta.unit_system == "meters"
 
     traj = load_any(path)
+    assert isinstance(traj, MarkerTrajectory)
     assert len(traj.frames) == 2
     assert traj.frames[0].frame_index == 0
     assert traj.frames[0].timestamp == pytest.approx(0.0)
