@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
+from enum import Enum
 from typing import Any
 
 import numpy as np
@@ -21,13 +22,212 @@ DEFAULT_LEAD_SIDE = "L"
 MODEL_JOINT_OBSERVABILITY = (
     "model_joint_angles: derived from model joint angles, not sensor data"
 )
+_ANGLE_KEYS: tuple[str, str, str] = ("flexion_deg", "ulnar_deg", "pronation_deg")
+_RATE_KEYS: tuple[str, str, str] = (
+    "flexion_rate_deg_s",
+    "ulnar_rate_deg_s",
+    "pronation_rate_deg_s",
+)
+_MAX_DEG, _MAX_RATE = 360.0, 10000.0
+
+
+class WristAngleConvention(str, Enum):
+    """Supported wrist and forearm sign/label conventions (#17834)."""
+
+    ISB = "isb"
+    WRIST_IMU_SIDECAR = "wrist_imu_sidecar"
+    AMM = "amm"
+
+
+class WristZeroReference(str, Enum):
+    """Zero-reference baseline for reported wrist/forearm angles."""
+
+    NEUTRAL = "neutral"
+    ADDRESS = "address"
+
+
+@dataclass(frozen=True)
+class WristAxisSpec:
+    """Axis metadata and sign multiplier relative to ISB Wu 2005."""
+
+    attr: str
+    title: str
+    positive_label: str
+    negative_label: str
+    sign: float
+
+    @property
+    def ylabel(self) -> str:
+        """Axis label with positive/negative poles in degrees."""
+        return f"{self.positive_label} (+) / {self.negative_label} (-) (deg)"
+
+
+@dataclass(frozen=True)
+class WristConventionPreset:
+    """Typed biomechanics convention preset for bilateral wrist angles."""
+
+    convention: WristAngleConvention
+    display_name: str
+    axes: tuple[WristAxisSpec, WristAxisSpec, WristAxisSpec]
+    default_zero_reference: WristZeroReference
+    lead_color: str
+    trail_color: str
+    lead_linestyle: str = "-"
+    trail_linestyle: str = "-"
+
+    @property
+    def signs(self) -> tuple[float, float, float]:
+        """Per-axis sign multipliers relative to ISB Wu 2005."""
+        return (self.axes[0].sign, self.axes[1].sign, self.axes[2].sign)
+
+
+_FLX, _EXT = "Wrist Flexion and Extension", "Wrist Extension and Flexion"
+_DEV, _PRO = "Wrist Radial and Ulnar Deviation", "Forearm Pronation and Supination"
+_Row = tuple[str, str, str, float]
+
+
+def _mk(
+    c: WristAngleConvention,
+    name: str,
+    r: tuple[_Row, _Row, _Row],
+    z: WristZeroReference,
+    lc: str,
+    tc: str,
+    tls: str = "-",
+) -> WristConventionPreset:
+    axes = (
+        WristAxisSpec(_ANGLE_KEYS[0], *r[0]),
+        WristAxisSpec(_ANGLE_KEYS[1], *r[1]),
+        WristAxisSpec(_ANGLE_KEYS[2], *r[2]),
+    )
+    return WristConventionPreset(c, name, axes, z, lc, tc, "-", tls)
+
+
+_C, _Z = WristAngleConvention, WristZeroReference
+WRIST_CONVENTION_PRESETS: dict[WristAngleConvention, WristConventionPreset] = {
+    _C.ISB: _mk(
+        _C.ISB,
+        "ISB Wu 2005",
+        (
+            (_FLX, "Flexion", "Extension", 1.0),
+            (_DEV, "Ulnar", "Radial", 1.0),
+            (_PRO, "Pronation", "Supination", 1.0),
+        ),
+        _Z.NEUTRAL,
+        "#1f77b4",
+        "#d62728",
+    ),
+    _C.WRIST_IMU_SIDECAR: _mk(
+        _C.WRIST_IMU_SIDECAR,
+        "Wrist-IMU Sidecar",
+        (
+            (_EXT, "Extension (Cup)", "Flexion (Bow)", -1.0),
+            (_DEV, "Radial (Cock)", "Ulnar (Uncock)", -1.0),
+            ("Forearm Rotation", "CCW (Pronation)", "CW (Supination)", 1.0),
+        ),
+        _Z.ADDRESS,
+        "#0d9488",
+        "#7c3aed",
+        "--",
+    ),
+    _C.AMM: _mk(
+        _C.AMM,
+        "AMM 3D Golf",
+        (
+            (_EXT, "Extension", "Flexion", -1.0),
+            (_DEV, "Ulnar", "Radial", 1.0),
+            (_PRO, "Pronation", "Supination", 1.0),
+        ),
+        _Z.NEUTRAL,
+        "#1f77b4",
+        "#d62728",
+        "--",
+    ),
+}
+
+
+def _resolve_enum(value: Any, enum_cls: type[Enum], label: str) -> Any:
+    if isinstance(value, enum_cls):
+        return value
+    if not isinstance(value, str):
+        raise TypeError(f"{label} must be str or {enum_cls.__name__}")
+    try:
+        return enum_cls(value.strip().lower())
+    except ValueError as exc:
+        raise ValueError(
+            f"unknown {label} {value!r}; expected {[m.value for m in enum_cls]}"
+        ) from exc
+
+
+def resolve_wrist_convention(
+    convention: WristAngleConvention | str,
+) -> WristConventionPreset:
+    """Return the :class:`WristConventionPreset` for ``convention``."""
+    return WRIST_CONVENTION_PRESETS[_resolve_enum(convention, _C, "convention")]
+
+
+def resolve_zero_reference(
+    zero_reference: WristZeroReference | str,
+) -> WristZeroReference:
+    """Validate and resolve a zero-reference mode (``neutral`` or ``address``)."""
+    resolved: WristZeroReference = _resolve_enum(zero_reference, _Z, "zero_reference")
+    return resolved
+
+
+def _has_bool(v: Any) -> bool:
+    if isinstance(v, (bool, np.bool_)):
+        return True
+    if isinstance(v, np.ndarray):
+        return bool(v.dtype == np.bool_) or (
+            v.dtype == object and _has_bool(v.tolist())
+        )
+    return (
+        isinstance(v, Sequence)
+        and not isinstance(v, (str, bytes))
+        and any(_has_bool(x) for x in v)
+    )
+
+
+def _check_series(
+    values: Any, name: str, limit: float, *, allow_nan: bool = False
+) -> np.ndarray:
+    if _has_bool(values):
+        raise TypeError(f"{name} must not contain bool values")
+    arr = np.array(values, dtype=float, copy=True)
+    if arr.ndim != 1 or arr.size < 1:
+        raise ValueError(f"{name} must be non-empty 1D, got {arr.shape}")
+    if allow_nan:
+        if np.any(np.isinf(arr)):
+            raise ValueError(f"{name} must not contain infinite values")
+        finite = arr[np.isfinite(arr)]
+        if finite.size and np.any(np.abs(finite) > limit):
+            raise ValueError(f"{name} values out of range [-{limit}, {limit}]")
+    else:
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(f"{name} must contain only finite values")
+        if np.any(np.abs(arr) > limit):
+            raise ValueError(f"{name} values out of range [-{limit}, {limit}]")
+    return arr
+
+
+def _check_index(value: Any, name: str, upper: int) -> int:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise TypeError(f"{name} must be int, not {type(value).__name__}")
+    idx = int(value)
+    if not (0 <= idx < upper):
+        raise ValueError(f"{name} {idx!r} out of range [0, {upper})")
+    return idx
 
 
 def _to_json_ready(obj: Any) -> Any:
+    if isinstance(obj, Enum):
+        return obj.value
     if isinstance(obj, np.ndarray):
         if obj.dtype.kind in ("i", "u"):
             return [int(v) for v in obj.tolist()]
         return [None if math.isnan(float(v)) else float(v) for v in obj.tolist()]
+    if isinstance(obj, tuple):
+        return [_to_json_ready(v) for v in obj]
     if hasattr(obj, "__dataclass_fields__"):
         return {f.name: _to_json_ready(getattr(obj, f.name)) for f in fields(obj)}
     return obj
@@ -62,6 +262,10 @@ class SideWristReadout:
     ulnar_rel_address_deg: np.ndarray
     pronation_rel_address_deg: np.ndarray
     observability: str
+    flexion_rate_deg_s: np.ndarray | None = None
+    ulnar_rate_deg_s: np.ndarray | None = None
+    pronation_rate_deg_s: np.ndarray | None = None
+    address_offset_isb_deg: tuple[float, float, float] | None = None
 
     def as_mapping(self) -> dict[str, Any]:
         """Plain JSON-ready dictionary for this side."""
@@ -80,10 +284,237 @@ class SwingWristReadout:
     trail_side: str
     address_frame: int
     observability: str
+    convention: WristAngleConvention = WristAngleConvention.ISB
+    zero_reference: WristZeroReference = WristZeroReference.NEUTRAL
 
     def as_mapping(self) -> dict[str, Any]:
         """Plain JSON-ready representation of the read-out."""
         return dict(_to_json_ready(self))
+
+
+@dataclass(frozen=True)
+class WristConversionRequest:
+    """Bundled conversion options for :func:`convert_wrist_angles`.
+
+    DbC: ``rates`` is ``None`` or a 3-tuple aligned with flexion/ulnar/
+    pronation; ``address_frame`` is a non-bool int (range-checked against
+    the series length by :func:`convert_wrist_angles`).
+    """
+
+    source: WristAngleConvention | str = WristAngleConvention.ISB
+    target: WristAngleConvention | str = WristAngleConvention.ISB
+    rates: tuple[Any, Any, Any] | None = None
+    source_zero_reference: WristZeroReference | str = WristZeroReference.NEUTRAL
+    zero_reference: WristZeroReference | str = WristZeroReference.NEUTRAL
+    address_frame: int = 0
+    address_offset_isb_deg: Sequence[float] | None = None
+    allow_nan: bool = False
+
+    def __post_init__(self) -> None:
+        """Validate the bundled request shape."""
+        resolve_wrist_convention(self.source)
+        resolve_wrist_convention(self.target)
+        resolve_zero_reference(self.source_zero_reference)
+        resolve_zero_reference(self.zero_reference)
+        if not isinstance(self.allow_nan, bool):
+            raise TypeError("allow_nan must be bool")
+        if isinstance(self.address_frame, (bool, np.bool_)) or not isinstance(
+            self.address_frame, (int, np.integer)
+        ):
+            raise TypeError("address_frame must be int, not bool")
+        if self.address_frame < 0:
+            raise ValueError("address_frame must be >= 0")
+        if self.rates is not None and (
+            not isinstance(self.rates, tuple) or len(self.rates) != 3
+        ):
+            raise ValueError("rates must be a 3-tuple (flexion, ulnar, pronation)")
+
+
+_LEGACY_CONVERSION_KEYS = frozenset(
+    {
+        "source",
+        "target",
+        "flexion_rate_deg_s",
+        "ulnar_rate_deg_s",
+        "pronation_rate_deg_s",
+        "source_zero_reference",
+        "zero_reference",
+        "address_frame",
+        "address_offset_isb_deg",
+        "allow_nan",
+    }
+)
+
+
+def _coerce_conversion_request(
+    request: WristConversionRequest | None, legacy: dict[str, Any]
+) -> WristConversionRequest:
+    """Resolve the request object or legacy keyword arguments."""
+    if request is not None and not isinstance(request, WristConversionRequest):
+        raise TypeError(f"request must be WristConversionRequest, got {type(request)}")
+    unknown = sorted(set(legacy) - _LEGACY_CONVERSION_KEYS)
+    if unknown:
+        raise TypeError(f"unexpected keyword argument(s): {unknown}")
+    if request is not None:
+        if legacy:
+            raise TypeError(
+                "request and legacy keyword arguments are mutually exclusive"
+            )
+        return request
+    rates = (
+        legacy.get("flexion_rate_deg_s"),
+        legacy.get("ulnar_rate_deg_s"),
+        legacy.get("pronation_rate_deg_s"),
+    )
+    return WristConversionRequest(
+        source=legacy.get("source", WristAngleConvention.ISB),
+        target=legacy.get("target", WristAngleConvention.ISB),
+        rates=None if all(r is None for r in rates) else rates,  # type: ignore[arg-type]
+        source_zero_reference=legacy.get(
+            "source_zero_reference", WristZeroReference.NEUTRAL
+        ),
+        zero_reference=legacy.get("zero_reference", WristZeroReference.NEUTRAL),
+        address_frame=legacy.get("address_frame", 0),
+        address_offset_isb_deg=legacy.get("address_offset_isb_deg"),
+        allow_nan=legacy.get("allow_nan", False),
+    )
+
+
+def convert_wrist_angles(
+    flexion_deg: Any,
+    ulnar_deg: Any,
+    pronation_deg: Any,
+    request: WristConversionRequest | None = None,
+    **legacy: Any,
+) -> dict[str, Any]:
+    """Losslessly convert wrist/forearm angles and rates between conventions.
+
+    Accepts a :class:`WristConversionRequest` or the legacy keyword
+    arguments (``source``, ``target``, ``*_rate_deg_s``,
+    ``source_zero_reference``, ``zero_reference``, ``address_frame``,
+    ``address_offset_isb_deg``, ``allow_nan``); mixing both raises ``TypeError``.
+    """
+    req = _coerce_conversion_request(request, legacy)
+    sp, dp = resolve_wrist_convention(req.source), resolve_wrist_convention(req.target)
+    sz = resolve_zero_reference(req.source_zero_reference)
+    dz = resolve_zero_reference(req.zero_reference)
+    ang = tuple(
+        _check_series(v, k, _MAX_DEG, allow_nan=req.allow_nan)
+        for k, v in zip(
+            _ANGLE_KEYS, (flexion_deg, ulnar_deg, pronation_deg), strict=True
+        )
+    )
+    n = len(ang[0])
+    if any(len(a) != n for a in ang):
+        raise ValueError("wrist angle series must have matching length")
+    addr = _check_index(req.address_frame, "address_frame", n)
+    if sz == _Z.ADDRESS:
+        if req.address_offset_isb_deg is None:
+            raise ValueError("address_offset_isb_deg required for address source")
+        off = _check_series(
+            req.address_offset_isb_deg, "address_offset_isb_deg", _MAX_DEG
+        )
+        if len(off) != 3:
+            raise ValueError("address_offset_isb_deg must have length 3")
+        isb = tuple(
+            a * s + float(o) for a, s, o in zip(ang, sp.signs, off, strict=True)
+        )
+    else:
+        isb = tuple(a * s for a, s in zip(ang, sp.signs, strict=True))
+    addr_off = (float(isb[0][addr]), float(isb[1][addr]), float(isb[2][addr]))
+    if dz == _Z.ADDRESS and not all(math.isfinite(v) for v in addr_off):
+        raise ValueError(
+            f"address sample at address_frame={addr} is indeterminate (NaN); "
+            "cannot zero to address"
+        )
+    shift = addr_off if dz == _Z.ADDRESS else (0.0, 0.0, 0.0)
+    out: dict[str, Any] = {
+        k: (a - o) * s
+        for k, a, o, s in zip(_ANGLE_KEYS, isb, shift, dp.signs, strict=True)
+    }
+    rates = req.rates if req.rates is not None else (None, None, None)
+    for k, raw, s0, s1 in zip(_RATE_KEYS, rates, sp.signs, dp.signs, strict=True):
+        if raw is None:
+            out[k] = None
+            continue
+        r = _check_series(raw, k, _MAX_RATE, allow_nan=req.allow_nan)
+        if len(r) != n:
+            raise ValueError(f"{k} length {len(r)} != {n}")
+        out[k] = r * (s0 * s1)
+    out["convention"], out["zero_reference"] = dp.convention.value, dz.value
+    out["address_offset_isb_deg"] = addr_off
+    return out
+
+
+def convert_swing_wrist_readout(
+    readout: SwingWristReadout,
+    convention: WristAngleConvention | str,
+    *,
+    zero_reference: WristZeroReference | str | None = None,
+) -> SwingWristReadout:
+    """Return a new :class:`SwingWristReadout` converted to ``convention``."""
+    if not isinstance(readout, SwingWristReadout):
+        raise TypeError(f"expected SwingWristReadout, got {type(readout).__name__}")
+    dp = resolve_wrist_convention(convention)
+    dz = (
+        dp.default_zero_reference
+        if zero_reference is None
+        else resolve_zero_reference(zero_reference)
+    )
+    addr, t = readout.address_frame, readout.time_s
+
+    def _side(s: SideWristReadout) -> SideWristReadout:
+        r = (s.flexion_rate_deg_s, s.ulnar_rate_deg_s, s.pronation_rate_deg_s)
+        if all(x is None for x in r) and t is not None and len(t) >= 2:
+            r = (
+                np.gradient(s.flexion_deg, t),
+                np.gradient(s.ulnar_deg, t),
+                np.gradient(s.pronation_deg, t),
+            )
+        c = convert_wrist_angles(
+            s.flexion_deg,
+            s.ulnar_deg,
+            s.pronation_deg,
+            source=readout.convention,
+            target=dp.convention,
+            flexion_rate_deg_s=r[0],
+            ulnar_rate_deg_s=r[1],
+            pronation_rate_deg_s=r[2],
+            source_zero_reference=readout.zero_reference,
+            zero_reference=dz,
+            address_frame=addr,
+            address_offset_isb_deg=s.address_offset_isb_deg,
+            allow_nan=True,
+        )
+        f, u, p = c["flexion_deg"], c["ulnar_deg"], c["pronation_deg"]
+        return SideWristReadout(
+            s.role,
+            s.side,
+            f,
+            u,
+            p,
+            f - f[addr],
+            u - u[addr],
+            p - p[addr],
+            s.observability,
+            c["flexion_rate_deg_s"],
+            c["ulnar_rate_deg_s"],
+            c["pronation_rate_deg_s"],
+            c["address_offset_isb_deg"],
+        )
+
+    return SwingWristReadout(
+        _side(readout.lead),
+        _side(readout.trail),
+        readout.frame_index.copy(),
+        None if t is None else t.copy(),
+        readout.lead_side,
+        readout.trail_side,
+        addr,
+        readout.observability,
+        dp.convention,
+        dz,
+    )
 
 
 def _short_rotations(

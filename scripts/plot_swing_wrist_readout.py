@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import matplotlib
 import numpy as np
+from PIL import Image
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.layout_engine import ConstrainedLayoutEngine  # noqa: E402
 
 from src.shared.python.anatomical_angles import (  # noqa: E402
     swing_wrist_event_markers as event_markers,
@@ -24,23 +28,29 @@ from src.shared.python.anatomical_angles.swing_wrist_readout import (  # noqa: E
     DEFAULT_LEAD_SIDE,
     SwingWristReadout,
     SwingWristReadoutSettings,
+    WristAngleConvention,
+    WristConventionPreset,
+    WristZeroReference,
+    convert_swing_wrist_readout,
+    resolve_wrist_convention,
+    resolve_zero_reference,
     swing_wrist_readout,
 )
 
 _TITLE = "Swing Wrist and Forearm Read-Out (Model Joint Angles)"
+_COMPARISON_TITLE = "Multi-Player Swing Wrist Comparison"
+_COMPARISON_COLORS: tuple[str, ...] = (
+    "#0d9488",
+    "#7c3aed",
+    "#2563eb",
+    "#ea580c",
+    "#16a34a",
+    "#dc2626",
+)
 #: Group id stamped on every event marker line so tests and callers can find them.
 EVENT_MARKER_GID = "swing-event-marker"
 #: Re-exported so the read-out's default event set has one definition (#15275).
 DEFAULT_MARKER_EVENTS = event_markers.DEFAULT_MARKER_EVENTS
-_ROW_SPECS = (
-    ("Wrist Flexion and Extension", "Flexion (+) / Extension (-) (deg)", "flexion_deg"),
-    ("Wrist Radial and Ulnar Deviation", "Ulnar (+) / Radial (-) (deg)", "ulnar_deg"),
-    (
-        "Forearm Pronation and Supination",
-        "Pronation (+) / Supination (-) (deg)",
-        "pronation_deg",
-    ),
-)
 
 
 @dataclass(frozen=True)
@@ -58,8 +68,12 @@ class PlotSettings:
     legend_alpha: float = 0.92
     title_size: int = 13
     row_title_size: int = 11
-    lead_color: str = "#1f77b4"
-    trail_color: str = "#d62728"
+    lead_color: str | None = None
+    trail_color: str | None = None
+    lead_linestyle: str | None = None
+    trail_linestyle: str | None = None
+    convention: WristAngleConvention | str = WristAngleConvention.ISB
+    zero_reference: WristZeroReference | str | None = None
     zero_color: str = "#666666"
     mid_divisor: int = 2
     marker_events: tuple[str, ...] = DEFAULT_MARKER_EVENTS
@@ -132,6 +146,59 @@ def _draw_event_markers(
         )
 
 
+def _prepare_readout(
+    ro: SwingWristReadout, cfg: PlotSettings
+) -> tuple[SwingWristReadout, WristConventionPreset]:
+    preset = resolve_wrist_convention(cfg.convention)
+    zref = (
+        preset.default_zero_reference
+        if cfg.zero_reference is None
+        else resolve_zero_reference(cfg.zero_reference)
+    )
+    if ro.convention != preset.convention or ro.zero_reference != zref:
+        ro = convert_swing_wrist_readout(ro, preset.convention, zero_reference=zref)
+    return ro, preset
+
+
+def _init_wrist_axes(
+    preset: WristConventionPreset, cfg: PlotSettings, title: str
+) -> tuple[Any, Any]:
+    fig, axes = plt.subplots(
+        len(preset.axes),
+        1,
+        figsize=cfg.figsize,
+        sharex=True,
+        layout=ConstrainedLayoutEngine(),
+    )
+    fig.suptitle(title, fontsize=cfg.title_size, fontweight="bold")
+    for ax, spec in zip(axes, preset.axes, strict=True):
+        ax.axhline(0.0, color=cfg.zero_color, ls="--", lw=cfg.zero_line_width)
+        ax.set_title(spec.title, fontsize=cfg.row_title_size, fontweight="bold")
+        ax.set_ylabel(spec.ylabel)
+        ax.margins(y=cfg.y_margin)
+        ax.grid(True, alpha=cfg.grid_alpha)
+    return fig, axes
+
+
+def _plot_pair(
+    axes: Any,
+    preset: WristConventionPreset,
+    x: np.ndarray,
+    ro: SwingWristReadout,
+    styles: tuple[str, str, str, str],
+    labels: tuple[str, str],
+    lw: float,
+) -> None:
+    lc, tc, lls, tls = styles
+    for ax, spec in zip(axes, preset.axes, strict=True):
+        ax.plot(
+            x, getattr(ro.lead, spec.attr), color=lc, ls=lls, lw=lw, label=labels[0]
+        )
+        ax.plot(
+            x, getattr(ro.trail, spec.attr), color=tc, ls=tls, lw=lw, label=labels[1]
+        )
+
+
 def build_readout_figure(
     readout: SwingWristReadout,
     *,
@@ -140,33 +207,125 @@ def build_readout_figure(
 ) -> Any:
     """Build the three-row figure, marking address, top and impact when ``events`` is given."""
     cfg = PlotSettings() if plot_settings is None else plot_settings
-    markers = (
-        event_marker_positions(readout, events, plot_settings=cfg)
-        if events is not None
-        else {}
+    ro, p = _prepare_readout(readout, cfg)
+    markers = event_marker_positions(ro, events, plot_settings=cfg) if events else {}
+    x = ro.time_s if ro.time_s is not None else ro.frame_index
+    title = (
+        _TITLE
+        if p.convention == WristAngleConvention.ISB
+        else f"{_TITLE} - {p.display_name}"
     )
-    x_vals = readout.time_s if readout.time_s is not None else readout.frame_index
-    fig, axes = plt.subplots(
-        len(_ROW_SPECS), 1, figsize=cfg.figsize, sharex=True, constrained_layout=True
+    fig, axes = _init_wrist_axes(p, cfg, title)
+    styles = (
+        p.lead_color if cfg.lead_color is None else cfg.lead_color,
+        p.trail_color if cfg.trail_color is None else cfg.trail_color,
+        p.lead_linestyle if cfg.lead_linestyle is None else cfg.lead_linestyle,
+        p.trail_linestyle if cfg.trail_linestyle is None else cfg.trail_linestyle,
     )
-    fig.suptitle(_TITLE, fontsize=cfg.title_size, fontweight="bold")
-    lead_lbl = f"Lead Wrist ({readout.lead_side})"
-    trail_lbl = f"Trail Wrist ({readout.trail_side})"
-    for ax, (title, ylabel, attr) in zip(axes, _ROW_SPECS, strict=True):
-        ax.axhline(0.0, color=cfg.zero_color, ls="--", lw=cfg.zero_line_width)
-        lead_s, trail_s = getattr(readout.lead, attr), getattr(readout.trail, attr)
-        ax.plot(x_vals, lead_s, color=cfg.lead_color, lw=cfg.line_width, label=lead_lbl)
-        ax.plot(
-            x_vals, trail_s, color=cfg.trail_color, lw=cfg.line_width, label=trail_lbl
-        )
-        ax.set_title(title, fontsize=cfg.row_title_size, fontweight="bold")
-        ax.set_ylabel(ylabel)
-        ax.margins(y=cfg.y_margin)
-        ax.grid(True, alpha=cfg.grid_alpha)
+    lbls = (f"Lead Wrist ({ro.lead_side})", f"Trail Wrist ({ro.trail_side})")
+    _plot_pair(axes, p, x, ro, styles, lbls, cfg.line_width)
+    for ax in axes:
         ax.legend(loc="upper left", ncol=cfg.legend_cols, framealpha=cfg.legend_alpha)
-    axes[-1].set_xlabel("Time (s)" if readout.time_s is not None else "Frame Index")
+    axes[-1].set_xlabel("Time (s)" if ro.time_s is not None else "Frame Index")
     _draw_event_markers(axes, markers, cfg)
     return fig
+
+
+def plot_wrist_comparison(
+    readouts: Mapping[str, SwingWristReadout],
+    output_path: Path | str,
+    *,
+    plot_settings: PlotSettings | None = None,
+) -> Path:
+    """Render a multi-player overlay plot in a shared wrist-angle convention."""
+    if not isinstance(readouts, Mapping) or not readouts:
+        raise ValueError("readouts must be a non-empty mapping of player labels")
+    cfg = PlotSettings() if plot_settings is None else plot_settings
+    p = resolve_wrist_convention(cfg.convention)
+    prepared: list[tuple[str, SwingWristReadout]] = []
+    for label, raw in readouts.items():
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError("player comparison labels must be non-empty strings")
+        ro, _ = _prepare_readout(raw, cfg)
+        prepared.append((label, ro))
+    use_time = all(ro.time_s is not None for _, ro in prepared)
+    fig, axes = _init_wrist_axes(p, cfg, f"{_COMPARISON_TITLE} ({p.display_name})")
+    for idx, (label, ro) in enumerate(prepared):
+        x = ro.time_s if (use_time and ro.time_s is not None) else ro.frame_index
+        c = _COMPARISON_COLORS[idx % len(_COMPARISON_COLORS)]
+        _plot_pair(
+            axes,
+            p,
+            x,
+            ro,
+            (c, c, "-", "--"),
+            (f"{label} Lead", f"{label} Trail"),
+            cfg.line_width,
+        )
+    for ax in axes:
+        ax.legend(loc="upper left", ncol=cfg.legend_cols, framealpha=cfg.legend_alpha)
+    axes[-1].set_xlabel("Time (s)" if use_time else "Frame Index")
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fig.savefig(out, dpi=cfg.dpi)
+    finally:
+        plt.close(fig)
+    return out
+
+
+def export_synchronized_wrist_video(
+    readout: SwingWristReadout,
+    frames: Sequence[np.ndarray],
+    output_path: Path | str,
+    *,
+    plot_settings: PlotSettings | None = None,
+    events: AnatomicalEventTable | None = None,
+    fps: float = 30.0,
+) -> Path:
+    """Export a side-by-side 3D frame and live wrist-angle cursor animation."""
+    if isinstance(fps, (bool, np.bool_)) or not isinstance(
+        fps, (int, float, np.number)
+    ):
+        raise TypeError(f"fps must be numeric, not {type(fps).__name__}")
+    fps_val = float(fps)
+    if not (math.isfinite(fps_val) and fps_val > 0.0):
+        raise ValueError(f"fps must be finite and positive, got {fps!r}")
+    if len(frames) != len(readout.frame_index) or not frames:
+        raise ValueError(f"frames count {len(frames)} does not match readout length")
+    cfg = PlotSettings() if plot_settings is None else plot_settings
+    ro, _ = _prepare_readout(readout, cfg)
+    x = ro.time_s if ro.time_s is not None else ro.frame_index
+    fig = build_readout_figure(ro, events=events, plot_settings=cfg)
+    cursors = [ax.axvline(x[0], color="#f59e0b", lw=1.6) for ax in fig.axes]
+    composed: list[Image.Image] = []
+    try:
+        for i, raw in enumerate(frames):
+            arr = np.asarray(raw, dtype=np.uint8)
+            if arr.ndim != 3 or arr.shape[2] != 3:
+                raise ValueError(f"frame {i} must be RGB (H, W, 3), got {arr.shape}")
+            for cur in cursors:
+                cur.set_xdata([float(x[i]), float(x[i])])
+            fig.canvas.draw()
+            p_img = Image.fromarray(np.asarray(fig.canvas.buffer_rgba())[..., :3])
+            f_img = Image.fromarray(arr)
+            tw = max(1, int(round(p_img.width * (f_img.height / p_img.height))))
+            canvas = Image.new("RGB", (f_img.width + tw, f_img.height))
+            canvas.paste(f_img, (0, 0))
+            canvas.paste(p_img.resize((tw, f_img.height)), (f_img.width, 0))
+            composed.append(canvas)
+    finally:
+        plt.close(fig)
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    composed[0].save(
+        out,
+        save_all=True,
+        append_images=composed[1:],
+        duration=max(1, int(round(1000.0 / fps_val))),
+        loop=0,
+    )
+    return out
 
 
 def plot_swing_wrist_readout(
@@ -194,12 +353,13 @@ def summarize_readout(
     """Return address, mid-frame, minimum and maximum degrees per side and series."""
     mid = int(len(readout.frame_index) // PlotSettings.mid_divisor)
     addr = readout.address_frame
+    preset = resolve_wrist_convention(readout.convention)
     out: dict[str, dict[str, dict[str, float]]] = {}
     for role, arm in (("lead", readout.lead), ("trail", readout.trail)):
         side_map: dict[str, dict[str, float]] = {}
-        for _, _, attr in _ROW_SPECS:
-            a = getattr(arm, attr)
-            side_map[attr] = {
+        for axis_spec in preset.axes:
+            a = getattr(arm, axis_spec.attr)
+            side_map[axis_spec.attr] = {
                 "address_deg": float(a[addr]),
                 "mid_deg": float(a[mid]),
                 "min_deg": float(np.nanmin(a)),
@@ -215,11 +375,26 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
     parser.add_argument("bundle", help="Path to the input .npz motion bundle")
     parser.add_argument("output", help="Path to the output .png plot")
     parser.add_argument("--lead-side", default=DEFAULT_LEAD_SIDE, choices=("L", "R"))
+    parser.add_argument(
+        "--convention",
+        default=WristAngleConvention.ISB.value,
+        choices=tuple(c.value for c in WristAngleConvention),
+    )
+    parser.add_argument(
+        "--zero-reference",
+        default=None,
+        choices=tuple(z.value for z in WristZeroReference),
+    )
     args = parser.parse_args(argv)
     readout = load_bundle_readout(args.bundle, lead_side=args.lead_side)
-    cfg = PlotSettings(lead_side=args.lead_side)
-    plot_swing_wrist_readout(readout, args.output, plot_settings=cfg)
-    return summarize_readout(readout)
+    cfg = PlotSettings(
+        lead_side=args.lead_side,
+        convention=args.convention,
+        zero_reference=args.zero_reference,
+    )
+    converted, _ = _prepare_readout(readout, cfg)
+    plot_swing_wrist_readout(converted, args.output, plot_settings=cfg)
+    return summarize_readout(converted)
 
 
 if __name__ == "__main__":
