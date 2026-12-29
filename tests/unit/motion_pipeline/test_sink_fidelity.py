@@ -8,6 +8,8 @@ import pytest
 from src.shared.python.motion_pipeline import sinks
 from src.shared.python.motion_pipeline.sources import load_any
 
+from tests.helpers.ezc3d_support import require_ezc3d
+
 from .test_sinks_bvh_17412 import _make_bvh_trajectory
 from .test_sinks_mvnx_17412 import _sample_trajectory
 from .test_sinks_opensim_17412 import _make_joint_trajectory
@@ -36,6 +38,8 @@ def test_preview_matches_receipt(name: str, tmp_path: Path) -> None:
         with pytest.raises(sinks.LossyConversionError, match=field):
             sinks.write_any(payload, dst)
         assert not list(tmp_path.iterdir())
+    if name == "c3d":
+        require_ezc3d()
     result = sinks.write_any(payload, dst, allow_lossy=True)
     doc = json.loads(Path(f"{dst}.receipt.json").read_text())
     assert plan.fidelity == result.fidelity == doc["fidelity"]
