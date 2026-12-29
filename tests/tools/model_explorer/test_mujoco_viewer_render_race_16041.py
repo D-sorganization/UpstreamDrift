@@ -79,6 +79,8 @@ def test_viewport_destroyed_during_scaling_drops_frame(qtbot, monkeypatch):
         sip.delete(viewport)
         return scaled
 
-    monkeypatch.setattr(QPixmap, "scaled", scale_then_delete)
-    viewer._update_render()
+    # Only this call may see the fake: a viewer left by another test shares QPixmap.
+    with monkeypatch.context() as patch:
+        patch.setattr(QPixmap, "scaled", scale_then_delete)
+        viewer._update_render()
     assert sip.isdeleted(viewport)
