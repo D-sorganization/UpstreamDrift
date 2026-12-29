@@ -18,6 +18,7 @@ export function normalizeBackdropMode(mode) {
 
 const freezeSpec = (spec) => Object.freeze({
   ...spec,
+  fog: spec.fog ? Object.freeze(spec.fog) : null,
   lighting: Object.freeze(spec.lighting),
   grid: Object.freeze(spec.grid),
   fairway: Object.freeze(spec.fairway),
