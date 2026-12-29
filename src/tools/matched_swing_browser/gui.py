@@ -368,8 +368,6 @@ class MatchedSwingBrowserWidget(QWidget):
 
     def _create_playback_card(self) -> QGroupBox:
         """Build the GIF playback card."""
-        from src.tools.matched_swing_browser.frame_inspector import FrameInspector
-
         card = QGroupBox("Visual Playback", self)
         vbox = QVBoxLayout(card)
         vbox.setSpacing(6)
@@ -395,8 +393,6 @@ class MatchedSwingBrowserWidget(QWidget):
         ctrl_row.addWidget(self._pause_btn)
         ctrl_row.addWidget(self._restart_btn)
         vbox.addLayout(ctrl_row)
-        self._inspector = FrameInspector(card)
-        vbox.addWidget(self._inspector)
         return card
 
     def _create_actions_card(self) -> QGroupBox:
@@ -506,6 +502,7 @@ class MatchedSwingBrowserWidget(QWidget):
     def _populate_table(self, rows: list[LedgerRow]) -> None:
         """Render rows into QTableWidget."""
         self._table.blockSignals(True)
+        # Without this, reselecting row 0 emits no change and the details go stale.
         self._table.clearSelection()
         self._table.setRowCount(len(rows))
 
@@ -674,7 +671,6 @@ class MatchedSwingBrowserWidget(QWidget):
         self._play_btn.setEnabled(enabled)
         self._pause_btn.setEnabled(enabled)
         self._restart_btn.setEnabled(enabled)
-        self._inspector.bind(self._movie if enabled else None)
 
     def _resume_finished_movie(self, token: int, movie: QtGui.QMovie) -> None:
         """Keep playback Running after a finite or single-frame GIF ends."""
@@ -705,7 +701,6 @@ class MatchedSwingBrowserWidget(QWidget):
 
     def _stop_movie(self) -> None:
         """Stop playback and drop the movie."""
-        self._inspector.bind(None)
         self._movie_loop_token += 1
         if self._movie:
             self._movie.stop()

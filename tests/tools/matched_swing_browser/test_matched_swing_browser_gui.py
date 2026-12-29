@@ -105,6 +105,44 @@ class TestMatchedSwingBrowserWidget:
         widget.reset_button.click()
         assert widget.table.rowCount() == initial_count
 
+    def test_filter_replacing_the_first_row_refreshes_the_details(
+        self, qapp: QApplication, tmp_path: Path
+    ) -> None:
+        """A filtered-in first row must not keep the previous run's details."""
+        template = MatchedSwingBrowserModel().load_ledger()[0]
+        rows = []
+        for name, rmse in (("first", 0.010), ("second", 0.020)):
+            (tmp_path / f"{name}.gif").write_bytes(b"GIF89a")
+            rows.append(
+                template.model_copy(
+                    update={
+                        "receipt_path": f"{name}.json",
+                        "metrics": template.metrics.model_copy(
+                            update={"whole_marker_rmse_m": rmse}
+                        ),
+                        "artefacts": template.artefacts.model_copy(
+                            update={"gif": f"{name}.gif"}
+                        ),
+                    }
+                )
+            )
+        model = MatchedSwingBrowserModel(tmp_path)
+        with patch.object(model, "load_ledger", return_value=rows):
+            browser = MatchedSwingBrowserWidget(model=model)
+        try:
+            assert browser.movie is not None
+            assert Path(browser.movie.fileName()).name == "first.gif"
+            assert browser.whole_rmse_val.text() == model.format_metric(0.010, "mm")
+
+            browser.search_input.setText("second")
+
+            assert browser.table.rowCount() == 1
+            assert browser.whole_rmse_val.text() == model.format_metric(0.020, "mm")
+            assert browser.movie is not None
+            assert Path(browser.movie.fileName()).name == "second.gif"
+        finally:
+            browser.cleanup()
+
     def test_row_selection_displays_metrics_and_badge(
         self, widget: MatchedSwingBrowserWidget
     ) -> None:
