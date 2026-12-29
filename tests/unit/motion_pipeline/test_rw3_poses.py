@@ -85,6 +85,8 @@ def test_invalid_axes_fail_closed(tmp_path: Path, bad: str, section: str) -> Non
         ("[Sensor Frames]\n0\t-1", "[Sensor Frames]\n0\t1"),
         ("200", "inf"),
         ("13\t4", "13\tnan"),
+        ("[Units]\ncms", "[Units]\nfurlongs"),
+        ("[Subitems]\n9", "[Subitems]\n9\n[Event Channels]\n1"),
     ],
 )
 def test_bad_schema(tmp_path: Path, key: str, value: str) -> None:

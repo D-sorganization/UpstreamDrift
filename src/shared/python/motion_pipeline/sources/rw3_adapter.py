@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
+import re
 from pathlib import Path
 from typing import Annotated, ClassVar
 
@@ -17,7 +19,6 @@ from src.shared.python.motion_pipeline.contracts import (
     MarkerFrame,
     MarkerTrajectory,
 )
-from src.shared.python.motion_pipeline.inspect_rw3 import _inspect_table
 from src.shared.python.motion_pipeline.sources._unit_contracts import (
     normalize_spatial_units,
 )
@@ -30,6 +31,8 @@ from src.shared.python.motion_pipeline.sources.registry import register_adapter
 
 logger = logging.getLogger(__name__)
 _CHANNELS = ("X", "Y", "Z", "Xx", "Xy", "Xz", "Yx", "Yy", "Yz")
+_UNIT_ALIASES = {"cms": "cm"}
+_RATE_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 
 
 def _reject_bool(value: object) -> object:
@@ -91,7 +94,8 @@ def _mount(line: str, scale: float) -> SensorFrame | None:
     if not row.any():  # Explicit absent-calibration sentinel, never identity.
         return None
     rotation = _proper(row[:9].reshape(3, 3), 0.003)
-    return SensorFrame(rotation=rotation.tolist(), position_m=tuple(row[9:] * scale))
+    px, py, pz = (float(v) for v in row[9:] * scale)
+    return SensorFrame(rotation=rotation.tolist(), position_m=(px, py, pz))
 
 
 def _neutral(lines: list[str] | None, scale: float) -> Matrix | None:
@@ -107,6 +111,8 @@ def _neutral(lines: list[str] | None, scale: float) -> Matrix | None:
 
 
 def _sections(raw: bytes) -> dict[str, list[str]]:
+    if not raw or b"\x00" in raw:
+        raise ValueError("Binary or empty RW3 payload")
     result: dict[str, list[str]] = {}
     section = ""
     for line in raw.decode("utf-8-sig").split("\n"):
@@ -122,46 +128,70 @@ def _sections(raw: bytes) -> dict[str, list[str]]:
     return result
 
 
-def _metadata(raw: bytes) -> tuple[SourceMetadata, int]:
-    manifest = _inspect_table(raw, hashlib.sha256(raw).hexdigest())
-    if (
-        manifest is None
-        or not manifest.observed_rows
-        or not manifest.declared_samples
-        or manifest.declared_subitems != 9
-        or manifest.column_count_delta != 0
-        or manifest.malformed_rows
-        or manifest.sample_count_delta not in (0, 1)
-        or not manifest.units_hint
-        or not manifest.rate_hz_hint
-        or not np.isfinite(manifest.rate_hz_hint)
-        or manifest.event_channels
-    ):
-        raise ValueError("Invalid RW3 dimensions or metadata")
-    return SourceMetadata(
-        format_name="rw3",
-        fps=manifest.rate_hz_hint,
-        unit_system=manifest.units_hint,
-        frame_count=manifest.observed_rows,
-        notes=f"sample_count_delta={manifest.sample_count_delta}",
-    ), manifest.declared_samples
+def _scalar(sections: dict[str, list[str]], key: str) -> str:
+    (value,) = sections[key]
+    return value.strip()
 
 
-def _decode(raw: bytes, calibration: Calibration | None) -> RW3Trajectory:
-    md, samples = _metadata(raw)
-    scale = normalize_spatial_units(
-        md.unit_system, format_name="rw3", path=Path("capture.rw3")
-    ).scale_to_meters
+def _uint(value: str) -> int:
+    if not (value.isascii() and value.isdigit() and len(value) <= 10):
+        raise ValueError("Invalid RW3 count")
+    return int(value)
+
+
+def _parse_table(
+    raw: bytes,
+) -> tuple[SourceMetadata, int, float, dict[str, list[str]], str, list[str], Array]:
     sections = _sections(raw)
+    samples, items, subitems = (
+        _uint(_scalar(sections, k)) for k in ("[samples]", "[items]", "[subitems]")
+    )
+    events = (
+        _uint(_scalar(sections, "[event channels]"))
+        if "[event channels]" in sections
+        else 0
+    )
+    rate = _scalar(sections, "[sample rate]")
+    fps = float(rate) if _RATE_RE.fullmatch(rate) else 0.0
+    unit_key = _scalar(sections, "[units]").lower()
+    if not unit_key:
+        raise ValueError("Missing RW3 units")
+    unit = normalize_spatial_units(
+        _UNIT_ALIASES.get(unit_key, unit_key),
+        format_name="rw3",
+        path=Path("capture.rw3"),
+    )
     header, *rows = sections["[data]"]
     labels = header.removesuffix("\t").split("\t")
     names = [label.partition("|")[0] for label in labels[::9]]
+    delta = len(rows) - samples
     if (
-        not all(names)
-        or len(rows) != md.frame_count
+        not (samples and items and rows)
+        or subitems != 9
+        or events != 0
+        or not (math.isfinite(fps) and fps > 0)
+        or len(labels) != items * 9
+        or not all(names)
+        or len(set(names)) != len(names)
         or labels != [f"{n}|{c}" for n in names for c in _CHANNELS]
+        or delta not in (0, 1)
     ):
-        raise ValueError("Invalid segment labels or sample count")
+        raise ValueError("Invalid RW3 dimensions or metadata")
+    data = np.asarray([_numbers(row, len(labels)) for row in rows]).reshape(
+        len(rows), len(names), 9
+    )
+    md = SourceMetadata(
+        format_name="rw3",
+        fps=fps,
+        unit_system=unit.metadata_unit_system,
+        frame_count=len(rows),
+        notes=f"sample_count_delta={delta}",
+    )
+    return md, samples, unit.scale_to_meters, sections, header, names, data
+
+
+def _decode(raw: bytes, calibration: Calibration | None) -> RW3Trajectory:
+    md, samples, scale, sections, header, names, data = _parse_table(raw)
     sensors = sections.get("[sensor frames]")
     mounts = (
         {}
@@ -169,9 +199,6 @@ def _decode(raw: bytes, calibration: Calibration | None) -> RW3Trajectory:
         else {
             name: _mount(line, scale) for name, line in zip(names, sensors, strict=True)
         }
-    )
-    data = np.asarray([_numbers(row, len(labels)) for row in rows]).reshape(
-        len(rows), len(names), 9
     )
     x, y = data[..., 3:6], data[..., 6:9]
     with np.errstate(over="raise", invalid="raise"):
@@ -186,7 +213,7 @@ def _decode(raw: bytes, calibration: Calibration | None) -> RW3Trajectory:
                 for name, (a, b, c) in zip(names, positions, strict=True)
             },
         )
-        for i, positions in enumerate(data[..., :3])
+        for i, positions in enumerate(data[..., :3].tolist())
     ]
     identity = hashlib.sha256(header.encode().rstrip(b"\t"))
     identity.update(data[..., :3].tobytes())
@@ -265,15 +292,21 @@ class RW3Adapter(MocapSourceAdapter):
     def metadata(self, path: Path) -> SourceMetadata:
         """Return source units and observed counts after structural validation."""
         try:
-            return _metadata(path.read_bytes())[0]
-        except ValueError:
+            return _parse_table(path.read_bytes())[0]
+        except (ValueError, KeyError, AdapterContractError):
             raise UnverifiedRW3SchemaError("RW3 schema is unverified") from None
 
     def load(self, path: Path, calibration: Calibration | None = None) -> RW3Trajectory:
         """Return all measured poses or reject the entire input without leaking labels."""
         try:
             result = _decode(path.read_bytes(), calibration)
-        except (ValueError, KeyError, FloatingPointError, np.linalg.LinAlgError):
+        except (
+            ValueError,
+            KeyError,
+            AdapterContractError,
+            FloatingPointError,
+            np.linalg.LinAlgError,
+        ):
             raise UnverifiedRW3SchemaError("RW3 schema is unverified") from None
         if result.num_frames != result.declared_samples:
             logger.warning("RW3 has one extra sample; retaining all observed rows")
