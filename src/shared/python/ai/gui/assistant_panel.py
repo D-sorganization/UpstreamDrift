@@ -30,7 +30,6 @@ from PyQt6.QtWidgets import (
 
 from src.shared.python.ai.access_policy import (
     ChatAccessMode,
-    allowed_tools_for_access_mode,
     coerce_access_mode,
     tool_declarations_for_access_mode,
 )
@@ -40,7 +39,15 @@ from src.shared.python.ai.gui._input_area import InputArea
 from src.shared.python.ai.gui._message_display import MessageDisplayController
 from src.shared.python.ai.gui._panel_confirmations import ActionConfirmationLedger
 from src.shared.python.ai.gui._panel_header import PanelHeaderController
-from src.shared.python.ai.gui._panel_stream import TOOL_ERRORS, PanelStreamWorker
+from src.shared.python.ai.gui._panel_stream import (
+    PLACEHOLDER_TOOLS,
+    TOOL_ERRORS,
+    PanelStreamWorker,
+    discover_project_root,
+    execute_registry_tool_call,
+    resolve_path_in_project,
+    screen_provider_tool_call,
+)
 from src.shared.python.ai.gui._panel_tools import register_panel_tools
 from src.shared.python.ai.gui.assistant_widgets import (
     MainThreadToolDispatcher,
@@ -92,11 +99,7 @@ logger = get_logger(__name__)
 
 def _discover_project_root(start: Path) -> Path:
     """Find a nearby project root for repository instruction loading."""
-    current = start.resolve()
-    for candidate in (current, *current.parents):
-        if (candidate / ".git").exists() or (candidate / "AGENTS.md").is_file():
-            return candidate
-    return current
+    return discover_project_root(start)
 
 
 # The operations :meth:`AIAssistantPanel.set_action_service` needs from an
@@ -122,10 +125,6 @@ _SIDEKICK_TOOL_PREFIX = "sidekick.action."
 _PROVIDERS_WITHOUT_STREAMED_CALLS = frozenset(
     {"anthropic", "bitnet", "cline", "github-cli", "google", "ollama", "rust"}
 )
-# ``register_panel_tools`` shims that answer "Executed ..." and run nothing.
-_PLACEHOLDER_TOOLS = frozenset({"claude_cli", "codex_cli", "cline_cli"})
-# File tools and their path argument; both accept any path on the machine.
-_PATH_ARGUMENTS = {"read_file": "file_path", "list_directory": "directory_path"}
 _SIDEKICK_PROMPT_KEY = "Launcher Actions"
 
 
@@ -863,11 +862,7 @@ class AIAssistantPanel(QWidget):
         Raises:
             ValueError: If the path leaves the project folder.
         """
-        root = Path(self._project_root).resolve()
-        path = (root / requested).resolve()
-        if not path.is_relative_to(root):
-            raise ValueError(f"{requested} is outside the project folder")
-        return str(path)
+        return resolve_path_in_project(self._project_root, requested)
 
     def _tool_expertise_limit(self) -> int:
         """Use the same expertise threshold for declarations and dispatch."""
@@ -888,7 +883,7 @@ class AIAssistantPanel(QWidget):
             *(
                 declaration
                 for declaration in map(_to_tool_declaration, declarations)
-                if declaration.name not in _PLACEHOLDER_TOOLS
+                if declaration.name not in PLACEHOLDER_TOOLS
             ),
             *self._sidekick_tool_declarations(),
         ]
@@ -1031,21 +1026,9 @@ class AIAssistantPanel(QWidget):
         ``ToolResult`` errors (never raised) so the model sees the refusal
         instead of the stream dying.
         """
-        if not isinstance(tool_call.name, str) or not tool_call.name:
-            return ToolResult(
-                tool_call_id=tool_call.id,
-                success=False,
-                error="tool call has no name",
-            )
-        arguments = dict(tool_call.arguments or {})
-        # Only a user action can supply confirmation. Keep the service audit path.
-        arguments.pop("_confirmed", None)
-        if tool_call.name in _PLACEHOLDER_TOOLS:
-            return ToolResult(
-                tool_call_id=tool_call.id,
-                success=False,
-                error=f"{tool_call.name} is not available in this chat",
-            )
+        arguments, refusal = screen_provider_tool_call(tool_call)
+        if refusal is not None:
+            return refusal
         service = self._sidekick_action_service
         action_id = (
             self._sidekick_action_id(tool_call.name, service)
@@ -1086,32 +1069,15 @@ class AIAssistantPanel(QWidget):
                 },
             )
         try:
-            # Re-evaluate permissions at dispatch, even for calls the provider
-            # invented or retained from a turn with broader access.
-            allowed = allowed_tools_for_access_mode(
+            return execute_registry_tool_call(
                 self._tools_registry,
-                self._access_mode,
+                tool_call,
+                arguments,
+                access_mode=self._access_mode,
+                project_root=self._project_root,
                 rag_enabled=self._rag_enabled,
                 max_expertise=self._tool_expertise_limit(),
             )
-            tool = next((t for t in allowed if t.name == tool_call.name), None)
-            if tool is None:
-                return ToolResult(
-                    tool_call.id, False, error="Unknown or disallowed tool"
-                )
-            if tool.requires_confirmation:
-                return ToolResult(
-                    tool_call.id, False, error="Tool requires user confirmation"
-                )
-            path_argument = _PATH_ARGUMENTS.get(tool_call.name)
-            if path_argument is not None and path_argument in arguments:
-                try:
-                    arguments[path_argument] = self._path_in_project(
-                        str(arguments.get(path_argument, "."))
-                    )
-                except ValueError as exc:
-                    return ToolResult(tool_call.id, False, error=str(exc))
-            return self._tools_registry.execute(tool_call.name, arguments, tool_call.id)
         except TOOL_ERRORS as exc:
             return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
 
