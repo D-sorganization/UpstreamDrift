@@ -45,8 +45,9 @@ with `--out`. The chosen baseline is compared with every other report.
 ```
 
 - `report` takes anything `swing-report` reads. File names are relative to the
-  portfolio and work in the command only. The routes accept embedded documents and
-  refuse file names.
+  portfolio and work in the command only. The files must lie in the portfolio's
+  folder or below it. The routes accept embedded documents and refuse file names.
+- A portfolio takes at most 50 reports and 50 comparisons, and each pair once.
 - `video` must be `.mp4` or `.webm` and play at real speed. `impact_s` is the time of
   Impact in the video. A slow-motion export needs converting first.
 - `what_if` holds results from a simulation, or the name of a JSON file with them.

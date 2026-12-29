@@ -37,6 +37,8 @@ from .capture_report import (
 )
 
 PORTFOLIO, PAGE = "portfolio", "portfolio_page"
+# Reports, and comparisons, in one portfolio. Bounds the work of one request.
+MAX_ENTRIES = 50
 _ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _VIDEO = re.compile(r"data:video/(mp4|webm);base64,[A-Za-z0-9+/]+={0,2}")
 _IMPORT = re.compile(
@@ -50,6 +52,13 @@ def _list(value: Any, where: str) -> list[Any]:
     if type(value) is not list:
         raise ValueError(f"{where} must be a list")
     return value
+
+
+def _entries_of(value: Any, where: str) -> list[Any]:
+    items = _list(value, where)
+    if len(items) > MAX_ENTRIES:
+        raise ValueError(f"{where} takes at most {MAX_ENTRIES} entries")
+    return items
 
 
 def _video(value: Any, where: str) -> Document:
@@ -74,7 +83,7 @@ def _inclination_deg(reading: SwingReading) -> float | None:
 def _entries(value: Any) -> tuple[dict[str, SwingReading], list[Document]]:
     readings: dict[str, SwingReading] = {}
     entries = []
-    for index, item in enumerate(_list(value, "reports")):
+    for index, item in enumerate(_entries_of(value, "reports")):
         where = f"reports/{index}"
         doc = object_with(item, {"id", "report", "video"}, where)
         name = doc["id"]
@@ -103,15 +112,19 @@ def _entries(value: Any) -> tuple[dict[str, SwingReading], list[Document]]:
 
 
 def _comparisons(value: Any, readings: Mapping[str, SwingReading]) -> list[Document]:
-    pages = []
-    for index, item in enumerate(_list(value, "comparisons")):
+    pages: list[Document] = []
+    seen = set()
+    for index, item in enumerate(_entries_of(value, "comparisons")):
         where = f"comparisons/{index}"
         doc = object_with(item, {"baseline", "comparison", "pairing"}, where)
-        pair = [doc["baseline"], doc["comparison"]]
+        pair = (doc["baseline"], doc["comparison"])
         if any(type(name) is not str or name not in readings for name in pair):
             raise ValueError(f"{where} must name two reports of this portfolio")
         if pair[0] == pair[1]:
             raise ValueError(f"{where} must name two different reports")
+        if pair in seen:
+            raise ValueError(f"{where} repeats an earlier comparison")
+        seen.add(pair)
         first, second = (readings[name].document for name in pair)
         result = compare_reports(first, second, pairing=doc["pairing"])
         pages.append({"baseline": pair[0], "comparison": pair[1], "result": result})

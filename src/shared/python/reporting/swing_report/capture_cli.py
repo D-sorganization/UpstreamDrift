@@ -95,9 +95,24 @@ def load_input(path: Path) -> Document:
     return read_report(doc).document
 
 
+def _inside(folder: Path, name: str) -> Path:
+    """The file a portfolio names, which must lie in the portfolio's own folder.
+
+    The page is made to be shared, so a portfolio must not pull in other files.
+    """
+    try:
+        path = (folder / name).resolve()
+        inside = path.is_relative_to(folder.resolve())
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise InputError(f"cannot read {name!r}: {exc}") from exc
+    if not inside:
+        raise InputError(f"{name} is outside the portfolio's folder")
+    return path
+
+
 def _video(folder: Path, video: Document) -> Document:
     """Embed the video a portfolio names."""
-    source = folder / video["source"]
+    source = _inside(folder, video["source"])
     kind = source.suffix.lower().removeprefix(".")
     if kind not in ("mp4", "webm"):
         raise InputError(f"{source.name}: a video must be .mp4 or .webm")
@@ -121,14 +136,14 @@ def _embed_files(folder: Path, doc: Document) -> Document:
             if type(entry) is dict:
                 report, video = entry.get("report"), entry.get("video")
                 if type(report) is str:
-                    entry = {**entry, "report": load_input(folder / report)}
+                    entry = {**entry, "report": load_input(_inside(folder, report))}
                 if type(video) is dict and type(video.get("source")) is str:
                     entry = {**entry, "video": _video(folder, video)}
             entries.append(entry)
         doc = {**doc, "reports": entries}
     if type(what_if) is dict:
         found = {
-            name: _read_json(folder / value) if type(value) is str else value
+            name: (_read_json(_inside(folder, value)) if type(value) is str else value)
             for name, value in what_if.items()
         }
         doc = {**doc, "what_if": found}
@@ -235,10 +250,17 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _create(path: Path, content: str) -> None:
+    """Write a new file, or none at all. An existing file is never touched."""
     try:
-        with path.open("x", encoding="utf-8", newline="\n") as stream:
-            stream.write(content)
-    except OSError as exc:
+        data = content.encode("utf-8")
+        with path.open("xb") as stream:
+            try:
+                stream.write(data)
+                stream.flush()
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
+    except (OSError, UnicodeEncodeError) as exc:
         raise InputError(f"cannot create {path}: {exc}") from exc
 
 

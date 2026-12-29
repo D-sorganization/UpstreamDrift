@@ -16,12 +16,14 @@ from typing import Any
 import numpy as np
 import pytest
 
+from src.shared.python.reporting.swing_report import capture_cli
 from src.shared.python.reporting.swing_report.capture_cli import main
 from src.shared.python.reporting.swing_report.capture_comparison import (
     compare_reports,
 )
 from src.shared.python.reporting.swing_report.capture_report import capture_report
 from src.shared.python.reporting.swing_report.portfolio import (
+    MAX_ENTRIES,
     _compact,
     build_portfolio,
     render_portfolio,
@@ -118,6 +120,9 @@ def _set(doc: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
         (("what_if", "dispersion", "shots_m"), [[1.0, 2.0]]),
         (("what_if", "dispersion", "shots_m", 0), [1.0]),
         (("what_if", "dispersion", "shots_m", 0, 0), None),
+        (("what_if", "dispersion", "shots_m", 0, 0), True),
+        (("what_if", "dispersion", "shots_m", 0, 0), float("nan")),
+        (("what_if", "sensitivity", "rows", 0, "change"), float("inf")),
         (("what_if", "sensitivity", "provenance"), "fitted"),
         (("what_if", "sensitivity", "rows"), []),
         (("what_if", "sensitivity", "rows", 0, "bounds"), [3.0, 4.0]),
@@ -129,6 +134,23 @@ def test_malformed_portfolios_are_refused(
 ) -> None:
     _set(doc, path, value)
     with pytest.raises(ValueError):
+        build_portfolio(doc)
+
+
+def test_a_pair_is_compared_once(doc: dict[str, Any]) -> None:
+    pair = doc["comparisons"][0]
+    doc["comparisons"].append({**pair, "pairing": "shot_type"})
+    with pytest.raises(ValueError, match="comparisons/2 repeats"):
+        build_portfolio(doc)
+    swapped = {"baseline": pair["comparison"], "comparison": pair["baseline"]}
+    doc["comparisons"][2] = {**swapped, "pairing": None}
+    assert len(build_portfolio(doc)["comparisons"]) == 3
+
+
+@pytest.mark.parametrize("name", ["reports", "comparisons"])
+def test_a_portfolio_has_a_size_limit(doc: dict[str, Any], name: str) -> None:
+    doc[name] = doc[name][:1] * (MAX_ENTRIES + 1)
+    with pytest.raises(ValueError, match=f"{name} takes at most {MAX_ENTRIES}"):
         build_portfolio(doc)
 
 
@@ -217,6 +239,43 @@ def test_command_resolves_the_files_a_portfolio_names(
     source = _write(tmp_path / "portfolio.json", doc)
     assert main([source, "--html", str(out)]) == 0, capsys.readouterr().err
     assert out.read_text("utf-8") == render_portfolio(build_portfolio(inline))
+
+
+@pytest.mark.parametrize("field", ["report", "video", "dispersion"])
+@pytest.mark.parametrize("route", ["parent", "absolute", "link"])
+def test_a_portfolio_cannot_reach_outside_its_folder(
+    tmp_path: Path, doc: dict[str, Any], capsys, field: str, route: str
+) -> None:
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    suffix = ".mp4" if field == "video" else ".json"
+    outside = tmp_path / f"private{suffix}"
+    outside.write_text("{}", encoding="utf-8")
+    name = {"parent": f"../{outside.name}", "absolute": str(outside)}.get(route)
+    if name is None:
+        name = f"link{suffix}"
+        (folder / name).symlink_to(outside)
+    if field == "dispersion":
+        doc["what_if"][field] = name
+    else:
+        video = {"source": name, "impact_s": 1.1}
+        doc["reports"][0][field] = video if field == "video" else name
+    out = tmp_path / "index.html"
+    assert main([_write(folder / "portfolio.json", doc), "--html", str(out)]) == 2
+    assert "outside the portfolio's folder" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_a_failed_write_leaves_no_file(
+    tmp_path: Path, swing: dict[str, Any], monkeypatch, capsys
+) -> None:
+    source = _write(tmp_path / "a.json", swing)
+    out = tmp_path / "index.html"
+    # A lone surrogate cannot be written as UTF-8.
+    monkeypatch.setattr(capture_cli, "render_portfolio", lambda page: "a\ud800")
+    assert main([source, "--html", str(out)]) == 2
+    assert "cannot create" in capsys.readouterr().err
+    assert not out.exists()
 
 
 def test_portfolio_usage_errors(tmp_path: Path, doc: dict[str, Any], capsys) -> None:
