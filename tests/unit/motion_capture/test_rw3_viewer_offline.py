@@ -64,7 +64,7 @@ def test_offline_inspection(bundle: Path, width: int) -> None:
             page.locator("#plot").click(position={"x": 100, "y": 40})
             assert 0 < int(page.locator("#frame").input_value()) < 239
             page.locator("#play").click()
-            page.wait_for_function("document.querySelector('#frame').value === '239'")
+            api.expect(page.locator("#frame")).to_have_value("239")
             page.locator("#item").select_option(label="Club")
             page.locator("#search").fill("|Z")
             assert "Club|Z" in page.locator("#data").inner_text()
@@ -73,10 +73,21 @@ def test_offline_inspection(bundle: Path, width: int) -> None:
                 page.locator("#full").click()
             csv = download.value.path().read_text().splitlines()
             assert len(csv) == 241 and csv[0].startswith("frame,time_s,Club|X")
+            with page.expect_download() as plotted:
+                page.locator("#subset").click()
+            assert (
+                "Club speed (m/s)" in plotted.value.path().read_text().splitlines()[0]
+            )
             payload = b"[Samples]\n1\n[Data]\nA|X\tA|Y\t\n0\t2\n1\tNaN\n"
             page.locator("#file").set_input_files(
                 {"name": "test.rw3", "mimeType": "text/plain", "buffer": payload}
             )
             api.expect(page.locator("#summary")).to_contain_text("1 malformed")
             assert page.locator("#frame").get_attribute("max") == "1"
+            page.locator("#stats").click()
+            assert "A|Y" in page.locator("#data").inner_text()
+            with page.expect_download() as meta:
+                page.locator("#meta").click()
+            metadata = meta.value.path().read_text()
+            assert "test.rw3" not in metadata and '"sample_count_delta": 1' in metadata
             assert not problems

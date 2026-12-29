@@ -33,6 +33,8 @@
 
 ### RW3 Structural Inspection
 
+See the [offline viewer quick start](rw3_quickstart.md) and [local agent guide](rw3_agent_guide.md).
+
 Run `python3 -m src.shared.python.motion_pipeline.inspect_rw3 recording.rw3`
 locally. Inspection is read-only. The adapter still rejects ingestion.
 Do not publish a source file or its identifying metadata. The manifest
