@@ -18,6 +18,7 @@ from typing import Any, Final
 import mujoco
 import numpy as np
 
+from src.shared.python.motion_datasets.canonical import has_bool_or_string_element
 from src.shared.python.motion_datasets.golfpose_adapter import adapt_golfpose
 from src.shared.python.motion_datasets.golfpose_contract import (
     CLUB_KEYPOINTS_5,
@@ -120,7 +121,14 @@ def compute_frame_confidence_weights(
         raise GolfPoseContractError(
             f"confidence: expected a numeric array, got {confidence!r}"
         )
-    raw = np.asarray(confidence)
+    if has_bool_or_string_element(confidence):
+        raise GolfPoseContractError(
+            "confidence: expected a numeric array, got bool/string element"
+        )
+    try:
+        raw = np.asarray(confidence)
+    except (TypeError, ValueError) as exc:
+        raise GolfPoseContractError(f"confidence: not a numeric array: {exc}") from exc
     if raw.dtype == bool or raw.dtype.kind in "USO":
         raise GolfPoseContractError(
             f"confidence: expected a numeric array, got dtype {raw.dtype}"
@@ -199,11 +207,16 @@ def validate_golfpose_site_map(
     *,
     required_keypoints: Any = CLUB_KEYPOINTS_5,
 ) -> dict[str, str]:
-    """Validate a keypoint -> MuJoCo-site map fail-closed.
+    """Validate a keypoint -> MuJoCo-site map fail-closed; return a ``dict``.
 
-    Rejects cyclic/over-deep mappings, unmapped ``required_keypoints``
-    (:class:`GolfPoseKeypointError`), and mapped sites absent from
-    ``model`` (:class:`GolfPoseKeypointError`). Returns plain ``dict``.
+    Raises :class:`GolfPoseContractError` for a non-mapping or a cyclic or
+    over-deep one, and :class:`GolfPoseKeypointError` for unmapped
+    ``required_keypoints``, keys that are not GolfPose keypoints, a site
+    assigned to more than one keypoint, and sites absent from ``model``.
+
+    :func:`fit_golfpose_sequence` applies these checks with no required
+    keypoints, so body-only maps still fit. Call this first with the default
+    ``required_keypoints`` when the club and hands must be bound.
     """
     if not isinstance(site_map, Mapping):
         raise GolfPoseContractError(
@@ -229,14 +242,19 @@ def validate_golfpose_site_map(
                 f"site_map: keys and site names must be strings, got {key!r}: {site_name!r}"
             )
         resolved[key] = site_name
+    unknown = sorted(set(resolved) - set(GOLFPOSE_KEYPOINTS))
+    if unknown:
+        raise GolfPoseKeypointError(
+            f"site_map keypoint(s) {unknown} are not GolfPose (17+5) keypoints"
+        )
+    sites = list(resolved.values())
+    duplicated = sorted({site for site in sites if sites.count(site) > 1})
+    if duplicated:
+        raise GolfPoseKeypointError(
+            f"site_map assigns model site(s) {duplicated} to more than one keypoint"
+        )
     site_obj = mujoco.mjtObj.mjOBJ_SITE
     for key, site_name in resolved.items():
-        if (
-            key not in required
-            and key not in CLUB_KEYPOINTS_5
-            and key not in GOLFPOSE_KEYPOINTS
-        ):
-            continue
         try:
             site_id = mujoco.mj_name2id(model, site_obj, site_name)
         except Exception as exc:
@@ -255,17 +273,7 @@ def _usable_site_map(
     site_map: Mapping[str, str],
     min_mean_confidence: float,
 ) -> tuple[dict[str, str], tuple[str, ...]]:
-    unknown = sorted(set(site_map) - set(GOLFPOSE_KEYPOINTS))
-    if unknown:
-        raise GolfPoseKeypointError(
-            f"site_map keypoint(s) {unknown} are not GolfPose (17+5) keypoints"
-        )
-    sites = list(site_map.values())
-    duplicated = sorted({site for site in sites if sites.count(site) > 1})
-    if duplicated:
-        raise GolfPoseKeypointError(
-            f"site_map assigns model site(s) {duplicated} to more than one keypoint"
-        )
+    """Drop keypoints below the mean gate from an already validated map."""
     confidence = sequence.confidence
     if confidence is None or min_mean_confidence <= 0.0:
         return dict(site_map), ()
@@ -355,12 +363,13 @@ def fit_golfpose_sequence(
     ``min_frame_confidence`` threshold. Legacy compat: a non-zero
     ``min_mean_confidence`` excludes whole keypoints and reports them in
     ``excluded_keypoints``; otherwise it stays empty. Excluding below
-    three keypoints fails closed.
+    three keypoints fails closed. ``site_map`` must pass
+    :func:`validate_golfpose_site_map`; club and hand keypoints are optional.
     """
     mean_threshold = _validated_threshold("min_mean_confidence", min_mean_confidence)
     resolved_weights = _resolve_weight_options(min_frame_confidence, weight_options)
-    _check_depth_and_cycles(site_map, "site_map")
-    usable, excluded = _usable_site_map(sequence, site_map, mean_threshold)
+    valid_map = validate_golfpose_site_map(model, site_map, required_keypoints=())
+    usable, excluded = _usable_site_map(sequence, valid_map, mean_threshold)
     keypoint_weights: np.ndarray | None = None
     if sequence.confidence is not None:
         cols = [GOLFPOSE_KEYPOINTS.index(name) for name in usable]

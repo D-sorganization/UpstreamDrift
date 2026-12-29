@@ -306,6 +306,34 @@ def test_rejects_inf_and_bool_array_confidence() -> None:
         compute_frame_confidence_weights(np.ones((2, 3), dtype=bool))
 
 
+@pytest.mark.parametrize(
+    "confidence",
+    [
+        [[True, 0.5], [0.9, 0.8]],
+        ((0.9, 0.5), (0.9, False)),
+        [[np.True_, 0.5], [0.9, 0.8]],
+        [np.array([True, True]), np.array([0.9, 0.8])],
+        [["0.9", 0.5], [0.9, 0.8]],
+        np.array([[True, 0.5], [0.9, 0.8]], dtype=object),
+    ],
+    ids=["list", "tuple", "np-bool", "mixed-rows", "string", "object-array"],
+)
+def test_rejects_bool_or_string_element_in_mixed_confidence(confidence) -> None:
+    """``np.asarray`` promotes a mixed-in bool to 1.0, hiding it from the dtype."""
+    with pytest.raises(GolfPoseContractError, match="confidence"):
+        compute_frame_confidence_weights(confidence)
+
+
+def test_numeric_list_confidence_is_still_accepted() -> None:
+    weights = compute_frame_confidence_weights([[1, 0.5], [0.9, 0.8]])
+    np.testing.assert_array_equal(weights, [[1.0, 0.5], [0.9, 0.8]])
+
+
+def test_ragged_confidence_raises_contract_error() -> None:
+    with pytest.raises(GolfPoseContractError, match="confidence"):
+        compute_frame_confidence_weights([[0.9, 0.5], [0.9]])
+
+
 def test_cyclic_site_map_raises_contract_error_not_recursion() -> None:
     cyclic: dict = {"club_shaft": "site_shaft"}
     cyclic["self"] = cyclic
@@ -334,6 +362,39 @@ def test_missing_model_site_raises_keypoint_error(model) -> None:
     bad = dict(DEFAULT_GOLFPOSE_CLUB_HAND_SITE_MAP, club_shaft="no_such_site")
     with pytest.raises(GolfPoseKeypointError, match="no_such_site"):
         validate_golfpose_site_map(model, bad, required_keypoints=CLUB_KEYPOINTS_5)
+
+
+@pytest.mark.parametrize("site", ["no_such_site", "left_ankle"])
+def test_validator_rejects_unknown_keypoint(model, site) -> None:
+    bad = {**DEFAULT_GOLFPOSE_CLUB_HAND_SITE_MAP, "left_toe": site}
+    with pytest.raises(GolfPoseKeypointError, match="left_toe"):
+        validate_golfpose_site_map(model, bad)
+
+
+def test_validator_rejects_duplicate_site(model) -> None:
+    bad = {**DEFAULT_GOLFPOSE_CLUB_HAND_SITE_MAP, "club_shaft": "club_head"}
+    with pytest.raises(GolfPoseKeypointError, match="club_head"):
+        validate_golfpose_site_map(model, bad)
+
+
+def test_fit_runs_site_map_validator(model) -> None:
+    """The fit path shares the validator, so both reject the same maps."""
+    bad = {**SITE_MAP, "club_head": "no_such_site"}
+    with pytest.raises(GolfPoseKeypointError, match="no_such_site"):
+        fit_golfpose_sequence(model, _sequence(model), bad)
+    with pytest.raises(GolfPoseKeypointError, match="strings"):
+        fit_golfpose_sequence(model, _sequence(model), {**SITE_MAP, 7: "left_hand"})
+
+
+def test_fit_weights_follow_permuted_site_map_order(model) -> None:
+    """A map in non-GolfPose order keeps each weight on its own keypoint."""
+    seq = _sequence(model, frame_occlusions=((2, "nose"),))
+    permuted = dict(reversed(SITE_MAP.items()))
+    result = fit_golfpose_sequence(model, seq, permuted, min_frame_confidence=0.25)
+    names = result.retarget.keypoint_names
+    assert names == tuple(permuted)
+    zero = np.argwhere(result.retarget.weights == 0.0).tolist()
+    assert zero == [[2, names.index("nose")]]
 
 
 def test_fit_downweights_local_occlusion_without_excluding_keypoint(model) -> None:
