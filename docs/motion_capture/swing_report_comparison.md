@@ -121,7 +121,9 @@ swing-report before.json --compare after.json --html review.html
 ```
 
 `--html` writes one new file that opens without a network: a card for each swing with
-its key numbers, limits and sources, and a card for each comparison. The page blocks
+its key numbers, limits and sources, and a card for each comparison. A swing card
+opens the swing's own page, which has an address to bookmark, the peak order in each
+convention, and every metric or the reason it is missing. The page blocks
 every script but its own, and embedded numbers keep seven digits. An existing file is
 never replaced.
 
