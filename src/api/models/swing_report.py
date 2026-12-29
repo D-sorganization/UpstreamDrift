@@ -14,12 +14,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from src.shared.python.reporting.curve_limits import (
+    MAX_CURVE_CHANNELS,
+    MAX_CURVE_FRAMES,
+)
+
 SwingReportMode = Literal["full", "custom"]
 
 #: Hardening caps (#17870): fail closed with 422 before large allocations.
 MAX_HTTP_BODY_BYTES = 10 * 1024 * 1024
-MAX_CURVE_FRAMES = 65_536
-MAX_CURVE_CHANNELS = 128
 MAX_JSON_DEPTH = 32
 
 

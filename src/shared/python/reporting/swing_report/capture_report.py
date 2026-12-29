@@ -23,6 +23,10 @@ from src.shared.python.biomechanics.conventions import (
     finite_scalar,
 )
 from src.shared.python.biomechanics.golf_trajectory import Array
+from src.shared.python.reporting.curve_limits import (
+    MAX_CURVE_CHANNELS,
+    MAX_CURVE_FRAMES,
+)
 
 from .capture import SwingCapture
 from .capture_curves import SEQUENCE_SEGMENTS
@@ -131,6 +135,8 @@ def _numbers(value: Any, where: str, count: int | None = None) -> Array:
     """Read a JSON list of finite numbers; ``None`` becomes NaN."""
     if type(value) is not list or (count is not None and len(value) != count):
         raise ValueError(f"{where} must be a list with one entry per frame")
+    if len(value) > MAX_CURVE_FRAMES:
+        raise ValueError(f"{where} must have at most {MAX_CURVE_FRAMES} frames")
     return np.array(
         [np.nan if item is None else finite_scalar(item, where) for item in value],
         dtype=float,
@@ -138,12 +144,17 @@ def _numbers(value: Any, where: str, count: int | None = None) -> Array:
 
 
 def _read_curves(value: Any) -> CurveSet:
+    """Read the curves; both size limits apply before any array is allocated."""
     doc = _object(value, {"elapsed_ms", "series"}, "curves")
+    if type(doc["series"]) is not dict:
+        raise ValueError("curves/series must be a JSON object")
+    if len(doc["series"]) > MAX_CURVE_CHANNELS:
+        raise ValueError(
+            f"curves/series must have at most {MAX_CURVE_CHANNELS} channels"
+        )
     clock = _numbers(doc["elapsed_ms"], "curves/elapsed_ms")
     if len(clock) < 2 or not clock[0] >= 0 or not (np.diff(clock) > 0).all():
         raise ValueError("curves/elapsed_ms must increase from zero or later")
-    if type(doc["series"]) is not dict:
-        raise ValueError("curves/series must be a JSON object")
     series = {}
     for name, item in doc["series"].items():
         where = f"curves/series/{name}"

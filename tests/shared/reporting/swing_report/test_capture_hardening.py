@@ -22,6 +22,7 @@ from src.api.models.swing_report import (
 from src.api.routes import swing_report as route  # noqa: E402
 from src.shared.python.reporting.swing_report import capture_cli, capture_comparison  # noqa: E402
 from src.shared.python.reporting.swing_report import capture_report  # noqa: E402
+from tests.shared.reporting.swing_report import _synthetic_swing as syn  # noqa: E402
 
 pytestmark = pytest.mark.unit
 
@@ -62,6 +63,73 @@ def test_curve_frame_and_channel_caps() -> None:
     }
     with pytest.raises(ValidationError):
         SwingCurves(elapsed_ms=[0.0], series=many)
+
+
+def _flat_curves(frames: int, channels: int) -> dict[str, Any]:
+    """Valid curves on ``frames`` samples, so only their size can be refused."""
+    curve = {"units": "deg", "values": [1.0] * frames, "limits": [0.1] * frames}
+    return {
+        "elapsed_ms": [float(i) for i in range(frames)],
+        "series": {f"c{i}": curve for i in range(channels)},
+    }
+
+
+_OVERSIZED = [
+    pytest.param(MAX_CURVE_FRAMES + 1, 1, "frames", id="frames"),
+    pytest.param(2, MAX_CURVE_CHANNELS + 1, "channels", id="channels"),
+]
+
+
+@pytest.fixture(scope="module")
+def swing() -> dict[str, Any]:
+    return capture_report.capture_report(syn.make_capture(), label="Swing")
+
+
+@pytest.mark.parametrize(("frames", "channels", "what"), _OVERSIZED)
+@pytest.mark.parametrize("side", ["input", "baseline", "comparison"])
+def test_routes_answer_422_for_oversized_curves(
+    client: TestClient,
+    swing: dict[str, Any],
+    side: str,
+    frames: int,
+    channels: int,
+    what: str,
+) -> None:
+    """Both caps hold on every input, not only on the response model."""
+    path, body = "/swing-report/capture", {}
+    if side != "input":
+        path, body = "/swing-report/compare", {"baseline": swing, "comparison": swing}
+    body = {**body, side: {**swing, "curves": _flat_curves(frames, channels)}}
+    response = client.post(path, json=body)
+    assert response.status_code == 422, response.text
+    assert what in response.json()["detail"]
+
+
+@pytest.mark.parametrize(("frames", "channels", "what"), _OVERSIZED)
+def test_curve_caps_fire_before_any_sample_is_read(
+    monkeypatch: pytest.MonkeyPatch, frames: int, channels: int, what: str
+) -> None:
+    def unexpected(*_: Any) -> float:
+        raise AssertionError("a sample was read before the size was checked")
+
+    monkeypatch.setattr(capture_report, "finite_scalar", unexpected)
+    with pytest.raises(ValueError, match=what):
+        capture_report._read_curves(_flat_curves(frames, channels))
+
+
+def test_curves_at_the_caps_are_accepted() -> None:
+    longest = capture_report._read_curves(_flat_curves(MAX_CURVE_FRAMES, 1))
+    assert len(longest.elapsed_ms) == MAX_CURVE_FRAMES
+    widest = capture_report._read_curves(_flat_curves(2, MAX_CURVE_CHANNELS))
+    assert len(widest.series) == MAX_CURVE_CHANNELS
+
+
+@pytest.mark.parametrize("path", ["/swing-report/capture", "/swing-report/compare"])
+def test_deeply_nested_body_returns_422(client: TestClient, path: str) -> None:
+    body = "[" * (route.MAX_JSON_DEPTH + 1) + "]" * (route.MAX_JSON_DEPTH + 1)
+    response = client.post(path, content=body)
+    assert response.status_code == 422
+    assert response.json()["detail"] == "request body is nested too deeply"
 
 
 def _declaration(source: Any) -> dict[str, Any]:
