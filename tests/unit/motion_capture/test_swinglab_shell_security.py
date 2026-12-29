@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+from pathlib import Path
 import tracemalloc
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -14,6 +15,10 @@ import pytest
 from src.shared.python.motion_capture import swinglab_shell_security as mod
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_THREE_VENDOR_JS = (
+    _REPO_ROOT / "src" / "apps" / "putting_studio" / "vendor" / "three.min.js"
+)
 _VALID_JS = (
     "const s = new Float32Array(9);\n// new THREE.Vector3() ignored\n"
     "function stepPlayback(i) { s[0] = i * 0.01; "
@@ -63,6 +68,10 @@ def test_build_and_audit_offline_shell_csp_network_and_sinks() -> None:
     bad_net = (
         '<script src="https://cdn.example.com/three.min.js"></script>\n'
         '<link rel="stylesheet" href="//cdn.example.com/app.css">\n'
+        '<img src="https://cdn.example.com/pixel.png">\n'
+        '<iframe src="https://evil.example/frame"></iframe>\n'
+        '<script type=module>import "https://cdn.example.com/m.js";</script>\n'
+        '<meta http-equiv="refresh" content="0;url=https://e.example/">\n'
         "<style>@import url(https://fonts.example.com/a.css);</style>\n"
         "<style>body{background:url(http://cdn.example.com/bg.png)}</style>\n"
         "<script>fetch('https://example.com/x')</script>\n"
@@ -75,7 +84,18 @@ def test_build_and_audit_offline_shell_csp_network_and_sinks() -> None:
     ).splitlines()
     _rejects(mod.CspViolationError, lambda s: audit(_shell(s)), bad_net)
     rel = mod.STRICT_OFFLINE_CSP.replace("connect-src 'none'", "connect-src 'self'")
-    bad_csp = ("", "<html></html>", _shell("", "default-src *"), _shell("", rel))
+    meta_csp = f'<meta http-equiv="Content-Security-Policy" content="{mod.STRICT_OFFLINE_CSP}">'
+    bad_csp = (
+        "",
+        "<html></html>",
+        _shell("", "default-src *"),
+        _shell("", rel),
+        f"<!DOCTYPE html><html><head><!-- {meta_csp} --></head><body></body></html>",
+        f"<!DOCTYPE html><html><head></head><body>{meta_csp}</body></html>",
+        f"<!DOCTYPE html><html><head><script>const x = '{meta_csp}';</script></head><body></body></html>",
+        f"<!DOCTYPE html><html><head><script>const a = 1;</script>{meta_csp}</head><body></body></html>",
+        f'<!DOCTYPE html><html><head>{meta_csp}<meta http-equiv="refresh" content="0;url=https://e.example/"></head><body></body></html>',
+    )
     _rejects(mod.CspViolationError, audit, bad_csp)
     sinks = (
         "<script>el.innerHTML=x;</script>\n<script>el.outerHTML=x;</script>\n"
@@ -85,6 +105,35 @@ def test_build_and_audit_offline_shell_csp_network_and_sinks() -> None:
         '<button onclick="alert(1)">x</button>'
     ).splitlines()
     _rejects(mod.XssPayloadError, lambda s: audit(_shell(s)), sinks)
+    with pytest.raises(mod.XssPayloadError):
+        mod.build_offline_shell_html(
+            "Breakout",
+            {"ok": True},
+            f"{_VALID_JS}\n// </script><script>alert(1)</script>",
+        )
+
+
+def test_audit_accepts_safe_js_json_and_vendored_threejs() -> None:
+    safe_js = (
+        "const o = {data: 1};\n"
+        "function stepPlayback(n) {\n"
+        "  for (let i = 0; i < n; i++) { let onset = i; o.data = onset; }\n"
+        "}\n"
+    )
+    doc = mod.build_offline_shell_html(
+        "Safe Viewer",
+        {"note": "raw data: ok", "doc": "mentions innerHTML safely"},
+        safe_js,
+    )
+    assert mod.audit_offline_html_shell(doc).csp_verified
+
+    three_src = _THREE_VENDOR_JS.read_text(encoding="utf-8")
+    with_three = _shell(f"<script>{three_src}</script><script>{safe_js}</script>")
+    assert mod.audit_offline_html_shell(with_three).csp_verified
+
+    tampered = _shell(f"<script>{three_src}\nfetch('https://evil.example');</script>")
+    with pytest.raises(mod.CspViolationError):
+        mod.audit_offline_html_shell(tampered)
 
 
 def test_playback_js_loop_allocations_and_edge_cases() -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import gc
+import hashlib
 import json
 import math
 import re
@@ -11,6 +12,7 @@ import tracemalloc
 from collections.abc import Callable
 from dataclasses import dataclass
 from html import escape as _html_escape
+from html.parser import HTMLParser
 from typing import Any, Final
 
 STRICT_OFFLINE_CSP: Final[str] = (
@@ -19,22 +21,71 @@ STRICT_OFFLINE_CSP: Final[str] = (
     "font-src 'self' data:; connect-src 'none'; object-src 'none'; "
     "base-uri 'none'; form-action 'none'"
 )
+VENDORED_SCRIPT_SHA256_ALLOWLIST: Final[frozenset[str]] = frozenset(
+    {
+        # src/apps/putting_studio/vendor/three.min.js (Three.js r128, raw & stripped)
+        "9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a2c1ce2",
+        "e88777b710dc240de9ae99424dae9b140f708f11ec8bc39440f7fcfae3ffd601",
+    }
+)
 _EXPECTED_CSP = frozenset(" ".join(p.split()) for p in STRICT_OFFLINE_CSP.split(";"))
 _ESC_DST = (r"\u003c", r"\u003e", r"\u0026", r"\/", r"\u2028", r"\u2029")
 _JSON_TRANS = str.maketrans(dict(zip("<>&/\u2028\u2029", _ESC_DST, strict=True)))
 _IC, _IS = re.IGNORECASE, re.IGNORECASE | re.DOTALL
-_EXT_RE = re.compile(
-    r"""(?:<(?:script\b[^>]*\bsrc|link\b[^>]*\bhref)\s*=\s*["']?\s*(?:https?:)?//"""
-    r"""|@import\b|url\(\s*["']?\s*(?:https?:)?//|\bfetch\s*\(|\bXMLHttpRequest\b"""
-    r"""|\bWebSocket\b|\bEventSource\b|\bnavigator\s*\.\s*sendBeacon\s*\()""",
+_URL_ATTRS: Final[frozenset[str]] = frozenset(
+    {
+        "src",
+        "href",
+        "data",
+        "poster",
+        "action",
+        "formaction",
+        "xlink:href",
+        "ping",
+        "srcset",
+        "background",
+    }
+)
+_PRE_CSP_RESOURCE_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        "script",
+        "style",
+        "link",
+        "img",
+        "iframe",
+        "audio",
+        "video",
+        "source",
+        "object",
+        "embed",
+        "base",
+        "frame",
+        "frameset",
+    }
+)
+_JS_NET_RE = re.compile(
+    r"""(?:\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b"""
+    r"""|\bnavigator\s*\.\s*sendBeacon\s*\("""
+    r"""|\b(?:import|export)\b[^;\n]*?["']\s*(?:https?:)?//"""
+    r"""|\bimport\s*\(\s*["']\s*(?:https?:)?//)""",
     _IS,
 )
-_SINK_RE = re.compile(
+_JS_SINK_RE = re.compile(
     r"""(?:\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b|\beval\s*\("""
-    r"""|\bdocument\s*\.\s*write(?:ln)?\s*\(|\bnew\s+Function\s*\("""
-    r"""|<[a-zA-Z][^>]*?[\s/]on[a-z]+\s*=)""",
+    r"""|\bdocument\s*\.\s*write(?:ln)?\s*\(|\bnew\s+Function\s*\()""",
+    re.DOTALL,
+)
+_CSS_URL_RE = re.compile(
+    r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s"']+))\s*\)""",
     _IS,
 )
+_PNG_DATA_RE = re.compile(r"data:image/png;base64,([A-Za-z0-9+/]+={0,2})", _IC)
+_SVG_DATA_RE = re.compile(r"data:image/svg\+xml(;[^,]*)?,(.*)", _IS)
+_SVG_BAD_RE = re.compile(
+    r"(?:<\s*(?:script|foreignobject)\b|javascript\s*:|\bon[a-z]+\s*=)",
+    _IC,
+)
+_PCT_RE = re.compile(r"%([0-9a-fA-F]{2})")
 
 
 class ShellSecurityError(ValueError):
@@ -81,6 +132,173 @@ def _req_int(val: Any, name: str, lo: int, hi: int | None = None) -> int:
     return val
 
 
+def _validate_data_uri(uri: str) -> None:
+    try:
+        if png := _PNG_DATA_RE.fullmatch(uri):
+            base64.b64decode(png[1], validate=True)
+            return
+        if svg := _SVG_DATA_RE.fullmatch(uri):
+            if ";base64" in (svg[1] or "").lower():
+                text = base64.b64decode(svg[2], validate=True).decode()
+            else:
+                text = _PCT_RE.sub(lambda x: chr(int(x[1], 16)), svg[2])
+            if not _SVG_BAD_RE.search(text):
+                return
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise CspViolationError(f"Invalid data URI: {exc}") from exc
+    raise CspViolationError("Disallowed or unsafe data: URI")
+
+
+def _audit_url_value(value: str, *, tag: str, attr: str) -> None:
+    v = value.strip()
+    if not v:
+        return
+    if re.match(r"^(?:https?|wss?|ftp)\s*:|^//", v, _IC):
+        raise CspViolationError(f"Disallowed external URL in <{tag} {attr}>")
+    if re.match(r"^(?:javascript|vbscript)\s*:", v, _IC):
+        raise XssPayloadError(f"Disallowed script URI in <{tag} {attr}>")
+    if re.match(r"^data\s*:", v, _IC):
+        if tag in {"script", "iframe"}:
+            raise CspViolationError(f"Disallowed data: URI in <{tag} {attr}>")
+        _validate_data_uri(v)
+
+
+def _audit_srcset(value: str, *, tag: str) -> None:
+    if re.search(r"(?:https?|wss?|ftp)\s*:|//", value, _IC):
+        raise CspViolationError(f"Disallowed external URL in <{tag} srcset>")
+    if re.search(r"(?:javascript|vbscript)\s*:", value, _IC):
+        raise XssPayloadError(f"Disallowed script URI in <{tag} srcset>")
+    for m in re.finditer(r"data:[^\s,]+(?:,[^\s]+)?", value, _IC):
+        _validate_data_uri(m.group(0))
+
+
+def _audit_css_text(css: str) -> None:
+    if re.search(r"@import\b", css, _IC):
+        raise CspViolationError("Disallowed CSS @import in offline shell")
+    for m in _CSS_URL_RE.finditer(css):
+        _audit_url_value(m[1] or m[2] or m[3] or "", tag="style", attr="url")
+    if re.search(r"""url\(\s*["']?\s*(?:https?:)?//""", css, _IS):
+        raise CspViolationError("Disallowed external CSS url() in offline shell")
+
+
+def _audit_script_text(script_type: str, text: str) -> None:
+    if script_type == "application/json":
+        return
+    if script_type == "importmap":
+        if re.search(r"(?:https?:)?//", text, _IC):
+            raise CspViolationError("Disallowed remote URL in importmap")
+        return
+    h_raw = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    h_strip = hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+    is_vendored = (
+        h_raw in VENDORED_SCRIPT_SHA256_ALLOWLIST
+        or h_strip in VENDORED_SCRIPT_SHA256_ALLOWLIST
+    )
+    if not is_vendored and _JS_NET_RE.search(text):
+        raise CspViolationError("Disallowed external network reference in script")
+    if _JS_SINK_RE.search(text):
+        raise XssPayloadError("Forbidden DOM sink or eval in script")
+
+
+class _OfflineShellParser(HTMLParser):
+    """HTML parser enforcing strict offline CSP placement and attribute hygiene."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.in_head = False
+        self.head_closed = False
+        self.in_body = False
+        self.seen_pre_csp_resource = False
+        self.csp_verified = False
+        self._raw_tag: str | None = None
+        self._script_type = ""
+        self._raw_chunks: list[str] = []
+        self.scripts: list[tuple[str, str]] = []
+        self.styles: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attr_map: dict[str, str] = {}
+        for name, value in attrs:
+            aname = name.lower().strip()
+            aval = "" if value is None else value
+            if aname.startswith("on"):
+                raise XssPayloadError(f"Inline event handler disallowed: {aname}")
+            if aname == "style":
+                _audit_css_text(aval)
+            elif aname == "srcset":
+                _audit_srcset(aval, tag=t)
+            elif aname in _URL_ATTRS:
+                _audit_url_value(aval, tag=t, attr=aname)
+            attr_map[aname] = aval
+
+        if t == "head":
+            if not self.head_closed and not self.in_body:
+                self.in_head = True
+        elif t == "body":
+            self.in_head = False
+            self.head_closed = True
+            self.in_body = True
+        elif t == "base":
+            raise CspViolationError("Disallowed <base> element in offline shell")
+        elif t == "meta":
+            http_equiv = attr_map.get("http-equiv", "").strip().lower()
+            if http_equiv == "refresh":
+                raise CspViolationError("Meta refresh navigation is disallowed")
+            if http_equiv == "content-security-policy":
+                if not self.in_head or self.in_body or self.head_closed:
+                    raise CspViolationError("CSP meta tag must appear inside <head>")
+                if self.seen_pre_csp_resource:
+                    raise CspViolationError(
+                        "CSP meta tag must precede scripts, styles, and resources"
+                    )
+                raw_c = attr_map.get("content", "")
+                dirs = [" ".join(p.split()) for p in raw_c.split(";") if p.strip()]
+                if len(dirs) != len(_EXPECTED_CSP) or frozenset(dirs) != _EXPECTED_CSP:
+                    raise CspViolationError("CSP mismatch with STRICT_OFFLINE_CSP")
+                self.csp_verified = True
+
+        if t in _PRE_CSP_RESOURCE_TAGS and not self.csp_verified:
+            self.seen_pre_csp_resource = True
+
+        if t == "script":
+            self._raw_tag = "script"
+            self._script_type = (
+                attr_map.get("type", "").split(";", 1)[0].strip().lower()
+            )
+            self._raw_chunks = []
+        elif t == "style":
+            self._raw_tag = "style"
+            self._raw_chunks = []
+
+    def handle_data(self, data: str) -> None:
+        if self._raw_tag is not None:
+            self._raw_chunks.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t == "head":
+            self.in_head = False
+            self.head_closed = True
+        if t == self._raw_tag:
+            self._flush_raw()
+
+    def _flush_raw(self) -> None:
+        text = "".join(self._raw_chunks)
+        if self._raw_tag == "script":
+            self.scripts.append((self._script_type, text))
+        elif self._raw_tag == "style":
+            self.styles.append(text)
+        self._raw_tag = None
+        self._script_type = ""
+        self._raw_chunks = []
+
+    def finalize(self) -> None:
+        self.close()
+        if self._raw_tag is not None:
+            self._flush_raw()
+
+
 def safe_json_for_script_tag(
     payload: Any, *, max_depth: int = 32, max_bytes: int = 10_485_760
 ) -> str:
@@ -122,7 +340,11 @@ def safe_json_for_script_tag(
 
 
 def sanitize_display_label(raw: Any, *, max_len: int = 128) -> str:
-    """Validate and HTML-escape an untrusted display label or filename."""
+    """Validate and HTML-escape an untrusted display label for HTML interpolation.
+
+    Returns HTML-escaped text suitable for direct HTML text/attribute embedding
+    (not for JavaScript ``textContent`` assignment, which does not decode entities).
+    """
     limit = _req_int(max_len, "max_len", 1)
     if type(raw) is not str or re.search(r"[\x00-\x1f\x7f/\\]|\.\.", raw):
         raise XssPayloadError("Display label contains disallowed chars or path tokens")
@@ -137,51 +359,27 @@ def audit_offline_html_shell(html: str) -> ShellAuditReport:
     """Verify strict offline CSP, zero external network egress, and safe DOM sinks."""
     if type(html) is not str or not html.strip():
         raise CspViolationError("HTML shell must be a non-empty str")
-    attr_p = r"""([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"""
-    spans: list[tuple[int, int]] = []
-    for tag in re.finditer(r"<meta\b[^>]*>", html, _IS):
-        kv = {m[1].lower(): m[2] or m[3] or m[4] for m in re.finditer(attr_p, tag[0])}
-        if kv.get("http-equiv", "").strip().lower() == "content-security-policy":
-            raw_c = kv.get("content", "")
-            dirs = [" ".join(p.split()) for p in raw_c.split(";") if p.strip()]
-            if len(dirs) != len(_EXPECTED_CSP) or frozenset(dirs) != _EXPECTED_CSP:
-                raise CspViolationError("CSP mismatch with STRICT_OFFLINE_CSP")
-            spans.append(tag.span())
-    if not spans or _EXT_RE.search(html):
-        raise CspViolationError("Missing CSP or disallowed external network reference")
-    scrubbed = html
-    for s, e in reversed(spans):
-        scrubbed = scrubbed[:s] + scrubbed[e:]
-    data_p = r"""(?P<q>["'])(?P<a>data:.*?)(?P=q)|(?P<b>data:[^\s"'<>)]*)"""
-    png_p = r"data:image/png;base64,([A-Za-z0-9+/]+={0,2})"
-    svg_p = r"data:image/svg\+xml(;[^,]*)?,(.*)"
-    svg_bad = r"(?:<\s*(?:script|foreignobject)\b|javascript\s*:|\bon[a-z]+\s*=)"
-    pct_p = r"%([0-9a-fA-F]{2})"
-    for m in re.finditer(data_p, scrubbed, _IS):
-        uri = (m.group("a") or m.group("b") or "").strip()
-        try:
-            if png := re.fullmatch(png_p, uri, _IC):
-                base64.b64decode(png[1], validate=True)
-                continue
-            if svg := re.fullmatch(svg_p, uri, _IS):
-                if ";base64" in (svg[1] or "").lower():
-                    text = base64.b64decode(svg[2], validate=True).decode()
-                else:
-                    text = re.sub(pct_p, lambda x: chr(int(x[1], 16)), svg[2])
-                if not re.search(svg_bad, text, _IC):
-                    continue
-        except (ValueError, UnicodeDecodeError) as exc:
-            raise CspViolationError(f"Invalid data URI: {exc}") from exc
-        raise CspViolationError("Disallowed or unsafe data: URI")
-    if _SINK_RE.search(scrubbed):
-        raise XssPayloadError("Forbidden DOM sink, eval, or inline event handler")
+    parser = _OfflineShellParser()
+    parser.feed(html)
+    parser.finalize()
+    if not parser.csp_verified:
+        raise CspViolationError("Missing valid CSP meta tag in <head>")
+    for css in parser.styles:
+        _audit_css_text(css)
+    for script_type, script_text in parser.scripts:
+        _audit_script_text(script_type, script_text)
     return ShellAuditReport(True, len(html.encode("utf-8")), ())
 
 
 def audit_playback_js_loop(
     js_source: str, *, loop_fn_name: str = "stepPlayback"
 ) -> None:
-    """Verify JS frame playback loops perform zero per-frame Three.js allocations."""
+    """Statically audit JS playback loop function bodies for Three.js scene/object churn.
+
+    Checks the target loop function body (and ``advanceFrame``, if defined) for
+    ``new THREE.*``, ``.dispose()``, and ``scene.add``/``scene.remove`` calls.
+    This is a local syntactic guard and does not perform interprocedural analysis.
+    """
     id_p = r"[A-Za-z_$][\w$]*"
     if type(js_source) is not str or not js_source.strip():
         raise ShellSecurityError("js_source must be a non-empty str")
@@ -220,7 +418,12 @@ def measure_playback_allocations(
     max_net_alloc_bytes: int = 0,
     max_alloc_blocks: int = 0,
 ) -> AllocationReport:
-    """Measure steady-state Python heap allocations across repeated playback frames."""
+    """Measure net retained Python heap growth across repeated playback frames.
+
+    Uses ``tracemalloc`` snapshot diffs around the measured loop, so only net
+    retained allocations that survive ``gc.collect()`` are reported (transient
+    per-frame allocations freed before the end snapshot are not captured).
+    """
     if not callable(step_fn):
         raise ShellSecurityError("step_fn must be callable")
     n_f, n_w = _req_int(frames, "frames", 1), _req_int(warmup, "warmup", 0)
@@ -233,17 +436,22 @@ def measure_playback_allocations(
     was_on = tracemalloc.is_tracing()
     flts = [tracemalloc.Filter(False, p) for p in (tracemalloc.__file__, "<frozen *>")]
     try:
-        tracemalloc.clear_traces() if was_on else tracemalloc.start()
+        if was_on:
+            tracemalloc.clear_traces()
+        else:
+            tracemalloc.start()
         gc.collect()
-        before = tracemalloc.take_snapshot().filter_traces(flts)
+        raw_before = tracemalloc.take_snapshot()
         for i in range(n_f):
             step_fn(i)
         i = 0
         gc.collect()
-        after = tracemalloc.take_snapshot().filter_traces(flts)
+        raw_after = tracemalloc.take_snapshot()
     finally:
         if not was_on and tracemalloc.is_tracing():
             tracemalloc.stop()
+    before = raw_before.filter_traces(flts)
+    after = raw_after.filter_traces(flts)
     diff = after.compare_to(before, "lineno")
     net_b = max(0, sum(s.size_diff for s in diff if s.size_diff > 0))
     blocks = max(0, sum(s.count_diff for s in diff if s.count_diff > 0))
@@ -264,6 +472,8 @@ def build_offline_shell_html(
     t = sanitize_display_label(title)
     p = safe_json_for_script_tag(payload, max_bytes=max_payload_bytes)
     audit_playback_js_loop(script_body, loop_fn_name=loop_fn_name)
+    if re.search(r"</\s*script\b", script_body, _IC):
+        raise XssPayloadError("script_body must not contain a closing </script> tag")
     doc = (
         f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
         f'<meta http-equiv="Content-Security-Policy" content="{STRICT_OFFLINE_CSP}">'
