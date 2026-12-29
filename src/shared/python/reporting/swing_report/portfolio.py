@@ -35,6 +35,8 @@ MAX_VIDEO_MEDIA_CHARS = 8 * 1024 * 1024
 MAX_ID_CHARS = 64
 MAX_TITLE_CHARS = 256
 MAX_DEPTH = 32
+# Base64 text of all videos together, about 48 MB of video.
+MAX_VIDEO_CHARACTERS = 64 * 2**20
 _ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _VIDEO = re.compile(r"data:video/(mp4|webm);base64,")
 
@@ -98,7 +100,7 @@ def _inclination_deg(reading: SwingReading) -> float | None:
 
 def _entries(reports: list[Any]) -> tuple[dict[str, SwingReading], list[Document]]:
     readings: dict[str, SwingReading] = {}
-    entries = []
+    entries: list[Document] = []
     for index, item in enumerate(reports):
         where = f"reports/{index}"
         doc = object_with(item, {"id", "report", "video"}, where)
@@ -127,6 +129,9 @@ def _entries(reports: list[Any]) -> tuple[dict[str, SwingReading], list[Document
                 ),
             }
         )
+    videos = (entry["video"] for entry in entries if entry["video"] is not None)
+    if sum(len(video["media"]) for video in videos) > MAX_VIDEO_CHARACTERS:
+        raise ValueError("the videos are too large for one portfolio")
     if not any(reading.kind == SWING for reading in readings.values()):
         raise ValueError("a portfolio needs at least one swing")
     return readings, entries
@@ -175,7 +180,7 @@ def _check_containers(document: Any) -> None:
         if id(node) in active:
             raise ValueError("portfolio contains a cycle")
         if len(stack) > MAX_DEPTH:
-            raise ValueError(f"portfolio exceeds maximum depth {MAX_DEPTH}")
+            raise ValueError(f"portfolio nested too deeply, maximum depth {MAX_DEPTH}")
         # A shared subtree already checked deeper cannot exceed the limit here.
         if deepest.get(id(node), 0) >= len(stack):
             continue

@@ -218,6 +218,7 @@ class SwingPortfolioRequest(BaseModel):
     """A portfolio with every report embedded; file names are refused (#17826)."""
 
     model_config = ConfigDict(extra="forbid")
+
     document: dict[str, Any] = Field(..., description="Portfolio document")
 
 

@@ -100,10 +100,35 @@ def test_portfolio_route_refuses_files_and_invalid_documents(
     document = syn.portfolio(swing)
     document["reports"][0]["report"] = str(tmp_path / "before.json")
     body: dict[str, Any]
-    for body in ({"document": document}, {"document": {}}):
+    valid = syn.portfolio(swing)
+    for body in (
+        {"document": document},
+        {"document": {}},
+        {"document": valid, "extra": 1},
+    ):
         response = client.post("/swing-report/portfolio", json=body)
         assert response.status_code == 422
         assert str(tmp_path) not in response.text
+
+
+def test_deeply_nested_documents_are_refused(client: TestClient, swing) -> None:
+    nested = "[" * 100 + "]" * 100
+    report = json.dumps(swing).replace(
+        '"conventions": {', f'"conventions": {{"x": {nested}, ', 1
+    )
+    document = json.dumps(syn.portfolio(swing)).replace(json.dumps(swing), report)
+    for name, body in (
+        ("capture", f'{{"input": {report}}}'),
+        ("compare", f'{{"baseline": {report}, "comparison": {report}}}'),
+        ("portfolio", f'{{"document": {document}}}'),
+    ):
+        response = client.post(
+            f"/swing-report/{name}",
+            content=body,
+            headers={"Content-Type": "application/json"},
+        )
+        assert response.status_code == 422, name
+        assert "nested too deeply" in response.text, name
 
 
 _PORTFOLIO = "/swing-report/portfolio"
@@ -111,9 +136,6 @@ _PORTFOLIO = "/swing-report/portfolio"
 
 def test_portfolio_http_contract(client: TestClient, swing: dict[str, Any]) -> None:
     doc = syn.portfolio(swing, {**swing, "label": "After"})
-    assert (
-        client.post(_PORTFOLIO, json={"document": doc, "extra": 1}).status_code == 422
-    )
     doc["comparisons"][0]["pairing"] = []
     assert client.post(_PORTFOLIO, json={"document": doc}).status_code == 422
 

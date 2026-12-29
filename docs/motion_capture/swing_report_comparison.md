@@ -114,7 +114,8 @@ comparison, and the wrist labels.
   once in either order. The order still determines the sign of the difference.
 - Titles take up to 256 characters and IDs up to 64. A video data URL takes up
   to 8,388,608 characters, including its prefix and padded Base64 payload.
-- The endpoint stops reading after 16 MiB and returns HTTP 413 for excess data.
+  All video URLs together take at most 64 MiB of ASCII text.
+- The endpoint stops reading after 10 MiB and returns HTTP 413 for excess data.
   Invalid documents, nesting beyond 32 containers and unknown request fields
   return HTTP 422. The only request field is `document`.
 

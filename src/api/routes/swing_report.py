@@ -38,6 +38,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.responses import Response
 
+from src.api.config import MAX_UPLOAD_SIZE_BYTES
 from src.api.models.swing_report import (
     SwingCaptureReport,
     SwingCaptureReportRequest,
@@ -201,7 +202,7 @@ def compare_capture_reports(request: SwingComparisonRequest) -> dict[str, Any]:
     return result
 
 
-MAX_PORTFOLIO_BYTES = 16 * 1024 * 1024
+MAX_PORTFOLIO_BYTES = MAX_UPLOAD_SIZE_BYTES
 
 
 class _PortfolioRequest(Request):
