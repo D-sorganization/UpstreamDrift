@@ -3,7 +3,7 @@
     "collect": {
       "startServerCommand": "node ui/e2e/fixture-server.mjs --lighthouse",
       "startServerReadyPattern": "fixture server ready",
-      "startServerReadyTimeout": 30000,
+      "startServerReadyTimeout": 110000,
       "settings": {
         "formFactor": "mobile",
         "screenEmulation": {

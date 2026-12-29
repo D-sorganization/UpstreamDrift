@@ -3,6 +3,7 @@
 from .adapters_base import EngineResult, QuantityData, result_from_reporting_mixin
 from .builder import build_swing_report
 from .contract import SwingReport
+from .manifest import SwingReportManifest, validate_manifest
 from .policy import (
     ADVERTISED,
     POLICY,
@@ -29,6 +30,7 @@ __all__ = [
     "WITHHELD",
     "QuantityClass",
     "SwingReport",
+    "SwingReportManifest",
     "SwingReportContractError",
     "UnknownPlotError",
     "Violation",
@@ -38,5 +40,6 @@ __all__ = [
     "resolve_plots",
     "select_plots",
     "result_from_reporting_mixin",
+    "validate_manifest",
     "validate_swing_report",
 ]

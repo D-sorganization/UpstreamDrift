@@ -33,22 +33,54 @@ export interface MocapJoint {
   color?: string;
 }
 
+export interface MarkerTrail {
+  name: string;
+  points: readonly (readonly number[])[];
+  color?: string;
+}
+
 interface MocapSkeleton3DProps {
   joints: MocapJoint[];
   edges?: Edge[];
   fit?: Focus | null;
   look?: Appearance;
+  showGrid?: boolean;
+  focusedMarkers?: readonly string[];
+  extraLinks?: readonly (readonly [string, string])[];
+  trails?: readonly MarkerTrail[];
+}
+
+/** Normalize a joint position into a 3-tuple (missing z treated as 0). */
+function toVec3(position: readonly number[]): [number, number, number] {
+  return [position[0] ?? 0, position[1] ?? 0, position[2] ?? 0];
 }
 
 const standard = appearance([], DEFAULT_MARKERS);
 
 /** Use prefiltered edges from the marker stage or the source parent graph. */
-export function MocapSkeletonJoints({ joints, edges, fit, look = standard }: MocapSkeleton3DProps) {
+export function MocapSkeletonJoints({
+  joints,
+  edges,
+  fit,
+  look = standard,
+  focusedMarkers = [],
+  extraLinks = [],
+  trails = [],
+}: MocapSkeleton3DProps) {
   const { points, edges: bones } = edges
     ? { points: joints, edges }
     : scene(joints, 'xy', 0, false);
   // Appearance radii are relative to the unfitted scene.
   const unit = fit ? 0.6 * fit.radius : 1;
+  const focused = new Set(focusedMarkers);
+  const byName = new Map(points.map((joint) => [joint.name, joint]));
+  const links = extraLinks.flatMap(([a, b]) => {
+    const start = byName.get(a);
+    const end = byName.get(b);
+    return start && end
+      ? [{ name: `${a}-${b}`, start: toVec3(start.position), end: toVec3(end.position) }]
+      : [];
+  });
 
   return (
     <group>
@@ -68,24 +100,47 @@ export function MocapSkeletonJoints({ joints, edges, fit, look = standard }: Moc
         );
       })}
 
+      {links.map((link) => (
+        <Line
+          key={`link-${link.name}`}
+          points={[link.start, link.end]}
+          color="#f59e0b"
+          lineWidth={3}
+        />
+      ))}
+      {trails
+        .filter((trail) => trail.points.length > 1)
+        .map((trail) => (
+          <Line
+            key={`trail-${trail.name}`}
+            points={trail.points.map((point) => toVec3(point))}
+            color={trail.color ?? '#f59e0b'}
+            lineWidth={2}
+            transparent
+            opacity={0.85}
+          />
+        ))}
+
       {/* Change the mesh scale without replacing its geometry. */}
       {points.map((joint) => {
         const style = look.marker(joint.name, joint.confidence, joint.color);
+        const isFocused = focused.has(joint.name);
+        const color = isFocused ? '#fbbf24' : style.color;
         return (
           <mesh
             key={`joint-${joint.name}`}
-            position={joint.position as [number, number, number]}
-            scale={unit * style.radius}
+            position={toVec3(joint.position)}
+            scale={unit * style.radius * (isFocused ? 1.8 : 1)}
             name={joint.name}
           >
             <sphereGeometry args={[1, 12, 12]} />
             <meshStandardMaterial
-              color={style.color}
-              emissive={style.color}
+              color={color}
+              emissive={color}
               emissiveIntensity={0.26}
               transparent
               depthWrite={style.depthWrite}
-              opacity={style.opacity}
+              opacity={style.opacity * (focused.size > 0 && !isFocused ? 0.45 : 1)}
             />
           </mesh>
         );
@@ -97,9 +152,19 @@ export function MocapSkeletonJoints({ joints, edges, fit, look = standard }: Moc
 /**
  * Full 3D skeleton view: Canvas + lights + orbit controls + grid + skeleton.
  */
-export function MocapSkeleton3D({ joints, edges, fit, look = standard }: MocapSkeleton3DProps) {
+export function MocapSkeleton3D({
+  joints,
+  edges,
+  fit,
+  look = standard,
+  showGrid = true,
+  focusedMarkers,
+  extraLinks,
+  trails,
+}: MocapSkeleton3DProps) {
   const [x, y, z] = fit?.center ?? [0, 0, 0];
   const r = fit?.radius ?? 1;
+  const gridVisible = showGrid && look.grid;
   // A bounding sphere at 3 radii subtends less than the 25° half field.
   const eye: [number, number, number] = fit
     ? [x + r * 1.2, y + r * 0.6, z + r * 2.7]
@@ -128,20 +193,30 @@ export function MocapSkeleton3D({ joints, edges, fit, look = standard }: MocapSk
           maxDistance={10 * r}
         />
 
-        {look.grid && <Grid
-          {...(fit
-            ? { cellColor: '#24354b', sectionColor: '#3c506b', fadeDistance: 8 * r }
-            : { fadeDistance: 20 })}
-          infiniteGrid
-          cellSize={0.25}
-          cellThickness={0.5}
-          sectionSize={1}
-          sectionThickness={1}
-        />}
+        {gridVisible && (
+          <Grid
+            {...(fit
+              ? { cellColor: '#24354b', sectionColor: '#3c506b', fadeDistance: 8 * r }
+              : { fadeDistance: 20 })}
+            infiniteGrid
+            cellSize={0.25}
+            cellThickness={0.5}
+            sectionSize={1}
+            sectionThickness={1}
+          />
+        )}
 
-        <MocapSkeletonJoints joints={joints} edges={edges} fit={fit} look={look} />
+        <MocapSkeletonJoints
+          joints={joints}
+          edges={edges}
+          fit={fit}
+          look={look}
+          focusedMarkers={focusedMarkers}
+          extraLinks={extraLinks}
+          trails={trails}
+        />
 
-        {look.grid && !fit && <axesHelper args={[0.5]} />}
+        {gridVisible && !fit && <axesHelper args={[0.5]} />}
       </Canvas>
     </div>
   );

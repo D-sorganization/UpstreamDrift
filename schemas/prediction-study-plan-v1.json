@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/prediction-study-plan-v1.json",
+  "title": "UpstreamDrift Paired Study Plan (v1)",
+  "description": "Everything a paired shaft study fixes before collection (epic #17175). The body digest excludes sign_off. The loader also checks how the parts refer to each other, the randomised shaft order and the pre-registered minimums.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "study_id",
+    "protocol_id",
+    "preregistration_digest",
+    "golfers",
+    "head_id",
+    "shafts",
+    "instruments",
+    "epochs",
+    "blocks",
+    "scored_shots_per_shaft",
+    "randomisation_seed",
+    "block_order_digest",
+    "sign_off"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ud-prediction-study-plan/v1"
+    },
+    "study_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "protocol_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "preregistration_digest": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+    },
+    "golfers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+      },
+      "uniqueItems": true
+    },
+    "head_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "shafts": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["shaft_id", "role", "bench_record_digest"],
+        "properties": {
+          "shaft_id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "role": {
+            "enum": ["reference", "calibration", "held_out"]
+          },
+          "bench_record_digest": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+          }
+        }
+      }
+    },
+    "instruments": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["instrument_id", "channels"],
+        "properties": {
+          "instrument_id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "channels": {
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+            },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["observation", "shot_sd", "shot_sd_source"],
+              "properties": {
+                "observation": {
+                  "enum": ["direct", "derived"]
+                },
+                "shot_sd": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "shot_sd_source": {
+                  "anyOf": [
+                    {
+                      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "epochs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["epoch_id", "instrument_id"],
+        "properties": {
+          "epoch_id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "instrument_id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          }
+        }
+      }
+    },
+    "blocks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "block_id",
+          "epoch_id",
+          "golfer_id",
+          "shaft_sequence",
+          "shots_per_shaft",
+          "warm_up_shots"
+        ],
+        "properties": {
+          "block_id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "epoch_id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "golfer_id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "shaft_sequence": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+            },
+            "description": "Only the reference shaft may occur twice, and only in a calibration block."
+          },
+          "shots_per_shaft": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "warm_up_shots": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "scored_shots_per_shaft": {
+      "type": "integer",
+      "minimum": 2
+    },
+    "randomisation_seed": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "block_order_digest": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+    },
+    "sign_off": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-preregistration-v1.json#/properties/sign_off"
+    }
+  }
+}

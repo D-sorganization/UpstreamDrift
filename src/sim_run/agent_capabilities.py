@@ -13,6 +13,7 @@ from .golf_simulator_run import execute_golden_golf_shot
 from .kinetic_match_capability import run_kinetic_match_capability
 from .native_export_jobs import export_status, submit_export
 from .payload_bounds import bound_payload, canonical_json, finite_json
+from .predict_inputs import check_document_limits, receipt_from_request
 from .store import SimulationRunStore
 from .worker import get_repo_sha
 
@@ -24,6 +25,7 @@ CapabilityId = Literal[
     "native_export_run",
     "native_export_status",
     "kinetic_match",
+    "predict_intervention",
 ]
 
 CapabilityExecutor = Callable[[dict[str, Any] | None], dict[str, Any]]
@@ -43,6 +45,11 @@ def _native_export_validate(request: dict[str, Any] | None) -> dict[str, Any]:
     return validate(request or {})
 
 
+def _predict_intervention(request: dict[str, Any] | None) -> dict[str, Any]:
+    """Prediction receipt (#17189); a blocked receipt is a successful run."""
+    return receipt_from_request(request or {})
+
+
 _EXECUTORS: dict[CapabilityId, CapabilityExecutor] = {
     "counterfactual_ztcf_golden": execute_golden_ztcf,
     "golf_simulator_golden_shot": execute_golden_golf_shot,
@@ -51,7 +58,23 @@ _EXECUTORS: dict[CapabilityId, CapabilityExecutor] = {
     "native_export_run": submit_export,
     "native_export_status": export_status,
     "kinetic_match": run_kinetic_match_capability,
+    "predict_intervention": _predict_intervention,
 }
+
+
+def _refusal_before_hashing(
+    capability_id: str, request: dict[str, Any] | None
+) -> ValueError | None:
+    """Refuse a prediction request that could not even be hashed (#17189)."""
+    if capability_id != "predict_intervention":
+        return None
+    try:
+        if not isinstance(request, dict):
+            raise ValueError("request must be an object")
+        check_document_limits(request, "request")
+    except ValueError as exc:
+        return exc
+    return None
 
 
 def _iso_now() -> str:
@@ -95,8 +118,11 @@ def run_agent_capability(
         raise ValueError(f"Unknown capability_id '{capability_id}'") from exc
     assigned = run_id or f"agent_{uuid.uuid4().hex}"
     created = _iso_now()
-    digest = input_sha256(capability_id, request)
+    refusal = _refusal_before_hashing(capability_id, request)
+    digest = input_sha256(capability_id, None if refusal else request)
     try:
+        if refusal is not None:
+            raise refusal
         result_body = executor(request)
     except (RuntimeError, TypeError, ValueError) as exc:
         return {
