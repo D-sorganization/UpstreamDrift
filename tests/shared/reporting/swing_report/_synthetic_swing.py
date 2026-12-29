@@ -7,7 +7,7 @@ right in the anatomical position. Nothing here comes from a real capture.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -212,7 +212,16 @@ def make_capture(handedness: str = "right", **changes: Any) -> SwingCapture:
         clubhead_m=swing.clubhead_m,
         provenance="measured",
         context=make_context(handedness, **changes),
+        lines_m=playback_lines(swing),
     )
+
+
+def bow_lead_wrist(capture: SwingCapture, degrees: float) -> SwingCapture:
+    """The same right-handed swing with the lead wrist bowed further throughout."""
+    bow = Rotation.from_euler("z", np.radians(degrees) * SIDE_SIGN["L"][0]).as_matrix()
+    forearm, hand = (capture.rotations[f"lead_{n}"] for n in ("forearm", "hand"))
+    bowed = forearm @ bow @ forearm.transpose(0, 2, 1) @ hand
+    return replace(capture, rotations={**capture.rotations, "lead_hand": bowed})
 
 
 def averaged_reference() -> dict[str, Any]:
@@ -241,3 +250,29 @@ def averaged_reference() -> dict[str, Any]:
             "x_factor_cardan_axial_top": channel(45.0, 6.0),
         },
     }
+
+
+def playback_lines(swing: SyntheticSwing) -> dict[str, np.ndarray]:
+    """A stick figure around the analytic swing, with a bending shaft."""
+
+    def along(name: str, start: np.ndarray, offset: tuple[float, ...]) -> np.ndarray:
+        return start + swing.rotations[name] @ np.array(offset, float)
+
+    grip = np.broadcast_to(UP, (len(TIMES), 3))
+    hips = grip + np.array([-0.55, 0.0, -0.05])
+    neck = along("thorax", hips, (0, 0.5, 0))
+    sway = 0.03 * np.sin(np.pi * (TIMES - ADDRESS_S) / (IMPACT_S - ADDRESS_S))
+    bend = [
+        grip
+        + share * (swing.clubhead_m - grip)
+        + (4 * share * (1 - share) * sway)[:, None] * swing.rotations["club"][:, :, 0]
+        for share in np.linspace(0.0, 1.0, 6)
+    ]
+    lines = {
+        "pelvis": [along("pelvis", hips, (0, 0, z)) for z in (-0.15, 0.15)],
+        "thorax": [hips, neck],
+        "club": bend,
+    }
+    for role, side in (("lead", -0.2), ("trail", 0.2)):
+        lines[f"{role}_arm"] = [along("thorax", neck, (0, 0, side)), grip]
+    return {name: np.stack(points, axis=1) for name, points in lines.items()}

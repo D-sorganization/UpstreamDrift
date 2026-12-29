@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 import json
 from typing import Any
 
@@ -193,4 +194,52 @@ def test_an_average_cannot_claim_a_sequence(drop_event: bool) -> None:
         name = "lead_flexion"
     doc["metrics"][name] = channel
     with pytest.raises(ValueError, match="event value"):
+        read_report(doc)
+
+
+def test_playback_carries_the_drawn_lines_in_world_metres(doc: dict[str, Any]) -> None:
+    lines = doc["playback"]["lines"]
+    assert {len(frames) for frames in lines.values()} == {len(syn.TIMES)}
+    head = np.array([frame[-1] for frame in lines["club"]])
+    np.testing.assert_allclose(head, syn.make_swing().clubhead_m, atol=1e-4)
+
+
+def test_playback_shows_missing_points_as_null_and_may_be_absent() -> None:
+    capture = syn.make_capture()
+    arm = capture.lines_m["lead_arm"].copy()
+    arm[50, 0, 2] = np.nan
+    lines = {**capture.lines_m, "lead_arm": arm}
+    doc = capture_report(replace(capture, lines_m=lines), label="Gap")
+    frame = doc["playback"]["lines"]["lead_arm"][50]
+    assert frame[0] is None
+    assert frame[1] is not None
+    assert capture_report(replace(capture, lines_m={}), label="x")["playback"] is None
+
+
+def test_a_report_saved_without_playback_still_reads(doc: dict[str, Any]) -> None:
+    del doc["playback"]
+    assert read_report(doc).document["playback"] is None
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        {},
+        [],
+        {"club": []},
+        {"club": [[[0.0, 0.0, 0.0]]] * 376},
+        {"club": [[[0.0, 0.0], None]] * 376},
+        {"club": [[[0.0, 0.0, "1"], None]] * 376},
+        {"club": [[None, None]] * 375 + [[None] * 3]},
+    ],
+)
+def test_malformed_playback_is_refused(doc: dict[str, Any], lines: Any) -> None:
+    doc["playback"]["lines"] = lines
+    with pytest.raises(ValueError, match="playback"):
+        read_report(doc)
+
+
+def test_playback_needs_the_clock_of_the_curves(doc: dict[str, Any]) -> None:
+    doc["playback"]["elapsed_ms"] = doc["playback"]["elapsed_ms"][:-1]
+    with pytest.raises(ValueError, match="playback"):
         read_report(doc)

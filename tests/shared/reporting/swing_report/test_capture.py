@@ -131,10 +131,17 @@ def test_mujoco_fit_replays_into_the_same_rotations() -> None:
         qpos,
         bodies={n: (f"b_{n}", mount.inv().as_matrix()) for n in names},
         clubhead_site="head",
+        lines={"club": ["b_club"]},
         context=_context(rotation_residual_rad=1e-7, shaft=SHAFT),
     )
     np.testing.assert_allclose(capture.clubhead_m, swing.clubhead_m, atol=1e-9)
     assert (capture.provenance, capture.context.shaft) == ("fitted", SHAFT)
+    # Declared bodies in order; the club line ends at the clubhead.
+    assert capture.lines_m["club"].shape == (len(syn.TIMES), 2, 3)
+    np.testing.assert_allclose(
+        capture.lines_m["club"][:, -1], swing.clubhead_m, atol=1e-9
+    )
+    np.testing.assert_allclose(capture.lines_m["club"][:, 0], [[0, 0, 1]] * 376)
     _assert_same_rotations(capture, swing)
 
 
@@ -236,3 +243,23 @@ def test_context_rejects_bool_string_and_nonfinite_numbers(changes: dict) -> Non
 def test_fitted_shaft_rejects_bool_string_and_nonfinite_numbers(kwargs: dict) -> None:
     with pytest.raises(ValueError):
         FittedShaft(**kwargs)
+
+
+def test_landmarks_give_each_segment_a_drawn_line() -> None:
+    swing = syn.make_swing()
+    names = list(swing.rotations)
+    capture = capture_from_markers(
+        syn.marker_trajectory(swing), syn.landmark_map(names), _context()
+    )
+    assert set(capture.lines_m) == set(names)
+    points = syn.landmark_points(swing)
+    drawn = [points[k] for k in ("club_up", "club_origin", "clubhead")]
+    np.testing.assert_allclose(
+        capture.lines_m["club"], np.stack(drawn, axis=1), atol=1e-12
+    )
+
+
+@pytest.mark.parametrize("shape", [(376, 2), (375, 2, 3), (376, 1, 3), (376, 2, 2)])
+def test_drawn_lines_need_points_on_every_frame(shape: tuple[int, ...]) -> None:
+    with pytest.raises(ValueError, match="lines_m"):
+        replace(syn.make_capture(), lines_m={"club": np.zeros(shape)})

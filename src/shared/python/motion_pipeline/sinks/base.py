@@ -5,7 +5,17 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
+
+from pydantic import InstanceOf, TypeAdapter, ValidationError
+
+from ..contracts import JointTrajectory, MarkerTrajectory
+
+Channel = Literal["marker_trajectory", "joint_trajectory"]
+_CHANNELS: dict[Channel, TypeAdapter[Any]] = {
+    "marker_trajectory": TypeAdapter(InstanceOf[MarkerTrajectory]),
+    "joint_trajectory": TypeAdapter(InstanceOf[JointTrajectory]),
+}
 
 
 class LossyConversionError(ValueError):
@@ -32,6 +42,37 @@ class MocapSinkAdapter(ABC):
 
     format_name: ClassVar[str]
     file_extensions: ClassVar[tuple[str, ...]]
+
+    required_capability: ClassVar[Channel] = "marker_trajectory"
+    preserves_pose: ClassVar[bool] = False
+    unsupported_error: ClassVar[type[Exception]] = TypeError
+
+    def resolve_channel(self, payload: Any, allow_lossy: bool) -> tuple[Any, list[str]]:
+        """Resolve a native CIR channel or an explicitly permitted projection."""
+        channel = self.required_capability
+        value = getattr(payload, channel, None)
+        dropped: list[str] = []
+        if value is None:
+            project = getattr(payload, f"to_{channel}", None)
+            if not callable(project):
+                raise self.unsupported_error(f"{self.format_name} requires {channel}")
+            if not allow_lossy:
+                raise LossyConversionError("Projection requires allow_lossy=True")
+            value = project()
+            dropped.append(f"projected_to_{channel.removesuffix('_trajectory')}s")
+        try:
+            _CHANNELS[channel].validate_python(value)
+        except ValidationError as exc:
+            raise TypeError(f"Invalid {channel} capability") from exc
+        if channel == "marker_trajectory" and not self.preserves_pose:
+            dropped.extend(
+                field
+                for field in ("rotations", "sensor_frames", "neutral_frame")
+                if getattr(value, field)
+            )
+            if dropped and not allow_lossy:
+                raise LossyConversionError(f"{self.format_name} drops {dropped}")
+        return value, dropped
 
     @abstractmethod
     def write(

@@ -391,6 +391,49 @@ it("marks zero, seeks recorded offsets and clears the ruler with the clip", asyn
   expectFrame(1);
 });
 
+it("retains marker styling across seeks and resets it for a replacement recording", async () => {
+  const { rerender } = await show();
+  press("Marker Styling");
+  const select = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  select("Marker Size", "0.4");
+  select("Link Weight", "4");
+  select("Focus Marker", "Head");
+  toggle("Floor and Axes");
+  expect(screen.getByText("Connected to Hip")).toBeVisible();
+  slide(2);
+  expectFrame(2);
+  press("Marker Styling");
+  expect(screen.queryByLabelText("Focus Marker")).toBeNull();
+  press("Marker Styling");
+  expect(screen.getByLabelText("Focus Marker")).toHaveValue("Head");
+  expect(screen.getByLabelText("Marker Size")).toHaveValue("0.4");
+  press("Reset Styling");
+  expect(screen.getByRole("checkbox", { name: "Floor and Axes" })).toBeChecked();
+  expect(screen.getByLabelText("Marker Size")).toHaveValue("1");
+  expect(screen.getByLabelText("Link Weight")).toHaveValue("2");
+  expect(screen.getByLabelText("Focus Marker")).toHaveValue("");
+  select("Focus Marker", "Hip");
+  rerender(<KinematicsViewer document={{ ...CLIP, frame_rate_hz: 20 }} />);
+  press("Marker Styling");
+  expect(screen.getByLabelText("Focus Marker")).toHaveValue("");
+});
+
+it("updates focused marker neighbors when visual links are edited", async () => {
+  await show();
+  press("Marker Styling");
+  const select = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  select("Focus Marker", "Head");
+  expect(screen.getByText("Connected to Hip")).toBeVisible();
+  press("Marker Links");
+  select("From Marker", "Head");
+  select("Connect To", "");
+  expect(screen.getByText("No direct links")).toBeVisible();
+  press("Undo Link Edit");
+  expect(screen.getByText("Connected to Hip")).toBeVisible();
+});
+
 it("edits visual links only and keeps the active review interval", async () => {
   const { rerender } = await show();
   slide(2);

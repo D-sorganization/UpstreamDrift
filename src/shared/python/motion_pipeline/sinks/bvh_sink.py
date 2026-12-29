@@ -8,38 +8,25 @@ from typing import Any, ClassVar
 
 from src.shared.python.motion_pipeline.contracts import (
     JointTrajectory,
-    MotionTrajectory,
     SkeletonRig,
 )
 
 from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
 
 
-def _extract_joint_trajectory(payload: Any) -> tuple[JointTrajectory, list[str]]:
+def _extract_joint_trajectory(
+    sink: MocapSinkAdapter, payload: Any, allow_lossy: bool
+) -> tuple[JointTrajectory, list[str]]:
     """Extract a ``JointTrajectory`` and record fields dropped by BVH."""
-    dropped: list[str] = []
-    if isinstance(payload, MotionTrajectory):
-        traj = payload.trajectory
+    traj, dropped = sink.resolve_channel(payload, allow_lossy)
+    wrapped = traj is not payload and not dropped
+    if wrapped:
         for name in ("marker_reference", "subject", "sport", "club"):
             if getattr(payload, name) is not None:
                 dropped.append(name)
-    elif isinstance(payload, JointTrajectory):
-        traj = payload
-    elif callable(projector := getattr(payload, "to_joint_trajectory", None)):
-        traj = projector()
-        if not isinstance(traj, JointTrajectory):
-            raise TypeError(
-                f"Expected JointTrajectory from projection, got {type(traj).__name__}"
-            )
-        dropped.append("projected_to_joints")
-    else:
-        raise TypeError(
-            "BVHSinkAdapter requires MotionTrajectory, JointTrajectory, "
-            f"or a payload with to_joint_trajectory(), got {type(payload).__name__}"
-        )
 
     skeleton = traj.skeleton
-    if isinstance(payload, MotionTrajectory) and payload.skeleton != skeleton:
+    if wrapped and payload.skeleton != skeleton:
         dropped.append("skeleton")
     if any(joint.semantic_label for joint in skeleton.joints.values()):
         dropped.append("semantic_label")
@@ -171,6 +158,7 @@ def _validate_frames(traj: JointTrajectory, expected_dofs: int) -> None:
 class BVHSinkAdapter(MocapSinkAdapter):
     """Write a ``JointTrajectory`` or ``MotionTrajectory`` as BVH (degrees)."""
 
+    required_capability = "joint_trajectory"
     format_name: ClassVar[str] = "bvh"
     file_extensions: ClassVar[tuple[str, ...]] = (".bvh",)
 
@@ -182,7 +170,7 @@ class BVHSinkAdapter(MocapSinkAdapter):
         allow_lossy: bool = False,
     ) -> SinkWriteResult:
         """Write *payload* as a canonical BVH file."""
-        traj, dropped = _extract_joint_trajectory(payload)
+        traj, dropped = _extract_joint_trajectory(self, payload, allow_lossy)
         if dropped and not allow_lossy:
             raise LossyConversionError(
                 f"Writing to BVH drops fields {tuple(dropped)}; "

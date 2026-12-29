@@ -97,6 +97,15 @@ class SwingSequenceOrder(BaseModel):
     order: dict[str, list[str]]
 
 
+class SwingPlayback(BaseModel):
+    """Lines to draw, in world metres with Z up; a missing point is null."""
+
+    elapsed_ms: list[float]
+    lines: dict[str, list[list[list[float] | None]]] = Field(
+        ..., description="Name to frames to points; ``club`` ends at the clubhead"
+    )
+
+
 class SwingCaptureReport(BaseModel):
     """One swing: the capture manifest, its peak order and its curves."""
 
@@ -108,6 +117,7 @@ class SwingCaptureReport(BaseModel):
     )
     sequence_order: SwingSequenceOrder | None
     curves: SwingCurves | None
+    playback: SwingPlayback | None
 
 
 class SwingComparisonRequest(BaseModel):
