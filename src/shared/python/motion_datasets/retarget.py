@@ -103,6 +103,7 @@ class _Selection:
         model: mujoco.MjModel,
         swing: CanonicalSwingTrajectory,
         site_map: Mapping[str, str],
+        keypoint_weights: np.ndarray | None = None,
     ) -> _Selection:
         """Resolve mapped MuJoCo sites to ids, positions and weights.
 
@@ -127,7 +128,47 @@ class _Selection:
         cols = [keypoints.names.index(n) for n in names]
         positions, conf = keypoints.positions_m[:, cols], keypoints.confidence
         weights = np.ones(positions.shape[:2]) if conf is None else conf[:, cols]
+        if keypoint_weights is not None:
+            weights = _validated_keypoint_weights(
+                keypoint_weights, positions.shape[:2], len(keypoints.names), cols
+            )
         return cls(names, ids, positions, weights)
+
+
+def _validated_keypoint_weights(
+    keypoint_weights: np.ndarray,
+    shape: tuple[int, int],
+    n_trajectory_keypoints: int,
+    cols: list[int],
+) -> np.ndarray:
+    """Validate optional ``(T, K)`` weights; return a private float64 copy.
+
+    Accepts weights in ``site_map`` order ``(T, len(site_map))`` or in
+    trajectory-keypoint order ``(T, n_trajectory_keypoints)``; anything
+    else, bool/non-finite/negative values fail the precondition.
+    """
+    raw = np.asarray(keypoint_weights)
+    require(
+        raw.dtype != bool and raw.dtype.kind not in "USO",
+        "keypoint_weights must be numeric",
+    )
+    require(
+        raw.ndim == 2, f"keypoint_weights must be 2-D (T, K), got shape {raw.shape}"
+    )
+    require(
+        raw.shape[0] == shape[0],
+        f"keypoint_weights frames {raw.shape[0]} != {shape[0]}",
+    )
+    weights = np.array(raw, dtype=np.float64, copy=True)
+    require(bool(np.all(np.isfinite(weights))), "keypoint_weights must be finite")
+    require(bool(np.all(weights >= 0.0)), "keypoint_weights must be >= 0")
+    if weights.shape == shape:
+        return weights
+    require(
+        weights.shape[1] == n_trajectory_keypoints,
+        f"keypoint_weights shape {weights.shape} != {(shape[0], shape[1], n_trajectory_keypoints)}",
+    )
+    return np.array(weights[:, cols], dtype=np.float64, copy=True)
 
 
 def _similarity(
@@ -269,6 +310,7 @@ def retarget_two_stage(
     site_map: Mapping[str, str],
     *,
     options: RetargetOptions | None = None,
+    keypoint_weights: np.ndarray | None = None,
 ) -> RetargetResult:
     """Retarget ``trajectory`` onto ``model`` via ``site_map`` (keypoint -> site).
 
@@ -280,7 +322,7 @@ def retarget_two_stage(
     Postconditions: finite ``(T, nq)`` qpos, thoracic = ratio * lumbar exactly.
     """
     options = options or RetargetOptions()
-    sel = _Selection.resolve(model, trajectory, site_map)
+    sel = _Selection.resolve(model, trajectory, site_map, keypoint_weights)
     reduced = _ReducedCoordinates.build(model, options.trunk_coupling)
     alignment = _align(model, trajectory, sel)
     targets = alignment.scale * sel.positions_m
