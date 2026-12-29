@@ -138,6 +138,14 @@ def extract_shaft_fit(
         for along, lead, droop in shape.points_m * MM_PER_M
     )
     record = chain.record
+    expected = {
+        "n_links": chain.n_links,
+        "torsion": chain.torsion,
+        "stiffness_scale": chain.stiffness_scale,
+        "span_m": chain.span_m,
+    }
+    if any(record.get(key) != value for key, value in expected.items()):
+        raise ValueError("shaft calibration does not match the supplied chain")
     try:
         profile = record["profile"]
         props = cs.tube_properties(

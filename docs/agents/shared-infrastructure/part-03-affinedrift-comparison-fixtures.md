@@ -137,3 +137,10 @@ and `club_rotation_view.html` for pinning, CSV and print.
 Use `src.shared.python.anatomical_angles.rw3_wrist` for calibrated YZX
 inference and the separate CMU forearm-marker ablation. See the
 [calculation reference](../../motion_pipeline/rw3_wrist.md).
+
+## Shaft Fit at Impact
+
+[`club_fitting.shaft_fit`](../../../src/shared/python/club_fitting/shaft_fit.py)
+extracts a validated `ShaftFitRecord` for a prescribed grip replay. Use the
+[calculation reference](../../research/shaft_fit_record.md) for the CPM
+fixture, stiffness stations, signed offsets, twist and paired delivery angles.

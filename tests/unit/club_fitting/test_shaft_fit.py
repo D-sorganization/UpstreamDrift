@@ -79,7 +79,7 @@ def test_schema_and_extraction_fail_closed() -> None:
     chain = cs.build_shaft_chain(IRON_7, 2)
     run = _run(chain)
     row = extract_shaft_fit(chain, run, HEAD, 0.0, source="validation")
-    for patch in (
+    patches: tuple[dict[str, object], ...] = (
         {"flex": "unknown"},
         {"source": " "},
         {"mistyped": 0},
@@ -92,7 +92,8 @@ def test_schema_and_extraction_fail_closed() -> None:
         {"loft_delta_deg": "1"},
         {"twist_deg": 0},
         {"butt_mid_tip_nm2": [1, 2, 3]},
-    ):
+    )
+    for patch in patches:
         with pytest.raises(ValueError):
             ShaftFitRecord.model_validate_json(
                 json.dumps({**row.model_dump(), **patch})
