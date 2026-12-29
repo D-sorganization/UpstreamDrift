@@ -287,3 +287,28 @@ def test_anonymous_detector_points_use_schema_indices(
     assert rig.joints["left_wrist"].parent == "left_elbow"
     assert rig.metadata["body_model_schema"] == first.schema_name.lower()
     assert rig.metadata["source_id"] == source.id
+
+
+def test_shortened_detector_frame_does_not_change_label_convention_mid_capture() -> (
+    None
+):
+    source = load_any(GOLDEN_DIR / "hrnet.json")
+    assert isinstance(source, KeypointSequence)
+    source.frames[1].keypoints.pop(0)
+    converted = keypoints_to_marker_trajectory(source)
+    assert all("left_wrist" not in f.markers for f in converted.frames)
+    assert all("coco_17_0" in f.markers for f in converted.frames)
+    assert build_default_skeleton(source).root_joint == "root"
+
+
+def test_custom_rig_keeps_the_existing_index_labels_for_anonymous_points() -> None:
+    source = load_any(GOLDEN_DIR / "hrnet.json")
+    assert isinstance(source, KeypointSequence)
+    rig = SkeletonRig(
+        id="indexed",
+        root_joint="coco_17_0",
+        joints={"coco_17_0": JointDef(name="coco_17_0", parent=None, axes=["Z"])},
+    )
+    scaled = _pipeline()._run_scaling(source, rig)
+    assert scaled.success
+    assert "coco_17_0" in scaled.data[0].frames[0].markers

@@ -458,3 +458,11 @@ def test_incomplete_or_unrecognised_capture_keeps_generic_rig(schema: str) -> No
     assert "body_model_schema" not in rig.metadata
     assert rig.root_joint == "root"
     assert set(rig.joints) == {"root", *markers.frames[0].markers}
+
+
+def test_explicit_other_marker_set_is_not_mistaken_for_plug_in_gait() -> None:
+    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
+
+    markers = _swing(_PLUG_IN_GAIT_POSE, frames=2)
+    markers.metadata["source_marker_set"] = "other"
+    assert build_default_skeleton(markers).root_joint == "root"
