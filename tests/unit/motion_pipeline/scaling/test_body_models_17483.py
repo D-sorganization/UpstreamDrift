@@ -466,3 +466,14 @@ def test_explicit_other_marker_set_is_not_mistaken_for_plug_in_gait() -> None:
     markers = _swing(_PLUG_IN_GAIT_POSE, frames=2)
     markers.metadata["source_marker_set"] = "other"
     assert build_default_skeleton(markers).root_joint == "root"
+
+
+def test_frame_with_only_an_unknown_marker_still_has_an_ik_target() -> None:
+    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
+
+    markers = _swing(_COCO_POSE, frames=3)
+    markers.metadata["source_schema"] = "COCO_17"
+    markers.frames[1].markers = {"club": Marker(name="club", x=1, y=2, z=3)}
+    rig = build_default_skeleton(markers)
+    assert len(GeometricIKSolver().solve(markers, rig).frames) == 3
+    assert "club" in rig.joints
