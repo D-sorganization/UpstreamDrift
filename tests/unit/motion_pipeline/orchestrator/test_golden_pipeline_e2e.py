@@ -264,59 +264,39 @@ def test_undetected_keypoints_are_left_out_and_nothing_seen_is_refused() -> None
 
 
 @pytest.mark.parametrize(
-    ("filename", "wrist_index"),
-    [
-        ("alphapose.json", 9),
-        ("hrnet.json", 9),
-        ("mediapipe.json", 15),
-        ("openpose_keypoints.json", 7),
-    ],
+    "detector", ["alphapose", "hrnet", "mediapipe", "openpose_keypoints"]
 )
-def test_anonymous_detector_points_use_schema_indices(
-    filename: str, wrist_index: int
-) -> None:
-    source = load_any(GOLDEN_DIR / filename)
+def test_detector_indices(detector: str) -> None:
+    source = load_any(GOLDEN_DIR / f"{detector}.json")
     assert isinstance(source, KeypointSequence)
+    wrist_index = {"mediapipe": 15, "openpose_keypoints": 7}.get(detector, 9)
     first = source.frames[0]
     first.keypoints[0].confidence = 0.0
     wrist = first.keypoints[wrist_index]
-    converted = keypoints_to_marker_trajectory(source)
-    assert "nose" not in converted.frames[0].markers
-    assert converted.frames[0].markers["left_wrist"].x == wrist.x
-    assert wrist.name is None
+    labels = keypoints_to_marker_trajectory(source).frames[0].markers
+    assert "nose" not in labels and wrist.name is None
+    assert labels["left_wrist"].x == wrist.x
     rig = build_default_skeleton(source)
     assert rig.joints["left_wrist"].parent == "left_elbow"
     assert rig.metadata["body_model_schema"] == first.schema_name.lower()
     assert rig.metadata["source_id"] == source.id
 
-
-def test_shortened_detector_frame_does_not_change_label_convention_mid_capture() -> (
-    None
-):
-    source = load_any(GOLDEN_DIR / "hrnet.json")
-    assert isinstance(source, KeypointSequence)
+    # Full sequences retain indices on explicit rigs, as do shortened captures.
+    root = first.schema_name.lower() + "_0"
+    joint = JointDef(name=root, parent=None, axes=["Z"])
+    custom = SkeletonRig(id="indexed", root_joint=root, joints={root: joint})
+    first.keypoints[0].confidence = 1
+    scaled = _pipeline()._run_scaling(source, custom)
+    assert scaled.success and root in scaled.data[0].frames[0].markers
     source.frames[1].keypoints.pop(0)
     converted = keypoints_to_marker_trajectory(source)
     assert all("left_wrist" not in f.markers for f in converted.frames)
-    assert all("coco_17_0" in f.markers for f in converted.frames)
+    assert all(root in f.markers for f in converted.frames)
     assert build_default_skeleton(source).root_joint == "root"
 
 
-def test_custom_rig_keeps_the_existing_index_labels_for_anonymous_points() -> None:
-    source = load_any(GOLDEN_DIR / "hrnet.json")
-    assert isinstance(source, KeypointSequence)
-    rig = SkeletonRig(
-        id="indexed",
-        root_joint="coco_17_0",
-        joints={"coco_17_0": JointDef(name="coco_17_0", parent=None, axes=["Z"])},
-    )
-    scaled = _pipeline()._run_scaling(source, rig)
-    assert scaled.success
-    assert "coco_17_0" in scaled.data[0].frames[0].markers
-
-
 @pytest.mark.parametrize("value", [True, np.bool_(False), np.inf, -np.inf, np.nan])
-def test_bad_confidence_fails_before_and_after_conversion(value: float) -> None:
+def test_invalid_confidence(value: float) -> None:
     source = load_any(GOLDEN_DIR / "hrnet.json")
     assert isinstance(source, KeypointSequence)
     source.frames[0].keypoints[0].confidence = value
@@ -324,3 +304,10 @@ def test_bad_confidence_fails_before_and_after_conversion(value: float) -> None:
         keypoints_to_marker_trajectory(source)
     with pytest.raises(ValueError, match="confidence"):
         Keypoint(x=0, y=0, confidence=value)
+
+
+@pytest.mark.parametrize("value", [True, np.bool_(False)])
+def test_boolean_coordinates(value: bool) -> None:
+    for model in (Keypoint, Marker):
+        with pytest.raises(ValueError, match="coordinate"):
+            model(name="wrist", x=value, y=0, z=0)
