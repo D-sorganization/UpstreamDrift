@@ -208,7 +208,7 @@ def test_rejects_truncated_cyclic_and_path_boundaries(tmp_path: Path) -> None:
             sp.parse_c3d_bytes(blob)
     (root := tmp_path / "sandbox").mkdir()
     (out := tmp_path / "outside.c3d").write_bytes(good)
-    (ok := root / "ok.rw3").write_text(_make_rw3(pts, ("M1",)), encoding="utf-8")
+    (ok := root / "ok.rw3").write_bytes(_make_rw3(pts, ("M1",)).encode("utf-8"))
     assert sp.parse_rw3_file(ok, allowed_root=root).positions_m.shape == (1, 1, 3)
     with pytest.raises(sp.PathBoundaryError):
         sp.parse_c3d_file(root / ".." / "outside.c3d", allowed_root=root)

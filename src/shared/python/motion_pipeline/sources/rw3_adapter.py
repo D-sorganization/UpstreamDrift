@@ -286,21 +286,31 @@ class RW3Adapter(MocapSourceAdapter):
         except (ValueError, KeyError, AdapterContractError):
             raise UnverifiedRW3SchemaError("RW3 schema is unverified") from None
 
-    def load(self, path: Path, calibration: Calibration | None = None) -> RW3Trajectory:
-        """Return all measured poses or reject the entire input without leaking labels."""
+    def load_bytes(
+        self, raw: bytes, calibration: Calibration | None = None
+    ) -> RW3Trajectory:
+        """Decode RW3 bytes in memory or reject the entire input without leaking labels."""
         try:
-            result = _decode(path.read_bytes(), calibration)
+            result = _decode(raw, calibration)
         except (
             ValueError,
             KeyError,
             AdapterContractError,
             FloatingPointError,
             np.linalg.LinAlgError,
+            OverflowError,
+            TypeError,
+            IndexError,
+            UnicodeDecodeError,
         ):
             raise UnverifiedRW3SchemaError("RW3 schema is unverified") from None
         if result.num_frames != result.declared_samples:
             logger.warning("RW3 has one extra sample; retaining all observed rows")
         return result
+
+    def load(self, path: Path, calibration: Calibration | None = None) -> RW3Trajectory:
+        """Return all measured poses or reject the entire input without leaking labels."""
+        return self.load_bytes(path.read_bytes(), calibration)
 
     def export(self, stream: RW3Trajectory, path: Path) -> None:
         """Write SI pose data only after validating its in-memory round trip."""
