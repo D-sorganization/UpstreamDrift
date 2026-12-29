@@ -5,7 +5,9 @@
  * The caller handles cancellation and owns the render condition.
  */
 export function nativeDialogRef(dialog: HTMLDialogElement | null) {
-  if (!dialog) return;
+  if (!dialog || !dialog.isConnected || dialog.open) return;
   dialog.showModal();
-  return () => dialog.close();
+  return () => {
+    if (dialog.isConnected && dialog.open) dialog.close();
+  };
 }
