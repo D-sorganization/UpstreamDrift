@@ -33,6 +33,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("jsonschema")
 
 from fastapi.routing import APIRoute  # noqa: E402
+from jsonschema import Draft202012Validator  # noqa: E402
 from pydantic import BaseModel, TypeAdapter, ValidationError, model_validator  # noqa: E402
 
 from src.shared.python.tool_contract import ToolContract  # noqa: E402
@@ -224,14 +225,40 @@ def _looser(side: str, given: Any, allowed: Any) -> bool:
     return outward or (value == floor and inclusive and not on_floor)
 
 
+def _choice_faults(name: str, offered: Mapping, required: Mapping) -> list[str]:
+    """Check finite choices with JSON equality, including array elements."""
+    page, route = _flatten(offered), _flatten(required)
+    if "enum" in route or "const" in route:
+        values = [page["const"]] if "const" in page else page.get("enum")
+        if not isinstance(values, list):
+            return [f"{name}: missing the request's choice restriction"]
+        # Python set membership would accept True as 1 and False as 0.
+        accepts = Draft202012Validator(required).is_valid
+        if Draft202012Validator(offered).is_valid(None) and not accepts(None):
+            return [f"{name}: offers null, which the request refuses"]
+        for value in values:
+            if not accepts(value):
+                return [f"{name}: offers {value!r}, which the request refuses"]
+    items = route.get("items")
+    if isinstance(items, dict):
+        offered_items = page.get("items", {})
+        if offered_items is False:  # No array element can be submitted.
+            return []
+        return _choice_faults(
+            f"{name}[]", {} if offered_items is True else offered_items, items
+        )
+    return []
+
+
 def _constraint_faults(name: str, cprop: Mapping, mprop: Mapping) -> list[str]:
     """Return where this contract property lets through what the request refuses.
 
     Both sides merge their first non-null branch first, since a nullable list keeps
     ``maxItems`` inside that branch rather than on top.
     """
+    faults = _choice_faults(name, cprop, mprop)
     cprop, mprop = _flatten(cprop), _flatten(mprop)
-    faults = [
+    faults += [
         f"{name}: its {side} bound {_bound(cprop, side)} is looser than the request's {bound}"
         for side in ("lower", "upper")
         if (bound := _bound(mprop, side)) and _looser(side, _bound(cprop, side), bound)
@@ -242,10 +269,6 @@ def _constraint_faults(name: str, cprop: Mapping, mprop: Mapping) -> list[str]:
             continue
         if got is None or (got < want if key in _FLOORS else got > want):
             faults.append(f"{name}: its {key} {got} misses the request's {want}")
-    choices, offered = mprop.get("enum"), cprop.get("enum")
-    if isinstance(choices, list) and isinstance(offered, list):
-        if extra := sorted(map(repr, set(offered) - set(choices))):
-            faults.append(f"{name}: offers {extra}, which the request refuses")
     return faults
 
 
@@ -441,13 +464,19 @@ def test_route_choices_survive_nullable_wrappers(
         assert faults == []
 
 
+def test_forbidding_all_items_does_not_widen_choices() -> None:
+    empty = _prop("array", items=False)
+    assert not _constraint_faults("groups", empty, _prop("array", items=_SCALAR))
+
+
 def test_a_nullable_choice_cannot_drive_a_nonnullable_route() -> None:
     assert _constraint_faults("mode", _nullable(_SCALAR), _BOTH_AB)
     assert not _constraint_faults("mode", _SCALAR, _nullable(_BOTH_AB))
 
 
-def test_removing_the_entire_item_schema_does_not_hide_a_choice_list() -> None:
-    faults = _constraint_faults("groups", _prop("array"), _prop("array", items=_SCALAR))
+@pytest.mark.parametrize("offered", [_prop("array"), _prop("array", items=True)])
+def test_unrestricted_items_do_not_hide_a_choice_list(offered: dict) -> None:
+    faults = _constraint_faults("groups", offered, _prop("array", items=_SCALAR))
     assert faults and "groups[]" in faults[0]
 
 
