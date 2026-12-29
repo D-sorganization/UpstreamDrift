@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from src.shared.python.motion_pipeline import sinks
 from src.shared.python.motion_pipeline.sources import load_any
 

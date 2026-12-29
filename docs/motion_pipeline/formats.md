@@ -262,3 +262,19 @@ This produces `docs/motion_pipeline/formats.md` from the canonical format defini
 - [User Workflow Guide](README.md) — How to run the pipeline
 - [Troubleshooting](troubleshooting.md) — Common failure modes
 - [ADR 0007](../adr/0007-motion-pipeline-architecture.md) — Architecture decisions
+
+## Export Fidelity and Receipts
+
+Call `sinks.inspect_conversion(payload, destination, source_path=source)` before
+`sinks.write_any(payload, destination, source_path=source)`. Both use the same
+field rules. New losses require `allow_lossy=True`. Inspection checks channel
+compatibility and losses. Writers also check format constraints such as valid
+XML characters and visible segments.
+
+Each write adds `<destination>.receipt.json` (version 1). Pass the input file
+as `source_path` at each step to hash its bytes and verify any prior receipt
+against the intermediate file. Without a path the hash identifies the in-memory
+trajectory. Receipts retain prior losses and the ordered list of output formats.
+The current writers report exact or lossy field retention. Encoded and
+reconstructed are reserved for subsequent transforms. Hashes detect mismatched
+files and receipts but cannot authenticate who produced them.

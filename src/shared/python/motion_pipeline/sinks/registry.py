@@ -5,7 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .base import MocapSinkAdapter, SinkWriteResult, UnsupportedSinkFormatError
+from .base import (
+    ConversionPlan,
+    MocapSinkAdapter,
+    SinkWriteResult,
+    UnsupportedSinkFormatError,
+)
 from .bvh_sink import BVHSinkAdapter
 from .csv_json_sinks import CSVSinkAdapter, JSONSinkAdapter
 from .mvnx_sink import MVNXSinkAdapter
@@ -58,12 +63,20 @@ def get_sink(format_or_path: str | Path) -> MocapSinkAdapter:
     return cls()
 
 
+def inspect_conversion(
+    payload: Any, format_or_path: str | Path, *, source_path: Path | None = None
+) -> ConversionPlan:
+    """Preview cumulative fidelity without writing or consenting to any loss."""
+    return get_sink(format_or_path).plan(payload, source_path, True)[1]
+
+
 def write_any(
     payload: Any,
     dst: Path | str,
     *,
     allow_lossy: bool = False,
     format_name: str | None = None,
+    source_path: Path | None = None,
 ) -> SinkWriteResult:
     """Write ``payload`` using the sink matching ``format_name`` or ``dst`` suffix."""
     if not isinstance(dst, (str, Path)):
@@ -71,7 +84,9 @@ def write_any(
     if isinstance(dst, str) and not dst.strip():
         raise ValueError("dst must be a non-empty, non-whitespace string")
     sink = get_sink(format_name) if format_name is not None else get_sink(Path(dst))
-    return sink.write_checked(payload, dst, allow_lossy=allow_lossy)
+    return sink.write_checked(
+        payload, dst, allow_lossy=allow_lossy, source_path=source_path
+    )
 
 
 register_sink(BVHSinkAdapter)

@@ -1,6 +1,7 @@
 """Universal mocap sink adapters (#17412)."""
 
 from .base import (
+    ConversionPlan,
     LossyConversionError,
     MocapSinkAdapter,
     SinkWriteResult,
@@ -11,12 +12,13 @@ from .csv_json_sinks import CSVSinkAdapter, JSONSinkAdapter
 from .mvnx_sink import MVNXSinkAdapter
 from .opensim_sink import OpenSimSTOMOTSinkAdapter
 from .qtm_tsv_sink import QTMTSVSinkAdapter
-from .registry import get_sink, list_sinks, register_sink, write_any
+from .registry import get_sink, inspect_conversion, list_sinks, register_sink, write_any
 from .trc_sink import TRCSinkAdapter
 
 __all__ = [
     "BVHSinkAdapter",
     "CSVSinkAdapter",
+    "ConversionPlan",
     "JSONSinkAdapter",
     "LossyConversionError",
     "MVNXSinkAdapter",
@@ -27,6 +29,7 @@ __all__ = [
     "TRCSinkAdapter",
     "UnsupportedSinkFormatError",
     "get_sink",
+    "inspect_conversion",
     "list_sinks",
     "register_sink",
     "write_any",

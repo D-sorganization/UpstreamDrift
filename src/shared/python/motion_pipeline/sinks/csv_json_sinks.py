@@ -58,17 +58,6 @@ def _check_finite_marker_trajectory(traj: MarkerTrajectory) -> None:
                 )
 
 
-def _csv_unsupported_fields(traj: MarkerTrajectory) -> list[str]:
-    """Return the fields present in *traj* that a CSV table has no column for."""
-    markers = (marker for frame in traj.frames for marker in frame.markers.values())
-    present = {
-        "calibration": traj.calibration is not None,
-        "subject_id": traj.subject_id is not None,
-        "residual": any(marker.residual is not None for marker in markers),
-    }
-    return [name for name, is_present in present.items() if is_present]
-
-
 def _csv_marker_names(traj: MarkerTrajectory) -> list[str]:
     """Return sorted marker names, refusing a table ``CSVAdapter`` cannot reopen."""
     names = sorted({name for frame in traj.frames for name in frame.markers})
@@ -106,21 +95,9 @@ class CSVSinkAdapter(MocapSinkAdapter):
     format_name: ClassVar[str] = "csv"
     file_extensions: ClassVar[tuple[str, ...]] = (".csv",)
 
-    def write(
-        self,
-        payload: Any,
-        dst: Path,
-        *,
-        allow_lossy: bool = False,
+    def _serialize(
+        self, traj: MarkerTrajectory, dst: Path, dropped: list[str]
     ) -> SinkWriteResult:
-        """Write *payload* as ``frame,timestamp,x_*,y_*,z_*`` CSV, failing closed."""
-        traj, dropped = self.resolve_channel(payload, allow_lossy)
-        dropped.extend(_csv_unsupported_fields(traj))
-        if dropped and not allow_lossy:
-            raise LossyConversionError(
-                f"CSV cannot store {', '.join(dropped)}; pass allow_lossy=True"
-            )
-
         _check_finite_marker_trajectory(traj)
         marker_names = _csv_marker_names(traj)
 
@@ -160,15 +137,9 @@ class JSONSinkAdapter(MocapSinkAdapter):
     format_name: ClassVar[str] = "json"
     file_extensions: ClassVar[tuple[str, ...]] = (".json",)
 
-    def write(
-        self,
-        payload: Any,
-        dst: Path,
-        *,
-        allow_lossy: bool = False,
+    def _serialize(
+        self, traj: MarkerTrajectory, dst: Path, dropped: list[str]
     ) -> SinkWriteResult:
-        """Write *payload* as strict JSON (``allow_nan=False``), failing closed."""
-        traj, dropped = self.resolve_channel(payload, allow_lossy)
         _check_finite_marker_trajectory(traj)
         _check_finite_values(traj.model_dump(mode="python"), "trajectory")
         serialized = json.dumps(
