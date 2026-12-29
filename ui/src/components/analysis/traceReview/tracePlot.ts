@@ -6,9 +6,8 @@ export function graph(lines: Point[][], windowMs: number) {
   let high = -Infinity;
   const first = Math.max(-windowMs, Math.min(...lines.map((line) => line[0].ms)));
   const last = Math.min(windowMs, Math.max(...lines.map((line) => line[line.length - 1].ms)));
-  const visible = lines.map((line) =>
-    line.filter(({ ms }) => ms >= first - 1e-8 && ms <= last + 1e-8),
-  );
+  const inWindow = ({ ms }: Point) => ms >= first - 1e-8 && ms <= last + 1e-8;
+  const visible = lines.map((line) => line.filter(inWindow));
   for (const line of visible) {
     for (const { value } of line) {
       if (value === null) continue;
@@ -40,7 +39,7 @@ export function graph(lines: Point[][], windowMs: number) {
     }
     return path;
   });
-  return { paths, low, high, first, last, x, y, visible };
+  return { paths, low, high, first, last, x, y, visible, inWindow };
 }
 
 export function selectTime(e: React.PointerEvent<SVGSVGElement>, start: number, end: number) {

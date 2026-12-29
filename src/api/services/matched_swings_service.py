@@ -83,6 +83,20 @@ def _optional_float(value: object) -> float | None:
     return float(value) if math.isfinite(value) else None
 
 
+def _marker_labels(manifest: object) -> list[str]:
+    """Return the manifest's marker names, or none unless every one is usable text."""
+    labels = manifest.get("marker_names") if isinstance(manifest, dict) else None
+    if not isinstance(labels, list):
+        return []
+    usable = all(isinstance(label, str) and label.strip() for label in labels)
+    return labels if usable else []
+
+
+def _json_coordinates(values: np.ndarray[Any, Any]) -> list[float | None]:
+    """Return coordinates for strict JSON, with ``None`` for a lost component."""
+    return [_optional_float(float(v)) for v in values]
+
+
 @dataclass(frozen=True)
 class PhysicalGate:
     """A single physical acceptance gate evaluated for a run (desktop parity,
@@ -377,6 +391,19 @@ class MatchedSwingsService:
         return path
 
     @precondition(lambda self, run_id: isinstance(run_id, str) and bool(run_id.strip()))
+    @postcondition(lambda result: isinstance(result, dict) and "distances_m" in result)
+    def marker_error_map(self, run_id: str) -> dict[str, Any]:
+        """Load observed distances only for a candidate resolved by this ledger."""
+        from src.tools.matched_swing_browser.error_map import marker_error_map
+
+        path = self.resolve_artifact_path(run_id, "candidate")
+        return {
+            "schema_version": "marker-error-map/1",
+            "id": run_id,
+            **marker_error_map(path),
+        }
+
+    @precondition(lambda self, run_id: isinstance(run_id, str) and bool(run_id.strip()))
     @postcondition(lambda result: isinstance(result, dict))
     def animation_frame_info(self, run_id: str) -> dict[str, Any]:
         """Return frame count, per-frame durations, and size for a run's GIF.
@@ -457,7 +484,11 @@ class MatchedSwingsService:
     def candidate_preview_frame(
         self, run_id: str, frame_index: int = 0
     ) -> dict[str, Any]:
-        """Return complete preview data for a frame: model joints, observed dots, and residuals."""
+        """Return model joints, observed markers and residuals for one frame.
+
+        Non-finite coordinates serialize as null and exclude the pair from
+        the RMS. With no valid pairs, the RMS also serializes as null.
+        """
         row = self.get_row(run_id)
         npz_path = self.resolve_artifact_path(run_id, "candidate")
         with np.load(npz_path, allow_pickle=False) as data:
@@ -475,7 +506,7 @@ class MatchedSwingsService:
             if "manifest_json" in data:
                 try:
                     manifest = json.loads(str(data["manifest_json"]))
-                    raw_names = manifest.get("marker_names")
+                    raw_names = _marker_labels(manifest)
                     if raw_names:
                         names = tuple(raw_names)
                 except (
@@ -508,7 +539,7 @@ class MatchedSwingsService:
                 joints.append(
                     {
                         "name": name,
-                        "position": [float(m_pos[0]), float(m_pos[1]), float(m_pos[2])],
+                        "position": _json_coordinates(m_pos),
                         "confidence": 1.0,
                         "parent": None,
                     }
@@ -516,32 +547,28 @@ class MatchedSwingsService:
 
                 if target_markers is not None and frame_index < len(target_markers):
                     t_pos = target_markers[frame_index, idx]
-                    is_valid = bool(vm_frame[idx])
+                    diff = m_pos - t_pos
+                    mag = float(np.linalg.norm(diff))
+                    is_valid = bool(vm_frame[idx]) and math.isfinite(mag)
                     targets.append(
                         {
                             "name": name,
-                            "position": [
-                                float(t_pos[0]),
-                                float(t_pos[1]),
-                                float(t_pos[2]),
-                            ],
+                            "position": _json_coordinates(t_pos),
                             "valid": is_valid,
                         }
                     )
-                    diff = m_pos - t_pos
-                    mag = float(np.linalg.norm(diff))
                     residuals.append(
                         {
                             "name": name,
-                            "vector": [float(diff[0]), float(diff[1]), float(diff[2])],
-                            "magnitude_m": mag,
+                            "vector": _json_coordinates(diff),
+                            "magnitude_m": _optional_float(mag),
                             "valid": is_valid,
                         }
                     )
                     if is_valid:
                         diff_sq_list.append(float(np.sum(diff**2)))
 
-            rms_error = float(np.sqrt(np.mean(diff_sq_list))) if diff_sq_list else 0.0
+            rms_error = float(np.sqrt(np.mean(diff_sq_list))) if diff_sq_list else None
 
             return {
                 "id": run_id,

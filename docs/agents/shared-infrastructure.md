@@ -66,4 +66,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - AffineDrift Comparison Fixtures
    - Support Polygon Geometry
    - CI Runner Routing Evaluator
+   - Measured Prediction Loop
    - Tool Contract
+   - Swing Report Capture Manifest
+   - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
