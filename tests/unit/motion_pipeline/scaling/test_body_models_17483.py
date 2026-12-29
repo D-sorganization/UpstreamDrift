@@ -18,11 +18,16 @@ from src.shared.python.motion_pipeline.contracts import (
     MarkerTrajectory,
     SkeletonRig,
 )
+from src.shared.python.motion_pipeline.ik.base import IKConfig
 from src.shared.python.motion_pipeline.ik.geometric_backend import (
     GeometricIKSolver,
+    _axis_rotation,
+    _dof_layout,
     forward_kinematics,
     marker_fit_error,
 )
+
+from src.shared.python.motion_pipeline.scaling import build_default_skeleton
 
 pytestmark = pytest.mark.unit
 
@@ -434,8 +439,6 @@ def test_inferred_body_follows_swing_through_pipeline(schema: str) -> None:
 
 
 def test_inference_keeps_late_markers_and_reports_unknowns() -> None:
-    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
-
     markers = _swing(_COCO_POSE, frames=3)
     markers.metadata["source_schema"] = "COCO_17"
     markers.frames[0].markers["left_wrist"].occluded = True
@@ -446,14 +449,14 @@ def test_inference_keeps_late_markers_and_reports_unknowns() -> None:
     assert rig.metadata["unmodelled_markers"] == ["club"]
 
 
-@pytest.mark.parametrize("schema", ["custom", "plug-in-gait", "untagged"])
+@pytest.mark.parametrize("schema", ["custom", "plug-in-gait", "untagged", "other"])
 def test_incomplete_or_unrecognised_capture_keeps_generic_rig(schema: str) -> None:
-    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
-
     markers = _swing(_PLUG_IN_GAIT_POSE, frames=2)
-    if schema != "untagged":
+    if schema == "other":
+        markers.metadata["source_marker_set"] = schema
+    elif schema != "untagged":
         markers.metadata["source_schema"] = schema
-    if schema != "custom":
+    if schema in {"plug-in-gait", "untagged"}:
         for frame in markers.frames:
             del frame.markers["LASI"]
     rig = build_default_skeleton(markers)
@@ -462,20 +465,10 @@ def test_incomplete_or_unrecognised_capture_keeps_generic_rig(schema: str) -> No
     assert set(rig.joints) == {"root", *markers.frames[0].markers}
 
 
-def test_explicit_other_marker_set_is_not_mistaken_for_plug_in_gait() -> None:
-    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
-
-    markers = _swing(_PLUG_IN_GAIT_POSE, frames=2)
-    markers.metadata["source_marker_set"] = "other"
-    assert build_default_skeleton(markers).root_joint == "root"
-
-
 @pytest.mark.parametrize("occluded_wrist", [False, True])
 def test_frame_with_only_an_unknown_visible_marker_keeps_an_ik_target(
     occluded_wrist: bool,
 ) -> None:
-    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
-
     markers = _swing(_COCO_POSE, frames=3)
     markers.metadata["source_schema"] = "COCO_17"
     sparse = markers.frames[1]
@@ -490,32 +483,22 @@ def test_frame_with_only_an_unknown_visible_marker_keeps_an_ik_target(
 
 
 def test_occluded_wrist_is_equivalent_to_a_missing_target() -> None:
-    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
-
     markers = _swing(_COCO_POSE, frames=3)
     markers.metadata["source_schema"] = "COCO_17"
     wrist = markers.frames[1].markers.pop("left_wrist")
     rig = build_default_skeleton(markers)
     solver = GeometricIKSolver()
     expected = solver.solve(markers, rig)
+    fit = marker_fit_error(markers, expected)
     wrist.occluded = True
     wrist.x = 10.0
     markers.frames[1].markers["left_wrist"] = wrist
     actual = solver.solve(markers, rig)
     for got, want in zip(actual.frames, expected.frames, strict=True):
         assert got.q == pytest.approx(want.q)
-
-
-def test_marker_fit_only_counts_visible_observations() -> None:
-    markers = _swing(_COCO_POSE, frames=3)
-    solved = GeometricIKSolver().solve(markers, _build(markers, "COCO_17"))
-    wrist = markers.frames[1].markers.pop("left_wrist")
-    expected = marker_fit_error(markers, solved)
-    wrist.x = 10.0
-    markers.frames[1].markers["left_wrist"] = wrist
-    assert marker_fit_error(markers, solved)["ik_marker_max_error"] > 9.0
-    wrist.occluded = True
-    assert marker_fit_error(markers, solved) == pytest.approx(expected)
+    assert marker_fit_error(markers, expected) == pytest.approx(fit)
+    wrist.occluded = False
+    assert marker_fit_error(markers, expected)["ik_marker_max_error"] > 9.0
 
 
 def test_fully_occluded_frame_cannot_supply_ik_targets() -> None:
@@ -529,9 +512,28 @@ def test_fully_occluded_frame_cannot_supply_ik_targets() -> None:
 
 @pytest.mark.parametrize("value", [None, 1, False, []])
 def test_malformed_schema_cannot_select_a_fallback(value: object) -> None:
-    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
-
     markers = _swing(_PLUG_IN_GAIT_POSE, frames=2)
     markers.metadata["source_schema"] = value
     with pytest.raises(ValueError, match="schema"):
         build_default_skeleton(markers)
+
+
+def test_articulated_fit_preserves_rigid_segments() -> None:
+    markers = _swing(_COCO_POSE, frames=9)
+    markers.metadata["source_schema"] = "COCO_17"
+    rig = build_default_skeleton(markers)
+    solved = GeometricIKSolver().solve(markers, rig)
+    step = GeometricIKSolver(IKConfig(max_iterations=1)).solve(markers, rig)
+    error = marker_fit_error(markers, solved)["ik_marker_rmse"]
+    assert error < marker_fit_error(markers, step)["ik_marker_rmse"]
+    for state in solved.frames:
+        xyz = forward_kinematics(rig, state.q)
+        for name, joint in rig.joints.items():
+            if joint.parent:
+                assert math.dist(xyz[name], xyz[joint.parent]) == pytest.approx(
+                    np.linalg.norm(joint.tpose_offset)
+                )
+        for (_, axis), angle in zip(_dof_layout(rig), state.q, strict=True):
+            rotation = _axis_rotation(axis, angle)
+            assert np.allclose(rotation.T @ rotation, np.eye(3))
+            assert np.linalg.det(rotation) == pytest.approx(1)

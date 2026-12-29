@@ -7,6 +7,7 @@ import math
 from ..contracts import (
     JointDef,
     JointLimit,
+    Keypoint,
     KeypointSequence,
     Marker,
     MarkerFrame,
@@ -73,7 +74,7 @@ def keypoints_to_marker_trajectory(
     for frame in sequence.frames:
         markers: dict[str, Marker] = {}
         for idx, kp in enumerate(frame.keypoints):
-            if kp.confidence <= 0.0:
+            if Keypoint.check_confidence(kp.confidence) == 0:
                 continue  # not detected; the source adapters omit these too
             base = kp.name or names.get(idx) or f"{frame.schema_name.lower()}_{idx}"
             label = f"{base}_{idx}" if base in markers else base
@@ -106,15 +107,16 @@ def _articulated_rig(
 ) -> SkeletonRig | None:
     """Use a single neutral pose so offsets never mix different capture times."""
     metadata = trajectory.metadata
-    schema = metadata.get(
-        "source_schema",
-        metadata.get("marker_set_name", metadata.get("source_marker_set")),
-    )
-    if schema is None:
-        # Untagged TRC/C3D files need the complete four-marker pelvis signature.
+    for key in ("source_schema", "marker_set_name", "source_marker_set", "schema"):
+        if key in metadata:
+            schema = metadata[key]
+            if not isinstance(schema, str) or not schema.strip():
+                raise ValueError(f"Invalid marker schema in {key}")
+            break
+    else:
         schema = "plug-in-gait"
-    if not isinstance(schema, str):
-        return None
+        if not observed.issuperset(BODY_MODELS[schema].centres[PELVIS]):
+            return None
     model = BODY_MODELS.get(schema.lower())
     if model is None:
         return None

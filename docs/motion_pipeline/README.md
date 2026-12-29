@@ -49,37 +49,20 @@ the response's `pipeline` field alongside the recording.
 
 ### How the Pipeline Infers a Skeleton
 
-When a capture has no rig, the pipeline can link elbows to shoulders, wrists
-to elbows and knees to hips. It uses the existing COCO-17, BODY_25, OpenPose_25,
-MediaPipe-33 and Plug-in-Gait models. A supplied rig takes precedence.
+A supplied rig takes precedence. Otherwise, `metadata["source_schema"]` may name
+COCO_17, BODY_25, OpenPose_25, MediaPipe_33 or plug-in-gait. Untagged captures
+need LASI, RASI, LPSI and RPSI for Plug-in-Gait. Malformed schema tags and
+non-numeric, boolean or out-of-range confidence scores raise errors. Zero
+confidence omits a target. Anonymous points use detector order only for full frames.
 
-For raw marker trajectories, set `metadata["source_schema"]` to `COCO_17`,
-`BODY_25`, `OpenPose_25`, `MediaPipe_33` or `plug-in-gait`. Untagged trajectories
-with LASI, RASI, LPSI and RPSI use Plug-in-Gait. For ordered detector output,
-the adapter's index supplies a missing name only when every frame has the
-expected point count. Zero-confidence points keep their slots but supply no
-target.
-
-The first frame with all observed model markers and the required pelvis
-markers sets the neutral pose. Each offset is the child position minus the
-parent position in that frame. The root stays fixed at the pelvis centre.
-The pipeline keeps the generic rig anchored at the origin if the schema is
-unsupported, no common reference frame exists or a frame would lose all
-its IK targets.
-
-Check `body_model_schema`, the zero-based `reference_frame` and
-`unmodelled_markers` in the inferred rig's metadata. Geometric IK reports
-`marker_fit` in the input coordinates and units. Both the solver and the
-fit calculation ignore occluded markers. Each frame needs at least one
-visible marker that matches a joint. A moving pelvis can leave a large
-residual. Neither a small residual nor a successful match validates
-anatomical angles or torques.
-
-The synthetic fixed-pelvis swing in
-`tests/unit/motion_pipeline/scaling/test_body_models_17483.py` checks that
-maximum marker error stays below 1 cm for each supported schema. Run it with
-`python3 -m pytest tests/unit/motion_pipeline/scaling/test_body_models_17483.py`
-with MuJoCo installed for the end-to-end checks.
+The first frame with all observed model markers and the pelvis defines fixed
+child offsets and a fixed pelvis. Unsupported schemas, incomplete references
+and frames without a model target retain the generic rig. Check
+`body_model_schema`, `reference_frame` and `unmodelled_markers` in rig metadata.
+Geometric IK and `marker_fit` use visible targets in source units. A moving
+pelvis can leave large residuals. Fit alone cannot validate anatomical angles
+or torques. Run `tests/unit/motion_pipeline/scaling/test_body_models_17483.py`
+with MuJoCo for the synthetic 1 cm fit bound and rigid-segment checks.
 
 ### Solving a Keypoint IK Seed
 

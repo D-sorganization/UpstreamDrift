@@ -185,6 +185,19 @@ class Keypoint(BaseModel):
     )
     name: str | None = Field(default=None, description="Keypoint name (e.g., 'nose')")
 
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def check_confidence(cls, value: object) -> float:
+        if isinstance(value, (bool, np.bool_)) or not isinstance(
+            value, (int, float, np.integer, np.floating)
+        ):
+            raise ValueError("confidence must be numeric")
+        if not value >= 0:
+            raise ValueError("confidence must be greater than or equal to 0")
+        if not value <= 1:
+            raise ValueError("confidence must be less than or equal to 1")
+        return float(value)
+
     @field_validator("x", "y", "z")
     @classmethod
     def check_finite(cls, v: float | None) -> float | None:
