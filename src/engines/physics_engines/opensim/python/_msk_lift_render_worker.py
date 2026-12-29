@@ -257,7 +257,12 @@ def run_worker(job_path: Path) -> None:
         job["lift"], stride=5, max_ik_frames=max_ik
     )
     logger.info("Lift render: initializing Simbody")
-    state, viz = _setup_visualizer(osim, build.model)
+    starting = job_path.with_suffix(".starting")
+    starting.write_text(str(time.monotonic()), encoding="ascii")
+    try:
+        state, viz = _setup_visualizer(osim, build.model)
+    finally:
+        starting.unlink(missing_ok=True)
 
     logger.info("Lift render: capturing frames")
     frames, window_frames = _render_frames(

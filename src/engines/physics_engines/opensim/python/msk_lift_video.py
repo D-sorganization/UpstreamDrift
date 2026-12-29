@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from time import monotonic
 from typing import Any
 
 import numpy as np
@@ -178,6 +179,35 @@ def _run_render_worker(
     and Python worker it spawned; otherwise they keep holding a display and CPU on
     the shared fleet runner long after the render was abandoned.
     """
+    deadline = monotonic() + cfg.timeout_s
+    if _attempt_render(cmd, env, cfg, deadline, probe=cfg.timeout_s >= 120):
+        return
+    # The first process group is reaped. Use a fresh display and Mesa's
+    # non-LLVM software driver for one retry within the original deadline.
+    fallback = dict(env, GALLIUM_DRIVER="softpipe", MESA_SHADER_CACHE_DISABLE="true")
+    _attempt_render(cmd, fallback, cfg, deadline, probe=False)
+
+
+def _stalled_start(job: Path) -> bool:
+    """Only abandon a native initialization that has lasted at least 30 s."""
+    try:
+        started = float(job.with_suffix(".starting").read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return False  # no marker, concurrent removal or incomplete write
+    return monotonic() - started >= 30
+
+
+def _attempt_render(
+    cmd: list[str],
+    env: dict[str, str],
+    cfg: LiftVideoConfig,
+    deadline: float,
+    *,
+    probe: bool,
+) -> bool:
+    """Return False only after stopping a stalled first visualizer."""
+    if monotonic() >= deadline:
+        raise RuntimeError("Lift render worker exhausted its startup budget")
     with managed_popen(
         cmd,
         env=env,
@@ -187,7 +217,24 @@ def _run_render_worker(
         **_worker_popen_kwargs(),
     ) as proc:
         try:
-            stdout, stderr = proc.communicate(timeout=cfg.timeout_s)
+            remaining = (
+                cfg.timeout_s
+                if cfg.timeout_s < 120
+                else max(0.0, deadline - monotonic())
+            )
+            if probe:
+                try:
+                    stdout, stderr = proc.communicate(timeout=remaining / 2)
+                except subprocess.TimeoutExpired as first:
+                    if _stalled_start(Path(cmd[-1])):
+                        _stop_worker_group(proc)
+                        _worker_log_after_overrun(first, proc)
+                        return False
+                    stdout, stderr = proc.communicate(
+                        timeout=max(0.0, deadline - monotonic())
+                    )
+            else:
+                stdout, stderr = proc.communicate(timeout=remaining)
         except subprocess.TimeoutExpired as exc:
             _stop_worker_group(proc)
             stdout, stderr = _worker_log_after_overrun(exc, proc)
@@ -202,6 +249,8 @@ def _run_render_worker(
             f"Lift render worker failed (code {proc.returncode}):\n"
             f"STDOUT:\n{stdout}\nSTDERR:\n{stderr}"
         )
+
+    return True
 
 
 def render_opensim_lift_video(
