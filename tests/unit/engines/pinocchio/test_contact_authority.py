@@ -1,6 +1,7 @@
 """Fixed-state hard-contact authority on a synthetic manipulator (#17550)."""
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,8 @@ PIN = "c0d952b09749fc16adcdcb44183c31587bfdd67f2694b5928879084eab12921e"
 @pytest.fixture
 def state() -> dict[str, Any]:
     pin = pytest.importorskip("pinocchio")
+    if not isinstance(getattr(pin, "__version__", None), str):
+        pytest.skip("Native Pinocchio bindings required")
     model = pin.buildSampleModelManipulator()
     return {
         "pin": pin,
@@ -89,7 +92,7 @@ def test_redundancy_preserves_response(state: dict[str, Any]) -> None:
         ("contact", np.diag([1.0, 1.0, 1e-10]) @ np.eye(3, 6), "ambiguous"),
         ("contact", np.diag([1.0, 1.0, 1e-13]) @ np.eye(3, 6), "residual"),
         ("preload", [[0.0, 0.0, 0.1]], "unilateral"),
-        ("preload", [[0.0, 0.0, 2.0]], "friction"),
+        ("preload", [[0.0, 0.0, 4.0]], "friction"),
         ("friction", [np.nan], "finite"),
         ("sha256", "0" * 64, "digest"),
     ],
@@ -108,3 +111,78 @@ def test_missing_contact_thresholds(state: dict[str, Any], tmp_path: Path) -> No
     state.update(thresholds=path, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
     with pytest.raises(ValueError, match="threshold"):
         cd.contact_authority(**state)
+
+
+def test_matched_free_hinge(state: dict[str, Any]) -> None:
+    mj = pytest.importorskip("mujoco")
+    if not isinstance(getattr(mj, "__version__", None), str):
+        pytest.skip("Native MuJoCo bindings required")
+    pin = state["pin"]
+    model = pin.Model()
+    joint = model.addJoint(0, pin.JointModelRZ(), pin.SE3.Identity(), "hinge")
+    model.appendBodyToJoint(joint, pin.Inertia.FromSphere(2.0, 0.1), pin.SE3.Identity())
+    offset = np.array([0.4, 0.1, 0.0])
+    frame = model.addFrame(
+        pin.Frame("head", joint, pin.SE3(np.eye(3), offset), pin.OP_FRAME)
+    )
+    state.update(
+        model=model,
+        frame_id=frame,
+        q=np.array([0.4]),
+        loads=np.eye(1),
+        joints=("hinge",),
+        bounds=np.array([[-1.0, 1.0]]),
+        mode="free",
+        contact=np.empty((0, 1)),
+        preload=np.empty((0, 3)),
+        friction=np.empty(0),
+    )
+    other = mj.MjModel.from_xml_string("""
+        <mujoco><worldbody><body><joint axis="0 0 1"/>
+        <geom type="sphere" size=".1" mass="2"/>
+        <site pos=".4 .1 0"/></body></worldbody></mujoco>""")
+    data = mj.MjData(other)
+    data.qpos[:] = state["q"]
+    mj.mj_forward(other, data)
+    jac = np.empty((3, 1))
+    mj.mj_jacSite(other, data, jac, None, 0)
+    result = cd.contact_authority(**state)
+    np.testing.assert_allclose(result.authority.columns, jac / data.qM[0], atol=1e-12)
+
+
+def test_invalid_configuration(state: dict[str, Any]) -> None:
+    pin = state["pin"]
+    model = pin.Model()
+    model.addJoint(0, pin.JointModelFreeFlyer(), pin.SE3.Identity(), "base")
+    state.update(model=model, q=np.zeros(7), frame_id=0)
+    with pytest.raises(ValueError, match="pose"):
+        cd.contact_authority(**state)
+
+
+def test_rectangular_loads_and_one_sided_bounds(state: dict[str, Any]) -> None:
+    original = cd.contact_authority(**state)
+    loads = np.eye(6)[:, [0, 2]]
+    state.update(
+        loads=loads,
+        joints=("x", "z"),
+        preload=[[0.0, 0.0, 1.0]],
+        bounds=[[0.0, 0.5], [-3.0, 0.0]],
+    )
+    one_sided = cd.contact_authority(**state)
+    np.testing.assert_allclose(
+        one_sided.response, original.response @ loads, atol=1e-12
+    )
+    state["bounds"][1] = [0.0, 3.0]
+    with pytest.raises(ValueError, match="unilateral"):
+        cd.contact_authority(**state)
+
+
+@pytest.mark.parametrize("limits", [(0.1, 0.01, 0.1), (True, 0.5, 1), (0.1, 0.2, 0)])
+def test_threshold_ranges(tmp_path: Path, limits: tuple[float, ...]) -> None:
+    path = tmp_path / "limits.json"
+    keys = ("drop_relative", "retain_relative", "residual_absolute")
+    path.write_text(
+        json.dumps({"pinocchio_contact": dict(zip(keys, limits, strict=True))})
+    )
+    with pytest.raises(ValueError, match="threshold"):
+        cd._contact_thresholds(path, hashlib.sha256(path.read_bytes()).hexdigest())

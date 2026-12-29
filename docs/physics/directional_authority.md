@@ -30,3 +30,40 @@ Run `python -m pytest tests/unit/engines/test_directional_authority.py` to
 check the signed two-link example, LP agreement, invariance and inverse fits.
 These are synthetic checks. Contact feasibility, real-swing thresholds and
 impact-speed effects require the separate engine and protocol work in #17553.
+
+## Pinocchio Hard Contacts
+
+For #17550, call `contact_authority` in Pinocchio's `contact_derivatives.py`
+with a normalized pose, a frame origin and load columns $B$ in tangent order.
+Specify `free` with zero contact rows or `hard` for sticking contacts.
+Each three-row block of $C$ maps velocity into two orthogonal tangents and
+the outward normal (m/s). Supply baseline reactions in that basis (N) and
+one nonnegative Coulomb coefficient per block. The caller must establish
+a consistent baseline at the same state. Soft contact and switches are excluded.
+
+For $M=LL^T$, take the thin SVD of $CL^{-T}=U D V^T$. With $Y=L^{-1}B$,
+the retained directions give $HB=L^{-T}(Y-VV^TY)$ and the minimum-norm
+reaction increments $R=-U D^{-1}V^TY$. Report retained rank and condition
+(largest over smallest retained singular value, one for free motion).
+Check the maximum absolute entry of both $C HB$ and $M HB-C^T R-B$
+per unit torque in SI coordinates. The world translation Jacobian gives $G$.
+
+For each component of the baseline plus $R u$, sum the independent interval
+extrema over the torque box. Require a nonnegative minimum normal force and
+bound the norm of the two maximum absolute tangential components by friction
+times that minimum. This sufficient test may refuse feasible correlated loads
+or another distribution of redundant reactions.
+
+Pass the threshold file and its trusted SHA-256 separately. Under
+`pinocchio_contact`, singular values relative to the largest are dropped
+at or below `drop_relative` and kept at or above `retain_relative`.
+Intermediate values, an all-zero hard constraint, or residuals above
+`residual_absolute` stop the calculation. The Stage 1 AffineDrift file
+pinned at `426abe0d25c75b036a52dca319cd28859f1de847462e8a9070ecec42c76aaa91`
+lacks these fields. Its pulse tolerances cannot authorize this calculation.
+
+Run `python -m pytest tests/unit/engines/pinocchio/test_contact_authority.py`.
+The adjacent JSON is synthetic. Compare against a direct block solve and
+Pinocchio torque differences at ±0.5 N·m. A 2 N preload lost normal support
+before testing friction, so the isolated friction check uses 4 N. MuJoCo
+parity covers only the matched free hinge. No swing calibration is implied.
