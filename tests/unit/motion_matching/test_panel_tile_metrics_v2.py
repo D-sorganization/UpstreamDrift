@@ -290,3 +290,55 @@ def test_replay_int_float_metric_spelling_is_duplicate() -> None:
     other["tiles"][0]["metric"] = 1
     with pytest.raises(PanelPayloadError, match="replay"):
         load_panel_batch([good_v2(), other], now=NOW, require_unique=True)
+
+
+def test_v2_tile_future_beyond_skew_rejected() -> None:
+    p = good_v2()
+    p["tiles"][1]["generated_at_utc"] = "2026-12-21T02:05:01Z"
+    with pytest.raises(PanelPayloadError, match=r"tiles\[1\]"):
+        load_panel_payload(p, now=NOW)
+
+
+def test_v2_tile_at_skew_bound_passes() -> None:
+    p = good_v2()
+    p["tiles"][1]["generated_at_utc"] = "2026-12-21T02:05:00Z"
+    result = load_panel_payload(p, now=NOW)
+    assert result.tiles[1].generated_at_utc == "2026-12-21T02:05:00Z"
+
+
+@pytest.mark.parametrize("bad", ["", None, 7, True])
+def test_v2_tile_bad_id_rejected(bad: object) -> None:
+    p = good_v2()
+    p["tiles"][0]["id"] = bad
+    with pytest.raises(PanelPayloadError, match=r"tiles\[0\]\.id"):
+        load_panel_payload(p, now=NOW)
+
+
+def test_v2_tile_missing_id_rejected() -> None:
+    p = good_v2()
+    del p["tiles"][0]["id"]
+    with pytest.raises(PanelPayloadError, match=r"tiles\[0\]\.id"):
+        load_panel_payload(p, now=NOW)
+
+
+def test_deeply_nested_payload_rejected() -> None:
+    value: object = 1
+    for _ in range(12):
+        value = [value]
+    with pytest.raises(PanelPayloadError, match="depth|cycle"):
+        load_panel_payload(good_v2(junk=value), now=NOW)
+
+
+@pytest.mark.parametrize(
+    "field,bad",
+    [
+        ("keyframe_indices", [-1]),
+        ("tile_pixel_stds", [-1.0]),
+        ("adjacent_tile_l1_deltas", [-0.1]),
+    ],
+)
+def test_v2_sealed_negative_entries_rejected(field: str, bad: object) -> None:
+    p = good_v2()
+    p["tiles"][0][field] = bad
+    with pytest.raises(PanelPayloadError):
+        load_panel_payload(p, now=NOW)
