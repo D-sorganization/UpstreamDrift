@@ -130,7 +130,10 @@ class _Selection:
         weights = np.ones(positions.shape[:2]) if conf is None else conf[:, cols]
         if keypoint_weights is not None:
             weights = _validated_keypoint_weights(
-                keypoint_weights, positions.shape[:2], len(keypoints.names), cols
+                keypoint_weights,
+                (int(positions.shape[0]), int(positions.shape[1])),
+                len(keypoints.names),
+                cols,
             )
         return cls(names, ids, positions, weights)
 
