@@ -10,7 +10,8 @@ export function el(tag, props, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props ?? {})) {
     if (value === null || value === undefined || value === false) continue;
-    node.setAttribute(key, value === true ? '' : String(value));
+    if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value === true ? '' : String(value));
   }
   node.append(...flat(children));
   return node;
@@ -44,4 +45,45 @@ export function badge(kind, icon, text, title) {
     icon && [el('span', { 'aria-hidden': 'true' }, icon), ' '],
     text,
   );
+}
+
+export function table(caption, head, rows) {
+  return el(
+    'div',
+    { class: 'sp-scroll', tabindex: '0', role: 'region', 'aria-label': caption },
+    el(
+      'table',
+      null,
+      el('caption', null, caption),
+      el('thead', null, el('tr', null, head.map((text) => el('th', { scope: 'col' }, text)))),
+      el('tbody', null, rows),
+    ),
+  );
+}
+
+export const row = ([first, ...rest]) =>
+  el('tr', null, el('th', { scope: 'row' }, first), rest.map((cell) => el('td', null, cell)));
+
+/** Buttons of which exactly one is pressed. */
+export function choice(label, options, selected, pick) {
+  const group = el('div', { class: 'sp-choice', role: 'group', 'aria-label': label });
+  for (const [value, text] of options) {
+    group.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          'aria-pressed': String(value === selected),
+          onclick: (event) => {
+            for (const other of group.children) {
+              other.setAttribute('aria-pressed', String(other === event.currentTarget));
+            }
+            pick(value);
+          },
+        },
+        text,
+      ),
+    );
+  }
+  return group;
 }

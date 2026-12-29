@@ -6,6 +6,7 @@ import base64
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -22,6 +23,7 @@ from src.shared.python.reporting.swing_report.capture_comparison import (
 from src.shared.python.reporting.swing_report.capture_report import capture_report
 from src.shared.python.reporting.swing_report.portfolio import (
     MAX_ENTRIES,
+    _compact,
     build_portfolio,
     render_portfolio,
 )
@@ -215,6 +217,49 @@ def test_a_failed_write_leaves_no_file(
     assert main([source, "--html", str(out)]) == 2
     assert "cannot create" in capsys.readouterr().err
     assert not out.exists()
+
+
+UI_FIXTURE = (
+    Path(__file__).parents[4]
+    / "ui/src/components/analysis/swingReport/fixtures/portfolioPage.json"
+)
+
+
+def ui_page() -> dict[str, Any]:
+    """The page behind the web renderer's tests: two swings that differ."""
+    before = capture_report(syn.make_capture(shaft=syn.SHAFT), label="Before")
+    after = capture_report(syn.bow_lead_wrist(syn.make_capture(), 6.0), label="After")
+    average = syn.averaged_reference()
+    return build_portfolio(
+        syn.portfolio(syn.thinned(before), syn.thinned(after), average)
+    )
+
+
+def _assert_close(actual: Any, expected: Any) -> None:
+    assert type(actual) is type(expected) or {type(actual), type(expected)} == {
+        int,
+        float,
+    }
+    if isinstance(expected, dict):
+        assert list(actual) == list(expected)
+        for key, value in expected.items():
+            _assert_close(actual[key], value)
+    elif isinstance(expected, list):
+        assert len(actual) == len(expected)
+        for pair in zip(actual, expected, strict=True):
+            _assert_close(*pair)
+    elif isinstance(expected, float):
+        assert actual == pytest.approx(expected, rel=1e-3, abs=1e-3)
+    else:
+        assert actual == expected
+
+
+def test_web_renderer_fixture_is_current() -> None:
+    """Set ``UPDATE_UI_FIXTURE=1`` to rewrite the fixture."""
+    if os.environ.get("UPDATE_UI_FIXTURE") == "1":
+        text = json.dumps(_compact(ui_page()), separators=(",", ":"))
+        UI_FIXTURE.write_text(text + "\n", encoding="utf-8")
+    _assert_close(json.loads(UI_FIXTURE.read_text("utf-8")), ui_page())
 
 
 def test_joined_script_is_valid_javascript(tmp_path: Path, doc: dict[str, Any]) -> None:
