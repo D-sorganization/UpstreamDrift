@@ -64,15 +64,23 @@ _RESULTS: tuple[tuple[str, str, ResultViewer, str], ...] = (
 
 def shot_pattern_contract() -> ToolContract:
     """Return the version-1 contract of the ``shot_pattern_analysis`` launcher tile."""
+    schema = build_strict_input_schema(
+        AnalysisConfig,
+        defaults=AnalysisConfig(),
+        enums={"delivery_mode": _DELIVERY_MODES},
+    )
+    # TypeAdapter cannot infer the limits in AnalysisConfig.__post_init__.
+    fields = schema["properties"]
+    fields["n_shots"]["minimum"] = 2
+    fields["seed"]["minimum"] = 0
+    fields["loft_deg"].update(exclusiveMinimum=0, exclusiveMaximum=45)
+    fields["attack_angle_deg"].update(exclusiveMinimum=-30, exclusiveMaximum=30)
+    fields["clubhead_mass_kg"]["exclusiveMinimum"] = 0
     return ToolContract(
         schema_version=1,
         tool_id=TOOL_ID,
         title=TITLE,
-        input_schema=build_strict_input_schema(
-            AnalysisConfig,
-            defaults=AnalysisConfig(),
-            enums={"delivery_mode": _DELIVERY_MODES},
-        ),
+        input_schema=schema,
         ui_hints=build_ui_hints(_GROUPS, _FIELDS),
         results=build_result_hints(_RESULTS),
     )
