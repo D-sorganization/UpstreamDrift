@@ -1,56 +1,309 @@
-"""Fail-closed RW3 source adapter stub (#17412).
-
-Real ``.rw3`` byte-level parsing is intentionally blocked until Tyler Ferrell's
-sample captures are inspected locally via :mod:`motion_pipeline.inspect_rw3` and
-a zero-PII structural manifest is committed.
-"""
+"""Sectioned AMM RW3 segment poses and calibration (#17842)."""
 
 from __future__ import annotations
 
+import hashlib
+import logging
 from pathlib import Path
-from typing import ClassVar
+from typing import Annotated, ClassVar
 
-from src.shared.python.motion_pipeline.contracts import Calibration
+import numpy as np
+from numpy.typing import NDArray
+from pydantic import BaseModel, BeforeValidator, StrictFloat
+
+from src.shared.python.motion_pipeline.contracts import (
+    Calibration,
+    Marker,
+    MarkerFrame,
+    MarkerTrajectory,
+)
+from src.shared.python.motion_pipeline.inspect_rw3 import _inspect_table
+from src.shared.python.motion_pipeline.sources._unit_contracts import (
+    normalize_spatial_units,
+)
 from src.shared.python.motion_pipeline.sources.base import (
     AdapterContractError,
-    LoadedPayload,
     MocapSourceAdapter,
     SourceMetadata,
 )
 from src.shared.python.motion_pipeline.sources.registry import register_adapter
 
-_UNVERIFIED_MSG = (
-    "RW3 schema is unverified: byte-level parsing is disabled (fail-closed) "
-    "until real sample .rw3 captures are inspected via inspect_rw3 and a "
-    "zero-PII structural manifest is committed (#17412 PR 5)."
-)
+logger = logging.getLogger(__name__)
+_CHANNELS = ("X", "Y", "Z", "Xx", "Xy", "Xz", "Yx", "Yy", "Yz")
+
+
+def _reject_bool(value: object) -> object:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError("Boolean rotation entry")
+    return value
+
+
+Matrix = list[list[Annotated[StrictFloat, BeforeValidator(_reject_bool)]]]
+Array = NDArray[np.float64]
 
 
 class UnverifiedRW3SchemaError(AdapterContractError):
-    """Raised whenever ``RW3Adapter`` is asked to read an unverified ``.rw3`` file."""
+    """Unknown or invalid RW3 input, including unsupported binary formats."""
+
+
+class SensorFrame(BaseModel):
+    """Stored basis in file order and translation in metres."""
+
+    rotation: Matrix
+    position_m: tuple[StrictFloat, StrictFloat, StrictFloat]
+
+
+class RW3Trajectory(MarkerTrajectory):
+    """Segment origins in metres, with local axes as columns per sampled pose."""
+
+    rate_hz: StrictFloat
+    declared_samples: int
+    rotations: list[dict[str, Matrix]]
+    neutral_frame: Matrix | None
+    sensor_frames: dict[str, SensorFrame | None]
+
+
+def _proper(matrix: Array, tolerance: float) -> Array:
+    """Reject invalid axes before removing bounded decimal quantisation by polar SVD."""
+    if not np.isfinite(matrix).all() or np.max(abs(matrix)) > 1 + tolerance:
+        raise ValueError("Invalid direction cosines")
+    gram = matrix.swapaxes(-1, -2) @ matrix
+    if not np.allclose(gram, np.eye(3), atol=tolerance, rtol=0) or not np.allclose(
+        np.linalg.det(matrix), 1, atol=tolerance, rtol=0
+    ):
+        raise ValueError("Expected a proper rotation")
+    u, _, vh = np.linalg.svd(matrix)
+    return u @ vh
+
+
+def _numbers(line: str, count: int) -> Array:
+    cells = line.split("\t")
+    if len(cells) != count or "_" in line:
+        raise ValueError("Invalid RW3 row")
+    values = np.asarray(cells, dtype=np.float64)
+    if not np.isfinite(values).all():
+        raise ValueError("Non-finite RW3 row")
+    return values
+
+
+def _mount(line: str, scale: float) -> SensorFrame | None:
+    row = _numbers(line, 12)
+    if not row.any():  # Explicit absent-calibration sentinel, never identity.
+        return None
+    rotation = _proper(row[:9].reshape(3, 3), 0.003)
+    return SensorFrame(rotation=rotation.tolist(), position_m=tuple(row[9:] * scale))
+
+
+def _neutral(lines: list[str] | None, scale: float) -> Matrix | None:
+    if lines is None:
+        return None
+    (line,) = lines
+    matrix = _numbers(line, 16).reshape(4, 4)
+    if not np.array_equal(matrix[3], [0, 0, 0, 1]):
+        raise ValueError("Invalid homogeneous frame")
+    matrix[:3, :3] = _proper(matrix[:3, :3], 0.003)
+    matrix[:3, 3] *= scale
+    return matrix.tolist()
+
+
+def _sections(raw: bytes) -> dict[str, list[str]]:
+    result: dict[str, list[str]] = {}
+    section = ""
+    for line in raw.decode("utf-8-sig").split("\n"):
+        line = line.removesuffix("\r")
+        key = line.strip().lower()
+        if key.startswith("[") and key.endswith("]") and "\t" not in line:
+            if key in result:
+                raise ValueError("Duplicate section")
+            section = key
+            result[key] = []
+        elif section and line.strip(" "):
+            result[section].append(line)
+    return result
+
+
+def _metadata(raw: bytes) -> tuple[SourceMetadata, int]:
+    manifest = _inspect_table(raw, hashlib.sha256(raw).hexdigest())
+    if (
+        manifest is None
+        or not manifest.observed_rows
+        or not manifest.declared_samples
+        or manifest.declared_subitems != 9
+        or manifest.column_count_delta != 0
+        or manifest.malformed_rows
+        or manifest.sample_count_delta not in (0, 1)
+        or not manifest.units_hint
+        or not manifest.rate_hz_hint
+        or not np.isfinite(manifest.rate_hz_hint)
+        or manifest.event_channels
+    ):
+        raise ValueError("Invalid RW3 dimensions or metadata")
+    return SourceMetadata(
+        format_name="rw3",
+        fps=manifest.rate_hz_hint,
+        unit_system=manifest.units_hint,
+        frame_count=manifest.observed_rows,
+        notes=f"sample_count_delta={manifest.sample_count_delta}",
+    ), manifest.declared_samples
+
+
+def _decode(raw: bytes, calibration: Calibration | None) -> RW3Trajectory:
+    md, samples = _metadata(raw)
+    scale = normalize_spatial_units(
+        md.unit_system, format_name="rw3", path=Path("capture.rw3")
+    ).scale_to_meters
+    sections = _sections(raw)
+    header, *rows = sections["[data]"]
+    labels = header.removesuffix("\t").split("\t")
+    names = [label.partition("|")[0] for label in labels[::9]]
+    if (
+        not all(names)
+        or len(rows) != md.frame_count
+        or labels != [f"{n}|{c}" for n in names for c in _CHANNELS]
+    ):
+        raise ValueError("Invalid segment labels or sample count")
+    sensors = sections.get("[sensor frames]")
+    mounts = (
+        {}
+        if sensors is None
+        else {
+            name: _mount(line, scale) for name, line in zip(names, sensors, strict=True)
+        }
+    )
+    data = np.asarray([_numbers(row, len(labels)) for row in rows]).reshape(
+        len(rows), len(names), 9
+    )
+    x, y = data[..., 3:6], data[..., 6:9]
+    with np.errstate(over="raise", invalid="raise"):
+        rotations = _proper(np.stack([x, y, np.cross(x, y)], axis=-1), 0.0004)
+    data[..., :3] *= scale
+    frames = [
+        MarkerFrame(
+            timestamp=i / md.fps,
+            frame_index=i,
+            markers={
+                name: Marker(name=name, x=a, y=b, z=c)
+                for name, (a, b, c) in zip(names, positions, strict=True)
+            },
+        )
+        for i, positions in enumerate(data[..., :3])
+    ]
+    identity = hashlib.sha256(header.encode().rstrip(b"\t"))
+    identity.update(data[..., :3].tobytes())
+    identity.update(np.round(rotations, 10).tobytes())
+    return RW3Trajectory(
+        id="rw3-" + identity.hexdigest()[:16],
+        calibration=calibration,
+        frames=frames,
+        rate_hz=md.fps,
+        declared_samples=samples,
+        rotations=[dict(zip(names, row.tolist(), strict=True)) for row in rotations],
+        sensor_frames=mounts,
+        neutral_frame=_neutral(sections.get("[neutral frame]"), scale),
+    )
+
+
+def _line(values: Array) -> str:
+    return "\t".join(map(str, values.ravel().tolist()))
+
+
+def _same(a: Matrix | None, b: Matrix | None) -> bool:
+    if a is None or b is None:
+        return a is b
+    return np.shape(a) == np.shape(b) and bool(np.allclose(a, b, atol=1e-12, rtol=0))
+
+
+def _encode(stream: RW3Trajectory) -> bytes:
+    names = stream.marker_names
+    lines = [
+        "[Units]",
+        "m",
+        "[Sample Rate]",
+        str(stream.rate_hz),
+        "[Samples]",
+        str(stream.declared_samples),
+        "[Items]",
+        str(len(names)),
+        "[Subitems]",
+        "9",
+    ]
+    if stream.neutral_frame is not None:
+        lines.extend(["[Neutral Frame]", _line(np.asarray(stream.neutral_frame))])
+    if stream.sensor_frames:
+        lines.append("[Sensor Frames]")
+        for name in names:
+            mount = stream.sensor_frames[name]
+            row = (
+                np.zeros(12)
+                if mount is None
+                else np.append(mount.rotation, mount.position_m)
+            )
+            lines.append(_line(row))
+    lines.extend(["[Data]", "\t".join(f"{n}|{c}" for n in names for c in _CHANNELS)])
+    for frame, rotations in zip(stream.frames, stream.rotations, strict=True):
+        parts = []
+        for name in names:
+            m = frame.markers[name]
+            axes = np.asarray(rotations[name]).T[:2]
+            parts.append(_line(np.append([m.x, m.y, m.z], axes)))
+        lines.append("\t".join(parts))
+    return ("\n".join(lines) + "\n").encode()
 
 
 @register_adapter
 class RW3Adapter(MocapSourceAdapter):
-    """Registered fail-closed stub adapter claiming ``.rw3`` capture files."""
+    """Read validated nine-channel segments without inferring anatomical axes."""
 
     format_name: ClassVar[str] = "rw3"
     file_extensions: ClassVar[tuple[str, ...]] = (".rw3",)
 
     @classmethod
     def supports(cls, path: Path) -> bool:
-        """Return True when *path* has a ``.rw3`` extension (case-insensitive)."""
+        """Recognise RW3 capture paths case-insensitively."""
         return Path(path).suffix.lower() in cls.file_extensions
 
     def metadata(self, path: Path) -> SourceMetadata:
-        """Fail closed until the ``.rw3`` schema is verified against real samples."""
-        raise UnverifiedRW3SchemaError(f"{_UNVERIFIED_MSG} (path={Path(path).name})")
+        """Return source units and observed counts after structural validation."""
+        try:
+            return _metadata(path.read_bytes())[0]
+        except ValueError:
+            raise UnverifiedRW3SchemaError("RW3 schema is unverified") from None
 
-    def load(
-        self,
-        path: Path,
-        calibration: Calibration | None = None,
-    ) -> LoadedPayload:
-        """Fail closed until the ``.rw3`` schema is verified against real samples."""
-        del calibration
-        raise UnverifiedRW3SchemaError(f"{_UNVERIFIED_MSG} (path={Path(path).name})")
+    def load(self, path: Path, calibration: Calibration | None = None) -> RW3Trajectory:
+        """Return all measured poses or reject the entire input without leaking labels."""
+        try:
+            result = _decode(path.read_bytes(), calibration)
+        except (ValueError, KeyError, FloatingPointError, np.linalg.LinAlgError):
+            raise UnverifiedRW3SchemaError("RW3 schema is unverified") from None
+        if result.num_frames != result.declared_samples:
+            logger.warning("RW3 has one extra sample; retaining all observed rows")
+        return result
+
+    def export(self, stream: RW3Trajectory, path: Path) -> None:
+        """Write SI pose data only after validating its in-memory round trip."""
+        checked = RW3Trajectory.model_validate(stream.model_dump(), strict=True)
+        try:
+            raw = _encode(checked)
+            other = _decode(raw, checked.calibration)
+        except (KeyError, IndexError) as exc:
+            raise ValueError("Missing RW3 segment or axis") from exc
+        if (
+            other.frames != checked.frames
+            or other.sensor_frames.keys() != checked.sensor_frames.keys()
+            or other.rate_hz != checked.rate_hz
+            or not _same(checked.neutral_frame, other.neutral_frame)
+        ):
+            raise ValueError("RW3 frame round trip failed")
+        for name, mount in checked.sensor_frames.items():
+            copy = other.sensor_frames[name]
+            if mount is None or copy is None:
+                if mount is not copy:
+                    raise ValueError("RW3 missing calibration changed")
+            elif mount.position_m != copy.position_m or not _same(
+                mount.rotation, copy.rotation
+            ):
+                raise ValueError("RW3 sensor round trip failed")
+        for src, dst in zip(checked.rotations, other.rotations, strict=True):
+            if src.keys() != dst.keys() or any(not _same(src[k], dst[k]) for k in src):
+                raise ValueError("RW3 rotation round trip failed")
+        path.write_bytes(raw)

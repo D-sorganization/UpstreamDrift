@@ -34,7 +34,7 @@
 ### RW3 Structural Inspection
 
 Run `python3 -m src.shared.python.motion_pipeline.inspect_rw3 recording.rw3`
-locally. Inspection is read-only. The adapter still rejects ingestion.
+locally. Inspection is read-only.
 Do not publish a source file or its identifying metadata. The manifest
 includes a file digest and size. Treat those as potentially linkable.
 
@@ -60,6 +60,30 @@ The extra diagnostic fields appear only on sectioned manifests. No item
 names, notes, dates or numeric trajectories are included. Passing these
 checks establishes table shape only. It cannot validate a sensor mounting,
 rotation convention or professional reference match.
+
+### Sectioned RW3 Poses
+
+`RW3Adapter.load(path)` reads ordered X, Y, Z, Xx, Xy, Xz, Yx, Yy, Yz blocks.
+Segment origins use metres and timestamps use sample index divided by Hz.
+The two direction vectors are local axes in capture coordinates. Their
+cross product supplies the third column. The adapter retains a possible
+extra final sample and reports the discrepancy in metadata. Larger
+discrepancies, missing samples and binary layouts fail closed.
+
+The optional neutral transform is a row-major homogeneous matrix. Each
+sensor row stores nine basis entries in file order followed by XYZ.
+A twelve-zero row means unavailable calibration. No mounting direction
+or anatomical zero is inferred. Before polar decomposition, the maximum
+absolute errors in both the Gram matrix and determinant must be within
+0.0004 for four-decimal measured axes or 0.003 for three-decimal calibration
+matrices. These bounds allow rounding and cross-product propagation.
+These checks establish proper rotations, leaving wrist accuracy untested.
+
+`RW3Adapter.export(stream, path)` checks the SI pose and calibration round
+trip before writing. It omits unrelated sections, including notes and
+digitized landmarks. Keep originals private. Reproduce the synthetic
+static-neutral baseline (50 mm, π/2 rad) with
+`python3 -m pytest tests/unit/motion_pipeline/test_rw3_poses.py`.
 
 ### Theia
 
