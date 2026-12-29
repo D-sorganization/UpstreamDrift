@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from shared.python.ai.exceptions import AIError as SharedAIError
@@ -53,6 +54,81 @@ def screen_provider_tool_call(
         arguments.pop("_confirmed", None)
         return arguments, None
     return {}, ToolResult(tool_call_id=tool_call.id, success=False, error=error)
+
+
+PATH_ARGUMENTS: dict[str, str] = {
+    "read_file": "file_path",
+    "list_directory": "directory_path",
+}
+
+
+def discover_project_root(start: Path) -> Path:
+    """Find a nearby project root for repository instruction loading."""
+    current = start.resolve()
+    for candidate in (current, *current.parents):
+        if (candidate / ".git").exists() or (candidate / "AGENTS.md").is_file():
+            return candidate
+    return current
+
+
+def resolve_path_in_project(project_root: Path | str, requested: str) -> str:
+    """Resolve a model-supplied path inside the project folder.
+
+    Raises:
+        ValueError: If the path leaves the project folder.
+    """
+    root = Path(project_root).resolve()
+    path = (root / requested).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError(f"{requested} is outside the project folder")
+    return str(path)
+
+
+def execute_registry_tool_call(
+    registry: Any,
+    tool_call: ToolCall,
+    arguments: dict[str, Any],
+    *,
+    access_mode: Any,
+    project_root: Path | str,
+    rag_enabled: bool = True,
+    max_expertise: int = 4,
+) -> ToolResult:
+    """Enforce access mode, confirmation, and project-path confinement."""
+    from src.shared.python.ai.access_policy import allowed_tools_for_access_mode
+
+    # Re-evaluate permissions at dispatch, even for calls the provider
+    # invented or retained from a turn with broader access.
+    allowed = allowed_tools_for_access_mode(
+        registry,
+        access_mode,
+        rag_enabled=rag_enabled,
+        max_expertise=max_expertise,
+    )
+    tool = next((t for t in allowed if t.name == tool_call.name), None)
+    if tool is None:
+        return ToolResult(
+            tool_call_id=tool_call.id,
+            success=False,
+            error="Unknown or disallowed tool",
+        )
+    if tool.requires_confirmation:
+        return ToolResult(
+            tool_call_id=tool_call.id,
+            success=False,
+            error="Tool requires user confirmation",
+        )
+    path_argument = PATH_ARGUMENTS.get(tool_call.name)
+    if path_argument is not None and (
+        path_argument in arguments or tool_call.name == "list_directory"
+    ):
+        try:
+            arguments[path_argument] = resolve_path_in_project(
+                project_root, str(arguments.get(path_argument, "."))
+            )
+        except ValueError as exc:
+            return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
+    return registry.execute(tool_call.name, arguments, tool_call.id)
 
 
 class PanelStreamWorker(StreamWorker):

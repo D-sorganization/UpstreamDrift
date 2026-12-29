@@ -147,6 +147,7 @@ def test_tool_executor_must_be_callable(qapp) -> None:
 
 
 def test_legacy_panel_execute_tool_call_dispatches_to_registry(qapp) -> None:
+    from src.shared.python.ai.access_policy import ChatAccessMode
     from src.shared.python.ai.gui.assistant.panel import AIAssistantPanel
     from src.shared.python.ai.tool_registry import ToolRegistry
 
@@ -158,6 +159,7 @@ def test_legacy_panel_execute_tool_call_dispatches_to_registry(qapp) -> None:
 
     panel = AIAssistantPanel.__new__(AIAssistantPanel)
     panel._tools_registry = registry
+    panel._access_mode = ChatAccessMode.AGENT_TOOLS
     ok = panel._execute_tool_call(ToolCall("t1", "echo_tool", {"value": "hi"}))
     assert ok.success and ok.result == "echo:hi"
     unknown = panel._execute_tool_call(ToolCall("t2", "no_such_tool", {}))
@@ -167,6 +169,7 @@ def test_legacy_panel_execute_tool_call_dispatches_to_registry(qapp) -> None:
 
 
 def test_legacy_panel_refuses_confirmation_gated_tool(qapp) -> None:
+    from src.shared.python.ai.access_policy import ChatAccessMode
     from src.shared.python.ai.gui.assistant.panel import AIAssistantPanel
     from src.shared.python.ai.tool_registry import ToolRegistry
 
@@ -180,6 +183,7 @@ def test_legacy_panel_refuses_confirmation_gated_tool(qapp) -> None:
 
     panel = AIAssistantPanel.__new__(AIAssistantPanel)
     panel._tools_registry = registry
+    panel._access_mode = ChatAccessMode.AGENT_TOOLS
     # A provider-supplied _confirmed flag must not bypass the gate.
     result = panel._execute_tool_call(
         ToolCall("t9", "guarded_tool", {"value": "x", "_confirmed": True})
@@ -187,6 +191,100 @@ def test_legacy_panel_refuses_confirmation_gated_tool(qapp) -> None:
     assert not result.success and result.tool_call_id == "t9"
     assert "confirmation" in (result.error or "").lower()
     assert ran == []
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "arg_name"),
+    [("read_file", "file_path"), ("list_directory", "directory_path")],
+)
+def test_legacy_panel_refuses_outside_project_paths(
+    qapp, tmp_path, tool_name, arg_name
+) -> None:
+    from src.shared.python.ai.access_policy import ChatAccessMode
+    from src.shared.python.ai.gui.assistant.panel import AIAssistantPanel
+    from src.shared.python.ai.tool_registry import ToolRegistry
+
+    project_root = tmp_path / "project"
+    project_root.mkdir()
+    outside = tmp_path / "secret.txt"
+    outside.write_text("top-secret", encoding="utf-8")
+    inside = project_root / "note.txt"
+    inside.write_text("hello", encoding="utf-8")
+
+    registry = ToolRegistry()
+    seen: list[str] = []
+
+    @registry.register("read_file", "read a file")
+    def read_file(file_path: str = ".") -> str:
+        seen.append(file_path)
+        return file_path
+
+    @registry.register("list_directory", "list a directory")
+    def list_directory(directory_path: str = ".") -> str:
+        seen.append(directory_path)
+        return directory_path
+
+    panel = AIAssistantPanel.__new__(AIAssistantPanel)
+    panel._tools_registry = registry
+    panel._access_mode = ChatAccessMode.READ_ONLY_DIAGNOSTICS
+    panel._project_root = project_root
+
+    for bad_path in (str(outside), "../secret.txt"):
+        result = panel._execute_tool_call(
+            ToolCall("esc", tool_name, {arg_name: bad_path})
+        )
+        assert not result.success and result.tool_call_id == "esc"
+        assert "outside the project folder" in (result.error or "").lower()
+    assert seen == []
+
+    allowed_result = panel._execute_tool_call(
+        ToolCall("ok", tool_name, {arg_name: "note.txt"})
+    )
+    assert allowed_result.success
+    assert seen == [str(inside.resolve())]
+
+
+def test_legacy_panel_enforces_access_mode(qapp, tmp_path) -> None:
+    from src.shared.python.ai.access_policy import ChatAccessMode
+    from src.shared.python.ai.gui.assistant.panel import AIAssistantPanel
+    from src.shared.python.ai.tool_registry import ToolRegistry
+
+    registry = ToolRegistry()
+
+    @registry.register("read_file", "read a file")
+    def read_file(file_path: str = ".") -> str:
+        return file_path
+
+    @registry.register("echo_tool", "echo")
+    def echo(value: str = "") -> str:
+        return f"echo:{value}"
+
+    panel = AIAssistantPanel.__new__(AIAssistantPanel)
+    panel._tools_registry = registry
+    panel._project_root = tmp_path
+
+    # Default (unset) fails closed like NO_REPO_ACCESS.
+    assert not panel._execute_tool_call(ToolCall("d1", "echo_tool", {})).success
+    assert not panel._execute_tool_call(
+        ToolCall("d2", "read_file", {"file_path": "a.txt"})
+    ).success
+
+    panel._access_mode = ChatAccessMode.NO_REPO_ACCESS
+    assert not panel._execute_tool_call(
+        ToolCall("n1", "read_file", {"file_path": "a.txt"})
+    ).success
+
+    panel._access_mode = ChatAccessMode.READ_ONLY_DIAGNOSTICS
+    assert panel._execute_tool_call(
+        ToolCall("r1", "read_file", {"file_path": "a.txt"})
+    ).success
+    blocked = panel._execute_tool_call(ToolCall("r2", "echo_tool", {}))
+    assert not blocked.success and "disallowed" in (blocked.error or "").lower()
+
+    panel._access_mode = ChatAccessMode.AGENT_TOOLS
+    assert panel._execute_tool_call(
+        ToolCall("a1", "echo_tool", {"value": "ok"})
+    ).success
 
 
 @pytest.mark.parametrize("placeholder", ["claude_cli", "codex_cli", "cline_cli"])
