@@ -5,11 +5,18 @@ from __future__ import annotations
 import math
 import stat
 import struct
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
 import numpy as np
+
+from src.shared.python.motion_pipeline.sources.rw3_adapter import (
+    RW3Adapter,
+    RW3Trajectory,
+    UnverifiedRW3SchemaError,
+)
 
 MAX_FILE_BYTES: Final[int] = 32 * 1024 * 1024
 MAX_FRAMES: Final[int] = 200_000
@@ -53,7 +60,15 @@ def _flt(v: object, pos: bool, err: type[ParserError] = ParserError) -> float:
 
 @dataclass(frozen=True, slots=True)
 class ParsedMocapTrajectory:
-    """Immutable SI-unit motion-capture trajectory returned by SwingLab parsers."""
+    """Immutable SI-unit motion-capture trajectory returned by SwingLab parsers.
+
+    Notes:
+        For C3D files, ``analog_data`` holds raw sample values; ``ANALOG:SCALE``,
+        ``ANALOG:GEN_SCALE``, and ``ANALOG:OFFSET`` are not applied.
+        For RW3 files, ``rotations`` holds read-only per-frame 3x3 segment rotation
+        matrices with shape ``(n_frames, n_markers, 3, 3)``; for C3D files,
+        ``rotations`` is ``None``.
+    """
 
     source_format: Literal["c3d", "rw3"]
     sample_rate_hz: float
@@ -64,6 +79,7 @@ class ParsedMocapTrajectory:
     analog_data: np.ndarray | None
     analog_rate_hz: float
     advisory_screen_axes: tuple[str, str] | None
+    rotations: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         _req(self.source_format in ("c3d", "rw3"), "Invalid format", ParserError)
@@ -73,6 +89,15 @@ class ParsedMocapTrajectory:
         ok = p.ndim == 3 and p.shape[2] == 3 and p.dtype == np.float64
         ok = ok and not p.flags.writeable and len(self.marker_labels) == p.shape[1]
         _req(ok, "Invalid positions_m or labels", ParserError)
+        if self.rotations is not None:
+            r = self.rotations
+            ok_r = (
+                r.ndim == 4
+                and r.shape == (p.shape[0], p.shape[1], 3, 3)
+                and r.dtype == np.float64
+                and not r.flags.writeable
+            )
+            _req(ok_r, "Invalid rotations", ParserError)
 
 
 def _safe_file(path: Path | str, root: Path | str) -> Path:
@@ -107,27 +132,34 @@ def _walk_params(data: bytes, offset: int) -> _PMap:
             name = data[cur + 2 : ne].decode("ascii").strip().upper()
         except UnicodeDecodeError as exc:
             raise CorruptBinaryError("Non-ASCII param name") from exc
-        nxt = ne + struct.unpack_from("<h", data, ne)[0]
-        _req(ne < nxt <= len(data), "Invalid param next_offset")
+        step = struct.unpack_from("<h", data, ne)[0]
+        _req(step == 0 or 2 <= step <= len(data) - ne, "Invalid param next_offset")
+        bound = len(data) if step == 0 else ne + step
         if gid < 0:
             groups[abs(gid)] = name
         else:
-            _req(ne + 4 <= nxt, "Truncated param payload")
+            _req(ne + 4 <= bound, "Truncated param payload")
             dt, nd = struct.unpack_from("<bB", data, ne + 2)
             ps = ne + 4 + nd
-            _req(dt in _DT_SZ and ps <= nxt, "Bad param dtype/dims")
+            _req(dt in _DT_SZ and ps <= bound, "Bad param dtype/dims")
             dm = tuple(data[ne + 4 : ps])
             pe = ps + _DT_SZ[dt] * math.prod(dm)
-            _req(pe <= nxt, "Param payload overflow")
+            _req(pe <= bound, "Param payload overflow")
             recs.append((gid, name, dt, dm, data[ps:pe]))
-        cur = nxt
+        if step == 0:
+            break
+        cur = ne + step
     else:
         raise CorruptBinaryError("Parameter step limit exceeded")
     return {(groups[g], n): (dt, dm, pl) for g, n, dt, dm, pl in recs if g in groups}
 
 
 def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajectory:
-    """Parse an Intel little-endian (processor 84) C3D binary payload into SI meters."""
+    """Parse an Intel little-endian (processor 84) C3D binary payload into SI meters.
+
+    ``analog_data`` holds raw sample values; ``ANALOG:SCALE``, ``ANALOG:GEN_SCALE``,
+    and ``ANALOG:OFFSET`` are not applied.
+    """
     _req(isinstance(data, (bytes, bytearray, memoryview)), "C3D input must be bytes")
     raw = bytes(data)
     ok_h = 512 <= len(raw) <= MAX_FILE_BYTES and raw[0] >= 2 and raw[1] == 0x50
@@ -135,12 +167,13 @@ def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajecto
     _req(raw[p_off + 3] == 84, "Unsupported C3D processor", UnsupportedProcessorError)
     pm = _walk_params(raw, p_off)
 
-    def pf(g: str, n: str, d: float | None = None) -> float:
+    def pf(g: str, n: str, d: float | None = None, *, unsigned: bool = False) -> float:
         rec = pm.get((g, n))
         if rec is None:
             _req(d is not None, f"Missing {g}:{n}")
             return 0.0 if d is None else d
-        fmt = {1: "<b", 2: "<h", 4: "<f"}.get(rec[0])
+        i2_fmt = "<H" if unsigned else "<h"
+        fmt = {1: "<b", 2: i2_fmt, 4: "<f"}.get(rec[0])
         _req(fmt is not None and len(rec[2]) >= _DT_SZ[rec[0]], f"Bad {g}:{n}")
         return float(struct.unpack_from(str(fmt), rec[2], 0)[0])
 
@@ -158,13 +191,22 @@ def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajecto
         except UnicodeDecodeError as exc:
             raise CorruptBinaryError(f"Non-ASCII {g}:{n}") from exc
 
-    def pi(g: str, n: str, lo: int, hi: int, d: float | None = None) -> int:
-        v = pf(g, n, d)
+    def pi(
+        g: str,
+        n: str,
+        lo: int,
+        hi: int,
+        d: float | None = None,
+        *,
+        unsigned: bool = False,
+    ) -> int:
+        v = pf(g, n, d, unsigned=unsigned)
         _req(math.isfinite(v) and v.is_integer() and lo <= int(v) <= hi, f"Bad {g}:{n}")
         return int(v)
 
-    d_start = pi("POINT", "DATA_START", 2, 65535)
-    nt, nm = pi("POINT", "FRAMES", 0, MAX_FRAMES), pi("POINT", "USED", 1, MAX_POINTS)
+    d_start = pi("POINT", "DATA_START", 2, 65535, unsigned=True)
+    nt = pi("POINT", "FRAMES", 0, MAX_FRAMES, unsigned=True)
+    nm = pi("POINT", "USED", 1, MAX_POINTS)
     na, scale = pi("ANALOG", "USED", 0, MAX_ANALOG_CHANNELS, 0.0), pf("POINT", "SCALE")
     _req(math.isfinite(scale) and scale != 0.0, "POINT:SCALE must be finite non-zero")
     rate = _flt(pf("POINT", "RATE"), True, CorruptBinaryError)
@@ -214,48 +256,50 @@ def parse_c3d_file(path: Path | str, *, allowed_root: Path) -> ParsedMocapTrajec
     return parse_c3d_bytes(_safe_file(path, allowed_root).read_bytes())
 
 
-def parse_rw3_text(text: str) -> ParsedMocapTrajectory:
-    """Parse an RW3 sectioned text trajectory into SI meters."""
-    _req(isinstance(text, str), "RW3 input must be str", ParserError)
-    secs: dict[str, list[str]] = {}
-    cur: str | None = None
-    for ln in text.removeprefix("\ufeff").replace("\r\n", "\n").splitlines():
-        st = ln.strip()
-        if st.startswith("[") and st.endswith("]") and "\t" not in st:
-            cur = st[1:-1].strip().lower()
-            secs.setdefault(cur, [])
-        elif cur is not None and st:
-            secs[cur].append(ln)
-    req = ("units", "sample rate", "samples", "items", "data")
-    _req(all(secs.get(k) for k in req), "Missing required RW3 section", ParserError)
-    uk = secs["units"][0].strip().lower()
-    _req(uk in _UNITS, "Unsupported RW3 units", ParserError)
-    u2m, dl = _UNITS[uk], secs["data"]
-    suf = "\t" if dl[0].endswith("\t") else ""
-    cols = dl[0].removesuffix(suf).split("\t")
-    try:
-        rate = _flt(float(secs["sample rate"][0].strip()), True)
-        nt, nm = int(secs["samples"][0].strip()), int(secs["items"][0].strip())
-        _req(0 <= nt <= MAX_FRAMES and 1 <= nm <= MAX_POINTS, "Counts", ParserError)
-        _req(len(cols) == 3 * nm and len(dl) - 1 == nt, "Shape mismatch", ParserError)
-        lbls = tuple(cols[3 * i][:-2] for i in range(nm))
-        for i, lb in enumerate(lbls):
-            ok_t = cols[3 * i : 3 * i + 3] == [f"{lb}|X", f"{lb}|Y", f"{lb}|Z"]
-            ok_c = bool(lb) and all(32 <= ord(c) != 127 for c in lb)
-            _req(ok_t and ok_c, "Bad RW3 label", ParserError)
-        rows = [[float(c) for c in r.removesuffix(suf).split("\t")] for r in dl[1:]]
-    except (ValueError, OverflowError) as exc:
-        raise ParserError("Invalid RW3 data") from exc
-    ok_r = all(len(r) == 3 * nm and all(math.isfinite(v) for v in r) for r in rows)
-    _req(ok_r, "Invalid RW3 row", ParserError)
-    pos = np.asarray(rows, dtype=np.float64).reshape(nt, nm, 3) * u2m
+def _map_rw3_trajectory(traj: RW3Trajectory) -> ParsedMocapTrajectory:
+    lbls = tuple(traj.marker_names)
+    nt, nm = len(traj.frames), len(lbls)
+    _req(0 <= nt <= MAX_FRAMES and 1 <= nm <= MAX_POINTS, "Counts", ParserError)
+    ok_l = all(s and all(32 <= ord(c) != 127 for c in s) for s in lbls)
+    _req(ok_l, "Bad RW3 label", ParserError)
+    pos = np.asarray(
+        [
+            [[fr.markers[lb].x, fr.markers[lb].y, fr.markers[lb].z] for lb in lbls]
+            for fr in traj.frames
+        ],
+        dtype=np.float64,
+    )
+    rots = np.asarray(
+        [[rmap[lb] for lb in lbls] for rmap in traj.rotations],
+        dtype=np.float64,
+    )
     pos.setflags(write=False)
-    return ParsedMocapTrajectory("rw3", rate, lbls, pos, None, None, None, 0.0, None)
+    rots.setflags(write=False)
+    return ParsedMocapTrajectory(
+        "rw3", float(traj.rate_hz), lbls, pos, None, None, None, 0.0, None, rots
+    )
+
+
+def parse_rw3_text(text: str) -> ParsedMocapTrajectory:
+    """Parse an RW3 sectioned text trajectory into SI meters via ``RW3Adapter``."""
+    _req(isinstance(text, str), "RW3 input must be str", ParserError)
+    raw = text.encode("utf-8")
+    _req(0 < len(raw) <= MAX_FILE_BYTES, "RW3 payload size out of bounds", ParserError)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_path = Path(tmp_dir) / "capture.rw3"
+        tmp_path.write_bytes(raw)
+        try:
+            traj = RW3Adapter().load(tmp_path)
+        except UnverifiedRW3SchemaError as exc:
+            raise ParserError("Invalid RW3 data") from exc
+    return _map_rw3_trajectory(traj)
 
 
 def parse_rw3_file(path: Path | str, *, allowed_root: Path) -> ParsedMocapTrajectory:
-    """Safely validate path boundaries and parse an RW3 text file."""
+    """Safely validate path boundaries and parse an RW3 file via ``RW3Adapter``."""
+    rp = _safe_file(path, allowed_root)
     try:
-        return parse_rw3_text(_safe_file(path, allowed_root).read_text("utf-8"))
-    except UnicodeDecodeError as exc:
-        raise ParserError("RW3 file is not valid UTF-8") from exc
+        traj = RW3Adapter().load(rp)
+    except UnverifiedRW3SchemaError as exc:
+        raise ParserError("Invalid RW3 data") from exc
+    return _map_rw3_trajectory(traj)

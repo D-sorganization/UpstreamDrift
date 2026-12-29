@@ -39,8 +39,15 @@ def _make_c3d(pts: np.ndarray, labels: tuple[str, ...], **kw: Any) -> bytes:
     for k, dm, pl in (*strs, ("X_SCREEN", (2,), b"+X"), ("Y_SCREEN", (2,), b"+Z")):
         pm += p(1, k, -1, dm, pl)
     pm += p(-2, "ANALOG", 0, (), b"") + p(2, "USED", 2, (), struct.pack("<h", na))
-    pm += p(2, "RATE", 4, (), struct.pack("<f", rate * ns))
-    pm += struct.pack("<bb3sh", 3, 1, b"BAD", cyc) if cyc is not None else b"\x00\x00"
+    if kw.get("zero_last_offset"):
+        nb = b"RATE"
+        body = struct.pack("<bB", 4, 0) + struct.pack("<f", rate * ns) + b"\x00"
+        pm += struct.pack("<bb", len(nb), 2) + nb + struct.pack("<h", 0) + body
+    else:
+        pm += p(2, "RATE", 4, (), struct.pack("<f", rate * ns))
+        pm += (
+            struct.pack("<bb3sh", 3, 1, b"BAD", cyc) if cyc is not None else b"\x00\x00"
+        )
     dat, f32 = bytearray(), sc <= 0.0 or not math.isfinite(sc)
     for t in range(nt):
         for m in range(nm):
@@ -57,18 +64,43 @@ def _make_c3d(pts: np.ndarray, labels: tuple[str, ...], **kw: Any) -> bytes:
     return bytes(hdr) + bytes(pm).ljust(1024, b"\x00") + bytes(dat)
 
 
-def _make_rw3(pts: np.ndarray, labels: tuple[str, ...], rate: float = 120.0) -> str:
-    cols = "\t".join(f"{lb}|{ax}" for lb in labels for ax in ("X", "Y", "Z"))
-    rows = "\r\n".join("\t".join(f"{v:.8f}" for v in fr.ravel()) for fr in pts)
-    h = f"\ufeff[Units]\r\nm\r\n[Sample Rate]\r\n{rate}\r\n[Samples]\r\n{pts.shape[0]}"
-    return f"{h}\r\n[Items]\r\n{len(labels)}\r\n[Data]\r\n{cols}\r\n{rows}\r\n"
+def _make_rw3(
+    pts: np.ndarray,
+    labels: tuple[str, ...],
+    rate: float = 120.0,
+    *,
+    units: str = "cms",
+    declared_samples: int | None = None,
+    axes: np.ndarray | None = None,
+) -> str:
+    channels = ("X", "Y", "Z", "Xx", "Xy", "Xz", "Yx", "Yy", "Yz")
+    cols = "\t".join(f"{lb}|{ch}" for lb in labels for ch in channels) + "\t"
+    nt, nm, _ = pts.shape
+    if axes is None:
+        axes = np.broadcast_to(
+            np.array([1.0, 0.0, 0.0, 0.0, 1.0, 0.0], dtype=np.float64), (nt, nm, 6)
+        )
+    rows = "\r\n".join(
+        "\t".join(
+            f"{v:.8f}"
+            for m in range(nm)
+            for v in (*pts[t, m].tolist(), *axes[t, m].tolist())
+        )
+        for t in range(nt)
+    )
+    samples = nt if declared_samples is None else declared_samples
+    h = (
+        f"\ufeff[Units]\r\n{units}\r\n[Sample Rate]\r\n{rate}\r\n"
+        f"[Samples]\r\n{samples}\r\n[Items]\r\n{len(labels)}\r\n[Subitems]\r\n9"
+    )
+    return f"{h}\r\n[Data]\r\n{cols}\r\n{rows}\r\n"
 
 
 def test_matched_rw3_and_c3d_precision_float32_and_int16() -> None:
     labels = ("LASI", "RASI")
     f0 = [[0.125, -0.250, 0.910], [0.325, -0.240, 0.915]]
     pts = np.array([f0, [[0.130, -0.245, 0.912], [0.330, -0.235, 0.918]]])
-    rw3 = sp.parse_rw3_text(_make_rw3(pts, labels, 120.0))
+    rw3 = sp.parse_rw3_text(_make_rw3(pts * 100.0, labels, 120.0, units="cms"))
     f32 = sp.parse_c3d_bytes(_make_c3d(pts * 1000.0, labels, scale=-1.0))
     i16 = sp.parse_c3d_bytes(_make_c3d(pts * 1000.0, labels, scale=0.1))
     assert f32.marker_labels == i16.marker_labels == rw3.marker_labels == labels
@@ -78,11 +110,75 @@ def test_matched_rw3_and_c3d_precision_float32_and_int16() -> None:
     assert np.max(np.abs(f32.positions_m - rw3.positions_m)) <= 1e-5
     assert np.max(np.abs(i16.positions_m - rw3.positions_m)) <= 0.5 * 0.1 * 1e-3 + 1e-6
     assert not f32.positions_m.flags.writeable and not rw3.positions_m.flags.writeable
+    assert rw3.rotations is not None and rw3.rotations.shape == (2, 2, 3, 3)
+    assert not rw3.rotations.flags.writeable
+    np.testing.assert_allclose(rw3.rotations[0, 0], np.eye(3), atol=1e-12)
+    assert f32.rotations is None
     assert f32.analog_data is not None and f32.analog_data.shape == (2, 2, 4)
     assert f32.analog_data[1, 1, 3] == pytest.approx(14.0)
     assert f32.camera_masks is not None and int(f32.camera_masks[0, 0]) == 0x03
     assert i16.residuals is not None and i16.residuals[0, 0] == pytest.approx(1e-4)
     assert f32.advisory_screen_axes == ("+X", "+Z")
+
+
+def test_rw3_nine_channel_cms_rotations_and_extra_row() -> None:
+    labels = ("RHand", "RUprArm")
+    pts_cm = np.array(
+        [
+            [[10.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+            [[13.0, 4.0, 0.0], [0.0, 0.0, 0.0]],
+        ],
+        dtype=np.float64,
+    )
+    axes = np.array(
+        [
+            [[1.0, 0.0, 0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]],
+            [[0.0, 1.0, 0.0, -1.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]],
+        ],
+        dtype=np.float64,
+    )
+    # One extra observed row beyond [Samples]=1 must be accepted and retained.
+    text = _make_rw3(pts_cm, labels, 200.0, units="cms", declared_samples=1, axes=axes)
+    traj = sp.parse_rw3_text(text)
+    assert traj.sample_rate_hz == pytest.approx(200.0)
+    assert traj.marker_labels == labels
+    assert traj.positions_m.shape == (2, 2, 3)
+    np.testing.assert_allclose(traj.positions_m[0, 0], [0.10, 0.0, 0.0], atol=1e-12)
+    np.testing.assert_allclose(traj.positions_m[1, 0], [0.13, 0.04, 0.0], atol=1e-12)
+    assert traj.rotations is not None and traj.rotations.shape == (2, 2, 3, 3)
+    expected_rot = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    np.testing.assert_allclose(traj.rotations[1, 0], expected_rot, atol=1e-12)
+
+    # Two extra rows beyond [Samples] must still fail closed.
+    pts3 = np.zeros((3, 2, 3), dtype=np.float64)
+    with pytest.raises(sp.ParserError):
+        sp.parse_rw3_text(
+            _make_rw3(pts3, labels, 200.0, units="cms", declared_samples=1)
+        )
+
+
+def test_c3d_accepts_zero_next_offset_terminator_and_bounds_checks_payload() -> None:
+    pts = np.array([[[125.0, -250.0, 910.0]]], dtype=np.float64)
+    blob = _make_c3d(pts, ("LASI",), rate=120.0, na=2, ns=4, zero_last_offset=True)
+    traj = sp.parse_c3d_bytes(blob)
+    assert traj.marker_labels == ("LASI",)
+    assert traj.analog_rate_hz == pytest.approx(480.0)
+    assert traj.analog_data is not None and traj.analog_data.shape == (1, 2, 4)
+    np.testing.assert_allclose(
+        traj.positions_m[0, 0], [0.125, -0.250, 0.910], atol=1e-5
+    )
+
+    # Truncated final parameter with next_offset=0 must still raise CorruptBinaryError.
+    p_hdr = bytearray(512)
+    p_hdr[0], p_hdr[1] = 2, 0x50
+    trunc_pm = (
+        struct.pack("<BBBB", 1, 80, 1, 84)
+        + struct.pack("<bb5shb", 5, -1, b"POINT", 3, 0)
+        + struct.pack("<bb4shbB", 4, 1, b"RATE", 0, 4, 0)
+        + b"\x00\x00"  # only 2 of 4 float32 bytes present
+    )
+    with pytest.raises(sp.CorruptBinaryError):
+        sp.parse_c3d_bytes(bytes(p_hdr) + trunc_pm)
 
 
 @pytest.mark.parametrize("proc", [85, 86, 0, 99])
