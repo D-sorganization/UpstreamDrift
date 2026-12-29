@@ -37,6 +37,7 @@ from src.shared.python.ai.gui._adapter_lifecycle import AdapterLifecycleManager
 from src.shared.python.ai.gui._indexing import IndexingController
 from src.shared.python.ai.gui._input_area import InputArea
 from src.shared.python.ai.gui._message_display import MessageDisplayController
+from src.shared.python.ai.gui._panel_confirmations import ActionConfirmationLedger
 from src.shared.python.ai.gui._panel_header import PanelHeaderController
 from src.shared.python.ai.gui._panel_stream import (
     PLACEHOLDER_TOOLS,
@@ -167,6 +168,7 @@ class AIAssistantPanel(QWidget):
     message_sent = pyqtSignal(str)
     settings_requested = pyqtSignal()
     close_requested = pyqtSignal()
+    action_confirmation_requested = pyqtSignal(str, object)
 
     _CHAT_MODES = (
         ("Ask", "ask"),
@@ -212,6 +214,7 @@ class AIAssistantPanel(QWidget):
         # set_action_service() attaches a service, so a host that never calls
         # it keeps the plain-chat behaviour.
         self._sidekick_action_service: SidekickActionService | None = None
+        self.confirmations = ActionConfirmationLedger(self._dispatch_confirmed_action)
         self._rag_store = SimpleRAGStore()
         self._memory_manager = MemoryManager()
         self._refresh_prompt_memory()
@@ -947,6 +950,7 @@ class AIAssistantPanel(QWidget):
                 actions it cannot dispatch.
         """
         if service is None:
+            self.confirmations.clear()
             if self._sidekick_action_service is not None:
                 self._sidekick_action_service.set_main_thread_dispatcher(None)
             self._sidekick_action_service = None
@@ -961,11 +965,18 @@ class AIAssistantPanel(QWidget):
                 f"{type(service).__name__} without "
                 f"{', '.join(_SIDEKICK_SERVICE_API)}"
             )
+        self.confirmations.clear()
         self._sidekick_action_service = service
         # Route every dispatch through the GUI thread so a tool call raised
         # from the background StreamWorker cannot touch Qt widgets off-thread.
         service.set_main_thread_dispatcher(self._main_thread_dispatcher)
         self._refresh_prompt_memory()
+
+    def _dispatch_confirmed_action(
+        self, action_id: str, params: dict[str, Any]
+    ) -> ActionResult:
+        """Re-dispatch a user-approved action; the service's policy still governs."""
+        return self.invoke_sidekick_action(action_id, dict(params))
 
     def invoke_sidekick_action(
         self,
@@ -1025,12 +1036,23 @@ class AIAssistantPanel(QWidget):
             else None
         )
         if action_id is not None:
+            # Dispatch through the service first so the attempt is schema-
+            # validated, policy-judged and audited exactly as on base.
+            # Park a confirmation chip only when the structured refusal
+            # says missing user confirmation was the sole reason.
             try:
                 result = self.invoke_sidekick_action(action_id, arguments)
             except TOOL_ERRORS as exc:
                 return ToolResult(
                     tool_call_id=tool_call.id, success=False, error=str(exc)
                 )
+            if not result.ok and self.confirmations.is_unconfirmed_refusal(
+                action_id, arguments, service, result
+            ):
+                gated = self.confirmations.gate(action_id, arguments, service)
+                if gated is not None:
+                    self.action_confirmation_requested.emit(*gated)
+                    return self.confirmations.refusal(tool_call.id, action_id)
             if not result.ok:
                 return ToolResult(
                     tool_call_id=tool_call.id,

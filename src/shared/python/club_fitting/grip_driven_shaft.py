@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import logging
 import math
+import numbers
 from typing import Any
 
 import numpy as np
@@ -42,6 +43,12 @@ _GRAVITY_VECTOR_M_S2 = (0.0, 0.0, -float(GRAVITY_M_S2))
 _UP = np.array([0.0, 0.0, 1.0])
 _QUASI_STATIC_ITERATIONS = 200
 _QUASI_STATIC_TOL = 1e-12  # rad, fixed-point convergence of the initial bend
+#: Largest accepted static bend of one joint, rad. The joint springs are linear in the
+#: angle, so a soft joint also balances folded right over: over 2448 starts (driver
+#: and 7-iron, Ladies to X-Stiff, 1 to 4 links, stiffness scales 0.3 to 1.0, lead-ins
+#: 0.06 to 0.45 s) the iteration ended nine times at 4.6 to 4.9 rad, with 1 link and
+#: a load below 1e-12. Every bend followed from the unloaded shaft was below 0.71 rad.
+_MAX_STATIC_BEND_RAD = math.pi / 2.0
 #: Half-step of the central difference that rates the static bend at the start
 #: (#17197). Chosen, not measured: it agrees with a four-times finer step to
 #: about 2e-5 relative on a 1 rad/s bend, and a coarser step starts to matter at
@@ -101,6 +108,13 @@ class ShaftRun:
     ``max_grip_deviation_m`` is the largest distance between the simulated
     club-body origin and its prescribed position over the run (``None`` when
     not recorded). The hands are prescribed, so anything but 0.0 is a defect.
+    ``static_bend_residual_rad`` is the largest net joint torque divided by its
+    stiffness, rad, over the three static bends that set the start (``None``
+    when not recorded). Zero is equilibrium; the simulation does not start from
+    a bend whose residual reaches 1e-12.
+    ``step_stability_number`` is the integration step times the fastest rate of
+    the chain, linearised at the start (``None`` when not recorded). RK4 is
+    unstable from about 2.6 to 2.9, depending on the kind of motion.
     """
 
     times_s: np.ndarray
@@ -118,6 +132,21 @@ class ShaftRun:
     repaired_times_s: np.ndarray
     impact_chain_club_m: np.ndarray | None = None
     max_grip_deviation_m: float | None = None
+    static_bend_residual_rad: float | None = None
+    step_stability_number: float | None = None
+
+    def __post_init__(self) -> None:
+        residual = self.static_bend_residual_rad
+        if residual is None:
+            return
+        if isinstance(residual, (bool, np.bool_)) or not isinstance(
+            residual, numbers.Real
+        ):
+            raise TypeError("static_bend_residual_rad must be a real number")
+        value = float(residual)
+        if not math.isfinite(value) or value < 0.0:
+            raise ValueError("static_bend_residual_rad must be finite and >= 0")
+        object.__setattr__(self, "static_bend_residual_rad", value)
 
     @property
     def head_speed_mps(self) -> np.ndarray:
@@ -185,6 +214,8 @@ class _ChainSim:
         self.nc = model.nv - 6
         self.M = np.zeros((model.nv, model.nv))
         self.stiff = np.asarray(model.jnt_stiffness)[1:].copy()
+        self.start_bend_residual_rad: float | None = None
+        self._tracking_start_residual = False
 
     def set_state(self, t: float, qc: np.ndarray, vc: np.ndarray) -> np.ndarray:
         """Load pose and chain state at ``t``; return the root acceleration."""
@@ -202,8 +233,21 @@ class _ChainSim:
         f = self.d.qfrc_passive - self.d.qfrc_bias
         return np.linalg.solve(self.M[6:, 6:], f[6:] - self.M[6:, :6] @ a_root)
 
-    def quasi_static(self, t: float) -> np.ndarray:
-        """Balance the chain load at zero relative velocity or refuse the start."""
+    def quasi_static_with_residual(self, t: float) -> tuple[np.ndarray, float]:
+        """Chain deflection at rest relative to the grip, with its load residual.
+
+        The residual is the largest net joint torque divided by its stiffness,
+        rad, at the bend that is returned, however that bend was found. It is
+        below ``_QUASI_STATIC_TOL``, and no joint is bent by a right angle or
+        more: a soft joint also balances folded over, and that is not the bend
+        of the shaft. A fixed-point iteration finds most bends. For soft shafts
+        and short lead-ins it can oscillate, and the size of its last step
+        cannot certify equilibrium (#17343). The same equations are then solved
+        from the straight shaft with Powell's hybrid method, and a bend with no
+        verified equilibrium raises ``FloatingPointError``. The last step of an
+        abandoned iteration is not reported: it says nothing about the bend the
+        run starts from.
+        """
         vc = np.zeros(self.nc)
 
         def correction(q: np.ndarray) -> np.ndarray:
@@ -216,22 +260,41 @@ class _ChainSim:
                 raise FloatingPointError(f"nonfinite static bend load at t={t:.6f} s")
             return step
 
+        def load(q: np.ndarray) -> float:
+            """Load left at ``q``; infinite for a shaft that is folded over."""
+            if not np.max(np.abs(q), initial=0.0) < _MAX_STATIC_BEND_RAD:
+                return math.inf
+            return float(np.max(np.abs(correction(q)), initial=0.0))
+
         qc = np.zeros(self.nc)
+        residual = math.inf
         for _ in range(_QUASI_STATIC_ITERATIONS):
             step = correction(qc)
             qc = qc + step
-            if np.max(np.abs(step)) < _QUASI_STATIC_TOL:
-                if np.max(np.abs(correction(qc))) < _QUASI_STATIC_TOL:
-                    return qc
+            if np.max(np.abs(step), initial=0.0) < _QUASI_STATIC_TOL:
+                residual = load(qc)
                 break
 
-        # Soft shafts can oscillate between iterates. Restart from the straight
-        # shaft and solve the same equilibrium equations with Powell's hybrid
-        # method. Its step-based stopping criterion alone cannot certify load.
-        solution = root(correction, np.zeros(self.nc), tol=_QUASI_STATIC_TOL)
-        if np.max(np.abs(correction(solution.x))) >= _QUASI_STATIC_TOL:
-            raise FloatingPointError(f"static bend did not converge at t={t:.6f} s")
-        return np.asarray(solution.x)
+        if not residual < _QUASI_STATIC_TOL:
+            solution = root(correction, np.zeros(self.nc), tol=_QUASI_STATIC_TOL)
+            qc = np.asarray(solution.x)
+            residual = load(qc)
+            if not residual < _QUASI_STATIC_TOL:
+                raise FloatingPointError(
+                    f"static bend did not converge at t={t:.6f} s: no static "
+                    "equilibrium was found; try a longer lead-in or a stiffer shaft"
+                )
+
+        if self._tracking_start_residual:
+            current = self.start_bend_residual_rad
+            self.start_bend_residual_rad = (
+                residual if current is None else max(current, residual)
+            )
+        return qc, residual
+
+    def quasi_static(self, t: float) -> np.ndarray:
+        """Chain deflection at rest relative to the grip (zero chain accel)."""
+        return self.quasi_static_with_residual(t)[0]
 
     def static_bend_rate(self, t: float) -> np.ndarray:
         """Rate of the quasi-static bend at ``t``, by central difference (#17197).
@@ -243,6 +306,24 @@ class _ChainSim:
         h = _STATIC_RATE_STEP_S
         return (self.quasi_static(t + h) - self.quasi_static(t - h)) / (2.0 * h)
 
+    def fastest_rate(self, t0: float, qc: np.ndarray) -> float:
+        """Largest eigenvalue magnitude (1/s) of the chain linearised at ``qc``.
+
+        Springs, joint damping and the mass matrix enter; the damping is
+        proportional to the stiffness, so with four or more links it is the
+        damping, not the highest natural frequency, that sets the rate.
+        """
+        self.accel(t0, qc, np.zeros(self.nc))
+        inverse = np.linalg.inv(self.M[6:, 6:])
+        damping = np.asarray(self.m.dof_damping)[6:]
+        system = np.block(
+            [
+                [np.zeros((self.nc, self.nc)), np.eye(self.nc)],
+                [-inverse * self.stiff, -inverse * damping],
+            ]
+        )
+        return float(np.max(np.abs(np.linalg.eigvals(system))))
+
     def run(self, t0: float, t1: float, dt: float, every: int):
         """RK4 integration; returns recorded ``times, qc, vc``.
 
@@ -253,7 +334,12 @@ class _ChainSim:
         across a lead-in sweep keeps a small dependence on ``lead_in_s``. The
         flex sweep discloses that residual.
         """
-        qc, vc = self.quasi_static(t0), self.static_bend_rate(t0)
+        self.start_bend_residual_rad = None
+        self._tracking_start_residual = True
+        try:
+            qc, vc = self.quasi_static(t0), self.static_bend_rate(t0)
+        finally:
+            self._tracking_start_residual = False
         rec = [(t0, qc, vc)]
         for k in range(int(round((t1 - t0) / dt))):
             t = t0 + k * dt
@@ -408,4 +494,6 @@ def simulate_grip_driven_shaft(
         motion.repaired_times_s,
         _impact_chain_points(sim, times, qcs, impact_time_s),
         float(np.max(o["grip_dev"])),
+        static_bend_residual_rad=sim.start_bend_residual_rad,
+        step_stability_number=cfg.integration_dt_s * sim.fastest_rate(t0, qcs[0]),
     )

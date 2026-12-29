@@ -1211,7 +1211,16 @@ def _arm_qt_guard() -> None:
 
 def pytest_collection_finish(session: pytest.Session) -> None:
     """Arm the guard once collection is done and before the run loop starts."""
+    _ = session
     _arm_qt_guard()
+    # Restore SUITE_ROOT if a collected Tools test left a bare src.shared.python stand-in.
+    pkg = _sys.modules.get("src.shared.python")
+    if (
+        pkg is not None
+        and getattr(pkg, "__spec__", None) is None
+        and not hasattr(pkg, "SUITE_ROOT")
+    ):
+        pkg.SUITE_ROOT = _Path(__file__).resolve().parents[1]
 
 
 @pytest.hookimpl(tryfirst=True)

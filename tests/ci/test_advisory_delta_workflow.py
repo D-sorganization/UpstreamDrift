@@ -106,8 +106,27 @@ def test_audit_step_runs_the_delta_script_on_the_detected_base() -> None:
 
 
 def test_no_step_can_swallow_a_failure() -> None:
-    assert "continue-on-error" not in _job()
-    assert all("continue-on-error" not in step for step in _job()["steps"])
+    """Only the first checkout attempt tolerates failure (#17831).
+
+    Its failure is not swallowed: the immediately following retry runs
+    exactly when the first attempt did not succeed, carries identical
+    inputs, and is itself fail-closed, so a failed checkout still fails
+    the job. Every other step (and the job) stays strict.
+    """
+    job = _job()
+    assert "continue-on-error" not in job
+    steps = job["steps"]
+    tolerant = [i for i, step in enumerate(steps) if step.get("continue-on-error")]
+    assert [steps[i].get("id") for i in tolerant] == ["checkout"]
+    first = steps[tolerant[0]]
+    assert str(first.get("uses", "")).startswith("actions/checkout@")
+    assert 0 < int(first.get("timeout-minutes", 0)) < int(job["timeout-minutes"])
+    retry = steps[tolerant[0] + 1]
+    assert retry.get("uses") == first["uses"]
+    assert retry.get("with") == first.get("with")
+    assert retry.get("if") == "steps.checkout.outcome != 'success'"
+    assert "continue-on-error" not in retry, "the retry must fail closed"
+    assert retry.get("timeout-minutes") == first.get("timeout-minutes")
 
 
 @pytest.mark.parametrize("event", ["pull_request", "merge_group"])
