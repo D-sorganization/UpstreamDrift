@@ -102,6 +102,7 @@ _COMPATIBILITY: dict[str, tuple[Channel, tuple[str, ...]]] = {
     "trc": ("marker_trajectory", _POSITION),
     "csv": ("marker_trajectory", _POSITION),
     "qtm_tsv": ("marker_trajectory", _POSITION),
+    "mujoco_sites": ("marker_trajectory", _POSITION),
     "mvnx": ("marker_trajectory", ("calibration", "residual")),
     "json": ("marker_trajectory", ()),
     "bvh": ("joint_trajectory", ()),

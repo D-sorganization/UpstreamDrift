@@ -117,5 +117,6 @@ for module in sys.modules:
         raise RuntimeError(module)
 """,
         ],
+        cwd=Path(__file__).resolve().parents[3],
         check=True,
     )

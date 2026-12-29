@@ -271,6 +271,24 @@ This produces `docs/motion_pipeline/formats.md` from the canonical format defini
 - [Troubleshooting](troubleshooting.md) — Common failure modes
 - [ADR 0007](../adr/0007-motion-pipeline-architecture.md) — Architecture decisions
 
+## MuJoCo Site Trajectories
+
+Use `sinks.write_any(trajectory, "sites.npz")` or select `mujoco_sites`.
+Open the resulting `mujoco-sites-v1` archive with
+`numpy.load(path, allow_pickle=False)`. The writer needs no simulation engine.
+
+- `sites` lists all labels in lexical order, including sites first seen after frame zero.
+- `timestamps` preserves the strictly increasing sample times in seconds (`time_units = s`).
+- `positions_m` stores float64 XYZ values in metres (`position_units = m`) with
+  shape `(frames, sites, 3)`. Coordinates stay in the input frame. Align the
+  capture with the target model before comparing world positions.
+- `visible` is a boolean array with shape `(frames, sites)`. Absent and
+  occluded sites have a false entry and three NaNs. A measured origin stays visible.
+
+Only positions are exported. Dropping rotations, mounts, the neutral frame,
+calibration, subject identity or residuals requires `allow_lossy=True`.
+This export does not infer joint coordinates.
+
 ## Export Fidelity and Receipts
 
 Call `sinks.inspect_conversion(payload, destination, source_path=source)` before

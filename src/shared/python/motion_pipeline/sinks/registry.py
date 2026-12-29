@@ -13,6 +13,7 @@ from .base import (
 )
 from .bvh_sink import BVHSinkAdapter
 from .csv_json_sinks import CSVSinkAdapter, JSONSinkAdapter
+from .mujoco_sink import MuJoCoSiteSinkAdapter
 from .mvnx_sink import MVNXSinkAdapter
 from .opensim_sink import OpenSimSTOMOTSinkAdapter
 from .qtm_tsv_sink import QTMTSVSinkAdapter
@@ -92,6 +93,7 @@ def write_any(
 register_sink(BVHSinkAdapter)
 register_sink(CSVSinkAdapter)
 register_sink(JSONSinkAdapter)
+register_sink(MuJoCoSiteSinkAdapter)
 register_sink(MVNXSinkAdapter)
 register_sink(OpenSimSTOMOTSinkAdapter)
 register_sink(QTMTSVSinkAdapter)

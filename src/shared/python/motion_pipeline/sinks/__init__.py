@@ -9,6 +9,7 @@ from .base import (
 )
 from .bvh_sink import BVHSinkAdapter
 from .csv_json_sinks import CSVSinkAdapter, JSONSinkAdapter
+from .mujoco_sink import MuJoCoSiteSinkAdapter
 from .mvnx_sink import MVNXSinkAdapter
 from .opensim_sink import OpenSimSTOMOTSinkAdapter
 from .qtm_tsv_sink import QTMTSVSinkAdapter
@@ -23,6 +24,7 @@ __all__ = [
     "LossyConversionError",
     "MVNXSinkAdapter",
     "MocapSinkAdapter",
+    "MuJoCoSiteSinkAdapter",
     "OpenSimSTOMOTSinkAdapter",
     "QTMTSVSinkAdapter",
     "SinkWriteResult",
