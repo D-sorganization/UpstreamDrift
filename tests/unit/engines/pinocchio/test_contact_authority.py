@@ -101,18 +101,32 @@ def test_redundancy_preserves_response(state: dict[str, Any]) -> None:
     [
         ("mode", "soft", "mode"),
         ("contact", np.diag([1.0, 1.0, 1e-10]) @ np.eye(3, 6), "ambiguous"),
-        ("contact", np.diag([1.0, 1.0, 1e-13]) @ np.eye(3, 6), "residual"),
+        ("contact", np.diag([1e5, 1e5, 1e-8]) @ np.eye(3, 6), "residual"),
         ("preload", [[0.0, 0.0, 0.1]], "unilateral"),
         ("preload", [[0.0, 0.0, 4.0]], "friction"),
-        ("friction", [np.nan], "finite"),
+        ("friction", [-0.1], "invalid"),
         ("sha256", "0" * 64, "digest"),
     ],
 )
 def test_refusals(state: dict[str, Any], key: str, value: Any, reason: str) -> None:
     state[key] = value
-    if reason == "residual":
-        state["loads"] *= 1e5
     with pytest.raises(ValueError, match=reason):
+        _solve(**state)
+
+
+def test_large_loads(state: dict[str, Any]) -> None:
+    state["loads"] *= 1e8
+    state["bounds"] /= 1e8
+    assert _solve(**state).residual < 1e-12
+
+
+@pytest.mark.parametrize(
+    "key", "q loads contact preload friction bounds direction".split()
+)
+@pytest.mark.parametrize("bad", [True, np.nan, np.inf, "1"])
+def test_numeric_inputs(state: dict[str, Any], key: str, bad: Any) -> None:
+    state[key] = np.full(state[key].shape, bad).tolist()
+    with pytest.raises(ValueError, match="boolean|finite"):
         _solve(**state)
 
 
