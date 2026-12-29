@@ -153,3 +153,14 @@ if forbidden:
         text=True,
         check=True,
     )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"stiffness_scale": 2.0}, {"n_links": 4}, {"torsion": True}, {"span_m": 1.0}],
+)
+def test_stale_calibration_is_rejected(change: dict[str, object]) -> None:
+    chain = cs.build_shaft_chain(IRON_7, 2)
+    stale = replace(chain, record={**chain.record, **change})
+    with pytest.raises(ValueError, match="calibration"):
+        extract_shaft_fit(stale, _run(chain), HEAD, 0.0, source="mismatched")
