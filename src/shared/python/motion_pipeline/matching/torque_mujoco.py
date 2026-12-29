@@ -11,6 +11,7 @@ import math
 import time
 from dataclasses import dataclass
 from html import escape
+from typing import Literal
 
 import numpy as np
 
@@ -501,23 +502,27 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
         simulation_error: str | None,
         has_torque_signal: bool,
         rmse: float,
-    ) -> tuple[bool, str]:
+    ) -> tuple[Literal["ok", "failed", "tracking_limit"], str]:
         if model_error is not None:
-            return False, model_error
+            return "failed", model_error
         if simulation_error is not None:
-            return False, simulation_error
+            return "failed", simulation_error
         if not mujoco_available:
-            return False, "MuJoCo unavailable; torques are zero (no real solve)"
+            return "failed", "MuJoCo unavailable; torques are zero (no real solve)"
         if not has_torque_signal:
             return (
-                False,
+                "failed",
                 "MuJoCo present but generated rig model produced zero torques (no real inverse-dynamics signal)",
             )
+        if not math.isfinite(rmse):
+            return "failed", "MuJoCo forward rollout produced non-finite tracking RMSE"
         if rmse <= self._max_rmse:
-            return True, "MuJoCo torque tracking solve OK"
+            return "ok", "MuJoCo torque tracking solve OK"
         return (
-            False,
-            f"MuJoCo forward rollout tracking RMSE {rmse:.4g} rad exceeds max_rmse {self._max_rmse:.4g} rad",
+            "tracking_limit",
+            f"MuJoCo forward rollout tracking RMSE {rmse:.4g} rad exceeds "
+            f"max_rmse {self._max_rmse:.4g} rad. Check for marker jumps or "
+            "incorrect sample timing and retry with a corrected capture.",
         )
 
     def match(
@@ -641,7 +646,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
         max_tau = float(np.max(np.abs(tau_all))) if tau_all.size else 0.0
         solve_time = time.perf_counter() - t_start
 
-        success, message = self._resolve_status(
+        status, message = self._resolve_status(
             mujoco_available,
             model_error,
             simulation_error,
@@ -651,7 +656,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
 
         result = MotionMatchingResult(
             request_id=request_id,
-            success=success,
+            success=status == "ok",
             tracked_trajectory=tracked_trajectory,
             torque_trajectory=torque_traj,
             residual_report=residual_report,
@@ -660,6 +665,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
             message=message,
             metadata={
                 "backend": self.backend_type.value,
+                "status": status,
                 "mujoco_available": mujoco_available,
                 "n_frames": n_frames,
                 "n_dof": n_dof,
