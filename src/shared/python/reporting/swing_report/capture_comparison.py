@@ -8,7 +8,7 @@ the command line, the API and the report pages all read that decision from here.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import math
 from types import MappingProxyType
 from typing import Any
@@ -113,53 +113,229 @@ def _metric_row(
 
 def _frame_change(values: Array) -> Array:
     """Largest change to a neighbouring frame, NaN where both are missing."""
-    step = np.abs(np.diff(values))
+    with np.errstate(over="ignore"):
+        step = np.abs(np.diff(values))
+    if np.any(np.isinf(step)):
+        raise ValueError("series step overflows float64")
     return np.fmax(np.append(np.nan, step), np.append(step, np.nan))
+
+
+def _numeric_array(raw: Any, what: str) -> Array:
+    """Return ``raw`` as a 1-D float array, rejecting bools and other kinds."""
+    if isinstance(raw, np.ndarray):
+        if raw.dtype.kind == "b" or raw.dtype.kind not in "fiu":
+            raise ValueError(f"{what} must be a numeric array")
+        return raw.astype(float, copy=False)
+    if isinstance(raw, (str, bytes, bytearray)) or not isinstance(raw, Sequence):
+        raise ValueError(f"{what} must be a numeric array")
+    for item in raw:
+        if isinstance(item, (bool, np.bool_)) or not isinstance(
+            item, (int, float, np.integer, np.floating)
+        ):
+            raise ValueError(f"{what} must be a numeric array")
+    try:
+        return np.array(raw, dtype=float)
+    except OverflowError as exc:
+        raise ValueError(f"{what} overflows float64") from exc
+
+
+def _checked_clock(raw: Any, what: str) -> Array | None:
+    """A finite, strictly increasing 1-D clock, or ``None`` when too short."""
+    clock = _numeric_array(raw, what)
+    if clock.ndim != 1:
+        raise ValueError(f"{what} must be one-dimensional")
+    if len(clock) < 2:
+        return None
+    if not np.all(np.isfinite(clock)):
+        raise ValueError(f"{what} must be finite")
+    if not np.all(clock[1:] > clock[:-1]):
+        raise ValueError(f"{what} must be strictly increasing")
+    with np.errstate(over="ignore"):
+        span = float(clock[-1] - clock[0])
+    if not math.isfinite(span):
+        raise ValueError(f"{what} span overflows float64")
+    return clock
+
+
+def _checked_series(raw: Any, what: str, length: int, *, allow_nan: bool) -> Array:
+    """A 1-D series matching the clock; infinities are always corrupt (#17870)."""
+    arr = _numeric_array(raw, what)
+    if arr.ndim != 1 or len(arr) != length:
+        raise ValueError(f"{what} must have one value per clock sample")
+    if np.any(np.isinf(arr)) or (not allow_nan and np.any(np.isnan(arr))):
+        raise ValueError(f"{what} must not contain infinities")
+    return arr
+
+
+def _checked_impact(impact_ms: Any) -> tuple[float, float]:
+    if isinstance(impact_ms, (str, bytes)) or not isinstance(impact_ms, Sequence):
+        raise ValueError("impact_ms must be a pair of finite numbers")
+    if len(impact_ms) != 2:
+        raise ValueError("impact_ms must be a pair of finite numbers")
+    values = []
+    for value in impact_ms:
+        if isinstance(value, (bool, np.bool_)):
+            raise ValueError("impact_ms must not be boolean")
+        try:
+            number = float(value)  # type: ignore[arg-type]
+        except (TypeError, ValueError) as exc:
+            raise ValueError("impact_ms must be a pair of finite numbers") from exc
+        if not math.isfinite(number):
+            raise ValueError("impact_ms must be finite")
+        values.append(number)
+    return values[0], values[1]
+
+
+def _interp_finite(grid: Array, clock: Array, values: Array) -> Array:
+    """Interpolate only across finite adjacent samples; never bridge a NaN gap.
+
+    Clocks aligned at Impact differ by rounding, so samples within
+    ``_GRID_TOLERANCE_MS`` snap to that sample directly.
+    """
+    n = len(clock)
+    out = np.full(grid.shape, np.nan, dtype=float)
+    if n == 0 or not np.any(np.isfinite(values)):
+        return out
+    in_range = (grid >= clock[0] - _GRID_TOLERANCE_MS) & (
+        grid <= clock[-1] + _GRID_TOLERANCE_MS
+    )
+    if not np.any(in_range):
+        return out
+    g = grid[in_range]
+    idx = np.searchsorted(clock, g, side="left")
+    right = np.minimum(idx, n - 1)
+    left = np.maximum(idx - 1, 0)
+    dist_r = np.abs(clock[right] - g)
+    dist_l = np.abs(g - clock[left])
+    near_r = dist_r <= _GRID_TOLERANCE_MS
+    near_l = dist_l <= _GRID_TOLERANCE_MS
+    res = np.full(g.shape, np.nan, dtype=float)
+    snap_r = near_r & (~near_l | (dist_r <= dist_l))
+    snap_l = near_l & ~snap_r
+    res[snap_r] = values[right[snap_r]]
+    res[snap_l] = values[left[snap_l]]
+    interior = ~(snap_r | snap_l) & (idx > 0) & (idx < n)
+    if np.any(interior):
+        li = left[interior]
+        ri = right[interior]
+        vl = values[li]
+        vr = values[ri]
+        both_finite = np.isfinite(vl) & np.isfinite(vr)
+        if np.any(both_finite):
+            cl = clock[li[both_finite]]
+            cr = clock[ri[both_finite]]
+            t = (g[interior][both_finite] - cl) / (cr - cl)
+            interp_vals = np.full(li.shape, np.nan, dtype=float)
+            interp_vals[both_finite] = (1.0 - t) * vl[both_finite] + t * vr[both_finite]
+            res[interior] = interp_vals
+    out[in_range] = res
+    return out
+
+
+def _checked_finite(values: Array, what: str) -> Array:
+    """Reject float64 overflow (``inf``) while leaving intentional ``NaN`` intact."""
+    if np.any(np.isinf(values)):
+        raise ValueError(f"{what} overflows float64")
+    return values
+
+
+def _compare_one_series(
+    name: str,
+    units: str,
+    baseline_data: tuple[Any, Any],
+    comparison_data: tuple[Any, Any],
+    clocks: tuple[Array, Array, Array, Array],
+) -> Document:
+    """Validate and diff one matched curve channel on the shared overlap grid."""
+    own_clock, other, inside, grid = clocks
+    values = _checked_series(
+        baseline_data[0], f"{name} values", len(own_clock), allow_nan=True
+    )
+    limits = _checked_series(
+        baseline_data[1], f"{name} limits", len(own_clock), allow_nan=True
+    )
+    other_values = _checked_series(
+        comparison_data[0], f"{name} comparison values", len(other), allow_nan=True
+    )
+    other_limits = _checked_series(
+        comparison_data[1], f"{name} comparison limits", len(other), allow_nan=True
+    )
+    # Impact is known to one frame, so a steep curve may slide by that much.
+    with np.errstate(over="ignore"):
+        first_error = _checked_finite(
+            (limits + _frame_change(values))[inside], f"{name} uncertainty"
+        )
+        other_error = _checked_finite(
+            other_limits + _frame_change(other_values), f"{name} uncertainty"
+        )
+    second_error = _interp_finite(grid, other, other_error)
+    first, second = values[inside], _interp_finite(grid, other, other_values)
+    with np.errstate(over="ignore"):
+        delta = _checked_finite(second - first, f"{name} difference")
+        limit = _checked_finite(first_error + second_error, f"{name} uncertainty")
+    return {
+        "units": units,
+        "baseline": nullable(first),
+        "comparison": nullable(second),
+        "delta": nullable(delta),
+        "limit": nullable(limit),
+        "exceeds": [
+            bool(abs(d) > e) if np.isfinite([d, e]).all() else None
+            for d, e in zip(delta, limit, strict=True)
+        ],
+    }
 
 
 def _compare_curves(
     baseline: CurveSet, comparison: CurveSet, impact_ms: tuple[float, float]
 ) -> Document | None:
     """Subtract curves on the baseline's frames, where the two overlap."""
-    own, other = (
-        curves.elapsed_ms - impact
-        for curves, impact in zip((baseline, comparison), impact_ms, strict=True)
-    )
+    impacts = _checked_impact(impact_ms)
+    own_clock = _checked_clock(baseline.elapsed_ms, "baseline elapsed_ms")
+    other_clock = _checked_clock(comparison.elapsed_ms, "comparison elapsed_ms")
+    if own_clock is None or other_clock is None:
+        return None
+    with np.errstate(over="ignore"):
+        own, other = own_clock - impacts[0], other_clock - impacts[1]
+        other_span = float(other[-1] - other[0])
+    if (
+        not np.all(np.isfinite(own))
+        or not np.all(np.isfinite(other))
+        or not math.isfinite(other_span)
+    ):
+        raise ValueError("aligned clock overflows float64")
     inside = (own >= other[0] - _GRID_TOLERANCE_MS) & (
         own <= other[-1] + _GRID_TOLERANCE_MS
     )
     grid = own[inside]
     if len(grid) < 2:
         return None
+    with np.errstate(over="ignore"):
+        baseline_elapsed = grid + impacts[0]
+        comparison_elapsed = grid + impacts[1]
+    if not np.all(np.isfinite(baseline_elapsed)) or not np.all(
+        np.isfinite(comparison_elapsed)
+    ):
+        raise ValueError("aligned clock overflows float64")
+    clocks = (own_clock, other, inside, grid)
     series = {}
-    for name, (units, values, limits) in baseline.series.items():
+    for name, (units, raw_values, raw_limits) in baseline.series.items():
         if name not in comparison.series or comparison.series[name][0] != units:
             continue
-        _, other_values, other_limits = comparison.series[name]
-        # Impact is known to one frame, so a steep curve may slide by that much.
-        first_error = (limits + _frame_change(values))[inside]
-        second_error = np.interp(
-            grid, other, other_limits + _frame_change(other_values)
+        _, raw_other_values, raw_other_limits = comparison.series[name]
+        series[name] = _compare_one_series(
+            name,
+            units,
+            (raw_values, raw_limits),
+            (raw_other_values, raw_other_limits),
+            clocks,
         )
-        first, second = values[inside], np.interp(grid, other, other_values)
-        delta, limit = second - first, first_error + second_error
-        series[name] = {
-            "units": units,
-            "baseline": nullable(first),
-            "comparison": nullable(second),
-            "delta": nullable(delta),
-            "limit": nullable(limit),
-            "exceeds": [
-                bool(abs(d) > e) if np.isfinite([d, e]).all() else None
-                for d, e in zip(delta, limit, strict=True)
-            ],
-        }
     if not series:
         return None
     return {
         "from_impact_ms": grid.tolist(),
-        "baseline_elapsed_ms": (grid + impact_ms[0]).tolist(),
-        "comparison_elapsed_ms": (grid + impact_ms[1]).tolist(),
+        "baseline_elapsed_ms": baseline_elapsed.tolist(),
+        "comparison_elapsed_ms": comparison_elapsed.tolist(),
         "series": series,
     }
 
