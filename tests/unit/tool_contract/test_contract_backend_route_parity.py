@@ -744,3 +744,25 @@ def test_cyclic_choice_schema_is_reported(keyword: str) -> None:
     cycle: dict[str, Any] = {}
     cycle[keyword] = cycle if keyword == "items" else [cycle]
     assert "cyclic" in _constraint_faults("mode", cycle, cycle)[0]
+
+
+@pytest.mark.parametrize(
+    ("page", "route"),
+    [
+        (
+            _prop("array", items=_BOTH_AB),
+            {"anyOf": [_prop("string"), _prop("array", items=_SCALAR)]},
+        ),
+        (_prop("string", **{"not": {"const": "b"}}), {"not": _SCALAR}),
+        (_prop("array", contains=_SCALAR), {"contains": _SCALAR, "minContains": 2}),
+        (
+            _prop("array", items=_SCALAR),
+            {"oneOf": [_prop("array", items=_SCALAR), _prop("array", items=_BOTH_AB)]},
+        ),
+        (_prop("array", items=_BOTH_AB), _prop("array", items={"allOf": [_SCALAR]})),
+    ],
+)
+def test_incompatible_branches_cannot_erase_restrictions(
+    page: dict, route: dict
+) -> None:
+    assert _constraint_faults("groups", page, route)
