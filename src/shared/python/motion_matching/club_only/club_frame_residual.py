@@ -31,8 +31,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
-
-from src.shared.python.estimation.mosaic.manifold_spline import so3_log
+from scipy.spatial.transform import Rotation
 
 F64 = NDArray[np.float64]
 
@@ -117,8 +116,8 @@ def _rotations(raw: object, name: str, n: int, tol: float) -> F64:
 
 def _cholesky(cov: F64, settings: ClubFrameResidualSettings) -> F64:
     sym = np.swapaxes(cov, -1, -2)
-    scale = np.max(np.abs(cov))
-    if np.max(np.abs(cov - sym)) > settings.symmetry_rtol * scale:
+    scale = np.max(np.abs(cov), axis=(-2, -1), keepdims=True)
+    if np.any(np.abs(cov - sym) > settings.symmetry_rtol * scale):
         raise ValueError("covariance must be symmetric")
     try:
         return np.asarray(np.linalg.cholesky(cov), dtype=np.float64)
@@ -184,7 +183,8 @@ def club_frame_residual(
 
     e_t = np.einsum("kji,kj->ki", obs_r, mod_p - obs_p)
     rel = np.einsum("kji,kjl->kil", obs_r, mod_r)
-    e_r = np.stack([so3_log(rel[k]) for k in range(n)]).reshape(n, _VEC_DIM)
+    # Quaternion-based principal log preserves the signed axis just below pi.
+    e_r = Rotation.from_matrix(rel).as_rotvec()
     twist = np.hstack([e_t, e_r])
     dist = _whitened_norm(chol, twist)
 

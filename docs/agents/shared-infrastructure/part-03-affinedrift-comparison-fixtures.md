@@ -113,6 +113,12 @@ grip frame and reports both fit errors. The component study (#17660,
 between the two centroids. Its offline report uses `club_rotation_report.py`
 and `club_rotation_view.html` for pinning, CSV and print.
 
+## Twelve-Sensor RW3 Inverse Kinematics
+
+Use `src.engines.physics_engines.mujoco.python.rw3_sensor_ik.RW3SensorIK`
+for [calibrated pose residuals](../../motion_pipeline/rw3_ik.md) with
+the shared club-frame covariance and Huber calculation.
+
 ## Direct RW3 Wrist Angles
 
 Use `src.shared.python.anatomical_angles.rw3_wrist` for calibrated YZX
