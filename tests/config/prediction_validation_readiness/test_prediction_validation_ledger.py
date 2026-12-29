@@ -156,7 +156,8 @@ def test_hidden_open_work_is_refused(
     tmp_path: Path, raw_ledger: dict[str, Any]
 ) -> None:
     payload = copy.deepcopy(raw_ledger)
-    hidden = payload["queue"][0]["issue"]
+    # A merged entry needs no blocker, so the hidden one has to be open work.
+    hidden = next(e["issue"] for e in payload["queue"] if e["status"] == "open")
     for criterion in payload["acceptance"]:
         criterion["blockers"] = [n for n in criterion["blockers"] if n != hidden]
         if not criterion["blockers"]:

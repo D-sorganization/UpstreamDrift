@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>RW3 Motion Viewer · UpstreamDrift</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:24px;max-width:1480px;background:#eff3f4;color:#172e39;font:15px/1.45 system-ui,sans-serif}
+h1,h2,p{margin:0}h1{font-size:26px;letter-spacing:-1px}h2{font-size:17px}small,#summary{color:#48616b}
+header,nav,footer,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,footer{justify-content:space-between}
+b{color:#05675d;letter-spacing:2px;font-size:11px}button,select,input:not([type=checkbox]){max-width:100%;min-width:0;border:1px solid #cbd8db;background:white;color:inherit;border-radius:8px;padding:8px 12px;min-height:44px;font:inherit}
+button,select,label{cursor:pointer}button:hover,button[aria-pressed=true]{background:#deefeb;color:#07534c}
+.primary{background:#096c60;color:white;border-color:transparent;font-weight:640}#error{color:#a32817}#summary{margin:14px 0;font-size:14px}
+main{margin-bottom:16px;display:grid;grid-template-columns:1.1fr 1fr;gap:16px}section{background:white;border:1px solid #d7e1e3;border-radius:16px;min-width:0;padding:16px}
+#scene{background:#102937;color:#f2fbfa;position:relative}#scene button{background:#1f3d4b;border-color:#385765;font-size:14px;padding:6px 10px}
+#scene button[aria-pressed=true],#scene button:hover{background:#bdf3de;color:#103338}#scene nav{justify-content:space-between}
+canvas{display:block;width:100%;height:310px;cursor:crosshair}#pose{touch-action:none;cursor:grab;height:335px}#plot{height:233px}
+#scene label{padding:10px 0}input{accent-color:#098472}#frame{flex:1;padding:0}#jump{width:92px}output,#summary{overflow-wrap:anywhere}output,table{font:13px/1.6 ui-monospace,monospace}
+#channels{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}#channels button{border-left:5px solid var(--ink);font-size:13px}
+#signals h2,#inspect h2{margin-right:auto}#signals select{flex:1}#signals nav{margin-top:14px}
+#inspect,footer{margin-top:16px}.scroll{overflow:auto;max-height:330px;margin:12px 0}table{border-collapse:separate;border-spacing:0;width:100%;text-align:right;white-space:nowrap}
+td,th{padding:6px 12px;border-bottom:1px solid #e7edef}th{position:sticky;top:0;background:#e3edef}tr:nth-child(even){background:#f6f9fa}tr.active{background:#c8f4e6}
+@media(max-width:860px){body{padding:12px}main{grid-template-columns:100%}section{padding:12px}#pose{height:300px}#scene button{padding:6px 9px}#frame{flex-basis:100%}#channels button{overflow-wrap:anywhere}h1{font-size:24px}}
+</style>
+<header><div><b>UPSTREAMDRIFT &nbsp; / &nbsp; OFFLINE</b><h1>RW3 Motion Viewer</h1></div>
+<nav><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open" class="primary">Open RW3 file</button></nav></header>
+<p id="error" role="alert"></p><p id="summary"></p>
+<main>
+<section id="scene">
+<nav><h2>3D motion</h2><div class="row" id="views"><button>Iso</button><button>Face-on</button><button>DTL</button><button>Top</button></div></nav>
+<canvas id="pose" aria-label="3D sensor positions. Drag to orbit or enable pan."></canvas>
+<nav><div class="row"><label><input id="trail" type="checkbox" checked> Trails</label><label><input id="triad" type="checkbox"> Axes</label><label><input id="names" type="checkbox"> Labels</label></div>
+<div class="row"><button id="pan" aria-pressed="false">Pan</button><button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button></div></nav>
+</section>
+<section id="signals"><div class="row"><h2>Channels</h2><small>Click a trace to seek</small></div>
+<nav><select id="channel" aria-label="Channel"></select><button id="add">+ Add</button></nav>
+<div id="channels"></div><canvas id="plot" aria-label="Channel values by frame"></canvas><output id="readout"></output>
+</section></main>
+<section class="row"><button class="primary" id="play">Play</button><select id="rate" aria-label="Playback speed"><option value="0.25">¼×</option><option value="0.5">½×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+<input id="frame" type="range" min="0" aria-label="Frame"><label>Frame <input id="jump" type="number" min="0"></label><output id="time"></output></section>
+<section id="inspect"><nav><h2>Sample inspector</h2><select id="item" aria-label="Item"></select><input id="search" type="search" placeholder="Find a column" aria-label="Find a column">
+<button id="stats" aria-pressed="false">Statistics</button></nav>
+<div class="scroll"><table id="data"></table></div><nav><button id="prev">Previous</button><output id="page"></output><button id="next">Next</button></nav></section>
+<footer><small>Drop an RW3 file anywhere. Data stays in this tab.</small>
+<nav><button id="full">Full CSV</button><button id="subset">Plotted CSV</button><button id="meta">Metadata JSON</button></nav></footer>
+<!-- bundle -->
+</html>

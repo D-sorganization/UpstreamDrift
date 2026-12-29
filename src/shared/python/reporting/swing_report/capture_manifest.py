@@ -27,7 +27,6 @@ from src.shared.python.anatomical_angles.wrist_release import (
 )
 from src.shared.python.biomechanics.conventions import (
     ORDER_CONVENTIONS,
-    ConventionProjections,
     FunctionalSwingPlane,
     SegmentRotation,
     SequenceConvention,
@@ -48,14 +47,20 @@ from src.shared.python.biomechanics.x_factor_conventions import (
 from src.shared.python.core.handedness import lead_side, trail_side
 
 from .capture import SwingCapture
+from .capture_curves import (
+    ARM_ROLES,
+    AXIAL_ROLL_SEGMENTS,
+    LONG_AXIS,
+    SEQUENCE_SEGMENTS,
+    WRIST_COMPONENTS,
+    Curve,
+    arm_rotations,
+    capture_curves,
+    rate_error,
+)
 from .manifest import SwingReportManifest, validate_manifest
 
-#: Proximal to distal. ``lead_upper_arm`` stands for the lead arm.
-SEQUENCE_SEGMENTS: tuple[str, ...] = ("pelvis", "thorax", "lead_upper_arm", "club")
-AXIAL_ROLL_SEGMENTS: tuple[str, ...] = ("lead_upper_arm", "lead_forearm", "club")
 WRIST_EVENTS: tuple[str, ...] = ("Top", "P6", "Impact")
-_LONG_AXIS = (0.0, 1.0, 0.0)
-_TINY = 1e-300
 _LEFT_HAND, _RIGHT_HAND = [1, 1], [-1, -1]
 
 Channel = dict[str, Any]
@@ -70,6 +75,7 @@ class SwingCaptureAnalysis:
     sequence: SequenceReport
     x_factor_deg: Mapping[XFactorConvention, Array]
     wrists: Mapping[str, WristRelease]
+    curves: Mapping[str, Curve]
 
 
 def _missing(units: str, detail: str, reason: str = "missing_input") -> Channel:
@@ -81,6 +87,7 @@ class _Channels:
 
     def __init__(self, capture: SwingCapture) -> None:
         self._capture = capture
+        self.times_s = capture.times_s
         self._limit = capture.context.rotation_limit_rad
         self._residual = capture.context.rotation_residual_rad
 
@@ -104,30 +111,9 @@ class _Channels:
         return channel
 
 
-def _rate_error(times: Array) -> Array:
-    """Rate error (1/s) per radian of orientation error, for each frame.
-
-    Interior frames average two increments that share the middle orientation, so
-    its error partly cancels; end frames use a single increment.
-    """
-    before, after = np.diff(times)[:-1], np.diff(times)[1:]
-    ratio = np.maximum(after / before, before / after)
-    gain = np.empty(len(times))
-    gain[1:-1] = 2 * ratio / (before + after)
-    gain[[0, -1]] = 2 / (times[1] - times[0]), 2 / (times[-1] - times[-2])
-    return gain
-
-
-def _linear(slope_rad: float) -> Error:
-    """Error in degrees (or deg/s) that grows by ``slope_rad`` per radian."""
-    slope = float(np.rad2deg(slope_rad))
+def _linear(slope: float) -> Error:
+    """Error in channel units that grows by ``slope`` per radian."""
     return lambda u: slope * u
-
-
-def _middle_cosine(proximal: Array, distal: Array) -> Array:
-    """Cosine of the middle ZXY angle, where the outer two lose precision."""
-    sine = np.einsum("ni,ni->n", proximal[:, :, 2], distal[:, :, 1])
-    return np.sqrt(np.clip(1 - sine**2, 0.0, 1.0))
 
 
 def _timing_error(peak: SequencePeak, rate: Array, clock: Array, gain: Array) -> Error:
@@ -148,7 +134,7 @@ def _club(capture: SwingCapture) -> tuple[FunctionalSwingPlane, float, float]:
     plane = fit_functional_swing_plane(
         capture.times_s, capture.clubhead_m, context.plane_window_s
     )
-    club = SegmentRotation(capture.rotations["club"], np.array(_LONG_AXIS))
+    club = SegmentRotation(capture.rotations["club"], np.array(LONG_AXIS))
     rate = project_segment(capture.times_s, club, plane).series()
     after_address = capture.times_s >= context.address_s
     top = find_top(
@@ -175,7 +161,7 @@ def _sequence(
 ) -> SequenceReport:
     impact = capture.context.impact_s
     segments = {
-        name: SegmentRotation(capture.rotations[name], np.array(_LONG_AXIS))
+        name: SegmentRotation(capture.rotations[name], np.array(LONG_AXIS))
         for name in SEQUENCE_SEGMENTS
         if _complete(capture, name, top_s, impact)
     }
@@ -190,7 +176,7 @@ def _peak_channels(
     """Peak speed, timing before Impact and speed gain for each convention."""
     times, impact = capture.times_s, capture.context.impact_s
     inside = (times >= top_s) & (times <= impact)
-    per_radian = _rate_error(times)
+    per_radian = rate_error(times)
     channels: dict[str, Channel] = {}
     for convention in ORDER_CONVENTIONS:
         peaks = report.peaks[convention]
@@ -206,7 +192,7 @@ def _peak_channels(
                 channels[f"{key}_peak_speed"] = make.estimate(
                     "deg/s",
                     np.rad2deg(peak.speed_rad_s),
-                    _linear(gain),
+                    _linear(float(np.rad2deg(gain))),
                 )
                 rate = np.abs(report.projections[name].series(convention)[inside])
                 timing = _timing_error(peak, rate, times[inside], per_radian[inside])
@@ -258,156 +244,100 @@ def _gain_channel(
     return make.estimate("ratio", ratio, error)
 
 
-def _axial_roll_channels(
-    capture: SwingCapture, plane: FunctionalSwingPlane, make: _Channels
+def _curve_channel(
+    curves: Mapping[str, Curve],
+    name: str,
+    events: Mapping[str, float],
+    event: str,
+    make: _Channels,
+) -> Channel:
+    """Read one curve and its error at an event."""
+    curve = curves[name]
+    value, slope = (
+        float(np.interp(events[event], make.times_s, series))
+        for series in (curve.values, curve.slope)
+    )
+    return make.estimate(curve.units, value, _linear(slope), event)
+
+
+def _event_channels(
+    curves: Mapping[str, Curve], events: Mapping[str, float], make: _Channels
 ) -> dict[str, Channel]:
-    """Roll of the arm and club about their own long axes at Impact."""
-    times, impact = capture.times_s, capture.context.impact_s
-    gain = float(np.interp(impact, times, _rate_error(times)))
-    channels = {}
-    for name in AXIAL_ROLL_SEGMENTS:
-        key = f"axial_roll_{name}_impact"
-        if name not in capture.rotations:
-            channels[key] = _missing("deg/s", f"No {name} rotation")
-            continue
-        segment = SegmentRotation(capture.rotations[name], np.array(_LONG_AXIS))
-        found: ConventionProjections = project_segment(times, segment, plane)
-        roll = found.series(SequenceConvention.AXIAL_ROLL)
-        speed = float(np.interp(impact, times, found.series(SequenceConvention.NORM)))
-        channels[key] = make.estimate(
-            "deg/s",
-            np.rad2deg(np.interp(impact, times, roll)),
-            _linear(gain + speed),
-            "Impact",
+    """Roll of the arm and club at Impact; wrist and forearm at every event."""
+    channels = {
+        f"axial_roll_{name}_impact": _curve_channel(
+            curves, f"axial_roll_{name}", events, "Impact", make
         )
+        if f"axial_roll_{name}" in curves
+        else _missing("deg/s", f"No {name} rotation")
+        for name in AXIAL_ROLL_SEGMENTS
+    }
+    names = [
+        f"{role}_{name}"
+        for role in ARM_ROLES
+        for component in WRIST_COMPONENTS
+        for name in (component, f"{component}_rate")
+    ]
+    names += [f"{role}_helical_rate" for role in ARM_ROLES]
+    for name in names:
+        for event in WRIST_EVENTS:
+            channels[f"{name}_{event.lower()}"] = _curve_channel(
+                curves, name, events, event, make
+            )
     return channels
+
+
+def _x_factor(
+    capture: SwingCapture, top_s: float, p6_s: float
+) -> Mapping[XFactorConvention, Array]:
+    """Both X-Factor series, or none unless both segments span Top to P6."""
+    if not all(_complete(capture, n, top_s, p6_s) for n in ("pelvis", "thorax")):
+        return MappingProxyType({})
+    pelvis, thorax = capture.rotations["pelvis"], capture.rotations["thorax"]
+    return x_factor_series(capture.times_s, pelvis, thorax, capture.context.handedness)
 
 
 def _x_factor_channels(
-    capture: SwingCapture, top_s: float, p6_s: float, make: _Channels
-) -> tuple[Mapping[XFactorConvention, Array], dict[str, Channel]]:
+    curves: Mapping[str, Curve], events: Mapping[str, float], make: _Channels
+) -> dict[str, Channel]:
     """X-Factor at Top and stretch to P6, each within one convention."""
-    times, rotations = capture.times_s, capture.rotations
-    keys = [f"x_factor_{convention.value}" for convention in XFactorConvention]
-    if not (_complete(capture, "pelvis", top_s, p6_s)) or not (
-        _complete(capture, "thorax", top_s, p6_s)
-    ):
-        detail = "Needs pelvis and thorax rotations from Top to P6"
-        return MappingProxyType({}), {
-            f"{key}_{kind}": _missing("deg", detail)
-            for key in keys
-            for kind in ("top", "stretch")
-        }
-    pelvis, thorax = rotations["pelvis"], rotations["thorax"]
-    series = x_factor_series(times, pelvis, thorax, capture.context.handedness)
-    # A steep lateral axis has a short horizontal shadow, which magnifies error.
-    shadows = [np.linalg.norm(r[:, :2, 2], axis=1) for r in (pelvis, thorax)]
-    sensitivity = {
-        XFactorConvention.HORIZONTAL_PROJECTION: sum(
-            1 / np.maximum(shadow, _TINY) for shadow in shadows
-        ),
-        XFactorConvention.CARDAN_AXIAL: 2
-        / np.maximum(_middle_cosine(pelvis, thorax), _TINY),
-    }
+    top_s, p6_s, times = events["Top"], events["P6"], make.times_s
     transition = (times >= top_s) & (times <= p6_s)
     channels = {}
-    for convention, values in series.items():
-        found = x_factor_stretch(times, values, top_s=top_s, transition_end_s=p6_s)
-        at_top = float(np.interp(top_s, times, sensitivity[convention]))
-        worst = float(np.max(sensitivity[convention][transition]))
+    for convention in XFactorConvention:
         key = f"x_factor_{convention.value}"
-        channels[f"{key}_top"] = make.estimate(
-            "deg", found.at_top_deg, _linear(at_top), "Top"
+        if key not in curves:
+            detail = "Needs pelvis and thorax rotations from Top to P6"
+            channels[f"{key}_top"] = _missing("deg", detail)
+            channels[f"{key}_stretch"] = _missing("deg", detail)
+            continue
+        curve = curves[key]
+        found = x_factor_stretch(
+            times, curve.values, top_s=top_s, transition_end_s=p6_s
         )
+        at_top = float(np.interp(top_s, times, curve.slope))
+        worst = float(np.max(curve.slope[transition]))
+        channels[f"{key}_top"] = _curve_channel(curves, key, events, "Top", make)
         channels[f"{key}_stretch"] = make.estimate(
             "deg", found.stretch_deg, _linear(at_top + worst)
-        )
-    return series, channels
-
-
-def _wrist_channels(
-    role: str,
-    arm: WristRelease,
-    cosines: tuple[Array, Array],
-    times: Array,
-    events: Mapping[str, float],
-    make: _Channels,
-) -> dict[str, Channel]:
-    """Angles, rates and helical release rate of one arm at each event.
-
-    ``cosines`` are the middle-angle cosines of the wrist and the elbow.
-    """
-    wrist, elbow = cosines
-    components = {
-        "flexion": (arm.flexion_rad, arm.flexion_rate_rad_s, wrist),
-        "ulnar_deviation": (
-            arm.ulnar_deviation_rad,
-            arm.ulnar_deviation_rate_rad_s,
-            np.ones(len(times)),
-        ),
-        "pronation": (arm.pronation_rad, arm.pronation_rate_rad_s, elbow),
-    }
-    per_radian = _rate_error(times)
-    channels = {}
-    for event in WRIST_EVENTS:
-
-        def at(series: Array, time_s: float = events[event]) -> float:
-            return float(np.interp(time_s, times, series))
-
-        suffix = event.lower()
-        gain, speed = 2 * at(per_radian), at(arm.helical_rate_rad_s)
-        for name, (angle, rate, cosine) in components.items():
-            scale = 1 / max(at(cosine), _TINY)
-            # Rate error plus the turn of the joint axes the rate is read on.
-            drift = gain + 2 * scale * (speed if name != "pronation" else abs(at(rate)))
-            channels[f"{role}_{name}_{suffix}"] = make.estimate(
-                "deg",
-                np.rad2deg(at(angle)),
-                _linear(2 * scale),
-                event,
-            )
-            channels[f"{role}_{name}_rate_{suffix}"] = make.estimate(
-                "deg/s",
-                np.rad2deg(at(rate)),
-                _linear(scale * drift),
-                event,
-            )
-        channels[f"{role}_helical_rate_{suffix}"] = make.estimate(
-            "deg/s",
-            np.rad2deg(speed),
-            _linear(gain),
-            event,
         )
     return channels
 
 
-def _wrists(
-    capture: SwingCapture, events: Mapping[str, float], make: _Channels
-) -> tuple[Mapping[str, WristRelease], dict[str, Channel]]:
+def _wrists(capture: SwingCapture) -> Mapping[str, WristRelease]:
     handedness = capture.context.handedness
-    absent = np.full((len(capture.times_s), 3, 3), np.nan)
-    arms, channels = {}, {}
-    for role, side in (
-        ("lead", lead_side(handedness)),
-        ("trail", trail_side(handedness)),
-    ):
-        humerus, forearm, hand = (
-            capture.rotations.get(f"{role}_{part}", absent)
-            for part in ("upper_arm", "forearm", "hand")
-        )
-        arms[role] = wrist_release(
-            capture.times_s,
-            humerus,
-            forearm,
-            hand,
-            side,
-            receipt_path=f"swing_capture:{capture.provenance}",
-        )
-        cosines = _middle_cosine(forearm, hand), _middle_cosine(humerus, forearm)
-        channels.update(
-            _wrist_channels(role, arms[role], cosines, capture.times_s, events, make)
-        )
-    return MappingProxyType(arms), channels
+    sides = {"lead": lead_side(handedness), "trail": trail_side(handedness)}
+    return MappingProxyType(
+        {
+            role: wrist_release(
+                capture.times_s,
+                *arm_rotations(capture, role),
+                sides[role],
+                receipt_path=f"swing_capture:{capture.provenance}",
+            )
+            for role in ARM_ROLES
+        }
+    )
 
 
 def _shaft(capture: SwingCapture) -> dict[str, Any]:
@@ -454,8 +384,8 @@ def analyze_capture(capture: SwingCapture) -> SwingCaptureAnalysis:
 
     make = _Channels(capture)
     sequence = _sequence(capture, plane, top)
-    x_factor, x_factor_channels = _x_factor_channels(capture, top, p6, make)
-    arms, wrist_channels = _wrists(capture, events, make)
+    x_factor, arms = _x_factor(capture, top, p6), _wrists(capture)
+    curves = capture_curves(capture, plane, x_factor, arms)
     left_leads = lead_side(context.handedness) == "L"
     manifest = validate_manifest(
         {
@@ -491,9 +421,8 @@ def analyze_capture(capture: SwingCapture) -> SwingCaptureAnalysis:
             "shaft": _shaft(capture),
             "metrics": {
                 **_peak_channels(capture, sequence, top, make),
-                **_axial_roll_channels(capture, plane, make),
-                **x_factor_channels,
-                **wrist_channels,
+                **_x_factor_channels(curves, events, make),
+                **_event_channels(curves, events, make),
             },
         }
     )
@@ -502,4 +431,5 @@ def analyze_capture(capture: SwingCapture) -> SwingCaptureAnalysis:
         sequence=sequence,
         x_factor_deg=x_factor,
         wrists=arms,
+        curves=curves,
     )

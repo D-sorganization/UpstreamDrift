@@ -14,18 +14,18 @@ qualification are recorded separately, through the design-manual
 governance pathway.
 
 - **Release status:** 🔴 blocked
-- **Reconciled against:** `39fc41e0db20cf3f5b9689f7c9c37219b42d6693` on 2026-12-23
+- **Reconciled against:** `9ec139b9a5848725e324806263902bce61c5a0ed` on 2026-12-29
 - **Audit snapshot:** `06eb3654b6e3d92c4af002e5fe4f95a20a7621c1` (context, not current branch identity)
-- **Queue:** 0 merged · 16 open
+- **Queue:** 3 merged · 13 open
 
 ## Priority Implementation Queue
 
-- **M1** · [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176) · P0 · 🔴 open · owner claude-interactive-session, depends on —
+- **M1** · [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176) · P0 · ✅ merged
 - **M2** · [#17177](https://github.com/D-sorganization/UpstreamDrift/issues/17177) · P0 · 🔴 open · owner claude-interactive-session, depends on [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
 - **M3** · [#17178](https://github.com/D-sorganization/UpstreamDrift/issues/17178) · P0 · 🔴 open · owner claude-interactive-session, depends on [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
 - **M4** · [#17179](https://github.com/D-sorganization/UpstreamDrift/issues/17179) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
 - **M5** · [#17180](https://github.com/D-sorganization/UpstreamDrift/issues/17180) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
-- **M6** · [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181) · P0 · 🔴 open · owner claude-interactive-session, depends on [#17179](https://github.com/D-sorganization/UpstreamDrift/issues/17179), [#17180](https://github.com/D-sorganization/UpstreamDrift/issues/17180)
+- **M6** · [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181) · P0 · ✅ merged
 - **M7** · [#17182](https://github.com/D-sorganization/UpstreamDrift/issues/17182) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181)
 - **M8** · [#17183](https://github.com/D-sorganization/UpstreamDrift/issues/17183) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17177](https://github.com/D-sorganization/UpstreamDrift/issues/17177)
 - **M9** · [#17184](https://github.com/D-sorganization/UpstreamDrift/issues/17184) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17183](https://github.com/D-sorganization/UpstreamDrift/issues/17183), [#17178](https://github.com/D-sorganization/UpstreamDrift/issues/17178)
@@ -33,20 +33,19 @@ governance pathway.
 - **M11** · [#17186](https://github.com/D-sorganization/UpstreamDrift/issues/17186) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17177](https://github.com/D-sorganization/UpstreamDrift/issues/17177)
 - **M12** · [#17187](https://github.com/D-sorganization/UpstreamDrift/issues/17187) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17177](https://github.com/D-sorganization/UpstreamDrift/issues/17177), [#17186](https://github.com/D-sorganization/UpstreamDrift/issues/17186)
 - **M13** · [#17188](https://github.com/D-sorganization/UpstreamDrift/issues/17188) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17185](https://github.com/D-sorganization/UpstreamDrift/issues/17185), [#17187](https://github.com/D-sorganization/UpstreamDrift/issues/17187)
-- **M14** · [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17185](https://github.com/D-sorganization/UpstreamDrift/issues/17185)
+- **M14** · [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189) · P1 · ✅ merged
 - **M15** · [#17190](https://github.com/D-sorganization/UpstreamDrift/issues/17190) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189)
 - **M16** · [#17191](https://github.com/D-sorganization/UpstreamDrift/issues/17191) · P1 · 🔴 open · owner claude-interactive-session, depends on [#17188](https://github.com/D-sorganization/UpstreamDrift/issues/17188)
 
 ### M1 — ADR, Schemas, and Readiness Ledger for the Measured Prediction Loop
 
-🔴 open · P0 · [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
+✅ merged · P0 · [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
 
-- **Owner:** claude-interactive-session
-- **Depends on:** —
-- **Source:** `src/shared/python/prediction_validation/errors.py` · `src/shared/python/prediction_validation/vocabulary.py` · `src/shared/python/prediction_validation/claim_record.py` · `src/shared/python/prediction_validation/intervention.py` · `src/shared/python/prediction_validation/receipt.py` · `src/shared/python/prediction_validation/measurement.py` · `src/shared/python/prediction_validation/plant.py` · `src/shared/python/prediction_validation/schema_validation.py` · `src/shared/python/prediction_validation/__init__.py` · `schemas/prediction-intervention-spec-v1.json` · `schemas/prediction-receipt-v1.json` · `schemas/prediction-outcome-measurement-v1.json` · `schemas/prediction-claim-record-v1.json` · `src/config/industrial_readiness_loader.py` · `scripts/generate_industrial_readiness_index.py` · `src/config/prediction_validation_readiness.json` · `docs/adr/0065-measured-prediction-loop-contract.md`
-- **Existing tests:** `tests/unit/prediction_validation/test_vocabulary.py` · `tests/unit/prediction_validation/test_claim_record.py` · `tests/unit/prediction_validation/test_intervention.py` · `tests/unit/prediction_validation/test_receipt.py` · `tests/unit/prediction_validation/test_receipt_fit_quality.py` · `tests/unit/prediction_validation/test_measurement.py` · `tests/unit/prediction_validation/test_plant.py` · `tests/unit/prediction_validation/test_headless_imports.py` · `tests/config/prediction_validation_readiness/test_prediction_validation_ledger.py` · `tests/unit/prediction_validation/test_schemas.py`
+- **Merge SHA:** `40a197df1df3630400a7d22e4448dd22221c554b`
+- **Implementation:** `src/shared/python/prediction_validation/errors.py` · `src/shared/python/prediction_validation/vocabulary.py` · `src/shared/python/prediction_validation/claim_record.py` · `src/shared/python/prediction_validation/intervention.py` · `src/shared/python/prediction_validation/receipt.py` · `src/shared/python/prediction_validation/measurement.py` · `src/shared/python/prediction_validation/plant.py` · `src/shared/python/prediction_validation/schema_validation.py` · `src/shared/python/prediction_validation/__init__.py` · `schemas/prediction-intervention-spec-v1.json` · `schemas/prediction-receipt-v1.json` · `schemas/prediction-outcome-measurement-v1.json` · `schemas/prediction-claim-record-v1.json` · `schemas/prediction-scorecard-v1.json` · `src/config/industrial_readiness_loader.py` · `scripts/generate_industrial_readiness_index.py` · `src/config/prediction_validation_readiness.json` · `docs/adr/0065-measured-prediction-loop-contract.md`
+- **Tests:** `tests/unit/prediction_validation/test_vocabulary.py` · `tests/unit/prediction_validation/test_claim_record.py` · `tests/unit/prediction_validation/test_intervention.py` · `tests/unit/prediction_validation/test_receipt.py` · `tests/unit/prediction_validation/test_receipt_fit_quality.py` · `tests/unit/prediction_validation/test_measurement.py` · `tests/unit/prediction_validation/test_plant.py` · `tests/unit/prediction_validation/test_headless_imports.py` · `tests/config/prediction_validation_readiness/test_prediction_validation_ledger.py` · `tests/unit/prediction_validation/test_schemas.py` · `tests/unit/prediction_validation/test_scorecard.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: ADR-0065, the record contracts with their schemas, this ledger, its index and its tests. Remaining: merge. The scoped claim record follows Provenance v1 from #16492.
+**Acceptance evidence.** ADR-0065 fixes the contract, and the five schemas (intervention spec, prediction receipt, outcome measurement, scorecard and scoped claim record) each have a validating and a rejecting document under test in `test_schemas.py` and `test_scorecard.py`. A user sees the blocked contract from `ud-sim predict run --plant grip_driven_shaft`: it exits 1 and writes a receipt with status `blocked`, the reason `UD-L-19 is open` and no predicted change. `ud-sim predict sweep --plant manufactured` writes one receipt per intervention, each claim carrying tier `experimental`, its quantity and a null evidence reference. The claim record carries tier, quantity, population, tolerance and evidence reference, follows Provenance v1 from #16492, and refuses a joint-torque quantity as a scored outcome (`test_claim_record.py`). This ledger loads through `IndustrialReadinessLedger.load` and reads `blocked`. Issue #17176 stays open under `do-not-automate` until the Board disposes of Repository_Management#3346; the issue state is not the evidence.
 
 ### M2 — Pre-Registration of Outcomes, Metrics, Baselines, Splits, and Threshold Rules
 
@@ -57,7 +56,7 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/preregistration.py` · `src/shared/python/prediction_validation/protocol.py` · `src/shared/python/prediction_validation/sign_off.py` · `src/shared/python/prediction_validation/split.py` · `src/shared/python/prediction_validation/repeatability.py` · `src/config/prediction_validation_preregistration.json` · `schemas/prediction-preregistration-v1.json` · `src/sim_run/predict_preregistration_command.py` · `src/shared/python/prediction_validation/signer_names.py` · `src/shared/python/prediction_validation/plausible_values.py` · `src/shared/python/prediction_validation/noise_ceilings.py`
 - **Existing tests:** `tests/unit/prediction_validation/test_preregistration.py` · `tests/unit/prediction_validation/test_sign_off.py` · `tests/unit/prediction_validation/test_split.py` · `tests/unit/prediction_validation/test_repeatability.py` · `tests/unit/prediction_validation/test_signer_names.py` · `tests/unit/prediction_validation/test_plausible_ranges.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the draft pre-registration with its digest, pin and sign-off rules, the threshold rules, the split plan and the status and sign commands. Remaining needs a human: the owner reviews the proposed values, enters the paired-study split digest and signs. No agent may sign it, and a signer that is an agent identity is refused.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the draft pre-registration with its digest, pin and sign-off rules, the threshold rules, the split plan and the status and sign commands. Remaining needs a human: the owner reviews the proposed values, enters the paired-study split digest and signs. No agent may sign it, and a signer that is an agent identity is refused.
 
 ### M3 — Prerequisite Gate on Open Audit Findings
 
@@ -68,7 +67,7 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/prerequisites.py` · `src/config/prediction_validation_readiness.json`
 - **Existing tests:** `tests/unit/prediction_validation/test_prerequisites.py` · `tests/config/prediction_validation_readiness/test_prediction_validation_ledger.py` · `tests/unit/prediction_validation/test_prediction_rules.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the prerequisite block and the gate that returns a blocked receipt with no numbers. Remaining: merge, then close the open findings UD-C-01, UD-Q-02, UD-C-23, UD-L-19 and UD-A-10 in their own pull requests.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the prerequisite block and the gate that returns a blocked receipt with no numbers. Re-read at that commit: the three resolved findings point at commits that are ancestors of main (the gate itself checks only the form of a merge SHA), and the five open findings are still open in the source. Report owed by the third criterion of #17178, made here because nothing in the repository carried it: the sibling ledgers list #9417 (industrial readiness U4) and #9549 (impact zone I3) as open, while both issues were closed on 2026-10-14 and carry `verified-closed`. For #9549 the entry's own marker still holds at the vendored pin 44c89cc67d41a9e1ed64788589e98a5244f7507f: no module under `vendor/ud-tools/src/rate_of_closure` refers to `impact_interval`. For #9417 the closing pull request #12489 changed `deploy/README.md`, one packaging extra and its test; the release artifacts were not re-checked. Neither sibling ledger was changed; reconciling them belongs to epics #9539 and #9546. That report is on main since #17839 (9ec139b9a5848725e324806263902bce61c5a0ed), so the three acceptance criteria of #17178 hold. This entry stays open because #17178 is the only open issue that tracks the open findings UD-C-01, UD-Q-02, UD-C-23, UD-L-19 and UD-A-10, and the criterion `prerequisites-resolved` names it. Remaining: closing those findings, which is separate work in their own pull requests, tracked in the prerequisites block.
 
 ### M4 — Zero-Intervention Identity
 
@@ -79,7 +78,7 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/prediction.py` · `src/shared/python/prediction_validation/intervention.py`
 - **Existing tests:** `tests/unit/prediction_validation/test_prediction.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the exact no-op identity on the fixed-hand path, taken from the same code path as a real intervention. Remaining: the full-body admitted-baseline replay identity, which waits on the external issues #15493 and #15808.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the exact no-op identity on the fixed-hand path, taken from the same code path as a real intervention. Remaining: the full-body admitted-baseline replay identity, which waits on the external issues #15493 and #15808.
 
 ### M5 — Outcome Chain From Rollout to Flight With Stage Provenance
 
@@ -90,18 +89,17 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/outcome_chain.py` · `src/shared/python/prediction_validation/outcome_chain_stages.py`
 - **Existing tests:** `tests/unit/prediction_validation/test_outcome_chain.py` · `tests/unit/prediction_validation/test_shaft_start_state.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the grip-driven shaft to flight chain with stage provenance, plant identity and a declared numerical allowance for the lead-in time. Main now starts the shaft at the rate of its static bend; the club-speed change of a softer shaft still varies by 0.037 m/s with the lead-in on the reference arc, so the allowance stays; #17197 is closed with that remainder disclosed, not removed. Remaining: full-body rollouts wait on work package 3 of the external issue #15824; the shaft stiffness stays declared as not bench-measured until #17186 has data; every receipt from this plant is blocked while UD-L-19 is open.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the grip-driven shaft to flight chain with stage provenance, plant identity and a declared numerical allowance for the lead-in time. Main now starts the shaft at the rate of its static bend; the club-speed change of a softer shaft still varies by 0.037 m/s with the lead-in on the reference arc, so the allowance stays; #17197 is closed with that remainder disclosed, not removed. Remaining: full-body rollouts wait on work package 3 of the external issue #15824; the shaft stiffness stays declared as not bench-measured until #17186 has data; every receipt from this plant is blocked while UD-L-19 is open.
 
 ### M6 — Synthetic Recovery on a Manufactured Plant
 
-🔴 open · P0 · [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181)
+✅ merged · P0 · [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181)
 
-- **Owner:** claude-interactive-session
-- **Depends on:** [#17179](https://github.com/D-sorganization/UpstreamDrift/issues/17179), [#17180](https://github.com/D-sorganization/UpstreamDrift/issues/17180)
-- **Source:** `src/shared/python/prediction_validation/manufactured_plant.py` · `src/shared/python/prediction_validation/synthetic_study.py` · `src/shared/python/prediction_validation/calibration.py` · `src/shared/python/prediction_validation/prediction.py` · `src/shared/python/prediction_validation/synthetic_validation.py`
-- **Existing tests:** `tests/unit/prediction_validation/test_manufactured_plant.py` · `tests/unit/prediction_validation/test_synthetic_study.py` · `tests/unit/prediction_validation/test_calibration.py` · `tests/unit/prediction_validation/test_prediction_coverage.py` · `tests/unit/prediction_validation/test_synthetic_validation.py` · `tests/unit/prediction_validation/test_calibration_design.py` · `tests/unit/prediction_validation/test_documented_calibration_evidence.py`
+- **Merge SHA:** `40a197df1df3630400a7d22e4448dd22221c554b` · `9ec139b9a5848725e324806263902bce61c5a0ed`
+- **Implementation:** `src/shared/python/prediction_validation/manufactured_plant.py` · `src/shared/python/prediction_validation/synthetic_study.py` · `src/shared/python/prediction_validation/calibration.py` · `src/shared/python/prediction_validation/prediction.py` · `src/shared/python/prediction_validation/synthetic_validation.py`
+- **Tests:** `tests/unit/prediction_validation/test_manufactured_plant.py` · `tests/unit/prediction_validation/test_synthetic_study.py` · `tests/unit/prediction_validation/test_calibration.py` · `tests/unit/prediction_validation/test_prediction_coverage.py` · `tests/unit/prediction_validation/test_synthetic_validation.py` · `tests/unit/prediction_validation/test_calibration_design.py` · `tests/unit/prediction_validation/test_documented_calibration_evidence.py` · `tests/unit/prediction_validation/test_software_rung_gate.py` · `tests/unit/prediction_validation/open_data/test_rung2_software_gate.py` · `tests/unit/sim_run/test_predict_study_gate.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the manufactured plant, calibration with misfit and design refusals, recovery, interval coverage and the adaptation negative control, run as the software-rung self-check. Remaining: merge. If recovery fails, no measured data is touched.
+**Acceptance evidence.** `ud-sim predict self-check` runs the manufactured study and exits 0 with verdict `passed`: every manufactured outcome is recovered and the count of units inside their predictive interval lies in the band expected at the nominal level. Recovery holds for each of 30 study seeds, numbered from zero, at no more than 0.231 of the noise floor against a tolerance of 0.5 (`test_the_effect_is_recovered_in_every_replication`, five seeds by default and 25 marked slow). A golfer who adapts fails the scorecard under test. Since #17839 the self-check runs before any measured value on the open-data route (`run_rung2`), in sealing and scoring of a paired study, and in the study commands that read calibration or pilot shots; a failed self-check exits 2 with `the software rung is failed` and leaves the shot, conditions and bench files unopened (`test_rung2_software_gate.py`, `test_software_rung_gate.py`, `test_predict_study_gate.py`). Not gated, by decision: `bench-record`, `conditions`, `data-manifest` and `plan-draft`, which record, hash, describe or plan from measured files without computing from outcomes, and library functions that carry no rules. The self-check uses the manufactured plant only; the full-body plants of #17179 and #17180 are not part of it. Every number is synthetic: a pass shows that the software recovers a known answer and says nothing about golfers.
 
 ### M7 — Cross-Engine Comparison of Predicted Changes
 
@@ -112,7 +110,7 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/cross_engine.py`
 - **Existing tests:** `tests/unit/prediction_validation/test_cross_engine.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the comparison of predicted changes, which can never promote a tier. Remaining: the MuJoCo against Pinocchio full-body run, which waits on the external issue #15794.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the comparison of predicted changes, which can never promote a tier. Remaining: the MuJoCo against Pinocchio full-body run, which waits on the external issue #15794.
 
 ### M8 — MultiSenseGolf Stream Access, Hash Manifest, and Identifiability Audit
 
@@ -123,7 +121,7 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/open_data/__init__.py` · `src/shared/python/prediction_validation/open_data/dataset_root.py` · `src/shared/python/prediction_validation/open_data/manifest.py` · `src/shared/python/prediction_validation/open_data/stream_reader.py` · `src/shared/python/prediction_validation/open_data/outcomes.py` · `src/shared/python/prediction_validation/open_data/identifiability.py` · `src/shared/python/prediction_validation/open_data/kinematic_features.py`
 - **Existing tests:** `tests/unit/prediction_validation/open_data/test_dataset_root.py` · `tests/unit/prediction_validation/open_data/test_manifest.py` · `tests/unit/prediction_validation/open_data/test_stream_reader.py` · `tests/unit/prediction_validation/open_data/test_outcomes.py` · `tests/unit/prediction_validation/open_data/test_identifiability.py` · `tests/unit/prediction_validation/open_data/test_kinematic_features.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the root resolver, manifest, stream reader, feature extraction and identifiability audit against synthetic fixtures labelled as an assumed layout. Remaining needs data: the MultiSenseGolf per-swing streams must be fetched on a fleet host and their layout confirmed against the real files.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the root resolver, manifest, stream reader, feature extraction and identifiability audit against synthetic fixtures labelled as an assumed layout. Remaining needs data: the MultiSenseGolf per-swing streams must be fetched on a fleet host and their layout confirmed against the real files.
 
 ### M9 — Per-Participant Fits on Calibration Swings
 
@@ -134,7 +132,7 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/baselines.py` · `src/shared/python/prediction_validation/repeatability.py` · `src/shared/python/prediction_validation/open_data/rung2_records.py`
 - **Existing tests:** `tests/unit/prediction_validation/test_baselines.py` · `tests/unit/prediction_validation/test_repeatability.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the calibration-only per-participant baseline fits and the repeatability estimate. Remaining needs data: no participant fit exists until the MultiSenseGolf streams from #17183 are available.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the calibration-only per-participant baseline fits and the repeatability estimate. Remaining needs data: no participant fit exists until the MultiSenseGolf streams from #17183 are available.
 
 ### M10 — Scorecard v1 on Open Data
 
@@ -145,7 +143,7 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/scoring.py` · `src/shared/python/prediction_validation/scorecard.py` · `src/shared/python/prediction_validation/scorecard_inputs.py` · `src/shared/python/prediction_validation/gate_statistics.py` · `src/shared/python/prediction_validation/report.py` · `src/shared/python/prediction_validation/open_data/rung2.py` · `src/shared/python/prediction_validation/open_data/rung2_report.py` · `schemas/prediction-scorecard-v1.json` · `src/shared/python/prediction_validation/scorecard_gates.py` · `src/shared/python/prediction_validation/scoring_records.py` · `src/shared/python/prediction_validation/open_data/reading_log.py`
 - **Existing tests:** `tests/unit/prediction_validation/test_scoring.py` · `tests/unit/prediction_validation/test_scorecard.py` · `tests/unit/prediction_validation/test_gate_statistics.py` · `tests/unit/prediction_validation/test_report.py` · `tests/unit/prediction_validation/open_data/test_rung2.py` · `tests/unit/prediction_validation/open_data/test_rung2_ranges.py` · `tests/unit/prediction_validation/test_documented_gate_evidence.py` · `tests/unit/prediction_validation/test_documented_magnitude_and_noise_evidence.py` · `tests/unit/prediction_validation/test_magnitude_comparison.py` · `tests/unit/prediction_validation/open_data/test_reading_log.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the scorecard engine and the open-data driver, which seals its predictions before it reads a held-out outcome; tested on synthetic data only. Remaining needs a human and data: the signed pre-registration (#17177) and the MultiSenseGolf streams (#17183). No open-data result exists.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the scorecard engine and the open-data driver, which seals its predictions before it reads a held-out outcome; tested on synthetic data only. Remaining needs a human and data: the signed pre-registration (#17177) and the MultiSenseGolf streams (#17183). No open-data result exists.
 
 ### M11 — Shaft Bench Record for the Study Shafts
 
@@ -156,7 +154,7 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/bench_record.py` · `schemas/shaft-bench-record-v1.json` · `docs/prediction_validation/shaft_bench_record.md` · `docs/development/planning/DV-17186.md` · `docs/development/planning/source-17186.json` · `src/shared/python/prediction_validation/bench_sheet.py`
 - **Existing tests:** `tests/unit/prediction_validation/test_bench_record.py` · `tests/unit/repo_hygiene/test_dv_mpl_catalog_entries_17175.py` · `tests/unit/prediction_validation/test_bench_sheet.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: deferred-validation record DV-17186 and the bench-record contract, loader and consistency check. Remaining is physical work that no agent can execute: bench measurement of EI(s), GJ, clamped frequency, mass and balance point, and a shaft model that accepts the measured profile. No bench data exists.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: deferred-validation record DV-17186 and the bench-record contract, loader and consistency check. Remaining is physical work that no agent can execute: bench measurement of EI(s), GJ, clamped frequency, mass and balance point, and a shaft model that accepts the measured profile. No bench data exists.
 
 ### M12 — Paired Shaft Study Protocol and Data Collection
 
@@ -167,7 +165,7 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/study_design.py` · `src/shared/python/prediction_validation/study_plan.py` · `src/shared/python/prediction_validation/study_records.py` · `schemas/prediction-study-plan-v1.json` · `docs/prediction_validation/paired_shaft_study_protocol.md` · `docs/development/planning/DV-17187.md` · `docs/development/planning/source-17187.json` · `docs/prediction_validation/paired_study_runbook.md` · `docs/prediction_validation/noise_ceiling_costs.md` · `src/shared/python/prediction_validation/fill_in.py` · `src/shared/python/prediction_validation/study_shot_files.py` · `src/shared/python/prediction_validation/study_collection.py` · `src/shared/python/prediction_validation/study_drafting.py` · `src/shared/python/prediction_validation/study_seal_inputs.py`
 - **Existing tests:** `tests/unit/prediction_validation/test_study_design.py` · `tests/unit/prediction_validation/test_study_plan.py` · `tests/unit/prediction_validation/test_study_records.py` · `tests/unit/repo_hygiene/test_dv_mpl_catalog_entries_17175.py` · `tests/unit/prediction_validation/test_study_drafting.py` · `tests/unit/prediction_validation/test_study_fill_in.py` · `tests/unit/prediction_validation/test_study_seal_inputs.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: deferred-validation record DV-17187, the study design calculations and the signed study plan and data manifest records. Remaining is physical work that no agent can execute: owner approval, a golfer, a capture rig and a launch monitor. No study data has been collected.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: deferred-validation record DV-17187, the study design calculations and the signed study plan and data manifest records. Remaining is physical work that no agent can execute: owner approval, a golfer, a capture rig and a launch monitor. No study data has been collected.
 
 ### M13 — Scorecard v2 and Tier Decision From the Paired Study
 
@@ -178,18 +176,17 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/paired_study.py` · `src/shared/python/prediction_validation/paired_units.py` · `src/shared/python/prediction_validation/sealing.py` · `src/shared/python/prediction_validation/sealed_rules.py` · `src/shared/python/prediction_validation/comparability.py` · `src/shared/python/prediction_validation/repeat_blocks.py` · `src/shared/python/prediction_validation/study_report.py` · `src/shared/python/prediction_validation/study_evidence.py` · `src/shared/python/prediction_validation/study_predictions.py` · `src/shared/python/prediction_validation/study_baseline.py` · `src/shared/python/prediction_validation/study_noise.py` · `src/shared/python/prediction_validation/bench_conditions.py` · `src/shared/python/prediction_validation/canonical.py` · `src/shared/python/prediction_validation/log_lock.py` · `src/shared/python/prediction_validation/noise_basis.py`
 - **Existing tests:** `tests/unit/prediction_validation/test_paired_study.py` · `tests/unit/prediction_validation/test_sealing.py` · `tests/unit/prediction_validation/test_sealed_rules.py` · `tests/unit/prediction_validation/test_pilot_ceiling_costs.py` · `tests/unit/prediction_validation/test_coarse_feature_rates.py` · `tests/unit/sim_run/test_predict_study_rule_changes.py` · `tests/unit/prediction_validation/test_comparability.py` · `tests/unit/prediction_validation/test_repeat_blocks.py` · `tests/unit/prediction_validation/test_study_integrity.py` · `tests/unit/prediction_validation/test_study_wiring.py` · `tests/unit/prediction_validation/test_study_inputs.py` · `tests/unit/prediction_validation/test_null_change_noise.py` · `tests/unit/prediction_validation/test_canonical.py` · `tests/unit/prediction_validation/test_log_lock.py` · `tests/unit/prediction_validation/test_study_ranges.py` · `tests/unit/prediction_validation/test_noise_ceiling.py` · `tests/unit/prediction_validation/test_one_wrong_shot.py` · `tests/unit/prediction_validation/test_misplaced_kinematics.py` · `tests/unit/prediction_validation/test_documented_noise_ceiling_evidence.py` · `tests/unit/prediction_validation/test_noise_ceiling_basis.py` · `tests/unit/prediction_validation/test_kinematic_columns.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the two-phase driver that seals predictions before unblinding and scores the paired study, exercised only by tests that forge measured provenance. Remaining needs data: the paired-study measurements from #17187. No tier can move to validated.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the two-phase driver that seals predictions before unblinding and scores the paired study, exercised only by tests that forge measured provenance. Remaining needs data: the paired-study measurements from #17187. No tier can move to validated.
 
 ### M14 — Headless Prediction Surface: `ud-sim predict`, REST, and MCP
 
-🔴 open · P1 · [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189)
+✅ merged · P1 · [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189)
 
-- **Owner:** claude-interactive-session
-- **Depends on:** [#17185](https://github.com/D-sorganization/UpstreamDrift/issues/17185)
-- **Source:** `src/sim_run/predict_command.py` · `src/sim_run/predict_inputs.py` · `src/api/routes/prediction.py` · `src/sim_run/agent_capabilities.py` · `src/sim_run/agent_capability_tools.py` · `src/sim_run/cli.py` · `src/sim_run/predict_study_command.py` · `src/sim_run/predict_study_inputs.py` · `src/sim_run/predict_study_authoring.py`
-- **Existing tests:** `tests/unit/sim_run/test_predict_command.py` · `tests/unit/api/test_routes_prediction.py` · `tests/unit/sim_run/test_predict_study_command.py` · `tests/unit/sim_run/test_predict_study_authoring.py` · `tests/unit/sim_run/test_predict_study_noise.py` · `tests/unit/sim_run/test_predict_study_ceilings.py`
+- **Merge SHA:** `40a197df1df3630400a7d22e4448dd22221c554b` · `9ec139b9a5848725e324806263902bce61c5a0ed`
+- **Implementation:** `src/sim_run/predict_command.py` · `src/sim_run/predict_inputs.py` · `src/api/routes/prediction.py` · `src/sim_run/agent_capabilities.py` · `src/sim_run/agent_capability_tools.py` · `src/sim_run/cli.py` · `src/sim_run/predict_study_command.py` · `src/sim_run/predict_study_inputs.py` · `src/sim_run/predict_study_authoring.py`
+- **Tests:** `tests/unit/sim_run/test_predict_command.py` · `tests/unit/api/test_routes_prediction.py` · `tests/unit/sim_run/test_predict_study_command.py` · `tests/unit/sim_run/test_predict_study_authoring.py` · `tests/unit/sim_run/test_predict_study_noise.py` · `tests/unit/sim_run/test_predict_study_ceilings.py` · `tests/unit/sim_run/test_prediction_surfaces_headless.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the CLI, REST and MCP adapters over the shared package. Remaining: merge, and integration with the external issue #15019.
+**Acceptance evidence.** The three surfaces are adapters over the shared package and load no GUI module (`test_prediction_surfaces_headless.py`). A blocked prediction cannot be mistaken for a result on any of them: `ud-sim predict run --plant grip_driven_shaft` exits 1 and writes a receipt with status `blocked` and no predicted change; `POST /api/prediction/receipts` answers with status `blocked` and an empty list of changes; and since #17839 the MCP tool `predict_intervention` states `prediction.status` and `prediction.blockers` in the envelope outside `delivery`, also when the receipt is delivered as an artifact (`test_predict_command.py`). `predict_intervention` is in the generated capability inventory and the Agent API conformance run passes.
 
 ### M15 — DOE Sweep Runner Emits Per-Point Receipts
 
@@ -200,7 +197,7 @@ governance pathway.
 - **Source:** `src/shared/python/prediction_validation/prediction.py` · `src/sim_run/predict_command.py`
 - **Existing tests:** `tests/unit/prediction_validation/test_prediction.py` · `tests/unit/sim_run/test_predict_command.py`
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: per-point receipts that share one calibration digest and one draw set. Remaining: integration with the DOE sweep runner from #16492, which does not exist yet.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: per-point receipts that share one calibration digest and one draw set. Remaining: integration with the DOE sweep runner from #16492, which does not exist yet.
 
 ### M16 — Design-Manual Chapter and Calculation Registry for Prediction Validation
 
@@ -211,15 +208,15 @@ governance pathway.
 - **Source:** `manuals/upstreamdrift/chapters/71-prediction-validation.qmd` · `manuals/upstreamdrift/chapters/72-prediction-validation-studies-and-evidence.qmd` · `manuals/upstreamdrift/calculation-registry.json` · `docs/prediction_validation/README.md`
 - **Existing tests:** —
 
-**Narrow PR plan.** In progress on branch claude/inspiring-euler-a53vi3 (epic #17175), not merged. Delivered on the branch: the method chapter, the calculation registry entries and the user guides, marked unapproved. Remaining needs a human: scientific review, and final numbers from #17188.
+**Narrow PR plan.** Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b). Delivered: the method chapter, the calculation registry entries and the user guides, marked unapproved. Remaining needs a human: scientific review, and final numbers from #17188.
 
 ## Acceptance Criteria
 
-### 🔴 Unmet — The Prediction Contract, Schemas and Readiness Ledger Are Merged on Main.
+### ✅ Met — The Prediction Contract, Schemas and Readiness Ledger Are Merged on Main.
 
-- **Blockers:** [#17176](https://github.com/D-sorganization/UpstreamDrift/issues/17176)
+- **Blockers:** —
 
-Being written on branch claude/inspiring-euler-a53vi3; nothing is merged.
+Merged to main in #17201 (40a197df1df3630400a7d22e4448dd22221c554b): ADR-0065, the five record schemas, the Python contracts that implement them, this ledger, its generated index and their tests.
 
 ### 🔴 Unmet — The Pre-Registration Is Signed by the Owner and Pinned to Its Body Digest Before Held-Out Data Is Read.
 
@@ -233,11 +230,11 @@ No signature exists. Signing is an owner action that no agent may perform.
 
 UD-A-02, UD-G-01 and UD-H-02 are resolved. UD-C-01, UD-Q-02, UD-C-23, UD-L-19 and UD-A-10 are open; the prerequisites block says what each is missing.
 
-### 🔴 Unmet — The Software Rung Recovers a Known Intervention Effect With Nominal Coverage and Fails the Adaptation Negative Control.
+### 🟡 Partial — The Software Rung Recovers a Known Intervention Effect With Nominal Coverage and Fails the Adaptation Negative Control.
 
-- **Blockers:** [#17179](https://github.com/D-sorganization/UpstreamDrift/issues/17179), [#17180](https://github.com/D-sorganization/UpstreamDrift/issues/17180), [#17181](https://github.com/D-sorganization/UpstreamDrift/issues/17181), [#17182](https://github.com/D-sorganization/UpstreamDrift/issues/17182)
+- **Blockers:** [#17179](https://github.com/D-sorganization/UpstreamDrift/issues/17179), [#17180](https://github.com/D-sorganization/UpstreamDrift/issues/17180), [#17182](https://github.com/D-sorganization/UpstreamDrift/issues/17182)
 
-Not merged. On the branch the self-check recovers the manufactured effect and the adaptation negative control fails, but no recovery result is recorded as evidence until the code is on main.
+On main since #17201 and #17839: `ud-sim predict self-check` recovers the manufactured effect with interval coverage inside its band and exits 0, the adaptation negative control fails under test, and the self-check runs before any measured data on the open-data and paired-study routes. Open: the full-body replay identity (#17179), full-body rollouts (#17180) and the MuJoCo against Pinocchio run (#17182), each waiting on an external issue.
 
 ### 🔴 Unmet — A Scorecard on Open Data Is Published Against Both Baselines, Pass or Fail.
 
@@ -257,11 +254,11 @@ No bench measurement exists (deferred validation DV-17186).
 
 No paired study has been run (deferred validation DV-17187).
 
-### 🔴 Unmet — A Headless CLI, REST and MCP Surface Returns Receipts With Tier and Evidence, Including per Sweep Point.
+### 🟡 Partial — A Headless CLI, REST and MCP Surface Returns Receipts With Tier and Evidence, Including per Sweep Point.
 
-- **Blockers:** [#17189](https://github.com/D-sorganization/UpstreamDrift/issues/17189), [#17190](https://github.com/D-sorganization/UpstreamDrift/issues/17190)
+- **Blockers:** [#17190](https://github.com/D-sorganization/UpstreamDrift/issues/17190)
 
-Not merged.
+On main since #17201 and #17839: `ud-sim predict run` and `ud-sim predict sweep`, the REST route `POST /api/prediction/receipts` and the MCP tool `predict_intervention` return receipts with tier and evidence reference, one receipt per sweep point, and a blocked prediction is stated outside the delivery. Open: integration with the DOE sweep runner of #16492, which does not exist yet (#17190).
 
 ### 🔴 Unmet — The Design-Manual Chapter and Calculation Registry Entries Are Reviewed and Approved.
 

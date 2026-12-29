@@ -10,6 +10,7 @@ import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
 import { prepareArcs } from "./segmentArc";
 import { useFrameReview } from "./useFrameReview";
 import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
+import { PathPlane } from "./pathPlane/Panel";
 import { DIRECTIONS, scenePoints } from "./playback";
 import { Button } from "../ui/Button";
 import { EventComparison } from "./eventComparison/EventComparison";
@@ -61,7 +62,12 @@ type LessonView = View & {
   onToggleGrid: () => void;
 };
 
-function Scene({ data, frame, position, arcs, focus, loopStart, onToggleGrid }: LessonView & { position: number; arcs: boolean }) {
+function Scene({ data, frame, position, start, end, arcs, focus, loopStart, onToggleGrid }: LessonView & {
+  position: number;
+  start: number;
+  end: number;
+  arcs: boolean;
+}) {
   const sample = useMemo(() => arcs ? prepareArcs(data) : null, [data, arcs]);
   const estimate = sample?.(position);
   const points = estimate?.points ?? scenePoints(data.frames, position);
@@ -79,15 +85,25 @@ function Scene({ data, frame, position, arcs, focus, loopStart, onToggleGrid }: 
     };
   });
   const [orbit, setOrbit] = useState<ReplayOrbit | null>(null);
+  const [centeredOn, centerOn] = useState<KinematicsDocument | null>(null);
+  const centered = centeredOn === data;
+  if (centeredOn && !centered) centerOn(null);
+  const framing = useMemo(
+    () => ({
+      data, frame, place, start, end, centered,
+      setCentered: (on: boolean) => centerOn(on ? data : null),
+    }),
+    [data, frame, place, start, end, centered],
+  );
   const scene = (
     <div
       role="img"
       aria-label={position === frame
         ? `3D Skeleton: Frame ${frame + 1} of ${data.frames.length}`
         : `3D Skeleton: Between Frames ${frame + 1} and ${frame + 2}`}
-      className="relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:h-96"
+      className={`relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:h-96 ${centered ? "[&>div]:-translate-y-1/6" : ""}`}
     >
-      {/* The scene's camera looks at the floor: crop the empty part below it. */}
+      {/* Crop below the floor by default. Center the visible crop on a selected target. */}
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
           <OrbitReady value={setOrbit}>
@@ -116,7 +132,7 @@ function Scene({ data, frame, position, arcs, focus, loopStart, onToggleGrid }: 
   return (
     <div className="min-w-0 md:col-span-2">
       {scene}
-      {orbit && <CameraPanel orbit={orbit} clip={data} />}
+      {orbit && <CameraPanel orbit={orbit} clip={data} framing={framing} />}
     </div>
   );
 }
@@ -354,7 +370,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       change={(settings) => setPose({ data, settings })}
       seek={(index) => setView({ data, frame: index })}
     >
-      <Scene {...view} />
+      <Scene {...view} start={start} end={end} />
     </PosePane>,
     <Joints key={1} {...view} />,
   ];
@@ -394,6 +410,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
       {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
       <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
+      {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
     </section>
   );
 }

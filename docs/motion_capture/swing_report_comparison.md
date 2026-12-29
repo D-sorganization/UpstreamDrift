@@ -1,0 +1,123 @@
+# Swing Report Command and API
+
+One service reports a swing and compares two (#17825). The `swing-report` command
+and the API call the same functions, so they give the same numbers. The
+quantities and their error bounds are defined in
+[Swing Capture Conventions](swing_capture_conventions.md).
+
+## Usage
+
+```bash
+swing-report before.json --out before-report.json
+swing-report before.json --compare after.json --out comparison.json
+swing-report driver.json --compare iron.json --pairing shot_type
+```
+
+Differences are the `--compare` input minus the first input. `--out` writes the
+full JSON result and never overwrites a file. Exit codes: `0` success, `1` the
+content breaks its contract, `2` usage or unreadable input.
+
+| Route                        | Body                                 | Result          |
+| ---------------------------- | ------------------------------------ | --------------- |
+| `POST /swing-report/capture` | `input`                              | Swing report    |
+| `POST /swing-report/compare` | `baseline`, `comparison`, `pairing?` | Comparison JSON |
+
+The routes take documents only. They never open a file named in a request.
+
+## Inputs
+
+- **Swing report** (`kind: swing`): saved with `--out`. Holds the capture
+  manifest, the peak order in each sequence convention, and the curves.
+- **Capture manifest**: `swing-report-manifest-v1`. Event values only, so a
+  comparison has no curves.
+- **Averaged reference** (`kind: averaged`): event values with bounds, for
+  comparison only. Curves, sequence metrics and values without an event are
+  refused, because averaging blurs the timing between swings.
+- **Capture declaration** (`kind: capture`, command only): names a motion file
+  and states what cannot be read from it.
+
+```json
+{
+  "kind": "capture",
+  "label": "Driver",
+  "source": "driver.c3d",
+  "landmarks": {
+    "segments": {
+      "pelvis": { "up": ["PELB", "PELT"], "right": ["PELL", "PELR"] }
+    },
+    "clubhead": "HEAD",
+    "up_axis": "+Z"
+  },
+  "context": {
+    "handedness": "right",
+    "address_s": 0.0,
+    "impact_s": 1.1,
+    "finish_s": 1.4,
+    "plane_window_s": [0.9, 1.1],
+    "rotation_limit_rad": 0.01
+  }
+}
+```
+
+`source` is relative to the declaration. `.rw3` files are still refused until
+their schema is verified (#17412).
+
+An averaged reference looks like this:
+
+```json
+{
+  "kind": "averaged",
+  "schema_version": "1.0.0",
+  "label": "Synthetic Average",
+  "sample_count": 12,
+  "events": { "Top": { "from_impact_ms": -270.0, "limit_ms": 15.0 } },
+  "metrics": {
+    "lead_flexion_top": {
+      "units": "deg",
+      "value": 5.0,
+      "bounds": [1.0, 9.0],
+      "provenance": "measured",
+      "event": "Top"
+    }
+  }
+}
+```
+
+## Comparison Rules
+
+- **Time:** Impact is zero in both swings. Time is never stretched, and each
+  curve sample also carries both elapsed times.
+- **Events:** the timing limit is one frame of each swing, or the declared
+  `limit_ms` of an averaged reference.
+- **Metrics:** the bounds of a difference run from the lowest comparison minus
+  the highest baseline to the highest comparison minus the lowest baseline.
+- **Curves:** the comparison is interpolated linearly onto the baseline's frames
+  where the two overlap. The limit adds, for each swing, the orientation error
+  and the largest change to a neighboring frame, because Impact is known only to
+  one frame.
+- **Shading:** `exceeds_uncertainty` for a metric and `exceeds` for a curve
+  sample are true only when zero lies outside those limits. Pages must shade
+  from these fields and not decide again.
+- **Percent:** given for peak speeds and speed gains only. A signed angle has no
+  meaningful zero.
+- **Missing values:** a difference that cannot be made carries its reason,
+  including unequal units or events.
+
+## Limitations
+
+- The bounds cover declared orientation error and frame timing. They are not
+  statistical confidence intervals and say nothing about swing-to-swing
+  variation; comparing single swings does not show a lasting change.
+- The bounds of an averaged reference are whatever its author declared.
+- Metric bounds treat Top and Impact as exact, as in the manifest. Only events
+  and curves allow for a one-frame timing error.
+- Validation uses synthetic motion only. No real capture has been assessed.
+
+## Reproduction
+
+```bash
+python3 -m pytest tests/shared/reporting/swing_report/test_capture_report.py
+python3 -m pytest tests/shared/reporting/swing_report/test_capture_comparison.py
+python3 -m pytest tests/shared/reporting/swing_report/test_capture_cli.py
+python3 -m pytest tests/unit/api/test_routes_swing_capture_report.py
+```
