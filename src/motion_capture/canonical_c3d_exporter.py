@@ -32,21 +32,14 @@ from typing import Any
 import numpy as np
 
 from src.shared.python.data_io.native_dll_guard import import_ezc3d
+from src.shared.python.motion_pipeline.coordinate_frame import (
+    CANONICAL_ZUP_FRAME,
+    CoordinateFrameSpec,
+)
 
 __all__ = ["export_markers_to_c3d"]
 
 logger = logging.getLogger(__name__)
-
-
-_CANONICAL_TO_ADR0041 = np.array(
-    [
-        [1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [0.0, -1.0, 0.0],
-    ],
-    dtype=np.float64,
-)
-_ADR0041_TO_CANONICAL = _CANONICAL_TO_ADR0041.T
 
 
 def _validate_c3d_export_preconditions(
@@ -56,6 +49,8 @@ def _validate_c3d_export_preconditions(
     up_axis: str,
     units: str,
     output_path: str | Path,
+    source_frame: CoordinateFrameSpec | None = None,
+    export_frame: CoordinateFrameSpec | None = None,
 ) -> Path:
     """Validate all DbC preconditions before C3D export."""
     if not isinstance(markers, np.ndarray):
@@ -83,7 +78,17 @@ def _validate_c3d_export_preconditions(
         )
     if not isinstance(sample_rate, (int, float)) or sample_rate <= 0.0:
         raise ValueError(f"sample_rate must be a positive number, got {sample_rate!r}")
-    if not isinstance(up_axis, str) or up_axis.lower() not in ("y", "z"):
+    if source_frame is not None and not isinstance(source_frame, CoordinateFrameSpec):
+        raise TypeError(
+            f"source_frame must be a CoordinateFrameSpec, got {type(source_frame).__name__!r}"
+        )
+    if export_frame is not None and not isinstance(export_frame, CoordinateFrameSpec):
+        raise TypeError(
+            f"export_frame must be a CoordinateFrameSpec, got {type(export_frame).__name__!r}"
+        )
+    if source_frame is None and (
+        not isinstance(up_axis, str) or up_axis.lower() not in ("y", "z")
+    ):
         raise ValueError(f"up_axis must be 'y' or 'z', got {up_axis!r}")
     if not isinstance(units, str) or units.lower() not in ("m", "mm"):
         raise ValueError(f"units must be 'm' or 'mm', got {units!r}")
@@ -94,6 +99,10 @@ def _validate_c3d_export_preconditions(
     return dest
 
 
+def _axis_short_label(axis: str) -> str:
+    return axis.removeprefix("+")
+
+
 def _populate_c3d_data(
     c: Any,
     coords: np.ndarray,
@@ -101,22 +110,27 @@ def _populate_c3d_data(
     marker_names: list[str],
     sample_rate: float,
     norm_units: str,
-    up_axis: str,
+    src_label: str,
+    dst_frame: CoordinateFrameSpec,
 ) -> None:
-    """Populate parameters, point arrays, and metadata residuals in an ezc3d object."""
+    """Populate parameters, truthful screen axes, point arrays, and residuals."""
     n_frames, n_markers, _ = coords.shape
+    screen_params = dst_frame.c3d_screen_parameters(norm_units)
     c["parameters"]["POINT"]["RATE"]["value"] = [float(sample_rate)]
     c["parameters"]["POINT"]["LABELS"]["value"] = list(marker_names)
-    c["parameters"]["POINT"]["UNITS"]["value"] = [norm_units]
+    c["parameters"]["POINT"]["UNITS"]["value"] = screen_params["UNITS"]
+    c.add_parameter("POINT", "X_SCREEN", screen_params["X_SCREEN"])
+    c.add_parameter("POINT", "Y_SCREEN", screen_params["Y_SCREEN"])
 
     # Register parameters through ezc3d so new groups carry the metadata
     # required by the native writer, including the group description.
+    out_up_label = _axis_short_label(dst_frame.up_axis)
     c.add_parameter(
         "POINT",
         "DESCRIPTIONS",
-        [f"up_axis=Z (source={up_axis.upper()})" for _ in marker_names],
+        [f"up_axis={out_up_label} (source={src_label})" for _ in marker_names],
     )
-    c.add_parameter("AXIS_CONVENTION", "UP_AXIS", ["Z"])
+    c.add_parameter("AXIS_CONVENTION", "UP_AXIS", [out_up_label])
 
     # Point data with homogeneous 4th row
     data_xyz = np.transpose(coords, (2, 1, 0))  # (3, n_markers, T)
@@ -138,13 +152,33 @@ def export_markers_to_c3d(
     *,
     up_axis: str = "z",
     units: str = "m",
+    source_frame: CoordinateFrameSpec | None = None,
+    export_frame: CoordinateFrameSpec | None = None,
 ) -> Path:
-    """Export marker position data to a C3D file."""
+    """Export marker position data to a C3D file with truthful axis metadata."""
     dest = _validate_c3d_export_preconditions(
-        markers, marker_names, sample_rate, up_axis, units, output_path
+        markers,
+        marker_names,
+        sample_rate,
+        up_axis,
+        units,
+        output_path,
+        source_frame=source_frame,
+        export_frame=export_frame,
     )
-    norm_up_axis = up_axis.lower()
     norm_units = units.lower()
+
+    if source_frame is not None:
+        src_spec = source_frame
+        src_label = _axis_short_label(source_frame.up_axis)
+    else:
+        norm_up_axis = up_axis.lower()
+        src_spec = CoordinateFrameSpec(
+            up_axis="+Y" if norm_up_axis == "y" else "+Z",
+            target_axis="+X",
+        )
+        src_label = up_axis.upper()
+    dst_spec = export_frame if export_frame is not None else CANONICAL_ZUP_FRAME
 
     try:
         ezc3d = import_ezc3d()
@@ -155,16 +189,14 @@ def export_markers_to_c3d(
             "(or: pip install 'ezc3d>=1.5.0')"
         ) from exc
 
-    coords = markers.astype(np.float64)
-    if norm_up_axis == "y":
-        coords = coords @ _ADR0041_TO_CANONICAL.T
+    coords = src_spec.transform_points(markers, target=dst_spec)
     if norm_units == "mm":
         coords = coords * 1000.0
 
     is_nan = np.isnan(markers).any(axis=-1)
     c = ezc3d.c3d()
     _populate_c3d_data(
-        c, coords, is_nan, marker_names, sample_rate, norm_units, up_axis
+        c, coords, is_nan, marker_names, sample_rate, norm_units, src_label, dst_spec
     )
 
     c.write(str(dest))

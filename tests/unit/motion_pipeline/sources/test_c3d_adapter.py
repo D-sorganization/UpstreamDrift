@@ -296,3 +296,48 @@ def test_c3d_ezc3d_vectorized_matches_scalar_loop_with_occlusion(
     # The occluded marker (index 2) must be dropped from frame 3, matching
     # the scalar-loop reference's has_nan_coordinate skip.
     assert "M02" not in trajectory.frames[3].markers
+
+
+def test_c3d_ezc3d_load_resolves_coordinate_frame_and_flags_y_screen_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GEARS +Y-up markers with contradictory Y_SCREEN=+Z flag screen_mismatch."""
+    c3d_file = tmp_path / "gears_mismatch.c3d"
+    c3d_file.write_bytes(b"synthetic")
+    # shape (4, n_markers=3, n_frames=1): HeadTop, LAnkleOut, RAnkleOut in +Y-up / +Z-target
+    points = np.array(
+        [
+            [[0.0], [0.0], [0.0]],
+            [[1.7], [0.1], [0.1]],
+            [[0.0], [0.3], [-0.3]],
+            [[1.0], [1.0], [1.0]],
+        ],
+        dtype=np.float64,
+    )
+    fake_c3d = {
+        "parameters": {
+            "POINT": {
+                "LABELS": {"value": ["HeadTop", "LAnkleOut", "RAnkleOut"]},
+                "RATE": {"value": [240.0]},
+                "UNITS": {"value": ["m"]},
+                "X_SCREEN": {"value": ["+X"]},
+                "Y_SCREEN": {"value": ["+Z"]},
+            }
+        },
+        "data": {"points": points},
+    }
+
+    monkeypatch.setattr(_mod, "_HAS_RUST", False)
+    monkeypatch.setattr(_mod, "_HAS_EZC3D", True)
+    monkeypatch.setattr(_mod, "_HAS_C3D_BACKEND", True)
+    monkeypatch.setattr(_mod, "_ezc3d", SimpleNamespace(c3d=lambda _path: fake_c3d))
+
+    trajectory = C3DAdapter().load(c3d_file)
+
+    frame_meta = trajectory.metadata["coordinate_frame"]
+    assert frame_meta["up_axis"] == "+Y"
+    assert frame_meta["target_axis"] == "+Z"
+    assert frame_meta["source"] == "anatomy_inferred"
+    assert frame_meta["screen_mismatch"] is True
+    assert trajectory.metadata["screen_mismatch"] is True

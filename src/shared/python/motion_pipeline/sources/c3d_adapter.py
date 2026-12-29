@@ -24,6 +24,9 @@ from src.shared.python.motion_pipeline.contracts import (
     MarkerFrame,
     MarkerTrajectory,
 )
+from src.shared.python.motion_pipeline.coordinate_frame import (
+    resolve_coordinate_frame,
+)
 from src.shared.python.motion_pipeline.sources.base import (
     AdapterContractError,
     MocapSourceAdapter,
@@ -394,6 +397,16 @@ class C3DAdapter(MocapSourceAdapter):
             )
         if not frames:
             raise ValueError(f"C3D {p} produced no frames")
+        point_params = params["POINT"]
+        x_screen_vals = point_params.get("X_SCREEN", {}).get("value") or []
+        y_screen_vals = point_params.get("Y_SCREEN", {}).get("value") or []
+        pts_tn3 = points[:3, :n_labelled_markers, :].transpose(2, 1, 0) * scale
+        frame_spec = resolve_coordinate_frame(
+            pts_tn3,
+            labels,
+            x_screen=str(x_screen_vals[0]) if x_screen_vals else None,
+            y_screen=str(y_screen_vals[0]) if y_screen_vals else None,
+        )
         return MarkerTrajectory(
             id=f"c3d-{p.stem}",
             frames=frames,
@@ -403,7 +416,9 @@ class C3DAdapter(MocapSourceAdapter):
                 "fps": fps,
                 "units": units,
                 "source_labels": labels,
-                "units_declared": bool(params["POINT"]["UNITS"]["value"]),
+                "units_declared": bool(point_params["UNITS"]["value"]),
+                "coordinate_frame": frame_spec.to_dict(),
+                "screen_mismatch": frame_spec.screen_mismatch,
             },
         )
 
