@@ -404,3 +404,57 @@ def test_asymmetric_limb_swing_fits_every_schema() -> None:
         right_hip="RASI+RPSI",
     )
     assert _max_fit_error(_build(pip, "plug-in-gait"), pip) < _MAX_FIT_ERROR_M
+
+
+@pytest.mark.parametrize("schema", sorted(_POSES))
+def test_inferred_body_follows_swing_through_pipeline(schema: str) -> None:
+    """Use the same one-centimetre bound as the explicit model, with real stages."""
+    pytest.importorskip("mujoco")
+    from src.shared.python.motion_pipeline.orchestrator import (
+        AdapterOverride,
+        MotionPipeline,
+        PipelineConfig,
+    )
+
+    markers = _swing(_POSES[schema])
+    if schema != "plug-in-gait":
+        markers.metadata["source_schema"] = schema
+    result = MotionPipeline(PipelineConfig(adapter=AdapterOverride(format="auto"))).run(
+        markers
+    )
+    assert result.success and result.matched_trajectory is not None
+    assert result.metadata["marker_fit"]["ik_marker_max_error"] < _MAX_FIT_ERROR_M
+    rig = result.matched_trajectory.skeleton
+    assert rig.metadata["body_model_schema"] == schema.lower()
+    assert rig.metadata["marker_count"] == len(_POSES[schema])
+    assert result.metadata["skeleton_inferred"] and "not anatomical" in (
+        result.message or ""
+    )
+
+
+def test_inference_keeps_late_markers_and_reports_unknowns() -> None:
+    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
+
+    markers = _swing(_COCO_POSE, frames=3)
+    markers.metadata["source_schema"] = "COCO_17"
+    markers.frames[0].markers["left_wrist"].occluded = True
+    markers.frames[-1].markers["club"] = Marker(name="club", x=1, y=2, z=3)
+    rig = build_default_skeleton(markers)
+    assert rig.joints["left_wrist"].parent == "left_elbow"
+    assert rig.metadata["reference_frame"] == 1
+    assert rig.metadata["unmodelled_markers"] == ["club"]
+
+
+@pytest.mark.parametrize("schema", ["custom", "plug-in-gait"])
+def test_incomplete_or_unrecognised_capture_keeps_generic_rig(schema: str) -> None:
+    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
+
+    markers = _swing(_PLUG_IN_GAIT_POSE, frames=2)
+    markers.metadata["source_schema"] = schema
+    if schema == "plug-in-gait":
+        for frame in markers.frames:
+            del frame.markers["LASI"]
+    rig = build_default_skeleton(markers)
+    assert "body_model_schema" not in rig.metadata
+    assert rig.root_joint == "root"
+    assert set(rig.joints) == {"root", *markers.frames[0].markers}

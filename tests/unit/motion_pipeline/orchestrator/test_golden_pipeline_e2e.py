@@ -260,3 +260,30 @@ def test_undetected_keypoints_are_left_out_and_nothing_seen_is_refused() -> None
     assert list(keypoints_to_marker_trajectory(seen).frames[0].markers) == ["hip"]
     with pytest.raises(InvalidInputError, match="empty marker frames"):
         _pipeline().run(sequence(0.0))
+
+
+@pytest.mark.parametrize(
+    ("filename", "wrist_index"),
+    [
+        ("alphapose.json", 9),
+        ("hrnet.json", 9),
+        ("mediapipe.json", 15),
+        ("openpose_keypoints.json", 7),
+    ],
+)
+def test_anonymous_detector_points_use_schema_indices(
+    filename: str, wrist_index: int
+) -> None:
+    source = load_any(GOLDEN_DIR / filename)
+    assert isinstance(source, KeypointSequence)
+    first = source.frames[0]
+    first.keypoints[0].confidence = 0.0
+    wrist = first.keypoints[wrist_index]
+    converted = keypoints_to_marker_trajectory(source)
+    assert "nose" not in converted.frames[0].markers
+    assert converted.frames[0].markers["left_wrist"].x == wrist.x
+    assert wrist.name is None
+    rig = build_default_skeleton(source)
+    assert rig.joints["left_wrist"].parent == "left_elbow"
+    assert rig.metadata["body_model_schema"] == first.schema_name.lower()
+    assert rig.metadata["source_id"] == source.id
