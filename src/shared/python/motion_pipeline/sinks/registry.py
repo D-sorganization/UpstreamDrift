@@ -12,6 +12,7 @@ from .base import (
     UnsupportedSinkFormatError,
 )
 from .bvh_sink import BVHSinkAdapter
+from .c3d_sink import C3DSinkAdapter
 from .csv_json_sinks import CSVSinkAdapter, JSONSinkAdapter
 from .mvnx_sink import MVNXSinkAdapter
 from .opensim_sink import OpenSimSTOMOTSinkAdapter
@@ -90,6 +91,7 @@ def write_any(
 
 
 register_sink(BVHSinkAdapter)
+register_sink(C3DSinkAdapter)
 register_sink(CSVSinkAdapter)
 register_sink(JSONSinkAdapter)
 register_sink(MVNXSinkAdapter)

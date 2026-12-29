@@ -138,6 +138,7 @@ def export_markers_to_c3d(
     *,
     up_axis: str = "z",
     units: str = "m",
+    triad_parameters: dict[str, list[str] | list[float]] | None = None,
 ) -> Path:
     """Export marker position data to a C3D file."""
     dest = _validate_c3d_export_preconditions(
@@ -167,6 +168,8 @@ def export_markers_to_c3d(
         c, coords, is_nan, marker_names, sample_rate, norm_units, up_axis
     )
 
+    for key, values in (triad_parameters or {}).items():
+        c.add_parameter("UD_TRIAD", key, values)
     c.write(str(dest))
     logger.info(
         "Exported %d-frame C3D (%d markers) → %s",

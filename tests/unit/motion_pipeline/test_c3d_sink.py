@@ -54,7 +54,9 @@ def test_stationary_rotating_segment(tmp_path: Path) -> None:
     points = saved["data"]["points"][:3].transpose(2, 1, 0)
     np.testing.assert_allclose(points[:, 0], [[0.1, 0, 0]] * 2, atol=1e-7)
     np.testing.assert_allclose(points[:, 1], [[0.2, 0, 0], [0.1, 0.1, 0]], atol=1e-7)
-    np.testing.assert_allclose(points[:, 2], [[0.1, 0.1, 0], [0, 0, 0]], atol=1e-7)
+    np.testing.assert_allclose(
+        points[:, 2], [[0.1, 0.1, 0], [0.0, 0.0, 0.0]], atol=1e-7
+    )
 
 
 def test_no_invented_pose_or_marker(tmp_path: Path) -> None:

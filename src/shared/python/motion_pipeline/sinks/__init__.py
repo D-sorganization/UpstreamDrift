@@ -8,6 +8,7 @@ from .base import (
     UnsupportedSinkFormatError,
 )
 from .bvh_sink import BVHSinkAdapter
+from .c3d_sink import C3DSinkAdapter
 from .csv_json_sinks import CSVSinkAdapter, JSONSinkAdapter
 from .mvnx_sink import MVNXSinkAdapter
 from .opensim_sink import OpenSimSTOMOTSinkAdapter
@@ -17,6 +18,7 @@ from .trc_sink import TRCSinkAdapter
 
 __all__ = [
     "BVHSinkAdapter",
+    "C3DSinkAdapter",
     "CSVSinkAdapter",
     "ConversionPlan",
     "JSONSinkAdapter",
