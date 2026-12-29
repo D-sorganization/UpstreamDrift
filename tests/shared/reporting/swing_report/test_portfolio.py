@@ -2,20 +2,30 @@
 
 from __future__ import annotations
 
+import base64
 from copy import deepcopy
+import hashlib
 import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
 from typing import Any
 
 import pytest
 
-from src.shared.python.reporting.swing_report import portfolio
+from src.shared.python.reporting.swing_report import capture_cli, portfolio
+from src.shared.python.reporting.swing_report.capture_cli import main
 from src.shared.python.reporting.swing_report.capture_comparison import (
     compare_reports,
 )
 from src.shared.python.reporting.swing_report.capture_report import capture_report
 from src.shared.python.reporting.swing_report.portfolio import (
     MAX_ENTRIES,
+    _compact,
     build_portfolio,
+    render_portfolio,
 )
 from tests.shared.reporting.swing_report import _synthetic_swing as syn
 
@@ -82,6 +92,7 @@ def _set(doc: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
         (_NORMAL, [0.0, 0.0, 0.0]),
         (_NORMAL, [1e200, 1e200, 0.0]),
         (_NORMAL, [1e-200, 0.0, 0.0]),
+        (("reports", 0, "video"), {"media": syn.VIDEO, "impact_s": float("inf")}),
         (("reports", 2, "video"), {"media": syn.VIDEO, "impact_s": 1.0}),
         (("comparisons", 0, "baseline"), "swing-9"),
         (("comparisons", 0, "comparison"), "swing-1"),
@@ -222,3 +233,137 @@ def test_reject_too_many_reports_before_traversal(doc: dict[str, Any]) -> None:
     reports[0] = doc
     with pytest.raises(ValueError, match="reports takes at most"):
         build_portfolio(doc)
+
+
+def _embedded(html: str) -> dict[str, Any]:
+    found = re.search(r'<script type="application/json"[^>]*>(.*?)</script>', html)
+    assert found is not None
+    return json.loads(found[1])
+
+
+def test_page_is_one_file_that_allows_only_its_own_script(doc: dict[str, Any]) -> None:
+    doc["reports"][0]["video"] = {"media": syn.VIDEO, "impact_s": 1.1}
+    html = render_portfolio(build_portfolio(doc))
+    policy = re.search(
+        r'http-equiv="Content-Security-Policy"\s+content="([^"]*)"', html
+    )
+    assert policy is not None
+    assert "default-src 'none'" in policy[1]
+    script = re.search(r'<script type="module">(.*?)</script>', html, re.DOTALL)
+    assert script is not None
+    digest = base64.b64encode(hashlib.sha256(script[1].encode()).digest()).decode()
+    assert f"script-src 'sha256-{digest}'" in policy[1]
+    assert not re.search(
+        r"""(?:src|href)=["']|@import|url\(|https?://(?!www\.w3)""", html
+    )
+    assert "@@" not in html
+
+
+def test_embedded_numbers_keep_seven_digits(doc: dict[str, Any]) -> None:
+    page = build_portfolio(doc)
+    embedded = _embedded(render_portfolio(page))
+    name = "lead_flexion_impact"
+    for key in ("value", "bounds"):
+        assert embedded["reports"][0]["report"]["manifest"]["metrics"][name][
+            key
+        ] == pytest.approx(
+            page["reports"][0]["report"]["manifest"]["metrics"][name][key], rel=1e-6
+        )
+
+
+def test_labels_cannot_become_markup(doc: dict[str, Any]) -> None:
+    attack = "</script><img src=x onerror=alert(1)>&\u2028"
+    doc["title"] = attack
+    doc["reports"][0]["report"]["label"] = attack
+    html = render_portfolio(build_portfolio(doc))
+    assert "<img" not in html
+    assert _embedded(html)["title"] == attack
+
+
+def _write(path: Path, doc: Any) -> str:
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return str(path)
+
+
+def test_command_writes_a_page_for_one_swing_and_for_two(
+    tmp_path: Path, swing: dict[str, Any], capsys
+) -> None:
+    before = _write(tmp_path / "a.json", swing)
+    after = _write(tmp_path / "b.json", {**swing, "label": "After"})
+    one, two = tmp_path / "one.html", tmp_path / "two.html"
+    assert main([before, "--html", str(one)]) == 0
+    assert _embedded(one.read_text("utf-8"))["comparisons"] == []
+    argv = [before, "--compare", after, "--pairing", "shot_type", "--html", str(two)]
+    assert main(argv) == 0
+    page = _embedded(two.read_text("utf-8"))
+    assert page["title"] == "After and Before"
+    assert page["comparisons"][0]["result"]["pairing"] == "shot_type"
+    assert main([before, "--html", str(one)]) == 2
+    assert capsys.readouterr().err
+
+
+def test_a_failed_write_leaves_no_file(
+    tmp_path: Path, swing: dict[str, Any], monkeypatch, capsys
+) -> None:
+    source = _write(tmp_path / "a.json", swing)
+    out = tmp_path / "index.html"
+    # A lone surrogate cannot be written as UTF-8.
+    monkeypatch.setattr(capture_cli, "render_portfolio", lambda page: "a\ud800")
+    assert main([source, "--html", str(out)]) == 2
+    assert "cannot create" in capsys.readouterr().err
+    assert not out.exists()
+
+
+UI_FIXTURE = (
+    Path(__file__).parents[4]
+    / "ui/src/components/analysis/swingReport/fixtures/portfolioPage.json"
+)
+
+
+def ui_page() -> dict[str, Any]:
+    """The page behind the web renderer's tests: two swings that differ."""
+    before = capture_report(syn.make_capture(shaft=syn.SHAFT), label="Before")
+    after = capture_report(syn.bow_lead_wrist(syn.make_capture(), 6.0), label="After")
+    average = syn.averaged_reference()
+    return build_portfolio(
+        syn.portfolio(syn.thinned(before), syn.thinned(after), average)
+    )
+
+
+def _assert_close(actual: Any, expected: Any) -> None:
+    assert type(actual) is type(expected) or {type(actual), type(expected)} == {
+        int,
+        float,
+    }
+    if isinstance(expected, dict):
+        assert list(actual) == list(expected)
+        for key, value in expected.items():
+            _assert_close(actual[key], value)
+    elif isinstance(expected, list):
+        assert len(actual) == len(expected)
+        for pair in zip(actual, expected, strict=True):
+            _assert_close(*pair)
+    elif isinstance(expected, float):
+        assert actual == pytest.approx(expected, rel=1e-3, abs=1e-3)
+    else:
+        assert actual == expected
+
+
+def test_web_renderer_fixture_is_current() -> None:
+    """Set ``UPDATE_UI_FIXTURE=1`` to rewrite the fixture."""
+    if os.environ.get("UPDATE_UI_FIXTURE") == "1":
+        text = json.dumps(_compact(ui_page()), separators=(",", ":"))
+        UI_FIXTURE.write_text(text + "\n", encoding="utf-8")
+    _assert_close(json.loads(UI_FIXTURE.read_text("utf-8")), ui_page())
+
+
+def test_joined_script_is_valid_javascript(tmp_path: Path, doc: dict[str, Any]) -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("needs node")
+    html = render_portfolio(build_portfolio(doc))
+    script = re.search(r'<script type="module">(.*?)</script>', html, re.DOTALL)
+    assert script is not None
+    path = tmp_path / "page.mjs"
+    path.write_text(script[1], encoding="utf-8")
+    subprocess.run([node, "--check", str(path)], check=True, timeout=30)

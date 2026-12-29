@@ -1,8 +1,9 @@
-"""The data behind a swing portfolio page: many swings and their comparisons (#17826).
+"""The offline swing portfolio: one HTML file for many swings (#17826).
 
 ``build_portfolio`` checks a portfolio document and computes everything a page
-shows, through the swing report and comparison services. A portfolio holds embedded
-documents only; a file name is refused.
+shows, through the swing report and comparison services. ``render_portfolio`` puts
+that page data and the renderer (``portfolio.mjs``) into one HTML file that loads
+nothing. A portfolio holds embedded documents only; a file name is refused.
 """
 
 from __future__ import annotations
@@ -10,6 +11,9 @@ from __future__ import annotations
 import base64
 import binascii
 from collections.abc import Iterator, Mapping, Sequence
+import hashlib
+from importlib.resources import files
+import json
 import math
 import re
 from typing import Any
@@ -39,6 +43,11 @@ MAX_DEPTH = 32
 MAX_VIDEO_CHARACTERS = 64 * 2**20
 _ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _VIDEO = re.compile(r"data:video/(mp4|webm);base64,")
+_IMPORT = re.compile(
+    r"^import \{[^}]*\} from '\./portfolio_parts\.mjs';$", re.MULTILINE
+)
+_EXPORT = re.compile(r"^export (?=function|const)", re.MULTILINE)
+_TOKEN = re.compile(r"@@([a-z]+)@@")
 
 
 def _list(value: Any, where: str) -> list[Any]:
@@ -221,3 +230,50 @@ def build_portfolio(document: Any) -> Document:
             for name, label in WRIST_LABELS.items()
         },
     }
+
+
+def _compact(value: Any) -> Any:
+    """Round to seven digits, far finer than any reported limit, to save space."""
+    if type(value) is float:
+        return float(f"{value:.7g}")
+    if type(value) is list:
+        return [_compact(item) for item in value]
+    if type(value) is dict:
+        return {key: _compact(item) for key, item in value.items()}
+    return value
+
+
+def render_portfolio(page: Document) -> str:
+    """Return one self-contained HTML file for :func:`build_portfolio` output.
+
+    Postcondition: the file loads nothing, and its content policy allows only the
+    script it carries.
+    """
+    source = files(__package__)
+    template, style, parts, views = (
+        source.joinpath(name).read_text("utf-8")
+        for name in (
+            "portfolio.html",
+            "portfolio.css",
+            "portfolio_parts.mjs",
+            "portfolio.mjs",
+        )
+    )
+    # One script: the modules in order, without the import that joins them.
+    renderer = _EXPORT.sub("", f"{parts}\n{_IMPORT.sub('', views)}")
+    script = (
+        f"{renderer}\nmountPortfolio(document.getElementById('app'), "
+        "JSON.parse(document.getElementById('page').textContent), { links: true });\n"
+    )
+    data = json.dumps(
+        _compact(page), allow_nan=False, ensure_ascii=True, separators=(",", ":")
+    )
+    for character in "<>&":
+        data = data.replace(character, f"\\u{ord(character):04x}")
+    tokens = {
+        "policy": base64.b64encode(hashlib.sha256(script.encode()).digest()).decode(),
+        "style": style,
+        "script": script,
+        "page": data,
+    }
+    return _TOKEN.sub(lambda match: tokens[match[1]], template)

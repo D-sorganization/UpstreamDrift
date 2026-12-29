@@ -126,6 +126,20 @@ largest absolute value to get `(x, y, z)`, then evaluate
 avoids squaring extreme inputs. The manifest still requires a unit normal.
 An averaged reference has no plane inclination.
 
+### Offline Page
+
+```bash
+swing-report before.json --compare after.json --html review.html
+```
+
+`--html` writes one new file that opens without a network: a card for each swing with
+its key numbers, limits and sources, and a card for each comparison. A swing card
+opens the swing's own page, which has an address to bookmark. Its tabs show the peak
+order in each convention, wrists, X-Factor, shaft, and every metric or the reason it is
+missing. The sequence opens on the swing plane, and one click reads it in another
+convention. The page blocks every script but its own, and embedded numbers keep seven
+digits. An existing file is never replaced.
+
 ## 3D Playback
 
 A swing report carries `playback`: world lines in metres with Z up, to a tenth of a
@@ -172,5 +186,6 @@ start of the capture like the curves, so the lines may be sampled differently.
 python3 -m pytest tests/shared/reporting/swing_report/test_capture_report.py
 python3 -m pytest tests/shared/reporting/swing_report/test_capture_comparison.py
 python3 -m pytest tests/shared/reporting/swing_report/test_capture_cli.py
+python3 -m pytest tests/shared/reporting/swing_report/test_portfolio.py
 python3 -m pytest tests/unit/api/test_routes_swing_capture_report.py
 ```
