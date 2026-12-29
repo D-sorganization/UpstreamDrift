@@ -7,6 +7,8 @@ import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { MarkerLinks } from "./markerLinks/MarkerLinks";
 import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
+import { MarkerStyling } from "./MarkerStyling";
+import { appearance, DEFAULT_MARKERS, type Appearance } from "../visualization/markerStyle";
 import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
 import { prepareArcs } from "./segmentArc";
 import { useFrameReview } from "./useFrameReview";
@@ -64,12 +66,13 @@ type LessonView = View & {
   onToggleGrid: () => void;
 };
 
-function Scene({ data, frame, position, links, start, end, arcs, focus, loopStart, onToggleGrid }: LessonView & {
+function Scene({ data, frame, position, links, start, end, arcs, look, focus, loopStart, onToggleGrid }: LessonView & {
   position: number;
   links: KinematicsDocument["joints"];
   start: number;
   end: number;
   arcs: boolean;
+  look: Appearance;
 }) {
   const sample = useMemo(() => arcs ? prepareArcs(data) : null, [data, arcs]);
   const estimate = sample?.(position);
@@ -112,6 +115,7 @@ function Scene({ data, frame, position, links, start, end, arcs, focus, loopStar
           <OrbitReady value={setOrbit}>
             <MocapSkeleton3D
               joints={joints}
+              look={look}
               showGrid={focus.showGrid}
               focusedMarkers={[focus.startMarker, focus.endMarker]}
               extraLinks={focus.extraLinks}
@@ -348,6 +352,10 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const editor = useMarkerLinks(data.joints);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
+  const [saved, save] = useState({ data, style: DEFAULT_MARKERS, open: false });
+  if (saved.data !== data) save({ data, style: DEFAULT_MARKERS, open: false });
+  const style = saved.data === data ? saved.style : DEFAULT_MARKERS;
+  const look = useMemo(() => appearance(editor.joints, style), [editor.joints, style]);
   // Preferences survive edits/panel switches; a replaced recording clears them (#17754).
   const [lesson, setLesson] = useState(() => ({ data, focus: focusFor(data) }));
   if (lesson.data !== data) setLesson({ data, focus: focusFor(data) });
@@ -357,6 +365,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
     data,
     frame,
     position,
+    look,
     arcs: review.smooth && review.arcs && !reduced,
     focus,
     loopStart: start,
@@ -410,6 +419,14 @@ function Motion({ data }: { data: KinematicsDocument }) {
       </div>
       <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      <MarkerStyling
+        data={data}
+        style={style}
+        neighbors={look.neighbors}
+        open={saved.open}
+        show={(open) => save({ ...saved, open })}
+        update={(next) => save({ ...saved, style: next })}
+      />
       {data.joints.length > 1 && <MarkerLinks editor={editor} />}
       {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
       <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
