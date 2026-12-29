@@ -21,6 +21,7 @@ from src.shared.python.motion_pipeline.contracts import (
 from src.shared.python.motion_pipeline.ik.geometric_backend import (
     GeometricIKSolver,
     forward_kinematics,
+    marker_fit_error,
 )
 
 pytestmark = pytest.mark.unit
@@ -485,3 +486,41 @@ def test_frame_with_only_an_unknown_visible_marker_keeps_an_ik_target(
     rig = build_default_skeleton(markers)
     assert len(GeometricIKSolver().solve(markers, rig).frames) == 3
     assert "club" in rig.joints
+
+
+def test_occluded_wrist_is_equivalent_to_a_missing_target() -> None:
+    from src.shared.python.motion_pipeline.scaling import build_default_skeleton
+
+    markers = _swing(_COCO_POSE, frames=3)
+    markers.metadata["source_schema"] = "COCO_17"
+    wrist = markers.frames[1].markers.pop("left_wrist")
+    rig = build_default_skeleton(markers)
+    solver = GeometricIKSolver()
+    expected = solver.solve(markers, rig)
+    wrist.occluded = True
+    wrist.x = 10.0
+    markers.frames[1].markers["left_wrist"] = wrist
+    actual = solver.solve(markers, rig)
+    for got, want in zip(actual.frames, expected.frames, strict=True):
+        assert got.q == pytest.approx(want.q)
+
+
+def test_marker_fit_only_counts_visible_observations() -> None:
+    markers = _swing(_COCO_POSE, frames=3)
+    solved = GeometricIKSolver().solve(markers, _build(markers, "COCO_17"))
+    wrist = markers.frames[1].markers.pop("left_wrist")
+    expected = marker_fit_error(markers, solved)
+    wrist.x = 10.0
+    markers.frames[1].markers["left_wrist"] = wrist
+    assert marker_fit_error(markers, solved)["ik_marker_max_error"] > 9.0
+    wrist.occluded = True
+    assert marker_fit_error(markers, solved) == pytest.approx(expected)
+
+
+def test_fully_occluded_frame_cannot_supply_ik_targets() -> None:
+    markers = _swing(_COCO_POSE, frames=3)
+    rig = _build(markers, "COCO_17")
+    for marker in markers.frames[1].markers.values():
+        marker.occluded = True
+    with pytest.raises(ValueError, match="No marker matches"):
+        GeometricIKSolver().solve(markers, rig)
