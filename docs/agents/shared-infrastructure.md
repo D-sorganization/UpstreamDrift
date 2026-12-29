@@ -69,3 +69,4 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Measured Prediction Loop
    - Tool Contract
    - Swing Report Capture Manifest
+   - Grip Load Reports

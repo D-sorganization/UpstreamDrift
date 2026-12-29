@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grip loads · Swing report</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:20px;max-width:1160px;color:#172d36;background:#f1f5f3;font:15px/1.5 system-ui}
+header,section{border-radius:16px;padding:18px;background:white;margin-bottom:14px}
+header{color:white;background:#103638}
+h1,h2,h3,p{margin:0 0 6px}
+h2{font-size:20px} h3{font-size:15px;margin-top:14px}
+small{font-weight:600;letter-spacing:.1em}
+main{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+section{min-width:0}
+#stage{display:grid;grid-template-columns:1.2fr 1fr;align-items:center;gap:18px}
+canvas,input[type=range]{display:block;width:100%;accent-color:#13827a}
+canvas{height:148px}
+#pose{height:300px;background:#eef5f4;border-radius:10px}
+label{display:block;margin:12px 0;cursor:pointer}
+output,b{font-variant-numeric:tabular-nums;font-weight:650}
+i{font-style:normal;white-space:nowrap;margin-right:8px;font-weight:600}
+i:nth-child(1){color:#006965}i:nth-child(2){color:#9b470e}i:nth-child(3){color:#5146bd}
+@media(max-width:740px){main,#stage{display:block}body{padding:12px}section{padding:14px}}
+</style>
+<header><small>SWING REPORT　 /　 FLEXIBLE SHAFT</small>
+<h1>Grip loads</h1>
+<p id="event"></p>Release is the moment about the moving plane normal (right-hand rule).</header>
+<section id="stage">
+<canvas id="pose" aria-label="Orbitable 3D player, club and grip hub vectors"></canvas>
+<div><h2>Grip midpoint · Oₕ</h2>
+<label><input type="checkbox" id="show" checked> Show 3D vectors at the hub</label>
+<div><i id="force"></i><i id="couple"></i></div>
+<label>Time relative to impact　<output id="time"></output><input id="sample" type="range" min="0"></label>
+<label>Orbit camera<input id="yaw" type="range" min="-180" max="180" value="28"></label>
+Arrows use separate peak scales. The club line joins the hub and face centre.</div></section>
+<main>
+<section><h2>MacKenzie–Nesbit ISP</h2>
+<p><i>+ Tangent</i><i>+ Inward</i><i>+ Normal (v × a)</i></p>
+<p>Gaps indicate an undefined swing plane.</p></section>
+<section><h2>Grip midpoint · Club</h2>
+<p><i>+ Head</i><i>+ Heel</i><i>+ Face normal</i></p>
+<p>Heel is opposite toe. Face is orthogonal to shaft.</p></section>
+</main>
+<p>Dashed line and readings mark the reversal. The thin cursor tracks the selected sample.
+Time is in ms relative to impact. Capture analysis only. No cross-engine validation.</p>
+<script>
+"use strict";
+const d = __DATA__;
+const get = id => document.getElementById(id);
+const colors = ["#007672","#af500f","#594bc8"];
+const fmt = x => Number(x.toFixed(3)).toString();
+const t = d.ms, eventTime = d.reversal;
+get("event").textContent = (eventTime === null ? "No resolved downswing reversal" :
+  "Couple reversal at " + fmt(eventTime) + " ms relative to impact") + "  ·  Frame resolution ±" + fmt(d.dt) + " ms";
+const slider = get("sample");
+slider.max = t.length-1;
+slider.value = Math.floor(t.length/3);
+const charts = d.plots.map((series,j) => {
+  const panel = document.querySelectorAll("main section")[Math.floor(j/2)];
+  const title = document.createElement("h3"), canvas = document.createElement("canvas");
+  title.textContent = j%2 ? "Equivalent couple (N·m)" : "Net force (N)";
+  canvas.setAttribute("aria-label",title.textContent + " relative to impact in milliseconds");
+  panel.append(title,canvas);
+  const reading = document.createElement("div");
+  reading.textContent = eventTime === null ? "Reversal unavailable" : "At reversal　";
+  for (const value of d.values?.[j] || []) {
+    const v = document.createElement("i");
+    v.textContent = fmt(value);
+    reading.append(v);
+  }
+  panel.append(reading);
+  return canvas;
+});
+function surface(canvas) {
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w*2; canvas.height = h*2;
+  const c = canvas.getContext("2d");
+  c.scale(2,2); c.lineCap="round"; c.font="12px system-ui";
+  return [c,w,h];
+}
+function line(c,[a,b],[x,y],color,width=1) {
+  c.beginPath(); c.moveTo(a,b); c.lineTo(x,y);
+  c.strokeStyle=color; c.lineWidth=width; c.stroke();
+}
+function chart(canvas,j,index) {
+  const [c,w] = surface(canvas), rows = d.plots[j];
+  const peak = rows.reduce((m,r)=>r ? Math.max(m,...r.map(Math.abs)) : m,0) || 1;
+  const x = v => 52+(w-72)*(v-t[0])/-t[0], y = v => 64-50*(v/peak);
+  c.fillStyle="#465d64"; c.textAlign="right";
+  for(const v of [-peak,0,peak]) {
+    c.fillText(fmt(v),46,y(v)+4,44);
+    line(c,[52,y(v)],[w-20,y(v)],v ? "#dae5e4" : "#a1b8b7");
+  }
+  c.textAlign="center";
+  for(const v of [t[0],t[0]/2,0]) c.fillText(fmt(v),x(v),139);
+  line(c,[x(t[index]),8],[x(t[index]),118],"#809799");
+  if(eventTime !== null){
+    c.setLineDash([4,4]);
+    line(c,[x(eventTime),8],[x(eventTime),118],"#172d36",2);
+    c.setLineDash([]);
+  }
+  rows.forEach((r,i)=>r && rows[i-1] && r.forEach((v,k)=>
+    line(c,[x(t[i-1]),y(rows[i-1][k])],[x(t[i]),y(v)],colors[k],2)));
+}
+const vectors = [d.force,d.couple];
+const peaks = vectors.map((_,j)=>d.loads.reduce((m,r)=>Math.max(m,r[j]),0) || 1);
+function draw() {
+  const i = Number(slider.value), hub = d.hub[i], a = Number(get("yaw").value)*Math.PI/180;
+  const [c,w,h] = surface(get("pose"));
+  const links = d.body[i], extent = d.radius;
+  const scale = .45*Math.min(w,h)/extent;
+  function project(point) {
+    const [x,y,z] = point.map((v,k)=>(v-hub[k])*scale);
+    return [w/2+x*Math.cos(a)-y*Math.sin(a),h/2-.94*z+.341*(x*Math.sin(a)+y*Math.cos(a))];
+  }
+  const origin = project(hub);
+  links.forEach(([p,q])=>line(c,project(p),project(q),"#7c9399",6));
+  line(c,origin,project(d.head[i]),"#243e45",3);
+  vectors.forEach((series,j)=>{
+    if(!get("show").checked) return;
+    const tip = project(series[i].map((v,k)=>hub[k]+extent*.84*(v/peaks[j])));
+    const angle = Math.atan2(tip[1]-origin[1],tip[0]-origin[0]);
+    const size = Math.min(12,Math.hypot(tip[0]-origin[0],tip[1]-origin[1])*.45);
+    if(!size) return;
+    line(c,origin,tip,colors[j],4);
+    for(const b of [angle-.45,angle+.45]) line(c,tip,[tip[0]-size*Math.cos(b),tip[1]-size*Math.sin(b)],colors[j],4);
+  });
+  c.beginPath(); c.arc(...origin,5,0,2*Math.PI); c.fill();
+  get("force").textContent = "Force "+fmt(d.loads[i][0])+" N";
+  get("couple").textContent = "Couple "+fmt(d.loads[i][1])+" N·m";
+  get("time").textContent = fmt(t[i])+" ms";
+  charts.forEach((canvas,j)=>chart(canvas,j,i));
+}
+window.addEventListener("resize",draw);
+document.addEventListener("input",draw);
+draw();
+</script></html>

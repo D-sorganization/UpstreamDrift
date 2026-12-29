@@ -5,6 +5,8 @@
     python -m src.shared.python.reporting.swing_report handout \\
         --report REPORT.json --plot PLOT_ID [--plot PLOT_ID ...] --out NEW.pdf
     python -m src.shared.python.reporting.swing_report verify DIR
+    python -m src.shared.python.reporting.swing_report capture --manifest CAPTURE.json \
+        --net-wrench SAMPLES.json --out NEW.html
 
 Exit codes: 0 success, 1 contract/package violation, 2 usage or unreadable input.
 """
@@ -129,6 +131,23 @@ def _run_verify(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _run_capture(args: argparse.Namespace) -> int:
+    from .hub import hub_report
+    from .manifest import validate_manifest
+
+    report = hub_report(
+        validate_manifest(_read_json(args.manifest)), _read_json(args.net_wrench)
+    )
+    try:
+        template = Path(__file__).with_name("hub.html").read_text(encoding="utf-8")
+        html = template.replace("__DATA__", json.dumps(report, allow_nan=False))
+        with args.out.open("x", encoding="utf-8") as stream:
+            stream.write(html)
+    except OSError as exc:
+        raise InputError(f"cannot create capture report: {exc}") from exc
+    return EXIT_OK
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="swing_report", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -151,6 +170,11 @@ def _parser() -> argparse.ArgumentParser:
     verify = sub.add_parser("verify", help="verify and re-validate a package")
     verify.add_argument("package", type=Path)
     verify.set_defaults(run=_run_verify)
+    capture = sub.add_parser("capture", help="offline grip analysis for one capture")
+    capture.add_argument("--manifest", type=Path, required=True)
+    capture.add_argument("--net-wrench", type=Path, required=True)
+    capture.add_argument("--out", type=Path, required=True)
+    capture.set_defaults(run=_run_capture)
     return parser
 
 

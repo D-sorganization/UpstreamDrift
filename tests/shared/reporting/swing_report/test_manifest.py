@@ -154,3 +154,128 @@ def test_constructor_cannot_bypass_validation(capture: dict) -> None:
     capture["metrics"]["speed"]["provenance"] = "validated"
     with pytest.raises(SwingReportContractError):
         SwingReportManifest(**capture)
+
+
+@pytest.fixture
+def swing() -> dict:
+    """A circular head path, y force at x=0.5 m adds 1 N·m about +z."""
+    import math
+
+    angles = [i / 20 for i in range(61)]
+    head = [[math.cos(a), math.sin(a), 0] for a in angles]
+    return {
+        "frame": "world_Zup",
+        "times_s": [(680 + 4 * i) / 1000 for i in range(61)],
+        "grip_hub_m": [[0, 0, 0]] * 61,
+        "clubhead_m": head,
+        "clubhead_velocity_m_s": [[-12.5 * y, 12.5 * x, 0] for x, y, _ in head],
+        "clubhead_acceleration_m_s2": [
+            [-156.25 * x, -156.25 * y, 0] for x, y, _ in head
+        ],
+        "face_normal": [[0, 0, 1]] * 61,
+        "point_m": [[0.5, 0, 0]] * 61,
+        "force_n": [[0, 2, 0]] * 61,
+        "torque_nm": [[0, 0, 29.25 - i] for i in range(61)],
+        "segments_m": [[[[0, 0, 0], [0, 0, 1]]]] * 61,
+    }
+
+
+def test_hub_crossing(capture: dict, swing: dict) -> None:
+    from src.shared.python.reporting.swing_report.hub import hub_report
+
+    manifest = validate_manifest(capture)
+    result = hub_report(manifest, swing)
+    assert result == hub_report(manifest, swing)
+    assert result["reversal"] == pytest.approx(-119)
+    assert result["values"][1][2] == pytest.approx(0)
+    assert result["values"][3][2] == pytest.approx(0)
+    assert result["plots"][0][0] == pytest.approx([2, 0, 0])
+    assert result["plots"][2][0] == pytest.approx([0, 2, 0])
+    assert result["couple"][0] == pytest.approx([0, 0, 30.25])
+    assert result["loads"][0] == pytest.approx([2, 30.25])
+
+
+@pytest.mark.parametrize("case", ["gap", "flip", "touch", "outside", "exact"])
+def test_hub_reversal_limits(capture: dict, swing: dict, case: str) -> None:
+    from src.shared.python.reporting.swing_report.hub import hub_report
+
+    if case == "gap":
+        swing["clubhead_velocity_m_s"][30] = [0, 0, 0]
+    elif case == "flip":
+        swing["torque_nm"] = [[0, 0, 1]] * 61
+        swing["clubhead_acceleration_m_s2"][31] = [0, 1, 0]
+    elif case == "outside":
+        capture["events"]["Top"]["elapsed_ms"] = 810
+    else:
+        swing["torque_nm"][30][2] = -1
+        if case == "touch":
+            swing["torque_nm"][31:] = [[0, 0, 1]] * 30
+    result = hub_report(validate_manifest(capture), swing)
+    if case == "exact":
+        assert result["reversal"] == pytest.approx(-120)
+    else:
+        assert result["reversal"] is None
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("frame", "club"),
+        ("units", "lbf"),
+        ("times_s", [0, 1, 2]),
+        ("force_n", [[True, 2, 3]] * 61),
+        ("segments_m", []),
+        ("face_normal", [[float("inf"), 0, 1]] * 61),
+    ],
+)
+def test_invalid_hub(capture: dict, swing: dict, field: str, value: Any) -> None:
+    from src.shared.python.reporting.swing_report.hub import hub_report
+
+    with pytest.raises(ValueError):
+        hub_report(validate_manifest(capture), {**swing, field: value})
+
+
+def test_hub_cli(capture: dict, swing: dict, tmp_path: Any) -> None:
+    import json
+    from src.shared.python.reporting.swing_report.cli import main
+
+    names = [
+        tmp_path / name for name in ("manifest.json", "samples.json", "report.html")
+    ]
+    names[0].write_text(json.dumps(capture))
+    names[1].write_text(json.dumps(swing))
+    argv = [
+        "capture",
+        "--manifest",
+        str(names[0]),
+        "--net-wrench",
+        str(names[1]),
+        "--out",
+        str(names[2]),
+    ]
+    assert main(argv) == 0
+    html = names[2].read_text(encoding="utf-8")
+    assert "MacKenzie" in html and "NaN" not in html and "https:" not in html
+    assert main(argv) != 0
+
+
+def test_manifest_max_gap(capture: dict, swing: dict) -> None:
+    from src.shared.python.reporting.swing_report.hub import hub_report
+
+    capture["clock"]["dt_ms"] = 5
+    swing["times_s"][1] += 0.001
+    assert hub_report(validate_manifest(capture), swing)["reversal"] == pytest.approx(
+        -119
+    )
+    swing["times_s"][1] += 0.001
+    with pytest.raises(ValueError):
+        hub_report(validate_manifest(capture), swing)
+
+
+def test_zero_plateau_and_later_recrossing(capture: dict, swing: dict) -> None:
+    from src.shared.python.reporting.swing_report.hub import hub_report
+
+    swing["torque_nm"][26:30] = [[0, 0, -1]] * 2 + [[0, 0, -2]] * 2
+    result = hub_report(validate_manifest(capture), swing)
+    assert result["reversal"] == pytest.approx(-136)
+    assert result["values"][0] == pytest.approx(result["plots"][0][26])
