@@ -16,11 +16,30 @@ function offset(ms: number) {
   return (amount < 0 ? "−" : amount > 0 ? "+" : "") + Math.abs(amount) + " ms";
 }
 
-function Reading({ row, pin, limit, role }: { row?: Row; pin?: Row; limit: number; role: Role }) {
+function Reading({
+  row,
+  pin,
+  limit,
+  role,
+  sidecar,
+}: {
+  sidecar: boolean;
+  row?: Row;
+  pin?: Row;
+  limit: number;
+  role: Role;
+}) {
   const value = row?.value_deg;
   const pinned = pin?.value_deg;
   const position = (n: number) => 50 + (n / limit) * 50 + "%";
   const label = title(role) + (row ? " · " + row.side : "");
+  const color = sidecar
+    ? role === "lead"
+      ? " bg-teal-300"
+      : " bg-violet-300"
+    : role === "lead"
+      ? " bg-cyan-300"
+      : " bg-orange-300";
   const shape =
     "absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 " +
     (role === "lead" ? "rounded-full" : "rounded-sm");
@@ -40,12 +59,7 @@ function Reading({ row, pin, limit, role }: { row?: Row; pin?: Row; limit: numbe
         {pinned != null && (
           <span className={shape + " border-2 border-white"} style={{ left: position(pinned) }} />
         )}
-        {value != null && (
-          <span
-            className={shape + (role === "lead" ? " bg-cyan-300" : " bg-orange-300")}
-            style={{ left: position(value) }}
-          />
-        )}
+        {value != null && <span className={shape + color} style={{ left: position(value) }} />}
       </div>
     </div>
   );
@@ -78,7 +92,100 @@ function Definition({ series, hands }: { series: WristSeries; hands: Role[] }) {
   );
 }
 
-function Snapshots({ groups }: { groups: WristSeries[] }) {
+function EventTrace({
+  series,
+  hands,
+  sidecar,
+}: {
+  series: WristSeries;
+  hands: Role[];
+  sidecar: boolean;
+}) {
+  const { events, limit, id } = series;
+  const first = events[0];
+  const last = events[events.length - 1];
+  const span = last.time_s - first.time_s;
+  if (!(span > 0) || !Number.isFinite(span)) return null;
+  const x = (time: number) => 38 + 288 * ((time - first.time_s) / span);
+  const y = (angle: number) => 55 - 44 * (angle / limit);
+  const colors = sidecar
+    ? { lead: "#5eead4", trail: "#c4b5fd" }
+    : { lead: "#67e8f9", trail: "#fdba74" };
+  return (
+    <div className="mx-auto max-w-xl rounded-lg bg-white/[.03] p-2">
+      <div className="flex flex-wrap justify-between gap-2 text-white/80">
+        <span>Event angles (°)</span>
+        <div className="flex gap-4">
+          {hands.map((hand) => (
+            <span key={hand} className="flex items-center gap-1" style={{ color: colors[hand] }}>
+              <span className={"w-4 border-t-2 " + (hand === "trail" ? "border-dashed" : "")} />
+              {title(hand)}
+            </span>
+          ))}
+        </div>
+      </div>
+      <svg
+        viewBox="0 0 360 120"
+        role="img"
+        aria-label={title(id) + " by event"}
+        className="w-full fill-current text-sm text-white/80"
+      >
+        {[limit, 0, -limit].map((level) => (
+          <g key={level}>
+            <text x="33" y={y(level) + 3} textAnchor="end">
+              {level}
+            </text>
+            <line
+              x1="36"
+              x2="328"
+              y1={y(level)}
+              y2={y(level)}
+              stroke="white"
+              opacity={level === 0 ? 0.35 : 0.12}
+            />
+          </g>
+        ))}
+        {hands.map((hand) => (
+          <g key={hand} data-hand={hand} fill={colors[hand]}>
+            {events.map((event, i) => {
+              const value = event[hand]?.value_deg;
+              if (value == null) return null;
+              const previous = events[i - 1]?.[hand]?.value_deg;
+              return (
+                <g key={event.name}>
+                  {previous != null && (
+                    <line
+                      x1={x(events[i - 1].time_s)}
+                      y1={y(previous)}
+                      x2={x(event.time_s)}
+                      y2={y(value)}
+                      stroke={colors[hand]}
+                      strokeWidth="2"
+                      strokeDasharray={hand === "trail" ? "5 3" : undefined}
+                    />
+                  )}
+                  <circle cx={x(event.time_s)} cy={y(value)} r="3.3">
+                    <title>
+                      {title(event.name)} · {title(hand)} {formatFixed(value, 2)}°
+                    </title>
+                  </circle>
+                </g>
+              );
+            })}
+          </g>
+        ))}
+        <text x="36" y="115">
+          {title(first.name)}
+        </text>
+        <text x="328" y="115" textAnchor="end">
+          {title(last.name)}
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+function Snapshots({ groups, sidecar }: { groups: WristSeries[]; sidecar: boolean }) {
   const [term, select] = useState("");
   const [hand, show] = useState("both");
   const [anchor, pin] = useState("impact");
@@ -132,6 +239,7 @@ function Snapshots({ groups }: { groups: WristSeries[] }) {
         </label>
       </div>
       <Definition series={series} hands={hands} />
+      <EventTrace series={series} hands={hands} sidecar={sidecar} />
       <p>
         Solid marks show event readings. White outlines repeat the pin where available. Time is
         relative to the pin.
@@ -154,7 +262,14 @@ function Snapshots({ groups }: { groups: WristSeries[] }) {
             Frame {event.frame} · {formatFixed(event.time_s, 3)} s
           </p>
           {hands.map((role) => (
-            <Reading key={role} role={role} row={event[role]} pin={pinned[role]} limit={limit} />
+            <Reading
+              sidecar={sidecar}
+              key={role}
+              role={role}
+              row={event[role]}
+              pin={pinned[role]}
+              limit={limit}
+            />
           ))}
         </div>
       ))}
@@ -162,7 +277,13 @@ function Snapshots({ groups }: { groups: WristSeries[] }) {
   );
 }
 
-export function WristEventPlot({ document }: { document: Document }) {
+export function WristEventPlot({
+  document,
+  sidecar = false,
+}: {
+  document: Document;
+  sidecar?: boolean;
+}) {
   const groups = useMemo(() => wristEvents(document), [document]);
   if (!groups.length) return null;
   return (
@@ -170,7 +291,7 @@ export function WristEventPlot({ document }: { document: Document }) {
       <summary className="cursor-pointer py-3 text-sm font-semibold text-white">
         Wrist and Forearm Snapshots
       </summary>
-      <Snapshots groups={groups} />
+      <Snapshots sidecar={sidecar} groups={groups} />
     </details>
   );
 }

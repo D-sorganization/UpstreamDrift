@@ -169,6 +169,12 @@ three fields above.
   `grip_driven_shaft` prediction takes minutes: a request returns its `blocked`
   receipt while a prerequisite is open, and otherwise is refused with a message
   to use `ud-sim predict run`.
+- A `blocked` receipt is a succeeded run over MCP. The envelope carries
+  `prediction.status` and `prediction.blockers` outside `delivery`. It carries
+  them also when the receipt is delivered as an artifact. Read them to tell a
+  blocked prediction from a result. The copy holds at most 16 reasons of 512
+  characters; `prediction.blockers_truncated` says when it was shortened, and
+  the receipt always has them whole.
 - Invalid input is HTTP 422, or a failed run over MCP. A broken file on the
   server is HTTP 500, or a failed run, without any detail; see the server log.
 
@@ -475,6 +481,8 @@ render the result with `render_rung2_markdown` (`open_data/rung2_report.py`).
 - Supply the dataset manifest and a `stream_content_digest` for every swing.
 - Supply held-out features and held-out outcomes as functions. They are called
   only for a run that is allowed to read held-out data.
+- The run first checks the rules and the split, then runs the software self-check for
+  its pre-registration. If that fails, no feature or outcome is read.
 - Name an existing `run_directory`. Each reading of held-out outcomes is logged
   there in `open-data-reading-log.json` before the outcome function is called. A
   result whose log holds an earlier reading of another dataset manifest, exclusion

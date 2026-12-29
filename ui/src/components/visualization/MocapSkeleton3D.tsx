@@ -16,6 +16,7 @@ import { scene, type Edge, type Focus } from '@/components/markers/scene';
 import { appearance, DEFAULT_MARKERS, type Appearance } from './markerStyle';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, Grid, Line } from '@react-three/drei';
+import { MIN_DISTANCE, MAX_DISTANCE } from '@/components/viewers/camera/framing';
 import { useReplayOrbit } from '@/components/viewers/camera/viewpoint';
 
 /**
@@ -189,8 +190,8 @@ export function MocapSkeleton3D({
           enableDamping
           dampingFactor={0.05}
           target={fit?.center ?? [0, 0, 0]}
-          minDistance={0.5 * r}
-          maxDistance={10 * r}
+          minDistance={MIN_DISTANCE * r}
+          maxDistance={MAX_DISTANCE * r}
         />
 
         {gridVisible && (
