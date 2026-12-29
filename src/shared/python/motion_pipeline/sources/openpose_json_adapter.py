@@ -44,6 +44,7 @@ class OpenPoseJSONAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Identify OpenPose JSON by name or payload structure."""
         p = Path(path)
         if p.suffix.lower() != ".json":
             return False
@@ -70,6 +71,7 @@ class OpenPoseJSONAdapter(MocapSourceAdapter):
         raise ValueError("OpenPose JSON must be an object or list of objects")
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Report the schema, units, frame rate and count of single or concatenated frames."""
         p = Path(path)
         data = json.loads(p.read_text(encoding="utf-8"))
         frames = self._frames_from_payload(data)
@@ -87,6 +89,7 @@ class OpenPoseJSONAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> KeypointSequence:
+        """Load the selected person in each frame and validate raw point values."""
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(f"OpenPose JSON not found: {p}")

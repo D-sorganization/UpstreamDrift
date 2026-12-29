@@ -61,6 +61,7 @@ class HRNetJSONAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Identify HRNet JSON by name or payload structure."""
         p = Path(path)
         if p.suffix.lower() != ".json":
             return False
@@ -92,6 +93,7 @@ class HRNetJSONAdapter(MocapSourceAdapter):
         raise ValueError("HRNet JSON must be a list or {'frames': [...]} object")
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Report the schema, units, frame rate and count of normalized frames."""
         p = Path(path)
         data = json.loads(p.read_text(encoding="utf-8"))
         frames = self._normalise(data)
@@ -108,6 +110,7 @@ class HRNetJSONAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> KeypointSequence:
+        """Load nested or flat keypoint triplets and validate raw point values."""
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(f"HRNet JSON not found: {p}")

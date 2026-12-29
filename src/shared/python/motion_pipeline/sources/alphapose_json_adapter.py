@@ -54,6 +54,7 @@ class AlphaPoseJSONAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Identify AlphaPose JSON by name or payload structure."""
         p = Path(path)
         if p.suffix.lower() != ".json":
             return False
@@ -75,6 +76,7 @@ class AlphaPoseJSONAdapter(MocapSourceAdapter):
         )
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Report the schema, units, frame rate and count of distinct image IDs."""
         p = Path(path)
         data = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(data, list):
@@ -93,6 +95,7 @@ class AlphaPoseJSONAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> KeypointSequence:
+        """Load the highest scoring detection per image and validate raw point values."""
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(f"AlphaPose JSON not found: {p}")

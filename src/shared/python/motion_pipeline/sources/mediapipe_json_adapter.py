@@ -7,8 +7,7 @@ Matches the dump format produced by ``mediapipe_estimator.py``::
         "fps": 30.0,
         "frames": [
             {"frame_index": 0, "timestamp": 0.0,
-             "landmarks": [{"x": .., "y": .., "z": .., "visibility": ..}, ...]},
-            ...
+             "landmarks": [{"x": 0.1, "y": 0.2, "z": 0.0, "visibility": 0.9}]}
         ]
     }
 """
@@ -69,6 +68,7 @@ class MediaPipeJSONAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Identify MediaPipe JSON by name or payload structure."""
         p = Path(path)
         if p.suffix.lower() != ".json":
             return False
@@ -85,6 +85,7 @@ class MediaPipeJSONAdapter(MocapSourceAdapter):
         )
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Report the schema, units, frame rate and count of landmark frames."""
         p = Path(path)
         data = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
@@ -104,6 +105,7 @@ class MediaPipeJSONAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> KeypointSequence:
+        """Load named or positional landmarks and validate raw point values."""
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(f"MediaPipe JSON not found: {p}")
