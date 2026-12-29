@@ -239,7 +239,7 @@ def test_malformed_playback_is_refused(doc: dict[str, Any], lines: Any) -> None:
         read_report(doc)
 
 
-def test_playback_needs_the_clock_of_the_curves(doc: dict[str, Any]) -> None:
+def test_playback_needs_one_frame_per_clock_entry(doc: dict[str, Any]) -> None:
     doc["playback"]["elapsed_ms"] = doc["playback"]["elapsed_ms"][:-1]
     with pytest.raises(ValueError, match="playback"):
         read_report(doc)

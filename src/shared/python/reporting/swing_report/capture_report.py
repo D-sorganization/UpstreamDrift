@@ -127,7 +127,7 @@ def capture_report(capture: SwingCapture, *, label: str) -> Document:
     return read_report(document).document
 
 
-def _object(value: Any, keys: set[str], where: str) -> Document:
+def object_with(value: Any, keys: set[str], where: str) -> Document:
     """Return ``value`` if it is an object with exactly these keys."""
     if type(value) is not dict:
         raise ValueError(f"{where} must be a JSON object")
@@ -137,7 +137,8 @@ def _object(value: Any, keys: set[str], where: str) -> Document:
     return value
 
 
-def _text(value: Any, where: str) -> str:
+def text(value: Any, where: str) -> str:
+    """Return ``value`` if it is non-empty text."""
     if type(value) is not str or not value.strip():
         raise ValueError(f"{where} must be non-empty text")
     return value
@@ -161,7 +162,7 @@ def _clock(value: Any, where: str) -> Array:
 
 
 def _check_playback(value: Any) -> None:
-    doc = _object(value, {"elapsed_ms", "lines"}, "playback")
+    doc = object_with(value, {"elapsed_ms", "lines"}, "playback")
     count = len(_clock(doc["elapsed_ms"], "playback"))
     if type(doc["lines"]) is not dict or not doc["lines"]:
         raise ValueError("playback/lines must be a JSON object with a line to draw")
@@ -179,28 +180,28 @@ def _check_playback(value: Any) -> None:
 
 
 def _read_curves(value: Any) -> CurveSet:
-    doc = _object(value, {"elapsed_ms", "series"}, "curves")
+    doc = object_with(value, {"elapsed_ms", "series"}, "curves")
     clock = _clock(doc["elapsed_ms"], "curves")
     if type(doc["series"]) is not dict:
         raise ValueError("curves/series must be a JSON object")
     series = {}
     for name, item in doc["series"].items():
         where = f"curves/series/{name}"
-        curve = _object(item, {"units", "values", "limits"}, where)
+        curve = object_with(item, {"units", "values", "limits"}, where)
         values = _numbers(curve["values"], where, len(clock))
         limits = _numbers(curve["limits"], where, len(clock))
         if (limits < 0).any() or (np.isnan(values) != np.isnan(limits)).any():
             raise ValueError(f"{where} needs one non-negative limit for each value")
-        series[name] = _text(curve["units"], f"{where}/units"), values, limits
+        series[name] = text(curve["units"], f"{where}/units"), values, limits
     return CurveSet(elapsed_ms=clock, series=series)
 
 
 def _read_order(value: Any) -> Document:
-    doc = _object(value, {"check", "order"}, "sequence_order")
+    doc = object_with(value, {"check", "order"}, "sequence_order")
     if doc["check"] not in ORDER_CHECKS:
         raise ValueError(f"sequence_order/check must be one of {ORDER_CHECKS}")
     conventions = {convention.value for convention in ORDER_CONVENTIONS}
-    orders = _object(doc["order"], conventions, "sequence_order/order")
+    orders = object_with(doc["order"], conventions, "sequence_order/order")
     if any(type(names) is not list for names in orders.values()):
         raise ValueError("sequence_order/order must list segment names")
     segments = sorted(next(iter(orders.values())), key=str)
@@ -224,14 +225,14 @@ def _read_swing(value: Document) -> SwingReading:
         "playback",
     }
     # Reports saved before playback existed have no such field.
-    doc = _object({"playback": None} | value, keys, "swing report")
+    doc = object_with({"playback": None} | value, keys, "swing report")
     if doc["playback"] is not None:
         _check_playback(doc["playback"])
     manifest = validate_manifest(doc["manifest"])
     offset, frame = (manifest.clock[k] for k in ("impact_offset_ms", "dt_ms"))
     return SwingReading(
         kind="swing",
-        label=_text(doc["label"], "label"),
+        label=text(doc["label"], "label"),
         events={
             name: EventTime(event["elapsed_ms"] + offset, frame)
             for name, event in manifest.events.items()
@@ -255,7 +256,7 @@ def _read_swing(value: Document) -> SwingReading:
 
 def _read_averaged(value: Document) -> SwingReading:
     keys = {"kind", "schema_version", "label", "sample_count", "events", "metrics"}
-    doc = _object(value, keys, "averaged reference")
+    doc = object_with(value, keys, "averaged reference")
     if type(doc["sample_count"]) is not int or doc["sample_count"] < 2:
         raise ValueError("sample_count must be a whole number of two or more swings")
     if type(doc["events"]) is not dict:
@@ -263,7 +264,7 @@ def _read_averaged(value: Document) -> SwingReading:
     events = {}
     for name, item in doc["events"].items():
         where = f"events/{name}"
-        event = _object(item, {"from_impact_ms", "limit_ms"}, where)
+        event = object_with(item, {"from_impact_ms", "limit_ms"}, where)
         events[name] = EventTime(
             finite_scalar(event["from_impact_ms"], where),
             finite_scalar(event["limit_ms"], where),
@@ -280,7 +281,7 @@ def _read_averaged(value: Document) -> SwingReading:
             )
     return SwingReading(
         kind="averaged",
-        label=_text(doc["label"], "label"),
+        label=text(doc["label"], "label"),
         events=events,
         metrics=doc["metrics"],
         document=doc,
