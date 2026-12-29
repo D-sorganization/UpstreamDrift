@@ -272,6 +272,10 @@ def test_manifest_max_gap(capture: dict, swing: dict) -> None:
     assert hub_report(validate_manifest(capture), swing)["reversal"] == pytest.approx(
         -119
     )
+    # The zero lies one quarter of the way from 801 to 804 ms, Impact at 920 ms.
+    swing["times_s"][30] += 0.001
+    result = hub_report(validate_manifest(capture), swing)
+    assert result["reversal"] == pytest.approx(-118.25)
     swing["times_s"][1] += 0.001
     with pytest.raises(ValueError):
         hub_report(validate_manifest(capture), swing)
