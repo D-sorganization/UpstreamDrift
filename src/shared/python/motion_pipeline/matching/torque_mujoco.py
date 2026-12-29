@@ -241,8 +241,8 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
                     data.qpos[:] = q_row  # type: ignore[attr-defined]
                     data.qvel[:] = v_row  # type: ignore[attr-defined]
                     data.qacc[:] = a_row  # type: ignore[attr-defined]
-                    mujoco.mj_inverse(model, data)  # type: ignore
-                    return np.asarray(data.qfrc_inverse.copy(), dtype=np.float64)  # type: ignore
+                    mujoco.mj_inverse(model, data)  # type: ignore[arg-type]
+                    return np.asarray(data.qfrc_inverse.copy(), dtype=np.float64)  # type: ignore[attr-defined]
             except Exception as exc:  # noqa: BLE001
                 logger.debug("MuJoCo per-frame inverse step failed: %s", exc)
 
