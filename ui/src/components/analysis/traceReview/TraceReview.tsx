@@ -1,19 +1,26 @@
+import { AreaPanel } from './AreaPanel';
+
 /** Two local GolfMetrics exports, aligned at a coach-selected recorded event. */
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { PathReview } from './paths/PathReview';
 import { Select } from '@/components/ui/Select';
 import { ExamplePair } from './examples/ExamplePair';
+import { PersonalRange } from './personalRange/PersonalRange';
 import { ClipPicker } from './ClipPicker';
+import { fmt, suffix } from './traceDisplay';
+import { SustainedPanel } from './SustainedPanel';
 import { graph, selectTime } from './tracePlot';
 import { align, compatible, sample, stepTime, type Clip, type Point } from './traceSamples';
 
+import { EventGrid } from './EventGrid';
 import { EventBands } from './bands/EventBands';
+import { PhaseReview } from './phase/PhaseReview';
 const INK = ['#54dfd0', '#ffb36b'];
-const fmt = (n: number) => String(Number(n.toPrecision(5)));
-const suffix = (unit: string) => (unit === '1' ? '' : ` ${unit}`);
 const time = (n: number) => `${Number(n.toFixed(2))} ms`;
 const field = 'flex min-w-0 flex-1 flex-col gap-1';
+import { Coordination, type Comparison } from './coordination/Coordination';
+import { PAIRING } from './coordination/model';
 const title = (key: string) =>
   key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 
@@ -23,22 +30,31 @@ function reading(point: Point | null, unit: string) {
 }
 
 function Plot({
+  comparison,
   lines,
   label,
   unit,
   span,
+  event,
+  channel,
 }: {
+  comparison: Comparison;
   lines: Point[][];
   label: string;
   unit: string;
   span: number;
+  event: string;
+  channel: string;
 }) {
   const [cursor, setCursor] = useState(0);
   const view = useMemo(() => graph(lines, span), [lines, span]);
   if (!view) return <p role="status">No measured samples in this window.</p>;
   const { x, first, last, high, low, paths } = view;
-  const points = view.visible.map((line) => sample(line, cursor));
+  // Zoom clips the drawing. Readings still use the complete clocks, as in EventGrid.
+  const points = lines.map((line) => sample(line, cursor));
   const [a, b] = points.map((point) => point?.value);
+  const previous = stepTime(view.visible[0], cursor, -1);
+  const next = stepTime(view.visible[0], cursor, 1);
   const delta = a == null || b == null ? null : b - a;
   return (
     <div className="rounded-lg bg-[#101c2b] p-4 text-white tabular-nums">
@@ -103,6 +119,7 @@ function Plot({
           {points.map(
             (point, i) =>
               point &&
+              view.inWindow(point) &&
               point.value !== null && (
                 <span
                   key={i}
@@ -135,7 +152,7 @@ function Plot({
           onKeyDown={(e) => {
             if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
             e.preventDefault();
-            setCursor(stepTime(view.visible[0], cursor, e.key === 'ArrowLeft' ? -1 : 1));
+            setCursor(e.key === 'ArrowLeft' ? previous : next);
           }}
           onChange={(e) => setCursor(Number(e.target.value))}
         />
@@ -145,7 +162,11 @@ function Plot({
           <div key={i}>
             <div style={{ color: INK[i] }}>{i ? 'B · Dashed' : 'A · Solid'}</div>
             <strong>{reading(point, unit)}</strong>
-            {point && <div className="text-xs">{time(point.ms)}</div>}
+            {point && (
+              <div className="text-xs">
+                {time(point.ms)}{!view.inWindow(point) && ' · Outside window'}
+              </div>
+            )}
           </div>
         ))}
         <div>
@@ -160,19 +181,35 @@ function Plot({
           To Event
         </Button>
       </div>
+      <Coordination {...comparison} colors={INK} span={span} cursor={cursor} seek={setCursor} />
       <p className="mt-3 text-xs">
         Drag to inspect. Left and right arrows step along A. Values use the nearest recorded samples.
         Check both time offsets before interpreting a difference.
       </p>
+      <EventGrid
+        lines={lines}
+        cursor={cursor}
+        colors={INK}
+        previous={previous}
+        next={next}
+        seek={setCursor}
+        label={label}
+        unit={unit}
+        event={event}
+        channel={channel}
+      />
     </div>
   );
 }
+
+import { EventSheet } from './eventSheet/EventSheet';
 
 function Compare({ a, b }: { a: Clip; b: Clip }) {
   const { channels, events } = useMemo(() => compatible(a, b), [a, b]);
   const [event, setEvent] = useState(events.includes('impact') ? 'impact' : events[0]);
   const [channel, setChannel] = useState(channels[0]);
   const [span, setSpan] = useState(500);
+  const [pairing, setPairing] = useState(PAIRING);
   const lines = useMemo(
     () => (event && channel ? align(a, b, event, channel) : null),
     [a, b, event, channel],
@@ -224,22 +261,38 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
       <p>
         {definition} · {frame}
       </p>
+      <PhaseReview a={a} b={b} channel={channel} events={events} colors={INK} title={title} />
       <Plot
         key={JSON.stringify([event, channel, String(span)])}
+        comparison={{ a, b, event, channel, channels, pairing, setPairing }}
         lines={lines}
         label={label}
         unit={unit}
+        event={event}
+        channel={channel}
         span={span}
       />
+      <SustainedPanel lines={lines} span={span} label={label} unit={unit} colors={INK} />
       <p className="text-xs">
         A · {a.source} ({a.calibration})<br />B · {b.source} ({b.calibration})
       </p>
+      <EventSheet a={a} b={b} anchor={event} channel={channel} events={events} />
       <p className="text-xs">
         {a.world} · {a.convention}. Verify calibration, handedness, club and event definitions.
       </p>
+      <AreaPanel
+        lines={lines}
+        span={span}
+        colors={INK}
+        label={label}
+        unit={unit}
+        event={title(event)}
+      />
     </>
   );
 }
+
+import { ReferenceGroup } from './referenceGroup/ReferenceGroup';
 
 export function TraceReview() {
   const [a, setA] = useState<Clip | null>(null);
@@ -250,7 +303,7 @@ export function TraceReview() {
     <details className="rounded-lg border border-token-border p-3 text-sm wrap-anywhere">
       <summary className="cursor-pointer font-semibold">Compare Two Swings</summary>
       <div className="mt-3 space-y-3">
-        <p>Choose two GolfMetrics JSON exports with event indices. Both files stay on this device.</p>
+        <p>Choose a player GolfMetrics JSON for a personal range. Add a reference to compare two swings. Both files stay on this device.</p>
         <ExamplePair key={'examples-' + version} a={a} b={b} empty={revision === 0}
           load={(driver, iron) => {
             setA(driver);
@@ -273,7 +326,9 @@ export function TraceReview() {
             }}
           />
         </div>
+        {b && <PersonalRange clip={b} />}
         {a && b && <Compare key={revision} a={a} b={b} />}
+        {b && <ReferenceGroup player={b} />}
         <Button
           variant="secondary"
           onClick={() => {

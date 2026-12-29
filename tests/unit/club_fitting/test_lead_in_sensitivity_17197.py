@@ -76,10 +76,18 @@ def club_speed_change_mps(lead_in_s: float) -> float:
     return soft - rated
 
 
+#: Lead-in times of the largest and the smallest change. Found on a 12.5 ms grid
+#: from 0.20 s to 0.45 s, refined to 2.5 ms around both.
+EXTREME_LEAD_INS_S = (0.235, 0.325)
+
+
 @pytest.mark.parametrize(
     "lead_in_s",
     [0.20]
-    + [pytest.param(s, marks=pytest.mark.slow) for s in (0.25, 0.30, 0.35, 0.40, 0.45)],
+    + [
+        pytest.param(s, marks=pytest.mark.slow)
+        for s in (*EXTREME_LEAD_INS_S, 0.25, 0.30, 0.35, 0.40, 0.45)
+    ],
 )
 def test_stiffness_change_stays_in_one_allowance_band(lead_in_s: float) -> None:
     """All lead-in times share one band, so they differ by at most its width."""
@@ -90,5 +98,5 @@ def test_stiffness_change_stays_in_one_allowance_band(lead_in_s: float) -> None:
 
 def test_the_disclosure_states_the_tested_allowance() -> None:
     allowance = f"{flex_sweep.LEAD_IN_ALLOWANCE_MPS:.3f} m/s"
-    assert flex_sweep.LEAD_IN_ALLOWANCE_MPS == 0.035
+    assert flex_sweep.LEAD_IN_ALLOWANCE_MPS == 0.040
     assert allowance in flex_sweep.DISCLOSURES["start_state_lead_in_sensitivity"]

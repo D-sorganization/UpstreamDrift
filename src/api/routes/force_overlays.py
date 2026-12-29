@@ -35,7 +35,7 @@ router = APIRouter()
 def _get_sim_time(engine_manager: Any) -> float:
     """Get current simulation time from active engine if available."""
     try:
-        active = engine_manager.get_active_engine()
+        active = engine_manager.get_active_physics_engine()
         if active is None:
             return 0.0
         if hasattr(active, "get_state"):
@@ -72,7 +72,7 @@ def _build_overlay_response(
         )
 
     try:
-        engine = engine_manager.get_active_engine()
+        engine = engine_manager.get_active_physics_engine()
     except (AttributeError, RuntimeError):
         engine = None
 
