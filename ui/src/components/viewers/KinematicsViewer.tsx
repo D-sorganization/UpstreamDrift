@@ -5,6 +5,8 @@
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { MarkerLinks } from "./markerLinks/MarkerLinks";
+import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
 import { MarkerStyling } from "./MarkerStyling";
 import { appearance, DEFAULT_MARKERS, type Appearance } from "../visualization/markerStyle";
 import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
@@ -13,6 +15,7 @@ import { useFrameReview } from "./useFrameReview";
 import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
 import { PathPlane } from "./pathPlane/Panel";
 import { DIRECTIONS, scenePoints } from "./playback";
+import { PositionSheet } from "./positionSheet/PositionSheet";
 import { Button } from "../ui/Button";
 import { EventComparison } from "./eventComparison/EventComparison";
 import { Select } from "../ui/Select";
@@ -63,8 +66,9 @@ type LessonView = View & {
   onToggleGrid: () => void;
 };
 
-function Scene({ data, frame, position, start, end, arcs, look, focus, loopStart, onToggleGrid }: LessonView & {
+function Scene({ data, frame, position, links, start, end, arcs, look, focus, loopStart, onToggleGrid }: LessonView & {
   position: number;
+  links: KinematicsDocument["joints"];
   start: number;
   end: number;
   arcs: boolean;
@@ -74,7 +78,7 @@ function Scene({ data, frame, position, start, end, arcs, look, focus, loopStart
   const estimate = sample?.(position);
   const points = estimate?.points ?? scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
-  const joints = data.joints.map((joint, index) => ({
+  const joints = links.map((joint, index) => ({
     ...joint,
     position: place(points[index]),
     confidence: 1,
@@ -345,12 +349,13 @@ function Motion({ data }: { data: KinematicsDocument }) {
   if (pose.data !== data) setPose({ data, settings: DEFAULT_POSE });
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
+  const editor = useMarkerLinks(data.joints);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
   const [saved, save] = useState({ data, style: DEFAULT_MARKERS, open: false });
   if (saved.data !== data) save({ data, style: DEFAULT_MARKERS, open: false });
   const style = saved.data === data ? saved.style : DEFAULT_MARKERS;
-  const look = useMemo(() => appearance(data.joints, style), [data, style]);
+  const look = useMemo(() => appearance(editor.joints, style), [editor.joints, style]);
   // Preferences survive edits/panel switches; a replaced recording clears them (#17754).
   const [lesson, setLesson] = useState(() => ({ data, focus: focusFor(data) }));
   if (lesson.data !== data) setLesson({ data, focus: focusFor(data) });
@@ -378,7 +383,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       change={(settings) => setPose({ data, settings })}
       seek={(index) => setView({ data, frame: index })}
     >
-      <Scene {...view} start={start} end={end} />
+      <Scene {...view} links={editor.joints} start={start} end={end} />
     </PosePane>,
     <Joints key={1} {...view} />,
   ];
@@ -422,9 +427,11 @@ function Motion({ data }: { data: KinematicsDocument }) {
         show={(open) => save({ ...saved, open })}
         update={(next) => save({ ...saved, style: next })}
       />
+      {data.joints.length > 1 && <MarkerLinks editor={editor} />}
       {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
       <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
       {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
+      <PositionSheet data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
     </section>
   );
 }

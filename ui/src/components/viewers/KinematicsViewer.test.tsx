@@ -389,6 +389,63 @@ it("retains marker styling across seeks and resets it for a replacement recordin
   expect(screen.getByLabelText("Focus Marker")).toHaveValue("");
 });
 
+it("updates focused marker neighbors when visual links are edited", async () => {
+  await show();
+  press("Marker Styling");
+  const select = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  select("Focus Marker", "Head");
+  expect(screen.getByText("Connected to Hip")).toBeVisible();
+  press("Marker Links");
+  select("From Marker", "Head");
+  select("Connect To", "");
+  expect(screen.getByText("No direct links")).toBeVisible();
+  press("Undo Link Edit");
+  expect(screen.getByText("Connected to Hip")).toBeVisible();
+});
+
+it("edits visual links only and keeps the active review interval", async () => {
+  const { rerender } = await show();
+  slide(2);
+  press("Set Start");
+  press("Marker Links");
+  const select = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  select("Connect To", "Head");
+  expect(screen.getByRole("alert")).toHaveTextContent(/cycle/);
+  expectFrame(2);
+  select("From Marker", "Head");
+  select("Connect To", "");
+  expect(drawn.mock.lastCall?.[0][1].parent).toBeNull();
+  expect(screen.getByText("0 links")).toBeVisible();
+  expect(HEAD.parent).toBe("Hip");
+  press("Undo Link Edit");
+  expectFrame(2);
+  expect(slider()).toHaveAttribute("min", "1");
+  select("Connect To", "");
+  press("Restore Original Links");
+  expectFrame(2);
+  select("Connect To", "");
+  rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  expectFrame(1);
+  expect(screen.getByRole("button", { name: "Marker Links" })).toHaveAttribute("aria-expanded", "false");
+});
+
+it("ignores a late template read after the recording changes", async () => {
+  const { rerender } = await show();
+  press("Marker Links");
+  let finish!: (value: string) => void;
+  const pending = new Promise<string>((resolve) => { finish = resolve; });
+  const file = { size: 120, text: () => pending };
+  fireEvent.change(screen.getByLabelText("Load Link Template"), { target: { files: [file] } });
+  rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  await act(async () => {
+    finish(JSON.stringify({ schema_version: "marker-links/1", joints: [HIP, { ...HEAD, parent: null }] }));
+    await pending;
+  });
+  expectFrame(1);
+});
+
 it("links plane inspection to the existing playback range and pauses on seek", () => {
   matchMedia();
   const points = [[1,1,0.1],[1,-1,-0.1],[-1,-1,0.1],[-1,1,-0.1]];
@@ -486,7 +543,6 @@ it("keeps reduced motion on manual steps", async () => {
   press("Next Frame");
   expectFrame(2, 500);
 });
-
 const arm = {
   ...CLIP,
   joints: [HIP, HEAD, { name: "Tip", parent: null }],

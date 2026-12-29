@@ -13,8 +13,8 @@ argument rather than a hand-kept table, and every claim is checked for:
 * defaults that pass the request's validation, per field and as one body;
 * help text whose bounds the request really enforces.
 
-Failures name the contract and stop at the first mismatch. A contract built by hand, or
-from a model its own module defines, claims no route here; #17523 lists those follow-ups.
+The study runner flattens its nested request explicitly. Registered tools without
+a runner are exercised through their HTTP validation route in test_registered_route_parity.
 """
 
 from __future__ import annotations
@@ -37,6 +37,8 @@ from fastapi.routing import APIRoute  # noqa: E402
 from jsonschema import Draft202012Validator  # noqa: E402
 from pydantic import BaseModel, TypeAdapter, ValidationError, model_validator  # noqa: E402
 
+from src.api.routes import cross_engine_tool_contract as study  # noqa: E402
+from src.api.routes.cross_engine import CrossEngineStudyRequest  # noqa: E402
 from src.shared.python.tool_contract import ToolContract  # noqa: E402
 from tests.unit.tool_contract.test_contract_route_parity import (  # noqa: E402
     _builders,
@@ -98,7 +100,10 @@ def _source_model(module: Any) -> type[BaseModel] | None:
 
 def _claims() -> dict[str, tuple[ToolContract, type[BaseModel]]]:
     """Return every contract that claims an API route, keyed by tool id."""
-    found: dict[str, tuple[ToolContract, type[BaseModel]]] = {}
+    # The flat study form uses study_request(), not build_strict_input_schema().
+    found: dict[str, tuple[ToolContract, type[BaseModel]]] = {
+        study.TOOL_ID: (study.perturbation_contract(), CrossEngineStudyRequest)
+    }
     for module_name in _contract_modules():
         module = importlib.import_module(module_name)
         builders = _builders(module)
@@ -171,7 +176,14 @@ def _views(tool_id: str) -> tuple[dict, frozenset, dict, frozenset]:
     """Return the contract's then the request's properties and required names."""
     contract, model = _claim(tool_id)
     given, want = contract.input_schema, TypeAdapter(model).json_schema()
-    return _properties(given), _required(given), _properties(want), _required(want)
+    fields, required = _properties(want), _required(want)
+    if model is CrossEngineStudyRequest:
+        config = fields.pop("config")
+        nested = _properties(config)
+        assert fields.keys().isdisjoint(nested), f"{tool_id}: ambiguous config field"
+        fields.update(nested)
+        required = (required - {"config"}) | _required(config)
+    return _properties(given), _required(given), fields, required
 
 
 def _field_faults(
@@ -541,7 +553,13 @@ def test_claim_bounds_are_not_looser_than_the_request(tool_id: str) -> None:
 def test_claim_defaults_pass_request_validation(tool_id: str) -> None:
     contract, model = _claim(tool_id)
     _, _, _, mreq = _views(tool_id)
-    faults = _default_faults(model, _properties(contract.input_schema), mreq)
+    props = _properties(contract.input_schema)
+    if model is CrossEngineStudyRequest:
+        defaults = {n: p["default"] for n, p in props.items() if "default" in p}
+        body = study.study_request(defaults)
+        assert model.model_validate(body).model_dump() == body, tool_id
+        return
+    faults = _default_faults(model, props, mreq)
     assert faults == [], f"{contract.tool_id}: {faults[0]}"
 
 
