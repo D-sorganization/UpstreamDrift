@@ -78,14 +78,13 @@ def test_build_and_audit_offline_shell_csp_network_and_sinks() -> None:
     bad_csp = ("", "<html></html>", _shell("", "default-src *"), _shell("", rel))
     _rejects(mod.CspViolationError, audit, bad_csp)
     sinks = (
-        "el.innerHTML=x;\nel.outerHTML=x;\nel.insertAdjacentHTML('beforeend',x);\n"
-        "document.write(x);\neval(x);\nnew Function('return 1')();"
+        "<script>el.innerHTML=x;</script>\n<script>el.outerHTML=x;</script>\n"
+        "<script>el.insertAdjacentHTML('beforeend',x);</script>\n"
+        "<script>document.write(x);</script>\n<script>eval(x);</script>\n"
+        "<script>new Function('return 1')();</script>\n"
+        '<button onclick="alert(1)">x</button>'
     ).splitlines()
-    _rejects(
-        mod.XssPayloadError, lambda s: audit(_shell(f"<script>{s}</script>")), sinks
-    )
-    with pytest.raises(mod.XssPayloadError):
-        audit(_shell('<button onclick="alert(1)">x</button>'))
+    _rejects(mod.XssPayloadError, lambda s: audit(_shell(s)), sinks)
 
 
 def test_playback_js_loop_allocations_and_edge_cases() -> None:
