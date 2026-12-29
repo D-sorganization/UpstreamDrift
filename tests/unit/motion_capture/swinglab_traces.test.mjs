@@ -107,6 +107,10 @@ test('preconditions fail with a reason', () => {
   const parsed = capture(5);
   assert.throws(() => traces.buildTrack(parsed, 'Nope'), /lacks X, Y, Z/);
   assert.throws(() => traces.buildTrack(capture(5, [], { units: 'furlongs' }), 'Club'), /units/);
+  assert.throws(() => traces.buildTrack({ ...parsed, unitScaleMeters: 0 }, 'Club'), /units/);
+  for (const radius of [-1, NaN, Infinity, true, false, null, '', '12', undefined]) {
+    assert.throws(() => traces.pickSample([], () => null, { x: 0, y: 0, radius, from: 0, to: 0 }), RangeError, String(radius));
+  }
   assert.throws(() => traces.railColumns(new Uint8Array(4), 0), RangeError);
   assert.throws(() => traces.worstStatus([]), RangeError);
   const track = traces.buildTrack(parsed, 'Club');
@@ -119,6 +123,7 @@ test('the scene gets one THREE.Line per measured run, clipped to playback', () =
   const view = createTraceView(THREE, track, 0xffb454);
   assert.deepEqual(view.object.children.map((child) => child.type), ['Line', 'Points', 'Line', 'Line']);
   assert.equal(new Set(view.object.children.map((c) => c.geometry.attributes.position)).size, 1, 'one shared buffer');
+  assert.deepEqual(view.object.children.map((c) => c.geometry.drawRange.count), [5, 1, 4, 7], 'no gap is bridged before the first show()');
   view.show(2, 9);
   const drawn = view.object.children.filter((c) => c.visible).map((c) => c.geometry.drawRange);
   assert.deepEqual(drawn, [{ start: 2, count: 3 }, { start: 6, count: 1 }, { start: 8, count: 2 }]);
