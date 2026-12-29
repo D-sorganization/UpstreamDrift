@@ -22,6 +22,7 @@ from __future__ import annotations
 import ast
 import importlib
 import inspect
+import json
 import re
 from collections.abc import Mapping
 from enum import Enum
@@ -235,63 +236,93 @@ def _finite_choices(schema: Mapping | bool) -> list[Any] | None:
         return schema["enum"]
     if schema.get("type") == "null":
         return [None]
-    if "anyOf" not in schema:
-        return None
-    values = []
-    for branch in schema["anyOf"]:
-        choices = _finite_choices(branch)
-        if choices is None:
-            return None
-        values.extend(choices)
-    return values
+    for part in schema.get("allOf", []):
+        choices = _finite_choices(part)
+        if choices is not None:
+            return choices  # The complete validator filters this upper bound.
+    for key in ("anyOf", "oneOf"):
+        if key in schema:
+            values = []
+            for branch in schema[key]:
+                choices = _finite_choices(branch)
+                if choices is None:
+                    break
+                values.extend(choices)
+            else:
+                return values
+    return None
 
 
-def _array_items(schema: Mapping | bool) -> list[Mapping | bool]:
-    """Collect possible element schemas across array branches, ignoring null."""
-    if isinstance(schema, bool):
-        return [schema] if schema else []
-    if "const" in schema or "enum" in schema:
-        # A sibling constraint can exclude a whole literal from the choices.
-        accepts = Draft202012Validator(schema).is_valid
-        return [
-            {"const": item}
-            for value in _finite_choices(schema) or []
-            if isinstance(value, list) and accepts(value)
-            for item in value
-        ]
-    if "items" in schema:
-        return [schema["items"]]
-    if "anyOf" in schema:
-        return [item for branch in schema["anyOf"] for item in _array_items(branch)]
-    kind = schema.get("type")
-    if kind is None:
-        return [True] if _finite_choices(schema) is None else []
-    allows_array = "array" in kind if isinstance(kind, list) else kind == "array"
-    return [True] if allows_array else []
+def _positions(schema: Mapping, index: int) -> Mapping | bool:
+    prefix = schema.get("prefixItems", [])
+    return prefix[index] if index < len(prefix) else schema.get("items", True)
 
 
-def _choice_faults(name: str, offered: Mapping, required: Mapping) -> list[str]:
-    """Check finite choices with JSON equality, including array elements."""
-    if _finite_choices(required) is not None:
-        values = _finite_choices(offered)
-        if values is None:
-            return [f"{name}: missing the request's choice restriction"]
-        # Python set membership would accept True as 1 and False as 0.
+def _choice_faults(
+    name: str, offered: Mapping | bool, required: Mapping | bool
+) -> list[str]:
+    """Check a complete offered branch against a complete route alternative."""
+    try:
+        page, route = (json.dumps(s, sort_keys=True) for s in (offered, required))
+    except (ValueError, RecursionError):
+        return [f"{name}: cyclic or excessively deep schema"]
+    if page == route or required is True or offered is False:
+        return []
+    if not isinstance(offered, bool) and not isinstance(required, bool):
+        # Bounds and types are checked separately. Do not mistake nullable
+        # wrappers on otherwise unrestricted fields for a choice restriction.
+        if not re.search(
+            r'"(?:const|enum|not|contains|prefixItems|items|oneOf)":', route
+        ):
+            return []
+    values = _finite_choices(offered)
+    if values is not None:
         offers = Draft202012Validator(offered).is_valid
         accepts = Draft202012Validator(required).is_valid
-        for value in values:
-            if offers(value) and not accepts(value):
-                label = "null" if value is None else repr(value)
-                return [f"{name}: offers {label}, which the request refuses"]
-    required_items = _array_items(required)
-    if not required_items or True in required_items:
-        return []
-    offered_items = _array_items(offered)
-    if not offered_items:
-        return []
-    return _choice_faults(
-        f"{name}[]", {"anyOf": offered_items}, {"anyOf": required_items}
-    )
+        return [
+            f"{name}{'[]' if isinstance(value, list) else ''}: offers {value!r}, which the request refuses"
+            for value in values
+            if offers(value) and not accepts(value)
+        ]
+    if _finite_choices(required) is not None:
+        return [f"{name}: missing the request's choice restriction"]
+    given = {} if offered is True else offered
+    assert isinstance(given, Mapping) and isinstance(required, Mapping)
+    faults = []
+    for key in ("anyOf", "oneOf"):
+        if key in given:
+            return [
+                fault
+                for branch in given[key]
+                for fault in _choice_faults(name, branch, required)
+            ]
+        if key in required:
+            # Never merge items from different array alternatives. A mixed
+            # array must be accepted as a whole by a single route branch.
+            branches = [b for b in required[key] if b != {"type": "null"}]
+            failures = [_choice_faults(name, given, branch) for branch in branches]
+            if failures and all(failures):
+                faults.extend(failures[0])
+    for part in required.get("allOf", []):
+        faults.extend(_choice_faults(name, given, part))
+    if "not" in required and "not" not in given:
+        faults.append(f"{name}: missing the request's exclusion")
+    if "contains" in required:
+        if "contains" not in given:
+            faults.append(f"{name}[]: missing the request's contains constraint")
+        else:
+            faults.extend(
+                _choice_faults(f"{name}[]", given["contains"], required["contains"])
+            )
+    if "items" in required or "prefixItems" in required:
+        width = max(len(s.get("prefixItems", [])) for s in (given, required))
+        for index in range(min(width + 1, given.get("maxItems", width + 1))):
+            faults.extend(
+                _choice_faults(
+                    f"{name}[]", _positions(given, index), _positions(required, index)
+                )
+            )
+    return faults
 
 
 def _constraint_faults(name: str, cprop: Mapping, mprop: Mapping) -> list[str]:
@@ -301,6 +332,8 @@ def _constraint_faults(name: str, cprop: Mapping, mprop: Mapping) -> list[str]:
     ``maxItems`` inside that branch rather than on top.
     """
     faults = _choice_faults(name, cprop, mprop)
+    if faults and "cyclic or excessively deep" in faults[0]:
+        return faults
     cprop, mprop = _flatten(cprop), _flatten(mprop)
     faults += [
         f"{name}: its {side} bound {_bound(cprop, side)} is looser than the request's {bound}"
