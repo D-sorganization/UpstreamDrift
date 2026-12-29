@@ -49,6 +49,36 @@ _URL_ATTRS: Final[frozenset[str]] = frozenset(
 _PRE_CSP_ALLOWED_TAGS: Final[frozenset[str]] = frozenset(
     {"html", "head", "meta", "title"}
 )
+_DISALLOWED_TAGS: Final[frozenset[str]] = frozenset(
+    {
+        "base",
+        "iframe",
+        "math",
+        "noembed",
+        "noframes",
+        "noscript",
+        "plaintext",
+        "svg",
+        "template",
+        "xmp",
+    }
+)
+_SELF_CLOSING_DISALLOWED_TAGS: Final[frozenset[str]] = frozenset(
+    {"script", "style", "title"}
+)
+_ASCII_WS = r"[ \t\n\r\f]"
+_ASCII_WS_RE = re.compile(rf"{_ASCII_WS}+")
+_CANONICAL_PREFIX_RE = re.compile(
+    rf"\A{_ASCII_WS}*<!DOCTYPE{_ASCII_WS}+html>"
+    rf"{_ASCII_WS}*<html(?:{_ASCII_WS}+lang=(?:\"[A-Za-z0-9-]+\"|'[A-Za-z0-9-]+'))?>"
+    rf"{_ASCII_WS}*<head>"
+    rf"(?:{_ASCII_WS}*(?:<meta{_ASCII_WS}+charset=(?:\"utf-8\"|'utf-8')>"
+    rf"|<title>[^<]*</title>))*"
+    rf"{_ASCII_WS}*<meta{_ASCII_WS}+"
+    rf"http-equiv=(?:\"Content-Security-Policy\"|'Content-Security-Policy')"
+    rf"{_ASCII_WS}+content=(?:\"([^\"]*)\"|'([^']*)')>",
+    _IC,
+)
 _JS_NET_RE = re.compile(
     r"""(?:\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b"""
     r"""|\bnavigator\s*\.\s*sendBeacon\s*\("""
@@ -168,19 +198,44 @@ def _audit_css_text(css: str) -> None:
         raise CspViolationError("Disallowed external CSS url() in offline shell")
 
 
+def _validate_csp_content(raw_content: str) -> None:
+    if "&" in raw_content:
+        raise CspViolationError("HTML character references are disallowed in CSP")
+    dirs = [
+        _ASCII_WS_RE.sub(" ", stripped)
+        for part in raw_content.split(";")
+        if (stripped := part.strip(" \t\n\r\f"))
+    ]
+    if len(dirs) != len(_EXPECTED_CSP) or frozenset(dirs) != _EXPECTED_CSP:
+        raise CspViolationError("CSP mismatch with STRICT_OFFLINE_CSP")
+
+
+def _verify_canonical_csp_prefix(html: str) -> None:
+    match = _CANONICAL_PREFIX_RE.match(html)
+    if match is None:
+        raise CspViolationError(
+            "HTML shell must start with canonical doctype, <html>, <head>, "
+            "and literal CSP <meta> tag"
+        )
+    raw_content = match.group(1) if match.group(1) is not None else match.group(2)
+    _validate_csp_content(raw_content or "")
+
+
 def _audit_script_text(script_type: str, text: str) -> None:
-    if script_type == "application/json":
-        return
-    if script_type == "importmap":
-        if re.search(r"(?:https?:)?//", text, _IC):
-            raise CspViolationError("Disallowed remote URL in importmap")
-        return
     h_raw = hashlib.sha256(text.encode("utf-8")).hexdigest()
     h_strip = hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
     is_vendored = (
         h_raw in VENDORED_SCRIPT_SHA256_ALLOWLIST
         or h_strip in VENDORED_SCRIPT_SHA256_ALLOWLIST
     )
+    if not is_vendored and "<!--" in text:
+        raise XssPayloadError("HTML comment opener '<!--' disallowed in script")
+    if script_type == "application/json":
+        return
+    if script_type == "importmap":
+        if re.search(r"(?:https?:)?//", text, _IC):
+            raise CspViolationError("Disallowed remote URL in importmap")
+        return
     if not is_vendored and _JS_NET_RE.search(text):
         raise CspViolationError("Disallowed external network reference in script")
     if _JS_SINK_RE.search(text):
@@ -209,7 +264,7 @@ class _OfflineShellParser(HTMLParser):
         t = tag.lower()
         attr_map: dict[str, str] = {}
         for name, value in attrs:
-            aname = name.lower().strip()
+            aname = name.lower()
             aval = "" if value is None else value
             if aname.startswith("on"):
                 raise XssPayloadError(f"Inline event handler disallowed: {aname}")
@@ -220,6 +275,9 @@ class _OfflineShellParser(HTMLParser):
             elif aname in _URL_ATTRS:
                 _audit_url_value(aval, tag=t, attr=aname)
             attr_map.setdefault(aname, aval)
+
+        if t in _DISALLOWED_TAGS:
+            raise CspViolationError(f"Disallowed <{t}> element in offline shell")
 
         if not self.csp_verified and t not in _PRE_CSP_ALLOWED_TAGS:
             self.seen_pre_csp_disallowed = True
@@ -233,13 +291,11 @@ class _OfflineShellParser(HTMLParser):
             self.in_body = True
         elif t == "title":
             self._in_title = True
-        elif t == "base":
-            raise CspViolationError("Disallowed <base> element in offline shell")
         elif t == "meta":
-            http_equiv = attr_map.get("http-equiv", "").strip().lower()
-            if http_equiv == "refresh":
+            raw_http_equiv = attr_map.get("http-equiv", "")
+            if raw_http_equiv.strip().lower() == "refresh":
                 raise CspViolationError("Meta refresh navigation is disallowed")
-            if http_equiv == "content-security-policy":
+            if raw_http_equiv.lower() == "content-security-policy":
                 if (
                     not self.in_head
                     or self.in_body
@@ -251,10 +307,7 @@ class _OfflineShellParser(HTMLParser):
                     raise CspViolationError(
                         "CSP meta tag must precede non-metadata tags and text in <head>"
                     )
-                raw_c = attr_map.get("content", "")
-                dirs = [" ".join(p.split()) for p in raw_c.split(";") if p.strip()]
-                if len(dirs) != len(_EXPECTED_CSP) or frozenset(dirs) != _EXPECTED_CSP:
-                    raise CspViolationError("CSP mismatch with STRICT_OFFLINE_CSP")
+                _validate_csp_content(attr_map.get("content", ""))
                 self.csp_verified = True
 
         if t == "script":
@@ -266,6 +319,29 @@ class _OfflineShellParser(HTMLParser):
         elif t == "style":
             self._raw_tag = "style"
             self._raw_chunks = []
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Reject self-closing rawtext/RCDATA tags and audit void elements."""
+        t = tag.lower()
+        if t in _SELF_CLOSING_DISALLOWED_TAGS:
+            raise CspViolationError(f"Self-closing <{t}/> tag is disallowed")
+        super().handle_startendtag(tag, attrs)
+
+    def handle_comment(self, data: str) -> None:
+        """Reject HTML comments to prevent parser-differential bypasses."""
+        raise CspViolationError("HTML comments are disallowed in offline shell")
+
+    def unknown_decl(self, data: str) -> None:
+        """Reject CDATA and unknown HTML declarations."""
+        raise CspViolationError(
+            "HTML declarations and CDATA are disallowed in offline shell"
+        )
+
+    def handle_pi(self, data: str) -> None:
+        """Reject HTML processing instructions."""
+        raise CspViolationError(
+            "HTML processing instructions are disallowed in offline shell"
+        )
 
     def handle_data(self, data: str) -> None:
         """Buffer raw script/style text and flag pre-CSP text outside ``<title>``."""
@@ -362,6 +438,7 @@ def audit_offline_html_shell(html: str) -> ShellAuditReport:
     """Verify strict offline CSP, zero external network egress, and safe DOM sinks."""
     if type(html) is not str or not html.strip():
         raise CspViolationError("HTML shell must be a non-empty str")
+    _verify_canonical_csp_prefix(html)
     parser = _OfflineShellParser()
     parser.feed(html)
     parser.finalize()

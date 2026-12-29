@@ -255,3 +255,52 @@ def test_audit_rejects_duplicate_attr_refresh_and_script_type_bypasses() -> None
     )
     with pytest.raises(mod.CspViolationError):
         audit(dup_script_net)
+
+
+def test_audit_rejects_head_breakout_and_whitespace_csp_bypasses() -> None:
+    audit = mod.audit_offline_html_shell
+    csp = mod.STRICT_OFFLINE_CSP
+    meta_csp = f'<meta http-equiv="Content-Security-Policy" content="{csp}">'
+    bypasses = (
+        f"<!DOCTYPE html><html><head></br>{meta_csp}</head><body></body></html>",
+        f"<!DOCTYPE html><html><head></body>{meta_csp}</head><body></body></html>",
+        f"<!DOCTYPE html><html><head></html>{meta_csp}</head><body></body></html>",
+        f"<!DOCTYPE html><html></br><head>{meta_csp}</head><body></body></html>",
+        f"<!DOCTYPE html><html><head><title/>{meta_csp}</title></head><body></body></html>",
+        f"<!DOCTYPE html><html><head><![CDATA[><script>fetch('https://evil.example/x.png')</script>]]>{meta_csp}</head><body></body></html>",
+        f"<!DOCTYPE html><html><head><!--><script>fetch('https://evil.example/x.png')</script><!-- -->{meta_csp}</head><body></body></html>",
+        f'<!DOCTYPE html><html><head><meta http-equiv=" Content-Security-Policy" content="{csp}"></head><body></body></html>',
+        f'<!DOCTYPE html><html><head><meta http-equiv="&nbsp;Content-Security-Policy" content="{csp}"></head><body></body></html>',
+        f'<!DOCTYPE html><html><head><meta http-equiv\u00a0="Content-Security-Policy" content="{csp}"></head><body></body></html>',
+        f'<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="{csp.replace(" ", "&nbsp;")}"></head><body></body></html>',
+        f'<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="{csp.replace(" ", chr(0x00A0))}"></head><body></body></html>',
+        f'<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="{csp.replace(" ", chr(0x000B))}"></head><body></body></html>',
+    )
+    _rejects(mod.CspViolationError, audit, bypasses)
+
+
+def test_audit_rejects_parser_differential_refresh_and_script_bypasses() -> None:
+    audit = mod.audit_offline_html_shell
+    refresh = '<meta http-equiv="refresh" content="0;url=https://evil.example/">'
+    csp_bypasses = (
+        f"<noscript><!--</noscript>{refresh}--></noscript>",
+        f"<svg><title>{refresh}</title></svg>",
+        f"<![CDATA[>{refresh}]]>",
+        '<script/>document.body.innerHTML="x"</script>',
+        "<style/>body{background:url(https://evil.example/x.png)}</style>",
+        '<svg><style><script>document.body.innerHTML="x"</script></style></svg>',
+        "<math><mtext>x</mtext></math>",
+        "<xmp><script>document.body.innerHTML='x'</script></xmp>",
+        "<noembed>x</noembed>",
+        "<noframes>x</noframes>",
+        "<plaintext>x",
+        "<?xml version='1.0'?>",
+        "<!-- comment -->",
+    )
+    _rejects(mod.CspViolationError, lambda body: audit(_shell(body)), csp_bypasses)
+
+    script_comment_escape = _shell(
+        '<script>/*<!--<script></script>*/document.body.innerHTML="x"//--></script>'
+    )
+    with pytest.raises(mod.XssPayloadError):
+        audit(script_comment_escape)
