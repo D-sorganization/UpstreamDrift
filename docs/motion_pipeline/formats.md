@@ -282,12 +282,25 @@ Open the resulting `mujoco-sites-v1` archive with
 - `positions_m` stores float64 XYZ values in metres (`position_units = m`) with
   shape `(frames, sites, 3)`. Coordinates stay in the input frame. Align the
   capture with the target model before comparing world positions.
+- `world_up_axis` records the up axis of that frame: the calibration's
+  declaration, or the CIR default `+Y` when none is attached. MuJoCo's world is
+  Z-up, so a `+Y` capture needs a reorientation before it is used as sites.
 - `visible` is a boolean array with shape `(frames, sites)`. Absent and
   occluded sites have a false entry and three NaNs. A measured origin stays visible.
+
+Coordinates and times must survive the float64 conversion. A value that
+overflows to infinity, or a nonzero value that underflows to zero, is refused
+instead of being written as a corrupted sample; two distinct source times that
+round to the same float64 are also refused. A calibration that declares any
+unit other than metres is refused, so convert the capture first.
 
 Only positions are exported. Dropping rotations, mounts, the neutral frame,
 calibration, subject identity or residuals requires `allow_lossy=True`.
 This export does not infer joint coordinates.
+
+The archive is written to a temporary file beside the destination and renamed
+into place, so a failed write leaves any previous file intact. A destination
+that is a symlink is refused rather than followed.
 
 ## Export Fidelity and Receipts
 
