@@ -20,6 +20,7 @@ from typing import Any
 
 from src.shared.python.anatomical_angles.wrist_release import WRIST_LABELS
 from src.shared.python.biomechanics.conventions import finite_scalar
+from src.shared.python.reporting.curve_limits import MAX_JSON_DEPTH
 
 from .capture_comparison import compare_reports
 from .capture_report import (
@@ -38,7 +39,6 @@ MAX_ENTRIES = 50
 MAX_VIDEO_MEDIA_CHARS = 8 * 1024 * 1024
 MAX_ID_CHARS = 64
 MAX_TITLE_CHARS = 256
-MAX_DEPTH = 32
 # Base64 text of all videos together, about 48 MB of video.
 MAX_VIDEO_CHARACTERS = 64 * 2**20
 _ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -188,8 +188,10 @@ def _check_containers(document: Any) -> None:
             continue
         if id(node) in active:
             raise ValueError("portfolio contains a cycle")
-        if len(stack) > MAX_DEPTH:
-            raise ValueError(f"portfolio nested too deeply, maximum depth {MAX_DEPTH}")
+        if len(stack) > MAX_JSON_DEPTH:
+            raise ValueError(
+                f"portfolio nested too deeply, maximum depth {MAX_JSON_DEPTH}"
+            )
         # A shared subtree already checked deeper cannot exceed the limit here.
         if deepest.get(id(node), 0) >= len(stack):
             continue

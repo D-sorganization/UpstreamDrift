@@ -115,7 +115,8 @@ comparison, and the wrist labels.
 - Titles take up to 256 characters and IDs up to 64. A video data URL takes up
   to 8,388,608 characters, including its prefix and padded Base64 payload.
   All video URLs together take at most 64 MiB of ASCII text.
-- The endpoint stops reading after 10 MiB and returns HTTP 413 for excess data.
+- The endpoint returns HTTP 413 when the declared or streamed request size
+  exceeds 10 MiB. A malformed or duplicate Content-Length returns HTTP 400.
   Invalid documents, nesting beyond 32 containers and unknown request fields
   return HTTP 422. The only request field is `document`.
 
@@ -172,6 +173,8 @@ start of the capture like the curves, so the lines may be sampled differently.
 
 ## Limitations
 
+- One swing may hold at most 65,536 frames and 128 curves. The command and both
+  routes refuse a larger one; the routes answer 422 (#17870).
 - The bounds cover declared orientation error and frame timing. They are not
   statistical confidence intervals and say nothing about swing-to-swing
   variation; comparing single swings does not show a lasting change.

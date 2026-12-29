@@ -152,7 +152,7 @@ def test_portfolio_http_body_budget(
     client: TestClient, swing: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     raw = json.dumps({"document": syn.portfolio(swing)}).encode()
-    monkeypatch.setattr(route, "MAX_PORTFOLIO_BYTES", len(raw), raising=False)
+    monkeypatch.setattr(route, "MAX_HTTP_BODY_BYTES", len(raw))
     headers = {"Content-Type": "application/json"}
     assert client.post(_PORTFOLIO, content=raw, headers=headers).status_code == 200
     for content in (raw + b" ", iter([raw, b" "])):
@@ -187,7 +187,7 @@ async def test_portfolio_stops_reading_at_the_first_excess_chunk(
 
     app = FastAPI()
     app.include_router(route.router)
-    monkeypatch.setattr(route, "MAX_PORTFOLIO_BYTES", 4)
+    monkeypatch.setattr(route, "MAX_HTTP_BODY_BYTES", 4)
 
     async def chunks() -> AsyncIterator[bytes]:
         yield b"1234"
@@ -220,7 +220,9 @@ def test_chunked_portfolio_respects_api_upload_limit(client: TestClient) -> None
 def test_portfolio_rejects_invalid_declared_length(
     client: TestClient, length: str, status: int
 ) -> None:
-    response = client.post(_PORTFOLIO, content=b"{}", headers={"Content-Length": length})
+    response = client.post(
+        _PORTFOLIO, content=b"{}", headers={"Content-Length": length}
+    )
     assert response.status_code == status
 
 

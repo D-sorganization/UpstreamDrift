@@ -20,9 +20,15 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping, Sequence
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
 import sys
 from typing import Any
+
+from src.shared.python.reporting.curve_limits import (
+    MAX_JSON_DEPTH,
+    json_depth_exceeded,
+)
 
 from .capture import (
     FittedShaft,
@@ -39,8 +45,8 @@ from .capture_report import (
     capture_report,
     read_report,
 )
+from .cli import EXIT_OK, EXIT_USAGE, EXIT_VIOLATION, InputError, _emit
 from .portfolio import PORTFOLIO, build_portfolio, render_portfolio
-from .cli import EXIT_OK, EXIT_USAGE, EXIT_VIOLATION, InputError, _emit, _read_json
 
 
 def _landmarks(raw: Any) -> LandmarkMap:
@@ -58,15 +64,98 @@ def _context(raw: Any) -> SwingContext:
     return SwingContext(**values)
 
 
+_MAX_DECLARATION_DEPTH = MAX_JSON_DEPTH
+_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
+_WINDOWS_RESERVED_NAME = re.compile(
+    r"\A(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])\Z",
+    re.IGNORECASE,
+)
+
+
+def _read_bounded_json(path: Path) -> Any:
+    """Read a JSON file while enforcing depth before ``json.loads`` (#17870)."""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise InputError(f"cannot read {path}: {exc}") from exc
+    if json_depth_exceeded(raw, _MAX_DECLARATION_DEPTH):
+        raise InputError(f"{path} is nested too deeply")
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+        raise InputError(f"cannot read {path}: {exc}") from exc
+
+
+def _validate_declaration_shape(doc: Any) -> None:
+    """Reject bools, cycles and deep nesting before any other parsing (#17870)."""
+    ancestors: set[int] = set()
+    stack: list[tuple[Any, int, bool]] = [(doc, 0, False)]
+    while stack:
+        value, depth, closing = stack.pop()
+        if closing:
+            ancestors.discard(id(value))
+            continue
+        if depth > _MAX_DECLARATION_DEPTH:
+            raise InputError("capture declaration is nested too deeply")
+        if isinstance(value, bool):
+            raise InputError("capture declaration must not contain booleans")
+        if isinstance(value, Mapping):
+            children = list(value.values())
+        elif isinstance(value, (list, tuple, set, frozenset)):
+            children = list(value)
+        else:
+            continue
+        if id(value) in ancestors:
+            raise InputError("capture declaration is cyclic")
+        ancestors.add(id(value))
+        stack.append((value, depth, True))
+        stack.extend((child, depth + 1, False) for child in children)
+
+
+def _confined_source(path: Path, raw: Any) -> Path:
+    """Resolve ``raw`` inside the declaration directory or raise ``InputError``."""
+    if type(raw) is not str or not raw or "\x00" in raw:
+        raise InputError("a capture declaration source must be a non-empty string")
+    if ":" in raw:
+        raise InputError(f"capture source must not contain colons: {raw!r}")
+    windows = PureWindowsPath(raw)
+    if (
+        raw.startswith(("\\\\", "//", "/", "\\"))
+        or _DRIVE_PREFIX.match(raw)
+        or windows.drive
+        or windows.anchor
+        or windows.root
+        or Path(raw).is_absolute()
+    ):
+        raise InputError(f"capture source must be relative: {raw!r}")
+    segments = re.split(r"[\\/]+", raw)
+    if ".." in segments:
+        raise InputError(f"capture source must not traverse: {raw!r}")
+    for part in segments:
+        if not part or part == ".":
+            continue
+        stem = part.rstrip(" .").split(".", 1)[0]
+        if _WINDOWS_RESERVED_NAME.match(stem):
+            raise InputError(f"capture source uses a reserved device name: {raw!r}")
+    base_dir = path.parent.resolve()
+    candidate = (base_dir / raw).resolve()
+    if candidate == base_dir or not candidate.is_relative_to(base_dir):
+        raise InputError(f"capture source escapes the declaration directory: {raw!r}")
+    return candidate
+
+
 def _report_from_declaration(path: Path, doc: Document) -> Document:
     """Load the capture a declaration names, relative to the declaration."""
+    _validate_declaration_shape(doc)
     keys = {"kind", "label", "source", "landmarks", "context"}
-    if set(doc) != keys:
+    if not isinstance(doc, Mapping) or set(doc) != keys:
         raise InputError(f"a capture declaration needs exactly: {', '.join(keys)}")
     try:
-        source = path.parent / doc["source"]
+        source = _confined_source(path, doc["source"])
         landmarks, context = _landmarks(doc["landmarks"]), _context(doc["context"])
-    except (AttributeError, KeyError, TypeError) as exc:
+    except InputError:
+        raise
+    except (AttributeError, KeyError, TypeError, RecursionError) as exc:
         raise InputError(f"{path} is not a capture declaration: {exc!r}") from exc
     try:
         capture = load_capture(source, landmarks, context)
@@ -87,7 +176,7 @@ def load_input(path: Path) -> Document:
             f"{path.name}: pass a JSON report or a capture declaration that "
             "names this file and its landmarks and events"
         )
-    doc = _read_json(path)
+    doc = _read_bounded_json(path)
     if type(doc) is dict and doc.get("kind") == "capture":
         return _report_from_declaration(path, doc)
     return read_report(doc).document
