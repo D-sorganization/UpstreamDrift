@@ -113,16 +113,30 @@ def _metric_row(
 
 def _frame_change(values: Array) -> Array:
     """Largest change to a neighbouring frame, NaN where both are missing."""
-    step = np.abs(np.diff(values))
+    with np.errstate(over="ignore"):
+        step = np.abs(np.diff(values))
+    if np.any(np.isinf(step)):
+        raise ValueError("series step overflows float64")
     return np.fmax(np.append(np.nan, step), np.append(step, np.nan))
 
 
 def _numeric_array(raw: Any, what: str) -> Array:
     """Return ``raw`` as a 1-D float array, rejecting bools and other kinds."""
-    arr = np.asarray(raw)
-    if arr.dtype.kind == "b" or arr.dtype.kind not in "fiu":
+    if isinstance(raw, np.ndarray):
+        if raw.dtype.kind == "b" or raw.dtype.kind not in "fiu":
+            raise ValueError(f"{what} must be a numeric array")
+        return raw.astype(float, copy=False)
+    if isinstance(raw, (str, bytes, bytearray)) or not isinstance(raw, Sequence):
         raise ValueError(f"{what} must be a numeric array")
-    return arr.astype(float, copy=False)
+    for item in raw:
+        if isinstance(item, (bool, np.bool_)) or not isinstance(
+            item, (int, float, np.integer, np.floating)
+        ):
+            raise ValueError(f"{what} must be a numeric array")
+    try:
+        return np.array(raw, dtype=float)
+    except OverflowError as exc:
+        raise ValueError(f"{what} overflows float64") from exc
 
 
 def _checked_clock(raw: Any, what: str) -> Array | None:
@@ -134,8 +148,12 @@ def _checked_clock(raw: Any, what: str) -> Array | None:
         return None
     if not np.all(np.isfinite(clock)):
         raise ValueError(f"{what} must be finite")
-    if not np.all(np.diff(clock) > 0.0):
+    if not np.all(clock[1:] > clock[:-1]):
         raise ValueError(f"{what} must be strictly increasing")
+    with np.errstate(over="ignore"):
+        span = float(clock[-1] - clock[0])
+    if not math.isfinite(span):
+        raise ValueError(f"{what} span overflows float64")
     return clock
 
 
@@ -169,23 +187,103 @@ def _checked_impact(impact_ms: Any) -> tuple[float, float]:
 
 
 def _interp_finite(grid: Array, clock: Array, values: Array) -> Array:
-    """Interpolate over finite samples only; NaN never leaks to neighbours.
+    """Interpolate only across finite adjacent samples; never bridge a NaN gap.
 
-    Clocks aligned at Impact differ by rounding, so the ends and the missing
-    samples match within ``_GRID_TOLERANCE_MS``, as the overlap itself does.
+    Clocks aligned at Impact differ by rounding, so samples within
+    ``_GRID_TOLERANCE_MS`` snap to that sample directly.
     """
-    finite = np.isfinite(values)
-    if int(finite.sum()) < 2:
-        return np.full(grid.shape, np.nan)
-    finite_clock, missing = clock[finite], clock[~finite]
-    low, high = grid - _GRID_TOLERANCE_MS, grid + _GRID_TOLERANCE_MS
-    out = np.interp(grid, finite_clock, values[finite])
-    out[(high < finite_clock[0]) | (low > finite_clock[-1])] = np.nan
-    on_missing = np.searchsorted(missing, high, side="right") > np.searchsorted(
-        missing, low, side="left"
+    n = len(clock)
+    out = np.full(grid.shape, np.nan, dtype=float)
+    if n == 0 or not np.any(np.isfinite(values)):
+        return out
+    in_range = (grid >= clock[0] - _GRID_TOLERANCE_MS) & (
+        grid <= clock[-1] + _GRID_TOLERANCE_MS
     )
-    out[on_missing] = np.nan
+    if not np.any(in_range):
+        return out
+    g = grid[in_range]
+    idx = np.searchsorted(clock, g, side="left")
+    right = np.minimum(idx, n - 1)
+    left = np.maximum(idx - 1, 0)
+    dist_r = np.abs(clock[right] - g)
+    dist_l = np.abs(g - clock[left])
+    near_r = dist_r <= _GRID_TOLERANCE_MS
+    near_l = dist_l <= _GRID_TOLERANCE_MS
+    res = np.full(g.shape, np.nan, dtype=float)
+    snap_r = near_r & (~near_l | (dist_r <= dist_l))
+    snap_l = near_l & ~snap_r
+    res[snap_r] = values[right[snap_r]]
+    res[snap_l] = values[left[snap_l]]
+    interior = ~(snap_r | snap_l) & (idx > 0) & (idx < n)
+    if np.any(interior):
+        li = left[interior]
+        ri = right[interior]
+        vl = values[li]
+        vr = values[ri]
+        both_finite = np.isfinite(vl) & np.isfinite(vr)
+        if np.any(both_finite):
+            cl = clock[li[both_finite]]
+            cr = clock[ri[both_finite]]
+            t = (g[interior][both_finite] - cl) / (cr - cl)
+            interp_vals = np.full(li.shape, np.nan, dtype=float)
+            interp_vals[both_finite] = (1.0 - t) * vl[both_finite] + t * vr[both_finite]
+            res[interior] = interp_vals
+    out[in_range] = res
     return out
+
+
+def _checked_finite(values: Array, what: str) -> Array:
+    """Reject float64 overflow (``inf``) while leaving intentional ``NaN`` intact."""
+    if np.any(np.isinf(values)):
+        raise ValueError(f"{what} overflows float64")
+    return values
+
+
+def _compare_one_series(
+    name: str,
+    units: str,
+    baseline_data: tuple[Any, Any],
+    comparison_data: tuple[Any, Any],
+    clocks: tuple[Array, Array, Array, Array],
+) -> Document:
+    """Validate and diff one matched curve channel on the shared overlap grid."""
+    own_clock, other, inside, grid = clocks
+    values = _checked_series(
+        baseline_data[0], f"{name} values", len(own_clock), allow_nan=True
+    )
+    limits = _checked_series(
+        baseline_data[1], f"{name} limits", len(own_clock), allow_nan=True
+    )
+    other_values = _checked_series(
+        comparison_data[0], f"{name} comparison values", len(other), allow_nan=True
+    )
+    other_limits = _checked_series(
+        comparison_data[1], f"{name} comparison limits", len(other), allow_nan=True
+    )
+    # Impact is known to one frame, so a steep curve may slide by that much.
+    with np.errstate(over="ignore"):
+        first_error = _checked_finite(
+            (limits + _frame_change(values))[inside], f"{name} uncertainty"
+        )
+        other_error = _checked_finite(
+            other_limits + _frame_change(other_values), f"{name} uncertainty"
+        )
+    second_error = _interp_finite(grid, other, other_error)
+    first, second = values[inside], _interp_finite(grid, other, other_values)
+    with np.errstate(over="ignore"):
+        delta = _checked_finite(second - first, f"{name} difference")
+        limit = _checked_finite(first_error + second_error, f"{name} uncertainty")
+    return {
+        "units": units,
+        "baseline": nullable(first),
+        "comparison": nullable(second),
+        "delta": nullable(delta),
+        "limit": nullable(limit),
+        "exceeds": [
+            bool(abs(d) > e) if np.isfinite([d, e]).all() else None
+            for d, e in zip(delta, limit, strict=True)
+        ],
+    }
 
 
 def _compare_curves(
@@ -197,60 +295,47 @@ def _compare_curves(
     other_clock = _checked_clock(comparison.elapsed_ms, "comparison elapsed_ms")
     if own_clock is None or other_clock is None:
         return None
-    own, other = own_clock - impacts[0], other_clock - impacts[1]
+    with np.errstate(over="ignore"):
+        own, other = own_clock - impacts[0], other_clock - impacts[1]
+        other_span = float(other[-1] - other[0])
+    if (
+        not np.all(np.isfinite(own))
+        or not np.all(np.isfinite(other))
+        or not math.isfinite(other_span)
+    ):
+        raise ValueError("aligned clock overflows float64")
     inside = (own >= other[0] - _GRID_TOLERANCE_MS) & (
         own <= other[-1] + _GRID_TOLERANCE_MS
     )
     grid = own[inside]
     if len(grid) < 2:
         return None
+    with np.errstate(over="ignore"):
+        baseline_elapsed = grid + impacts[0]
+        comparison_elapsed = grid + impacts[1]
+    if not np.all(np.isfinite(baseline_elapsed)) or not np.all(
+        np.isfinite(comparison_elapsed)
+    ):
+        raise ValueError("aligned clock overflows float64")
+    clocks = (own_clock, other, inside, grid)
     series = {}
     for name, (units, raw_values, raw_limits) in baseline.series.items():
         if name not in comparison.series or comparison.series[name][0] != units:
             continue
         _, raw_other_values, raw_other_limits = comparison.series[name]
-        values = _checked_series(
-            raw_values, f"{name} values", len(own_clock), allow_nan=True
+        series[name] = _compare_one_series(
+            name,
+            units,
+            (raw_values, raw_limits),
+            (raw_other_values, raw_other_limits),
+            clocks,
         )
-        limits = _checked_series(
-            raw_limits, f"{name} limits", len(own_clock), allow_nan=True
-        )
-        other_values = _checked_series(
-            raw_other_values,
-            f"{name} comparison values",
-            len(other_clock),
-            allow_nan=True,
-        )
-        other_limits = _checked_series(
-            raw_other_limits,
-            f"{name} comparison limits",
-            len(other_clock),
-            allow_nan=True,
-        )
-        # Impact is known to one frame, so a steep curve may slide by that much.
-        first_error = (limits + _frame_change(values))[inside]
-        second_error = _interp_finite(
-            grid, other, other_limits + _frame_change(other_values)
-        )
-        first, second = values[inside], _interp_finite(grid, other, other_values)
-        delta, limit = second - first, first_error + second_error
-        series[name] = {
-            "units": units,
-            "baseline": nullable(first),
-            "comparison": nullable(second),
-            "delta": nullable(delta),
-            "limit": nullable(limit),
-            "exceeds": [
-                bool(abs(d) > e) if np.isfinite([d, e]).all() else None
-                for d, e in zip(delta, limit, strict=True)
-            ],
-        }
     if not series:
         return None
     return {
         "from_impact_ms": grid.tolist(),
-        "baseline_elapsed_ms": (grid + impacts[0]).tolist(),
-        "comparison_elapsed_ms": (grid + impacts[1]).tolist(),
+        "baseline_elapsed_ms": baseline_elapsed.tolist(),
+        "comparison_elapsed_ms": comparison_elapsed.tolist(),
         "series": series,
     }
 

@@ -15,15 +15,19 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from src.shared.python.reporting.curve_limits import (
-    MAX_CURVE_CHANNELS,
-    MAX_CURVE_FRAMES,
+    MAX_CURVE_CHANNELS as MAX_CURVE_CHANNELS,
+)
+from src.shared.python.reporting.curve_limits import (
+    MAX_CURVE_FRAMES as MAX_CURVE_FRAMES,
+)
+from src.shared.python.reporting.curve_limits import (
+    MAX_JSON_DEPTH as MAX_JSON_DEPTH,
 )
 
 SwingReportMode = Literal["full", "custom"]
 
 #: Hardening caps (#17870): fail closed with 422 before large allocations.
 MAX_HTTP_BODY_BYTES = 10 * 1024 * 1024
-MAX_JSON_DEPTH = 32
 
 
 class SwingReportViewRequest(BaseModel):

@@ -224,9 +224,176 @@ def test_compare_curves_nan_does_not_leak() -> None:
     result = capture_comparison._compare_curves(base, other, (0.0, 0.0))
     assert result is not None
     comparison = result["series"]["s"]["comparison"]
+    assert comparison[0] == pytest.approx(2.0)
+    assert comparison[1] is None
     assert comparison[2] is None
-    assert comparison[1] == pytest.approx(2.5)
-    assert comparison[3] == pytest.approx(3.5)
+    assert comparison[3] is None
+    assert comparison[4] == pytest.approx(4.0)
+
+
+def test_compare_curves_does_not_bridge_interior_nan_gap() -> None:
+    """Grid samples inside any interval adjacent to a NaN stay None (P0-1)."""
+    base = _curve_set(
+        [0.0, 5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0],
+        [0.0] * 9,
+    )
+    other = _curve_set(
+        [0.0, 10.0, 20.0, 30.0, 40.0],
+        [1.0, 2.0, np.nan, 4.0, 5.0],
+    )
+    result = capture_comparison._compare_curves(base, other, (0.0, 0.0))
+    assert result is not None
+    comparison = result["series"]["s"]["comparison"]
+    assert comparison[0] == pytest.approx(1.0)
+    assert comparison[1] == pytest.approx(1.5)
+    assert comparison[2] == pytest.approx(2.0)
+    assert comparison[3] is None
+    assert comparison[4] is None
+    assert comparison[5] is None
+    assert comparison[6] == pytest.approx(4.0)
+    assert comparison[7] == pytest.approx(4.5)
+    assert comparison[8] == pytest.approx(5.0)
+
+
+def test_numeric_array_rejects_mixed_bool_and_numeric() -> None:
+    """Mixed bool+numeric sequences must not upcast to float/int (P0-2)."""
+    for bad in (
+        [1.0, True],
+        [False, 2.0],
+        [1, True],
+        [0.0, np.bool_(True)],
+        (1.0, False),
+    ):
+        with pytest.raises(ValueError, match="numeric"):
+            capture_comparison._numeric_array(bad, "series")
+    base = _curve_set([0.0, 10.0], [1.0, 2.0])
+    mixed_values = capture_report.CurveSet(
+        elapsed_ms=np.array([0.0, 10.0]),
+        series={"s": ("deg", [1.0, True], np.array([0.1, 0.1]))},  # type: ignore[dict-item]
+    )
+    with pytest.raises(ValueError, match="numeric"):
+        capture_comparison._compare_curves(base, mixed_values, (0.0, 0.0))
+
+
+def test_load_input_rejects_deeply_nested_json_before_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CLI rejects deeply nested JSON before json.loads can RecursionError (P1-1)."""
+    deep_file = tmp_path / "deep.json"
+    depth = 2_000
+    deep_file.write_text(("[" * depth) + "0" + ("]" * depth), encoding="utf-8")
+
+    def fail_if_parsed(*_: Any, **__: Any) -> Any:
+        raise AssertionError("json.loads ran before depth check")
+
+    monkeypatch.setattr(capture_cli.json, "loads", fail_if_parsed)
+    with pytest.raises(capture_cli.InputError, match="nested too deeply"):
+        capture_cli.load_input(deep_file)
+    assert capture_cli.main([str(deep_file)]) == capture_cli.EXIT_USAGE
+
+
+@pytest.mark.parametrize(
+    "raw_length",
+    ["+10", "-1", "1_000", "10, 10", "x", "", " 10 "],
+)
+def test_content_length_rejects_non_digit_forms(
+    client: TestClient, raw_length: str
+) -> None:
+    """Content-Length accepts only strict ASCII digits (P1-2)."""
+    resp = client.post(
+        "/swing-report/capture",
+        content=b"{}",
+        headers={"Content-Length": raw_length, "Content-Type": "application/json"},
+    )
+    assert resp.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [(b"content-length", b"2"), (b"content-length", b"2")],
+        [(b"content-length", b"2"), (b"content-length", b"99")],
+    ],
+)
+def test_content_length_rejects_duplicate_headers(
+    headers: list[tuple[bytes, bytes]],
+) -> None:
+    """Duplicate Content-Length headers must fail closed with 400 (P1-2)."""
+    import asyncio
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/swing-report/capture",
+        "headers": headers,
+    }
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"{}", "more_body": False}
+
+    req = Request(scope, receive)
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(route._enforce_body_cap(req))
+    assert exc_info.value.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "CON",
+        "con",
+        "NUL",
+        "PRN",
+        "AUX",
+        "COM1",
+        "COM9",
+        "LPT1",
+        "LPT9",
+        "NUL.c3d",
+        "sub/CON.json",
+        "sub/com1/shot.c3d",
+        "CON ",
+        "NUL.",
+        "foo.c3d:bar",
+        "sub/foo.c3d:$DATA",
+        "foo.c3d::$DATA",
+    ],
+)
+def test_declaration_rejects_reserved_names_and_ads(
+    tmp_path: Path, source: str
+) -> None:
+    """Windows reserved device names and NTFS ADS are rejected (P1-3)."""
+    decl = tmp_path / "decl.json"
+    with pytest.raises(capture_cli.InputError):
+        capture_cli._confined_source(decl, source)
+
+
+@pytest.mark.parametrize("source", ["console.c3d", "sub/null_shot.c3d", "com10.c3d"])
+def test_declaration_allows_benign_reserved_prefix_names(
+    tmp_path: Path, source: str
+) -> None:
+    decl = tmp_path / "decl.json"
+    resolved = capture_cli._confined_source(decl, source)
+    assert resolved.is_relative_to(tmp_path.resolve())
+
+
+def test_compare_curves_rejects_float64_overflow() -> None:
+    """Extreme finite clocks or series values that overflow float64 fail closed (P2-1)."""
+    base_ok = _curve_set([0.0, 10.0], [1.0, 2.0])
+    huge_clock = _curve_set([-1e308, 1e308], [1.0, 2.0])
+    with pytest.raises(ValueError, match="overflow"):
+        capture_comparison._compare_curves(base_ok, huge_clock, (0.0, 0.0))
+
+    neg_huge = _curve_set([0.0, 10.0], [-1e308, -1e308])
+    pos_huge = _curve_set([0.0, 10.0], [1e308, 1e308])
+    with pytest.raises(ValueError, match="overflow"):
+        capture_comparison._compare_curves(neg_huge, pos_huge, (0.0, 0.0))
+
+    step_huge = _curve_set([0.0, 10.0], [-1e308, 1e308])
+    with pytest.raises(ValueError, match="overflow"):
+        capture_comparison._compare_curves(step_huge, base_ok, (0.0, 0.0))
 
 
 @pytest.mark.parametrize("jitter_ms", [-1e-9, 1e-9])

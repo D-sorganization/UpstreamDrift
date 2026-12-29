@@ -51,33 +51,16 @@ from src.api.models.swing_report import (
     SwingReportViewRequest,
     SwingReportViewResponse,
 )
+from src.shared.python.reporting.curve_limits import json_depth_exceeded
 
 logger = logging.getLogger(__name__)
+
+_CONTENT_LENGTH_RE = re.compile(r"\A[0-9]+\Z", re.ASCII)
 
 
 def _json_depth_exceeded(body: bytes) -> bool:
     """True when JSON brackets nest past ``MAX_JSON_DEPTH`` (strings skipped)."""
-    depth = 0
-    in_string = False
-    escaped = False
-    for byte in body:
-        if in_string:
-            if escaped:
-                escaped = False
-            elif byte == 0x5C:  # backslash
-                escaped = True
-            elif byte == 0x22:  # quote
-                in_string = False
-            continue
-        if byte == 0x22:
-            in_string = True
-        elif byte in (0x7B, 0x5B):  # { [
-            depth += 1
-            if depth > MAX_JSON_DEPTH:
-                return True
-        elif byte in (0x7D, 0x5D):  # } ]
-            depth = max(depth - 1, 0)
-    return False
+    return json_depth_exceeded(body, MAX_JSON_DEPTH)
 
 
 async def _enforce_body_cap(request: Request) -> None:
@@ -86,16 +69,14 @@ async def _enforce_body_cap(request: Request) -> None:
     Reads ``request.stream()`` in bounded chunks so chunked transfer cannot
     bypass the cap, then caches the body for FastAPI's own parsing.
     """
-    raw_length = request.headers.get("content-length")
-    if raw_length is not None:
-        try:
-            declared = int(raw_length)
-        except ValueError as exc:
-            raise HTTPException(
-                status_code=400, detail="invalid Content-Length"
-            ) from exc
-        if declared < 0:
+    raw_lengths = request.headers.getlist("content-length")
+    if len(raw_lengths) > 1:
+        raise HTTPException(status_code=400, detail="invalid Content-Length")
+    if len(raw_lengths) == 1:
+        raw_length = raw_lengths[0]
+        if not _CONTENT_LENGTH_RE.fullmatch(raw_length):
             raise HTTPException(status_code=400, detail="invalid Content-Length")
+        declared = int(raw_length)
         if declared > MAX_HTTP_BODY_BYTES:
             raise HTTPException(status_code=413, detail="request body too large")
     parts: list[bytes] = []
