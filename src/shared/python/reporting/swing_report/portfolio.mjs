@@ -6,8 +6,42 @@
  * `build_portfolio`; nothing here decides what counts as a difference.
  */
 
-import { badge, card, el, flat, isNumber, note, quantity, range, unitText, words } from './portfolio_parts.mjs';
+import {
+  badge,
+  card,
+  el,
+  flat,
+  isNumber,
+  note,
+  quantity,
+  range,
+  row,
+  table,
+  unitText,
+  words,
+} from './portfolio_parts.mjs';
 
+const SEGMENTS = {
+  pelvis: 'Pelvis',
+  thorax: 'Thorax',
+  lead_upper_arm: 'Lead Arm',
+  club: 'Club',
+  lead_forearm: 'Lead Forearm',
+};
+const CONVENTIONS = {
+  norm: { letter: 'a', title: 'Total Speed' },
+  global_z: { letter: 'b', title: 'Global Z' },
+  axial_roll: { letter: 'c', title: 'Axial Roll' },
+  fsp_normal: { letter: 'd', title: 'Swing Plane (FSP Normal)' },
+};
+const X_FACTOR = {
+  horizontal_projection: 'Horizontal Projection',
+  cardan_axial: 'Cardan Axial (ISB)',
+};
+const SHAFT = {
+  shaft_lead_lag: 'Shaft Kick · Lead (+) / Lag (−)',
+  shaft_toe_up_droop: 'Shaft Droop · Toe Up (+) / Down (−)',
+};
 const KPIS = [
   ['sequence_fsp_normal_club_peak_speed', 'Club Peak Speed'],
   ['x_factor_cardan_axial_top', 'X-Factor at Top'],
@@ -21,7 +55,38 @@ const ORDER = {
   unresolved: ['?', 'Unresolved', 'Some peaks are closer in time than the timing resolution.'],
 };
 
+/** Name a metric or curve key for a reader. */
+function nameOf(key) {
+  if (key in SHAFT) return SHAFT[key];
+  for (const [id, convention] of Object.entries(CONVENTIONS)) {
+    const prefix = id === 'axial_roll' ? 'axial_roll_' : `sequence_${id}_`;
+    if (!key.startsWith(prefix)) continue;
+    const rest = key.slice(prefix.length);
+    const segment = Object.keys(SEGMENTS).find((name) => rest === name || rest.startsWith(`${name}_`));
+    if (!segment) break;
+    return [convention.title, SEGMENTS[segment], words(rest.slice(segment.length + 1))]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  for (const [id, title] of Object.entries(X_FACTOR)) {
+    const prefix = `x_factor_${id}`;
+    if (key.startsWith(prefix)) {
+      return ['X-Factor', title, words(key.slice(prefix.length + 1))].filter(Boolean).join(' · ');
+    }
+  }
+  return words(key);
+}
+
 // ---------------------------------------------------------------- Report pieces
+
+/** Every metric of a swing, including the shaft deflections. */
+function metricsOf({ manifest }) {
+  return {
+    ...manifest.metrics,
+    shaft_lead_lag: manifest.shaft.lead_lag,
+    shaft_toe_up_droop: manifest.shaft.toe_up_droop,
+  };
+}
 
 function sourceBadges(channel) {
   const icon = { measured: '●', fitted: '◆', simulated: '△' }[channel.provenance];
@@ -32,15 +97,54 @@ function sourceBadges(channel) {
   ];
 }
 
+function metricTable(caption, metrics) {
+  const rows = Object.entries(metrics).map(([key, channel]) => {
+    if (!('value' in channel)) {
+      return el(
+        'tr',
+        { class: 'sp-muted' },
+        el('th', { scope: 'row' }, nameOf(key)),
+        el('td', { colspan: 3 }, `Not available: ${channel.detail}`),
+      );
+    }
+    return row([
+      nameOf(key),
+      quantity(channel.value, channel.units),
+      range(channel.bounds, channel.units),
+      sourceBadges(channel),
+    ]);
+  });
+  return table(caption, ['Metric', 'Value', 'Limits', 'Source'], rows);
+}
+
 function orderBadge(order) {
   if (!order) return badge('source', '–', 'Peak Order Not Reported', 'The report was saved without a peak order.');
   const [icon, text, title] = ORDER[order.check];
   return badge(`order-${order.check}`, icon, `Peak Order: ${text}`, title);
 }
 
+function orderList(order) {
+  if (!order) return note('No peak order was reported.');
+  return [
+    note(ORDER[order.check][2]),
+    el(
+      'ul',
+      { class: 'sp-orders' },
+      Object.entries(order.order).map(([id, names]) =>
+        el(
+          'li',
+          null,
+          el('b', null, `(${CONVENTIONS[id].letter}) ${CONVENTIONS[id].title}: `),
+          names.map((name) => SEGMENTS[name]).join(' → '),
+        ),
+      ),
+    ),
+  ];
+}
+
 /** The key numbers with their limits and source, or the reason one is missing. */
-function kpiStrip({ manifest }) {
-  const metrics = { ...manifest.metrics, shaft_lead_lag: manifest.shaft.lead_lag };
+function kpiStrip(report) {
+  const metrics = metricsOf(report);
   return el(
     'dl',
     { class: 'sp-kpis' },
@@ -65,6 +169,7 @@ function kpiStrip({ manifest }) {
 // ---------------------------------------------------------------- Page
 
 const isSwing = (entry) => entry.report.kind === 'swing';
+const swingRoute = (entry) => `swing/${entry.id}`;
 
 function comparisonCard({ result }) {
   const count = (test) => result.metrics.filter(test).length;
@@ -77,13 +182,17 @@ function comparisonCard({ result }) {
   );
 }
 
-function hubView(page) {
+function hubView(page, link) {
   const references = page.reports.filter((entry) => !isSwing(entry)).map((entry) => entry.report);
   return [
     el('h2', null, 'Swing Cards'),
-    page.reports
-      .filter(isSwing)
-      .map(({ report }) => card(report.label, orderBadge(report.sequence_order), kpiStrip(report))),
+    page.reports.filter(isSwing).map((entry) =>
+      link(swingRoute(entry), 'sp-card sp-tile', [
+        el('h3', null, entry.report.label),
+        orderBadge(entry.report.sequence_order),
+        kpiStrip(entry.report),
+      ]),
+    ),
     page.comparisons.length > 0 && [
       el('h2', null, 'Comparisons'),
       el('div', { class: 'sp-tiles' }, page.comparisons.map(comparisonCard)),
@@ -92,10 +201,62 @@ function hubView(page) {
   ];
 }
 
-/** Draw `page` into `root`. */
-export function mountPortfolio(root, page) {
-  document.title = page.title;
-  root.replaceChildren(
-    el('div', { class: 'sp' }, el('main', null, flat([el('h1', null, page.title), hubView(page)]))),
-  );
+const swingView = ({ report }) => [
+  el('p', null, orderBadge(report.sequence_order), badge('source', null, `${words(report.manifest.handedness)}-Handed`)),
+  card('Key Numbers', kpiStrip(report)),
+  card('Peak Order by Convention', orderList(report.sequence_order)),
+  card('All Metrics', metricTable('Values with their limits and source', metricsOf(report))),
+];
+
+/**
+ * Draw `page` into `root`. With `links`, views live in the address, so a view can be
+ * bookmarked; without it, the host keeps its own address and title.
+ *
+ * Returns a function that removes everything it added.
+ */
+export function mountPortfolio(root, page, { links = false } = {}) {
+  const main = el('main', { tabindex: '-1' });
+  const link = (route, style, children) =>
+    el(
+      'a',
+      {
+        href: `#${route}`,
+        class: style,
+        onclick: (event) => {
+          if (links) return;
+          event.preventDefault();
+          show(route, true);
+        },
+      },
+      children,
+    );
+  const swings = new Map(page.reports.filter(isSwing).map((entry) => [swingRoute(entry), entry]));
+
+  function show(route, focus) {
+    const entry = swings.get(route);
+    main.replaceChildren(
+      ...flat([
+        entry && link('', 'sp-back', ['← Portfolio']),
+        el('h1', null, entry ? entry.report.label : page.title),
+        entry ? swingView(entry) : hubView(page, link),
+      ]),
+    );
+    if (focus) {
+      main.focus({ preventScroll: true });
+      root.scrollIntoView?.({ block: 'start' });
+    }
+  }
+
+  const current = () => (links ? location.hash.slice(1) : '');
+  const onHash = () => show(current(), true);
+  root.replaceChildren(el('div', { class: 'sp' }, main));
+  if (links) {
+    document.title = page.title;
+    window.addEventListener('hashchange', onHash);
+  }
+  show(current(), false);
+  return () => {
+    window.removeEventListener('hashchange', onHash);
+    root.replaceChildren();
+  };
 }

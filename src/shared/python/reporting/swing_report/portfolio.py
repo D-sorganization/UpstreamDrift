@@ -194,7 +194,7 @@ def render_portfolio(page: Document) -> str:
     renderer = _EXPORT.sub("", f"{parts}\n{_IMPORT.sub('', views)}")
     script = (
         f"{renderer}\nmountPortfolio(document.getElementById('app'), "
-        "JSON.parse(document.getElementById('page').textContent));\n"
+        "JSON.parse(document.getElementById('page').textContent), { links: true });\n"
     )
     data = json.dumps(
         _compact(page), allow_nan=False, ensure_ascii=True, separators=(",", ":")
