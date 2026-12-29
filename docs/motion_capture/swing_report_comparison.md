@@ -84,6 +84,15 @@ An averaged reference looks like this:
 }
 ```
 
+## 3D Playback
+
+A swing report carries `playback`: world lines in metres with Z up, to a tenth of a
+millimetre. A line runs through the points that define each captured segment, and
+the club ends at the clubhead. For a MuJoCo fit, pass `lines` to
+`capture_from_mujoco` and list the flexible-shaft bodies under `club` to include the
+bending shaft. A missing point is null. The lines are for drawing only, and reports
+saved without them still load.
+
 ## Comparison Rules
 
 - **Time:** Impact is zero in both swings. Time is never stretched, and each
