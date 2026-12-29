@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
@@ -11,6 +11,7 @@ from src.shared.python.motion_matching.panel_tile_metrics import (
     PanelPayloadError,
     load_panel_batch,
     load_panel_payload,
+    verify_panel_seal,
 )
 
 pytestmark = [pytest.mark.unit]
@@ -214,3 +215,78 @@ def test_replay_detected_across_utc_spellings() -> None:
     batch = [payload("2026-01-01T00:00:00Z"), payload("2026-01-01T00:00:00+00:00")]
     with pytest.raises(PanelPayloadError, match="replay"):
         load_panel_batch(batch, now="2026-01-01T00:00:00Z", require_unique=True)
+
+
+SEALED_FIELDS = {
+    "keyframe_labels": ["a", "b"],
+    "keyframe_indices": [0, 3],
+    "tile_pixel_stds": [1.5, 2],
+    "adjacent_tile_l1_deltas": [0.25, 1],
+}
+
+
+@pytest.mark.parametrize("field", sorted(SEALED_FIELDS))
+@pytest.mark.parametrize(
+    "bad", [None, 7, "corrupt", [float("nan")], [float("inf")], [True], {"x": 1}]
+)
+def test_v2_tile_sealed_field_corrupt_rejected(field: str, bad: object) -> None:
+    p = good_v2()
+    p["tiles"][0][field] = bad
+    with pytest.raises(PanelPayloadError):
+        load_panel_payload(p, now=NOW)
+
+
+@pytest.mark.parametrize("field", sorted(SEALED_FIELDS))
+@pytest.mark.parametrize("bad", [None, 7, "corrupt", [float("nan")], [True]])
+def test_v2_top_sealed_field_corrupt_rejected(field: str, bad: object) -> None:
+    p = good_v2(**{field: bad})
+    with pytest.raises(PanelPayloadError):
+        load_panel_payload(p, now=NOW)
+
+
+def test_v2_sealed_fields_preserved() -> None:
+    p = good_v2(**SEALED_FIELDS)
+    p["tiles"][0].update(SEALED_FIELDS)
+    result = load_panel_payload(p, now=NOW)
+    assert result.tile_pixel_stds == (1.5, 2.0)
+    assert result.keyframe_labels == ("a", "b")
+    assert result.tiles[0].adjacent_tile_l1_deltas == (0.25, 1.0)
+    assert result.tiles[0].keyframe_indices == (0, 3)
+
+
+def test_v2_generated_at_floor_rejected() -> None:
+    with pytest.raises(PanelPayloadError, match="2000"):
+        load_panel_payload(good_v2(generated_at_utc="0001-01-01T00:00:00Z"), now=NOW)
+    with pytest.raises(PanelPayloadError, match="2000"):
+        load_panel_payload(good_v2(generated_at_utc="1999-12-31T23:59:59Z"), now=NOW)
+
+
+def test_v2_at_floor_passes() -> None:
+    p = good_v2(generated_at_utc="2000-01-01T00:00:00Z")
+    p["tiles"] = [
+        {"id": "t1", "generated_at_utc": "2000-01-01T00:00:00Z", "metric": 1.0}
+    ]
+    result = load_panel_payload(p, now="2000-01-01T00:05:00Z")
+    assert result.generated_at_utc == "2000-01-01T00:00:00Z"
+
+
+def test_digest_stored_and_verifies() -> None:
+    result = load_panel_payload(good_v2(), now=NOW)
+    assert result.digest
+    assert verify_panel_seal(result) is True
+    tampered = replace(result.tiles[0], metric=999.0)
+    forged = replace(result, tiles=(tampered, *result.tiles[1:]))
+    assert verify_panel_seal(forged) is False
+
+
+def test_replay_extra_ignored_key_is_duplicate() -> None:
+    other = good_v2(junk=1)
+    with pytest.raises(PanelPayloadError, match="replay"):
+        load_panel_batch([good_v2(), other], now=NOW, require_unique=True)
+
+
+def test_replay_int_float_metric_spelling_is_duplicate() -> None:
+    other = good_v2()
+    other["tiles"][0]["metric"] = 1
+    with pytest.raises(PanelPayloadError, match="replay"):
+        load_panel_batch([good_v2(), other], now=NOW, require_unique=True)

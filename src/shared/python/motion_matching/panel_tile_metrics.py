@@ -19,6 +19,13 @@ from typing import Any
 
 MAX_CLOCK_SKEW_S = 300
 _MAX_DEPTH = 8
+MIN_GENERATED_AT_UTC = datetime(2000, 1, 1, tzinfo=timezone.utc)
+SEALED_FIELDS = (
+    "keyframe_labels",
+    "keyframe_indices",
+    "tile_pixel_stds",
+    "adjacent_tile_l1_deltas",
+)
 
 
 class PanelPayloadError(ValueError):
@@ -30,6 +37,10 @@ class TileRecord:
     tile_id: str
     generated_at_utc: str | None
     metric: float | None
+    keyframe_labels: tuple[str, ...] | None = None
+    keyframe_indices: tuple[int, ...] | None = None
+    tile_pixel_stds: tuple[float, ...] | None = None
+    adjacent_tile_l1_deltas: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -37,6 +48,11 @@ class PanelPayload:
     schema_version: int
     generated_at_utc: str | None
     tiles: tuple[TileRecord, ...]
+    keyframe_labels: tuple[str, ...] | None = None
+    keyframe_indices: tuple[int, ...] | None = None
+    tile_pixel_stds: tuple[float, ...] | None = None
+    adjacent_tile_l1_deltas: tuple[float, ...] | None = None
+    digest: str = ""
 
 
 def _finite_float(value: int | float, *, where: str) -> float:
@@ -109,6 +125,49 @@ def _check_acyclic(container: Any) -> None:
     walk(container, 0)
 
 
+def _sealed_value(record: Mapping[str, Any], field: str, *, where: str) -> Any:
+    """Validate and preserve one sealed field when present (fail closed)."""
+    if field not in record:
+        return None
+    value = record[field]
+    if isinstance(value, (str, bytes, Mapping)) or not isinstance(value, (list, tuple)):
+        raise PanelPayloadError(f"{where}.{field} must be a sequence")
+    if field == "keyframe_labels":
+        for item in value:
+            if not isinstance(item, str) or not item:
+                raise PanelPayloadError(
+                    f"{where}.{field} entries must be non-empty strings"
+                )
+        return tuple(value)
+    if field == "keyframe_indices":
+        for item in value:
+            if isinstance(item, bool) or not isinstance(item, int) or item < 0:
+                raise PanelPayloadError(
+                    f"{where}.{field} entries must be non-negative ints"
+                )
+        return tuple(value)
+    numbers: list[float] = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise PanelPayloadError(f"{where}.{field} entries must be numbers")
+        number = _finite_float(item, where=f"{where}.{field}")
+        if number < 0:
+            raise PanelPayloadError(f"{where}.{field} entries must be non-negative")
+        numbers.append(number)
+    return tuple(numbers)
+
+
+def _sealed_fields(record: Mapping[str, Any], *, where: str) -> dict[str, Any]:
+    return {field: _sealed_value(record, field, where=where) for field in SEALED_FIELDS}
+
+
+def _check_floor(stamp: datetime, *, field: str) -> None:
+    if stamp < MIN_GENERATED_AT_UTC:
+        raise PanelPayloadError(
+            f"{field} {stamp.isoformat()} is before the 2000-01-01 floor"
+        )
+
+
 def _validate_tile_metrics_v2(payload: Mapping[str, Any], *, now: datetime) -> None:
     try:
         bound = now + timedelta(seconds=MAX_CLOCK_SKEW_S)
@@ -117,7 +176,9 @@ def _validate_tile_metrics_v2(payload: Mapping[str, Any], *, now: datetime) -> N
             f"now is too close to the datetime maximum for the "
             f"{MAX_CLOCK_SKEW_S}s skew bound"
         ) from exc
+    _sealed_fields(payload, where="payload")
     top = _parse_utc(payload.get("generated_at_utc"), field="generated_at_utc")
+    _check_floor(top, field="generated_at_utc")
     if top > bound:
         raise PanelPayloadError(
             f"generated_at_utc {top.isoformat()} exceeds now+{MAX_CLOCK_SKEW_S}s skew bound"
@@ -140,6 +201,7 @@ def _validate_tile_metrics_v2(payload: Mapping[str, Any], *, now: datetime) -> N
         if isinstance(metric, bool) or not isinstance(metric, (int, float)):
             raise PanelPayloadError(f"tiles[{index}].metric must be a number")
         _finite_float(metric, where=f"tiles[{index}].metric")
+        _sealed_fields(tile, where=f"tiles[{index}]")
         if "generated_at_utc" not in tile:
             raise PanelPayloadError(
                 f"tiles[{index}].generated_at_utc is required in schema v2"
@@ -147,6 +209,7 @@ def _validate_tile_metrics_v2(payload: Mapping[str, Any], *, now: datetime) -> N
         stamp = _parse_utc(
             tile["generated_at_utc"], field=f"tiles[{index}].generated_at_utc"
         )
+        _check_floor(stamp, field=f"tiles[{index}].generated_at_utc")
         if stamp > bound:
             raise PanelPayloadError(
                 f"tiles[{index}].generated_at_utc exceeds now+{MAX_CLOCK_SKEW_S}s skew bound"
@@ -166,12 +229,17 @@ def _tile_record(tile: Mapping[str, Any]) -> TileRecord:
         if isinstance(metric, bool) or not isinstance(metric, (int, float))
         else _finite_float(metric, where="tile metric")
     )
+    sealed = _sealed_fields(tile, where="tile")
     return TileRecord(
         tile_id=str(tile.get("id", "")),
         generated_at_utc=tile.get("generated_at_utc")
         if isinstance(tile.get("generated_at_utc"), str)
         else None,
         metric=metric_value,
+        keyframe_labels=sealed["keyframe_labels"],
+        keyframe_indices=sealed["keyframe_indices"],
+        tile_pixel_stds=sealed["tile_pixel_stds"],
+        adjacent_tile_l1_deltas=sealed["adjacent_tile_l1_deltas"],
     )
 
 
@@ -203,10 +271,25 @@ def load_panel_payload(payload: Any, *, now: Any) -> PanelPayload:
     if version == 2:
         _validate_tile_metrics_v2(payload, now=moment)
     generated = payload.get("generated_at_utc")
-    return PanelPayload(
+    top_sealed = _sealed_fields(payload, where="payload")
+    record = PanelPayload(
         schema_version=version,
         generated_at_utc=generated if isinstance(generated, str) else None,
         tiles=tuple(tiles),
+        keyframe_labels=top_sealed["keyframe_labels"],
+        keyframe_indices=top_sealed["keyframe_indices"],
+        tile_pixel_stds=top_sealed["tile_pixel_stds"],
+        adjacent_tile_l1_deltas=top_sealed["adjacent_tile_l1_deltas"],
+    )
+    return PanelPayload(
+        schema_version=record.schema_version,
+        generated_at_utc=record.generated_at_utc,
+        tiles=record.tiles,
+        keyframe_labels=record.keyframe_labels,
+        keyframe_indices=record.keyframe_indices,
+        tile_pixel_stds=record.tile_pixel_stds,
+        adjacent_tile_l1_deltas=record.adjacent_tile_l1_deltas,
+        digest=_panel_digest(record),
     )
 
 
@@ -220,23 +303,51 @@ def _payload_digest(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _with_utc_instant(record: Mapping[str, Any]) -> dict[Any, Any]:
-    """Copy *record* with a parseable ``generated_at_utc`` spelled canonically."""
-    normalized = dict(record)
+def _canonical_stamp(value: str | None) -> str | None:
+    if value is None:
+        return None
     try:
-        stamp = _parse_utc(record.get("generated_at_utc"), field="generated_at_utc")
+        return _parse_utc(value, field="generated_at_utc").isoformat()
     except PanelPayloadError:
-        return normalized  # schema v1 does not constrain the stamp
-    normalized["generated_at_utc"] = stamp.isoformat()
-    return normalized
+        return value  # schema v1 does not constrain the stamp
 
 
-def _replay_key(payload: Mapping[str, Any]) -> str:
-    """Digest *payload* so that respelling an instant does not hide a replay."""
-    canonical = _with_utc_instant(payload)
-    if "tiles" in canonical:
-        canonical["tiles"] = [_with_utc_instant(tile) for tile in canonical["tiles"]]
+def _sealed_list(value: Any) -> list[Any] | None:
+    return None if value is None else list(value)
+
+
+def _panel_digest(panel: PanelPayload) -> str:
+    """SHA-256 over the canonical validated record (the seal)."""
+    canonical: dict[str, Any] = {
+        "schema_version": panel.schema_version,
+        "generated_at_utc": _canonical_stamp(panel.generated_at_utc),
+        "keyframe_labels": _sealed_list(panel.keyframe_labels),
+        "keyframe_indices": _sealed_list(panel.keyframe_indices),
+        "tile_pixel_stds": _sealed_list(panel.tile_pixel_stds),
+        "adjacent_tile_l1_deltas": _sealed_list(panel.adjacent_tile_l1_deltas),
+        "tiles": [
+            {
+                "id": tile.tile_id,
+                "generated_at_utc": _canonical_stamp(tile.generated_at_utc),
+                "metric": tile.metric,
+                "keyframe_labels": _sealed_list(tile.keyframe_labels),
+                "keyframe_indices": _sealed_list(tile.keyframe_indices),
+                "tile_pixel_stds": _sealed_list(tile.tile_pixel_stds),
+                "adjacent_tile_l1_deltas": _sealed_list(tile.adjacent_tile_l1_deltas),
+            }
+            for tile in panel.tiles
+        ],
+    }
     return _payload_digest(canonical)
+
+
+def verify_panel_seal(panel: PanelPayload) -> bool:
+    """Recompute the seal from *panel*'s validated fields and compare."""
+    if isinstance(panel, bool) or not isinstance(panel, PanelPayload):
+        return False
+    if not panel.digest:
+        return False
+    return _panel_digest(panel) == panel.digest
 
 
 def load_panel_batch(
@@ -255,7 +366,8 @@ def load_panel_batch(
     for payload in payloads:
         result = load_panel_payload(payload, now=now)
         if require_unique:
-            key = _replay_key(payload)
+            _payload_digest(payload)  # non-canonical payloads fail closed
+            key = result.digest
             if key in seen:
                 raise PanelPayloadError(
                     "duplicate/replay payload in batch: generated_at_utc+digest"
