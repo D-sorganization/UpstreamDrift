@@ -185,7 +185,26 @@ def canonical_body_marker_names() -> tuple[str, ...]:
     excluded by default for the reference traces (e.g. ``RShoulderTop``), so
     other marker sets can map onto them.
     """
-    return _DEFAULT_ANATOMICAL_MARKERS
+    # Plug-in-Gait landmarks extend the vocabulary, not the reference traces.
+    return _DEFAULT_ANATOMICAL_MARKERS + (
+        "Clavicle",
+        "Sternum",
+        "BackT10",
+        *(
+            f"{side}{name}"
+            for side in "LR"
+            for name in (
+                "WristRadial",
+                "Hand",
+                "Forearm",
+                "HeadFront",
+                "HeadBack",
+                "Thigh",
+                "Shank",
+                "Heel",
+            )
+        ),
+    )
 
 
 def file_sha256(path: Path | str) -> str:
@@ -575,7 +594,7 @@ def _c3d_source_provenance(p: Path) -> SourceProvenance:
 
 
 def read_c3d_marker_arrays(
-    path: Path | str, marker_names: Sequence[str]
+    path: Path | str, marker_names: Sequence[str], *, optional_names: Sequence[str] = ()
 ) -> tuple[Any, np.ndarray, dict[str, np.ndarray]]:
     """Read named markers of a C3D file in its own source frame, in metres.
 
@@ -584,7 +603,7 @@ def read_c3d_marker_arrays(
     conversion is applied.
 
     Raises:
-        ValueError: If any requested marker is absent from the file.
+        ValueError: If a required marker is absent. Optional names are read only when present.
     """
     p = Path(path)
     reader = _import_c3d_reader_class()(p)
@@ -595,7 +614,9 @@ def read_c3d_marker_arrays(
         raise ValueError(f"Markers missing from {p.name}: {missing}")
     df = reader.points_dataframe(include_time=True, target_units="m")
     raw_dict, raw_time = _pivot_marker_dict(
-        df, int(metadata.frame_count), list(marker_names)
+        df,
+        int(metadata.frame_count),
+        [*marker_names, *(m for m in optional_names if m in available)],
     )
     return metadata, raw_time, raw_dict
 

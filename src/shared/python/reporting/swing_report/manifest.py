@@ -88,6 +88,33 @@ def _check_json(node: Any, path: str = "$") -> None:
         _require(finite, path, "expected a finite number")
 
 
+def _check_channel(channel: dict[str, Any], path: str, events: Any) -> None:
+    if "event" in channel:
+        _require(channel["event"] in events, path, "unknown event")
+    if "value" in channel:
+        lo, hi = channel["bounds"]
+        _require(lo <= channel["value"] <= hi, path, "estimate outside bounds")
+
+
+def validate_metrics(metrics: Any, events: Any) -> None:
+    """Check a metric table by the manifest's own rules, outside a manifest.
+
+    ``events`` is the collection of event names a channel may refer to.
+
+    Raises:
+        SwingReportContractError: For the first channel that breaks a rule.
+    """
+    _check_json(metrics)
+    table = _validator().evolve(schema={"$ref": "#/properties/metrics"})
+    error = next(table.iter_errors(metrics), None)
+    if error:
+        raise SwingReportContractError(
+            [Violation("SCHEMA", error.json_path, error.message)]
+        )
+    for name, channel in metrics.items():
+        _check_channel(channel, f"metrics/{name}", events)
+
+
 def _check_capture(doc: dict[str, Any]) -> None:
     events = doc["events"]
     _require(
@@ -120,12 +147,7 @@ def _check_capture(doc: dict[str, Any]) -> None:
         for name, channel in doc[section].items():
             if not isinstance(channel, dict):
                 continue
-            path = f"{section}/{name}"
-            if "event" in channel:
-                _require(channel["event"] in events, path, "unknown event")
-            if "value" in channel:
-                lo, hi = channel["bounds"]
-                _require(lo <= channel["value"] <= hi, path, "estimate outside bounds")
+            _check_channel(channel, f"{section}/{name}", events)
 
 
 def validate_manifest(doc: Any) -> SwingReportManifest:

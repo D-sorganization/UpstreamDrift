@@ -61,3 +61,24 @@ def test_parent_destroyed_during_render_is_not_touched(monkeypatch, qapp):
     viewer._render_timer.stop()
     viewer._update_render()
     renderer.render.assert_called_once()
+
+
+def test_viewport_destroyed_during_scaling_drops_frame(qtbot, monkeypatch):
+    """Teardown after render but before presentation must not reach a dead label."""
+    from PyQt6.QtGui import QPixmap
+
+    viewer = _bare_viewer(qtbot, monkeypatch)
+    viewer._render_timer.stop()
+    viewer._renderer = Mock()
+    viewer._renderer.render.return_value = np.zeros((8, 8, 3), dtype=np.uint8)
+    viewport = viewer._viewport
+    scale = QPixmap.scaled
+
+    def scale_then_delete(pixmap, *args):
+        scaled = scale(pixmap, *args)
+        sip.delete(viewport)
+        return scaled
+
+    monkeypatch.setattr(QPixmap, "scaled", scale_then_delete)
+    viewer._update_render()
+    assert sip.isdeleted(viewport)

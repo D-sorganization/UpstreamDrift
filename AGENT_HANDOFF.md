@@ -52,7 +52,7 @@ Move finished items to the [handoff archive](docs/development/AGENT_HANDOFF_ARCH
 
 ## Active Epics and Slices (One Line Each; Detail in the Archive)
 
-- Measured Prediction Loop #17175: in progress on `claude/inspiring-euler-a53vi3`, software only, no physical validation; owner sign-off and studies outstanding; ledger `src/config/prediction_validation_readiness.json`.
+- Measured Prediction Loop #17175: software on `main` since #17201 and #17839 (M1, M6, M14 landed; 13 work packages open), no physical validation; owner sign-off and studies outstanding; ledger `src/config/prediction_validation_readiness.json`.
 - Doc truth #16604: readiness and capability docs are receipt-bound (industrial readiness blocked, cross-engine 0 comparisons); `scripts/check_doc_truth_gate.py` reads `release_status`, the cross-engine receipt, and rejects nonexistent repo-path references.
 - Simulation Backends GUI E2E #15703: `codex-ct-1/15703-gui-e2e` uses MuJoCo CPU-only mode on Windows and handles optional backend import runtime failures; the focused four-worker suite passes.
 - Output I/O #15189: `fix/async-save-io-errors` reports filesystem failures through async/background save callbacks and default logging; regression tests preserve the original future exception. Review through Barb's pipeline.

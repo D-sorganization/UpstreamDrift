@@ -29,7 +29,7 @@ from src.shared.python.prediction_validation.open_data.rung2_report import (
 )
 from tests.unit.prediction_validation.open_data import test_rung2 as base
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("recorded_software_rung")]
 
 
 def _reading(**changes: Any) -> Reading:

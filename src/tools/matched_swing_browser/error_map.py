@@ -131,7 +131,8 @@ def marker_error_map(path: Path) -> dict[str, Any]:
             mask,
         )
         rms = [
-            observed_rms(row, valid) for row, valid in zip(distances, mask, strict=True)
+            observed_rms(np.asarray(row, dtype=np.float64), np.asarray(valid))
+            for row, valid in zip(distances, mask, strict=True)
         ]
     if any(value is not None and not np.isfinite(value) for value in rms):
         raise ValueError("Distances exceed the supported numeric range")
