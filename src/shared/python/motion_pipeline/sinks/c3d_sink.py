@@ -11,6 +11,35 @@ from .base import ConversionPlan, MocapSinkAdapter, SinkWriteResult
 from .trc_sink import _infer_fps
 
 _LENGTH_M = 0.1
+_AXIS_TOLERANCE_M = _LENGTH_M * 1e-2
+
+
+def _triad_axes(matrix: Any) -> np.ndarray:
+    """Return local X and Y rows after an explicit SO(3) check at the point of use."""
+    basis = np.asarray(matrix, dtype=np.float64)
+    if basis.shape != (3, 3) or not np.isfinite(basis).all():
+        raise ValueError("Rotation must be a finite 3x3 matrix")
+    if not np.allclose(basis.T @ basis, np.eye(3), atol=1e-6):
+        raise ValueError("Rotation must be orthonormal (R.T @ R == I)")
+    if not np.isclose(np.linalg.det(basis), 1.0, atol=1e-6):
+        raise ValueError("Rotation must be a proper rotation in SO(3) (det == +1)")
+    return basis.T[:2]
+
+
+def _check_poses(data: dict[str, Any]) -> None:
+    """Reject malformed rotations from the dumped stream, naming the segment."""
+    rotations = data.get("rotations")
+    if not rotations:
+        return
+    frames = data.get("frames") or []
+    if len(frames) != len(rotations):
+        raise ValueError("Rotations must align one-to-one with frames")
+    for frame, poses in zip(frames, rotations, strict=True):
+        markers = frame.get("markers") or {}
+        for name, matrix in poses.items():
+            if name not in markers:
+                raise ValueError(f"Rotation references missing segment origin {name!r}")
+            _triad_axes(matrix)
 
 
 @dataclass(frozen=True)
@@ -26,7 +55,9 @@ class _Layout:
 
 def _layout(channel: MarkerTrajectory) -> _Layout:
     """Recheck mutable samples and identify axes without inventing missing poses."""
-    traj = MarkerTrajectory.model_validate(channel.model_dump())
+    data = channel.model_dump()
+    _check_poses(data)
+    traj = MarkerTrajectory.model_validate(data)
     rate = _infer_fps(traj)
     if traj.num_frames == 1:
         fallback = traj.calibration.source_fps if traj.calibration else rate
@@ -112,8 +143,30 @@ class C3DSinkAdapter(MocapSinkAdapter):
                 j = index[name]
                 points[i, j] = marker.x, marker.y, marker.z
                 if name in rotations:
-                    axes = np.asarray(rotations[name]).T[:2]
+                    axes = _triad_axes(rotations[name])
                     points[i, j + 1 : j + 3] = points[i, j] + _LENGTH_M * axes
+        if np.isinf(points).any():
+            raise ValueError("C3D coordinates must be finite or missing")
+        with np.errstate(over="ignore", invalid="ignore"):
+            narrowed = points.astype(np.float32)
+        finite = np.isfinite(points)
+        if not np.isfinite(narrowed[finite]).all():
+            raise ValueError(
+                "C3D stores float32 coordinates; a value overflows float32"
+            )
+        for origin in traj.triads[::3]:
+            j = index[origin]
+            written = np.isfinite(narrowed[:, j]).all(axis=1)
+            for k in (j + 1, j + 2):
+                gap = np.linalg.norm(
+                    (narrowed[:, k] - narrowed[:, j])[written].astype(np.float64),
+                    axis=1,
+                )
+                if (np.abs(gap - _LENGTH_M) > _AXIS_TOLERANCE_M).any():
+                    raise ValueError(
+                        "C3D stores float32 coordinates; the triad axis at "
+                        f"{origin!r} is not representable"
+                    )
         dst.parent.mkdir(parents=True, exist_ok=True)
         export_markers_to_c3d(
             points,

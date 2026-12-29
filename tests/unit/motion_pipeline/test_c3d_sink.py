@@ -100,6 +100,51 @@ def test_pose_and_calibration_are_separate(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "matrix,expected",
+    [
+        ([[1, 0, 0], [0, 1, 0], [0, 0, -1]], "SO\\(3\\)"),
+        ([[1, 0.5, 0], [0, 1, 0], [0, 0, 1]], "orthonormal"),
+    ],
+)
+def test_bad_rotation_is_rejected(
+    tmp_path: Path, matrix: list[list[float]], expected: str
+) -> None:
+    """A reflection or skewed basis is not a segment orientation."""
+    traj = _sample_trajectory()
+    traj.rotations = [{"Pelvis": np.eye(3).tolist()} for _ in traj.frames]
+    traj.rotations[1]["Pelvis"] = matrix
+    with pytest.raises(ValueError, match=expected):
+        sinks.inspect_conversion(traj, "c3d")
+    with pytest.raises(ValueError, match=expected):
+        sinks.write_any(traj, tmp_path / "bad.c3d")
+    assert not list(tmp_path.iterdir())
+
+
+def test_rotation_for_missing_segment_names_the_segment(tmp_path: Path) -> None:
+    """Report the unknown segment, never a raw mapping error."""
+    traj = _sample_trajectory()
+    traj.rotations = [{}, {"Ghost": np.eye(3).tolist()}, {}]
+    with pytest.raises(ValueError, match="Ghost"):
+        sinks.inspect_conversion(traj, "c3d")
+    with pytest.raises(ValueError, match="Ghost"):
+        sinks.write_any(traj, tmp_path / "ghost.c3d")
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("origin", [1e39, 1e8])
+def test_float32_unrepresentable_origin_is_rejected(
+    tmp_path: Path, origin: float
+) -> None:
+    """C3D stores float32: refuse overflow and a triad axis lost to rounding."""
+    traj = _sample_trajectory()
+    traj.rotations = [{"Pelvis": np.eye(3).tolist()} for _ in traj.frames]
+    traj.frames[0].markers["Pelvis"].x = origin
+    with pytest.raises(ValueError, match="float32"):
+        sinks.write_any(traj, tmp_path / "narrow.c3d")
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("defect", ["collision", "rotation", "hidden", "timing"])
 def test_invalid_pose_fails_before_writing(tmp_path: Path, defect: str) -> None:
     """Reject corrupted pose channels and ambiguous labels in preview too."""

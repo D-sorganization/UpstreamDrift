@@ -89,6 +89,16 @@ class TestExportPreconditions:
                 np.zeros((10, 1, 3)), ["M1"], 100.0, out, units="inches"
             )
 
+    @pytest.mark.parametrize("value", [np.inf, 1e39])
+    def test_raises_on_values_float32_cannot_hold(
+        self, tmp_path: Path, value: float
+    ) -> None:
+        out = tmp_path / "out.c3d"
+        markers = np.zeros((2, 1, 3))
+        markers[0, 0, 0] = value
+        with pytest.raises(ValueError, match="float32|finite"):
+            export_markers_to_c3d(markers, ["M1"], 100.0, out)
+
     @pytest.mark.skipif(
         _ezc3d_available, reason="ezc3d installed; ImportError won't fire"
     )
