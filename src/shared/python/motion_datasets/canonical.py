@@ -149,6 +149,22 @@ _FORCE_TO_N = {
 }
 
 
+def has_bool_or_string_element(values: Any) -> bool:
+    """Return whether array-like ``values`` holds any bool or string element.
+
+    Call this before coercion: ``np.asarray([[True, 0.5]])`` promotes the
+    bool to ``1.0``, so the resulting dtype alone cannot reveal it. Ragged
+    input that NumPy cannot stack returns ``False``; coercing it then raises.
+    """
+    if isinstance(values, np.ndarray) and values.dtype != object:
+        return values.dtype == bool or values.dtype.kind in "US"
+    try:
+        elements = np.asarray(values, dtype=object).ravel().tolist()
+    except (TypeError, ValueError):
+        return False
+    return any(isinstance(item, (bool, np.bool_, str, bytes)) for item in elements)
+
+
 def _as_float_array(name: str, values: Any) -> np.ndarray:
     try:
         array = np.asarray(values, dtype=np.float64)
