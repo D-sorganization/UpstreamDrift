@@ -1,5 +1,7 @@
 """Twelve invented RW3 sensors on a free base and eleven hinged children."""
 
+from typing import Any
+
 import mujoco as mj
 import numpy as np
 import pytest
@@ -60,6 +62,8 @@ def test_calibrated_offset_rotates_and_landmarks_never_add_rows() -> None:
     ik = RW3SensorIK(m, dict(reversed(NAMES.items())), m.qpos0, s, 0)
     neutral = ik.linearize(m.qpos0, s, 0, cov)
     np.testing.assert_allclose(neutral.residual, 0, atol=1e-14)
+    with np.errstate(over="ignore"), pytest.raises(ValueError):
+        neutral.reproject("RHand", np.full(3, np.finfo(float).max))
     q = m.qpos0.copy()
     q[7] = np.pi / 2
     fit = ik.linearize(q, s, 0, cov)
@@ -101,43 +105,29 @@ def test_right_jacobian_and_huber_derivative(angle: float) -> None:
     fd = np.column_stack(
         [(displaced(v) - displaced(-v)) / (2 * h) for v in np.eye(m.nv)]
     )
-    tol = (
-        30
-        * (h * h + np.finfo(float).eps / h)
-        * np.sqrt(max(np.linalg.cond(c) for c in cov.values()))
-    )
-    for j in range(m.nv):
-        assert np.linalg.norm(fit.jacobian[:, j] - fd[:, j]) < tol * max(
-            1, np.linalg.norm(fd[:, j])
-        )
+    cond = max(np.linalg.cond(c) for c in cov.values())
+    tol = 30 * (h * h + np.finfo(float).eps / h) * np.sqrt(cond)
+    error = np.linalg.norm(fit.jacobian - fd, axis=0)
+    assert np.all(error < tol * np.maximum(1, np.linalg.norm(fd, axis=0)))
 
 
-@pytest.mark.parametrize(
-    "bad",
-    ["axis", "bool", "absent", "occluded", "index", "zero quat", "nan", "cov", "shape"],
-)
-def test_contracts(bad: str) -> None:
+def test_invalid_samples() -> None:
     m, s, cov = _fixture()
     ik = RW3SensorIK(m, NAMES, m.qpos0, s, 0)
-    q = m.qpos0.copy()
-    if bad == "axis":
-        s.rotations[0]["Head"][2][2] = -1
-    elif bad == "bool":
-        s.rotations[0]["Head"][0][0] = True
-    elif bad == "absent":
-        del s.rotations[0]["Head"]
-    elif bad == "occluded":
-        s.frames[0].markers["LFoot"].occluded = True
-    elif bad == "zero quat":
-        q[3] = 0
-    elif bad == "nan":
-        q[1] = np.nan
-    elif bad == "cov":
-        cov["Pelvis"][0, 0] = -1
-    elif bad == "shape":
-        cov["Pelvis"] = np.eye(3)
     with pytest.raises(ValueError):
-        ik.linearize(q, s, -1 if bad == "index" else 0, cov)
+        ik.linearize(m.qpos0, s, -1, cov)
+    for bad in (-1.0, True):
+        broken = s.model_copy(deep=True)
+        broken.rotations[0]["Head"][0][0] = bad
+        with pytest.raises(ValueError):
+            ik.linearize(m.qpos0, broken, 0, cov)
+    s.frames[0].markers["LFoot"].occluded = True
+    with pytest.raises(ValueError):
+        ik.linearize(m.qpos0, s, 0, cov)
+    s.frames[0].markers["LFoot"].occluded = False
+    del s.rotations[0]["Head"]
+    with pytest.raises(ValueError):
+        ik.linearize(m.qpos0, s, 0, cov)
 
 
 def test_recover_known_static_pose_with_rotated_body_mounts() -> None:
@@ -166,14 +156,6 @@ def test_half_turn_is_finite_on_selected_branch() -> None:
     fit = ik.linearize(q, s, 0, cov)
     np.testing.assert_allclose(np.linalg.norm(fit.twist[1:, 3:], axis=1), np.pi)
     assert np.isfinite(fit.jacobian).all()
-
-
-def test_diagnostic_must_remain_finite() -> None:
-    m, s, cov = _fixture()
-    ik = RW3SensorIK(m, NAMES, m.qpos0, s, 0)
-    fit = ik.linearize(m.qpos0, s, 0, cov)
-    with np.errstate(over="ignore"), pytest.raises(ValueError):
-        fit.reproject("RHand", np.full(3, np.finfo(float).max))
 
 
 def test_derived_landmark_cannot_replace_missing_sensor() -> None:
@@ -212,3 +194,39 @@ def test_native_separated_driver_has_twelve_distinct_moving_sites() -> None:
     np.testing.assert_allclose(fit.residual, 0, atol=1e-12)
     assert len(set(mapping.values())) == 12
     assert np.all(np.linalg.norm(fit.jacobian, axis=1) > 0)
+
+
+def test_extreme_huber_preserves_cost_and_finite_derivative() -> None:
+    m, s, cov = _fixture()
+    ik = RW3SensorIK(m, NAMES, m.qpos0, s, 0)
+    q = m.qpos0.copy()
+    q[0] = 1e18
+    with np.errstate(all="raise"):
+        fit = ik.linearize(q, s, 0, cov, huber_delta=1e-310)
+    expected = 1e-290 / np.sqrt(np.arange(1, 13))
+    np.testing.assert_allclose(
+        (fit.residual.reshape(12, 6) ** 2).sum(axis=1) / 2, expected, rtol=1e-12
+    )
+    assert np.isfinite(fit.jacobian).all()
+
+
+def test_array_and_parameter_contracts() -> None:
+    m, s, cov = _fixture()
+    ik = RW3SensorIK(m, NAMES, m.qpos0, s, 0)
+    for block in (np.eye(3), -np.eye(6), np.diag([1e-21] + [1.0] * 5)):
+        with pytest.raises(ValueError):
+            ik.linearize(m.qpos0, s, 0, dict(cov, Head=block))
+    for q in (np.zeros(m.nq), np.full(m.nq, np.nan)):
+        with pytest.raises(ValueError):
+            ik.linearize(q, s, 0, cov)
+    for dtype in (bool, object):
+        with pytest.raises(ValueError, match="numeric|Boolean"):
+            ik.linearize(m.qpos0.astype(dtype), s, 0, cov)
+    for delta in (True, 0.0, -1.0, np.nan, np.inf):
+        with pytest.raises(ValueError):
+            ik.linearize(m.qpos0, s, 0, cov, huber_delta=delta)
+    invalid: Any = list(cov)
+    with pytest.raises(ValueError):
+        ik.linearize(m.qpos0, s, 0, invalid)
+    with pytest.raises(ValueError):
+        RW3SensorIK(m, invalid, m.qpos0, s, 0)

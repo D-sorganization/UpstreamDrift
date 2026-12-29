@@ -91,6 +91,7 @@ class ClubFrameResidual:
     mahalanobis: F64
     weights: F64
     robust_cost: float
+    cholesky: F64 | None = None
 
 
 def _array(raw: object, name: str, shape: tuple[int, ...]) -> F64:
@@ -120,9 +121,12 @@ def _cholesky(cov: F64, settings: ClubFrameResidualSettings) -> F64:
     if np.any(np.abs(cov - sym) > settings.symmetry_rtol * scale):
         raise ValueError("covariance must be symmetric")
     try:
-        return np.asarray(np.linalg.cholesky(cov), dtype=np.float64)
+        factor = np.asarray(np.linalg.cholesky(cov), dtype=np.float64)
     except np.linalg.LinAlgError as error:
         raise ValueError("covariance must be positive definite") from error
+    if np.any(np.linalg.cond(cov) > 1e12):
+        raise ValueError("covariance condition number exceeds 1e12")
+    return factor
 
 
 def _covariance(raw: object, n: int, settings: ClubFrameResidualSettings) -> F64:
@@ -136,7 +140,7 @@ def _covariance(raw: object, n: int, settings: ClubFrameResidualSettings) -> F64
 def _whitened_norm(chol: F64, error: F64) -> F64:
     lower = np.broadcast_to(chol, (error.shape[0], _TWIST_DIM, _TWIST_DIM))
     white = np.linalg.solve(lower, error[:, :, None])[:, :, 0]
-    return np.linalg.norm(white, axis=1)
+    return np.hypot.reduce(white, axis=1)
 
 
 def club_frame_residual(
@@ -167,7 +171,7 @@ def club_frame_residual(
             a non-symmetric / non-positive-definite covariance.
 
     Postconditions:
-        ``mahalanobis >= 0``, ``0 < weights <= 1`` and ``robust_cost >= 0``.
+        ``mahalanobis >= 0``, ``0 <= weights <= 1`` and ``robust_cost >= 0``.
     """
     cfg = ClubFrameResidualSettings() if settings is None else settings
     if not isinstance(cfg, ClubFrameResidualSettings):
@@ -190,7 +194,8 @@ def club_frame_residual(
 
     delta = cfg.huber_delta
     inlier = dist <= delta
-    cost = np.where(inlier, 0.5 * dist**2, delta * (dist - 0.5 * delta))
+    clipped = np.minimum(dist, delta)
+    cost = clipped * (dist - 0.5 * clipped)
     weights = np.where(inlier, 1.0, delta / np.where(inlier, 1.0, dist))
     return ClubFrameResidual(
         twist_error=twist,
@@ -199,6 +204,7 @@ def club_frame_residual(
         mahalanobis=dist,
         weights=weights,
         robust_cost=float(np.sum(cost)),
+        cholesky=chol,
     )
 
 

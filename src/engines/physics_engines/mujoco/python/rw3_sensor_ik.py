@@ -7,10 +7,11 @@ import mujoco as mj
 import numpy as np
 from numpy.typing import NDArray
 
-from src.shared.python.biomechanics.conventions import real_array
+from src.shared.python.biomechanics.conventions import finite_scalar, real_array
 from src.shared.python.biomechanics.joint_conventions import orientations_to_matrix
 from src.shared.python.estimation.dime_manifold import so3_right_jacobian_inverse
 from src.shared.python.motion_matching.club_only.club_frame_residual import (
+    ClubFrameResidual,
     ClubFrameResidualSettings,
     club_frame_residual,
 )
@@ -45,50 +46,54 @@ class SensorFit:
 
 
 def _array(raw: object, shape: tuple[int, ...]) -> Array:
-    if not isinstance(raw, np.ndarray) and any(
-        isinstance(x, (bool, np.bool_)) for x in np.asarray(raw, dtype=object).flat
-    ):
+    numeric = real_array(raw, "sensor inputs")
+    if any(isinstance(x, (bool, np.bool_)) for x in np.asarray(raw, dtype=object).flat):
         raise ValueError("Boolean sensor input")
-    values = np.asarray(real_array(raw, "sensor inputs"), dtype=float)
+    values = np.asarray(numeric, dtype=float)
     if values.shape != shape or not np.isfinite(values).all():
         raise ValueError(f"Expected finite values with shape {shape}")
     return values
 
 
-def _observed(
-    s: RW3Trajectory, index: int, names: tuple[str, ...]
-) -> tuple[Array, Array]:
+def _observed(s: RW3Trajectory, index: int) -> tuple[Array, Array]:
     if (
         type(index) is not int
         or not 0 <= index < len(s.frames)
         or len(s.frames) != len(s.rotations)
-        or set(s.rotations[index]) != set(names)
+        or set(s.rotations[index]) != set(_SENSORS)
     ):
         raise ValueError("Expected matching RW3 sample with twelve rotations")
     markers = s.frames[index].markers
     xyz = []
-    for name in names:
+    for name in _SENSORS:
         marker = markers.get(name)
         if marker is None or marker.name != name or marker.occluded:
             raise ValueError(f"Missing or occluded sensor {name}")
         xyz.append((marker.x, marker.y, marker.z))
-    raw = _array([s.rotations[index][n] for n in names], (_COUNT, 3, 3))
+    raw = _array([s.rotations[index][n] for n in _SENSORS], (_COUNT, 3, 3))
     return orientations_to_matrix(raw, "matrix"), _array(xyz, (_COUNT, 3))
 
 
 def _robust_rows(
-    twist: Array, tangent: Array, cov: Array, weights: Array, distance: Array
+    fit: ClubFrameResidual, tangent: Array, delta: float
 ) -> tuple[Array, Array]:
-    """Differentiate the exact square-root Huber residual, including its scale."""
-    white = np.linalg.solve(
-        np.linalg.cholesky(cov), np.concatenate((twist[:, :, None], tangent), axis=2)
-    )
+    """Differentiate the square-root Huber scale without dividing by a vanishing weight."""
+    rhs = np.concatenate((fit.twist_error[:, :, None], tangent), axis=2)
+    if fit.cholesky is None:
+        raise ValueError("Expected factored covariance")
+    white = np.linalg.solve(fit.cholesky, rhs)
     z, j = white[:, :, 0], white[:, :, 1:]
-    a = np.sqrt(weights * (2 - weights))
-    u = z / np.where(distance > 0, distance, 1)[:, None]
-    radial = u[:, :, None] * u[:, None, :]
-    jac = a[:, None, None] * j + (weights / a - a)[:, None, None] * (radial @ j)
+    w, d = fit.weights, fit.mahalanobis
+    a = np.sqrt(2 - w) * np.sqrt(delta) / np.sqrt(np.maximum(d, delta))
+    u = z / np.where(d > 0, d, 1)[:, None]
+    radial = (u[:, :, None] * u[:, None, :]) @ j
+    jac = a[:, None, None] * (j - ((1 - w) / (2 - w))[:, None, None] * radial)
     return (a[:, None] * z).ravel(), jac.reshape(-1, tangent.shape[-1])
+
+
+def _bindings(mapping: object) -> None:
+    if not isinstance(mapping, Mapping) or set(mapping) != set(_SENSORS):
+        raise ValueError("Expected a mapping for all twelve sensors")
 
 
 class RW3SensorIK:
@@ -102,19 +107,17 @@ class RW3SensorIK:
         static: RW3Trajectory,
         index: int,
     ) -> None:
-        if set(body_by_sensor) != set(_SENSORS) or not all(
-            isinstance(n, str) and n.strip() for n in body_by_sensor.values()
-        ):
+        _bindings(body_by_sensor)
+        if not all(isinstance(n, str) and n.strip() for n in body_by_sensor.values()):
             raise ValueError("Expected twelve named sensor-to-body bindings")
         self._model = model
-        self._names = _SENSORS
         self._ids = [
             mj.mj_name2id(model, mj.mjtObj.mjOBJ_BODY, body_by_sensor[n])
-            for n in self._names
+            for n in _SENSORS
         ]
         if min(self._ids) <= 0 or not model.nv:
             raise ValueError("Expected known non-world bodies and movable model")
-        r, p = _observed(static, index, self._names)
+        r, p = _observed(static, index)
         data = self._kinematics(q_calibration)
         inverse = data.xmat[self._ids].reshape(-1, 3, 3).transpose(0, 2, 1)
         self._rotation = inverse @ r
@@ -144,16 +147,16 @@ class RW3SensorIK:
         huber_delta: float = 1.0,
     ) -> SensorFit:
         """Linearize whitened [metres, radians] errors. At pi use the selected branch only."""
-        if set(covariance) != set(self._names):
-            raise ValueError("Expected one covariance block per sensor")
-        cov = np.stack([_array(covariance[n], (6, 6)) for n in self._names])
-        observed, xyz = _observed(stream, index, self._names)
+        _bindings(covariance)
+        delta = finite_scalar(huber_delta, "huber_delta")
+        cfg = ClubFrameResidualSettings(huber_delta=delta)
+        cov = np.stack([_array(covariance[n], (6, 6)) for n in _SENSORS])
+        observed, xyz = _observed(stream, index)
         data = self._kinematics(q)
         body = data.xmat[self._ids].reshape(-1, 3, 3)
         rotation = body @ self._rotation
         pos = data.xpos[self._ids] + np.einsum("nij,nj->ni", body, self._offset)
-        cfg = ClubFrameResidualSettings(huber_delta=huber_delta)
-        with np.errstate(invalid="raise", over="raise", divide="raise"):
+        with np.errstate(invalid="raise", over="raise", divide="raise", under="ignore"):
             fit = club_frame_residual(observed, xyz, rotation, pos, cov, cfg)
             jac = np.empty((_COUNT, 6, self._model.nv))
             for i, bid in enumerate(self._ids):
@@ -165,9 +168,7 @@ class RW3SensorIK:
                     @ rotation[i].T
                     @ jr
                 )
-            rows, derivative = _robust_rows(
-                fit.twist_error, jac, cov, fit.weights, fit.mahalanobis
-            )
+            rows, derivative = _robust_rows(fit, jac, delta)
         if not (np.isfinite(rows).all() and np.isfinite(derivative).all()):
             raise ValueError("Nonfinite sensor linearization")
-        return SensorFit(self._names, pos, rotation, fit.twist_error, rows, derivative)
+        return SensorFit(_SENSORS, pos, rotation, fit.twist_error, rows, derivative)
