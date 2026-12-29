@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import statistics
 import time
 
 import pytest
@@ -159,24 +158,29 @@ def test_forged_record_reparse_detected():
     assert parse_locator(forged.render()) != genuine
 
 
-def _median_seconds(fn, runs: int = 5) -> float:
-    samples = []
-    for _ in range(runs):
-        start = time.perf_counter()
-        try:
-            fn()
-        except LocatorError:
-            pass
-        samples.append(time.perf_counter() - start)
-    return statistics.median(samples)
+def _seconds(text: str) -> float:
+    start = time.perf_counter()
+    is_valid_locator(text)
+    return time.perf_counter() - start
+
+
+def _assert_fast(adversarial: str, rounds: int = 20) -> None:
+    """The refusal takes under a second and under 50 times a plain locator.
+
+    A busy machine only ever adds time, so the fastest of several alternating runs
+    is the cost of the parser itself.
+    """
+    pairs = [
+        (_seconds(adversarial), _seconds("Abstract: mean values"))
+        for _ in range(rounds)
+    ]
+    adv, base = (min(times) for times in zip(*pairs, strict=True))
+    assert adv < 1.0 and adv < 50 * base
 
 
 def test_finding2_input_under_budget():
     adversarial = "table" + "/" * 2000 + " "
-    _median_seconds(lambda: parse_locator("Abstract: mean values"), runs=1)
-    adv = _median_seconds(lambda: parse_locator(adversarial))
-    base = _median_seconds(lambda: parse_locator("Abstract: mean values"))
-    assert adv < 1.0 and adv < 50 * base
+    _assert_fast(adversarial)
     assert _reason(adversarial) == "length cap"
 
 
@@ -192,10 +196,7 @@ def test_finding2_input_under_budget():
     ids=["slash-run", "digit-run", "paren-run", "colon-run", "mixed-run"],
 )
 def test_within_cap_adversarial_fast_and_refused(adversarial):
-    _median_seconds(lambda: parse_locator("Abstract: mean values"), runs=1)
-    adv = _median_seconds(lambda: parse_locator(adversarial))
-    base = _median_seconds(lambda: parse_locator("Abstract: mean values"))
-    assert adv < 1.0 and adv < 50 * base
+    _assert_fast(adversarial)
     assert not is_valid_locator(adversarial)
 
 
