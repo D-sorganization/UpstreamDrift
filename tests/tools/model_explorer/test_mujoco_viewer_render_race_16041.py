@@ -67,20 +67,48 @@ def test_viewport_destroyed_during_scaling_drops_frame(qtbot, monkeypatch):
     """Teardown after render but before presentation must not reach a dead label."""
     from PyQt6.QtGui import QPixmap
 
+    from src.tools.model_explorer import mujoco_viewer
+
     viewer = _bare_viewer(qtbot, monkeypatch)
     viewer._render_timer.stop()
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
     viewer._renderer = Mock()
-    viewer._renderer.render.return_value = np.zeros((8, 8, 3), dtype=np.uint8)
+    in_target_render = False
+    deleted_during_scaling = False
+
+    def render_target_frame():
+        nonlocal in_target_render
+        in_target_render = True
+        return frame
+
+    viewer._renderer.render.side_effect = render_target_frame
     viewport = viewer._viewport
-    scale = QPixmap.scaled
+    from_image = QPixmap.fromImage
 
-    def scale_then_delete(pixmap, *args):
-        scaled = scale(pixmap, *args)
-        sip.delete(viewport)
-        return scaled
+    class _TeardownPixmapProxy:
+        def __init__(self, pixmap: QPixmap) -> None:
+            self._pixmap = pixmap
 
-    # Only this call may see the fake: a viewer left by another test shares QPixmap.
-    with monkeypatch.context() as patch:
-        patch.setattr(QPixmap, "scaled", scale_then_delete)
+        def scaled(self, *args):
+            nonlocal in_target_render, deleted_during_scaling
+            scaled = self._pixmap.scaled(*args)
+            if in_target_render and not sip.isdeleted(viewport):
+                in_target_render = False
+                deleted_during_scaling = True
+                sip.delete(viewport)
+            return scaled
+
+    class _ScopedQPixmap:
+        @staticmethod
+        def fromImage(q_image):
+            pixmap = from_image(q_image)
+            if in_target_render:
+                return _TeardownPixmapProxy(pixmap)
+            return pixmap
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(mujoco_viewer, "QPixmap", _ScopedQPixmap)
         viewer._update_render()
+
+    assert deleted_during_scaling
     assert sip.isdeleted(viewport)
