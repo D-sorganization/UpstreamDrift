@@ -166,3 +166,44 @@ def test_playback_js_loop_allocations_and_edge_cases() -> None:
         deep = [deep]
     vals = ({"x": math.nan}, {"x": math.inf}, {"x": -math.inf}, cyclic, deep)
     _rejects(mod.XssPayloadError, lambda x: enc_fn(x, max_depth=32), vals)
+
+
+def test_audit_rejects_additional_external_network_refs() -> None:
+    audit = mod.audit_offline_html_shell
+    bad_ext = (
+        "<style>body{background:url(https:cdn.example.com/bg.png)}</style>\n"
+        "<style>body{background:url(https:/\\cdn.example.com/bg.png)}</style>\n"
+        '<img src="https://cdn.example.com/x.png">\n'
+        "<img src='//cdn.example.com/x.png'>\n"
+        '<iframe src="https://cdn.example.com/frame.html"></iframe>\n'
+        "<iframe src='//cdn.example.com/frame.html'></iframe>\n"
+        '<a href="/local" ping="https://cdn.example.com/beacon">x</a>\n'
+        "<script>import('https://cdn.example.com/m.js');</script>\n"
+        "<script>import ( 'https://cdn.example.com/m.js' );</script>\n"
+        "<script>importScripts('https://cdn.example.com/w.js');</script>"
+    ).splitlines()
+    _rejects(mod.CspViolationError, lambda s: audit(_shell(s)), bad_ext)
+
+
+def test_build_rejects_script_body_breakout() -> None:
+    hostile_bodies = (
+        "function stepPlayback(i){}</script><script>alert(1)</script>",
+        "function stepPlayback(i){ return '<!--'; }",
+        "function stepPlayback(i){}<!--<script>alert(1)</script>-->",
+        "function stepPlayback(i){ return '</ScRiPt>'; }",
+    )
+    _rejects(
+        mod.XssPayloadError,
+        lambda js: mod.build_offline_shell_html("Trial", {"f": 0.0}, js),
+        hostile_bodies,
+    )
+
+
+def test_measure_does_not_gc_mask_cyclic_per_frame_allocations() -> None:
+    def cyclic_leak(_i: int) -> None:
+        a: list[object] = []
+        b: list[object] = [a]
+        a.append(b)
+
+    with pytest.raises(mod.PlaybackAllocationError):
+        mod.measure_playback_allocations(cyclic_leak, frames=20, warmup=0)

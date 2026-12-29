@@ -66,8 +66,8 @@ _PRE_CSP_RESOURCE_TAGS: Final[frozenset[str]] = frozenset(
 _JS_NET_RE = re.compile(
     r"""(?:\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bEventSource\b"""
     r"""|\bnavigator\s*\.\s*sendBeacon\s*\("""
-    r"""|\b(?:import|export)\b[^;\n]*?["']\s*(?:https?:)?//"""
-    r"""|\bimport\s*\(\s*["']\s*(?:https?:)?//)""",
+    r"""|\b(?:import|export)\b[^;\n]*?["']\s*(?:https?:|//)"""
+    r"""|\bimport\s*\(\s*["']\s*(?:https?:|//)|\bimportScripts\s*\(\s*["']\s*(?:https?:|//))""",
     _IS,
 )
 _JS_SINK_RE = re.compile(
@@ -86,6 +86,7 @@ _SVG_BAD_RE = re.compile(
     _IC,
 )
 _PCT_RE = re.compile(r"%([0-9a-fA-F]{2})")
+_SCRIPT_BREAKOUT_RE = re.compile(r"""<\s*/?\s*script\b|<!--""", _IC)
 
 
 class ShellSecurityError(ValueError):
@@ -389,6 +390,8 @@ def audit_playback_js_loop(
         raise ShellSecurityError("js_source must be a non-empty str")
     if type(loop_fn_name) is not str or not re.fullmatch(id_p, loop_fn_name):
         raise ShellSecurityError("loop_fn_name must be a valid JS identifier")
+    if _SCRIPT_BREAKOUT_RE.search(js_source):
+        raise XssPayloadError("script_body contains HTML script/comment breakout")
 
     def _bal(txt: str, start: int, lo: str, hi: str) -> tuple[str, int]:
         depth = 0
@@ -424,9 +427,11 @@ def measure_playback_allocations(
 ) -> AllocationReport:
     """Measure net retained Python heap growth across repeated playback frames.
 
-    Uses ``tracemalloc`` snapshot diffs around the measured loop, so only net
-    retained allocations that survive ``gc.collect()`` are reported (transient
-    per-frame allocations freed before the end snapshot are not captured).
+    Uses ``tracemalloc`` snapshot diffs around the measured loop with gc
+    disabled during measurement, so cyclic per-frame garbage stays traced
+    instead of being collected before the end snapshot (which would mask
+    per-frame allocations). Snapshot filtering happens outside the traced
+    window so filter machinery does not pollute the diff.
     """
     if not callable(step_fn):
         raise ShellSecurityError("step_fn must be callable")
@@ -435,23 +440,25 @@ def measure_playback_allocations(
     k_cap = _req_int(max_alloc_blocks, "max_alloc_blocks", 0)
     for i in range(n_w):
         step_fn(i)
-    i = 0
-    gc.collect()
     was_on = tracemalloc.is_tracing()
-    flts = [tracemalloc.Filter(False, p) for p in (tracemalloc.__file__, "<frozen *>")]
+    gc_was_on = gc.isenabled()
+    flts = [
+        tracemalloc.Filter(False, p)
+        for p in (tracemalloc.__file__, __file__, "<frozen *>")
+    ]
     try:
         if was_on:
             tracemalloc.clear_traces()
         else:
             tracemalloc.start()
-        gc.collect()
+        gc.disable()
         raw_before = tracemalloc.take_snapshot()
         for i in range(n_f):
             step_fn(i)
-        i = 0
-        gc.collect()
         raw_after = tracemalloc.take_snapshot()
     finally:
+        if gc_was_on:
+            gc.enable()
         if not was_on and tracemalloc.is_tracing():
             tracemalloc.stop()
     before = raw_before.filter_traces(flts)
