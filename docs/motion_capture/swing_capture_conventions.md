@@ -73,7 +73,8 @@ the error of the filtered orientations.
 - Soft-tissue movement and landmark calibration count only through the declared
   orientation error.
 - Peak order, its three-way check and deceleration are in `analysis.sequence`.
-  Manifest v1 has no field for them.
+  Manifest v1 has no field for them; the
+  [swing report](swing_report_comparison.md) carries the order.
 - Validation uses synthetic motion only. No real capture has been assessed.
 
 ## Reproduction
