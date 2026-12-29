@@ -546,6 +546,25 @@ def test_array_alternatives_keep_their_item_choices(later: dict, reject: bool) -
         assert not _constraint_faults("groups", groups, alternatives)
 
 
+@pytest.mark.parametrize(
+    ("offered", "reject"),
+    [
+        ({"const": ["a", "z"]}, True),
+        ({"enum": [["a"], ["z"]]}, True),
+        (_prop("array", const=["a", "b"]), False),
+        (_prop("array", enum=[[], ["b"]]), False),
+        (_prop("array", enum=[["a"], ["z"]], items=_SCALAR), False),
+    ],
+)
+def test_literal_arrays_respect_item_choices(offered: dict, reject: bool) -> None:
+    """A list of fixed arrays offers only the items in its valid alternatives."""
+    route = _nullable(_prop("array", items=_BOTH_AB))
+    faults = _constraint_faults("groups", _nullable(offered), route)
+    assert bool(faults) is reject, faults
+    if reject:
+        assert faults[0].startswith("groups[]:") and "'z'" in faults[0]
+
+
 def test_unrestricted_route_branch_allows_an_unrestricted_page() -> None:
     route = {"anyOf": [_SCALAR, _prop("string")]}
     assert not _constraint_faults("mode", _prop("string"), route)
