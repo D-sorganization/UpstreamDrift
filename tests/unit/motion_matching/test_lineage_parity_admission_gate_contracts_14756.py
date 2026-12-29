@@ -88,6 +88,11 @@ def test_valid_receipt_still_seals_and_verifies() -> None:
         ("torque_receipt_sha256", g.EMPTY_SHA256),
         ("chain_index", -9),
         ("admitted", False),
+        ("receipt_sha256", None),
+        ("receipt_sha256", False),
+        ("receipt_sha256", {}),
+        ("receipt_sha256", 0),
+        ("receipt_sha256", []),
     ],
 )
 def test_receipt_rejects_garbage_at_construction(field: str, bad: object) -> None:

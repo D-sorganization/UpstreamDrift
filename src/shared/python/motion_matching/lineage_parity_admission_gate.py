@@ -418,7 +418,7 @@ class LineageParityAdmissionReceiptV1:
         _req_sha(self.model_sha256, "model_sha256")
         _req_sha(self.source_capture_sha256, "source_capture_sha256")
         _req_sha(self.fit_params_sha256, "fit_params_sha256")
-        if not self.receipt_sha256:
+        if isinstance(self.receipt_sha256, str) and self.receipt_sha256 == "":
             object.__setattr__(self, "receipt_sha256", _digest_receipt(self))
         else:
             _req_sha(self.receipt_sha256, "receipt_sha256")
