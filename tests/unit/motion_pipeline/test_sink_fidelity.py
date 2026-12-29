@@ -85,3 +85,9 @@ def test_incomplete_history_cannot_certify_a_chain(tmp_path: Path, key: str) -> 
     with pytest.raises(ValueError):
         sinks.write_any(load_any(mid), dst, source_path=mid)
     assert not dst.exists()
+
+
+def test_missing_joint_policy_refuses_preview(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delattr(sinks.BVHSinkAdapter, "joint_losses")
+    with pytest.raises(sinks.UnsupportedSinkFormatError, match="joint"):
+        sinks.inspect_conversion(_make_bvh_trajectory(), "bvh")
