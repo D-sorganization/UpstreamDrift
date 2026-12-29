@@ -670,3 +670,44 @@ def test_the_gate_refuses_inputs_it_cannot_check() -> None:
         _default_faults(dict, {}, frozenset())  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="claims no route"):
         _claim("no_such_tool")
+
+
+def test_report_every_refused_choice() -> None:
+    faults = _choice_faults("mode", {"enum": ["z", "a", "y"]}, _SCALAR)
+    assert len(faults) == 2 and "'z'" in faults[0] and "'y'" in faults[1]
+
+
+@pytest.mark.parametrize("union", ["anyOf", "oneOf"])
+def test_each_array_must_fit_one_route_branch(union: str) -> None:
+    a, b = (_prop("array", items={"const": v}) for v in "ab")
+    route = {union: [a, b]}
+    for page in (_prop("array", items=_BOTH_AB), {"const": ["a", "b"]}):
+        assert _choice_faults("groups", page, route)[0].startswith("groups[]:")
+    assert not _choice_faults("groups", {"enum": [["a"], ["b"]]}, route)
+
+
+@pytest.mark.parametrize(
+    ("page", "route", "reject"),
+    [
+        (_BOTH_AB, {"oneOf": [_SCALAR, {"const": "z"}]}, True),
+        (_BOTH_AB, {"allOf": [_BOTH_AB, {"not": _SCALAR}]}, True),
+        ({"allOf": [_BOTH_AB, {"not": _SCALAR}]}, {"const": "b"}, False),
+        (_BOTH_AB, {"not": _SCALAR}, True),
+        (_prop("array", items=_BOTH_AB), {"prefixItems": [_SCALAR]}, True),
+        (_prop("array", prefixItems=[_BOTH_AB], items=False), {"items": _SCALAR}, True),
+        (_prop("array", items=_BOTH_AB), {"contains": _SCALAR}, True),
+        ({"const": ["b"]}, {"contains": _SCALAR}, True),
+        ({"const": ["b", "a"]}, {"contains": _SCALAR}, False),
+        (_prop("array", items=_BOTH_AB), {"allOf": [{"items": _SCALAR}]}, True),
+        (_prop("array", items=_SCALAR), {"items": {"not": _SCALAR}}, True),
+    ],
+)
+def test_composed_choices(page: dict, route: dict, reject: bool) -> None:
+    assert bool(_constraint_faults("mode", page, route)) is reject
+
+
+@pytest.mark.parametrize("keyword", ["items", "anyOf"])
+def test_cyclic_choice_schema_is_reported(keyword: str) -> None:
+    cycle: dict[str, Any] = {}
+    cycle[keyword] = cycle if keyword == "items" else [cycle]
+    assert "cyclic" in _constraint_faults("mode", cycle, cycle)[0]
