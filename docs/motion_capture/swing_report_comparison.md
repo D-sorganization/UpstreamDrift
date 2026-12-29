@@ -122,10 +122,11 @@ swing-report before.json --compare after.json --html review.html
 
 `--html` writes one new file that opens without a network: a card for each swing with
 its key numbers, limits and sources, and a card for each comparison. A swing card
-opens the swing's own page, which has an address to bookmark, the peak order in each
-convention, and every metric or the reason it is missing. The page blocks
-every script but its own, and embedded numbers keep seven digits. An existing file is
-never replaced.
+opens the swing's own page, which has an address to bookmark. Its tabs show the peak
+order in each convention, wrists, X-Factor, shaft, and every metric or the reason it is
+missing. The sequence opens on the swing plane, and one click reads it in another
+convention. The page blocks every script but its own, and embedded numbers keep seven
+digits. An existing file is never replaced.
 
 ## 3D Playback
 
