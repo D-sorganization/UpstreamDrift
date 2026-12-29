@@ -38,6 +38,17 @@ def state() -> dict[str, Any]:
     }
 
 
+def _solve(**inputs: Any) -> cd.ContactAuthority:
+    take = inputs.pop
+    constraints = cd.ContactState(
+        take("mode"), take("contact"), take("preload"), take("friction")
+    )
+    task = cd.TorqueTask(
+        take("loads"), take("joints"), take("bounds"), take("direction")
+    )
+    return cd.contact_authority(constraints=constraints, task=task, **inputs)
+
+
 @pytest.mark.parametrize("hard", [True, False])
 def test_kkt_and_native_torque_differences(state: dict[str, Any], hard: bool) -> None:
     pin, model, q = state["pin"], state["model"], state["q"]
@@ -49,7 +60,7 @@ def test_kkt_and_native_torque_differences(state: dict[str, Any], hard: bool) ->
             friction=np.empty(0),
         )
     c = state["contact"]
-    result = cd.contact_authority(**state)
+    result = _solve(**state)
     mass = pin.crba(model, model.createData(), q)
     kkt = np.block([[mass, -c.T], [c, np.zeros((len(c), len(c)))]])
     expected = np.linalg.solve(kkt, np.eye(len(kkt), 6))
@@ -73,10 +84,10 @@ def test_kkt_and_native_torque_differences(state: dict[str, Any], hard: bool) ->
 
 
 def test_redundancy_preserves_response(state: dict[str, Any]) -> None:
-    original = cd.contact_authority(**state)
+    original = _solve(**state)
     for key in ("contact", "preload", "friction"):
         state[key] = np.concatenate([state[key]] * 2)
-    duplicate = cd.contact_authority(**state)
+    duplicate = _solve(**state)
     assert duplicate.rank == 3
     assert duplicate.condition == pytest.approx(original.condition)
     np.testing.assert_allclose(duplicate.response, original.response, atol=1e-12)
@@ -102,7 +113,7 @@ def test_refusals(state: dict[str, Any], key: str, value: Any, reason: str) -> N
     if reason == "residual":
         state["loads"] *= 1e5
     with pytest.raises(ValueError, match=reason):
-        cd.contact_authority(**state)
+        _solve(**state)
 
 
 def test_missing_contact_thresholds(state: dict[str, Any], tmp_path: Path) -> None:
@@ -110,7 +121,7 @@ def test_missing_contact_thresholds(state: dict[str, Any], tmp_path: Path) -> No
     path.write_bytes(b'{"pulse_tolerances":[]}')
     state.update(thresholds=path, sha256=hashlib.sha256(path.read_bytes()).hexdigest())
     with pytest.raises(ValueError, match="threshold"):
-        cd.contact_authority(**state)
+        _solve(**state)
 
 
 def test_matched_free_hinge(state: dict[str, Any]) -> None:
@@ -146,7 +157,7 @@ def test_matched_free_hinge(state: dict[str, Any]) -> None:
     mj.mj_forward(other, data)
     jac = np.empty((3, 1))
     mj.mj_jacSite(other, data, jac, None, 0)
-    result = cd.contact_authority(**state)
+    result = _solve(**state)
     np.testing.assert_allclose(result.authority.columns, jac / data.qM[0], atol=1e-12)
 
 
@@ -156,11 +167,11 @@ def test_invalid_configuration(state: dict[str, Any]) -> None:
     model.addJoint(0, pin.JointModelFreeFlyer(), pin.SE3.Identity(), "base")
     state.update(model=model, q=np.zeros(7), frame_id=0)
     with pytest.raises(ValueError, match="pose"):
-        cd.contact_authority(**state)
+        _solve(**state)
 
 
 def test_rectangular_loads_and_one_sided_bounds(state: dict[str, Any]) -> None:
-    original = cd.contact_authority(**state)
+    original = _solve(**state)
     loads = np.eye(6)[:, [0, 2]]
     state.update(
         loads=loads,
@@ -168,13 +179,13 @@ def test_rectangular_loads_and_one_sided_bounds(state: dict[str, Any]) -> None:
         preload=[[0.0, 0.0, 1.0]],
         bounds=[[0.0, 0.5], [-3.0, 0.0]],
     )
-    one_sided = cd.contact_authority(**state)
+    one_sided = _solve(**state)
     np.testing.assert_allclose(
         one_sided.response, original.response @ loads, atol=1e-12
     )
     state["bounds"][1] = [0.0, 3.0]
     with pytest.raises(ValueError, match="unilateral"):
-        cd.contact_authority(**state)
+        _solve(**state)
 
 
 @pytest.mark.parametrize("limits", [(0.1, 0.01, 0.1), (True, 0.5, 1), (0.1, 0.2, 0)])
