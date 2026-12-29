@@ -112,3 +112,9 @@ grip frame and reports both fit errors. The component study (#17660,
 `club_rotation.py`) projects centered angular velocities onto the line
 between the two centroids. Its offline report uses `club_rotation_report.py`
 and `club_rotation_view.html` for pinning, CSV and print.
+
+## Direct RW3 Wrist Angles
+
+Use `src.shared.python.anatomical_angles.rw3_wrist` for calibrated YZX
+inference and the separate CMU forearm-marker ablation. See the
+[calculation reference](../../motion_pipeline/rw3_wrist.md).

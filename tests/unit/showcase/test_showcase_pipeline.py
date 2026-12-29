@@ -55,10 +55,11 @@ def test_include_tree_guards(tmp_path: Path) -> None:
     main = _write(main_path, '<mujoco><include file="gone.xml"/></mujoco>\n')
     with pytest.raises(mg.HeldAssetError, match="missing include"):
         mg.resolve_include_tree(main)
-    held = "assets/club_heads/driver-head-460cc.xml"
+    held = "assets/club_heads/candidates/driver_460cc_v3/mjcf/driver_460cc.xml"
+    _write(tmp_path / held, "<mujoco/>")
     _write(tmp_path / "club.xml", f'<mujoco><include file="{held}"/></mujoco>\n')
     main = _write(main_path, '<mujoco><include file="club.xml"/></mujoco>\n')
-    with pytest.raises(mg.HeldAssetError, match="driver-head-460cc"):
+    with pytest.raises(mg.HeldAssetError, match="held asset"):
         mg.resolve_include_tree(main)
 
 
