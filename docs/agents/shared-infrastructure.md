@@ -29,6 +29,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Model Appearance (Engine-Agnostic Visuals)
    - Theme / Typography
    - Mocap Data Loading
+     - [Detector JSON Values](../motion_pipeline/formats.md#detector-json-values) use `motion_pipeline/sources/_detector_json.py` before point construction.
    - Launch Monitor Analytics
    - Logging / Config
    - Launcher Base

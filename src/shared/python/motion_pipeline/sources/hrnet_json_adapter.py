@@ -16,6 +16,7 @@ from src.shared.python.motion_pipeline.contracts import (
     KeypointFrame,
     KeypointSequence,
 )
+from src.shared.python.motion_pipeline.sources._detector_json import detector_keypoint
 from src.shared.python.motion_pipeline.sources.base import (
     MocapSourceAdapter,
     SourceMetadata,
@@ -39,35 +40,11 @@ def _parse_keypoints(data: object) -> list[Keypoint]:
         for triplet in data:
             if not isinstance(triplet, (list, tuple)) or len(triplet) < 2:
                 continue
-            try:
-                x = float(triplet[0])
-                y = float(triplet[1])
-            except (TypeError, ValueError):
-                continue
-            if len(triplet) >= 3:
-                try:
-                    conf = max(0.0, min(1.0, float(triplet[2])))
-                except (TypeError, ValueError):
-                    conf = 1.0
-            else:
-                conf = 1.0
-            kps.append(Keypoint(x=x, y=y, confidence=conf))
+            kps.append(detector_keypoint(*triplet[:3]))
         return kps
     # Flat form fallback.
-    for i in range(0, len(data), 3):
-        triplet = data[i : i + 3]
-        if len(triplet) < 3:
-            continue
-        try:
-            kps.append(
-                Keypoint(
-                    x=float(triplet[0]),
-                    y=float(triplet[1]),
-                    confidence=max(0.0, min(1.0, float(triplet[2]))),
-                )
-            )
-        except (TypeError, ValueError):
-            continue
+    for i in range(0, len(data) - 2, 3):
+        kps.append(detector_keypoint(*data[i : i + 3]))
     return kps
 
 

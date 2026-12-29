@@ -26,6 +26,7 @@ from src.shared.python.motion_pipeline.contracts import (
     KeypointFrame,
     KeypointSequence,
 )
+from src.shared.python.motion_pipeline.sources._detector_json import detector_keypoint
 from src.shared.python.motion_pipeline.sources.base import (
     MocapSourceAdapter,
     SourceMetadata,
@@ -119,10 +120,7 @@ class AlphaPoseJSONAdapter(MocapSourceAdapter):
                 triplet = flat[i : i + 3]
                 if len(triplet) < 3:
                     continue
-                x = float(triplet[0])
-                y = float(triplet[1])
-                c = max(0.0, min(1.0, float(triplet[2])))
-                keypoints.append(Keypoint(x=x, y=y, confidence=c))
+                keypoints.append(detector_keypoint(*triplet))
             if not keypoints:
                 continue
             frames.append(

@@ -61,8 +61,11 @@ def test_invalid_confidence(tmp_path: Path, variant: str, score: object) -> None
 
 @pytest.mark.parametrize("variant", _FORMATS)
 @pytest.mark.parametrize("axis", ["x", "y"])
-def test_boolean_coordinate(tmp_path: Path, variant: str, axis: str) -> None:
-    path = _capture(tmp_path, variant, axis, True)
+@pytest.mark.parametrize("value", [True, float("inf"), float("nan"), "0.3", 10**400])
+def test_invalid_coordinate(
+    tmp_path: Path, variant: str, axis: str, value: object
+) -> None:
+    path = _capture(tmp_path, variant, axis, value)
     with pytest.raises(ValueError, match="coordinate"):
         load_source(path)
 
@@ -80,11 +83,12 @@ def test_valid_scores_keep_their_slot(
 
 
 @pytest.mark.parametrize("variant", ["hrnet", "alphapose", "openpose", "mediapipe"])
-def test_upload_rejects_bad_score(tmp_path: Path, variant: str) -> None:
+@pytest.mark.parametrize("score", [True, float("nan"), float("inf"), 1.1])
+def test_upload_rejects_bad_score(tmp_path: Path, variant: str, score: object) -> None:
     client = pytest.importorskip("fastapi.testclient")
     from src.shared.python.motion_pipeline.api import create_app
 
-    path = _capture(tmp_path, variant, "confidence", True)
+    path = _capture(tmp_path, variant, "confidence", score)
     response = client.TestClient(create_app()).post(
         "/api/v1/motion-pipeline/run",
         files={"file": (path.name, path.read_bytes(), "application/json")},
@@ -116,3 +120,13 @@ def test_optional_scores(tmp_path: Path, point: object, expected: float) -> None
     capture = load_source(path)
     assert isinstance(capture, KeypointSequence)
     assert capture.frames[0].keypoints[0].confidence == expected
+
+
+def test_hrnet_missing_score_keeps_default(tmp_path: Path) -> None:
+    path = tmp_path / "hrnet.json"
+    path.write_text(
+        json.dumps({"frames": [{"keypoints": [[1, 2], [2, 3, 0]]}]}), encoding="utf-8"
+    )
+    capture = load_source(path)
+    assert isinstance(capture, KeypointSequence)
+    assert [p.confidence for p in capture.frames[0].keypoints] == [1.0, 0.0]

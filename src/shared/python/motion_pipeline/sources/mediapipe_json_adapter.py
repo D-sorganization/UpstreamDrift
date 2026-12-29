@@ -24,6 +24,7 @@ from src.shared.python.motion_pipeline.contracts import (
     KeypointFrame,
     KeypointSequence,
 )
+from src.shared.python.motion_pipeline.sources._detector_json import detector_keypoint
 from src.shared.python.motion_pipeline.sources.base import (
     MocapSourceAdapter,
     SourceMetadata,
@@ -38,46 +39,24 @@ def _landmark_to_keypoint(lm: object) -> Keypoint | None:
       * dict form: ``{"x":..,"y":..,"z":..,"visibility":..}``
       * list/tuple form: ``[x, y, z, visibility, presence?]`` (3 to 5 entries).
 
-    Returns ``None`` when the landmark cannot be parsed.
+    Ignore unsupported shapes. Invalid values in a recognized point fail the load.
     """
     if isinstance(lm, dict):
-        try:
-            x = float(lm.get("x", 0.0))
-            y = float(lm.get("y", 0.0))
-        except (TypeError, ValueError):
-            return None
-        z_raw = lm.get("z")
-        z = float(z_raw) if z_raw is not None else None
-        vis = lm.get("visibility")
-        if vis is None:
-            vis = lm.get("presence", 1.0)
-        try:
-            confidence = max(0.0, min(1.0, float(vis)))
-        except (TypeError, ValueError):
-            confidence = 1.0
         name = lm.get("name")
-        return Keypoint(
-            x=x,
-            y=y,
-            z=z,
-            confidence=confidence,
+        return detector_keypoint(
+            lm.get("x"),
+            lm.get("y"),
+            lm.get("visibility", lm.get("presence", 1.0)),
+            z=lm.get("z"),
             name=str(name) if name is not None else None,
         )
     if isinstance(lm, (list, tuple)) and len(lm) >= 2:
-        try:
-            x = float(lm[0])
-            y = float(lm[1])
-        except (TypeError, ValueError):
-            return None
-        z = float(lm[2]) if len(lm) >= 3 and lm[2] is not None else None
-        if len(lm) >= 4:
-            try:
-                confidence = max(0.0, min(1.0, float(lm[3])))
-            except (TypeError, ValueError):
-                confidence = 1.0
-        else:
-            confidence = 1.0
-        return Keypoint(x=x, y=y, z=z, confidence=confidence)
+        return detector_keypoint(
+            lm[0],
+            lm[1],
+            lm[3] if len(lm) >= 4 else 1.0,
+            z=lm[2] if len(lm) >= 3 else None,
+        )
     return None
 
 
