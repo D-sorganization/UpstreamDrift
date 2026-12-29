@@ -50,6 +50,7 @@ _TURNS = np.radians(np.arange(0.0, 181.0, 10.0))  # outward turns a step may tak
 _REACHES: Array = np.arange(0.0, 0.061, 0.001, dtype=np.float64)
 _EVEN_PASSES = 12  # smoothing passes round a ring
 _LEAF_STEPS = 4  # centre-line steps of the leaf above its tipping stripe
+_ROLL_STEPS = 5  # centre-line steps of the collar's folded roll
 _BELT_STEPS = 4  # rows of the belt below the trousers' waist edge
 _BUCKLE_STATIONS = 48
 
@@ -75,6 +76,7 @@ class TrimSettings:
     lean: float
     stand_m: float
     fold_m: float
+    flare_m: float
     leaf_m: float
     front_leaf_m: float
     point_m: float
@@ -329,22 +331,56 @@ def _leaf_length(ring: _Stations, settings: TrimSettings) -> Array:
     )
 
 
+def _roll(top: Array, rise: Array, away: Array, radius: float) -> list[Array]:
+    """Points of the collar's fold: a half turn from ``rise`` round to ``-rise``.
+
+    The roll bulges ``away`` from the stand, so the fold is a round crease of
+    ``2 radius`` across rather than a corner of two straight steps.
+    """
+    centre = top + radius * away
+    turns = np.linspace(0.0, np.pi, _ROLL_STEPS + 1)[1:]
+    return [
+        centre - radius * np.cos(turn) * away + radius * np.sin(turn) * rise
+        for turn in turns
+    ]
+
+
+def _leaf(
+    start: Array,
+    rise: Array,
+    away: Array,
+    length: Array,
+    solids: Sequence[Mesh],
+    settings: TrimSettings,
+) -> list[Array]:
+    """Rows of the collar's leaf, hanging off the fold and easing to its hem.
+
+    Each row is laid clear of the garments and body, more so midway down
+    (``flare_m``) so the cloth stands off the chest, and by the hem no more
+    than the settings' gap, so the points settle on the clavicle.
+    """
+    rows: list[Array] = []
+    for share in np.arange(1, _LEAF_STEPS + 1) / _LEAF_STEPS:
+        stand = settings.clearance_m + settings.flare_m * math.sin(math.pi * share) ** 2
+        foot = rows[-1] if rows else start
+        rows.append(_lay(foot, -rise, away, length / _LEAF_STEPS, solids, stand))
+    return rows
+
+
 def _collar(
     ring: _Stations, solids: Sequence[Mesh], settings: TrimSettings
 ) -> dict[str, list[Array]]:
-    """Centre lines of the collar (stand, fold, leaf) and of its tipping."""
+    """Centre lines of the collar (stand, folded roll, leaf) and of its tipping."""
     gap = settings.clearance_m
     inward = _unit(ring.up - settings.lean * ring.out)
     foot = _lay(ring.foot, inward, ring.out, settings.foot_m, solids, gap)
     top = _lay(foot, inward, ring.out, settings.stand_m, solids, gap)
     rise = _unit(top - foot)
     away = _unit(ring.out - np.einsum("ij,ij->i", ring.out, rise)[:, None] * rise)
-    fold = 0.5 * settings.fold_m
     line = [foot, 0.5 * (foot + top), top]
-    line += [top + fold * (rise + away), top + 2.0 * fold * away]
+    line += _roll(top, rise, away, 0.5 * settings.fold_m)
     length = _leaf_length(ring, settings) - settings.tip_m
-    for _ in range(_LEAF_STEPS):
-        line.append(_lay(line[-1], -rise, away, length / _LEAF_STEPS, solids, gap))
+    line += _leaf(line[-1], rise, away, length, solids, settings)
     edge = _lay(line[-1], -rise, away, settings.tip_m, solids, gap)
     return {"collar": line, "collar_tip": [line[-1], edge]}
 
@@ -361,14 +397,28 @@ def _cuff(
     return line
 
 
+def _ring_weights(weights: Array, stations: int, sides: int) -> Array:
+    """Weights of a trim's vertices, evened station to station round its ring.
+
+    Each station takes the weights of the shirt vertex it stands on, whose neck
+    share can jump from one station to the next. Evening them along the ring keeps
+    a folded collar one piece when it is posed, with no step left to shear it.
+    """
+    ring = weights.reshape(stations, sides, -1)
+    for _ in range(_EVEN_PASSES):
+        ring = _even(ring)
+    return ring.reshape(-1, weights.shape[1])
+
+
 def shirt_trims(shirt: Layer, skin: Layer, settings: TrimSettings) -> dict[str, Trim]:
     """The ``TRIMS`` of ``shirt``, worn over the bare ``skin``, by name.
 
     Both layers are in the fitted rest pose. Postconditions: each trim is one
     closed tube with outward faces, one station per vertex of its opening; its
     centre line clears shirt and skin by the settings' gap; and each vertex has
-    its source vertex's weights. Raises ``ValueError`` for a mesh without a
-    shirt's openings or a trim that cannot be laid clear.
+    its source vertex's weights, evened round the ring for the collar's folded
+    pieces. Raises ``ValueError`` for a mesh without a shirt's openings or a trim
+    that cannot be laid clear.
     """
     openings = shirt_openings(shirt.vertices, shirt.faces)
     rings = {name: _stations(shirt.vertices, loop) for name, loop in openings.items()}
@@ -383,7 +433,10 @@ def shirt_trims(shirt: Layer, skin: Layer, settings: TrimSettings) -> dict[str, 
         opening = name if name in openings else "neck"
         vertices, faces = _tube(line, rings[opening], settings.thickness_m)
         source = np.repeat(openings[opening], 2 * len(line))
-        trims[name] = Trim(Layer(vertices, shirt.weights[source], faces), source)
+        weights = shirt.weights[source]
+        if name in TRIMS[:2]:  # the collar's folded pieces
+            weights = _ring_weights(weights, len(openings[opening]), 2 * len(line))
+        trims[name] = Trim(Layer(vertices, weights, faces), source)
     return trims
 
 

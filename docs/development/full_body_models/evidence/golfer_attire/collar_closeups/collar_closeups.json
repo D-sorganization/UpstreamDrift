@@ -1,0 +1,38 @@
+{
+  "issue": 17985,
+  "keyframes": [
+    "address",
+    "mid_backswing",
+    "top",
+    "impact",
+    "finish"
+  ],
+  "mujoco": "3.3.4",
+  "skins": [
+    "body_skin_skin",
+    "body_skin_shirt",
+    "body_skin_collar",
+    "body_skin_collar_tip",
+    "body_skin_placket",
+    "body_skin_buttons"
+  ],
+  "stills": [
+    "collar_front.png",
+    "collar_three_quarter.png",
+    "collar_side.png"
+  ],
+  "views": {
+    "front": [
+      0.0,
+      8.0
+    ],
+    "side": [
+      90.0,
+      6.0
+    ],
+    "three_quarter": [
+      35.0,
+      12.0
+    ]
+  }
+}

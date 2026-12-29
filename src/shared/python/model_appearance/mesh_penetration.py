@@ -17,6 +17,107 @@ from src.shared.python.model_appearance.geometry import Mesh
 _BATCH = 64
 # Slack, in proportion, that keeps rounding from dropping the nearest triangle.
 _NEAR_SLACK = 1e-9
+# A segment parallel to a triangle's plane has no single crossing to count.
+_PARALLEL_EPS = 1e-12
+
+
+def count_self_intersections(
+    vertices: NDArray[np.float64], faces: NDArray[np.int64]
+) -> int:
+    """Count crossing pairs of triangles that share no vertex.
+
+    A pair is counted once per edge of one triangle that passes through the
+    other, so two triangles that merely touch along an edge or a corner are
+    not a crossing. Preconditions: finite ``(N, 3)`` vertices and integer
+    ``(M, 3)`` faces indexing them. Postcondition: 0 for a mesh whose
+    triangles overlap none another.
+    """
+    verts = np.asarray(vertices, dtype=np.float64)
+    tris = np.asarray(faces)
+    if (
+        verts.ndim != 2
+        or verts.shape[1] != 3
+        or not np.isfinite(verts).all()
+        or tris.ndim != 2
+        or tris.shape[1] != 3
+        or not np.issubdtype(tris.dtype, np.integer)
+        or (len(tris) and (tris.min() < 0 or tris.max() >= len(verts)))
+    ):
+        raise ValueError("mesh must contain finite vertices and indexed triangles")
+    triangle = verts[tris]
+    low, high = triangle.min(axis=1), triangle.max(axis=1)
+    order = np.argsort(low[:, 0], kind="mergesort")
+    sorted_faces, sorted_low, sorted_high = tris[order], low[order], high[order]
+    ends = np.searchsorted(sorted_low[:, 0], sorted_high[:, 0], side="right")
+
+    pair_a: list[NDArray[np.int64]] = []
+    pair_b: list[NDArray[np.int64]] = []
+    for i in range(len(sorted_faces) - 1):
+        stop = int(ends[i])
+        if stop <= i + 1:
+            continue
+        after = slice(i + 1, stop)
+        overlaps = (
+            (sorted_low[after, 1] <= sorted_high[i, 1])
+            & (sorted_high[after, 1] >= sorted_low[i, 1])
+            & (sorted_low[after, 2] <= sorted_high[i, 2])
+            & (sorted_high[after, 2] >= sorted_low[i, 2])
+        )
+        if not np.any(overlaps):
+            continue
+        candidates = np.flatnonzero(overlaps) + (i + 1)
+        near = sorted_faces[candidates]
+        here = sorted_faces[i]
+        apart = ~(
+            np.isin(near[:, 0], here)
+            | np.isin(near[:, 1], here)
+            | np.isin(near[:, 2], here)
+        )
+        if np.any(apart):
+            kept = candidates[apart]
+            pair_a.append(np.full(len(kept), order[i], dtype=np.int64))
+            pair_b.append(order[kept])
+
+    if not pair_a:
+        return 0
+    first, second = triangle[np.concatenate(pair_a)], triangle[np.concatenate(pair_b)]
+    hits = 0
+    for start, end in ((0, 1), (1, 2), (2, 0)):
+        hits += _segments_intersect_triangles(
+            first[:, start], first[:, end], second[:, 0], second[:, 1], second[:, 2]
+        )
+        hits += _segments_intersect_triangles(
+            second[:, start], second[:, end], first[:, 0], first[:, 1], first[:, 2]
+        )
+    return hits
+
+
+def _segments_intersect_triangles(
+    seg_p0: NDArray[np.float64],
+    seg_p1: NDArray[np.float64],
+    tri_v0: NDArray[np.float64],
+    tri_v1: NDArray[np.float64],
+    tri_v2: NDArray[np.float64],
+) -> int:
+    """Count segment-triangle intersections via vectorized Moller-Trumbore."""
+    if len(seg_p0) == 0:
+        return 0
+    direction = seg_p1 - seg_p0
+    e1 = tri_v1 - tri_v0
+    e2 = tri_v2 - tri_v0
+    pvec = np.cross(direction, e2)
+    det = np.einsum("ij,ij->i", e1, pvec)
+    valid = np.abs(det) > _PARALLEL_EPS
+    if not np.any(valid):
+        return 0
+    inv_det = np.where(valid, 1.0 / np.where(valid, det, 1.0), 0.0)
+    tvec = seg_p0 - tri_v0
+    u = np.einsum("ij,ij->i", tvec, pvec) * inv_det
+    qvec = np.cross(tvec, e1)
+    v = np.einsum("ij,ij->i", direction, qvec) * inv_det
+    t = np.einsum("ij,ij->i", e2, qvec) * inv_det
+    hit = valid & (u >= 0.0) & (v >= 0.0) & (u + v <= 1.0) & (t >= 0.0) & (t <= 1.0)
+    return int(np.sum(hit))
 
 
 def signed_mesh_distances(

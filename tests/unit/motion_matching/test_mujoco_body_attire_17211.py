@@ -24,6 +24,9 @@ from src.shared.python.model_appearance import body_skin_export as export
 from src.shared.python.model_appearance import body_skin_trim as trim
 from src.shared.python.model_appearance import document_from_dict, library
 from src.shared.python.model_appearance.body_skin_dress import Layer
+from src.shared.python.model_appearance.mesh_penetration import (
+    count_self_intersections,
+)
 from tests.unit.motion_matching.test_mujoco_body_skin import (
     ADDRESS,
     SPEC,
@@ -121,7 +124,11 @@ def test_the_polo_adds_plain_trim_skins_that_move_with_the_shirt() -> None:
         material = _materials(xml)[f"body_skin_{name}"]
         assert not {"texture", "texrepeat", "texuniform"} & set(material), name
         weights = _skin_weights(model, f"body_skin_{name}")
-        assert np.array_equal(weights, shirt[sources[name]]), name
+        if name in TRIMS[:2]:  # the folded collar is evened along its ring
+            assert np.allclose(weights.sum(axis=1), 1.0)
+            assert np.abs(weights - shirt[sources[name]]).max() < 0.2, name
+        else:
+            assert np.array_equal(weights, shirt[sources[name]]), name
     assert _rgba(xml, "collar") == _rgba(xml, "shirt")
     assert _rgba(_xml(None, custom=True), "collar") == pytest.approx(RED, abs=1e-6)
     for name in TRIMS[1:]:
@@ -175,6 +182,13 @@ def test_the_placket_and_buttons_stay_on_the_shirt_in_a_swing(
         assert shirt.min() >= 0.0 and shirt.max() < far, (shirt.min(), shirt.max())
         assert _apart(points, posed["body_skin_skin"]).min() >= 0.0
     assert _apart(buttons, posed["body_skin_placket"]).min() >= 0.0
+
+
+@pytest.mark.parametrize(("name", "share"), KEYFRAMES)
+def test_the_collar_never_crosses_itself_in_a_swing(name: str, share: float) -> None:
+    """The folded collar holds its shape through every keyframe of the swing."""
+    points, faces = _swung(name, share)["body_skin_collar"]
+    assert count_self_intersections(points, faces) == 0
 
 
 def test_the_placket_is_plain_shirt_cloth_with_off_white_buttons() -> None:

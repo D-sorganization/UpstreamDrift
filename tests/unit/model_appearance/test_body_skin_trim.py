@@ -14,7 +14,10 @@ from src.shared.python.model_appearance import body_skin_dress as dress
 from src.shared.python.model_appearance import body_skin_fit as fit
 from src.shared.python.model_appearance import body_skin_mesh as mesh
 from src.shared.python.model_appearance import body_skin_trim as trim
-from src.shared.python.model_appearance.mesh_penetration import signed_mesh_distances
+from src.shared.python.model_appearance.mesh_penetration import (
+    count_self_intersections,
+    signed_mesh_distances,
+)
 from tests.unit.model_appearance.test_body_skin_fit import _subject
 
 pytestmark = pytest.mark.unit
@@ -92,10 +95,22 @@ def test_no_trim_vertex_is_inside_the_shirt_or_the_body(name: str) -> None:
         assert apart.min() >= 0.001, (name, apart.min())
 
 
-@pytest.mark.parametrize("name", trim.TRIMS)
-def test_trim_carries_the_weights_of_its_source_vertices(name: str) -> None:
+@pytest.mark.parametrize("name", trim.TRIMS[2:])
+def test_a_cuff_carries_the_weights_of_its_source_vertices(name: str) -> None:
     made = TRIMS[name]
     assert np.array_equal(made.layer.weights, SHIRT.weights[made.source])
+
+
+@pytest.mark.parametrize("name", trim.TRIMS[:2])
+def test_the_collar_weights_are_its_sources_evened_round_the_ring(name: str) -> None:
+    """No step between stations: the folded collar is one piece when posed."""
+    made = TRIMS[name]
+    assert np.allclose(made.layer.weights.sum(axis=1), 1.0)
+    assert made.layer.weights.min() >= 0.0
+    apart = made.layer.weights - SHIRT.weights[made.source]
+    assert 0.0 < np.abs(apart).max() < 0.2
+    held = SHIRT.weights[made.source] * made.layer.weights
+    assert np.all(held.sum(axis=1) > 0.0)
 
 
 def test_the_collar_stands_and_its_leaf_folds_down_to_a_tipped_edge() -> None:
@@ -110,9 +125,51 @@ def test_the_collar_stands_and_its_leaf_folds_down_to_a_tipped_edge() -> None:
     assert edge[:, 0].mean() < at_back[:, 0].max()  # outside the stand
 
 
+def _collar_centre() -> np.ndarray:
+    """The collar's centre path, station by station, from its two offset sides.
+
+    ``_tube`` lays each station's outline forward along the path and back on the
+    other side of the cloth, so the mean of a step and its reverse is the path.
+    """
+    made = TRIMS["collar"]
+    neck = trim.shirt_openings(SHIRT.vertices, SHIRT.faces)["neck"]
+    sides = len(made.layer.vertices) // len(neck)
+    ring = made.layer.vertices.reshape(len(neck), sides, 3)
+    return 0.5 * (ring[:, : sides // 2] + ring[:, sides // 2 :][:, ::-1])
+
+
+def test_the_collar_fold_rolls_rather_than_creases() -> None:
+    """A tailored collar turns round its fold: no corner of a hand's turn."""
+    step = np.diff(_collar_centre(), axis=1)
+    along = step / np.linalg.norm(step, axis=2, keepdims=True)
+    cosine = np.einsum("ijk,ijk->ij", along[:, 1:], along[:, :-1])
+    turn = np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0)))
+    assert turn.max() <= 45.0, turn.max()  # a crease turns by a right angle
+
+
+def test_the_collar_points_rest_clear_over_the_clavicle() -> None:
+    """The front points sit forward of the neck and off the bare body."""
+    neck = SHIRT.vertices[trim.shirt_openings(SHIRT.vertices, SHIRT.faces)["neck"]]
+    hem = _collar_centre()[:, -1]
+    points = hem[hem[:, 0] > neck.mean(axis=0)[0] + 0.02]
+    assert len(points) >= 4
+    assert signed_mesh_distances(points, trim.closed_solid(BARE)).min() >= 0.001
+
+
+def test_the_collar_does_not_cross_itself() -> None:
+    made = TRIMS["collar"].layer
+    assert count_self_intersections(made.vertices, made.faces) == 0
+
+
 @pytest.mark.parametrize(
     "change",
-    [{"stand_m": 0.0}, {"leaf_m": float("nan")}, {"tip_m": 0.1}, {"opening_deg": 95}],
+    [
+        {"stand_m": 0.0},
+        {"leaf_m": float("nan")},
+        {"tip_m": 0.1},
+        {"opening_deg": 95},
+        {"flare_m": 0.0},
+    ],
 )
 def test_bad_trim_settings_raise(change: dict[str, float]) -> None:
     with pytest.raises(ValueError):
