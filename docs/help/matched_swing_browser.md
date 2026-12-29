@@ -18,6 +18,40 @@ The Matched Swing Browser catalogs, filters, and previews certified swing trajec
 | Search Query    | string   | Identifier, player name, or experiment tags               |
 | Sort Attribute  | key      | Peak speed, impact consistency, or parity score           |
 
+## Find Runs by Recording From Python
+
+The run list has no control for this lookup. Call it from Python to find
+the runs whose receipts name an original C3D recording:
+
+```python
+from pathlib import Path
+from threading import Event
+
+from src.tools.matched_swing_browser.capture_lookup import find_capture
+from src.tools.matched_swing_browser.model import MatchedSwingBrowserModel
+
+model = MatchedSwingBrowserModel()
+result = find_capture(
+    model.repo_root, Path("data/C3D_TA_Driver.c3d"), model.load_ledger(), Event()
+)
+```
+
+| Field         | How to read it                                                      |
+| ------------- | ------------------------------------------------------------------- |
+| `matches`     | Rows whose receipt declares the SHA-256 digest of this file         |
+| `different`   | Receipts that declare another digest; a re-export can change it     |
+| `unspecified` | Receipts with no top-level `capture_sha256`                         |
+| `unverified`  | Receipts that are missing, changed, malformed, or larger than 4 MiB |
+
+Only the first two groups are comparable, so zero matches does not show
+that no run used the recording. The lookup follows the file's bytes, not
+its name, and sends nothing to a server. Set the event from another
+thread to cancel.
+
+The lookup trusts the ledger. A match does not validate the C3D
+structure, identify a player, or show that the model fit passed. Check
+the run verdict separately.
+
 ## Outputs
 
 | Output                | Units    | Description                                             |
@@ -26,13 +60,33 @@ The Matched Swing Browser catalogs, filters, and previews certified swing trajec
 | Summary Metrics       | m/s, deg | Club speed, ball speed, smash factor, launch metrics    |
 | Artifact Provenance   | hash     | SHA-256 hashes of models, datasets, and solver receipts |
 
+## Review Playback at Different Sizes
+
+Select a run and scroll to **Visual Playback**. Drag the splitter
+toward the table to compare labels on a large chart. The whole frame
+stays visible inside the player. Unused space at the sides or above
+and below keeps the image in proportion.
+
+Pause a swing, drag the divider and compare the frame before resuming.
+The player redraws the same decoded frame at the new size. The original
+file and export size are unchanged. The timing comes from the GIF. Use
+the source recording for measured event intervals.
+
+A one-pixel file displays a placeholder message. A still image can
+contain a useful picture but cannot show movement. A missing artifact
+has its own message. Check the run verdict before interpreting a replay.
+
+On a narrow pane, metrics and actions form one column. Focus the
+receipt path or candidate identifier and use the arrow keys to read a
+long value. Select all and copy to keep its full text for an audit.
+
 ## Method
 
 Scans the local and shared model repository manifests and qualified baseline receipt caches. Validates data integrity against schema contracts and surfaces qualified status badges.
 
 ## Background
 
-Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/proximal_distal_energy_transfer/index.html): *Proximal-to-Distal Energy Transfer*.
+Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/proximal_distal_energy_transfer/index.html): _Proximal-to-Distal Energy Transfer_.
 
 ## Limitations
 

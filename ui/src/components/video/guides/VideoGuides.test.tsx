@@ -2,6 +2,9 @@ import { createRef } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { VideoGuides } from './VideoGuides';
+import { installDialogStub } from './lengths/testDialog';
+
+installDialogStub();
 
 function mount() {
   const ref = createRef<HTMLVideoElement>();
@@ -70,4 +73,29 @@ it('supports placement, cancellation and undo without a mouse', () => {
   expect(screen.getByText(/0.0°/)).toBeVisible();
   press('Undo');
   expect(screen.queryByRole('img', { name: /Coaching guides/i })).toBeNull();
+});
+
+it('clears the length comparison and plane check on guide edits or clip replacement', () => {
+  const { replace } = mount();
+  for (const key of ['ArrowRight', 'ArrowDown']) {
+    press('Line');
+    fireEvent.click(surface());
+    fireEvent.keyDown(surface(), { key });
+    fireEvent.click(surface());
+  }
+  fireEvent.click(screen.getByText('Compare Lengths'));
+  fireEvent.click(screen.getByRole('checkbox', { name: /same plane/i }));
+  fireEvent.change(screen.getByLabelText('Known length'), { target: { value: '12' } });
+  expect(screen.getByText('24 cm')).toBeVisible();
+  press('Close');
+  press('Hide Guides');
+  expect(screen.queryByText('24 cm')).toBeNull();
+  press('Show Guides');
+  fireEvent.click(screen.getByText('Compare Lengths'));
+  expect(screen.getByRole('checkbox', { name: /same plane/i })).not.toBeChecked();
+  press('Close');
+  press('Undo');
+  expect(screen.queryByText('Compare Lengths')).toBeNull();
+  replace();
+  expect(screen.queryByText(/to horizontal/i)).toBeNull();
 });

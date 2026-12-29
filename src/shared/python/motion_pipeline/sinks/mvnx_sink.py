@@ -173,7 +173,7 @@ class MVNXSinkAdapter(MocapSinkAdapter):
         allow_lossy: bool = False,
     ) -> SinkWriteResult:
         """Write *payload* as MVNX v4 XML, failing closed on lossy drops."""
-        traj, dropped = _extract_marker_trajectory(payload)
+        traj, dropped = _extract_marker_trajectory(self, payload, allow_lossy)
         if dropped and not allow_lossy:
             raise LossyConversionError(
                 f"Writing to MVNX drops fields {tuple(dropped)}; "
