@@ -8,6 +8,7 @@ and projected force/wrench overlays.
 from __future__ import annotations
 
 import json
+import logging
 import math
 from pathlib import Path
 import sys
@@ -250,12 +251,15 @@ def run_worker(job_path: Path) -> None:
     job: dict[str, Any] = json.loads(job_path.read_text(encoding="utf-8"))
 
     osim = import_opensim()
+    logger.info("Lift render: preparing motion")
     max_ik = int(job["frames"]) if job.get("frames") is not None else None
     full_targets, build, full_ik, act_window, bar_endpoints = prepare_lift_video_motion(
         job["lift"], stride=5, max_ik_frames=max_ik
     )
+    logger.info("Lift render: initializing Simbody")
     state, viz = _setup_visualizer(osim, build.model)
 
+    logger.info("Lift render: capturing frames")
     frames, window_frames = _render_frames(
         job,
         full_targets,
@@ -267,6 +271,7 @@ def run_worker(job_path: Path) -> None:
         bar_endpoints,
     )
 
+    logger.info("Lift render: encoding video")
     out_file = Path(job["out_path"])
     out_file.parent.mkdir(parents=True, exist_ok=True)
     writer = imageio.get_writer(
@@ -300,7 +305,12 @@ def run_worker(job_path: Path) -> None:
     }
     result_path = job_path.parent / "result.json"
     result_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    logger.info("Lift render: complete")
 
 
 if __name__ == "__main__":
+    # The parent captures stderr and reports it only on failure or timeout.
+    logger.setLevel(logging.INFO)
+    logger.addHandler(logging.StreamHandler())
+    logger.propagate = False
     run_worker(Path(sys.argv[1]))

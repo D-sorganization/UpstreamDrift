@@ -266,7 +266,11 @@ def render_opensim_lift_video(
                 env["UPSTREAMDRIFT_MSK_BASE_MODEL"] = str(resolve_base_model())
             except FileNotFoundError:
                 pass
-        env["NATIVE_VIEWER_XVFB"] = "1"
+        # Simbody opens its own GL context under Xvfb. BLAS and OpenMP limits
+        # do not constrain Mesa's software raster threads on a shared host.
+        env.update(
+            NATIVE_VIEWER_XVFB="1", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="1"
+        )
 
         _run_render_worker(cmd, env, cfg)
 

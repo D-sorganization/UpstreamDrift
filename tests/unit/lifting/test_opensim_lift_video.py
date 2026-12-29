@@ -226,6 +226,7 @@ def test_bar_body_origin_matches_bundle(lift: str) -> None:
     )
 
     bundle_path = SAME_INPUT_LIFT_BUNDLES[lift]
+    assert bundle_path is not None
     window_targets = lift_targets(lift, bundle_path, stride=5)
 
     full_targets, build_full, full_ik, _, _, _, window_s, _ = (
@@ -469,7 +470,7 @@ def test_ci_render_budget_is_ordered_inside_its_watchdog() -> None:
     """
     watchdogs = [
         mark
-        for mark in test_headless_lift_video_render_smoke.pytestmark
+        for mark in vars(test_headless_lift_video_render_smoke)["pytestmark"]
         if mark.name == "timeout"
     ]
     assert len(watchdogs) == 1
@@ -501,7 +502,11 @@ def test_worker_env_restores_interpreter_libdir_after_opensim_clobber(
         "Py_ENABLE_SHARED": 1,
         "INSTSONAME": "libpython3.12.so.1.0",
     }
-    kw = {"platform": "linux", "config": shared.get, "base_prefix": "pfx"}
+    kw: dict[str, Any] = {
+        "platform": "linux",
+        "config": shared.get,
+        "base_prefix": "pfx",
+    }
     libdir = lib.as_posix()
 
     env = with_interpreter_libdir({"LD_LIBRARY_PATH": "/usr/bin:/bin"}, **kw)
