@@ -210,3 +210,25 @@ def test_chunked_portfolio_respects_api_upload_limit(client: TestClient) -> None
 
     chunks = iter([b" " * MAX_UPLOAD_SIZE_BYTES, b"{}"])
     assert client.post(_PORTFOLIO, content=chunks).status_code == 413
+
+
+@pytest.mark.parametrize(
+    ("length", "status"),
+    [("+2", 400), ("10485761", 413), ("9" * 5000, 413)],
+    ids=["malformed", "over-limit", "over-integer-limit"],
+)
+def test_portfolio_rejects_invalid_declared_length(
+    client: TestClient, length: str, status: int
+) -> None:
+    response = client.post(_PORTFOLIO, content=b"{}", headers={"Content-Length": length})
+    assert response.status_code == status
+
+
+def test_portfolio_does_not_echo_nonfinite_extra_fields(client: TestClient) -> None:
+    response = client.post(
+        _PORTFOLIO,
+        content=b'{"document": {}, "extra": NaN}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert "NaN" not in response.text
