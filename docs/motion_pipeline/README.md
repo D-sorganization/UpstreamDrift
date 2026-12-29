@@ -49,20 +49,18 @@ the response's `pipeline` field alongside the recording.
 
 ### How the Pipeline Infers a Skeleton
 
-A supplied rig takes precedence. Otherwise, `metadata["source_schema"]` may name
+A supplied rig takes precedence. Otherwise `metadata["source_schema"]` selects
 COCO_17, BODY_25, OpenPose_25, MediaPipe_33 or plug-in-gait. Untagged captures
-need LASI, RASI, LPSI and RPSI for Plug-in-Gait. Malformed schema tags and
-non-numeric, boolean or out-of-range confidence scores raise errors. Zero
-confidence omits a target. Anonymous points use detector order only for full frames.
+need LASI, RASI, LPSI and RPSI for Plug-in-Gait. Anonymous points require full
+frames for detector ordering. The model rejects malformed schema tags, boolean
+coordinates and non-numeric, boolean or out-of-range confidence. Zero omits a target.
 
-The first frame with all observed model markers and the pelvis defines fixed
-child offsets and a fixed pelvis. Unsupported schemas, incomplete references
-and frames without a model target retain the generic rig. Check
-`body_model_schema`, `reference_frame` and `unmodelled_markers` in rig metadata.
-Geometric IK and `marker_fit` use visible targets in source units. A moving
-pelvis can leave large residuals. Fit alone cannot validate anatomical angles
-or torques. Run `tests/unit/motion_pipeline/scaling/test_body_models_17483.py`
-with MuJoCo for the synthetic 1 cm fit bound and rigid-segment checks.
+The first complete, nondegenerate frame sets fixed offsets and pelvis. Unsupported
+or incomplete captures retain the generic rig. Check `body_model_schema`,
+`reference_frame` and `unmodelled_markers`. Geometric IK and `marker_fit` use
+visible targets in source units. A moving pelvis can leave large residuals.
+The synthetic 1 cm fit test in `tests/unit/motion_pipeline/scaling/test_body_models_17483.py`
+requires MuJoCo and cannot validate anatomical angles or torques.
 
 ### Solving a Keypoint IK Seed
 

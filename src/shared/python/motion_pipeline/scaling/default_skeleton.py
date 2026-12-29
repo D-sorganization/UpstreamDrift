@@ -34,22 +34,15 @@ def _require_finite_coord(value: object, label: str) -> float:
 
 def _detector_names(schema: str) -> dict[int, str]:
     """Use the same detector order as the pose and multi-camera adapters."""
+    from ..sources import pose2sim_adapter as pose
+
     if schema == "COCO_17":
-        from src.shared.python.pose_estimation.rtmpose_onnx_estimator import (
-            COCO17_KEYPOINTS,
-        )
+        from ...pose_estimation import rtmpose_onnx_estimator as coco
 
-        return dict(enumerate(COCO17_KEYPOINTS))
-    from ..sources.pose2sim_adapter import (
-        BODY_25_KEYPOINT_MAP,
-        MEDIAPIPE_33_LANDMARK_MAP,
-    )
-
+        return dict(enumerate(coco.COCO17_KEYPOINTS))
     if schema in {"BODY_25", "OpenPose_25"}:
-        return BODY_25_KEYPOINT_MAP
-    if schema == "MediaPipe_33":
-        return MEDIAPIPE_33_LANDMARK_MAP
-    return {}
+        return pose.BODY_25_KEYPOINT_MAP
+    return pose.MEDIAPIPE_33_LANDMARK_MAP if schema == "MediaPipe_33" else {}
 
 
 def keypoints_to_marker_trajectory(
@@ -66,18 +59,19 @@ def keypoints_to_marker_trajectory(
     names: dict[int, str] = {}
     if rig is None or rig.metadata.get("inferred_default"):
         names = _detector_names(sequence.frames[0].schema_name)
-    # A shortened list may have lost arbitrary indices during ingestion.
-    # Keep a single label convention throughout the recording.
+    # A shortened frame loses detector indices for the whole capture.
     if names and any(len(frame.keypoints) != len(names) for frame in sequence.frames):
         names = {}
     marker_frames: list[MarkerFrame] = []
     for frame in sequence.frames:
+        used: set[str] = set()
         markers: dict[str, Marker] = {}
         for idx, kp in enumerate(frame.keypoints):
             if Keypoint.check_confidence(kp.confidence) == 0:
                 continue  # not detected; the source adapters omit these too
             base = kp.name or names.get(idx) or f"{frame.schema_name.lower()}_{idx}"
-            label = f"{base}_{idx}" if base in markers else base
+            label = f"{base}_{idx}" if base in used else base
+            used.add(label)
             x = _require_finite_coord(kp.x, f"{label}.x")
             y = _require_finite_coord(kp.y, f"{label}.y")
             z = 0.0 if kp.z is None else _require_finite_coord(kp.z, f"{label}.z")
@@ -104,68 +98,48 @@ def keypoints_to_marker_trajectory(
 
 def _has_positive_bone_lengths(rig: SkeletonRig, model: BodyModel) -> bool:
     """Require strictly positive, finite bone lengths for anatomical segments."""
-    has_bone = False
-    for name, joint in rig.joints.items():
-        if joint.parent is None:
-            continue
-        if name == "mid_hip" and joint.parent == PELVIS:
-            continue
-        if name in model.centres and model.centres[name] == model.centres.get(
-            joint.parent
-        ):
-            continue
-        length = math.hypot(*joint.tpose_offset)
-        if not math.isfinite(length) or length <= 0.0:
-            return False
-        has_bone = True
-    return has_bone
+    centres = model.centres
+    lengths = [
+        math.hypot(*joint.tpose_offset)
+        for name, joint in rig.joints.items()
+        if joint.parent
+        and not (name == "mid_hip" and joint.parent == PELVIS)
+        and not (name in centres and centres[name] == centres.get(joint.parent))
+    ]
+    return bool(lengths) and all(0 < length < math.inf for length in lengths)
 
 
 def _articulated_rig(
     trajectory: MarkerTrajectory, observed: set[str]
 ) -> SkeletonRig | None:
-    """Use a single neutral pose so offsets never mix different capture times."""
-    metadata = trajectory.metadata
-    for key in ("source_schema", "marker_set_name", "source_marker_set", "schema"):
-        if key in metadata:
-            schema = metadata[key]
-            if not isinstance(schema, str) or not schema.strip():
-                raise ValueError(f"Invalid marker schema in {key}")
-            schema = schema.strip()
-            break
-    else:
-        schema = "plug-in-gait"
-        if not observed.issuperset(BODY_MODELS[schema].centres[PELVIS]):
-            return None
-    model = BODY_MODELS.get(schema.lower())
+    """Require a complete neutral pose and a model target in every frame."""
+    tags = ("source_schema", "marker_set_name", "source_marker_set", "schema")
+    meta = trajectory.metadata
+    schema = next((meta[k] for k in tags if k in meta), "plug-in-gait")
+    if not isinstance(schema, str) or not schema.strip():
+        raise ValueError("Invalid marker schema")
+    schema = schema.strip().lower()
+    model = BODY_MODELS.get(schema)
     if model is None:
         return None
 
-    # Keep the generic rig if a frame would lose its only IK targets.
     modelled = observed.intersection(model.parents)
-    for frame in trajectory.frames:
-        if not any(
-            name in modelled and not marker.occluded
-            for name, marker in frame.markers.items()
-        ):
-            return None
     required = modelled.union(model.centres[PELVIS])
+    rig = None
     for index, frame in enumerate(trajectory.frames):
-        if not all(
-            name in frame.markers and not frame.markers[name].occluded
-            for name in required
-        ):
-            continue
-        reference = trajectory.model_copy(update={"frames": [frame]})
-        rig = build_body_model(reference, schema)
-        if not _has_positive_bone_lengths(rig, model):
-            continue
-        rig.metadata.update(
-            reference_frame=index,
-            unmodelled_markers=sorted(observed.difference(model.parents)),
-        )
-        return rig
-    return None
+        visible = {n for n, m in frame.markers.items() if not m.occluded}
+        if visible.isdisjoint(modelled):
+            return None
+        if rig is None and required <= visible:
+            reference = trajectory.model_copy(update={"frames": [frame]})
+            candidate = build_body_model(reference, schema)
+            if _has_positive_bone_lengths(candidate, model):
+                rig = candidate
+                rig.metadata.update(
+                    reference_frame=index,
+                    unmodelled_markers=sorted(observed - modelled),
+                )
+    return rig
 
 
 def build_default_skeleton(
@@ -195,17 +169,16 @@ def build_default_skeleton(
     if not first_seen:
         raise ValueError("Cannot build default skeleton from empty marker frames")
 
-    provenance = {
-        "inferred_default": True,
-        "source_id": observations.id,
-        "marker_count": len(first_seen),
-    }
+    marker_names = list(first_seen)
     rig = _articulated_rig(marker_traj, set(first_seen))
     if rig is not None:
-        rig.metadata.update(provenance)
+        rig.metadata.update(
+            inferred_default=True,
+            source_id=observations.id,
+            marker_count=len(marker_names),
+        )
         return rig
 
-    marker_names = list(first_seen)
     root_name = (
         _FALLBACK_ROOT_NAME if _DEFAULT_ROOT_NAME in first_seen else _DEFAULT_ROOT_NAME
     )
@@ -240,5 +213,9 @@ def build_default_skeleton(
         id=f"{marker_traj.id}-default-rig",
         joints=joints,
         root_joint=root_name,
-        metadata=provenance,
+        metadata={
+            "inferred_default": True,
+            "source_id": observations.id,
+            "marker_count": len(marker_names),
+        },
     )

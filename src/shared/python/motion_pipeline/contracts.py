@@ -172,6 +172,12 @@ class Calibration(BaseModel):
 # =============================================================================
 
 
+def _coordinate(value: object) -> object:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError("Boolean coordinate")
+    return value
+
+
 class Keypoint(BaseModel):
     """Single keypoint with optional confidence."""
 
@@ -198,6 +204,8 @@ class Keypoint(BaseModel):
         if not value <= 1:
             raise ValueError("confidence must be less than or equal to 1")
         return float(value)
+
+    _numeric = field_validator("x", "y", "z", mode="before")(_coordinate)
 
     @field_validator("x", "y", "z")
     @classmethod
@@ -307,6 +315,8 @@ class Marker(BaseModel):
         default=None, description="Residual error (mm)", ge=0
     )
     occluded: bool = Field(default=False, description="Marker is occluded")
+
+    _numeric = field_validator("x", "y", "z", mode="before")(_coordinate)
 
     @field_validator("x", "y", "z", "residual")
     @classmethod

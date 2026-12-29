@@ -141,12 +141,22 @@ def test_geometric_ik_full_trajectory_returns_joint_trajectory() -> None:
         frames.append(MarkerFrame(timestamp=t, markers=markers, frame_index=i))
     traj = MarkerTrajectory(id="planar_traj", frames=frames)
 
-    out = GeometricIKSolver().solve(traj, rig)
+    config = IKConfig(max_iterations=200, tolerance=1e-8)
+    out = GeometricIKSolver(config).solve(traj, rig)
+    summary = out.metadata["convergence"]
+    assert summary["all_converged"] and summary["monotonic_descent"]
+    assert summary["converged_frames"] == summary["total_frames"] == len(frames)
+    assert summary["max_final_cost"] < 1e-8
+    limited = GeometricIKSolver(IKConfig(max_iterations=1, tolerance=1e-12))
+    partial = limited.solve(traj, rig).metadata["convergence"]
+    assert not partial["all_converged"] and partial["monotonic_descent"]
+    assert partial["converged_frames"] == 0
     assert isinstance(out, JointTrajectory)
     assert out.num_frames == traj.num_frames
     assert out.metadata.get("backend") == "geometric"
     for frame in out.frames:
         assert all(np.isfinite(v) for v in frame.q)
+        assert forward_kinematics_frames(rig, frame.q).keys() == rig.joints.keys()
 
 
 def test_make_ik_solver_geometric_returns_real_solver() -> None:
@@ -160,86 +170,26 @@ def test_geometric_ik_missing_markers_raises() -> None:
     solver = GeometricIKSolver()
     with pytest.raises(ValueError, match="marker"):
         solver.solve_frame({"unknown_marker": (0.0, 0.0, 0.0)}, rig)
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("bad_coord", [float("nan"), float("inf"), float("-inf")])
-def test_geometric_ik_rejects_non_finite_targets(bad_coord: float) -> None:
-    """DbC: non-finite marker target coordinates must fail closed."""
-    rig = _make_planar_arm()
-    solver = GeometricIKSolver()
-    with pytest.raises(ValueError, match="finite"):
-        solver.solve_frame({"elbow": (bad_coord, 0.0, 0.0)}, rig)
-
-
-@pytest.mark.unit
-def test_geometric_ik_rejects_invalid_initial_q_and_negative_iterations() -> None:
-    """DbC: malformed warm-start vectors and negative iteration budgets fail closed."""
-    rig = _make_planar_arm()
-    solver = GeometricIKSolver()
     target = {"elbow": (1.0, 0.0, 0.0)}
     with pytest.raises(ValueError, match="initial_q"):
-        solver.solve_frame(target, rig, initial_q=[0.0, 0.0])
-    with pytest.raises(ValueError, match="finite"):
-        solver.solve_frame(target, rig, initial_q=[float("nan"), 0.0, 0.0])
+        solver.solve_frame(target, rig, initial_q=[0, 0])
     with pytest.raises(ValueError, match="max_iterations"):
         solver.solve_frame(target, rig, config=IKConfig(max_iterations=-1))
 
 
 @pytest.mark.unit
-def test_forward_kinematics_frames_and_so3_validator() -> None:
-    """Composed joint frames lie in SO(3); improper/non-orthogonal matrices fail."""
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_nonfinite_input(bad: float) -> None:
     rig = _make_planar_arm()
-    frames = forward_kinematics_frames(rig, [0.7, -0.4, 0.2])
-    assert set(frames) == set(rig.joints)
-    for rot in frames.values():
-        assert np.allclose(rot.T @ rot, np.eye(3), atol=1e-6)
-        assert np.linalg.det(rot) == pytest.approx(1.0, abs=1e-6)
-
-    reflection = np.diag([1.0, 1.0, -1.0])
-    with pytest.raises(RuntimeError, match="SO\\(3\\)"):
-        _validate_so3_frame(reflection, "shoulder")
-    scaled = 2.0 * np.eye(3)
-    with pytest.raises(RuntimeError, match="SO\\(3\\)"):
-        _validate_so3_frame(scaled, "shoulder")
-    with pytest.raises(RuntimeError, match=r"SO\(3\)"):
-        _validate_so3_frame(np.diag([1.000004, 1.0, 1.0]), "shoulder")
+    solver = GeometricIKSolver()
+    with pytest.raises(ValueError, match="finite"):
+        solver.solve_frame({"elbow": (bad, 0, 0)}, rig)
+    with pytest.raises(ValueError, match="finite"):
+        solver.solve_frame({"elbow": (1, 0, 0)}, rig, initial_q=[bad, 0, 0])
 
 
 @pytest.mark.unit
-def test_geometric_ik_reports_convergence_postconditions() -> None:
-    """solve() records convergence summary and monotonic descent postcondition."""
-    rig = _make_planar_arm()
-    planted = [0.6, -0.4, 0.0]
-    pos = forward_kinematics(rig, planted)
-    traj = MarkerTrajectory(
-        id="conv",
-        frames=[
-            MarkerFrame(
-                timestamp=0.0,
-                frame_index=0,
-                markers={
-                    name: Marker(name=name, x=p[0], y=p[1], z=p[2])
-                    for name, p in pos.items()
-                    if name != "shoulder"
-                },
-            )
-        ],
-    )
-    converged = GeometricIKSolver(IKConfig(max_iterations=200, tolerance=1e-8)).solve(
-        traj, rig
-    )
-    summary = converged.metadata["convergence"]
-    assert summary["total_frames"] == 1
-    assert summary["converged_frames"] == 1
-    assert summary["all_converged"] is True
-    assert summary["monotonic_descent"] is True
-    assert summary["max_final_cost"] < 1e-8
-
-    unconverged = GeometricIKSolver(IKConfig(max_iterations=1, tolerance=1e-12)).solve(
-        traj, rig
-    )
-    uc_summary = unconverged.metadata["convergence"]
-    assert uc_summary["all_converged"] is False
-    assert uc_summary["converged_frames"] == 0
-    assert uc_summary["monotonic_descent"] is True
+@pytest.mark.parametrize("scale", [-1, 2, 1.000004])
+def test_reject_improper_rotations(scale: float) -> None:
+    with pytest.raises(RuntimeError, match=r"SO\(3\)"):
+        _validate_so3_frame(np.diag([scale, 1, 1]), "shoulder")
