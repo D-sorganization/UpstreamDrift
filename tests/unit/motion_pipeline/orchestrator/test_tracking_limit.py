@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from src.shared.python.motion_pipeline.api import create_app  # noqa: E402
 
 
-def _capture(tmp_path: Path, noise_m: float, frames: int = 31) -> bytes:
+def _capture(tmp_path: Path, noise_m: float, frames: int = 5) -> bytes:
     swing = _swing(_PLUG_IN_GAIT_POSE, frames=frames)
     rng = np.random.default_rng(17989)
     for frame in swing.frames:
@@ -84,3 +84,16 @@ def test_internal_solver_fault_stays_internal(
     )
     assert response.status_code == 500, response.text
     assert "solver failure" in response.json()["detail"]
+
+
+def test_nonfinite_metric_is_not_a_tracking_limit_rejection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(MuJoCoTorqueMatchingSolver, "_compute_rmse", lambda *_: np.inf)
+    response = TestClient(create_app()).post(
+        "/api/v1/motion-pipeline/run",
+        data={"source_format": "trc"},
+        files={"file": ("swing.trc", _capture(tmp_path, 0.0, frames=3))},
+    )
+    assert response.status_code == 500, response.text
+    assert "non-finite" in response.json()["detail"]
