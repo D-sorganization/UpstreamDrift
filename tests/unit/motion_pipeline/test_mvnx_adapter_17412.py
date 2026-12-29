@@ -262,3 +262,19 @@ def test_forbidden_raw_exts_includes_mvnx() -> None:
     from scripts.ci.verify_12726_receipt_provenance import FORBIDDEN_RAW_EXTS
 
     assert ".mvnx" in FORBIDDEN_RAW_EXTS
+
+
+def test_orientation_uses_scalar_first_and_keeps_missing_frames(tmp_path: Path) -> None:
+    """A missing observation cannot turn into an identity or shift later samples."""
+    import numpy as np
+
+    xml = _MINIMAL_MVNX.replace("<orientation>1 0 0 0 1 0 0 0</orientation>", "")
+    traj = MVNXAdapter().load(_write(tmp_path, xml))
+    assert traj.rotations is not None
+    assert traj.rotations[0] == {}
+    np.testing.assert_allclose(
+        traj.rotations[1]["T8"], [[0, -1, 0], [1, 0, 0], [0, 0, 1]], atol=1e-12
+    )
+    assert traj.neutral_frame is traj.calibration is None
+    assert not traj.sensor_frames
+    assert MVNXAdapter().load(_write_recording(tmp_path, 'time="0"')).rotations is None
