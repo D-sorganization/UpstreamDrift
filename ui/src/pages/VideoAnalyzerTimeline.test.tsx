@@ -2,6 +2,12 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import { VideoAnalyzerPage, type VideoAnalysisResult } from './VideoAnalyzer';
 
+vi.mock('@/utils/nativeDialogRef', () => ({
+  nativeDialogRef: (dialog: HTMLDialogElement | null) => {
+    if (dialog) dialog.open = true;
+  },
+}));
+
 const upload = vi.hoisted(() => vi.fn());
 vi.mock('@/api/fetch', async (original) => ({
   ...(await original<typeof import('@/api/fetch')>()),
@@ -146,4 +152,23 @@ it('ignores the old clip while a replacement is being analyzed', async () => {
   await act(async () => finish(result([1])));
   expect(screen.getByText('100.0')).toBeTruthy();
   expect(screen.queryByText('first.mp4')).toBeNull();
+});
+
+it('keeps the pose timeline on the player time selected in Detail Lens', async () => {
+  upload.mockResolvedValue(result());
+  const video = start();
+  Object.defineProperty(video, 'duration', { value: 1 });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  analyze();
+  await screen.findByText('100.0');
+  step('Detail Lens');
+  fireEvent.change(screen.getByRole('slider', { name: 'Player time in seconds' }), {
+    target: { value: '0.2' },
+  });
+  fireEvent.seeked(video);
+  step('Close Lens');
+  expect(screen.getByText('102.0')).toBeTruthy();
+  step('Next');
+  expect(video.currentTime).toBe(0.56);
+  expect(upload).toHaveBeenCalledTimes(1);
 });

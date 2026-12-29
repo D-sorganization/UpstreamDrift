@@ -1,3 +1,6 @@
+import { Button } from '@/components/ui/Button';
+import { VideoReviewDialog } from '@/components/video/VideoReviewDialog';
+import { useLocalVideo } from '@/components/video/useLocalVideo';
 import { KeypointOverlay } from '@/components/visualization/KeypointOverlay';
 import { LandmarkControl, LandmarkReview } from '@/components/video/landmarks/LandmarkReview';
 import { useLandmarks, type ImageDetections } from '@/components/video/landmarks/observations';
@@ -13,19 +16,25 @@ import { Button as PositionButton } from '@/components/ui/Button';
 import { PositionStudio } from '@/components/video/positions/PositionStudio';
 
 import { VideoGuides } from '@/components/video/guides/VideoGuides';
+import { VideoLens } from '@/components/video/lens/VideoLens';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { PoseTimeline } from '@/components/video/timeline/PoseTimeline';
 import { usePosePlayback, validPoseClock } from '@/components/video/timeline/playback';
 import { apiFetchForm } from '@/api/fetch';
+import { StillAlignment } from '@/components/video/stillAlignment/StillAlignment';
 import { SwingSequence } from '@/components/video/SwingSequence';
 import { ToolShell } from '@/components/layout/ToolShell';
+import { AngleInspector } from '@/components/video/angle/AngleInspector';
 import {
   VideoForceOverlay,
-  type ProjectedGlyphSetPayload,
 } from '@/components/video/VideoForceOverlay';
-import { launcherFetch } from '../api/launcherFetch';
+import { ExposureReview } from '@/components/video/exposures/ExposureReview';
+import { useTimedForces } from '@/components/video/useTimedForces';
 
+import { TraceButton, TraceWorkspace } from '@/components/video/tracing/VideoTrace';
 
+import { TempoControl } from '@/components/video/tempo/TempoControl';
+import { useTempoStudy } from '@/components/video/tempo/useTempoStudy';
 import { useLesson } from '@/components/video/cues/useLesson';
 import { LessonControl } from '@/components/video/cues/LessonControl';
 
@@ -136,23 +145,28 @@ export function VideoAnalyzerPage() {
 }
 
 function VideoAnalyzer() {
+  const [aligning, setAligning] = useState(false);
   const [file, setFile] = useState<File | null>(null);
-  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [videoUrl, chooseVideo] = useLocalVideo();
+  const [reviewing, setReviewing] = useState(false);
   const [analysis, setAnalysis] = useState<VideoAnalysisResult | null>(null);
   const pending = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tracing, setTracing] = useState(false);
   const [estimatorType, setEstimatorType] = useState('mediapipe');
   const lesson = useLesson(file);
   const [minConfidence, setMinConfidence] = useState(0.5);
+  const tempo = useTempoStudy(videoUrl);
   const [showOverlay, setShowOverlay] = useState(true);
   const [forcesRequested, setShowForceOverlay] = useState(true);
   const [forceScale, setForceScale] = useState(1.0);
-  const [forceGlyphs, setForceGlyphs] = useState<ProjectedGlyphSetPayload | null>(null);
   const [videoDimensions, setVideoDimensions] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
   });
+  const [clipReady, setClipReady] = useState(false);
+  const [exposure, setExposure] = useState<{ end: number; duration: number } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [positionsOpen, setPositionsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -163,6 +177,7 @@ function VideoAnalyzer() {
     if (!video) return;
     const update = () => {
       const { videoWidth: width, videoHeight: height } = video;
+      setClipReady(Number.isFinite(video.duration) && video.duration > 0);
       setVideoDimensions((old) =>
         old.width === width && old.height === height ? old : { width, height },
       );
@@ -170,9 +185,11 @@ function VideoAnalyzer() {
     update();
     video.addEventListener('loadedmetadata', update);
     video.addEventListener('resize', update);
+    video.addEventListener('durationchange', update);
     return () => {
       video.removeEventListener('loadedmetadata', update);
       video.removeEventListener('resize', update);
+      video.removeEventListener('durationchange', update);
     };
   }, [videoUrl]);
 
@@ -182,45 +199,31 @@ function VideoAnalyzer() {
   useEffect(() => () => pending.current?.abort(), []);
 
 
-  // Fetch projected force glyphs when enabled
-  useEffect(() => {
-    if (!showForceOverlay || !analysis?.filename) {
-      setForceGlyphs(null);
-      return;
-    }
-    const sourceId = encodeURIComponent(analysis.filename);
-    const url = `/api/overlays/video/${sourceId}/frames/${currentFrameIdx}/glyphs?scale=${forceScale}`;
-    let isMounted = true;
-    launcherFetch(url)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: ProjectedGlyphSetPayload | null) => {
-        if (isMounted && data) {
-          setForceGlyphs(data);
-        }
-      })
-      .catch(() => {
-        if (isMounted) setForceGlyphs(null);
-      });
-    return () => {
-      isMounted = false;
-    };
-  }, [showForceOverlay, analysis?.filename, currentFrameIdx, forceScale]);
+  const { glyphs: forceGlyphs, message: forceMessage } = useTimedForces({
+    analysis,
+    index: currentFrameIdx,
+    enabled: showForceOverlay,
+    scale: forceScale,
+  });
 
   // Handle file selection
   const handleFileSelect = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const selected = e.target.files?.[0];
       if (selected) {
+        setClipReady(false);
+        setExposure(null);
         setVideoDimensions({ width: 0, height: 0 });
         setFile(selected);
-        setVideoUrl(URL.createObjectURL(selected));
+        setReviewing(false);
+        chooseVideo(selected);
         setAnalysis(null);
         pending.current?.abort();
         setLoading(false);
         setError(null);
       }
     },
-    [],
+    [chooseVideo],
   );
 
   // Upload and analyze
@@ -278,6 +281,13 @@ function VideoAnalyzer() {
           </p>
         </div>
 
+        <div className="px-4 pt-3">
+          <Button className="w-full" variant="secondary" onClick={() => {
+            videoRef.current?.pause();
+            setAligning(true);
+          }}>Align Swing Stills</Button>
+        </div>
+
         {/* Upload */}
         <div className="p-4 border-b border-gray-700 space-y-3">
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
@@ -302,7 +312,33 @@ function VideoAnalyzer() {
               Size: {(file.size / 1024 / 1024).toFixed(1)} MB
             </div>
           )}
+          {videoUrl && (
+            <TraceButton open={() => setTracing(true)} />
+          )}
         </div>
+
+        {videoUrl && (
+          <div className="px-4 pt-3 space-y-2">
+            <Button
+              variant="secondary"
+              className="w-full"
+              disabled={!clipReady}
+              disabledReason="Wait for a playable clip with a known duration."
+              onClick={() => {
+                const video = videoRef.current;
+                if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+                video.pause();
+                setExposure({ end: Math.round(video.currentTime * 1000), duration: video.duration });
+              }}
+            >
+              Swing Exposures
+            </Button>
+            <Button className="w-full" onClick={() => {
+              videoRef.current?.pause();
+              setReviewing(true);
+            }}>Compare Videos</Button>
+          </div>
+        )}
 
         {/* Analysis Settings */}
         <div className="p-4 border-b border-gray-700 space-y-3">
@@ -398,10 +434,17 @@ function VideoAnalyzer() {
                 aria-label="Force scale"
                 data-testid="force-scale-slider"
               />
+              {forceMessage && <p className="mt-1 text-xs text-token-muted">{forceMessage}</p>}
             </div>
           )}
         </div>
 
+
+        {videoUrl && (
+          <div className="border-b border-token-border p-4">
+            <TempoControl source={videoUrl} player={videoRef} study={tempo} />
+          </div>
+        )}
 
         {/* Analyze Button */}
         <div className="p-4 border-b border-gray-700">
@@ -413,7 +456,19 @@ function VideoAnalyzer() {
           >
             {loading ? 'Analyzing...' : 'Analyze Video'}
           </button>
+          {analysis && videoUrl && (
+            <div className="mt-3">
+              <AngleInspector
+                key={videoUrl}
+                source={videoUrl}
+                poses={analysis.pose_data}
+                videoRef={videoRef}
+              />
+            </div>
+          )}
         </div>
+
+        {videoUrl && <VideoLens source={videoUrl} player={videoRef} />}
 
         {/* Error */}
         {error && (
@@ -485,6 +540,16 @@ function VideoAnalyzer() {
             </p>
           </div>
         )}
+        {videoUrl && (
+          <TraceWorkspace
+            // Prefixed: a sibling tool in this container is keyed by the same URL.
+            key={'trace:' + videoUrl}
+            open={tracing}
+            source={videoUrl}
+            player={videoRef}
+            close={() => setTracing(false)}
+          />
+        )}
     </div>
   );
 
@@ -553,9 +618,8 @@ function VideoAnalyzer() {
         {/* Current Frame Data */}
         <FrameAngleModes layout={angleLayout} available={!!analysis} frame={currentFrame}>
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
-            Frame Joint Angles
+            Frame Joint Angles (rad)
           </h3>
-
           {currentFrame ? (
             <>
               <div className="text-xs text-gray-400 mb-2">
@@ -623,6 +687,13 @@ function VideoAnalyzer() {
         <PoseTimeline poses={analysis.pose_data} valid={analysis.valid_frames} clock={clock} />
       )}
       {mainContent}
+      {videoUrl && exposure && (
+        <ExposureReview source={videoUrl} {...exposure} onDismiss={() => setExposure(null)} />
+      )}
+      {aligning && <StillAlignment onDismiss={() => setAligning(false)} />}
+      {reviewing && videoUrl && (
+        <VideoReviewDialog primary={videoUrl} close={() => setReviewing(false)} />
+      )}
     </ToolShell>
     </>
   );
