@@ -366,6 +366,23 @@ def test_render_worker_pythonpath_excludes_parent_stdlib(
     assert env["UPSTREAMDRIFT_MSK_BASE_MODEL"] == "unused.osim"
 
 
+def test_xvfb_render_limits_software_raster_threads_in_child_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shared runner's GL defaults must not fan out across the machine."""
+    _install_render_worker(monkeypatch)
+    monkeypatch.setenv("LIBGL_ALWAYS_SOFTWARE", "0")
+    monkeypatch.setenv("LP_NUM_THREADS", "64")
+    with pytest.raises(RuntimeError, match="no result.json"):
+        render_opensim_lift_video(_squat_config(), out_path=tmp_path / "squat.mp4")
+    env = _FakeRenderWorker.instances[0].kwargs["env"]
+    assert (env["LIBGL_ALWAYS_SOFTWARE"], env["LP_NUM_THREADS"]) == ("1", "1")
+    assert (os.environ["LIBGL_ALWAYS_SOFTWARE"], os.environ["LP_NUM_THREADS"]) == (
+        "0",
+        "64",
+    )
+
+
 def test_render_passes_its_budget_to_the_worker_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

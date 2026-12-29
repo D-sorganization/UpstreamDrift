@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -29,6 +30,7 @@ pytestmark = pytest.mark.unit
 def test_render_solves_only_for_visible_activation_samples(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
     frame_limit: int | None,
     expected: list[float],
 ) -> None:
@@ -86,7 +88,19 @@ def test_render_solves_only_for_visible_activation_samples(
     }
     path = tmp_path / "job.json"
     path.write_text(json.dumps(job), encoding="utf-8")
-    worker.run_worker(path)
+    with caplog.at_level(logging.INFO, logger=worker.logger.name):
+        worker.run_worker(path)
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == worker.logger.name
+    ] == [
+        "Lift render: preparing motion",
+        "Lift render: initializing Simbody",
+        "Lift render: capturing frames",
+        "Lift render: encoding video",
+        "Lift render: complete",
+    ]
     setup.assert_called_once()
     assert solve.call_count == int(bool(expected))
     assert [call.args[-1].item() for call in recolor.call_args_list] == expected
