@@ -3310,6 +3310,7 @@
     "tests/unit/motion_pipeline/test_orchestrator_skeleton_contract.py": 0.28,
     "tests/unit/motion_pipeline/test_rust_finite_diff_parity.py": 0.16,
     "tests/unit/motion_pipeline/test_rw3_inspector_and_stub_17412.py": 0.15,
+    "tests/unit/motion_pipeline/test_sinks_bvh_17412.py": 0.7,
     "tests/unit/motion_pipeline/test_sinks_trc_17412.py": 0.81,
     "tests/unit/motion_pipeline/test_strict_physical_model.py": 0.79,
     "tests/unit/muscle_equilibrium/test_solve_fiber_length.py": 0.08,
