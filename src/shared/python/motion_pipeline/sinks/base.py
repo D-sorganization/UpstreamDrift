@@ -169,7 +169,7 @@ class MocapSinkAdapter(ABC):
     @staticmethod
     def joint_losses(payload: Any, traj: JointTrajectory, dropped: list[str]) -> None:
         """Joint sinks supply their format-specific rig and channel rules."""
-        raise NotImplementedError
+        raise UnsupportedSinkFormatError("No joint loss policy for this sink")
 
     def plan(
         self, payload: Any, source_path: Path | None, allow_lossy: bool
