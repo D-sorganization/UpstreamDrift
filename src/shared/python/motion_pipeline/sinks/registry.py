@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .base import MocapSinkAdapter, SinkWriteResult, UnsupportedSinkFormatError
+from .bvh_sink import BVHSinkAdapter
 from .csv_json_sinks import CSVSinkAdapter, JSONSinkAdapter
 from .mvnx_sink import MVNXSinkAdapter
 from .opensim_sink import OpenSimSTOMOTSinkAdapter
@@ -73,6 +74,7 @@ def write_any(
     return sink.write_checked(payload, dst, allow_lossy=allow_lossy)
 
 
+register_sink(BVHSinkAdapter)
 register_sink(CSVSinkAdapter)
 register_sink(JSONSinkAdapter)
 register_sink(MVNXSinkAdapter)

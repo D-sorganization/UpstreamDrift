@@ -72,6 +72,10 @@ from tests.unit.prediction_validation.paired_study_fixtures import (
     plan_for,
     rules,
 )
+from tests.unit.prediction_validation.software_rung_fixtures import (
+    fail_software_rung,
+    share_software_rung,
+)
 from tests.unit.prediction_validation.study_fixtures import sign_plan
 from tests.unit.prediction_validation.test_bench_record import (
     synthetic as synthetic_bench,
@@ -80,24 +84,12 @@ from tests.unit.prediction_validation.test_bench_record import (
 pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("forged_plant_ledger")]
 
 FOUR = ("G1", "G2", "G3", "G4")
-_SOFTWARE_RUNS: dict[str, Any] = {}
-_run_software_rung = study_predictions.run_synthetic_validation
-
-
-def _software_rung_once(config: Any) -> Any:
-    """Run the real self-check once per document; it is deterministic."""
-    key = config.preregistration.body_digest()
-    if key not in _SOFTWARE_RUNS:
-        _SOFTWARE_RUNS[key] = _run_software_rung(config)
-    return _SOFTWARE_RUNS[key]
 
 
 @pytest.fixture(autouse=True)
 def _cached_software_rung(monkeypatch: pytest.MonkeyPatch) -> None:
     """Share the self-check between tests."""
-    monkeypatch.setattr(
-        study_predictions, "run_synthetic_validation", _software_rung_once
-    )
+    share_software_rung(monkeypatch)
 
 
 def set_channel(quantity: str, observation: str) -> Any:
@@ -573,16 +565,7 @@ def test_arguments_that_would_bend_the_prediction_are_refused(
 def test_the_software_rung_must_pass_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seen = []
-
-    def failing(config: Any) -> Any:
-        """Run the self-check against a golfer who adapts."""
-        seen.append(config.preregistration)
-        truth = AdaptingGolferPlant(length_sensitivity=1.5, head_mass_sensitivity=0.5)
-        return _run_software_rung(replace(config, truth_plant=truth))
-
-    study_predictions._software_rung.cache_clear()
-    monkeypatch.setattr(study_predictions, "run_synthetic_validation", failing)
+    seen = fail_software_rung(monkeypatch)
     with pytest.raises(ScoringRefusedError, match="software rung is failed"):
         forged_study(tmp_path).seal()
     assert seen == [rules()]

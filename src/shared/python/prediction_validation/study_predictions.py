@@ -10,7 +10,6 @@ predictive interval, and everything that is not a computed number exactly.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 from collections.abc import Iterable, Sequence
@@ -37,7 +36,6 @@ from src.shared.python.prediction_validation.prediction import (
     PredictionSettings,
     predict_sweep,
 )
-from src.shared.python.prediction_validation.preregistration import PreRegistration
 from src.shared.python.prediction_validation.protocol import ScoringProtocol
 from src.shared.python.prediction_validation.receipt import (
     NoiseModel,
@@ -60,9 +58,7 @@ from src.shared.python.prediction_validation.study_evidence import (
 )
 from src.shared.python.prediction_validation.study_plan import Observation, StudyPlan
 from src.shared.python.prediction_validation.synthetic_validation import (
-    reference_synthetic_config,
-    require_software_rung_passed,
-    run_synthetic_validation,
+    software_rung_digest,
 )
 from src.shared.python.prediction_validation.vocabulary import (
     AdaptationAssumption,
@@ -96,24 +92,6 @@ _SEED_HEX: Final = 8
 #: Recent results kept, so that scoring and every promotion of one study do not
 #: repeat the work. The key holds the digests of all inputs and the plant object.
 _REMEMBERED: Final = 4
-
-
-def software_rung_digest(preregistration: PreRegistration) -> str:
-    """Run the software self-check of these rules and return its scorecard digest.
-
-    Raises:
-        ScoringRefusedError: If it did not pass.
-    """
-    return _software_rung(json.dumps(preregistration.to_dict(), sort_keys=True))
-
-
-@lru_cache(maxsize=_REMEMBERED)
-def _software_rung(document: str) -> str:
-    """Run the self-check of a document given as text, which can be a cache key."""
-    preregistration = PreRegistration.from_dict(json.loads(document))
-    result = run_synthetic_validation(reference_synthetic_config(preregistration))
-    require_software_rung_passed(result)
-    return result.scorecard.digest()
 
 
 def paired_protocol(
@@ -264,8 +242,9 @@ def check_seal(
 ) -> None:
     """Refuse a seal of other inputs, and receipts the plant did not predict.
 
-    The digests of the inputs come first and the predictions last, because only
-    those take long.
+    The software self-check comes first, before the calibration data are hashed or
+    compared. The digests of the inputs follow, and the predictions come last because
+    they take long.
 
     Raises:
         ScoringRefusedError: If the seal names other inputs or another software
@@ -277,6 +256,7 @@ def check_seal(
     """
     if not isinstance(manifest, SealedPredictions):
         raise ContractError("manifest must be a SealedPredictions record")
+    software = software_rung_digest(study.preregistration)
     current = study.sealed_digests()
     changed = [name for name, v in current.items() if getattr(manifest, name) != v]
     if changed:
@@ -284,7 +264,6 @@ def check_seal(
     if tuple(item.digest() for item in receipts) != manifest.receipt_digests:
         raise ScoringRefusedError("the receipts are not exactly the sealed ones")
     _check_origin(study, receipts)
-    software = software_rung_digest(study.preregistration)
     same_versions = dict(manifest.software_versions) == software_versions()
     if same_versions and software != manifest.software_rung_digest:
         raise ScoringRefusedError(

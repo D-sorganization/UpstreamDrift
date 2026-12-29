@@ -6,8 +6,11 @@ components, gates and pre-registered rules as measured data. A pass shows that
 the software recovers a known answer. It says nothing about golfers, and the
 synthetic rung can never promote a claim.
 
-This is the stop condition of epic #17175: a later rung calls
-:func:`require_software_rung_passed` before it reads measured data.
+This is the stop condition of epic #17175. The open-data driver, sealing and scoring
+of a paired study, and the study commands that read calibration shots call
+:func:`software_rung_digest` before they examine measured data. It runs the reference
+self-check and applies :func:`require_software_rung_passed`. Functions that only read,
+convert or fit records do not call it.
 
 A study without a real effect fails on purpose. If the intervention barely moves
 an outcome, no model can show that it beats ``no_change``, so there is nothing to
@@ -16,11 +19,13 @@ publish even when the prediction is exact.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from types import MappingProxyType
 from typing import ClassVar, Final
 
@@ -103,6 +108,7 @@ __all__ = [
     "restrict_preregistration",
     "run_synthetic_validation",
     "score_receipt",
+    "software_rung_digest",
 ]
 
 logger = logging.getLogger(__name__)
@@ -110,6 +116,8 @@ logger = logging.getLogger(__name__)
 #: Population on every receipt and scorecard of this rung.
 SYNTHETIC_POPULATION: Final = "synthetic subjects of a manufactured study"
 _VIEW_SUFFIX: Final = "/synthetic-rung-view"
+#: Passed self-checks kept, so that every step of one study does not repeat it.
+_REMEMBERED: Final = 4
 
 UnitKey = tuple[str, str]
 
@@ -640,3 +648,26 @@ def reference_synthetic_config(
         n_samples=_REFERENCE_SAMPLES,
         prediction_seed=_REFERENCE_PREDICTION_SEED,
     )
+
+
+def software_rung_digest(preregistration: PreRegistration) -> str:
+    """Run the software self-check of these rules and return its scorecard digest.
+
+    A driver calls this before it examines a measured record. A pass is remembered per
+    document; a failure is not, so the check runs and refuses again each time.
+
+    Raises:
+        PreRegistrationError: If the sign-off is invalid, or the manufactured plant
+            produces none of the registered quantities.
+        ScoringRefusedError: If the self-check did not pass.
+    """
+    return _software_rung(json.dumps(preregistration.to_dict(), sort_keys=True))
+
+
+@lru_cache(maxsize=_REMEMBERED)
+def _software_rung(document: str) -> str:
+    """Run the self-check of a document given as text, which can be a cache key."""
+    preregistration = PreRegistration.from_dict(json.loads(document))
+    result = run_synthetic_validation(reference_synthetic_config(preregistration))
+    require_software_rung_passed(result)
+    return result.scorecard.digest()

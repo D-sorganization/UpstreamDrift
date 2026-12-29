@@ -360,6 +360,43 @@ test.describe("mobile layout smoke (#14283)", () => {
   }
 });
 
+test("save and reopen both optical examples without a capture service", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 840 });
+  await installLauncherApiMocks(page);
+  await page.goto("/tools/analysis");
+  await page.getByText("Biomechanics and Convention Plots", { exact: true }).click();
+  await page.getByText("Compare Two Swings", { exact: true }).click();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("Try Driver and Iron").click();
+  const examples = page.getByRole("complementary", { name: "Optical Examples" });
+  await expect(examples.getByText(/Driver · Impact #475 · Tour Baseline Impact #476/)).toBeVisible();
+  await expect(examples.getByText(/7-iron · Impact #478 · Tour Baseline Impact #480/)).toBeVisible();
+  expect(await examples.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  async function save(label: string, frames: number) {
+    const pending = page.waitForEvent("download");
+    await button("Save " + label + " Example").click();
+    const file = await pending;
+    const bytes: Buffer[] = [];
+    for await (const chunk of await file.createReadStream()) bytes.push(chunk);
+    const buffer = Buffer.concat(bytes);
+    const data = JSON.parse(buffer.toString("utf8"));
+    expect(data.times).toHaveLength(frames);
+    expect(data.channels.r_elbow.unit).toBe("deg");
+    expect(data.provenance.convention).toContain("degrees");
+    expect(data).not.toHaveProperty("markers");
+    return { name: file.suggestedFilename(), mimeType: "application/json", buffer };
+  }
+  const a = await save("Driver", 654);
+  const b = await save("Iron", 657);
+  await button("Clear Clips").click();
+  await page.getByLabel("Reference Clip").setInputFiles(a);
+  await page.getByLabel("Player Clip").setInputFiles(b);
+  await expect(page.getByText("Right arm angle (deg)", { exact: true })).toBeVisible();
+  await expect(button("Try Driver and Iron")).toHaveCount(0);
+  await page.getByLabel("Align At").selectOption("tour_baseline_impact");
+  await expect(page.getByLabel("Review Time")).toHaveValue("0");
+});
+
 test.describe("local swing comparison", () => {
   for (const width of [320, 1280]) {
     test(`reference timing at ${width} px`, async ({ page }) => {

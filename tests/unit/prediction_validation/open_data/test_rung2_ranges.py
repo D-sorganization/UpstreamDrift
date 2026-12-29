@@ -24,7 +24,7 @@ from src.shared.python.prediction_validation.preregistration import (
 )
 from tests.unit.prediction_validation.open_data import test_rung2 as base
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.usefixtures("recorded_software_rung")]
 
 FEATURE = FEATURE_NAMES[0]
 #: The generated values lie well inside this, and a value entered as 1000 does not.
