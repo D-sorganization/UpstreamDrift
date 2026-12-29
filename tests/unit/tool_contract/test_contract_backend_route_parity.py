@@ -13,8 +13,8 @@ argument rather than a hand-kept table, and every claim is checked for:
 * defaults that pass the request's validation, per field and as one body;
 * help text whose bounds the request really enforces.
 
-Failures name the contract and stop at the first mismatch. A contract built by hand, or
-from a model its own module defines, claims no route here; #17523 lists those follow-ups.
+The study runner flattens its nested request explicitly. Registered tools without
+a runner are exercised through their HTTP validation route in test_registered_route_parity.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from __future__ import annotations
 import ast
 import importlib
 import inspect
+import json
 import re
 from collections.abc import Mapping
 from enum import Enum
@@ -33,8 +34,11 @@ pytest.importorskip("fastapi")
 pytest.importorskip("jsonschema")
 
 from fastapi.routing import APIRoute  # noqa: E402
+from jsonschema import Draft202012Validator  # noqa: E402
 from pydantic import BaseModel, TypeAdapter, ValidationError, model_validator  # noqa: E402
 
+from src.api.routes import cross_engine_tool_contract as study  # noqa: E402
+from src.api.routes.cross_engine import CrossEngineStudyRequest  # noqa: E402
 from src.shared.python.tool_contract import ToolContract  # noqa: E402
 from tests.unit.tool_contract.test_contract_route_parity import (  # noqa: E402
     _builders,
@@ -96,7 +100,10 @@ def _source_model(module: Any) -> type[BaseModel] | None:
 
 def _claims() -> dict[str, tuple[ToolContract, type[BaseModel]]]:
     """Return every contract that claims an API route, keyed by tool id."""
-    found: dict[str, tuple[ToolContract, type[BaseModel]]] = {}
+    # The flat study form uses study_request(), not build_strict_input_schema().
+    found: dict[str, tuple[ToolContract, type[BaseModel]]] = {
+        study.TOOL_ID: (study.perturbation_contract(), CrossEngineStudyRequest)
+    }
     for module_name in _contract_modules():
         module = importlib.import_module(module_name)
         builders = _builders(module)
@@ -169,7 +176,14 @@ def _views(tool_id: str) -> tuple[dict, frozenset, dict, frozenset]:
     """Return the contract's then the request's properties and required names."""
     contract, model = _claim(tool_id)
     given, want = contract.input_schema, TypeAdapter(model).json_schema()
-    return _properties(given), _required(given), _properties(want), _required(want)
+    fields, required = _properties(want), _required(want)
+    if model is CrossEngineStudyRequest:
+        config = fields.pop("config")
+        nested = _properties(config)
+        assert fields.keys().isdisjoint(nested), f"{tool_id}: ambiguous config field"
+        fields.update(nested)
+        required = (required - {"config"}) | _required(config)
+    return _properties(given), _required(given), fields, required
 
 
 def _field_faults(
@@ -224,14 +238,196 @@ def _looser(side: str, given: Any, allowed: Any) -> bool:
     return outward or (value == floor and inclusive and not on_floor)
 
 
+def _finite_choices(schema: Mapping | bool) -> list[Any] | None:
+    """List candidates for a finite union, or None if a branch is unrestricted."""
+    if isinstance(schema, bool):
+        return None if schema else []
+    if "const" in schema:
+        return [schema["const"]]
+    if "enum" in schema:
+        return schema["enum"]
+    if schema.get("type") == "null":
+        return [None]
+    for part in schema.get("allOf", []):
+        choices = _finite_choices(part)
+        if choices is not None:
+            return choices  # The complete validator filters this upper bound.
+    for key in ("anyOf", "oneOf"):
+        if key in schema:
+            values = []
+            for branch in schema[key]:
+                choices = _finite_choices(branch)
+                if choices is None:
+                    break
+                values.extend(choices)
+            else:
+                return values
+    return None
+
+
+def _has_choices(schema: Mapping | bool) -> bool:
+    if isinstance(schema, bool):
+        return not schema
+    if schema.keys() & {
+        "const",
+        "enum",
+        "not",
+        "contains",
+        "prefixItems",
+        "items",
+        "oneOf",
+    }:
+        return True
+    return any(
+        _has_choices(part) for key in ("anyOf", "allOf") for part in schema.get(key, [])
+    )
+
+
+def _compatible_branch(given: Mapping, branch: Mapping | bool) -> bool:
+    if isinstance(branch, bool):
+        return branch
+    kind = branch.get("type")
+    if kind == "null":
+        return False
+    offered = given.get("type")
+    if kind is None or offered is None:
+        return True
+    kinds = {kind} if isinstance(kind, str) else set(kind)
+    return bool(kinds.intersection([offered] if isinstance(offered, str) else offered))
+
+
+def _positions(schema: Mapping, index: int) -> Mapping | bool:
+    prefix = schema.get("prefixItems", [])
+    return prefix[index] if index < len(prefix) else schema.get("items", True)
+
+
+def _choice_faults(
+    name: str, offered: Mapping | bool, required: Mapping | bool
+) -> list[str]:
+    """Check a complete offered branch against a complete route alternative."""
+    try:
+        page, route = (json.dumps(s, sort_keys=True) for s in (offered, required))
+    except (ValueError, RecursionError):
+        return [f"{name}: cyclic or excessively deep schema"]
+    if page == route or required is True or offered is False:
+        return []
+    # Type and bound checks live outside this finite-choice comparison.
+    if not _has_choices(required):
+        return []
+    values = _finite_choices(offered)
+    if values is not None:
+        offers = Draft202012Validator(offered).is_valid
+        accepts = Draft202012Validator(required).is_valid
+        return [
+            f"{name}{'[]' if isinstance(value, list) else ''}: offers {value!r}, which the request refuses"
+            for value in values
+            if offers(value) and not accepts(value)
+        ]
+    if _finite_choices(required) is not None:
+        return [f"{name}: missing the request's choice restriction"]
+    given = {} if offered is True else offered
+    assert isinstance(given, Mapping) and isinstance(required, Mapping)
+    for key in ("anyOf", "oneOf"):
+        if key in given:
+            return [
+                fault
+                for branch in given[key]
+                for fault in _choice_faults(name, branch, required)
+            ]
+    return (
+        _alternative_faults(name, given, required)
+        + _exclusion_faults(name, given, required)
+        + _array_faults(name, given, required)
+    )
+
+
+def _alternative_faults(name: str, given: Mapping, required: Mapping) -> list[str]:
+    faults: list[str] = []
+    for key in ("anyOf", "oneOf"):
+        if key in required:
+            # Never merge items from different array alternatives. A mixed
+            # array must be accepted as a whole by a single route branch.
+            branches = [b for b in required[key] if _compatible_branch(given, b)]
+            failures = [_choice_faults(name, given, branch) for branch in branches]
+            if not failures:
+                faults.append(f"{name}: no compatible route alternative")
+            elif all(failures):
+                faults.extend(fault for group in failures for fault in group)
+            elif key == "oneOf" and failures.count([]) > 1:
+                faults.append(f"{name}: overlapping route alternatives")
+            elif (
+                key == "oneOf"
+                and Draft202012Validator(given).is_valid([])
+                and not Draft202012Validator(required).is_valid([])
+            ):
+                faults.append(f"{name}[]: request refuses the empty array")
+    for part in required.get("allOf", []):
+        faults.extend(_choice_faults(name, given, part))
+    return faults
+
+
+def _exclusion_faults(name: str, given: Mapping, required: Mapping) -> list[str]:
+    faults: list[str] = []
+    if "not" in required:
+        # Exclusions reverse the subset relation. Every value excluded by
+        # the request must also be excluded by the page.
+        excluded = _finite_choices(required["not"])
+        if excluded is None:
+            if json.dumps(given.get("not"), sort_keys=True) != json.dumps(
+                required["not"], sort_keys=True
+            ):
+                faults.append(f"{name}: cannot verify request exclusion")
+        else:
+            accepts = Draft202012Validator(given).is_valid
+            denied = Draft202012Validator(required["not"]).is_valid
+            faults.extend(
+                f"{name}: offers excluded {v!r}"
+                for v in excluded
+                if denied(v) and accepts(v)
+            )
+    return faults
+
+
+def _array_faults(name: str, given: Mapping, required: Mapping) -> list[str]:
+    faults: list[str] = []
+    if "contains" in required:
+        if "contains" not in given:
+            faults.append(f"{name}[]: missing the request's contains constraint")
+        else:
+            faults.extend(
+                _choice_faults(f"{name}[]", given["contains"], required["contains"])
+            )
+            if given.get("minContains", 1) < required.get("minContains", 1):
+                faults.append(f"{name}[]: weaker minContains")
+            if "maxContains" in required:
+                if given.get("maxContains", float("inf")) > required["maxContains"]:
+                    faults.append(f"{name}[]: weaker maxContains")
+                faults.extend(
+                    _choice_faults(f"{name}[]", required["contains"], given["contains"])
+                )
+    if "items" in required or "prefixItems" in required:
+        width = max(len(s.get("prefixItems", [])) for s in (given, required))
+        for index in range(min(width + 1, given.get("maxItems", width + 1))):
+            faults.extend(
+                _choice_faults(
+                    f"{name}[]", _positions(given, index), _positions(required, index)
+                )
+            )
+    return faults
+
+
 def _constraint_faults(name: str, cprop: Mapping, mprop: Mapping) -> list[str]:
     """Return where this contract property lets through what the request refuses.
 
     Both sides merge their first non-null branch first, since a nullable list keeps
     ``maxItems`` inside that branch rather than on top.
     """
-    cprop, mprop = _flatten(cprop), _flatten(mprop)
-    faults = [
+    faults = _choice_faults(name, cprop, mprop)
+    try:
+        cprop, mprop = _flatten(cprop), _flatten(mprop)
+    except RecursionError:
+        return faults or [f"{name}: cyclic or excessively deep schema"]
+    faults += [
         f"{name}: its {side} bound {_bound(cprop, side)} is looser than the request's {bound}"
         for side in ("lower", "upper")
         if (bound := _bound(mprop, side)) and _looser(side, _bound(cprop, side), bound)
@@ -242,10 +438,6 @@ def _constraint_faults(name: str, cprop: Mapping, mprop: Mapping) -> list[str]:
             continue
         if got is None or (got < want if key in _FLOORS else got > want):
             faults.append(f"{name}: its {key} {got} misses the request's {want}")
-    choices, offered = mprop.get("enum"), cprop.get("enum")
-    if isinstance(choices, list) and isinstance(offered, list):
-        if extra := sorted(map(repr, set(offered) - set(choices))):
-            faults.append(f"{name}: offers {extra}, which the request refuses")
     return faults
 
 
@@ -361,7 +553,13 @@ def test_claim_bounds_are_not_looser_than_the_request(tool_id: str) -> None:
 def test_claim_defaults_pass_request_validation(tool_id: str) -> None:
     contract, model = _claim(tool_id)
     _, _, _, mreq = _views(tool_id)
-    faults = _default_faults(model, _properties(contract.input_schema), mreq)
+    props = _properties(contract.input_schema)
+    if model is CrossEngineStudyRequest:
+        defaults = {n: p["default"] for n, p in props.items() if "default" in p}
+        body = study.study_request(defaults)
+        assert model.model_validate(body).model_dump() == body, tool_id
+        return
+    faults = _default_faults(model, props, mreq)
     assert faults == [], f"{contract.tool_id}: {faults[0]}"
 
 
@@ -411,6 +609,121 @@ _BOTH_AB = _prop("string", enum=["a", "b"])
 )
 def test_only_a_looser_bound_is_caught(cprop: dict, mprop: dict, caught: bool) -> None:
     assert bool(_constraint_faults("f", cprop, mprop)) is caught, f"{cprop} vs {mprop}"
+
+
+@pytest.mark.parametrize(
+    ("offered", "required", "reject"),
+    [
+        (_prop("string"), _BOTH_AB, True),
+        (_BOTH_AB, _prop("string", const="a"), True),
+        (_prop("string", const="z"), _BOTH_AB, True),
+        ({"enum": [True]}, {"enum": [1]}, True),
+        (_prop("string", const="a"), _BOTH_AB, False),
+        (_SCALAR, _prop("string", const="a"), False),
+        (_BOTH_AB, _prop("string"), False),
+    ],
+)
+@pytest.mark.parametrize("as_items", [False, True], ids=["scalar", "array"])
+def test_route_choices_survive_nullable_wrappers(
+    offered: dict, required: dict, reject: bool, as_items: bool
+) -> None:
+    """Losing a finite choice list must fail even when the default remains valid."""
+    if as_items:
+        offered = _prop("array", items=offered)
+        required = _prop("array", items=required)
+    faults = _constraint_faults("mode", _nullable(offered), _nullable(required))
+    if reject:
+        path = "mode[]" if as_items else "mode"
+        assert faults and path in faults[0], faults
+    else:
+        assert faults == []
+
+
+@pytest.mark.parametrize("as_items", [False, True], ids=["scalar", "array"])
+@pytest.mark.parametrize(
+    ("later", "reject"),
+    [
+        (_prop("string", const="b"), False),
+        (_prop("string", const="z"), True),
+        (_prop("string"), True),
+    ],
+)
+def test_every_union_branch_must_respect_route_choices(
+    later: dict, reject: bool, as_items: bool
+) -> None:
+    """A valid first literal must not hide later choices in a nullable union."""
+    offered = {"anyOf": [_SCALAR, later, _prop("null")]}
+    required = _nullable(_BOTH_AB)
+    if as_items:
+        offered = _prop("array", items=offered)
+        required = _prop("array", items=required)
+    faults = _constraint_faults("mode", offered, required)
+    assert bool(faults) is reject, faults
+    if reject:
+        assert faults[0].startswith("mode[]:" if as_items else "mode:")
+
+
+@pytest.mark.parametrize(
+    ("later", "reject"),
+    [
+        (_prop("array", items=_BOTH_AB), False),
+        (_prop("array", items=_prop("string", const="z")), True),
+        (_prop("array"), True),
+        ({"type": ["array", "null"]}, True),
+        ({}, True),
+    ],
+)
+def test_array_alternatives_keep_their_item_choices(later: dict, reject: bool) -> None:
+    """Check the item choices in every array branch on both sides."""
+    first = _prop("array", items=_SCALAR)
+    alternatives = _nullable({"anyOf": [first, later]})
+    groups = _nullable(_prop("array", items=_BOTH_AB))
+    faults = _constraint_faults("groups", alternatives, groups)
+    assert bool(faults) is reject, faults
+    if reject:
+        assert faults[0].startswith("groups[]:")
+    else:
+        assert not _constraint_faults("groups", groups, alternatives)
+
+
+@pytest.mark.parametrize(
+    ("offered", "reject"),
+    [
+        ({"const": ["a", "z"]}, True),
+        ({"enum": [["a"], ["z"]]}, True),
+        (_prop("array", const=["a", "b"]), False),
+        (_prop("array", enum=[[], ["b"]]), False),
+        (_prop("array", enum=[["a"], ["z"]], items=_SCALAR), False),
+    ],
+)
+def test_literal_arrays_respect_item_choices(offered: dict, reject: bool) -> None:
+    """A list of fixed arrays offers only the items in its valid alternatives."""
+    route = _nullable(_prop("array", items=_BOTH_AB))
+    faults = _constraint_faults("groups", _nullable(offered), route)
+    assert bool(faults) is reject, faults
+    if reject:
+        assert faults[0].startswith("groups[]:") and "'z'" in faults[0]
+
+
+def test_unrestricted_route_branch_allows_an_unrestricted_page() -> None:
+    route = {"anyOf": [_SCALAR, _prop("string")]}
+    assert not _constraint_faults("mode", _prop("string"), route)
+
+
+def test_forbidding_all_items_does_not_widen_choices() -> None:
+    empty = _prop("array", items=False)
+    assert not _constraint_faults("groups", empty, _prop("array", items=_SCALAR))
+
+
+def test_a_nullable_choice_cannot_drive_a_nonnullable_route() -> None:
+    assert _constraint_faults("mode", _nullable(_SCALAR), _BOTH_AB)
+    assert not _constraint_faults("mode", _SCALAR, _nullable(_BOTH_AB))
+
+
+@pytest.mark.parametrize("offered", [_prop("array"), _prop("array", items=True)])
+def test_unrestricted_items_do_not_hide_a_choice_list(offered: dict) -> None:
+    faults = _constraint_faults("groups", offered, _prop("array", items=_SCALAR))
+    assert faults and "groups[]" in faults[0]
 
 
 @pytest.mark.parametrize(
@@ -488,3 +801,66 @@ def test_the_gate_refuses_inputs_it_cannot_check() -> None:
         _default_faults(dict, {}, frozenset())  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="claims no route"):
         _claim("no_such_tool")
+
+
+def test_report_every_refused_choice() -> None:
+    faults = _choice_faults("mode", {"enum": ["z", "a", "y"]}, _SCALAR)
+    assert len(faults) == 2 and "'z'" in faults[0] and "'y'" in faults[1]
+
+
+@pytest.mark.parametrize("union", ["anyOf", "oneOf"])
+def test_each_array_must_fit_one_route_branch(union: str) -> None:
+    a, b = (_prop("array", items={"const": v}) for v in "ab")
+    route = {union: [a, b]}
+    for page in (_prop("array", items=_BOTH_AB), {"const": ["a", "b"]}):
+        assert _choice_faults("groups", page, route)[0].startswith("groups[]:")
+    assert not _choice_faults("groups", {"enum": [["a"], ["b"]]}, route)
+
+
+@pytest.mark.parametrize(
+    ("page", "route", "reject"),
+    [
+        (_BOTH_AB, {"oneOf": [_SCALAR, {"const": "z"}]}, True),
+        (_BOTH_AB, {"allOf": [_BOTH_AB, {"not": _SCALAR}]}, True),
+        ({"allOf": [_BOTH_AB, {"not": _SCALAR}]}, {"const": "b"}, False),
+        (_BOTH_AB, {"not": _SCALAR}, True),
+        (_prop("array", items=_BOTH_AB), {"prefixItems": [_SCALAR]}, True),
+        (_prop("array", prefixItems=[_BOTH_AB], items=False), {"items": _SCALAR}, True),
+        (_prop("array", items=_BOTH_AB), {"contains": _SCALAR}, True),
+        ({"const": ["b"]}, {"contains": _SCALAR}, True),
+        ({"const": ["b", "a"]}, {"contains": _SCALAR}, False),
+        (_prop("array", items=_BOTH_AB), {"allOf": [{"items": _SCALAR}]}, True),
+        (_prop("array", items=_SCALAR), {"items": {"not": _SCALAR}}, True),
+    ],
+)
+def test_composed_choices(page: dict, route: dict, reject: bool) -> None:
+    assert bool(_constraint_faults("mode", page, route)) is reject
+
+
+@pytest.mark.parametrize("keyword", ["items", "anyOf"])
+def test_cyclic_choice_schema_is_reported(keyword: str) -> None:
+    cycle: dict[str, Any] = {}
+    cycle[keyword] = cycle if keyword == "items" else [cycle]
+    assert "cyclic" in _constraint_faults("mode", cycle, cycle)[0]
+
+
+@pytest.mark.parametrize(
+    ("page", "route"),
+    [
+        (
+            _prop("array", items=_BOTH_AB),
+            {"anyOf": [_prop("string"), _prop("array", items=_SCALAR)]},
+        ),
+        (_prop("string", **{"not": {"const": "b"}}), {"not": _SCALAR}),
+        (_prop("array", contains=_SCALAR), {"contains": _SCALAR, "minContains": 2}),
+        (
+            _prop("array", items=_SCALAR),
+            {"oneOf": [_prop("array", items=_SCALAR), _prop("array", items=_BOTH_AB)]},
+        ),
+        (_prop("array", items=_BOTH_AB), _prop("array", items={"allOf": [_SCALAR]})),
+    ],
+)
+def test_incompatible_branches_cannot_erase_restrictions(
+    page: dict, route: dict
+) -> None:
+    assert _constraint_faults("groups", page, route)

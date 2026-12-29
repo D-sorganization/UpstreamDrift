@@ -1,0 +1,10 @@
+{
+  "clubhead_speed_ts": "Clubhead Speed",
+  "clubhead_path": "Clubhead Path",
+  "kinematic_sequence_timeline": "Kinematic Sequence",
+  "face_angle_ts": "Face Angle",
+  "joint_load_ts": "Joint Loads",
+  "impact_state_plot": "Impact State",
+  "ball_flight_plot": "Ball Flight",
+  "joint_angle_ts": "Joint Angles"
+}

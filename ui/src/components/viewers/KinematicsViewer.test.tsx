@@ -5,9 +5,10 @@ import { KinematicsViewer } from "./KinematicsViewer";
 
 // jsdom has no WebGL: the stub records the joints the real scene would draw.
 const drawn = vi.hoisted(() => vi.fn());
+const sceneProps = vi.hoisted(() => vi.fn());
 vi.mock("@/components/visualization/MocapSkeleton3D", () => ({
-  default: ({ joints }: { joints: unknown }) => (
-    <div data-testid="scene">{drawn(joints)}</div>
+  default: (props: { joints: unknown }) => (
+    <div data-testid="scene">{drawn(props.joints)}{sceneProps(props)}</div>
   ),
 }));
 
@@ -62,6 +63,7 @@ async function show() {
 beforeEach(() => void matchMedia());
 afterEach(() => {
   drawn.mockReset();
+  sceneProps.mockReset();
   vi.useRealTimers();
 });
 
@@ -113,6 +115,53 @@ it("switches keyboard-reachable tabs on a phone", async () => {
   expect(row("Head 0.000 2.000 0.000")).toBeVisible();
   await user.click(tab("Scene"));
   expect(screen.getByTestId("scene")).toBeVisible();
+});
+
+it("pins a joint in a fixed plane and recomputes the trail on a backward seek", async () => {
+  const { rerender } = await show();
+  const choose = (name: string, value: string) =>
+    fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
+  choose("Camera", "XY");
+  choose("Trace Joint", "1");
+  choose("Trail Length", "100");
+  press("Pin Pose");
+  slide(3);
+  expect(screen.getByText("1.000 m")).toBeVisible();
+  expect(screen.getByText("+200.0 ms")).toBeVisible();
+  expect(screen.getByText("Y +1.000 m")).toBeVisible();
+  const path = () => screen.getByTestId("joint-trail").getAttribute("points");
+  const third = path();
+  slide(2);
+  expect(path()).not.toBe(third);
+  expect(screen.getByText("0.500 m")).toBeVisible();
+  choose("Camera", "ZX");
+  expect(screen.getByText("0.500 m")).toBeVisible();
+  press("Go to Pin");
+  expect(slider()).toHaveValue("0");
+  expect(screen.getByText("0.000 m")).toBeVisible();
+  press("Clear Pin");
+  expect(screen.queryByText("0.000 m")).toBeNull();
+  press("Pin Pose");
+  rerender(<KinematicsViewer document={{ ...CLIP, frames: CLIP.frames.slice(0, 1) }} />);
+  expect(screen.queryByText("Clear Pin")).toBeNull();
+  expect(slider()).toHaveValue("0");
+});
+
+it("keeps the pinned pose when switching phone tabs or temporarily orbiting", async () => {
+  matchMedia("max-width");
+  await show();
+  const camera = (value: string) =>
+    fireEvent.change(screen.getByRole("combobox", { name: "Camera" }), { target: { value } });
+  camera("ZY");
+  slide(2);
+  press("Pin Pose");
+  fireEvent.click(tab("Data"));
+  slide(1);
+  fireEvent.click(tab("Scene"));
+  camera("orbit");
+  expect(screen.getByTestId("scene")).toBeVisible();
+  camera("XY");
+  expect(screen.getByText("-100.0 ms")).toBeVisible();
 });
 
 it("keeps the numbers when the scene cannot be drawn", async () => {
@@ -171,6 +220,43 @@ it("plays a quarter-speed estimate while retaining recorded joint values", async
   expectFrame(1, 1000);
 });
 
+it("keeps segment arcs optional and draws estimates without changing the table", async () => {
+  const clip = { ...CLIP, frames: [[ORIGIN, [1, 0, 0]], [ORIGIN, [0, 1, 0]]] };
+  const view = render(<KinematicsViewer document={clip} />);
+  await screen.findByTestId("scene");
+  vi.useFakeTimers();
+  expect(screen.queryByLabelText("Segment Arcs")).toBeNull();
+  toggle("Smooth Motion");
+  toggle("Segment Arcs");
+  press("Play");
+  act(() => vi.advanceTimersByTime(52));
+  const [base, head] = drawn.mock.lastCall![0];
+  expect(head.position[1]).toBeGreaterThan(0.5);
+  expect(Math.hypot(...head.position.map((n: number, i: number) => n - base.position[i]))).toBeCloseTo(0.95, 9);
+  expect(row("Head 1.000 0.000 0.000")).toBeVisible();
+  press("Pause");
+  expect(screen.getByRole("img", { name: "3D Skeleton: Frame 1 of 2" })).toBeVisible();
+  view.rerender(<KinematicsViewer document={CLIP} />);
+  toggle("Smooth Motion");
+  expect(screen.getByLabelText("Segment Arcs")).not.toBeChecked();
+  const loose = { ...CLIP, joints: [HIP, { ...HEAD, parent: null }] };
+  view.rerender(<KinematicsViewer document={loose} />);
+  toggle("Smooth Motion"); // Markers without links have no segment to turn.
+  expect(screen.queryByLabelText("Segment Arcs")).toBeNull();
+});
+
+it("counts the links it had to draw straight", async () => {
+  const frames = [[ORIGIN, [1, 0, 0]], [ORIGIN, [-1, 0, 0]]];
+  render(<KinematicsViewer document={{ ...CLIP, frames }} />);
+  await screen.findByTestId("scene");
+  vi.useFakeTimers();
+  toggle("Smooth Motion");
+  toggle("Segment Arcs");
+  press("Play");
+  act(() => vi.advanceTimersByTime(52));
+  expect(screen.getByText(/Linear Fallback on 1 Link$/)).toBeVisible();
+});
+
 it("keeps valid inclusive bounds and discards them on clip replacement", async () => {
   const { rerender } = await show();
   slide(2);
@@ -199,6 +285,66 @@ it("steps inside a marked window without animation under reduced motion", async 
   expect(screen.queryByRole("checkbox", { name: "Smooth Motion" })).toBeNull();
 });
 
+it("coordinates marker focus, ribbon history, links and grid across both panels", async () => {
+  const { rerender } = await show();
+  const lastScene = () => sceneProps.mock.lastCall![0] as {
+    showGrid: boolean;
+    focusedMarkers: string[];
+    extraLinks: [string, string][];
+    trails: { name: string; points: number[][] }[];
+  };
+  expect(screen.getAllByRole("checkbox", { name: "Show Grid" })).toHaveLength(2);
+  expect(lastScene()).toMatchObject({ showGrid: true, focusedMarkers: ["Hip", "Head"] });
+  expect(lastScene().trails).toEqual([
+    { name: "Hip", points: [[0, 0, 0]] },
+    { name: "Head", points: [[0, expect.closeTo(0.475, 6), 0]] },
+  ]);
+  fireEvent.click(screen.getAllByRole("checkbox", { name: "Show Grid" })[1]); // Hide grid from Data panel.
+  expect(lastScene().showGrid).toBe(false);
+  expect(screen.getAllByRole("checkbox", { name: "Show Grid" })[0]).not.toBeChecked();
+  press("Switch Focus");
+  expect(screen.getByText(/Focus: Head/)).toBeVisible();
+  expect(screen.getByText(/Neighbours: Hip/)).toBeVisible();
+  press("Toggle Endpoint Link");
+  expect(lastScene().extraLinks).toEqual([["Head", "Hip"]]);
+  slide(3);
+  expectFrame(3);
+  expect(lastScene().trails[1].points).toHaveLength(3);
+  expect(screen.getByText(/Focus: Head/)).toBeVisible();
+  rerender(<KinematicsViewer document={CLIP} />);
+  expect(screen.getByText(/Focus: Head/)).toBeVisible();
+  expect(lastScene().showGrid).toBe(false);
+  rerender(<KinematicsViewer document={{ ...CLIP }} />); // Replacement clears preferences.
+  expectFrame(1);
+  expect(lastScene()).toMatchObject({ showGrid: true, extraLinks: [], focusedMarkers: ["Hip", "Head"] });
+  expect(screen.getByText(/Focus: Hip/)).toBeVisible();
+});
+
+it.each([
+  ["first joint", ["LASI ", "Head"]],
+  ["second joint", ["Hip", "LASI "]],
+  ["names that differ only by padding", ["Hip", "Hip "]],
+])("draws a clip with a space-padded name: %s", async (_case, names) => {
+  const joints = names.map((name) => ({ name, parent: null }));
+  render(<KinematicsViewer document={{ ...CLIP, joints }} />);
+  await screen.findByTestId("scene");
+  const { focusedMarkers, trails } = sceneProps.mock.lastCall![0];
+  expect(focusedMarkers).toEqual(names);
+  expect(trails.map((trail: { name: string }) => trail.name)).toEqual(names);
+});
+
+it.each([
+  ["Start Marker", ["Hand ", "Head"]],
+  ["End Marker", ["Hip", "Hand "]],
+])("selects a later space-padded joint as %s", async (label, expected) => {
+  const joints = [HIP, HEAD, { name: "Hand ", parent: "Head" }];
+  const frames = CLIP.frames.map((frame) => [...frame, [1, 1, 0]]);
+  render(<KinematicsViewer document={{ ...CLIP, joints, frames }} />);
+  await screen.findByTestId("scene");
+  fireEvent.change(screen.getByRole("combobox", { name: label }), { target: { value: "Hand " } });
+  expect(sceneProps.mock.lastCall![0].focusedMarkers).toEqual(expected);
+});
+
 it("labels estimated poses separately from exact frames and exposes interval duration", async () => {
   await show();
   expect(screen.getByText("10 Hz")).toBeVisible();
@@ -213,4 +359,237 @@ it("labels estimated poses separately from exact frames and exposes interval dur
   expect(screen.getByRole("img", { name: /Between Frames 1 and 2/ })).toBeVisible();
   press("Pause");
   expectFrame(1);
+});
+
+it("edits visual links only and keeps the active review interval", async () => {
+  const { rerender } = await show();
+  slide(2);
+  press("Set Start");
+  press("Marker Links");
+  const select = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  select("Connect To", "Head");
+  expect(screen.getByRole("alert")).toHaveTextContent(/cycle/);
+  expectFrame(2);
+  select("From Marker", "Head");
+  select("Connect To", "");
+  expect(drawn.mock.lastCall?.[0][1].parent).toBeNull();
+  expect(screen.getByText("0 links")).toBeVisible();
+  expect(HEAD.parent).toBe("Hip");
+  press("Undo Link Edit");
+  expectFrame(2);
+  expect(slider()).toHaveAttribute("min", "1");
+  select("Connect To", "");
+  press("Restore Original Links");
+  expectFrame(2);
+  select("Connect To", "");
+  rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  expectFrame(1);
+  expect(screen.getByRole("button", { name: "Marker Links" })).toHaveAttribute("aria-expanded", "false");
+});
+
+it("ignores a late template read after the recording changes", async () => {
+  const { rerender } = await show();
+  press("Marker Links");
+  let finish!: (value: string) => void;
+  const pending = new Promise<string>((resolve) => { finish = resolve; });
+  const file = { size: 120, text: () => pending };
+  fireEvent.change(screen.getByLabelText("Load Link Template"), { target: { files: [file] } });
+  rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  await act(async () => {
+    finish(JSON.stringify({ schema_version: "marker-links/1", joints: [HIP, { ...HEAD, parent: null }] }));
+    await pending;
+  });
+  expectFrame(1);
+});
+
+it("links plane inspection to the existing playback range and pauses on seek", () => {
+  matchMedia();
+  const points = [[1,1,0.1],[1,-1,-0.1],[-1,-1,0.1],[-1,1,-0.1]];
+  render(<KinematicsViewer document={{ ...CLIP, joints: [HIP], frames: points.map(p => [p]), up_axis: "z" }} />);
+  fireEvent.click(screen.getByRole("button", { name: "Inspect path plane" }));
+  expect(screen.getByText(/Hip · Frames 1–4/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Play" }));
+  fireEvent.change(screen.getByLabelText("Distance plot frame"), { target: { value: "2" } });
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+  expect(screen.getByLabelText("Frame")).toHaveValue("1");
+  fireEvent.click(screen.getByRole("button", { name: "Set Start" }));
+  expect(screen.getByText(/Hip · Frames 2–4/)).toBeVisible();
+});
+
+function chooseDirection(value: string) {
+  fireEvent.change(screen.getByRole("combobox", { name: "Playback Direction" }), {
+    target: { value },
+  });
+}
+
+it("starts reverse at the marked end and stops on the marked start", async () => {
+  const view = await show();
+  slide(2);
+  press("Set Start");
+  chooseDirection("Reverse");
+  press("Play");
+  expectFrame(3, 60);
+  expectFrame(2, 90);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+  press("Next Frame");
+  expectFrame(3);
+  view.rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  expect(screen.getByLabelText("Playback Direction")).toHaveValue("Forward");
+  expectFrame(1);
+});
+
+it("preserves the return direction across a pause and speed change", async () => {
+  await show();
+  chooseDirection("Out and Back");
+  press("Play");
+  expectFrame(3, 225);
+  expectFrame(2, 100);
+  press("Pause");
+  expectFrame(2, 100);
+  press("Play");
+  fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "0.5" } });
+  expectFrame(2, 125);
+  expectFrame(1, 125);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+});
+
+it.each([
+  { start: 1, elapsed: 350, edit: "speed" },
+  { start: 2, elapsed: 130, edit: "speed" },
+  { start: 2, elapsed: 130, edit: "smoothing" },
+])("finishes the return to frame $start after changing $edit", async ({ start, elapsed, edit }) => {
+  await show();
+  if (start !== 1) {
+    slide(start);
+    press("Set Start");
+  }
+  chooseDirection("Out and Back");
+  toggle("Smooth Motion");
+  press("Play");
+  act(() => vi.advanceTimersByTime(elapsed));
+  expect(screen.getByText(/Interpolated Scene/)).toBeVisible();
+  expect(slider()).toHaveValue(String(start - 1));
+  if (edit === "speed") {
+    fireEvent.change(screen.getByLabelText("Speed"), { target: { value: "0.5" } });
+  } else {
+    toggle("Smooth Motion");
+  }
+  expectFrame(start, 80);
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+});
+
+it("starts a fresh pass after pausing on the first recorded sample", async () => {
+  await show();
+  chooseDirection("Out and Back");
+  toggle("Smooth Motion");
+  press("Play");
+  act(() => vi.advanceTimersByTime(350));
+  press("Pause");
+  expectFrame(1);
+  press("Play");
+  act(() => vi.advanceTimersByTime(120));
+  press("Pause");
+  expectFrame(2);
+});
+
+it("keeps reduced motion on manual steps", async () => {
+  matchMedia("prefers-reduced-motion: reduce");
+  await show();
+  expect(screen.queryByLabelText("Playback Direction")).toBeNull();
+  press("Next Frame");
+  expectFrame(2, 500);
+});
+const arm = {
+  ...CLIP,
+  joints: [HIP, HEAD, { name: "Tip", parent: null }],
+  frames: [[-1, 0, 0], [0, 0, 0], [0, 0, 2], [0, 0, 3]]
+    .map((tip) => [[1, 0, 0], ORIGIN, tip]),
+};
+
+it("supports every vertex, pins a recorded angle and resets it with the clip", async () => {
+  const view = render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  expect(screen.getByText("180.0°")).toBeVisible();
+  press("Pin Angle");
+  slide(2);
+  expect(screen.getByText("Undefined")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Pin Angle" })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("img", { name: /Angle trace/ }).querySelector("path")?.getAttribute("d")?.match(/M/g)).toHaveLength(2);
+  press("Go to Minimum");
+  expect(slider()).toHaveValue("2");
+  expect(screen.getByText("−90.0° from frame 1")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Angle Convention"), { target: { value: "bend" } });
+  expect(screen.getByText("+90.0° from frame 1")).toBeVisible();
+  press("Set Start");
+  press("Next Frame");
+  press("Go to Minimum");
+  expect(slider()).toHaveValue("2");
+  fireEvent.change(screen.getByLabelText("Angle Vertex"), { target: { value: "0" } });
+  expect(screen.getByLabelText("First Point")).toHaveValue("1");
+  expect(screen.queryByText(/from frame 1/)).toBeNull();
+  view.rerender(<KinematicsViewer document={{ ...arm, frames: [arm.frames[0]] }} />);
+  expect(screen.queryByLabelText("Angle Vertex")).toBeNull();
+  press("Marker Angle");
+  expect(screen.getByLabelText("Angle Vertex")).toHaveValue("1");
+  expect(screen.getByRole("button", { name: "Go to Maximum" })).toBeDisabled();
+  view.rerender(<KinematicsViewer document={CLIP} />);
+  expect(screen.queryByRole("button", { name: "Marker Angle" })).toBeNull();
+});
+
+it("keeps measured angles on the recorded frame while the scene interpolates", async () => {
+  render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  vi.useFakeTimers();
+  press("Marker Angle");
+  toggle("Smooth Motion");
+  press("Play");
+  act(() => vi.advanceTimersByTime(64));
+  expect(screen.getByText("180.0°")).toBeVisible();
+  act(() => vi.advanceTimersByTime(64));
+  expect(screen.getByText("Undefined")).toBeVisible();
+});
+
+it("retains the chosen measurement while switching tools", async () => {
+  render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  press("Pin Angle");
+  press("Marker Angle");
+  slide(3);
+  press("Marker Angle");
+  expect(screen.getByText("−90.0° from frame 1")).toBeVisible();
+  press("Clear Angle Pin");
+  expect(screen.queryByText(/from frame 1/)).toBeNull();
+});
+
+it("leaves an all-gap trace empty and disables both jumps", async () => {
+  render(<KinematicsViewer document={{ ...arm, frames: [arm.frames[1]] }} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  expect(screen.getByText("1 undefined")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Go to Minimum" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Go to Maximum" })).toBeDisabled();
+});
+
+it("keeps keyboard focus after an angle jump, on a gap and after clearing the pin", async () => {
+  render(<KinematicsViewer document={arm} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  const button = (name: string) => screen.getByRole("button", { name });
+  button("Go to Minimum").focus();
+  press("Go to Minimum");
+  expect(slider()).toHaveValue("2");
+  expect(button("Go to Minimum")).toHaveFocus();
+  expect(button("Go to Minimum")).toBeEnabled();
+  expect(button("Go to Minimum")).toHaveAttribute("aria-disabled", "true");
+  slide(2);
+  press("Pin Angle"); // A gap has nothing to pin.
+  expect(screen.queryByRole("button", { name: "Clear Angle Pin" })).toBeNull();
+  slide(1);
+  press("Pin Angle");
+  button("Clear Angle Pin").focus();
+  press("Clear Angle Pin");
+  expect(button("Pin Angle")).toHaveFocus();
 });

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/prediction-outcome-measurement-v1.json",
+  "title": "UpstreamDrift Prediction Outcome Measurement (v1)",
+  "type": "object",
+  "description": "One measured outcome of one shot in SI units (epic #17175).",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "measurement_id",
+    "subject_id",
+    "condition_id",
+    "quantity",
+    "value",
+    "unit",
+    "split_role",
+    "source_sha256",
+    "dataset_id",
+    "rights_status"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ud-outcome-measurement/v1"
+    },
+    "measurement_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "subject_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "condition_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "quantity": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+    },
+    "value": {
+      "type": "number"
+    },
+    "unit": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "split_role": {
+      "enum": ["calibration", "held_out"]
+    },
+    "source_sha256": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+    },
+    "dataset_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "rights_status": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "block_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "epoch_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "instrument_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    }
+  },
+  "allOf": [
+    {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredUnit"
+    }
+  ]
+}

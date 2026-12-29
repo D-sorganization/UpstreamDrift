@@ -1,17 +1,40 @@
 /**
  * Shared viewer for any tool result whose contract names `kinematics_3d`
- * (#17292): a split pane on wide screens, Scene and Data tabs on phones.
+ * (#17292): a split pane on wide screens, keyboard-accessible tabs on phones.
  */
 
 import { lazy, memo, Suspense, useId, useMemo, useState } from "react";
 import { useSyncExternalStore, type ReactNode } from "react";
+import { MarkerLinks } from "./markerLinks/MarkerLinks";
+import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
+import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
+import { prepareArcs } from "./segmentArc";
 import { useFrameReview } from "./useFrameReview";
-import { scenePoints } from "./playback";
+import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
+import { PathPlane } from "./pathPlane/Panel";
+import { DIRECTIONS, scenePoints } from "./playback";
+import { PositionSheet } from "./positionSheet/PositionSheet";
 import { Button } from "../ui/Button";
+import { EventComparison } from "./eventComparison/EventComparison";
 import { Select } from "../ui/Select";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
+import { PosePane } from "./PosePane";
+import { DEFAULT_POSE } from "./poseTrail";
 import type { KinematicsDocument } from "./kinematicsDocument";
+import { CameraPanel } from "./camera/CameraPanel";
+import { OrbitReady, type ReplayOrbit } from "./camera/viewpoint";
 import { fitToScene, parseKinematicsDocument } from "./kinematicsDocument";
+import {
+  createLessonFocus,
+  focusNeighborNames,
+  ribbonHistory,
+  setFocusMarker,
+  switchAttention,
+  toggleExtraLink,
+  toggleGrid,
+  type LessonFocusState,
+} from "./lessonFocus";
+import { PairedView } from "./pairedView/PairedView";
 
 // Lazy so that three.js stays out of the initial chunk.
 const MocapSkeleton3D = lazy(() => import("../visualization/MocapSkeleton3D"));
@@ -35,43 +58,102 @@ const PHONE = watchMedia("(max-width: 767px)");
 const REDUCED_MOTION = watchMedia("(prefers-reduced-motion: reduce)");
 
 type View = { data: KinematicsDocument; frame: number };
+type LessonView = View & {
+  focus: LessonFocusState;
+  loopStart: number;
+  onToggleGrid: () => void;
+};
 
-function Scene({ data, frame, position }: View & { position: number }) {
-  const points = scenePoints(data.frames, position);
+function Scene({ data, frame, position, links, start, end, arcs, focus, loopStart, onToggleGrid }: LessonView & {
+  position: number;
+  links: KinematicsDocument["joints"];
+  start: number;
+  end: number;
+  arcs: boolean;
+}) {
+  const sample = useMemo(() => arcs ? prepareArcs(data) : null, [data, arcs]);
+  const estimate = sample?.(position);
+  const points = estimate?.points ?? scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
-  const joints = data.joints.map((joint, index) => ({
+  const joints = links.map((joint, index) => ({
     ...joint,
     position: place(points[index]),
     confidence: 1,
   }));
-  return (
+  const trails = [...new Set([focus.startMarker, focus.endMarker])].map((name) => {
+    const index = data.joints.findIndex((joint) => joint.name === name);
+    return {
+      name,
+      points: ribbonHistory(data.frames, index, frame, loopStart).map((point) => place(point)),
+    };
+  });
+  const [orbit, setOrbit] = useState<ReplayOrbit | null>(null);
+  const [centeredOn, centerOn] = useState<KinematicsDocument | null>(null);
+  const centered = centeredOn === data;
+  if (centeredOn && !centered) centerOn(null);
+  const framing = useMemo(
+    () => ({
+      data, frame, place, start, end, centered,
+      setCentered: (on: boolean) => centerOn(on ? data : null),
+    }),
+    [data, frame, place, start, end, centered],
+  );
+  const scene = (
     <div
       role="img"
       aria-label={position === frame
         ? `3D Skeleton: Frame ${frame + 1} of ${data.frames.length}`
         : `3D Skeleton: Between Frames ${frame + 1} and ${frame + 2}`}
-      className="relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:col-span-2 md:h-96"
+      className={`relative h-80 overflow-hidden rounded [&>div]:h-[150%] md:h-96 ${centered ? "[&>div]:-translate-y-1/6" : ""}`}
     >
-      {/* The scene's camera looks at the floor: crop the empty part below it. */}
+      {/* Crop below the floor by default. Center the visible crop on a selected target. */}
       <ErrorBoundary fallback="3D View Unavailable">
         <Suspense fallback="Loading 3D View…">
-          <MocapSkeleton3D joints={joints} />
+          <OrbitReady value={setOrbit}>
+            <MocapSkeleton3D
+              joints={joints}
+              showGrid={focus.showGrid}
+              focusedMarkers={[focus.startMarker, focus.endMarker]}
+              extraLinks={focus.extraLinks}
+              trails={trails}
+            />
+          </OrbitReady>
         </Suspense>
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
+        {arcs && frame !== position && (estimate?.fallback
+          ? ` · Linear Fallback on ${estimate.fallback} ${estimate.fallback === 1 ? "Link" : "Links"}`
+          : " · Segment Arcs")}
       </span>
+      <label className="absolute bottom-3 left-3 flex min-h-11 items-center gap-2 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
+        <input type="checkbox" checked={focus.showGrid} onChange={onToggleGrid} />
+        Show Grid
+      </label>
+    </div>
+  );
+  return (
+    <div className="min-w-0 md:col-span-2">
+      {scene}
+      {orbit && <CameraPanel orbit={orbit} clip={data} framing={framing} />}
     </div>
   );
 }
 
-const Joints = memo(function Joints({ data, frame }: View) {
+const Joints = memo(function Joints({ data, frame, focus, onToggleGrid }: LessonView) {
+  const neighbors = new Set(focusNeighborNames(focus, data.joints));
+  const focused = new Set([focus.startMarker, focus.endMarker]);
   return (
+    <div className="flex h-80 flex-col md:h-96">
+      <label className="flex min-h-11 items-center gap-2 px-1 text-sm">
+        <input type="checkbox" checked={focus.showGrid} onChange={onToggleGrid} />
+        Show Grid
+      </label>
     <div
       role="region"
       aria-label="Joint Position Table"
       tabIndex={0}
-      className="sidekick-focus-ring h-80 overflow-auto tabular-nums md:h-96 [&_td]:p-1 [&_td]:whitespace-nowrap [&_th]:p-1 [&_th:first-child]:text-left [&_tr]:border-b [&_tr]:border-(--sidekick-color-border)"
+      className="sidekick-focus-ring min-h-0 flex-1 overflow-auto tabular-nums [&_td]:p-1 [&_td]:whitespace-nowrap [&_th]:p-1 [&_th:first-child]:text-left [&_tr]:border-b [&_tr]:border-(--sidekick-color-border)"
     >
       <table aria-label="Joint Positions" className="w-full text-right">
         <thead className={`sticky top-0 ${SURFACE}`}>
@@ -83,8 +165,8 @@ const Joints = memo(function Joints({ data, frame }: View) {
         </thead>
         <tbody>
           {data.joints.map(({ name }, index) => (
-            <tr key={name}>
-              <th scope="row" className="font-normal" children={name} />
+            <tr key={name} data-focus={focused.has(name) ? "endpoint" : neighbors.has(name) ? "neighbour" : undefined}>
+              <th scope="row" className={focused.has(name) || neighbors.has(name) ? "font-bold" : "font-normal"} children={name} />
               {data.frames[frame][index].map((value, axis) => (
                 <td key={axis}>{value.toFixed(3)}</td>
               ))}
@@ -93,26 +175,38 @@ const Joints = memo(function Joints({ data, frame }: View) {
         </tbody>
       </table>
     </div>
+    </div>
   );
-}, (a, b) => a.data === b.data && a.frame === b.frame);
+}, (a, b) => a.data === b.data && a.frame === b.frame && a.focus === b.focus);
 
-function PhoneTabs({ panels }: { panels: ReactNode[] }) {
+const TABS = ["Scene", "Data", "Paired Views"];
+const PAIRED = 2;
+
+/** One choice for both layouts, so turning a phone keeps the paired views and their pin. */
+function Views({ panels, paired, phone }: {
+  panels: ReactNode[];
+  paired: ReactNode;
+  phone: boolean;
+}) {
   const [active, setActive] = useState(0);
   const id = useId();
+  const open = active === PAIRED;
+  const recorded = phone ? panels[active] : <div className="grid grid-cols-3 gap-4">{panels}</div>;
   return (
     <>
-      <div
+      {phone ? <div
         role="tablist"
         aria-label="Kinematics Views"
         className="mb-3 flex"
         onKeyDown={({ key, currentTarget }) => {
           if (key !== "ArrowLeft" && key !== "ArrowRight") return;
-          const next = 1 - active; // Two tabs: either arrow reaches the other.
+          const step = key === "ArrowLeft" ? -1 : 1;
+          const next = (active + step + TABS.length) % TABS.length;
           setActive(next);
           currentTarget.querySelectorAll("button")[next].focus();
         }}
       >
-        {["Scene", "Data"].map((tab, index) => (
+        {TABS.map((tab, index) => (
           <button
             key={tab}
             type="button"
@@ -126,9 +220,10 @@ function PhoneTabs({ panels }: { panels: ReactNode[] }) {
             children={tab}
           />
         ))}
-      </div>
-      <div role="tabpanel" id={id} aria-labelledby={id + active}>
-        {panels[active]}
+      </div> : <Button className="mb-2" variant="secondary" aria-pressed={open}
+        onClick={() => setActive(open ? 0 : PAIRED)}>Paired Views</Button>}
+      <div id={id} {...(phone && { role: "tabpanel", "aria-labelledby": id + active })}>
+        {open ? paired : recorded}
       </div>
     </>
   );
@@ -151,6 +246,13 @@ function ReviewControls({ review, reduced, rate }: {
           <Button variant="secondary" onClick={() => step(1)}>
             Next Frame
           </Button>
+          <label className="flex max-w-full flex-wrap items-center gap-2">
+            Playback Direction
+            <Select value={review.direction} className="min-w-0"
+              onChange={(event) => adjust({ direction: DIRECTIONS[event.currentTarget.selectedIndex] })}>
+              {DIRECTIONS.map((direction) => <option key={direction}>{direction}</option>)}
+            </Select>
+          </label>
           <label className="flex items-center gap-2">
             Speed
             <Select value={speed}
@@ -167,6 +269,11 @@ function ReviewControls({ review, reduced, rate }: {
             <input type="checkbox" checked={smooth} onChange={() => adjust({ smooth: !smooth })} />
             Smooth Motion
           </label>
+          {smooth && review.linked && <label className="flex min-h-11 items-center gap-2 px-1">
+            <input type="checkbox" checked={review.arcs}
+              onChange={() => adjust({ arcs: !review.arcs })} />
+            Segment Arcs
+          </label>}
         </>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -181,29 +288,105 @@ function ReviewControls({ review, reduced, rate }: {
           onClick={() => seek(frame, { start: 0, end: last })}>Reset Range</Button>
       </div>
       {smooth && !reduced && <p className="text-xs">
-        Interpolated Scene · Smooth Motion applies to the 3D orbit view during playback. The table follows the preceding recorded
+        Interpolated Scene · Smooth Motion applies to the orbit and paired views. Measurements follow the preceding recorded
         frame. Pause to inspect the recorded pose.
       </p>}
     </div>
   );
 }
 
+function LessonControls({ data, focus, onFocus }: {
+  data: KinematicsDocument;
+  focus: LessonFocusState;
+  onFocus: (next: LessonFocusState) => void;
+}) {
+  const activeName = focus.active === "start" ? focus.startMarker : focus.endMarker;
+  const neighbors = focusNeighborNames(focus, data.joints);
+  const markerOptions = data.joints.map(({ name }) => <option key={name} value={name}>{name}</option>);
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 border-b border-token-border pb-3">
+      <label className="flex items-center gap-2">
+        Start Marker
+        <Select aria-label="Start Marker" value={focus.startMarker}
+          onChange={(event) => onFocus(setFocusMarker(focus, "start", event.target.value))}>
+          {markerOptions}
+        </Select>
+      </label>
+      <label className="flex items-center gap-2">
+        End Marker
+        <Select aria-label="End Marker" value={focus.endMarker}
+          onChange={(event) => onFocus(setFocusMarker(focus, "end", event.target.value))}>
+          {markerOptions}
+        </Select>
+      </label>
+      <Button variant="secondary" onClick={() => onFocus(switchAttention(focus))}>
+        Switch Focus
+      </Button>
+      <Button variant="secondary"
+        onClick={() => onFocus(toggleExtraLink(focus, focus.startMarker, focus.endMarker))}>
+        Toggle Endpoint Link
+      </Button>
+      <p className="w-full text-xs tabular-nums" aria-live="polite">
+        Focus: {activeName} · Neighbours: {neighbors.join(", ") || "none"}
+      </p>
+    </div>
+  );
+}
+
+function focusFor(data: KinematicsDocument): LessonFocusState {
+  const names = data.joints.map((joint) => joint.name);
+  return names.length >= 2
+    ? createLessonFocus(names)
+    : { markers: names, startMarker: names[0], endMarker: names[0], active: "start", showGrid: true, extraLinks: [] };
+}
+
 function Motion({ data }: { data: KinematicsDocument }) {
+  const [pose, setPose] = useState({ data, settings: DEFAULT_POSE });
+  if (pose.data !== data) setPose({ data, settings: DEFAULT_POSE });
   const phone = useSyncExternalStore(...PHONE);
   const reduced = useSyncExternalStore(...REDUCED_MOTION);
+  const editor = useMarkerLinks(data.joints);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
-  const view = { data, frame, position };
+  // Preferences survive edits/panel switches; a replaced recording clears them (#17754).
+  const [lesson, setLesson] = useState(() => ({ data, focus: focusFor(data) }));
+  if (lesson.data !== data) setLesson({ data, focus: focusFor(data) });
+  const focus = lesson.focus;
+  const onFocus = (next: LessonFocusState) => setLesson({ data, focus: next });
+  const view = {
+    data,
+    frame,
+    position,
+    arcs: review.smooth && review.arcs && !reduced,
+    focus,
+    loopStart: start,
+    onToggleGrid: () => onFocus(toggleGrid(focus)),
+  };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
   const status = `Frame ${frame + 1} of ${last + 1}, ${time} s`;
-  const panels = [<Scene key={0} {...view} />, <Joints key={1} {...view} />];
+  const panels = [
+    <PosePane
+      key={0}
+      data={view.data}
+      frame={frame}
+      settings={pose.settings}
+      change={(settings) => setPose({ data, settings })}
+      seek={(index) => setView({ data, frame: index })}
+    >
+      <Scene {...view} links={editor.joints} start={start} end={end} />
+    </PosePane>,
+    <Joints key={1} {...view} />,
+  ];
   return (
     <section aria-label="3D Kinematics" className={BOX}>
-      {phone ? (
-        <PhoneTabs panels={panels} />
-      ) : (
-        <div className="grid grid-cols-3 gap-4">{panels}</div>
+      <Views phone={phone} panels={panels} paired={
+        <ErrorBoundary key="paired" fallback="Paired Views Unavailable">
+          <PairedView data={data} frame={frame} position={position} />
+        </ErrorBoundary>
+      } />
+      {data.joints.length >= 2 && (
+        <div className="mt-3"><LessonControls data={data} focus={focus} onFocus={onFocus} /></div>
       )}
       <div className="mt-3 flex items-center gap-3">
         <Button
@@ -225,7 +408,13 @@ function Motion({ data }: { data: KinematicsDocument }) {
         />
         <p className="w-28 text-right tabular-nums">{status}</p>
       </div>
+      <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      {data.joints.length > 1 && <MarkerLinks editor={editor} />}
+      {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
+      <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
+      {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
+      <PositionSheet data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
     </section>
   );
 }
