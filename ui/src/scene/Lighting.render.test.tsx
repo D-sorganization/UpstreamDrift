@@ -12,9 +12,13 @@ import { Lighting } from './Lighting';
 vi.mock('@react-three/drei', () => ({ Environment: () => null }));
 vi.mock('@/utils/logger', () => ({ logger: { warn: vi.fn(), error: vi.fn() } }));
 // Leave the club STL pending; the golfer draws its placeholder head.
-vi.mock('@/components/visualization/clubHeadAssets', () => ({
-  loadClubHead: () => new Promise(() => {}),
-}));
+vi.mock('@/components/visualization/clubHeadAssets', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/visualization/clubHeadAssets')>();
+  return {
+    ...actual,
+    loadClubHead: () => new Promise(() => {}),
+  };
+});
 
 extend(THREE as never);
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

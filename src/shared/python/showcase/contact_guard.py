@@ -9,9 +9,7 @@ custom contact law (``<flag contact="disable"/>``).
 
 The geometry report measures a club-head MJCF read-only: enclosed visual
 volume, convex-hull collision volume and how far the visual shell protrudes
-past the hull. ``assets/club_heads/driver-head-460cc.xml`` is never modified
-(UD#16387 hold), and the include-tree guard of :mod:`mjcf_guard` still rejects
-it as an include plus any procedural capsule hand.
+past the hull. The include guard rejects staged heads and procedural hands.
 """
 
 from __future__ import annotations
@@ -224,7 +222,7 @@ def report_club_head_geometry(xml_file: Path) -> ClubHeadGeometry:
     """Measure visual volume, hull volume and visual-to-hull protrusion.
 
     Reads ``xml_file`` and the binary STLs it references; nothing is written,
-    so the held driver head stays byte-identical (UD#16387). Lengths are in the
+    so the driver head stays byte-identical. Lengths are in the
     STL's units (metres for the committed driver assets).
     """
     root = _parse(xml_file)
