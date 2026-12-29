@@ -191,6 +191,8 @@ class TestExportLogicWithMock:
         # Check axis convention metadata stored
         params = captured_c3d["parameters"]
         assert params["AXIS_CONVENTION"]["UP_AXIS"]["value"] == ["Z"]
+        assert params["POINT"]["X_SCREEN"]["value"] == ["+X"]
+        assert params["POINT"]["Y_SCREEN"]["value"] == ["+Z"]
         descs = params["POINT"]["DESCRIPTIONS"]["value"]
         assert any("Z" in d or "up_axis" in d for d in descs)
 
@@ -308,6 +310,74 @@ class TestExportRoundTrip:
         c = ezc3d.c3d(str(out))
         rate = c["parameters"]["POINT"]["RATE"]["value"][0]
         assert abs(rate - 250.0) < 1e-6
+
+    @pytest.mark.unit
+    def test_truthful_screen_axes_round_trip_for_y_up_and_z_up_exports(
+        self, tmp_path: Path
+    ) -> None:
+        from src.shared.python.motion_pipeline.coordinate_frame import (
+            CoordinateFrameSpec,
+            resolve_coordinate_frame,
+        )
+
+        ezc3d = require_ezc3d()
+        gears_frame = CoordinateFrameSpec(up_axis="+Y", target_axis="+Z")
+        labels = ["HeadTop", "LAnkleOut", "RAnkleOut"]
+        # GEARS +Y-up golfer: HeadTop at Y=1.7, LAnkleOut at (0, 0.1, +0.3), RAnkleOut at (0, 0.1, -0.3)
+        markers = np.array(
+            [[[0.0, 1.7, 0.0], [0.0, 0.1, 0.3], [0.0, 0.1, -0.3]]], dtype=np.float64
+        )
+
+        # 1. Export preserving +Y-up / +Z-target: MUST write truthful Y_SCREEN=+Y, X_SCREEN=+Z
+        out_yup = export_markers_to_c3d(
+            markers,
+            labels,
+            240.0,
+            tmp_path / "gears_yup.c3d",
+            units="m",
+            source_frame=gears_frame,
+            export_frame=gears_frame,
+        )
+        reloaded_yup = ezc3d.c3d(str(out_yup))
+        pt_yup = reloaded_yup["parameters"]["POINT"]
+        assert pt_yup["X_SCREEN"]["value"] == ["+Z"]
+        assert pt_yup["Y_SCREEN"]["value"] == ["+Y"]
+        assert pt_yup["UNITS"]["value"] == ["m"]
+        pts_yup = np.transpose(reloaded_yup["data"]["points"][:3], (2, 1, 0))
+        resolved_yup = resolve_coordinate_frame(
+            pts_yup,
+            labels,
+            x_screen=pt_yup["X_SCREEN"]["value"][0],
+            y_screen=pt_yup["Y_SCREEN"]["value"][0],
+        )
+        assert resolved_yup.up_axis == "+Y"
+        assert resolved_yup.target_axis == "+Z"
+        assert resolved_yup.screen_mismatch is False
+
+        # 2. Export converting GEARS +Y-up to default canonical +Z-up: truthful Y_SCREEN=+Z, X_SCREEN=+X
+        out_zup = export_markers_to_c3d(
+            markers,
+            labels,
+            240.0,
+            tmp_path / "gears_canonical_zup.c3d",
+            units="mm",
+            source_frame=gears_frame,
+        )
+        reloaded_zup = ezc3d.c3d(str(out_zup))
+        pt_zup = reloaded_zup["parameters"]["POINT"]
+        assert pt_zup["X_SCREEN"]["value"] == ["+X"]
+        assert pt_zup["Y_SCREEN"]["value"] == ["+Z"]
+        assert pt_zup["UNITS"]["value"] == ["mm"]
+        pts_zup = np.transpose(reloaded_zup["data"]["points"][:3], (2, 1, 0))
+        resolved_zup = resolve_coordinate_frame(
+            pts_zup,
+            labels,
+            x_screen=pt_zup["X_SCREEN"]["value"][0],
+            y_screen=pt_zup["Y_SCREEN"]["value"][0],
+        )
+        assert resolved_zup.up_axis == "+Z"
+        assert resolved_zup.target_axis == "+X"
+        assert resolved_zup.screen_mismatch is False
 
 
 # ---------------------------------------------------------------------------
