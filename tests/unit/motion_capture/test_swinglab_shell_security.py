@@ -1,0 +1,120 @@
+"""Offline security, XSS, CSP, and zero-alloc tests for SwingLab shell (#17920)."""
+
+from __future__ import annotations
+
+import base64
+import json
+import math
+import tracemalloc
+from collections.abc import Callable, Iterable
+from typing import Any
+
+import pytest
+
+from src.shared.python.motion_capture import swinglab_shell_security as mod
+
+pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+_VALID_JS = (
+    "const s = new Float32Array(9);\n// new THREE.Vector3() ignored\n"
+    "function stepPlayback(i) { s[0] = i * 0.01; "
+    "document.getElementById('hud').textContent = String(i); }\n"
+)
+
+
+def _shell(body: str, csp: str = mod.STRICT_OFFLINE_CSP) -> str:
+    m = f'<meta http-equiv="Content-Security-Policy" content="{csp}">'
+    return f"<!DOCTYPE html><html><head>{m}</head><body>{body}</body></html>"
+
+
+def _rejects(
+    exc: type[BaseException], fn: Callable[..., Any], xs: Iterable[Any]
+) -> None:
+    for item in xs:
+        with pytest.raises(exc):
+            fn(item)
+
+
+def test_safe_json_and_label_sanitization() -> None:
+    raw_t = "</script><script>alert(1)</script><!-- -->\u2028\u2029&"
+    enc = mod.safe_json_for_script_tag({"title": raw_t, "z": -0.0})
+    assert "</script>" not in enc.lower() and "-0.0" not in enc
+    assert "<!--" not in enc and "-->" not in enc
+    assert "\u2028" not in enc and "\u2029" not in enc
+    assert "\\u003c" in enc and "\\u003e" in enc and "\\u0026" in enc
+    parsed = json.loads(enc)
+    assert parsed["title"] == raw_t and math.copysign(1.0, parsed["z"]) == 1.0
+    hostile: list[object] = (
+        '<svg onload=alert(1)>\n<img src=x onerror=alert(1)>\n" onclick="alert(1)\n'
+        '"><script>alert(1)</script>.c3d\n../../etc/passwd\nswing\x00file.c3d\n'
+        "bad\x07bell.c3d\njavascript:alert(1)\n   "
+    ).splitlines() + ["a" * 129, 123]
+    _rejects(mod.XssPayloadError, mod.sanitize_display_label, hostile)
+    assert mod.sanitize_display_label(' A "B" & C ') == "A &quot;B&quot; &amp; C"
+
+
+def test_build_and_audit_offline_shell_csp_network_and_sinks() -> None:
+    audit = mod.audit_offline_html_shell
+    doc = mod.build_offline_shell_html("Driver Trial 01", {"frames": [0.0]}, _VALID_JS)
+    rep = audit(doc)
+    assert rep.csp_verified and rep.violations == () and mod.STRICT_OFFLINE_CSP in doc
+    png = "data:image/png;base64," + base64.b64encode(b"\x89PNG").decode()
+    svg = "data:image/svg+xml;base64," + base64.b64encode(b"<svg/>").decode()
+    assert audit(_shell(f'<img src="{png}"><img src="{svg}">')).csp_verified
+    bad_net = (
+        '<script src="https://cdn.example.com/three.min.js"></script>\n'
+        '<link rel="stylesheet" href="//cdn.example.com/app.css">\n'
+        "<style>@import url(https://fonts.example.com/a.css);</style>\n"
+        "<style>body{background:url(http://cdn.example.com/bg.png)}</style>\n"
+        "<script>fetch('https://example.com/x')</script>\n"
+        "<script>new WebSocket('wss://example.com')</script>\n"
+        "<script>navigator.sendBeacon('/x')</script>\n"
+        '<img src="data:image/svg+xml,<svg onload=alert(1)>">\n'
+        '<img src="data:image/svg+xml;base64,PHN2Zz48c2NyaXB0PjE8L3NjcmlwdD48L3N2Zz4=">\n'
+        '<iframe src="data:text/html,<script>alert(1)</script>"></iframe>\n'
+        '<img src="data:image/png;base64,not_valid_b64!">'
+    ).splitlines()
+    _rejects(mod.CspViolationError, lambda s: audit(_shell(s)), bad_net)
+    rel = mod.STRICT_OFFLINE_CSP.replace("connect-src 'none'", "connect-src 'self'")
+    bad_csp = ("", "<html></html>", _shell("", "default-src *"), _shell("", rel))
+    _rejects(mod.CspViolationError, audit, bad_csp)
+    sinks = (
+        "el.innerHTML=x;\nel.outerHTML=x;\nel.insertAdjacentHTML('beforeend',x);\n"
+        "document.write(x);\neval(x);\nnew Function('return 1')();"
+    ).splitlines()
+    _rejects(
+        mod.XssPayloadError, lambda s: audit(_shell(f"<script>{s}</script>")), sinks
+    )
+    with pytest.raises(mod.XssPayloadError):
+        audit(_shell('<button onclick="alert(1)">x</button>'))
+
+
+def test_playback_js_loop_allocations_and_edge_cases() -> None:
+    enc_fn, alloc = mod.safe_json_for_script_tag, mod.measure_playback_allocations
+    mod.audit_playback_js_loop(_VALID_JS)
+    bad_js = (
+        "function stepPlayback(i){const g=new THREE.BufferGeometry();g.dispose();}\n"
+        "function stepPlayback(i){scene.add(m);}\nconst x = 1;"
+    ).splitlines() + [
+        "function stepPlayback(i){}\nfunction advanceFrame(i){scene.remove(m);}"
+    ]
+    _rejects(mod.PlaybackAllocationError, mod.audit_playback_js_loop, bad_js)
+    pool, was_on = [0.0] * 32, tracemalloc.is_tracing()
+    rep = alloc(lambda i: pool.__setitem__(i & 31, 1.0), frames=300)
+    assert rep.passed and rep.net_alloc_bytes == 0 and rep.alloc_blocks == 0
+    assert tracemalloc.is_tracing() is was_on
+    retained: list[bytes] = []
+    with pytest.raises(mod.PlaybackAllocationError):
+        alloc(lambda _: retained.append(bytes(256)))
+    bad_lim = (
+        lambda: enc_fn({}, max_depth=True),  # type: ignore[arg-type]
+        lambda: alloc(lambda _: None, frames=True),  # type: ignore[arg-type]
+        lambda: enc_fn({"blob": "a" * 2048}, max_bytes=128),
+    )
+    _rejects(mod.ShellSecurityError, lambda fn: fn(), bad_lim)
+    cyclic: dict[str, object] = {}
+    cyclic["self"] = cyclic
+    deep: object = 0
+    for _ in range(35):
+        deep = [deep]
+    vals = ({"x": math.nan}, {"x": math.inf}, {"x": -math.inf}, cyclic, deep)
+    _rejects(mod.XssPayloadError, lambda x: enc_fn(x, max_depth=32), vals)
