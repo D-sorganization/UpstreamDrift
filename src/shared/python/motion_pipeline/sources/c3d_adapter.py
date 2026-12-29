@@ -17,6 +17,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from src.shared.python.data_io.native_dll_guard import import_ezc3d
 from src.shared.python.motion_pipeline.contracts import (
     Calibration,
@@ -194,6 +196,46 @@ def _build_ezc3d_frames(
     return frames
 
 
+def _optional_screen_value(raw: object) -> str | None:
+    """Normalize an optional C3D X_SCREEN / Y_SCREEN scalar string."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    return text or None
+
+
+def _resolve_c3d_frame_metadata(
+    pts_tn3: Any,
+    labels: list[str],
+    *,
+    x_screen: str | None,
+    y_screen: str | None,
+    path: Path,
+    screen_declared_readable: bool = True,
+) -> dict[str, Any]:
+    """Resolve coordinate frame metadata identically across C3D backends."""
+    frame_spec = resolve_coordinate_frame(
+        pts_tn3,
+        labels,
+        x_screen=x_screen if screen_declared_readable else None,
+        y_screen=y_screen if screen_declared_readable else None,
+    )
+    if frame_spec.screen_mismatch:
+        logger.warning(
+            "C3D %s declares Y_SCREEN=%s but anatomy indicates %s; "
+            "using anatomy-inferred coordinate frame.",
+            path,
+            frame_spec.declared_y_screen,
+            frame_spec.up_axis,
+        )
+    return {
+        "coordinate_frame": frame_spec.to_dict(),
+        "screen_mismatch": (
+            frame_spec.screen_mismatch if screen_declared_readable else None
+        ),
+    }
+
+
 class C3DAdapter(MocapSourceAdapter):
     """C3D file adapter using ezc3d."""
 
@@ -349,6 +391,19 @@ class C3DAdapter(MocapSourceAdapter):
             )
         if not frames:
             raise ValueError(f"C3D {p} produced no frames")
+        n_markers = len(labels)
+        pts_tn3 = np.asarray(positions, dtype=np.float64)[:, : n_markers * 3].reshape(
+            n_frames, n_markers, 3
+        )
+        screen_declared_readable = ("x_screen" in r) or ("y_screen" in r)
+        frame_meta = _resolve_c3d_frame_metadata(
+            pts_tn3,
+            labels,
+            x_screen=_optional_screen_value(r.get("x_screen")),
+            y_screen=_optional_screen_value(r.get("y_screen")),
+            path=p,
+            screen_declared_readable=screen_declared_readable,
+        )
         return MarkerTrajectory(
             id=f"c3d-{p.stem}",
             frames=frames,
@@ -364,6 +419,7 @@ class C3DAdapter(MocapSourceAdapter):
                 "events": events,
                 "analog": analog,
                 "force_platforms": force_platforms,
+                **frame_meta,
             },
         )
 
@@ -415,11 +471,17 @@ class C3DAdapter(MocapSourceAdapter):
         x_screen_vals = point_params.get("X_SCREEN", {}).get("value") or []
         y_screen_vals = point_params.get("Y_SCREEN", {}).get("value") or []
         pts_tn3 = points[:3, :n_labelled_markers, :].transpose(2, 1, 0) * scale
-        frame_spec = resolve_coordinate_frame(
+        frame_meta = _resolve_c3d_frame_metadata(
             pts_tn3,
             labels,
-            x_screen=str(x_screen_vals[0]) if x_screen_vals else None,
-            y_screen=str(y_screen_vals[0]) if y_screen_vals else None,
+            x_screen=_optional_screen_value(x_screen_vals[0])
+            if x_screen_vals
+            else None,
+            y_screen=_optional_screen_value(y_screen_vals[0])
+            if y_screen_vals
+            else None,
+            path=p,
+            screen_declared_readable=True,
         )
         return MarkerTrajectory(
             id=f"c3d-{p.stem}",
@@ -431,8 +493,7 @@ class C3DAdapter(MocapSourceAdapter):
                 "units": units,
                 "source_labels": labels,
                 "units_declared": bool(point_params["UNITS"]["value"]),
-                "coordinate_frame": frame_spec.to_dict(),
-                "screen_mismatch": frame_spec.screen_mismatch,
+                **frame_meta,
             },
         )
 
