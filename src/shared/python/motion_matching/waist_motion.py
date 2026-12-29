@@ -19,6 +19,7 @@ import numpy as np
 from src.shared.python.biomechanics.posture_impact_metrics import (
     compute_segment_translations,
 )
+from src.shared.python.biomechanics.stance_frame import StanceFrame, stance_frame
 from src.shared.python.swing_comparison.motion import CAPTURE_A_CLUBHEAD_LABELS
 
 from .tour_capture_contract import TourCapture
@@ -67,15 +68,6 @@ class WaistMotion:
             raise ValueError("At least one waist pair must be visible at address")
 
 
-@dataclass(frozen=True)
-class _Stance:
-    """Fixed axes in metres derived solely from the address markers."""
-
-    right: np.ndarray
-    forward: np.ndarray
-    width: float
-
-
 def _validate_indices(start: int, top: int, stop: int) -> None:
     """Only accept distinct ordered integer indices."""
     if any(
@@ -117,33 +109,17 @@ def _marker(source: CaptureTurnInputs, label: str) -> np.ndarray:
     return np.asarray(value, dtype=float)
 
 
-def _stance(source: CaptureTurnInputs, index: int) -> _Stance:
-    """Use a level ankle line, checking axis orientation before projection."""
-
-    def at_address(label: str) -> np.ndarray:
-        xyz = _marker(source, label)[index]
-        if not np.isfinite(xyz).all():
-            raise ValueError(f"Missing {label} at address")
-        return xyz
-
-    left, right = at_address("LAnkleOut"), at_address("RAnkleOut")
-    axis = right - left
-    axis[2] = 0
-    width = float(np.linalg.norm(axis))
-    if not 0.05 <= width <= 2:
-        raise ValueError("Check stance width, marker units and up axis")
-    axis /= width
-    forward = np.array([-axis[1], axis[0], 0.0])
-    for label, ankle in (("LToeIn", left), ("RToeIn", right)):
-        if (at_address(label) - ankle) @ forward <= 0:
-            raise ValueError("Check up axis and left/right toe labels at address")
-    if at_address("HeadTop")[2] <= max(left[2], right[2]):
-        raise ValueError("Head marker must lie above the ankles at address")
-    return _Stance(axis, forward, width)
+def _stance(source: CaptureTurnInputs, index: int) -> StanceFrame:
+    """Fix the shared stance axes at address. Every reference must be visible."""
+    left, right, left_toe, right_toe, head = (
+        _marker(source, label)[index]
+        for label in ("LAnkleOut", "RAnkleOut", "LToeIn", "RToeIn", "HeadTop")
+    )
+    return stance_frame(left, right, toes=(left_toe, right_toe), head=head)
 
 
 def _path(
-    source: CaptureTurnInputs, pair: tuple[str, str], window: slice, stance: _Stance
+    source: CaptureTurnInputs, pair: tuple[str, str], window: slice, stance: StanceFrame
 ) -> PathSamples:
     """An absent address invalidates this pair alone. Never bridge a dropout."""
     t = source.t[window]
@@ -163,8 +139,8 @@ def _path(
         0,
         float(np.median(np.diff(t))),
         "+".join(pair),
-        stance.right,
-        stance.forward,
+        stance.axes[:, 0],
+        stance.axes[:, 1],
         lab_frame="X_right_Y_toes_Z_up",
     )
     xyz = zip(projections.sway_m, projections.thrust_m, projections.lift_m, strict=True)
@@ -185,7 +161,7 @@ def waist_motion(source: CaptureTurnInputs) -> WaistMotion:
     side = _path(source, SIDE, window, stance)
     rear = _path(source, REAR, window, stance)
     times = tuple(float(t) for t in source.t[window])
-    return WaistMotion(start, top, stop, 1000 * stance.width, times, side, rear)
+    return WaistMotion(start, top, stop, 1000 * stance.width_m, times, side, rear)
 
 
 def capture_waist_motion(capture: TourCapture) -> WaistMotion:
