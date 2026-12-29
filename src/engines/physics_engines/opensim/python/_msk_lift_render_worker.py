@@ -8,11 +8,12 @@ and projected force/wrench overlays.
 from __future__ import annotations
 
 import json
+import logging
 import math
 from pathlib import Path
 import sys
 import time
-from typing import Any, NamedTuple
+from typing import Any
 
 import imageio.v2 as imageio
 import numpy as np
@@ -29,7 +30,10 @@ from src.engines.physics_engines.opensim.python.msk_lift_video import (
     lift_video_schedule,
     muscle_color_rgb,
     pinhole_for_lifting_view,
-    solve_full_lift_motion_and_muscles,
+)
+from src.engines.physics_engines.opensim.python.msk_lift_video_motion import (
+    LiftActivationWindow,
+    prepare_lift_video_motion,
 )
 from src.shared.python.engine_core.opensim_runtime import import_opensim
 from src.shared.python.force_overlay.contracts import ForceTorqueFrame
@@ -121,12 +125,6 @@ def _set_neutral_muscles(osim: Any, model: Any, state: Any) -> None:
 FRAME_SETTLE_S: float = 0.05
 
 
-class ActivationWindow(NamedTuple):
-    targets: Any
-    activations: np.ndarray
-    window_s: tuple[float, float]
-
-
 def _setup_camera_and_viewport(
     viz: Any,
     state: Any,
@@ -167,13 +165,12 @@ def _render_frames(
     state: Any,
     viz: Any,
     full_ik: Any,
-    act_window: ActivationWindow,
+    act_window: LiftActivationWindow,
     bar_endpoints_m: np.ndarray,
 ) -> tuple[list[np.ndarray], list[int]]:
     """Render and capture all requested video frames with overlays and dynamic framing."""
     osim = import_opensim()
     window_targets = act_window.targets
-    activations = act_window.activations
     window_s = act_window.window_s
 
     sched, q_interp, _ = lift_video_schedule(
@@ -204,6 +201,7 @@ def _render_frames(
 
         in_window = (t_curr >= t_start - 1e-4) and (t_curr <= t_end + 1e-4)
         if in_window:
+            activations, _ = act_window.solution
             window_frame_indices.append(f_idx)
             t_rel = float(np.clip(t_curr - t_start, 0.0, window_targets.time_s[-1]))
             window_idx = int(np.argmin(np.abs(window_targets.time_s - t_rel)))
@@ -253,24 +251,20 @@ def run_worker(job_path: Path) -> None:
     job: dict[str, Any] = json.loads(job_path.read_text(encoding="utf-8"))
 
     osim = import_opensim()
+    logger.info("Lift render: preparing motion")
     max_ik = int(job["frames"]) if job.get("frames") is not None else None
-    (
-        full_targets,
-        build,
-        full_ik,
-        window_targets,
-        activations,
-        _,
-        window_s,
-        bar_endpoints,
-    ) = solve_full_lift_motion_and_muscles(job["lift"], stride=5, max_ik_frames=max_ik)
-    state, viz = _setup_visualizer(osim, build.model)
-
-    act_window = ActivationWindow(
-        targets=window_targets,
-        activations=activations,
-        window_s=window_s,
+    full_targets, build, full_ik, act_window, bar_endpoints = prepare_lift_video_motion(
+        job["lift"], stride=5, max_ik_frames=max_ik
     )
+    logger.info("Lift render: initializing Simbody")
+    starting = job_path.with_suffix(".starting")
+    starting.write_text(str(time.monotonic()), encoding="ascii")
+    try:
+        state, viz = _setup_visualizer(osim, build.model)
+    finally:
+        starting.unlink(missing_ok=True)
+
+    logger.info("Lift render: capturing frames")
     frames, window_frames = _render_frames(
         job,
         full_targets,
@@ -282,6 +276,7 @@ def run_worker(job_path: Path) -> None:
         bar_endpoints,
     )
 
+    logger.info("Lift render: encoding video")
     out_file = Path(job["out_path"])
     out_file.parent.mkdir(parents=True, exist_ok=True)
     writer = imageio.get_writer(
@@ -315,7 +310,12 @@ def run_worker(job_path: Path) -> None:
     }
     result_path = job_path.parent / "result.json"
     result_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    logger.info("Lift render: complete")
 
 
 if __name__ == "__main__":
+    # The parent captures stderr and reports it only on failure or timeout.
+    logger.setLevel(logging.INFO)
+    logger.addHandler(logging.StreamHandler())
+    logger.propagate = False
     run_worker(Path(sys.argv[1]))
