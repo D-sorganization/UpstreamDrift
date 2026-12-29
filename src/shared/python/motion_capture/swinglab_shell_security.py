@@ -217,6 +217,7 @@ class _OfflineShellParser(HTMLParser):
         self.styles: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Audit element attributes, CSP placement, and raw script/style opening tags."""
         t = tag.lower()
         attr_map: dict[str, str] = {}
         for name, value in attrs:
@@ -272,10 +273,12 @@ class _OfflineShellParser(HTMLParser):
             self._raw_chunks = []
 
     def handle_data(self, data: str) -> None:
+        """Buffer raw text chunks inside open ``<script>`` or ``<style>`` tags."""
         if self._raw_tag is not None:
             self._raw_chunks.append(data)
 
     def handle_endtag(self, tag: str) -> None:
+        """Close ``<head>`` state and flush buffered ``<script>``/``<style>`` content."""
         t = tag.lower()
         if t == "head":
             self.in_head = False
@@ -294,6 +297,7 @@ class _OfflineShellParser(HTMLParser):
         self._raw_chunks = []
 
     def finalize(self) -> None:
+        """Close the HTML parser and flush any unterminated raw script/style buffer."""
         self.close()
         if self._raw_tag is not None:
             self._flush_raw()
