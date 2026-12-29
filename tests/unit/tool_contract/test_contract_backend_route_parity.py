@@ -509,6 +509,27 @@ def test_every_union_branch_must_respect_route_choices(
         assert faults[0].startswith("mode[]:" if as_items else "mode:")
 
 
+@pytest.mark.parametrize(
+    ("later", "reject"),
+    [
+        (_prop("array", items=_BOTH_AB), False),
+        (_prop("array", items=_prop("string", const="z")), True),
+        (_prop("array"), True),
+    ],
+)
+def test_array_alternatives_keep_their_item_choices(later: dict, reject: bool) -> None:
+    """Check the item choices in every array branch on both sides."""
+    first = _prop("array", items=_SCALAR)
+    alternatives = _nullable({"anyOf": [first, later]})
+    groups = _nullable(_prop("array", items=_BOTH_AB))
+    faults = _constraint_faults("groups", alternatives, groups)
+    assert bool(faults) is reject, faults
+    if reject:
+        assert faults[0].startswith("groups[]:")
+    else:
+        assert not _constraint_faults("groups", groups, alternatives)
+
+
 def test_unrestricted_route_branch_allows_an_unrestricted_page() -> None:
     route = {"anyOf": [_SCALAR, _prop("string")]}
     assert not _constraint_faults("mode", _prop("string"), route)
