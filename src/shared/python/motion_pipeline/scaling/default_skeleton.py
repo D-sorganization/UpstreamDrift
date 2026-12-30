@@ -14,6 +14,7 @@ from ..contracts import (
     SkeletonRig,
 )
 from ..pose_contracts import check_confidence
+from ..sources.opencap_markers import OPENCAP_MARKER_SET_NAME
 from .body_models import BODY_MODELS, PELVIS, BodyModel, build_body_model
 
 _DEFAULT_ROOT_NAME = "root"
@@ -115,7 +116,20 @@ def _articulated_rig(
     """Require a complete neutral pose and a model target in every frame."""
     tags = ("source_schema", "marker_set_name", "source_marker_set", "schema")
     meta = trajectory.metadata
-    schema = next((meta[k] for k in tags if k in meta), "plug-in-gait")
+    # The generic TRC reader preserves canonical names without a schema tag.
+    for tag in tags:
+        if tag in meta:
+            schema = meta[tag]
+            break
+    else:
+        schema = next(
+            (
+                name
+                for name in ("plug-in-gait", OPENCAP_MARKER_SET_NAME.lower())
+                if observed.issuperset(BODY_MODELS[name].centres[PELVIS])
+            ),
+            "plug-in-gait",
+        )
     if not isinstance(schema, str) or not schema.strip():
         raise ValueError("Invalid marker schema")
     schema = schema.strip().lower()
