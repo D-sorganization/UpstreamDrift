@@ -227,6 +227,16 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     await page.waitForFunction(() => document.getElementById('coachError').textContent);
     assert.equal(await page.locator('#coachList textarea').first().inputValue(), label);
     assert.equal(await page.locator('img').count(), 0);
+    await page.selectOption('#coachKind', 'plane');
+    await page.selectOption('#coachStart', 'custom');
+    await page.fill('#coachPoint', '1 0 0');
+    await page.selectOption('#coachNormal', 'custom');
+    await page.fill('#coachXYZ', '0 0 0');
+    await page.click('#addCoach');
+    assert.equal(await page.locator('#coachList section').count(), 2);
+    await page.fill('#coachXYZ', '0 1 1');
+    await page.click('#addCoach');
+    assert.equal(await page.locator('#coachList section').count(), 3);
     await page.click('#demo');
     assert.equal(await page.locator('#coachList textarea').count(), 0);
     assert.deepEqual(errors, []);
