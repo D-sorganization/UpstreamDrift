@@ -158,5 +158,6 @@ assert not set(sys.modules).intersection(
     'mujoco pydrake pinocchio opensim matplotlib PyQt5 PyQt6 PySide6 fastapi'.split())
 """,
         ],
+        cwd=Path(__file__).resolve().parents[3],
         check=True,
     )
