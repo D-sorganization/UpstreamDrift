@@ -1,6 +1,7 @@
 /** SwingLab viewer page. File text reaches the page only through textContent. */
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
+import { fillTrack } from './gap_fill.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { createStudio } from './studio.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
@@ -11,6 +12,7 @@ const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints
 const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true });
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
 const orbit = { yaw: 0.5, pitch: 0.15, distance: 4, target: new THREE.Vector3() };
+const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020);
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
 let swing = null, timer = 0, generation = 0;
 renderer.shadowMap.enabled = true;
@@ -75,8 +77,9 @@ function applyBackdrop(mode) {
   if (swing) {
     swing.studio.setBackdrop(spec);
     swing.grid.visible = spec.grid.visible;
-    const jointColor = spec.mode === 'studio-dark' ? 0xe6eef0 : 0x24333c;
-    swing.skeleton.objects[0].material.color.setHex(jointColor);
+    // Only measured joints follow the backdrop. A material tint would also darken the amber of estimated ones.
+    MEASURED.setHex(spec.mode === 'studio-dark' ? 0xe6eef0 : 0x24333c);
+    swing.skeleton.show(swing.frame);
     swing.skeleton.objects[1].material.color.setHex(spec.mode === 'studio-dark' ? 0x8fa6b0 : 0x3c5563);
   }
   render();
@@ -92,11 +95,15 @@ function render() {
   renderer.render(scene, camera);
 }
 
-/** Joints and bones; an unmeasured end hides the joint and every bone that needs it. */
+const isPlaced = (track, frame) => track.status[frame] <= FRAME_STATUS.INTERPOLATED;
+
+/** Joints and bones; a joint without a position is hidden, with every bone that needs it. */
 function createSkeleton(tracks) {
   const byItem = new Map(tracks.map((track) => [track.item, track]));
   const bones = SKELETON_PAIRS.map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
-  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial({ color: 0xe6eef0 }), tracks.length);
+  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial(), tracks.length);
+  // Allocated before the first render: r128 compiles instance colors in only when they exist.
+  joints.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * tracks.length), 3);
   const position = new THREE.BufferAttribute(new Float32Array(6 * bones.length), 3);
   const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: 0x8fa6b0 }));
   joints.frustumCulled = lines.frustumCulled = false;
@@ -104,13 +111,17 @@ function createSkeleton(tracks) {
     objects: [joints, lines],
     show(frame) {
       let vertex = 0, drawn = 0;
-      for (const track of tracks) if (track.valid[frame]) joints.setMatrixAt(drawn++, matrix.setPosition(point.fromArray(track.positions, 3 * frame)));
+      for (const track of tracks) {
+        if (!isPlaced(track, frame)) continue;
+        joints.setColorAt(drawn, track.valid[frame] ? MEASURED : ESTIMATED);
+        joints.setMatrixAt(drawn++, matrix.setPosition(point.fromArray(track.positions, 3 * frame)));
+      }
       for (const bone of bones) {
-        if (!bone[0].valid[frame] || !bone[1].valid[frame]) continue;
+        if (!isPlaced(bone[0], frame) || !isPlaced(bone[1], frame)) continue;
         for (const track of bone) position.setXYZ(vertex++, track.positions[3 * frame], track.positions[3 * frame + 1], track.positions[3 * frame + 2]);
       }
       joints.count = drawn; lines.geometry.setDrawRange(0, vertex);
-      joints.instanceMatrix.needsUpdate = position.needsUpdate = true;
+      joints.instanceMatrix.needsUpdate = joints.instanceColor.needsUpdate = position.needsUpdate = true;
     },
   };
 }
@@ -134,22 +145,22 @@ function seek(frame) { stop(); if (swing) show(Math.min(swing.last, Math.max(0, 
 function drawRail() {
   const canvas = $('rail'), ctx = canvas.getContext('2d');
   const w = canvas.width = Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio)), h = canvas.height = Math.round(canvas.clientHeight * devicePixelRatio);
-  const status = railTrack()?.status ?? worstStatus(swing.tracks), count = (kind) => swing.gaps.filter((gap) => gap.status === kind).length;
+  const status = railTrack()?.status ?? worstStatus(swing.tracks), count = (kind, name) => { const { length } = swing.gaps.filter((gap) => gap.status === kind); return `${length} ${name}${length === 1 ? '' : 's'}`; };
   swing.gaps = gapsOf(status);
   railColumns(status, w).forEach((value, x) => {
-    const stripes = value === FRAME_STATUS.SHORT_GAP;
-    ctx.fillStyle = ['#3f8f7f', '#4a3510', '#ff4d3d'][value]; ctx.fillRect(x, 0, 1, h);
+    const stripes = value === FRAME_STATUS.INTERPOLATED;
+    ctx.fillStyle = value === FRAME_STATUS.TRACKED ? '#3f8f7f' : stripes ? '#4a3510' : '#ff4d3d'; ctx.fillRect(x, 0, 1, h);
     ctx.fillStyle = '#ffb020';
     for (let y = 0; stripes && y < h; y++) if ((x + y) % 6 < 3) ctx.fillRect(x, y, 1, 1);
   });
-  canvas.setAttribute('aria-label', `Frame status: ${count(FRAME_STATUS.SHORT_GAP)} short gaps, ${count(FRAME_STATUS.DROPOUT)} dropouts`);
+  canvas.setAttribute('aria-label', `Frame status: ${count(FRAME_STATUS.INTERPOLATED, 'interpolated gap')}, ${count(FRAME_STATUS.DROPOUT, 'dropout')}`);
   $('gap').disabled = swing.gaps.length === 0;
 }
 
 function resize() {
   const { clientWidth: w, clientHeight: h } = $('stage');
   renderer.setPixelRatio(devicePixelRatio); renderer.setSize(w, h, false);
-  camera.aspect = w / h; camera.updateProjectionMatrix();
+  camera.aspect = Math.max(1, w) / Math.max(1, h); camera.updateProjectionMatrix();
   if (swing) drawRail();
   render();
 }
@@ -168,7 +179,7 @@ function frameCamera(box) {
 
 /** Replace the scene only after the whole capture has been read. */
 function load(parsed, source) {
-  const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => buildTrack(parsed, item));
+  const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => fillTrack(buildTrack(parsed, item), parsed.sampleRate));
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
   stop();
   for (const child of [...scene.children]) scene.remove(child);

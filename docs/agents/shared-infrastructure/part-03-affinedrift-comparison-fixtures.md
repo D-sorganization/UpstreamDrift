@@ -102,6 +102,16 @@ or the package function `comparison_to_html`. The sheet uses each swing's
 estimated impact time and suppresses comparisons across different thorax
 proxies. See the [usage and timing conventions](../../motion_capture/coach_report.md).
 
+## Matched-Swing Partition Isolation
+
+Use `src.shared.python.matched_swing.partition_isolation` (#18022) for fail-closed
+partition scopes (`PartitionScope`, `build_partition_scope`), non-overlapping
+store-root and namespace enforcement (`PartitionedSwingStore`), pinned safe path
+resolution (`resolve_safe_path`), domain-separated dedup keys
+(`scoped_dedup_key`), mandatory ancestry checks, and authoritative public-build
+gating (`assert_public_build_eligible`, holding `CMU`, `GolfPose`, and private
+tenants out of public builds).
+
 ## Grip Load Reports
 
 Use `src.shared.python.reporting.swing_report.hub.hub_report(manifest, samples)`
@@ -147,6 +157,12 @@ verified SO(3) conversion to canonical `+Z` up and Three.js `+Y` up, truthful
 C3D `X_SCREEN`/`Y_SCREEN`/`UNITS` export metadata, and SwingLab
 `ViewerFrameState` gating.
 
+## Shaft Replay Sweeps
+
+Use `src.shared.python.club_fitting.replay_sweep` for grid or Latin hypercube
+designs, fixed-motion caching and `ShaftFitRecord` exchange. See
+[Replay Sweep Assumptions](../../research/shaft_replay.md).
+
 ## Matched-Swing Manifest
 
 Use `motion_datasets.matched_manifest.MatchedSwingManifest.model_validate_json`
@@ -161,3 +177,8 @@ requested output independently before use.
 
 `fleet_render.showcase_regenerator` stages nine presets through an injected runner,
 verifies SHA-256 digests, and replaces a dedicated single-writer package directory.
+
+## Zero-Feedback Shooting Audit
+
+See [Single-Shot Forward Dynamics](../../development/full_body_models/SHOOTING_AUDIT.md)
+for the native same-input comparator and frozen thresholds (#18050).
