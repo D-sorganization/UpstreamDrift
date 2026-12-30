@@ -30,6 +30,16 @@ clamped to 18–27 cm. Without a positive separation the viewer uses 22 cm.
 Missing endpoints hide the connecting limb. The rail remains the reference
 for measurement quality.
 
+## Course Backdrops
+
+The **Backdrop** selector switches between **Studio Dark** (default), **Studio Light**
+and **Parkland Fairway** without reloading. Parkland Fairway is a lightweight procedural
+environment — an equirectangular sky dome with a distant tree line, a mowed-stripe fairway
+plane and a green with flag at the horizon — built from synthetic canvas textures, with no
+network or private capture data. The choice persists in `localStorage`
+(`swinglab.backdrop.v1`) and is restored on the next open; an unreadable stored value
+falls back to Studio Dark.
+
 ## Gaps Are Never Drawn as Measured
 
 A trace ends at a missing frame and a new one starts at the next measured frame. A

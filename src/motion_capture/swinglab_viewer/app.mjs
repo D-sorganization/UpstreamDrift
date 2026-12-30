@@ -3,6 +3,7 @@ import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { createStudio } from './studio.mjs';
+import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 
 const $ = (id) => document.getElementById(id);
 const TRACE_COLORS = Object.freeze({ Club: 0xffb454, LHand: 0x5fd08a, RHand: 0x58b7f0 });
@@ -16,6 +17,71 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 camera.up.set(0, 0, 1);
 scene.background = new THREE.Color(0x0f1a21);
+const backdropStorage = () => { try { return window.localStorage; } catch { return null; } };
+let backdropMode = loadBackdropMode(backdropStorage()), backdropGroup = null, backdropParts = {};
+const sun = new THREE.DirectionalLight(0xffffff, 0.35), hemisphere = new THREE.HemisphereLight(0xcfe5ff, 0x3a4a3a, 0.55);
+sun.position.set(3, -2, 5);
+
+/** Procedural equirect sky (gradient + tree-line silhouette) and mowed fairway stripes; synthetic only. */
+function backdropTexture(kind, stripes) {
+  const canvas = document.createElement('canvas'); canvas.width = 512; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (kind === 'sky') {
+    // Canvas middle is the sphere equator (horizon); top/bottom are the poles.
+    const gradient = ctx.createLinearGradient(0, 0, 0, 256);
+    gradient.addColorStop(0, '#6fb1e3'); gradient.addColorStop(0.42, '#cfe6f7'); gradient.addColorStop(0.5, '#e8f3e2'); gradient.addColorStop(0.58, '#8fbc7d'); gradient.addColorStop(1, '#5d8a52');
+    ctx.fillStyle = gradient; ctx.fillRect(0, 0, 512, 256);
+    ctx.fillStyle = '#4d7a52';
+    for (let x = 0; x < 512; x += 16) { ctx.beginPath(); ctx.moveTo(x, 136); ctx.lineTo(x + 6, 125 + ((x * 7) % 6)); ctx.lineTo(x + 13, 136); ctx.fill(); }
+  } else {
+    // Rows vary across the width (v), so stripes run downrange and converge at the horizon.
+    for (let i = 0; i < stripes; i++) { ctx.fillStyle = i % 2 ? '#558f4c' : '#639e58'; ctx.fillRect(0, (i * 256) / stripes, 512, 256 / stripes); }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  if (kind === 'sky') { texture.wrapS = THREE.RepeatWrapping; texture.repeat.set(4, 1); }
+  return texture;
+}
+
+/** Parkland meshes built once from the resolved spec; visibility is toggled by applyBackdrop. */
+function buildBackdrop(spec) {
+  const group = new THREE.Group(), parts = {};
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(60, 24, 12), new THREE.MeshBasicMaterial({ map: backdropTexture('sky'), side: THREE.BackSide, fog: false }));
+  dome.name = 'skyDome'; dome.rotation.x = Math.PI / 2; // sphere poles are Y; world up here is Z
+  parts.skyDome = dome; group.add(dome);
+  const fairway = new THREE.Mesh(new THREE.PlaneGeometry(spec.fairway.lengthM, spec.fairway.widthM), new THREE.MeshLambertMaterial({ map: backdropTexture('fairway', spec.fairway.mowStripes) }));
+  fairway.name = 'fairway'; parts.fairway = fairway; group.add(fairway);
+  const greenGroup = new THREE.Group(); greenGroup.name = 'green';
+  const green = new THREE.Mesh(new THREE.CircleGeometry(4, 24), new THREE.MeshLambertMaterial({ color: 0x8fd07a }));
+  green.position.set(spec.green.distanceM, 0, 0.01); greenGroup.add(green);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.2, 6), new THREE.MeshBasicMaterial({ color: 0xf2f2f2 }));
+  pole.rotation.x = Math.PI / 2; pole.position.set(spec.green.distanceM, 0, 1.1); greenGroup.add(pole);
+  const flag = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.7, 0, -0.22, 0, 0, -0.45]), 3)), new THREE.MeshBasicMaterial({ color: 0xd93a2b, side: THREE.DoubleSide }));
+  flag.position.set(spec.green.distanceM, 0, 2.2); greenGroup.add(flag);
+  parts.green = greenGroup; group.add(greenGroup);
+  return { group, parts };
+}
+
+/** Apply a validated mode: sky, fog, lighting, grid/fairway visibility and persistence move together. */
+function applyBackdrop(mode) {
+  const spec = resolveBackdrop(mode);
+  backdropMode = spec.mode;
+  saveBackdropMode(backdropStorage(), spec.mode);
+  document.body.dataset.backdrop = spec.mode;
+  $('backdrop').value = spec.mode;
+  scene.background = new THREE.Color(spec.sky);
+  scene.fog = spec.fog ? new THREE.Fog(spec.fog.color, spec.fog.nearM, spec.fog.farM) : null;
+  sun.intensity = spec.lighting.sunIntensity; hemisphere.intensity = spec.lighting.hemisphereIntensity;
+  if (backdropParts.skyDome) backdropParts.skyDome.visible = spec.skyDome.visible;
+  if (backdropParts.fairway) backdropParts.fairway.visible = spec.fairway.visible;
+  if (backdropParts.green) backdropParts.green.visible = spec.green.visible;
+  if (swing) {
+    swing.grid.visible = spec.grid.visible;
+    const jointColor = spec.mode === 'studio-dark' ? 0xe6eef0 : 0x24333c;
+    swing.skeleton.objects[0].material.color.setHex(jointColor);
+    swing.skeleton.objects[1].material.color.setHex(spec.mode === 'studio-dark' ? 0x8fa6b0 : 0x3c5563);
+  }
+  render();
+}
 
 const trailStart = () => Math.max(0, swing.frame - TRAIL_FRAMES);
 const railTrack = () => swing.tracks.find((track) => track.item === $('joint').value);
@@ -110,6 +176,7 @@ function load(parsed, source) {
   swing?.studio.dispose();
   swing?.grid.geometry.dispose();
   swing?.grid.material.dispose();
+  scene.add(backdropGroup, sun, hemisphere);
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.filter(({ item }) => item in TRACE_COLORS).map((track) => createTraceView(THREE, track, TRACE_COLORS[track.item]));
@@ -124,6 +191,8 @@ function load(parsed, source) {
   studio.tint($('sides').checked);
   swing = { tracks, traces, studio, grid, skeleton: createSkeleton(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
   scene.add(grid, studio.object, ...swing.skeleton.objects, ...traces.map((view) => view.object));
+  backdropGroup.position.copy(grid.position);
+  applyBackdrop(backdropMode);
   $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
   $('frame').max = swing.last; $('error').textContent = '';
   $('summary').textContent = `${source} · ${swing.last + 1} frames · ${computeIntegrity(parsed).malformedRows} incomplete rows`;
@@ -197,4 +266,7 @@ document.ondragover = (e) => e.preventDefault();
 document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0]); };
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
 window.onresize = resize;
+$('backdrop').onchange = (e) => applyBackdrop(e.target.value);
+{ const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
+applyBackdrop(backdropMode);
 $('demo').click();

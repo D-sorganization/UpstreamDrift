@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { createStudio } from '../../../src/motion_capture/swinglab_viewer/studio.mjs';
+import { BACKDROP_MODES, resolveBackdrop } from '../../../src/motion_capture/swinglab_viewer/backdrop.mjs';
 
 const THREE = createRequire(import.meta.url)('../../../src/apps/putting_studio/vendor/three.min.js');
 const vector = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -101,5 +102,20 @@ test('losing the pelvis leaves no shoulder orientation from the last rendered fr
   studio.show(1);
   assert.equal(studio.object.getObjectByName('Pelvis-UprBody').visible, false);
   assert.ok(shoulder.quaternion.equals(direct));
+  studio.dispose();
+});
+
+test('the same shadow key and fill follow each backdrop without accumulating lights', () => {
+  const studio = createStudio(THREE, [], bounds, 0);
+  const key = studio.object.getObjectByName('Key');
+  const fill = studio.object.children.find((part) => part.isHemisphereLight);
+  for (const mode of BACKDROP_MODES) {
+    const spec = resolveBackdrop(mode);
+    studio.setBackdrop(spec);
+    assert.equal(studio.object.children.filter((part) => part.isLight).length, 2);
+    assert.equal(key.intensity, spec.lighting.sunIntensity);
+    assert.equal(fill.intensity, spec.lighting.hemisphereIntensity);
+    assert.equal(studio.object.getObjectByName('Floor').visible, !spec.fairway.visible);
+  }
   studio.dispose();
 });
