@@ -12,6 +12,7 @@ import pytest
 
 from src.shared.python.clubfitting import readonly_report_view as report
 
+pytestmark = pytest.mark.unit
 KEY = "ball_speed_mps"
 
 
