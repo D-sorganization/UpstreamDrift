@@ -233,6 +233,7 @@ class SplitView:
         return np.hstack(shots)
 
     def close(self) -> None:
+        """Release the offscreen renderer."""
         self._renderer.close()
 
 

@@ -29,6 +29,7 @@ class MujocoRig:
 
     @classmethod
     def from_xml(cls, xml: str, coordinate_order: Sequence[str]) -> MujocoRig:
+        """Compile MJCF text into a rig."""
         return cls(mujoco.MjModel.from_xml_string(xml), coordinate_order)
 
     def _grip_sites(self) -> tuple[str, str] | None:

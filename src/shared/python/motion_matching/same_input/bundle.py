@@ -179,10 +179,12 @@ class InputBundle:
 
     @property
     def spec_sha256(self) -> str:
+        """Hex SHA-256 of the exact spec bytes."""
         return hashlib.sha256(self.spec_bytes).hexdigest()
 
     @property
     def steps(self) -> int:
+        """Number of recorded effort steps."""
         return int(self.efforts.shape[0])
 
     @property
