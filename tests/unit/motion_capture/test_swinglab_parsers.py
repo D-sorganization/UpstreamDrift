@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import struct
 from pathlib import Path
 from typing import Any
@@ -419,3 +420,62 @@ def test_file_reads_enforce_bounded_fd_on_growth_and_symlink_swap(
         assert swapped
     else:
         assert not swapped
+
+
+def test_directory_path_does_not_leak_file_descriptors(tmp_path: Path) -> None:
+    root = tmp_path / "sandbox"
+    subdir = root / "subdir"
+    subdir.mkdir(parents=True)
+    fd_dir = Path("/proc/self/fd")
+    before = len(os.listdir(fd_dir)) if fd_dir.is_dir() else None
+    for _ in range(25):
+        with pytest.raises(sp.PathBoundaryError):
+            sp.parse_rw3_file(subdir, allowed_root=root)
+        with pytest.raises(sp.PathBoundaryError):
+            sp.parse_c3d_file(subdir, allowed_root=root)
+    if before is not None:
+        after = len(os.listdir(fd_dir))
+        assert after == before
+
+
+def test_non_dir_fd_fallback_rejects_parent_directory_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pts = np.zeros((1, 1, 3), dtype=np.float64)
+    c3d_bytes = _make_c3d(pts, ("M1",))
+    root = tmp_path / "sandbox"
+    sub = root / "sub"
+    sub.mkdir(parents=True)
+    target = sub / "sample.c3d"
+    target.write_bytes(c3d_bytes)
+
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    outside_file = outside_dir / "sample.c3d"
+    outside_file.write_bytes(c3d_bytes)
+
+    # Force the Windows-style non-dir_fd fallback branch.
+    monkeypatch.setattr(os, "supports_dir_fd", frozenset())
+
+    # Normal (unswapped) read still succeeds in the fallback branch.
+    assert sp.parse_c3d_file(target, allowed_root=root).positions_m.shape == (1, 1, 3)
+
+    # Swap parent directory with symlink to outside_dir right before os.open().
+    real_open = os.open
+    moved = root / "sub_orig"
+    swapped = False
+
+    def _swap_parent_before_open(
+        path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        nonlocal swapped
+        if not swapped and Path(path) == target.resolve(strict=False):
+            sub.rename(moved)
+            sub.symlink_to(outside_dir)
+            swapped = True
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", _swap_parent_before_open)
+    with pytest.raises(sp.PathBoundaryError):
+        sp.parse_c3d_file(target, allowed_root=root)
+    assert swapped

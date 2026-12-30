@@ -125,9 +125,11 @@ def _open_safe_fd(rr: Path, rel: Path) -> int:
     fd = os.open(cur_p, os.O_RDONLY | o_nof | o_nb | o_bin)
     try:
         lst, fst = cur_p.lstat(), os.fstat(fd)
-        same = not stat.S_ISLNK(lst.st_mode) and (lst.st_dev, lst.st_ino) == (
-            fst.st_dev,
-            fst.st_ino,
+        resolved = cur_p.resolve(strict=True)
+        same = (
+            not stat.S_ISLNK(lst.st_mode)
+            and resolved == cur_p
+            and (lst.st_dev, lst.st_ino) == (fst.st_dev, fst.st_ino)
         )
         _req(same, "Path boundary violation", PathBoundaryError)
     except Exception:
@@ -153,10 +155,18 @@ def _read_safe_bytes(path: Path | str, root: Path | str) -> bytes:
     except OSError as exc:
         raise PathBoundaryError("Cannot open path") from exc
     try:
-        with os.fdopen(fd, "rb") as handle:
-            st = os.fstat(handle.fileno())
-            _req(stat.S_ISREG(st.st_mode), "Path boundary violation", PathBoundaryError)
-            _req(0 < st.st_size <= MAX_FILE_BYTES, "File size out of bounds")
+        st = os.fstat(fd)
+        _req(stat.S_ISREG(st.st_mode), "Path boundary violation", PathBoundaryError)
+        _req(0 < st.st_size <= MAX_FILE_BYTES, "File size out of bounds")
+        handle = os.fdopen(fd, "rb")
+    except OSError as exc:
+        os.close(fd)
+        raise PathBoundaryError("Cannot read path") from exc
+    except Exception:
+        os.close(fd)
+        raise
+    try:
+        with handle:
             data = handle.read(MAX_FILE_BYTES + 1)
     except OSError as exc:
         raise PathBoundaryError("Cannot read path") from exc
