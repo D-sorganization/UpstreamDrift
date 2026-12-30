@@ -161,3 +161,54 @@ def test_baumgarte_rejects_negative_gains() -> None:
         Baumgarte(
             alpha=-1.0, beta=1.0, position_error=np.zeros(2), velocity_error=np.zeros(2)
         )
+
+
+def test_projector_resolves_independent_rows_before_squaring_condition() -> None:
+    """A small independent direction survives a change of row units."""
+    mass = np.diag([4.0, 9.0, 16.0])
+    jac = np.array([[2.0, 0.0, 0.0], [2.0, 3e-8, 0.0]])
+    expected = np.diag([0.0, 0.0, 1.0 / 16.0])
+    for scale in (1.0, 1e-9, 1e9):
+        rows = jac * np.array([[1.0], [scale]])
+        np.testing.assert_allclose(kkt_projector(mass, rows), expected, atol=1e-14)
+
+
+def test_projector_applies_the_same_row_scaling_to_nonzero_drift() -> None:
+    """Overcomplete rows, including a zero row, give one acceleration."""
+    mass = np.diag([2.0, 4.0])
+    jac = np.array([[1.0, 1.0], [-1e-14, -1e-14], [0.0, 0.0]])
+    drift = np.array([3.0, -3e-14, 0.0])
+    projector, offset = kkt_projector(mass, jac, drift=drift)
+    np.testing.assert_allclose(offset, [-2.0, -1.0], atol=1e-13)
+    np.testing.assert_allclose(jac @ projector, 0, atol=1e-13)
+    free, zero = kkt_projector(mass, np.zeros((0, 2)), drift=np.zeros(0))
+    np.testing.assert_allclose(free, np.linalg.inv(mass))
+    np.testing.assert_array_equal(zero, np.zeros(2))
+
+
+def test_projector_rejects_invalid_mass_and_drift() -> None:
+    """Cholesky alone would silently ignore the upper triangle."""
+    with pytest.raises(ValueError, match="symmetric"):
+        kkt_projector([[1, 2], [0, 1]], np.eye(2))
+    with pytest.raises(ValueError, match="positive definite"):
+        kkt_projector(np.diag([1.0, 0.0]), np.eye(2))
+    with pytest.raises(ValueError, match="finite"):
+        kkt_projector(np.eye(2), np.eye(2), drift=[0, np.nan])
+
+
+def test_projector_import_does_not_load_motion_matching() -> None:
+    """Check the complete import path in a fresh interpreter."""
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from src.shared.python.loop_nullspace.constrained_dynamics import kkt_projector\n"
+            "assert 'src.shared.python.motion_matching' not in sys.modules",
+        ],
+        check=True,
+        timeout=30,
+    )
