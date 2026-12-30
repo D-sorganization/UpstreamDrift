@@ -131,6 +131,15 @@ def _validate_rate_timing(
         )
 
 
+def _validate_uniform_frames(
+    marker_hz: float, ts: np.ndarray, *, code: str = "BAD_TIMING"
+) -> None:
+    """C3D frames are uniform, so every interval must match, not only the median."""
+    worst = float(np.max(np.abs(np.diff(ts) * marker_hz - 1.0)))
+    if worst > _MARKER_RATE_REL_TOL:
+        _fail(code, f"marker frame interval deviates {worst:g} from {marker_hz:g} Hz")
+
+
 def _validate_insole_alignment(
     marker_ts: np.ndarray,
     insole_ts: np.ndarray,
@@ -150,30 +159,66 @@ def _validate_insole_alignment(
         _fail(code, f"insole end offset {end_gap:g} s exceeds {end_limit:g} s")
 
 
-def _metadata(value: object) -> None:
-    if value is None:
-        return
-    active: set[int] = set()
-    stack: list[tuple[object, int, bool]] = [(value, 0, False)]
-    while stack:
-        node, depth, exiting = stack.pop()
-        if exiting:
-            active.discard(id(node))
-            continue
+class _MetadataHasher:
+    """Order-independent digest of client metadata, bounded in depth and cycles.
+
+    Each container is hashed once and reused where it is shared, so the cost is
+    linear in the number of distinct values.
+    """
+
+    def __init__(self) -> None:
+        self._active: set[int] = set()
+        # The node is kept so its id cannot be reused while the memo is alive.
+        self._done: dict[int, tuple[object, str, int]] = {}
+
+    def visit(self, node: object, depth: int = 0) -> tuple[str, int]:
+        """Return ``(digest, height)`` of ``node`` found at ``depth``."""
         if depth > MAX_DEPTH:
             _fail("DEPTH_OR_CYCLE", f"metadata exceeds MAX_DEPTH={MAX_DEPTH}")
-        if isinstance(node, Mapping):
-            children = tuple(node.values())
-        elif isinstance(node, (list, tuple, set, frozenset)):
-            children = tuple(node)
-        else:
-            continue
-        node_id = id(node)
-        if node_id in active:
+        if not isinstance(node, (Mapping, list, tuple, set, frozenset)):
+            return _metadata_leaf_sha256(node), 0
+        if id(node) in self._active:
             _fail("DEPTH_OR_CYCLE", "metadata contains a cycle")
-        active.add(node_id)
-        stack.append((node, depth, True))
-        stack.extend((c, depth + 1, False) for c in children)
+        if id(node) in self._done:
+            _, digest, height = self._done[id(node)]
+            if depth + height > MAX_DEPTH:
+                _fail("DEPTH_OR_CYCLE", f"metadata exceeds MAX_DEPTH={MAX_DEPTH}")
+            return digest, height
+        self._active.add(id(node))
+        digest, height = self._container(node, depth)
+        self._active.discard(id(node))
+        self._done[id(node)] = (node, digest, height)
+        return digest, height
+
+    def _container(self, node: Any, depth: int) -> tuple[str, int]:
+        keys: list[str] = []
+        if isinstance(node, Mapping):
+            if not all(isinstance(key, str) for key in node):
+                _fail("BAD_METADATA", "metadata keys must be strings")
+            keys = sorted(node)
+            children = [self.visit(node[key], depth + 1) for key in keys]
+            kind = "map"
+        else:
+            children = [self.visit(child, depth + 1) for child in node]
+            kind = "seq"
+        digests = [digest for digest, _ in children]
+        if isinstance(node, (set, frozenset)):
+            digests.sort()
+            kind = "set"
+        height = 1 + max((child_height for _, child_height in children), default=-1)
+        doc = {"kind": kind, "keys": keys, "children": digests}
+        return _canonical_json_sha256(doc), height
+
+
+def _metadata_leaf_sha256(node: object) -> str:
+    """Hash a scalar with its type, so ``1``, ``1.0``, ``True`` and "1" differ."""
+    if isinstance(node, int):
+        text = hex(node)
+    elif node is None or isinstance(node, (str, float)):
+        text = repr(node)
+    else:
+        _fail("BAD_METADATA", f"unsupported metadata value {type(node).__name__}")
+    return _canonical_json_sha256({"kind": type(node).__name__, "value": text})
 
 
 def _safe_name(value: object, name: str) -> str:
@@ -181,7 +226,8 @@ def _safe_name(value: object, name: str) -> str:
         not isinstance(value, str)
         or not value.strip()
         or value != value.strip()
-        or value in {".", ".."}
+        # Covers "." and names Windows would alias by dropping trailing dots.
+        or value.endswith(".")
         or any(ord(c) < 32 or ord(c) == 127 for c in value)
         or "/" in value
         or "\\" in value
@@ -312,6 +358,20 @@ def compute_canonical_sha256(
     return _canonical_json_sha256(doc)
 
 
+def record_sha256(record: CanonicalIntakeRecord) -> str:
+    """Digest that ``record.canonical_sha256`` must equal."""
+    return compute_canonical_sha256(
+        intake_key=record.intake_key,
+        raw_sha256=record.raw_sha256,
+        marker_hz=record.marker_hz,
+        markers_zup_m=record.markers_zup_m,
+        marker_timestamps_s=record.marker_timestamps_s,
+        insole_hz=record.insole_hz,
+        insole_timestamps_s=record.insole_timestamps_s,
+        frame_spec=record.frame_spec,
+    )
+
+
 def _compute_input_digest(
     *,
     raw_sha256: str,
@@ -320,6 +380,7 @@ def _compute_input_digest(
     markers: np.ndarray,
     marker_ts: np.ndarray,
     insole_parts: tuple[float, np.ndarray, np.ndarray] | None,
+    metadata_sha256: str,
 ) -> str:
     insole_doc: dict[str, object] | None = None
     if insole_parts is not None:
@@ -342,6 +403,7 @@ def _compute_input_digest(
             },
             "insole": insole_doc,
             "marker_hz": _norm_float(marker_hz),
+            "metadata_sha256": metadata_sha256,
             "marker_timestamps_sha256": _array_sha256(marker_ts),
             "marker_timestamps_shape": list(marker_ts.shape),
             "markers_xyz_sha256": _array_sha256(markers),
@@ -543,10 +605,11 @@ def validate_in_quarantine(
         rel_tol=_MARKER_RATE_REL_TOL,
         name="marker_hz",
     )
+    _validate_uniform_frames(marker_hz, ts)
     insole_parts = (
         _validate_insole(payload.insole, ts) if payload.insole is not None else None
     )
-    _metadata(payload.metadata)
+    metadata_sha256, _ = _MetadataHasher().visit(payload.metadata)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.parent.is_symlink():
@@ -569,6 +632,7 @@ def validate_in_quarantine(
         markers=markers,
         marker_ts=ts,
         insole_parts=insole_parts,
+        metadata_sha256=metadata_sha256,
     )
     logger.info("quarantined intake staged: %s", path)
     return QuarantineReceipt(
@@ -672,6 +736,9 @@ def _validate_converter_record(
         name="record.marker_hz",
         code="BAD_CONVERTER_OUTPUT",
     )
+    _validate_uniform_frames(marker_hz, ts, code="BAD_CONVERTER_OUTPUT")
+    if not _close(marker_hz, float(payload.marker_hz), _MARKER_RATE_REL_TOL):
+        _fail("BAD_CONVERTER_OUTPUT", "record.marker_hz must match the payload rate")
     insole_hz: float | None = None
     insole_ts: np.ndarray | None = None
     if payload.insole is None:
@@ -684,6 +751,8 @@ def _validate_converter_record(
         insole_ts = _timestamps(
             record.insole_timestamps_s, "record.insole_timestamps_s"
         )
+        if insole_ts.shape != np.shape(payload.insole.timestamps_s):
+            _fail("BAD_CONVERTER_OUTPUT", "record insole sample count must match")
         _validate_rate_timing(
             insole_hz,
             insole_ts,
@@ -696,20 +765,7 @@ def _validate_converter_record(
         _validate_insole_alignment(
             ts, insole_ts, insole_hz, code="BAD_CONVERTER_OUTPUT"
         )
-    expected_digest = compute_canonical_sha256(
-        intake_key=record.intake_key,
-        raw_sha256=record.raw_sha256,
-        marker_hz=marker_hz,
-        markers_zup_m=markers,
-        marker_timestamps_s=ts,
-        insole_hz=insole_hz,
-        insole_timestamps_s=insole_ts,
-        frame_spec=record.frame_spec,
-    )
-    if (
-        not isinstance(record.canonical_sha256, str)
-        or record.canonical_sha256 != expected_digest
-    ):
+    if record.canonical_sha256 != record_sha256(record):
         _fail("BAD_CONVERTER_OUTPUT", "record canonical_sha256 mismatch")
     return replace(
         record,
@@ -775,8 +831,6 @@ def verify_roundtrip_invariants(
         float(np.median(np.diff(ts))), 1.0 / CANONICAL_MARKER_HZ, _MARKER_RATE_REL_TOL
     ):
         _fail("ROUNDTRIP_MISMATCH", "median marker dt not within 1e-3 of 1/96 s")
-    insole_hz: float | None = None
-    insole_ts: np.ndarray | None = None
     if record.insole_timestamps_s is not None:
         if record.insole_hz is None:
             _fail("ROUNDTRIP_MISMATCH", "insole_hz required with insole timestamps")
@@ -789,18 +843,5 @@ def verify_roundtrip_invariants(
         if not _close(float(np.median(np.diff(insole_ts))), 0.1, _INSOLE_RATE_REL_TOL):
             _fail("ROUNDTRIP_MISMATCH", "median insole dt not within 5e-3 of 0.1 s")
         _validate_insole_alignment(ts, insole_ts, insole_hz, code="ROUNDTRIP_MISMATCH")
-    expected_digest = compute_canonical_sha256(
-        intake_key=record.intake_key,
-        raw_sha256=record.raw_sha256,
-        marker_hz=marker_hz,
-        markers_zup_m=markers,
-        marker_timestamps_s=ts,
-        insole_hz=insole_hz,
-        insole_timestamps_s=insole_ts,
-        frame_spec=record.frame_spec,
-    )
-    if (
-        not isinstance(record.canonical_sha256, str)
-        or record.canonical_sha256 != expected_digest
-    ):
+    if record.canonical_sha256 != record_sha256(record):
         _fail("ROUNDTRIP_MISMATCH", "record canonical_sha256 does not match payload")

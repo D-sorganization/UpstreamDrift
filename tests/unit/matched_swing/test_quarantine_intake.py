@@ -528,3 +528,115 @@ def test_source_ast_has_zero_bare_assert_and_print() -> None:
         and n.func.id == "print"
     ]
     assert prints == []
+
+
+class _ReTimingConverter(C3DIntakeConverter):
+    """Real conversion with fields replaced and the digest re-sealed."""
+
+    def __init__(self, **changes: object) -> None:
+        self._changes = changes
+
+    def convert(
+        self, receipt: QuarantineReceipt, payload: RawIntakePayload
+    ) -> CanonicalIntakeRecord:
+        record = dataclasses.replace(
+            super().convert(receipt, payload),
+            **self._changes,  # type: ignore[arg-type]
+        )
+        return dataclasses.replace(record, canonical_sha256=qi.record_sha256(record))
+
+
+def _timestamps_with_gap() -> np.ndarray:
+    ts = np.arange(96, dtype=np.float64) / CANONICAL_MARKER_HZ
+    ts[48:] += 0.09
+    return ts
+
+
+def test_changed_metadata_is_converted_again(tmp_path: Path) -> None:
+    scope = IntakeScope("tenant_a", tmp_path / "quarantine", "c3d-17893-v1")
+    spy = _SpyConverter()
+    store: dict[tuple[str, str, str], CanonicalIntakeRecord] = {}
+    base = _make_payload(metadata={"a": 1, "b": {"x", "y"}})
+    reordered = dataclasses.replace(base, metadata={"b": {"y", "x"}, "a": 1})
+    corrected = dataclasses.replace(base, metadata={"a": 2, "b": {"x", "y"}})
+    first = run_quarantined_intake(base, scope, spy, store)
+    assert run_quarantined_intake(reordered, scope, spy, store) is first
+    assert spy.call_count == 1
+    second = run_quarantined_intake(corrected, scope, spy, store)
+    assert spy.call_count == 2
+    assert second.intake_key != first.intake_key
+
+
+@pytest.mark.parametrize("metadata", [{"k": object()}, {1: "non-string key"}])
+def test_metadata_that_cannot_be_hashed_is_rejected(
+    tmp_path: Path, metadata: dict[str, object]
+) -> None:
+    scope = IntakeScope("tenant_a", tmp_path / "quarantine", "c3d-17893-v1")
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(_make_payload(metadata=metadata), scope)
+    assert exc_info.value.code == "BAD_METADATA"
+
+
+def test_heavily_shared_metadata_is_validated_in_linear_time(tmp_path: Path) -> None:
+    node: object = "leaf"
+    for _ in range(qi.MAX_DEPTH - 1):
+        node = [node] * 50
+    scope = IntakeScope("tenant_a", tmp_path / "quarantine", "c3d-17893-v1")
+    payload = _make_payload(metadata={"shared": node})
+    assert validate_in_quarantine(payload, scope).frame_count == 96
+
+
+def test_shared_metadata_still_honours_the_depth_limit(tmp_path: Path) -> None:
+    tail: object = "leaf"
+    for _ in range(10):
+        tail = [tail]
+    deep = tail
+    for _ in range(10):
+        deep = [deep]
+    scope = IntakeScope("tenant_a", tmp_path / "quarantine", "c3d-17893-v1")
+    for metadata in ({"a": tail, "b": deep}, {"a": deep, "b": tail}):
+        with pytest.raises(QuarantineIntakeError) as exc_info:
+            validate_in_quarantine(_make_payload(metadata=metadata), scope)
+        assert exc_info.value.code == "DEPTH_OR_CYCLE"
+
+
+@pytest.mark.parametrize("name", ["tenant_b.", "tenant_b. .", "tenant_b "])
+def test_names_windows_would_alias_to_another_tenant_are_rejected(
+    tmp_path: Path, name: str
+) -> None:
+    qroot = tmp_path / "quarantine"
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(_make_payload(), IntakeScope(name, qroot, "v1"))
+    assert exc_info.value.code == "ZIP_SLIP"
+    assert not qroot.exists()
+
+
+def test_stage1_rejects_a_gap_between_marker_frames(tmp_path: Path) -> None:
+    scope = IntakeScope("tenant_a", tmp_path / "quarantine", "c3d-17893-v1")
+    payload = _make_payload(
+        marker_timestamps_s=_timestamps_with_gap(), include_insole=False
+    )
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(payload, scope)
+    assert exc_info.value.code == "BAD_TIMING"
+
+
+@pytest.mark.parametrize(
+    ("include_insole", "changes"),
+    [
+        (False, {"marker_hz": 48.0, "marker_timestamps_s": np.arange(96) / 48.0}),
+        (False, {"marker_timestamps_s": _timestamps_with_gap()}),
+        (True, {"insole_timestamps_s": np.arange(11) / INSOLE_NATIVE_HZ}),
+    ],
+    ids=["halved-rate", "marker-gap", "extra-insole-sample"],
+)
+def test_converter_may_not_retime_the_payload(
+    tmp_path: Path, include_insole: bool, changes: dict[str, object]
+) -> None:
+    scope = IntakeScope("tenant_a", tmp_path / "quarantine", "c3d-17893-v1")
+    store: dict[tuple[str, str, str], CanonicalIntakeRecord] = {}
+    payload = _make_payload(include_insole=include_insole)
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        run_quarantined_intake(payload, scope, _ReTimingConverter(**changes), store)
+    assert exc_info.value.code == "BAD_CONVERTER_OUTPUT"
+    assert store == {}
