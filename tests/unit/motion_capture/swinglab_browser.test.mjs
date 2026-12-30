@@ -74,7 +74,7 @@ test('offline comparison renders untrusted metric names as text', { skip: !playw
     const page = await browser.newPage({ offline: true });
     await page.goto(pathToFileURL(html).href);
     assert.equal(await page.locator('#profile').count(), 1);
-    const metric = '<img src=x>', curve = { mean: Array(91).fill(1), sd: Array(91).fill(2), noise: 0 };
+    const metric = '<img src=x>', curve = { count: Array(91).fill(2), mean: Array(91).fill(1), sd: Array(91).fill(2), noise: 0 };
     const profile = { trials: 2, metrics: { [metric]: curve }, hotspots: [{ metric, pin: 1, sd: 2, range: 3, cv: null }] };
     await page.locator('#profile').setInputFiles({ name: 'trial.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(profile)) });
     await page.locator('dialog[open]').waitFor();

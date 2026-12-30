@@ -11,7 +11,7 @@ from src.motion_capture.swinglab_viewer.variability import Trial, compare, read_
 pytestmark = pytest.mark.unit
 
 
-def swing(values: list[float], step: int = 1, player: str = "A") -> Trial:
+def swing(values: list[float | None], step: int = 1, player: str = "A") -> Trial:
     return Trial(
         player=player, pins=list(range(0, 10 * step, step)), curves={"angle": values}
     )
@@ -71,7 +71,10 @@ def test_mixed_rw3_c3d_speed_and_extra_curves(tmp_path: Path) -> None:
     c.write(str(tmp_path / "two.c3d"))
     (tmp_path / "one.rw3").write_text(
         "[Units]\ncms\n[Sample Rate]\n100\n[Samples]\n10\n[Items]\n1\n[Subitems]\n9\n[Data]\n"
-        + "\t".join(f"Club|{axis}" for axis in "X Y Z Xx Xy Xz Yx Yy Yz".split())
+        + "\t".join(
+            f"Club|{axis}"
+            for axis in ["X", "Y", "Z", "Xx", "Xy", "Xz", "Yx", "Yy", "Yz"]
+        )
         + "\n"
         + "".join(f"{i}\t0\t0\t1\t0\t0\t0\t1\t0\n" for i in range(10))
     )
@@ -80,12 +83,12 @@ def test_mixed_rw3_c3d_speed_and_extra_curves(tmp_path: Path) -> None:
         spec = tmp_path / f"{name}.json"
         spec.write_text(
             json.dumps(
-                dict(
-                    capture=name,
-                    player="private",
-                    pins=list(range(10)),
-                    curves={"FE (deg)": [5] * 10},
-                )
+                {
+                    "capture": name,
+                    "player": "private",
+                    "pins": list(range(10)),
+                    "curves": {"FE (deg)": [5] * 10},
+                }
             )
         )
         trials.append(read_trial(spec))
@@ -93,3 +96,23 @@ def test_mixed_rw3_c3d_speed_and_extra_curves(tmp_path: Path) -> None:
     assert "private" not in json.dumps(result)
     np.testing.assert_allclose(result["metrics"]["Club speed (m/s)"]["mean"], 2)
     assert result["metrics"]["FE (deg)"]["mean"] == [5] * 91
+
+
+def test_omit_missing_trials_but_keep_the_effective_sample_count() -> None:
+    a, b, c = (swing([k] * 10) for k in (1, 3, 5))
+    c.curves["angle"][4] = None
+    metric = compare([a, b, c])["metrics"]["angle"]
+    assert metric["count"][40] == 2 and metric["count"][50] == 3
+    assert metric["mean"][40] == 2 and metric["mean"][50] == 3
+    assert metric["sd"][40] == pytest.approx(np.sqrt(2))
+
+
+def test_duplicate_files_and_unreadable_metric_names_are_refused() -> None:
+    a = swing([0] * 10)
+    a.source = Path("duplicate.rw3")
+    with pytest.raises(ValueError, match="distinct"):
+        compare([a, a])
+    a.source = None
+    a.curves[" "] = [0.0] * 10
+    with pytest.raises(ValueError, match="metric"):
+        compare([a, a])
