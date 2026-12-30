@@ -2,6 +2,7 @@
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
 import { fillTrack } from './gap_fill.mjs';
+import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 
@@ -46,8 +47,10 @@ function buildBackdrop(spec) {
   const group = new THREE.Group(), parts = {};
   const dome = new THREE.Mesh(new THREE.SphereGeometry(60, 24, 12), new THREE.MeshBasicMaterial({ map: backdropTexture('sky'), side: THREE.BackSide, fog: false }));
   dome.name = 'skyDome'; // sphere poles are already Y (world up is +Y)
-  parts.skyDome = dome; group.add(dome);
+  dome.renderOrder = -2; parts.skyDome = dome; group.add(dome);
   const fairway = new THREE.Mesh(new THREE.PlaneGeometry(spec.fairway.lengthM, spec.fairway.widthM), new THREE.MeshLambertMaterial({ map: backdropTexture('fairway', spec.fairway.mowStripes) }));
+  // A swung club may pass below the floor, so the ground is painted first and never hides measured data.
+  fairway.material.depthWrite = false; fairway.renderOrder = -1;
   fairway.name = 'fairway'; fairway.rotation.x = -Math.PI / 2; parts.fairway = fairway; group.add(fairway);
   const greenGroup = new THREE.Group(); greenGroup.name = 'green';
   const green = new THREE.Mesh(new THREE.CircleGeometry(4, 24), new THREE.MeshLambertMaterial({ color: 0x8fd07a }));
@@ -127,11 +130,53 @@ function createSkeleton(tracks) {
 /** The joint the rail speaks for at `frame`: the chosen one, else the one in the worst state. */
 const railTrackAt = (frame) => railTrack() ?? swing.tracks.reduce((worst, track) => (track.status[frame] > worst.status[frame] ? track : worst));
 
+function showDelivery() {
+  if (!$('delivery').open) return;
+  const values = deliveryAt(swing.capture, swing.frame, swing.calibration);
+  for (const [key, value] of Object.entries(values)) {
+    const cell = $(key);
+    const unit = key === 'left' || key === 'right' ? '°/s' : '°';
+    const text = value === null ? '—' : (Math.abs(value) < 0.05 ? 0 : value).toFixed(1) + unit;
+    const source = value === null ? 'Unavailable' : key === 'lag' ? 'Inferred' : 'Derived';
+    cell.firstElementChild.textContent = text;
+    cell.lastElementChild.textContent = source;
+    cell.dataset.source = source;
+  }
+}
+
+function clearDelivery() {
+  swing.calibration = null;
+  $('settings').hidden = false;
+  $('editReference').hidden = true;
+  $('reference').textContent = 'No reference selected';
+  showDelivery();
+}
+$('delivery').ontoggle = showDelivery;
+$('editReference').onclick = () => { clearDelivery(); $('deliveryTarget').focus(); };
+for (const key of ['deliveryTarget', 'loftInput', 'lead']) $(key).oninput = clearDelivery;
+$('calibrate').onclick = () => {
+  stop();
+  try {
+    if (swing.up !== '+Z') throw new RangeError('Club delivery needs a +Z-up capture.');
+    swing.calibration = calibrateDelivery(swing.capture, swing.frame, {
+      target: $('deliveryTarget').value, loft: $('loftInput').valueAsNumber, lead: $('lead').value,
+    });
+    $('settings').hidden = true;
+    $('editReference').hidden = false;
+    $('reference').textContent = 'Frame ' + swing.frame + ' · ' + $('deliveryTarget').value + ' · ' + $('loftInput').value + '° · ' + $('lead').value + ' lead';
+  } catch (error) {
+    swing.calibration = null;
+    $('reference').textContent = error.message;
+  }
+  showDelivery();
+};
+
 function show(frame) {
   swing.frame = frame;
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
+  showDelivery();
   swing.skeleton.show(frame);
   for (const view of swing.traces) view.show(trailStart(), frame);
   render();
@@ -172,7 +217,7 @@ function frameCamera(tracks) {
   const box = measuredBox(tracks);
   if (box.isEmpty()) return;
   box.getCenter(orbit.target);
-  orbit.distance = Math.max(1, box.getSize(point).length() * 1.55 / Math.min(1, camera.aspect));
+  orbit.distance = Math.max(1, box.getSize(point).length() * 1.1 / Math.min(1, camera.aspect));
 }
 
 /* frame-start */
@@ -273,6 +318,11 @@ function load(parsed, source, override) {
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.filter(({ item }) => item in TRACE_COLORS).map((track) => createTraceView(THREE, track, TRACE_COLORS[track.item]));
   swing = { tracks, traces, skeleton: createSkeleton(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
+  swing.capture = parsed;
+  swing.up = state.up;
+  $('deliveryTarget').value = $('loftInput').value = '';
+  $('lead').value = 'L';
+  clearDelivery();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   frameCamera(tracks);
   const grid = new THREE.GridHelper(4, 16, 0x36505d, 0x22343e);
@@ -354,7 +404,7 @@ $('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; 
 document.ondragover = (e) => e.preventDefault();
 document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0]); };
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
-window.onresize = resize;
+new ResizeObserver(resize).observe($('stage'));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
