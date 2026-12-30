@@ -73,21 +73,23 @@ def plant(bundle: InputBundle) -> FullBodySimulator:
 
     class ContactOnly(NativeMujocoFullBodyModel):
         def generalized_forces(self, *args: Any, **kwargs: Any) -> Any:
-            if self.data.xfrc_applied.any():
+            scratch = self.data.xfrc_applied
+            if scratch.any():
                 raise ValueError("Unexpected helper wrench")
             result = super().generalized_forces(*args, **kwargs)
             # Contact is already mapped into the returned generalized force.
-            self.data.xfrc_applied.fill(0)
+            scratch.fill(0)
             return result
 
     adapter = ContactOnly(bundle.spec_bytes)
     m = adapter.model
+    mj = adapter._mj
     # One tree grip and one site weld.
     if (
         m.nu
         or m.nmocap
         or m.neq != 1
-        or m.eq_type[0] != adapter._mj.mjtEq.mjEQ_WELD
+        or m.eq_type[0] != mj.mjtEq.mjEQ_WELD
         or [m.eq_obj1id[0], m.eq_obj2id[0]] != list(adapter._closure)
     ):
         raise ValueError("Expected only the native dual grip")
