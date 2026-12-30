@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from src.shared.python.biomechanics.stance_frame import stance_frame
+from src.shared.python.motion_matching import waist_motion as waist_module
 from src.shared.python.motion_matching.tour_capture_contract import load_tour_capture
 from src.shared.python.motion_matching.turn_receipt import CaptureTurnInputs
 from src.shared.python.motion_matching.waist_motion import (
@@ -41,6 +43,31 @@ def stance():
     for key, x in (("WaistLBack", -0.07), ("WaistRBack", 0.07)):
         markers[key] = travel + [x, -0.10, 0.91]
     return CaptureTurnInputs(t, markers, events)
+
+
+def test_waist_uses_the_shared_stance_helper_without_a_private_adapter() -> None:
+    assert waist_module.stance_frame is stance_frame
+    assert "_stance" not in vars(waist_module)
+
+
+def test_csv_uses_the_shared_address_frame_for_both_pairs() -> None:
+    source = stance()
+    address = source.events.address_idx
+    markers = source.markers
+    # Only the address sample faces along negative world X.
+    markers["LAnkleOut"][address] = [0, -0.3, 0.02]
+    markers["RAnkleOut"][address] = [0, 0.3, 0]
+    markers["LToeIn"][address] = [-0.2, -0.3, 0]
+    markers["RToeIn"][address] = [-0.2, 0.3, 0]
+    rows = list(csv.DictReader(StringIO(waist_csv(waist_motion(source)))))
+    assert len(rows) == 5
+    for step, row in enumerate(rows):
+        assert float(row["stance_mm"]) == pytest.approx(600)
+        for pair in ("side", "rear"):
+            actual = [
+                float(row[f"{pair}_{axis}_mm"]) for axis in ("right", "toes", "up")
+            ]
+            assert actual == pytest.approx([-17 * step, -22 * step, 5 * step])
 
 
 def test_projects_on_fixed_horizontal_ankle_line_from_address_to_impact():
