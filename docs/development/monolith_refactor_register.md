@@ -221,6 +221,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 853 | `src/shared/python/chat/_chat_dock_widget_qt.py` |
 | 852 | `src/engines/physics_engines/opensim/python/tour_matching/native_muscle_effort_adapter.py` |
 | 848 | `src/shared/python/motion_matching/club_only/reproduction.py` |
+| 847 | `src/shared/python/matched_swing/quarantine_intake.py` |
 | 846 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/exploratory_gs3dx/tools/gs3dx_render.m` |
 | 845 | `src/engines/physics_engines/pinocchio/python/pinocchio_physics_engine.py` |
 | 845 | `src/shared/python/motion_capture/markerless_publication_projection.py` |
