@@ -24,10 +24,11 @@ function vectorAt(array, frame) {
   return point;
 }
 
-/** Shorten slope `m` to at most three chords, the Fritsch–Carlson bound that prevents overshoot. */
+/** Shorten slope `m` to at most three chords. It acts on the vector: per axis, a turning path is flattened. */
 export function limitSlope(m, chord) {
   assertVec(m); assertVec(chord);
-  return Array.from(m, (v, k) => v * chord[k] <= 0 ? 0 : Math.sign(v) * Math.min(Math.abs(v), 3 * Math.abs(chord[k])));
+  const length = norm(m), limit = 3 * norm(chord), scale = length > limit ? limit / length : 1;
+  return Array.from(m, (v) => v * scale);
 }
 
 /** Cubic Hermite point at u in [0, 1] with limited end slopes (per unit u). */
@@ -58,7 +59,9 @@ export function judgeSpeeds(before, across, after, limit) {
   const [b, x, a] = [before, across, after].map(norm);
   if (Math.max(a, b, x) > limit) return FILL_REASON.TOO_FAST;
   if (b >= IMPACT_SPEED && a <= (1 - IMPACT_LOSS) * b) return FILL_REASON.IMPACT;
-  if (x > 1.5 * Math.max(a, b) + 1 || x < 0.5 * Math.min(a, b) - 1) return FILL_REASON.SPEED_JUMP;
+  // Direction counts too: a marker swapped to another one can keep its speed.
+  const miss = norm(Array.from(across, (v, k) => v - (before[k] + after[k]) / 2));
+  if (miss > 0.5 * Math.max(a, b) + 1 || x < 0.5 * Math.min(a, b) - 1) return FILL_REASON.SPEED_JUMP;
   return FILL_REASON.NONE;
 }
 
@@ -100,7 +103,7 @@ function bridgeRotation(quaternions, valid, { start, end }, rate, limit) {
   });
   const w0 = spin(a, -1), w1 = spin(b, 1), phi = turn(a, b);
   if (!w0 || !w1) return { reason: FILL_REASON.NO_SLOPE };
-  if (norm(phi) >= Math.PI - 1e-3) return { reason: FILL_REASON.HALF_TURN };
+  if (norm(phi) > 0.9 * Math.PI) return { reason: FILL_REASON.HALF_TURN };
   if (Math.max(norm(w0), norm(w1), norm(phi) / span) * rate > limit) return { reason: FILL_REASON.TOO_FAST };
   const m0 = w0.map((v) => v * span), m1 = rotationVectorRate(phi, w1.map((v) => v * span));
   if (tooFast(phi, m0, m1, limit * span / rate)) return { reason: FILL_REASON.TOO_FAST };
