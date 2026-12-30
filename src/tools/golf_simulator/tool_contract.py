@@ -62,8 +62,10 @@ class GolfSimulatorToolInputs(BaseModel):
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
-    shot_id: str = Field(default="shot-001", min_length=1, max_length=64)
-    session_id: str = Field(default="session-001", min_length=1, max_length=64)
+    shot_id: str = Field(default="shot-001", min_length=1, max_length=64, pattern=r"\S")
+    session_id: str = Field(
+        default="session-001", min_length=1, max_length=64, pattern=r"\S"
+    )
     source_kind: ShotSourceKind = "manual"
     contact_status: ContactStatusName = "not_applicable"
     numerical_status: NumericalStatusName = "not_applicable"

@@ -125,6 +125,8 @@ def test_golf_simulator_defaults_and_all_enums_round_trip_shot_envelope() -> Non
 @pytest.mark.parametrize(
     "override",
     [
+        {"shot_id": "   "},
+        {"session_id": "\t"},
         {"source_kind": "model_contact"},
         {"contact_status": "bogus"},
         {"numerical_status": "bogus"},
