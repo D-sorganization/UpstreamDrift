@@ -1,8 +1,13 @@
 <p align="center">
-  <img src="assets/branding/logo.png" alt="UpstreamDrift" width="180"/>
+  <img src="assets/branding/logo.png" alt="UpstreamDrift golfer silhouette" width="120"/>
 </p>
 
 <h1 align="center">UpstreamDrift</h1>
+
+<p align="center">
+  <strong>UpstreamDrift is in active Alpha development.</strong><br/>
+  Features and APIs may change between releases.
+</p>
 
 <p align="center">
   Biomechanical golf swing analysis across multiple physics engines,
@@ -19,35 +24,21 @@
 
 ---
 
-UpstreamDrift is a simulation and analysis platform for the golf swing. It runs
-the same model definitions through several physics engines, so a result can be
-checked against an independent implementation rather than taken on trust. It
-covers forward and inverse dynamics, inverse kinematics, trajectory
-optimization, motion-capture retargeting, and cross-engine comparison, with a
-web interface and a desktop application over the top.
+UpstreamDrift connects the motion of a golfer to the forces at the feet,
+the bend of the shaft and the flight of the ball. Explore a swing in the
+web or desktop app, or run repeatable simulations from the command line.
 
 <p align="center">
-  <img src="evidence/matched/driver_full_mujoco_replay/kinematic-playback.gif" alt="MuJoCo kinematic playback of the full-body driver swing" width="480"/>
+  <img src="assets/readme/showcase/swing.webp" alt="Full-body driver swing followed by a red tracer over the fairway"/>
 </p>
 
-<p align="center">
-  MuJoCo kinematic playback of the full-body driver swing — IK playback only;
-  see the <a href="evidence/matched/driver_full_mujoco_replay/README.md">evidence receipt</a>.
-  Reproduce showcase clips with
-  <a href="scripts/render_forces_showcase.py"><code>scripts/render_forces_showcase.py</code></a>.
-</p>
+**From Address to Ball Flight** — A tour-average driver swing with a
+flexible shaft. The red line follows the predicted ball flight. The
+previews below use the same reference swing to explore
+[body mechanics](#biomechanics) and [club delivery](#club-delivery-and-shaft-fitting).
 
-- **Audience**: biomechanics researchers, robotics engineers, and golf
-  instruction technologists.
-- **Platform**: Windows, macOS, and Linux. Python 3.11 or 3.12.
-- **Status**: actively developed. MuJoCo is the supported engine; other engines
-  carry the support levels stated in [Engine Support](#engine-support).
-
-- **Cross-engine verification:** Compare MuJoCo, Drake, Pinocchio, OpenSim, and MyoSuite results on shared model definitions.
-- **Dynamics & kinematics:** Run forward/inverse dynamics, inverse kinematics, and trajectory optimization.
-- **Motion-capture retargeting:** Replay and analyze swing captures against biomechanical golfer models.
-- **Interactive & batch workflows:** Explore models in the desktop app or web UI and export native comparison clips.
-- **Automated validation:** Reproducible physics and unit test suites across Windows, macOS, and Linux.
+MuJoCo is the supported engine. See [Engine Support](#engine-support)
+for the scope of cross-engine comparisons and experimental integrations.
 
 ## Contents
 
@@ -82,9 +73,8 @@ Pick the entry point that matches what you want to do.
 
 ### Modeling
 
-- Models spanning 2 to 28 degrees of freedom, including flexible-shaft
-  formulations, up to musculoskeletal models with several hundred muscle
-  actuators.
+- Choose a two-degree-of-freedom pendulum to study a simple linkage or a
+  full-body golfer to examine segment motion and flexible-shaft dynamics.
 - Parametric humanoid generation with anthropometric scaling and URDF export.
 - MATLAB Simscape Multibody models, maintained as research references rather
   than production artifacts.
@@ -92,29 +82,58 @@ Pick the entry point that matches what you want to do.
 ### Analysis
 
 - **Inverse kinematics** with nullspace optimization for redundant chains.
-- **Inverse dynamics** with full torque computation and force decomposition.
-- **Kinematic force analysis** separating Coriolis, centrifugal, and
-  gravitational contributions.
-- **Trajectory optimization** for comparing candidate swing objectives across
-  speed, accuracy, and efficiency.
-- **Cross-engine validation** running one model definition through several
-  engines and reporting the deviation.
+- **Inverse dynamics** to estimate the joint efforts associated with a motion.
+- **Force decomposition** to examine gravity and velocity-dependent terms.
+- **Trajectory optimization** to compare candidate swing objectives.
+- **Cross-engine comparison** to quantify differences for shared models and
+  test conditions.
 
 ### Biomechanics
 
 <p align="center">
-  <img src="assets/readme/forces_torques_split_pane.gif" alt="Forces and torques 60/40 split-pane: swing playback beside the showcase impact frame with ground-reaction and club-force tiles" width="720"/>
+  <img src="assets/readme/showcase/ground-reaction.webp" alt="Two views of the swing beside center of pressure and ground reaction plots"/>
 </p>
 
-Forces and torques, 60/40 split-pane: the swing tracking playback (left
-60%) beside the GCV-19 showcase impact frame, whose tiles carry the
-ground-reaction and club-force overlays (right 40%); see
-[gcv19 showcase frames](docs/development/evidence/gcv19_showcase_frames.md).
-Regenerate the panel with
-`python -m scripts.build_readme_showcase_assets` from the committed
-evidence; the source clips come from
-[render_forces_showcase.py](scripts/render_forces_showcase.py). This is
-presentation evidence only, not physical acceptance of the replay.
+**Ground Reaction and Center of Pressure** — Watch the center of pressure
+move between the feet. The vertical force plot shows how much each foot
+contributes to the vertical load in the contact model.
+
+<p align="center">
+  <img src="assets/readme/showcase/sequence.webp" alt="Pelvis, thorax, lead arm and club speed traces above joint torque curves"/>
+</p>
+
+**Joint Torques and Kinematic Sequence** — Compare when the pelvis, thorax,
+lead arm and club reach peak angular speed. The lower plot shows joint
+torques estimated by inverse dynamics for the prescribed motion.
+
+<p align="center">
+  <img src="assets/readme/showcase/axial-loads.webp" alt="Translucent golfer with orange tension bands and blue compression chevrons"/>
+</p>
+
+**Tension and Compression** — Solid orange marks tension and blue chevrons
+mark compression. The bars show modeled axial loads in newtons through
+impact. Loads below 10 N in magnitude appear neutral.
+
+### Club Delivery and Shaft Fitting
+
+<p align="center">
+  <img src="assets/readme/showcase/impact.webp" alt="Face-on and down-the-line views with clubhead speed, shaft bend and height plots"/>
+</p>
+
+**Club Delivery at Impact** — Read clubhead speed, shaft bend and height
+above the turf against time to impact. The panel separates club delivery
+from predicted launch speed, angle and spin.
+
+<p align="center">
+  <img src="assets/readme/showcase/shaft-flex.webp" alt="Four color-coded shafts approach impact beside bend curves and flight projections"/>
+</p>
+
+**Four Shaft Flexes** — Compare extra stiff, stiff, regular and senior
+shafts at the same ball position. The inset magnifies shaft recoil.
+The distance estimates apply to this modeled swing.
+
+[Rebuild the previews](scripts/build_readme_showcase_assets.py) from the
+reviewed source exports with FFmpeg.
 
 ### Control and Robotics
 
@@ -125,16 +144,15 @@ singularity characterization; task-space control with redundancy resolution.
 ### Motion Capture
 
 Load and retarget motion data in CSV, JSON, and C3D formats. Markerless tracking
-runs through OpenPose or MediaPipe. See the
+requires an optional pose estimator such as MediaPipe. See the
 [motion pipeline guide](docs/motion_pipeline/README.md) for the video-to-motion
 workflow.
 
 ### Visualization and Export
 
-Real-time three-dimensional rendering with multiple camera views and
-force-torque vector overlays; more than ten plot types including energy
-breakdowns, phase diagrams, and three-dimensional trajectories; CSV and JSON
-export for external analysis.
+Inspect a swing from multiple camera angles with force and torque overlays.
+Plot energy, phase diagrams and three-dimensional trajectories, or export
+data in CSV and JSON formats for further analysis.
 
 ## Installation
 
@@ -156,7 +174,7 @@ export for external analysis.
 - **Linux:** OpenGL/OSMesa and GLFW packages for headless MuJoCo; Qt/X11
   libraries for the PyQt6 desktop tiles — listed in
   [installation troubleshooting](docs/troubleshooting/installation.md).
-- **MATLAB R2023a or later** with Simulink and Simscape Multibody, only for the
+- **MATLAB R2025b** with Simulink and Simscape Multibody, only for the
   MATLAB Simscape models.
 
 The supported combinations of Python version, operating system, engine tier, and
@@ -264,7 +282,7 @@ If installation fails, see
 
 ### Rust Kernels
 
-The Rust build works from a clean clone. The shared `tools-core` crate is
+The shared `tools-core` crate is
 fetched from a pinned `D-sorganization/Tools` revision, so no sibling checkout is
 required. Reuse the `.venv` from [Install](#install) above:
 
@@ -347,9 +365,9 @@ python3 -m pytest -m "not slow and not live_simulation" -n auto --timeout=60
 
 ## Engine Support
 
-Support level determines what is validated in continuous integration, not what
-is implemented. Engines outside the supported tier work, but regressions in them
-are found later.
+Support tiers describe the validation schedule for each engine. Comparing
+engines requires a shared model, matching inputs and numerical checks for
+the quantities of interest.
 
 | Tier         | Engines           | Install profile                        | Validation                         |
 | ------------ | ----------------- | -------------------------------------- | ---------------------------------- |
@@ -362,17 +380,7 @@ For OpenSim and MyoSuite, initialize the optional model submodules (see
 `biomechanics` extra pulls heavy native stacks that can conflict with the
 default MuJoCo-focused workspace.
 
-<p align="center">
-  <img src="docs/development/full_body_models/evidence/fb6_parity/replays/overlay_mujoco_3f94aa92f28a.gif" alt="REJECTED MuJoCo overlay replay of the same swing shown through Drake and Pinocchio" width="480"/>
-</p>
-
-REJECTED parity evidence: the same swing replayed through MuJoCo (shown),
-Drake, and Pinocchio. The
-[cross-engine parity receipt](docs/development/full_body_models/evidence/fb6_parity/parity_report.json)
-records `status: REJECTED` and `is_physically_accepted: false` (whole-marker
-RMSE 2.4–2.8 m, closure residuals up to 2.7 m), so the overlay illustrates the
-multi-backend architecture behind
-`python launch_upstream_drift.py --engine <name>` and is not parity evidence.
+The [engine selection guide](docs/engines/engine_selection_guide.md) covers model and workflow compatibility.
 
 | Engine                                                       | Strengths                                                                   |
 | ------------------------------------------------------------ | --------------------------------------------------------------------------- |
@@ -396,8 +404,8 @@ feature-level coverage is in
 UpstreamDrift is the execution and evidence platform. Theory, notation, and
 teaching articles live on [AffineDrift](https://affinedrift.com), with the shared
 [notation authority](https://github.com/D-sorganization/AffineDrift/blob/main/NOTATION.md).
-Every launcher help page (press **F1**) includes a **Background** link to the
-matching AffineDrift article; see
+Press **F1** in the launcher and look for **Background** links to related
+AffineDrift articles. See
 `scripts/config/affine_drift_theory_links.v1.json` for the registry.
 
 ## Documentation
@@ -406,7 +414,7 @@ The [documentation hub](docs/README.md) is the entry point. AffineDrift theory
 links are summarized in the hub's **Background reading** note. Frequently used
 sections:
 
-- [Project map](docs/architecture/PROJECT_MAP.md) — every feature, module, and integration.
+- [Project map](docs/architecture/PROJECT_MAP.md) — features, modules, and integrations.
 - [Architecture map](docs/architecture/C4.md) — maintainable Mermaid C4Context and C4Container views and feature-evidence map.
 - [User guide](docs/user_guide/README.md) — installation, running simulations, using the interface.
 - [Engines](docs/engines/README.md) — engine documentation and comparison.

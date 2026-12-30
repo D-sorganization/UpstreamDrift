@@ -23,10 +23,13 @@ output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-hei
 #rotation strong{color:#7fd6c2}#axial,#peaks{display:block;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums}
 #peaks{color:#bcd2df}#angle{margin-left:10px}
 @media(max-width:480px){#rotation label{flex:1;min-width:0}#rotation input,#rotation select{width:100%;min-width:0}#rotation .row{gap:6px}}
+body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] header,body[data-backdrop="studio-light"] footer{background:#eef3f4}body[data-backdrop="studio-light"] small{color:#4c626b}
+body[data-backdrop="studio-light"] button,body[data-backdrop="studio-light"] select{background:#fff;color:#14232c}body[data-backdrop="studio-light"] button:hover:enabled{background:#d3e0e4;color:#14232c}body[data-backdrop="studio-light"] #open{background:#0c7a6b;color:#fff}
+body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}body[data-backdrop="studio-light"] #error{color:#a3261b}
 </style>
 </head>
 <body>
-<header><h1>SwingLab Viewer</h1><small id="summary"></small><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
+<header><h1>SwingLab Viewer</h1><small id="summary"></small><label>Backdrop <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
 <p id="error" role="alert"></p>
 <div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas><div id="hover" hidden></div></div>
 <footer>

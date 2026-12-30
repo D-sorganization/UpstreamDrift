@@ -18,6 +18,7 @@ from .mujoco_sink import MuJoCoSiteSinkAdapter
 from .mvnx_sink import MVNXSinkAdapter
 from .opensim_sink import OpenSimSTOMOTSinkAdapter
 from .qtm_tsv_sink import QTMTSVSinkAdapter
+from .rw3_sink import RW3SinkAdapter
 from .trc_sink import TRCSinkAdapter
 
 _BY_FORMAT: dict[str, type[MocapSinkAdapter]] = {}
@@ -99,4 +100,5 @@ register_sink(MuJoCoSiteSinkAdapter)
 register_sink(MVNXSinkAdapter)
 register_sink(OpenSimSTOMOTSinkAdapter)
 register_sink(QTMTSVSinkAdapter)
+register_sink(RW3SinkAdapter)
 register_sink(TRCSinkAdapter)
