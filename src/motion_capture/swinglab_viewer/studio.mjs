@@ -40,6 +40,8 @@ function studioLights(THREE, group, bounds, floor) {
   key.shadow.camera.updateProjectionMatrix();
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(4 * r, 4 * r), new THREE.ShadowMaterial({ opacity: 0.48 }));
   ground.name = 'Floor';
+  // Painted first and without depth: a swung club may pass below the floor and stays visible.
+  ground.material.depthWrite = false; ground.renderOrder = -1;
   ground.position.copy(center).setZ(floor);
   ground.receiveShadow = true;
   group.add(fill, key, key.target, ground);
