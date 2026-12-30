@@ -189,6 +189,8 @@ class WrenchDecompositionManifest(_Origin):
     moment_tol_nm: float
     provenance: AllocationProvenance
     metadata: dict[str, Any]
+    force_rtol: float = DEFAULT_REL_TOL
+    moment_rtol: float = DEFAULT_REL_TOL
 
     def to_manifest_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dict view of this manifest."""
@@ -284,6 +286,8 @@ def verify_and_build_wrench_manifest(
         mt,
         allocation.provenance,
         _metadata(allocation.metadata),
+        force_rtol=frt,
+        moment_rtol=mrt,
     )
 
 
@@ -309,8 +313,8 @@ class WrenchClosureTolerances:
 def verify_wrench_manifest(
     manifest: WrenchDecompositionManifest,
     *,
-    force_rtol: float = DEFAULT_REL_TOL,
-    moment_rtol: float = DEFAULT_REL_TOL,
+    force_rtol: float | None = None,
+    moment_rtol: float | None = None,
 ) -> WrenchDecompositionManifest:
     """Recompute residuals from a manifest and reject forged records."""
     if not isinstance(manifest, WrenchDecompositionManifest):
@@ -324,8 +328,17 @@ def verify_wrench_manifest(
             manifest.w_gravity,
         )
     )
-    ft, mt, frt, mrt = _validate_tolerances(
-        manifest.force_tol_n, manifest.moment_tol_nm, force_rtol, moment_rtol
+    ft, mt, m_frt, m_mrt = _validate_tolerances(
+        manifest.force_tol_n,
+        manifest.moment_tol_nm,
+        manifest.force_rtol,
+        manifest.moment_rtol,
+    )
+    _, _, frt, mrt = _validate_tolerances(
+        ft,
+        mt,
+        m_frt if force_rtol is None else force_rtol,
+        m_mrt if moment_rtol is None else moment_rtol,
     )
     unit = _vec(manifest.release_axis_unit)
     if abs(math.hypot(*unit) - 1.0) > 1e-9:

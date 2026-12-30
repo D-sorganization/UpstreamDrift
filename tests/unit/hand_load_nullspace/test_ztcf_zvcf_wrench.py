@@ -225,6 +225,65 @@ def test_verify_wrench_manifest_recomputes_and_rejects_forged_records() -> None:
             wp.verify_wrench_manifest(forged)
 
 
+def test_verify_wrench_manifest_round_trips_non_default_rtol() -> None:
+    w_full, w_ztcf, w_zvcf, w_grav, alloc = _baseline_fixture()
+    s = 1e6
+    s_full = _scale_wrench(w_full, s)
+    s_full = replace(
+        s_full,
+        force_n=(s_full.force_n[0] + 1.0, s_full.force_n[1], s_full.force_n[2]),
+        moment_nm=(
+            s_full.moment_nm[0] + 0.25,
+            s_full.moment_nm[1],
+            s_full.moment_nm[2],
+        ),
+    )
+    s_alloc = replace(
+        alloc,
+        f_lead_n=_scale_vec(alloc.f_lead_n, s),
+        tau_lead_couple_nm=_scale_vec(alloc.tau_lead_couple_nm, s),
+        f_trail_n=_scale_vec(alloc.f_trail_n, s),
+        tau_trail_couple_nm=_scale_vec(alloc.tau_trail_couple_nm, s),
+    )
+    manifest = wp.verify_and_build_wrench_manifest(
+        w_full=s_full,
+        w_ztcf=_scale_wrench(w_ztcf, s),
+        w_zvcf=_scale_wrench(w_zvcf, s),
+        w_gravity=_scale_wrench(w_grav, s),
+        allocation=s_alloc,
+        release_axis=(0.0, 1.0, 0.0),
+        tolerances=wp.WrenchClosureTolerances(
+            force_tol_n=1e-6,
+            moment_tol_nm=1e-6,
+            force_rtol=1e-7,
+            moment_rtol=1e-7,
+        ),
+    )
+    assert manifest.force_rtol == pytest.approx(1e-7)
+    assert manifest.moment_rtol == pytest.approx(1e-7)
+    payload = manifest.to_manifest_dict()
+    assert payload["force_rtol"] == pytest.approx(1e-7)
+    assert payload["moment_rtol"] == pytest.approx(1e-7)
+    assert wp.verify_wrench_manifest(manifest) == manifest
+
+    with pytest.raises(wp.WrenchContractError, match="FORGED_MANIFEST"):
+        wp.verify_wrench_manifest(manifest, force_rtol=1e-9)
+    with pytest.raises(wp.WrenchContractError, match="FORGED_MANIFEST"):
+        wp.verify_wrench_manifest(manifest, moment_rtol=1e-9)
+
+    for bad_field, bad_val, expected_code in [
+        ("force_rtol", True, "BOOL_NUMERIC"),
+        ("moment_rtol", float("nan"), "NON_FINITE"),
+        ("force_rtol", float("inf"), "NON_FINITE"),
+        ("moment_rtol", -1e-9, "INVALID_TOLERANCE"),
+        ("force_rtol", "1e-7", "INVALID_NUMBER"),
+    ]:
+        forged_rtol = replace(manifest, **{bad_field: bad_val})  # type: ignore[arg-type]
+        with pytest.raises(wp.WrenchContractError) as exc_info:
+            wp.verify_wrench_manifest(forged_rtol)
+        assert exc_info.value.code == expected_code
+
+
 def test_closure_tolerances_reject_bool_non_finite_and_out_of_range() -> None:
     for kwargs, code in [
         ({"force_tol_n": True}, "BOOL_NUMERIC"),
