@@ -146,3 +146,13 @@ def test_build_supplies_the_assembly_contract(kind: str) -> None:
     assert result.moi_head_butt_kg_m2 == pytest.approx(
         build.head.inertia_kg_m2[0][0] + build.head.mass_kg * length**2
     )
+
+
+def test_uniform_assembly_refuses_an_offset_grip() -> None:
+    from src.shared.python.club_data.assemble import ClubAssemblyError, assemble
+
+    data = synthetic_build("driver").model_dump()
+    data["grip"]["centroid_m"] *= 0.8
+    build = ClubBuild.model_validate(data)
+    with pytest.raises(ClubAssemblyError, match="uniform grip"):
+        assemble(build)
