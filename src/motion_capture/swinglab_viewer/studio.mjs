@@ -43,7 +43,7 @@ function studioLights(THREE, group, bounds, floor) {
   ground.position.copy(center).setZ(floor);
   ground.receiveShadow = true;
   group.add(fill, key, key.target, ground);
-  return key;
+  return { key, fill, ground };
 }
 
 /** Radius at the proximal and distal sensor, in metres. The club stays a measured line. */
@@ -57,7 +57,7 @@ function radii(end) {
 
 export function createStudio(THREE, tracks, bounds, floor) {
   const object = new THREE.Group();
-  const key = studioLights(THREE, object, bounds, floor);
+  const { key, fill, ground } = studioLights(THREE, object, bounds, floor);
   const byItem = new Map(tracks.map((track) => [track.item, track]));
   const updates = [], sides = [];
   const up = new THREE.Vector3(0, 1, 0), start = new THREE.Vector3(), delta = new THREE.Vector3();
@@ -118,6 +118,11 @@ export function createStudio(THREE, tracks, bounds, floor) {
   return {
     object,
     show(frame) { for (const update of updates) update(frame); },
+    setBackdrop({ lighting, fairway }) {
+      key.intensity = lighting.sunIntensity;
+      fill.intensity = lighting.hemisphereIntensity;
+      ground.visible = !fairway.visible;
+    },
     tint(enabled) {
       for (const { limb, joint, side } of sides) {
         const color = enabled ? SIDE[side] : BODY;

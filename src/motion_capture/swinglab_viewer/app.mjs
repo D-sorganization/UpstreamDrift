@@ -19,8 +19,6 @@ camera.up.set(0, 0, 1);
 scene.background = new THREE.Color(0x0f1a21);
 const backdropStorage = () => { try { return window.localStorage; } catch { return null; } };
 let backdropMode = loadBackdropMode(backdropStorage()), backdropGroup = null, backdropParts = {};
-const sun = new THREE.DirectionalLight(0xffffff, 0.35), hemisphere = new THREE.HemisphereLight(0xcfe5ff, 0x3a4a3a, 0.55);
-sun.position.set(3, -2, 5);
 
 /** Procedural equirect sky (gradient + tree-line silhouette) and mowed fairway stripes; synthetic only. */
 function backdropTexture(kind, stripes) {
@@ -49,6 +47,7 @@ function buildBackdrop(spec) {
   dome.name = 'skyDome'; dome.rotation.x = Math.PI / 2; // sphere poles are Y; world up here is Z
   parts.skyDome = dome; group.add(dome);
   const fairway = new THREE.Mesh(new THREE.PlaneGeometry(spec.fairway.lengthM, spec.fairway.widthM), new THREE.MeshLambertMaterial({ map: backdropTexture('fairway', spec.fairway.mowStripes) }));
+  fairway.receiveShadow = true;
   fairway.name = 'fairway'; parts.fairway = fairway; group.add(fairway);
   const greenGroup = new THREE.Group(); greenGroup.name = 'green';
   const green = new THREE.Mesh(new THREE.CircleGeometry(4, 24), new THREE.MeshLambertMaterial({ color: 0x8fd07a }));
@@ -70,11 +69,11 @@ function applyBackdrop(mode) {
   $('backdrop').value = spec.mode;
   scene.background = new THREE.Color(spec.sky);
   scene.fog = spec.fog ? new THREE.Fog(spec.fog.color, spec.fog.nearM, spec.fog.farM) : null;
-  sun.intensity = spec.lighting.sunIntensity; hemisphere.intensity = spec.lighting.hemisphereIntensity;
   if (backdropParts.skyDome) backdropParts.skyDome.visible = spec.skyDome.visible;
   if (backdropParts.fairway) backdropParts.fairway.visible = spec.fairway.visible;
   if (backdropParts.green) backdropParts.green.visible = spec.green.visible;
   if (swing) {
+    swing.studio.setBackdrop(spec);
     swing.grid.visible = spec.grid.visible;
     const jointColor = spec.mode === 'studio-dark' ? 0xe6eef0 : 0x24333c;
     swing.skeleton.objects[0].material.color.setHex(jointColor);
@@ -176,7 +175,7 @@ function load(parsed, source) {
   swing?.studio.dispose();
   swing?.grid.geometry.dispose();
   swing?.grid.material.dispose();
-  scene.add(backdropGroup, sun, hemisphere);
+  scene.add(backdropGroup);
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.filter(({ item }) => item in TRACE_COLORS).map((track) => createTraceView(THREE, track, TRACE_COLORS[track.item]));
