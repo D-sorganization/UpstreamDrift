@@ -56,6 +56,7 @@ class ForearmWristFrame:
 
     @property
     def anatomical_side(self) -> str:
+        """Return ``left`` or ``right`` from the lead/trail role and handedness."""
         return "left" if (self.side == "lead") == (self.handedness == "RH") else "right"
 
 
@@ -150,6 +151,7 @@ def _unit(value: object, size: int, tol: float) -> np.ndarray:
 
 
 def wrap_angle_pi(angle_rad: object) -> float:
+    """Wrap a finite angle in radians to the interval [-pi, pi]."""
     angle = _number(angle_rad)
     return math.atan2(math.sin(angle), math.cos(angle))
 
@@ -157,6 +159,7 @@ def wrap_angle_pi(angle_rad: object) -> float:
 def quat_to_rotation_matrix(
     quat_wxyz: object, *, unit_tol: float = _UNIT_TOL
 ) -> np.ndarray:
+    """Return the read-only rotation matrix of a unit (w, x, y, z) quaternion."""
     q = _unit(quat_wxyz, 4, _number(unit_tol))
     return _rotation(orientations_to_matrix(q, "quaternion_wxyz"))
 
