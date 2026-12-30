@@ -1,0 +1,140 @@
+"""Engineering limits for bilateral wrist trajectories (#17982)."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+from numpy.typing import NDArray
+
+pytestmark = pytest.mark.unit
+Array = NDArray[np.float64]
+
+
+@pytest.mark.parametrize("side,sign", [("L", 1), ("R", -1)])
+def test_raw_yzx_to_flexion_radial_pronation(side: str, sign: int) -> None:
+    from src.shared.python.anatomical_angles.rw3_wrist import radial_positive_angles
+
+    raw = np.deg2rad([[-sign * 60, 15, sign * 19], [sign * 70, -5, -sign * 34]])
+    angles = radial_positive_angles(raw, side)
+    np.testing.assert_allclose(np.rad2deg(angles), [[15, 19, 60], [-5, -34, -70]])
+    with pytest.raises(ValueError):
+        radial_positive_angles(raw, "lead")
+
+
+@pytest.mark.parametrize(
+    "axis,hard,free",
+    [(0, (-70, 80), (-55, 65)), (1, (-35, 20), (-28, 15)), (2, (-85, 80), (-70, 65))],
+)
+@pytest.mark.parametrize("end,sign", [(0, -1), (1, 1)])
+def test_inclusive_limits(
+    axis: int, hard: tuple[int, int], free: tuple[int, int], end: int, sign: int
+) -> None:
+    from src.shared.python.anatomical_angles.wrist_rom import evaluate_rom
+
+    angles = np.zeros((4, 3))
+    angles[:, axis] = [free[end], free[end] + sign, hard[end], hard[end] + sign]
+    result = evaluate_rom(np.deg2rad(angles))
+    assert result.penalty[0] == 0
+    assert np.all(result.penalty[1:] > 0)
+    np.testing.assert_allclose(result.axis_excess_deg[:, axis], [0, 0, 0, 1])
+    np.testing.assert_array_equal(result.violated, [False, False, False, True])
+
+
+def test_coupling_penalizes_same_sign_and_detects_box_interior_violation() -> None:
+    from src.shared.python.anatomical_angles.wrist_rom import evaluate_rom
+
+    result = evaluate_rom(np.deg2rad([[56, 14, 0], [56, -24.5, 0]]))
+    np.testing.assert_allclose(result.q, [2.6 * 0.7**2, 1.4 * 0.7**2])
+    assert not result.axis_excess_deg.any()
+    assert result.penalty[0] > 0 == result.penalty[1]
+    np.testing.assert_array_equal(result.violated, [True, False])
+
+
+def test_coupled_penalty_has_zero_value_slope_and_curvature_at_onset() -> None:
+    from src.shared.python.anatomical_angles.wrist_rom import evaluate_rom
+
+    h = np.array([0.002, 0.001, 0.0005])
+    q = 0.8 + np.r_[-h, 0, h]
+    # Both components remain inside their independent penalty-free intervals.
+    scale = np.sqrt(q / 2.6)
+    cost = evaluate_rom(np.deg2rad(np.c_[80 * scale, 20 * scale, 0 * scale])).penalty
+    np.testing.assert_allclose(cost[:4], 0, atol=1e-40)
+    assert np.all(cost[4:] > 0)
+    # Cubic onset gives first and second difference quotients O(h²) and O(h).
+    np.testing.assert_allclose(cost[4:] / cost[4], [1, 1 / 8, 1 / 64], rtol=1e-9)
+
+
+def series() -> dict[str, Array]:
+    phase = np.linspace(0, 2 * np.pi, 654)
+    wrist = np.deg2rad(
+        np.c_[40 * np.sin(phase), 10 * np.cos(phase), 65 * np.sin(phase)]
+    )
+    return dict(
+        left_rad=wrist,
+        right_rad=wrist[::-1].copy(),
+        bushing_m=np.zeros((654, 2, 3)),
+        bushing_rad=np.zeros((654, 2)),
+        clubhead_error_m=np.zeros((654, 3)),
+        clubhead_error_rad=np.zeros(654),
+    )
+
+
+def test_synthetic_swing_reports_all_frames_without_clipping() -> None:
+    from src.shared.python.anatomical_angles.wrist_rom import audit_trajectory
+
+    inputs = series()
+    inputs["bushing_m"][0, 0, 0] = 0.003
+    inputs["bushing_rad"][-1, 1] = np.deg2rad(3)
+    inputs["clubhead_error_m"][11] = [0.003, -0.004, 0]
+    inputs["clubhead_error_rad"][5] = np.deg2rad(1.25)
+    report = audit_trajectory(**inputs)
+    assert report.frames == 654 and report.within_limits
+    assert report.max_axis_excess_deg == 0 and report.max_q <= 1
+    assert report.max_clubhead_mm == pytest.approx(5)
+    assert report.max_clubhead_deg == pytest.approx(1.25)
+    inputs["right_rad"][-1, 2] = np.deg2rad(81)
+    bad = audit_trajectory(**inputs)
+    assert not bad.within_limits and bad.max_axis_excess_deg == pytest.approx(1)
+    inputs["right_rad"][-1] = np.deg2rad([56, 14, 0])
+    assert not audit_trajectory(**inputs).within_limits
+
+
+@pytest.mark.parametrize("key", ["bushing_m", "bushing_rad"])
+def test_independent_bushing_failures(key: str) -> None:
+    from src.shared.python.anatomical_angles.wrist_rom import audit_trajectory
+
+    data = series()
+    data[key][-1, 1] = [0.002] * 3 if key == "bushing_m" else np.deg2rad(3.01)
+    assert not audit_trajectory(**data).within_limits
+
+
+def test_archived_driver_bushing_exceeds_both_bounds() -> None:
+    from src.shared.python.anatomical_angles.wrist_rom import audit_trajectory
+
+    data = series()
+    folder = (
+        Path(__file__).resolve().parents[3]
+        / "docs/development/full_body_models/evidence/grip_kinetics"
+    )
+    with np.load(folder / "driver_bushing_series_full_window.npz") as z:
+        data["bushing_m"] = np.stack([z[f"deflection_{s}_m"] for s in "LR"], axis=1)
+        data["bushing_rad"] = np.column_stack(
+            [z[f"rotation_deflection_{s}_rad"] for s in "LR"]
+        )
+    report = audit_trajectory(**data)
+    assert not report.within_limits
+    assert report.max_bushing_mm == pytest.approx(26.753079)
+    assert report.max_bushing_deg == pytest.approx(37.163716)
+
+
+@pytest.mark.parametrize("key", list(series()))
+def test_missing_or_invalid_sample_is_never_a_pass(key: str) -> None:
+    from src.shared.python.anatomical_angles.wrist_rom import audit_trajectory
+
+    data = series()
+    data[key].flat[-1] = np.nan
+    with pytest.raises(ValueError):
+        audit_trajectory(**data)
+    data[key] = data[key][:-1]
+    with pytest.raises(ValueError):
+        audit_trajectory(**data)
