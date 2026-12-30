@@ -47,7 +47,10 @@ def test_closure() -> None:
 @pytest.mark.parametrize("name", ["force_n", "moment_nm"])
 def test_residual(name: str) -> None:
     full = build().w_full
-    bad = replace(full, **{name: (1.00001, *getattr(full, name)[1:])})
+    if name == "force_n":
+        bad = replace(full, force_n=(1.00001, 1.0, -1.0))
+    else:
+        bad = replace(full, moment_nm=(1.00001, 0.0, 2.0))
     with pytest.raises(Error, match="CLOSURE_RESIDUAL"):
         build(w_full=bad)
     t = wp.WrenchClosureTolerances(force_rtol=1e-4, moment_rtol=1e-4)
