@@ -19,10 +19,25 @@ output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-hei
 body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] header,body[data-backdrop="studio-light"] footer{background:#eef3f4}body[data-backdrop="studio-light"] small{color:#4c626b}
 body[data-backdrop="studio-light"] button,body[data-backdrop="studio-light"] select{background:#fff;color:#14232c}body[data-backdrop="studio-light"] button:hover:enabled{background:#d3e0e4;color:#14232c}body[data-backdrop="studio-light"] #open{background:#0c7a6b;color:#fff}
 body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}body[data-backdrop="studio-light"] #error{color:#a3261b}
+#inspector{padding:0 14px;background:#14232c;color:#e6eef0;overflow-wrap:anywhere}
+#inspector summary{width:fit-content;padding:8px 0;cursor:pointer;font-weight:600;color:#8fe4d4}
+#checks{display:grid;grid-template-columns:1fr 1fr;gap:8px 24px;padding-bottom:10px}
+#checks p{margin:3px 0}#checks [data-bad=true]{color:#ffad8e}#checks label{white-space:nowrap}
+#checks select,#checks button{background:#203844;color:#fff;min-height:40px}
+#checks button:enabled:hover{background:#325868}
+#checks button:disabled{opacity:1;color:#b9c9d0}
+@media(max-width:780px){#checks{grid-template-columns:1fr;font-size:13px}#checks select,#checks button{min-height:44px}#inspector summary{padding:12px 0}}
 </style>
 </head>
 <body>
 <header><h1>SwingLab Viewer</h1><small id="summary"></small><label>Backdrop <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
+<details id="inspector">
+<summary>Validation Inspector</summary>
+<div id="checks">
+<div><div id="quality"></div><p id="lengths"></p><p id="triad"></p></div>
+<div><div class="row"><label>Up <select id="upAxis"></select></label><label>Target <select id="targetAxis"></select></label>
+<button id="confirmAxes">Confirm Axes</button></div><p id="signed"></p></div>
+</div></details>
 <p id="error" role="alert"></p>
 <div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas><div id="hover" hidden></div></div>
 <footer>

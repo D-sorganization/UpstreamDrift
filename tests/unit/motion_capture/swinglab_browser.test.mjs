@@ -119,6 +119,8 @@ test('validation follows selection and resets target confirmation on each import
       assert.equal(await page.locator('#inspector').count(), 1);
       await page.locator('#inspector summary').click();
       assert.match(await page.innerText('#quality'), /240 Hz.*cms.*20\/2880/);
+      await page.selectOption('#joint', 'Pelvis');
+      assert.match(await page.innerText('#triad'), /Pelvis triad/);
       assert.match(await page.innerText('#signed'), /Unavailable/);
       await page.locator('#frame').press('ArrowRight');
       await page.locator('#confirmAxes').click();

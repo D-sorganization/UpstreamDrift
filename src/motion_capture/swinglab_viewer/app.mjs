@@ -4,6 +4,8 @@ import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, r
 import { createTraceView } from './trace_view.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 
+import { confirmAxes, inspectCapture, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
+
 const $ = (id) => document.getElementById(id);
 const TRACE_COLORS = Object.freeze({ Club: 0xffb454, LHand: 0x5fd08a, RHand: 0x58b7f0 });
 const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints';
@@ -74,7 +76,8 @@ function applyBackdrop(mode) {
   if (backdropParts.green) backdropParts.green.visible = spec.green.visible;
   if (swing) {
     const jointColor = spec.mode === 'studio-dark' ? 0xe6eef0 : 0x24333c;
-    swing.skeleton.objects[0].material.color.setHex(jointColor);
+    normalTint.setHex(jointColor);
+    swing.skeleton.show(swing.frame);
     swing.skeleton.objects[1].material.color.setHex(spec.mode === 'studio-dark' ? 0x8fa6b0 : 0x3c5563);
   }
   render();
@@ -91,10 +94,11 @@ function render() {
 }
 
 /** Joints and bones; an unmeasured end hides the joint and every bone that needs it. */
-function createSkeleton(tracks) {
+function createSkeleton(tracks, parsed) {
+  const warnings = new Map(tracks.map(track => [track, triadWarnings(parsed, track)]));
   const byItem = new Map(tracks.map((track) => [track.item, track]));
   const bones = SKELETON_PAIRS.map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
-  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial({ color: 0xe6eef0 }), tracks.length);
+  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial(), tracks.length);
   const position = new THREE.BufferAttribute(new Float32Array(6 * bones.length), 3);
   const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: 0x8fa6b0 }));
   joints.frustumCulled = lines.frustumCulled = false;
@@ -102,7 +106,12 @@ function createSkeleton(tracks) {
     objects: [joints, lines],
     show(frame) {
       let vertex = 0, drawn = 0;
-      for (const track of tracks) if (track.valid[frame]) joints.setMatrixAt(drawn++, matrix.setPosition(point.fromArray(track.positions, 3 * frame)));
+      for (const track of tracks) if (track.valid[frame]) {
+        const bad = warnings.get(track)[frame];
+        joints.setColorAt(drawn, bad ? warningTint : normalTint);
+        joints.setMatrixAt(drawn++, matrix.setPosition(point.fromArray(track.positions, 3 * frame)));
+      }
+      if (joints.instanceColor) joints.instanceColor.needsUpdate = true;
       for (const bone of bones) {
         if (!bone[0].valid[frame] || !bone[1].valid[frame]) continue;
         for (const track of bone) position.setXYZ(vertex++, track.positions[3 * frame], track.positions[3 * frame + 1], track.positions[3 * frame + 2]);
@@ -116,11 +125,55 @@ function createSkeleton(tracks) {
 /** The joint the rail speaks for at `frame`: the chosen one, else the one in the worst state. */
 const railTrackAt = (frame) => railTrack() ?? swing.tracks.reduce((worst, track) => (track.status[frame] > worst.status[frame] ? track : worst));
 
+const targetArrow = new THREE.ArrowHelper(new THREE.Vector3(1,0,0), new THREE.Vector3(), 0.8, 0x27b7e8);
+const warningTint = new THREE.Color(0xff5129), normalTint = new THREE.Color(0xffffff);
+const reading = (n, unit, digits = 1) => Number.isFinite(n) ? n.toFixed(digits) + unit : 'Unavailable';
+
+function captureSummary(parsed, tracks) {
+  const q = inspectCapture(parsed, tracks);
+  const rate = parsed.sampleRate ? parsed.sampleRate + ' Hz' : 'Rate unavailable';
+  $('quality').textContent = `${rate} · ${parsed.units} · ${q.missing}/${q.total} missing positions (${(100*q.missing/q.total).toFixed(2)}%) · ${q.nonfinite} nonfinite cells`;
+  $('lengths').textContent = `Max link drift ${reading(q.driftMm, ' mm')} · Peak residual ${reading(q.residualMm, ' mm')}`;
+}
+
+function showInspector(frame) {
+  const track = railTrackAt(frame), raw = sensorTriad(swing.parsed, track, frame);
+  $('triad').dataset.bad = String(raw?.valid === false);
+  const edges = raw ? `X ${reading(raw.xMm, ' mm', 2)} · Y ${reading(raw.yMm, ' mm', 2)} · ${reading(raw.angle, '°', 2)} · ${raw.valid ? 'within tolerance' : 'outside tolerance'}` : 'Unavailable';
+  $('triad').textContent = `${track.item} triad · ${edges}`;
+  const motion = signedMotion(swing.tracks, frame, swing.axes);
+  $('signed').textContent = motion ? `Path ${reading(motion.pathDeg, '°')} · Sway ${reading(motion.swayMm, ' mm')} · Blue arrow points toward target`
+    : swing.parsed.duplicateColumns ? 'Unavailable · Duplicate channel names.'
+    : $('confirmAxes').disabled ? 'Unavailable · Choose perpendicular axes.' : 'Unavailable · Confirm both axes to see path, sway and target.';
+}
+
+function clearAxes() {
+  swing.axes = null;
+  targetArrow.visible = false;
+  $('confirmAxes').disabled = $('upAxis').value[1] === $('targetAxis').value[1] || swing.parsed.duplicateColumns;
+  $('confirmAxes').textContent = 'Confirm Axes';
+}
+for (const id of ['upAxis', 'targetAxis']) {
+  $(id).replaceChildren(...signedAxes.map(axis => new Option(axis, axis)));
+  $(id).onchange = () => { clearAxes(); show(swing.frame); };
+}
+$('confirmAxes').onclick = () => {
+  swing.axes = confirmAxes($('upAxis').value, $('targetAxis').value);
+  targetArrow.position.copy(orbit.target);
+  targetArrow.setDirection(point.fromArray(swing.axes.target));
+  targetArrow.visible = true;
+  $('confirmAxes').textContent = 'Axes Confirmed';
+  show(swing.frame);
+};
+$('inspector').ontoggle = () => { if (swing) show(swing.frame); };
+new ResizeObserver(resize).observe($('stage'));
+
 function show(frame) {
   swing.frame = frame;
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
+  if ($('inspector').open || frame === 0) showInspector(frame);
   swing.skeleton.show(frame);
   for (const view of swing.traces) view.show(trailStart(), frame);
   render();
@@ -170,11 +223,13 @@ function load(parsed, source) {
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
   stop();
   for (const child of [...scene.children]) scene.remove(child);
-  scene.add(backdropGroup, sun, hemisphere);
+  scene.add(backdropGroup, sun, hemisphere, targetArrow);
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.filter(({ item }) => item in TRACE_COLORS).map((track) => createTraceView(THREE, track, TRACE_COLORS[track.item]));
-  swing = { tracks, traces, skeleton: createSkeleton(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
+  swing = { parsed, tracks, traces, skeleton: createSkeleton(tracks, parsed), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
+  $('upAxis').value = '+Z'; $('targetAxis').value = '+X';
+  clearAxes(); captureSummary(parsed, tracks);
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   frameCamera(tracks);
   const grid = new THREE.GridHelper(4, 16, 0x36505d, 0x22343e);
@@ -255,7 +310,6 @@ $('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; 
 document.ondragover = (e) => e.preventDefault();
 document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0]); };
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
-window.onresize = resize;
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);

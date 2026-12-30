@@ -56,3 +56,12 @@ test('require explicit perpendicular signed axes, preserve handedness and suppre
   club.valid[1] = 0;
   assert.equal(viewer.signedMotion([club], 1, frame).pathDeg, null);
 });
+
+test('only measured, uniquely named axis channels can report a failed triad', () => {
+  const capture = parseRW3('[Units]\nm\n[Data]\nA|X\tA|Y\tA|Z\tA|Xx\tA|Xy\tA|Xz\tA|Yx\tA|Yy\tA|Yz\n0\t0\t0\t1\t0\t0\t0\t1\t0\n0\t0\t0\t1\t0\t0\t1\t0\t0\n0\t0\t0\t1\t0\t0\tNaN\t1\t0');
+  const a = buildTrack(capture, 'A');
+  assert.deepEqual([...viewer.triadWarnings(capture, a)], [0, 1, 0]);
+  capture.duplicateColumns = true;
+  assert.equal(viewer.sensorTriad(capture, a, 1), null);
+  assert.deepEqual([...viewer.triadWarnings(capture, a)], [0, 0, 0]);
+});
