@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import asdict, dataclass, field
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -46,27 +48,25 @@ def _vec(v: Any) -> Vec:
     return _number(v[0]), _number(v[1]), _number(v[2])
 
 
-def _metadata(data: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(data, dict):
-        raise WrenchContractError("INVALID_METADATA")
-    stack: list[tuple[Any, frozenset[int]]] = [(data, frozenset())]
-    while stack:
-        item, parents = stack.pop()
-        if id(item) in parents or len(parents) > MAX_METADATA_DEPTH:
+def _metadata(data: Mapping[str, Any]) -> Mapping[str, Any]:
+    def freeze(v: Any, parents: tuple[int, ...]) -> Any:
+        if id(v) in parents or len(parents) > MAX_METADATA_DEPTH:
             raise WrenchContractError("METADATA_CYCLE_OR_DEPTH")
-        ancestors = parents | {id(item)}
-        if isinstance(item, dict):
-            if not all(isinstance(k, str) for k in item):
+        path = (*parents, id(v))
+        if isinstance(v, Mapping):
+            if not all(isinstance(k, str) for k in v):
                 raise WrenchContractError("INVALID_METADATA")
-            item = list(item.values())
-        if isinstance(item, (tuple, list)):
-            stack.extend((v, ancestors) for v in item)
-        elif item is not None and not isinstance(item, (str, bool)):
-            _number(item)
-    return json.loads(
-        json.dumps(data, allow_nan=False, sort_keys=True),
-        parse_float=lambda x: float(x) or 0.0,
-    )
+            return MappingProxyType({k: freeze(x, path) for k, x in v.items()})
+        if isinstance(v, (tuple, list)):
+            return tuple(freeze(x, path) for x in v)
+        if v is None or isinstance(v, (str, bool)):
+            return v
+        number = _number(v)
+        return v if isinstance(v, int) else number
+
+    if not isinstance(data, Mapping):
+        raise WrenchContractError("INVALID_METADATA")
+    return freeze(data, ())
 
 
 class LoadProvenance(str, Enum):
@@ -96,6 +96,7 @@ class AllocationProvenance:
 def _require_provenance(value: object) -> AllocationProvenance:
     if not isinstance(value, AllocationProvenance):
         raise WrenchContractError("INVALID_PROVENANCE")
+    value.__post_init__()
     return value
 
 
@@ -134,7 +135,7 @@ class TwoHandWrenchAllocation(_Origin):
     f_trail_n: Vec
     tau_trail_couple_nm: Vec
     provenance: AllocationProvenance
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _Origin.__post_init__(self)
@@ -161,6 +162,7 @@ def transport_wrench(
     w: Wrench6D, target_origin_id: str, target_origin_m: Vec
 ) -> Wrench6D:
     """Return the same force with its moment transported to a new origin."""
+    _require_wrench(w)
     shift = np.subtract(w.grip_origin_m, _vec(target_origin_m))
     return Wrench6D(
         target_origin_id,
@@ -185,12 +187,7 @@ def reconstruct_two_hand_wrench(a: TwoHandWrenchAllocation) -> TwoHandReconstruc
 
 @dataclass(frozen=True, slots=True)
 class WrenchDecompositionManifest(_Origin):
-    """Frozen-state wrench split with its closure evidence and provenance.
-
-    ``m_release_nm`` is the full wrench moment ``w_full.moment_nm``, gravity
-    included, projected on ``release_axis_unit``. It is not the moment supplied
-    by the hands, which is ``two_hand.total_moment_nm`` on the same axis.
-    """
+    """Release moment includes gravity and is projected on release_axis_unit."""
 
     w_full: Wrench6D
     w_ztcf: Wrench6D
@@ -204,21 +201,43 @@ class WrenchDecompositionManifest(_Origin):
     force_tol_n: float
     moment_tol_nm: float
     provenance: AllocationProvenance
-    metadata: dict[str, Any]
+    metadata: Mapping[str, Any]
     force_rtol: float = DEFAULT_REL_TOL
     moment_rtol: float = DEFAULT_REL_TOL
 
+    def __post_init__(self) -> None:
+        _Origin.__post_init__(self)
+        object.__setattr__(self, "metadata", _metadata(self.metadata))
+        _require_provenance(self.provenance)
+        _terms(self, self.w_full, self.w_ztcf, self.w_zvcf, self.w_gravity)
+
     def to_manifest_dict(self) -> dict[str, Any]:
-        """Return a JSON-serializable dict view of this manifest."""
-        return json.loads(json.dumps(asdict(self), allow_nan=False, sort_keys=True))
+        """Return detached JSON data."""
+        verify_wrench_manifest(self)
+        data = {f.name: getattr(self, f.name) for f in fields(self)}
+        return json.loads(
+            json.dumps(data, default=_encode, allow_nan=False, sort_keys=True)
+        )
 
 
-def _check_same_origin(terms: tuple[_Origin, ...]) -> None:
+def _encode(value: Any) -> Any:
+    return dict(value) if isinstance(value, Mapping) else asdict(value)
+
+
+def _require_wrench(w: object) -> None:
+    if not isinstance(w, Wrench6D):
+        raise WrenchContractError("INVALID_WRENCH")
+
+
+def _terms(origin: _Origin, *terms: Wrench6D) -> tuple[Wrench6D, ...]:
+    for w in terms:
+        _require_wrench(w)
     if (
-        len({w.grip_origin_id for w in terms}) != 1
-        or np.ptp([w.grip_origin_m for w in terms], axis=0).max() > 1e-12
+        any(w.grip_origin_id != origin.grip_origin_id for w in terms)
+        or np.ptp([w.grip_origin_m for w in (origin, *terms)], axis=0).max() > 1e-12
     ):
         raise WrenchContractError("ORIGIN_MISMATCH")
+    return terms
 
 
 def _closure_residual_and_scale(
@@ -234,17 +253,26 @@ def _closure_residual_and_scale(
     return _number(res), _number(scale)
 
 
-def _validate_tolerances(
-    force_tol_n: float,
-    moment_tol_nm: float,
-    force_rtol: float,
-    moment_rtol: float,
-) -> tuple[float, float, float, float]:
-    ft, mt = _number(force_tol_n), _number(moment_tol_nm)
-    frt, mrt = _number(force_rtol), _number(moment_rtol)
-    if min(ft, mt) <= 0 or min(frt, mrt) < 0:
-        raise WrenchContractError("INVALID_TOLERANCE")
-    return ft, mt, frt, mrt
+def _evidence(
+    terms: tuple[Wrench6D, ...],
+    hands: TwoHandReconstruction,
+    unit: Vec,
+    t: WrenchClosureTolerances,
+    code: str,
+) -> tuple[float, float, float]:
+    full, d, c, g = terms
+    fr, fs = _closure_residual_and_scale(
+        full.force_n, d.force_n, c.force_n, g.force_n, hands.net_force_n
+    )
+    mr, ms = _closure_residual_and_scale(
+        full.moment_nm, d.moment_nm, c.moment_nm, g.moment_nm, hands.total_moment_nm
+    )
+    if (
+        fr > t.force_tol_n + t.force_rtol * fs
+        or mr > t.moment_tol_nm + t.moment_rtol * ms
+    ):
+        raise WrenchContractError(code)
+    return _number(np.dot(full.moment_nm, unit)), fr, mr
 
 
 def verify_and_build_wrench_manifest(
@@ -257,20 +285,12 @@ def verify_and_build_wrench_manifest(
     release_axis: Vec,
     tolerances: WrenchClosureTolerances | None = None,
 ) -> WrenchDecompositionManifest:
-    """Verify frozen-state wrench closure and build the decomposition manifest.
-
-    Raises WrenchContractError on origin mismatch, invalid tolerances,
-    missing provenance, a degenerate release axis, or a closure residual
-    beyond the absolute plus norm-scaled relative tolerances.
-    """
-    provenance = _require_provenance(allocation.provenance)
-    _check_same_origin((w_full, w_ztcf, w_zvcf, w_gravity, allocation))
-    if tolerances is None:
-        tolerances = WrenchClosureTolerances()
-    elif not isinstance(tolerances, WrenchClosureTolerances):
+    """Check both full and non-gravity hand closure at one grip origin."""
+    terms = _terms(allocation, w_full, w_ztcf, w_zvcf, w_gravity)
+    t = WrenchClosureTolerances() if tolerances is None else tolerances
+    if not isinstance(t, WrenchClosureTolerances):
         raise WrenchContractError("INVALID_TOLERANCE")
-    ft, mt = tolerances.force_tol_n, tolerances.moment_tol_nm
-    frt, mrt = tolerances.force_rtol, tolerances.moment_rtol
+    t.__post_init__()
     axis = _vec(release_axis)
     length = _number(math.hypot(*axis))
     if length <= 1e-12:
@@ -278,15 +298,7 @@ def verify_and_build_wrench_manifest(
     unit = _vec(np.divide(axis, length))
     hands = reconstruct_two_hand_wrench(allocation)
 
-    full, d, c, g = w_full, w_ztcf, w_zvcf, w_gravity
-    fr, fscale = _closure_residual_and_scale(
-        full.force_n, d.force_n, c.force_n, g.force_n, hands.net_force_n
-    )
-    mr, mscale = _closure_residual_and_scale(
-        full.moment_nm, d.moment_nm, c.moment_nm, g.moment_nm, hands.total_moment_nm
-    )
-    if fr > ft + frt * fscale or mr > mt + mrt * mscale:
-        raise WrenchContractError("CLOSURE_RESIDUAL")
+    release, fr, mr = _evidence(terms, hands, unit, t, "CLOSURE_RESIDUAL")
     return WrenchDecompositionManifest(
         w_full.grip_origin_id,
         w_full.grip_origin_m,
@@ -296,15 +308,15 @@ def verify_and_build_wrench_manifest(
         w_gravity,
         hands,
         unit,
-        _number(np.dot(w_full.moment_nm, unit)),
+        release,
         fr,
         mr,
-        ft,
-        mt,
-        provenance,
-        _metadata(allocation.metadata),
-        force_rtol=frt,
-        moment_rtol=mrt,
+        t.force_tol_n,
+        t.moment_tol_nm,
+        allocation.provenance,
+        allocation.metadata,
+        t.force_rtol,
+        t.moment_rtol,
     )
 
 
@@ -318,13 +330,11 @@ class WrenchClosureTolerances:
     moment_rtol: float = DEFAULT_REL_TOL
 
     def __post_init__(self) -> None:
-        ft, mt, frt, mrt = _validate_tolerances(
-            self.force_tol_n, self.moment_tol_nm, self.force_rtol, self.moment_rtol
-        )
-        object.__setattr__(self, "force_tol_n", ft)
-        object.__setattr__(self, "moment_tol_nm", mt)
-        object.__setattr__(self, "force_rtol", frt)
-        object.__setattr__(self, "moment_rtol", mrt)
+        for name in self.__slots__:
+            value = _number(getattr(self, name))
+            if not (0 <= value <= 0.01 if name.endswith("rtol") else 0 < value <= 10):
+                raise WrenchContractError("INVALID_TOLERANCE")
+            object.__setattr__(self, name, value)
 
 
 def verify_wrench_manifest(
@@ -333,71 +343,39 @@ def verify_wrench_manifest(
     force_rtol: float | None = None,
     moment_rtol: float | None = None,
 ) -> WrenchDecompositionManifest:
-    """Recompute residuals from a manifest and reject forged records.
-
-    The force/couple split is not verified: only the sum of
-    ``moment_from_forces_nm`` and ``moment_from_couples_nm`` is checked, because
-    the manifest does not store the per-hand positions, forces and couples.
-    """
-    if not isinstance(manifest, WrenchDecompositionManifest) or not isinstance(
-        manifest.two_hand, TwoHandReconstruction
+    """Check closure and couple sum. Individual hand inputs are unavailable."""
+    m = manifest
+    if not isinstance(m, WrenchDecompositionManifest) or not isinstance(
+        m.two_hand, TwoHandReconstruction
     ):
         raise WrenchContractError("FORGED_MANIFEST")
-    _require_provenance(manifest.provenance)
-    _check_same_origin(
-        (
-            manifest,
-            manifest.w_full,
-            manifest.w_ztcf,
-            manifest.w_zvcf,
-            manifest.w_gravity,
+    _metadata(m.metadata)
+    _require_provenance(m.provenance)
+    terms = _terms(m, m.w_full, m.w_ztcf, m.w_zvcf, m.w_gravity)
+    t = WrenchClosureTolerances(
+        m.force_tol_n, m.moment_tol_nm, m.force_rtol, m.moment_rtol
+    )
+    if force_rtol is not None or moment_rtol is not None:
+        t = WrenchClosureTolerances(
+            t.force_tol_n,
+            t.moment_tol_nm,
+            t.force_rtol if force_rtol is None else force_rtol,
+            t.moment_rtol if moment_rtol is None else moment_rtol,
         )
-    )
-    ft, mt, m_frt, m_mrt = _validate_tolerances(
-        manifest.force_tol_n,
-        manifest.moment_tol_nm,
-        manifest.force_rtol,
-        manifest.moment_rtol,
-    )
-    _, _, frt, mrt = _validate_tolerances(
-        ft,
-        mt,
-        m_frt if force_rtol is None else force_rtol,
-        m_mrt if moment_rtol is None else moment_rtol,
-    )
-    unit = _vec(manifest.release_axis_unit)
-    if abs(math.hypot(*unit) - 1.0) > 1e-9:
-        raise WrenchContractError("FORGED_MANIFEST")
-    th = manifest.two_hand
-    recomputed_total = _vec(np.add(th.moment_from_forces_nm, th.moment_from_couples_nm))
-    th_scale = max(1.0, math.hypot(*recomputed_total), math.hypot(*th.total_moment_nm))
-    if math.dist(th.total_moment_nm, recomputed_total) > 1e-12 * th_scale:
-        raise WrenchContractError("FORGED_MANIFEST")
-    full, d, c, g = (
-        manifest.w_full,
-        manifest.w_ztcf,
-        manifest.w_zvcf,
-        manifest.w_gravity,
-    )
-    fr, fscale = _closure_residual_and_scale(
-        full.force_n, d.force_n, c.force_n, g.force_n, th.net_force_n
-    )
-    mr, mscale = _closure_residual_and_scale(
-        full.moment_nm, d.moment_nm, c.moment_nm, g.moment_nm, th.total_moment_nm
-    )
-    expected_m_rel = _number(np.dot(full.moment_nm, unit))
+    unit = _vec(m.release_axis_unit)
+    h = m.two_hand
+    total = _vec(np.add(h.moment_from_forces_nm, h.moment_from_couples_nm))
+    scale = max(1.0, math.hypot(*total), math.hypot(*h.total_moment_nm))
     if (
-        fr > ft + frt * fscale
-        or mr > mt + mrt * mscale
-        or not math.isclose(
-            _number(manifest.force_residual_n), fr, rel_tol=1e-9, abs_tol=1e-12
-        )
-        or not math.isclose(
-            _number(manifest.moment_residual_nm), mr, rel_tol=1e-9, abs_tol=1e-12
-        )
-        or not math.isclose(
-            _number(manifest.m_release_nm), expected_m_rel, rel_tol=1e-9, abs_tol=1e-12
-        )
+        abs(math.hypot(*unit) - 1) > 1e-9
+        or math.dist(total, h.total_moment_nm) > 1e-12 * scale
     ):
         raise WrenchContractError("FORGED_MANIFEST")
-    return manifest
+    expected = _evidence(terms, h, unit, t, "FORGED_MANIFEST")
+    stored = (m.m_release_nm, m.force_residual_n, m.moment_residual_nm)
+    if any(
+        not math.isclose(_number(x), y, abs_tol=1e-12)
+        for x, y in zip(stored, expected, strict=True)
+    ):
+        raise WrenchContractError("FORGED_MANIFEST")
+    return m
