@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -30,17 +32,17 @@ def track() -> Track:
 
 @pytest.fixture
 def case() -> dict[str, Any]:
-    return dict(
-        reference=track(),
-        actual=track(),
-        impact=2,
-        grip_gap_m=np.zeros(5),
-        effort_nm=np.full((5, 2), 4.0),
-        feedback_nm=np.ones((5, 2)),
-        caps_nm=np.array([4.0, 5.0]),
-        rom_rad=np.array([[-1.0, 1.0], [-1.0, 1.0]]),
-        timings_s={"pd": (1.2, 0.8)},
-    )
+    return {
+        "reference": track(),
+        "actual": track(),
+        "impact": 2,
+        "grip_gap_m": np.zeros(5),
+        "effort_nm": np.full((5, 2), 4.0),
+        "feedback_nm": np.ones((5, 2)),
+        "caps_nm": np.array([4.0, 5.0]),
+        "rom_rad": np.array([[-1.0, 1.0], [-1.0, 1.0]]),
+        "timings_s": {"pd": (1.2, 0.8)},
+    }
 
 
 def test_inclusive_limits_and_feedback(case: dict[str, Any]) -> None:
@@ -132,6 +134,10 @@ def test_refuse_incomplete_visual_evidence(frames: tuple[int, ...]) -> None:
 @pytest.mark.slow
 def test_driver_comparison() -> None:
     pytest.importorskip("mujoco")
+    if sys.platform.startswith("linux") and not (
+        os.getenv("DISPLAY") or os.getenv("MUJOCO_GL") in {"egl", "osmesa"}
+    ):
+        pytest.skip("offscreen GL context unavailable")
     root = Path(__file__).resolve().parents[4]
     bundle = (
         root
@@ -145,5 +151,32 @@ def test_driver_comparison() -> None:
             (0, 1103, 1214, 1325, 1650),
         )
     panels = np.split(np.asarray(image), 5, axis=1)
-    assert all(p.std() > 10 for p in panels)
+    for view in np.vsplit(image, 2):
+        for panel in np.hsplit(view, 5):
+            assert np.count_nonzero(panel.mean(axis=2) < 120) > 500
+            assert np.all(panel[:, [0, -1]].mean(axis=2) > 120)
+    assert np.count_nonzero(panels[2][:, :, 0] != panels[2][:, :, 1]) > 500
     assert all(not np.array_equal(panels[0], p) for p in panels[1:])
+
+
+def test_overlay_colors_are_independent_of_background() -> None:
+    from src.engines.physics_engines.mujoco.python.flex_scorecard import overlay
+
+    gray = np.array([[200.0, 20.0, 50.0]])
+    pixels = overlay(gray, gray[:, ::-1])[0]
+    assert pixels[0, 0] > pixels[0, 1] == pixels[0, 2]
+    assert pixels[1].tolist() == [20, 20, 20]
+    assert pixels[2, 0] < pixels[2, 1] == pixels[2, 2]
+
+
+def test_reject_integer_overflow_in_effort(case: dict[str, Any]) -> None:
+    case["effort_nm"] = np.full((5, 2), np.iinfo(np.int64).min)
+    with pytest.raises(ValueError):
+        score_match(**case)
+
+
+def test_path_limit(case: dict[str, Any]) -> None:
+    for degrees, expected in [(3.0, "PASS"), (3.00001, "FAIL")]:
+        turn = np.deg2rad(degrees)
+        case["actual"].velocity_m_s[1] = 10 * np.array([np.cos(turn), np.sin(turn), 0])
+        assert score_match(**case)["verdict"] == expected
