@@ -7,6 +7,21 @@ import numpy as np
 import pytest
 from src.shared.python.matched_swing import quality_gates as q
 
+pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize("contact", [np.bool_(True), np.bool_(False)])
+def test_numpy_contact(contact: np.bool_) -> None:
+    fd = q.ForwardDynamicsGateInput(0.008, 0.012, 0.018, contact, 0.0, 0.2, 12.0, 6.5)
+    assert q.evaluate_fd_gate(fd, "optical_p17_p24_v1").passed is bool(contact)
+
+
+@pytest.mark.parametrize("contact", ["yes", 1, None])
+def test_invalid_contact(contact: Any) -> None:
+    fd = q.ForwardDynamicsGateInput(0.008, 0.012, 0.018, contact, 0.0, 0.2, 12.0, 6.5)
+    with pytest.raises(q.QualityGateError, match="contact_plausible"):
+        q.evaluate_fd_gate(fd, "optical_p17_p24_v1")
+
 
 def test_profiles() -> None:
     assert q.get_fd_thresholds("optical_p17_p24_v1").max_residual_force_n == 25
@@ -37,6 +52,9 @@ def test_independent_suppression() -> None:
         )
 
     assert run().all_passed
+    incomplete = run(replace(body, rom_limits_rad={"hip": (-0.7, 0.7), "knee": (0, 2)}))
+    assert incomplete.body_ik.reasons == ("IK_ANGLE_MISSING:knee",)
+    assert incomplete.outputs == q.SuppressedOutputs(None, 2, 3)
     report = run(
         replace(body, marker_rms_m=0.031, joint_angles_rad={"hip": 0.95}),
         f=replace(fd, energy_drift_ratio=0.09, contact_plausible=False),

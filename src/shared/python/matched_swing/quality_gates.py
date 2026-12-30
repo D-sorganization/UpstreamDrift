@@ -88,7 +88,7 @@ class ForwardDynamicsGateInput:
     energy_drift_ratio: float
     momentum_error_ratio: float
     replay_joint_rms_rad: float
-    contact_plausible: bool
+    contact_plausible: bool | np.bool_
     min_normal_grf_n: float
     max_friction_cone_excess_n: float
     residual_force_rms_n: float
@@ -207,6 +207,8 @@ def evaluate_body_ik_gate(
             or _number(pair[0]) >= _number(pair[1])
         ):
             raise QualityGateError(joint, code="INVALID_TOLERANCE")
+        if joint not in inp.joint_angles_rad:
+            checks[f"IK_ANGLE_MISSING:{joint}"] = True
     for joint, value in inp.joint_angles_rad.items():
         angle = m[f"angle:{joint}"] = _number(value)
         if joint not in inp.rom_limits_rad:
@@ -250,6 +252,10 @@ def evaluate_fd_gate(
 ) -> GateDecision:
     """Check replay, conservation, ground reaction and residual loads together."""
     t = get_fd_thresholds(modality_version)
+    if not isinstance(inp.contact_plausible, (bool, np.bool_)):
+        raise QualityGateError(
+            "Expected boolean contact_plausible", code="INVALID_CONTACT"
+        )
     m = _metrics(inp, t)
     return _decision(
         "forward_dynamics",
@@ -261,7 +267,7 @@ def evaluate_fd_gate(
             > t.max_momentum_error_ratio,
             "FD_REPLAY_ERROR_EXCEEDED": m["replay_joint_rms_rad"]
             > t.max_replay_joint_rms_rad,
-            "FD_CONTACT_IMPLAUSIBLE": inp.contact_plausible is not True
+            "FD_CONTACT_IMPLAUSIBLE": not inp.contact_plausible
             or m["min_normal_grf_n"] < -1e-6
             or m["max_friction_cone_excess_n"] > t.max_friction_cone_n,
             "FD_RESIDUAL_FORCE_EXCEEDED": m["residual_force_rms_n"]
