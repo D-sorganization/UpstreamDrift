@@ -93,7 +93,7 @@ def test_a_free_club_must_be_carried_and_then_uses_the_pose_route() -> None:
 @pytest.fixture
 def rig():  # noqa: ANN201 - optional engine types
     pytest.importorskip("mujoco")
-    from src.engines.physics_engines.mujoco.python.motion_layers import MujocoRig
+    from src.engines.physics_engines.mujoco.python.motion_layer_rig import MujocoRig
 
     names = ("px", "pr", "sx", "sz", "nk", "ls", "lw", "rs")
     rig = MujocoRig.from_xml(MJCF.format(eq=GRIP), names)
@@ -160,7 +160,7 @@ def test_retimed_rotations_are_continuous(rig) -> None:
 
 def test_the_adapter_reads_couplings_and_refuses_unknown_constraints() -> None:
     pytest.importorskip("mujoco")
-    from src.engines.physics_engines.mujoco.python.motion_layers import MujocoRig
+    from src.engines.physics_engines.mujoco.python.motion_layer_rig import MujocoRig
 
     couple = '<joint name="spine" joint1="sx" joint2="pr"/>'
     rig = MujocoRig.from_xml(MJCF.format(eq=GRIP + couple), ("px",))

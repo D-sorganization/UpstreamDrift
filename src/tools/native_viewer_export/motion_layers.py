@@ -20,7 +20,7 @@ from PIL import Image, ImageDraw, ImageFont
 from src.engines.physics_engines.mujoco.python.body_skin_layer import (
     polish_skin_normals,
 )
-from src.engines.physics_engines.mujoco.python.motion_layers import MujocoRig
+from src.engines.physics_engines.mujoco.python.motion_layer_rig import MujocoRig
 from src.shared.python.golf_view_presets import (
     fit_distance_m,
     get_view_preset,
