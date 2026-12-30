@@ -193,8 +193,14 @@ class MocapSinkAdapter(ABC):
         fields = tuple(
             dict.fromkeys((prior.dropped_fields if prior else ()) + tuple(dropped))
         )
+        fidelity: Fidelity = prior.fidelity if prior else "exact"
+        if (
+            self.required_capability == "marker_trajectory"
+            and value.metadata.get("fidelity") == "reconstructed"
+        ):
+            fidelity = "reconstructed"
         return value, ConversionPlan(
-            "lossy" if fields else prior.fidelity if prior else "exact",
+            "lossy" if fields else fidelity,
             fields,
             (prior.transform_chain if prior else ()) + (self.format_name,),
             digest,
