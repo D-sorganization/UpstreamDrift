@@ -30,5 +30,6 @@ adaptive records. Replay never estimates golfer adaptation.
 
 For each available demand and engineering limit, feasibility means peak
 absolute torque (N·m) or angular excursion (degrees) is at most its limit.
-Missing either gives null. These caller-supplied screens have no clinical
+Missing either gives null. The v2 reader recomputes both flags and rejects a
+row whose recorded flags disagree. These caller-supplied screens have no clinical
 calibration. They establish neither player safety nor physical acceptance.

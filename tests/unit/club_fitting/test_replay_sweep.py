@@ -86,6 +86,55 @@ def test_invalid_designs() -> None:
         Response(metrics={"speed": float("inf")})
 
 
+@pytest.mark.parametrize(
+    "bad", [True, False, "1.5", None, float("nan"), float("inf"), -float("inf")]
+)
+def test_designs_reject_non_numeric_and_non_finite_levels(bad: object) -> None:
+    with pytest.raises(ValueError):
+        grid({"x": [0.0, bad]})  # type: ignore[list-item]
+    for bounds in ((bad, 2.0), (-1.0, bad)):
+        with pytest.raises(ValueError):
+            lhs({"x": bounds}, 2, seed=1)  # type: ignore[dict-item]
+
+
+def test_designs_accept_integers_and_reject_text_or_reversed_bounds() -> None:
+    assert grid({"x": (1, 2.5)}) == [{"x": 1.0}, {"x": 2.5}]
+    with pytest.raises(ValueError):
+        grid({"x": "12"})  # type: ignore[dict-item]
+    with pytest.raises(ValueError):
+        lhs({"x": (2.0, 1.0)}, 2, seed=1)
+
+
+@pytest.mark.parametrize("name", ["torque", "rom"])
+@pytest.mark.parametrize("demand", [100.0, 5.0, None])
+@pytest.mark.parametrize("claim", [True, False, None])
+def test_v2_reader_recomputes_feasibility(
+    name: str, demand: float | None, claim: bool | None
+) -> None:
+    demand_key, limit_key = {
+        "torque": ("peak_torque_nm", "torque_limit_nm"),
+        "rom": ("rom_deg", "rom_limit_deg"),
+    }[name]
+    row = {
+        "schema_version": 2,
+        "delivery_model": "replay",
+        "metrics": {"speed": 1.0},
+        "parameters": {"x": 1.0},
+        "strike": None,
+        "torque_feasible": None,
+        "rom_feasible": None,
+        demand_key: demand,
+        limit_key: 5.0,
+        f"{name}_feasible": claim,
+    }
+    expected = None if demand is None else demand <= 5.0
+    if claim is expected:
+        assert ShaftFitRecord.from_dict(row).model_dump()[f"{name}_feasible"] is claim
+    else:
+        with pytest.raises(ValueError, match="feasib"):
+            ShaftFitRecord.from_dict(row)
+
+
 def test_real_fixed_grip_replay() -> None:
     pytest.importorskip("mujoco")
     import numpy as np

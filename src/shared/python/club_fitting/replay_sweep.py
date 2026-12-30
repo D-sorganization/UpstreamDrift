@@ -4,13 +4,24 @@ from collections.abc import Callable, Mapping, Sequence
 from hashlib import sha256
 from itertools import product
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    FiniteFloat,
+    Strict,
+    TypeAdapter,
+    model_validator,
+)
 from scipy.stats import qmc
 
 Point = dict[str, float]
-_AXES: TypeAdapter[dict[str, list[float]]] = TypeAdapter(dict[str, list[FiniteFloat]])
+# Strict elements reject bool and str; the lax list still accepts tuples.
+_AXES: TypeAdapter[dict[str, list[float]]] = TypeAdapter(
+    dict[str, list[Annotated[FiniteFloat, Strict()]]]
+)
 _POINT: TypeAdapter[Point] = TypeAdapter(dict[str, FiniteFloat])
 
 
@@ -76,6 +87,16 @@ class ShaftFitRecord(Response):
     torque_limit_nm: float | None = Field(default=None, gt=0)
     rom_limit_deg: float | None = Field(default=None, gt=0)
     input_hash: str | None = None
+
+    @model_validator(mode="after")
+    def _feasibility_matches_evidence(self) -> "ShaftFitRecord":
+        expected = (
+            _within(self.peak_torque_nm, self.torque_limit_nm),
+            _within(self.rom_deg, self.rom_limit_deg),
+        )
+        if (self.torque_feasible, self.rom_feasible) != expected:
+            raise ValueError("Recorded feasibility contradicts its demand and limit")
+        return self
 
     @classmethod
     def from_dict(cls, data: Mapping[str, object]) -> "ShaftFitRecord":
