@@ -31,7 +31,10 @@ def adapter(request: pytest.FixtureRequest) -> Any:
     )
 
     if request.param == 41:
-        path = Path("docs/development/full_body_models/full_body_spec_v1.json")
+        path = (
+            Path(__file__).resolve().parents[4]
+            / "docs/development/full_body_models/full_body_spec_v1.json"
+        )
         spec = with_current_shaft(apply_club(json.loads(path.read_bytes()), DRIVER))
     else:
         spec = reference_spec("driver")
@@ -72,6 +75,7 @@ def test_bad_commands_and_states_leave_the_plant_untouched(adapter: Any) -> None
 
     plant = NamedFlexPlant(adapter)
     zeros = dict.fromkeys(plant.names, 0.0)
+    plant.set_state(dict.fromkeys(plant.names, 0.01), zeros)
     before = plant.state()
     applied = adapter.data.qfrc_applied.copy()
     for name in (*ROOT_COORDINATES, *adapter.passive_coordinates):
@@ -99,3 +103,37 @@ def test_passive_shaft_converges_with_native_steps() -> None:
     assert result.relative_peak_error < 0.01
     assert result.trajectory_rms_m < 0.002
     assert result.passed
+
+
+def test_refuse_damaged_joint_inventories(
+    adapter: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.engines.physics_engines.mujoco.python.flex_plant import NamedFlexPlant
+
+    with monkeypatch.context() as patch:
+        patch.setattr(adapter, "coordinate_order", adapter.coordinate_order[:-1])
+        with pytest.raises(ValueError, match="inventory"):
+            NamedFlexPlant(adapter)
+    for shaft in (
+        (),
+        adapter.passive_coordinates[:-1],
+        adapter.passive_coordinates * 2,
+    ):
+        monkeypatch.setattr(adapter, "passive_coordinates", shaft)
+        with pytest.raises(ValueError, match="shaft"):
+            NamedFlexPlant(adapter)
+
+
+def test_convergence_bounds_are_strict_and_reject_invalid_evidence() -> None:
+    from src.engines.physics_engines.mujoco.python.flex_plant import ShaftConvergence
+
+    assert not ShaftConvergence(99.0, 100.0, 0.0).passed
+    assert not ShaftConvergence(1.0, 1.0, 0.002).passed
+    for bad in (0.0, -1.0, np.inf, np.nan):
+        with pytest.raises(ValueError):
+            ShaftConvergence(1.0, bad, 0.0)
+        with pytest.raises(ValueError):
+            ShaftConvergence(bad, 1.0, 0.0)
+    for bad in (-0.01, np.inf, np.nan):
+        with pytest.raises(ValueError):
+            ShaftConvergence(1.0, 1.0, bad)
