@@ -134,11 +134,13 @@ def _dispatch(
         adapter.check_environment()
     except EnvDriftError:
         raise
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         raise EnvDriftError("Probe failed") from exc
     result = adapter.render(request)
     if result.backend != request.backend or not isinstance(result.artifacts, tuple):
         raise RenderCrashError("Invalid result")
+    if not result.artifacts:
+        raise RenderCrashError("No artifacts")
     for path in result.artifacts:
         if re.search(r"[\\:\x00-\x1f]", path) or {"", ".", ".."}.intersection(
             path.split("/")

@@ -127,7 +127,7 @@ class _Adapter:
             return self.runner(request)
         except FleetRenderError:
             raise
-        except Exception as exc:
+        except (Exception, SystemExit) as exc:
             raise RenderCrashError(self.backend_name) from exc
 
 

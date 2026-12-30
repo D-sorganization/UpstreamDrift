@@ -1,6 +1,7 @@
 """Offline WP2 contracts."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -148,3 +149,35 @@ def test_receipt(
         assert not calls and data["error_kind"] == "input_schema"
     if code == 3:
         assert calls == ["probe", "probe"]
+
+
+@pytest.mark.parametrize("code", [0, 1, None])
+def test_runner_exit_is_a_render_crash(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], code: int | None
+) -> None:
+    def render(request: a.RenderRequest) -> a.RenderResult:
+        raise SystemExit(code)
+
+    _assert_crash_receipt(tmp_path, capsys, render)
+
+
+def test_render_without_artifacts_is_not_a_pass(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _assert_crash_receipt(
+        tmp_path, capsys, lambda request: a.RenderResult(request.backend, ())
+    )
+
+
+def _assert_crash_receipt(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    render: Callable[[a.RenderRequest], a.RenderResult],
+) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(CFG))
+    registry = {"mujoco": a.MuJoCoBackendAdapter(render)}
+    args = ["run", TARGET, "--config", str(path)]
+    assert cli.main(args, adapter_registry=registry) == cli.EXIT_RENDER_CRASH
+    data = json.loads(capsys.readouterr().out)
+    assert (data["status"], data["error_kind"]) == ("fail", "render_crash")
