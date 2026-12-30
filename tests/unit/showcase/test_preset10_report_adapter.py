@@ -22,26 +22,36 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def chunk(tag: bytes, payload: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(payload))
+        + tag
+        + payload
+        + struct.pack(">I", zlib.crc32(tag + payload))
+    )
+
+
 def make_png(
     width: int = 3840,
     height: int = 2160,
     *,
     data: bytes | None = None,
     interlace: int = 0,
+    color: int = 0,
+    before: bytes = b"",
+    between: bytes = b"",
 ) -> bytes:
-    """Create a complete 1-bit grayscale PNG with unfiltered scanlines."""
-    ihdr_data = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, interlace)
-
-    def chunk(tag: bytes, payload: bytes) -> bytes:
-        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
-        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+    """Build a 1-bit PNG with controllable chunks and compressed data."""
+    ihdr_data = struct.pack(">IIBBBBB", width, height, 1, color, 0, 0, interlace)
 
     if data is None:
         data = zlib.compress(bytes(height * (1 + (width + 7) // 8)))
     return (
         a.PNG_SIGNATURE
         + chunk(b"IHDR", ihdr_data)
+        + before
         + chunk(b"IDAT", data[:1])
+        + between
         + chunk(b"IDAT", data[1:])
         + chunk(b"IEND", b"")
     )
@@ -465,3 +475,47 @@ def test_accepts_split_interlaced_png(tmp_path: Path, entry: dict[str, Any]) -> 
     (tmp_path / "a.png").write_bytes(png)
     section = load(tmp_path, [dict(entry, sha256=digest(png))])
     assert section.keypoint_stills[0].sha256 == digest(png)
+
+
+@pytest.mark.parametrize("interlace", [0, 1])
+def test_checks_final_row_filter_across_inflate_blocks(
+    tmp_path: Path, entry: dict[str, Any], interlace: int
+) -> None:
+    rows = 4050 if interlace else 2160
+    # The last Adam7 pass and plain rows both span the full width.
+    raw = bytearray(3840 * 2160 // 8 + rows)
+    raw[-480:] = b"\xff" * 480
+    for marker in (4, 5):
+        raw[-481] = marker
+        png = make_png(data=zlib.compress(raw), interlace=interlace)
+        (tmp_path / "a.png").write_bytes(png)
+        asset = dict(entry, sha256=digest(png))
+        if marker == 4:
+            load(tmp_path, [asset])
+        else:
+            with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_PNG_IMAGE"):
+                load(tmp_path, [asset])
+
+
+def test_png_chunk_order_and_indexed_palette(
+    tmp_path: Path, entry: dict[str, Any]
+) -> None:
+    palette = chunk(b"PLTE", bytes(6))
+    text = chunk(b"tEXt", b"Key\x00Description")
+
+    def read(png: bytes) -> None:
+        (tmp_path / "a.png").write_bytes(png)
+        load(tmp_path, [dict(entry, sha256=digest(png))])
+
+    read(make_png(color=3, before=text + palette))
+    for png in (
+        make_png(color=3),
+        make_png(color=3, before=palette * 2),
+        make_png(color=3, before=chunk(b"PLTE", bytes(9))),
+        make_png(color=3, before=chunk(b"PLTE", bytes(4))),
+        make_png(before=palette),
+        make_png(before=chunk(b"WHAT", b"")),
+        make_png(between=text),
+    ):
+        with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_PNG_IMAGE"):
+            read(png)
