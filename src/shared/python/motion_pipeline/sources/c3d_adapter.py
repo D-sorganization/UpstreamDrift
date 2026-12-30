@@ -421,6 +421,12 @@ class C3DAdapter(MocapSourceAdapter):
             },
         )
 
+    def load_tagged(self, path: Path) -> MarkerTrajectory:
+        """Read custom parameter groups through ezc3d, even with Rust installed."""
+        if not _HAS_EZC3D:
+            raise RuntimeError("Tagged C3D import requires ezc3d")
+        return self._load_via_ezc3d(Path(path), None)
+
     def _load_via_ezc3d(  # pragma: no cover
         self,
         p: Path,
@@ -490,6 +496,17 @@ class C3DAdapter(MocapSourceAdapter):
                 "fps": fps,
                 "units": units,
                 "source_labels": labels,
+                **(
+                    {
+                        "ud_triad": {
+                            key: list(param["value"])
+                            for key, param in params["UD_TRIAD"].items()
+                            if key != "__METADATA__" and "value" in param
+                        }
+                    }
+                    if "UD_TRIAD" in params
+                    else {}
+                ),
                 "units_declared": bool(point_params["UNITS"]["value"]),
                 **frame_meta,
             },
