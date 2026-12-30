@@ -186,6 +186,67 @@ class TestMatchedSwingBrowserWidget:
         assert isinstance(widget.movie, QtGui.QMovie)
         assert widget.movie.state() == QtGui.QMovie.MovieState.Running
 
+    @pytest.mark.parametrize("data", [b"not a GIF", b"GIF89a"])
+    def test_corrupt_playback_stops_without_retry(
+        self,
+        widget: MatchedSwingBrowserWidget,
+        tmp_path: Path,
+        qapp: QApplication,
+        data: bytes,
+    ) -> None:
+        path = tmp_path / "broken.gif"
+        path.write_bytes(data)
+        start = QtGui.QMovie.start
+        attempts = 0
+
+        def bounded_start(movie: QtGui.QMovie) -> None:
+            # Let Qt emit its real error and finished signals. Count recursion
+            # without allowing a second decode to overflow the native stack.
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                start(movie)
+
+        row = widget._all_rows[0]
+        with (
+            patch.object(widget._model, "resolve_artifact_path", return_value=path),
+            patch.object(QtGui.QMovie, "start", bounded_start),
+        ):
+            widget._load_gif_artifact(row)
+            for _ in range(3):
+                qapp.processEvents()
+            assert attempts <= 1
+            assert widget.movie is None
+            assert "No visual playback" in widget._gif_lbl.text()
+            for button in (widget._play_btn, widget._pause_btn, widget._restart_btn):
+                assert not button.isEnabled()
+
+    def test_finished_playback_defers_restart_and_ignores_stale_signals(
+        self, widget: MatchedSwingBrowserWidget, qapp: QApplication
+    ) -> None:
+        movie = widget.movie
+        assert movie is not None
+        movie.stop()
+        movie.finished.emit()
+        assert movie.state() == QtGui.QMovie.MovieState.NotRunning
+        qapp.processEvents()
+        assert movie.state() == QtGui.QMovie.MovieState.Running
+
+        movie.stop()
+        movie.finished.emit()
+        widget._load_gif_artifact(widget._all_rows[0])
+        replacement = widget.movie
+        assert replacement is not None and replacement is not movie
+        movie.error.emit(QtGui.QImageReader.ImageReaderError.InvalidDataError)
+        qapp.processEvents()
+        assert movie.state() == QtGui.QMovie.MovieState.NotRunning
+        assert widget.movie is replacement
+        replacement.error.emit(QtGui.QImageReader.ImageReaderError.InvalidDataError)
+        replacement.finished.emit()
+        qapp.processEvents()
+        assert widget.movie is None
+        assert not widget._play_btn.isEnabled()
+
     def test_action_buttons_state(self, widget: MatchedSwingBrowserWidget) -> None:
         target_row = -1
         for r in range(widget.table.rowCount()):
