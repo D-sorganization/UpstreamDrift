@@ -125,3 +125,28 @@ def test_late_hip_observation_sets_reference_frame(tmp_path: Path) -> None:
     rig = build_default_skeleton(stage.data)
     assert rig.metadata["reference_frame"] == 1
     assert "LHJC_study" in rig.joints
+
+
+def test_explicit_opencap_upload_survives_temporary_filename(tmp_path: Path) -> None:
+    pytest.importorskip("mujoco")
+    client = pytest.importorskip("fastapi.testclient")
+    from src.shared.python.motion_pipeline.api import create_app
+
+    path = tmp_path / "trial.trc"
+    TRCSinkAdapter().write(_swing(), path)
+    with client.TestClient(create_app()) as api:
+        response = api.post(
+            "/api/v1/motion-pipeline/run",
+            files={"file": (path.name, path.read_bytes(), "application/octet-stream")},
+            data={"source_format": "opencap_session"},
+        )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["success"]
+    assert body["metadata"]["marker_fit"]["ik_marker_max_error"] < 0.01
+
+
+def test_explicit_format_does_not_relabel_unrelated_trc(tmp_path: Path) -> None:
+    path = write_trc(tmp_path / "trial.trc", ("other1", "other2"))
+    stage = _pipeline("opencap_session")._run_adapter(path)
+    assert not stage.success and stage.error_kind == "invalid_input"
