@@ -11,6 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from src.shared.python.data_io.c3d_loader import c3d_reader_class
+from src.shared.python.data_io.native_dll_guard import import_ezc3d
 
 RUNG_ORDER = (
     "rung1_id_ff",
@@ -19,6 +20,7 @@ RUNG_ORDER = (
     "rung4_terminal_fail",
 )
 RECEIPT_SCHEMA_VERSION = "wp4-scorecard/1"
+DEFAULT_MAX_C3D_DROPOUT_FRACTION = 0.05
 _CPU_LIMITS_S = (math.inf, 120.0, 600.0)
 
 
@@ -35,6 +37,7 @@ class CorruptC3DInputError(LadderValidationError):
 
 
 def _nonnegative(value: object) -> float:
+    """Validate that *value* is a finite nonnegative real scalar (rejecting bools)."""
     if isinstance(value, bool) or not isinstance(
         value, (float, int, np.integer, np.floating)
     ):
@@ -64,8 +67,68 @@ def _declared_frames(source: Path) -> int:
     return last - first + 1
 
 
-def validate_c3d_file(path: Path | str) -> Path:
-    """Read all frames through the shared reader before accepting a recording."""
+def _validate_marker_frames(
+    source: Path,
+    points_xyz: NDArray[np.float64],
+    frame_count: int,
+    marker_count: int,
+    max_dropout_fraction: float,
+) -> None:
+    """Verify marker coordinates, accepting only negative-residual C3D dropouts."""
+    if len(points_xyz) != frame_count * marker_count or np.isinf(points_xyz).any():
+        raise CorruptC3DInputError("invalid marker frames")
+
+    raw = import_ezc3d().c3d(str(source))
+    raw_points = raw["data"]["points"]
+    if (
+        raw_points.ndim != 3
+        or raw_points.shape[0] < 3
+        or raw_points.shape[1] != marker_count
+        or raw_points.shape[2] != frame_count
+    ):
+        raise CorruptC3DInputError("marker array shape mismatch")
+
+    raw_xyz = np.asarray(raw_points[:3], dtype=np.float64)
+    all_finite = np.isfinite(raw_xyz).all(axis=0)
+    all_nan = np.isnan(raw_xyz).all(axis=0)
+    raw_residuals = raw["data"].get("meta_points", {}).get("residuals")
+    if raw_residuals is None:
+        if not all_finite.all():
+            raise CorruptC3DInputError("unmarked non-finite marker frames")
+    else:
+        if raw_residuals.shape != (1, marker_count, frame_count):
+            raise CorruptC3DInputError("marker residual shape mismatch")
+        residuals = np.asarray(raw_residuals[0], dtype=np.float64)
+        if not np.isfinite(residuals).all():
+            raise CorruptC3DInputError("non-finite marker residuals")
+        marked_dropout = residuals < 0
+        if ((~all_finite) & ~(all_nan & marked_dropout)).any():
+            raise CorruptC3DInputError("unmarked non-finite marker frames")
+
+    scaled_nonfinite = int((~np.isfinite(points_xyz).all(axis=1)).sum())
+    raw_nonfinite = int((~all_finite).sum())
+    if scaled_nonfinite != raw_nonfinite:
+        raise CorruptC3DInputError("unit scaling corrupted marker coordinates")
+
+    dropout_fraction = float((~all_finite).mean())
+    if not all_finite.any() or dropout_fraction > max_dropout_fraction:
+        raise CorruptC3DInputError(
+            f"marker dropout fraction {dropout_fraction:.4f} exceeds limit "
+            f"{max_dropout_fraction:.4f}"
+        )
+
+
+def validate_c3d_file(
+    path: Path | str,
+    *,
+    max_dropout_fraction: float = DEFAULT_MAX_C3D_DROPOUT_FRACTION,
+) -> Path:
+    """Read all frames through the shared reader in meters before accepting a recording."""
+    limit = _nonnegative(max_dropout_fraction)
+    if limit >= 1.0:
+        raise LadderValidationError("max_dropout_fraction must be in [0, 1)")
+    if not isinstance(path, (str, Path)):
+        raise CorruptC3DInputError("expected a C3D file path")
     source = Path(path)
     if not source.is_file() or source.stat().st_size <= 512:
         raise CorruptC3DInputError("missing or truncated C3D")
@@ -79,12 +142,15 @@ def validate_c3d_file(path: Path | str) -> Path:
             or min(meta.frame_count, meta.marker_count) < 1
         ):
             raise CorruptC3DInputError("missing marker frames or rate")
-        points = reader.points_dataframe()[["x", "y", "z", "residual"]].to_numpy()
-        if (
-            len(points) != meta.frame_count * meta.marker_count
-            or not np.isfinite(points).all()
-        ):
-            raise CorruptC3DInputError("invalid marker frames")
+        points_df = reader.points_dataframe(target_units="m")
+        points_xyz = np.asarray(points_df[["x", "y", "z"]].to_numpy(), dtype=np.float64)
+        _validate_marker_frames(
+            source,
+            points_xyz,
+            meta.frame_count,
+            meta.marker_count,
+            limit,
+        )
         analog = reader.analog_dataframe()["value"].to_numpy()
         if meta.analog_count or analog.size:
             rate = _nonnegative(meta.analog_rate)
@@ -110,7 +176,13 @@ def validate_c3d_file(path: Path | str) -> Path:
 
 def torque_metrics(tau_ff: NDArray[Any], tau_fb: NDArray[Any]) -> tuple[float, float]:
     """Return separate RMS joint torques in Nm across aligned time x joint arrays."""
-    if tau_ff.ndim != 2 or not tau_ff.size or tau_ff.shape != tau_fb.shape:
+    if (
+        not isinstance(tau_ff, np.ndarray)
+        or not isinstance(tau_fb, np.ndarray)
+        or tau_ff.ndim != 2
+        or not tau_ff.size
+        or tau_ff.shape != tau_fb.shape
+    ):
         raise LadderValidationError("expected matching nonempty joint torque matrices")
 
     def rms(values: NDArray[Any]) -> float:
@@ -179,9 +251,12 @@ class RungOutcome:
 
 def evaluate_pass_gates(out: RungOutcome, gates: PassGates) -> bool:
     """Apply the rung's CPU and feedback limits alongside physical thresholds."""
+    if not isinstance(out, RungOutcome) or not isinstance(gates, PassGates):
+        raise LadderValidationError("expected RungOutcome and PassGates")
     index = RUNG_ORDER.index(out.rung_id)
     return bool(
         out.root_assist_n == 0
+        and out.tau_ff_rms_nm > 0
         and out.elapsed_cpu_s <= _CPU_LIMITS_S[index]
         and out.tracking_rms_rad <= gates.max_tracking_rms_rad
         and out.energy_drift_j <= gates.max_energy_drift_j
@@ -207,6 +282,8 @@ def score_ladder(
     history: tuple[RungOutcome, ...], gates: PassGates = _DEFAULT_GATES
 ) -> LadderReceipt:
     """Require consecutive attempts through first pass or terminal failure."""
+    if not isinstance(gates, PassGates):
+        raise LadderValidationError("expected PassGates")
     if not isinstance(history, tuple) or not 1 <= len(history) <= 3:
         raise LadderValidationError("expected one to three attempted rungs")
     for index, out in enumerate(history):
@@ -227,6 +304,8 @@ def verify_receipt(
     receipt: LadderReceipt, *, expected_gates: PassGates = _DEFAULT_GATES
 ) -> bool:
     """Recompute the verdict from measurements and caller-trusted gates."""
+    if not isinstance(expected_gates, PassGates):
+        raise LadderValidationError("expected PassGates")
     if not isinstance(receipt, LadderReceipt) or receipt != score_ladder(
         receipt.rung_history, expected_gates
     ):
