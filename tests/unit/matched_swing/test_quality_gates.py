@@ -236,14 +236,81 @@ def test_all_gates_accept_threshold_overrides() -> None:
         body_output=1,
         club_output=2,
         fd_output=3,
-        body_ik_thresholds=q.BodyIkThresholds(max_marker_rms_m=0.001),
-        estimated_club_thresholds=q.EstimatedClubThresholds(max_speed_error_mps=0.001),
+        options=q.QualityGateOptions(
+            metadata={"run": "override-check"},
+            body_ik_thresholds=q.BodyIkThresholds(max_marker_rms_m=0.001),
+            estimated_club_thresholds=q.EstimatedClubThresholds(
+                max_speed_error_mps=0.001
+            ),
+        ),
     )
     assert not report.body_ik.passed
     assert not report.estimated_club.passed
     assert report.forward_dynamics.passed
     assert report.body_ik.threshold_version == "ik_v1"
     assert report.estimated_club.threshold_version == "club_v1"
+
+
+def test_quality_gate_options_validation_and_docstrings() -> None:
+    """Invalid options container or nested thresholds/metadata fail with typed errors."""
+    assert isinstance(q.GateDecision.passed.__doc__, str)
+    assert q.GateDecision.passed.__doc__.strip()
+
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_all_quality_gates(
+            None,
+            None,
+            None,
+            modality_version="optical_p17_p24_v1",
+            body_output=1,
+            club_output=2,
+            fd_output=3,
+            options={"metadata": {}},  # type: ignore[arg-type]
+        )
+    assert err.value.code == "INVALID_STAGE_INPUT"
+
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_all_quality_gates(
+            None,
+            None,
+            None,
+            modality_version="optical_p17_p24_v1",
+            body_output=1,
+            club_output=2,
+            fd_output=3,
+            options=q.QualityGateOptions(
+                body_ik_thresholds=None,  # type: ignore[arg-type]
+            ),
+        )
+    assert err.value.code == "INVALID_STAGE_INPUT"
+
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_all_quality_gates(
+            None,
+            None,
+            None,
+            modality_version="optical_p17_p24_v1",
+            body_output=1,
+            club_output=2,
+            fd_output=3,
+            options=q.QualityGateOptions(
+                estimated_club_thresholds="bad",  # type: ignore[arg-type]
+            ),
+        )
+    assert err.value.code == "INVALID_STAGE_INPUT"
+
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_all_quality_gates(
+            None,
+            None,
+            None,
+            modality_version="optical_p17_p24_v1",
+            body_output=1,
+            club_output=2,
+            fd_output=3,
+            options=q.QualityGateOptions(metadata={"bad": float("nan")}),
+        )
+    assert err.value.code == "INVALID_METADATA_PAYLOAD"
 
 
 def test_optional_float_fields_are_validated() -> None:

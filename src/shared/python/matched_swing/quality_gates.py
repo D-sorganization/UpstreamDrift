@@ -52,6 +52,7 @@ class GateDecision:
 
     @property
     def passed(self) -> bool:
+        """Return whether this gate passed."""
         return self.status == "passed"
 
 
@@ -499,6 +500,15 @@ def evaluate_fd_gate(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class QualityGateOptions:
+    """Optional metadata and per-stage threshold overrides for gate evaluation."""
+
+    metadata: object = None
+    body_ik_thresholds: BodyIkThresholds = BodyIkThresholds()
+    estimated_club_thresholds: EstimatedClubThresholds = EstimatedClubThresholds()
+
+
 def evaluate_all_quality_gates(
     body_in: BodyIkGateInput | None,
     club_in: EstimatedClubGateInput | None,
@@ -508,23 +518,20 @@ def evaluate_all_quality_gates(
     body_output: object,
     club_output: object,
     fd_output: object,
-    metadata: object = None,
-    body_ik_thresholds: BodyIkThresholds | None = None,
-    estimated_club_thresholds: EstimatedClubThresholds | None = None,
+    options: QualityGateOptions | None = None,
 ) -> QualityGateReport:
     """Evaluate every valid input independently and retain only passing outputs."""
-    validate_metadata_payload(metadata)
+    resolved = QualityGateOptions() if options is None else options
+    if not isinstance(resolved, QualityGateOptions):
+        raise QualityGateError(
+            "Expected QualityGateOptions", code="INVALID_STAGE_INPUT"
+        )
+    validate_metadata_payload(resolved.metadata)
     get_fd_thresholds(modality_version)
-    ik_thresholds = (
-        BodyIkThresholds() if body_ik_thresholds is None else body_ik_thresholds
-    )
+    ik_thresholds = resolved.body_ik_thresholds
     if not isinstance(ik_thresholds, BodyIkThresholds):
         raise QualityGateError("Expected BodyIkThresholds", code="INVALID_STAGE_INPUT")
-    club_thresholds = (
-        EstimatedClubThresholds()
-        if estimated_club_thresholds is None
-        else estimated_club_thresholds
-    )
+    club_thresholds = resolved.estimated_club_thresholds
     if not isinstance(club_thresholds, EstimatedClubThresholds):
         raise QualityGateError(
             "Expected EstimatedClubThresholds", code="INVALID_STAGE_INPUT"
