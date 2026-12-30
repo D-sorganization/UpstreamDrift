@@ -5,7 +5,10 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.optimize import LinearConstraint, linprog, minimize
+from scipy.optimize import linprog
+
+from src.shared.python.loop_nullspace.qp_core import QPConstraints, solve_qp
+from src.shared.python.loop_nullspace.solvers import SolveStatus
 
 Array = NDArray[np.float64]
 
@@ -104,22 +107,21 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     h, g = h / scale, g / scale
     lo, hi = step.rom.T - step.drift
 
-    def objective(u: Array) -> tuple[float, Array]:
-        hu = h @ u
-        return float(0.5 * u @ hu - g @ u), hu - g
-
-    result = minimize(
-        objective,
-        [0.0] * len(previous),
-        jac=True,
-        method="SLSQP",
-        bounds=step.box(),
-        constraints=LinearConstraint(step.response, lo, hi),
-        tol=1e-13,
+    # Convex QP: minimise 0.5 u^T h u - g^T u as P=h, c=-g through the
+    # shared conic core (NSX-24), with ROM rows as a two-sided row set.
+    result = solve_qp(
+        h,
+        -g,
+        QPConstraints(
+            A_ub=np.vstack((step.response, -step.response)),
+            b_ub=np.r_[hi, -lo],
+            lo=step.torque[:, 0],
+            hi=step.torque[:, 1],
+        ),
     )
-    if not result.success:
+    if result.status is not SolveStatus.OPTIMAL or result.x is None:
         _diagnose(step, lo, hi)
-        raise RuntimeError(f"QP failed at {step.phase}: {result.message}")
+        raise RuntimeError(f"QP failed at {step.phase}: {result.status.value}")
     u = np.asarray(result.x, dtype=float)
     step.check(u, step.torque)
     step.check(step.drift + step.response @ u, step.rom)
