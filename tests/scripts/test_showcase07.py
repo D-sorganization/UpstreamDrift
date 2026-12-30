@@ -1,5 +1,7 @@
 """Decoded delivery checks for Showcase 07."""
 
+import runpy
+
 import numpy as np
 import pytest
 
@@ -118,7 +120,19 @@ def test_private_full_mode_has_no_unguarded_encode(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     legacy = tmp_path / "render_sbs_videos.py"
-    original = 'def main():\n    if key == "01_impact": pass\n    elif key == "07_shading":\n        encode_mp4()\n    else: raise ValueError\n\nif __name__ == "__main__":\n    main()\n'
+    original = """import shutil
+import subprocess
+
+def main(key="01_impact"):
+    if key == "01_impact":
+        return subprocess.__name__, shutil.__name__
+    elif key == "07_shading":
+        encode_mp4()
+    else: raise ValueError
+
+if __name__ == "__main__":
+    main()
+"""
     legacy.write_text(original)
     with pytest.raises(ValueError):
         install(tmp_path)
@@ -127,6 +141,7 @@ def test_private_full_mode_has_no_unguarded_encode(tmp_path, monkeypatch):
     install(tmp_path)
     source = legacy.read_text()
     compile(source, str(legacy), "exec")
+    assert runpy.run_path(str(legacy))["main"]() == ("subprocess", "shutil")
     assert "encode_mp4()" not in source
     assert source.index("check=True") < source.index("candidate.replace")
     assert legacy.with_suffix(".py.pre-hologram").read_text() == original

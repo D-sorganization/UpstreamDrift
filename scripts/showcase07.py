@@ -376,13 +376,13 @@ def install(root: Path) -> None:
         shutil.copy2(legacy, backup)
     shutil.copy2(__file__, root / "showcase07.py")
     route = f"""    elif key == "07_shading":
-        import subprocess
-        import shutil
+        import subprocess as _showcase_subprocess
+        import shutil as _showcase_shutil
 
         root = Path({str(root)!r})
-        subprocess.run([sys.executable, root / "showcase07.py", "compose", root], cwd=WORK_DIR, check=True)
+        _showcase_subprocess.run([sys.executable, root / "showcase07.py", "compose", root], cwd=WORK_DIR, check=True)
         candidate = out_mp4.with_suffix(".verified.tmp")
-        shutil.copyfile(root / out_mp4.name, candidate)
+        _showcase_shutil.copyfile(root / out_mp4.name, candidate)
         candidate.replace(out_mp4)
 
 
