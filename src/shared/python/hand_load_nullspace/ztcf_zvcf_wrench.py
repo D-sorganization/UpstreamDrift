@@ -93,6 +93,12 @@ class AllocationProvenance:
             raise WrenchContractError("INVALID_PROVENANCE")
 
 
+def _require_provenance(value: object) -> AllocationProvenance:
+    if not isinstance(value, AllocationProvenance):
+        raise WrenchContractError("INVALID_PROVENANCE")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class _Origin:
     grip_origin_id: str
@@ -132,8 +138,7 @@ class TwoHandWrenchAllocation(_Origin):
 
     def __post_init__(self) -> None:
         _Origin.__post_init__(self)
-        if not isinstance(self.provenance, AllocationProvenance):
-            raise WrenchContractError("INVALID_PROVENANCE")
+        _require_provenance(self.provenance)
         for name in self.__slots__:
             if name not in ("metadata", "provenance"):
                 object.__setattr__(self, name, _vec(getattr(self, name)))
@@ -146,6 +151,10 @@ class TwoHandReconstruction:
     moment_from_forces_nm: Vec
     moment_from_couples_nm: Vec
     total_moment_nm: Vec
+
+    def __post_init__(self) -> None:
+        for name in self.__slots__:
+            object.__setattr__(self, name, _vec(getattr(self, name)))
 
 
 def transport_wrench(
@@ -176,6 +185,13 @@ def reconstruct_two_hand_wrench(a: TwoHandWrenchAllocation) -> TwoHandReconstruc
 
 @dataclass(frozen=True, slots=True)
 class WrenchDecompositionManifest(_Origin):
+    """Frozen-state wrench split with its closure evidence and provenance.
+
+    ``m_release_nm`` is the full wrench moment ``w_full.moment_nm``, gravity
+    included, projected on ``release_axis_unit``. It is not the moment supplied
+    by the hands, which is ``two_hand.total_moment_nm`` on the same axis.
+    """
+
     w_full: Wrench6D
     w_ztcf: Wrench6D
     w_zvcf: Wrench6D
@@ -215,7 +231,7 @@ def _closure_residual_and_scale(
         math.hypot(*drift) + math.hypot(*control) + math.hypot(*gravity),
         math.hypot(*net),
     )
-    return res, scale
+    return _number(res), _number(scale)
 
 
 def _validate_tolerances(
@@ -244,9 +260,10 @@ def verify_and_build_wrench_manifest(
     """Verify frozen-state wrench closure and build the decomposition manifest.
 
     Raises WrenchContractError on origin mismatch, invalid tolerances,
-    a degenerate release axis, or a closure residual beyond the
-    absolute plus norm-scaled relative tolerances.
+    missing provenance, a degenerate release axis, or a closure residual
+    beyond the absolute plus norm-scaled relative tolerances.
     """
+    provenance = _require_provenance(allocation.provenance)
     _check_same_origin((w_full, w_ztcf, w_zvcf, w_gravity, allocation))
     if tolerances is None:
         tolerances = WrenchClosureTolerances()
@@ -284,7 +301,7 @@ def verify_and_build_wrench_manifest(
         mr,
         ft,
         mt,
-        allocation.provenance,
+        provenance,
         _metadata(allocation.metadata),
         force_rtol=frt,
         moment_rtol=mrt,
@@ -316,9 +333,17 @@ def verify_wrench_manifest(
     force_rtol: float | None = None,
     moment_rtol: float | None = None,
 ) -> WrenchDecompositionManifest:
-    """Recompute residuals from a manifest and reject forged records."""
-    if not isinstance(manifest, WrenchDecompositionManifest):
+    """Recompute residuals from a manifest and reject forged records.
+
+    The force/couple split is not verified: only the sum of
+    ``moment_from_forces_nm`` and ``moment_from_couples_nm`` is checked, because
+    the manifest does not store the per-hand positions, forces and couples.
+    """
+    if not isinstance(manifest, WrenchDecompositionManifest) or not isinstance(
+        manifest.two_hand, TwoHandReconstruction
+    ):
         raise WrenchContractError("FORGED_MANIFEST")
+    _require_provenance(manifest.provenance)
     _check_same_origin(
         (
             manifest,

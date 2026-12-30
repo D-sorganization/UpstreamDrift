@@ -2,6 +2,7 @@ import ast
 from dataclasses import replace
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -57,7 +58,9 @@ def test_additive_closure_two_hand_split_and_manifest() -> None:
     )
     assert manifest.force_residual_n <= 1e-12
     assert manifest.moment_residual_nm <= 1e-12
+    # Full-wrench (gravity-inclusive) moment, not the 1.75 N m the hands supply.
     assert manifest.m_release_nm == pytest.approx(4.25, abs=1e-12)
+    assert manifest.two_hand.total_moment_nm[1] == pytest.approx(1.75, abs=1e-12)
     assert manifest.provenance.label is wp.LoadProvenance.MODELED_COUNTERFACTUAL
     assert manifest.provenance.solver_name == "min_norm_nullspace_qp"
 
@@ -282,6 +285,91 @@ def test_verify_wrench_manifest_round_trips_non_default_rtol() -> None:
         with pytest.raises(wp.WrenchContractError) as exc_info:
             wp.verify_wrench_manifest(forged_rtol)
         assert exc_info.value.code == expected_code
+
+
+def _baseline_manifest() -> wp.WrenchDecompositionManifest:
+    w_full, w_ztcf, w_zvcf, w_grav, alloc = _baseline_fixture()
+    return wp.verify_and_build_wrench_manifest(
+        w_full=w_full,
+        w_ztcf=w_ztcf,
+        w_zvcf=w_zvcf,
+        w_gravity=w_grav,
+        allocation=alloc,
+        release_axis=(0.0, 1.0, 0.0),
+    )
+
+
+@pytest.mark.parametrize(
+    "vector",
+    [
+        "net_force_n",
+        "moment_from_forces_nm",
+        "moment_from_couples_nm",
+        "total_moment_nm",
+    ],
+)
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+def test_non_finite_hand_loads_cannot_reach_a_verified_manifest(
+    vector: str, bad: float
+) -> None:
+    manifest = _baseline_manifest()
+    with pytest.raises(wp.WrenchContractError) as exc_info:
+        wp.verify_wrench_manifest(
+            replace(
+                manifest, two_hand=replace(manifest.two_hand, **{vector: (bad,) * 3})
+            )
+        )
+    assert exc_info.value.code == "NON_FINITE"
+
+
+def test_overflowing_closure_residual_is_rejected_not_scaled_away() -> None:
+    _, _, _, _, alloc = _baseline_fixture()
+    zero = wp.Wrench6D(ORIGIN_ID, ORIGIN_M, ORIGIN_M, ORIGIN_M)
+    huge = replace(alloc, r_lead_m=ORIGIN_M, f_lead_n=(1.3e308, 1.3e308, 0.0))
+    with pytest.raises(wp.WrenchContractError) as exc_info:
+        wp.verify_and_build_wrench_manifest(
+            w_full=zero,
+            w_ztcf=zero,
+            w_zvcf=zero,
+            w_gravity=zero,
+            allocation=huge,
+            release_axis=(0.0, 1.0, 0.0),
+        )
+    assert exc_info.value.code == "NON_FINITE"
+
+
+def test_verify_rejects_hand_loads_that_bypass_the_validated_type() -> None:
+    manifest = _baseline_manifest()
+    unvalidated = SimpleNamespace(
+        net_force_n=(float("nan"),) * 3,
+        moment_from_forces_nm=manifest.two_hand.moment_from_forces_nm,
+        moment_from_couples_nm=manifest.two_hand.moment_from_couples_nm,
+        total_moment_nm=manifest.two_hand.total_moment_nm,
+    )
+    for forged in (unvalidated, None):
+        with pytest.raises(wp.WrenchContractError, match="FORGED_MANIFEST"):
+            wp.verify_wrench_manifest(replace(manifest, two_hand=forged))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", [None, "x", {"label": "MEASURED_ACTUAL"}])
+def test_builder_and_verifier_require_allocation_provenance(bad: object) -> None:
+    manifest = _baseline_manifest()
+    with pytest.raises(wp.WrenchContractError) as exc_verify:
+        wp.verify_wrench_manifest(replace(manifest, provenance=bad))  # type: ignore[arg-type]
+    assert exc_verify.value.code == "INVALID_PROVENANCE"
+
+    w_full, w_ztcf, w_zvcf, w_grav, alloc = _baseline_fixture()
+    object.__setattr__(alloc, "provenance", bad)
+    with pytest.raises(wp.WrenchContractError) as exc_build:
+        wp.verify_and_build_wrench_manifest(
+            w_full=w_full,
+            w_ztcf=w_ztcf,
+            w_zvcf=w_zvcf,
+            w_gravity=w_grav,
+            allocation=alloc,
+            release_axis=(0.0, 1.0, 0.0),
+        )
+    assert exc_build.value.code == "INVALID_PROVENANCE"
 
 
 def test_closure_tolerances_reject_bool_non_finite_and_out_of_range() -> None:
