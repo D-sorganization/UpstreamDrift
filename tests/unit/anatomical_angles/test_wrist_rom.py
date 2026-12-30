@@ -173,3 +173,19 @@ def test_rejects_invalid_rotation_and_vector_channels() -> None:
     data["bushing_m"] = data["bushing_m"][:, 0]
     with pytest.raises(ValueError, match="shape"):
         audit_trajectory(**data)
+
+
+@pytest.mark.parametrize("key", list(series()))
+def test_masked_sample_cannot_be_scored_as_a_valid_reading(key: str) -> None:
+    data = series()
+    samples = np.ma.array(data[key], mask=False)
+    samples.mask[-1] = True
+    data[key] = samples
+    with pytest.raises(ValueError, match="masked"):
+        audit_trajectory(**data)
+
+
+def test_raw_wrist_conversion_preserves_missing_sample_guard() -> None:
+    raw = np.ma.array([[0.0, 0.0, 0.0]], mask=[[False, True, False]])
+    with pytest.raises(ValueError, match="masked"):
+        radial_positive_angles(raw, "R")
