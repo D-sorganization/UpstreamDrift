@@ -99,10 +99,12 @@ class ShaftConvergence:
 
     @property
     def relative_peak_error(self) -> float:
+        """Peak-speed difference as a dimensionless fraction of the fine-step peak."""
         return abs(self.coarse_peak_m_s - self.fine_peak_m_s) / self.fine_peak_m_s
 
     @property
     def passed(self) -> bool:
+        """Whether peaks agree within 1% and trajectory RMS is below 2 mm."""
         return self.relative_peak_error < 0.01 and self.trajectory_rms_m < 0.002
 
 
