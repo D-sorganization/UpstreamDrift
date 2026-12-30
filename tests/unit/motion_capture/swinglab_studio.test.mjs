@@ -18,6 +18,7 @@ test('proportions use head-to-foot height, never the club arc or a missing foot'
       track('Head', [7, -7, height], null), track('RFoot', [7, -7, 0], [7, -7, -5]),
     ], bounds, 0);
     studio.show(0);
+    studio.object.updateMatrixWorld(true);
     const head = studio.object.getObjectByName('Head');
     assert.ok(head.scale.distanceTo(vector(0.75, 1, 0.85).multiplyScalar(expected / 2)) < 1e-8);
     assert.deepEqual(head.position.toArray(), [7, -7, height]);
@@ -42,6 +43,7 @@ test('taper follows both endpoints, suppresses gaps and degeneracies, and reuses
   assert.equal(arm.castShadow, true);
   for (const frame of [0, 1, 2, 3]) {
     studio.show(frame);
+    studio.object.updateMatrixWorld(true);
     assert.equal(arm.visible, frame === 0 || frame === 3);
     if (!arm.visible) continue;
     assert.ok(arm.localToWorld(vector(0, -0.5, 0)).distanceTo(vector(...(frame ? b : a))) < 1e-7);
@@ -71,4 +73,19 @@ test('the shadow frustum contains a translated swing and its floor, including em
     }
     studio.dispose();
   }
+});
+
+test('a partial recording keeps a neutral torso, a stable head size and distinct sides', () => {
+  const studio = createStudio(THREE, [
+    track('Head', [0, 0, 2]), track('Pelvis', [0, 0, 1]), track('UprBody', [0, 0, 1.7]),
+    track('RUprArm', [0, -0.2, 1.6]), track('LUprArm', [0, 0.2, 1.6]),
+  ], bounds, 0);
+  studio.show(0);
+  studio.tint(true);
+  const part = (name) => studio.object.getObjectByName(name);
+  assert.equal(part('Head').scale.y, 0.11);
+  assert.equal(part('Pelvis-UprBody').material.color.getHex(), 0x8a94a3);
+  assert.ok(part('UprBody').scale.z < 0.5, 'shoulder rounding leaves the neck visible');
+  assert.notEqual(part('RUprArm').material.color.getHex(), part('LUprArm').material.color.getHex());
+  studio.dispose();
 });

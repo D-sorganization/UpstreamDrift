@@ -42,6 +42,9 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     await page.goto(pathToFileURL(html).href);
     const frame = page.locator('#frame'), status = page.locator('#status');
     await page.getByLabel("Tint left and right").check({ timeout: 2500 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.locator("header").evaluate((el) => el.clientHeight < 130 && el.scrollWidth <= el.clientWidth));
+    await page.setViewportSize({ width: 1280, height: 800 });
 
     assert.equal(await page.locator('#rail').getAttribute('aria-label'), 'Frame status: 2 short gaps, 1 dropouts');
     for (const start of ['60', '126', '150', '60']) {
