@@ -113,7 +113,7 @@ def test_rejects_mismatched_origin_and_bad_tolerances() -> None:
                 w_gravity=w_grav,
                 allocation=alloc,
                 release_axis=(0.0, 1.0, 0.0),
-                force_tol_n=tol,
+                tolerances=wp.WrenchClosureTolerances(force_tol_n=tol),
             )
 
 
@@ -170,8 +170,7 @@ def test_relative_tolerance_scaling_and_validation_edge_cases() -> None:
         w_gravity=_scale_wrench(w_grav, s),
         allocation=s_alloc,
         release_axis=(0.0, 1.0, 0.0),
-        force_tol_n=1e-6,
-        force_rtol=1e-9,
+        tolerances=wp.WrenchClosureTolerances(force_tol_n=1e-6, force_rtol=1e-9),
     )
     assert m_scaled.force_residual_n == pytest.approx(0.01, rel=1e-6)
     with pytest.raises(wp.WrenchContractError, match="INVALID_TOLERANCE"):
@@ -182,7 +181,7 @@ def test_relative_tolerance_scaling_and_validation_edge_cases() -> None:
             w_gravity=w_grav,
             allocation=alloc,
             release_axis=(0.0, 1.0, 0.0),
-            force_rtol=-1e-9,
+            tolerances=wp.WrenchClosureTolerances(force_rtol=-1e-9),
         )
     for bad_call in [
         lambda: wp.Wrench6D(ORIGIN_ID, ORIGIN_M, ("1.0", 0.0, 0.0), ORIGIN_M),  # type: ignore[arg-type]
@@ -224,6 +223,32 @@ def test_verify_wrench_manifest_recomputes_and_rejects_forged_records() -> None:
     ]:
         with pytest.raises(wp.WrenchContractError, match="FORGED_MANIFEST"):
             wp.verify_wrench_manifest(forged)
+
+
+def test_closure_tolerances_reject_bool_non_finite_and_out_of_range() -> None:
+    for kwargs, code in [
+        ({"force_tol_n": True}, "BOOL_NUMERIC"),
+        ({"moment_rtol": float("nan")}, "NON_FINITE"),
+        ({"force_rtol": float("inf")}, "NON_FINITE"),
+        ({"force_tol_n": 0.0}, "INVALID_TOLERANCE"),
+        ({"moment_tol_nm": -1e-6}, "INVALID_TOLERANCE"),
+        ({"force_rtol": -1e-9}, "INVALID_TOLERANCE"),
+        ({"moment_rtol": "1e-9"}, "INVALID_NUMBER"),
+    ]:
+        with pytest.raises(wp.WrenchContractError) as exc_info:
+            wp.WrenchClosureTolerances(**kwargs)  # type: ignore[arg-type]
+        assert exc_info.value.code == code
+
+
+def test_public_functions_have_docstrings() -> None:
+    for name in (
+        "transport_wrench",
+        "reconstruct_two_hand_wrench",
+        "verify_and_build_wrench_manifest",
+        "verify_wrench_manifest",
+    ):
+        assert getattr(wp, name).__doc__, name
+    assert wp.WrenchDecompositionManifest.to_manifest_dict.__doc__
 
 
 def test_source_module_has_zero_bare_asserts_and_zero_prints() -> None:

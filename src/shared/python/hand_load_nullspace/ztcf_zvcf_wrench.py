@@ -151,6 +151,7 @@ class TwoHandReconstruction:
 def transport_wrench(
     w: Wrench6D, target_origin_id: str, target_origin_m: Vec
 ) -> Wrench6D:
+    """Return the same force with its moment transported to a new origin."""
     shift = np.subtract(w.grip_origin_m, _vec(target_origin_m))
     return Wrench6D(
         target_origin_id,
@@ -161,6 +162,7 @@ def transport_wrench(
 
 
 def reconstruct_two_hand_wrench(a: TwoHandWrenchAllocation) -> TwoHandReconstruction:
+    """Reconstruct net force and total moment from a two-hand allocation."""
     o = np.array(a.grip_origin_m)
     arms = np.cross(a.r_lead_m - o, a.f_lead_n) + np.cross(a.r_trail_m - o, a.f_trail_n)
     couples = np.add(a.tau_lead_couple_nm, a.tau_trail_couple_nm)
@@ -189,6 +191,7 @@ class WrenchDecompositionManifest(_Origin):
     metadata: dict[str, Any]
 
     def to_manifest_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable dict view of this manifest."""
         return json.loads(json.dumps(asdict(self), allow_nan=False, sort_keys=True))
 
 
@@ -234,15 +237,21 @@ def verify_and_build_wrench_manifest(
     w_gravity: Wrench6D,
     allocation: TwoHandWrenchAllocation,
     release_axis: Vec,
-    force_tol_n: float = DEFAULT_FORCE_TOL_N,
-    moment_tol_nm: float = DEFAULT_MOMENT_TOL_NM,
-    force_rtol: float = DEFAULT_REL_TOL,
-    moment_rtol: float = DEFAULT_REL_TOL,
+    tolerances: WrenchClosureTolerances | None = None,
 ) -> WrenchDecompositionManifest:
+    """Verify frozen-state wrench closure and build the decomposition manifest.
+
+    Raises WrenchContractError on origin mismatch, invalid tolerances,
+    a degenerate release axis, or a closure residual beyond the
+    absolute plus norm-scaled relative tolerances.
+    """
     _check_same_origin((w_full, w_ztcf, w_zvcf, w_gravity, allocation))
-    ft, mt, frt, mrt = _validate_tolerances(
-        force_tol_n, moment_tol_nm, force_rtol, moment_rtol
-    )
+    if tolerances is None:
+        tolerances = WrenchClosureTolerances()
+    elif not isinstance(tolerances, WrenchClosureTolerances):
+        raise WrenchContractError("INVALID_TOLERANCE")
+    ft, mt = tolerances.force_tol_n, tolerances.moment_tol_nm
+    frt, mrt = tolerances.force_rtol, tolerances.moment_rtol
     axis = _vec(release_axis)
     length = _number(math.hypot(*axis))
     if length <= 1e-12:
@@ -278,12 +287,32 @@ def verify_and_build_wrench_manifest(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class WrenchClosureTolerances:
+    """Absolute and norm-scaled relative closure tolerances for a wrench split."""
+
+    force_tol_n: float = DEFAULT_FORCE_TOL_N
+    moment_tol_nm: float = DEFAULT_MOMENT_TOL_NM
+    force_rtol: float = DEFAULT_REL_TOL
+    moment_rtol: float = DEFAULT_REL_TOL
+
+    def __post_init__(self) -> None:
+        ft, mt, frt, mrt = _validate_tolerances(
+            self.force_tol_n, self.moment_tol_nm, self.force_rtol, self.moment_rtol
+        )
+        object.__setattr__(self, "force_tol_n", ft)
+        object.__setattr__(self, "moment_tol_nm", mt)
+        object.__setattr__(self, "force_rtol", frt)
+        object.__setattr__(self, "moment_rtol", mrt)
+
+
 def verify_wrench_manifest(
     manifest: WrenchDecompositionManifest,
     *,
     force_rtol: float = DEFAULT_REL_TOL,
     moment_rtol: float = DEFAULT_REL_TOL,
 ) -> WrenchDecompositionManifest:
+    """Recompute residuals from a manifest and reject forged records."""
     if not isinstance(manifest, WrenchDecompositionManifest):
         raise WrenchContractError("FORGED_MANIFEST")
     _check_same_origin(
