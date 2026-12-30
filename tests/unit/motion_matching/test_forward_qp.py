@@ -1,0 +1,103 @@
+"""Analytic and real forward-step checks for the opt-in retuner."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from src.shared.python.motion_matching.forward_qp import QPStep, retune_rollout
+
+pytestmark = pytest.mark.unit
+
+
+def step():
+    return QPStep(
+        names=("wrist", "elbow"),
+        phase="impact",
+        drift=np.zeros(2),
+        response=np.eye(2),
+        task=np.ones((1, 2)),
+        target=np.array([3.0]),
+        rom=np.array([[-1.0, 1.0], [-4.0, 4.0]]),
+        torque=np.array([[-0.5, 0.5], [-4.0, 4.0]]),
+    )
+
+
+def run(problem, *, weight=0.01, forward=lambda u: u.copy()):
+    return retune_rollout(
+        [problem], initial_nm=np.zeros(2), dt_s=1.0, rate_weight=weight, advance=forward
+    )
+
+
+def test_redistributes_without_clipping_and_smooths():
+    result = run(step())
+    wrist, elbow = result.active_nm[0]
+    assert wrist == pytest.approx(0.5)
+    assert elbow == pytest.approx(2.5 / 1.01, abs=1e-6)
+    assert run(step(), weight=1.0).active_nm[0, 1] < elbow
+    assert np.array_equal(result.measured, result.active_nm)
+
+
+def test_rom_hard_even_when_tracking_impossible():
+    result = run(
+        replace(step(), target=np.array([12.0]), rom=np.array([[-1, 1], [-1, 1]]))
+    )
+    assert result.measured[0].sum() == pytest.approx(1.5)
+    assert np.all(result.measured <= 1.0)
+
+
+def test_infeasible_before_advance():
+    problem = replace(step(), rom=np.array([[1.0, 2.0], [-4.0, 4.0]]))
+    with pytest.raises(ValueError, match="^infeasible at joint wrist, phase impact$"):
+        run(problem, forward=lambda _: pytest.fail("unsafe advance"))
+
+
+def test_checks_measured_state_even_if_prediction_passes():
+    with pytest.raises(ValueError, match="infeasible at joint elbow, phase impact"):
+        run(step(), forward=lambda _: np.array([0.0, 4.01]))
+
+
+@pytest.mark.parametrize("weight", [0, -1, np.nan, np.inf])
+def test_rate_cost_required(weight):
+    with pytest.raises(ValueError):
+        run(step(), weight=weight)
+
+
+def test_nonfinite_rollout():
+    with pytest.raises(ValueError):
+        run(step(), forward=lambda _: np.array([0.0, np.nan]))
+
+
+def test_mujoco_semi_implicit_rollout():
+    mj = pytest.importorskip("mujoco")
+    model = mj.MjModel.from_xml_string("""
+    <mujoco><option timestep="0.01" gravity="0 0 0"/>
+    <worldbody><body><joint type="hinge"/><geom type="sphere" size=".1" mass="1"/></body></worldbody></mujoco>""")
+    data = mj.MjData(model)
+    dt = model.opt.timestep
+
+    def problems():
+        for _ in range(8):
+            yield QPStep(
+                names=("hinge",),
+                phase="takeaway",
+                drift=data.qpos + dt * data.qvel,
+                response=np.array([[dt**2 / 0.004]]),
+                task=np.eye(1),
+                target=np.array([0.05]),
+                rom=np.array([[-0.2, 0.2]]),
+                torque=np.array([[-0.1, 0.1]]),
+            )
+
+    def advance(u):
+        data.qfrc_applied[:] = u
+        mj.mj_step(model, data)
+        return data.qpos
+
+    result = retune_rollout(
+        problems(), initial_nm=np.zeros(1), dt_s=dt, rate_weight=1e-8, advance=advance
+    )
+    assert data.time == pytest.approx(0.08)
+    assert result.measured[0, 0] == pytest.approx(0.0025)
+    assert result.measured[-1, 0] > result.measured[0, 0]
+    assert np.all(np.abs(result.active_nm) <= 0.1)
