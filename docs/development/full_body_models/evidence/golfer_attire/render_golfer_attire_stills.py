@@ -71,10 +71,21 @@ def _before(xml: str, cfg: dict[str, Any]) -> str:
     return xml
 
 
+def _stage_xml(xml: str, cfg: dict[str, Any]) -> str:
+    """Hide later additions in both rows, even when replaying an older export.
+
+    Only the later skins are optional. Missing comparison subjects still fail
+    the strict removal in main.
+    """
+    later = cfg.get("later_skins", [])
+    present = [name for name in later if f'<skin name="{name}" ' in xml]
+    return _without(xml, present)
+
+
 def _frames(xml: str, cfg: dict[str, Any], view: list[float]) -> np.ndarray:
     """One row of keyframe stills of ``xml`` from camera ``view``."""
     angles, close = view[:2], view[2:]
-    model = mujoco.MjModel.from_xml_string(xml)
+    model = mujoco.MjModel.from_xml_string(_stage_xml(xml, cfg))
     width, height = cfg["frame_px"]
     data, cam = mujoco.MjData(model), mujoco.MjvCamera()
     row = []

@@ -21,6 +21,7 @@
   "camera_distance_m": 2.9,
   "_before": "Before this slice the attire had no belt: the before row leaves the belt skins out of today's export.",
   "before_materials": {},
+  "later_skins": ["body_skin_placket", "body_skin_buttons", "body_skin_crest", "body_skin_crest_mark"],
   "dropped_skins": {
     "before": ["body_skin_belt", "body_skin_buckle"],
     "after": []
