@@ -310,6 +310,19 @@ class TestOptionalDependencyHandling:
         assert marker is not None
 
 
+def _assert_tauri_cache(steps: list[dict[str, Any]], name: str, key: str) -> None:
+    """Share compatible targets without mixing Linux proc-macro ABIs."""
+    cache = next(step for step in steps if step.get("name") == name)
+    options = cache["with"]
+    assert options["key"] == key + "-${{ steps.libc.outputs.version }}"
+    assert options["save-if"] == "${{ github.ref == 'refs/heads/main' }}"
+    libc = next(step for step in steps if step.get("id") == "libc")
+    assert steps.index(libc) < steps.index(cache)
+    assert libc["if"] == "runner.os == 'Linux'"
+    assert "getconf GNU_LIBC_VERSION" in libc["run"]
+    assert "version=" in libc["run"] and "GITHUB_OUTPUT" in libc["run"]
+
+
 class TestCIEnvironmentCompatibility:
     """Tests specific to CI environment compatibility."""
 
@@ -747,8 +760,7 @@ class TestCIEnvironmentCompatibility:
             assert f"command -v {executable}" in verify_script
             assert f"{executable} --version" in verify_script
 
-        cache_step = steps[step_names.index("Cache Rust target (check)")]
-        assert "${{ runner.name }}" in cache_step["with"]["key"]
+        _assert_tauri_cache(steps, "Cache Rust target (check)", "ud-tauri-check")
 
     def test_tauri_action_script_exists_for_build_workflow(self) -> None:
         """The Tauri action invokes npm run tauri build by default."""
@@ -876,12 +888,9 @@ class TestCIEnvironmentCompatibility:
         assert "rustup target add $env:RUST_TARGET" in windows_script
         assert "cargo --version" in windows_script
 
-        cache_step = next(
-            step for step in steps if step.get("name") == "Cache Rust target (build)"
+        _assert_tauri_cache(
+            steps, "Cache Rust target (build)", "ud-tauri-build-${{ matrix.target }}"
         )
-        cache_key = cache_step["with"]["key"]
-        assert "${{ runner.name }}" in cache_key
-        assert "${{ matrix.target }}" in cache_key
 
     def test_tauri_windows_release_packaging_requires_policy_opt_in(self) -> None:
         """Windows packaging needs an App-Control-compatible runner policy."""
