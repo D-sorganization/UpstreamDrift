@@ -117,6 +117,31 @@ def test_no_double_trigger_on_noisy_chatter_and_empty_returns_empty_tuple() -> N
     assert events == ()
 
 
+def test_near_zero_moment_floor_suppresses_dominance_crossover() -> None:
+    t: np.ndarray = np.arange(0.0, 0.25, 0.001, dtype=np.float64)
+    n = t.size
+    frame = _canonical_frame()
+    m_ztcf: np.ndarray = np.zeros((n, 3), dtype=np.float64)
+    m_zvcf: np.ndarray = np.zeros((n, 3), dtype=np.float64)
+    omega: np.ndarray = np.zeros((n, 3), dtype=np.float64)
+    f_hand: np.ndarray = np.zeros((n, 3), dtype=np.float64)
+
+    # Sustained sign flip below moment_noise_floor_nm (0.50 N*m): must not trigger.
+    m_ztcf[:, 1] = np.where(t < 0.10, 0.20, 0.02)
+    m_zvcf[:, 1] = np.where(t < 0.10, 0.02, 0.20)
+
+    events = detect_role_transitions(
+        timestamps_s=t,
+        frame=frame,
+        m_ztcf_nm=m_ztcf,
+        m_zvcf_nm=m_zvcf,
+        omega_club_rad_s=omega,
+        f_hand_n=f_hand,
+        config=TransitionConfig(dwell_ms=15.0, moment_noise_floor_nm=0.50),
+    )
+    assert events == ()
+
+
 @pytest.mark.parametrize(
     ("kwargs", "expected_code"),
     [

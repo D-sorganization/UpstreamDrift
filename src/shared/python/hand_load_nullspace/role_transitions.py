@@ -136,6 +136,32 @@ def detect_role_transitions(
     config: TransitionConfig = TransitionConfig(),
     metadata: Mapping[str, Any] | None = None,
 ) -> tuple[RoleTransitionEvent, ...]:
+    """Detect sustained grip-role transitions on a physical-time dwell clock.
+
+    Projects ZTCF/ZVCF moments, club angular velocity, and hand force onto the
+    provided right-handed SO(3) club-grip frame(s), then emits confirmed
+    dominance-crossover, release-power, axial-force, and transverse-force
+    transitions that hold across hysteresis thresholds for at least
+    ``config.dwell_ms``.
+
+    Args:
+        timestamps_s: Strictly increasing 1-D finite sample timestamps in seconds.
+        frame: Single ``ClubGripFrame`` or per-sample sequence matching ``timestamps_s``.
+        m_ztcf_nm: ``(N, 3)`` ZTCF moment vectors in N*m.
+        m_zvcf_nm: ``(N, 3)`` ZVCF moment vectors in N*m.
+        omega_club_rad_s: ``(N, 3)`` club angular velocity vectors in rad/s.
+        f_hand_n: ``(N, 3)`` hand force vectors in N.
+        config: Physical dwell, hysteresis, and moment noise-floor settings.
+        metadata: Optional acyclic caller metadata validated to ``MAX_DEPTH``.
+
+    Returns:
+        Confirmed ``RoleTransitionEvent`` entries sorted by ``(frame_index, kind)``.
+
+    Raises:
+        RoleTransitionError: On invalid config, non-monotonic or non-finite inputs,
+            invalid numeric types (including ``bool``), shape mismatches, or
+            cyclic/deep metadata.
+    """
     _validate_metadata(metadata)
     values = _array([getattr(config, k) for k in config.__slots__])
     _require((values > 0).all() and config.dominance_hysteresis < 1, "INVALID_CONFIG")
