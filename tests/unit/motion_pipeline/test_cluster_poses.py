@@ -161,3 +161,14 @@ assert not set(sys.modules).intersection(
         cwd=Path(__file__).resolve().parents[3],
         check=True,
     )
+
+
+def test_symmetric_reflection_has_no_unique_proper_fit() -> None:
+    """A mirrored regular tetrahedron has three equal singular values."""
+    tetra = {"a": (1, 1, 1), "b": (1, -1, -1), "c": (-1, 1, -1), "d": (-1, -1, 1)}
+    raw = _capture()
+    for frame in raw.frames:
+        for label, (x, y, z) in tetra.items():
+            frame.markers[label] = Marker(name=label, x=-x, y=y, z=z)
+    with pytest.raises(ValueError, match="Hand.*frame 0.*ambiguous"):
+        transforms.reconstruct_clusters(raw, {"Hand": tetra}, allow_lossy=True)
