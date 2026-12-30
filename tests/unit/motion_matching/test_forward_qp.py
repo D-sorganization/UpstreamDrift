@@ -101,3 +101,24 @@ def test_mujoco_semi_implicit_rollout():
     assert result.measured[0, 0] == pytest.approx(0.0025)
     assert result.measured[-1, 0] > result.measured[0, 0]
     assert np.all(np.abs(result.active_nm) <= 0.1)
+
+
+@pytest.mark.parametrize(
+    "invalid", [np.array([False, False]), np.array([0j, 1j]), np.array(["0", "0"])]
+)
+def test_reject_coercion_in_forward_step(invalid):
+    with pytest.raises(ValueError):
+        run(step(), forward=lambda _: invalid)
+    with pytest.raises(ValueError):
+        run(
+            replace(step(), drift=invalid),
+            forward=lambda _: pytest.fail("unsafe advance"),
+        )
+    with pytest.raises(ValueError):
+        retune_rollout(
+            [step()],
+            initial_nm=invalid,
+            dt_s=1.0,
+            rate_weight=0.01,
+            advance=lambda _: pytest.fail("unsafe advance"),
+        )
