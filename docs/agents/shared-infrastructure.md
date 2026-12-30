@@ -70,6 +70,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Measured Prediction Loop
    - [Twelve-Sensor RW3 Inverse Kinematics](../motion_pipeline/rw3_ik.md)
    - Tool Contract
+   - Matched-Swing Partition Isolation
    - Grip Load Reports
    - Swing Report Capture Manifest
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)

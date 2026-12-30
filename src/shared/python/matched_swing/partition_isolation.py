@@ -1,4 +1,9 @@
-"""WP2 partition & tenant isolation for matched-swing stores (#18022)."""
+"""WP2 partition & tenant isolation primitives for matched-swing stores (#18022).
+
+Standalone isolation core defining fail-closed partition scopes, path containment,
+domain-separated dedup keys, public-build gating, and ancestry verification for
+downstream matched-swing store adapters (WP3+).
+"""
 
 from __future__ import annotations
 
@@ -32,7 +37,17 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _NS_FIELDS = ("index_namespace", "credential_scope", "worker_pool", "dedup_namespace")
+_CONTAINERS = (Mapping, list, tuple, set, frozenset)
 ManifestT = TypeVar("ManifestT")
+
+
+def _norm_builtin_key(tenant: str) -> str:
+    return tenant.rstrip(".").casefold()
+
+
+_BUILTIN_NORM_MAP: MappingProxyType[str, str] = MappingProxyType(
+    {_norm_builtin_key(name): name for name in BUILTIN_PARTITION_RIGHTS}
+)
 
 
 class PartitionIsolationError(ValueError):
@@ -75,9 +90,21 @@ def _req_ns(val: Any, field: str) -> str:
 
 
 def _check_builtin(tenant: str, rights: RightsClass) -> None:
-    canon = BUILTIN_PARTITION_RIGHTS.get(tenant)
-    if canon is not None and canon != rights:
-        raise _err(f"Conflicting rights for {tenant!r}", "AMBIGUOUS_SCOPE")
+    canon_name = _BUILTIN_NORM_MAP.get(_norm_builtin_key(tenant))
+    if canon_name is not None:
+        if tenant != canon_name:
+            raise _err(
+                f"Tenant {tenant!r} aliases built-in partition {canon_name!r}",
+                "AMBIGUOUS_SCOPE",
+            )
+        if BUILTIN_PARTITION_RIGHTS[canon_name] != rights:
+            raise _err(f"Conflicting rights for {tenant!r}", "AMBIGUOUS_SCOPE")
+        return
+    if rights != "private_tenant":
+        raise _err(
+            f"Unlisted tenant {tenant!r} cannot claim {rights!r}",
+            "AMBIGUOUS_SCOPE",
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +126,9 @@ class PartitionScope:
             raise _err("store_root must be Path", "INVALID_TYPE")
         if not str(self.store_root).strip() or "\x00" in str(self.store_root):
             raise _err("Invalid store_root", "PATH_TRAVERSAL_DENIED")
+        if self.store_root.is_symlink():
+            raise _err("store_root must not be a symlink", "PATH_TRAVERSAL_DENIED")
+        object.__setattr__(self, "store_root", self.store_root.resolve())
         for f in _NS_FIELDS:
             _req_ns(getattr(self, f), f)
 
@@ -111,20 +141,37 @@ def validate_acyclic_config(config: Any, *, max_depth: int = MAX_DEPTH) -> None:
         raise _err("max_depth < 0", "CONFIG_DEPTH_EXCEEDED")
     stack: list[tuple[Any, int, bool]] = [(config, 0, True)]
     ancestors: set[int] = set()
+    heights: dict[int, int] = {}
     while stack:
         node, depth, entering = stack.pop()
+        nid = id(node)
         if not entering:
-            ancestors.discard(id(node))
+            ancestors.discard(nid)
+            kids = (
+                (*node.keys(), *node.values())
+                if isinstance(node, Mapping)
+                else tuple(node)
+            )
+            heights[nid] = max(
+                (1 + heights[id(c)] for c in kids if isinstance(c, _CONTAINERS)),
+                default=0,
+            )
             continue
         if isinstance(node, float) and not math.isfinite(node):
             raise _err("Non-finite float in config", "INVALID_TYPE")
-        if not isinstance(node, (Mapping, list, tuple, set, frozenset)):
+        if not isinstance(node, _CONTAINERS):
             continue
-        if depth > max_depth or id(node) in ancestors:
+        if depth > max_depth or nid in ancestors:
             raise _err("Cyclic or deep config", "CONFIG_DEPTH_EXCEEDED")
-        ancestors.add(id(node))
+        if nid in heights:
+            if depth + heights[nid] > max_depth:
+                raise _err("Cyclic or deep config", "CONFIG_DEPTH_EXCEEDED")
+            continue
+        ancestors.add(nid)
         stack.append((node, depth, False))
-        kids = node.values() if isinstance(node, Mapping) else node
+        kids = (
+            (*node.keys(), *node.values()) if isinstance(node, Mapping) else tuple(node)
+        )
         stack.extend((c, depth + 1, True) for c in kids)
 
 
@@ -135,7 +182,11 @@ def build_partition_scope(
     rights_class: RightsClass | None = None,
     config: Any = None,
 ) -> PartitionScope:
-    """Build a fail-closed, namespace-disjoint PartitionScope."""
+    """Build a fail-closed, namespace-disjoint PartitionScope.
+
+    Optional ``config`` is pre-flight validated for acyclicity, depth, and
+    finite floats before construction and is not retained on the scope.
+    """
     tenant = _req_match(tenant_id, "tenant_id", _TENANT_RE, "INVALID_TENANT_ID")
     if config is not None:
         validate_acyclic_config(config)
@@ -145,20 +196,33 @@ def build_partition_scope(
     if not base.strip() or "\x00" in base:
         raise _err("Invalid base_root", "PATH_TRAVERSAL_DENIED")
     req = _req_rights(rights_class) if rights_class is not None else None
-    canon = BUILTIN_PARTITION_RIGHTS.get(tenant)
-    if canon is not None:
+    canon_name = _BUILTIN_NORM_MAP.get(_norm_builtin_key(tenant))
+    if canon_name is not None:
+        if tenant != canon_name:
+            raise _err(
+                f"Tenant {tenant!r} aliases built-in partition {canon_name!r}",
+                "AMBIGUOUS_SCOPE",
+            )
+        rc: RightsClass = BUILTIN_PARTITION_RIGHTS[canon_name]
         if req is not None:
             _check_builtin(tenant, req)
-        rc: RightsClass = canon
     elif req == "private_tenant":
         rc = "private_tenant"
-    else:
+    elif req is None:
         raise _err(f"Unknown partition {tenant!r}", "UNKNOWN_PARTITION")
+    else:
+        raise _err(
+            f"Unlisted tenant {tenant!r} cannot claim {req!r}",
+            "AMBIGUOUS_SCOPE",
+        )
     p = f"{rc}:{tenant}"
+    raw_root = Path(base) / rc / tenant
+    if raw_root.is_symlink():
+        raise _err("store_root must not be a symlink", "PATH_TRAVERSAL_DENIED")
     return PartitionScope(
         rc,
         tenant,
-        (Path(base) / rc / tenant).resolve(),
+        raw_root.resolve(),
         f"idx:{p}",
         f"cred:{p}",
         f"pool:{p}",
@@ -182,7 +246,9 @@ def resolve_safe_path(scope: PartitionScope, rel_path: str | Path) -> Path:
         or ".." in re.split(r"[\\/]+", raw)
     ):
         raise _err(f"Unsafe path: {raw!r}", "PATH_TRAVERSAL_DENIED")
-    root = scope.store_root.resolve()
+    root = scope.store_root
+    if root.is_symlink() or root.resolve() != root:
+        raise _err("store_root modified or symlinked", "PATH_TRAVERSAL_DENIED")
     res = (root / raw).resolve()
     if res == root or not res.is_relative_to(root):
         raise _err(f"Path escapes store_root: {raw!r}", "PATH_TRAVERSAL_DENIED")
@@ -201,9 +267,14 @@ def assert_public_build_eligible(scope: PartitionScope) -> None:
     """Permit public builds ONLY for authoritative cc0_public partitions."""
     if not isinstance(scope, PartitionScope):
         raise _err("Expected PartitionScope", "INVALID_TYPE")
-    eff = BUILTIN_PARTITION_RIGHTS.get(scope.tenant_id, scope.rights_class)
-    if scope.rights_class != eff or eff != "cc0_public":
-        logger.warning("Public build denied: %s (%s)", scope.tenant_id, eff)
+    authoritative = BUILTIN_PARTITION_RIGHTS.get(scope.tenant_id)
+    if authoritative != "cc0_public" or scope.rights_class != "cc0_public":
+        logger.warning(
+            "Public build denied: %s (declared=%s, authoritative=%s)",
+            scope.tenant_id,
+            scope.rights_class,
+            authoritative,
+        )
         raise _err(f"Not public-eligible: {scope.tenant_id!r}", "PUBLIC_BUILD_DENIED")
 
 
@@ -211,6 +282,7 @@ def assert_public_build_eligible(scope: PartitionScope) -> None:
 class _Entry(Generic[ManifestT]):
     tenant_id: str
     rights_class: RightsClass
+    rel_path: str
     raw_sha256: str
     dedup_key: str
     sources: tuple[tuple[str, RightsClass], ...]
@@ -223,20 +295,28 @@ class PartitionedSwingStore(Generic[ManifestT]):
     def __init__(self, scopes: Mapping[str, PartitionScope]) -> None:
         if not isinstance(scopes, Mapping) or not scopes:
             raise _err("scopes must be non-empty Mapping", "AMBIGUOUS_SCOPE")
-        seen: dict[str, set[Any]] = {f: set() for f in ("store_root", *_NS_FIELDS)}
+        seen: dict[str, set[Any]] = {f: set() for f in _NS_FIELDS}
+        roots: list[Path] = []
         valid: dict[str, PartitionScope] = {}
         for k, sc in scopes.items():
             t = _req_match(k, "tenant_id", _TENANT_RE, "INVALID_TENANT_ID")
             if not isinstance(sc, PartitionScope) or t != sc.tenant_id:
                 raise _err("Invalid or mismatched scope", "AMBIGUOUS_SCOPE")
             _check_builtin(sc.tenant_id, sc.rights_class)
-            for f, v in [
-                ("store_root", sc.store_root.resolve()),
-                *((n, getattr(sc, n)) for n in _NS_FIELDS),
-            ]:
-                if v in seen[f]:
-                    raise _err(f"Colliding {f}", "AMBIGUOUS_SCOPE")
-                seen[f].add(v)
+            root = sc.store_root
+            if root.is_symlink() or root.resolve() != root:
+                raise _err("store_root modified or symlinked", "PATH_TRAVERSAL_DENIED")
+            for existing_root in roots:
+                if root.is_relative_to(existing_root) or existing_root.is_relative_to(
+                    root
+                ):
+                    raise _err("Overlapping store_root", "AMBIGUOUS_SCOPE")
+            roots.append(root)
+            for n in _NS_FIELDS:
+                v = getattr(sc, n)
+                if v in seen[n]:
+                    raise _err(f"Colliding {n}", "AMBIGUOUS_SCOPE")
+                seen[n].add(v)
             valid[t] = sc
         self._scopes = MappingProxyType(valid)
         self._records: dict[str, dict[str, _Entry[ManifestT]]] = {t: {} for t in valid}
@@ -259,8 +339,11 @@ class PartitionedSwingStore(Generic[ManifestT]):
             or scoped_dedup_key(reg, e.raw_sha256) != key
         ):
             raise _err("Record failed integrity check", "FORGED_RECORD_DENIED")
-        if any(s != (reg.tenant_id, reg.rights_class) for s in e.sources):
-            raise _err("Record has mixed ancestry", "MIXED_ANCESTRY_DENIED")
+        resolve_safe_path(reg, e.rel_path)
+        if not e.sources or any(
+            s != (reg.tenant_id, reg.rights_class) for s in e.sources
+        ):
+            raise _err("Record has missing or mixed ancestry", "MIXED_ANCESTRY_DENIED")
 
     def put_manifest(
         self,
@@ -275,8 +358,11 @@ class PartitionedSwingStore(Generic[ManifestT]):
         reg = self._reg(scope)
         if manifest is None or isinstance(manifest, bool):
             raise _err("manifest must be non-null", "INVALID_TYPE")
-        resolve_safe_path(reg, rel_path)
-        if isinstance(source_partitions, (str, bytes, bool)):
+        resolved = resolve_safe_path(reg, rel_path)
+        norm_rel = resolved.relative_to(reg.store_root).as_posix()
+        if isinstance(source_partitions, (str, bytes, bool)) or not isinstance(
+            source_partitions, Iterable
+        ):
             raise _err("source_partitions invalid", "INVALID_TYPE")
         srcs: list[tuple[str, RightsClass]] = []
         for item in source_partitions:
@@ -289,9 +375,26 @@ class PartitionedSwingStore(Generic[ManifestT]):
             if pair != (reg.tenant_id, reg.rights_class):
                 raise _err(f"Mixed ancestry: {pair!r}", "MIXED_ANCESTRY_DENIED")
             srcs.append(pair)
+        if not srcs:
+            raise _err(
+                "Missing declared source_partitions ancestry",
+                "MIXED_ANCESTRY_DENIED",
+            )
         key = scoped_dedup_key(reg, raw_sha256)
+        existing = self._records[reg.tenant_id].get(key)
+        if existing is not None and existing.rel_path != norm_rel:
+            raise _err(
+                f"Duplicate digest at conflicting path: {norm_rel!r}",
+                "DUPLICATE_DIGEST_CONFLICT",
+            )
         e = _Entry(
-            reg.tenant_id, reg.rights_class, raw_sha256, key, tuple(srcs), manifest
+            reg.tenant_id,
+            reg.rights_class,
+            norm_rel,
+            raw_sha256,
+            key,
+            tuple(srcs),
+            manifest,
         )
         self._records[reg.tenant_id][key] = e
         self._key_owner[key] = reg.tenant_id
