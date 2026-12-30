@@ -66,7 +66,7 @@ class QPStep:
     torque: Array
 
     def validate(self) -> None:
-        """Check joint order, dimensions, finite inputs and ordered limits."""
+        """Check joint order, dimensions, finite inputs, ordered and supported limits."""
         if (
             not isinstance(self.names, tuple)
             or not all(isinstance(n, str) for n in self.names)
@@ -97,6 +97,13 @@ class QPStep:
                 raise ForwardQPContractError("expected aligned finite QP data")
         if any(np.any(b[:, 0] > b[:, 1]) for b in (self.rom, self.torque)):
             raise ForwardQPContractError("reversed hard limits")
+        # The relative post-check tolerance is zero at [0, 0] (#18113).
+        locked = np.flatnonzero((self.rom == 0).all(axis=1))
+        if locked.size:
+            raise ForwardQPContractError(
+                f"unsupported ROM [0, 0] at joint {self.names[int(locked[0])]}, "
+                f"phase {self.phase}"
+            )
 
     def box(self) -> list[tuple[float, float]]:
         """Return signed torque bounds in joint order for the feasibility LP."""
