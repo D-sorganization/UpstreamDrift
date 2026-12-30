@@ -44,11 +44,19 @@ and `run_pipeline` and lists all registered source formats (including `mvnx`,
 `HookExecutionError`. Inspect the API response mapping when changing stage
 failure classification; do not flatten failures into successful empty results.
 
+A completed MuJoCo rollout with finite joint tracking RMSE above the configured
+limit reports `metadata.status = "tracking_limit"`. The orchestrator maps that
+status to `InvalidInputError` and both upload routes return HTTP 400 with the
+measured error, limit and retry guidance in `detail`. A solver runtime exception
+or non-finite tracking RMSE remains an internal fault (HTTP 500). The decision
+uses the solver status and does not depend on message wording.
+
 ## Evidence
 
 - [Request and Response Mapping](../../../src/shared/python/motion_pipeline/api.py)
 - [Stage Orchestration](../../../src/shared/python/motion_pipeline/orchestrator.py)
 - [API Integration Tests](../../../tests/unit/motion_pipeline/orchestrator/test_api.py)
+- [Tracking Limit Upload Tests](../../../tests/unit/motion_pipeline/orchestrator/test_tracking_limit.py)
 - [Runnable Pipeline Guide](../../motion_pipeline/README.md)
 
 ## Rationale
