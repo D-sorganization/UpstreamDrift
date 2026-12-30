@@ -16,7 +16,6 @@ from typing import TypeAlias
 import numpy as np
 
 Arrays: TypeAlias = Mapping[str, np.ndarray]
-#: Field suffix -> label of the total and its two parts.
 CASES = {"": "Total", "_ztcf": "ZTCF", "_zvcf": "ZVCF"}
 #: Field name -> shape; letters are sizes shared by the whole file.
 FIELDS: dict[str, tuple[str | int, ...]] = {

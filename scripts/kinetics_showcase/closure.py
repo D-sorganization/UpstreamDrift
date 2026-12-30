@@ -32,9 +32,11 @@ class ClosureCheck:
 
     @property
     def passes(self) -> bool:
+        """Whether the error is within the limit."""
         return self.percent <= self.limit_percent
 
     def describe(self) -> str:
+        """One line with the verdict, the error and the limit."""
         verdict = "PASS" if self.passes else "FAIL"
         limit = f"limit {self.limit_percent:g}%"
         return f"{verdict} {self.name}: {self.percent:.3g}% of peak ({limit})"
