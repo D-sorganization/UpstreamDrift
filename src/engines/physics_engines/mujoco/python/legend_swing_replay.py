@@ -71,5 +71,7 @@ def replay_legend_swing(
             archive, entry = lsr.LEGEND_MODELS[golfer]
             with zipfile.ZipFile(repo / archive) as z:
                 model_xml = z.read(entry + "model.xml").decode("utf-8")
-            spec = json.loads((repo / lsr.SOURCE_SPEC).read_text("utf-8"))
+                subject = json.loads(z.read(entry + "model.json"))["subject"]
+            source = json.loads((repo / lsr.SOURCE_SPEC).read_text("utf-8"))
+            spec = {**source, "subject": subject}  # the legend's own stature
     return gss_mj.solve_golfer_swing(profile, model_xml=model_xml, spec=spec)

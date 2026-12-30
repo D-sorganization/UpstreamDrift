@@ -76,3 +76,50 @@ def test_solver_produces_distinct_swings_and_invariance(tmp_path: Path) -> None:
     assert gss.detect_roster_clones([r1, r2])["pair_count"] == 1
     inv = solver.verify_appearance_physics_invariance(plain, dressed, r1.qpos[0])
     assert inv["passed"] is True and inv["plain_digest"] == inv["dressed_digest"]
+
+
+def test_replay_scales_by_the_legends_own_stature(tmp_path: Path) -> None:
+    """Every legend was scaled by the capture subject's stature, over 1.78 m."""
+    engine = pytest.importorskip(MJ_REPLAY)
+    source = json.loads((lsr.REPO / lsr.SOURCE_SPEC).read_text(encoding="utf-8"))
+    assert source["subject"]["stature_m"] == lsr.SOURCE_STATURE_M
+    for golfer, (archive, entry) in lsr.LEGEND_MODELS.items():
+        doc = {**_BASE_DOC, "golfer_slug": golfer, "dt_s": 0.02}
+        (tmp_path / f"{golfer}.json").write_text(json.dumps(doc), encoding="utf-8")
+        with zipfile.ZipFile(lsr.REPO / archive) as z:
+            subject = json.loads(z.read(entry + "model.json"))["subject"]
+        replay = engine.replay_legend_swing(golfer, config_dir=tmp_path)
+        wanted = subject["stature_m"] / source["subject"]["stature_m"]
+        assert replay.stature_scale == pytest.approx(wanted)
+
+
+def test_render_receipt_names_the_profile_as_the_swings_source(tmp_path: Path) -> None:
+    """It claimed the measured capture's hash and 2 ms frames for a solved swing."""
+    pytest.importorskip("cv2")
+    pytest.importorskip("mujoco")
+    from scripts import render_necromatcher_matched_swing as render
+
+    (tmp_path / "alpha.json").write_text(json.dumps(_BASE_DOC), encoding="utf-8")
+    profile = gss.load_golfer_swing_profile("alpha", config_dir=tmp_path)
+    replay = SimpleNamespace(keyframes={"top": 100}, dt_s=0.008, trajectory_sha256="ab")
+    record = render.swing_record(profile, replay)
+    assert record["evidence_tier"] == _BASE_DOC["evidence_tier"]
+    assert record["sources"] == _BASE_DOC["sources"]
+    assert record["keyframes_t_s"] == {"top": pytest.approx(0.8)}
+    assert record["trajectory_sha256"] == "ab"
+    assert "not a motion capture of the golfer" in render.DISCLOSURE
+
+
+def test_renderer_refuses_a_golfer_without_a_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pytest.importorskip("cv2")
+    pytest.importorskip("mujoco")
+    from scripts import render_necromatcher_matched_swing as render
+
+    monkeypatch.setattr(gss, "DEFAULT_SWING_CONFIG_DIR", tmp_path)
+    out = tmp_path / "renders"
+    with pytest.raises(SystemExit) as stop:
+        render.main(["--out", str(out), "--golfer", "tiger_woods"])
+    assert stop.value.code == 2 and not out.exists()
+    assert "no fitted swing profile" in capsys.readouterr().err

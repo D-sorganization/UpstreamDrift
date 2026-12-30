@@ -179,6 +179,10 @@ Omitted options preserve legacy captions; enabled manifests authenticate source
 dimensions, rational PTS, qualification and complete semantic/layout records.
 See [Compact Research Captions](../../development/necromatcher-compact-captions.md).
 
+`motion_matching/golfer_swing_schema.py` loads per-golfer swing profiles, resamples
+swings by phase and finds roster clones; `golfer_swing_solver.solve_golfer_swing`
+(MuJoCo) solves a swing from a profile, which is an estimate and not a capture (#16432).
+
 ### Historical Authored Generalized Efforts
 
 workspace.AuthoredEffortProfile and NecromatcherLibrary.load_effort_profile

@@ -1,7 +1,10 @@
-"""Engine-neutral helpers to replay a measured swing on a Necromatcher legend.
+"""Engine-neutral helpers and QC for a swing worn by a Necromatcher legend.
 
-The C3D_TA_Driver capture swing (500 Hz, tests/fixtures/club_face) worn by the
-legend's sized model: the anonymous capture swing, never that golfer's own swing.
+A legend's swing is solved from that golfer's swing profile
+(``golfer_swing_schema``), whose ``evidence_tier`` and ``sources`` say what backs
+it; it is not a motion capture of the golfer. ``SOURCE_SWING`` is the anonymous
+C3D_TA_Driver capture (500 Hz, tests/fixtures/club_face), never a legend's own
+swing, so no golfer without a profile falls back to it.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ KEYFRAMES: Final = ("address", "top", "early_downswing", "impact", "follow_throu
 SOURCE_SPEC: Final = "tests/fixtures/club_face/spec_driver.json"
 SOURCE_SWING: Final = "tests/fixtures/club_face/swing_q_driver.npz"
 SOURCE_DT_S: Final = 0.002
+SOURCE_STATURE_M: Final = 1.71  # subject.stature_m of SOURCE_SPEC
 CLUBHEAD_BODY: Final = (
     "solid_reference:GolfSwing3D_Kinetic/Club/Clubface Vector/Shaft Link 3"
 )
@@ -138,7 +142,7 @@ class UnfittedGolferError(ValueError):
 
 @dataclass(frozen=True)
 class LegendSwingReplay:
-    """A retargeted swing: full qpos series plus per-keyframe measurements."""
+    """A legend's swing: full qpos series plus per-keyframe model readings."""
 
     golfer: str
     model_xml: str
