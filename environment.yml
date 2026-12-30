@@ -54,6 +54,7 @@ dependencies:
       - ruff>=0.15.10
       - mypy>=1.20.1
       - build
+      - hatchling
       - pyarrow>=14.0.0
       - matplotlib>=3.10.8
       - anyio>=4.0.0

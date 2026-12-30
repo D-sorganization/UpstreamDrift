@@ -1,33 +1,60 @@
-"""TDD tests for build_hooks.py and install.sh contracts (issue #2496).
+"""Check source archive contents, CI bundle enforcement and remote installation.
 
-Two bugs:
-1. UIBuildHook.initialize() silently logs a warning when CI=1 and ui/dist is absent.
-   Packaging then produces an artifact with a broken web UI. The correct behavior is
-   to raise an error (or at minimum, fail loudly) when CI is set and ui/dist is absent.
-2. install.sh uses `pipx install .` / `pip3 install .` (installs from current-dir `.`),
-   but when piped via `curl | bash` there is no local checkout. The script must either
-   clone the repo first or install from a remote URL.
+The packaging test builds a wheel outside the checkout to catch omitted files
+(#17965). The install checks cover missing UI bundles and remote bootstraps
+that run without a local checkout (#2496).
 """
 
 from __future__ import annotations
 
+import shutil
+import tarfile
+import tomllib
 from pathlib import Path
+from zipfile import ZipFile
 
-try:
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - Python < 3.11
-    import tomli as tomllib
+import pytest
+from build import ProjectBuilder
+
+pytestmark = pytest.mark.unit
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_wheel_inputs_survive_sdist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wheel builder must find the same forced files outside the checkout."""
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    forced = config["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+    for schema in ("swing-report-manifest-v1.json", "swing-report-v1.json"):
+        assert forced[f"schemas/{schema}"] == f"schemas/{schema}"
+
+    # Use the real build tables in a small project. The custom hook assembles
+    # unrelated UI and vendor trees that are not part of this fixture.
+    monkeypatch.setenv("HATCH_BUILD_NO_HOOKS", "true")
+    source = tmp_path / "source"
+    for name in ("pyproject.toml", "README.md", "src/__init__.py", *forced):
+        destination = source / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, destination)
+
+    dist = tmp_path / "dist"
+    archive = ProjectBuilder(source).build("sdist", dist)
+    unpacked = tmp_path / "unpacked"
+    with tarfile.open(archive) as sdist:
+        sdist.extractall(unpacked, filter="data")
+    (project,) = unpacked.iterdir()
+    wheel = ProjectBuilder(project).build("wheel", dist)
+    with ZipFile(wheel) as package:
+        for name, target in forced.items():
+            assert package.read(target) == (ROOT / name).read_bytes()
 
 
 class TestUIBuildHookMissingDist:
-    """UIBuildHook.initialize() must fail loudly when CI is set and ui/dist is absent.
-
-    hatchling may not be installed in the local dev environment, so these tests
-    use source-level inspection rather than instantiating the class.
-    """
+    """UIBuildHook.initialize() must fail loudly when CI is set and ui/dist is absent."""
 
     def _get_initialize_source(self) -> str:
-        return Path("build_hooks.py").read_text()
+        return (ROOT / "build_hooks.py").read_text()
 
     def test_ci_block_raises_when_dist_missing(self) -> None:
         """The CI block in initialize() must raise when dist_dir is absent, not silently return."""
@@ -40,7 +67,7 @@ class TestUIBuildHookMissingDist:
 
     def test_hatch_sdist_preserves_built_ui_artifacts(self) -> None:
         """The sdist-to-wheel path must carry the prebuilt UI bundle forward."""
-        pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+        pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         hatch_build = pyproject["tool"]["hatch"]["build"]
 
         assert "ui/dist/**/*" in hatch_build.get("include", [])
@@ -51,7 +78,7 @@ class TestInstallShNotLocalInstall:
     """install.sh must not run `pipx install .` or `pip3 install .` as a remote-install script."""
 
     def _install_sh_source(self) -> str:
-        return Path("install.sh").read_text(encoding="utf-8")
+        return (ROOT / "install.sh").read_text(encoding="utf-8")
 
     def test_install_sh_does_not_install_from_dot(self) -> None:
         """install.sh must not use `install .` (current-directory install fails without a checkout)."""

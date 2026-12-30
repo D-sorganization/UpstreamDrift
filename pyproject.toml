@@ -279,6 +279,7 @@ dev = [
     "ruff>=0.15.10",
     "mypy>=1.20.1",
     "build",
+    "hatchling",  # Exercise sdist-to-wheel builds offline in packaging tests.
     # Required for tests that import common_utils and model_explorer
     "pandas>=2.0.0",
     # Required for Parquet IO tests (compact_swing_dataset compactor/loader suites)
@@ -470,6 +471,9 @@ include = [
     "launch_golf_suite.py",
     "launch_upstream_drift.py",
     "build_hooks.py",
+    # The wheel force-includes these files from the extracted source archive.
+    "schemas/swing-report-manifest-v1.json",
+    "schemas/swing-report-v1.json",
     "scripts/__init__.py",
     "scripts/packaging/pinned_tools_provenance.py",
 ]

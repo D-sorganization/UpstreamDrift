@@ -97,6 +97,8 @@ h11==0.16.0
     #   uvicorn
 h5py==3.16.0
     # via upstream-drift (pyproject.toml)
+hatchling==1.33.0
+    # via upstream-drift (pyproject.toml)
 highspy==1.15.1
     # via upstream-drift (pyproject.toml)
 httpcore==1.0.9
@@ -191,6 +193,7 @@ packaging==26.0
     # via
     #   bokeh
     #   build
+    #   hatchling
     #   limits
     #   matplotlib
     #   pytest
@@ -199,7 +202,9 @@ pandas==3.0.2
     #   bokeh
     #   upstream-drift (pyproject.toml)
 pathspec==1.0.4
-    # via mypy
+    # via
+    #   hatchling
+    #   mypy
 pillow==13.0.0
     # via
     #   bokeh
@@ -210,6 +215,7 @@ platformdirs==4.3.8
     # via upstream-drift (pyproject.toml)
 pluggy==1.6.0
     # via
+    #   hatchling
     #   pytest
     #   pytest-cov
     #   pytest-qt
@@ -329,10 +335,14 @@ structlog==25.5.0
     # via upstream-drift (pyproject.toml)
 sympy==1.14.0
     # via upstream-drift (pyproject.toml)
+tomlkit==0.15.3
+    # via hatchling
 tornado==6.6.1
     # via
     #   bokeh
     #   upstream-drift (pyproject.toml)
+trove-classifiers==2026.9.21.13
+    # via hatchling
 types-pyyaml==6.0.12.20260408
     # via upstream-drift (pyproject.toml)
 typing-extensions==4.15.0
