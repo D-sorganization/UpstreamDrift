@@ -504,6 +504,7 @@ forward-dynamics matching. Design reference:
     two buttons on the shirt's front from `PlacketSettings`, as thin closed
     solids carrying the shirt's weights (#17211); geometry only until the
     export draws it.
+  - `body_skin_crest` — `shirt_crest` binds the shield and mark to the left chest (#17211).
   - `body_skin_pose` — shoulder and neck weight smoothing, `pose_skin`.
   - `body_skin_export` — body roles, bind pose and bones per layer.
   - `body_skin_mesh` — normals, areas, relaxation, level-set cut, and the
