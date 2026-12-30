@@ -234,7 +234,8 @@ class TestMatchedSwingBrowserWidget:
 
         movie.stop()
         movie.finished.emit()
-        widget._load_gif_artifact(widget._all_rows[0])
+        assert widget._selected_row is not None
+        widget._load_gif_artifact(widget._selected_row)
         replacement = widget.movie
         assert replacement is not None and replacement is not movie
         movie.error.emit(QtGui.QImageReader.ImageReaderError.InvalidDataError)
