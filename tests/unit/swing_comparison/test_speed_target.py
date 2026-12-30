@@ -1,13 +1,16 @@
 """Synthetic replay contracts for #17875, independent of a physics engine."""
 
-from collections.abc import Callable
 import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from src.shared.python.swing_comparison.variation import SwingVariationBundle
+from src.shared.python.swing_comparison.speed_target import target_speed
+from src.shared.python.swing_comparison.variation import (
+    SwingVariationBundle,
+    ValidityStatus,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -23,14 +26,6 @@ def solved() -> SwingVariationBundle:
     return SwingVariationBundle.model_validate_json(json.dumps(data))
 
 
-def _target(
-    replay: Callable[[float, float], SwingVariationBundle], **kwargs: Any
-) -> Any:
-    from src.shared.python.swing_comparison.speed_target import target_speed
-
-    return target_speed(replay, **kwargs)
-
-
 def test_nonlinear_response_and_verified_fine_result(
     solved: SwingVariationBundle,
 ) -> None:
@@ -42,7 +37,7 @@ def test_nonlinear_response_and_verified_fine_result(
             update={"achieved_chs_mph": 75 + 32 * alpha**2 + 40 * dt}
         )
 
-    result = _target(replay, bracket=(0.8, 1.6), timestep_s=0.002)
+    result = target_speed(replay, bracket=(0.8, 1.6), timestep_s=0.002)
     assert result.tempo_scale == pytest.approx(((125 - 75 - 0.08) / 32) ** 0.5)
     assert result.coarse_chs_mph == pytest.approx(125.0)
     assert result.bundle.achieved_chs_mph == pytest.approx(124.96)
@@ -61,7 +56,9 @@ def test_descending_response_including_endpoints(
     def replay(alpha: float, dt: float) -> SwingVariationBundle:
         return solved.model_copy(update={"achieved_chs_mph": 200 - 50 * alpha})
 
-    result = _target(replay, bracket=(1, 2), timestep_s=0.001, target_chs_mph=target)
+    result = target_speed(
+        replay, bracket=(1, 2), timestep_s=0.001, target_chs_mph=target
+    )
     assert result.tempo_scale == pytest.approx((200 - target) / 50)
     assert result.bundle.achieved_chs_mph == pytest.approx(target)
 
@@ -87,12 +84,12 @@ def test_bad_search_inputs_never_launch_replay(options: dict[str, Any]) -> None:
         pytest.fail("Invalid search launched the replay")
 
     with pytest.raises(ValueError):
-        _target(unexpected, **{"bracket": (1, 2), "timestep_s": 0.002, **options})
+        target_speed(unexpected, **{"bracket": (1, 2), "timestep_s": 0.002, **options})
 
 
 def test_no_extrapolation_even_when_close(solved: SwingVariationBundle) -> None:
     with pytest.raises(ValueError, match="bracket"):
-        _target(
+        target_speed(
             lambda a, dt: solved,
             bracket=(1, 2),
             timestep_s=0.002,
@@ -107,7 +104,7 @@ def test_jump_across_target_is_not_a_root(solved: SwingVariationBundle) -> None:
         )
 
     with pytest.raises(ValueError, match="speed"):
-        _target(jump, bracket=(1, 2), timestep_s=0.002)
+        target_speed(jump, bracket=(1, 2), timestep_s=0.002)
 
 
 @pytest.mark.parametrize("at_refinement", [True, False])
@@ -124,7 +121,7 @@ def test_jump_across_target_is_not_a_root(solved: SwingVariationBundle) -> None:
         {"impact_index": None},
         {"samples": ()},
         {
-            "validity": "solver_failed",
+            "validity": ValidityStatus.SOLVER_FAILED,
             "failure_reason": "missed impact",
             "samples": (),
             "top_index": None,
@@ -143,7 +140,7 @@ def test_unusable_replays_abort_the_search(
         return bundle
 
     with pytest.raises(ValueError):
-        _target(replay, bracket=(1, 2), timestep_s=0.002)
+        target_speed(replay, bracket=(1, 2), timestep_s=0.002)
 
 
 def test_timestep_drift_rejects_an_apparent_root(solved: SwingVariationBundle) -> None:
@@ -151,4 +148,37 @@ def test_timestep_drift_rejects_an_apparent_root(solved: SwingVariationBundle) -
         return solved.model_copy(update={"achieved_chs_mph": 100 * alpha + 200 * dt})
 
     with pytest.raises(ValueError, match="refin"):
-        _target(replay, bracket=(1, 2), timestep_s=0.002)
+        target_speed(replay, bracket=(1, 2), timestep_s=0.002)
+
+
+def test_failed_impact_aborts_without_probing_another_tempo(
+    solved: SwingVariationBundle,
+) -> None:
+    trials = []
+
+    def miss(alpha: float, dt: float) -> SwingVariationBundle:
+        trials.append(alpha)
+        return solved.model_copy(
+            update={
+                "validity": ValidityStatus.SOLVER_FAILED,
+                "failure_reason": "missed impact",
+                "samples": (),
+                "top_index": None,
+                "impact_index": None,
+                "achieved_chs_mph": None,
+            }
+        )
+
+    with pytest.raises(ValueError, match="missed impact"):
+        target_speed(miss, bracket=(1, 2), timestep_s=0.002)
+    assert trials == [1.0]
+
+
+def test_measured_capture_is_never_a_replay(solved: SwingVariationBundle) -> None:
+    def measured(alpha: float, dt: float) -> SwingVariationBundle:
+        return solved.model_copy(
+            update={"source": "measured", "achieved_chs_mph": 100 * alpha}
+        )
+
+    with pytest.raises(ValueError, match="replay"):
+        target_speed(measured, bracket=(1, 2), timestep_s=0.002)
