@@ -44,3 +44,8 @@ test('constant decimal measurements never imply an association, and small units 
   assert.ok(Math.abs(r - Math.sqrt(48 / 49)) < 1e-12);
   assert.equal(rho, 1);
 });
+
+test('unrecognized private fields cannot hitch a ride on a combined export', () => {
+  const capture = { ...row(1, 2), notes: 'not part of a capture summary' };
+  assert.throws(() => readCohort(JSON.stringify({ version: 1, captures: [capture] })));
+});

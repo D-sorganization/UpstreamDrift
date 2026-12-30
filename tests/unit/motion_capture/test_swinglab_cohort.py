@@ -33,3 +33,15 @@ def test_cohort_batch_uses_si_units_and_never_differences_across_gaps(
     index.write_text(header + "one.rw3,A,Pro,Iron,inf\n")
     with pytest.raises(ValueError):
         build_cohort(index)
+
+
+def test_cohort_rejects_index_without_two_usable_metrics(tmp_path: Path) -> None:
+    from src.motion_capture.swinglab_cohort import build_cohort
+
+    (tmp_path / "gap.c3d").write_bytes(
+        _make_c3d(np.zeros((2, 1, 3)), ("Club",), occ=(0, 0))
+    )
+    index = tmp_path / "index.csv"
+    index.write_text("file,player,group,club\ngap.c3d,A,Pro,Iron\n")
+    with pytest.raises(ValueError, match="two metrics"):
+        build_cohort(index)
