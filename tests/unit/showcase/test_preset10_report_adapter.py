@@ -4,6 +4,7 @@ import ast
 import hashlib
 import inspect
 import json
+import math
 import struct
 import zlib
 from pathlib import Path
@@ -21,14 +22,20 @@ def digest(data: bytes) -> str:
 
 
 def make_png(width: int = 3840, height: int = 2160) -> bytes:
-    """Create a minimal valid PNG header+IEND byte payload with exact dimensions."""
-    ihdr_data = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    """Create a complete 1-bit grayscale PNG with unfiltered scanlines."""
+    ihdr_data = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0)
 
     def chunk(tag: bytes, payload: bytes) -> bytes:
         crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
         return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
 
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr_data) + chunk(b"IEND", b"")
+    pixels = bytes(height * (1 + (width + 7) // 8))
+    return (
+        a.PNG_SIGNATURE
+        + chunk(b"IHDR", ihdr_data)
+        + chunk(b"IDAT", zlib.compress(pixels))
+        + chunk(b"IEND", b"")
+    )
 
 
 @pytest.fixture
@@ -59,13 +66,18 @@ def entry(tmp_path: Path) -> dict[str, Any]:
 
 
 def load(
-    root: Path, k: list[Any], tr: tuple[Any, ...] = (), expected: str | None = None
+    root: Path,
+    k: list[Any],
+    tr: tuple[Any, ...] = (),
+    expected: str | None = None,
+    **options: Any,
 ) -> a.Preset10ReportSection:
     doc = {
         "schema_version": "1.0",
         "preset_id": a.PRESET_ID,
         "keypoint_stills": k,
         "transition_stills": tr,
+        **options,
     }
     mid = digest(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode())
     path = root / "manifest.json"
@@ -335,3 +347,91 @@ def test_consumes_preset10_writer_schema_manifest(
     assert len(section.transition_stills) == 1
     assert kp_entry["still_id"] in section.html_fragment
     assert tr_entry["still_id"] in section.html_fragment
+
+
+def test_writer_round_trip(tmp_path: Path, entry: dict[str, Any]) -> None:
+    writer = pytest.importorskip(
+        "src.shared.python.showcase.preset10_ztcf_zvcf",
+        reason="Preset 10 manifest writer lands in #18049",
+        exc_type=ModuleNotFoundError,
+    )
+    spec = writer.build_preset10_spec()
+    selection = writer.select_render_frames(
+        "tour_average",
+        {"impact": 48},
+        [{"label": "release", "frame_idx": 42}],
+        total_frames=60,
+    )
+    plan = writer.build_output_manifest(spec, selection, tmp_path)
+    (tmp_path / "stills").mkdir()
+    metadata = {}
+    for path, time in zip(
+        (*plan.keypoint_stills, *plan.transition_stills), (0.8, 0.7), strict=True
+    ):
+        (tmp_path / path).write_bytes(make_png())
+        metadata[path] = dict(
+            entry["metadata"],
+            rendered_sample_time_s=time,
+            interpolated_event_time_s=time,
+        )
+    package = writer.build_report_package_manifest(
+        spec,
+        selection,
+        tmp_path,
+        metadata,
+        extra_config={"motion_blur": True},
+    )
+    section = a.load_preset10_report_section(
+        package.manifest_path, tmp_path, expected_manifest_id=package.manifest_id
+    )
+    assert section.keypoint_stills[0].rel_path == plan.keypoint_stills[0]
+    assert section.transition_stills[0].rel_path == plan.transition_stills[0]
+
+
+def test_flags_confined_to_extra_config(tmp_path: Path, entry: dict[str, Any]) -> None:
+    flags = {"render": {"motion_blur": True, "layers": [False]}}
+    section = load(tmp_path, [entry], extra_config=flags)
+    flags["render"]["motion_blur"] = False
+    with pytest.raises(a.Preset10ReportAdapterError, match="MANIFEST_ID_MISMATCH"):
+        load(tmp_path, [entry], extra_config=flags, expected=section.manifest_id)
+    with pytest.raises(a.Preset10ReportAdapterError, match="BOOL_NOT_ALLOWED"):
+        load(tmp_path, [entry], extra_config=flags, keypoint_frames=[["impact", True]])
+    with pytest.raises(a.Preset10ReportAdapterError, match="MANIFEST_DEPTH_OR_CYCLE"):
+        load(tmp_path, [entry], extra_config=json.loads("[" * 17 + "true" + "]" * 17))
+
+
+@pytest.mark.parametrize("fault", ["header", "no_data", "crc", "cut", "trailing"])
+def test_rejects_damaged_png_with_matching_digest(
+    tmp_path: Path, entry: dict[str, Any], fault: str
+) -> None:
+    png = make_png()
+    damaged = {
+        "header": png[:24],
+        "no_data": png[:33] + png[-12:],
+        "crc": png[:-13] + bytes([png[-13] ^ 1]) + png[-12:],
+        "cut": png[:-1],
+        "trailing": png + b"x",
+    }[fault]
+    (tmp_path / "a.png").write_bytes(damaged)
+    with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_PNG_IMAGE"):
+        load(tmp_path, [dict(entry, sha256=digest(damaged))])
+
+
+@pytest.mark.parametrize(("fps", "limit"), [(30, 0.05), (60, 0.05), (120, 0.025)])
+def test_timing_boundary(
+    tmp_path: Path, entry: dict[str, Any], fps: int, limit: float
+) -> None:
+    meta = entry["metadata"]
+    meta.update(rendered_sample_time_s=0.0, interpolated_event_time_s=limit)
+    load(tmp_path, [entry], fps=fps)
+    meta["interpolated_event_time_s"] = math.nextafter(limit, math.inf)
+    with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_TIMING"):
+        load(tmp_path, [entry], fps=fps)
+
+
+@pytest.mark.parametrize("fps", [0, -1, 60.5, "60", None, True])
+def test_invalid_fps(tmp_path: Path, entry: dict[str, Any], fps: object) -> None:
+    with pytest.raises(
+        a.Preset10ReportAdapterError, match="INVALID_FPS|BOOL_NOT_ALLOWED"
+    ):
+        load(tmp_path, [entry], fps=fps)
