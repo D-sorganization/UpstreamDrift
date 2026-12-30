@@ -11,7 +11,7 @@ from src.shared.python.loop_nullspace.qp_core import QPConstraints, solve_qp
 from src.shared.python.loop_nullspace.solvers import SolveStatus
 
 Array = NDArray[np.float64]
-_PRIMAL_TOL = 1e-8
+_PRIMAL_RTOL = 1e-8
 _MAX_CONDITION = 1e12
 
 
@@ -109,12 +109,19 @@ class QPStep:
         )
 
     def check(self, values: Array, limits: Array) -> None:
-        """Reject invalid samples or excursions beyond the roundoff tolerance."""
-        if values.shape != self.drift.shape or not np.isfinite(values).all():
+        """Reject invalid samples or excursions beyond the relative tolerance."""
+        _numeric(values)
+        _numeric(limits)
+        if (
+            values.shape != self.drift.shape
+            or limits.shape != (len(self.names), 2)
+            or not np.isfinite(values).all()
+            or not np.isfinite(limits).all()
+        ):
             raise ForwardQPContractError("missing or nonfinite rollout data")
+        tol = _PRIMAL_RTOL * np.max(np.abs(limits), axis=1)
         bad = np.flatnonzero(
-            (values < limits[:, 0] - _PRIMAL_TOL)
-            | (values > limits[:, 1] + _PRIMAL_TOL)
+            (values < limits[:, 0] - tol) | (values > limits[:, 1] + tol)
         )
         if bad.size:
             raise self.infeasible(int(bad[0]))

@@ -188,6 +188,17 @@ def test_conditioning(kw):
         run(replace(step(), **kw))
 
 
+def test_primal_tolerance_scales_with_limit_magnitude():
+    problem = step()
+    large = np.array([[0.0, 1e6], [-4.0, 4.0]])
+    problem.check(np.array([1e6 + 0.005, 0.0]), large)
+    with pytest.raises(ValueError, match="infeasible at joint wrist"):
+        problem.check(np.array([1e6 + 0.02, 0.0]), large)
+    small = np.array([[0.0, 1e-4], [-4.0, 4.0]])
+    with pytest.raises(ValueError, match="infeasible at joint wrist"):
+        problem.check(np.array([1e-4 + 1e-8, 0.0]), small)
+
+
 def test_preload_and_active_rom():
     problem = replace(
         step(),

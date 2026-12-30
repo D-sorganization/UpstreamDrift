@@ -32,5 +32,6 @@ to dt², scale the rate weight by (new dt / old dt)⁶ to preserve the relative
 tracking cost. Soft tracking does not enforce wrench conservation.
 Reject condition numbers above 10¹² or a scaled penalty below float64 epsilon.
 Clarabel needs no user-supplied starting point. HiGHS dual simplex diagnoses
-failed solves. The post-check allows 10⁻⁸ rad or N m absolute residual for
-roundoff, including measured states. The optimizer bounds are unchanged.
+failed solves. The post-check allows a 10⁻⁸ relative residual for roundoff,
+scaled per joint by the largest absolute limit (rad or N m), including
+measured states. The optimizer bounds are unchanged.
