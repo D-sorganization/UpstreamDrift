@@ -1,8 +1,13 @@
 <p align="center">
-  <img src="assets/branding/logo.png" alt="UpstreamDrift" width="180"/>
+  <img src="assets/branding/logo.png" alt="UpstreamDrift golfer silhouette" width="120"/>
 </p>
 
 <h1 align="center">UpstreamDrift</h1>
+
+<p align="center">
+  <strong>UpstreamDrift is in active Alpha development.</strong><br/>
+  Features and APIs may change between releases.
+</p>
 
 <p align="center">
   Biomechanical golf swing analysis across multiple physics engines,
