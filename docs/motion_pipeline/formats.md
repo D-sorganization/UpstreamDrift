@@ -2,6 +2,15 @@
 
 > Hand-maintained format support matrix for motion capture sources and source-specific quirks.
 
+## Converting Motion Captures
+
+Run `mocap-convert trial.rw3 trial.c3d --dry-run` to preview losses.
+Python `convert` raises `ConversionBlocked` for missing capabilities or consent.
+Review losses before passing `--allow-lossy`. For folders use
+`ud mocap convert captures exports --to trc` with a separate output directory.
+Each receipt tracks raw input SHA-256 and chain origin. JSON reports use exit
+0 for success, 1 for failures, 2 for blocks alone and 64 for usage errors.
+
 ## Format Support Matrix
 
 | Format              | Extension              | Adapter                            | 3D Support                  | Confidence | Temporal | Notes                                                                     |
