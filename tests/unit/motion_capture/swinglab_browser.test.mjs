@@ -51,6 +51,7 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
     const problems = [];
     page.on('pageerror', (error) => problems.push(String(error)));
     await page.goto(pathToFileURL(html).href);
+    await page.locator('#metrics summary').click();
     const shots = {};
     for (const mode of ['studio-dark', 'studio-light', 'parkland']) {
       await page.locator('#backdrop').selectOption(mode);
@@ -59,6 +60,13 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
       assert.equal(await page.evaluate(() => localStorage.getItem('swinglab.backdrop.v1')), mode);
       shots[mode] = await page.locator('#scene').screenshot();
       assert.ok(shots[mode].length > 1000, `${mode} renders a non-blank scene`);
+      const labels = await page.locator('#measurements strong, #measurements small').evaluateAll(nodes =>
+        nodes.map(node => [node.textContent, getComputedStyle(node).color, getComputedStyle(node.closest('details')).backgroundColor]));
+      assert.equal(labels.length, 14);
+      for (const [label, color, panel] of labels) {
+        const ratio = contrastRatio(color, panel, panel);
+        assert.ok(ratio >= 4.5, `${mode} ${label} contrast ${ratio.toFixed(2)}:1`);
+      }
       const swatches = await page.locator('.swatch:visible').evaluateAll((all) => all.map((swatch) => swatch.style.background));
       assert.deepEqual(swatches, mode === 'studio-dark' ? ['rgb(128, 255, 128)', 'rgb(188, 217, 245)', 'rgb(210, 77, 255)'] : ['rgb(51, 0, 255)', 'rgb(204, 17, 0)', 'rgb(136, 51, 204)'], `${mode} trace colors`);
       if (mode === 'studio-light') {
@@ -185,6 +193,7 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     page.on('request', (request) => request.url() !== pathToFileURL(html).href && problems.push(request.url()));
     await page.goto(pathToFileURL(html).href);
     const frame = page.locator('#frame'), status = page.locator('#status');
+    assert.equal(await page.locator('#metrics [data-tag=PRIOR_DRIVEN]').count(), 3);
 
     assert.equal(await page.locator('#rail').getAttribute('aria-label'), 'Frame status: 2 interpolated gaps, 1 dropout');
     for (const start of ['60', '126', '150', '60']) {
@@ -247,6 +256,12 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     const bar = await page.locator('#bar').boundingBox();
     assert.ok(scene.y + scene.height <= bar.y + 1, 'the playback bar must not cover the swing either');
     assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
+    const opened = () => page.locator('#views details[open]').evaluateAll((panels) => panels.map(({ id }) => id));
+    await page.locator('#metrics summary').click();
+    await page.waitForFunction(() => !document.getElementById('delivery').open, null, { timeout: 2000 });
+    await page.locator('#delivery summary').click();
+    await page.waitForFunction(() => !document.getElementById('metrics').open, null, { timeout: 2000 });
+    assert.deepEqual(await opened(), ['delivery'], 'a phone has room for one panel');
     await page.locator('#delivery summary').click();
     await page.waitForFunction(() => document.getElementById('stage').clientHeight === 844, null, { timeout: 2000 });
     await page.locator('#delivery summary').click();
@@ -260,6 +275,8 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     assert.equal(await page.locator('#target').inputValue(), '');
     assert.match(await status.textContent(), /^<b>A<\/b> · frame 0 · no clock/);
     assert.equal(await page.locator('b, img').count(), 0);
+    assert.equal(await page.locator('#metrics [data-tag=UNOBSERVABLE]').count(), 7);
+    assert.doesNotMatch(await page.locator('#metrics').textContent(), /PRIOR_DRIVEN|CONSTRAINED|°/);
 
     await page.locator('#file').setInputFiles({ name: 'bad.rw3', mimeType: 'text/plain', buffer: Buffer.from('nothing') });
     await page.waitForFunction(() => document.getElementById('error').textContent.startsWith('Cannot open'));
