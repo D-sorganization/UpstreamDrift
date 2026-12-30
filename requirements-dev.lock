@@ -217,7 +217,7 @@ psutil==7.2.2
     # via imageio
 py-cpuinfo==9.0.0
     # via pytest-benchmark
-pyarrow==24.0.0
+pyarrow==26.0.1
     # via upstream-drift (pyproject.toml)
 pycparser==3.0
     # via cffi
