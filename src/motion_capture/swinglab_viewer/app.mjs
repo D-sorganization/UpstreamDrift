@@ -245,7 +245,7 @@ function load(parsed, source) {
   // The floor sits under the body; a swung club may pass below its lowest sensor.
   const floor = measuredBox(tracks.filter(({ item }) => item !== 'Club')).min.z;
   grid.rotation.x = Math.PI / 2; grid.position.copy(orbit.target).setZ(Number.isFinite(floor) ? floor : 0);
-  coach.reset(swing, grid.position.z);
+  coach.reset(swing, grid.position.z, parsed.captureId);
   floorGrid = grid; scene.add(grid);
   backdropGroup.position.copy(orbit.target).setZ(Number.isFinite(floor) ? floor : 0);
   applyBackdrop(backdropMode);
@@ -261,13 +261,20 @@ function demoCapture() {
   for (const [item, start, end] of [['Club', 126, 129], ['Club', 150, 162], ['LHand', 60, 62]]) {
     for (const axis of ['X', 'Y', 'Z']) for (let f = start; f <= end; f++) parsed.rows[f][parsed.itemMap[item][axis]] = Number.NaN;
   }
+  parsed.captureId = 'swinglab-demo-v1';
   return parsed;
 }
 async function openFile(file) {
   if (!file) return;
   const request = ++generation;
   try {
-    const parsed = parseRW3(await file.text(), file.name);
+    const bytes = await file.arrayBuffer();
+    if (request !== generation) return;
+    const parsed = parseRW3(new TextDecoder().decode(bytes), file.name);
+    if (globalThis.crypto?.subtle) {
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      parsed.captureId = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    }
     if (request === generation) load(parsed, 'Local file');
   } catch (error) { if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`; }
 }

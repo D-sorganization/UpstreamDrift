@@ -4,8 +4,8 @@ export function createCoach(three, scene, seekFrame, redraw) {
   const el = id => document.getElementById(id);
   const layer = coachingLayer(three, scene), list = el('coachList'), error = el('coachError');
   const kind = el('coachKind'), text = el('coachText'), start = el('coachStart'), end = el('coachEnd');
-  let capture, ground, entries = [], request = 0;
-  const bundle = rows => JSON.stringify({ version: 1, frames: capture.last + 1, entries: rows });
+  let capture, captureId, ground, entries = [], request = 0;
+  const bundle = rows => JSON.stringify({ version: 1, captureId, frames: capture.last + 1, entries: rows });
   const cues = new Map();
   function show(frame) {
     layer.show(frame);
@@ -95,7 +95,8 @@ export function createCoach(three, scene, seekFrame, redraw) {
         landmark: el('coachLandmark').value, persistent: el('coachLock').checked, visible: true };
       if (!entry.text.trim() && !at) throw new Error('Enter a note first.');
       if (entries.length >= 100) throw new Error('Session full. Save or delete entries before adding more.');
-      parseCoaching(bundle([...entries, entry]), capture.last + 1);
+      if (!captureId) throw new Error('Coaching needs a browser with Web Crypto. Open the offline file directly.');
+      parseCoaching(bundle([...entries, entry]), capture.last + 1, captureId);
       append(entry);
       text.value = error.textContent = '';
       refresh();
@@ -103,6 +104,7 @@ export function createCoach(three, scene, seekFrame, redraw) {
   };
   el('clearCoach').onclick = () => { clear(); refresh(); };
   el('saveCoach').onclick = () => {
+    if (!captureId) { error.textContent = 'Cannot identify this capture. Open the offline file directly.'; return; }
     const invalid = list.querySelector(':invalid');
     if (invalid) { error.textContent = 'Enter text for every note or delete empty notes.'; return; }
     error.textContent = '';
@@ -119,16 +121,17 @@ export function createCoach(three, scene, seekFrame, redraw) {
     e.target.value = '';
     try {
       if (file.size > 4 * 1024 * 1024) throw new Error();
-      const doc = parseCoaching(await file.text(), capture.last + 1);
+      const doc = parseCoaching(await file.text(), capture.last + 1, captureId);
       if (request !== ticket) return;
       clear();
       doc.entries.forEach(append);
       refresh();
-    } catch { if (request === ticket) error.textContent = 'Cannot load session. Check the file and frame count.'; }
+    } catch { if (request === ticket) error.textContent = 'Cannot load session. Reopen the original capture and check the JSON file.'; }
   };
-  function reset(next, floor) {
+  function reset(next, floor, id) {
     clear();
     capture = next;
+    captureId = id;
     ground = floor;
     text.value = el('coachLandmark').value = '';
     for (const select of [start, end]) select.replaceChildren(...next.tracks.map(t => new Option(t.item)));

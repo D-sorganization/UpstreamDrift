@@ -2,12 +2,13 @@
 const coachingVector = v => Array.isArray(v) && v.length === 3 && v.every(x => Number.isFinite(x) && Math.abs(x) <= 10000);
 const coachingLimit = 1024 * 1024;
 
-export function parseCoaching(text, frames) {
+export function parseCoaching(text, frames, captureId) {
   const invalid = () => { throw new Error('Invalid coaching session. Check the frame count, coordinates and directions.'); };
   if (typeof text !== 'string' || text.length > coachingLimit) invalid();
   const doc = JSON.parse(text);
   if (doc?.version !== 1 || !Number.isSafeInteger(frames) || frames < 1 || doc.frames !== frames ||
-      !Array.isArray(doc.entries) || doc.entries.length > 100 || Object.keys(doc).length !== 3) invalid();
+      !captureId || doc.captureId !== captureId ||
+      !Array.isArray(doc.entries) || doc.entries.length > 100 || Object.keys(doc).length !== 4) invalid();
   for (const entry of doc.entries) {
     const { kind, at, vector, color, frame, persistent, visible, landmark, text } = entry;
     if (!['pin', 'plane', 'line', 'note'].includes(kind) || Object.keys(entry).length !== 9 ||

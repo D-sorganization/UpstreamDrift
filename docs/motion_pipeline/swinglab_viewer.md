@@ -136,9 +136,11 @@ note. Hide, recolor or delete individual guides as needed.
 
 Use **Save JSON** before clearing the list, replacing the capture or closing
 the page. **Load JSON** replaces the current list with up to 100 entries.
-Reopen the same capture first. The viewer checks frame count only, so two
-different swings of the same length can accept each other's notes. The JSON
-contains text and guide coordinates. Keep it with your private capture.
+Reopen the original capture first. The viewer checks its frame count and
+file contents using a SHA-256 digest computed locally with Web Crypto.
+Renaming the file is fine. Editing it or changing line endings prevents a
+match. The synthetic demo has its own identifier. The JSON contains the
+identifier, text and guide coordinates. Keep it with your private capture.
 
 ### Preparing C3D Captures
 
