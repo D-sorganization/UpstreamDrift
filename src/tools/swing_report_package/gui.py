@@ -23,6 +23,7 @@ from src.tools.swing_report_package.runner import load_runner_settings
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _ROLE = Qt.ItemDataRole.UserRole
+_ON, _OFF = Qt.CheckState.Checked, Qt.CheckState.Unchecked
 
 
 class SwingReportWindow(Qw.QMainWindow):
@@ -44,9 +45,9 @@ class SwingReportWindow(Qw.QMainWindow):
         self.package.addItems(gui_model.package_names(self.catalog))
         self.items = Qw.QListWidget()
         self.items.setMinimumHeight(win["items_min_height"])
-        for name, kind, title in gui_model.item_rows(self.catalog):
-            item = Qw.QListWidgetItem(f"{title}  [{kind}: {name}]")
-            item.setData(_ROLE, name)
+        for view in gui_model.item_views(self.catalog, self.package.currentText()):
+            item = Qw.QListWidgetItem(view.label)
+            item.setData(_ROLE, view.name)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             self.items.addItem(item)
         self.log = Qw.QPlainTextEdit()
@@ -103,20 +104,18 @@ class SwingReportWindow(Qw.QMainWindow):
         return [row for row in rows if row is not None]
 
     def _reset_ticks(self) -> None:
-        start = gui_model.starting_items(self.catalog, self.package.currentText())
-        for row in self._rows():
-            on = row.data(_ROLE) in start
-            row.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+        views = gui_model.item_views(self.catalog, self.package.currentText())
+        for row, view in zip(self._rows(), views, strict=True):
+            row.setCheckState(_ON if view.checked else _OFF)
 
     def choice(self) -> gui_model.ReportChoice:
         """The window's current choices."""
-        on = Qt.CheckState.Checked
-        ticks = tuple(str(r.data(_ROLE)) for r in self._rows() if r.checkState() == on)
+        ticks = tuple(str(r.data(_ROLE)) for r in self._rows() if r.checkState() == _ON)
         b, o, s, c = (w.text() for w in (self.bundle, self.out, self.swing, self.club))
         return gui_model.ReportChoice(b, o, self.package.currentText(), ticks, s, c)
 
     def _say(self, key: str, **values: Any) -> None:
-        self.log.appendPlainText(self.labels[key].format(**values))
+        self.log.appendPlainText(gui_model.log_line(self.labels, key, **values))
 
     def preview(self) -> None:
         """Write the planned jobs to the log; renders nothing."""
@@ -139,7 +138,7 @@ class SwingReportWindow(Qw.QMainWindow):
         self.process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self.process.readyReadStandardOutput.connect(self._stream)
         self.process.finished.connect(self._finished)
-        self._say("started", command=" ".join([cmd[0], *cmd[1]]))
+        self._say("started", command=gui_model.command_line(*cmd))
         self._set_running(True)
         self.process.start(*cmd)
 
@@ -151,7 +150,7 @@ class SwingReportWindow(Qw.QMainWindow):
     def _stream(self) -> None:
         data = self.process.readAllStandardOutput().data() if self.process else b""
         if data:
-            self.log.appendPlainText(bytes(data).decode(errors="replace").rstrip("\n"))
+            self.log.appendPlainText(gui_model.decode_output(data))
 
     def _finished(self, code: int, _status: Any = None) -> None:
         self._stream()
@@ -160,8 +159,8 @@ class SwingReportWindow(Qw.QMainWindow):
         self._set_running(False)
 
     def _set_running(self, running: bool) -> None:
-        for key, button in self.buttons.items():
-            button.setEnabled(running == (key == "stop"))
+        for key, enabled in gui_model.button_states(running).items():
+            self.buttons[key].setEnabled(enabled)
 
 
 def main() -> int:

@@ -1,0 +1,7 @@
+{
+  "pinocchio_contact": {
+    "drop_relative": 1e-12,
+    "retain_relative": 1e-8,
+    "residual_relative": 1e-10
+  }
+}

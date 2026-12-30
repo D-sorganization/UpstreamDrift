@@ -60,9 +60,11 @@ _TRIAL_TAG_RE = re.compile(r"^(?:64_(?:0[1-9]|1[0-5])|trial_[0-9a-f]{8})\Z")
 _MARKER_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}\Z")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}\Z")
 _SUBJECT_TOKEN_SPLIT_RE = re.compile(r"[^0-9a-z]+")
+# Raw capture file names are source-path leaks in labels and exports (#17412).
+_RAW_CAPTURE_SUFFIXES = (".c3d", ".rw3")
 _FORBIDDEN_MARKER_TOKENS = (
     "@",
-    ".c3d",
+    *_RAW_CAPTURE_SUFFIXES,
     "/users/",
     "/home/",
     "\\users\\",
@@ -225,15 +227,15 @@ SEGMENT_PARTITION_PROVENANCE: Mapping[str, SegmentPartitionProvenance] = (
                 ),
                 method=(
                     "each fraction divided by the table fsum so the partition totals "
-                    "1.0, then scaled by mass_kg; the arithmetic residual is assigned "
-                    "to the last slot"
+                    "1.0, then scaled by mass_kg; every slot holds exactly its "
+                    "declared share of mass_kg"
                 ),
                 segment_count=len(SEGMENT_NAMES_16),
                 mass_fractions=SEGMENT_MASS_FRACTIONS_16,
                 raw_fraction_total=_raw_fraction_total,
                 caveats=(
-                    "residual-on-last-slot assigns right_foot the accumulated "
-                    "float error of the other fifteen entries",
+                    "mirrored segments share one de Leva row each, so their "
+                    "declared fractions (and masses) are identical",
                     "literature prior, not a measurement of the recorded subject",
                     "male rows for every subject, scaled from body mass only: "
                     "no stature, sex or age adjustment",
@@ -673,12 +675,6 @@ def resolve_private_capture_dir(
     return resolved
 
 
-# Rounding budget for a named partition: wide enough for any summation order of
-# the declared fractions, far narrower than a kilogram of segment mass.
-_PARTITION_REL_TOL = 1e-9
-_PARTITION_ABS_TOL = 1e-9
-
-
 def _check_named_partition(
     provenance: SegmentPartitionProvenance,
     segments: tuple[float, ...],
@@ -687,21 +683,19 @@ def _check_named_partition(
     """Refuse masses a named partition did not produce (DBC-15786-PARTITION).
 
     A partition id is a claim about the numbers, not a label: every segment
-    must equal its declared fraction of ``mass_kg`` within the rounding
-    budget, with the arithmetic residual on the last slot. The factory and
-    direct construction both run this one check through ``__post_init__``.
+    must equal ``fraction * mass_kg`` exactly. A tolerance here would admit a
+    bumped or shorted slot; only the total carries a rounding budget. The
+    factory and direct construction both run this one check through
+    ``__post_init__``.
     """
     declared = provenance.mass_fractions
     if len(declared) != provenance.segment_count or len(segments) != len(declared):
         raise C3DMetadataContractError(
             f"segment partition {provenance.partition_id} is internally inconsistent"
         )
-    expected = [fraction * mass_kg for fraction in declared[:-1]]
-    expected.append(mass_kg - math.fsum(expected))
+    expected = [fraction * mass_kg for fraction in declared]
     for index, (actual, wanted) in enumerate(zip(segments, expected, strict=True)):
-        if not math.isclose(
-            actual, wanted, rel_tol=_PARTITION_REL_TOL, abs_tol=_PARTITION_ABS_TOL
-        ):
+        if actual != wanted:
             raise C3DMetadataContractError(
                 f"segment_masses_kg[{index}] is not the declared share for "
                 f"segment_partition_id {provenance.partition_id}",
@@ -715,9 +709,9 @@ class NormalizedAnthropometryV1:
 
     Invariant: ``segment_partition_id`` names the table that produced
     ``segment_masses_kg``. A record may only carry a named partition when
-    every mass is that partition's declared fraction of ``mass_kg`` within a
-    rounding budget (the last slot holds the arithmetic residual), so the
-    provenance is a guarantee rather than a caller-supplied label.
+    every mass is exactly that partition's declared fraction of ``mass_kg``,
+    so the provenance is a guarantee rather than a
+    caller-supplied label.
     """
 
     baseline_id: BaselineId
@@ -806,8 +800,7 @@ def normalize_anthropometry(
     height = _bounded(height_m, "height_m", 1.20, 2.30)
     mass = _bounded(mass_kg, "mass_kg", 35.0, 180.0)
     baseline = TOUR_AVERAGE_BASELINES[baseline_key]
-    masses = tuple(fraction * mass for fraction in SEGMENT_MASS_FRACTIONS_16[:-1])
-    masses += (mass - math.fsum(masses),)
+    masses = tuple(fraction * mass for fraction in SEGMENT_MASS_FRACTIONS_16)
     return NormalizedAnthropometryV1(
         baseline_id=cast(BaselineId, str(baseline_id)),
         height_m=height,
@@ -952,7 +945,7 @@ class SanitizedC3DMetadataV1:
         lowered_text = text.lower()
         for leaked in (
             "@",
-            ".c3d",
+            *_RAW_CAPTURE_SUFFIXES,
             "/users/",
             "/home/",
             "\\users\\",
@@ -1064,6 +1057,26 @@ def sanitize_and_normalize_c3d_metadata(
     return _sanitize_request(_resolve_request(request, overrides))
 
 
+def _trial_identifier(trial_id: object, trial_tag: object) -> str | None:
+    """Return the trial identifier, preferring ``trial_tag`` over ``trial_id``.
+
+    Raise unless each is a string or ``None`` and, when both are given, they agree.
+    """
+    if trial_id is not None and not isinstance(trial_id, str):
+        raise C3DMetadataTypeError("trial_id must be a string or None", trial_id)
+    if trial_tag is not None and not isinstance(trial_tag, str):
+        raise C3DMetadataTypeError("trial_tag must be a string or None", trial_tag)
+    if (
+        trial_tag is not None
+        and trial_id is not None
+        and trial_tag.strip() != trial_id.strip()
+    ):
+        raise C3DMetadataContractError(
+            "trial_tag and trial_id disagree", (trial_tag, trial_id)
+        )
+    return trial_tag if trial_tag is not None else trial_id
+
+
 def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
     """Validate one resolved request and build the sealed record."""
     raw_subject_token = request.raw_subject_token
@@ -1097,14 +1110,7 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
             f"raw_subject_token must be at most {_MAX_SUBJECT_TOKEN_LEN} characters",
             len(raw_subject_token),
         )
-    if (
-        trial_tag is not None
-        and trial_id is not None
-        and str(trial_tag).strip() != str(trial_id).strip()
-    ):
-        raise C3DMetadataContractError(
-            "trial_tag and trial_id disagree", (trial_tag, trial_id)
-        )
+    raw_trial = _trial_identifier(trial_id, trial_tag)
     cohort = _literal_member(capture_cohort, _COHORTS, "capture_cohort")
     baseline_key = _literal_member(baseline_id, TOUR_AVERAGE_BASELINES, "baseline_id")
     _check_cohort_baseline(cohort, baseline_key)
@@ -1128,7 +1134,6 @@ def _sanitize_request(request: C3DMetadataRequest) -> SanitizedC3DMetadataV1:
             hashlib.sha256,
         ).hexdigest()
     )
-    raw_trial = trial_tag if trial_tag is not None else trial_id
     if cohort == "cmu_subject_64":
         if raw_trial not in CMU_SUBJECT_64_TRIAL_IDS:
             raise C3DMetadataContractError(

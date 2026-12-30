@@ -145,6 +145,8 @@ pub fn parse_trc_text(text: &str) -> Result<MarkerData, ParseError> {
         events: Vec::new(),
         analog: None,
         force_platforms: Vec::new(),
+        x_screen: None,
+        y_screen: None,
     })
 }
 

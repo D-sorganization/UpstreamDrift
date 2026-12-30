@@ -78,6 +78,7 @@ AUTHORIZATION_QUOTE = "Authorize all five on hosted runners."
 #: (issues: write), and the credentialed Fleet Policy Gate (app private key).
 SENSITIVE_LOCAL_JOBS: dict[str, tuple[str, ...]] = {
     "Verify-Issue-Closure.yml": ("verify-closure",),
+    "api-parity-matrix-artifact.yml": ("publish",),
     "ci-requires-opensim.yml": ("report-nightly",),
     "cross-engine-equivalence.yml": ("report-nightly",),
     "cross-engine-leaderboard-publish.yml": ("publish",),

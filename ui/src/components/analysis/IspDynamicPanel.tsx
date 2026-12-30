@@ -9,7 +9,7 @@ import { lazy, Suspense, useState } from 'react';
 import {
   ispScenePayloadUsable,
   type IspDynamicSceneData,
-} from '@/components/visualization/ispDynamicGeometry';
+} from '@/components/visualization/ispDynamicPayload';
 
 const IspDynamicScene = lazy(() =>
   import('@/components/visualization/IspDynamicScene').then((mod) => ({

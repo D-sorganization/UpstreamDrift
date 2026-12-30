@@ -1,0 +1,23 @@
+--- a/compose_fitting_video.py
++++ b/compose_fitting_video.py
+@@ -45,0 +46 @@
++from shaft_overlay import register_curves, rendered_chains  # noqa: E402
+@@ -125,0 +127,5 @@
++
++
++@functools.lru_cache(None)
++def _mesh_poses() -> tuple[np.ndarray, np.ndarray]:
++    return rendered_chains(WORK_DIR, tl_fitting.RZ, tl_fitting.ORIGIN)
+@@ -177 +183,8 @@
+-    rig_3d = _interp_array(data["rigid_shaft_cw"], u)
++    us, chains = _mesh_poses()
++    i = int(np.argmin(abs(us - u)))
++    if abs(us[i] - u) >= 0.02:
++        raise ValueError("no matching Blender pose")
++    curves = [_interp_array(a, u) for a in data["shaft_pts_cw"]]
++    curves.append(_interp_array(data["rigid_shaft_cw"], u))
++    registered = register_curves(chains[i], np.stack(curves))
++    rig_3d = registered[4]
+@@ -198 +211 @@
+-        pts_3d = _interp_array(data["shaft_pts_cw"][idx], u)
++        pts_3d = registered[idx]

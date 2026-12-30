@@ -60,7 +60,7 @@ describe('exportSwingReport', () => {
   });
 
   it('sends the Custom selection', async () => {
-    const spy = vi.spyOn(fetchModule, 'apiFetchBlob').mockResolvedValue(new Blob());
+    const spy = vi.spyOn(fetchModule, 'apiFetchBlob').mockResolvedValue(new Blob(['zip'], { type: 'application/zip' }));
     await exportSwingReport(doc, 'custom', ['clubhead_path']);
     expect(JSON.parse(String(spy.mock.calls[0][1]?.body)).plot_ids).toEqual(['clubhead_path']);
   });
@@ -70,4 +70,18 @@ describe('exportSwingReport', () => {
     await expect(exportSwingReport(doc, 'custom', [])).rejects.toThrow(/at least one plot/);
     expect(spy).not.toHaveBeenCalled();
   });
+});
+
+it('rejects duplicate row identities even if one row is enabled', () => {
+  const row = view.rows[0];
+  expect(() => parseSwingReportView({ ...view, rows: [row, { ...row, enabled: false }] }))
+    .toThrow(/duplicate/i);
+});
+
+it('rejects an HTML fallback or an empty package before download', async () => {
+  const spy = vi.spyOn(fetchModule, 'apiFetchBlob');
+  for (const blob of [new Blob(['<html>'], { type: 'text/html' }), new Blob()]) {
+    spy.mockResolvedValueOnce(blob);
+    await expect(exportSwingReport(doc, 'full', [])).rejects.toThrow(/ZIP/);
+  }
 });

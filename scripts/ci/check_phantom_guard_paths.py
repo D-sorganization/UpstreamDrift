@@ -21,6 +21,11 @@ Output contract: informational logs go to *stderr* (``logging``); on
 failure the PR-comment-worthy report is printed to *stdout* so the
 workflow can forward it to ``fail()``. Exit 0 = pass, 1 = fail closed or
 rule violation.
+
+Reference contract: a match from an issue body counts as a referenced
+path only when it carries a recognized code/config extension or resolves
+to an existing path inside the repository. Prose such as ``ui/ux`` is
+therefore never a path requirement.
 """
 
 from __future__ import annotations
@@ -39,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 ISSUE_REF_PATTERN = re.compile(r"(?:Closes|Fixes|Resolves)\s+#([0-9]+)", re.IGNORECASE)
 ISSUE_PATH_PATTERN = re.compile(
-    r"(?<![\w/.-])(?:src|tests|rust_core|api|scripts|\.github(?:/workflows)?)/[A-Za-z0-9_/.-]+"
+    r"(?<![\w/.-])(?:src|tests|rust_core|api|ui|scripts|\.github(?:/workflows)?)/[A-Za-z0-9_/.-]+"
 )
 ENV_CHANGED_FILES = "PR_CHANGED_FILES"
 ENV_CHANGED_FILES_PATH = "PR_CHANGED_FILES_PATH"
@@ -67,6 +72,7 @@ _PATH_EXTENSIONS = (
     ".html",
     ".js",
     ".ts",
+    ".tsx",
     ".css",
 )
 
@@ -79,6 +85,7 @@ def _has_file_extension(path: str) -> bool:
 
 IssueBodyLoader = Callable[[str], "str | None"]
 ApiListLoader = Callable[[], "list[str] | None"]
+PathExists = Callable[[str], bool]
 
 
 class ChangedFilesUnavailableError(RuntimeError):
@@ -88,6 +95,21 @@ class ChangedFilesUnavailableError(RuntimeError):
 def _repo_root() -> Path:
     """Return the repository root for this script."""
     return Path(__file__).resolve().parents[2]
+
+
+def _repo_path_exists(candidate: str, repo_root: Path | None = None) -> bool:
+    """Return True when ``candidate`` resolves to an existing path in the repo.
+
+    Contract: only a path that stays inside the repository after
+    resolution counts (``../`` and absolute candidates never do), so an
+    issue body cannot point the check outside the checkout.
+    """
+    root = (repo_root or _repo_root()).resolve()
+    try:
+        target = (root / candidate).resolve()
+    except (OSError, RuntimeError):
+        return False
+    return target.is_relative_to(root) and target.exists()
 
 
 def _run_git(args: list[str], repo_root: Path) -> str | None:
@@ -244,12 +266,26 @@ def _drop_parenthetical_prose_fragments(text: str) -> str:
     return re.sub(r"\(([^)]+)\)", replace_parens, text)
 
 
-def _issue_referenced_paths(issue_body: str) -> list[str]:
+def _is_path_reference(candidate: str, path_exists: PathExists) -> bool:
+    """Return True when a regex match names a repo path rather than prose.
+
+    Contract: a reference carries a recognized code/config extension or
+    resolves to an existing path inside the repository. Prose such as
+    ``ui/ux`` therefore never becomes a required path, while directory
+    references to real files or directories keep working.
+    """
+    return _has_file_extension(candidate) or path_exists(candidate)
+
+
+def _issue_referenced_paths(
+    issue_body: str, path_exists: PathExists | None = None
+) -> list[str]:
     """Return unique repo paths referenced in an issue body, sorted."""
+    exists = path_exists or _repo_path_exists
     cleaned_body = _drop_parenthetical_prose_fragments(issue_body)
     raw_matches = ISSUE_PATH_PATTERN.findall(cleaned_body)
     cleaned = [m.rstrip(".,;:)'\"") for m in raw_matches]
-    return sorted(set(cleaned))
+    return sorted({m for m in cleaned if _is_path_reference(m, exists)})
 
 
 def _first_path_match(changed_files: list[str], referenced: list[str]) -> str | None:

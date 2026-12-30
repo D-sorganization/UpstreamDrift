@@ -45,6 +45,14 @@ from src.shared.python.simulation_backends.protocol import (
 )
 from src.shared.python.simulation_backends.trace_io import write_trace
 from src.tools.async_action import AsyncActionBar, WorkerContext
+from src.tools.simulation_backends_launcher.tool_contract import (
+    DEFAULT_HORIZON_STEPS,
+    DEFAULT_TIMESTEP_S,
+    MAX_HORIZON_STEPS,
+    MAX_TIMESTEP_S,
+    MIN_HORIZON_STEPS,
+    MIN_TIMESTEP_S,
+)
 from src.tools.window_theme import apply_theme_best_effort
 
 if TYPE_CHECKING:
@@ -193,15 +201,15 @@ class MainWidget(QtWidgets.QWidget):
     def _build_run_group(self) -> None:
         self.run_group = QtWidgets.QGroupBox("Run controls")
         self.horizon_spin = QtWidgets.QSpinBox()
-        self.horizon_spin.setRange(10, 5000)
-        self.horizon_spin.setValue(300)
+        self.horizon_spin.setRange(MIN_HORIZON_STEPS, MAX_HORIZON_STEPS)
+        self.horizon_spin.setValue(DEFAULT_HORIZON_STEPS)
         self.horizon_spin.setSuffix(" steps")
         self.horizon_spin.setToolTip("Number of integration steps to roll out.")
 
         self.dt_spin = self._make_double_spin(
-            value=0.005,
-            minimum=0.0001,
-            maximum=0.1,
+            value=DEFAULT_TIMESTEP_S,
+            minimum=MIN_TIMESTEP_S,
+            maximum=MAX_TIMESTEP_S,
             step=0.001,
             decimals=4,
             suffix=" s",
