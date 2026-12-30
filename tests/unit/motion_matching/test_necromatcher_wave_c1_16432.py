@@ -14,7 +14,7 @@ SWING_DIR = ROOT / "src/config/necromatcher_swings"
 APP_DIR = ROOT / "src/config/necromatcher_appearances"
 SLUGS = ("rory_mcilroy", "jon_rahm")
 FORBIDDEN_TOKENS = ("footage", "historic", "photo", "reference", "screenshot")
-REQUIRED_BENCHMARKS = {
+DERIVED_METRICS = {
     "stance_width_shoulder_ratio",
     "tempo_ratio",
     "x_factor_deg",
@@ -71,7 +71,9 @@ APPEARANCE = {
 
 
 def _is_finite_number(value: object) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value)
 
 
 @pytest.mark.parametrize("slug", SLUGS)
@@ -82,9 +84,6 @@ def test_wave_c1_swing_fields_are_exact_and_finite(slug: str) -> None:
     assert all(_is_finite_number(s[k]) for k in NUMERIC_KEYS)
     # Metre-valued fields: catches values entered in millimetres.
     assert all(abs(s[k]) < 1.0 for k in NUMERIC_KEYS if k.endswith("_m"))
-    for bench in s["reference_benchmarks"].values():
-        assert set(bench) == {"target", "uncertainty"}
-        assert all(_is_finite_number(v) for v in bench.values())
 
 
 @pytest.mark.parametrize("slug", SLUGS)
@@ -116,29 +115,18 @@ def test_wave_c1_configs_valid_and_hygienic(slug: str) -> None:
     assert s["golfer_slug"] == a["golfer_slug"] == slug
     assert s["wave"] == 3 and s["era"] == "Modern Tour"
     assert s["club_id"] == a["club_id"] == "modern_tour_driver"
-    assert s["evidence_tier"] in {"video-fitted", "biomechanics-calibrated", "hybrid"}
+    # Unfitted records must not enter a calibrated- or fitted-only selection.
+    assert s["evidence_tier"] == "authored-estimate"
+    assert any("authored" in line.lower() for line in s["sources"])
     assert s["timing_uncertainty_ms"] > 0 and s["unscored_observables"] and s["sources"]
     assert s["address_hold_s"] == 0.04 and s["dt_s"] == 0.004
     assert s["scapula_relax_offset_rad"] == -0.03
     assert 0.01 <= s["transition_pause_s"] <= 0.03
     assert 0.9 <= s["stance_width_shoulder_ratio"] <= 1.65
     assert s["backswing_duration_s"] > s["downswing_duration_s"] > 0
-    rb = s["reference_benchmarks"]
-    assert set(rb) == REQUIRED_BENCHMARKS
-    assert (
-        rb["stance_width_shoulder_ratio"]["target"] == s["stance_width_shoulder_ratio"]
-    )
-    assert rb["tempo_ratio"]["target"] == pytest.approx(
-        s["backswing_duration_s"] / s["downswing_duration_s"], abs=0.01
-    )
-    assert rb["x_factor_deg"]["target"] == pytest.approx(
-        s["thorax_turn_top_deg"] - s["pelvis_turn_top_deg"]
-    )
-    assert rb["lead_heel_lift_top_mm"]["target"] == pytest.approx(
-        s["lead_heel_lift_top_m"] * 1000.0
-    )
-    assert rb["pelvis_turn_top_deg"]["target"] == s["pelvis_turn_top_deg"]
-    assert rb["thorax_turn_top_deg"]["target"] == s["thorax_turn_top_deg"]
+    # Authored inputs cannot double as independent validation measurements.
+    assert s["reference_benchmarks"] == {}
+    assert set(s["unscored_observables"]) >= DERIVED_METRICS
     assert a["body_attire"] == "modern_tour_athletic"
     assert a["club_finish"] == "modern_carbon" and a["era_theme"] == "tour"
 
