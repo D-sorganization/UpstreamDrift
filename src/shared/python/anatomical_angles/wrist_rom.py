@@ -62,17 +62,29 @@ class WristAudit:
         )
 
 
+def wrist_array(value: object, name: str) -> Array:
+    """Reject missing wrist and trajectory readings before converting to float."""
+    if np.ma.is_masked(value):
+        raise ValueError(f"Unexpected masked sample in {name}")
+    if not isinstance(value, np.ndarray) and any(
+        isinstance(v, (bool, np.bool_)) for v in np.asarray(value, dtype=object).flat
+    ):
+        raise ValueError(f"Boolean in {name}")
+    a = np.asarray(real_array(value, name), dtype=float)
+    if not a.size or not np.isfinite(a).all():
+        raise ValueError(f"Expected finite nonempty {name}")
+    return a
+
+
 def _samples(
     value: Array, name: str, tail: tuple[int, ...], frames: int | None = None
 ) -> Array:
     """Require nonempty, aligned, finite real arrays with explicit trailing axes."""
-    data = np.asarray(real_array(value, name), dtype=float)
-    if data.ndim != 1 + len(tail) or data.shape[1:] != tail or not data.size:
+    data = wrist_array(value, name)
+    if data.ndim != 1 + len(tail) or data.shape[1:] != tail:
         raise ValueError(f"Invalid {name} sample shape")
     if frames is not None and len(data) != frames:
         raise ValueError(f"Unaligned {name} trajectory")
-    if not np.isfinite(data).all():
-        raise ValueError(f"Nonfinite {name} sample")
     return data
 
 

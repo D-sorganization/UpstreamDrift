@@ -82,7 +82,9 @@ flexion, radial deviation and inferred pronation in radians, one row per frame.
 For raw proximal-Y angles (p, f, d), `rw3_wrist.radial_positive_angles` maps
 left to (f, d, −p) and right to (f, −d, p). Skip this conversion for
 `WristSample.angles_rad`. Resolve missing or singular samples before scoring.
-The engineering defaults from #17982 leave the canonical solver unchanged.
+The raw angle conversion and trajectory audit reject masked samples before
+NumPy can substitute the values stored underneath the mask. The engineering
+defaults from #17982 leave the canonical solver unchanged.
 
 | Angle (degrees)  | Hard interval | Independent penalty-free interval |
 | ---------------- | ------------- | --------------------------------- |
