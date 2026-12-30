@@ -9,6 +9,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { buildSwingLabHtml, inlineModule } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
+import { generateDemoRW3 } from '../../../src/motion_capture/rw3_viewer/core.mjs';
 import { contrastRatio, contrasts } from './swinglab_contrast.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-'));
@@ -69,7 +70,14 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
     phone.on('pageerror', (error) => problems.push(String(error)));
     await phone.goto(pathToFileURL(html).href);
     await phone.locator('#toggle').click();
+    await phone.locator('#sides').check();
     await phone.locator('#backdrop').selectOption('parkland');
+    assert.ok(await phone.locator('#sides').isChecked(), 'switching scenes preserves tint');
+    // The system font decides the text width, so also measure a wide one.
+    for (const font of ['', '"DejaVu Sans", Verdana']) {
+      const height = await phone.evaluate((family) => { document.body.style.fontFamily = family; return document.getElementById('head').offsetHeight; }, font);
+      assert.ok(height < 130, `parkland controls occupy ${height}px in ${font || 'the system font'}`);
+    }
     assert.ok((await phone.locator('#scene').screenshot()).length > 1000, 'parkland renders at phone size');
     assert.deepEqual(problems, []);
   } finally { await browser.close(); }
@@ -172,6 +180,27 @@ test('parkland ground never hides a measured club below the lowest body sensor (
   } finally { await browser.close(); }
 });
 
+test('no floor hides an estimated club path below the lowest body sensor (#17963)', SKIP, async () => {
+  const lines = generateDemoRW3().split('\n'), first = lines.findIndex((line) => line.trim() === '[Data]') + 2;
+  // Club is the first item; without it five frames of the downswing, below the feet, are interpolated.
+  for (let f = 45; f < 50; f++) lines[first + f] = lines[first + f].split('\t').map((cell, i) => (i < 3 ? '' : cell)).join('\t');
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
+    await page.goto(pathToFileURL(html).href);
+    await page.locator('#file').setInputFiles({ name: 'gap.rw3', mimeType: 'text/plain', buffer: Buffer.from(lines.join('\n')) });
+    await page.waitForFunction(() => document.getElementById('summary').textContent.startsWith('Local file'), null, { timeout: 2000 });
+    await page.locator('#frame').evaluate((input) => { input.value = 60; input.dispatchEvent(new Event('input')); });
+    // Transparent objects are painted by distance, so the floor can come first only from some directions.
+    await page.getByRole('button', { name: 'DTL' }).click();
+    // 60% amber over the plain part of each studio.
+    for (const [mode, bridge] of [['studio-dark', [159, 116, 32]], ['studio-light', [242, 198, 113]]]) {
+      await page.locator('#backdrop').selectOption(mode);
+      assert.ok(await lowestPixel(page, bridge) > 0.7, `${mode} shows the interpolated club path below the feet`);
+    }
+  } finally { await browser.close(); }
+});
+
 test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
@@ -182,6 +211,10 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     page.on('request', (request) => request.url() !== pathToFileURL(html).href && problems.push(request.url()));
     await page.goto(pathToFileURL(html).href);
     const frame = page.locator('#frame'), status = page.locator('#status');
+    await page.getByLabel("Tint left and right").check({ timeout: 2500 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await page.locator("header").evaluate((el) => el.clientHeight < 130 && el.scrollWidth <= el.clientWidth));
+    await page.setViewportSize({ width: 1280, height: 800 });
     assert.equal(await page.locator('#metrics [data-tag=PRIOR_DRIVEN]').count(), 3);
 
     assert.equal(await page.locator('#rail').getAttribute('aria-label'), 'Frame status: 2 interpolated gaps, 1 dropout');

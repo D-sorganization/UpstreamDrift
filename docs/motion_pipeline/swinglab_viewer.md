@@ -32,6 +32,19 @@ and CSV export. Both read files with the same parser.
 
 - Hover a trace or the status rail to see the frame, time, position or gap.
 
+## Studio Figure
+
+Select **L/R tint** to distinguish the left limbs (steel blue) from the right
+limbs (clay). The neutral view uses a gray torso and charcoal limbs. The key
+light and its shadow region cover the full measured swing, including the club.
+
+The figure connects recorded centers. Limb widths, shoe shapes and the cap
+direction are visual guides. They do not measure anatomy or gaze. Head height
+is the largest simultaneous vertical head-to-foot separation divided by 7.5,
+clamped to 18–27 cm. Without a positive separation the viewer uses 22 cm.
+Missing endpoints hide the connecting limb. The rail remains the reference
+for measurement quality.
+
 ## Course Backdrops
 
 The **Backdrop** selector switches between **Studio Dark** (default), **Studio Light**
@@ -105,7 +118,7 @@ detection implied. **Edited** pins stay fixed while unedited guides redistribute
 between them. The slider reserves one frame per intervening event to keep P1
 through P10 in order. **Reset pins** restores both sets of guides.
 
-Choose **Open ghost RW3** for a pink overlay. Use recordings with the same
+Choose **Open ghost RW3** for a pink overlay, drawn over the solid figure. Use recordings with the same
 spatial origin and axes. Set the same event on each slider, then scrub or play.
 Between consecutive pins the viewer maps the fraction of the main interval to
 the corresponding ghost interval and displays the nearest recorded frame.

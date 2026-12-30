@@ -8,6 +8,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { buildSwingLabHtml } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
+import { generateDemoRW3 } from '../../../src/motion_capture/rw3_viewer/core.mjs';
 import { contrasts } from './swinglab_contrast.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-pins-'));
@@ -87,5 +88,38 @@ test('edit Top on both native clocks, reset and clear the ghost on reload', { sk
     await page.locator('#demo').click();
     assert.equal(await page.locator('#ghostPin').isVisible(), false);
     assert.equal(await page.locator('#ghostTime').textContent(), '');
+  } finally { await browser.close(); }
+});
+
+test('the ghost skeleton stays visible through the solid golfer figure', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } });
+    page.setDefaultTimeout(4000);
+    await page.goto(pathToFileURL(html).href);
+    await page.getByRole('button', { name: 'Clear' }).click();
+    await page.locator('#events summary').click();
+    // Read in the task that drew it: WebGL clears its buffer afterwards.
+    const pink = () => page.evaluate(() => {
+      document.getElementById('frame').dispatchEvent(new Event('input'));
+      const source = document.getElementById('scene');
+      const copy = Object.assign(document.createElement('canvas'), { width: source.width, height: source.height }), ctx = copy.getContext('2d');
+      ctx.drawImage(source, 0, 0);
+      const { data } = ctx.getImageData(0, 0, copy.width, copy.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 150 && data[i] - data[i + 1] > 40 && data[i + 2] - data[i + 1] > 20) count++;
+      return count;
+    });
+    assert.equal(await pink(), 0, 'nothing is pink without a ghost');
+    // The same recording puts every ghost joint inside the figure.
+    await page.locator('#ghostFile').setInputFiles({ name: 'same.rw3', mimeType: 'text/plain', buffer: Buffer.from(generateDemoRW3()) });
+    await page.locator('#ghostPin').waitFor();
+    for (const mode of ['studio-dark', 'studio-light', 'parkland']) {
+      await page.locator('#backdrop').selectOption(mode);
+      const drawn = await pink();
+      assert.ok(drawn > 1000, `${mode} draws ${drawn} ghost pixels`);
+    }
+    await page.locator('#clearGhost').click();
+    assert.equal(await pink(), 0, 'removing the ghost clears it');
   } finally { await browser.close(); }
 });
