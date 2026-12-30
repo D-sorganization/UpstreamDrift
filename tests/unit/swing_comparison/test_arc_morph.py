@@ -164,3 +164,31 @@ def test_discontinuous_projection_cannot_fake_a_root() -> None:
 
     with pytest.raises(ValueError, match="target"):
         solve(project=jump)
+
+
+def test_reused_projector_storage_does_not_alias_the_returned_path() -> None:
+    buffer = np.empty_like(Q)
+
+    def reuse(q: Array) -> Array:
+        buffer[:] = project(q)
+        return buffer
+
+    result = solve(project=reuse)
+    buffer[:] = 0
+    np.testing.assert_allclose(result.body_q, Q + result.offset(TIME), atol=1e-12)
+
+
+def test_curved_grip_travel_is_neither_displacement_nor_full_swing_length() -> None:
+    def curved(q: Array) -> Any:
+        geometry = measure(q)
+        x = q[:, 0]
+        geometry.grip_m[:] = np.column_stack((np.cos(x), np.sin(x), x))
+        return geometry
+
+    def length(x: Array) -> float:
+        steps = np.diff(x[:5])
+        return float(np.sqrt(4 * np.sin(steps / 2) ** 2 + steps**2).sum())
+
+    result = solve(measure=curved)
+    assert result.grip_arc_m == pytest.approx(1.12 * length(X))
+    assert result.grip_arc_m == pytest.approx(length(result.body_q[:, 0]))
