@@ -4,8 +4,13 @@ import ast
 import dataclasses
 import hashlib
 import inspect
+import os
+import stat
 import tempfile
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -640,3 +645,179 @@ def test_converter_may_not_retime_the_payload(
         run_quarantined_intake(payload, scope, _ReTimingConverter(**changes), store)
     assert exc_info.value.code == "BAD_CONVERTER_OUTPUT"
     assert store == {}
+
+
+_WINDOWS_UNSAFE_NAMES = (
+    # Reserved devices, in any case, with an extension or padding before it.
+    *("CON", "nul", "AUX.c3d", "PRN.tar.c3d", "NUL .c3d", "CONIN$", "conout$.c3d"),
+    *("COM1", "com0.c3d", "COM\u00b9", "LPT9.c3d", "lpt\u00b3.c3d"),
+    # Alternate data streams and drive-relative names.
+    *("tenant_b:evil", "swing.c3d:x", "swing.c3d::$DATA", "C:swing.c3d"),
+    # Names Windows aliases by dropping trailing dots and spaces.
+    *("tenant_b.", "tenant_b ", "swing.c3d. ", "swing.c3d .", "..."),
+    # Characters NTFS forbids, and a name too long to stage behind its digest.
+    *("a?b", "a*b", "a<b", "a>b", "a|b", 'a"b', "a" * 300 + ".c3d"),
+)
+
+
+@pytest.mark.parametrize("field", ["tenant_id", "filename"])
+@pytest.mark.parametrize("name", _WINDOWS_UNSAFE_NAMES)
+def test_windows_unsafe_names_are_rejected_on_every_platform(
+    tmp_path: Path, name: str, field: str
+) -> None:
+    qroot = tmp_path / "quarantine"
+    tenant, filename = (name, "a.c3d") if field == "tenant_id" else ("tenant_a", name)
+    raw = b"\x02\x50" + b"\x00" * 510
+    payload = _make_payload(filename=filename, raw_bytes=raw)
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(payload, IntakeScope(tenant, qroot, "v1"))
+    assert exc_info.value.code == "ZIP_SLIP"
+    assert not qroot.exists()
+
+
+@pytest.mark.parametrize(
+    "name", ["CONSOLE.c3d", "COM10.c3d", "nullable", "swing 001.v2.c3d", "Zo\u00eb"]
+)
+def test_names_that_only_resemble_devices_are_accepted(name: str) -> None:
+    assert qi._safe_name(name, "filename") == name
+
+
+class _PlantingMetadata(dict[str, object]):
+    """Metadata that runs ``plant`` when hashed: after path checks, before staging."""
+
+    def __init__(self, plant: Callable[[], None]) -> None:
+        super().__init__(k=1)
+        self._plant: Callable[[], None] | None = plant
+
+    def __iter__(self) -> Iterator[str]:
+        plant, self._plant = self._plant, None
+        if plant is not None:
+            plant()
+        return super().__iter__()
+
+
+@pytest.mark.parametrize(
+    ("link", "target"),
+    [
+        ("quarantine", "outside"),
+        ("quarantine/tenant_a", "outside"),
+        ("quarantine/tenant_a", "missing"),
+        ("quarantine/tenant_a", "quarantine/tenant_b"),
+    ],
+    ids=["root", "tenant", "dangling-tenant", "other-tenant"],
+)
+def test_link_planted_after_path_checks_is_never_followed(
+    tmp_path: Path, link: str, target: str
+) -> None:
+    (tmp_path / "outside").mkdir()
+
+    def plant() -> None:
+        if target == "quarantine/tenant_b":
+            (tmp_path / target).mkdir(parents=True)
+        (tmp_path / link).parent.mkdir(exist_ok=True)
+        (tmp_path / link).symlink_to(tmp_path / target, target_is_directory=True)
+
+    scope = IntakeScope("tenant_a", tmp_path / "quarantine", "v1")
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(_make_payload(metadata=_PlantingMetadata(plant)), scope)
+    assert exc_info.value.code == "ZIP_SLIP"
+    assert (tmp_path / link).is_symlink()
+    assert not (tmp_path / "missing").exists()
+    assert list((tmp_path / "outside").iterdir()) == []
+    assert not list(tmp_path.rglob("*.c3d"))
+
+
+def test_link_swapped_in_while_staging_receives_no_client_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outside, tenant_dir = tmp_path / "outside", tmp_path / "quarantine" / "tenant_a"
+    outside.mkdir()
+    real_mkstemp, real_fdopen = tempfile.mkstemp, os.fdopen
+    payload = _make_payload()
+
+    def swap_then_mkstemp(**kwargs: str) -> tuple[int, str]:
+        tenant_dir.rmdir()
+        tenant_dir.symlink_to(outside, target_is_directory=True)
+        return real_mkstemp(**kwargs)
+
+    monkeypatch.setattr(qi.tempfile, "mkstemp", swap_then_mkstemp)
+    # A read-only handle turns any attempted write into an untyped error.
+    monkeypatch.setattr(qi.os, "fdopen", lambda fd, _mode: real_fdopen(fd, "rb"))
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(payload, IntakeScope("tenant_a", tenant_dir.parent, "1"))
+    assert exc_info.value.code == "ZIP_SLIP"
+    assert list(outside.iterdir()) == []
+
+
+def test_junction_to_another_tenant_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Resolution alone must catch it: a junction is not reported as a symlink."""
+    qroot = tmp_path / "quarantine"
+    (qroot / "tenant_b").mkdir(parents=True)
+    (qroot / "tenant_a").symlink_to(qroot / "tenant_b", target_is_directory=True)
+    payload = _make_payload()
+    monkeypatch.setattr(qi, "_is_link", lambda _path: False)
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(payload, IntakeScope("tenant_a", qroot, "v1"))
+    assert exc_info.value.code == "ZIP_SLIP"
+    assert list((qroot / "tenant_b").iterdir()) == []
+
+
+def test_windows_junction_as_quarantine_root_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    junction = SimpleNamespace(st_mode=stat.S_IFDIR, st_reparse_tag=0xA0000003)
+    payload = _make_payload()
+    monkeypatch.setattr(Path, "lstat", lambda _self: junction)
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(payload, IntakeScope("tenant_a", tmp_path / "q", "v1"))
+    assert exc_info.value.code == "ZIP_SLIP"
+
+
+def test_planted_link_at_the_staged_file_is_rejected(tmp_path: Path) -> None:
+    payload, victim = _make_payload(), tmp_path / "victim"
+    victim.write_bytes(b"keep")
+    scope = IntakeScope("tenant_a", tmp_path / "quarantine", "v1")
+    staged = validate_in_quarantine(payload, scope).quarantined_path
+    staged.unlink()
+    staged.symlink_to(victim)
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(payload, scope)
+    assert exc_info.value.code == "ZIP_SLIP"
+    assert victim.read_bytes() == b"keep"
+
+
+def _abort_child(*_args: object) -> None:
+    os.abort()
+
+
+def _hang_child(*_args: object) -> None:
+    time.sleep(60)
+
+
+@pytest.mark.parametrize("child", [_abort_child, _hang_child])
+def test_c3d_parser_that_dies_or_hangs_is_a_typed_rejection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, child: Callable[..., None]
+) -> None:
+    monkeypatch.setattr(qi, "_c3d_child", child)
+    if child is _hang_child:
+        monkeypatch.setattr(qi, "_C3D_PARSE_TIMEOUT_S", 0.2)
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(_make_payload(), IntakeScope("a", tmp_path / "q", "v1"))
+    assert exc_info.value.code == "BAD_C3D"
+    assert not list(tmp_path.rglob("*.c3d"))
+
+
+def test_corrupt_c3d_that_segfaults_ezc3d_does_not_kill_the_caller(
+    tmp_path: Path,
+) -> None:
+    """A LABELS parameter naming a group that does not exist crashes ezc3d 1.7."""
+    raw = _make_payload().raw_bytes
+    corrupt = raw.replace(b"\x06\x05LABELS", b"\x06\x9fLABELS", 1)
+    assert corrupt != raw
+    payload = _make_payload(raw_bytes=corrupt)
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(payload, IntakeScope("a", tmp_path / "q", "v1"))
+    assert exc_info.value.code == "BAD_C3D"
+    assert not list(tmp_path.rglob("*.c3d"))

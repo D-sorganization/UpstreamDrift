@@ -11,11 +11,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import multiprocessing
 import os
 import re
+import stat
 import tempfile
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, replace
+from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Any, Final, NoReturn, Protocol
 
@@ -46,7 +49,17 @@ _C3D_COORD_REL_TOL: Final = 1e-4
 _ROUNDTRIP_REL_TOL: Final = 1e-6
 _MAX_COORD_M: Final = 1e4
 _UNIT_SCALE: Final = {"m": 1.0, "mm": 1e-3}
-_DRIVE_RE: Final = re.compile(r"^[A-Za-z]:")
+_C3D_PARSE_TIMEOUT_S: Final = 120.0
+# Separators, NTFS stream and drive colons, and characters NTFS forbids.
+_UNSAFE_CHARS_RE: Final = re.compile(r'[\x00-\x1f\x7f<>:"/\\|?*]')
+# Windows opens the device for these names even with an extension or padding.
+_WINDOWS_DEVICE_RE: Final = re.compile(
+    r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3]) *(?:\..*)?",
+    re.IGNORECASE,
+)
+# A 255-byte file name minus the 64-digit digest and "_" that prefix it on disk.
+_MAX_NAME_BYTES: Final = 190
+_JUNCTION_TAG: Final = 0xA0000003  # stat.IO_REPARSE_TAG_MOUNT_POINT, Windows only
 
 
 class QuarantineIntakeError(ValueError):
@@ -222,18 +235,21 @@ def _metadata_leaf_sha256(node: object) -> str:
 
 
 def _safe_name(value: object, name: str) -> str:
+    """Return ``value`` if it is one plain file name on every platform.
+
+    Windows rules apply everywhere, so a name accepted on Linux cannot alias
+    another file, stream, or device when the same data is staged on NTFS.
+    """
     bad = (
         not isinstance(value, str)
         or not value.strip()
         or value != value.strip()
         # Covers "." and names Windows would alias by dropping trailing dots.
         or value.endswith(".")
-        or any(ord(c) < 32 or ord(c) == 127 for c in value)
-        or "/" in value
-        or "\\" in value
         or ".." in value
-        or _DRIVE_RE.match(value)
-        or Path(value).is_absolute()
+        or _UNSAFE_CHARS_RE.search(value)
+        or _WINDOWS_DEVICE_RE.fullmatch(value)
+        or len(value.encode("utf-8", "replace")) > _MAX_NAME_BYTES
     )
     if bad:
         _fail("ZIP_SLIP", f"{name} is not a safe plain filename: {value!r}")
@@ -413,34 +429,52 @@ def _compute_input_digest(
     )
 
 
+def _is_link(path: Path) -> bool:
+    """Whether ``path`` is a symlink or a junction, which ``is_symlink`` misses."""
+    try:
+        info = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    reparse_tag = getattr(info, "st_reparse_tag", 0)
+    return stat.S_ISLNK(info.st_mode) or reparse_tag == _JUNCTION_TAG
+
+
+def _require_unlinked(resolved: Path) -> None:
+    """Reject an already resolved path that now resolves elsewhere.
+
+    Any link, junction, or Windows alias (letter case, 8.3 short name) in the
+    path changes its resolution. Compared as text because ``WindowsPath``
+    equality ignores case.
+    """
+    try:
+        current = resolved.resolve()
+    except (OSError, RuntimeError) as exc:
+        _fail("ZIP_SLIP", f"quarantine path cannot be resolved: {exc}")
+    if str(current) != str(resolved):
+        _fail("ZIP_SLIP", f"quarantine path is redirected: {resolved} -> {current}")
+
+
 def _quarantine_path(scope: IntakeScope, safe_name: str, raw_sha256: str) -> Path:
+    """Return the resolved staging path without creating anything."""
     tenant = _safe_name(scope.tenant_id, "tenant_id")
     if not isinstance(scope.quarantine_root, Path):
         _fail("ZIP_SLIP", "quarantine_root must be a Path")
-    if scope.quarantine_root.is_symlink():
-        _fail("ZIP_SLIP", "quarantine_root symlink is rejected")
-    root_resolved = scope.quarantine_root.resolve()
-    tenant_dir = scope.quarantine_root / tenant
-    if tenant_dir.is_symlink():
-        _fail("ZIP_SLIP", "symlink inside quarantine root is rejected")
-    tenant_resolved = tenant_dir.resolve()
-    if (
-        tenant_resolved == root_resolved
-        or tenant_resolved.parent != root_resolved
-        or not tenant_resolved.is_relative_to(root_resolved)
-    ):
-        _fail("ZIP_SLIP", f"tenant path must sit strictly inside root: {tenant_dir}")
+    if _is_link(scope.quarantine_root):
+        _fail("ZIP_SLIP", "quarantine_root must not be a link")
+    tenant_dir = scope.quarantine_root.resolve() / tenant
+    _require_unlinked(tenant_dir)
     staged = tenant_dir / f"{raw_sha256}_{safe_name}"
-    if staged.is_symlink():
-        _fail("ZIP_SLIP", "symlink inside quarantine root is rejected")
-    resolved = staged.resolve()
-    if (
-        resolved == tenant_resolved
-        or resolved.parent != tenant_resolved
-        or not resolved.is_relative_to(tenant_resolved)
-    ):
-        _fail("ZIP_SLIP", f"resolved path escapes tenant dir: {resolved}")
-    return resolved
+    if _is_link(staged):
+        _fail("ZIP_SLIP", "staged file must not be a link")
+    return staged
+
+
+def _make_tenant_dir(tenant_dir: Path) -> None:
+    """Create the root, then the tenant, never building through a planted link."""
+    for directory in (tenant_dir.parent, tenant_dir):
+        _require_unlinked(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+    _require_unlinked(tenant_dir)
 
 
 def _traj_to_points_m(traj: Any, channel_names: tuple[str, ...]) -> np.ndarray:
@@ -455,14 +489,51 @@ def _traj_to_points_m(traj: Any, channel_names: tuple[str, ...]) -> np.ndarray:
     return pts
 
 
-def _extract_c3d_points_m(
-    c3d_path: Path, channel_names: tuple[str, ...]
-) -> tuple[np.ndarray, dict[str, Any]]:
+def _c3d_child(c3d_path: Path, sender: Connection) -> None:
+    """Child-process entry point: send metadata and points, or an error message."""
+    result: tuple[dict[str, Any], np.ndarray] | str
     try:
         traj = C3DAdapter().load(c3d_path)
+        labels = tuple(traj.metadata.get("source_labels") or ())
+        result = dict(traj.metadata), _traj_to_points_m(traj, labels)
     except (AdapterContractError, RuntimeError, ValueError, OSError) as exc:
-        _fail("BAD_C3D", f"C3D parse failed: {exc}")
-    return _traj_to_points_m(traj, channel_names), dict(traj.metadata)
+        result = str(exc)
+    sender.send(result)
+
+
+def _load_c3d(
+    c3d_path: Path, channel_names: tuple[str, ...]
+) -> tuple[dict[str, Any], np.ndarray]:
+    """Return metadata and ``(T, M, 3)`` metres, parsed in a child process.
+
+    ``ezc3d`` can crash or hang on corrupt files; that ends the child, and the
+    caller gets ``BAD_C3D``. This contains crashes and is not a security sandbox.
+    """
+    context = multiprocessing.get_context("spawn")
+    receiver, sender = context.Pipe(duplex=False)
+    child = context.Process(target=_c3d_child, args=(c3d_path, sender), daemon=True)
+    try:
+        child.start()
+        sender.close()
+        if not receiver.poll(_C3D_PARSE_TIMEOUT_S):
+            _fail("BAD_C3D", f"C3D parse exceeded {_C3D_PARSE_TIMEOUT_S:g} s")
+        result = receiver.recv()
+    except (EOFError, OSError):
+        _fail("BAD_C3D", "C3D parser process died")
+    finally:
+        if child.pid is not None:
+            child.kill()
+            child.join()
+        receiver.close()
+    if isinstance(result, str):
+        _fail("BAD_C3D", f"C3D parse failed: {result}")
+    meta, pts_m = result
+    c3d_labels = tuple(meta.get("source_labels") or ())
+    if c3d_labels != channel_names:
+        _fail(
+            "BAD_CHANNELS", f"C3D labels {c3d_labels!r} != declared {channel_names!r}"
+        )
+    return meta, pts_m
 
 
 def _validate_staged_c3d(
@@ -472,17 +543,7 @@ def _validate_staged_c3d(
     scale: float,
     marker_hz: float,
 ) -> None:
-    try:
-        traj = C3DAdapter().load(c3d_path)
-    except (AdapterContractError, RuntimeError, ValueError, OSError) as exc:
-        _fail("BAD_C3D", f"C3D parse failed: {exc}")
-    meta = traj.metadata
-    c3d_labels = tuple(meta.get("source_labels") or ())
-    if c3d_labels != payload.channel_names:
-        _fail(
-            "BAD_CHANNELS",
-            f"C3D labels {c3d_labels!r} != declared {payload.channel_names!r}",
-        )
+    meta, pts_m = _load_c3d(c3d_path, payload.channel_names)
     c3d_unit = str(meta.get("units", "")).strip().lower()
     if c3d_unit != payload.declared_unit:
         _fail(
@@ -506,12 +567,11 @@ def _validate_staged_c3d(
                 "BAD_FRAME",
                 f"C3D X_SCREEN {decl_x!r} != frame_spec.target_axis {payload.frame_spec.target_axis!r}",
             )
-    if traj.num_frames != markers.shape[0]:
+    if pts_m.shape[0] != markers.shape[0]:
         _fail(
             "BAD_C3D",
-            f"C3D frame count {traj.num_frames} != payload {markers.shape[0]}",
+            f"C3D frame count {pts_m.shape[0]} != payload {markers.shape[0]}",
         )
-    pts_m = _traj_to_points_m(traj, payload.channel_names)
     declared_m = markers * scale
     ref_scale = max(1.0, float(np.max(np.abs(declared_m))))
     max_diff = float(np.max(np.abs(pts_m - declared_m)))
@@ -611,14 +671,15 @@ def validate_in_quarantine(
     )
     metadata_sha256, _ = _MetadataHasher().visit(payload.metadata)
 
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.parent.is_symlink():
-        _fail("ZIP_SLIP", "symlink inside quarantine root is rejected")
+    _make_tenant_dir(path.parent)
     fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".intake-", suffix=".c3d")
     try:
+        # Re-checked before bytes are written and before they are published.
         with os.fdopen(fd, "wb") as fh:
+            _require_unlinked(path.parent)
             fh.write(raw)
         _validate_staged_c3d(Path(tmp), payload, markers, scale, marker_hz)
+        _require_unlinked(path.parent)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
@@ -659,9 +720,7 @@ class C3DIntakeConverter:
         self, receipt: QuarantineReceipt, payload: RawIntakePayload
     ) -> CanonicalIntakeRecord:
         """Read staged C3D bytes, rotate to canonical +Z-up metres, and seal."""
-        pts_m, meta = _extract_c3d_points_m(
-            receipt.quarantined_path, payload.channel_names
-        )
+        meta, pts_m = _load_c3d(receipt.quarantined_path, payload.channel_names)
         fps = _scalar_float(meta.get("fps", payload.marker_hz), "c3d.fps")
         markers_zup_m = payload.frame_spec.transform_points(
             pts_m, target=CANONICAL_ZUP_FRAME
@@ -677,28 +736,18 @@ class C3DIntakeConverter:
             if payload.insole is not None
             else None
         )
-        ro_markers = _readonly(markers_zup_m)
-        digest = compute_canonical_sha256(
+        unsealed = CanonicalIntakeRecord(
             intake_key=receipt.intake_key,
             raw_sha256=receipt.raw_sha256,
+            canonical_sha256="",
             marker_hz=fps,
-            markers_zup_m=ro_markers,
+            markers_zup_m=_readonly(markers_zup_m),
             marker_timestamps_s=ts,
             insole_hz=insole_hz,
             insole_timestamps_s=insole_ts,
             frame_spec=CANONICAL_ZUP_FRAME,
         )
-        return CanonicalIntakeRecord(
-            intake_key=receipt.intake_key,
-            raw_sha256=receipt.raw_sha256,
-            canonical_sha256=digest,
-            marker_hz=fps,
-            markers_zup_m=ro_markers,
-            marker_timestamps_s=ts,
-            insole_hz=insole_hz,
-            insole_timestamps_s=insole_ts,
-            frame_spec=CANONICAL_ZUP_FRAME,
-        )
+        return replace(unsealed, canonical_sha256=record_sha256(unsealed))
 
 
 def _validate_converter_record(
