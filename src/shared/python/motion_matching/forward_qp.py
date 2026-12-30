@@ -108,17 +108,20 @@ class QPStep:
             f"infeasible at joint {self.names[index]}, phase {self.phase}"
         )
 
+    def require_sample(self, values: Array) -> None:
+        """Reject samples that are not one finite real number per joint."""
+        _numeric(values)
+        if values.shape != self.drift.shape or not np.isfinite(values).all():
+            raise ForwardQPContractError("missing or nonfinite rollout data")
+
     def check(self, values: Array, limits: Array) -> None:
         """Reject invalid samples or excursions beyond the relative tolerance."""
-        _numeric(values)
+        self.require_sample(values)
         _numeric(limits)
-        if (
-            values.shape != self.drift.shape
-            or limits.shape != (len(self.names), 2)
-            or not np.isfinite(values).all()
-            or not np.isfinite(limits).all()
-        ):
+        if limits.shape != (len(self.names), 2) or not np.isfinite(limits).all():
             raise ForwardQPContractError("missing or nonfinite rollout data")
+        # Convert first: abs() of a signed-integer minimum wraps to a negative.
+        limits = limits.astype(float, copy=False)
         tol = _PRIMAL_RTOL * np.max(np.abs(limits), axis=1)
         bad = np.flatnonzero(
             (values < limits[:, 0] - tol) | (values > limits[:, 1] + tol)
@@ -144,7 +147,7 @@ def _frozen_rows(rows: list[Array]) -> Array:
 def _diagnose(step: QPStep, lo: Array, hi: Array) -> None:
     """Identify the first infeasible prefix of ROM rows under all torque caps."""
     for end in range(1, len(step.names) + 1):
-        matrix = step.response[:end]
+        matrix = step.response[:end].astype(float, copy=False)
         result = linprog(
             np.zeros(len(step.names)),
             A_ub=np.vstack((matrix, -matrix)),
@@ -160,7 +163,9 @@ def _diagnose(step: QPStep, lo: Array, hi: Array) -> None:
 
 def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     task = step.task.astype(float, copy=False)
-    a = task @ step.response
+    # Convert before any negation: unsigned integers would wrap.
+    response = step.response.astype(float, copy=False)
+    a = task @ response
     b = step.target - task @ step.drift
     h = a.T @ a + penalty * np.eye(len(previous))
     g = a.T @ b + penalty * previous
@@ -170,10 +175,7 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     if (
         not np.isfinite(g).all()
         or penalty / scale < np.finfo(float).eps
-        or any(
-            np.linalg.cond(matrix) > _MAX_CONDITION
-            for matrix in (h, step.response.astype(float, copy=False))
-        )
+        or any(np.linalg.cond(matrix) > _MAX_CONDITION for matrix in (h, response))
     ):
         raise ForwardQPContractError("ill-conditioned objective or response")
     h, g = h / scale, g / scale
@@ -183,7 +185,7 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
         h,
         -g,
         QPConstraints(
-            A_ub=np.vstack((step.response, -step.response)),
+            A_ub=np.vstack((response, -response)),
             b_ub=np.r_[hi, -lo],
             lo=step.torque[:, 0],
             hi=step.torque[:, 1],
@@ -192,9 +194,15 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     if result.status is not SolveStatus.OPTIMAL or result.x is None:
         _diagnose(step, lo, hi)
         raise ForwardQPSolverError(f"QP failed at {step.phase}: {result.status.value}")
-    u = np.asarray(result.x, dtype=float)
+    solved = np.asarray(result.x, dtype=float)
+    # Validate before substituting locks, which would hide a bad or missing entry.
+    step.require_sample(solved)
+    # The solver meets a locked torque (lo == hi) only to roundoff. Return the
+    # bound itself; the ROM check below then runs on the effort actually applied.
+    cap_lo, cap_hi = step.torque.T.astype(float, copy=False)
+    u = np.where(cap_lo == cap_hi, cap_lo, solved)
     step.check(u, step.torque)
-    step.check(step.drift + step.response @ u, step.rom)
+    step.check(step.drift + response @ u, step.rom)
     return u
 
 
