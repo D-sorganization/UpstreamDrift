@@ -174,6 +174,8 @@ def test_roundoff_and_readonly():
     for data in (result.active_nm, result.measured):
         with pytest.raises(ValueError):
             data[0, 0] = 0
+        with pytest.raises(ValueError):
+            data.setflags(write=True)
     with pytest.raises(ValueError):
         problem.check(np.array([0.50000002, 0]), problem.torque)
 
