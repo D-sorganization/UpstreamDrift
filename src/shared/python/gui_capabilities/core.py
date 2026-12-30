@@ -8,7 +8,7 @@ only; they make no physics claim.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 import math
 from typing import Any, Final
@@ -27,9 +27,13 @@ def parse_tracer_style(value: str | TracerStyle) -> TracerStyle:
     """Return the :class:`TracerStyle` for ``value`` or fail closed."""
     if isinstance(value, TracerStyle):
         return value
+    if not isinstance(value, str):
+        raise TypeError(
+            f"tracer style must be a str or TracerStyle, got {type(value).__name__}"
+        )
     try:
         return TracerStyle(value)
-    except (TypeError, ValueError) as exc:
+    except ValueError as exc:
         raise ValueError(f"unknown tracer style: {value!r}") from exc
 
 
@@ -136,20 +140,22 @@ class GuiCapabilityRegistry:
     walkthroughs: tuple[WalkthroughCard, ...]
 
     def validate(self) -> None:
-        """Fail closed on duplicate ids or empty preset groups."""
-        groups: tuple[tuple[str, ...], ...] = (
+        """Fail closed on duplicate ids or empty required preset groups."""
+        required_groups: tuple[tuple[str, ...], ...] = (
             tuple(s.value for s in self.tracer_styles),
             tuple(p.id for p in self.shaft_flex_presets),
             tuple(p.id for p in self.ball_position_presets),
             tuple(p.id for p in self.swing_variation_presets),
             tuple(p.id for p in self.showcase_exports),
-            tuple(c.id for c in self.walkthroughs),
         )
-        for ids in groups:
+        for ids in required_groups:
             if not ids:
                 raise ValueError("capability registry groups must not be empty")
             if len(set(ids)) != len(ids):
                 raise ValueError(f"duplicate capability id in registry: {ids}")
+        walkthrough_ids = tuple(c.id for c in self.walkthroughs)
+        if len(set(walkthrough_ids)) != len(walkthrough_ids):
+            raise ValueError(f"duplicate capability id in registry: {walkthrough_ids}")
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-serialisable payload for the web GUI (no host data)."""
@@ -217,44 +223,7 @@ DEFAULT_REGISTRY: Final[GuiCapabilityRegistry] = GuiCapabilityRegistry(
             "Export the Parkland Fairway showcase scene.",
         ),
     ),
-    walkthroughs=(
-        WalkthroughCard(
-            "quick_start",
-            "Quick Start",
-            (
-                "Pick a model from the grid to launch it in a tab.",
-                "Use Help in the menu bar to reopen this guidance any time.",
-            ),
-        ),
-        WalkthroughCard(
-            "tracer_style",
-            "Choose a Tracer Style",
-            (
-                "Open the tracer-style control in the viewer toolbar.",
-                "Pick Broadcast Solid for a clean solid trail, Translucent "
-                "Ribbon for a soft ribbon, Dashed Telemetry for dashed "
-                "segment markers, or Off to hide the tracer.",
-            ),
-        ),
-        WalkthroughCard(
-            "showcase_export",
-            "Export the Parkland Fairway Showcase",
-            (
-                "Select Parkland Fairway Showcase in the export presets.",
-                "Choose Export and pick the destination folder.",
-            ),
-        ),
-        WalkthroughCard(
-            "swing_variations",
-            "Swing Variations, Shaft Flex & Ball Position",
-            (
-                "Choose a swing variation preset: Baseline, 125 mph, "
-                "Longer arc (+12%), or Shorter arc (-12%).",
-                "Set the shaft-flex label (X/S/R/A/L) and ball position "
-                "(Back/Middle/Front) before running the comparison.",
-            ),
-        ),
-    ),
+    walkthroughs=(),
 )
 
 
@@ -273,28 +242,42 @@ class GuiSelectionState:
     ball_position_preset: str = "middle"
     swing_variation_preset: str = "baseline"
     showcase_export: str = "parkland_fairway"
+    registry: GuiCapabilityRegistry | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
-        registry = get_default_registry()
-        object.__setattr__(self, "tracer_style", parse_tracer_style(self.tracer_style))
+        if self.registry is None:
+            active_registry = get_default_registry()
+        elif isinstance(self.registry, GuiCapabilityRegistry):
+            self.registry.validate()
+            active_registry = self.registry
+        else:
+            raise TypeError(
+                f"registry must be a GuiCapabilityRegistry, got {type(self.registry).__name__}"
+            )
+        parsed_style = parse_tracer_style(self.tracer_style)
+        if parsed_style not in active_registry.tracer_styles:
+            raise ValueError(f"unknown tracer style: {parsed_style.value!r}")
+        object.__setattr__(self, "tracer_style", parsed_style)
         _require_member(
             self.shaft_flex_preset,
-            {p.id for p in registry.shaft_flex_presets},
+            {p.id for p in active_registry.shaft_flex_presets},
             "shaft flex preset",
         )
         _require_member(
             self.ball_position_preset,
-            {p.id for p in registry.ball_position_presets},
+            {p.id for p in active_registry.ball_position_presets},
             "ball position preset",
         )
         _require_member(
             self.swing_variation_preset,
-            {p.id for p in registry.swing_variation_presets},
+            {p.id for p in active_registry.swing_variation_presets},
             "swing variation preset",
         )
         _require_member(
             self.showcase_export,
-            {p.id for p in registry.showcase_exports},
+            {p.id for p in active_registry.showcase_exports},
             "showcase export",
         )
 
@@ -303,7 +286,9 @@ class GuiSelectionState:
         return replace(self, tracer_style=parse_tracer_style(style))
 
 
-def _require_member(value: str, valid: set[str], kind: str) -> None:
-    """Fail closed when ``value`` is not a member of ``valid``."""
+def _require_member(value: object, valid: set[str], kind: str) -> None:
+    """Fail closed when ``value`` is not a string member of ``valid``."""
+    if not isinstance(value, str):
+        raise TypeError(f"{kind} must be a str, got {type(value).__name__}")
     if value not in valid:
         raise ValueError(f"unknown {kind}: {value!r}")

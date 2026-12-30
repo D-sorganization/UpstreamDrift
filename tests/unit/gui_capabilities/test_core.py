@@ -53,16 +53,27 @@ def test_registry_exposes_required_capabilities() -> None:
     assert speed.target_chs_mph == pytest.approx(125.0)
 
 
-def test_walkthrough_cards_present_and_serializable() -> None:
+def test_default_walkthroughs_empty_until_controls_land_and_schema_serializable() -> (
+    None
+):
+    from dataclasses import replace
+
     registry = get_default_registry()
-    ids = {card.id for card in registry.walkthroughs}
-    assert ids == {"quick_start", "tracer_style", "showcase_export", "swing_variations"}
-    for card in registry.walkthroughs:
-        assert card.title.strip()
-        assert len(card.steps) >= 2
+    assert registry.walkthroughs == ()
     payload = registry.to_dict()
     json.dumps(payload)  # must be JSON-serializable for the web GUI
     assert payload["tracer_styles"][0]["value"] == "broadcast_solid"
+    assert payload["walkthroughs"] == []
+
+    card = WalkthroughCard("example", "Example", ("Step 1.", "Step 2."))
+    with_cards = replace(registry, walkthroughs=(card,))
+    card_payload = with_cards.to_dict()
+    assert card_payload["walkthroughs"] == [
+        {"id": "example", "title": "Example", "steps": ["Step 1.", "Step 2."]}
+    ]
+    dup_cards = replace(registry, walkthroughs=(card, card))
+    with pytest.raises(ValueError, match="duplicate"):
+        dup_cards.validate()
 
 
 def test_selection_defaults_and_tracer_state() -> None:
@@ -149,3 +160,46 @@ def test_preset_and_walkthrough_reject_empty_or_wrong_types() -> None:
         parse_tracer_style(True)  # type: ignore[arg-type]
     with pytest.raises((TypeError, ValueError)):
         parse_tracer_style(None)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="tracer style must be"):
+        parse_tracer_style(["off"])  # type: ignore[arg-type]
+
+
+def test_selection_validates_against_custom_registry() -> None:
+    from dataclasses import replace
+
+    custom = replace(
+        get_default_registry(),
+        tracer_styles=(TracerStyle.OFF,),
+        shaft_flex_presets=(Preset("tour", "Tour (TX)"),),
+    )
+    state = GuiSelectionState(
+        tracer_style=TracerStyle.OFF,
+        shaft_flex_preset="tour",
+        registry=custom,
+    )
+    assert state.tracer_style is TracerStyle.OFF
+    assert state.shaft_flex_preset == "tour"
+
+    with pytest.raises(ValueError, match="unknown tracer style"):
+        GuiSelectionState(
+            tracer_style=TracerStyle.BROADCAST_SOLID,
+            shaft_flex_preset="tour",
+            registry=custom,
+        )
+    with pytest.raises(ValueError, match="unknown tracer style"):
+        state.with_tracer_style(TracerStyle.BROADCAST_SOLID)
+    with pytest.raises(TypeError, match="GuiCapabilityRegistry"):
+        GuiSelectionState(registry="not_a_registry")  # type: ignore[arg-type]
+
+
+def test_selection_rejects_unhashable_and_wrong_types_with_contract_error() -> None:
+    with pytest.raises(TypeError, match="shaft flex preset must be a str"):
+        GuiSelectionState(shaft_flex_preset=["x"])  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="ball position preset must be a str"):
+        GuiSelectionState(ball_position_preset=123)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="swing variation preset must be a str"):
+        GuiSelectionState(swing_variation_preset={"a": 1})  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="showcase export must be a str"):
+        GuiSelectionState(showcase_export=True)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="tracer style must be"):
+        GuiSelectionState(tracer_style=["off"])  # type: ignore[arg-type]

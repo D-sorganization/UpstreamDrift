@@ -1,7 +1,8 @@
-"""Shared GUI capability registry and quick-start guidance (#17988 WP1).
+"""Shared pure-data GUI capability registry and selection contract (Refs #17988).
 
-Import the pure-data contract from :mod:`.core`; the PyQt6 panel lives in
-:mod:`.gui` and is imported only where a GUI is wanted.
+Exposes the JSON-serialisable registry schema, presets, tracer styles,
+walkthrough card contract, and fail-closed selection state shared by desktop
+and web surfaces.
 """
 
 from __future__ import annotations
