@@ -108,17 +108,20 @@ class QPStep:
             f"infeasible at joint {self.names[index]}, phase {self.phase}"
         )
 
+    def require_sample(self, values: Array) -> None:
+        """Reject samples that are not one finite real number per joint."""
+        _numeric(values)
+        if values.shape != self.drift.shape or not np.isfinite(values).all():
+            raise ForwardQPContractError("missing or nonfinite rollout data")
+
     def check(self, values: Array, limits: Array) -> None:
         """Reject invalid samples or excursions beyond the relative tolerance."""
-        _numeric(values)
+        self.require_sample(values)
         _numeric(limits)
-        if (
-            values.shape != self.drift.shape
-            or limits.shape != (len(self.names), 2)
-            or not np.isfinite(values).all()
-            or not np.isfinite(limits).all()
-        ):
+        if limits.shape != (len(self.names), 2) or not np.isfinite(limits).all():
             raise ForwardQPContractError("missing or nonfinite rollout data")
+        # Convert first: abs() of a signed-integer minimum wraps to a negative.
+        limits = limits.astype(float, copy=False)
         tol = _PRIMAL_RTOL * np.max(np.abs(limits), axis=1)
         bad = np.flatnonzero(
             (values < limits[:, 0] - tol) | (values > limits[:, 1] + tol)
@@ -192,10 +195,13 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     if result.status is not SolveStatus.OPTIMAL or result.x is None:
         _diagnose(step, lo, hi)
         raise ForwardQPSolverError(f"QP failed at {step.phase}: {result.status.value}")
+    solved = np.asarray(result.x, dtype=float)
+    # Validate before substituting locks, which would hide a bad or missing entry.
+    step.require_sample(solved)
     # The solver meets a locked torque (lo == hi) only to roundoff. Return the
     # bound itself; the ROM check below then runs on the effort actually applied.
     cap_lo, cap_hi = step.torque.T.astype(float, copy=False)
-    u = np.where(cap_lo == cap_hi, cap_lo, np.asarray(result.x, dtype=float))
+    u = np.where(cap_lo == cap_hi, cap_lo, solved)
     step.check(u, step.torque)
     step.check(step.drift + step.response @ u, step.rom)
     return u

@@ -237,3 +237,39 @@ def test_torque_lock_still_enforces_rom():
     )
     with pytest.raises(ValueError, match="^infeasible at joint wrist, phase impact$"):
         run(problem, forward=lambda _: pytest.fail("unsafe advance"))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [np.nan, 2.0],
+        [np.inf, 2.0],
+        [-np.inf, 2.0],
+        [0.0],
+        [0.0, 2.0, 0.0],
+        [[0.0, 2.0]],
+        [[0.0], [2.0]],
+        0.0,
+    ],
+)
+def test_torque_lock_does_not_mask_invalid_solver_result(monkeypatch, bad):
+    from src.shared.python.motion_matching import forward_qp as qp
+
+    original = qp.solve_qp
+
+    def corrupted(*args, **kwargs):
+        return replace(original(*args, **kwargs), x=np.array(bad))
+
+    monkeypatch.setattr(qp, "solve_qp", corrupted)
+    problem = replace(step(), torque=np.array([[0.0, 0.0], [-4.0, 4.0]]))
+    with pytest.raises(qp.ForwardQPContractError, match="^missing or nonfinite"):
+        run(problem, forward=lambda _: pytest.fail("unsafe advance"))
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.int64])
+def test_tolerance_at_signed_integer_minimum(dtype):
+    low = np.iinfo(dtype).min
+    limits = np.array([[low, low], [-4, 4]], dtype=dtype)
+    step().check(np.array([float(low), 0.0]), limits)
+    with pytest.raises(ValueError, match="^infeasible at joint wrist, phase impact$"):
+        step().check(np.array([low * (1.0 - 1e-6), 0.0]), limits)

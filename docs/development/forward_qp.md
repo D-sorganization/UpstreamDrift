@@ -35,4 +35,5 @@ Clarabel needs no user-supplied starting point. HiGHS dual simplex diagnoses
 failed solves. The post-check allows a 10⁻⁸ relative residual for roundoff,
 scaled per joint by the largest absolute limit (rad or N m), including
 measured states. The optimizer bounds are unchanged. A joint with equal torque
-bounds receives exactly that effort, including zero.
+bounds receives exactly that effort, including zero. A solver result with a
+missing, extra or nonfinite entry is rejected before that substitution.
