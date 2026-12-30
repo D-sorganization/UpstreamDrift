@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from src.shared.python.core.tool_call_slots import resolve_tool_call_slot
 from src.shared.python.app_state import get_state_logger
 from src.shared.python.core.contracts import precondition
 from src.shared.python.core.error_utils import InvalidRequestError
@@ -99,10 +100,14 @@ class ChatService:
         self._backend_error: str | None = None
         self._lock = threading.Lock()
 
-        # Pinned Tools registrars type-check against the canonical Tools
-        # ``ToolRegistry``; UD's ``src.shared.python.ai`` copy is a distinct
-        # class, so build the registry from the canonical spelling (UD #12893).
-        from shared.python.ai.sample_tools import register_golf_suite_tools
+        # Register with the class used by the loaded registrar. When running
+        # from source the suite may resolve through UD's shared namespace
+        # while simulation tools use the pinned Tools namespace (#12893).
+        # A video import used to hide that class-identity difference.
+        from shared.python.ai.sample_tools import (
+            ToolRegistry as SuiteRegistry,
+            register_golf_suite_tools,
+        )
         from shared.python.ai.tool_registry import ToolRegistry
 
         from src.sim_run.chat_tools import (
@@ -110,7 +115,7 @@ class ChatService:
             register_sim_run_chat_tools,
         )
 
-        golf_suite = ToolRegistry()
+        golf_suite = SuiteRegistry()
         register_golf_suite_tools(golf_suite)
         self._tool_registry = ToolRegistry()
         for tool in golf_suite.list_tools():
@@ -1012,8 +1017,9 @@ def _accumulate_tool_call_delta(
 ) -> None:
     """Merge one ``tool_call_delta`` payload into ``accumulator``.
 
-    API adapters stream OpenAI-style ``tool_calls`` fragments. CLI adapters emit
-    one complete ``ToolCall.to_dict()`` per chunk, with parsed arguments.
+    API adapters stream OpenAI-style ``tool_calls`` fragments (where fields not
+    present on a given chunk may be ``None``). CLI adapters emit one complete
+    ``ToolCall.to_dict()`` per chunk, with parsed arguments.
     """
     if "tool_calls" not in delta and delta.get("name"):
         accumulator[len(accumulator)] = {
@@ -1022,14 +1028,25 @@ def _accumulate_tool_call_delta(
             "arguments": json.dumps(delta.get("arguments") or {}),
         }
         return
-    for tc in delta.get("tool_calls", []):
-        idx = tc.get("index", 0)
-        function = tc.get("function", {})
+    for tc in delta.get("tool_calls") or []:
+        if not isinstance(tc, dict):
+            continue
+        raw_function = tc.get("function")
+        function = raw_function if isinstance(raw_function, dict) else {}
+        call_id = tc.get("id")
+        name = function.get("name")
+        arguments = function.get("arguments")
+        idx = resolve_tool_call_slot(tc, accumulator, call_id=call_id, name=name)
         if idx not in accumulator:
             accumulator[idx] = {
-                "id": tc.get("id"),
-                "name": function.get("name", ""),
-                "arguments": function.get("arguments", ""),
+                "id": call_id,
+                "name": name if isinstance(name, str) else "",
+                "arguments": arguments if isinstance(arguments, str) else "",
             }
-        elif function.get("arguments"):
-            accumulator[idx]["arguments"] += function["arguments"]
+        else:
+            if call_id and not accumulator[idx].get("id"):
+                accumulator[idx]["id"] = call_id
+            if isinstance(name, str) and name and not accumulator[idx].get("name"):
+                accumulator[idx]["name"] = name
+            if isinstance(arguments, str) and arguments:
+                accumulator[idx]["arguments"] += arguments

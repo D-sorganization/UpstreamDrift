@@ -14,9 +14,7 @@ Schema: `neural-tools-integration/1.0.0`
 ### 2. Neural Motion Training Runner (`src/shared/python/training/runtime/adapters/neural_motion.py`)
 
 - `NeuralMotionRunner` implements the standard `TrainingJobRunner` protocol.
-- Emits fine-grained `ProgressSink` events (`STATUS_CHANGED`, `METRIC_RECORDED`) for real-time dashboard telemetry.
-- Produces verifiable `ModelCheckpointCard` outputs with SHA-256 digests and model contracts.
-- Respects cooperative cancellation via `CancelToken`, ensuring graceful early exit without resource leaks or corrupted checkpoints.
+- It is a placeholder: it checks a job's settings, but declines every job until the training loops in `neural_motion/proposals/train.py` and `neural_motion/baselines/train.py` are connected. It used to report an invented loss curve and write a text file as the checkpoint.
 
 ### 3. Portable Job Package Packaging (`src/shared/python/training/portable.py`)
 
@@ -46,7 +44,7 @@ Schema: `neural-tools-integration/1.0.0`
 
 - `docs/plans/neural_motion_matching/evidence/nm11_tools_integration_receipt.json`
 - Tests:
-  - `tests/unit/training/test_neural_motion_runner_nm11.py` (8 passing)
+  - `tests/unit/training/test_neural_motion_runner_nm11.py`
   - `tests/unit/training/test_portable_packaging_nm11.py` (4 passing)
   - `tests/unit/training/test_view_model_nm11.py` (4 passing)
   - `tests/tools/motion_matching/test_motion_matching_gui.py` (12 passing)

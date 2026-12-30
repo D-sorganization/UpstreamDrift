@@ -385,7 +385,9 @@ class MuJoCoViewerWidget(QWidget):
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-        self._viewport.setPixmap(scaled)
+        # Scaling can outlive the viewport even when render() returned safely.
+        if not sip.isdeleted(self._viewport):
+            self._viewport.setPixmap(scaled)
 
     def mousePressEvent(self, event: QMouseEvent | None) -> None:
         """Handle mouse press for camera control."""

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, cast
@@ -47,6 +48,71 @@ def load_c3d(file_path: Path) -> C3DMapping:
     if not file_path.exists():
         raise FileNotFoundError(f"File not found: {file_path}")
     return ezc3d.c3d(str(file_path))
+
+
+def _is_nonempty_calibration_mapping(candidate: Any) -> bool:
+    """Return True when *candidate* is a non-empty mapping with non-blank string keys."""
+    if not isinstance(candidate, Mapping) or len(candidate) == 0:
+        return False
+    return all(isinstance(k, str) and bool(k.strip()) for k in candidate)
+
+
+def _has_sensor_to_segment_calibration(payload: Any) -> bool:
+    """Return True if *payload* carries non-empty sensor-to-segment calibration frames."""
+    if _is_nonempty_calibration_mapping(
+        getattr(payload, "sensor_to_segment_calibration", None)
+    ):
+        return True
+    rigid_body = getattr(payload, "rigid_body_trajectory", None)
+    if _is_nonempty_calibration_mapping(
+        getattr(rigid_body, "sensor_to_segment_calibration", None)
+    ):
+        return True
+    metadata = getattr(payload, "metadata", None)
+    return isinstance(metadata, Mapping) and _is_nonempty_calibration_mapping(
+        metadata.get("sensor_to_segment_calibration")
+    )
+
+
+def load_mocap_any(
+    file_path: Path | str,
+    *,
+    require_calibration: bool = False,
+) -> Any:
+    """Lazily delegate mocap loading to ``motion_pipeline.sources.load_any`` (#17412).
+
+    Preconditions:
+        - ``require_calibration`` must be a ``bool`` (strict; rejects ints/strings).
+        - ``file_path`` must be a non-empty ``str`` or ``Path`` pointing to an existing file.
+
+    Postconditions:
+        - When ``require_calibration`` is ``True``, fails closed with ``ValueError``
+          if the loaded payload omits non-empty sensor-to-segment calibration frames.
+    """
+    if not isinstance(require_calibration, bool):
+        raise TypeError(
+            f"require_calibration must be a bool, got {type(require_calibration).__name__}."
+        )
+    if isinstance(file_path, bool) or not isinstance(file_path, (str, Path)):
+        raise TypeError(
+            f"file_path must be a str or Path, got {type(file_path).__name__}."
+        )
+    if isinstance(file_path, str) and not file_path.strip():
+        raise ValueError("file_path must not be empty or whitespace.")
+
+    path = Path(file_path)
+    if not path.exists():
+        raise FileNotFoundError(f"File not found: {path}")
+
+    from src.shared.python.motion_pipeline.sources import load_any
+
+    payload = load_any(path)
+    if require_calibration and not _has_sensor_to_segment_calibration(payload):
+        raise ValueError(
+            f"Loaded mocap payload from {path.name!r} omits required "
+            "sensor-to-segment calibration frames."
+        )
+    return payload
 
 
 def get_point_parameters(c3d_data: C3DMapping, file_path: Path) -> dict[str, Any]:

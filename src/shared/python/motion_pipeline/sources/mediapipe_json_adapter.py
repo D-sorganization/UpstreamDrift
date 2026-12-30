@@ -7,8 +7,7 @@ Matches the dump format produced by ``mediapipe_estimator.py``::
         "fps": 30.0,
         "frames": [
             {"frame_index": 0, "timestamp": 0.0,
-             "landmarks": [{"x": .., "y": .., "z": .., "visibility": ..}, ...]},
-            ...
+             "landmarks": [{"x": 0.1, "y": 0.2, "z": 0.0, "visibility": 0.9}]}
         ]
     }
 """
@@ -24,6 +23,7 @@ from src.shared.python.motion_pipeline.contracts import (
     KeypointFrame,
     KeypointSequence,
 )
+from src.shared.python.motion_pipeline.sources._detector_json import detector_keypoint
 from src.shared.python.motion_pipeline.sources.base import (
     MocapSourceAdapter,
     SourceMetadata,
@@ -38,46 +38,24 @@ def _landmark_to_keypoint(lm: object) -> Keypoint | None:
       * dict form: ``{"x":..,"y":..,"z":..,"visibility":..}``
       * list/tuple form: ``[x, y, z, visibility, presence?]`` (3 to 5 entries).
 
-    Returns ``None`` when the landmark cannot be parsed.
+    Ignore unsupported shapes. Invalid values in a recognized point fail the load.
     """
     if isinstance(lm, dict):
-        try:
-            x = float(lm.get("x", 0.0))
-            y = float(lm.get("y", 0.0))
-        except (TypeError, ValueError):
-            return None
-        z_raw = lm.get("z")
-        z = float(z_raw) if z_raw is not None else None
-        vis = lm.get("visibility")
-        if vis is None:
-            vis = lm.get("presence", 1.0)
-        try:
-            confidence = max(0.0, min(1.0, float(vis)))
-        except (TypeError, ValueError):
-            confidence = 1.0
         name = lm.get("name")
-        return Keypoint(
-            x=x,
-            y=y,
-            z=z,
-            confidence=confidence,
+        return detector_keypoint(
+            lm.get("x"),
+            lm.get("y"),
+            lm.get("visibility", lm.get("presence", 1.0)),
+            z=lm.get("z"),
             name=str(name) if name is not None else None,
         )
     if isinstance(lm, (list, tuple)) and len(lm) >= 2:
-        try:
-            x = float(lm[0])
-            y = float(lm[1])
-        except (TypeError, ValueError):
-            return None
-        z = float(lm[2]) if len(lm) >= 3 and lm[2] is not None else None
-        if len(lm) >= 4:
-            try:
-                confidence = max(0.0, min(1.0, float(lm[3])))
-            except (TypeError, ValueError):
-                confidence = 1.0
-        else:
-            confidence = 1.0
-        return Keypoint(x=x, y=y, z=z, confidence=confidence)
+        return detector_keypoint(
+            lm[0],
+            lm[1],
+            lm[3] if len(lm) >= 4 else 1.0,
+            z=lm[2] if len(lm) >= 3 else None,
+        )
     return None
 
 
@@ -90,6 +68,7 @@ class MediaPipeJSONAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Identify MediaPipe JSON by name or payload structure."""
         p = Path(path)
         if p.suffix.lower() != ".json":
             return False
@@ -106,6 +85,7 @@ class MediaPipeJSONAdapter(MocapSourceAdapter):
         )
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Report the schema, units, frame rate and count of landmark frames."""
         p = Path(path)
         data = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
@@ -125,6 +105,7 @@ class MediaPipeJSONAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> KeypointSequence:
+        """Load named or positional landmarks and validate raw point values."""
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(f"MediaPipe JSON not found: {p}")

@@ -28,21 +28,32 @@ from .body_skin_mesh import boundary_edges
 
 Array = NDArray[np.float64]
 
-_ANALYTIC_ARRAY_KEYS = (
+_REQUIRED_ANALYTIC_ARRAY_KEYS = (
     "body_mass",
     "body_inertia",
     "body_ipos",
-    "jnt_pos",
-    "jnt_axis",
     "jnt_range",
 )
+_OPTIONAL_ANALYTIC_ARRAY_KEYS = (
+    "jnt_pos",
+    "jnt_axis",
+)
+_ANALYTIC_ARRAY_KEYS = _REQUIRED_ANALYTIC_ARRAY_KEYS + _OPTIONAL_ANALYTIC_ARRAY_KEYS
 _NON_COLLIDING_KEYS = ("skin_contype", "skin_conaffinity")
 
 
 def _real(name: str, value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float):
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
         raise TypeError(f"{name} must be a real number, got {value!r}")
     return float(value)
+
+
+def _exact_int(name: str, value: Any) -> int:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
+        raise TypeError(f"{name} must be an int, got {value!r}")
+    return int(value)
 
 
 def _positive_float(name: str, value: Any) -> float:
@@ -84,8 +95,8 @@ class ScapulaFollowSettings:
         alphas = tuple(_unit_fraction(a) for a in raw["sweep_alphas"])
         if not alphas:
             raise ValueError("sweep_alphas must not be empty")
-        nq = raw["expected_nq"]
-        if isinstance(nq, bool) or not isinstance(nq, int) or nq <= 0:
+        nq = _exact_int("expected_nq", raw["expected_nq"])
+        if nq <= 0:
             raise TypeError(f"expected_nq must be a positive int, got {nq!r}")
         return cls(
             sweep_alphas=alphas,
@@ -108,11 +119,27 @@ def _unit_fraction(value: Any) -> float:
     return float(value)
 
 
-def _unit_axis(value: Sequence[Any]) -> tuple[float, float, float]:
-    axis = np.asarray(value, dtype=np.float64)
-    norm = float(np.linalg.norm(axis)) if axis.shape == (3,) else 0.0
+def _unit_axis(value: Sequence[Any] | Array) -> tuple[float, float, float]:
+    if isinstance(value, (str, bytes)):
+        raise ValueError(f"scapula_axis must be a finite non-zero 3-vector: {value!r}")
+    if isinstance(value, np.ndarray):
+        if value.dtype == np.bool_ or value.shape != (3,):
+            raise ValueError(
+                f"scapula_axis must be a finite non-zero 3-vector: {value!r}"
+            )
+        axis = value.astype(np.float64, copy=False)
+    else:
+        items = list(value)
+        if len(items) != 3:
+            raise ValueError(
+                f"scapula_axis must be a finite non-zero 3-vector: {value!r}"
+            )
+        axis = np.asarray(
+            [_real("scapula_axis", item) for item in items], dtype=np.float64
+        )
+    norm = float(np.linalg.norm(axis))
     if not math.isfinite(norm) or norm <= 0.0:
-        raise ValueError(f"scapula_axis must be a finite non-zero 3-vector: {value}")
+        raise ValueError(f"scapula_axis must be a finite non-zero 3-vector: {value!r}")
     x, y, z = (axis / norm).tolist()
     return (x, y, z)
 
@@ -154,24 +181,41 @@ def evaluate_girdle_surface_at_pose(
     alpha: float = 0.0,
 ) -> GirdlePoseMetrics:
     """Topology, seam opening beyond bind distance, edge stretch, and centroid
-    follow (projected on the scapula displacement; 0 when it is still)."""
+    follow (projected on the scapula displacement; 0 when it is still).
+
+    Preconditions: ``bind_verts`` and ``posed_verts`` are finite ``(V, 3)``
+    arrays of matching shape, ``scapula_disp_vec`` is a finite ``(3,)`` vector,
+    and ``alpha`` lies in ``[0, 1]``.
+    """
+    alpha = _unit_fraction(alpha)
+    bind = np.asarray(bind_verts, dtype=np.float64)
+    posed = np.asarray(posed_verts, dtype=np.float64)
+    disp_vec = np.asarray(scapula_disp_vec, dtype=np.float64)
+    if bind.ndim != 2 or bind.shape[1] != 3 or bind.shape[0] == 0:
+        raise ValueError(f"bind_verts must be a non-empty (V, 3) array: {bind.shape}")
+    if posed.shape != bind.shape:
+        raise ValueError(
+            f"posed_verts shape {posed.shape} must match bind_verts {bind.shape}"
+        )
+    if not (np.all(np.isfinite(bind)) and np.all(np.isfinite(posed))):
+        raise ValueError("bind_verts and posed_verts must contain only finite values")
+    if disp_vec.shape != (3,) or not np.all(np.isfinite(disp_vec)):
+        raise ValueError("scapula_disp_vec must be a finite (3,) vector")
     edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
     edges, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
-    bind_len = np.linalg.norm(bind_verts[edges[:, 0]] - bind_verts[edges[:, 1]], axis=1)
+    bind_len = np.linalg.norm(bind[edges[:, 0]] - bind[edges[:, 1]], axis=1)
     if np.any(bind_len <= 0.0):
         raise ValueError("faces contain a zero-length edge in the bind pose")
-    posed_len = np.linalg.norm(
-        posed_verts[edges[:, 0]] - posed_verts[edges[:, 1]], axis=1
-    )
+    posed_len = np.linalg.norm(posed[edges[:, 0]] - posed[edges[:, 1]], axis=1)
     stretch = posed_len / bind_len
 
     def _seam(verts: Array) -> Array:
         return np.linalg.norm(verts[seam_pairs[:, 0]] - verts[seam_pairs[:, 1]], axis=1)
 
-    gap = np.append(np.maximum(_seam(posed_verts) - _seam(bind_verts), 0.0), 0.0)
-    disp = float(np.linalg.norm(scapula_disp_vec))
-    shift = posed_verts[girdle_ids].mean(axis=0) - bind_verts[girdle_ids].mean(axis=0)
-    follow = float(shift @ scapula_disp_vec) / disp**2 if disp > 0.0 else 0.0
+    gap = np.append(np.maximum(_seam(posed) - _seam(bind), 0.0), 0.0)
+    disp = float(np.linalg.norm(disp_vec))
+    shift = posed[girdle_ids].mean(axis=0) - bind[girdle_ids].mean(axis=0)
+    follow = float(shift @ disp_vec) / disp**2 if disp > 0.0 else 0.0
     return GirdlePoseMetrics(
         alpha=alpha,
         scapula_disp_m=disp,
@@ -230,6 +274,17 @@ def _rig_weights(
 
 def _check_pose(pm: GirdlePoseMetrics, s: ScapulaFollowSettings) -> None:
     failures = []
+    if not all(
+        math.isfinite(val)
+        for val in (
+            pm.scapula_disp_m,
+            pm.follow_ratio,
+            pm.max_seam_gap_m,
+            pm.min_edge_stretch_ratio,
+            pm.max_edge_stretch_ratio,
+        )
+    ):
+        failures.append("non-finite girdle pose metric")
     if pm.boundary_edges or pm.nonmanifold_edges:
         failures.append(
             f"boundary_edges={pm.boundary_edges}, "
@@ -259,8 +314,14 @@ def audit_scapula_follow_sweep(
     sweep or the first failing pose and metric; on success returns one
     metric record per ``settings.sweep_alphas`` entry.
     """
+    if not isinstance(rig, Mapping):
+        raise TypeError(f"rig must be a mapping, got {type(rig).__name__}")
     verts, faces, seams, girdle = _rig_arrays(rig)
-    lo, hi = (float(v) for v in rig["jnt_range_m"])
+    raw_range = rig["jnt_range_m"]
+    if isinstance(raw_range, (str, bytes)) or len(raw_range) != 2:
+        raise ValueError(f"jnt_range_m must hold (lo, hi), got {raw_range!r}")
+    lo = _real("jnt_range_m[0]", raw_range[0])
+    hi = _real("jnt_range_m[1]", raw_range[1])
     if not (math.isfinite(lo) and math.isfinite(hi) and lo < hi):
         raise ValueError(f"jnt_range_m must be finite with lo < hi, got {(lo, hi)}")
     scap_w, err = _rig_weights(rig, len(verts), settings.weight_sum_tol)
@@ -290,22 +351,45 @@ def verify_analytic_only_mass_guardrail(
     candidate: Mapping[str, Any],
     settings: ScapulaFollowSettings,
 ) -> None:
-    """Raise ``ValueError`` if skinning leaked into the analytic physics model."""
+    """Raise ``ValueError``/``TypeError`` if skinning leaked into analytic physics.
+
+    Preconditions: ``baseline`` and ``candidate`` are mappings with integer
+    ``nq == settings.expected_nq``, ``candidate`` sets
+    ``visual_mesh_mass_integrated is False`` and integer collision flags ``0``,
+    ``baseline`` supplies every key in ``_REQUIRED_ANALYTIC_ARRAY_KEYS``, and
+    any optional joint key (``jnt_pos``, ``jnt_axis``) appears in both or
+    neither. Every checked array must be non-empty, finite, and match within
+    ``settings.physics_atol``.
+    """
     for name, snap in (("baseline", baseline), ("candidate", candidate)):
-        if snap.get("nq") != settings.expected_nq:
-            raise ValueError(f"{name} nq={snap.get('nq')} != {settings.expected_nq}")
+        if not isinstance(snap, Mapping):
+            raise TypeError(f"{name} must be a mapping, got {type(snap).__name__}")
+        nq = _exact_int(f"{name}.nq", snap.get("nq"))
+        if nq != settings.expected_nq:
+            raise ValueError(f"{name} nq={nq} != {settings.expected_nq}")
     if candidate.get("visual_mesh_mass_integrated") is not False:
         raise ValueError("visual mesh mass was integrated; physics must stay analytic")
     for key in _NON_COLLIDING_KEYS:
-        if candidate.get(key) != 0:
-            raise ValueError(
-                f"{key} must be 0 for visual skin, got {candidate.get(key)}"
-            )
+        flag = _exact_int(key, candidate.get(key))
+        if flag != 0:
+            raise ValueError(f"{key} must be 0 for visual skin, got {flag}")
+    missing = [key for key in _REQUIRED_ANALYTIC_ARRAY_KEYS if key not in baseline]
+    if missing:
+        raise ValueError(f"baseline missing required analytic physics keys: {missing}")
     for key in _ANALYTIC_ARRAY_KEYS:
-        if key not in baseline:
+        in_base, in_cand = key in baseline, key in candidate
+        if not in_base and not in_cand:
             continue
+        if in_base != in_cand:
+            raise ValueError(
+                f"{key} must be present in both baseline and candidate snapshots"
+            )
         ref = np.asarray(baseline[key], dtype=np.float64)
-        got = np.asarray(candidate.get(key, np.nan), dtype=np.float64)
+        got = np.asarray(candidate[key], dtype=np.float64)
+        if ref.size == 0 or not np.all(np.isfinite(ref)):
+            raise ValueError(f"baseline {key} must be a non-empty finite array")
+        if got.size == 0 or not np.all(np.isfinite(got)):
+            raise ValueError(f"candidate {key} must be a non-empty finite array")
         if got.shape != ref.shape or not np.allclose(
             got, ref, rtol=0.0, atol=settings.physics_atol
         ):

@@ -23,16 +23,16 @@ from pathlib import Path
 from typing import Any
 import pytest
 
-from shared.python.shadow_tracker._validation import (
+from src.shared.python.shadow_tracker._validation import (
     FRAME_SCHEMA_VERSION,
     SHOT_SCHEMA_VERSION,
     SOURCE_SCHEMA_VERSION,
 )
-from shared.python.shadow_tracker.contracts import (
+from src.shared.python.shadow_tracker.contracts import (
     FrameObservation,
     Shot,
 )
-from shared.python.shadow_tracker.ingestion import (
+from src.shared.python.shadow_tracker.ingestion import (
     AffineTimingMapping,
     CameraSynchronization,
     PiecewiseTimingMapping,
@@ -45,7 +45,7 @@ from shared.python.shadow_tracker.ingestion import (
     map_frame_to_observation,
     validate_shot_frames,
 )
-from shared.python.shadow_tracker.source_records import (
+from src.shared.python.shadow_tracker.source_records import (
     FrameIdentity,
     SourceAsset,
 )
@@ -188,7 +188,7 @@ def test_variable_pts_handling_without_fixed_fps() -> None:
     assert frames[4].presentation_time == Fraction(142, 1000)
 
     # Frame sequence validation accepts variable PTS as long as strictly increasing
-    from shared.python.shadow_tracker.source_records import validate_frame_sequence
+    from src.shared.python.shadow_tracker.source_records import validate_frame_sequence
 
     validate_frame_sequence(frames)
 
@@ -521,7 +521,7 @@ def test_map_frame_to_observation() -> None:
 
 
 def test_synthetic_video_decoder() -> None:
-    from shared.python.shadow_tracker.ingestion import SyntheticVideoDecoder
+    from src.shared.python.shadow_tracker.ingestion import SyntheticVideoDecoder
 
     decoder = SyntheticVideoDecoder(
         frame_count=5,
@@ -541,7 +541,7 @@ def test_synthetic_video_decoder() -> None:
 
 
 def test_ingest_capture_rig_view(tmp_path: Path) -> None:
-    from shared.python.shadow_tracker.ingestion import ingest_capture_rig_view
+    from src.shared.python.shadow_tracker.ingestion import ingest_capture_rig_view
 
     media_file = tmp_path / "recording.mkv"
     media_file.write_bytes(b"\x1a\x45\xdf\xa3" + b"\x00" * 32)
@@ -607,7 +607,7 @@ def test_clip_file(tmp_path: Path) -> Path:
 
 
 def test_opencv_video_decoder_properties_and_iteration(test_clip_file: Path) -> None:
-    from shared.python.shadow_tracker.ingestion import OpenCvVideoDecoder
+    from src.shared.python.shadow_tracker.ingestion import OpenCvVideoDecoder
 
     decoder = OpenCvVideoDecoder(test_clip_file)
     assert decoder.frame_count == 5
@@ -635,7 +635,7 @@ def test_opencv_video_decoder_properties_and_iteration(test_clip_file: Path) -> 
 
 
 def test_opencv_video_decoder_missing_or_corrupt_file(tmp_path: Path) -> None:
-    from shared.python.shadow_tracker.ingestion import OpenCvVideoDecoder
+    from src.shared.python.shadow_tracker.ingestion import OpenCvVideoDecoder
 
     missing = tmp_path / "missing.mp4"
     with pytest.raises(FileNotFoundError):
@@ -650,11 +650,11 @@ def test_opencv_video_decoder_missing_or_corrupt_file(tmp_path: Path) -> None:
 def test_decode_video_frames_produces_validated_frame_identities(
     test_clip_file: Path,
 ) -> None:
-    from shared.python.shadow_tracker.ingestion import (
+    from src.shared.python.shadow_tracker.ingestion import (
         OpenCvVideoDecoder,
         decode_video_frames,
     )
-    from shared.python.shadow_tracker.source_records import validate_frame_sequence
+    from src.shared.python.shadow_tracker.source_records import validate_frame_sequence
 
     decoder = OpenCvVideoDecoder(test_clip_file)
     asset = ingest_source_asset(
@@ -715,7 +715,7 @@ def test_decode_video_frames_produces_validated_frame_identities(
 def test_decode_video_frames_max_frames_and_cancellation(
     test_clip_file: Path,
 ) -> None:
-    from shared.python.shadow_tracker.ingestion import (
+    from src.shared.python.shadow_tracker.ingestion import (
         DecodeLimits,
         OpenCvVideoDecoder,
         decode_video_frames,
@@ -770,11 +770,11 @@ def test_decode_video_frames_max_frames_and_cancellation(
 def test_opencv_video_decoder_preserves_authoritative_pts_and_vfr(
     test_clip_file: Path,
 ) -> None:
-    from shared.python.shadow_tracker.ingestion import (
+    from src.shared.python.shadow_tracker.ingestion import (
         OpenCvVideoDecoder,
         decode_video_frames,
     )
-    from shared.python.shadow_tracker.source_records import validate_frame_sequence
+    from src.shared.python.shadow_tracker.source_records import validate_frame_sequence
 
     # Explicit authoritative VFR / negative-start PTS track
     custom_pts = [-10, 0, 15, 30, 60]
@@ -820,11 +820,11 @@ def test_repeated_images_with_distinct_pts(tmp_path: Path) -> None:
     """Repeated visual frames (e.g. telecine / freeze) must retain unique PTS and sequence validity."""
     import cv2
     import numpy as np
-    from shared.python.shadow_tracker.ingestion import (
+    from src.shared.python.shadow_tracker.ingestion import (
         OpenCvVideoDecoder,
         decode_video_frames,
     )
-    from shared.python.shadow_tracker.source_records import validate_frame_sequence
+    from src.shared.python.shadow_tracker.source_records import validate_frame_sequence
 
     clip_path = tmp_path / "repeated_frames.mp4"
     w = cv2.VideoWriter(str(clip_path), cv2.VideoWriter_fourcc(*"mp4v"), 25.0, (64, 64))
@@ -865,7 +865,7 @@ def test_repeated_images_with_distinct_pts(tmp_path: Path) -> None:
 
 
 def test_unavailable_or_unsupported_timing_mode(test_clip_file: Path) -> None:
-    from shared.python.shadow_tracker.ingestion import OpenCvVideoDecoder
+    from src.shared.python.shadow_tracker.ingestion import OpenCvVideoDecoder
 
     # Default without explicit PTS uses estimated CFR from container FPS
     decoder = OpenCvVideoDecoder(test_clip_file)
@@ -881,7 +881,7 @@ def test_incremental_decoding_and_cancellation_during_reads(
     """Constructor must not read all frames; decode_video_frames must be genuinely incremental and cancellable."""
     import cv2
     import numpy as np
-    from shared.python.shadow_tracker.ingestion import (
+    from src.shared.python.shadow_tracker.ingestion import (
         DecodeLimits,
         OpenCvVideoDecoder,
         decode_video_frames,
@@ -957,7 +957,7 @@ def test_incremental_decoding_and_cancellation_during_reads(
 
 
 def test_decoder_and_pixel_format_provenance_in_hashes(test_clip_file: Path) -> None:
-    from shared.python.shadow_tracker.ingestion import (
+    from src.shared.python.shadow_tracker.ingestion import (
         OpenCvVideoDecoder,
         compute_frame_hash,
     )
@@ -978,7 +978,7 @@ def test_decoder_and_pixel_format_provenance_in_hashes(test_clip_file: Path) -> 
 
 
 def test_videodecoderadapter_protocol_compliance(test_clip_file: Path) -> None:
-    from shared.python.shadow_tracker.ingestion import (
+    from src.shared.python.shadow_tracker.ingestion import (
         OpenCvVideoDecoder,
         SyntheticVideoDecoder,
         VideoDecoderAdapter,
@@ -1090,7 +1090,7 @@ def make_vfr_mp4_fixture(
 
 def test_reject_pts_without_explicit_timebase(test_clip_file: Path) -> None:
     """Supplying pts_ticks without an explicit timebase must raise ValueError."""
-    from shared.python.shadow_tracker.ingestion import OpenCvVideoDecoder
+    from src.shared.python.shadow_tracker.ingestion import OpenCvVideoDecoder
 
     with pytest.raises(ValueError, match="timebase must be explicitly provided"):
         OpenCvVideoDecoder(test_clip_file, pts_ticks=[0, 10, 20])
@@ -1098,7 +1098,7 @@ def test_reject_pts_without_explicit_timebase(test_clip_file: Path) -> None:
 
 def test_real_vfr_fixture_native_pts_extraction(tmp_path: Path) -> None:
     """Real VFR MP4 container extracts native presentation timestamps and timescale."""
-    from shared.python.shadow_tracker.ingestion import OpenCvVideoDecoder
+    from src.shared.python.shadow_tracker.ingestion import OpenCvVideoDecoder
 
     vfr_clip = tmp_path / "genuine_vfr.mp4"
     deltas = [100, 400, 200, 300]
@@ -1124,7 +1124,7 @@ def test_timestamp_authority_and_provenance_preserved_in_records(
     tmp_path: Path,
 ) -> None:
     """FrameIdentity and FrameObservation must preserve timestamp authority and decoder provenance."""
-    from shared.python.shadow_tracker.ingestion import (
+    from src.shared.python.shadow_tracker.ingestion import (
         OpenCvVideoDecoder,
         decode_video_frames,
         map_frame_to_observation,
@@ -1174,8 +1174,8 @@ def test_timestamp_authority_and_provenance_preserved_in_records(
 
 def test_frame_identity_and_observation_version_migration() -> None:
     """Legacy 1.0.0 JSON payloads missing timing authority must migrate safely."""
-    from shared.python.shadow_tracker.contracts import FrameObservation
-    from shared.python.shadow_tracker.source_records import FrameIdentity
+    from src.shared.python.shadow_tracker.contracts import FrameObservation
+    from src.shared.python.shadow_tracker.source_records import FrameIdentity
 
     legacy_frame_dict = {
         "schema_version": "shadow-tracker/frame/1.0.0",

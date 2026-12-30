@@ -11,7 +11,7 @@ The capture registry (`data/capture_registry.json`) provides a single, unified s
 Datasets and workbooks are referenced solely by neutral identifiers:
 
 - `capture-A`: Reference tour-average driver capture (`data/C3D_TA_Driver.c3d`, 360 Hz, 654 frames, public).
-- `capture-B`: Reference tour-average iron capture (`data/C3D_TA_Iron.c3d`, 360 Hz, 657 frames, public).
+- `capture-B`: Reference tour-average iron capture (`data/C3D_TA_Iron.c3d`, 359 Hz, 657 frames, public).
 - `capture-O`: Repository owner's driver swing capture (240 Hz, 367 frames, private).
 - `club-workbook-main`: Main club data workbook (`e91f760171f5.xlsx`, private).
 - `club-workbook-wiffle`: Wiffle ProV1 3D club data workbook (`d61999450688.xlsx`, private).

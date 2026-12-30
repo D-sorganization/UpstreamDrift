@@ -18,17 +18,17 @@ from pathlib import Path
 import pytest
 
 
-from shared.python.shadow_tracker._validation import (
+from src.shared.python.shadow_tracker._validation import (
     FRAME_SCHEMA_VERSION,
     MASK_SCHEMA_VERSION,
 )
-from shared.python.shadow_tracker.contracts import (
+from src.shared.python.shadow_tracker.contracts import (
     SegmentationRequest,
     SegmentationResult,
     Segmenter,
 )
-from shared.python.shadow_tracker.mask_records import MaskFrame
-from shared.python.shadow_tracker.segmentation import (
+from src.shared.python.shadow_tracker.mask_records import MaskFrame
+from src.shared.python.shadow_tracker.segmentation import (
     ManualMaskProvider,
     ModelSegmentationProvider,
     OcclusionReport,
@@ -36,7 +36,7 @@ from shared.python.shadow_tracker.segmentation import (
     compute_mask_iou,
     track_occlusion_and_identity,
 )
-from shared.python.shadow_tracker.source_records import FrameIdentity
+from src.shared.python.shadow_tracker.source_records import FrameIdentity
 
 pytestmark = pytest.mark.unit
 
@@ -992,9 +992,9 @@ def test_manual_path_works_when_provider_is_absent_and_lineage_preserved(
     base_frame_identity: FrameIdentity,
 ) -> None:
     """Manual path works when provider is unconfigured, and manual touchups branch from model revisions."""
-    from shared.python.shadow_tracker.service import DefaultShadowTrackerService
-    from shared.python.shadow_tracker.contracts import FrameObservation
-    from shared.python.shadow_tracker.source_records import SourceAsset
+    from src.shared.python.shadow_tracker.service import DefaultShadowTrackerService
+    from src.shared.python.shadow_tracker.contracts import FrameObservation
+    from src.shared.python.shadow_tracker.source_records import SourceAsset
 
     # 1. Unconfigured service operates purely manual
     service = DefaultShadowTrackerService()
@@ -1074,7 +1074,7 @@ def test_evaluate_segmentation_benchmark_modern_archive_occluded(
     tmp_path: Path,
 ) -> None:
     """Benchmark evaluates modern high-speed, archive historical, and occluded clips."""
-    from shared.python.shadow_tracker.segmentation import (
+    from src.shared.python.shadow_tracker.segmentation import (
         BenchmarkClip,
         evaluate_segmentation_benchmark,
     )
@@ -1263,12 +1263,12 @@ def test_synthetic_observations_and_masks_block_release_qualification(
     base_frame_identity: FrameIdentity,
 ) -> None:
     """Synthetic observations or masks cannot qualify for release (Gate G0 failure and dynamic_candidate demotion)."""
-    from shared.python.shadow_tracker.contracts import (
+    from src.shared.python.shadow_tracker.contracts import (
         CandidateResult,
         FrameObservation,
         ReplayAudit,
     )
-    from shared.python.shadow_tracker.evaluation import (
+    from src.shared.python.shadow_tracker.evaluation import (
         GateProfile,
         audit_gate_profile,
         classify_evidence_quality,
@@ -1324,7 +1324,7 @@ def test_synthetic_observations_and_masks_block_release_qualification(
     assert "Synthetic" in g0.reason
 
     # Classification demotes to dynamic_candidate rather than validated_profile
-    from shared.python.shadow_tracker.contracts import FitRequest
+    from src.shared.python.shadow_tracker.contracts import FitRequest
 
     req = FitRequest(
         schema_version="shadow-tracker/fit-request/1.0.0",
