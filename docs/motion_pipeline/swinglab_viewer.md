@@ -15,6 +15,21 @@ and CSV export. Both read files with the same parser.
 - Open or drop an `.rw3` file with X, Y, Z channels and known units. A failed import
   keeps the previous swing on screen.
 - Drag to orbit and scroll to zoom. The vertical axis is assumed to be +Z.
+- Camera presets are placed from the shoulder line over the first tenth of the
+  recording. **DTL** looks from the trail side, taken from the club's direction at its
+  fastest. **Impact** looks at the lowest club sample. Without both upper-arm sensors
+  the facing is assumed, and the camera buttons say so.
+- **Traces** lists each joint. The eight hues stay at least 25 CIE76 units apart under
+  simulated protan, deutan and tritan vision, with a darker set on the light backdrops. More than six traces only show a warning.
+- Playback runs at 0.1× to 1×. **Hide controls** keeps over 85% of the window clear.
+
+| Key           | Action                         |
+| ------------- | ------------------------------ |
+| Space         | Play or pause                  |
+| Left or Right | Step one frame                 |
+| R             | Reset the camera               |
+| H             | Hide or show the full controls |
+
 - Hover a trace or the status rail to see the frame, time, position or gap.
 
 ## Course Backdrops
@@ -122,6 +137,9 @@ Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
 check known yaw, pitch, both wrist rates and missing data. These synthetic
 checks do not verify the mounting or reference pose in a physical capture.
 
+On a window up to 720 pixels wide, the open panel hides the camera, trace and playback
+options, and the swing is drawn in the space below it.
+
 ## Comparing Local Cohorts
 
 Put a UTF-8 CSV index beside the captures. Use pseudonymous player IDs and a
@@ -141,7 +159,7 @@ Use a new output name. The importer reads files under the index directory
 and exports v1 JSON containing player, group, club, format and metrics.
 It omits paths and raw frames. Treat the summaries as private data.
 
-In **Cohort → Open JSON**, select one or more batches together (16 MiB total).
+On phones tap **Controls**. Select **Cohort → Open JSON** (16 MiB per batch selection).
 A successful import replaces the view. **Export** saves the combined data
 locally. Select any pair of metrics, then tap a point to identify the capture.
 
@@ -157,3 +175,41 @@ locally. Select any pair of metrics, then tap a point to identify the capture.
   quartiles by more than 1.5 IQR (at least four pairs). Flags stay in the fit.
   Counts below five trigger a caution. Mixing clubs, repeated players or small
   groups can produce misleading associations. These are descriptive estimates.
+
+## Driver Forward Kinematics
+
+Export the reference driver geometry from the repository root with MuJoCo installed.
+Choose a new filename. Keep the SHA-256 printed by the command with the consuming
+application so it can check the exact file before parsing it.
+
+```bash
+python3 -m src.engines.physics_engines.mujoco.python.swinglab_manifest driver.json
+```
+
+The offline bundle includes `loadKinematics` from `kinematics.mjs`. Code in the
+same module can evaluate one complete pose with the bundled Three.js and Web Crypto.
+
+```js
+const solve = await loadKinematics(manifestText, pinnedHash);
+const { bodies, frames } = solve(nativePositions);
+const clubheadMetres = frames.Clubhead.slice(12, 15);
+```
+
+The `swinglab-kinematics/1` manifest records the canonical source digest and the
+compiled `full_body_skinned_flex_v2` driver tree. Supply all 52 finite native
+coordinates by joint name. The three pelvis translations use metres and all
+remaining joints use radians. The loader rejects swapped units. Eight
+coordinates describe bending about two axes on each of four shaft links.
+The two femur offsets locate the hip centres relative to the pelvis.
+
+World is body zero. Each body inherits its parent's world transform, then applies
+its local translation and scalar-first quaternion. In compiled order, apply each
+coordinate minus its reference along the local axis or about the local anchor.
+Named frames such as Grip and Clubhead inherit their body's final transform.
+Outputs are column-major 4×4 matrices in the MuJoCo world frame.
+
+Run `python3 -m pytest tests/unit/motion_capture/test_swinglab_kinematics.py`
+to compare all body and frame origins within 0.1 mm and rotation entries within
+1e-10 against MuJoCo at rest and in 12 seeded poses. These are geometric tests.
+The solver does not estimate missing channels, enforce grip closure or validate a
+physical swing. The measured-trace viewer continues to show gaps.
