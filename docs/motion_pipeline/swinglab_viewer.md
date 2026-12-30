@@ -27,6 +27,10 @@ network or private capture data. The choice persists in `localStorage`
 (`swinglab.backdrop.v1`) and is restored on the next open; an unreadable stored value
 falls back to Studio Dark.
 
+The fairway is painted behind the swing, so a club that passes below the lowest body
+sensor stays visible, as it does over the studio grid
+([before and after](18114/before-after.png)).
+
 ## Gaps Are Never Drawn as Measured
 
 A trace ends at a missing frame and a new one starts at the next measured frame. A

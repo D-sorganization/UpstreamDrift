@@ -73,6 +73,35 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
   } finally { await browser.close(); }
 });
 
+/** Lowest drawn pixel of `rgb` in the scene, as a fraction of its height. */
+async function lowestPixel(page, rgb) {
+  const shot = (await page.locator('#scene').screenshot()).toString('base64');
+  return page.evaluate(async ([data, [r, g, b]]) => {
+    const image = new Image(); image.src = `data:image/png;base64,${data}`; await image.decode();
+    const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+    const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, image.width, image.height).data;
+    for (let i = pixels.length - 4; i >= 0; i -= 4) {
+      if (Math.abs(pixels[i] - r) + Math.abs(pixels[i + 1] - g) + Math.abs(pixels[i + 2] - b) < 12) return Math.floor(i / 4 / image.width) / image.height;
+    }
+    return -1;
+  }, [shot, rgb]);
+}
+
+test('parkland ground never hides a measured club below the lowest body sensor (#18114)', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
+    await page.goto(pathToFileURL(html).href);
+    // The demo starts with the club head below the feet; each mode has its own marker color.
+    const dark = await lowestPixel(page, [0xe6, 0xee, 0xf0]);
+    await page.locator('#backdrop').selectOption('parkland');
+    const parkland = await lowestPixel(page, [0x24, 0x33, 0x3c]);
+    assert.ok(dark > 0.8, `the club head is the lowest marker in studio-dark (${dark})`);
+    assert.ok(Math.abs(parkland - dark) < 0.01, `lowest marker: parkland ${parkland}, studio-dark ${dark}`);
+  } finally { await browser.close(); }
+});
+
 test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
