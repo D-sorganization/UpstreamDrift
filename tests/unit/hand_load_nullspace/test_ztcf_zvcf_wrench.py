@@ -1,0 +1,143 @@
+import ast
+from dataclasses import replace
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from src.shared.python.hand_load_nullspace import ztcf_zvcf_wrench as wp
+
+check = np.testing.assert_allclose
+pytestmark = pytest.mark.unit
+ORIGIN_ID = "grip_midpoint"
+ORIGIN_M = (0.0, 0.0, 0.0)
+
+
+def _baseline_fixture() -> tuple[
+    wp.Wrench6D, wp.Wrench6D, wp.Wrench6D, wp.Wrench6D, wp.TwoHandWrenchAllocation
+]:
+    w_ztcf = wp.Wrench6D(ORIGIN_ID, ORIGIN_M, (20.0, 2.0, 15.0), (1.5, 0.75, 0.4))
+    w_zvcf = wp.Wrench6D(ORIGIN_ID, ORIGIN_M, (30.0, 3.0, 35.0), (2.0, 1.0, 0.6))
+    w_grav = wp.Wrench6D(ORIGIN_ID, ORIGIN_M, (0.0, 0.0, -3.04), (0.0, 2.5, 0.0))
+    w_full = wp.Wrench6D(ORIGIN_ID, ORIGIN_M, (50.0, 5.0, 46.96), (3.5, 4.25, 1.0))
+    prov = wp.AllocationProvenance(
+        wp.LoadProvenance.MODELED_COUNTERFACTUAL, "min_norm_nullspace_qp"
+    )
+    alloc = wp.TwoHandWrenchAllocation(
+        ORIGIN_ID,
+        ORIGIN_M,
+        (0.0, 0.0, 0.1),
+        (30.0, -10.0, 40.0),
+        (1.5, -0.5, 0.25),
+        (0.0, 0.0, -0.1),
+        (20.0, 15.0, 10.0),
+        (-0.5, 1.25, 0.75),
+        prov,
+        {"swing_id": "sw_001", "frame_idx": 42},
+    )
+    return w_full, w_ztcf, w_zvcf, w_grav, alloc
+
+
+def test_additive_closure_two_hand_split_and_manifest() -> None:
+    w_full, w_ztcf, w_zvcf, w_grav, alloc = _baseline_fixture()
+    recon = wp.reconstruct_two_hand_wrench(alloc)
+    check(recon.net_force_n, (50.0, 5.0, 50.0), atol=1e-12)
+    check(recon.moment_from_forces_nm, (2.5, 1.0, 0.0), atol=1e-12)
+    check(recon.moment_from_couples_nm, (1.0, 0.75, 1.0), atol=1e-12)
+    check(recon.total_moment_nm, (3.5, 1.75, 1.0), atol=1e-12)
+
+    manifest = wp.verify_and_build_wrench_manifest(
+        w_full=w_full,
+        w_ztcf=w_ztcf,
+        w_zvcf=w_zvcf,
+        w_gravity=w_grav,
+        allocation=alloc,
+        release_axis=(0.0, 1.0, 0.0),
+    )
+    assert manifest.force_residual_n <= 1e-12
+    assert manifest.moment_residual_nm <= 1e-12
+    assert manifest.m_release_nm == pytest.approx(4.25, abs=1e-12)
+    assert manifest.provenance.label is wp.LoadProvenance.MODELED_COUNTERFACTUAL
+    assert manifest.provenance.solver_name == "min_norm_nullspace_qp"
+
+    payload = manifest.to_manifest_dict()
+    assert payload["w_gravity"]["force_n"] == [0.0, 0.0, -3.04]
+    assert payload["m_release_nm"] == pytest.approx(4.25, abs=1e-12)
+    assert payload["provenance"]["label"] == "MODELED_COUNTERFACTUAL"
+    assert json.dumps(payload, allow_nan=False, sort_keys=True)
+
+
+def test_moment_arm_transport_invariance_and_covariance() -> None:
+    w_full, *_ = _baseline_fixture()
+    shifted = wp.transport_wrench(w_full, "grip_butt", (0.0, 0.0, 0.20))
+    check(shifted.force_n, w_full.force_n, atol=1e-12)
+    check(shifted.moment_nm, (4.5, -5.75, 1.0), atol=1e-12)
+    round_trip = wp.transport_wrench(shifted, ORIGIN_ID, ORIGIN_M)
+    check(round_trip.moment_nm, w_full.moment_nm, atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("bad_force", "expected_code"),
+    [
+        ((True, 0.0, 0.0), "BOOL_NUMERIC"),
+        ((np.bool_(False), 0.0, 0.0), "BOOL_NUMERIC"),
+        ((float("nan"), 0.0, 0.0), "NON_FINITE"),
+        ((float("inf"), 0.0, 0.0), "NON_FINITE"),
+        ((10**400, 0.0, 0.0), "NON_FINITE"),
+    ],
+)
+def test_rejects_bool_and_non_finite_wrench_components(
+    bad_force: tuple[object, ...], expected_code: str
+) -> None:
+    with pytest.raises(wp.WrenchContractError) as exc_info:
+        wp.Wrench6D(ORIGIN_ID, ORIGIN_M, bad_force, (0.0, 0.0, 0.0))  # type: ignore[arg-type]
+    assert exc_info.value.code == expected_code
+
+
+def test_rejects_mismatched_origin_and_bad_tolerances() -> None:
+    w_full, w_ztcf, w_zvcf, w_grav, alloc = _baseline_fixture()
+
+    for bad, tol, code in [
+        (replace(w_ztcf, grip_origin_id="hosel"), 1e-6, "ORIGIN_MISMATCH"),
+        (replace(w_ztcf, force_n=ORIGIN_M), 1e-6, "CLOSURE_RESIDUAL"),
+        (replace(w_ztcf, moment_nm=ORIGIN_M), 1e-6, "CLOSURE_RESIDUAL"),
+        (w_ztcf, 0.0, "INVALID_TOLERANCE"),
+        (w_ztcf, -1e-6, "INVALID_TOLERANCE"),
+    ]:
+        with pytest.raises(wp.WrenchContractError, match=code):
+            wp.verify_and_build_wrench_manifest(
+                w_full=w_full,
+                w_ztcf=bad,
+                w_zvcf=w_zvcf,
+                w_gravity=w_grav,
+                allocation=alloc,
+                release_axis=(0.0, 1.0, 0.0),
+                force_tol_n=tol,
+            )
+
+
+def test_rejects_unknown_provenance_unmeasured_actual_and_cyclic_metadata() -> None:
+    with pytest.raises(wp.WrenchContractError) as exc_unknown:
+        wp.AllocationProvenance("ASSUMED", "qp")  # type: ignore[arg-type]
+    assert exc_unknown.value.code == "INVALID_PROVENANCE"
+
+    with pytest.raises(wp.WrenchContractError) as exc_sensor:
+        wp.AllocationProvenance(wp.LoadProvenance.MEASURED_ACTUAL, "sensor_ingest")
+    assert exc_sensor.value.code == "INVALID_PROVENANCE"
+
+    cyclic: dict[str, object] = {}
+    cyclic["self"] = cyclic
+    *_, alloc = _baseline_fixture()
+    with pytest.raises(wp.WrenchContractError) as exc_cycle:
+        replace(alloc, metadata=cyclic)
+    assert exc_cycle.value.code == "METADATA_CYCLE_OR_DEPTH"
+
+
+def test_source_module_has_zero_bare_asserts_and_zero_prints() -> None:
+    nodes = list(ast.walk(ast.parse(Path(wp.__file__).read_text(encoding="utf-8"))))
+    assert not any(isinstance(n, ast.Assert) for n in nodes)
+    assert not any(
+        isinstance(n, ast.Call) and getattr(n.func, "id", None) == "print"
+        for n in nodes
+    )
