@@ -5,7 +5,7 @@ const BRIDGE_COLOR = 0xffb020;
 
 /** One line per run of measured frames, all reading one position buffer; a lone sample is a point.
  * Interpolated bridges are separate lines in their own color. */
-export function createTraceView(THREE, track, color) {
+export function createTraceView(THREE, track, color = 0xffffff) {
   const object = new THREE.Group(), range = { start: 0, count: 0 };
   const position = new THREE.BufferAttribute(track.positions, 3);
   const spans = [...track.segments, ...(track.bridges ?? [])];
@@ -21,6 +21,7 @@ export function createTraceView(THREE, track, color) {
   }
   return {
     object, track,
+    setColor(hex) { line.color.setHex(hex); dot.color.setHex(hex); },
     /** Draw only frames [from, to]. */
     show(from, to) {
       for (let i = 0; i < spans.length; i++) {

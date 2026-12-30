@@ -2,6 +2,8 @@
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
 import { fillTrack } from './gap_fill.mjs';
+import { CAMERA_PRESETS, addressView, cameraPreset } from './camera_presets.mjs';
+import { TRACE_PRESETS, createSelection, groupItems, jointLabel, presetItems } from './trace_drawer.mjs';
 import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
@@ -9,7 +11,6 @@ import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.
 import { confirmAxes, inspectCapture, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
 
 const $ = (id) => document.getElementById(id);
-const TRACE_COLORS = Object.freeze({ Club: 0xffb454, LHand: 0x5fd08a, RHand: 0x58b7f0 });
 const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints';
 const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true });
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
@@ -17,6 +18,7 @@ const orbit = { yaw: 0.5, pitch: 0.15, distance: 4, target: new THREE.Vector3() 
 const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020), WARNING = new THREE.Color(0xff5129);
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
 let swing = null, timer = 0, generation = 0;
+const selection = createSelection();
 camera.up.set(0, 0, 1);
 scene.background = new THREE.Color(0x0f1a21);
 const backdropStorage = () => { try { return window.localStorage; } catch { return null; } };
@@ -84,6 +86,7 @@ function applyBackdrop(mode) {
     MEASURED.setHex(spec.mode === 'studio-dark' ? 0xe6eef0 : 0x24333c);
     swing.skeleton.show(swing.frame);
     swing.skeleton.objects[1].material.color.setHex(spec.mode === 'studio-dark' ? 0x8fa6b0 : 0x3c5563);
+    showTraces();
   }
   render();
 }
@@ -222,7 +225,7 @@ function show(frame) {
   if ($('inspector').open || frame === 0) showInspector(frame);
   showDelivery();
   swing.skeleton.show(frame);
-  for (const view of swing.traces) view.show(trailStart(), frame);
+  for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
   render();
 }
 function stop() { cancelAnimationFrame(timer); timer = 0; $('play').textContent = 'Play'; }
@@ -251,17 +254,29 @@ function resize() {
   render();
 }
 
+/** On a narrow window an open panel takes its own space, so the swing stays in view below it. */
+function fitStage() {
+  const open = ['delivery', 'inspector'].map($).find((panel) => panel.open);
+  const apart = window.innerWidth <= 720 && open && !document.body.classList.contains('compact');
+  const below = $('tools').offsetHeight ? $('tools') : $('bar');
+  const top = apart && open.getBoundingClientRect().bottom, end = window.innerHeight - below.getBoundingClientRect().top;
+  $('stage').style.inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
+}
+
 /** Bounds of every measured sample; empty when nothing was measured. */
 function measuredBox(tracks) {
   const box = new THREE.Box3();
   for (const track of tracks) for (let f = 0; f < track.frames; f++) if (track.valid[f]) box.expandByPoint(point.fromArray(track.positions, 3 * f));
   return box;
 }
-function frameCamera(tracks) {
-  const box = measuredBox(tracks);
-  if (box.isEmpty()) return;
-  box.getCenter(orbit.target);
-  orbit.distance = Math.max(1, box.getSize(point).length() * 1.1);
+/** The grid and backdrop sit under the body; a swung club may pass below its lowest sensor. */
+function placeFloor(tracks) {
+  const center = measuredBox(tracks).getCenter(new THREE.Vector3()), floor = measuredBox(tracks.filter(({ item }) => item !== 'Club')).min.z;
+  center.setZ(Number.isFinite(floor) ? floor : 0);
+  floorGrid = new THREE.GridHelper(4, 16, 0x36505d, 0x22343e);
+  floorGrid.rotation.x = Math.PI / 2;
+  floorGrid.position.copy(center); backdropGroup.position.copy(center);
+  scene.add(floorGrid);
 }
 
 /** Replace the scene only after the whole capture has been read. */
@@ -273,26 +288,71 @@ function load(parsed, source) {
   scene.add(backdropGroup, sun, hemisphere, targetArrow);
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
-  const traces = tracks.filter(({ item }) => item in TRACE_COLORS).map((track) => createTraceView(THREE, track, TRACE_COLORS[track.item]));
-  swing = { parsed, tracks, traces, skeleton: createSkeleton(tracks, parsed), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
+  const traces = tracks.map((track) => createTraceView(THREE, track));
+  swing = { parsed, tracks, traces, skeleton: createSkeleton(tracks, parsed), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
   $('upAxis').value = '+Z'; $('targetAxis').value = '+X';
   clearAxes(); captureSummary(parsed, tracks);
   $('target').value = $('loftInput').value = '';
   $('lead').value = 'L';
   clearDelivery();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
-  frameCamera(tracks);
-  const grid = new THREE.GridHelper(4, 16, 0x36505d, 0x22343e);
-  // The floor sits under the body; a swung club may pass below its lowest sensor.
-  const floor = measuredBox(tracks.filter(({ item }) => item !== 'Club')).min.z;
-  grid.rotation.x = Math.PI / 2; grid.position.copy(orbit.target).setZ(Number.isFinite(floor) ? floor : 0);
-  floorGrid = grid; scene.add(grid);
-  backdropGroup.position.copy(orbit.target).setZ(Number.isFinite(floor) ? floor : 0);
+  placeFloor(tracks); resize(); aim('Home');
+  listJoints(); pickTraces(presetItems('Club+Hands', tracks));
   applyBackdrop(backdropMode);
   $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
   $('frame').max = swing.last; $('error').textContent = '';
+  for (const button of $('cameras').children) button.title = swing.view.assumed ? 'Facing assumed: no shoulder sensors' : '';
   $('summary').textContent = `${source} · ${swing.last + 1} frames · ${computeIntegrity(parsed).malformedRows} incomplete rows`;
-  resize(); show(0);
+  drawRail(); show(0);
+}
+
+/** Point the camera at a named preset. */
+function aim(name) {
+  const { target, ...angles } = cameraPreset(name, swing.view);
+  Object.assign(orbit, angles);
+  // A narrow window needs a longer view to keep the swing's width in frame.
+  orbit.distance *= Math.min(1.8, Math.max(1, 1 / camera.aspect));
+  orbit.target.fromArray(target); render();
+}
+
+const button = (label, action) => { const element = document.createElement('button'); element.textContent = label; element.onclick = action; return element; };
+/** One labelled checkbox per joint, by anatomical group. */
+function listJoints() {
+  $('joints').replaceChildren(...groupItems(swing.tracks.map(({ item }) => item)).map(({ name, items }) => {
+    const group = document.createElement('fieldset'), legend = document.createElement('legend');
+    legend.textContent = name;
+    group.append(legend, ...items.map((item) => {
+      const label = document.createElement('label'), box = document.createElement('input'), swatch = document.createElement('i');
+      box.type = 'checkbox'; box.value = item; swatch.className = 'swatch';
+      box.onchange = () => { selection.toggle(item, box.checked); showTraces(); };
+      label.append(box, jointLabel(item), swatch);
+      return label;
+    }));
+    return group;
+  }));
+}
+function pickTraces(items) { selection.replace(items); showTraces(); }
+/** Bring boxes, swatches and lines in step with the selection. */
+function showTraces() {
+  const colorOf = (item) => selection.color(item, backdropMode !== 'studio-dark');
+  for (const box of $('joints').querySelectorAll('input')) {
+    const color = colorOf(box.value), swatch = box.parentElement.lastChild;
+    box.checked = color !== null;
+    swatch.hidden = color === null;
+    if (color !== null) swatch.style.background = `#${color.toString(16).padStart(6, '0')}`;
+  }
+  for (const view of swing.traces) {
+    const color = colorOf(view.track.item);
+    view.object.visible = color !== null;
+    if (color !== null) { view.setColor(color); view.show(trailStart(), swing.frame); }
+  }
+  $('warning').textContent = selection.warning();
+  render();
+}
+function setCompact(on) {
+  document.body.classList.toggle('compact', on);
+  $('toggle').textContent = on ? 'Controls' : 'Hide controls'; $('toggle').ariaExpanded = String(!on);
+  if (swing) drawRail();
 }
 
 /** The demo loses the club briefly and the lead hand for longer. */
@@ -321,8 +381,8 @@ function hoverAt(track, frame, x, y) {
   const box = $('hover'); box.hidden = !track;
   if (!track) return;
   box.textContent = describeFrame(track, frame, swing.rate);
-  box.style.left = `${Math.min(x + 14, Math.max(0, $('stage').clientWidth - box.offsetWidth))}px`;
-  box.style.top = `${Math.min(y + 14, $('stage').clientHeight - box.offsetHeight)}px`;
+  box.style.left = `${Math.min(x + 14, Math.max(0, window.innerWidth - box.offsetWidth))}px`;
+  box.style.top = `${Math.min(y + 14, window.innerHeight - box.offsetHeight)}px`;
 }
 const railFrame = (e) => Math.min(swing.last, Math.max(0, Math.floor((e.offsetX / $('rail').clientWidth) * (swing.last + 1))));
 
@@ -332,14 +392,14 @@ $('scene').onpointermove = (e) => {
     orbit.yaw -= e.movementX / 150; orbit.pitch = Math.max(-1.5, Math.min(1.5, orbit.pitch + e.movementY / 150));
     hoverAt(null); render(); return;
   }
-  const hit = pickSample(swing.traces.map((view) => view.track), projectToStage, { x: e.offsetX, y: e.offsetY, radius: HOVER_RADIUS_PX, from: trailStart(), to: swing.frame });
-  hoverAt(hit?.track, hit?.frame, e.offsetX, e.offsetY);
+  const hit = pickSample(swing.traces.filter((view) => view.object.visible).map((view) => view.track), projectToStage, { x: e.offsetX, y: e.offsetY, radius: HOVER_RADIUS_PX, from: trailStart(), to: swing.frame });
+  hoverAt(hit?.track, hit?.frame, e.clientX, e.clientY);
 };
 $('scene').onpointerleave = $('rail').onpointerleave = () => hoverAt(null);
 $('scene').onwheel = (e) => { e.preventDefault(); orbit.distance = Math.max(0.3, Math.min(30, orbit.distance * (e.deltaY > 0 ? 1.1 : 1 / 1.1))); render(); };
 $('rail').onpointermove = (e) => {
-  const frame = railFrame(e);
-  hoverAt(railTrackAt(frame), frame, e.offsetX, $('stage').clientHeight);
+  const frame = railFrame(e), box = $('rail').getBoundingClientRect();
+  hoverAt(railTrackAt(frame), frame, box.left + e.offsetX, box.top - 60);
 };
 $('rail').onclick = (e) => seek(railFrame(e));
 $('frame').oninput = (e) => seek(Number(e.target.value));
@@ -349,11 +409,24 @@ $('play').onclick = () => {
   if (timer) return stop();
   let previous = performance.now(), cursor = swing.frame === swing.last ? 0 : swing.frame;
   const tick = (now) => {
-    cursor += Math.max(0, now - previous) * swing.playbackRate / 1000; previous = now;
+    cursor += Math.max(0, now - previous) * swing.playbackRate * Number($('rate').value) / 1000; previous = now;
     if (cursor >= swing.last) return seek(swing.last);
     show(Math.floor(cursor)); timer = requestAnimationFrame(tick);
   };
   $('play').textContent = 'Pause'; timer = requestAnimationFrame(tick);
+};
+$('back').onclick = () => seek(swing.frame - 1);
+$('forward').onclick = () => seek(swing.frame + 1);
+$('toggle').onclick = () => setCompact(!document.body.classList.contains('compact'));
+$('cameras').append(...CAMERA_PRESETS.map((name) => button(name, () => aim(name))), button('Reset (R)', () => aim('Home')));
+$('presets').append(...TRACE_PRESETS.map((name) => button(name, () => pickTraces(presetItems(name, swing.tracks)))));
+document.onkeydown = (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, select')) return;
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const action = { ArrowLeft: 'back', ArrowRight: 'forward', ' ': 'play', h: 'toggle' }[key];
+  if (key === 'r') aim('Home');
+  // Space already presses a focused button.
+  else if (action && !(e.key === ' ' && e.target.matches('button, summary'))) { e.preventDefault(); $(action).click(); }
 };
 $('open').onclick = () => $('file').click();
 $('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; };
@@ -361,7 +434,10 @@ document.ondragover = (e) => e.preventDefault();
 document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0]); };
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
 new ResizeObserver(resize).observe($('stage'));
+const panels = new ResizeObserver(fitStage);
+for (const id of ['delivery', 'inspector', 'side', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
+if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
 $('demo').click();
