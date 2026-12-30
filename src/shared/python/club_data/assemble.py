@@ -17,6 +17,9 @@ OZ_IN_TO_KG_M: float = 0.028349523125 * 0.0254
 SW_A0_KG_M: float = 157.5 * OZ_IN_TO_KG_M
 SW_POINT_STEP_KG_M: float = 1.75 * OZ_IN_TO_KG_M
 MAX_METADATA_DEPTH: int = 16
+MAX_VERIFY_RTOL: float = 1e-2
+MAX_VERIFY_ATOL: float = 1e-3
+_KNOT_MERGE_RTOL: float = 1e-12
 _SW_LETTERS: str = "ABCDEFG"
 _SW_MAX_INDEX: int = 69
 _SCALAR_FIELDS = (
@@ -213,6 +216,24 @@ def _validate_metadata(metadata: Any) -> None:
             stack.extend((child, depth + 1, next_anc) for child in children)
 
 
+def _slice_stations(
+    s_raw: np.ndarray,
+    cut_start: float,
+    cut_end: float,
+    raw_len: float,
+    trimmed_len: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    eps = _KNOT_MERGE_RTOL * raw_len
+    mask = (s_raw > cut_start + eps) & (s_raw < cut_end - eps)
+    s_arr = _freeze(np.concatenate(([0.0], s_raw[mask] - cut_start, [trimmed_len])))
+    if not bool(np.all(np.diff(s_arr) > 0.0)):
+        _fail(
+            "trimmed station grid must be strictly increasing",
+            "INVALID_PROFILE_VALUE",
+        )
+    return mask, s_arr
+
+
 def _slice_profile(
     s_raw: np.ndarray,
     values: np.ndarray,
@@ -304,9 +325,7 @@ def assemble(build: ClubBuildLike) -> AssembledClub:
     if l_grip < 0.0 or i_head_cg < 0.0 or d_hosel < 0.0 or x_head <= 0.0:
         _fail("invalid grip, head, or hosel geometry", "INVALID_PROFILE_VALUE")
 
-    mask = (s_raw > cut_start) & (s_raw < cut_end)
-    s_trim = np.concatenate(([0.0], s_raw[mask] - cut_start, [trimmed_len]))
-    s_arr = _freeze(s_trim)
+    mask, s_arr = _slice_stations(s_raw, cut_start, cut_end, raw_len, trimmed_len)
     ei_arr = _slice_profile(s_raw, ei_raw, cut_start, cut_end, mask)
     gj_arr = _slice_profile(s_raw, gj_raw, cut_start, cut_end, mask)
     rho_arr = _slice_profile(s_raw, rho_raw, cut_start, cut_end, mask)
@@ -362,8 +381,16 @@ def verify_assembled_club(
     """Recompute assembly from ``build`` and reject forged or mismatched records."""
     rel_tol = _finite_float(rtol, "rtol")
     abs_tol = _finite_float(atol, "atol")
-    if rel_tol < 0.0 or abs_tol < 0.0:
-        _fail("rtol and atol must be >= 0", "INVALID_PROFILE_VALUE")
+    if (
+        rel_tol < 0.0
+        or rel_tol > MAX_VERIFY_RTOL
+        or abs_tol < 0.0
+        or abs_tol > MAX_VERIFY_ATOL
+    ):
+        _fail(
+            f"rtol must be in [0, {MAX_VERIFY_RTOL}] and atol in [0, {MAX_VERIFY_ATOL}]",
+            "INVALID_PROFILE_VALUE",
+        )
     if not isinstance(candidate, AssembledClub):
         _fail("candidate must be AssembledClub", "FORGED_OR_MISMATCHED_RECORD")
     expected = assemble(build)
@@ -397,6 +424,8 @@ __all__ = [
     "HeadSpecLike",
     "HoselSpecLike",
     "MAX_METADATA_DEPTH",
+    "MAX_VERIFY_ATOL",
+    "MAX_VERIFY_RTOL",
     "OZ_IN_TO_KG_M",
     "SW_A0_KG_M",
     "SW_FULCRUM_M",

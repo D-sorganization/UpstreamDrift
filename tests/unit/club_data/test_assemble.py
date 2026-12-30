@@ -328,6 +328,74 @@ def test_edge_cases_bool_nan_overflow_negative_mass_and_cyclic_metadata() -> Non
     assert not np.signbit(club.s_m[0]) and not np.signbit(club.moi_head_butt_kg_m2)
 
 
+def test_knot_aligned_trims_preserve_strictly_increasing_station_grid() -> None:
+    """Knot-aligned tip or butt trims never emit duplicate or non-increasing stations."""
+    knots = np.array([0.0, 0.3, 0.6, 1.0414], dtype=np.float64)
+    shaft = ShaftProfileSpec(
+        raw_length_m=1.0414,
+        s_m=knots,
+        ei_nm2=np.array([72.0, 60.0, 42.0, 26.0], dtype=np.float64),
+        gj_nm2=np.array([30.0, 25.0, 19.0, 14.0], dtype=np.float64),
+        rho_lin_kg_m=np.array([0.070, 0.064, 0.054, 0.044], dtype=np.float64),
+    )
+    build = ClubBuild(
+        build_id="knot_aligned_repro",
+        shaft=shaft,
+        grip=GripSpec(mass_kg=0.050, length_m=0.2667),
+        head=HeadSpec(
+            mass_kg=0.200, moi_cg_kg_m2=0.00045, cg_offset_along_shaft_m=0.015
+        ),
+        hosel=HoselSpec(insertion_depth_m=0.03175),
+        butt_trim_m=0.09525,
+        tip_trim_m=0.4414,
+    )
+    club = assemble(build)
+    assert bool(np.all(np.diff(club.s_m) > 0.0))
+    assert club.s_m[0] == 0.0
+    assert club.s_m[-1] == club.trimmed_length_m
+    assert club.s_m.tolist() == pytest.approx([0.0, 0.20475, 0.50475], rel=1e-12)
+
+    quarter_in = 0.00635
+    for knot in (0.3, 0.6):
+        tip_at_knot = 1.0414 - knot
+        for step in range(1, 35):
+            butt = step * quarter_in
+            if butt + tip_at_knot >= 1.0414 - 0.05:
+                continue
+            swept = assemble(replace(build, butt_trim_m=butt, tip_trim_m=tip_at_knot))
+            assert bool(np.all(np.diff(swept.s_m) > 0.0))
+            assert swept.s_m.size == swept.ei_nm2.size == swept.gj_nm2.size
+        for step in range(1, 35):
+            tip = step * quarter_in
+            if knot + tip >= 1.0414 - 0.05:
+                continue
+            swept = assemble(replace(build, butt_trim_m=knot, tip_trim_m=tip))
+            assert bool(np.all(np.diff(swept.s_m) > 0.0))
+            assert swept.s_m.size == swept.rho_lin_kg_m.size
+
+
+def test_verify_assembled_club_rejects_excessive_tolerances() -> None:
+    """verify_assembled_club fails closed when caller passes permissive tolerances."""
+    build = _make_uniform_build(raw_length_m=1.10, head_mass_kg=0.20)
+    club = assemble(build)
+    doubled = replace(club, moi_butt_kg_m2=2.0 * club.moi_butt_kg_m2)
+    for kwargs in (
+        {"rtol": 10.0},
+        {"rtol": 0.5},
+        {"atol": 1.0},
+        {"rtol": -1e-6},
+        {"atol": -1e-6},
+        {"rtol": float("nan")},
+        {"atol": float("inf")},
+    ):
+        with pytest.raises(ClubAssemblyError) as exc:
+            verify_assembled_club(build, doubled, **kwargs)
+        assert exc.value.code in ("INVALID_PROFILE_VALUE", "NON_FINITE_VALUE")
+    with pytest.raises(ClubAssemblyError) as exc:
+        verify_assembled_club(build, club, rtol=True)  # type: ignore[arg-type]
+    assert exc.value.code == "INVALID_NUMERIC_TYPE"
+
+
 def test_no_bare_assert_or_print_in_assemble_source() -> None:
     """AST hygiene gate: assemble.py has zero assert or print()."""
     tree = ast.parse(ASSEMBLE_SRC.read_text(encoding="utf-8"))
