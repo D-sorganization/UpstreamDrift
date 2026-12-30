@@ -8,6 +8,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Native Camera and Model Hypothesis Admission
    - Engine Abstraction
    - Simulation Backends (GPU-Ready, Backend-Agnostic)
+   - [Forward torque QP](../development/forward_qp.md)
    - Shot Pattern Experiments
    - Tools Ground-Model Consumer Boundary
    - Data Processing Provider Boundary
