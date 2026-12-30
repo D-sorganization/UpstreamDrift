@@ -190,3 +190,37 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     assert.deepEqual(problems, []);
   } finally { await browser.close(); }
 });
+
+test('coaching pins, frame notes and untrusted session text stay local', { skip: !playwright(), timeout: 18000 }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true });
+    page.setDefaultTimeout(3000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(pathToFileURL(html).href);
+    await page.click('#coach summary');
+    const label = '<img src=x onerror=alert(1)>';
+    await page.fill('#coachText', label);
+    await page.click('#addCoach');
+    assert.equal(await page.locator('#coachList textarea').inputValue(), label);
+    await page.selectOption('#coachKind', 'note');
+    await page.fill('#coachText', 'Keep the left wrist flat');
+    await page.click('#addCoach');
+    const pending = page.waitForEvent('download');
+    await page.click('#saveCoach');
+    const bundle = fs.readFileSync(await (await pending).path());
+    await page.click('#clearCoach');
+    assert.equal(await page.locator('#coachList textarea').count(), 0);
+    const upload = buffer => page.setInputFiles('#readCoach', { name: 'notes.json', mimeType: 'application/json', buffer });
+    await upload(bundle);
+    await page.locator('#coachList textarea').nth(1).waitFor();
+    await upload(Buffer.from('{'));
+    await page.waitForFunction(() => document.getElementById('coachError').textContent);
+    assert.equal(await page.locator('#coachList textarea').first().inputValue(), label);
+    assert.equal(await page.locator('img').count(), 0);
+    await page.click('#demo');
+    assert.equal(await page.locator('#coachList textarea').count(), 0);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
