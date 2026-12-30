@@ -256,8 +256,8 @@ Use Pelvis and UprBody for a spine line, or `0 1 1` for a custom plane normal.
 Select **Add at frame**. Click the frame number to return. Edit notes inline
 or select **All frames** to keep a guide or note visible throughout playback.
 
-**Save JSON** before clearing, changing files or leaving. **Load JSON** replaces
-up to 100 entries. Open the original capture first. Web Crypto checks its bytes
+**Save JSON** before changing axes or files, clearing or leaving. **Load JSON** replaces
+up to 100 entries. Match the original capture and axes. Web Crypto checks its bytes
 locally with SHA-256. Renaming is fine, editing breaks the match. Keep the JSON
 private with the capture. It includes the digest, coordinates and notes.
 

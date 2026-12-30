@@ -359,6 +359,7 @@ function load(parsed, source, override) {
   $('confirm').onclick=()=>load(parsed,source,{...state,confirmed:true});
   $('badge').textContent=override?.confirmed ? state.badge : override ? 'Unconfirmed' : 'Auto-Inferred';
   $('warnings').textContent=state.warnings.join(' ');
+  if (override?.confirmed) return; // The same axes only update the badge and warnings.
   stop();
   for (const child of [...scene.children]) scene.remove(child);
   scene.add(backdropGroup);
@@ -378,7 +379,7 @@ function load(parsed, source, override) {
   swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
   resize(); aim('Home');
-  coach.reset(swing, floorGrid.position.z, parsed.captureId);
+  coach.reset(swing, floorGrid.position.z, parsed.captureId && `${parsed.captureId}:${state.up}:${state.target}`);
   listJoints(); pickTraces(presetItems('Club+Hands', tracks));
   applyBackdrop(backdropMode);
   $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
