@@ -8,7 +8,10 @@ and web surfaces.
 from __future__ import annotations
 
 from src.shared.python.gui_capabilities.core import (
+    GuiCapabilityError,
     GuiCapabilityRegistry,
+    GuiCapabilityTypeError,
+    GuiCapabilityValueError,
     GuiSelectionState,
     Preset,
     SwingVariationPreset,
@@ -20,7 +23,10 @@ from src.shared.python.gui_capabilities.core import (
 )
 
 __all__ = [
+    "GuiCapabilityError",
     "GuiCapabilityRegistry",
+    "GuiCapabilityTypeError",
+    "GuiCapabilityValueError",
     "GuiSelectionState",
     "Preset",
     "SwingVariationPreset",

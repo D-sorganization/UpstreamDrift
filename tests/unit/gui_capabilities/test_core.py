@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import ast
+from collections.abc import Callable
+from dataclasses import replace
 import json
+from pathlib import Path
 
 import pytest
 
 pytestmark = pytest.mark.unit
 
+from src.shared.python import gui_capabilities
 from src.shared.python.gui_capabilities.core import (
+    GuiCapabilityError,
     GuiCapabilityRegistry,
     GuiSelectionState,
     Preset,
@@ -56,8 +62,6 @@ def test_registry_exposes_required_capabilities() -> None:
 def test_default_walkthroughs_empty_until_controls_land_and_schema_serializable() -> (
     None
 ):
-    from dataclasses import replace
-
     registry = get_default_registry()
     assert registry.walkthroughs == ()
     payload = registry.to_dict()
@@ -71,9 +75,8 @@ def test_default_walkthroughs_empty_until_controls_land_and_schema_serializable(
     assert card_payload["walkthroughs"] == [
         {"id": "example", "title": "Example", "steps": ["Step 1.", "Step 2."]}
     ]
-    dup_cards = replace(registry, walkthroughs=(card, card))
     with pytest.raises(ValueError, match="duplicate"):
-        dup_cards.validate()
+        replace(registry, walkthroughs=(card, card))
 
 
 def test_selection_defaults_and_tracer_state() -> None:
@@ -106,12 +109,9 @@ def test_parse_tracer_style_fail_closed() -> None:
 
 
 def test_registry_validation_rejects_duplicate_ids() -> None:
-    from dataclasses import replace
-
     base = get_default_registry()
-    broken = replace(base, tracer_styles=(base.tracer_styles[0], base.tracer_styles[0]))
     with pytest.raises(ValueError, match="duplicate"):
-        broken.validate()
+        replace(base, tracer_styles=(base.tracer_styles[0], base.tracer_styles[0]))
     assert isinstance(base, GuiCapabilityRegistry)
 
 
@@ -165,8 +165,6 @@ def test_preset_and_walkthrough_reject_empty_or_wrong_types() -> None:
 
 
 def test_selection_validates_against_custom_registry() -> None:
-    from dataclasses import replace
-
     custom = replace(
         get_default_registry(),
         tracer_styles=(TracerStyle.OFF,),
@@ -203,3 +201,100 @@ def test_selection_rejects_unhashable_and_wrong_types_with_contract_error() -> N
         GuiSelectionState(showcase_export=True)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="tracer style must be"):
         GuiSelectionState(tracer_style=["off"])  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("field_name", ["arc_length_scale", "target_chs_mph"])
+@pytest.mark.parametrize(
+    "huge", [10**400, -(10**400), 10**5000], ids=["big", "negative", "unprintable"]
+)
+def test_swing_variation_preset_huge_int_is_contract_error(
+    field_name: str, huge: int
+) -> None:
+    with pytest.raises(ValueError, match=field_name) as caught:
+        SwingVariationPreset("bad", "Bad", **{field_name: huge})  # type: ignore[arg-type]
+    assert isinstance(caught.value, GuiCapabilityError)
+    assert caught.value.code == "out_of_range"
+
+
+_GROUPS = (
+    "tracer_styles",
+    "shaft_flex_presets",
+    "ball_position_presets",
+    "swing_variation_presets",
+    "showcase_exports",
+    "walkthroughs",
+)
+
+
+@pytest.mark.parametrize("group", _GROUPS)
+def test_registry_construction_rejects_mutable_group(group: str) -> None:
+    base = get_default_registry()
+    with pytest.raises(TypeError, match=f"{group} must be a tuple"):
+        replace(base, **{group: list(getattr(base, group))})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("group", _GROUPS)
+def test_registry_construction_rejects_wrong_element_type(group: str) -> None:
+    with pytest.raises(TypeError, match=f"{group} items must be"):
+        replace(get_default_registry(), **{group: ("off",)})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("group", _GROUPS[:-1])
+def test_registry_construction_rejects_empty_and_duplicate(group: str) -> None:
+    base = get_default_registry()
+    with pytest.raises(ValueError, match="must not be empty"):
+        replace(base, **{group: ()})
+    first = getattr(base, group)[0]
+    with pytest.raises(ValueError, match="duplicate"):
+        replace(base, **{group: (first, first)})
+
+
+@pytest.mark.parametrize(
+    ("call", "builtin", "code"),
+    [
+        (lambda: parse_tracer_style("neon"), ValueError, "unknown_value"),
+        (lambda: parse_tracer_style(None), TypeError, "invalid_type"),  # type: ignore[arg-type]
+        (lambda: format_tracer_style_label("off"), TypeError, "invalid_type"),  # type: ignore[arg-type]
+        (lambda: Preset("", "Label"), ValueError, "empty_value"),
+        (lambda: Preset("id", 1), TypeError, "invalid_type"),  # type: ignore[arg-type]
+        (lambda: Preset("id", "Label", 1), TypeError, "invalid_type"),  # type: ignore[arg-type]
+        (
+            lambda: SwingVariationPreset("a", "A", arc_length_scale=0.0),
+            ValueError,
+            "out_of_range",
+        ),
+        (lambda: WalkthroughCard("a", "A", ()), ValueError, "empty_value"),
+        (
+            lambda: replace(get_default_registry(), showcase_exports=()),
+            ValueError,
+            "empty_value",
+        ),
+        (lambda: GuiSelectionState(registry="x"), TypeError, "invalid_type"),  # type: ignore[arg-type]
+        (
+            lambda: GuiSelectionState(shaft_flex_preset="x"),
+            ValueError,
+            "unknown_value",
+        ),
+        (lambda: GuiSelectionState(showcase_export=1), TypeError, "invalid_type"),  # type: ignore[arg-type]
+    ],
+)
+def test_contract_errors_are_typed_and_coded(
+    call: Callable[[], object], builtin: type[Exception], code: str
+) -> None:
+    with pytest.raises(GuiCapabilityError) as caught:
+        call()
+    assert isinstance(caught.value, builtin)
+    assert caught.value.code == code
+
+
+def test_package_has_no_bare_assert_or_print() -> None:
+    sources = sorted(Path(gui_capabilities.__file__).parent.rglob("*.py"))
+    assert sources
+    offenders = [
+        f"{path.name}:{node.lineno}"
+        for path in sources
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Assert)
+        or (isinstance(node, ast.Name) and node.id == "print")
+    ]
+    assert offenders == []

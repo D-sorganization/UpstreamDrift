@@ -14,6 +14,29 @@ import math
 from typing import Any, Final
 
 
+class GuiCapabilityError(Exception):
+    """Base class for GUI capability contract violations.
+
+    ``code`` is a stable machine-readable reason: ``invalid_type``,
+    ``empty_value``, ``out_of_range``, ``unknown_value`` or ``duplicate_id``.
+    """
+
+    def __init__(self, message: str, *, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class GuiCapabilityTypeError(GuiCapabilityError, TypeError):
+    """A value has the wrong type."""
+
+    def __init__(self, message: str, *, code: str = "invalid_type") -> None:
+        super().__init__(message, code=code)
+
+
+class GuiCapabilityValueError(GuiCapabilityError, ValueError):
+    """A value has the right type but breaks the contract."""
+
+
 class TracerStyle(StrEnum):
     """Selectable ball-flight tracer render styles."""
 
@@ -28,13 +51,15 @@ def parse_tracer_style(value: str | TracerStyle) -> TracerStyle:
     if isinstance(value, TracerStyle):
         return value
     if not isinstance(value, str):
-        raise TypeError(
+        raise GuiCapabilityTypeError(
             f"tracer style must be a str or TracerStyle, got {type(value).__name__}"
         )
     try:
         return TracerStyle(value)
     except ValueError as exc:
-        raise ValueError(f"unknown tracer style: {value!r}") from exc
+        raise GuiCapabilityValueError(
+            f"unknown tracer style: {value!r}", code="unknown_value"
+        ) from exc
 
 
 def format_tracer_style_label(style: TracerStyle) -> str:
@@ -43,28 +68,43 @@ def format_tracer_style_label(style: TracerStyle) -> str:
     Precondition: ``style`` is a :class:`TracerStyle` member.
     """
     if not isinstance(style, TracerStyle):
-        raise TypeError(f"expected TracerStyle, got {type(style).__name__}")
+        raise GuiCapabilityTypeError(
+            f"expected TracerStyle, got {type(style).__name__}"
+        )
     return style.value.replace("_", " ").title()
 
 
 def _require_non_empty_str(value: object, field_name: str) -> str:
     """Validate that ``value`` is a non-blank string."""
     if not isinstance(value, str):
-        raise TypeError(f"{field_name} must be a str, got {type(value).__name__}")
+        raise GuiCapabilityTypeError(
+            f"{field_name} must be a str, got {type(value).__name__}"
+        )
     if not value.strip():
-        raise ValueError(f"{field_name} must be a non-empty string")
+        raise GuiCapabilityValueError(
+            f"{field_name} must be a non-empty string", code="empty_value"
+        )
     return value
 
 
 def _require_positive_finite_float(value: object, field_name: str) -> float:
     """Validate that ``value`` is a finite positive number (rejecting bools)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(
+        raise GuiCapabilityTypeError(
             f"{field_name} must be a real number, got {type(value).__name__}"
         )
-    numeric = float(value)
+    try:
+        numeric = float(value)
+    except OverflowError as exc:
+        # The value is left out: a huge int may be too long to format.
+        raise GuiCapabilityValueError(
+            f"{field_name} must be finite and > 0, got an oversized int",
+            code="out_of_range",
+        ) from exc
     if not math.isfinite(numeric) or numeric <= 0.0:
-        raise ValueError(f"{field_name} must be finite and > 0, got {value!r}")
+        raise GuiCapabilityValueError(
+            f"{field_name} must be finite and > 0, got {value!r}", code="out_of_range"
+        )
     return numeric
 
 
@@ -81,7 +121,9 @@ class Preset:
         _require_non_empty_str(self.id, "id")
         _require_non_empty_str(self.label, "label")
         if not isinstance(self.tooltip, str):
-            raise TypeError(f"tooltip must be a str, got {type(self.tooltip).__name__}")
+            raise GuiCapabilityTypeError(
+                f"tooltip must be a str, got {type(self.tooltip).__name__}"
+            )
 
 
 @dataclass(frozen=True)
@@ -123,7 +165,9 @@ class WalkthroughCard:
         _require_non_empty_str(self.id, "id")
         _require_non_empty_str(self.title, "title")
         if not isinstance(self.steps, tuple) or not self.steps:
-            raise ValueError("steps must be a non-empty tuple of strings")
+            raise GuiCapabilityValueError(
+                "steps must be a non-empty tuple of strings", code="empty_value"
+            )
         for step in self.steps:
             _require_non_empty_str(step, "step")
 
@@ -139,23 +183,30 @@ class GuiCapabilityRegistry:
     showcase_exports: tuple[Preset, ...]
     walkthroughs: tuple[WalkthroughCard, ...]
 
+    def __post_init__(self) -> None:
+        """Reject an invalid registry at construction (see :meth:`validate`)."""
+        self.validate()
+
     def validate(self) -> None:
-        """Fail closed on duplicate ids or empty required preset groups."""
-        required_groups: tuple[tuple[str, ...], ...] = (
-            tuple(s.value for s in self.tracer_styles),
-            tuple(p.id for p in self.shaft_flex_presets),
-            tuple(p.id for p in self.ball_position_presets),
-            tuple(p.id for p in self.swing_variation_presets),
-            tuple(p.id for p in self.showcase_exports),
+        """Fail closed on non-tuple groups, wrong items, empties or duplicates."""
+        _require_group(self.tracer_styles, TracerStyle, "tracer_styles")
+        _require_group(self.shaft_flex_presets, Preset, "shaft_flex_presets")
+        _require_group(self.ball_position_presets, Preset, "ball_position_presets")
+        _require_group(
+            self.swing_variation_presets,
+            SwingVariationPreset,
+            "swing_variation_presets",
         )
-        for ids in required_groups:
-            if not ids:
-                raise ValueError("capability registry groups must not be empty")
-            if len(set(ids)) != len(ids):
-                raise ValueError(f"duplicate capability id in registry: {ids}")
-        walkthrough_ids = tuple(c.id for c in self.walkthroughs)
-        if len(set(walkthrough_ids)) != len(walkthrough_ids):
-            raise ValueError(f"duplicate capability id in registry: {walkthrough_ids}")
+        _require_group(self.showcase_exports, Preset, "showcase_exports")
+        _require_group(
+            self.walkthroughs, WalkthroughCard, "walkthroughs", allow_empty=True
+        )
+        _require_unique(tuple(s.value for s in self.tracer_styles))
+        _require_unique(tuple(p.id for p in self.shaft_flex_presets))
+        _require_unique(tuple(p.id for p in self.ball_position_presets))
+        _require_unique(tuple(p.id for p in self.swing_variation_presets))
+        _require_unique(tuple(p.id for p in self.showcase_exports))
+        _require_unique(tuple(c.id for c in self.walkthroughs))
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-serialisable payload for the web GUI (no host data)."""
@@ -184,6 +235,33 @@ class GuiCapabilityRegistry:
                 for c in self.walkthroughs
             ],
         }
+
+
+def _require_group(
+    group: object, item_type: type, name: str, *, allow_empty: bool = False
+) -> None:
+    """Fail closed unless ``group`` is a tuple holding only ``item_type``."""
+    if not isinstance(group, tuple):
+        raise GuiCapabilityTypeError(
+            f"{name} must be a tuple, got {type(group).__name__}"
+        )
+    for item in group:
+        if not isinstance(item, item_type):
+            raise GuiCapabilityTypeError(
+                f"{name} items must be {item_type.__name__}, got {type(item).__name__}"
+            )
+    if not group and not allow_empty:
+        raise GuiCapabilityValueError(
+            f"capability registry group {name} must not be empty", code="empty_value"
+        )
+
+
+def _require_unique(ids: tuple[str, ...]) -> None:
+    """Fail closed when ``ids`` repeats an identifier."""
+    if len(set(ids)) != len(ids):
+        raise GuiCapabilityValueError(
+            f"duplicate capability id in registry: {ids}", code="duplicate_id"
+        )
 
 
 def _preset_dict(preset: Preset) -> dict[str, str]:
@@ -253,12 +331,14 @@ class GuiSelectionState:
             self.registry.validate()
             active_registry = self.registry
         else:
-            raise TypeError(
+            raise GuiCapabilityTypeError(
                 f"registry must be a GuiCapabilityRegistry, got {type(self.registry).__name__}"
             )
         parsed_style = parse_tracer_style(self.tracer_style)
         if parsed_style not in active_registry.tracer_styles:
-            raise ValueError(f"unknown tracer style: {parsed_style.value!r}")
+            raise GuiCapabilityValueError(
+                f"unknown tracer style: {parsed_style.value!r}", code="unknown_value"
+            )
         object.__setattr__(self, "tracer_style", parsed_style)
         _require_member(
             self.shaft_flex_preset,
@@ -289,6 +369,10 @@ class GuiSelectionState:
 def _require_member(value: object, valid: set[str], kind: str) -> None:
     """Fail closed when ``value`` is not a string member of ``valid``."""
     if not isinstance(value, str):
-        raise TypeError(f"{kind} must be a str, got {type(value).__name__}")
+        raise GuiCapabilityTypeError(
+            f"{kind} must be a str, got {type(value).__name__}"
+        )
     if value not in valid:
-        raise ValueError(f"unknown {kind}: {value!r}")
+        raise GuiCapabilityValueError(
+            f"unknown {kind}: {value!r}", code="unknown_value"
+        )
