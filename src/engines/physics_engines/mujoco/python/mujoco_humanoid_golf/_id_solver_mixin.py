@@ -31,17 +31,21 @@ def _validate_state(
     qacc: np.ndarray,
 ) -> None:
     """Raise ValueError unless every state vector is finite, real and 1D."""
-    _validate_real_vector("qpos", qpos, model.nq)
-    _validate_real_vector("qvel", qvel, model.nv)
-    _validate_real_vector("qacc", qacc, model.nv)
+    _validate_real_vector("qpos", qpos, model.nq, "nq")
+    _validate_real_vector("qvel", qvel, model.nv, "nv")
+    _validate_real_vector("qacc", qacc, model.nv, "nv")
 
 
 def _validate_real_vector(
     name: str,
     value: Any,
     expected_length: int,
+    dimension: str,
 ) -> np.ndarray:
-    """Validate that ``value`` is a finite 1D real-numeric vector."""
+    """Validate that ``value`` is a finite 1D real-numeric vector.
+
+    ``dimension`` names the expected length in errors (``"nq"`` or ``"nv"``).
+    """
     if value is None:
         raise ValueError(f"{name} must be provided")
     if not isinstance(value, np.ndarray):
@@ -60,7 +64,7 @@ def _validate_real_vector(
         )
     if arr.shape != (expected_length,):
         raise ValueError(
-            f"{name} must have shape ({expected_length},), got {arr.shape}"
+            f"{name} must have shape ({dimension}={expected_length},), got {arr.shape}"
         )
     vec = arr.astype(np.float64, copy=False)
     if not np.all(np.isfinite(vec)):
@@ -486,11 +490,11 @@ class _InverseDynamicsSolverMixin:
         """
         if self.model.nv == 0:
             raise ValueError("model must have degrees of freedom (nv > 0)")
-        qpos_vec = _validate_real_vector("qpos", qpos, self.model.nq)
-        qvel_vec = _validate_real_vector("qvel", qvel, self.model.nv)
-        qacc_vec = _validate_real_vector("qacc", qacc, self.model.nv)
+        qpos_vec = _validate_real_vector("qpos", qpos, self.model.nq, "nq")
+        qvel_vec = _validate_real_vector("qvel", qvel, self.model.nv, "nv")
+        qacc_vec = _validate_real_vector("qacc", qacc, self.model.nv, "nv")
         torques_vec = _validate_real_vector(
-            "computed_torques", computed_torques, self.model.nv
+            "computed_torques", computed_torques, self.model.nv, "nv"
         )
         _validate_unit_quaternions(self.model, qpos_vec)
 
