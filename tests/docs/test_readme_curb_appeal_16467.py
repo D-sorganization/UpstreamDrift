@@ -49,11 +49,18 @@ def test_only_reviewed_showcase_previews() -> None:
     images = _local_images(text)
     assert images == ["assets/branding/logo.png"] + [
         f"assets/readme/showcase/{name}.webp"
-        for name in ("swing", "ground-reaction", "sequence", "impact", "shaft-flex")
+        for name in (
+            "swing",
+            "ground-reaction",
+            "sequence",
+            "axial-loads",
+            "impact",
+            "shaft-flex",
+        )
     ]
     assert images[1] in text.split("## Contents")[0]
     biomechanics = _section(text, "### Biomechanics", "## Installation")
-    assert images[2] in biomechanics and images[3] in biomechanics
+    assert all(image in biomechanics for image in images[2:5])
     for path in images[1:]:
         preview = ROOT / path
         assert preview.stat().st_size < 2_500_000

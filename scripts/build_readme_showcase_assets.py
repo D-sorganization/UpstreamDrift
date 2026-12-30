@@ -45,6 +45,13 @@ PREVIEWS = (
         15,
     ),
     (
+        "07_Tension_and_Compression_Shading.mp4",
+        "12a882a4f1f89583e463aa7305140cd7bf322355b1e0357211b0cdf99d419976",
+        "axial-loads",
+        864,
+        15,
+    ),
+    (
         "09_Shaft_Fitting_4Flex_Comparison.mp4",
         "28e2a19e2463887ae5e1e3012c9a6447b8134f854f957011c97e51f5fca21bee",
         "shaft-flex",

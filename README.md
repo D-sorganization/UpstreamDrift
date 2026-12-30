@@ -101,6 +101,14 @@ contributes to the vertical load in the contact model.
 lead arm and club reach peak angular speed. The lower plot shows joint
 torques estimated by inverse dynamics for the prescribed motion.
 
+<p align="center">
+  <img src="assets/readme/showcase/axial-loads.webp" alt="Translucent golfer with orange tension bands and blue compression chevrons"/>
+</p>
+
+**Tension and Compression** — Solid orange marks tension and blue chevrons
+mark compression. The bars show modeled axial loads in newtons through
+impact. Loads below 10 N in magnitude appear neutral.
+
 ### Club Delivery and Shaft Fitting
 
 <p align="center">
