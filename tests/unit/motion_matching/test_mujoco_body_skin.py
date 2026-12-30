@@ -74,7 +74,7 @@ DOCUMENT = document_from_dict({"schema_version": "appearance-v1"})
 LAYERS = ("skin", "shirt", "trousers")
 # of the default attire (#17211)
 TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r", "belt", "buckle")
-TRIMS += ("placket", "buttons")
+TRIMS += ("placket", "buttons", "crest", "crest_mark")
 
 
 def _export(backend: str | None) -> tuple[str, dict[str, Any]]:

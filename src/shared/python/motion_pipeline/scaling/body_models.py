@@ -25,6 +25,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..contracts import JointDef, MarkerFrame, MarkerTrajectory, SkeletonRig
+from ..sources.opencap_markers import OPENCAP_MARKER_SET_NAME
 
 PELVIS = "_pelvis"
 _THORAX = "_thorax"
@@ -139,12 +140,48 @@ _PLUG_IN_GAIT_MODEL = BodyModel(
     },
 )
 
+
+def _opencap_model() -> BodyModel:
+    """Use reported hip centres and paired sites for elbow, knee and ankle pivots."""
+    hips = ("LHJC_study", "RHJC_study")
+    centres = {PELVIS: hips, _THORAX: hips}
+    parents = {_THORAX: PELVIS, "C7_study": _THORAX}
+    for side, hip in zip(("L", "r"), hips, strict=True):
+        shoulder = f"{side}_shoulder_study"
+        parents[hip] = PELVIS
+        parents[shoulder] = _THORAX
+        parents[f"{side}.ASIS_study"] = PELVIS
+        parents[f"{side}.PSIS_study"] = PELVIS
+
+        elbow, knee, ankle = (
+            f"_{side}_{joint}" for joint in ("elbow", "knee", "ankle")
+        )
+        for pivot, parent, lateral, medial in (
+            (elbow, shoulder, "lelbow", "melbow"),
+            (knee, hip, "knee", "mknee"),
+            (ankle, knee, "ankle", "mankle"),
+        ):
+            centres[pivot] = (f"{side}_{lateral}_study", f"{side}_{medial}_study")
+            parents[pivot] = parent
+            for site in centres[pivot]:
+                parents[site] = pivot
+        for site in ("lwrist", "mwrist"):
+            parents[f"{side}_{site}_study"] = elbow
+        for index in range(1, 4):
+            parents[f"{side}_thigh{index}_study"] = hip
+            parents[f"{side}_sh{index}_study"] = knee
+        for site in ("toe", "5meta", "calc"):
+            parents[f"{side}_{site}_study"] = ankle
+    return BodyModel(centres, parents)
+
+
 BODY_MODELS: dict[str, BodyModel] = {
     "coco_17": _KEYPOINT_MODEL,
     "body_25": _KEYPOINT_MODEL,
     "openpose_25": _KEYPOINT_MODEL,
     "mediapipe_33": _KEYPOINT_MODEL,
     "plug-in-gait": _PLUG_IN_GAIT_MODEL,
+    OPENCAP_MARKER_SET_NAME.lower(): _opencap_model(),
 }
 
 

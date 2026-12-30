@@ -29,6 +29,10 @@ class UnsupportedSinkFormatError(ValueError):
     """Raised when no sink adapter is registered for the requested format or extension."""
 
 
+class MissingChannel(TypeError, UnsupportedSinkFormatError):
+    """Required capability is absent."""
+
+
 Fidelity = Literal["exact", "encoded", "reconstructed", "lossy"]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
@@ -42,6 +46,7 @@ class ConversionPlan:
     transform_chain: tuple[str, ...]
     source_hash: Digest
     remedies: tuple[str, ...]
+    source_sha256: Digest | None = None
 
 
 @dataclass(frozen=True)
@@ -58,9 +63,10 @@ class SinkWriteResult:
     source_hash: Digest = ""
     output_hash: Digest = ""
     schema_version: Literal[1] = 1
+    source_sha256: Digest | None = None
 
 
-_RECEIPT = TypeAdapter(SinkWriteResult)
+_RECEIPT: TypeAdapter[SinkWriteResult] = TypeAdapter(SinkWriteResult)
 
 
 def _digest(path: Path) -> str:
@@ -78,6 +84,8 @@ def _history(source: Path) -> SinkWriteResult | None:
         return None
     data = sidecar.read_bytes()
     document = json.loads(data)
+    if isinstance(document, dict):
+        document.setdefault("source_sha256", None)
     if not isinstance(document, dict) or document.keys() != {
         f.name for f in fields(SinkWriteResult)
     }:
@@ -100,6 +108,7 @@ def _history(source: Path) -> SinkWriteResult | None:
 _POSITION = ("calibration", "subject_id", "residual")
 _COMPATIBILITY: dict[str, tuple[Channel, tuple[str, ...]]] = {
     "c3d": ("marker_trajectory", (*_POSITION, "sensor_frames", "neutral_frame")),
+    "rw3": ("marker_trajectory", _POSITION),
     "trc": ("marker_trajectory", _POSITION),
     "csv": ("marker_trajectory", _POSITION),
     "qtm_tsv": ("marker_trajectory", _POSITION),
@@ -118,7 +127,7 @@ class MocapSinkAdapter(ABC):
     file_extensions: ClassVar[tuple[str, ...]]
 
     preserves_pose: ClassVar[bool] = False
-    unsupported_error: ClassVar[type[Exception]] = TypeError
+    unsupported_error: ClassVar[type[Exception]] = MissingChannel
 
     @property
     def required_capability(self) -> Channel:
@@ -133,9 +142,13 @@ class MocapSinkAdapter(ABC):
         if value is None:
             project = getattr(payload, f"to_{channel}", None)
             if not callable(project):
-                raise self.unsupported_error(f"{self.format_name} requires {channel}")
+                raise self.unsupported_error(
+                    f"{self.format_name} requires {channel}. Supply a capture with this channel or select another output format."
+                )
             if not allow_lossy:
-                raise LossyConversionError("Projection requires allow_lossy=True")
+                raise LossyConversionError(
+                    "Projection requires allow_lossy=True (--allow-lossy)"
+                )
             value = project()
             dropped.append(f"projected_to_{channel.removesuffix('_trajectory')}s")
         try:
@@ -166,7 +179,7 @@ class MocapSinkAdapter(ABC):
             self.joint_losses(payload, value, dropped)
         if dropped and not allow_lossy:
             raise LossyConversionError(
-                f"{self.format_name} drops {dropped}; pass allow_lossy=True"
+                f"{self.format_name} drops {dropped}; pass allow_lossy=True (--allow-lossy)"
             )
         return value, dropped
 
@@ -198,6 +211,7 @@ class MocapSinkAdapter(ABC):
             (prior.transform_chain if prior else ()) + (self.format_name,),
             digest,
             ("allow_lossy",) if dropped else (),
+            prior.output_hash if prior else digest if source_path else None,
         )
 
     @abstractmethod
@@ -255,6 +269,7 @@ class MocapSinkAdapter(ABC):
             result,
             fidelity=plan.fidelity,
             source_hash=plan.source_hash,
+            source_sha256=plan.source_sha256 if source_path else None,
             transform_chain=plan.transform_chain,
             output_hash=_digest(target),
         )
