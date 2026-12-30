@@ -203,7 +203,7 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     const label = '<img src=x onerror=alert(1)>';
     await page.fill('#coachText', label);
     await page.click('#addCoach');
-    assert.equal(await page.locator('#coachList textarea').inputValue(), label);
+    assert.equal(await page.locator('#coachList input[type=text]').inputValue(), label);
     await page.selectOption('#coachKind', 'note');
     await page.fill('#coachText', 'Keep the left wrist flat');
     await page.click('#addCoach');
@@ -219,13 +219,13 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     await page.click('#saveCoach');
     const bundle = fs.readFileSync(await (await pending).path());
     await page.click('#clearCoach');
-    assert.equal(await page.locator('#coachList textarea').count(), 0);
+    assert.equal(await page.locator('#coachList input[type=text]').count(), 0);
     const upload = buffer => page.setInputFiles('#readCoach', { name: 'notes.json', mimeType: 'application/json', buffer });
     await upload(bundle);
-    await page.locator('#coachList textarea').nth(1).waitFor();
+    await page.locator('#coachList input[type=text]').nth(1).waitFor();
     await upload(Buffer.from('{'));
     await page.waitForFunction(() => document.getElementById('coachError').textContent);
-    assert.equal(await page.locator('#coachList textarea').first().inputValue(), label);
+    assert.equal(await page.locator('#coachList input[type=text]').first().inputValue(), label);
     assert.equal(await page.locator('img').count(), 0);
     await page.selectOption('#coachKind', 'plane');
     await page.selectOption('#coachStart', 'custom');
@@ -238,7 +238,7 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     await page.click('#addCoach');
     assert.equal(await page.locator('#coachList section').count(), 3);
     await page.click('#demo');
-    assert.equal(await page.locator('#coachList textarea').count(), 0);
+    assert.equal(await page.locator('#coachList input[type=text]').count(), 0);
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });

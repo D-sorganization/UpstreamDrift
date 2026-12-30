@@ -42,8 +42,8 @@ body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}bod
 #coach{position:absolute;right:12px;top:12px;max-height:calc(100% - 24px);max-width:calc(100% - 24px);overflow:auto;color:#e6eef0;background:#14232cf7;border:1px solid #36505d;border-radius:12px;box-shadow:0 6px 18px #0003}
 #coach[open]{width:330px;z-index:2}#coachTools{padding:0 14px 12px}#coachTools [hidden]{display:none}
 #coach .row{justify-content:space-between;margin-bottom:8px;gap:4px}#coach label{font-size:13px;color:#c0d2da}
-#coach :where(textarea,select,input:not([type=checkbox])){display:block;font:14px system-ui;padding:6px 8px;border-radius:7px;border:1px solid #435e6b;background:#0f1a21;color:white;min-height:38px;max-width:100%}
-#coach label select{max-width:165px}#coach textarea,#coachPoint,#coachXYZ{width:100%;margin:6px 0;resize:vertical}
+#coach :where(select,input:not([type=checkbox])){display:block;font:14px system-ui;padding:6px 8px;border-radius:7px;border:1px solid #435e6b;background:#0f1a21;color:white;min-height:38px;max-width:100%}
+#coach label select{max-width:165px}#coach input[type=text],#coachPoint,#coachXYZ{width:100%;margin:6px 0}
 #coach section,#coachList{border-top:1px solid #36505d;padding-top:10px}
 #coach button{padding:6px 9px;font-size:13px}#coach #addCoach{background:#11675d;color:white;border-color:#28877b}
 #coachError{color:#ffafa5;font-size:13px;margin:6px 0}#coach input[type=checkbox]{accent-color:#8be4d1}
@@ -96,17 +96,17 @@ body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}bod
 <div id="normal"><label>Plane normal<select id="coachNormal"><option value="[0,0,1]">Horizontal · Z</option><option value="[1,0,0]">Vertical · X</option><option value="[0,1,0]">Vertical · Y</option><option value="custom">Custom</option></select></label>
 <input id="coachXYZ" aria-label="Custom normal X Y Z" placeholder="X Y Z, e.g. 0 1 1"></div>
 </div>
-<textarea id="coachText" rows="2" maxlength="1000" placeholder="Label or coaching note" aria-label="Label or coaching note"></textarea>
+<input type="text" id="coachText" maxlength="1000" placeholder="Label or coaching note" aria-label="Label or coaching note">
 <div class="row"><label><input type="checkbox" id="coachLock"> All frames</label><button id="addCoach">Add at frame</button></div>
 <p id="coachError" role="alert"></p>
 <div id="coachList"></div>
 <div class="row"><button id="saveCoach">Save JSON</button><button id="importCoach">Load JSON</button><button id="clearCoach">Clear</button></div>
 <input type="file" id="readCoach" accept=".json" hidden>
-<template id="coachRow"><section>
+<div id="coachRow" hidden><section>
 <div class="row"><button title="Go to frame"></button><button title="Change scope"></button><input type="color" aria-label="Guide color"></div>
-<textarea rows="2" maxlength="1000" aria-label="Edit label or note"></textarea>
+<input type="text" maxlength="1000" aria-label="Edit label or note">
 <div class="row"><button></button><button>Delete</button></div>
-</section></template>
+</section></div>
 </div>
 </details>
 </main>

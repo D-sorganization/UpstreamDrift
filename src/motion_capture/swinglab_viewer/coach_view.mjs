@@ -44,9 +44,9 @@ export function createCoach(three, scene, seekFrame, redraw) {
   function append(entry) {
     layer.add(entry);
     entries.push(entry);
-    const row = el('coachRow').content.firstElementChild.cloneNode(true);
+    const row = el('coachRow').firstElementChild.cloneNode(true);
     const [jump, lock, toggle, del] = row.querySelectorAll('button');
-    const field = row.querySelector('textarea'), color = row.querySelector('input');
+    const field = row.querySelector('input[type=text]'), color = row.querySelector('input[type=color]');
     const paint = () => {
       lock.textContent = entry.persistent ? 'All frames' : 'Frame only';
       toggle.textContent = entry.visible ? 'Hide' : 'Show';
@@ -55,7 +55,7 @@ export function createCoach(three, scene, seekFrame, redraw) {
     jump.textContent = [entry.landmark, 'F' + entry.frame, entry.kind].filter(Boolean).join(' · ');
     jump.onclick = () => seekFrame(entry.frame);
     const cue = document.createElement('div');
-    cue.textContent = field.textContent = entry.text;
+    cue.textContent = field.value = entry.text;
     cues.set(entry, cue);
     el('coachCues').append(cue);
     field.oninput = () => {
