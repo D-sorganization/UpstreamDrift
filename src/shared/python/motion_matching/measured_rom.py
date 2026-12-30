@@ -60,7 +60,7 @@ def _reject(name: str, mask: NDArray[np.bool_]) -> None:
 
 def _verify_shoulder(side: str, rotations: Array, frames: int) -> None:
     raw = np.asarray(rotations)
-    if raw.dtype == bool or not np.issubdtype(raw.dtype, np.number):
+    if raw.dtype.kind not in "iuf":
         raise ValueError("one finite calibrated shoulder rotation per frame required")
     rotations = raw.astype(float, copy=False)
     if rotations.shape != (frames, 3, 3) or not np.isfinite(rotations).all():
@@ -107,7 +107,7 @@ def verify_measured_rom(
     if any(not isinstance(name, str) or not name.strip() for name in order):
         raise ValueError("expected nonempty string column names")
     raw_q = np.asarray(qpos)
-    if raw_q.dtype == bool or not np.issubdtype(raw_q.dtype, np.number):
+    if raw_q.dtype.kind not in "iuf":
         raise ValueError("expected nonempty finite qpos with unique column names")
     try:
         q = raw_q.astype(float, copy=True)
