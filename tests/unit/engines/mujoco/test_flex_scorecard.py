@@ -23,7 +23,7 @@ pytestmark = pytest.mark.unit
 
 def track() -> Track:
     return Track(
-        np.arange(5.0),
+        np.arange(5.0, dtype=np.float64),
         np.zeros((5, 3)),
         np.tile([10.0, 0.0, 0.0], (5, 1)),
         np.zeros((5, 2, 3)),
