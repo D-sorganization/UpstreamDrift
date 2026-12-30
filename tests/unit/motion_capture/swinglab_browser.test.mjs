@@ -52,12 +52,21 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     await page.locator('#gap').click();
     assert.match(await status.textContent(), /^Club · frame 126 · .*short gap, no measurement · frames 126–129 \(4\)$/);
 
+    const axial = page.locator('#axial');
+    assert.match(await axial.textContent(), /Top .*°.*Stretch .*°/);
+    await page.locator('#top').fill('190');
+    assert.match(await axial.textContent(), /Address < Top < Impact/);
+    await page.locator('#top').fill('131');
+    assert.match(await axial.textContent(), /Stretch .*°/);
+
     const rail = await page.locator('#rail').boundingBox();
     await page.mouse.move(rail.x + rail.width * (155.5 / 240), rail.y + 5);
     assert.match(await page.locator('#hover').textContent(), /frame 155 .*dropout, no measurement · frames 150–162/);
 
     await page.locator('#file').setInputFiles({ name: '<img src=x>.rw3', mimeType: 'text/plain', buffer: Buffer.from('[Units]\ncms\n[Data]\n<b>A</b>|X\t<b>A</b>|Y\t<b>A</b>|Z\n1\t2\t3\n\t\t\n4\t5\t6\n') });
     await page.waitForFunction(() => document.getElementById('frame').max === '2');
+    assert.equal(await page.locator('#top').inputValue(), '');
+    assert.match(await axial.textContent(), /Set .*frames/);
     assert.match(await status.textContent(), /^<b>A<\/b> · frame 0 · no clock/);
     assert.equal(await page.locator('b, img').count(), 0);
 
