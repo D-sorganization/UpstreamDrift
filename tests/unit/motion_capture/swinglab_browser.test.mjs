@@ -56,8 +56,25 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     await page.mouse.move(rail.x + rail.width * (155.5 / 240), rail.y + 5);
     assert.match(await page.locator('#hover').textContent(), /frame 155 .*dropout, no measurement · frames 150–162/);
 
+    await page.locator('#delivery summary').click({ timeout: 2000 });
+    const face = page.locator('#face');
+    assert.match(await face.innerText(), /Unavailable/);
+    await page.locator('#target').selectOption('+X');
+    await page.locator('#loftInput').fill('12');
+    await page.locator('#calibrate').click();
+    assert.match(await page.locator('#reference').innerText(), /Club/, 'cannot calibrate in a gap');
+    await frame.press('Home');
+    await page.locator('#calibrate').click();
+    assert.match(await face.innerText(), /0.0°.*Derived/);
+    await frame.press('PageUp');
+    assert.match(await page.locator('#path').innerText(), /Derived/);
+    await page.locator('#target').selectOption('-Y');
+    assert.match(await face.innerText(), /Unavailable/);
+    await page.locator('#calibrate').click();
     await page.locator('#file').setInputFiles({ name: '<img src=x>.rw3', mimeType: 'text/plain', buffer: Buffer.from('[Units]\ncms\n[Data]\n<b>A</b>|X\t<b>A</b>|Y\t<b>A</b>|Z\n1\t2\t3\n\t\t\n4\t5\t6\n') });
     await page.waitForFunction(() => document.getElementById('frame').max === '2');
+    assert.match(await face.innerText(), /Unavailable/);
+    assert.equal(await page.locator('#target').inputValue(), '');
     assert.match(await status.textContent(), /^<b>A<\/b> · frame 0 · no clock/);
     assert.equal(await page.locator('b, img').count(), 0);
 
