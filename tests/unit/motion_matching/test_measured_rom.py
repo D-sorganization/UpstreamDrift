@@ -9,7 +9,9 @@ from scipy.spatial.transform import Rotation
 
 from src.shared.python.motion_matching.measured_rom import verify_measured_rom
 
-BUNDLE = Path(
+pytestmark = pytest.mark.unit
+
+BUNDLE = Path(__file__).resolve().parents[3] / Path(
     "docs/development/full_body_models/evidence/trunk_visuals/driver_v2_bundle.npz"
 )
 
