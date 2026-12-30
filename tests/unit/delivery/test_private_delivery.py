@@ -1,3 +1,5 @@
+import hmac
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -74,6 +76,33 @@ class TestDelivery:
             package(bundle_root=tmp_path, visibility="public")
         with pytest.raises(Error, match="INVALID_TYPE"):
             package(bundle_root=tmp_path, tenant_id=True)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        "payload", [{"approved": True}, {1: "int-key"}, {"   ": "blank-key"}]
+    )
+    def test_manifest_scalars_and_keys(self, payload):
+        with pytest.raises(Error, match="INVALID_TYPE"):
+            d.validate_manifest_graph(payload)
+
+    def test_grant_key_floor_and_domain(self, tmp_path):
+        (tmp_path / "out").write_bytes(b"data")
+        with pytest.raises(Error, match="INVALID_TYPE"):
+            package(bundle_root=tmp_path, signing_key=b"x")
+        grant = package(bundle_root=tmp_path).access_grant
+        assert grant
+        end = NOW + timedelta(seconds=grant.ttl_seconds)
+        legacy = json.dumps(
+            [
+                grant.grant_id,
+                grant.tenant_id,
+                grant.bundle_sha256,
+                NOW.isoformat(),
+                end.isoformat(),
+                grant.ttl_seconds,
+            ],
+            separators=(",", ":"),
+        ).encode()
+        assert grant.token_hmac_sha256 != hmac.digest(KEY, legacy, "sha256").hex()
 
     def test_recompute(self, tmp_path):
         path = tmp_path / "out"

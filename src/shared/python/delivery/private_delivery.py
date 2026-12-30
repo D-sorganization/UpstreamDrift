@@ -11,8 +11,10 @@ from pathlib import Path
 from typing import TypedDict, Unpack
 
 SCHEMA_VERSION = "private_delivery/1"
+_GRANT_DOMAIN = "upstreamdrift.private_delivery.access_grant"
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 MAX_GRAPH_DEPTH = 16
+MIN_SIGNING_KEY_BYTES = 32
 MIN_TTL_SECONDS, MAX_TTL_SECONDS = 60, 86400
 ALLOWED_VISIBILITIES = frozenset({"public", "private_tenant"})
 ALLOWED_ARTIFACT_ROLES = frozenset(
@@ -129,10 +131,15 @@ def validate_manifest_graph(payload: object, *, max_depth: int = MAX_GRAPH_DEPTH
 
     def children(node):
         if isinstance(node, Mapping):
+            for key in node:
+                _text(key)
             return node.values()
         if isinstance(node, (list, tuple)):
             return node
-        _require(node is None or isinstance(node, (str, int, float)))
+        _require(
+            node is None
+            or (isinstance(node, (str, int, float)) and not isinstance(node, bool))
+        )
         _require(not isinstance(node, float) or -float("inf") < node < float("inf"))
         return ()
 
@@ -231,7 +238,8 @@ def _encode(data: object) -> bytes:
 def _grant(
     key: bytes, name: str, tenant: str, digest: str, start: datetime, ttl: int
 ) -> ExpiringAccessGrant:
-    _require(isinstance(key, bytes) and bool(key) and type(ttl) is int)
+    _require(isinstance(key, bytes) and len(key) >= MIN_SIGNING_KEY_BYTES)
+    _require(type(ttl) is int)
     _pin(digest, digest)
     _require(MIN_TTL_SECONDS <= ttl <= MAX_TTL_SECONDS, "INVALID_TTL")
     try:
@@ -239,7 +247,8 @@ def _grant(
     except OverflowError as exc:
         raise DeliveryContractError(code="INVALID_TTL") from exc
     fields = (_text(name), tenant, digest, start.isoformat(), end.isoformat(), ttl)
-    token = hmac.digest(key, _encode(fields), "sha256").hex()
+    signed = _encode((SCHEMA_VERSION, _GRANT_DOMAIN, *fields))
+    token = hmac.digest(key, signed, "sha256").hex()
     return ExpiringAccessGrant(*fields, token)
 
 
