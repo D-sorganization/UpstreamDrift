@@ -7,6 +7,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
 1. [Part 1: Native Camera and Model Hypothesis Admission](shared-infrastructure/part-01-native-camera-and-model-hypothesis-admis.md) through Tools Sidebar (Optional)
    - Native Camera and Model Hypothesis Admission
    - Engine Abstraction
+   - [Active joint strength surfaces](../development/strength_surface.md)
    - Simulation Backends (GPU-Ready, Backend-Agnostic)
    - Shot Pattern Experiments
    - Tools Ground-Model Consumer Boundary
