@@ -42,13 +42,13 @@
         "start_m": 0.008,
         "length_m": 0.125,
         "width_m": 0.026,
-        "gap_m": 0.0025,
-        "thickness_m": 0.002,
+        "gap_m": 0.00318,
+        "thickness_m": 0.001,
         "button_m": 0.011,
         "button_thickness_m": 0.0016,
         "button_gap_m": 0.0011,
-        "button_drop_m": 0.075,
-        "button_spacing_m": 0.04
+        "button_drop_m": 0.085,
+        "button_spacing_m": 0.03
       }
     }
   },
@@ -65,8 +65,9 @@
     "tipped_polo.belt.sizes": "Design values set on renders 2026-12-24, in the range of a 35 mm leather belt. The shirt is tucked: its hem hangs 50 mm below the trousers' waist edge, inside them, so that edge is the junction the belt covers. The trousers' cloth stands up to 7 mm over the edge line at the back; the belt's top is above_m (8 mm) over that line, and the belt is height_m (36 mm) wide. The buckle is a rounded frame 50 by 44 mm with a rim of 7 mm.",
     "tipped_polo.belt.gaps": "gap_m is the least distance of the belt's centre line from the trousers at rest and the clear space the buckle's centre plane keeps from the belt's front; thickness_m is the leather's and the buckle's. At the top of the tests' swing the belt's inner face sinks 0.4 mm into the trousers at 4.5 mm and 0.6 mm at 4 mm, well within the 3 mm of leather, so no cloth comes through.",
     "tipped_polo.placket.rgba": "Design values chosen by eye 2026-12-24 (#17211), not measured. The placket is the shirt's drawn colour times shade (1.3), so it reads on the navy and follows a document's own shirt colour; button_rgba is an off-white.",
+    "tipped_polo.placket.fit": "The fitted driver chest panel at the top of the backswing entered the back of the 2 mm strip by 0.66 mm. A 1 mm thickness_m and 3.18 mm gap_m clear it while keeping the projected width within 1 mm of the cut width (#17211).",
     "tipped_polo.placket.sizes": "Design values chosen by eye 2026-12-24 for the look of a two-button polo, not taken from a garment. The strip starts start_m (8 mm) below the neck edge along the shirt's front, under the collar, and is length_m (125 mm) long and width_m (26 mm) wide: at 30 mm its edge came within 0.2 mm of the collar's tipping, at 26 mm it keeps 0.9 mm. The buttons are discs button_m (11 mm) across and button_thickness_m (1.6 mm) thick.",
-    "tipped_polo.placket.buttons": "Fitted to the tests' swing keyframes. The upper button's centre is button_drop_m (75 mm) below the strip's top and the lower button_spacing_m (40 mm) further. A button moves as one piece while the strip bends with the neck's share of the shirt's weights, which fades out about 70 mm down: at 45 mm the upper button sank into the strip at every keyframe, at 75 mm both keep over 0.2 mm.",
+    "tipped_polo.placket.buttons": "Fitted to the tests' swing keyframes. The upper button sits button_drop_m (85 mm) down, with the lower button_spacing_m (30 mm) further. A button moves as one piece while the strip bends with the neck's share of the shirt's weights, which fades out about 70 mm down: at 45 mm the upper button sank into the strip at every keyframe, at 75 mm the upper button still clipped the fitted driver at top and finish. Moving it 10 mm lower leaves the bottom button in place.",
     "tipped_polo.placket.gaps": "Fitted to the same keyframes. gap_m is the distance of the strip's centre plane from the shirt at rest and thickness_m the cloth's; button_gap_m is the distance of a button's centre plane from the strip's front, which leaves 0.3 mm under the button.",
     "texture": "A MuJoCo skin has no texture coordinates. The library garments carry a cube noise texture that MuJoCo 3.8 drew as blotches on the skins and newer MuJoCo as turf green, so garment skins wear their own plain material (#17211)."
   }

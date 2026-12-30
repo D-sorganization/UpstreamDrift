@@ -42,5 +42,5 @@ def test_placket_clears_the_moving_shirt_front() -> None:
         chest = body_skin_mesh.clip_mesh(*drawn["body_skin_shirt"], panel)
         strip = drawn["body_skin_placket"]
         gap = _apart(strip[0], chest)
-        assert 0.0 <= gap.min() and gap.max() < 0.007, (label, gap.min(), gap.max())
+        assert gap.min() >= 0.0 and gap.max() < 0.007, (label, gap.min(), gap.max())
         assert _apart(drawn["body_skin_buttons"][0], strip).min() >= 0.0, label
