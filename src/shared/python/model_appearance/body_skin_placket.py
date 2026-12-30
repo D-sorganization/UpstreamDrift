@@ -105,12 +105,17 @@ def shirt_front(shirt: Layer, across_and_up: Array, piece: str) -> Array:
     return depth
 
 
+def front_neck_height(shirt: Layer) -> float:
+    """Height of the frontmost neck vertex in the fitted shirt."""
+    neck = shirt.vertices[shirt_openings(shirt.vertices, shirt.faces)["neck"]]
+    return float(neck[int(np.argmax(neck[:, 0])), 2])
+
+
 def _front_line(shirt: Layer, settings: PlacketSettings) -> Array:
     """Heights of the strip's rows, evenly spaced along the shirt's front line."""
-    neck = shirt.vertices[shirt_openings(shirt.vertices, shirt.faces)["neck"]]
     rows = settings.start_m + settings.length_m * np.linspace(0.0, 1.0, _ROWS)
     below = np.arange(0.0, rows[-1] + _LINE_STEP, _LINE_STEP)
-    heights = neck[neck[:, 0].argmax(), 2] - below - 1e-6  # just under the edge
+    heights = front_neck_height(shirt) - below - 1e-6  # just under the edge
     depth = shirt_front(
         shirt, np.column_stack([np.zeros_like(heights), heights]), "placket"
     )

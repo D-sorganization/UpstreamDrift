@@ -26,13 +26,13 @@ from src.shared.python.model_appearance.body_skin_mesh import Faces, vertex_norm
 from src.shared.python.model_appearance.body_skin_placket import (
     bound_to_shirt,
     closed_slab,
+    front_neck_height,
     shirt_front,
 )
 from src.shared.python.model_appearance.body_skin_trim import (
     Array,
     Trim,
     check_sizes,
-    shirt_openings,
 )
 
 CREST = ("crest", "crest_mark")
@@ -123,8 +123,7 @@ def shirt_crest(shirt: Layer, settings: CrestSettings) -> dict[str, Trim]:
     shield; a vertex's weights are the shirt surface's under it. Raises
     ``ValueError`` for a mesh without a shirt's openings or a crest off its front.
     """
-    neck = shirt.vertices[shirt_openings(shirt.vertices, shirt.faces)["neck"]]
-    height = neck[neck[:, 0].argmax(), 2] - settings.drop_m
+    height = front_neck_height(shirt) - settings.drop_m
     seat = np.array([settings.left_m, height])
     ring = seat + 0.25 * settings.width_m * np.array([[-1, 0], [1, 0], [0, -1], [0, 1]])
     depth = shirt_front(shirt, ring, "crest")

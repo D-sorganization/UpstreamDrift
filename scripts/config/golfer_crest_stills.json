@@ -15,8 +15,5 @@
   "camera_distance_m": 2.9,
   "_before": "Before this slice the polo had no crest: the before row leaves the crest and its mark out of today's export.",
   "before_materials": {},
-  "dropped_skins": {
-    "before": ["body_skin_crest", "body_skin_crest_mark"],
-    "after": []
-  }
+  "dropped_skins": {"before": ["body_skin_crest", "body_skin_crest_mark"], "after": []}
 }
