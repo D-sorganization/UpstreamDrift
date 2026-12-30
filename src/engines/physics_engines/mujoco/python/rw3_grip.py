@@ -171,14 +171,16 @@ class RW3GripIK(RW3SensorIK):
             return evaluate(x)[1]
 
         # TRF scales its initial radius with a nonzero seed, even roundoff.
-        seed = pose[ids]
+        lo, hi = m.jnt_range[joints].T
+        seed = np.array(pose[ids], dtype=float, copy=True)
         if np.linalg.norm(seed) < 1e-7:
-            seed.fill(0)
+            seed.fill(0.0)
+        seed = np.clip(seed, lo, hi)
         result = least_squares(
             residual,
             seed,
             jac=derivative,
-            bounds=tuple(m.jnt_range[joints].T),
+            bounds=(lo, hi),
         )
         if not result.success or not np.isfinite(result.cost):
             raise RuntimeError("Wrist refinement failed")
