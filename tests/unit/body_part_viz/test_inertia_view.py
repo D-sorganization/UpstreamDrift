@@ -116,6 +116,89 @@ def test_invalid_input_is_rejected(mass: float, tensor: np.ndarray) -> None:
         inertia_ellipsoid(mass, tensor)
 
 
+EYE = np.eye(3).tolist()
+
+
+@pytest.mark.parametrize("mass", [True, np.True_, "2", None, [1.0], np.inf, 10**400])
+def test_mass_that_is_not_a_finite_real_number_is_rejected(mass: Any) -> None:
+    with pytest.raises(ValueError, match="mass_kg"):
+        inertia_ellipsoid(mass, np.eye(3))
+
+
+@pytest.mark.parametrize(
+    "tensor",
+    [
+        np.eye(3, dtype=bool),
+        [[True, 0.0, 0.0], EYE[1], EYE[2]],
+        [["1", 0.0, 0.0], EYE[1], EYE[2]],
+        [[1.0, 0.0], EYE[1], EYE[2]],
+        np.eye(3) * np.nan,
+        np.eye(3) * 1j,
+        None,
+    ],
+)
+def test_tensor_that_is_not_finite_and_real_is_rejected(tensor: Any) -> None:
+    with pytest.raises(ValueError, match="inertia_com_kg_m2"):
+        inertia_ellipsoid(1.0, tensor)
+
+
+@pytest.mark.parametrize("scale", [1e-12, 1.0, 1e6])
+def test_physical_verdict_does_not_depend_on_scale(scale: float) -> None:
+    assert not inertia_ellipsoid(1.0, scale * np.diag([1.0, 1.0, 3.0])).physical
+    assert inertia_ellipsoid(1.0, scale * np.diag([1.0, 1.0, 0.0])).physical
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("mass_kg", True),
+        ("mass_kg", False),
+        ("mass_kg", "2"),
+        ("mass_kg", -1.0),
+        ("mass_kg", float("nan")),
+        ("com_m", [True, 0.0, 0.0]),
+        ("com_m", ["0", 0.0, 0.0]),
+        ("inertia_com_kg_m2", [[True, 0.0, 0.0], EYE[1], EYE[2]]),
+        ("placement", np.eye(4, dtype=bool).tolist()),
+    ],
+)
+def test_malformed_solid_in_the_spec_is_rejected(field: str, value: Any) -> None:
+    spec = small_spec()
+    spec["bodies"][1]["solids"][0][field] = value
+    with pytest.raises(ValueError, match=field):
+        view_of(spec)
+
+
+@pytest.mark.parametrize(
+    ("configurations", "ids"),
+    [
+        (np.zeros((2, 1), dtype=bool), None),
+        ([["0"], ["1"]], None),
+        ([[0.0], [np.nan]], None),
+        (np.zeros((2, 1)), ["a", "b"]),
+        (np.zeros((2, 1)), [True, False]),
+        (np.zeros((2, 1)), [True, 2.0]),
+        (np.zeros((2, 1)), [0.0, np.inf]),
+        (np.zeros((2, 1)), [0.0]),
+    ],
+)
+def test_malformed_samples_are_rejected(configurations: Any, ids: Any) -> None:
+    fixed = {"arm": np.eye(4), "bad": np.eye(4)}
+    with pytest.raises(ValueError, match="configurations|sample_ids"):
+        build_inertia_view(
+            json.dumps(small_spec()).encode(), configurations, lambda q: fixed, ids
+        )
+
+
+def test_spec_without_a_massive_solid_is_rejected() -> None:
+    spec = small_spec()
+    spec["bodies"] = [
+        {"name": "arm", "solids": [solid("arm/reference", 0.0, np.zeros((3, 3)))]}
+    ]
+    with pytest.raises(ValueError, match="no solid with mass"):
+        view_of(spec)
+
+
 def test_records_keep_true_size_and_flag_what_a_viewer_must_know() -> None:
     view = view_of(small_spec())
     rows = {row["solid"]: row for row in view.document["solids"]}

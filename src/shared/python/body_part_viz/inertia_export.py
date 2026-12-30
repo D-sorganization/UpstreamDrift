@@ -21,7 +21,10 @@ from src.shared.python.biomechanics.club_inertia_partition import (
     combine_inertias,
     is_hand_solid,
 )
-from src.shared.python.body_part_viz.inertia_geometry import inertia_ellipsoid
+from src.shared.python.body_part_viz.inertia_geometry import (
+    finite_real_array,
+    inertia_ellipsoid,
+)
 
 NOTICE = "Inertia-equivalent shapes - geometry and dynamics unqualified"
 SIZE_NOTE = "Size shows inertia per unit mass, not mass"
@@ -90,13 +93,20 @@ def _source(spec: Mapping[str, Any], body: str, solid: str) -> str:
     return "unknown"
 
 
+def _mass(solid: Mapping[str, Any]) -> float:
+    mass = finite_real_array(solid["mass_kg"], "mass_kg")
+    if mass.shape != ():
+        raise ValueError(f"mass_kg of {solid['name']} must be one number")
+    return float(mass)
+
+
 def _placed(solid: Mapping[str, Any]) -> RigidInertia:
     own = RigidInertia(
-        float(solid["mass_kg"]),
-        solid["com_m"],
-        np.asarray(solid["inertia_com_kg_m2"], dtype=float),
+        _mass(solid),
+        finite_real_array(solid["com_m"], "com_m").tolist(),
+        finite_real_array(solid["inertia_com_kg_m2"], "inertia_com_kg_m2"),
     )
-    return own.expressed_in(solid["placement"])
+    return own.expressed_in(finite_real_array(solid["placement"], "placement"))
 
 
 def _solid_record(
@@ -151,20 +161,21 @@ def build_inertia_view(
         sample_ids: Timeline value of each row (default the row number).
 
     Raises:
-        ValueError: If shapes disagree, values are not finite or a body has no pose.
+        ValueError: If shapes disagree, a value is not a finite real number, no
+            solid has mass or a body has no pose.
     """
     spec = json.loads(spec_bytes)
-    q = np.asarray(configurations, dtype=float)
+    q = finite_real_array(configurations, "configurations")
     if q.ndim != 2 or q.shape[1] != len(spec["coordinate_order"]) or not len(q):
         raise ValueError("configurations must be (samples, spec coordinates)")
-    ids = np.arange(len(q)) if sample_ids is None else np.asarray(sample_ids)
-    if ids.shape != (len(q),) or not (np.isfinite(q).all() and np.isfinite(ids).all()):
-        raise ValueError("configurations and sample_ids must be finite and paired")
+    ids = np.arange(len(q)) if sample_ids is None else sample_ids
+    if finite_real_array(ids, "sample_ids").shape != (len(q),):
+        raise ValueError("configurations and sample_ids must be paired")
     records, axes, bodies, massless = [], [], [], []
     for body in spec["bodies"]:
         placed = []
         for solid in body.get("solids", []):
-            if float(solid["mass_kg"]) == 0.0:
+            if _mass(solid) == 0.0:
                 massless.append(solid["name"])
                 continue
             placed.append(_placed(solid))
@@ -173,6 +184,8 @@ def build_inertia_view(
             axes.append(frame)
         if placed:
             bodies.append(_body_record(body["name"], placed))
+    if not records:
+        raise ValueError("The specification has no solid with mass")
     positions = np.empty((len(q), len(records), 3))
     rotations = np.empty((len(q), len(records), 3, 3))
     for i, row_q in enumerate(q):
@@ -199,4 +212,6 @@ def build_inertia_view(
     }
     semi_axes = [r["semi_axes_m"] or [np.nan] * 3 for r in records]
     com = np.einsum("j,ijk->ik", masses, positions) / masses.sum()
-    return InertiaView(document, ids, np.array(semi_axes), positions, rotations, com)
+    return InertiaView(
+        document, np.asarray(ids), np.array(semi_axes), positions, rotations, com
+    )

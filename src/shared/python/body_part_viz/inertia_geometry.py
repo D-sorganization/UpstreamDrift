@@ -9,11 +9,14 @@ inequality gives a negative square; it is reported as computed, never repaired.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from numbers import Real
+from typing import Any
 
 import numpy as np
 
-#: Round-off allowance on ``a_i^2 / 5``; an ideal rod or plate has exact zeros.
-SECOND_MOMENT_TOLERANCE_M2 = 1e-9
+#: Round-off allowance on ``a_i^2``, as a fraction of the largest one; an ideal rod
+#: or plate has exact zeros. Relative, so the verdict does not depend on size.
+SQUARED_AXIS_RELATIVE_TOLERANCE = 1e-9
 #: Moments closer than this fraction do not define distinct principal axes.
 NEAR_EQUAL_FRACTION = 0.01
 
@@ -30,9 +33,9 @@ class InertiaEllipsoid:
     @property
     def physical(self) -> bool:
         """Whether some real body has this mass and tensor."""
-        return bool(
-            self.squared_semi_axes_m2.min() >= -5.0 * SECOND_MOMENT_TOLERANCE_M2
-        )
+        squares = self.squared_semi_axes_m2
+        allowance = SQUARED_AXIS_RELATIVE_TOLERANCE * np.abs(squares).max()
+        return bool(squares.min() >= -allowance)
 
     @property
     def semi_axes_m(self) -> np.ndarray:
@@ -52,6 +55,29 @@ class InertiaEllipsoid:
         return bool(np.diff(moments).min() <= NEAR_EQUAL_FRACTION * moments[-1])
 
 
+def finite_real_array(value: Any, name: str) -> np.ndarray:
+    """``value`` as floats, refusing what NumPy would silently coerce.
+
+    Raises:
+        ValueError: If any entry is a bool, text, complex, missing or not finite,
+            or the nesting is ragged.
+    """
+    message = f"{name} must contain only finite real numbers"
+    try:
+        entries = np.asarray(value, dtype=object)
+        if any(
+            isinstance(item, (bool, np.bool_)) or not isinstance(item, Real)
+            for item in entries.flat
+        ):
+            raise ValueError(message)
+        result = np.asarray(entries, dtype=float)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(message) from error
+    if not np.isfinite(result).all():
+        raise ValueError(message)
+    return result
+
+
 def inertia_ellipsoid(
     mass_kg: float, inertia_com_kg_m2: np.ndarray
 ) -> InertiaEllipsoid:
@@ -61,13 +87,14 @@ def inertia_ellipsoid(
     ``axes @ diag(principal_moments) @ axes.T`` reproduces the tensor.
 
     Raises:
-        ValueError: If mass is not positive or the tensor is not a finite,
-            symmetric 3x3 matrix.
+        ValueError: If mass is not a positive real number or the tensor is not a
+            finite, real, symmetric 3x3 matrix.
     """
-    tensor = np.asarray(inertia_com_kg_m2, dtype=float)
-    if not np.isfinite(mass_kg) or mass_kg <= 0.0:
-        raise ValueError(f"mass_kg must be positive, got {mass_kg}")
-    if tensor.shape != (3, 3) or not np.isfinite(tensor).all():
+    mass = finite_real_array(mass_kg, "mass_kg")
+    tensor = finite_real_array(inertia_com_kg_m2, "inertia_com_kg_m2")
+    if mass.shape != () or mass <= 0.0:
+        raise ValueError(f"mass_kg must be one positive number, got {mass_kg}")
+    if tensor.shape != (3, 3):
         raise ValueError("inertia_com_kg_m2 must be a finite 3x3 matrix")
     if not np.allclose(tensor, tensor.T, rtol=0.0, atol=1e-9 * np.abs(tensor).max()):
         raise ValueError("inertia_com_kg_m2 must be symmetric")
