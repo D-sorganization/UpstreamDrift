@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -23,6 +24,8 @@ REQUIRED_BENCHMARKS = {
     "pelvis_turn_top_deg",
     "thorax_turn_top_deg",
 }
+# Tiers a consumer would select as evidence fitted or calibrated against data.
+CALIBRATED_TIERS = {"video-fitted", "biomechanics-calibrated"}
 SWING_TEXT_KEYS = {"golfer_slug", "display_name", "era", "club_id", "evidence_tier"}
 SWING_LIST_KEYS = {"sources", "unscored_observables"}
 SWING_NUMBER_KEYS = {
@@ -79,10 +82,27 @@ def _is_finite_number(value: object) -> bool:
     )
 
 
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    record = dict(pairs)
+    assert len(record) == len(pairs), "duplicate JSON key"
+    return record
+
+
+def _read(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+
+
 def _load(slug: str) -> tuple[dict, dict]:
     sp, ap = SWING_DIR / f"{slug}.json", APP_DIR / f"{slug}.json"
     assert sp.is_file() and ap.is_file()
-    return json.loads(sp.read_text()), json.loads(ap.read_text())
+    return _read(sp), _read(ap)
+
+
+@pytest.mark.parametrize("directory", [SWING_DIR, APP_DIR])
+def test_file_names_match_unique_player_ids(directory: Path) -> None:
+    for path in directory.glob("*.json"):
+        if (slug := _read(path)["golfer_slug"]) in SLUGS:
+            assert path.stem == slug
 
 
 @pytest.mark.parametrize("slug", SLUGS)
@@ -95,7 +115,6 @@ def test_wave_a2_configs_valid_and_hygienic(slug: str) -> None:
     assert s["address_hold_s"] == 0.04 and s["dt_s"] == 0.004
     assert s["scapula_relax_offset_rad"] == -0.03
     assert 0.01 <= s["transition_pause_s"] <= 0.06
-    assert s["evidence_tier"] in {"video-fitted", "biomechanics-calibrated", "hybrid"}
     assert s["timing_uncertainty_ms"] > 0 and s["sources"] and s["unscored_observables"]
     assert 0.9 <= s["stance_width_shoulder_ratio"] <= 1.65
     assert s["backswing_duration_s"] > s["downswing_duration_s"] > 0
@@ -153,7 +172,7 @@ def test_wave_a2_full_key_set_and_value_types(slug: str) -> None:
 @pytest.mark.parametrize("slug", SLUGS)
 def test_wave_a2_colors_match_player_presets(slug: str) -> None:
     _, a = _load(slug)
-    presets = json.loads(PRESETS.read_text(encoding="utf-8"))
+    presets = _read(PRESETS)
     materials = presets["players"][slug]["appearance"]["materials"]
     for key, material in APP_RGB_KEYS.items():
         assert a[key] == materials[material]["base_color"][:3], key
@@ -163,3 +182,13 @@ def test_wave_a2_colors_match_player_presets(slug: str) -> None:
 def test_wave_a2_values_are_labelled_authored_estimates(slug: str) -> None:
     s, _ = _load(slug)
     assert s["sources"][0].startswith("Authored estimate:")
+    assert s["evidence_tier"] == "hybrid"
+    assert s["sources"][1].startswith("Hybrid combines the classic_persimmon_steel")
+
+
+def test_wave_a2_estimates_stay_out_of_calibrated_selection() -> None:
+    records = [_load(slug)[0] for slug in SLUGS]
+    selected = [
+        r["golfer_slug"] for r in records if r["evidence_tier"] in CALIBRATED_TIERS
+    ]
+    assert selected == []
