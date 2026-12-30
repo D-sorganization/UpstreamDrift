@@ -1,4 +1,4 @@
-# Measured full-body v2 range gate
+# Measured Full-Body v2 Range Gate
 
 Call `motion_matching.measured_rom.verify_measured_rom` on every measured
 forward sample, with the actual right-arm convention and calibrated shoulder
