@@ -188,6 +188,13 @@ def test_conditioning(kw):
         run(replace(step(), **kw))
 
 
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint64, np.int8])
+def test_integer_response_matches_float_response(dtype):
+    expected = run(step()).active_nm
+    actual = run(replace(step(), response=np.eye(2, dtype=dtype))).active_nm
+    np.testing.assert_allclose(actual, expected, atol=1e-6)
+
+
 def test_primal_tolerance_scales_with_limit_magnitude():
     problem = step()
     large = np.array([[0.0, 1e6], [-4.0, 4.0]])
