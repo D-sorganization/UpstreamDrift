@@ -60,7 +60,7 @@ class SinkWriteResult:
     schema_version: Literal[1] = 1
 
 
-_RECEIPT = TypeAdapter(SinkWriteResult)
+_RECEIPT: TypeAdapter[SinkWriteResult] = TypeAdapter(SinkWriteResult)
 
 
 def _digest(path: Path) -> str:
