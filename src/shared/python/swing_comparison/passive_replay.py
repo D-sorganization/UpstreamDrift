@@ -68,7 +68,10 @@ def first_contact(
     if np.linalg.norm(path[top] - ball) <= radius:
         raise ValueError("Ball already reached at the top")
     fractions, closest = nearest_on_path(path[top:], ball)
-    hits = np.flatnonzero(np.linalg.norm(closest - ball, axis=1) <= radius)
+    end = path[top + 1 :] - ball
+    inward = np.einsum("ij,ij->i", end, np.diff(path[top:], axis=0)) < 0
+    endpoint = (np.linalg.norm(end, axis=1) == radius) & inward
+    hits = np.flatnonzero((np.linalg.norm(closest - ball, axis=1) < radius) | endpoint)
     if not hits.size:
         raise ValueError("Face centre missed the ball")
     j = int(hits[0])
@@ -79,7 +82,7 @@ def first_contact(
     def gap(fraction: float) -> float:
         return float(np.linalg.norm(path[k] + fraction * step - ball) - radius)
 
-    entry = brentq(gap, 0.0, fractions[j])
+    entry = 1.0 if endpoint[j] else brentq(gap, 0.0, fractions[j])
     return Contact(float(t[k] + entry * dt), k + 1, float(np.linalg.norm(step) / dt))
 
 
