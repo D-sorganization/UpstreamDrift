@@ -44,7 +44,13 @@ def test_cargo_registry_only_saved_after_main_miss(
         "${{ env.CARGO_HOME }}/registry",
         "${{ env.CARGO_HOME }}/git",
     ]
-    assert save == steps[-1]
+    # The wheel builder must finish with its artifact upload (#16369).
+    if job == "unit-gate-rust-wheel":
+        assert steps[-3]["name"] == "Build upstream-physics Rust wheel"
+        assert steps[-2] == save
+        assert steps[-1]["name"] == "Upload upstream-physics Rust wheel"
+    else:
+        assert steps[-1] == save
     assert save["with"]["path"] == restore["with"]["path"]
     outputs = f"steps.{restore['id']}.outputs"
     assert save["with"]["key"] == "${{ " + outputs + ".cache-primary-key }}"
