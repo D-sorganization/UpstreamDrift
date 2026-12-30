@@ -202,6 +202,10 @@ test('cohort labels stay literal and a failed import preserves the last plot', {
     const upload = content => page.locator('#cohortFile').setInputFiles({ name: 'local.json', mimeType: 'application/json', buffer: Buffer.from(content) });
     await upload(JSON.stringify({ version: 1, captures }));
     await page.locator('#stats').getByText('3', { exact: true }).first().waitFor({ timeout: 3000 });
+    await page.locator('#xMetric').selectOption('y');
+    assert.equal(await page.locator('#yMetric').inputValue(), 'y');
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#saveCohort').click()]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(await download.path(), 'utf8')).captures, captures);
     await upload('invalid');
     await page.locator('#cohortError').getByText(/invalid/i).waitFor({ timeout: 3000 });
     assert.match(await page.locator('dialog').textContent(), /<img src=x/);

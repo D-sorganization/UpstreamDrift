@@ -34,3 +34,13 @@ test('JSON round trip preserves labels without coercing metadata or metrics', ()
     assert.throws(() => readCohort(JSON.stringify({ version: 1, captures: [bad] })));
   assert.throws(() => readCohort('{"version":2,"captures":[]}'));
 });
+
+test('constant decimal measurements never imply an association, and small units preserve scale', () => {
+  const constant = [1, 2, 3].map(x => row(x, .1));
+  assert.equal(analyzeCohort(constant, 'x', 'y').r, null);
+  assert.equal(analyzeCohort(constant, 'x', 'y').groups.get('Pro').sd, 0);
+  const tiny = [1, 2, 3].map(x => row(x * 1e-90, (x ** 2) * 1e-90));
+  const { r, rho } = analyzeCohort(tiny, 'x', 'y');
+  assert.ok(Math.abs(r - Math.sqrt(48 / 49)) < 1e-12);
+  assert.equal(rho, 1);
+});
