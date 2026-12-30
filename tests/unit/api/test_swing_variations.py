@@ -179,3 +179,25 @@ def test_bad_plan(args: list[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main(["plan", *args])
     assert error.value.code == 2
+
+
+def test_vary_is_an_installed_command() -> None:
+    import tomllib
+
+    project = Path(__file__).parents[3] / "pyproject.toml"
+    scripts = tomllib.loads(project.read_text(encoding="utf-8"))["project"]["scripts"]
+    assert scripts["vary"] == "src.shared.python.swing_comparison.vary:main"
+
+
+def test_preserve_endpoint_after_decimal_roundoff(
+    client: TestClient, request_data: dict[str, Any]
+) -> None:
+    fast, base, _ = request_data["collection"]["bundles"]
+    for doc, duration in ((fast, 0.3), (base, 1.5)):
+        for row in doc["samples"]:
+            row["time_s"] = (0.7 if doc is fast else 0.0) + row["phase"] * duration
+    fast["samples"][0]["time_s"] = 0.7000000000000001
+    response = client.post(URL, json=request_data)
+    shaft = response.json()["runs"][1]["by_time"]["shaft_q"]
+    assert shaft[20] == [1.0]
+    assert shaft[21] is None
