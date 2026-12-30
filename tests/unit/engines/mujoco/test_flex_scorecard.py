@@ -155,8 +155,10 @@ def test_driver_comparison(flex: bool) -> None:
         actual = poses.copy()
         actual[:, order.index("SpineInputX")] = np.linspace(-0.12, 0.12, 5)
         sheet = render_comparison(spec, poses, actual, range(5))
-        assert np.array_equal(sheet[:, 800:1200, 0], sheet[:, 800:1200, 1])
-        assert np.any(sheet[:, :400, 0] != sheet[:, :400, 1])
+        # Hardware GL redraws one identical scene up to one gray level apart.
+        drift = np.abs(sheet[:, :, 0].astype(int) - sheet[:, :, 1])
+        assert drift[:, 800:1200].max() <= 1
+        assert np.count_nonzero(drift[:, :400] > 1) > 500
         return
     bundle = (
         root
