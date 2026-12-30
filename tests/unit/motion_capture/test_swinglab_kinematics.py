@@ -55,6 +55,9 @@ for (const change of [
   doc => { doc.schema = 'swinglab-kinematics/2'; },
   doc => { doc.bodies[0].parent = 1; },
   doc => { doc.bodies[0].joints[0].unit = 'deg'; },
+  doc => { doc.bodies[0].joints[0].unit = 'rad'; },
+  doc => { doc.bodies[0].joints[3].unit = 'm'; },
+  doc => { doc.source_sha256 = [doc.source_sha256]; },
 ]) {
   const doc = JSON.parse(raw);
   change(doc);
