@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeAlias
 
 import numpy as np
 import pytest
@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 from src.shared.python.swing_comparison.variation import SwingVariationBundle
 
 pytestmark = pytest.mark.unit
-Array = NDArray[np.float64]
+Array: TypeAlias = NDArray[np.float64]
 ORDER = ("pelvis", "thorax", "lead_arm", "club")
 PHASE = np.array([0, 0.08, 0.25, 0.4, 0.5, 0.58, 0.65, 0.75, 0.8, 1])
 TIME = np.where(PHASE <= 0.5, 1.4 * PHASE, PHASE + 0.2)
@@ -48,7 +48,7 @@ def measure(q: Array) -> Any:
 def solve(scale: float = 1.12, **kwargs: Any) -> Any:
     from src.shared.python.swing_comparison.arc_morph import calibrate_arc
 
-    options = {
+    options: dict[str, Any] = {
         "direction": (1.0, 0.0),
         "bracket": (-0.5, 0.5),
         "project": project,
@@ -192,3 +192,17 @@ def test_curved_grip_travel_is_neither_displacement_nor_full_swing_length() -> N
     result = solve(measure=curved)
     assert result.grip_arc_m == pytest.approx(1.12 * length(X))
     assert result.grip_arc_m == pytest.approx(length(result.body_q[:, 0]))
+
+
+def test_neutral_request_cannot_escape_its_amplitude_bracket() -> None:
+    with pytest.raises(ValueError, match="bracket"):
+        solve(scale=1.0, bracket=(0.01, 0.25))
+
+
+def test_nonfinite_trial_never_reaches_the_model() -> None:
+    def checked(q: Array) -> Array:
+        assert np.isfinite(q).all()
+        return project(q)
+
+    with pytest.raises(ValueError, match="trial"):
+        solve(direction=(1e308, 0), bracket=(-10, 10), project=checked)
