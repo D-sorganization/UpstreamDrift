@@ -63,7 +63,7 @@ def _require_float32_range(coords: np.ndarray) -> None:
     if np.isinf(coords).any():
         raise ValueError("C3D coordinates must be finite or missing (NaN)")
     with np.errstate(over="ignore", invalid="ignore"):
-        narrowed = coords.astype(np.float32)
+        narrowed: np.ndarray = coords.astype(np.float32)
     if not np.isfinite(narrowed)[np.isfinite(coords)].all():
         raise ValueError(
             "C3D stores float32 coordinates; a marker value overflows float32"
