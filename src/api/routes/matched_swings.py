@@ -9,6 +9,7 @@ Routes
 - ``GET /matched-swings`` — ledger index
 - ``GET /matched-swings/{id}`` — receipt JSON
 - ``GET /matched-swings/{id}/candidate`` — NPZ stream or preview JSON
+- ``GET /matched-swings/{id}/error-map`` — observed marker distances
 - ``GET /matched-swings/{id}/parity`` — parity report JSON
 - ``GET /matched-swings/{id}/report`` — fit-quality report download (Markdown or PDF)
 - ``GET /matched-swings/{id}/video`` — candidate marker-overlay video download (GIF or MP4)
@@ -61,6 +62,7 @@ def require_local_client(request: Request) -> None:
 
 @lru_cache(maxsize=1)
 def _default_service() -> MatchedSwingsService:
+    """Cache the process-level ledger service across requests."""
     return MatchedSwingsService()
 
 
@@ -70,6 +72,7 @@ def get_matched_swings_service() -> MatchedSwingsService:
 
 
 def _raise_job_error(error: MatchedSwingJobError, status_code: int) -> NoReturn:
+    """Convert a structured job error into an HTTP error response."""
     raise HTTPException(
         status_code=status_code,
         detail={"message": error.message, "error": error.to_dict()},
@@ -90,6 +93,7 @@ def _safe_export_message(exc: Exception, fallback: str) -> str:
 
 
 def _attachment_response(result: tuple[bytes, str, str]) -> Response:
+    """Attach exported content with its media type and suggested filename."""
     content, filename, media_type = result
     return Response(
         content=content,
@@ -151,6 +155,29 @@ async def get_matched_swing_receipt(
         "candidate_sha256": summary.candidate_sha256,
         "capabilities": summary.capabilities.to_dict(),
     }
+
+
+@router.get("/{run_id}/error-map")
+def get_marker_error_map(
+    run_id: str,
+    response: Response,
+    _local: None = Depends(require_local_client),
+    service: MatchedSwingsService = Depends(get_matched_swings_service),
+) -> dict[str, Any]:
+    """Produce a bounded distance map in FastAPI's worker thread pool."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return service.marker_error_map(run_id)
+    except (KeyError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail="Candidate not found.") from exc
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "error_map_unavailable",
+                "message": "This map needs a readable paired recording and explicit marker mask within the display limits.",
+            },
+        ) from exc
 
 
 @router.get("/{run_id}/residuals")
@@ -343,7 +370,7 @@ async def get_matched_swing_animation_frames(
     in ``gui.py``).
     """
     try:
-        info = service.animation_frame_info(run_id)
+        info = await anyio.to_thread.run_sync(service.animation_frame_info, run_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (FileNotFoundError, ValueError) as exc:
@@ -363,7 +390,9 @@ async def get_matched_swing_animation_frame(
 ) -> Response:
     """Return one decoded GIF frame as a PNG image."""
     try:
-        png_bytes = service.animation_frame_png(run_id, index)
+        png_bytes = await anyio.to_thread.run_sync(
+            service.animation_frame_png, run_id, index
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except (FileNotFoundError, ValueError, IndexError) as exc:

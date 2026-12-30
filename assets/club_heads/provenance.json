@@ -127,7 +127,17 @@
   "cad_pipeline_assets": {
     "driver-head-460cc": {
       "generator": "scripts/build_driver_head_460cc.py",
-      "source": "scripts/cad/driver_head_460cc.forma",
+      "source": "scripts/cad/driver_head_460cc.py",
+      "revision": 5,
+      "loft_deg": 10.5,
+      "lie_deg": 58.0,
+      "bulge_radius_m": 0.275,
+      "roll_radius_m": 0.275,
+      "volume_cm3": 458.7963,
+      "split_angle_deg": 30,
+      "bore_top_m": 0.036,
+      "bore_floor_m": 0.019,
+      "sole_to_origin_m": 0.031154788,
       "units": "m",
       "normalized_units": "m",
       "unit_scale_to_m": 1.0,
@@ -138,37 +148,43 @@
         "up": "+Z",
         "toe": "+Y"
       },
+      "address_rotation_x_deg": 32.0,
       "face_x_m": 0.0077,
+      "leading_edge_m": 0.01095025,
       "hosel_radius_m": 0.0072,
-      "face_proud_m": 0.0005000000000000004,
+      "face_proud_m": 0.0005,
       "rearward_offset_m": 0.0,
-      "groove_depth_m": 0.0005,
-      "triangle_count": 8950,
+      "groove_depth_m": 0.0004,
+      "triangle_count": 13560,
       "materials": ["body_satin", "crown_matte", "grooves_dark"],
       "files": {
         "visual": {
           "path": "assets/club_heads/driver-head-460cc.stl",
-          "sha256": "d243cca11ca0daa5339c27ef8bd19a34c1062871dfb740267c18b62484cbe3d6"
+          "sha256": "c6de8d2c3f1ff10f0e0ec1551aa4ffd5c16477b0e9c210e91944eb223667a7cb"
         },
         "body_satin": {
           "path": "assets/club_heads/driver-head-460cc-body_satin.stl",
-          "sha256": "817594ae3949a8d3a569627961716711ddd7c9af16ca83e8387d5916f228011d"
+          "sha256": "b6719a242757809903ca549d95f32878ce2c5d0ce190a02a73e0c63238026e29"
         },
         "crown_matte": {
           "path": "assets/club_heads/driver-head-460cc-crown_matte.stl",
-          "sha256": "9da180d3198ebc3155abe16033d22743143057b844947b9a9125fa3edb2f55c3"
+          "sha256": "16cde3428a9e80a94e5fa60e63bce7d64d2cbf234416584084e2b66b04fc70b1"
         },
         "grooves_dark": {
           "path": "assets/club_heads/driver-head-460cc-grooves_dark.stl",
-          "sha256": "7795aa8ab78bbccbadd4ef21aca787ee07b3b86b2d0c6f64248f95299b71973f"
+          "sha256": "fe4fad119e900fab1ec662998aa9a4e61dab6f73811dc35eb548daf4a738d8a7"
         },
         "collision": {
           "path": "assets/club_heads/driver-head-460cc-collision.stl",
-          "sha256": "8e31562021a4fa6559ce8c1d754f5301c054e47906ce925ecd0e6bcdc2573ffc"
+          "sha256": "9efb379c513ba5078458748d19f83a2e2567417954003f42988ad9085b741157"
         },
         "glb": {
           "path": "assets/club_heads/driver-head-460cc.glb",
-          "sha256": "272b17bed02f6f7f86b0e0118f6424ae23eea2f6f152387db3715263498cc8a6"
+          "sha256": "a7099b158d65c87bacae3b157ad22ef910ce32ba2d1e22a221bd1bb53e1228da"
+        },
+        "mjcf": {
+          "path": "assets/club_heads/driver-head-460cc.xml",
+          "sha256": "befb930837e6ff7759201d64619606e11713305fdae9cc51cc57682b143cc110"
         }
       }
     }

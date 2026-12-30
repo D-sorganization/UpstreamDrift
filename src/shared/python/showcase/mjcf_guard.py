@@ -12,7 +12,7 @@ from xml.etree.ElementTree import Element  # type-only; all parsing is defused
 import defusedxml.ElementTree as ET
 from defusedxml.common import DefusedXmlException
 
-HELD_DRIVER_HEAD: Final[str] = "assets/club_heads/driver-head-460cc.xml"
+_STAGED_HEADS: Final[str] = "/assets/club_heads/candidates/"
 _HAND_TOKENS: Final[tuple[str, ...]] = ("hand", "finger", "thumb", "palm")
 _MIN_SHAFT_SEGMENTS: Final[int] = 2
 
@@ -73,9 +73,8 @@ def resolve_include_tree(root_file: Path) -> tuple[Path, ...]:
             if not ref:
                 raise HeldAssetError(f"include without file attribute in {resolved}")
             target = (resolved.parent / ref).resolve()
-            held = HELD_DRIVER_HEAD
-            if target.as_posix().endswith(held) or Path(ref).as_posix().endswith(held):
-                raise HeldAssetError(f"held asset in include tree: {ref} (UD#16429)")
+            if _STAGED_HEADS in target.as_posix():
+                raise HeldAssetError(f"held asset in include tree: {ref} (#16387)")
             if not target.is_file():
                 raise HeldAssetError(f"missing include {ref} referenced by {resolved}")
             visit(target, (*stack, resolved))
