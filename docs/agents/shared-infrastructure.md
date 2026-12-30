@@ -15,6 +15,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Data Processing Provider Boundary
    - Signal Provider Boundary
    - Motion Matching (The Big One)
+   - [Measured v2 anatomical ROM](../development/measured_rom.md)
    - Cross-Engine Pose Interchange
    - Body-Part Visualisation Toolkit
    - Force and Torque Overlay Pipeline
@@ -93,8 +94,6 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
+   - [Fleet Render](../../src/shared/python/fleet_render/cli.py) validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
    - [Swing variation bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance.
-
-## Fleet Render
-
-`src/shared/python/fleet_render/` validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
+   - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.

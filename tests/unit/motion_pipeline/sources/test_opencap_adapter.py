@@ -123,6 +123,7 @@ def test_legacy_json_metadata_is_still_read(tmp_path: Path) -> None:
 
     observations = OpenCapSessionAdapter().load_checked(session)
 
+    assert isinstance(observations, CanonicalObservations)
     assert observations.subject is not None
     assert observations.subject["massKg"] == 72.5
 
@@ -132,3 +133,37 @@ def test_opencap_adapter_is_registered(tmp_path: Path) -> None:
 
     assert "opencap_session" in list_formats()
     assert detect_format(session) is OpenCapSessionAdapter
+
+
+@pytest.mark.parametrize("filename", ["upload.trc", "MarkerData/markers.trc"])
+def test_standalone_metadata_rejects_detector_only_trc(
+    tmp_path: Path, filename: str
+) -> None:
+    path = write_trc(tmp_path / filename, OPENCAP_DETECTOR_KEYPOINTS)
+    adapter = OpenCapSessionAdapter()
+    with pytest.raises(ValueError, match="No OpenCap augmented sites"):
+        adapter.load_checked(path)
+    with pytest.raises(ValueError, match="No OpenCap augmented sites"):
+        adapter.metadata(path)
+
+
+def test_standalone_metadata_recognizes_legacy_site_in_renamed_upload(
+    tmp_path: Path,
+) -> None:
+    path = write_trc(tmp_path / "upload.trc", ("RShoulder", "R_Acromion"))
+    metadata = OpenCapSessionAdapter().metadata(path)
+    assert metadata.marker_set_name == "OpenCap-LaiUhlrich2022"
+    assert metadata.frame_count == 3
+    assert metadata.fps == pytest.approx(60.0)
+
+
+@pytest.mark.parametrize("duplicate", ["RHJC_study", "RShoulder"])
+def test_standalone_load_rejects_repeated_columns(
+    tmp_path: Path, duplicate: str
+) -> None:
+    path = write_trc(tmp_path / "upload.trc", ("LHJC_study", duplicate, duplicate))
+    adapter = OpenCapSessionAdapter()
+    with pytest.raises(ValueError, match=duplicate):
+        adapter.metadata(path)
+    with pytest.raises(ValueError, match=duplicate):
+        adapter.load_checked(path)

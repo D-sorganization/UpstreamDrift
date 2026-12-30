@@ -15,6 +15,21 @@ and CSV export. Both read files with the same parser.
 - Open or drop an `.rw3` file with X, Y, Z channels and known units. A failed import
   keeps the previous swing on screen.
 - Drag to orbit and scroll to zoom. The vertical axis is assumed to be +Z.
+- Camera presets are placed from the shoulder line over the first tenth of the
+  recording. **DTL** looks from the trail side, taken from the club's direction at its
+  fastest. **Impact** looks at the lowest club sample. Without both upper-arm sensors
+  the facing is assumed, and the camera buttons say so.
+- **Traces** lists each joint. The eight hues stay at least 25 CIE76 units apart under
+  simulated protan, deutan and tritan vision, with a darker set on the light backdrops. More than six traces only show a warning.
+- Playback runs at 0.1× to 1×. **Hide controls** keeps over 85% of the window clear.
+
+| Key           | Action                         |
+| ------------- | ------------------------------ |
+| Space         | Play or pause                  |
+| Left or Right | Step one frame                 |
+| R             | Reset the camera               |
+| H             | Hide or show the full controls |
+
 - Hover a trace or the status rail to see the frame, time, position or gap.
 
 ## Course Backdrops
@@ -27,19 +42,41 @@ network or private capture data. The choice persists in `localStorage`
 (`swinglab.backdrop.v1`) and is restored on the next open; an unreadable stored value
 falls back to Studio Dark.
 
+The fairway is painted behind the swing, so a club that passes below the lowest body
+sensor stays visible, as it does over the studio grid
+([before and after](18114/before-after.png)).
+
 ## Gaps Are Never Drawn as Measured
 
 A trace ends at a missing frame and a new one starts at the next measured frame. A
-joint without a measurement is hidden, with every bone that needs it.
+joint without a position is hidden, with every bone that needs it.
 
-| Rail Color    | Meaning                                                   |
-| ------------- | --------------------------------------------------------- |
-| Green         | Every selected joint was measured                         |
-| Amber stripes | A gap of 1 to 5 frames with measurements on both sides    |
-| Red           | A longer gap, or one at the start or end of the recording |
+| Rail Color    | Meaning                                                             |
+| ------------- | ------------------------------------------------------------------- |
+| Green         | Every selected joint was measured                                   |
+| Amber stripes | A gap of 1 to 5 frames, filled by interpolation                     |
+| Red           | A longer gap, a gap at either end, or a short gap that was not safe |
 
 The rail shows the worst joint unless one is selected. **Next gap** jumps to the next
 break and wraps to the first.
+
+## Short-Gap Interpolation
+
+`gap_fill.mjs` fills gaps of 1 to 5 frames. Filled spans are drawn as separate amber
+lines and amber joints, and hover text calls them interpolated.
+
+- **Method:** a cubic Hermite curve through the frames beside the gap. End slopes are
+  second-order one-sided differences, shortened to three chords at most to bound any
+  overshoot. A club pose uses the same cubic on the rotation vector from the
+  frame before the gap, then rebuilds the hosel from the rigid shape.
+- **Refused:** no recorded sample rate; fewer than two measured frames beside the gap;
+  more than 75 m/s for the club, 20 m/s for the body or 80 rad/s of club rotation; a
+  loss of at least 15% starting at or above 20 m/s, treated as impact; or a velocity
+  across the gap that does not fit those beside it. Hover text gives the reason.
+- **Confidence:** 1 for a measured point, or the share of agreeing markers for a club
+  pose. It falls with distance from a measurement. It is a display weight, not a
+  probability.
+- **Limitation:** the limits are engineering defaults, checked on synthetic paths only.
 
 ## Rigid Club Fit
 
@@ -58,3 +95,85 @@ break and wraps to the first.
 - **Limitation:** a shaft bends. When the head leaves the rigid shape by more than the
   tolerance, the frame has no pose (`NOT_RIGID`). The 10 mm values are engineering
   defaults, checked on synthetic data only and not calibrated against a recorded club.
+
+## Calibrating Club Delivery
+
+Open **Club delivery** and pause on a frame where the clubface is square to
+the target. Use a recording with +Z up, a rigid Club sensor at the clubhead
+and a known face loft at that frame. Select the horizontal target axis and
+lead side, enter the reference loft in degrees, then choose **Use current frame**.
+The synthetic demo can illustrate the controls, but has no physical calibration.
+**Edit** clears the reference, as does loading another recording.
+
+The readings follow the scrubber. They describe that frame, without identifying
+impact. Right of target is positive, as in Shot Pattern Analysis. All positions
+use the recording's declared units.
+
+- **Face angle and dynamic loft** are derived. With unit target T, up Z and
+  reference loft a, the square normal is T cos(a) + Z sin(a). Store it in
+  the reference Club basis and rotate it with the current Club basis.
+  Face angle is atan2(right, forward) of that normal. Loft is atan2(up,
+  horizontal length). A vertical normal has no face angle.
+- **Club path** uses the same azimuth for the centered Club displacement.
+  A horizontal displacement under 1e-8 m has no reliable heading.
+- **Lead arm lag** is inferred from the angle between UprArm to Hand and
+  Hand to Club on the selected side. A straight extension gives zero.
+  This assumes a shoulder proxy and a hand on the grip. It cannot measure
+  shaft flex or isolate a wrist joint.
+- **Wrist rates** describe changes in unsigned bend between the local X
+  directions of ForeArm and Hand on each side (for example, LForeArm and
+  LHand). Use sensors aligned along both segments. These are sensor rates,
+  not clinical flexion or deviation. Any sample outside 1° through 179°
+  suppresses the rate near the parallel or antiparallel singularity.
+
+Rates use the next minus previous bend times half the recorded sample rate
+in Hz. Path and rates need three consecutive samples and a real clock.
+Missing channels, gaps or degenerate vectors suppress the affected values.
+The X and Y direction cosines must be unit and perpendicular within 0.001.
+Normalize X, reconstruct Z from X cross Y, then Y from Z cross X.
+Duplicate columns prevent calibration. No smoothing or gap filling is applied.
+
+Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
+check known yaw, pitch, both wrist rates and missing data. These synthetic
+checks do not verify the mounting or reference pose in a physical capture.
+
+On a window up to 720 pixels wide, the open panel hides the camera, trace and playback
+options, and the swing is drawn in the space below it.
+
+## Driver Forward Kinematics
+
+Export the reference driver geometry from the repository root with MuJoCo installed.
+Choose a new filename. Keep the SHA-256 printed by the command with the consuming
+application so it can check the exact file before parsing it.
+
+```bash
+python3 -m src.engines.physics_engines.mujoco.python.swinglab_manifest driver.json
+```
+
+The offline bundle includes `loadKinematics` from `kinematics.mjs`. Code in the
+same module can evaluate one complete pose with the bundled Three.js and Web Crypto.
+
+```js
+const solve = await loadKinematics(manifestText, pinnedHash);
+const { bodies, frames } = solve(nativePositions);
+const clubheadMetres = frames.Clubhead.slice(12, 15);
+```
+
+The `swinglab-kinematics/1` manifest records the canonical source digest and the
+compiled `full_body_skinned_flex_v2` driver tree. Supply all 52 finite native
+coordinates by joint name. The three pelvis translations use metres and all
+remaining joints use radians. The loader rejects swapped units. Eight
+coordinates describe bending about two axes on each of four shaft links.
+The two femur offsets locate the hip centres relative to the pelvis.
+
+World is body zero. Each body inherits its parent's world transform, then applies
+its local translation and scalar-first quaternion. In compiled order, apply each
+coordinate minus its reference along the local axis or about the local anchor.
+Named frames such as Grip and Clubhead inherit their body's final transform.
+Outputs are column-major 4×4 matrices in the MuJoCo world frame.
+
+Run `python3 -m pytest tests/unit/motion_capture/test_swinglab_kinematics.py`
+to compare all body and frame origins within 0.1 mm and rotation entries within
+1e-10 against MuJoCo at rest and in 12 seeded poses. These are geometric tests.
+The solver does not estimate missing channels, enforce grip closure or validate a
+physical swing. The measured-trace viewer continues to show gaps.
