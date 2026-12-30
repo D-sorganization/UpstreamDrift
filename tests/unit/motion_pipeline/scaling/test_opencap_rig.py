@@ -146,7 +146,10 @@ def test_explicit_opencap_upload_survives_temporary_filename(tmp_path: Path) -> 
     assert body["metadata"]["marker_fit"]["ik_marker_max_error"] < 0.01
 
 
-def test_explicit_format_does_not_relabel_unrelated_trc(tmp_path: Path) -> None:
-    path = write_trc(tmp_path / "trial.trc", ("other1", "other2"))
+@pytest.mark.parametrize("filename", ["trial.trc", "markers.trc", "MarkerData/run.trc"])
+def test_explicit_format_does_not_relabel_unrelated_trc(
+    tmp_path: Path, filename: str
+) -> None:
+    path = write_trc(tmp_path / filename, ("other1", "other2"))
     stage = _pipeline("opencap_session")._run_adapter(path)
     assert not stage.success and stage.error_kind == "invalid_input"
