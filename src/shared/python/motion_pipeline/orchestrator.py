@@ -617,7 +617,7 @@ class MotionPipeline:
                 error_kind = "internal"
                 if solver_metadata.get(
                     "production_ready"
-                ) is False or self._is_unavailable_mujoco_matching_backend(
+                ) is False or self._is_actionable_mujoco_failure(
                     solver_backend, solver_metadata, error_metrics
                 ):
                     error_kind = "invalid_input"
@@ -648,12 +648,12 @@ class MotionPipeline:
                 success=False,
                 data=None,
                 metadata={},
-                error=f"Motion matching failed: {e}",
-                error_kind="invalid_input",
+                error=str(e),
+                error_kind="invalid_input" if isinstance(e, ValueError) else "internal",
             )
 
     @staticmethod
-    def _is_unavailable_mujoco_matching_backend(
+    def _is_actionable_mujoco_failure(
         solver_backend: MatchingBackendType,
         solver_metadata: dict[str, Any],
         error_metrics: dict[str, Any],
@@ -661,6 +661,8 @@ class MotionPipeline:
         """Return True for known caller-actionable MuJoCo matching gaps."""
         if solver_backend is not MatchingBackendType.TORQUE_MUJOCO:
             return False
+        if solver_metadata.get("status") == "tracking_limit":
+            return True
         if solver_metadata.get("mujoco_available") is False:
             return True
         max_torque = error_metrics.get("max_torque")
