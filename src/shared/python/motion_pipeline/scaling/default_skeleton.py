@@ -117,19 +117,16 @@ def _articulated_rig(
     tags = ("source_schema", "marker_set_name", "source_marker_set", "schema")
     meta = trajectory.metadata
     # The generic TRC reader preserves canonical names without a schema tag.
-    for tag in tags:
-        if tag in meta:
-            schema = meta[tag]
-            break
-    else:
-        schema = next(
-            (
-                name
-                for name in ("plug-in-gait", OPENCAP_MARKER_SET_NAME.lower())
-                if observed.issuperset(BODY_MODELS[name].centres[PELVIS])
-            ),
-            "plug-in-gait",
-        )
+    candidates = ("plug-in-gait", OPENCAP_MARKER_SET_NAME.lower())
+    default = next(
+        (
+            key
+            for key in candidates
+            if observed.issuperset(BODY_MODELS[key].centres[PELVIS])
+        ),
+        "plug-in-gait",
+    )
+    schema = next((meta[k] for k in tags if k in meta), default)
     if not isinstance(schema, str) or not schema.strip():
         raise ValueError("Invalid marker schema")
     schema = schema.strip().lower()

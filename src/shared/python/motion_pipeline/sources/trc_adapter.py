@@ -95,6 +95,9 @@ class TRCAdapter(MocapSourceAdapter):
         marker_tokens = lines[3].split("\t")
         # Strip leading "Frame#" and "Time" cells, then drop empty cells
         marker_names = [t.strip() for t in marker_tokens[2:] if t.strip()]
+        count = header.get("NumMarkers")
+        if count and int(count) != len(marker_names):
+            raise AdapterContractError("TRC marker names disagree with NumMarkers")
         seen: set[str] = set()
         for name in marker_names:
             if name in seen:
