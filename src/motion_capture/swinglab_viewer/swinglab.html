@@ -7,7 +7,7 @@
 <title>SwingLab Viewer · UpstreamDrift</title>
 <style>
 *{box-sizing:border-box}html,body{height:100%}body{margin:0;overflow:hidden;background:#0f1a21;color:#e6eef0;font:14px/1.4 system-ui,sans-serif}
-#stage,#scene{position:absolute;inset:0;width:100%;height:100%}#scene{touch-action:none;cursor:grab}
+#stage{position:absolute;inset:0}#scene{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
 #hud{position:absolute;inset:0;display:flex;flex-direction:column;pointer-events:none}#hud>*,#side>*{pointer-events:auto}
 header,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,#tools,#bar{padding:8px 14px;background:#14232cee}h1{margin:0 auto 0 0;font-size:16px}
 button,select{min-height:36px;padding:6px 12px;border:1px solid #38505d;border-radius:8px;background:#1d303b;color:inherit;font:inherit;cursor:pointer}
@@ -22,6 +22,24 @@ fieldset{margin:8px 0 0;padding:0;border:0}legend{padding:0;color:#a9bcc4;font-s
 output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{flex-basis:100%;min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
 body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] :is(header,#tools,#bar,#drawer,#error){background:#eef3f4ee}body[data-backdrop="studio-light"] :is(small,legend){color:#4c626b}
+#views{align-self:stretch;min-height:0;display:flex;flex-direction:column;align-items:flex-start;gap:8px}#hud #views{pointer-events:none}#views>*{pointer-events:auto}
+#delivery{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
+#delivery[open]{width:314px}#delivery summary{color:#8be4d1;font-weight:650;padding:12px 14px;min-height:44px}
+#setup{padding:0 14px 12px}#setup .row{justify-content:space-between;gap:4px}
+#setup label{font-size:12px;color:#b7cbd5}#setup :is(input,select){display:block;min-height:44px;border-radius:6px;padding:5px 8px;border:1px solid #435e6b;background:#0f1a21;color:#fff;font:14px system-ui}
+#loftInput{width:72px}#setup button{margin:10px 0 4px;width:100%;min-height:44px;background:#11675d;border-color:#28877b}
+#reference{display:block;color:#a9c8d5}#setup p{margin:0 0 10px;color:#c0d2da;font-size:13px}
+dl{display:grid;grid-template-columns:auto 1fr;align-items:baseline;margin:8px 0 0;padding-top:6px;border-top:1px solid #36505d;font-size:13px}
+dd{display:flex;align-items:baseline;justify-content:space-between;gap:4px;margin:0 0 0 6px;padding:4px 0;font-variant-numeric:tabular-nums}
+dd span{margin-left:auto;font-weight:600}dd small{width:68px;text-align:right}#delivery dd[data-source=Derived] small{color:#83ddc8}#delivery dd[data-source=Inferred] small{color:#ffca80}
+#delivery #setup button{color:inherit}#delivery dd[data-source=Unavailable] small{color:#a9bcc4}
+#setup #editReference{width:auto;margin:0;background:#1d303b}
+@media(max-width:720px){
+ body:has(#delivery[open]) :is(#cameras,#drawer,#tools){display:none}
+ #side:has(#delivery[open])>#views{flex:1}
+ #delivery[open]{width:auto;align-self:stretch;max-height:calc(100% - 270px)}
+ #delivery[open] summary{padding:10px 14px}#setup{padding-bottom:4px}#setup dl{margin-top:4px}dd{padding:2px 0}
+}
 body[data-backdrop="studio-light"] button,body[data-backdrop="studio-light"] select{background:#fff;color:#14232c}body[data-backdrop="studio-light"] button:hover:enabled{background:#d3e0e4;color:#14232c}body[data-backdrop="studio-light"] #open{background:#0c7a6b;color:#fff}
 body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}body[data-backdrop="studio-light"] #error{color:#a3261b}body[data-backdrop="studio-light"] #warning{color:#7a4a00}
 body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
@@ -33,7 +51,31 @@ body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 <div id="hud">
 <header><h1>SwingLab Viewer</h1><small id="summary"></small><label>Backdrop <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
 <p id="error" role="alert"></p>
-<div id="side"><nav id="cameras" class="row" aria-label="Camera"></nav>
+<div id="side"><div id="views"><nav id="cameras" class="row" aria-label="Camera"></nav>
+<details id="delivery">
+<summary>Club delivery</summary>
+<div id="setup">
+<div id="settings">
+<p>Choose a square face frame with +Z up and the Club sensor at the head. Enter its known loft. Right of target is positive.</p>
+<div class="row">
+<label>Target<select id="target"><option value="">Select</option><option>+X</option><option value="-X">−X</option><option>+Y</option><option value="-Y">−Y</option></select></label>
+<label>Loft (°)<input id="loftInput" type="number" step="any" placeholder="°"></label>
+<label>Lead side<select id="lead"><option value="L">Left</option><option value="R">Right</option></select></label>
+</div>
+<button id="calibrate">Use current frame</button>
+</div>
+<div class="row"><small id="reference" role="status"></small><button id="editReference" hidden>Edit</button></div>
+<dl>
+<dt>Face angle</dt><dd id="face"><span></span><small></small></dd>
+<dt>Dynamic loft</dt><dd id="loft"><span></span><small></small></dd>
+<dt>Club path</dt><dd id="path"><span></span><small></small></dd>
+<dt>Lead arm lag</dt><dd id="lag"><span></span><small></small></dd>
+<dt>L wrist rate</dt><dd id="left"><span></span><small></small></dd>
+<dt>R wrist rate</dt><dd id="right"><span></span><small></small></dd>
+</dl>
+</div>
+</details>
+</div>
 <details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details></div>
 <div id="tools" class="row"><label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
 <button id="gap">Next gap</button><label>Rail <select id="joint"></select></label>

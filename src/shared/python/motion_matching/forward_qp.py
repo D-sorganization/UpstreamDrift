@@ -144,7 +144,7 @@ def _frozen_rows(rows: list[Array]) -> Array:
 def _diagnose(step: QPStep, lo: Array, hi: Array) -> None:
     """Identify the first infeasible prefix of ROM rows under all torque caps."""
     for end in range(1, len(step.names) + 1):
-        matrix = step.response[:end]
+        matrix = step.response[:end].astype(float, copy=False)
         result = linprog(
             np.zeros(len(step.names)),
             A_ub=np.vstack((matrix, -matrix)),
@@ -160,7 +160,9 @@ def _diagnose(step: QPStep, lo: Array, hi: Array) -> None:
 
 def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     task = step.task.astype(float, copy=False)
-    a = task @ step.response
+    # Convert before any negation: unsigned integers would wrap.
+    response = step.response.astype(float, copy=False)
+    a = task @ response
     b = step.target - task @ step.drift
     h = a.T @ a + penalty * np.eye(len(previous))
     g = a.T @ b + penalty * previous
@@ -170,10 +172,7 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     if (
         not np.isfinite(g).all()
         or penalty / scale < np.finfo(float).eps
-        or any(
-            np.linalg.cond(matrix) > _MAX_CONDITION
-            for matrix in (h, step.response.astype(float, copy=False))
-        )
+        or any(np.linalg.cond(matrix) > _MAX_CONDITION for matrix in (h, response))
     ):
         raise ForwardQPContractError("ill-conditioned objective or response")
     h, g = h / scale, g / scale
@@ -183,7 +182,7 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
         h,
         -g,
         QPConstraints(
-            A_ub=np.vstack((step.response, -step.response)),
+            A_ub=np.vstack((response, -response)),
             b_ub=np.r_[hi, -lo],
             lo=step.torque[:, 0],
             hi=step.torque[:, 1],
@@ -194,7 +193,7 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
         raise ForwardQPSolverError(f"QP failed at {step.phase}: {result.status.value}")
     u = np.asarray(result.x, dtype=float)
     step.check(u, step.torque)
-    step.check(step.drift + step.response @ u, step.rom)
+    step.check(step.drift + response @ u, step.rom)
     return u
 
 
