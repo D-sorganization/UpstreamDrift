@@ -21,6 +21,7 @@ Layout::
 from __future__ import annotations
 
 import logging
+import re
 from itertools import islice
 from pathlib import Path
 
@@ -56,6 +57,7 @@ except ImportError:  # pragma: no cover
     _HAS_RUST = False
 
 _MM_TO_M = 0.001
+_BLANK_CELL = re.compile(r"\t *\t")
 
 
 @register_adapter
@@ -185,7 +187,7 @@ class TRCAdapter(MocapSourceAdapter):
             stripped = raw.strip()
             if not stripped:
                 continue
-            tokens = stripped.split()
+            tokens = stripped.split("\t" if _BLANK_CELL.search(stripped) else None)
             if len(tokens) < 2:
                 continue
             try:
@@ -266,6 +268,9 @@ class TRCAdapter(MocapSourceAdapter):
             raise AdapterContractError("Native TRC labels disagree with the header")
         data_lines = [ln for ln in lines[5:] if ln.strip()]
 
+        # Native whitespace splitting shifts later sites over missing coordinates.
+        if any(_BLANK_CELL.search(line) for line in data_lines):
+            raise AdapterContractError("Blank TRC cells require the Python reader")
         marker_ctor = Marker.model_construct
         frame_ctor = MarkerFrame.model_construct
         frames: list[MarkerFrame] = []
