@@ -109,15 +109,6 @@ def _marker(source: CaptureTurnInputs, label: str) -> np.ndarray:
     return np.asarray(value, dtype=float)
 
 
-def _stance(source: CaptureTurnInputs, index: int) -> StanceFrame:
-    """Fix the shared stance axes at address. Every reference must be visible."""
-    left, right, left_toe, right_toe, head = (
-        _marker(source, label)[index]
-        for label in ("LAnkleOut", "RAnkleOut", "LToeIn", "RToeIn", "HeadTop")
-    )
-    return stance_frame(left, right, toes=(left_toe, right_toe), head=head)
-
-
 def _path(
     source: CaptureTurnInputs, pair: tuple[str, str], window: slice, stance: StanceFrame
 ) -> PathSamples:
@@ -156,7 +147,11 @@ def _path(
 def waist_motion(source: CaptureTurnInputs) -> WaistMotion:
     """Resolve both midpoint trajectories from native Z-up metre observations."""
     start, top, stop = _events(source)
-    stance = _stance(source, start)
+    left, right, left_toe, right_toe, head = (
+        _marker(source, label)[start]
+        for label in ("LAnkleOut", "RAnkleOut", "LToeIn", "RToeIn", "HeadTop")
+    )
+    stance = stance_frame(left, right, toes=(left_toe, right_toe), head=head)
     window = slice(start, stop + 1)
     side = _path(source, SIDE, window, stance)
     rear = _path(source, REAR, window, stance)
