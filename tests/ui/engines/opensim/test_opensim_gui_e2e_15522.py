@@ -207,6 +207,10 @@ def test_help_click_opens_modal_guide_and_close_click_dismisses_it(
 
     QTimer.singleShot(0, _drive_dialog)
     _click(window.btn_help)
+    # Help must finish delivering its mouse release before we drive Close.
+    dialog = QApplication.activeModalWidget()
+    assert isinstance(dialog, QDialog), "guide dismissed during Help input"
+    assert dialog.isVisible() and dialog.isModal()
     assert seen["title"] == "OpenSim Golf - Getting Started Guide"
     assert "OpenSim" in seen["text"]
     assert QApplication.activeModalWidget() is None
