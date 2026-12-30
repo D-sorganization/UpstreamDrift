@@ -76,3 +76,13 @@ test('missing clock, gaps, stillness and collinear wrist axes suppress only affe
   assert.equal(values.path, null);
   close(values.face, 10);
 });
+
+test('overflow in otherwise finite position samples cannot invent delivery angles', () => {
+  const data = capture(), cal = calibrateDelivery(data, 0, setup);
+  data.rows[0][0] = -Number.MAX_VALUE;
+  data.rows[2][0] = Number.MAX_VALUE;
+  assert.equal(deliveryAt(data, 1, cal).path, null);
+  data.rows[1][data.itemMap.LHand.X] = Number.MAX_VALUE;
+  data.rows[1][data.itemMap.LHand.Y] = Number.MAX_VALUE;
+  assert.equal(deliveryAt(data, 1, cal).lag, null);
+});
