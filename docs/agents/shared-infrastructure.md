@@ -13,6 +13,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Data Processing Provider Boundary
    - Signal Provider Boundary
    - Motion Matching (The Big One)
+   - [Measured v2 anatomical ROM](../development/measured_rom.md)
    - Cross-Engine Pose Interchange
    - Body-Part Visualisation Toolkit
    - Force and Torque Overlay Pipeline
@@ -74,4 +75,3 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Swing Report Capture Manifest
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
-   - [Measured v2 anatomical ROM](../development/measured_rom.md)
