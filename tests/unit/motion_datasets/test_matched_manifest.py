@@ -135,3 +135,32 @@ def test_rejects_numeric_edge_cases(
 
 def test_validator_contract_documented() -> None:
     assert (MatchedSwingManifest.check_links.__doc__ or "").strip()
+
+
+@pytest.mark.parametrize(
+    "dataset_id",
+    [
+        "MultiSenseGolf",
+        "multisense_golf",
+        "multisense_golf:P17/T01",
+        "multisense_golf:content",
+        "multisense_golf_raw",
+        "multisense-golf",
+        " MultiSense Golf ",
+    ],
+)
+def test_multisense_golf_dataset_variants_require_insole(
+    record: dict[str, Any], dataset_id: str
+) -> None:
+    record["sources"] = [{"dataset": dataset_id, "sha256": "a" * 64}]
+    record["insole"] = None
+    with pytest.raises(ValidationError, match="insole"):
+        MatchedSwingManifest.model_validate_json(json.dumps(record))
+
+
+def test_non_multisense_dataset_allows_null_insole(record: dict[str, Any]) -> None:
+    record["sources"] = [{"dataset": "golfpose", "sha256": "a" * 64}]
+    record["insole"] = None
+    manifest = MatchedSwingManifest.model_validate_json(json.dumps(record))
+    assert manifest.insole is None
+    assert manifest.showcase_eligible is True

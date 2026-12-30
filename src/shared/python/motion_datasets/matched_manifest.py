@@ -5,6 +5,7 @@ metadata consistency. Byte verification, rights and physical qualification
 belong to the store and the producers of the referenced receipts.
 """
 
+import re
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -13,6 +14,14 @@ from .canonical import SCHEMA_VERSION
 
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 Text = Annotated[str, StringConstraints(min_length=1, pattern=r"\S")]
+_MULTISENSE_GOLF_NAMES = frozenset({"multisensegolf", "multisensegolfraw"})
+
+
+def _is_multisense_golf_dataset(dataset: str) -> bool:
+    """Return True when ``dataset`` identifies a MultiSenseGolf source."""
+    base = re.split(r"[:/]", dataset.strip().casefold(), maxsplit=1)[0].strip()
+    compact = re.sub(r"[\s_-]+", "", base)
+    return compact in _MULTISENSE_GOLF_NAMES
 
 
 class _Record(BaseModel):
@@ -80,7 +89,10 @@ class MatchedSwingManifest(_Record):
         """Validate cross-field schema, sidecar, tool, and receipt invariants."""
         if self.trajectory.schema_version != SCHEMA_VERSION:
             raise ValueError("unknown canonical trajectory schema")
-        if any(s.dataset == "MultiSenseGolf" for s in self.sources) and not self.insole:
+        if (
+            any(_is_multisense_golf_dataset(s.dataset) for s in self.sources)
+            and not self.insole
+        ):
             raise ValueError("MultiSenseGolf requires the native insole sidecar")
         if self.insole and self.insole.sha256 == self.c3d.sha256:
             raise ValueError("insole and C3D must reference distinct objects")
