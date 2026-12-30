@@ -20,11 +20,9 @@ from typing import Any
 import numpy as np
 
 from src.shared.python.data_io.native_dll_guard import import_ezc3d
-from src.shared.python.motion_pipeline.coordinate_frame import (
-    CoordinateFrameValidationError,
-)
 from src.shared.python.motion_pipeline.contracts import (
     Calibration,
+    CoordinateFrameValidationError,
     Marker,
     MarkerFrame,
     MarkerTrajectory,
@@ -203,7 +201,8 @@ def _optional_screen_value(raw: object) -> str | None:
         return None
     if not isinstance(raw, str):
         raise CoordinateFrameValidationError("Invalid screen parameter")
-    return raw
+    text = raw.strip()
+    return text or None
 
 
 def _resolve_c3d_frame_metadata(
@@ -216,8 +215,6 @@ def _resolve_c3d_frame_metadata(
     screen_declared_readable: bool = True,
 ) -> dict[str, Any]:
     """Resolve coordinate frame metadata identically across C3D backends."""
-    if (x_screen is None) != (y_screen is None):
-        raise CoordinateFrameValidationError("Partial screen declaration")
     frame_spec = resolve_coordinate_frame(
         pts_tn3,
         labels,
