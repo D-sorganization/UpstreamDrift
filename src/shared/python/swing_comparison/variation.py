@@ -76,6 +76,22 @@ class SwingLoads(_Record):
     joint_torques_nm: TorqueVector
 
 
+Vec3 = tuple[float, float, float]
+Wrench = tuple[float, float, float, float, float, float]
+
+
+class AllocatedLoads(SwingLoads):
+    """World forces (N) and moments (N m) about the common grip point."""
+
+    validity: Literal["model_dependent"]
+    sharing_model: Literal["minimum_effort_coulomb_v1"]
+    grip_point_m: Vec3
+    left_wrench: Wrench
+    right_wrench: Wrench
+    left_grf_n: Vec3
+    right_grf_n: Vec3
+
+
 class SwingSample(_Record):
     """One frame on both the elapsed-time and normalized phase axes."""
 
@@ -83,7 +99,7 @@ class SwingSample(_Record):
     phase: float = Field(ge=0, le=1)
     body_q: Vector
     shaft_q: Vector | None
-    loads: SwingLoads | None
+    loads: AllocatedLoads | SwingLoads | None
 
     def dimensions(self) -> tuple[int, int, int]:
         """Zero denotes an absent channel. Present vectors must be nonempty."""
@@ -167,12 +183,17 @@ class SwingVariationBundle(_Record):
                 "Solved variations require shaft states and measured speed"
             )
 
+        allocated = isinstance(first.loads, AllocatedLoads)
+        if allocated and self.validity is not ValidityStatus.MODEL_DEPENDENT:
+            raise ValueError("Allocated loads require model-dependent validity")
         dimensions = first.dimensions()
         previous = first
         for sample in self.samples[1:]:
             if sample.phase <= previous.phase or sample.time_s <= previous.time_s:
                 raise ValueError("Time and phase must both increase strictly")
-            if sample.dimensions() != dimensions:
+            if sample.dimensions() != dimensions or (
+                isinstance(sample.loads, AllocatedLoads) != allocated
+            ):
                 raise ValueError("Channel presence and dimensions must remain constant")
             previous = sample
 

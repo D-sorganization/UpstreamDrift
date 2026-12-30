@@ -21,6 +21,10 @@ SEEDS = (
 
 @pytest.fixture(scope="module")
 def chain():
+    return _motion(-1.0)
+
+
+def _motion(acceleration):
     pytest.importorskip("mujoco")
     pytest.importorskip("clarabel")
     from src.shared.python.motion_matching.club_shaft_chain import passive_coordinates
@@ -46,8 +50,8 @@ def chain():
     v, a = np.zeros_like(q), np.zeros_like(q)
     # Uniform horizontal acceleration in the lab. The shaft equilibrates in
     # the accelerating frame, so its mass contributes to both force components.
-    q[:, 0] += times**2 / 2
-    v[:, 0], a[:, 0] = times, 1
+    q[:, 0] += acceleration * times**2 / 2
+    v[:, 0], a[:, 0] = acceleration * times, acceleration
     passive_response(adapter, times, q, v, a, 0.0001)
     data = json.loads(
         Path(__file__).with_name("fixtures").joinpath("variation_v1.json").read_bytes()
@@ -74,6 +78,8 @@ def chain():
 def test_constrained_loads_balance_accelerating_golfer_and_bare_club(chain):
     from src.shared.python.swing_comparison.variation_loads import with_inverse_dynamics
 
+    from src.shared.python.swing_comparison.variation import AllocatedLoads
+
     source, blob, v, a, mass, adapter, q = chain
     result = with_inverse_dynamics(source, blob, v, a)
     assert result.validity is ValidityStatus.MODEL_DEPENDENT
@@ -84,6 +90,7 @@ def test_constrained_loads_balance_accelerating_golfer_and_bare_club(chain):
     )
     for i, sample in enumerate(result.samples):
         loads = sample.loads
+        assert isinstance(loads, AllocatedLoads)
         assert loads.sharing_model == "minimum_effort_coulomb_v1"
         assert loads.validity == "model_dependent"
         assert len(loads.joint_torques_nm) == len(adapter.actuated_indices)
@@ -93,7 +100,7 @@ def test_constrained_loads_balance_accelerating_golfer_and_bare_club(chain):
         np.testing.assert_allclose(ground, rhs[:3], atol=1e-6)
         assert min(loads.left_grf_n[2], loads.right_grf_n[2]) > 0
         net = np.add(loads.left_wrench[:3], loads.right_wrench[:3])
-        np.testing.assert_allclose(net, mass * np.array([1, 0, 9.80665]), atol=1e-6)
+        np.testing.assert_allclose(net, mass * np.array([-1, 0, 9.80665]), atol=1e-6)
 
 
 @pytest.mark.parametrize("invalid", ["badge", "model", "partial", "mixed"])
@@ -151,3 +158,12 @@ def test_malformed_inputs_are_contract_errors(chain, bad):
         v = v * np.nan
     with pytest.raises(ValueError):
         with_inverse_dynamics(bundle, blob, v, a)
+
+
+def test_forward_acceleration_outside_support_cannot_invent_root_force():
+    motion = _motion(1.0)
+    from src.shared.python.swing_comparison.variation_loads import with_inverse_dynamics
+
+    result = with_inverse_dynamics(*motion[:4])
+    assert result.validity is ValidityStatus.SOLVER_FAILED
+    assert result.failure_reason == "frame 0: force balance"
