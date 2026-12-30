@@ -370,8 +370,13 @@ returned trajectory for diagnostics. A small residual alone cannot verify
 marker registration or anatomical alignment.
 
 Every segment needs at least three noncollinear correspondences per frame.
-The fit rejects rank below two and ambiguous reflection corrections using
-three times machine epsilon times the largest covariance singular value.
+The fit rejects a second singular value at or below the numerical error
+threshold. A reflection correction also requires a gap above that threshold
+between the two smallest singular values. For N visible pairs and centered
+arrays A and B from P and Q, the threshold is
+N × machine epsilon × (‖P‖F ‖B‖F + ‖A‖F ‖Q‖F), using Frobenius norms.
+This accounts for rounding when subtracting a large origin from closely
+spaced markers. Scaling by the covariance alone admitted translated lines.
 The first failed fit stops the transform and names the segment and frame.
 Writers retain `reconstructed` unless a field loss takes precedence.
 Additional field losses still require explicit consent at export.

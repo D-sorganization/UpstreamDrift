@@ -42,8 +42,12 @@ def _fit(
     # Rank two suffices for a proper rotation. Check the correspondence
     # matrix, since even two noncollinear clouds can give an ambiguous fit.
     covariance = a.T @ b
-    largest, middle, smallest = np.linalg.svd(covariance, compute_uv=False)
-    tolerance = 3 * np.finfo(float).eps * largest
+    _, middle, smallest = np.linalg.svd(covariance, compute_uv=False)
+    # Centering can leave roundoff proportional to the original coordinates.
+    # Propagate that scale from each cloud through the covariance A.T @ B.
+    scale = np.linalg.norm(p) * np.linalg.norm(b)
+    scale += np.linalg.norm(a) * np.linalg.norm(q)
+    tolerance = len(local) * np.finfo(float).eps * scale
     if middle <= tolerance:
         raise ValueError("degenerate or collinear template correspondences")
     # A reflection correction needs a unique least-constrained axis.
