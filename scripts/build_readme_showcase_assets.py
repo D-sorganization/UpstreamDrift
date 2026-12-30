@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 OUTPUT = Path(__file__).resolve().parents[1] / "assets/readme/showcase"
-# December 29, 2026 exports. Filename, SHA-256, output stem, width, frame rate.
+# December 29, 2026 exports. Filename, SHA-256, output stem, width, frame rate, PTS scale.
 PREVIEWS = (
     (
         "01_Impact_and_Club_Parameters.mp4",
@@ -22,6 +22,7 @@ PREVIEWS = (
         "impact",
         864,
         15,
+        0.72,
     ),
     (
         "02_Ball_Flight_Clean_Tracer.mp4",
@@ -29,6 +30,7 @@ PREVIEWS = (
         "swing",
         768,
         12,
+        0.72,
     ),
     (
         "05_Ground_Reaction_Forces_and_CoP.mp4",
@@ -36,6 +38,7 @@ PREVIEWS = (
         "ground-reaction",
         864,
         15,
+        0.72,
     ),
     (
         "06_Joint_Torques_and_Kinematic_Sequence.mp4",
@@ -43,6 +46,7 @@ PREVIEWS = (
         "sequence",
         864,
         15,
+        0.72,
     ),
     (
         "07_Tension_and_Compression_Shading.mp4",
@@ -50,6 +54,7 @@ PREVIEWS = (
         "axial-loads",
         864,
         15,
+        0.72,
     ),
     (
         "09_Shaft_Fitting_4Flex_Comparison.mp4",
@@ -57,6 +62,7 @@ PREVIEWS = (
         "shaft-flex",
         832,
         12,
+        0.60,
     ),
 )
 
@@ -71,18 +77,16 @@ def build(source: Path) -> None:
     OUTPUT.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=OUTPUT) as tmp:
         palette = Path(tmp) / "palette.png"
-        for filename, _, stem, width, fps in PREVIEWS:
+        for filename, _, stem, width, fps, pts_scale in PREVIEWS:
             clip = [
                 "ffmpeg",
                 "-loglevel",
                 "error",
                 "-y",
-                "-t",
-                "5.2",
                 "-i",
                 str(source / filename),
             ]
-            filters = f"fps={fps},scale={width}:-2:flags=lanczos"
+            filters = f"setpts={pts_scale}*PTS,fps={fps},scale={width}:-2:flags=lanczos"
             subprocess.run(
                 [*clip, "-vf", f"{filters},palettegen", str(palette)], check=True
             )
