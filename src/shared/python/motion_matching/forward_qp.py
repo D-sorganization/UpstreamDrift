@@ -72,15 +72,6 @@ class QPStep:
             or not isinstance(self.phase, str)
         ):
             raise ForwardQPTypeError("expected joint names and phase strings")
-        for field in (
-            self.drift,
-            self.response,
-            self.task,
-            self.target,
-            self.rom,
-            self.torque,
-        ):
-            _numeric(field)
         n = len(self.names)
         if (
             not n
@@ -89,21 +80,20 @@ class QPStep:
             or not self.phase.strip()
         ):
             raise ForwardQPContractError("expected unique joints and a phase")
-        m = self.target.size
-        if not m or any(
-            a.shape != shape or not np.isfinite(a).all()
-            for a, shape in (
-                (self.drift, (n,)),
-                (self.response, (n, n)),
-                (self.task, (m, n)),
-                (self.target, (m,)),
-                (self.rom, (n, 2)),
-                (self.torque, (n, 2)),
-            )
+        target = self.target
+        _numeric(target)
+        if target.ndim != 1 or not target.size or not np.isfinite(target).all():
+            raise ForwardQPContractError("expected a nonempty finite target vector")
+        for a, shape in (
+            (self.drift, (n,)),
+            (self.response, (n, n)),
+            (self.task, (target.size, n)),
+            (self.rom, (n, 2)),
+            (self.torque, (n, 2)),
         ):
-            raise ForwardQPContractError(
-                "expected finite aligned prediction, task and bounds"
-            )
+            _numeric(a)
+            if a.shape != shape or not np.isfinite(a).all():
+                raise ForwardQPContractError("expected aligned finite QP data")
         if any(np.any(b[:, 0] > b[:, 1]) for b in (self.rom, self.torque)):
             raise ForwardQPContractError("reversed hard limits")
 
@@ -132,6 +122,12 @@ class QPRollout:
 
     active_nm: Array
     measured: Array
+
+
+def _frozen_rows(rows: list[Array]) -> Array:
+    """Back completed samples with immutable bytes so writes cannot be re-enabled."""
+    data = np.stack(rows, dtype=np.float64)
+    return np.frombuffer(data.tobytes(), dtype=np.float64).reshape(data.shape)
 
 
 def _diagnose(step: QPStep, lo: Array, hi: Array) -> None:
@@ -247,7 +243,4 @@ def retune_rollout(
         measured.append(actual)
     if not controls:
         raise ForwardQPContractError("expected a nonempty forward trajectory")
-    result = QPRollout(np.stack(controls), np.stack(measured))
-    result.active_nm.flags.writeable = False
-    result.measured.flags.writeable = False
-    return result
+    return QPRollout(_frozen_rows(controls), _frozen_rows(measured))
