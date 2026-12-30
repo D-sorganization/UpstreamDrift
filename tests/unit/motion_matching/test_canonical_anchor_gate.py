@@ -20,6 +20,7 @@ from src.shared.python.motion_matching.canonical_anchor_gate import (
     SWING_EVENT_NAMES,
     VARIANT_SCHEMA_VERSION,
     AnchorOverwriteError,
+    AnchorReplayReceipt,
     BandTolerance,
     BandedToleranceProfile,
     CanonicalAnchorError,
@@ -61,7 +62,11 @@ def _synthetic_swing(n: int = 201) -> tuple[np.ndarray, dict[str, np.ndarray]]:
 
 def _passing_deltas() -> dict[str, float]:
     return {
-        b.metric: (0.0 if b.is_hard_zero_gate else 0.5 * b.max_abs_delta)
+        b.metric: (
+            0.0
+            if b.is_hard_zero_gate or b.metric == "event_time_delta_s"
+            else 0.5 * b.max_abs_delta
+        )
         for b in DEFAULT_BANDED_TOLERANCES.bands
     }
 
@@ -249,7 +254,8 @@ def test_mujoco_canonical_anchor_bit_exact_replay_and_events_gate() -> None:
     if not isinstance(getattr(mj, "MjModel", None), type):
         pytest.skip("MuJoCo stub has no MjModel")
     replay = verify_canonical_anchor_replay(ANCHOR_PATH)
-    assert replay.limits_off_verified and replay.bit_exact
+    assert replay.limits_off_verified and replay.repeat_bit_exact
+    assert replay.bit_exact == replay.reference_bit_exact
     assert replay.max_rel_dq <= CANONICAL_REPLAY_REL_TOL_Q
     assert replay.max_rel_dv <= CANONICAL_REPLAY_REL_TOL_V
     assert replay.bundle_sha256 == CANONICAL_ANCHOR_SHA256
@@ -567,3 +573,62 @@ def test_p1_overflow_swing_events_zero_at_takeaway_and_frozen_artifact(
     d = art.to_dict()
     d["measured_deltas"]["face_angle_delta_deg"] = 99.0
     assert art.measured_deltas["face_angle_delta_deg"] != 99.0
+
+
+def test_replay_rejects_tolerances_looser_than_frozen_constants() -> None:
+    for kw in (
+        {"rel_tol_q": 1e6},
+        {"rel_tol_v": 1e6},
+        {"rel_tol_q": True},
+        {"rel_tol_v": float("nan")},
+        {"rel_tol_q": float("inf")},
+        {"rel_tol_v": -1.0},
+    ):
+        with pytest.raises(CanonicalAnchorError):
+            verify_canonical_anchor_replay(ANCHOR_PATH, **kw)  # type: ignore[arg-type]
+
+
+def test_replay_receipt_bit_exact_is_derived_from_repeat_and_reference() -> None:
+    base: dict[str, Any] = {
+        "bundle_sha256": CANONICAL_ANCHOR_SHA256,
+        "checkpoints": (0,),
+        "steps_per_checkpoint": 3,
+        "limits_off_verified": True,
+        "max_abs_dq": 0.69,
+        "max_abs_dv": 0.69,
+        "checkpoint_q_sha256": {0: "0" * 64},
+        "checkpoint_v_sha256": {0: "0" * 64},
+    }
+    with pytest.raises(CanonicalAnchorError, match="bit_exact"):
+        AnchorReplayReceipt(
+            **base, bit_exact=True, repeat_bit_exact=True, reference_bit_exact=False
+        )  # type: ignore[arg-type]
+    ok = AnchorReplayReceipt(
+        **base, bit_exact=False, repeat_bit_exact=True, reference_bit_exact=False
+    )  # type: ignore[arg-type]
+    assert ok.repeat_bit_exact and not ok.reference_bit_exact and not ok.bit_exact
+
+
+def test_variant_event_indices_bounded_and_time_delta_derived(tmp_path: Path) -> None:
+    shifted = dict(zip(SWING_EVENT_NAMES, (0, 10, 20, 30, 40), strict=True))
+    with pytest.raises(CanonicalAnchorError, match="event_time_delta_s"):
+        evaluate_variant_against_anchor(
+            variant_id="e2-shifted-events",
+            controller_mode="rom_capped",
+            limits_enabled=True,
+            output_path=tmp_path / "shifted.json",
+            event_indices=shifted,
+            measured_deltas=_passing_deltas(),
+            context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
+        )
+    too_far = {**VALID_EVENTS, "impact": 999999}
+    with pytest.raises(CanonicalAnchorError):
+        evaluate_variant_against_anchor(
+            variant_id="e2-far-impact",
+            controller_mode="rom_capped",
+            limits_enabled=True,
+            output_path=tmp_path / "far.json",
+            event_indices=too_far,
+            measured_deltas=_passing_deltas(),
+            context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
+        )

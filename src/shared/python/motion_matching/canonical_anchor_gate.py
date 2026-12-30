@@ -1,7 +1,8 @@
 """E1 Frozen Canonical Anchor & Tolerance Contract (Gate 0, #17921 / Epic #17904).
 
 Locks the canonical best-fit MuJoCo swing replay with anatomical limits OFF so
-it remains bit-exact across E2-E4, defines deterministic 5-event swing markers
+repeat replays are bit-identical across E2-E4 (reference fidelity is within the
+frozen relative bands, not claimed bit-exact), defines deterministic 5-event markers
 (address, takeaway, lead_arm_parallel, top, impact), and declares the versioned
 banded tolerance schema for ROM- and torque-capped variant artifacts.
 """
@@ -295,8 +296,20 @@ class AnchorReplayReceipt:
     checkpoint_v_sha256: Mapping[int, str]
     max_rel_dq: float = 0.0
     max_rel_dv: float = 0.0
+    repeat_bit_exact: bool = True
+    reference_bit_exact: bool = False
 
     def __post_init__(self) -> None:
+        _pre(
+            isinstance(self.repeat_bit_exact, bool)
+            and isinstance(self.reference_bit_exact, bool)
+            and isinstance(self.bit_exact, bool),
+            "bit_exact fields: bool required",
+        )
+        _pre(
+            self.bit_exact == (self.repeat_bit_exact and self.reference_bit_exact),
+            "bit_exact must equal repeat_bit_exact and reference_bit_exact",
+        )
         object.__setattr__(
             self,
             "checkpoint_q_sha256",
@@ -472,6 +485,14 @@ def _validate_replay_inputs(
     rq_tol = _req_float("rel_tol_q", rel_tol_q, min_val=0.0)
     rv_tol = _req_float("rel_tol_v", rel_tol_v, min_val=0.0)
     _pre(
+        rq_tol <= CANONICAL_REPLAY_REL_TOL_Q,
+        f"rel_tol_q={rq_tol:g} looser than frozen {CANONICAL_REPLAY_REL_TOL_Q:g}",
+    )
+    _pre(
+        rv_tol <= CANONICAL_REPLAY_REL_TOL_V,
+        f"rel_tol_v={rv_tol:g} looser than frozen {CANONICAL_REPLAY_REL_TOL_V:g}",
+    )
+    _pre(
         isinstance(require_reference_bit_exact, bool),
         "require_reference_bit_exact: bool required",
     )
@@ -488,7 +509,7 @@ def _validate_replay_inputs(
 
 def _replay_checkpoint(
     ctx: _ReplayContext, start: int
-) -> tuple[float, float, float, float, str, str]:
+) -> tuple[float, float, float, float, str, str, bool]:
     """Replay both plants at one checkpoint and verify repeat/reference parity."""
     from src.shared.python.motion_matching.same_input.integrator import open_loop
 
@@ -546,7 +567,18 @@ def _replay_checkpoint(
             rel_dv <= ctx.rel_tol_v,
             f"canonical replay v drift at {start}: rel={rel_dv:.3e} > {ctx.rel_tol_v:.3e}",
         )
-    return dq, dv, rel_dq, rel_dv, array_sha256(roll_a.q), array_sha256(roll_a.v)
+    ref_exact = _arrays_bit_identical(roll_a.q, exp_q) and _arrays_bit_identical(
+        roll_a.v, exp_v
+    )
+    return (
+        dq,
+        dv,
+        rel_dq,
+        rel_dv,
+        array_sha256(roll_a.q),
+        array_sha256(roll_a.v),
+        ref_exact,
+    )
 
 
 def verify_canonical_anchor_replay(
@@ -558,7 +590,7 @@ def verify_canonical_anchor_replay(
     rel_tol_v: float = CANONICAL_REPLAY_REL_TOL_V,
     require_reference_bit_exact: bool = False,
 ) -> AnchorReplayReceipt:
-    """Replay the canonical anchor in MuJoCo (limits OFF) and verify bit-exactness."""
+    """Replay the canonical anchor in MuJoCo (limits OFF); repeatability is bit-exact, reference fidelity is reported separately."""
     from src.shared.python.motion_matching.same_input.bundle import InputBundle
     from src.shared.python.motion_matching.same_input.plant import VectorPlant
 
@@ -581,12 +613,20 @@ def verify_canonical_anchor_replay(
         bundle, plant_a, plant_b, steps, rq_tol, rv_tol, require_reference_bit_exact
     )
     max_dq, max_dv, max_rel_dq, max_rel_dv = 0.0, 0.0, 0.0, 0.0
+    reference_bit_exact = True
     q_dig: dict[int, str] = {}
     v_dig: dict[int, str] = {}
     for start in ckpts:
-        dq, dv, rel_dq, rel_dv, q_dig[start], v_dig[start] = _replay_checkpoint(
-            ctx, start
-        )
+        (
+            dq,
+            dv,
+            rel_dq,
+            rel_dv,
+            q_dig[start],
+            v_dig[start],
+            ref_exact,
+        ) = _replay_checkpoint(ctx, start)
+        reference_bit_exact = reference_bit_exact and ref_exact
         max_dq, max_dv = max(max_dq, dq), max(max_dv, dv)
         max_rel_dq, max_rel_dv = max(max_rel_dq, rel_dq), max(max_rel_dv, rel_dv)
     post_sha = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -599,15 +639,19 @@ def verify_canonical_anchor_replay(
         ckpts,
         steps,
         True,
-        True,
+        reference_bit_exact,
         max_dq,
         max_dv,
         q_dig,
         v_dig,
         max_rel_dq=max_rel_dq,
         max_rel_dv=max_rel_dv,
+        repeat_bit_exact=True,
+        reference_bit_exact=reference_bit_exact,
     )
-    ensure(rec.bit_exact and rec.limits_off_verified, "replay gate postcondition")
+    ensure(
+        rec.repeat_bit_exact and rec.limits_off_verified, "replay gate postcondition"
+    )
     return rec
 
 
@@ -1017,9 +1061,20 @@ def evaluate_variant_against_anchor(
         f"event_indices must match {SWING_EVENT_NAMES}",
     )
     ev_clean = {
-        n: _req_int(f"event_indices[{n!r}]", event_indices[n], 0)
+        n: _req_int(
+            f"event_indices[{n!r}]", event_indices[n], 0, CANONICAL_ANCHOR_STEPS - 1
+        )
         for n in SWING_EVENT_NAMES
     }
+    expected_event_delta_s = (
+        max(
+            abs(ev_clean[n] - canonical)
+            for n, canonical in zip(
+                SWING_EVENT_NAMES, DEFAULT_REPLAY_CHECKPOINTS, strict=True
+            )
+        )
+        * CANONICAL_ANCHOR_DT_S
+    )
     vals = [ev_clean[n] for n in SWING_EVENT_NAMES]
     _pre(all(a < b for a, b in pairwise(vals)), f"event_indices out of order: {vals}")
     _pre(isinstance(measured_deltas, Mapping), "measured_deltas mapping required")
@@ -1036,9 +1091,19 @@ def evaluate_variant_against_anchor(
     for b in tolerance_profile.bands:
         _pre(b.metric in measured_deltas, f"missing metric {b.metric!r}")
         v = _req_float(f"measured_deltas[{b.metric!r}]", measured_deltas[b.metric])
+        if b.metric == "event_time_delta_s":
+            _pre(
+                math.isclose(v, expected_event_delta_s, rel_tol=0.0, abs_tol=1e-12),
+                f"event_time_delta_s={v:g} contradicts event_indices "
+                f"(derived {expected_event_delta_s:g} s vs canonical anchor)",
+            )
         deltas_clean[b.metric] = v
         if abs(v) > b.max_abs_delta:
             viols.append(f"{b.metric}={v:g} {b.unit} > +/-{b.max_abs_delta:g} {b.unit}")
+    try:
+        sealed_output_path = str(safe_out.relative_to(_REPO_ROOT.resolve()))
+    except ValueError:
+        sealed_output_path = str(safe_out)
     fields: dict[str, Any] = {
         "schema_version": VARIANT_SCHEMA_VERSION,
         "variant_id": variant_id,
@@ -1046,7 +1111,7 @@ def evaluate_variant_against_anchor(
         "limits_enabled": limits_enabled,
         "anchor_bundle_sha256": CANONICAL_ANCHOR_SHA256,
         "anchor_spec_sha256": CANONICAL_SPEC_SHA256,
-        "output_path": str(safe_out),
+        "output_path": sealed_output_path,
         "tolerance_profile_id": tolerance_profile.profile_id,
         "event_indices": ev_clean,
         "measured_deltas": deltas_clean,
