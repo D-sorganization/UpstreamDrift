@@ -142,23 +142,27 @@ def schedules(b: InputBundle, n: int) -> tuple[Any, Any, dict[str, float]]:
     )
 
 
-def contact(samples: Any, margins: list[float]) -> Any:
+def contact(samples: Any, margins: list[float], outlines: Any = None) -> Any:
     """Return total world force and record each loaded foot's signed margin."""
-    for suffix in ("_l", "_r"):
+    for side, suffix in enumerate(("_l", "_r")):
         foot = [s for name, s in samples.items() if name.endswith(suffix)]
         loads = np.array([s.normal_force_n[2] for s in foot])
-        if loads.sum() > 0:
+        if outlines is not None and loads.sum() > 0:
             hull = np.array([s.contact_point_m[:2] for s in foot])
             cop = np.average(hull, axis=0, weights=loads)
             margins.append(
-                float(evaluate_cop_bos_margin(cop[None], hull).bos_margin_m[0])
+                float(
+                    evaluate_cop_bos_margin(cop[None], outlines[side]).bos_margin_m[0]
+                )
             )
     return np.sum(
         [s.normal_force_n + s.friction_force_n for s in samples.values()], axis=0
     )
 
 
-def sample(sim: Any, q: Any, v: Any, tau: Any, margins: list[float]) -> tuple[Any, ...]:
+def sample(
+    sim: Any, q: Any, v: Any, tau: Any, margins: list[float], outlines: Any = None
+) -> tuple[Any, ...]:
     """Reconstruct root balance, weld error and frame observables at one state."""
     a = sim.adapter
     pos, vel = sim._map(q), sim._map(v)
@@ -172,14 +176,14 @@ def sample(sim: Any, q: Any, v: Any, tau: Any, margins: list[float]) -> tuple[An
     return (
         poses["Clubhead"][:3, 3],
         rotations,
-        contact(samples, margins),
+        contact(samples, margins, outlines),
         np.linalg.norm(residual.reshape(2, 3), axis=1),
         np.linalg.norm(error.reshape(2, 3), axis=1),
     )
 
 
 def shoot(
-    b: InputBundle, commands: Any, env: Any, height: float, measured: Any
+    b: InputBundle, commands: Any, env: Any, height: float, measured: Any, soles: Any
 ) -> dict[str, Any]:
     """Integrate one fixed schedule and label any incomplete prefix as divergent."""
     if b.target_q is None:
@@ -209,7 +213,11 @@ def shoot(
                 command = commands[min(i, len(commands) - 1)]
                 states.append(q)
                 digest.update(np.stack([q, v]).tobytes())
-                frames.append(sample(sim, q, v, command, margins))
+                frames.append(
+                    sample(
+                        sim, q, v, command, margins, None if soles is None else soles[i]
+                    )
+                )
                 if i == len(commands):
                     break
                 for j in range(SUBSTEPS):
@@ -265,7 +273,7 @@ def shoot(
     )
 
 
-def run(path: Path, impact: int, measured: Any) -> dict[str, Any]:
+def run(path: Path, impact: int, measured: Any, soles: Any = None) -> dict[str, Any]:
     """Compare both schedules under one calibrated envelope and impact budget."""
     b = InputBundle.load(path)
     if (
@@ -282,6 +290,13 @@ def run(path: Path, impact: int, measured: Any) -> dict[str, Any]:
         measured.shape != (impact + 1, 3) or not np.isfinite(measured).all()
     ):
         raise ValueError("Expected finite GRF from zero through impact")
+    if soles is not None and (
+        soles.ndim != 4
+        or soles.shape[:2] != (impact + 1, 2)
+        or soles.shape[-1] != 2
+        or not np.isfinite(soles).all()
+    ):
+        raise ValueError("Expected finite aligned left and right sole polygons")
     spec = json.loads(b.spec_bytes)
     subject = spec["subject"]
     h = subject["stature_m"]
@@ -298,8 +313,8 @@ def run(path: Path, impact: int, measured: Any) -> dict[str, Any]:
         "dt_s": b.dt_s,
         "substeps": SUBSTEPS,
         "bundle_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-        "tracking": shoot(b, feed, env, h, measured),
-        "polynomial": shoot(b, poly, env, h, measured),
+        "tracking": shoot(b, feed, env, h, measured, soles),
+        "polynomial": shoot(b, poly, env, h, measured, soles),
     }
 
 
@@ -309,13 +324,14 @@ def main() -> None:
     parser.add_argument("bundle", type=Path)
     parser.add_argument("impact", type=int)
     parser.add_argument("--grf", type=Path)
+    parser.add_argument("--soles", type=Path)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
         measured = np.load(args.grf, allow_pickle=False) if args.grf else None
-        sys.stdout.write(
-            json.dumps(run(args.bundle, args.impact, measured), allow_nan=False)
-        )
+        soles = np.load(args.soles) if args.soles else None
+        report = run(args.bundle, args.impact, measured, soles)
+        sys.stdout.write(json.dumps(report, allow_nan=False))
         return
     env = dict(
         os.environ,

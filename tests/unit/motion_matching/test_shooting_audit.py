@@ -68,3 +68,18 @@ def test_divergence_cannot_certify_impact(monkeypatch):
     assert not row["reached_impact"]
     assert row["speed_fraction"] == "unverified"
     assert "diverged" in row["failed"]
+
+
+def test_support_needs_independent_outline():
+    from src.shared.python.motion_matching.contact_law import ContactSample
+
+    zero = np.zeros(3)
+    point = ContactSample(0, 0, zero, np.array([0.0, 0.0, 1.0]), zero)
+    foot = {"heel_l": point}
+    margins: list[float] = []
+    audit.contact(foot, margins)
+    assert not margins
+    hull = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]])
+    audit.contact(foot, margins, [hull, hull])
+    audit.contact(foot, margins, [hull + 3, hull])
+    assert margins[0] > 0 > margins[1]
