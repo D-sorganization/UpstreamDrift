@@ -41,6 +41,7 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     page.on('request', (request) => request.url() !== pathToFileURL(html).href && problems.push(request.url()));
     await page.goto(pathToFileURL(html).href);
     const frame = page.locator('#frame'), status = page.locator('#status');
+    assert.match(await page.locator('#metrics').textContent(), /PRIOR_DRIVEN/);
 
     assert.equal(await page.locator('#rail').getAttribute('aria-label'), 'Frame status: 2 short gaps, 1 dropouts');
     for (const start of ['60', '126', '150', '60']) {
@@ -60,6 +61,8 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     await page.waitForFunction(() => document.getElementById('frame').max === '2');
     assert.match(await status.textContent(), /^<b>A<\/b> · frame 0 · no clock/);
     assert.equal(await page.locator('b, img').count(), 0);
+    assert.equal(await page.locator('#metrics [data-tag=UNOBSERVABLE]').count(), 7);
+    assert.doesNotMatch(await page.locator('#metrics').textContent(), /PRIOR_DRIVEN|CONSTRAINED|°/);
 
     await page.locator('#file').setInputFiles({ name: 'bad.rw3', mimeType: 'text/plain', buffer: Buffer.from('nothing') });
     await page.waitForFunction(() => document.getElementById('error').textContent.startsWith('Cannot open'));
