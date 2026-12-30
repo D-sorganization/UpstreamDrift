@@ -53,3 +53,52 @@ python -m scripts.export_arm_examples iron
 The script uses the hash-verified C3D files under data, retains their
 native clocks and exports just the two scalar channels. The UI loads
 these small documents on request. No capture service is needed.
+
+## Compare a Local Optical Recording
+
+From the repository root, use the same Python environment as for the
+examples. Confirm that the recording uses metres and positive Y up.
+The shoulder, elbow and wrist markers must use the same sites and names
+as the examples. Check the capture notes. Identical names alone cannot
+establish identical placement.
+
+```sh
+python -m scripts.motion_capture.export_local_arms trial.c3d player.json --y-up
+```
+
+Choose a new output name. In **Compare Two Swings**, load one saved
+example in **Reference Clip** and the new file in **Player Clip**. Choose
+**Top**, then **Impact**. Step either side of the estimate before drawing
+a conclusion. Each chart uses the native sample times.
+
+Automatic detection uses the same estimator as the examples. It requires
+the clubhead triplet Marker_2:2:1, Marker_2:2:2 and Marker_2:2:3. All three
+must be observed at estimated impact and on every sample within 10 ms
+on either side, with at least one sample before and after. The head
+centre must move across the adjacent samples. This check limits the
+effect of dropouts. The event detector can bridge gaps farther away.
+An estimated event does not verify contact.
+
+For a clip without reliable club markers, supply events you have reviewed.
+Replace the illustrative indices below with **zero-based** sample indices
+from the start of the file, independent of its original frame number.
+
+```sh
+python -m scripts.motion_capture.export_local_arms trial.c3d reviewed.json --y-up --event top=140 --event impact=202
+```
+
+Use any subset of address, top, impact and finish in strict swing order.
+Supplying even one event disables detection. Only the supplied events
+are available to align on. The output identifies reviewed or estimated
+events and leaves out the example-specific baseline.
+
+- The input requires 2 to 100,000 frames. Automatic detection needs at
+  least four. A missing label is an error.
+- By default, an arm marker missing in more than half the frames stops
+  the export. Use **--keep-sparse-arms** to inspect remaining observations.
+  A sparsely observed side is flagged in the source description.
+  At least one arm angle must be measurable. Missing markers, negative
+  residuals and collapsed rays yield nulls. No angle is filled in.
+- The JSON contains sample times, arm angles, events and measurement
+  definitions. It excludes positions, filenames and capture digests.
+  Handle it as private player data. Existing outputs are never replaced.
