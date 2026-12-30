@@ -49,6 +49,7 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
     const problems = [];
     page.on('pageerror', (error) => problems.push(String(error)));
     await page.goto(pathToFileURL(html).href);
+    await page.locator('#metrics summary').click();
     const shots = {};
     for (const mode of ['studio-dark', 'studio-light', 'parkland']) {
       await page.locator('#backdrop').selectOption(mode);
@@ -57,6 +58,13 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
       assert.equal(await page.evaluate(() => localStorage.getItem('swinglab.backdrop.v1')), mode);
       shots[mode] = await page.locator('#scene').screenshot();
       assert.ok(shots[mode].length > 1000, `${mode} renders a non-blank scene`);
+      const labels = await page.locator('#measurements strong, #measurements small').evaluateAll(nodes =>
+        nodes.map(node => [node.textContent, getComputedStyle(node).color, getComputedStyle(node.closest('details')).backgroundColor]));
+      assert.equal(labels.length, 14);
+      for (const [label, color, panel] of labels) {
+        const ratio = contrastRatio(color, panel, panel);
+        assert.ok(ratio >= 4.5, `${mode} ${label} contrast ${ratio.toFixed(2)}:1`);
+      }
       if (mode === 'studio-light') {
         for (const [target, ratio] of await contrasts(page)) assert.ok(ratio >= 4.5, `${mode} ${target} contrast ${ratio.toFixed(2)}:1`);
       }
