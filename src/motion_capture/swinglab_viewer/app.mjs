@@ -374,8 +374,9 @@ $('cameras').append(...CAMERA_PRESETS.map((name) => button(name, () => aim(name)
 $('presets').append(...TRACE_PRESETS.map((name) => button(name, () => pickTraces(presetItems(name, swing.tracks)))));
 document.onkeydown = (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, select')) return;
-  const action = { ArrowLeft: 'back', ArrowRight: 'forward', ' ': 'play', h: 'toggle' }[e.key];
-  if (e.key === 'r') aim('Home');
+  const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const action = { ArrowLeft: 'back', ArrowRight: 'forward', ' ': 'play', h: 'toggle' }[key];
+  if (key === 'r') aim('Home');
   // Space already presses a focused button.
   else if (action && !(e.key === ' ' && e.target.matches('button, summary'))) { e.preventDefault(); $(action).click(); }
 };

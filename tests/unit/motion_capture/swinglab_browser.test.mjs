@@ -106,8 +106,10 @@ test('controls: step, speed, keys, cameras, traces and a clear stage', SKIP, asy
       await page.evaluate(() => document.activeElement.blur());
       await page.keyboard.press('ArrowRight');
       assert.equal(await frame.inputValue(), '2');
-      await page.keyboard.press('h');
-      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+      await page.keyboard.press('H');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true', 'Caps Lock does not matter');
+      const controlled = (await toggle.getAttribute('aria-controls')).split(' ');
+      assert.deepEqual(await page.evaluate((ids) => ids.map((id) => document.getElementById(id)?.contains(document.getElementById('toggle'))), controlled), controlled.map(() => false), 'the switch controls panels, not itself');
 
       const views = [await drawn(page)];
       for (const name of ['Face-On', 'DTL', 'Overhead', 'Impact']) {
