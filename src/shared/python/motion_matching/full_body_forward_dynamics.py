@@ -40,7 +40,10 @@ from src.shared.python.motion_matching.tour_metrics import (
     SharedMetrics,
     compute_shared_metrics,
 )
-from src.shared.python.motion_matching.weld_manifold import project_onto_weld
+from src.shared.python.motion_matching.weld_manifold import (
+    affine_weld_response,
+    project_onto_weld,
+)
 from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
 
 logger = logging.getLogger(__name__)
@@ -882,6 +885,7 @@ class SimulationRecord:
     inside_support_polygon: Array
     lowest_sphere_height_m: Array
     ball_impact: dict[str, Any] | None = None
+    kkt_backend: str = "legacy"
 
 
 @dataclass(frozen=True)
@@ -898,7 +902,12 @@ class ComputedTorqueGains:
 class FullBodySimulator:
     """RK4 forward dynamics with unactuated root and shared ground contact."""
 
-    def __init__(self, adapter: Any) -> None:
+    def __init__(self, adapter: Any, *, kkt_backend: str = "legacy") -> None:
+        if kkt_backend not in ("legacy", "projector"):
+            raise ValueError("kkt_backend must be legacy or projector")
+        if kkt_backend == "projector" and hasattr(adapter, "affine_dynamics"):
+            raise ValueError("Cannot override an adapter-owned affine solver")
+        self.kkt_backend = kkt_backend
         names = tuple(adapter.coordinate_order)
         if names[:6] != ROOT_COORDINATES:
             raise ValueError("The first six coordinates must be the pelvis root")
@@ -1009,16 +1018,9 @@ class FullBodySimulator:
             return adapter.affine_dynamics(q, v)
         bias, contact, _ = adapter.generalized_forces(self._map(q), self._map(v))
         mass, jac, drift = self._mass_and_weld()
-        nv, m = mass.shape[0], jac.shape[0]
-        kkt = np.block([[mass, -jac.T], [jac, np.zeros((m, m))]])
-        rhs = np.zeros((nv + m, 1 + self.actuated.size))
-        rhs[:nv, 0] = contact - bias
-        rhs[nv:, 0] = -drift
-        rhs[self._dof[self.actuated], 1:] = np.eye(self.actuated.size)
-        try:
-            solution = np.linalg.solve(kkt, rhs)[:nv]
-        except np.linalg.LinAlgError:
-            solution = np.linalg.lstsq(kkt, rhs, rcond=1e-7)[0][:nv]
+        solution = affine_weld_response(
+            mass, jac, drift, contact - bias, self._dof[self.actuated], self.kkt_backend
+        )
         ordered = solution[self._dof]
         return ordered[:, 1:], ordered[:, 0]
 
@@ -1220,6 +1222,7 @@ class FullBodySimulator:
             ),
             lowest_sphere_height_m=np.array([h for _, h in supports]),
             ball_impact=None if impact is None else impact.to_record(),
+            kkt_backend=self.kkt_backend,
         )
 
     def frame_poses(self, q: Array) -> Mapping[str, Array]:

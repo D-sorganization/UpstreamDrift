@@ -208,3 +208,39 @@ test is `tests/unit/motion_matching/same_input/test_effort_hold.py`.
 - This is a software-consistency result. It is not scientific qualification
   against capture data, and no uncertainty against an external reference is
   claimed.
+
+## Pointwise Affine Weld Solver (#18077)
+
+For a fixed MuJoCo state, `FullBodySimulator(adapter, kkt_backend="projector")`
+uses the shared `loop_nullspace.constrained_dynamics.kkt_projector` for the
+affine map used by inverse dynamics. The default remains `legacy` (the block
+solve). `SimulationRecord.kkt_backend` records the selection. Adapters that
+supply their own affine map support only the default. RK4 continues to use
+the adapter's acceleration routine.
+
+Use engine DOF order and SI units. Let $f$ be contact minus bias, $S$ the
+selector of actuated coordinates, $D$ the weld Jacobian and $d=\dot D v$.
+For symmetric positive definite $M=LL^T$, form $B=DL^{-T}$. Divide each
+nonzero row and its corresponding drift by the row's largest absolute
+entry, giving $B_s$ and $d_s$. This scaling removes changes in row units
+without squaring extreme magnitudes. Assume consistent constraints.
+
+For $B_s=U\Sigma V^T$, retain singular values above $10^{-12}\sigma_{max}$.
+With the retained columns of $V$ the response is
+
+$$
+P=L^{-T}(I-VV^T)L^{-1},\qquad
+a=P S^T\tau_a + P f - L^{-T}B_s^+ d_s .
+$$
+
+Return the rows in specification order. The same retained modes set both
+the effort response and the drift correction. Ranking the Gram matrix lost
+an independent direction in the two-row test with a $10^{-8}$ separation.
+
+Run `python -m pytest tests/unit/loop_nullspace/test_constrained_dynamics.py tests/unit/motion_matching/test_legacy_id_trajectory.py`.
+At each of the six frozen states from #18076, compare the realized acceleration
+under the original efforts with the stored vector. The relative Euclidean
+error must be at most $10^{-8}$, including when the first weld row and drift
+are duplicated. This checks a single-state calculation. It gives no new
+cross-engine or continuous replay qualification. Flag retirement is tracked
+in #18106.

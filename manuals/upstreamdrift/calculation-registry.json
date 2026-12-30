@@ -6,6 +6,11 @@
   "inventory_commit": null,
   "blockers": [
     {
+      "id": "UP-D1-affine-weld-projector-inventory",
+      "owner": "UpstreamDrift issues #18077 and #18106",
+      "resolution": "Inventory the optional full-body affine weld solver in motion_matching/weld_manifold.py and loop_nullspace/constrained_dynamics.py against chapter 16-same-input-parity.qmd. Record the Cholesky whitening, scaled rank threshold, drift and actuated column mapping. The six frozen MuJoCo states and redundant-row checks cover pointwise solver parity only. Cross-engine and integrated replay qualification remain open."
+    },
+    {
       "id": "UP-D1-native-muscle-asset-admission-inventory",
       "owner": "UpstreamDrift issues #11819 and #12148, F07 #11791",
       "resolution": "Inventory tour_matching/model_admission.py, _native_model_inventory.py and model_variants.py with provisional chapters 18-native-model-admission.qmd and 61-opensim-native-muscle-capability.qmd. Pinned XML declarations and native initialize/component/state observations remain structurally observed and scientifically unqualified. The legacy eight-name muscle target list is not executable support: actuator/state/capability claims require source-bound native readback; unavailable SDK is unknown and the shipped golf source currently reads back zero muscles. Effective muscle options, recursive component inventories and caller-declared attachment/coordinate maps do not prove anatomy, capacity, complete resources, licensing, equilibrium, contact physics or independent replay. Loaded serialization/runtime hashes do not close compiled binary/resource provenance. Synthetic native and 520-declaration source tests do not qualify an external full-body model. F07/F08 and all-model six-engine matching remain open."

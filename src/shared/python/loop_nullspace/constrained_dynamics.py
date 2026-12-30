@@ -23,11 +23,12 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from typing import overload
 
 import numpy as np
 from numpy.typing import ArrayLike
 
-from src.shared.python.loop_nullspace.evidence import Array
+from src.shared.python.loop_nullspace.evidence import Array, check_symmetric
 
 logger = logging.getLogger(__name__)
 
@@ -150,20 +151,54 @@ def _block_solve(
     return np.asarray(sol[:n]), np.asarray(sol[n:])
 
 
-def kkt_projector(mass: ArrayLike, jac: ArrayLike) -> Array:
-    """``P_c = M^-1 (I - J_c^T Lambda_c J_c M^-1)`` with ``Lambda_c`` a pinv.
+@overload
+def kkt_projector(mass: ArrayLike, jac: ArrayLike, *, drift: None = None) -> Array: ...
 
-    Preconditions: ``M`` symmetric positive definite ``(n, n)``, ``J_c``
-    ``(m, n)``, both finite (``ValueError``).  Postconditions: ``J_c P_c = 0``,
-    ``P_c`` symmetric, and ``P_c`` annihilates nothing the closure permits.
+
+@overload
+def kkt_projector(
+    mass: ArrayLike, jac: ArrayLike, *, drift: ArrayLike
+) -> tuple[Array, Array]: ...
+
+
+def kkt_projector(
+    mass: ArrayLike, jac: ArrayLike, *, drift: ArrayLike | None = None
+) -> Array | tuple[Array, Array]:
+    """Map loads to accelerations for SPD mass and finite closure rows.
+
+    With a consistent drift vector, return (P, b) such that a = P @ load + b
+    satisfies J @ a = -drift. Without drift, return P alone as before.
+    Rank is determined on the row-normalized J L^-T, never its Gram matrix.
     """
-    m_arr, j_arr, _ = _checked(mass, jac, np.zeros(np.shape(jac)[0]))
-    n = m_arr.shape[0]
-    minv, minv_jt = _inverse_mass_products(m_arr, j_arr, np.eye(n))
-    if j_arr.shape[0] == 0:
-        return minv
-    lam_c = np.linalg.pinv(j_arr @ minv_jt, rcond=_PINV_RTOL, hermitian=True)
-    return np.asarray(minv - minv_jt @ lam_c @ minv_jt.T)
+    rows = np.asarray(jac, dtype=np.float64)
+    if rows.ndim != 2:
+        raise ValueError("J_c must be a matrix")
+    m_arr, rows, d = _checked(
+        mass, rows, np.zeros(len(rows)) if drift is None else drift
+    )
+    check_symmetric(m_arr, "M")
+    try:
+        chol = np.linalg.cholesky(m_arr)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError("M must be symmetric positive definite") from exc
+
+    # In y = L^T a coordinates, the admissible load response is the
+    # orthogonal complement of the retained right singular vectors.
+    identity = np.eye(len(chol))
+    whitened = np.linalg.solve(chol, rows.T).T
+    # Max norms avoid squaring very large or very small row magnitudes.
+    scales = np.max(np.abs(whitened), axis=1)
+    scales[scales == 0] = 1.0
+    u, singular, vt = np.linalg.svd(whitened / scales[:, None], full_matrices=False)
+    keep = singular > _PINV_RTOL * singular.max(initial=0.0)
+    basis = vt[keep].T
+    inverse = np.linalg.solve(chol, identity)
+    projector = inverse.T @ (identity - basis @ basis.T) @ inverse
+    if drift is None:
+        return np.asarray(projector)
+    correction = (u[:, keep].T @ (d / scales)) / singular[keep]
+    offset = -inverse.T @ (basis @ correction)
+    return np.asarray(projector), np.asarray(offset)
 
 
 def constrained_acceleration(

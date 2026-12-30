@@ -57,6 +57,7 @@ def test_matches_independent_kkt_solve_on_the_planar_golden(generic) -> None:
 def test_reproduces_the_golden_acceleration_for_the_golden_torque() -> None:
     case = planar_golfer_snapshot()
     s, g = case.snapshot, case.golden
+    assert g is not None
     tau = g.array("min_metric_torque", "minv", "tau_actuated")
     a, _ = constrained_acceleration(s.M, s.h, s.S.T @ tau, s.J_c, s.Jdot_v)
     assert _scaled(a - s.a, np.max(np.abs(s.a))) < 1e-8
@@ -168,7 +169,7 @@ def test_projector_resolves_independent_rows_before_squaring_condition() -> None
     mass = np.diag([4.0, 9.0, 16.0])
     jac = np.array([[2.0, 0.0, 0.0], [2.0, 3e-8, 0.0]])
     expected = np.diag([0.0, 0.0, 1.0 / 16.0])
-    for scale in (1.0, 1e-9, 1e9):
+    for scale in (1.0, 1e-9, 1e9, 1e-200, 1e200):
         rows = jac * np.array([[1.0], [scale]])
         np.testing.assert_allclose(kkt_projector(mass, rows), expected, atol=1e-14)
 
