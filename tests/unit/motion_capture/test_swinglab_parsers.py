@@ -479,3 +479,73 @@ def test_non_dir_fd_fallback_rejects_parent_directory_swap(
     with pytest.raises(sp.PathBoundaryError):
         sp.parse_c3d_file(target, allowed_root=root)
     assert swapped
+
+
+def test_non_dir_fd_fallback_rejects_parent_swap_and_restore_before_resolve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pts = np.zeros((1, 1, 3), dtype=np.float64)
+    inside_bytes = _make_c3d(pts, ("INSIDE",))
+    outside_bytes = _make_c3d(pts, ("OUTSIDE",))
+    root = tmp_path / "sandbox"
+    sub = root / "sub"
+    sub.mkdir(parents=True)
+    target = sub / "sample.c3d"
+    target.write_bytes(inside_bytes)
+
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    (outside_dir / "sample.c3d").write_bytes(outside_bytes)
+
+    monkeypatch.setattr(os, "supports_dir_fd", frozenset())
+
+    real_open = os.open
+    real_resolve = Path.resolve
+    expected = target.resolve(strict=True)
+    moved = root / "sub_orig"
+    swapped = False
+    restored = False
+
+    def _swap_before_open(
+        path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | None = None
+    ) -> int:
+        nonlocal swapped
+        if not swapped and Path(path) == expected:
+            sub.rename(moved)
+            sub.symlink_to(outside_dir, target_is_directory=True)
+            swapped = True
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    def _restore_before_resolve(self: Path, strict: bool = False) -> Path:
+        nonlocal restored
+        if swapped and not restored and self == expected:
+            sub.unlink()
+            moved.rename(sub)
+            restored = True
+        return real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(os, "open", _swap_before_open)
+    monkeypatch.setattr(Path, "resolve", _restore_before_resolve)
+    with pytest.raises(sp.PathBoundaryError):
+        sp.parse_c3d_file(target, allowed_root=root)
+    assert swapped and restored
+
+
+def test_file_reads_wrap_lone_surrogate_path_as_path_boundary_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "sandbox"
+    root.mkdir()
+    with pytest.raises(sp.PathBoundaryError):
+        sp.parse_c3d_file(root / "\ud800.c3d", allowed_root=root)
+    with pytest.raises(sp.PathBoundaryError):
+        sp.parse_rw3_file(root / "\ud800.rw3", allowed_root=root)
+    with pytest.raises(sp.PathBoundaryError):
+        sp.parse_c3d_file(root / "ok.c3d", allowed_root=Path(str(root) + "\ud800"))
+
+    def _raise_surrogate(self: Path, strict: bool = False) -> Path:
+        raise UnicodeEncodeError("utf-8", "\ud800", 0, 1, "surrogates not allowed")
+
+    monkeypatch.setattr(Path, "resolve", _raise_surrogate)
+    with pytest.raises(sp.PathBoundaryError):
+        sp.parse_c3d_file(root / "ok.c3d", allowed_root=root)

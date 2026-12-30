@@ -6,6 +6,7 @@ import math
 import os
 import stat
 import struct
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +28,21 @@ MAX_PARAM_STEPS: Final[int] = 4096
 _UNITS: Final[dict[str, float]] = {"mm": 1e-3, "cm": 1e-2, "m": 1.0}
 _DT_SZ: Final[dict[int, int]] = {-1: 1, 1: 1, 2: 2, 4: 4}
 _PMap = dict[tuple[str, str], tuple[int, tuple[int, ...], bytes]]
+
+if sys.platform == "win32":
+    import ctypes as _ctypes
+    from ctypes import wintypes as _wintypes
+
+    _WIN_GET_FINAL_PATH = _ctypes.WinDLL(
+        "kernel32", use_last_error=True
+    ).GetFinalPathNameByHandleW
+    _WIN_GET_FINAL_PATH.argtypes = [
+        _wintypes.HANDLE,
+        _wintypes.LPWSTR,
+        _wintypes.DWORD,
+        _wintypes.DWORD,
+    ]
+    _WIN_GET_FINAL_PATH.restype = _wintypes.DWORD
 
 
 class ParserError(ValueError):
@@ -101,6 +117,45 @@ class ParsedMocapTrajectory:
             _req(ok_r, "Invalid rotations", ParserError)
 
 
+def _normalize_boundary_path(path: Path) -> Path:
+    if sys.platform != "win32":
+        return path
+    raw = str(path)
+    if raw.startswith("\\\\?\\UNC\\"):
+        return Path("\\\\" + raw[8:])
+    if raw.startswith("\\\\?\\"):
+        return Path(raw[4:])
+    return path
+
+
+def _fd_final_path(fd: int) -> Path:
+    """Return the kernel-resolved canonical path of an open file descriptor."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle = msvcrt.get_osfhandle(fd)
+        size = 512
+        while size <= 65536:
+            buf = _ctypes.create_unicode_buffer(size)
+            length = int(_WIN_GET_FINAL_PATH(handle, buf, size, 0))
+            if length == 0:
+                raise _ctypes.WinError(_ctypes.get_last_error())
+            if length < size:
+                return _normalize_boundary_path(Path(buf.value))
+            size = length + 1
+        raise OSError("Final path length exceeds buffer limit")
+    proc_fd = f"/proc/self/fd/{fd}"
+    if os.path.islink(proc_fd):
+        return Path(os.readlink(proc_fd))
+    import fcntl
+
+    f_getpath = getattr(fcntl, "F_GETPATH", None)
+    if isinstance(f_getpath, int):
+        raw = fcntl.fcntl(fd, f_getpath, bytes(4096))
+        return Path(os.fsdecode(raw.split(b"\x00", 1)[0]))
+    raise OSError("Cannot resolve open descriptor path on this platform")
+
+
 def _open_safe_fd(rr: Path, rel: Path) -> int:
     parts = rel.parts
     _req(bool(parts), "Path boundary violation", PathBoundaryError)
@@ -126,9 +181,14 @@ def _open_safe_fd(rr: Path, rel: Path) -> int:
     try:
         lst, fst = cur_p.lstat(), os.fstat(fd)
         resolved = cur_p.resolve(strict=True)
+        fd_path = _fd_final_path(fd)
+        expected = _normalize_boundary_path(cur_p)
+        expected_root = _normalize_boundary_path(rr)
         same = (
             not stat.S_ISLNK(lst.st_mode)
             and resolved == cur_p
+            and fd_path == expected
+            and fd_path.is_relative_to(expected_root)
             and (lst.st_dev, lst.st_ino) == (fst.st_dev, fst.st_ino)
         )
         _req(same, "Path boundary violation", PathBoundaryError)
@@ -146,13 +206,13 @@ def _read_safe_bytes(path: Path | str, root: Path | str) -> bytes:
     _req(not bad, "Unsafe path component", PathBoundaryError)
     try:
         rr, rp = Path(root).resolve(strict=True), Path(path).resolve(strict=True)
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, UnicodeError) as exc:
         raise PathBoundaryError("Cannot resolve path") from exc
     ok_r = rr.is_dir() and rp.is_relative_to(rr)
     _req(ok_r, "Path boundary violation", PathBoundaryError)
     try:
         fd = _open_safe_fd(rr, rp.relative_to(rr))
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise PathBoundaryError("Cannot open path") from exc
     try:
         st = os.fstat(fd)
