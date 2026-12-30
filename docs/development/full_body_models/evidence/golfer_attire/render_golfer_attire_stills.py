@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Before and after stills of the skinned golfer's attire at five keyframes (#17211).
+"""Before and after stills of the skinned golfer's attire at swing keyframes (#17211).
 
 Run from the repository root with ``MUJOCO_GL=egl PYTHONPATH=.`` and,
 optionally, a settings file. Top row: before the slice the settings describe;
@@ -33,7 +33,14 @@ FIXTURES = ROOT / "tests/fixtures/model_appearance"
 
 
 def _keyframes(cfg: dict[str, Any]) -> dict[str, dict[str, float]]:
-    """Joint values per keyframe: address plus a share of a swing pose's change."""
+    """Joint values from the fitted driver record or the synthetic pose fixtures."""
+    if "driver_frames" in cfg:
+        with np.load(ROOT / cfg["driver_frames"] / "dynamics_record.npz") as record:
+            q = record["q"]
+        return {
+            label: dict(zip(cfg["coordinate_order"], q[index], strict=True))
+            for label, index in cfg["keyframes"].items()
+        }
     address = json.loads((FIXTURES / "address_pose.json").read_text())
     swing = json.loads((FIXTURES / "swing_poses.json").read_text())
     poses = {}
@@ -96,10 +103,14 @@ def main() -> int:
     """Draw each view's before and after sheet and write the receipt."""
     config = Path(sys.argv[1]) if len(sys.argv) > 1 else CONFIG
     cfg = json.loads(config.read_text())
-    spec = json.loads(SPEC.read_text())
+    source = SPEC
+    if "driver_frames" in cfg:
+        source = ROOT / cfg["driver_frames"] / "full_body_spec_hipcal_scaled.json"
+    spec = json.loads(source.read_text())
     spec["subject"]["body_visual_backend"] = "skinned_cc0"
     doc = document_from_dict({"schema_version": "appearance-v1"})
-    after = export_full_body_mjcf(json.dumps(spec).encode(), appearance=doc)[0]
+    after, meta = export_full_body_mjcf(json.dumps(spec).encode(), appearance=doc)
+    cfg["coordinate_order"] = meta["coordinate_order"]
     before = _without(_before(after, cfg), cfg["dropped_skins"]["before"])
     after = _without(after, cfg["dropped_skins"]["after"])
     out = ROOT / cfg["output_dir"]
@@ -117,6 +128,8 @@ def main() -> int:
         "views": cfg["views"],
         "stills": stills,
     }
+    if "driver_frames" in cfg:
+        receipt["driver_frames"] = cfg["driver_frames"]
     text = json.dumps(receipt, sort_keys=True) + "\n"
     (out / cfg["receipt"]).write_text(text, encoding="utf-8")
     sys.stdout.write(text)
