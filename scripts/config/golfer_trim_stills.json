@@ -19,6 +19,7 @@
   "camera_distance_m": 2.9,
   "_before": "Before this slice the plain polo had no trim: the before row leaves the trim skins out of today's export. The belt came later (golfer_belt_stills.json) and is left out of both rows.",
   "before_materials": {},
+  "later_skins": ["body_skin_placket", "body_skin_buttons", "body_skin_crest", "body_skin_crest_mark"],
   "dropped_skins": {
     "before": [
       "body_skin_collar",
