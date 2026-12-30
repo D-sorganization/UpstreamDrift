@@ -123,8 +123,7 @@ def validate_preset_set(
 ) -> tuple[PresetEntry, ...]:
     """Require each canonical and declared comparison preset exactly once."""
     ids = _unique(canonical_ids)
-    extra = tuple(comparison_ids)
-    expected = set(_unique((*ids, *extra)))
+    expected = set(_unique((*ids, *comparison_ids)))
     entries = tuple(presets)
     if (
         len(ids) != CANONICAL_PRESET_COUNT

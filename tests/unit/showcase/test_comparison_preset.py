@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 from dataclasses import replace
 from pathlib import Path
@@ -101,10 +100,13 @@ def _set(payload: dict[str, Any], path: str, value: Any) -> None:
         ("other.channels.0.name", "lie", "CHANNEL_MISMATCH"),
         ("output_relpath", "C:/private/x.mp4", "INVALID_PATH"),
         ("surprise", 1, "INVALID_SCHEMA"),
+        ("other.height_m", 180.0, "INVALID_LENGTH"),
+        ("other.height_m", 10**400, "INVALID_LENGTH"),
+        ("other.club_length_m", float("nan"), "INVALID_LENGTH"),
     ],
 )
 def test_bad_presets_fail_closed(path: str, value: Any, code: str) -> None:
-    payload = copy.deepcopy(_payload())
+    payload = _payload()
     _set(payload, path, value)
     with pytest.raises(reg.PresetRegistryError) as err:
         cp.parse_comparison_spec(payload)
@@ -123,10 +125,8 @@ def test_split_panels_match_and_do_not_overlap() -> None:
     assert (left.width, left.height, left.y) == (right.width, right.height, right.y)
     assert left.x + left.width <= right.x
     assert right.x + right.width <= spec.width
-    assert (left.caption, right.caption) == (
-        "Synthetic a - 6-iron",
-        "Synthetic b - 7-iron",
-    )
+    captions = ("Synthetic a - 6-iron", "Synthetic b - 7-iron")
+    assert (left.caption, right.caption) == captions
 
 
 def test_showcase_set_accepts_comparisons_but_keeps_the_nine() -> None:

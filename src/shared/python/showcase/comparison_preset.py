@@ -23,6 +23,7 @@ from src.shared.python.swing_comparison.phase_sync import (
 COMPARISON_SCHEMA_VERSION: Final[str] = reg.COMPARISON_SCHEMA_VERSION
 PROVENANCE: Final[tuple[str, ...]] = ("measured", "fitted", "simulated", "assumed")
 ALIGNMENTS: Final[tuple[str, ...]] = ("phase_events",)
+_MIN_LENGTH_M, _MAX_LENGTH_M = 0.3, 3.0
 _SCALE_FIELD: Final[dict[str, str]] = {
     "height": "height_m",
     "club_length": "club_length_m",
@@ -117,7 +118,7 @@ def _length(raw: Any, name: str) -> float | None:
     if raw is None:
         return None
     value = reg._flt(raw, name, "INVALID_LENGTH")
-    reg._ok(value > 0, name, "INVALID_LENGTH")
+    reg._ok(_MIN_LENGTH_M <= value <= _MAX_LENGTH_M, name, "INVALID_LENGTH")
     return value
 
 
@@ -146,8 +147,7 @@ def _swing(raw: Any) -> MatchedSwingRef:
     reg._ok(isinstance(item["channels"], (list, tuple)), "channels", "INVALID_TYPE")
     item["channels"] = tuple(_channel(c) for c in item["channels"])
     names = [c.name for c in item["channels"]]
-    unique = bool(names) and len(names) == len(set(names))
-    reg._ok(unique, "channels must be distinct", "INVALID_CHANNEL")
+    reg._ok(0 < len(names) == len(set(names)), "channel names", "INVALID_CHANNEL")
     return MatchedSwingRef(**item)
 
 

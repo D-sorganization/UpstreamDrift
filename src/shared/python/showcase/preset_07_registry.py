@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import re
+import sys
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields, is_dataclass
 from pathlib import Path
@@ -129,7 +130,7 @@ def _flt(val: Any, name: str, code: str) -> float:
         name,
         "INVALID_TYPE",
     )
-    out = float(val)
+    out = float(val) if abs(val) <= sys.float_info.max else math.inf
     _ok(math.isfinite(out), f"{name} non-finite", code)
     return out
 
@@ -236,9 +237,7 @@ def parse_preset_spec(payload: Mapping[str, Any]) -> CanonicalPresetSpec:
     )
 
 
-def resolve_preset_spec(
-    payload: Mapping[str, Any],
-) -> AnyPresetSpec:
+def resolve_preset_spec(payload: Mapping[str, Any]) -> AnyPresetSpec:
     """Parse ``payload`` with the parser its ``schema_version`` names."""
     _ok(isinstance(payload, Mapping), "payload type", "INVALID_TYPE")
     if payload.get("schema_version") == COMPARISON_SCHEMA_VERSION:
