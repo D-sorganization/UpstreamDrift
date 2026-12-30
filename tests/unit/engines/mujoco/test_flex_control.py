@@ -185,3 +185,22 @@ def test_drive_refuses_disabled_force_limits(plant: Any) -> None:
     plant.model.actuator_forcelimited[0] = False
     with pytest.raises(ValueError):
         plant.drive(0)
+
+
+def test_native_wrist_effort_tracks_position_and_rate(plant: Any) -> None:
+    p = plant
+    q, zero = state(p)
+    p.prepare(q, zero, zero)
+    wrist = p.data.joint("LWInputX")
+
+    def effort(t: float) -> float:
+        p.drive(t)
+        mj.mj_forward(p.model, p.data)
+        return float(wrist.qfrc_actuator[0])
+
+    nominal = effort(-0.03)
+    wrist.qpos[0] += 0.01
+    wrist.qvel[0] = 0.05
+    assert effort(-0.03) == pytest.approx(nominal - 2.0)
+    assert effort(0) == pytest.approx(nominal - 0.5)
+    assert effort(0.03) == pytest.approx(nominal - 2.0)
