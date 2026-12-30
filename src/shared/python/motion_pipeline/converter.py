@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import Any
 
 from . import sinks, sources
 from .transforms import decode_triads
+
+logger = logging.getLogger(__name__)
 
 
 class ConversionBlocked(ValueError):
@@ -57,20 +60,26 @@ def _report(src: Path, dst: Path, dry_run: bool, allow_lossy: bool) -> dict[str,
     row: dict[str, Any] = {"source": str(src), "destination": str(dst)}
     try:
         result = convert(src, dst, dry_run=dry_run, allow_lossy=allow_lossy)
+    except ConversionBlocked as exc:
+        row.update(status="blocked", error=str(exc))
+    except Exception as exc:
+        # Third-party adapters can raise their own errors. Isolate only the
+        # conversion call and retain the traceback without polluting CLI JSON.
+        logger.debug("Conversion failed for %s", src.name, exc_info=True)
+        row.update(status="failed", error=str(exc) or type(exc).__name__)
+    else:
         row.update(asdict(result))
         if (
             isinstance(result, sinks.ConversionPlan)
             and result.remedies
             and not allow_lossy
         ):
-            raise ConversionBlocked(
-                "Review dropped_fields and pass --allow-lossy to accept them"
+            row.update(
+                status="blocked",
+                error="Review dropped_fields and pass --allow-lossy to accept them",
             )
-        row["status"] = "ok"
-    except ConversionBlocked as exc:
-        row.update(status="blocked", error=str(exc))
-    except Exception as exc:  # noqa: BLE001 - isolate third-party reader and writer faults per capture
-        row.update(status="failed", error=str(exc))
+        else:
+            row["status"] = "ok"
     return row
 
 
