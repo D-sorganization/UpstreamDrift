@@ -39,27 +39,24 @@ def test_live_pyproject_force_include_sources_exist_and_preserve_schema() -> Non
     for entry in report.entries:
         assert entry.resolved_path.is_file()
         assert entry.resolved_path.is_relative_to(REPO_ROOT.resolve())
-    schema_rel = "schemas/swing-report-manifest-v1.json"
-    if (REPO_ROOT / schema_rel).is_file():
-        assert any(e.source_relpath == schema_rel for e in report.entries)
+    if (REPO_ROOT / "schemas/swing-report-manifest-v1.json").is_file():
+        assert any(
+            e.source_relpath == "schemas/swing-report-manifest-v1.json"
+            for e in report.entries
+        )
 
 
-def test_forged_report_does_not_pass_revalidation(tmp_path: Path) -> None:
-    # Verifier recomputes from disk: a dangling entry cannot hide behind a
-    # hand-built/fake report -- validate_* must re-read the real files.
+def test_dangling_force_include_entry_fails_closed(tmp_path: Path) -> None:
     (tmp_path / "schemas").mkdir()
     (tmp_path / "schemas" / "a.json").write_text("{}\n", encoding="utf-8")
-    pyproject = _write_pyproject(
+    forged = _write_pyproject(
         tmp_path,
         "[tool.hatch.build.targets.wheel.force-include]\n"
         '"schemas/a.json" = "pkg/a.json"\n'
         '"schemas/gone.json" = "pkg/gone.json"\n',
     )
     with pytest.raises(MissingForceIncludeError):
-        validate_pyproject_packaging(pyproject, tmp_path)
-
-
-def test_dangling_force_include_entry_fails_closed(tmp_path: Path) -> None:
+        validate_pyproject_packaging(forged, tmp_path)
     pyproject = _write_pyproject(
         tmp_path,
         "[tool.hatch.build.targets.wheel.force-include]\n"
@@ -134,6 +131,9 @@ def test_duplicate_force_include_destination_refused(tmp_path: Path) -> None:
 def test_bool_empty_string_and_cyclic_dict_rejected(tmp_path: Path) -> None:
     with pytest.raises(PackagingManifestError):
         validate_config_tree({}, max_depth=True)  # type: ignore[arg-type]
+    for bad_float in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(PackagingManifestError):
+            validate_config_tree({"x": bad_float})
 
     for bad_map in (
         {"": "pkg/a.json"},
@@ -165,18 +165,14 @@ def test_bool_empty_string_and_cyclic_dict_rejected(tmp_path: Path) -> None:
         validate_config_tree(deep)
 
 
-def test_nan_and_inf_rejected(tmp_path: Path) -> None:
-    with pytest.raises(PackagingManifestError):
-        validate_config_tree({"x": float("nan")})
-    with pytest.raises(PackagingManifestError):
-        validate_config_tree({"x": float("inf")})
-
-
 def test_hatchling_metadata_smoke_and_ast_hygiene() -> None:
     packaged = run_hatchling_metadata_smoke(REPO_ROOT)
     assert isinstance(packaged, tuple)
-    tree = ast.parse(inspect.getsource(guard))
-    for node in ast.walk(tree):
-        assert not isinstance(node, ast.Assert), "Bare assert forbidden in src/"
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            assert node.func.id != "print", "print() forbidden in src/"
+    nodes = list(ast.walk(ast.parse(inspect.getsource(guard))))
+    assert not any(isinstance(n, ast.Assert) for n in nodes)
+    assert not any(
+        isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Name)
+        and n.func.id == "print"
+        for n in nodes
+    )
