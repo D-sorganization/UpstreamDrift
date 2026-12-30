@@ -196,3 +196,25 @@ def test_src_module_has_zero_bare_assert_or_print() -> None:
         and node.func.id == "print"
     ]
     assert print_calls == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"tip_deflection_velocity_mps": 9.0}, "INVALID_RIGID_TWIN"),
+        (
+            {"dynamic_shaft_lead_deg": 5.0, "delivered_loft_deg": 15.5},
+            "INVALID_RIGID_TWIN",
+        ),
+        ({"rigid_component_speed_mps": 44.0}, "INVALID_RIGID_TWIN"),
+        ({"delivered_loft_deg": 40.0}, "UNPHYSICAL_LOFT_MISMATCH"),
+    ],
+)
+def test_inconsistent_rigid_baseline_rejected(
+    changes: dict[str, float], code: str
+) -> None:
+    with pytest.raises(RigidTwinComparisonError) as exc:
+        compare_flex_to_rigid_twin(
+            _run(is_rigid_twin=False), _run(is_rigid_twin=True, **changes)
+        )
+    assert exc.value.code == code

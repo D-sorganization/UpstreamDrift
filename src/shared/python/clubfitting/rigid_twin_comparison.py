@@ -205,6 +205,23 @@ def _delta(left: float, right: float, name: str) -> float:
     return _z(value)
 
 
+def _verified_loft(run: TwinRunKinematics, tol: float) -> tuple[float, float]:
+    expected = _z(
+        _f(run.static_loft_deg, "static_loft_deg")
+        + _f(run.dynamic_shaft_lead_deg, "dynamic_shaft_lead_deg")
+    )
+    if not math.isfinite(expected):
+        _fail("NON_FINITE_VALUE", "expected_physical_loft_deg overflowed")
+    residual = _delta(
+        _f(run.delivered_loft_deg, "delivered_loft_deg"),
+        expected,
+        "loft_residual_deg",
+    )
+    if abs(residual) > tol:
+        _fail("UNPHYSICAL_LOFT_MISMATCH", "delivered loft residual exceeds tolerance")
+    return expected, residual
+
+
 def compare_flex_to_rigid_twin(
     flex_run: TwinRunKinematics,
     rigid_run: TwinRunKinematics,
@@ -215,6 +232,10 @@ def compare_flex_to_rigid_twin(
 
     Preconditions: flexible vs rigid roles, identical grip hash, club build
     and ball setup, finite ``loft_tol_deg > 0``, and no loft override.
+    The rigid baseline requires zero tip velocity (m/s), zero shaft lead
+    (degrees) and identical rigid-component and clubhead speeds (m/s).
+    Both runs require |delivered - (static + lead)| <= loft_tol_deg.
+    This checks supplied impact data only, without inferring ball flight.
     Postconditions: verified physical loft within tolerance, recoil equals
     flex tip-deflection velocity, speed delta is flex minus rigid clubhead
     speed, and inputs are not mutated.
@@ -241,19 +262,17 @@ def compare_flex_to_rigid_twin(
         _fail("INVALID_TOLERANCE", "loft_tol_deg must be a finite float > 0.0")
     if flex_run.loft_override_applied or rigid_run.loft_override_applied:
         _fail("LOFT_OVERRIDE_FORBIDDEN", "loft override is forbidden on both runs")
-    expected = _z(
-        _f(flex_run.static_loft_deg, "static_loft_deg")
-        + _f(flex_run.dynamic_shaft_lead_deg, "dynamic_shaft_lead_deg")
-    )
-    if not math.isfinite(expected):
-        _fail("NON_FINITE_VALUE", "expected_physical_loft_deg overflowed")
-    residual = _delta(
-        _f(flex_run.delivered_loft_deg, "delivered_loft_deg"),
-        expected,
-        "loft_residual_deg",
-    )
-    if abs(residual) > tol:
-        _fail("UNPHYSICAL_LOFT_MISMATCH", "delivered loft residual exceeds tolerance")
+    if (
+        rigid_run.tip_deflection_velocity_mps != 0.0
+        or rigid_run.dynamic_shaft_lead_deg != 0.0
+        or rigid_run.clubhead_speed_mps != rigid_run.rigid_component_speed_mps
+    ):
+        _fail(
+            "INVALID_RIGID_TWIN",
+            "rigid baseline contains shaft motion or inconsistent speed",
+        )
+    _verified_loft(rigid_run, tol)
+    expected, residual = _verified_loft(flex_run, tol)
     result = RigidTwinComparisonResult(
         grip_history_sha256=flex_run.grip_history_sha256,
         recoil_velocity_contribution_mps=_z(
