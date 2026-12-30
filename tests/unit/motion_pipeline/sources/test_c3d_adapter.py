@@ -488,3 +488,86 @@ def test_c3d_rust_load_without_screen_keys_records_unread_screen_mismatch_as_non
     assert frame_meta["target_axis"] == "+Z"
     assert frame_meta["source"] == "anatomy_inferred"
     assert trajectory.metadata["screen_mismatch"] is None
+    assert frame_meta["screen_mismatch"] is None
+    assert frame_meta["screen_params_supported"] is False
+    payload = fake_rust.parse_c3d("")
+    fake_rust.parse_c3d = lambda _: dict(payload, x_screen="X")
+    with pytest.raises(ValueError, match="Partial"):
+        C3DAdapter().load(c3d_file)
+
+
+@pytest.mark.parametrize(
+    ("x_val", "y_val", "expected_declared_x", "expected_declared_y"),
+    [
+        (None, "+Z", None, "+Z"),
+        ("+X", None, "+X", None),
+        ("+X", "  ", "+X", None),
+        ("  ", "  ", None, None),
+    ],
+)
+def test_c3d_load_accepts_single_or_blank_screen_declarations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    x_val: str | None,
+    y_val: str | None,
+    expected_declared_x: str | None,
+    expected_declared_y: str | None,
+) -> None:
+    """Optional X_SCREEN/Y_SCREEN parameters may appear singly or blank on both backends."""
+    c3d_file = tmp_path / "single_screen.c3d"
+    c3d_file.write_bytes(b"synthetic")
+    labels = ["Head", "LANK", "RANK"]
+    points = np.array(
+        [
+            [[0.0], [0.2], [-0.2]],
+            [[0.0], [0.0], [0.0]],
+            [[1.8], [0.0], [0.0]],
+            [[1.0], [1.0], [1.0]],
+        ],
+        dtype=np.float64,
+    )
+    point_params: dict[str, dict[str, object]] = {
+        "RATE": {"value": [240.0]},
+        "LABELS": {"value": labels},
+        "UNITS": {"value": ["m"]},
+    }
+    if x_val is not None:
+        point_params["X_SCREEN"] = {"value": [x_val]}
+    if y_val is not None:
+        point_params["Y_SCREEN"] = {"value": [y_val]}
+    fake_c3d = {"parameters": {"POINT": point_params}, "data": {"points": points}}
+
+    monkeypatch.setattr(_mod, "_HAS_C3D_BACKEND", True)
+    monkeypatch.setattr(_mod, "_HAS_RUST", False)
+    monkeypatch.setattr(_mod, "_HAS_EZC3D", True)
+    monkeypatch.setattr(_mod, "_ezc3d", SimpleNamespace(c3d=lambda _path: fake_c3d))
+
+    ezc3d_traj = C3DAdapter().load(c3d_file)
+    frame_meta = ezc3d_traj.metadata["coordinate_frame"]
+    assert frame_meta["up_axis"] == "+Z"
+    assert frame_meta["source"] == "anatomy_inferred"
+    assert frame_meta["declared_x_screen"] == expected_declared_x
+    assert frame_meta["declared_y_screen"] == expected_declared_y
+
+    positions = np.array(
+        [[0.0, 0.0, 1.8, 0.2, 0.0, 0.0, -0.2, 0.0, 0.0]],
+        dtype=np.float32,
+    )
+    fake_rust = SimpleNamespace(
+        parse_c3d=lambda _path: {
+            "labels": labels,
+            "positions": positions,
+            "n_frames": 1,
+            "n_markers": 3,
+            "fps": 240.0,
+            "units": "m",
+            "x_screen": x_val,
+            "y_screen": y_val,
+        }
+    )
+    monkeypatch.setattr(_mod, "_rust_io", fake_rust)
+    monkeypatch.setattr(_mod, "_HAS_RUST", True)
+    monkeypatch.setattr(_mod, "_HAS_EZC3D", False)
+
+    rust_traj = C3DAdapter().load(c3d_file)
+    assert rust_traj.metadata["coordinate_frame"] == frame_meta

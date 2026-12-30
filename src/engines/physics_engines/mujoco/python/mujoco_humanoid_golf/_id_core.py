@@ -9,32 +9,10 @@ from ._id_models import (
     InducedAccelerationResult,
     InverseDynamicsResult,
 )
-from ._id_solver_mixin import _InverseDynamicsSolverMixin
+from ._id_solver_mixin import _InverseDynamicsSolverMixin, _validate_state
 from .kinematic_forces import KinematicForceAnalyzer
 
 logger = get_logger(__name__)
-
-
-def _validate_state(
-    model: mujoco.MjModel,
-    qpos: np.ndarray,
-    qvel: np.ndarray,
-    qacc: np.ndarray,
-) -> None:
-    """Raise ValueError if a state vector is missing or has the wrong length."""
-    if qpos is None:
-        raise ValueError("qpos must be provided")
-    if qvel is None:
-        raise ValueError("qvel must be provided")
-    if qacc is None:
-        raise ValueError("qacc must be provided")
-    if len(qpos) != model.nq:
-        raise ValueError(f"qpos must have length nq={model.nq}, got {len(qpos)}")
-    if len(qvel) != model.nv or len(qacc) != model.nv:
-        raise ValueError(
-            f"qvel and qacc must have length nv={model.nv}, "
-            f"got {len(qvel)} and {len(qacc)}"
-        )
 
 
 class InverseDynamicsSolver(_InverseDynamicsSolverMixin):

@@ -280,3 +280,23 @@ def test_tolerance_at_signed_integer_minimum(dtype):
     step().check(np.array([float(low), 0.0]), limits)
     with pytest.raises(ValueError, match="^infeasible at joint wrist, phase impact$"):
         step().check(np.array([low * (1.0 - 1e-6), 0.0]), limits)
+
+
+def test_zero_rom_lock_rejected_before_advance():
+    problem = replace(step(), rom=np.array([[-1.0, 1.0], [0.0, 0.0]]))
+    message = r"^unsupported ROM \[0, 0\] at joint elbow, phase impact$"
+    with pytest.raises(ValueError, match=message) as exc:
+        run(problem, forward=lambda _: pytest.fail("unsafe advance"))
+    assert type(exc.value).__name__ == "ForwardQPContractError"
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"torque": np.array([[0.0, 0.0], [-4.0, 4.0]])},
+        {"rom": np.array([[0.3, 0.3], [-4.0, 4.0]])},
+        {"rom": np.array([[-0.3, -0.3], [-4.0, 4.0]])},
+    ],
+)
+def test_supported_locks_still_validate(kw):
+    replace(step(), **kw).validate()
