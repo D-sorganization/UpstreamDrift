@@ -7,10 +7,10 @@ from typing import Any, ClassVar
 import numpy as np
 
 from ..contracts import MarkerTrajectory
+from ..pose_contracts import TRIAD_LENGTH_M as _LENGTH_M, triad_parameters
 from .base import ConversionPlan, MocapSinkAdapter, SinkWriteResult
 from .trc_sink import _infer_fps
 
-_LENGTH_M = 0.1
 _AXIS_TOLERANCE_M = _LENGTH_M * 1e-2
 
 
@@ -174,17 +174,7 @@ class C3DSinkAdapter(MocapSinkAdapter):
             traj.rate,
             dst,
             up_axis=traj.up_axis,
-            triad_parameters={
-                "SCHEMA": ["ud-triad-v1"],
-                "LABELS": traj.triads,
-                "LENGTH": [_LENGTH_M],
-                "UNITS": ["m"],
-                "HANDEDNESS": ["right"],
-                "AXES": ["local X,Y columns / Z up"],
-                "FIDELITY": ["encoded"],
-            }
-            if traj.triads
-            else None,
+            triad_parameters=triad_parameters(traj.triads) if traj.triads else None,
         )
         return SinkWriteResult(
             dst, self.format_name, stream.num_frames, bool(dropped), tuple(dropped)

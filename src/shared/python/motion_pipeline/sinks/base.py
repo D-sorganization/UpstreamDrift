@@ -60,7 +60,7 @@ class SinkWriteResult:
     schema_version: Literal[1] = 1
 
 
-_RECEIPT = TypeAdapter(SinkWriteResult)
+_RECEIPT: TypeAdapter[SinkWriteResult] = TypeAdapter(SinkWriteResult)
 
 
 def _digest(path: Path) -> str:
@@ -100,6 +100,7 @@ def _history(source: Path) -> SinkWriteResult | None:
 _POSITION = ("calibration", "subject_id", "residual")
 _COMPATIBILITY: dict[str, tuple[Channel, tuple[str, ...]]] = {
     "c3d": ("marker_trajectory", (*_POSITION, "sensor_frames", "neutral_frame")),
+    "rw3": ("marker_trajectory", _POSITION),
     "trc": ("marker_trajectory", _POSITION),
     "csv": ("marker_trajectory", _POSITION),
     "qtm_tsv": ("marker_trajectory", _POSITION),
