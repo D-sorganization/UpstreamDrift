@@ -179,7 +179,8 @@ class ConverterProtocol(Protocol):
 
     def convert(
         self, receipt: QuarantineReceipt, payload: RawIntakePayload
-    ) -> CanonicalIntakeRecord: ...
+    ) -> CanonicalIntakeRecord:
+        """Convert a staged payload into a canonical Z-up record in metres."""
 
 
 def _quarantine_path(scope: IntakeScope, safe_name: str) -> Path:

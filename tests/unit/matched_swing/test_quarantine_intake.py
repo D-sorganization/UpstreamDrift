@@ -26,6 +26,8 @@ from src.shared.python.matched_swing.quarantine_intake import (
 )
 from src.shared.python.motion_pipeline.coordinate_frame import CANONICAL_ZUP_FRAME
 
+pytestmark = pytest.mark.unit
+
 
 def _valid_c3d_bytes(tag: bytes = b"v1") -> bytes:
     return b"\x02\x50" + tag.ljust(510, b"\x00")
