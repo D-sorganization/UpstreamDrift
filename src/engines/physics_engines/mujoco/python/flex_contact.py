@@ -51,6 +51,11 @@ class Balance:
 
     @property
     def passed(self) -> bool:
+        """Whether impulse errors, contact gap and time resolution are all in bounds.
+
+        Limits: 5% relative impulse error, 5 mm gap, and at least ten substeps
+        per contact time constant.
+        """
         return (
             max(self.linear_error, self.angular_error) <= 0.05
             and self.max_gap_m <= 0.005
