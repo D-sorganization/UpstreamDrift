@@ -21,6 +21,7 @@
   "camera_distance_m": 2.9,
   "_before": "Before this slice the polo had no placket: the before row leaves the placket and button skins out of today's export.",
   "before_materials": {},
+  "later_skins": ["body_skin_crest", "body_skin_crest_mark"],
   "dropped_skins": {
     "before": ["body_skin_placket", "body_skin_buttons"],
     "after": []
