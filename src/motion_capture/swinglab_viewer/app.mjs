@@ -7,6 +7,7 @@ import { CAMERA_PRESETS, addressView, cameraPreset } from './camera_presets.mjs'
 import { TRACE_PRESETS, createSelection, groupItems, jointLabel, presetItems } from './trace_drawer.mjs';
 import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
+import { createStudio } from './studio.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 
 import { confirmAxes, inspectCapture, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
@@ -20,12 +21,12 @@ const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
 let swing = null, timer = 0, generation = 0;
 const selection = createSelection();
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 camera.up.set(0, 0, 1);
 scene.background = new THREE.Color(0x0f1a21);
 const backdropStorage = () => { try { return window.localStorage; } catch { return null; } };
 let backdropMode = loadBackdropMode(backdropStorage()), backdropGroup = null, backdropParts = {}, floorGrid = null;
-const sun = new THREE.DirectionalLight(0xffffff, 0.35), hemisphere = new THREE.HemisphereLight(0xcfe5ff, 0x3a4a3a, 0.55);
-sun.position.set(3, -2, 5);
 
 /** Procedural equirect sky (gradient + tree-line silhouette) and mowed fairway stripes; synthetic only. */
 function backdropTexture(kind, stripes) {
@@ -56,6 +57,7 @@ function buildBackdrop(spec) {
   const fairway = new THREE.Mesh(new THREE.PlaneGeometry(spec.fairway.lengthM, spec.fairway.widthM), new THREE.MeshLambertMaterial({ map: backdropTexture('fairway', spec.fairway.mowStripes) }));
   // A swung club may pass below the floor, so the ground is painted first and never hides measured data.
   fairway.material.depthWrite = false; fairway.renderOrder = -1;
+  fairway.receiveShadow = true;
   fairway.name = 'fairway'; parts.fairway = fairway; group.add(fairway);
   const greenGroup = new THREE.Group(); greenGroup.name = 'green';
   const green = new THREE.Mesh(new THREE.CircleGeometry(4, 24), new THREE.MeshLambertMaterial({ color: 0x8fd07a }));
@@ -77,12 +79,12 @@ function applyBackdrop(mode) {
   $('backdrop').value = spec.mode;
   scene.background = new THREE.Color(spec.sky);
   scene.fog = spec.fog ? new THREE.Fog(spec.fog.color, spec.fog.nearM, spec.fog.farM) : null;
-  sun.intensity = spec.lighting.sunIntensity; hemisphere.intensity = spec.lighting.hemisphereIntensity;
   if (floorGrid) floorGrid.visible = spec.grid.visible;
   if (backdropParts.skyDome) backdropParts.skyDome.visible = spec.skyDome.visible;
   if (backdropParts.fairway) backdropParts.fairway.visible = spec.fairway.visible;
   if (backdropParts.green) backdropParts.green.visible = spec.green.visible;
   if (swing) {
+    swing.studio.setBackdrop(spec);
     // Only measured joints follow the backdrop. A material tint would also darken the amber of estimated ones.
     MEASURED.setHex(spec.mode === 'studio-dark' ? 0xe6eef0 : 0x24333c);
     swing.skeleton.show(swing.frame);
@@ -251,6 +253,7 @@ function show(frame) {
   for (const update of metricCells) update(values);
   showDelivery();
   swing.skeleton.show(frame);
+  swing.studio.show(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
   render();
 }
@@ -314,7 +317,9 @@ function load(parsed, source) {
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
   stop();
   for (const child of [...scene.children]) scene.remove(child);
-  scene.add(backdropGroup, sun, hemisphere, targetArrow);
+  scene.add(backdropGroup, targetArrow);
+  swing?.studio.dispose();
+  floorGrid?.geometry.dispose(); floorGrid?.material.dispose();
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
@@ -325,7 +330,10 @@ function load(parsed, source) {
   $('lead').value = 'L';
   clearDelivery();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
-  placeFloor(tracks); resize(); aim('Home');
+  placeFloor(tracks);
+  swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
+  swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
+  resize(); aim('Home');
   listJoints(); pickTraces(presetItems('Club+Hands', tracks));
   applyBackdrop(backdropMode);
   $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
@@ -444,6 +452,7 @@ $('play').onclick = () => {
   };
   $('play').textContent = 'Pause'; timer = requestAnimationFrame(tick);
 };
+$('sides').onchange = () => { swing.studio.tint($('sides').checked); render(); };
 $('back').onclick = () => seek(swing.frame - 1);
 $('forward').onclick = () => seek(swing.frame + 1);
 $('toggle').onclick = () => setCompact(!document.body.classList.contains('compact'));

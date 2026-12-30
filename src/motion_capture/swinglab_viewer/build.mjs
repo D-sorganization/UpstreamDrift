@@ -11,7 +11,7 @@ const THREE_DIR = path.resolve(HERE, '../../apps/putting_studio/vendor');
 /** Three.js r128, pinned in src/apps/putting_studio/vendor/README.md. */
 const THREE_SHA256 = '9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a2c1ce2';
 /** Dependency order. All modules share one inline scope, so top-level names must be unique. */
-export const MODULES = Object.freeze(['../rw3_viewer/core.mjs', 'metrics.mjs', 'quaternion.mjs', 'traces.mjs', 'gap_fill.mjs', 'trace_view.mjs', 'delivery.mjs', 'backdrop.mjs', 'inspector.mjs', 'trace_drawer.mjs', 'camera_presets.mjs', 'kinematics.mjs', 'app.mjs']);
+export const MODULES = Object.freeze(['../rw3_viewer/core.mjs', 'metrics.mjs', 'quaternion.mjs', 'traces.mjs', 'gap_fill.mjs', 'trace_view.mjs', 'studio.mjs', 'delivery.mjs', 'backdrop.mjs', 'inspector.mjs', 'trace_drawer.mjs', 'camera_presets.mjs', 'kinematics.mjs', 'app.mjs']);
 const BUNDLE_MARKER = '<!-- bundle -->';
 
 /** Drop relative imports, which the shared scope already satisfies. Line ends become LF. */
