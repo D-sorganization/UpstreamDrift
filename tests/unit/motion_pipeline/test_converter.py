@@ -185,3 +185,23 @@ def test_module_entry(tmp_path: Path) -> None:
     )
     assert json.loads(result.stdout)["summary"]["ok"] == 1
     assert dst.is_file()
+
+
+def test_missing_channel_does_not_suggest_consent(tmp_path: Path) -> None:
+    from src.shared.python.motion_pipeline.converter import convert_batch
+
+    report = convert_batch(csv._write(tmp_path), tmp_path / "markers.trc")
+    row = report["files"][0]
+    assert row["status"] == "blocked"
+    assert "supply" in row["error"].lower() and "marker_trajectory" in row["error"]
+    assert "--allow-lossy" not in row["error"]
+
+
+def test_batch_refuses_file_as_folder_even_for_preview(tmp_path: Path) -> None:
+    from src.shared.python.motion_pipeline.converter import convert_batch
+
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    _write_trc(inputs)
+    with pytest.raises(ValueError, match="output folder"):
+        convert_batch(inputs, _fixture(tmp_path), to="json", dry_run=True)
