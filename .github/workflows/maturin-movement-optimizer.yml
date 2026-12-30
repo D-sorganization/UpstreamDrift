@@ -107,7 +107,8 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Cargo registry and build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
             ${{ env.CARGO_HOME }}/registry
@@ -158,3 +159,15 @@ jobs:
             echo "- import movement_optimizer_core hard-asserted"
             echo "- tests/test_rust_parity.py executed NON-SKIPPED"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save Cargo registry
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          steps.cargo-cache.outputs.cache-primary-key != '' &&
+          steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ${{ env.CARGO_HOME }}/registry
+            ${{ env.CARGO_HOME }}/git
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
