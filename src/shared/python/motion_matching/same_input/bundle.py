@@ -22,6 +22,8 @@ from typing import Any, TypeAlias
 import numpy as np
 from numpy.typing import NDArray
 
+from src.shared.python.motion_layers import reject_kinematic_replay
+
 Array: TypeAlias = NDArray[np.float64]
 
 SCHEMA = "same-input-bundle/v1"
@@ -46,7 +48,8 @@ class InputBundle:
     (steps * effort_holds, nv) when ``effort_holds > 1``, else ``None``.
     ``substeps`` is the RK4 substep count per step (default the policy's
     eight); a stiff plant records more (OSL-16, #13104) and every replay reads
-    it back through :meth:`step_policy`.
+    it back through :meth:`step_policy`. A motion-layer replay is refused: its
+    recomposed poses carry no dynamics (#18140).
     """
 
     spec_bytes: bytes
@@ -69,6 +72,7 @@ class InputBundle:
     target_q: Array | None = None
 
     def __post_init__(self) -> None:
+        reject_kinematic_replay(self.provenance)
         nv = len(self.coordinate_order)
         if tuple(json.loads(self.spec_bytes)["coordinate_order"]) != (
             self.coordinate_order
@@ -293,6 +297,7 @@ class InputBundle:
         """Read and validate a bundle; rejects unknown schemas and bad hashes."""
         with np.load(path, allow_pickle=False) as data:
             manifest = json.loads(str(data["manifest"]))
+            reject_kinematic_replay(manifest)
             if manifest.get("schema") != SCHEMA:
                 raise ValueError(f"unsupported bundle schema {manifest.get('schema')}")
             spec_bytes = data["spec"].tobytes()
