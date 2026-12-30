@@ -6,6 +6,8 @@ import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 
+import { setupCohort } from './cohort_view.mjs';
+
 const $ = (id) => document.getElementById(id);
 const TRACE_COLORS = Object.freeze({ Club: 0xffb454, LHand: 0x5fd08a, RHand: 0x58b7f0 });
 const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints';
@@ -319,3 +321,4 @@ $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
 $('demo').click();
+setupCohort($, stop);

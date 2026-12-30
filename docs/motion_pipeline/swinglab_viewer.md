@@ -121,3 +121,37 @@ Duplicate columns prevent calibration. No smoothing or gap filling is applied.
 Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
 check known yaw, pitch, both wrist rates and missing data. These synthetic
 checks do not verify the mounting or reference pose in a physical capture.
+
+## Comparing Local Cohorts
+
+Put a UTF-8 CSV index beside the captures. Use pseudonymous player IDs and a
+consistent marker convention. Additional columns are optional numeric summaries
+with units in the heading. Leave missing measurements blank.
+
+```csv
+file,player,group,club,Peak grip force (N)
+one.rw3,P01,Low handicap,Driver,315
+two.c3d,P02,Pro,Driver,
+```
+
+Run `python -m src.motion_capture.swinglab_cohort index.csv cohort.json`.
+Use a new output name. The importer reads files under the index directory
+and exports v1 JSON containing player, group, club, format and metrics.
+It omits paths and raw frames. Treat the summaries as private data.
+
+In **Cohort → Open JSON**, select one or more batches together (16 MiB total).
+A successful import replaces the view. **Export** saves the combined data
+locally. Select any pair of metrics, then tap a point to identify the capture.
+
+- Derived marker speed is the Euclidean distance between successive measured
+  positions in metres times the sample rate in Hz. Peak and mean use valid
+  intervals only. Gaps are never bridged. Peaks are sensitive to tracking noise.
+  Reported values come from the CSV. Positions alone cannot establish forces.
+- Each complete capture contributes once, including repeats. The dashed line
+  fits Y on X by least squares with an intercept. R² is Pearson r squared.
+  Spearman ρ uses average tied ranks. Constant axes have undefined correlation.
+- The table summarizes paired Y values by group using sample SD and linearly
+  interpolated quartiles. Rings flag either coordinate outside the pooled
+  quartiles by more than 1.5 IQR (at least four pairs). Flags stay in the fit.
+  Counts below five trigger a caution. Mixing clubs, repeated players or small
+  groups can produce misleading associations. These are descriptive estimates.
