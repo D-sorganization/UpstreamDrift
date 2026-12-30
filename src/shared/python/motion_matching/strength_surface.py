@@ -3,8 +3,15 @@
 from collections.abc import Mapping, Sequence
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, NDArray
 from scipy.interpolate import RegularGridInterpolator
+
+
+def _real_values(values: ArrayLike) -> NDArray[np.float64]:
+    raw = np.asarray(values)
+    if raw.dtype.kind not in "iuf":
+        raise ValueError("strength data must be real numeric values")
+    return raw.astype(float, copy=False)
 
 
 class StrengthSurface:
@@ -22,9 +29,7 @@ class StrengthSurface:
         if not source.strip():
             raise ValueError("strength calibration requires provenance")
         self.source = source
-        angle, speed = (
-            np.array(x, dtype=float, copy=True) for x in (angle_rad, velocity_rad_s)
-        )
+        angle, speed = (_real_values(x).copy() for x in (angle_rad, velocity_rad_s))
         for axis in (angle, speed):
             if (
                 axis.ndim != 1
@@ -35,7 +40,9 @@ class StrengthSurface:
                 raise ValueError("expected finite strictly increasing calibration axes")
         if not speed[0] < 0 < speed[-1] or 0 not in speed:
             raise ValueError("need shortening, isometric and lengthening measurements")
-        capacities = np.stack([negative_nm, positive_nm], axis=-1).astype(float)
+        capacities = np.stack(
+            [_real_values(negative_nm), _real_values(positive_nm)], axis=-1
+        )
         if (
             capacities.shape != (angle.size, speed.size, 2)
             or not np.isfinite(capacities).all()
@@ -50,7 +57,7 @@ class StrengthSurface:
 
     def bounds(self, q_rad: float, v_rad_s: float) -> tuple[float, float]:
         """Inclusive active torque bounds in N m. Never extrapolate."""
-        point = np.asarray([q_rad, v_rad_s], dtype=float)
+        point = np.stack([_real_values(q_rad), _real_values(v_rad_s)])
         if point.shape != (2,) or not np.isfinite(point).all():
             raise ValueError("expected finite joint position and speed")
         negative, positive = self._surface(point)[0]
@@ -81,9 +88,7 @@ def verify_active_torque(
         or any(not name.strip() for name in names)
     ):
         raise ValueError("one strength profile per named joint required")
-    arrays = [
-        np.asarray(x, dtype=float) for x in (qpos, qvel, active_nm, passive_nm, grip_nm)
-    ]
+    arrays = [_real_values(x) for x in (qpos, qvel, active_nm, passive_nm, grip_nm)]
     q, v, active, _, _ = arrays
     if (
         q.ndim != 2
