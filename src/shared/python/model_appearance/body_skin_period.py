@@ -11,11 +11,12 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
-from scipy.spatial import Delaunay, cKDTree
+from scipy.spatial import cKDTree
 
 from src.shared.python.model_appearance.body_skin_dress import DressSettings, Layer
 from src.shared.python.model_appearance.body_skin_mesh import (
     Faces,
+    Loop,
     clip_mesh,
     open_loops,
     vertex_normals,
@@ -23,17 +24,18 @@ from src.shared.python.model_appearance.body_skin_mesh import (
 from src.shared.python.model_appearance.body_skin_placket import (
     bound_to_shirt,
     closed_slab,
+    front_neck_height,
     shirt_front,
 )
 from src.shared.python.model_appearance.body_skin_trim import (
     Array,
     Trim,
     check_sizes,
-    shirt_openings,
 )
 
 TIE, SOCKS = ("tie", "tie_knot"), ("socks", "sock_cuff")
 _STEP, _COLS, _ROWS, _KNOT_ROWS = 0.001, 7, 28, 8
+_SOCK_TUCK = 0.008  # metres a sock runs on under the trousers, over the hem
 
 
 @dataclass(frozen=True)
@@ -66,7 +68,11 @@ class TieSettings:
 
 @dataclass(frozen=True)
 class SockSettings:
-    """Knee-high sock tube and contrasting cuff band (metres, RGBA)."""
+    """Knee-high sock tube and contrasting cuff band (metres, RGBA).
+
+    ``start_fraction`` is the share of the leg between hem and sock end that is
+    left between the trouser hem and the top of the cuff.
+    """
 
     sock_rgba: tuple[float, ...]
     cuff_rgba: tuple[float, ...]
@@ -91,14 +97,26 @@ class SockSettings:
 
 def _tie_heights(shirt: Layer, distances: Array) -> Array:
     """Z heights at arc-length ``distances`` down the shirt front centreline."""
-    neck = shirt.vertices[shirt_openings(shirt.vertices, shirt.faces)["neck"]]
     below = np.arange(0.0, float(distances[-1]) + _STEP, _STEP)
-    heights = neck[neck[:, 0].argmax(), 2] - below - 1e-6
-    depth = shirt_front(
-        shirt, np.column_stack([np.zeros_like(heights), heights]), "tie"
-    )
+    heights = front_neck_height(shirt) - below - 1e-6
+    line = np.column_stack([np.zeros_like(heights), heights])
+    depth = shirt_front(shirt, line, "tie")
     along = np.cumsum(np.hypot(np.diff(depth, prepend=depth[0]), _STEP))
     return np.asarray(np.interp(distances, along - _STEP, heights))
+
+
+def _grid_faces(rows: int) -> Faces:
+    """Faces of ``rows`` downward rows of ``_COLS`` points, turned forward.
+
+    The rows differ in width, so a Delaunay mesh of the points would bridge the
+    notches of the outline; the grid's own cells keep it.
+    """
+    at = np.arange(rows * _COLS, dtype=np.int64).reshape(rows, _COLS)
+    a, b, c, d = (
+        corner.ravel()
+        for corner in (at[:-1, :-1], at[:-1, 1:], at[1:, :-1], at[1:, 1:])
+    )
+    return np.vstack([np.column_stack([a, c, b]), np.column_stack([b, c, d])])
 
 
 def _tie_panel(
@@ -107,90 +125,112 @@ def _tie_panel(
     across = (widths[:, None] * np.linspace(-0.5, 0.5, _COLS)[None, :]).ravel()
     flat = np.column_stack([across, np.repeat(rows_z, _COLS)])
     foot = np.column_stack([shirt_front(shirt, flat, "tie"), flat])
-    faces: Faces = Delaunay(flat).simplices.astype(np.int64)
+    faces = _grid_faces(len(rows_z))
     normal = vertex_normals(foot, faces)
-    if float(normal[:, 0].mean()) < 0.0:
-        faces, normal = faces[:, ::-1], -normal
     slab = closed_slab(foot + gap * normal, faces, normal, thick)
     return Trim(*bound_to_shirt(shirt, slab, np.vstack([foot, foot])))
 
 
+def tie_widths(settings: TieSettings) -> dict[str, Array]:
+    """Width of each row of the ``TIE`` pieces, top down, by name.
+
+    The blade widens from under the knot over 86 % of its length and then runs
+    to its tip; the knot narrows downwards to half its width.
+    """
+    t = np.linspace(0.0, 1.0, _ROWS, dtype=np.float64)
+    width, neck = settings.width_m, 0.42 * settings.knot_width_m
+    blade = np.where(
+        t <= 0.86,
+        neck + (width - neck) * (t / 0.86),
+        width * (1.0 - 0.94 * (t - 0.86) / 0.14),
+    )
+    down = np.linspace(0.0, 1.0, _KNOT_ROWS, dtype=np.float64)
+    return {"tie": blade, "tie_knot": settings.knot_width_m * (1.0 - 0.5 * down)}
+
+
 def shirt_tie(shirt: Layer, settings: TieSettings) -> dict[str, Trim]:
     """Return ``tie`` and ``tie_knot`` trims bound to ``shirt`` front sternum."""
-    s, h, kw = settings.start_m, settings.knot_height_m, settings.knot_width_m
+    s, h, widths = settings.start_m, settings.knot_height_m, tie_widths(settings)
     knot_d = np.linspace(s, s + h, _KNOT_ROWS, dtype=np.float64)
     blade_d = np.linspace(s + 0.85 * h, s + settings.length_m, _ROWS, dtype=np.float64)
-    knot_w = kw * (1.0 - 0.5 * np.linspace(0.0, 1.0, _KNOT_ROWS, dtype=np.float64))
-    t, w = np.linspace(0.0, 1.0, _ROWS, dtype=np.float64), settings.width_m
-    blade_w = np.where(
-        t <= 0.86,
-        0.42 * kw + (w - 0.42 * kw) * (t / 0.86),
-        w * (1.0 - 0.94 * (t - 0.86) / 0.14),
-    )
     g, th = settings.gap_m, settings.thickness_m
     return {
-        "tie": _tie_panel(shirt, _tie_heights(shirt, blade_d), blade_w, g, th),
+        "tie": _tie_panel(shirt, _tie_heights(shirt, blade_d), widths["tie"], g, th),
         "tie_knot": _tie_panel(
-            shirt, _tie_heights(shirt, knot_d), knot_w, g + 0.6 * th, 1.35 * th
+            shirt,
+            _tie_heights(shirt, knot_d),
+            widths["tie_knot"],
+            g + 0.6 * th,
+            1.35 * th,
         ),
     }
 
 
+def _over_hem(trousers: Layer, hem: Loop, points: Array) -> Array:
+    """Height of ``points`` over the plane of a trouser leg's ``hem``, along it."""
+    rim = trousers.vertices[hem.vertices]
+    centre = rim.mean(axis=0)
+    up = np.linalg.svd(rim - centre, full_matrices=False)[2][-1]
+    return np.asarray((points - centre) @ (up if up[2] > 0.0 else -up))
+
+
 def _sock_band(
-    packed: Array, faces: Faces, top: float, bot: float, gap: float, thick: float
+    leg: tuple[Array, Faces], span: tuple[float, float], lift: float, thick: float
 ) -> tuple[Layer, Array]:
-    pts, tri = clip_mesh(packed, faces, top - packed[:, 2])
-    pts, tri = clip_mesh(pts, tri, pts[:, 2] - bot)
-    if len(tri) == 0:
+    """The part of ``leg`` within ``span``, ``lift`` off the skin, and its feet.
+
+    The columns of ``leg``'s points are position, height over the hem, weights.
+    """
+    points, faces = leg
+    low, high = span
+    points, faces = clip_mesh(points, faces, high - points[:, 3])
+    if np.isfinite(low):
+        points, faces = clip_mesh(points, faces, points[:, 3] - low)
+    if len(faces) == 0:
         raise ValueError("sock band clipped empty on the bare leg mesh")
-    sheet, weights = pts[:, :3], pts[:, 3:]
-    normal = vertex_normals(sheet, tri)
-    solid = closed_slab(sheet + gap * normal, tri, normal, thick)
+    sheet, weights = points[:, :3], points[:, 4:]
+    normal = vertex_normals(sheet, faces)
+    solid = closed_slab(sheet + lift * normal, faces, normal, thick)
     return (
         Layer(solid.vertices, np.vstack([weights, weights]), solid.faces),
         np.vstack([sheet, sheet]),
     )
 
 
-def leg_socks(
-    skin: Layer,
-    trousers: Layer,
-    settings: SockSettings,
-    *,
-    ankle_z_m: float | None = None,
-) -> dict[str, Trim]:
-    """Return ``socks`` and ``sock_cuff`` trims below ``trousers`` knicker hems."""
+def leg_socks(body: Layer, trousers: Layer, settings: SockSettings) -> dict[str, Trim]:
+    """Return ``socks`` and ``sock_cuff`` trims below ``trousers`` knicker hems.
+
+    ``body`` is the undressed body with level leg ends (``body_skin_dress.
+    bare_body``). Postconditions: a sock runs from ``_SOCK_TUCK`` over the hem,
+    under the trousers' cloth, to the level end of the leg inside the shoe; the
+    whole cuff is below the hem. Raises ``ValueError`` for trousers without two
+    leg hems or a leg that is too short for the cuff.
+    """
     loops = sorted(
         open_loops(trousers.vertices, trousers.faces),
         key=lambda lp: float(trousers.vertices[lp.vertices, 2].mean()),
     )
     if len(loops) != 3:
         raise ValueError("trousers must have a waist opening and two leg hems")
-    tree = cKDTree(skin.vertices)
-    packed = np.column_stack([skin.vertices, skin.weights])
+    lift, thick = settings.gap_m, settings.thickness_m
     parts: dict[str, list[tuple[Layer, Array]]] = {"socks": [], "sock_cuff": []}
-    for loop in loops[:2]:
-        v = trousers.vertices[loop.vertices]
-        cy, hem_z = float(v[:, 1].mean()), float(v[:, 2].mean())
-        sign = 1.0 if cy >= 0.0 else -1.0
-        keep = (
-            (sign * skin.vertices[:, 1] > 0.0)
-            & (skin.vertices[:, 2] <= hem_z + 0.06)
-            & (np.abs(skin.vertices[:, 1] - cy) < 0.16)
-        )
-        tri = skin.faces[keep[skin.faces].all(axis=1)]
-        if len(tri) == 0:
-            raise ValueError("no exposed bare leg below the trousers hem for socks")
-        lz = skin.vertices[np.unique(tri), 2]
-        top_max = float(lz.max())
-        ankle = (
-            float(lz.min()) if ankle_z_m is None else max(float(lz.min()), ankle_z_m)
-        )
-        top = top_max - settings.start_fraction * (top_max - ankle)
-        g, th = settings.gap_m, settings.thickness_m
-        bot = max(ankle, top - settings.cuff_height_m)
-        parts["socks"].append(_sock_band(packed, tri, top, ankle, g, th))
-        parts["sock_cuff"].append(_sock_band(packed, tri, top, bot, g + th, th))
+    for hem in loops[:2]:
+        side = float(np.sign(trousers.vertices[hem.vertices, 1].mean()))
+        over = _over_hem(trousers, hem, body.vertices)
+        mine = side * body.vertices[:, 1] > 0.0
+        faces = body.faces[mine[body.faces].all(axis=1)]
+        faces = faces[(over[faces] < _SOCK_TUCK).any(axis=1)]
+        if len(faces) == 0:
+            raise ValueError("no bare leg below the trousers hem for socks")
+        leg = np.column_stack([body.vertices, over, body.weights]), faces
+        length = -float(over[np.unique(faces)].min())
+        top = -settings.start_fraction * length
+        low = top - settings.cuff_height_m
+        if low <= -length:
+            raise ValueError("the sock cuff is longer than the leg below the hem")
+        parts["socks"].append(_sock_band(leg, (-np.inf, _SOCK_TUCK), lift, thick))
+        parts["sock_cuff"].append(_sock_band(leg, (low, top), lift + thick, thick))
+    tree = cKDTree(body.vertices)
     out: dict[str, Trim] = {}
     for name, ((l0, p0), (l1, p1)) in parts.items():
         merged = Layer(
@@ -226,9 +266,12 @@ def attach_period_trims(
     layers: Mapping[str, Layer],
     materials: Mapping[str, str],
     cloth_fn: Callable[..., str],
-    full_skin: Layer | None = None,
+    body: Layer,
 ) -> dict[str, tuple[Trim, str]]:
-    """Attach a tie and knee-high socks as plain skins."""
+    """Attach a tie and knee-high socks as plain skins.
+
+    ``body`` is the undressed body the socks are cut from (:func:`leg_socks`).
+    """
     from src.shared.python.model_appearance import body_skin_attire as attire
 
     worn, loaded = (
@@ -243,9 +286,8 @@ def attach_period_trims(
             for n, r in shirt_tie(layers["shirt"], ts).items()
         }
     if (ss := loaded.worn_socks(worn)) is not None:
-        src = full_skin if full_skin is not None else layers["skin"]
         out |= {
             n: (r, cloth_fn(root, trouser_mat, n, ss.rgba(n)))
-            for n, r in leg_socks(src, layers["trousers"], ss).items()
+            for n, r in leg_socks(body, layers["trousers"], ss).items()
         }
     return out

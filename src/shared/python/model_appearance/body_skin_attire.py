@@ -9,7 +9,9 @@ document sets that garment's colour itself. An attire may also carry the
 sizes and colours of a collar and sleeve cuffs (``trim``) and of a belt with a
 buckle (``belt``), both built by ``body_skin_trim``, of a buttoned placket
 (``placket``, ``body_skin_placket``) and of a chest crest (``crest``,
-``body_skin_crest``); no attire has none.
+``body_skin_crest``); no attire has none. A period attire may add a tie and
+knee-high socks (``tie``, ``socks``, ``body_skin_period``) and its own sleeve
+and trouser lengths; a missing key is the same as ``null`` for these.
 Appearance only: no mass, no inertia, no contact. Headless.
 """
 

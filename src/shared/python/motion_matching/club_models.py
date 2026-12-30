@@ -195,7 +195,10 @@ TIGER_2000_975D_PROVENANCE: dict[str, Any] = {
         },
     ],
 }
-#: Era-authentic drivers (#16432); outside ``CLUBS`` so canonical specs stay untouched.
+#: Period-style drivers (#16432); outside ``CLUBS`` so canonical specs stay untouched.
+#: Their lengths, masses, sizes and gyration radii are design values chosen for the
+#: look of each era. No club was measured and no source is recorded, so they are not
+#: evidence for a historical club; ``TIGER_2000_975D_PROVENANCE`` is.
 HICKORY_PERSIMMON_1920S = replace(
     DRIVER,
     length_m=43.0 * INCH_TO_M,
