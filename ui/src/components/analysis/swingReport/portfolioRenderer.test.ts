@@ -28,7 +28,7 @@ describe('portfolio hub', () => {
   it('links every swing and keeps the address of its host', () => {
     mount();
     const links = screen.getAllByRole('link').map((a) => a.getAttribute('href'));
-    expect(links).toEqual(['#swing/swing-1', '#swing/swing-2']);
+    expect(links).toEqual(['#swing/swing-1', '#swing/swing-2', '#compare/1', '#compare/2']);
     open(/^Before/);
     expect(window.location.hash).toBe('');
     open(/Portfolio/);
@@ -105,6 +105,31 @@ describe('swing page', () => {
     open(/^After/);
     tab('Shaft');
     expect(screen.getAllByText('Not available: No flexible-shaft fit was supplied')).toHaveLength(2);
+  });
+});
+
+describe('impact-aligned comparison', () => {
+  it('opens an event table and scrubs the two elapsed clocks together', () => {
+    mount();
+    open(/After minus Before/);
+    expect(screen.getByRole('table', { name: 'Event Timing (ms)' })).toHaveTextContent('Impact');
+    const slider = screen.getByRole('slider');
+    expect(slider).toHaveValue('11');
+    fireEvent.input(slider, { target: { value: '10' } });
+    expect(root.querySelector('output')).toHaveTextContent('-100 ms');
+    fireEvent.click(button('Impact'));
+    expect(slider).toHaveValue('11');
+    expect(root.querySelector('output')).toHaveTextContent('Within Uncertainty');
+    open(/Portfolio/);
+    expect(screen.queryByRole('slider')).toBeNull();
+  });
+
+  it('renders event-only reference data without inventing curves', () => {
+    window.location.hash = '#compare/2';
+    mount(page, true);
+    expect(screen.queryByRole('slider')).toBeNull();
+    expect(screen.getByText(/^Event values only/i)).toBeVisible();
+    expect(screen.getByRole('table', { name: 'Metric Differences' })).toBeVisible();
   });
 });
 
