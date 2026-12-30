@@ -50,12 +50,7 @@ def convert(
             return sinks.inspect_conversion(payload, dst, source_path=src)
         return sinks.write_any(payload, dst, source_path=src, allow_lossy=allow_lossy)
     except (ValueError, TypeError) as exc:
-        reason = str(exc)
-        if isinstance(exc, sinks.LossyConversionError) and "allow_lossy=True" in reason:
-            reason += ". Review the losses and pass --allow-lossy to accept them"
-        elif "requires complete segment rotations" in reason:
-            reason += ". Supply tagged pose triads or reconstruct with a cluster template first"
-        raise ConversionBlocked(reason) from exc
+        raise ConversionBlocked(str(exc)) from exc
 
 
 def _report(src: Path, dst: Path, dry_run: bool, allow_lossy: bool) -> dict[str, Any]:
@@ -92,7 +87,11 @@ def convert_batch(
     Folder mode keeps the input extension so equal stems cannot collide.
     """
     if to is not None:
-        if not source.is_dir() or source.resolve() == destination.resolve():
+        if (
+            not source.is_dir()
+            or (destination.exists() and not destination.is_dir())
+            or source.resolve() == destination.resolve()
+        ):
             raise ValueError("--to needs an input folder and a separate output folder")
         suffix = sinks.get_sink(to).file_extensions[0]
         pairs = [

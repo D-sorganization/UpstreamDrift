@@ -134,9 +134,13 @@ class MocapSinkAdapter(ABC):
         if value is None:
             project = getattr(payload, f"to_{channel}", None)
             if not callable(project):
-                raise self.unsupported_error(f"{self.format_name} requires {channel}")
+                raise self.unsupported_error(
+                    f"{self.format_name} requires {channel}. Supply a capture with this channel or select another output format."
+                )
             if not allow_lossy:
-                raise LossyConversionError("Projection requires allow_lossy=True")
+                raise LossyConversionError(
+                    "Projection requires allow_lossy=True (--allow-lossy)"
+                )
             value = project()
             dropped.append(f"projected_to_{channel.removesuffix('_trajectory')}s")
         try:
@@ -167,7 +171,7 @@ class MocapSinkAdapter(ABC):
             self.joint_losses(payload, value, dropped)
         if dropped and not allow_lossy:
             raise LossyConversionError(
-                f"{self.format_name} drops {dropped}; pass allow_lossy=True"
+                f"{self.format_name} drops {dropped}; pass allow_lossy=True (--allow-lossy)"
             )
         return value, dropped
 

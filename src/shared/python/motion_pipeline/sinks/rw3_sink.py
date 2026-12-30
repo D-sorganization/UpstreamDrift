@@ -17,7 +17,9 @@ def _stream(channel: MarkerTrajectory) -> RW3Trajectory:
     data = channel.model_dump()
     names = set(channel.marker_names)
     if not names or not channel.rotations:
-        raise ValueError("RW3 requires complete segment rotations")
+        raise ValueError(
+            "RW3 requires complete segment rotations. Supply tagged pose triads or reconstruct with a cluster template first."
+        )
     rate = getattr(channel, "rate_hz", channel.metadata.get("fps"))
     if rate is None and channel.num_frames > 1:
         rate = _infer_fps(channel)
