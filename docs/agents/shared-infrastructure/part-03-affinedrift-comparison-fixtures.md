@@ -146,3 +146,9 @@ right-handed `CoordinateFrameSpec` resolution, anatomical `up_axis` /
 verified SO(3) conversion to canonical `+Z` up and Three.js `+Y` up, truthful
 C3D `X_SCREEN`/`Y_SCREEN`/`UNITS` export metadata, and SwingLab
 `ViewerFrameState` gating.
+
+## Pelvis and Chest Motion
+
+Use `src.shared.python.biomechanics.compute_center_kinematics` for signed
+sway, thrust, lift, sway gap and projected endpoints in either stance.
+See the [calculation reference](../../motion_pipeline/center_kinematics.md).
