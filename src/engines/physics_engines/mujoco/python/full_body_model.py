@@ -206,6 +206,12 @@ class NativeMujocoFullBodyModel:
         tau[self._neck_limit_dofs] = push - NECK_LIMIT_DAMPING * v * outward
         return tau
 
+    def neck_limit_torque(self) -> np.ndarray:
+        """Neck ROM torque at the current state (MuJoCo DOF order, N*m)."""
+        torque: np.ndarray = self._neck_limit_torque().astype(np.float64, copy=True)
+        torque.flags.writeable = False
+        return torque
+
     def _build_model(self, xml: str) -> tuple[Any, Any]:
         """Compile ``xml`` into the ``(model, data)`` pair the adapter drives.
 
