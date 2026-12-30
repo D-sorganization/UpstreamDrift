@@ -45,6 +45,8 @@ import { createHash, webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { loadKinematics } from './src/motion_capture/swinglab_viewer/kinematics.mjs';
+import { MODULES } from './src/motion_capture/swinglab_viewer/build.mjs';
+assert.ok(MODULES.includes('kinematics.mjs'));
 globalThis.THREE = createRequire(import.meta.url)('./src/apps/putting_studio/vendor/three.min.js');
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 const { raw, hash, poses } = JSON.parse(readFileSync(0, 'utf8'));
@@ -119,3 +121,19 @@ def _compare(values: list[float], xyz: np.ndarray, rotation: np.ndarray) -> None
     np.testing.assert_allclose(
         world[:3, :3], rotation.reshape(3, 3), atol=1e-10, rtol=0
     )
+
+
+def test_export_prints_external_pin_and_preserves_existing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from src.engines.physics_engines.mujoco.python.swinglab_manifest import main
+
+    path = tmp_path / "driver.json"
+    monkeypatch.setattr("sys.argv", ["swinglab_manifest", str(path)])
+    main()
+    raw = path.read_bytes()
+    assert capsys.readouterr().out.strip() == hashlib.sha256(raw).hexdigest()
+    path.write_bytes(b"preserve")
+    with pytest.raises(FileExistsError):
+        main()
+    assert path.read_bytes() == b"preserve"
