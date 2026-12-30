@@ -93,6 +93,11 @@ class TRCAdapter(MocapSourceAdapter):
         marker_tokens = lines[3].split("\t")
         # Strip leading "Frame#" and "Time" cells, then drop empty cells
         marker_names = [t.strip() for t in marker_tokens[2:] if t.strip()]
+        seen: set[str] = set()
+        for name in marker_names:
+            if name in seen:
+                raise AdapterContractError(f"Duplicate TRC marker column: {name!r}")
+            seen.add(name)
         return header, marker_names
 
     def _resolve_header_fps(
@@ -162,12 +167,8 @@ class TRCAdapter(MocapSourceAdapter):
         if _HAS_RUST:
             try:
                 return self._load_via_rust(p, calibration)
-            except AdapterContractError:
-                pass
-            except Exception:  # noqa: BLE001 - fall back to Python parser on any Rust failure  # pragma: no cover - Rust parser disagreement
-                # Fall back to the canonical Python parser if anything goes
-                # wrong; the contract is byte-identical output, not "Rust wins".
-                pass
+            except Exception:  # noqa: BLE001 - Python is authoritative on any native failure
+                logger.debug("Retrying TRC with the Python reader", exc_info=True)
         lines = p.read_text(encoding="utf-8").splitlines()
         header, marker_names = self._parse_header(lines)
         units_str = str(header.get("Units", "mm")).strip().lower()
@@ -257,9 +258,12 @@ class TRCAdapter(MocapSourceAdapter):
             allow_default=False,
         )
 
-        # Re-read just the data lines to recover the per-row time + frame
-        # index columns from the file (the Rust API does not surface them).
+        # Check column identity before building keyed frames and recover the
+        # per-row time and frame index omitted by the Rust API.
         lines = p.read_text(encoding="utf-8").splitlines()
+        _, declared = self._parse_header(lines)
+        if labels != declared:
+            raise AdapterContractError("Native TRC labels disagree with the header")
         data_lines = [ln for ln in lines[5:] if ln.strip()]
 
         marker_ctor = Marker.model_construct

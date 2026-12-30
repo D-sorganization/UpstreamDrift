@@ -81,7 +81,8 @@ names. This format requires at least one recognized augmented site in the
 file, regardless of its name or folder. Automatic TRC loading also recognizes
 the canonical `LHJC_study` and `RHJC_study` pair. An explicit schema takes
 precedence. A complete Plug-in-Gait pelvis takes priority if an untagged file
-contains both sets.
+contains both sets. Both automatic and explicit loading reject repeated TRC
+column names so a later point cannot overwrite an earlier observation.
 
 The reader converts positions to metres in the capture frame. The reference
 pelvis is the mean of the two hip centres. The thorax pivots at that same
