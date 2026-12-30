@@ -182,7 +182,7 @@ def build_forearm_wrist_frame(
         raise DegenerateForearmError("Forearm shorter than 1 mm")
     y = delta / length
     t = _array(epicondylar_axis, 3)
-    scale = max(abs(t))
+    scale = float(np.max(np.abs(t)))
     if not scale:
         raise InvalidAxisError("Missing epicondylar direction")
     t /= scale
