@@ -100,6 +100,10 @@ def test_cvss_v3_base_score_rejects_an_unsupported_version() -> None:
     [
         (HIGH_RECORD, "high"),
         (
+            {"severity": [{"type": "CVSS_V3.1", "score": f"CVSS:3.1/{HIGH_VECTOR}"}]},
+            "high",
+        ),
+        (
             {"severity": [{"type": "CVSS_V3", "score": f"CVSS:3.1/{MAKO_VECTOR}"}]},
             "medium",
         ),
@@ -355,6 +359,7 @@ def _run_step(tmp_path: Path, mode: str) -> tuple[int, str]:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _AdvisoryHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     host, port = server.server_address[:2]
+    assert isinstance(host, str)
     env = {
         **os.environ,
         # The sandbox bin/ shadows python3 and python; the host PATH stays in place so
