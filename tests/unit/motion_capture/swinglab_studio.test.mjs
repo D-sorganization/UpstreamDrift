@@ -89,3 +89,17 @@ test('a partial recording keeps a neutral torso, a stable head size and distinct
   assert.notEqual(part('RUprArm').material.color.getHex(), part('LUprArm').material.color.getHex());
   studio.dispose();
 });
+
+test('losing the pelvis leaves no shoulder orientation from the last rendered frame', () => {
+  const studio = createStudio(THREE, [
+    track('UprBody', [1, 0, 1], [1, 0, 1]), track('Pelvis', [0, 0, 0], null),
+  ], bounds, 0);
+  const shoulder = studio.object.getObjectByName('UprBody');
+  studio.show(1);
+  const direct = shoulder.quaternion.clone();
+  studio.show(0);
+  studio.show(1);
+  assert.equal(studio.object.getObjectByName('Pelvis-UprBody').visible, false);
+  assert.ok(shoulder.quaternion.equals(direct));
+  studio.dispose();
+});
