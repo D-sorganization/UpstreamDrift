@@ -1,6 +1,7 @@
 /** SwingLab viewer page. File text reaches the page only through textContent. */
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
+import { captureMetrics } from './metrics.mjs';
 import { createTraceView } from './trace_view.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -50,11 +51,37 @@ function createSkeleton(tracks) {
 /** The joint the rail speaks for at `frame`: the chosen one, else the one in the worst state. */
 const railTrackAt = (frame) => railTrack() ?? swing.tracks.reduce((worst, track) => (track.status[frame] > worst.status[frame] ? track : worst));
 
+const metricNames = {
+  tilt: 'Pelvic Tilt', obliquity: 'Pelvic Obliquity', xFactor: 'X-Factor',
+  leftArm: 'Left Arm', rightArm: 'Right Arm', bend: 'Shaft Bend', sequence: 'Peak Sequence',
+};
+function metricText(key, { tag, value, reason }) {
+  if (tag === 'UNOBSERVABLE') return reason;
+  if (key === 'sequence') return value.map(p => p.item + ' ' + p.timeMs.toFixed(1) + ' ms').join(' · ');
+  if (key === 'bend') return value.toFixed(1) + ' mm';
+  return [value].flat().map(angle => angle.toFixed(1) + '°').join(' / ');
+}
+
+const metricCells = Object.entries(metricNames).map(([key, name]) => {
+  const cell = document.createElement('div'), label = document.createElement('strong');
+  const tag = document.createElement('small'), result = document.createElement('span');
+  label.textContent = name;
+  cell.append(label, tag, result);
+  $('measurements').append(cell);
+  return values => {
+    const metric = values[key];
+    tag.textContent = tag.dataset.tag = metric.tag;
+    result.textContent = metricText(key, metric);
+  };
+});
+
 function show(frame) {
   swing.frame = frame;
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
+  const values = swing.metrics(frame);
+  for (const update of metricCells) update(values);
   swing.skeleton.show(frame);
   for (const view of swing.traces) view.show(trailStart(), frame);
   render();
@@ -107,7 +134,7 @@ function load(parsed, source) {
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.filter(({ item }) => item in TRACE_COLORS).map((track) => createTraceView(THREE, track, TRACE_COLORS[track.item]));
-  swing = { tracks, traces, skeleton: createSkeleton(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
+  swing = { metrics: captureMetrics(parsed), tracks, traces, skeleton: createSkeleton(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   frameCamera(tracks);
   const grid = new THREE.GridHelper(4, 16, 0x36505d, 0x22343e);
@@ -186,5 +213,6 @@ $('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; 
 document.ondragover = (e) => e.preventDefault();
 document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0]); };
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
+$('metrics').ontoggle = resize;
 window.onresize = resize;
 $('demo').click();

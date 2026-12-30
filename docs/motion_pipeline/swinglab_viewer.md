@@ -30,3 +30,52 @@ joint without a measurement is hidden, with every bone that needs it.
 
 The rail shows the worst joint unless one is selected. **Next gap** jumps to the next
 break and wraps to the first.
+
+## Biomechanics and Evidence
+
+Expand **Biomechanics and Evidence** and scrub the recording. The panel
+replaces unsupported values with a reason. It never fills a gap or uses
+the playback clock for timing.
+
+- **PRIOR_DRIVEN** angles assume a Z-up recording with +X toward the ball.
+  They assume each sensor points forward along local X and left along
+  local Y. These are estimates, since RW3 does not certify anatomical calibration.
+- **CONSTRAINED** quantities use observed geometry or rotation increments.
+  Sensor noise and sampling rate still affect them.
+- **UNOBSERVABLE** means the numeric value is absent. Duplicate channel
+  names suppress the entire panel.
+
+### Angle Conventions
+
+Each angle needs finite positions and two unit sensor axes orthogonal
+within 0.001. Normalize X and form the proximal axis from the normalized
+cross product of X and Y. The anterior, proximal and right axes follow
+the [capture conventions](../motion_capture/swing_capture_conventions.md).
+For the pelvic ZXY decomposition, tilt is positive anterior and obliquity
+positive right side down. X-Factor is the signed horizontal turn from
+pelvis to thorax about world +Z, without address subtraction.
+
+Arm angles follow the ISB thoracohumeral YXY profile in
+`biomechanics/joint_conventions.py`. Decompose the arm in the thorax
+frame on the negative middle branch. Report plane, positive elevation
+and internal rotation in degrees. Reverse plane and rotation on the left.
+Suppress the triple when the plane is indeterminate. Singular tilt and
+vertical lateral axes also suppress the affected readout.
+
+### Shaft and Sequence
+
+Shaft bend is the perpendicular distance in mm from `ShaftMid` to the
+chord from `ShaftGrip` to `ShaftTip`. The projection must lie strictly
+inside that chord. A single Club sensor cannot establish curvature.
+
+For pelvis, upper body, both upper arms and club, compute the rotation
+angle between adjacent frames from the trace of the relative rotation.
+At a fixed sample rate its maximum also maximizes angular speed. Sort
+the interval midpoints in ms from the first frame. Equal times indicate
+simultaneous peaks. This covers the entire recording, including follow-through.
+A missing track, inconsistent sample count, missing clock, half turn or
+nonunique maximum within 1e-7 radians suppresses the sequence.
+
+Run `node --test tests/unit/motion_capture/swinglab_metrics.test.mjs` for
+analytic rotations, known offsets, tied peaks and missing evidence.
+These synthetic checks do not validate a physical mounting.
