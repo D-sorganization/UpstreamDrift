@@ -41,6 +41,24 @@ joint without a measurement is hidden, with every bone that needs it.
 The rail shows the worst joint unless one is selected. **Next gap** jumps to the next
 break and wraps to the first.
 
+## Rigid Club Fit
+
+`rigid_fit.mjs` turns labelled club markers into one club pose per frame.
+
+- **Club frame:** origin at the grip marker, +Z to the hosel marker, +X to the marker
+  farthest off the shaft. Lengths are metres.
+- **Calibration:** the mean shape over at least 10 frames that contain every marker,
+  aligned by least squares. It is refused when the RMS spread or the change in
+  grip-to-hosel length exceeds 10 mm, or when the markers are collinear.
+- **Fit:** the Kabsch least-squares rotation, solved in Horn's quaternion form, on the
+  largest set of markers that agree within 10 mm. The set needs three markers, one of
+  them at least 10 mm off the line of the others, and most of the visible markers.
+- **Result:** the grip and hosel come from the calibrated shape, so their distance is
+  constant. A lost or displaced head marker is left out. It never shifts an average.
+- **Limitation:** a shaft bends. When the head leaves the rigid shape by more than the
+  tolerance, the frame has no pose (`NOT_RIGID`). The 10 mm values are engineering
+  defaults, checked on synthetic data only and not calibrated against a recorded club.
+
 ## Spine-Axis X-Factor and Axial Peaks
 
 Scrub to identify the zero-based Address, Top and Impact frames in that order.
