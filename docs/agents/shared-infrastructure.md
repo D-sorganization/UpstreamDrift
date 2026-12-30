@@ -73,4 +73,5 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Grip Load Reports
    - Swing Report Capture Manifest
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
+   - [Synthetic Club Builds](../research/club_build.md)
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)

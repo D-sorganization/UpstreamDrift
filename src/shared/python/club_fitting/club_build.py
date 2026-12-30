@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from itertools import pairwise
 from typing import Annotated, Literal, Self
 
 import numpy as np
@@ -64,9 +65,7 @@ class ShaftSpec(ComponentSpec):
     @model_validator(mode="after")
     def check_profile(self) -> Self:
         distances = self.distances_m
-        if distances[0] != 0 or any(
-            b <= a for a, b in zip(distances, distances[1:], strict=False)
-        ):
+        if distances[0] != 0 or any(b <= a for a, b in pairwise(distances)):
             raise ValueError("Shaft stations must increase strictly from zero")
         if self.torque.clamp_span_m > distances[-1]:
             raise ValueError("Torque test span exceeds raw shaft length")
@@ -79,7 +78,11 @@ class ShaftSpec(ComponentSpec):
     def at(self, s_m: float) -> Station:
         """Interpolate the three profiles without extrapolating beyond the blank."""
         distances = self.distances_m
-        if isinstance(s_m, bool) or not 0 <= s_m <= distances[-1]:
+        if (
+            isinstance(s_m, bool)
+            or not isinstance(s_m, (int, float))
+            or not 0 <= s_m <= distances[-1]
+        ):
             raise ValueError("Station outside the raw shaft")
 
         def sample(values: list[float]) -> float:
