@@ -156,3 +156,8 @@ within the authorized partition. MultiSenseGolf requires a separate native
 explicit null. Missing IK or FD states also use null. Body showcase eligibility
 requires body IK and C3D round-trip passes. Verify bytes, rights and each
 requested output independently before use.
+
+## Showcase Package Regeneration
+
+`fleet_render.showcase_regenerator` stages nine presets through an injected runner,
+verifies SHA-256 digests, and replaces a dedicated single-writer package directory.
