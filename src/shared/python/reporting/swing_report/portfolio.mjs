@@ -322,7 +322,7 @@ function differences(result, events) {
           m[s + '_provenance'] && note(words(m[s + '_provenance'])),
         ]),
         el(tag, { title: m.reason || words(m.status) }, quantity(events ? m.delta_ms : m.delta, units)),
-        bounds ? range(bounds, units) + ' ' + unitText(units) : '—',
+        range(bounds, units, true),
         m.reason || words(m.status),
       ]);
     }),
