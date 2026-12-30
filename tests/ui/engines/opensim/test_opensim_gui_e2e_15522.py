@@ -4,7 +4,9 @@ Real mouse events go through the real ``OpenSimGolfGUI`` window, buttons,
 matplotlib canvas and status labels. Only the two process-external seams are
 replaced: the OpenSim runtime probe (the library is not installable in CI) and
 the blocking modal boundaries (``QFileDialog`` / ``QMessageBox``), which are
-recorded rather than shown. The model injected for the run path is a
+recorded rather than shown. The Help mouse test opens the real modal guide
+asynchronously. The keyboard test exercises its blocking event loop.
+The model injected for the run path is a
 ``GolfSwingModel`` stand-in returning the real ``SimulationResult`` dataclass.
 """
 
@@ -188,31 +190,24 @@ def test_run_click_surfaces_solver_failure_and_recovers(
 
 
 def test_help_click_opens_modal_guide_and_close_click_dismisses_it(
-    window: Any, qapp: QApplication
+    window: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seen: dict[str, Any] = {}
-
-    def _drive_dialog() -> None:
-        dialog = QApplication.activeModalWidget()
-        assert isinstance(dialog, QDialog)
-        seen["title"] = dialog.windowTitle()
-        seen["text"] = dialog.findChild(QTextEdit).toPlainText()
-        close = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Close")
-        # ``dialog.exec()`` runs inside the outer QTest mouse release, so a
-        # second synthetic ``QTest.mouseClick`` here re-enters Qt's mouse
-        # delivery and intermittently segfaulted the xdist worker on Linux
-        # CI (PR #16155). ``click()`` drives the real Close button's
-        # pressed/released/clicked -> ``accept`` path without nesting events.
-        close.click()
-
-    QTimer.singleShot(0, _drive_dialog)
+    # A timer inside exec() drove Close while QTest was still delivering
+    # Help, crashing a Linux worker (#18053). open() keeps the real modal
+    # dialog and signal connections without nesting the input events.
+    monkeypatch.setattr(QDialog, "exec", lambda dialog: dialog.open())
     _click(window.btn_help)
     # Help must finish delivering its mouse release before we drive Close.
     dialog = QApplication.activeModalWidget()
     assert isinstance(dialog, QDialog), "guide dismissed during Help input"
     assert dialog.isVisible() and dialog.isModal()
-    assert seen["title"] == "OpenSim Golf - Getting Started Guide"
-    assert "OpenSim" in seen["text"]
+    assert dialog.windowTitle() == "OpenSim Golf - Getting Started Guide"
+    guide = dialog.findChild(QTextEdit)
+    assert guide is not None and "OpenSim" in guide.toPlainText()
+    close = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Close")
+    _click(close)
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert not dialog.isVisible()
     assert QApplication.activeModalWidget() is None
 
 
