@@ -28,19 +28,19 @@ def _load(left_y, right_y, couple, solver="min_cancellation"):
 
 
 def _manifest(**changes):
-    args = dict(
-        kind="frame",
-        frame_index=23,
-        grip_origin_m=(0.5, 0, 0),
-        release_axis=(0, 0, -2),
-        full=_load(4, -1, 3, "paired transducers"),
-        full_source="measured",
-        ztcf_without_gravity=_load(2, 0, 1),
-        zvcf=_load(2, 0, 2),
-        gravity=_load(0, -1, 0),
-        force_tolerance_n=1e-6,
-        moment_tolerance_nm=1e-8,
-    )
+    args = {
+        "kind": "frame",
+        "frame_index": 23,
+        "grip_origin_m": (0.5, 0, 0),
+        "release_axis": (0, 0, -2),
+        "full": _load(4, -1, 3, "paired transducers"),
+        "full_source": "measured",
+        "ztcf_without_gravity": _load(2, 0, 1),
+        "zvcf": _load(2, 0, 2),
+        "gravity": _load(0, -1, 0),
+        "force_tolerance_n": 1e-6,
+        "moment_tolerance_nm": 1e-8,
+    }
     return grip_wrench_manifest(**(args | changes))
 
 
@@ -141,3 +141,14 @@ def test_incomplete_or_incompatible_allocation_refused(override):
 def test_manifest_requires_identified_sample_and_axis(override):
     with pytest.raises(ValueError):
         _manifest(**override)
+
+
+def test_force_moment_survives_rounding_of_a_much_larger_free_couple():
+    record = _manifest(full=_load(4, -1, 1e18), zvcf=_load(2, 0, 1e18))
+    assert record["loads"]["full"]["force_moment_nm"] == (0, 0, 6.5)
+
+
+@pytest.mark.parametrize("missing", ["left", "right", "net"])
+def test_missing_measurement_is_a_contract_error(missing):
+    with pytest.raises(ValueError, match="requires"):
+        _manifest(full=replace(_load(4, -1, 3), **{missing: None}))
