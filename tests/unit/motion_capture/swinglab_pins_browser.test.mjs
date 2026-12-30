@@ -1,0 +1,82 @@
+/** Event pins and the ghost overlay in Chromium, apart so each suite fits its runner timeout (#17916). */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+import { buildSwingLabHtml } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
+import { contrasts } from './swinglab_contrast.mjs';
+
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-pins-'));
+const html = buildSwingLabHtml({ outputPath: 'viewer.html', baseDir: directory });
+test.after(() => fs.rmSync(directory, { recursive: true }));
+
+function playwright() {
+  try { return createRequire(import.meta.url)('playwright'); } catch { return null; }
+}
+
+test('edit Top on both native clocks, reset and clear the ghost on reload', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(4000);
+    await page.goto(pathToFileURL(html).href);
+    await page.locator('#toggle').click();
+    await page.locator('#events summary').click();
+    const rows = Array.from({ length: 101 }, (_, i) => i + '\t0\t1').join('\n');
+    const text = '[Units]\ncm\n[Sample Rate]\n100\n[Data]\nClub|X\tClub|Y\tClub|Z\n' + rows;
+    await page.locator('#ghostFile').setInputFiles({ name: '<img>.rw3', mimeType: 'text/plain', buffer: Buffer.from(text) });
+    await page.locator('#ghostPin').waitFor();
+    await page.locator('#primaryPin').fill('120');
+    await page.locator('#ghostPin').fill('40');
+    assert.equal(await page.locator('#frame').inputValue(), '120');
+    assert.equal(await page.locator('#time').textContent(), '0.5000 s');
+    assert.match(await page.locator('#ghostTime').textContent(), /40 · 0.4000 s/);
+    assert.match(await page.locator('#primaryLabel').textContent(), /Edited/);
+    const labels = ['#events summary', '#primaryLabel', '#ghostLabel', '#ghostTime'];
+    for (const mode of ['studio-light', 'parkland', 'studio-dark']) {
+      await page.locator('#backdrop').selectOption(mode);
+      assert.match(await page.locator('#ghostTime').textContent(), /40 · 0.4000 s/);
+      for (const [target, ratio] of await contrasts(page, labels)) {
+        assert.ok(ratio >= 4.5, `${mode} ${target} contrast ${ratio.toFixed(2)}:1`);
+      }
+    }
+    assert.equal(await page.locator('img').count(), 0);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+    const box = (id) => page.locator(id).boundingBox();
+    const [panel, scene, bar] = [await box('#events'), await box('#scene'), await box('#bar')];
+    assert.ok(panel.y + panel.height <= scene.y && scene.height >= 260, `pins must leave the swing visible (${scene.height})`);
+    assert.ok(scene.y + scene.height <= bar.y + 1, 'the playback bar must not cover the swing');
+    await page.locator('#delivery summary').click();
+    assert.equal(await page.locator('#events').getAttribute('open'), null, 'one side panel at a time');
+    await page.locator('#events summary').click();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForFunction(() => document.getElementById('stage').clientHeight === 800);
+    const wide = await box('#events');
+    assert.ok(wide.width * wide.height < 0.2 * 1280 * 800, 'the open panel leaves the desktop scene clear');
+    assert.ok(wide.x + wide.width < 1280 / 3 && wide.y + wide.height <= (await box('#tools')).y + 1, 'the panel keeps to its column');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('#frame').fill('120');
+    await page.locator('#ghostFile').setInputFiles({ name: 'bad.rw3', mimeType: 'text/plain', buffer: Buffer.from('bad') });
+    await page.waitForFunction(() => document.getElementById('error').textContent.startsWith('Cannot open ghost'));
+    assert.equal(await page.locator('#ghostPin').inputValue(), '40', 'failed replacement preserves edited ghost');
+    await page.locator('#resetPins').click();
+    assert.equal(await page.locator('#primaryPin').inputValue(), '80');
+    assert.equal(await page.locator('#ghostPin').inputValue(), '33');
+    await page.locator('#eventIndex').selectOption('0');
+    await page.locator('#primaryPin').fill('12');
+    await page.locator('#frame').fill('11');
+    assert.match(await page.locator('#ghostTime').textContent(), /outside/);
+    await page.locator('#clearGhost').click();
+    assert.equal(await page.locator('#error').textContent(), '', 'removed ghost leaves no stale warning');
+    assert.equal(await page.locator('#primaryPin').inputValue(), '12');
+    await page.locator('#ghostFile').setInputFiles({ name: 'second.rw3', mimeType: 'text/plain', buffer: Buffer.from(text) });
+    await page.locator('#ghostPin').waitFor();
+    await page.locator('#demo').click();
+    assert.equal(await page.locator('#ghostPin').isVisible(), false);
+    assert.equal(await page.locator('#ghostTime').textContent(), '');
+  } finally { await browser.close(); }
+});
