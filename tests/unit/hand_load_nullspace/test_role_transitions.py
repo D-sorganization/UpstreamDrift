@@ -39,12 +39,7 @@ def test_club_grip_frame_so3_invariant_and_rejections() -> None:
 @pytest.mark.parametrize("fs_hz", [96.0, 240.0, 1000.0])
 def test_detects_all_three_event_types_across_sample_rates(fs_hz: float) -> None:
     t: np.ndarray = np.arange(0.0, 0.30, 1.0 / fs_hz, dtype=np.float64)
-    n = t.size
-    frame = _canonical_frame()
-    m_ztcf: np.ndarray = np.zeros((n, 3), dtype=np.float64)
-    m_zvcf: np.ndarray = np.zeros((n, 3), dtype=np.float64)
-    omega: np.ndarray = np.zeros((n, 3), dtype=np.float64)
-    f_hand: np.ndarray = np.zeros((n, 3), dtype=np.float64)
+    m_ztcf, m_zvcf, omega, f_hand = np.zeros((4, t.size, 3))
 
     # (a) Dominance crossover near t=0.10 s: |M_ZTCF| drops from 20 to 2, |M_ZVCF| rises -2 to -20
     m_ztcf[:, 1] = np.where(t < 0.10, 20.0, 2.0)
@@ -57,7 +52,7 @@ def test_detects_all_three_event_types_across_sample_rates(fs_hz: float) -> None
 
     events = detect_role_transitions(
         timestamps_s=t,
-        frame=[frame] * n,
+        frame=[_canonical_frame()] * t.size,
         m_ztcf_nm=m_ztcf,
         m_zvcf_nm=m_zvcf,
         omega_club_rad_s=omega,
@@ -66,12 +61,7 @@ def test_detects_all_three_event_types_across_sample_rates(fs_hz: float) -> None
     )
     assert len(events) == 4
     by_kind = {e.kind: e for e in events}
-    assert set(by_kind) == {
-        TransitionKind.DOMINANCE_CROSSOVER,
-        TransitionKind.RELEASE_POWER_REVERSAL,
-        TransitionKind.AXIAL_FORCE_REVERSAL,
-        TransitionKind.TRANSVERSE_FORCE_REVERSAL,
-    }
+    assert set(by_kind) == set(TransitionKind)
     dom = by_kind[TransitionKind.DOMINANCE_CROSSOVER]
     assert dom.from_role == "ztcf_dominant" and dom.to_role == "zvcf_dominant"
     assert dom.m_ztcf_rel_nm == pytest.approx(2.0, abs=1e-9)
@@ -91,12 +81,7 @@ def test_detects_all_three_event_types_across_sample_rates(fs_hz: float) -> None
 
 def test_no_double_trigger_on_noisy_chatter_and_empty_returns_empty_tuple() -> None:
     t: np.ndarray = np.arange(0.0, 0.25, 0.001, dtype=np.float64)  # 1000 Hz
-    n = t.size
-    frame = _canonical_frame()
-    m_ztcf: np.ndarray = np.zeros((n, 3))
-    m_zvcf: np.ndarray = np.zeros((n, 3))
-    omega: np.ndarray = np.zeros((n, 3))
-    f_hand: np.ndarray = np.zeros((n, 3))
+    m_ztcf, m_zvcf, omega, f_hand = np.zeros((4, t.size, 3))
 
     # Steady state + 5 ms sub-dwell glitch (< 15 ms dwell) + near-zero noise
     m_ztcf[:, 1] = 10.0
@@ -107,7 +92,7 @@ def test_no_double_trigger_on_noisy_chatter_and_empty_returns_empty_tuple() -> N
 
     events = detect_role_transitions(
         timestamps_s=t,
-        frame=frame,
+        frame=_canonical_frame(),
         m_ztcf_nm=m_ztcf,
         m_zvcf_nm=m_zvcf,
         omega_club_rad_s=omega,
@@ -119,12 +104,7 @@ def test_no_double_trigger_on_noisy_chatter_and_empty_returns_empty_tuple() -> N
 
 def test_near_zero_moment_floor_suppresses_dominance_crossover() -> None:
     t: np.ndarray = np.arange(0.0, 0.25, 0.001, dtype=np.float64)
-    n = t.size
-    frame = _canonical_frame()
-    m_ztcf: np.ndarray = np.zeros((n, 3), dtype=np.float64)
-    m_zvcf: np.ndarray = np.zeros((n, 3), dtype=np.float64)
-    omega: np.ndarray = np.zeros((n, 3), dtype=np.float64)
-    f_hand: np.ndarray = np.zeros((n, 3), dtype=np.float64)
+    m_ztcf, m_zvcf, omega, f_hand = np.zeros((4, t.size, 3))
 
     # Sustained sign flip below moment_noise_floor_nm (0.50 N*m): must not trigger.
     m_ztcf[:, 1] = np.where(t < 0.10, 0.20, 0.02)
@@ -132,7 +112,7 @@ def test_near_zero_moment_floor_suppresses_dominance_crossover() -> None:
 
     events = detect_role_transitions(
         timestamps_s=t,
-        frame=frame,
+        frame=_canonical_frame(),
         m_ztcf_nm=m_ztcf,
         m_zvcf_nm=m_zvcf,
         omega_club_rad_s=omega,
@@ -145,9 +125,15 @@ def test_near_zero_moment_floor_suppresses_dominance_crossover() -> None:
 @pytest.mark.parametrize(
     ("kwargs", "expected_code"),
     [
-        ({"config": TransitionConfig(dwell_ms=0.0)}, "INVALID_CONFIG"),
-        ({"config": TransitionConfig(dwell_ms=-5.0)}, "INVALID_CONFIG"),
-        ({"config": TransitionConfig(dwell_ms=True)}, "INVALID_NUMERIC_TYPE"),  # type: ignore[arg-type]
+        ({"config": None}, "INVALID_CONFIG"),
+        ({"frame": iter(())}, "SHAPE_MISMATCH"),
+        ({"frame": 42}, "SHAPE_MISMATCH"),
+        ({"frame": "abcd"}, "SHAPE_MISMATCH"),
+        ({"timestamps_s": np.array([])}, "EMPTY_SERIES"),
+        ({"timestamps_s": np.array([0.0])}, "NON_MONOTONIC_TIMESTAMPS"),
+        ({"metadata": []}, "INVALID_METADATA"),
+        ({"metadata": {1: "x"}}, "INVALID_METADATA"),
+        ({"metadata": {"x": [np.inf]}}, "INVALID_METADATA"),
         (
             {"timestamps_s": np.array([0.0, 0.01, 0.01, 0.02])},
             "NON_MONOTONIC_TIMESTAMPS",
@@ -175,18 +161,13 @@ def test_edge_case_rejections(kwargs: dict[str, Any], expected_code: str) -> Non
 def test_cyclic_metadata_and_ast_zero_assert_hygiene() -> None:
     cyclic: dict[str, Any] = {}
     cyclic["self"] = cyclic
-    t: np.ndarray = np.array([0.0, 0.01, 0.02, 0.03], dtype=np.float64)
-    with pytest.raises(RoleTransitionError) as exc_info:
-        detect_role_transitions(
-            timestamps_s=t,
-            frame=_canonical_frame(),
-            m_ztcf_nm=np.ones((4, 3)),
-            m_zvcf_nm=np.zeros((4, 3)),
-            omega_club_rad_s=np.ones((4, 3)),
-            f_hand_n=np.ones((4, 3)),
-            metadata=cyclic,
-        )
-    assert exc_info.value.code == "CYCLIC_OR_DEEP_METADATA"
+    deep: dict[str, Any] = {}
+    for _ in range(rt_mod.MAX_DEPTH):
+        deep = {"child": deep}
+    for obj in (deep, cyclic):
+        with pytest.raises(RoleTransitionError, match="CYCLIC_OR_DEEP_METADATA"):
+            rt_mod._validate_metadata(obj)
+    rt_mod._validate_metadata(deep["child"])
 
     tree = ast.parse(inspect.getsource(rt_mod))
     assert not any(isinstance(n, ast.Assert) for n in ast.walk(tree))
@@ -196,3 +177,29 @@ def test_cyclic_metadata_and_ast_zero_assert_hygiene() -> None:
         and n.func.id == "print"
         for n in ast.walk(tree)
     )
+
+
+@pytest.mark.parametrize(
+    "value", [0, -5, True, np.bool_(True), np.nan, np.inf, 10**400]
+)
+def test_config_rejects_invalid_settings_at_construction(value: Any) -> None:
+    with pytest.raises(RoleTransitionError, match="INVALID_CONFIG"):
+        TransitionConfig(dwell_ms=value)
+    with pytest.raises(RoleTransitionError, match="INVALID_CONFIG"):
+        TransitionConfig(force_hysteresis_n=value)
+
+
+def test_numeric_array_avoids_object_conversion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = np.asarray
+
+    def checked(data: Any, dtype: Any = None) -> np.ndarray:
+        assert dtype is not object
+        return original(data, dtype=dtype)
+
+    data = np.eye(3)
+    monkeypatch.setattr(np, "asarray", checked)
+    frame = ClubGripFrame(*data)
+    data[0, 0] = 0
+    assert frame.e_shaft[0] == 1

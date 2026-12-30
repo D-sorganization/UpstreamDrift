@@ -22,14 +22,18 @@ def _require(ok: Any, code: str) -> None:
 
 def _array(values: Any) -> np.ndarray:
     try:
-        raw = np.asarray(values, dtype=object)
-        for x in raw.flat:
-            _require(
-                isinstance(x, (int, float, np.integer, np.floating))
-                and not isinstance(x, (bool, np.bool_)),
-                "INVALID_NUMERIC_TYPE",
-            )
-        result = raw.astype(np.float64)
+        if isinstance(values, np.ndarray) and values.dtype.kind != "O":
+            _require(values.dtype.kind in "iuf", "INVALID_NUMERIC_TYPE")
+            result = np.array(values, dtype=np.float64, copy=True)
+        else:
+            raw = np.asarray(values, dtype=object)
+            for x in raw.flat:
+                _require(
+                    isinstance(x, (int, float, np.integer, np.floating))
+                    and not isinstance(x, (bool, np.bool_)),
+                    "INVALID_NUMERIC_TYPE",
+                )
+            result = raw.astype(np.float64)
     except OverflowError as exc:
         raise RoleTransitionError("Overflow", code="NON_FINITE_VALUE") from exc
     _require(np.isfinite(result).all(), "NON_FINITE_VALUE")
@@ -69,6 +73,13 @@ class TransitionConfig:
     moment_noise_floor_nm: float = 0.50
     power_hysteresis_w: float = 5.0
     force_hysteresis_n: float = 5.0
+
+    def __post_init__(self) -> None:
+        try:
+            values = _array([getattr(self, k) for k in TransitionConfig.__slots__])
+        except (ValueError, TypeError) as exc:
+            raise RoleTransitionError("INVALID_CONFIG", code="INVALID_CONFIG") from exc
+        _require((values > 0).all() and self.dominance_hysteresis < 1, "INVALID_CONFIG")
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,14 +123,19 @@ MAX_DEPTH = 16
 
 
 def _validate_metadata(metadata: Mapping[str, Any] | None) -> None:
+    _require(metadata is None or isinstance(metadata, Mapping), "INVALID_METADATA")
     stack: list[tuple[Any, frozenset[int]]] = [(metadata, frozenset())]
     while stack:
         obj, parents = stack.pop()
-        _require(
-            len(parents) <= MAX_DEPTH and id(obj) not in parents,
-            "CYCLIC_OR_DEEP_METADATA",
-        )
+        if isinstance(obj, (float, np.floating)):
+            _require(np.isfinite(obj), "INVALID_METADATA")
+        if isinstance(obj, Mapping):
+            _require(all(isinstance(k, str) for k in obj), "INVALID_METADATA")
         if isinstance(obj, (Mapping, list, tuple)):
+            _require(
+                len(parents) < MAX_DEPTH and id(obj) not in parents,
+                "CYCLIC_OR_DEEP_METADATA",
+            )
             children = obj.values() if isinstance(obj, Mapping) else obj
             stack.extend((v, parents | {id(obj)}) for v in children)
 
@@ -130,6 +146,7 @@ def _validate_clock_and_frames(
     """Return the finite, strictly increasing clock and one grip frame per sample."""
     t = _array(timestamps_s)
     _require(t.ndim == 1, "SHAPE_MISMATCH")
+    _require(t.size > 0, "EMPTY_SERIES")
     dt = np.diff(t)
     _require(
         t.size >= 2 and (dt > 0).all() and np.isfinite(dt).all(),
@@ -137,7 +154,10 @@ def _validate_clock_and_frames(
     )
     frames = [frame] * len(t) if isinstance(frame, ClubGripFrame) else frame
     _require(
-        len(frames) == len(t) and all(isinstance(f, ClubGripFrame) for f in frames),
+        isinstance(frames, Sequence)
+        and not isinstance(frames, (str, bytes, bytearray))
+        and len(frames) == len(t)
+        and all(isinstance(f, ClubGripFrame) for f in frames),
         "SHAPE_MISMATCH",
     )
     return t, frames
@@ -211,27 +231,11 @@ def detect_role_transitions(
     transitions that hold across hysteresis thresholds for at least
     ``config.dwell_ms``.
 
-    Args:
-        timestamps_s: Strictly increasing 1-D finite sample timestamps in seconds.
-        frame: Single ``ClubGripFrame`` or per-sample sequence matching ``timestamps_s``.
-        m_ztcf_nm: ``(N, 3)`` ZTCF moment vectors in N*m.
-        m_zvcf_nm: ``(N, 3)`` ZVCF moment vectors in N*m.
-        omega_club_rad_s: ``(N, 3)`` club angular velocity vectors in rad/s.
-        f_hand_n: ``(N, 3)`` hand force vectors in N.
-        config: Physical dwell, hysteresis, and moment noise-floor settings.
-        metadata: Optional acyclic caller metadata validated to ``MAX_DEPTH``.
-
-    Returns:
-        Confirmed ``RoleTransitionEvent`` entries sorted by ``(frame_index, kind)``.
-
-    Raises:
-        RoleTransitionError: On invalid config, non-monotonic or non-finite inputs,
-            invalid numeric types (including ``bool``), shape mismatches, or
-            cyclic/deep metadata.
+    Supply finite (N, 3) SI vectors and strictly increasing timestamps.
+    Invalid inputs raise RoleTransitionError. Events sort by onset and kind.
     """
     _validate_metadata(metadata)
-    values = _array([getattr(config, k) for k in config.__slots__])
-    _require((values > 0).all() and config.dominance_hysteresis < 1, "INVALID_CONFIG")
+    _require(isinstance(config, TransitionConfig), "INVALID_CONFIG")
     t, frames = _validate_clock_and_frames(timestamps_s, frame)
 
     def project(data: np.ndarray, axis: str = "e_release") -> np.ndarray:
