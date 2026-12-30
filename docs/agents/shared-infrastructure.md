@@ -15,6 +15,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Data Processing Provider Boundary
    - Signal Provider Boundary
    - Motion Matching (The Big One)
+   - [Measured v2 anatomical ROM](../development/measured_rom.md)
    - Cross-Engine Pose Interchange
    - Body-Part Visualisation Toolkit
    - Force and Torque Overlay Pipeline

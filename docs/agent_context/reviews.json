@@ -51,15 +51,15 @@
       "rationale": "Reviewed NSX-30 (#12570) addition of ConstrainedEquationsOfMotionProvider to protocol.py: a runtime_checkable sub-protocol of EquationsOfMotionProvider adding closure_jacobian(q) (m x n) and closure_drift(q, v) (m,) in the NSX-02 grip-frame convention. Parent protocol signatures, factory, mjcf and model_params are unchanged; the contract now documents the new optional capability. Verified by tests/unit/simulation_backends including test_constrained_ztcf_zvcf.py and test_foundation.py. No scientific approval is implied."
     },
     "pipeline-api": {
-      "fingerprint": "e86827095d9e5a5ad391ff24c86a713d4ce54cc6f374f16777c8f596c33493a9",
+      "fingerprint": "840f87042e3161ab88f551ee60fbffaed1f3efb0803805027e0309863458c782",
       "inputs": {
-        "docs/agent_context/contracts/pipeline-api.md": "7f1895be71680976147aa6172712261887f8422e2126a100cf2a71ac1aa6ea45",
+        "docs/agent_context/contracts/pipeline-api.md": "9b183298406ebfcb465891e90833a1a93b5e231efb7e3aae6873f5f379db1b73",
         "src/shared/python/motion_pipeline/api.py": "feaa9a3f7f903972fcb339fbaa86ee3d9301e4e53c5a312cf1b13dd59f81dffd",
         "src/shared/python/motion_pipeline/contracts.py": "4752a20c51429ec8b867d3570f4276182f54eb910b125ad26ef094aee603ba55",
         "src/shared/python/motion_pipeline/orchestrator.py": "02d1e2d70bc808e2829848ab3c155cf53a0b93955aa797c34c26adda5fc161bf",
         "tests/unit/motion_pipeline/orchestrator/test_api.py": "5d059d69c720182436454c0ec45efe567aa45b9b5aa527caab991fd782bd984d"
       },
-      "rationale": "Reviewed #18018 contracts.py re-export of CoordinateFrameValidationError (subclass of CoordinateFrameError/ValueError) for C3DAdapter LoD compliance and removal of an orphaned deprecated-shims comment banner keeping contracts.py at 1194 lines (<=1200 budget). API routes, PipelineRequest/PipelineResponse schemas, orchestrator stage orchestration, and ValueError->HTTP 400 / RuntimeError->HTTP 500 error mapping are unchanged. Validated 145 passed across test_api.py, test_tracking_limit.py, test_c3d_adapter.py, test_lod.py, test_coordinate_frame.py, and test_coordinate_frame_hardening_18018.py plus check_file_size_budget.py."
+      "rationale": "Reviewed the merge of #18018 with the #18096 OpenCap change from main. contracts.py carries the #18018 re-export of CoordinateFrameValidationError (a ValueError subclass, so the API ValueError->HTTP 400 mapping is unchanged) and drops an orphaned shim comment; the contract carries the OpenCap marker conversion and schema precedence text. api.py, orchestrator.py and test_api.py match both parents, and the OpenCap, TRC and loader modules use no coordinate-frame symbol. Verified on the merged tree: 1799 passed and 12 skipped in tests/unit/motion_pipeline, including test_api.py, test_tracking_limit.py, test_opencap_rig.py, test_opencap_adapter.py, test_c3d_adapter.py, test_lod.py and both coordinate-frame suites, plus check_file_size_budget.py."
     },
     "pose-conventions": {
       "fingerprint": "a967be96dead4f816e7e2046cc950985d5da2d007ac1eded50915a8fbb9db15c",
