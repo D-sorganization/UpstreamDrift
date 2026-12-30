@@ -223,3 +223,38 @@ def test_reference_binds_frames_axes_and_numeric_contracts() -> None:
     assert "move_wrench_point" in text and "fit_plane" in text, (
         "the reference must cite the shared transport and plane fit it reuses"
     )
+
+
+def test_smooth_frame_interpolates_normals_and_preserves_gaps() -> None:
+    s = _swing(101)
+    t = np.arange(101) / 200
+    vel = np.tile([1.0, 0, 0], (len(t), 1))
+    acc = np.tile([0.0, 1, 0], (len(t), 1))
+    acc[:26] = [0, -1, 1]  # time <= impact minus 275 ms
+    acc[26:48] = [0, 0, 1]
+    vel[35] = 0
+    acc[68] *= -1  # isolated flip in the downswing
+    dto = compute_reference_frames(
+        ClubKinematics(t, s["hub"], s["head"], vel, acc, s["shaft"], s["face"]),
+        ClubWrench(vel, acc, s["hub"]),
+        smooth_impact_s=0.4,
+    )
+    normals = dto.isp_normal_world
+    np.testing.assert_allclose(normals[0], [0, 1 / np.sqrt(2), 1 / np.sqrt(2)])
+    assert np.isnan(normals[35]).all()
+    assert not dto.isp_valid[35]
+    assert 0 < normals[36, 1] < normals[26, 1] < normals[25, 1]
+    np.testing.assert_allclose(normals[48:], np.tile([0, 0, 1], (53, 1)))
+    np.testing.assert_allclose(np.linalg.norm(normals[dto.isp_valid], axis=1), 1)
+
+
+def test_filter_requires_full_cubic_window() -> None:
+    s = _swing(14)
+    with pytest.raises(ValueError, match="15"):
+        compute_reference_frames(
+            ClubKinematics(
+                s["t"], s["hub"], s["head"], s["vel"], s["acc"], s["shaft"], s["face"]
+            ),
+            ClubWrench(s["vel"], s["acc"], s["hub"]),
+            smooth_impact_s=0.1,
+        )

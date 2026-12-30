@@ -1,6 +1,7 @@
 """Synthetic capture manifests are separate from cross-engine output policy."""
 
 from dataclasses import FrozenInstanceError
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -302,3 +303,114 @@ def test_zero_plateau_and_later_recrossing(capture: dict, swing: dict) -> None:
     result = hub_report(validate_manifest(capture), swing)
     assert result["reversal"] == pytest.approx(-136)
     assert result["values"][0] == pytest.approx(result["plots"][0][26])
+
+
+@pytest.fixture
+def full_swing(swing: dict) -> dict:
+    """Synthetic 250 Hz recording with data on both sides of the visible interval."""
+    import math
+
+    ticks = range(-20, 81)
+    for key in swing.keys() - {"frame"}:
+        swing[key] = [swing[key][i % 61] for i in ticks]
+    swing["times_s"] = [(680 + 4 * i) / 1000 for i in ticks]
+    swing["force_n"] = [[0, 2, 0] for _ in ticks]
+    swing["torque_nm"] = [[0, 0, (4 * i - 240 + 34.6) / 10 - 1] for i in ticks]
+    for j, i in enumerate(ticks):
+        x, y = math.cos(i / 20), math.sin(i / 20)
+        swing["clubhead_m"][j] = [x, y, 0]
+        swing["clubhead_velocity_m_s"][j] = [-12.5 * y, 12.5 * x, 0]
+        swing["clubhead_acceleration_m_s2"][j] = [-156.25 * x, -156.25 * y, 0]
+        # A reversing normal and badly conditioned curvature around the top.
+        if i < 20:
+            swing["clubhead_acceleration_m_s2"][j] = [0, 0, 1] if i >= -8 else [x, y, 0]
+    return swing
+
+
+def test_filtered_grip_reversal(capture: dict, full_swing: dict) -> None:
+    import numpy as np
+
+    from src.shared.python.reporting.swing_report.hub import hub_report
+
+    manifest = validate_manifest(capture)
+    raw = hub_report(manifest, full_swing)
+    result = hub_report(manifest, full_swing, smooth_loads=True)
+    release = np.asarray(result["plots"][1])[:, 2]
+    assert np.max(np.abs(np.diff(release, n=2))) <= 0.5
+    assert result["reversal"] == pytest.approx(-34.6)
+    np.testing.assert_allclose(release, (np.array(result["ms"]) + 34.6) / 10)
+    assert raw != result
+    assert raw == hub_report(manifest, full_swing)
+
+
+def test_filter_before_norm_projection_and_crop(
+    capture: dict, full_swing: dict
+) -> None:
+    import numpy as np
+
+    from src.shared.python.reporting.swing_report.hub import hub_report
+
+    # An impulse AFTER Impact affects the symmetric fit at Impact. Transport
+    # a varying lever arm before filtering, otherwise the couple is too small.
+    full_swing["point_m"][81] = [2, 0, 0]
+    full_swing["force_n"][81] = [0, -8, 0]
+    result = hub_report(validate_manifest(capture), full_swing, smooth_loads=True)
+    x = np.arange(-7, 8)
+    weight = np.linalg.pinv(np.vander(x, 4))[-1, 8]
+    force = 2 - 10 * weight
+    couple = 3.46 - 17 * weight
+    assert result["ms"][-1] == pytest.approx(0)
+    assert result["force"][-1] == pytest.approx([0, force, 0])
+    assert result["couple"][-1] == pytest.approx([0, 0, couple])
+    assert result["loads"][-1] == pytest.approx([abs(force), abs(couple)])
+    for plot, magnitude in zip(result["plots"], result["loads"][-1] * 2, strict=True):
+        assert np.linalg.norm(plot[-1]) == pytest.approx(magnitude)
+
+
+@pytest.mark.parametrize("fault", ["short", "irregular", "repeated", "nan", "no_plane"])
+def test_filtered_load_contract(capture: dict, full_swing: dict, fault: str) -> None:
+    from src.shared.python.reporting.swing_report.hub import hub_report
+
+    if fault == "short":
+        for key in full_swing.keys() - {"frame"}:
+            full_swing[key] = full_swing[key][20:]
+    elif fault == "irregular":
+        full_swing["times_s"][0] += 0.001
+    elif fault == "repeated":
+        full_swing["times_s"][1] = full_swing["times_s"][0]
+    elif fault == "nan":
+        full_swing["force_n"][0][0] = float("nan")
+    else:
+        full_swing["clubhead_velocity_m_s"] = [[0, 0, 0]] * 101
+    with pytest.raises(ValueError):
+        hub_report(validate_manifest(capture), full_swing, smooth_loads=True)
+
+
+def test_capture_labels_smoothed_loads(
+    capture: dict, full_swing: dict, tmp_path: Path
+) -> None:
+    import json
+
+    from src.shared.python.reporting.swing_report.cli import main
+
+    manifest, samples, report = (
+        tmp_path / name for name in ("a.json", "b.json", "r.html")
+    )
+    manifest.write_text(json.dumps(capture), encoding="utf-8")
+    samples.write_text(json.dumps(full_swing), encoding="utf-8")
+    assert (
+        main(
+            [
+                "capture",
+                "--manifest",
+                str(manifest),
+                "--net-wrench",
+                str(samples),
+                "--smooth-loads",
+                "--out",
+                str(report),
+            ]
+        )
+        == 0
+    )
+    assert "15-sample" in report.read_text(encoding="utf-8")
