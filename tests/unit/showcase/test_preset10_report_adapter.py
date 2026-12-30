@@ -4,6 +4,8 @@ import ast
 import hashlib
 import inspect
 import json
+import struct
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -18,9 +20,21 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def make_png(width: int = 3840, height: int = 2160) -> bytes:
+    """Create a minimal valid PNG header+IEND byte payload with exact dimensions."""
+    ihdr_data = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr_data) + chunk(b"IEND", b"")
+
+
 @pytest.fixture
 def entry(tmp_path: Path) -> dict[str, Any]:
-    (tmp_path / "a.png").write_bytes(b"png")
+    png_bytes = make_png(3840, 2160)
+    (tmp_path / "a.png").write_bytes(png_bytes)
     meta = {
         "interpolated_event_time_s": 0.81,
         "rendered_sample_time_s": 0.8,
@@ -37,7 +51,7 @@ def entry(tmp_path: Path) -> dict[str, Any]:
         "label": "Impact",
         "caption": '<img src=x onerror="alert(1)">',
         "rel_path": "a.png",
-        "sha256": digest(b"png"),
+        "sha256": digest(png_bytes),
         "width_px": 3840,
         "height_px": 2160,
         "metadata": meta,
@@ -214,3 +228,110 @@ def test_public_functions_have_docstrings() -> None:
     for name, fn in inspect.getmembers(a, inspect.isfunction):
         if not name.startswith("_") and fn.__module__ == a.__name__:
             assert inspect.getdoc(fn), f"Public function {name} missing docstring"
+
+
+@pytest.mark.parametrize("payload", [b"png", b"<html><body>fake</body></html>", b""])
+def test_rejects_non_png_image_payload(
+    tmp_path: Path, entry: dict[str, Any], payload: bytes
+) -> None:
+    (tmp_path / "fake.png").write_bytes(payload)
+    bad = dict(entry, rel_path="fake.png", sha256=digest(payload))
+    with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_PNG_IMAGE"):
+        load(tmp_path, [bad])
+
+
+def test_rejects_non_4k_png_header_dimensions(
+    tmp_path: Path, entry: dict[str, Any]
+) -> None:
+    small_png = make_png(64, 36)
+    (tmp_path / "small.png").write_bytes(small_png)
+    bad = dict(entry, rel_path="small.png", sha256=digest(small_png))
+    with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_4K_DIMENSIONS"):
+        load(tmp_path, [bad])
+
+
+@pytest.mark.parametrize(
+    ("event_t", "sample_t"),
+    [
+        (-5.0, 0.0),
+        (0.0, -0.1),
+        (-5.0, 99.0),
+        (0.8, 99.0),
+        (0.8, 0.9),
+    ],
+)
+def test_rejects_invalid_or_mismatched_timing(
+    tmp_path: Path, entry: dict[str, Any], event_t: float, sample_t: float
+) -> None:
+    meta = dict(
+        entry["metadata"],
+        interpolated_event_time_s=event_t,
+        rendered_sample_time_s=sample_t,
+    )
+    with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_TIMING"):
+        load(tmp_path, [dict(entry, metadata=meta)])
+
+
+def test_consumes_preset10_writer_schema_manifest(
+    tmp_path: Path, entry: dict[str, Any]
+) -> None:
+    stills_dir = tmp_path / "stills"
+    stills_dir.mkdir()
+    png_bytes = make_png(3840, 2160)
+    kp_rel = "stills/keypoint_0078_impact.png"
+    tr_rel = "stills/transition_0064_release_dominance_flip.png"
+    (tmp_path / kp_rel).write_bytes(png_bytes)
+    (tmp_path / tr_rel).write_bytes(png_bytes)
+    kp_entry = dict(
+        entry,
+        still_id=digest(f"keypoint:{kp_rel}:{digest(png_bytes)}".encode()),
+        kind="keypoint",
+        label="impact",
+        rel_path=kp_rel,
+        sha256=digest(png_bytes),
+    )
+    tr_entry = dict(
+        entry,
+        still_id=digest(f"transition:{tr_rel}:{digest(png_bytes)}".encode()),
+        kind="transition",
+        label="release_dominance_flip",
+        rel_path=tr_rel,
+        sha256=digest(png_bytes),
+    )
+    doc = {
+        "schema_version": "1.0",
+        "preset_id": a.PRESET_ID,
+        "blender_version": "5.1.0",
+        "dataset": "tour_average",
+        "fps": 60,
+        "width": 3840,
+        "height": 2160,
+        "scene": "parkland_fairway",
+        "timeline_position": "bottom_shared",
+        "video_filename": f"{a.PRESET_ID}.mp4",
+        "video_path": f"{a.PRESET_ID}.mp4",
+        "keypoint_frames": [["impact", 78]],
+        "transition_frames": [["release_dominance_flip", 64]],
+        "extra_config": None,
+        "keypoint_stills": [kp_entry],
+        "transition_stills": [tr_entry],
+    }
+    mid = digest(
+        json.dumps(
+            doc,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode()
+    )
+    manifest_path = tmp_path / "preset10_report_manifest.json"
+    manifest_path.write_text(json.dumps(dict(doc, manifest_id=mid)))
+    section = a.load_preset10_report_section(
+        manifest_path, tmp_path, expected_manifest_id=mid
+    )
+    assert section.manifest_id == mid
+    assert len(section.keypoint_stills) == 1
+    assert len(section.transition_stills) == 1
+    assert kp_entry["still_id"] in section.html_fragment
+    assert tr_entry["still_id"] in section.html_fragment

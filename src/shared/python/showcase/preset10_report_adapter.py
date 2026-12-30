@@ -5,6 +5,7 @@ import hmac
 import json
 import math
 import re
+import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from html import escape
@@ -16,6 +17,9 @@ SCHEMA_VERSION: Final = "1.0"
 PRESET_ID: Final = "10_ZTCF_ZVCF_Hand_Forces"
 WIDTH_4K: Final = 3840
 HEIGHT_4K: Final = 2160
+PNG_SIGNATURE: Final = b"\x89PNG\r\n\x1a\n"
+PNG_IHDR_HEADER: Final = b"\x00\x00\x00\rIHDR"
+MAX_SAMPLE_TIME_DELTA_S: Final = 0.05
 MAX_MANIFEST_BYTES: Final = 4 * 1024 * 1024
 MAX_STILLS: Final = 32
 MAX_MANIFEST_DEPTH: Final = 16
@@ -115,6 +119,13 @@ class StillMetadata:
                 value = _number(x)
             object.__setattr__(self, name, value)
         _check(abs(self.dominance_index) <= 1 and self.gravity_mps2 != 0)
+        _check(
+            self.interpolated_event_time_s >= 0.0
+            and self.rendered_sample_time_s >= 0.0
+            and abs(self.interpolated_event_time_s - self.rendered_sample_time_s)
+            <= MAX_SAMPLE_TIME_DELTA_S,
+            "INVALID_TIMING",
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,6 +204,17 @@ def render_preset10_stills_html(
     )
 
 
+def _read_png_dimensions(header: bytes) -> tuple[int, int]:
+    _check(
+        len(header) >= 24
+        and header[:8] == PNG_SIGNATURE
+        and header[8:16] == PNG_IHDR_HEADER,
+        "INVALID_PNG_IMAGE",
+    )
+    width, height = struct.unpack(">II", header[16:24])
+    return int(width), int(height)
+
+
 def _asset(root: Path, row: Any) -> VerifiedStillAsset:
     _check(isinstance(row, dict))
     meta = row.get("metadata")
@@ -204,7 +226,12 @@ def _asset(root: Path, row: Any) -> VerifiedStillAsset:
     _check(path.is_file(), "MISSING_ASSET_FILE")
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    _check(hmac.compare_digest(asset.sha256, digest), "ASSET_DIGEST_MISMATCH")
+        _check(hmac.compare_digest(asset.sha256, digest), "ASSET_DIGEST_MISMATCH")
+        stream.seek(0)
+        width, height = _read_png_dimensions(stream.read(24))
+    _check(
+        (width, height) == (asset.width_px, asset.height_px), "INVALID_4K_DIMENSIONS"
+    )
     return asset
 
 
