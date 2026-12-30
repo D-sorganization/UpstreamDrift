@@ -6,12 +6,13 @@ import json
 import math
 import re
 import struct
+import zlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from html import escape
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Final, Literal, NoReturn
+from typing import Any, BinaryIO, Final, Literal, NoReturn
 
 SCHEMA_VERSION: Final = "1.0"
 PRESET_ID: Final = "10_ZTCF_ZVCF_Hand_Forces"
@@ -44,13 +45,16 @@ def _check(ok: object, code: str = INVALID) -> None:
 
 
 def validate_manifest_structure(
-    payload: Any, *, max_depth: int = MAX_MANIFEST_DEPTH
+    payload: Any,
+    *,
+    max_depth: int = MAX_MANIFEST_DEPTH,
+    allow_config_flags: bool = False,
 ) -> None:
-    """Validate that a manifest payload is acyclic, within depth limits, and bool-free."""
-    stack = [(payload, 0, False)]
+    """Bound depth and reject cycles and booleans except optional render flags."""
+    stack = [(payload, 0, False, False)]
     ancestors: set[int] = set()
     while stack:
-        node, depth, exiting = stack.pop()
+        node, depth, exiting, flags = stack.pop()
         if exiting:
             ancestors.remove(id(node))
         elif isinstance(node, (Mapping, list, tuple)):
@@ -59,10 +63,17 @@ def validate_manifest_structure(
                 "MANIFEST_DEPTH_OR_CYCLE",
             )
             ancestors.add(id(node))
-            stack.append((node, depth, True))
-            children = node.values() if isinstance(node, Mapping) else node
-            stack.extend((x, depth + 1, False) for x in children)
-        elif isinstance(node, bool):
+            stack.append((node, depth, True, flags))
+            children = node.items() if isinstance(node, Mapping) else enumerate(node)
+            for key, child in children:
+                config = (
+                    allow_config_flags
+                    and depth == 0
+                    and key == "extra_config"
+                    and isinstance(child, Mapping)
+                )
+                stack.append((child, depth + 1, False, flags or config))
+        elif isinstance(node, bool) and not flags:
             _fail("BOOL_NOT_ALLOWED")
 
 
@@ -119,13 +130,14 @@ class StillMetadata:
                 value = _number(x)
             object.__setattr__(self, name, value)
         _check(abs(self.dominance_index) <= 1 and self.gravity_mps2 != 0)
-        _check(
-            self.interpolated_event_time_s >= 0.0
-            and self.rendered_sample_time_s >= 0.0
-            and abs(self.interpolated_event_time_s - self.rendered_sample_time_s)
-            <= MAX_SAMPLE_TIME_DELTA_S,
-            "INVALID_TIMING",
+        self.check_timing(MAX_SAMPLE_TIME_DELTA_S)
+
+    def check_timing(self, limit_s: float) -> None:
+        """Compare endpoints directly so adding the allowed offset stays inclusive."""
+        start, end = sorted(
+            (self.interpolated_event_time_s, self.rendered_sample_time_s)
         )
+        _check(start >= 0.0 and end <= start + limit_s, "INVALID_TIMING")
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,23 +216,49 @@ def render_preset10_stills_html(
     )
 
 
-def _read_png_dimensions(header: bytes) -> tuple[int, int]:
-    _check(
-        len(header) >= 24
-        and header[:8] == PNG_SIGNATURE
-        and header[8:16] == PNG_IHDR_HEADER,
-        "INVALID_PNG_IMAGE",
-    )
-    width, height = struct.unpack(">II", header[16:24])
-    return int(width), int(height)
+def _check_png(stream: BinaryIO, width: int, height: int) -> None:
+    """Check the PNG container through IEND without buffering whole 4K chunks."""
+    code = "INVALID_PNG_IMAGE"
+    _check(stream.read(8) == PNG_SIGNATURE, code)
+    first = True
+    has_pixels = False
+    while True:
+        header = stream.read(8)
+        _check(len(header) == 8, code)
+        size, kind = struct.unpack(">I4s", header)
+        if first:
+            _check(header == PNG_IHDR_HEADER, code)
+        else:
+            _check(kind != b"IHDR", code)
+        crc = zlib.crc32(kind)
+        remaining = size
+        while remaining:
+            block = stream.read(min(remaining, 65536))
+            _check(block, code)
+            if first:
+                _check(len(block) == 13, code)
+                _check(
+                    struct.unpack(">II", block[:8]) == (width, height),
+                    "INVALID_4K_DIMENSIONS",
+                )
+            crc = zlib.crc32(block, crc)
+            remaining -= len(block)
+        _check(stream.read(4) == struct.pack(">I", crc), code)
+        first = False
+        if kind == b"IDAT" and size:
+            has_pixels = True
+        if kind == b"IEND":
+            _check(has_pixels and size == 0 and not stream.read(1), code)
+            return
 
 
-def _asset(root: Path, row: Any) -> VerifiedStillAsset:
+def _asset(root: Path, row: Any, limit_s: float) -> VerifiedStillAsset:
     _check(isinstance(row, dict))
     meta = row.get("metadata")
     keys = {f.name for f in fields(StillMetadata)}
     _check(isinstance(meta, dict) and keys <= meta.keys(), "MISSING_METADATA")
     asset = VerifiedStillAsset(**{**row, "metadata": StillMetadata(**meta)})
+    asset.metadata.check_timing(limit_s)
     path = (root / asset.rel_path).resolve()
     _check(path.is_relative_to(root), UNSAFE)
     _check(path.is_file(), "MISSING_ASSET_FILE")
@@ -228,10 +266,7 @@ def _asset(root: Path, row: Any) -> VerifiedStillAsset:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
         _check(hmac.compare_digest(asset.sha256, digest), "ASSET_DIGEST_MISMATCH")
         stream.seek(0)
-        width, height = _read_png_dimensions(stream.read(24))
-    _check(
-        (width, height) == (asset.width_px, asset.height_px), "INVALID_4K_DIMENSIONS"
-    )
+        _check_png(stream, asset.width_px, asset.height_px)
     return asset
 
 
@@ -251,7 +286,7 @@ def load_preset10_report_section(
             raw = stream.read(MAX_MANIFEST_BYTES + 1)
         _check(len(raw) <= MAX_MANIFEST_BYTES, "MANIFEST_TOO_LARGE")
         doc = json.loads(raw.decode(), parse_constant=lambda x: _fail(INVALID))
-        validate_manifest_structure(doc)
+        validate_manifest_structure(doc, allow_config_flags=True)
         _check(
             isinstance(doc, dict) and doc.get("schema_version") == SCHEMA_VERSION,
             "INVALID_SCHEMA",
@@ -264,8 +299,13 @@ def load_preset10_report_section(
         k, t = doc.get("keypoint_stills"), doc.get("transition_stills")
         _check(isinstance(k, list) and isinstance(t, list))
         _check(len(k) + len(t) <= MAX_STILLS, "MAX_STILLS_EXCEEDED")
-        kp = tuple(_asset(root, r) for r in k)
-        tr = tuple(_asset(root, r) for r in t)
+        # Keep the legacy 50 ms ceiling (three frames at the writer's default
+        # 60 fps). Faster renders must stay within the same three-frame window.
+        fps = doc.get("fps", 60)
+        _check(isinstance(fps, int) and fps > 0, "INVALID_FPS")
+        limit_s = min(MAX_SAMPLE_TIME_DELTA_S, 3 / fps)
+        kp = tuple(_asset(root, r, limit_s) for r in k)
+        tr = tuple(_asset(root, r, limit_s) for r in t)
         html = render_preset10_stills_html(mid, kp, tr)
         return Preset10ReportSection(mid, PRESET_ID, kp, tr, html)
     except Preset10ReportAdapterError:
