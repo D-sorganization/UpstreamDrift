@@ -15,6 +15,7 @@ from .mvnx_sink import MVNXSinkAdapter
 from .opensim_sink import OpenSimSTOMOTSinkAdapter
 from .qtm_tsv_sink import QTMTSVSinkAdapter
 from .registry import get_sink, inspect_conversion, list_sinks, register_sink, write_any
+from .rw3_sink import RW3SinkAdapter
 from .trc_sink import TRCSinkAdapter
 
 __all__ = [
@@ -29,6 +30,7 @@ __all__ = [
     "MuJoCoSiteSinkAdapter",
     "OpenSimSTOMOTSinkAdapter",
     "QTMTSVSinkAdapter",
+    "RW3SinkAdapter",
     "SinkWriteResult",
     "TRCSinkAdapter",
     "UnsupportedSinkFormatError",
