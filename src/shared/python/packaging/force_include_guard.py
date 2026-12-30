@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-import logging
 import math
 import posixpath
-import subprocess
+import re
 import tomllib
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
-logger = logging.getLogger(__name__)
 MAX_CONFIG_DEPTH: Final[int] = 16
+#: Path parts Windows cannot store: reserved characters, device names, end dot/space.
+_UNPORTABLE: Final = re.compile(
+    r'.*[<>:"|?*\x00-\x1f].*|(con|prn|aux|nul|com[1-9]|lpt[1-9]) *(\..*)?|.*[. ]',
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 class PackagingManifestError(ValueError):
@@ -54,7 +58,6 @@ class PackagingAuditReport:
     repo_root: Path
     entries: tuple[ForceIncludeEntry, ...]
     checked_targets: tuple[str, ...]
-    hatchling_smoke_ok: bool
 
 
 def validate_config_tree(payload: object, *, max_depth: int = MAX_CONFIG_DEPTH) -> None:
@@ -70,18 +73,16 @@ def validate_config_tree(payload: object, *, max_depth: int = MAX_CONFIG_DEPTH) 
         elif isinstance(node, float):
             if not math.isfinite(node):
                 raise PackagingManifestError("non-finite float in config tree")
-        elif isinstance(node, (dict, list, tuple, set, frozenset)):
+        elif isinstance(node, (Mapping, Sequence, Set)) and not isinstance(
+            node, (str, bytes, bytearray)
+        ):
             if depth > max_depth:
                 raise ConfigCycleError(f"config nesting exceeds depth {max_depth}")
             if id(node) in active:
                 raise ConfigCycleError("cyclic container in config tree")
             active.add(id(node))
             stack.append((node, depth, True))
-            children = (
-                list(node.keys()) + list(node.values())
-                if isinstance(node, dict)
-                else list(node)
-            )
+            children = [*node, *node.values()] if isinstance(node, Mapping) else node
             stack.extend((child, depth + 1, False) for child in children)
 
 
@@ -93,115 +94,91 @@ def _require_str(value: object, field: str) -> str:
     return value
 
 
-def _normalize(value: str, field: str) -> str:
+def _normalize(value: str, field: str, *, glob: bool = False) -> str:
+    """Return a normalized relative POSIX path that every platform can store."""
     if "\x00" in value or "\\" in value:
         raise PathTraversalError(f"{field} contains NUL/backslash: {value!r}")
-    if value.startswith("/") or (
-        len(value) >= 2 and value[0].isalpha() and value[1] == ":"
-    ):
+    if value.startswith("/") or re.match(r"[A-Za-z]:", value):
         raise PathTraversalError(f"{field} must be relative: {value!r}")
     if ".." in value.split("/"):
         raise PathTraversalError(f"{field} must not contain '..': {value!r}")
     normalized = posixpath.normpath(value)
-    if normalized in ("", ".", "..") or normalized.startswith(("../", "/")):
+    if normalized == ".":
         raise PathTraversalError(f"{field} is not a valid relative path: {value!r}")
+    for part in normalized.split("/"):
+        # Glob wildcards are not part of any stored name.
+        if _UNPORTABLE.fullmatch(re.sub(r"[*?]", "_", part) if glob else part):
+            raise PackagingManifestError(f"{field} is not portable: {value!r}")
     return normalized
 
 
-def _check_tracked(root: Path, source: str) -> None:
-    args = ["git", "-C", str(root), "ls-files", "--error-unmatch", "--", source]
-    result = subprocess.run(
-        args, capture_output=True, text=True, timeout=30, check=False
-    )
-    if result.returncode != 0:
-        raise MissingForceIncludeError(f"source is not git-tracked: {source!r}")
-
-
-def _resolve(root: Path, source: str, *, allow_dir: bool) -> tuple[Path, int]:
+def _resolve(root: Path, source: str) -> tuple[Path, int]:
     candidate = root / source
-    if candidate.is_symlink():
-        raise PathTraversalError(f"source is a symlink: {source!r}")
+    ancestors = candidate.parents[: len(candidate.relative_to(root).parts) - 1]
+    if any(path.is_symlink() for path in (candidate, *ancestors)):
+        raise PathTraversalError(f"source passes through a symlink: {source!r}")
     if not candidate.exists():
         raise MissingForceIncludeError(f"source does not exist: {source!r}")
     resolved = candidate.resolve()
     if not resolved.is_relative_to(root):
         raise PathTraversalError(f"source escapes repo root: {source!r}")
-    if resolved.is_dir():
-        if not allow_dir:
-            raise MissingForceIncludeError(f"source is a directory: {source!r}")
-        return resolved, 0
     if not resolved.is_file():
         raise MissingForceIncludeError(f"source is not a regular file: {source!r}")
     return resolved, resolved.stat().st_size
 
 
 def _entry(
-    root: Path,
-    target: str,
-    source: str,
-    dest: str,
-    seen: set[str],
-    *,
-    allow_dir: bool = False,
-    tracked: bool = False,
+    root: Path, target: str, source: str, dest: str, seen: dict[str, str]
 ) -> ForceIncludeEntry:
-    if dest in seen:
-        raise DuplicateDestinationError(
-            f"duplicate destination in [{target}]: {dest!r}"
-        )
-    seen.add(dest)
-    if tracked:
-        _check_tracked(root, source)
-    resolved, size = _resolve(root, source, allow_dir=allow_dir)
-    return ForceIncludeEntry(target, source, dest, resolved, size)
+    # Windows and macOS wheels unpack onto case-insensitive file systems.
+    key = dest.casefold()
+    if key in seen:
+        raise DuplicateDestinationError(f"[{target}] {seen[key]!r} vs {dest!r}")
+    seen[key] = dest
+    return ForceIncludeEntry(target, source, dest, *_resolve(root, source))
 
 
 def _validate_mapping(
-    mapping: object, *, target: str, root: Path, allow_dir: bool, tracked: bool
-) -> tuple[ForceIncludeEntry, ...]:
+    mapping: object, target: str, root: Path
+) -> list[ForceIncludeEntry]:
     if not isinstance(mapping, dict):
         raise PackagingManifestError(f"[{target}] must be a table")
-    seen: set[str] = set()
+    seen: dict[str, str] = {}
     out: list[ForceIncludeEntry] = []
     for raw_source, raw_dest in mapping.items():
         source = _normalize(_require_str(raw_source, "source"), "source")
         dest = _normalize(_require_str(raw_dest, "destination"), "destination")
-        out.append(
-            _entry(
-                root, target, source, dest, seen, allow_dir=allow_dir, tracked=tracked
-            )
-        )
-    return tuple(out)
+        out.append(_entry(root, target, source, dest, seen))
+    return out
 
 
 def _validate_package_data(
-    mapping: object, *, root: Path, tracked: bool
-) -> tuple[ForceIncludeEntry, ...]:
+    mapping: object, target: str, root: Path
+) -> list[ForceIncludeEntry]:
     if not isinstance(mapping, dict):
         raise PackagingManifestError("[tool.setuptools.package-data] must be a table")
-    seen: set[str] = set()
+    seen: dict[str, str] = {}
     out: list[ForceIncludeEntry] = []
     for raw_pkg, raw_patterns in mapping.items():
         _require_str(raw_pkg, "package-data package")
-        for raw in raw_patterns if isinstance(raw_patterns, list) else [raw_patterns]:
-            pattern = _normalize(_require_str(raw, "package-data pattern"), "pattern")
+        if not isinstance(raw_patterns, list):
+            raise PackagingManifestError("package-data patterns must be a list")
+        for raw in raw_patterns:
+            pattern = _normalize(_require_str(raw, "pattern"), "pattern", glob=True)
+            sources = [pattern]
             if any(ch in pattern for ch in "*?["):
+                try:
+                    matches = sorted(root.glob(pattern))
+                except ValueError as exc:
+                    raise PackagingManifestError(f"bad pattern {pattern!r}") from exc
+                # _resolve refuses symlinked matches, so do not resolve them here.
                 sources = [
-                    m.resolve().relative_to(root).as_posix()
-                    for m in sorted(root.glob(pattern))
-                    if m.is_file() and not m.is_symlink()
+                    m.relative_to(root).as_posix() for m in matches if not m.is_dir()
                 ]
-            else:
-                sources = [pattern]
             if not sources:
-                raise MissingForceIncludeError(
-                    f"package-data pattern matches no files: {pattern!r}"
-                )
-            out.extend(
-                _entry(root, "package-data", s, s, seen, tracked=tracked)
-                for s in sources
-            )
-    return tuple(out)
+                raise MissingForceIncludeError(f"no files match {pattern!r}")
+            out.extend(_entry(root, target, s, s, seen) for s in sources)
+    return out
 
 
 def _smoke_keys(repo_root: Path) -> tuple[str, ...]:
@@ -214,35 +191,25 @@ def _smoke_keys(repo_root: Path) -> tuple[str, ...]:
     found: set[str] = set()
     for builder_cls in (WheelBuilder, SdistBuilder):
         try:
-            force_include = builder_cls(str(repo_root)).config.force_include
+            force_include = builder_cls(str(root)).config.force_include
         except Exception as exc:
             raise PackagingManifestError(
                 f"hatchling config resolution failed: {exc}"
             ) from exc
         for raw in force_include:
-            text = _require_str(raw, "hatchling source")
-            path = Path(text)
-            resolved = path.resolve() if path.is_absolute() else (root / path).resolve()
-            if not resolved.is_relative_to(root):
-                raise PathTraversalError(
-                    f"hatchling source escapes repo root: {text!r}"
-                )
-            if not resolved.is_file():
-                raise MissingForceIncludeError(
-                    f"hatchling forced include not found: {text!r}"
-                )
-            found.add(resolved.relative_to(root).as_posix())
+            path = root / raw  # an absolute source replaces root
+            if not path.is_relative_to(root):
+                raise PathTraversalError(f"hatchling source escapes repo root: {raw!r}")
+            source = path.relative_to(root).as_posix()
+            _resolve(root, source)
+            found.add(source)
     return tuple(sorted(found))
 
 
-def validate_pyproject_dict(
-    payload: object, repo_root: Path, *, check_tracked: bool = False
-) -> PackagingAuditReport:
-    """Audit an already-parsed pyproject payload against the on-disk tree."""
-    if not isinstance(repo_root, Path) or not isinstance(check_tracked, bool):
-        raise PackagingManifestError("repo_root must be Path and check_tracked bool")
-    if not repo_root.is_dir():
-        raise PackagingManifestError(f"repo_root is not a directory: {repo_root}")
+def validate_pyproject_dict(payload: object, repo_root: Path) -> PackagingAuditReport:
+    """Audit an already-parsed payload; the on-disk pyproject.toml is not read."""
+    if not isinstance(repo_root, Path) or not repo_root.is_dir():
+        raise PackagingManifestError(f"repo_root is not a directory: {repo_root!r}")
     if not isinstance(payload, dict):
         raise PackagingManifestError("pyproject payload must be a table")
     validate_config_tree(payload)
@@ -251,55 +218,37 @@ def validate_pyproject_dict(
     def get(*keys: str) -> object:
         node: object = payload
         for key in keys:
-            node = node.get(key) if isinstance(node, dict) else None
+            if node is None:
+                return None
+            if not isinstance(node, dict):
+                raise PackagingManifestError(f"parent of {key!r} must be a table")
+            node = node.get(key)
         return node
 
-    base = ("tool", "hatch", "build", "targets")
-    sections = [
-        (get(*base, "wheel", "force-include"), "wheel", False),
-        (get(*base, "sdist", "force-include"), "sdist", False),
-        (get(*base, "wheel", "shared-data"), "package-data", True),
-    ]
-    pkg_data = get("tool", "setuptools", "package-data")
+    targets = ("tool", "hatch", "build", "targets")
     entries: list[ForceIncludeEntry] = []
     checked: list[str] = []
-    for mapping, label, allow_dir in sections:
-        if mapping is not None:
-            if label not in checked:
-                checked.append(label)
-            entries.extend(
-                _validate_mapping(
-                    mapping,
-                    target=label,
-                    root=root,
-                    allow_dir=allow_dir,
-                    tracked=check_tracked,
-                )
-            )
-    if pkg_data is not None:
-        if "package-data" not in checked:
-            checked.append("package-data")
-        entries.extend(
-            _validate_package_data(pkg_data, root=root, tracked=check_tracked)
-        )
-    try:
-        _smoke_keys(repo_root)
-        smoke_ok = True
-    except PackagingManifestError:
-        # Reported in the report, not fatal for a dict audit.
-        smoke_ok = False
-    ordered = tuple(
-        sorted(
-            entries, key=lambda e: (e.target, e.source_relpath, e.destination_relpath)
-        )
-    )
+    for label, keys, validate in (
+        ("wheel", (*targets, "wheel", "force-include"), _validate_mapping),
+        ("sdist", (*targets, "sdist", "force-include"), _validate_mapping),
+        (
+            "package-data",
+            ("tool", "setuptools", "package-data"),
+            _validate_package_data,
+        ),
+    ):
+        table = get(*keys)
+        if table is not None:
+            checked.append(label)
+            entries.extend(validate(table, label, root))
+    entries.sort(key=lambda e: (e.target, e.source_relpath, e.destination_relpath))
     return PackagingAuditReport(
-        (root / "pyproject.toml").resolve(), root, ordered, tuple(checked), smoke_ok
+        root / "pyproject.toml", root, tuple(entries), tuple(checked)
     )
 
 
 def validate_pyproject_packaging(
-    pyproject_path: Path, repo_root: Path, *, check_tracked: bool = False
+    pyproject_path: Path, repo_root: Path
 ) -> PackagingAuditReport:
     """Parse pyproject.toml inside repo_root and audit every packaged source."""
     if not isinstance(pyproject_path, Path) or not isinstance(repo_root, Path):
@@ -312,12 +261,12 @@ def validate_pyproject_packaging(
         payload = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         raise PackagingManifestError(f"cannot parse pyproject.toml: {exc}") from exc
-    report = validate_pyproject_dict(payload, repo_root, check_tracked=check_tracked)
+    report = validate_pyproject_dict(payload, repo_root)
     return replace(report, pyproject_path=resolved_pyproject)
 
 
 def run_hatchling_metadata_smoke(repo_root: Path) -> tuple[str, ...]:
-    """Resolve hatchling wheel/sdist config and verify forced includes exist."""
+    """Resolve the on-disk hatchling config and verify forced includes exist."""
     if not isinstance(repo_root, Path) or not repo_root.is_dir():
         raise PackagingManifestError(f"repo_root is not a directory: {repo_root!r}")
     pyproject = repo_root / "pyproject.toml"

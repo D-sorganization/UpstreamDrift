@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections import UserDict
 import inspect
 import os
 import sys
@@ -22,6 +23,17 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 def _wheel_config(entries: object) -> dict[str, Any]:
     targets = {"wheel": {"force-include": entries}}
     return {"tool": {"hatch": {"build": {"targets": targets}}}}
+
+
+def _package_data(patterns: object) -> dict[str, Any]:
+    return {"tool": {"setuptools": {"package-data": {"pkg": patterns}}}}
+
+
+def _repo(tmp_path: Path, *names: str) -> Path:
+    for name in names:
+        (tmp_path / "repo" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "repo" / name).write_text("{}\n", encoding="utf-8")
+    return tmp_path / "repo"
 
 
 def _write_pyproject(root: Path, body: str) -> Path:
@@ -45,23 +57,14 @@ def test_live_pyproject_force_include_sources_exist_and_preserve_schema() -> Non
 
 
 def test_dangling_force_include_entry_fails_closed(tmp_path: Path) -> None:
-    (tmp_path / "schemas").mkdir()
-    (tmp_path / "schemas" / "a.json").write_text("{}\n", encoding="utf-8")
     forged = _write_pyproject(
-        tmp_path,
+        _repo(tmp_path, "schemas/a.json"),
         "[tool.hatch.build.targets.wheel.force-include]\n"
         '"schemas/a.json" = "pkg/a.json"\n'
         '"schemas/gone.json" = "pkg/gone.json"\n',
     )
-    with pytest.raises(guard.MissingForceIncludeError):
-        guard.validate_pyproject_packaging(forged, tmp_path)
-    pyproject = _write_pyproject(
-        tmp_path,
-        "[tool.hatch.build.targets.wheel.force-include]\n"
-        '"schemas/missing-manifest-v1.json" = "pkg/schemas/missing-manifest-v1.json"\n',
-    )
-    with pytest.raises(guard.MissingForceIncludeError):
-        guard.validate_pyproject_packaging(pyproject, tmp_path)
+    with pytest.raises(guard.MissingForceIncludeError, match="gone.json"):
+        guard.validate_pyproject_packaging(forged, forged.parent)
 
 
 @pytest.mark.parametrize(
@@ -80,38 +83,85 @@ def test_invalid_source_refused(tmp_path: Path, bad_source: str) -> None:
         guard.validate_pyproject_dict(config, tmp_path)
 
 
-def test_symlink_escape_outside_repo_root_refused(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    (repo / "schemas").mkdir(parents=True)
-    outside = tmp_path / "secret.json"
-    outside.write_text('{"secret": true}\n', encoding="utf-8")
-    link = repo / "schemas" / "escape.json"
+@pytest.mark.parametrize("linked", ["file", "parent"])
+@pytest.mark.parametrize(
+    "config",
+    [
+        _wheel_config({"pkg/ext/a.json": "pkg/a.json"}),
+        _package_data(["pkg/ext/*.json"]),
+        _package_data(["pkg/ext/a.json"]),
+    ],
+)
+def test_symlinked_source_refused(
+    tmp_path: Path, linked: str, config: dict[str, Any]
+) -> None:
+    repo = _repo(tmp_path, "pkg/__init__.py")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "a.json").write_text("{}\n", encoding="utf-8")
     try:
-        os.symlink(outside, link)
+        if linked == "parent":
+            os.symlink(outside, repo / "pkg/ext", target_is_directory=True)
+        else:
+            (repo / "pkg/ext").mkdir()
+            os.symlink(outside / "a.json", repo / "pkg/ext/a.json")
     except OSError as exc:
         pytest.skip(f"Symlinks unavailable on host OS: {exc}")
-
-    pyproject = _write_pyproject(
-        repo,
-        "[tool.hatch.build.targets.wheel.force-include]\n"
-        '"schemas/escape.json" = "pkg/escape.json"\n',
-    )
     with pytest.raises(guard.PathTraversalError):
-        guard.validate_pyproject_packaging(pyproject, repo)
+        guard.validate_pyproject_dict(config, repo)
 
 
-def test_duplicate_force_include_destination_refused(tmp_path: Path) -> None:
-    (tmp_path / "schemas").mkdir()
-    (tmp_path / "schemas" / "a.json").write_text("{}\n", encoding="utf-8")
-    (tmp_path / "schemas" / "b.json").write_text("{}\n", encoding="utf-8")
-    pyproject = _write_pyproject(
-        tmp_path,
-        "[tool.hatch.build.targets.wheel.force-include]\n"
-        '"schemas/a.json" = "pkg/shared.json"\n'
-        '"schemas/b.json" = "./pkg/shared.json"\n',
-    )
-    with pytest.raises(guard.DuplicateDestinationError):
-        guard.validate_pyproject_packaging(pyproject, tmp_path)
+def test_symlinked_ancestor_check_needs_no_os_support(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path, "pkg/ext/a.json")
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == "ext")
+    for config in (
+        _wheel_config({"pkg/ext/a.json": "pkg/a.json"}),
+        _package_data(["pkg/ext/*.json"]),
+    ):
+        with pytest.raises(guard.PathTraversalError, match="symlink"):
+            guard.validate_pyproject_dict(config, repo)
+
+
+@pytest.mark.parametrize("other", ["./pkg/shared.json", "PKG/Shared.json"])
+def test_colliding_destination_refused(tmp_path: Path, other: str) -> None:
+    repo = _repo(tmp_path, "a.json", "b.json")
+    config = _wheel_config({"a.json": "pkg/shared.json", "b.json": other})
+    with pytest.raises(guard.DuplicateDestinationError, match="shared.json"):
+        guard.validate_pyproject_dict(config, repo)
+
+
+@pytest.mark.parametrize(
+    "bad", ["CON", "s/NUL.json", "s/a.json.", "s /a.json", "s/a?.json", "s/a\x01.json"]
+)
+def test_unportable_path_refused(tmp_path: Path, bad: str) -> None:
+    repo = _repo(tmp_path, "ok.json")
+    for entries in ({bad: "pkg/ok.json"}, {"ok.json": bad}):
+        with pytest.raises(guard.PackagingManifestError, match="portable"):
+            guard.validate_pyproject_dict(_wheel_config(entries), repo)
+
+
+@pytest.mark.parametrize("patterns", ["*.json", True, [True], ["pkg/**.json/["], {}])
+def test_malformed_package_data_refused(tmp_path: Path, patterns: object) -> None:
+    repo = _repo(tmp_path, "pkg/a.json")
+    with pytest.raises(guard.PackagingManifestError):
+        guard.validate_pyproject_dict(_package_data(patterns), repo)
+
+
+def test_dict_audit_reads_only_its_payload(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, "a.json", "pkg/b.json")
+    _write_pyproject(repo, "[[[ broken toml")
+    config = _wheel_config({"a.json": "pkg/a.json"}) | {"project": {"name": "x"}}
+    with patch.object(guard, "_smoke_keys", side_effect=AssertionError):
+        report = guard.validate_pyproject_dict(config, repo)
+        globbed = guard.validate_pyproject_dict(_package_data(["pkg/*.json"]), repo)
+    assert [e.source_relpath for e in report.entries] == ["a.json"]
+    assert [e.source_relpath for e in globbed.entries] == ["pkg/b.json"]
+    assert guard.validate_pyproject_dict(_wheel_config({}), repo).entries == ()
+    for broken in ({"tool": "bad"}, {"tool": {"hatch": {"build": []}}}):
+        with pytest.raises(guard.PackagingManifestError):
+            guard.validate_pyproject_dict(broken, repo)
 
 
 def test_bool_empty_string_and_cyclic_dict_rejected(tmp_path: Path) -> None:
@@ -132,10 +182,10 @@ def test_bool_empty_string_and_cyclic_dict_rejected(tmp_path: Path) -> None:
         with pytest.raises(guard.PackagingManifestError):
             guard.validate_pyproject_dict(cfg, tmp_path)
 
-    cyclic: dict[str, Any] = {}
-    cyclic["self"] = cyclic
-    with pytest.raises(guard.ConfigCycleError):
-        guard.validate_config_tree(cyclic)
+    for cyclic in ({}, UserDict()):
+        cyclic["self"] = cyclic
+        with pytest.raises(guard.ConfigCycleError):
+            guard.validate_config_tree(cyclic)
 
     deep: dict[str, Any] = {}
     cursor = deep
