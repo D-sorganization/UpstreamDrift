@@ -186,7 +186,11 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         trajectory = TRCAdapter().load_checked(marker_file, calibration=calibration)
         if not isinstance(trajectory, MarkerTrajectory):
             raise TypeError("OpenCap marker import expected a MarkerTrajectory")
-        mapping = _name_mapping(trajectory.frames[0].marker_names)
+        # TRC omits occluded points. A site may first appear after frame zero.
+        names = dict.fromkeys(
+            name for frame in trajectory.frames for name in frame.markers
+        )
+        mapping = _name_mapping(list(names))
         frames = [_normalize_marker_frame(f, mapping) for f in trajectory.frames]
         canonical_names = list(mapping.values())
         subject = (
