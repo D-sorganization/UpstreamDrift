@@ -138,10 +138,8 @@ class FlexControl(NativeMujocoFullBodyModel):
         m, d = self.model, self.data
         if not self._ready or not np.isfinite(impact_offset_s):
             raise ValueError("Prepare a reference and supply a finite impact offset")
-        if (
-            np.any(d.qfrc_applied)
-            or m.opt.integrator != self._mj.mjtIntegrator.mjINT_IMPLICITFAST
-        ):
+        integrators = self._mj.mjtIntegrator
+        if np.any(d.qfrc_applied) or m.opt.integrator != integrators.mjINT_IMPLICITFAST:
             raise ValueError("Expected implicitfast and no externally commanded effort")
         if not m.actuator_forcelimited.all() or not np.all(
             m.actuator_forcerange == [-self._limit, self._limit]
