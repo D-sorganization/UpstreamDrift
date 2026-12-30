@@ -146,3 +146,11 @@ right-handed `CoordinateFrameSpec` resolution, anatomical `up_axis` /
 verified SO(3) conversion to canonical `+Z` up and Three.js `+Y` up, truthful
 C3D `X_SCREEN`/`Y_SCREEN`/`UNITS` export metadata, and SwingLab
 `ViewerFrameState` gating.
+
+## Pure Parametric Club Assembly
+
+Use `src.shared.python.club_data.assemble` (#18001, WP2 of #17998) for pure SI
+club assembly (`assemble()` -> frozen `AssembledClub` and `verify_assembled_club()`):
+trimmed butt-to-tip `EI(s)`, `GJ(s)`, and `rho_lin(s)` slicing, analytical
+piecewise-linear mass/first/second shaft moments, 14-inch fulcrum swingweight,
+and butt-pivot parallel-axis MOI.

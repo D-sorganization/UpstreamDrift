@@ -74,3 +74,4 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Swing Report Capture Manifest
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
+   - Pure Parametric Club Assembly (`src/shared/python/club_data/assemble.py`)
