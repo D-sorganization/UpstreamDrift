@@ -39,6 +39,10 @@ test('centered quadratic derivatives use seconds and leave endpoints unavailable
     close(frames[i].velocityMps[1], (i - 7) / 4);
     close(frames[i].accelerationMps2[1], 2);
     close(frames[i].normal[2], Math.SQRT1_2);
+    // Exact quadratic: no fit residual in any direction.
+    close(frames[i].residualM, 0);
+    close(frames[i].perpResidualM, 0);
+    assert.ok(Number.isFinite(frames[i].bendM) && frames[i].bendM > 0);
   }
 });
 
@@ -125,6 +129,8 @@ test('noisy downswing gates unstable ISP windows using quadratic residual vs ben
       const { frames } = analyzePlanes(toTrack(noisyRows), { sampleRate, top: 2, impact: N - 3 });
       for (let i = 2; i < N - 2; i++) {
         assert.ok(Number.isFinite(frames[i].residualM) && frames[i].residualM > 0);
+        assert.ok(Number.isFinite(frames[i].perpResidualM) && frames[i].perpResidualM > 0);
+        assert.ok(frames[i].perpResidualM <= frames[i].residualM * Math.sqrt(6 / 4) + 1e-15);
         if (speeds[i] < 5) {
           slowTotal++;
           if (frames[i].normal) slowAccepted++;

@@ -116,6 +116,7 @@ function localPlanes(points, rate) {
       accelerationMps2: fit.accelerationMps2,
       originM: fit.originM,
       residualM: fit.residualM,
+      perpResidualM: fit.perpResidualM,
       bendM: fit.bendM,
       normal: stable ? fit.axis.map(v => v/fit.area) : null,
     };

@@ -42,14 +42,15 @@ successive turns agreeing with the normal, and a relative bend-to-residual gate.
 Each five-point quadratic fit leaves two residual degrees of freedom per axis
 (cubic `[-1, 2, 0, -2, 1]` and quartic `[1, -4, 6, -4, 1]` orthogonal basis
 projections). Each frame reports `residualM` (per-axis RMS fit residual across
-six degrees of freedom) and `bendM` (half-window lateral deflection
-`2 * ||v x a|| / (||v|| * f²)`). To reject noise-dominated transition windows
-without penalising along-track jerk, the perpendicular residual (four degrees of
-freedom normal to `v`) is pooled across valid immediate neighbours `[i-2..i+2]`
+six degrees of freedom), `perpResidualM` (per-degree RMS residual in the four
+degrees of freedom normal to `v`, the quantity the gate uses), and `bendM`
+(half-window lateral deflection `2 * ||v x a|| / (||v|| * f²)`). To reject
+noise-dominated transition windows without penalising along-track jerk, the
+perpendicular residual is pooled across valid immediate neighbours `[i-2..i+2]`
 and `bendM` must exceed `6` times that local noise floor. Otherwise derivatives,
-`residualM`, and `bendM` remain available with a null normal so callers can
-explain why the plane was withheld. This single-track estimate has no shaft or
-hub measurement.
+`residualM`, `perpResidualM`, and `bendM` remain available with a null normal so
+callers can explain why the plane was withheld. This single-track estimate has
+no shaft or hub measurement.
 
 ## Reproduction
 
