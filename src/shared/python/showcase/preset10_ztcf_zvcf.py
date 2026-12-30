@@ -234,7 +234,7 @@ def select_render_frames(
     ]
 
     def ordered(items: list[tuple[str, int]]) -> Frames:
-        return tuple(sorted(items, key=lambda x: (x[1], x[0])))
+        return tuple(sorted(set(items), key=lambda x: (x[1], x[0])))
 
     return FrameSelection(dataset, ordered(keys), ordered(events))
 
@@ -299,6 +299,11 @@ def _validate_selection(selection: FrameSelection) -> None:
             isinstance(label, str) and bool(re.fullmatch(r"[\w-]+", label)),
             "UNSAFE_OUTPUT_PATH",
         )
+    _require(
+        len(set(selection.keypoint_frames)) == len(selection.keypoint_frames)
+        and len(set(selection.transition_frames)) == len(selection.transition_frames),
+        "DUPLICATE_STILL_PATH",
+    )
 
 
 def _validate_regenerator_script(script: Path) -> Path:
@@ -535,16 +540,22 @@ def wire_regenerator(
     if not dry_run:
         if runner is None:
             raise Preset10ContractError("REGENERATOR_FAILED", code="REGENERATOR_FAILED")
+        planned_paths = [
+            resolve_safe_output_path(output_root, rel)
+            for rel in (
+                manifest.video_path,
+                *manifest.keypoint_stills,
+                *manifest.transition_stills,
+            )
+        ]
+        for artifact in planned_paths:
+            if artifact.is_file():
+                artifact.unlink()
         manifest_path.parent.mkdir(parents=True, exist_ok=True)
         manifest_path.write_text(manifest.canonical_json, encoding="utf-8")
         rc = runner(command)
         _require(not isinstance(rc, (bool, np.bool_)) and rc == 0, "REGENERATOR_FAILED")
-        for rel in (
-            manifest.video_path,
-            *manifest.keypoint_stills,
-            *manifest.transition_stills,
-        ):
-            artifact = resolve_safe_output_path(output_root, rel)
+        for artifact in planned_paths:
             _require(
                 artifact.is_file() and artifact.stat().st_size > 0,
                 "REGENERATOR_FAILED",

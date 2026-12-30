@@ -354,3 +354,109 @@ def test_build_report_package_manifest_matches_adapter_schema(tmp_path: Path) ->
     (out / manifest.keypoint_stills[0]).write_bytes(_make_png(64, 36))
     with pytest.raises(Error, match="INVALID_4K_DIMENSIONS"):
         p.build_report_package_manifest(spec, selection, out, still_metadata)
+
+
+def test_wire_regenerator_rejects_stale_artifacts_on_noop_runner(
+    tmp_path: Path,
+) -> None:
+    spec = p.build_preset10_spec()
+    tour_sel = p.select_render_frames("tour_average", KEYS, EVENTS, total_frames=120)
+    gears_sel = p.select_render_frames("owner_gears", KEYS, EVENTS, total_frames=120)
+    script = _make_script(tmp_path)
+    out_dir = tmp_path / "populated_out"
+
+    def write_all_with_tag(tag: bytes):
+        def _runner(cmd: tuple[str, ...]) -> int:
+            root = Path(cmd[cmd.index("--output-root") + 1])
+            doc = json.loads(
+                Path(cmd[cmd.index("--manifest-path") + 1]).read_text(encoding="utf-8")
+            )
+            (root / doc["video_path"]).write_bytes(b"mp4-" + tag)
+            for rel in (*doc["keypoint_stills"], *doc["transition_stills"]):
+                target = root / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(_make_png() + tag)
+            return 0
+
+        return _runner
+
+    # Populate output root with a prior valid tour_average render
+    p.wire_regenerator(
+        spec,
+        tour_sel,
+        out_dir,
+        regenerator_script=script,
+        dry_run=False,
+        runner=write_all_with_tag(b"tour"),
+    )
+
+    # Re-running with a no-op runner on the SAME dataset must fail (stale files cannot pass)
+    with pytest.raises(Error, match="REGENERATOR_FAILED"):
+        p.wire_regenerator(
+            spec,
+            tour_sel,
+            out_dir,
+            regenerator_script=script,
+            dry_run=False,
+            runner=lambda _cmd: 0,
+        )
+
+    # Re-populate with tour_average, then run a no-op runner for a DIFFERENT dataset (owner_gears)
+    p.wire_regenerator(
+        spec,
+        tour_sel,
+        out_dir,
+        regenerator_script=script,
+        dry_run=False,
+        runner=write_all_with_tag(b"tour"),
+    )
+    with pytest.raises(Error, match="REGENERATOR_FAILED"):
+        p.wire_regenerator(
+            spec,
+            gears_sel,
+            out_dir,
+            regenerator_script=script,
+            dry_run=False,
+            runner=lambda _cmd: 0,
+        )
+
+    # A real re-render for owner_gears over a previously populated root must succeed with fresh bytes
+    p.wire_regenerator(
+        spec,
+        tour_sel,
+        out_dir,
+        regenerator_script=script,
+        dry_run=False,
+        runner=write_all_with_tag(b"tour"),
+    )
+    refreshed = p.wire_regenerator(
+        spec,
+        gears_sel,
+        out_dir,
+        regenerator_script=script,
+        dry_run=False,
+        runner=write_all_with_tag(b"gears"),
+    )
+    assert (out_dir / refreshed.manifest.video_path).read_bytes() == b"mp4-gears"
+
+
+def test_duplicate_transition_events_deduplicated_and_hand_built_rejected(
+    tmp_path: Path,
+) -> None:
+    spec = p.build_preset10_spec()
+    dup_events: list[dict[str, object]] = [
+        {"label": "power_reversal", "frame_idx": 71},
+        {"label": "power_reversal", "frame_idx": 71},
+    ]
+    sel = p.select_render_frames("tour_average", KEYS, dup_events, total_frames=120)
+    assert sel.transition_frames == (("power_reversal", 71),)
+    manifest = p.build_output_manifest(spec, sel, tmp_path)
+    assert len(manifest.transition_stills) == 1
+
+    hand_built_dup = p.FrameSelection(
+        "tour_average",
+        (("top", 42),),
+        (("power_reversal", 71), ("power_reversal", 71)),
+    )
+    with pytest.raises(Error, match="DUPLICATE_STILL_PATH"):
+        p.build_output_manifest(spec, hand_built_dup, tmp_path)
