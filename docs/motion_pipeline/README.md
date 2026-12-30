@@ -76,32 +76,26 @@ will not correct the input. An internal solver runtime fault returns HTTP 500.
 
 #### OpenCap Augmented TRC Files
 
-Upload one trial with `source_format=opencap_session` to normalize legacy site
-names. This format requires at least one recognized augmented site in the
-file, regardless of its name or folder. Automatic TRC loading also recognizes
-the canonical `LHJC_study` and `RHJC_study` pair. An explicit schema takes
-precedence. A complete Plug-in-Gait pelvis takes priority if an untagged file
-contains both sets. Both loading modes reject duplicate column names and
-require the names to match the declared TRC marker count when present.
+Use `source_format=opencap_session` to normalize legacy names. A standalone
+TRC needs a recognized augmented site regardless of filename. Auto-detection
+uses `LHJC_study` and `RHJC_study`. An explicit schema wins, followed by a
+complete Plug-in-Gait pelvis. Both readers reject duplicate labels and counts
+that disagree with the declared number of markers.
 
-The reader converts positions to metres in the capture frame. The reference
-pelvis is the mean of the two hip centres. The thorax pivots at that same
-point as a child of the pelvis. A pelvic turn therefore moves both shoulders
-unless a relative trunk rotation compensates. On each side the elbow, knee and
-ankle pivots are the midpoints of their medial and lateral sites. The shoulder
-site anchors the upper arm. Each neutral offset is the child position minus
-the parent position. An absent pivot falls back to its nearest observed ancestor.
-If no frame provides both hips and all observed model sites together, inference
-uses the generic rig. Detector points such as `RShoulder` remain separate from
-`r_shoulder_study` and do not enter the articulated fit.
+Positions use metres in the capture frame. The thorax pivots at the fixed
+pelvis centre midway between the hips. Elbow, knee and ankle pivots average
+their medial and lateral sites. The shoulder anchors the upper arm. Neutral
+offsets subtract the parent position from the child position. A missing pivot
+uses the nearest observed ancestor. Inference needs both hips and all observed
+model sites in one frame or falls back to the generic rig. Detector points
+such as `RShoulder` stay separate from `r_shoulder_study` and outside the fit.
 
-Run `python -m pytest tests/unit/motion_pipeline/scaling/test_opencap_rig.py`
-with MuJoCo installed to check a synthetic arm swing and knee bend. A separate
-90-degree turn about the vertical Y axis checks that the hips and shoulders
-rotate together. The original two-root rig left the shoulders stationary.
-The maximum Euclidean error over visible model sites must stay below 0.01 m.
-This checks kinematic tracking only. The pelvis centre stays fixed and marker
-fit cannot establish anatomical joint angles or validate forces.
+With MuJoCo installed, run
+`python -m pytest tests/unit/motion_pipeline/scaling/test_opencap_rig.py`.
+The synthetic arm swing and knee bend require maximum visible site error below
+0.01 m. A 90-degree Y turn must carry both shoulders with the pelvis. The
+original two-root rig left them stationary. These checks measure tracking
+only and cannot establish anatomical joint angles or validate forces.
 
 ### Solving a Keypoint IK Seed
 

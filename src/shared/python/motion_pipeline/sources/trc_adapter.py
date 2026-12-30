@@ -69,6 +69,7 @@ class TRCAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Check the file extension and the TRC PathFileType header."""
         p = Path(path)
         if p.suffix.lower() not in cls.file_extensions:
             return False
@@ -133,6 +134,7 @@ class TRCAdapter(MocapSourceAdapter):
         )
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Read recording metadata without parsing coordinate rows."""
         return self.metadata_with_markers(path)[0]
 
     def metadata_with_markers(self, path: Path) -> tuple[SourceMetadata, list[str]]:
@@ -166,6 +168,7 @@ class TRCAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> MarkerTrajectory:
+        """Load marker positions in metres, omitting occluded observations."""
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(f"TRC file not found: {p}")

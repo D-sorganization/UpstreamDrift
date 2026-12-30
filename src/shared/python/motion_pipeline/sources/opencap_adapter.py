@@ -143,6 +143,7 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Recognize a session directory or a TRC with an OpenCap path hint."""
         p = Path(path)
         if p.is_dir():
             return bool(OpenCapSessionLayout.discover(p).marker_files)
@@ -158,6 +159,7 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         return any(token in filename for token in _MARKER_FILE_TOKENS)
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Read trial metadata and validate augmented labels for standalone files."""
         marker_file = self._resolve_marker_file(Path(path))
         marker_metadata, names = TRCAdapter().metadata_with_markers(marker_file)
         if Path(path).is_file():
@@ -176,6 +178,7 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> CanonicalObservations:
+        """Load canonical observations with subject metadata for directory inputs."""
         p = Path(path)
         marker_file = self._resolve_marker_file(p)
         session_dir = p if p.is_dir() else None
