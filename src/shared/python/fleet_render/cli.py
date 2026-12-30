@@ -41,6 +41,7 @@ ENUMS = {
 
 
 def parse_target_spec(target: str) -> tuple[str, str]:
+    """Parse and validate a pinned ``<preset>@<commit>`` target specifier."""
     match = re.fullmatch(rf"({IDENTIFIER})@([0-9a-f]{{7,40}})", target)
     if not match:
         raise InputSchemaError("Expected preset@commit")
@@ -58,6 +59,7 @@ def _bounded(value: object, low: float, high: float) -> float:
 
 
 def validate_render_config(config: Mapping[str, Any]) -> ValidatedRenderConfig:
+    """Validate render config structure, enums, bounds, and nesting depth."""
     stack: list[tuple[Any, frozenset[int]]] = [(config, frozenset())]
     while stack:
         node, parents = stack.pop()
@@ -150,6 +152,7 @@ def main(
     *,
     adapter_registry: Mapping[str, RenderBackendAdapter] | None = None,
 ) -> int:
+    """Run the fleet-render CLI, emit one canonical JSON receipt, and return exit code."""
     payload: dict[str, Any] = {
         "schema_version": "fleet-render/1",
         "preset": None,

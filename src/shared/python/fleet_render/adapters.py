@@ -9,6 +9,7 @@ IDENTIFIER = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
 
 
 def validate_next_action(action: str) -> str:
+    """Validate and return a fixed next-action string for non-zero exits."""
     if not re.fullmatch(rf"fix-env|stop-and-file|use-successor {IDENTIFIER}", action):
         raise ValueError("Invalid next action")
     return action
@@ -90,8 +91,11 @@ class RenderResult:
 class RenderBackendAdapter(Protocol):
     backend_name: str
 
-    def check_environment(self) -> None: ...
-    def render(self, request: RenderRequest) -> RenderResult: ...
+    def check_environment(self) -> None:
+        """Verify backend runner availability before rendering."""
+
+    def render(self, request: RenderRequest) -> RenderResult:
+        """Execute a validated render request and return its artifacts."""
 
 
 class _Adapter:
@@ -106,10 +110,12 @@ class _Adapter:
         self.env_probe = env_probe
 
     def check_environment(self) -> None:
+        """Ensure a host runner is bound and its environment probe succeeds."""
         if self.runner is None or (self.env_probe is not None and not self.env_probe()):
             raise EnvDriftError(self.backend_name)
 
     def render(self, request: RenderRequest) -> RenderResult:
+        """Dispatch the request to the bound runner with typed failure mapping."""
         if (
             request.backend != self.backend_name
             or request.config.backend != request.backend
@@ -150,6 +156,7 @@ DEFAULT_ADAPTERS: Mapping[str, RenderBackendAdapter] = {
 def resolve_backend_adapter(
     name: str, registry: Mapping[str, RenderBackendAdapter] = DEFAULT_ADAPTERS
 ) -> RenderBackendAdapter:
+    """Look up a registered backend adapter matching a known backend name."""
     adapter = registry.get(name)
     if name not in DEFAULT_ADAPTERS or adapter is None or adapter.backend_name != name:
         raise InputSchemaError("Unknown backend")

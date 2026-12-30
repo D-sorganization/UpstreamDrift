@@ -40,9 +40,21 @@ def test_bad_target(target: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "value", [True, float("nan"), float("inf"), -float("inf"), 10**400, 501]
+    "value",
+    [
+        True,
+        False,
+        None,
+        "255",
+        float("nan"),
+        float("inf"),
+        -float("inf"),
+        10**400,
+        -501,
+        501,
+    ],
 )
-def test_bad_numbers(value: float) -> None:
+def test_bad_numbers(value: object) -> None:
     for field in ({"ball_pos_m": [0, value, 1]}, {"shaft_flex_cpm": value}):
         with pytest.raises(a.InputSchemaError):
             cli.validate_render_config(CFG | field)
