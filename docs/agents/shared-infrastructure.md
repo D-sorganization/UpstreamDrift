@@ -74,3 +74,4 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Swing Report Capture Manifest
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
+   - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
