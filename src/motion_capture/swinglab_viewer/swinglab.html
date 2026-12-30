@@ -34,12 +34,18 @@ dd{display:flex;align-items:baseline;justify-content:space-between;gap:4px;margi
 dd span{margin-left:auto;font-weight:600}dd small{width:68px;text-align:right}#delivery dd[data-source=Derived] small{color:#83ddc8}#delivery dd[data-source=Inferred] small{color:#ffca80}
 #delivery #setup button{color:inherit}#delivery dd[data-source=Unavailable] small{color:#a9bcc4}
 #setup #editReference{width:auto;margin:0;background:#1d303b}
+#inspector{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;overflow-wrap:anywhere;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
+#inspector[open]{width:314px}#inspector summary{color:#8fe4d4;font-weight:650;padding:12px 14px;min-height:44px}
+#checks{padding:0 14px 10px}#checks p{margin:3px 0}#checks [data-bad=true]{color:#ffad8e}#checks label{white-space:nowrap}
+#checks select,#checks button{background:#203844;color:#fff;min-height:44px}
+#checks button:enabled:hover{background:#325868}
+#checks button:disabled{opacity:1;color:#b9c9d0}
 @media(max-width:720px){
  body:has(#delivery[open]) :is(#cameras,#drawer,#tools,#inspector){display:none}
  body:has(#inspector[open]) :is(#cameras,#drawer,#delivery){display:none}
  #side:has(#views>details[open])>#views{flex:1}
  #views>details[open]{width:auto;align-self:stretch;max-height:calc(100% - 270px)}
- #views>#inspector[open]{max-height:calc(100% - 210px)}#checks{font-size:13px}#checks p{margin:1px 0}
+ #views>#inspector[open]{max-height:calc(100% - 200px)}#checks{font-size:13px;line-height:1.25}#checks p{margin:1px 0}
  #inspector summary{position:sticky;top:0;padding:10px 14px;background:#14232c}
  #delivery[open] summary{padding:10px 14px}#setup{padding-bottom:4px}#setup dl{margin-top:4px}dd{padding:2px 0}
 }
@@ -47,12 +53,6 @@ body[data-backdrop="studio-light"] button,body[data-backdrop="studio-light"] sel
 body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}body[data-backdrop="studio-light"] #error{color:#a3261b}body[data-backdrop="studio-light"] #warning{color:#7a4a00}
 body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 .compact header,.compact #tools,.compact #side>*{display:none}@media(max-width:700px){#bar{flex-wrap:wrap}#track{order:1;flex-basis:100%}#time{margin-left:auto}}
-#inspector{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;overflow-wrap:anywhere;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
-#inspector[open]{width:314px}#inspector summary{color:#8fe4d4;font-weight:650;padding:12px 14px;min-height:44px}
-#checks{padding:0 14px 10px}#checks p{margin:3px 0}#checks [data-bad=true]{color:#ffad8e}#checks label{white-space:nowrap}
-#checks select,#checks button{background:#203844;color:#fff;min-height:44px}
-#checks button:enabled:hover{background:#325868}
-#checks button:disabled{opacity:1;color:#b9c9d0}
 </style>
 </head>
 <body>

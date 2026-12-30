@@ -268,11 +268,36 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
   } finally { await browser.close(); }
 });
 
+/** A narrow window gives the open inspector its own space, and gives it back on close. */
+async function assertSwingClearOfInspector(page) {
+  const [panel, scene, tools] = await Promise.all(['#inspector', '#scene', '#tools'].map((target) => page.locator(target).boundingBox()));
+  assert.ok(panel.y + panel.height <= scene.y + 1 && scene.height >= 200, `the open inspector must leave the swing visible (${scene.height})`);
+  assert.ok(scene.y + scene.height <= tools.y + 1, 'the controls must not cover the swing');
+  const spacing = await page.evaluate(() => [
+    getComputedStyle(document.querySelector('#inspector summary')).paddingTop,
+    getComputedStyle(document.querySelector('#checks p')).marginTop,
+  ]);
+  assert.deepEqual(spacing, ['10px', '1px'], 'the narrow-window spacing rules must win the cascade');
+  // The controls can change height while the panel area does not, when the header gives up the same amount.
+  await page.evaluate(() => {
+    for (const [id, delta] of [['head', -24], ['tools', 24]]) {
+      const box = document.getElementById(id);
+      box.style.height = `${box.getBoundingClientRect().height + delta}px`;
+    }
+  });
+  await page.waitForFunction(() => document.getElementById('scene').getBoundingClientRect().bottom <= document.getElementById('tools').getBoundingClientRect().top + 1, null, { timeout: 2000 });
+  await page.evaluate(() => { for (const id of ['head', 'tools']) document.getElementById(id).style.height = ''; });
+  await page.locator('#inspector summary').click();
+  await page.waitForFunction(() => document.getElementById('stage').clientHeight === 844, null, { timeout: 2000 });
+}
+
 test('validation follows selection and resets target confirmation on each import', { skip: !playwright() }, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
     for (const width of [1280, 390]) {
       const page = await browser.newPage({ offline: true, viewport: { width, height: 844 } });
+      const problems = [];
+      page.on('pageerror', (error) => problems.push(String(error)));
       await page.goto(pathToFileURL(html).href);
       // A narrow window starts with the controls hidden.
       if (await page.locator('#toggle').textContent() === 'Controls') await page.click('#toggle');
@@ -285,6 +310,8 @@ test('validation follows selection and resets target confirmation on each import
       await page.locator('#frame').press('ArrowRight');
       await page.locator('#confirmAxes').click();
       assert.match(await page.innerText('#signed'), /Path .*°.*Sway .*mm/);
+      const [box, line] = await Promise.all(['#inspector', '#signed'].map((target) => page.locator(target).boundingBox()));
+      assert.ok(line.y + line.height <= box.y + box.height, `the signed readings must not be clipped (${line.y + line.height} > ${box.y + box.height})`);
       await page.selectOption('#targetAxis', '-Z');
       assert.equal(await page.isDisabled('#confirmAxes'), true);
       assert.match(await page.innerText('#signed'), /Unavailable/);
@@ -297,10 +324,10 @@ test('validation follows selection and resets target confirmation on each import
       assert.match(await page.innerText('#triad'), /120\.00.*100\.00.*90\.00°.*outside/i);
       assert.match(await page.innerText('#quality'), /Rate unavailable/i);
       assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
-      const [panel, scene] = [await page.locator('#inspector').boundingBox(), await page.locator('#scene').boundingBox()];
-      if (width < 720) assert.ok(panel.y + panel.height <= scene.y + 1 && scene.height >= 200, `the open inspector must leave the swing visible (${scene.height})`);
       await page.click('#demo');
       assert.match(await page.innerText('#signed'), /Unavailable/);
+      if (width < 720) await assertSwingClearOfInspector(page);
+      assert.deepEqual(problems, []);
       await page.close();
     }
   } finally { await browser.close(); }
