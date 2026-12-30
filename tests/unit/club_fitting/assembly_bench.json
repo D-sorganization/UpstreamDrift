@@ -1,0 +1,8 @@
+{
+  "label": "synthetic",
+  "delivery_model": "replay",
+  "stations": [
+    { "s_m": 0, "ei_nm2": 60, "gj_nm2": 20, "density_kg_m": 0.1 },
+    { "s_m": 1, "ei_nm2": 20, "gj_nm2": 10, "density_kg_m": 0.1 }
+  ]
+}

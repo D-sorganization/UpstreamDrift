@@ -152,3 +152,6 @@ C3D `X_SCREEN`/`Y_SCREEN`/`UNITS` export metadata, and SwingLab
 Use [club_fitting.club_build](../../../src/shared/python/club_fitting/club_build.py)
 for versioned SI shaft, grip and head specifications, trim instructions and
 [synthetic driver and iron fixtures](../../research/club_build.md).
+
+Use [club_fitting.assembly](../../../src/shared/python/club_fitting/assembly.py)
+for [trimmed mass properties and swingweight](../../research/club_assembly.md).
