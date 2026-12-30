@@ -50,11 +50,16 @@ class BBox:
     y_max: float
 
     def validate(self) -> None:
+        """Raise ``Preset10QCGateError`` unless finite with positive extent."""
         for x in (self.x_min, self.y_min, self.x_max, self.y_max):
             _number(x, "INVALID_BBOX")
         _require(self.x_min < self.x_max and self.y_min < self.y_max, "INVALID_BBOX")
 
     def inset(self, b: "BBox") -> float:
+        """Return the smallest edge margin of ``b`` inside this box, in pixels.
+
+        The result is negative when ``b`` extends past an edge.
+        """
         b.validate()
         return min(
             b.x_min - self.x_min,
@@ -64,6 +69,7 @@ class BBox:
         )
 
     def gap(self, b: "BBox") -> float:
+        """Return the Euclidean gap to ``b`` in pixels, or zero on contact."""
         return math.hypot(
             max(0, self.x_min - b.x_max, b.x_min - self.x_max),
             max(0, self.y_min - b.y_max, b.y_min - self.y_max),
@@ -81,6 +87,7 @@ class VectorOverlay:
     bbox: BBox
 
     def validate(self) -> None:
+        """Raise ``Preset10QCGateError`` on an unknown role or escaped endpoint."""
         self.bbox.validate()
         _require(
             self.mechanism in ("ztcf", "zvcf")
@@ -168,6 +175,7 @@ class Preset10QCReport:
 def validate_payload_depth(
     payload: object, *, max_depth: int = MAX_PAYLOAD_DEPTH
 ) -> None:
+    """Raise ``Preset10QCGateError`` if ``payload`` is cyclic or too deep."""
     stack = [(payload, 0, False)]
     ancestors: set[int] = set()
     while stack:
@@ -247,6 +255,11 @@ def evaluate_frame_qc(
     vector_clearance_px: float = 6.0,
     label_clearance_px: float = 4.0,
 ) -> FrameQCResult:
+    """Evaluate one measured 4K frame or still.
+
+    Malformed input raises ``Preset10QCGateError``. Measured defects are returned
+    as findings, and the result passes only when there are none.
+    """
     validate_payload_depth(frame.metadata)
     for x in (safe_margin_px, vector_clearance_px, label_clearance_px):
         _require(_number(x) > 0, "INVALID_CLEARANCE")
@@ -293,6 +306,12 @@ def evaluate_preset10_qc_gate(
     *,
     preset_id: str = PRESET_ID,
 ) -> Preset10QCReport:
+    """Evaluate representative video frames and manifest-selected stills.
+
+    Both sequences must be non-empty and hold only their own artifact kind;
+    otherwise ``Preset10QCGateError`` is raised. The report passes only when no
+    artifact has a finding.
+    """
     _require(preset_id == PRESET_ID, "INVALID_PRESET")
     _require(bool(video_frames and manifest_stills), "EMPTY_EVIDENCE")
     _require(
