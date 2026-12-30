@@ -12,6 +12,7 @@ import pytest
 
 from src.shared.python.club_fitting import HeadGeometry, ShaftRun
 from src.shared.python.club_fitting.shaft_fit import ShaftFitRecord, extract_shaft_fit
+from src.shared.python.clubfitting import shaft_fit_record as sf
 from src.shared.python.motion_matching import club_shaft_chain as cs
 from src.shared.python.motion_matching.club_models import DRIVER, IRON_7
 
@@ -48,9 +49,23 @@ def test_straight_at_each_rating(flex: str) -> None:
     profile = cs.station_profile(cs.span_properties(IRON_7, flex), IRON_7)
     expected = [s.ei_about_x_n_m2 for s in profile.stations]
     np.testing.assert_allclose(row.ei_nm2, expected)
-    assert row.butt_mid_tip_nm2 == pytest.approx(
-        (expected[0], expected[len(expected) // 2], expected[-1])
+    saved = json.loads(row.model_dump_json())
+    fit = sf.ShaftFitRecord.from_dict(saved["fit"])
+    assert fit.record_id == "straight"
+    assert (
+        fit.flex_class
+        == {
+            "X-Stiff": "x_stiff",
+            "Stiff": "stiff",
+            "Regular": "regular",
+            "Senior": "senior_soft",
+        }[flex]
     )
+    assert fit.zone_summary == sf.EIProfile(row.s_m, row.ei_nm2).summary()
+    saved["fit"]["zone_summary"]["mid_nm2"] += 1
+    saved["fit"]["content_hash"] = sf.compute_content_hash(saved["fit"])
+    with pytest.raises(ValueError, match="ZONE_MISMATCH"):
+        type(row).model_validate_json(json.dumps(saved))
     assert ShaftFitRecord.model_validate_json(row.model_dump_json()) == row
 
 
