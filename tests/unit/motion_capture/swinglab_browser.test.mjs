@@ -381,8 +381,15 @@ test('validation follows selection and resets target confirmation on each import
       await page.locator('#frame').press('ArrowRight');
       await page.locator('#confirmAxes').click();
       assert.match(await page.innerText('#signed'), /Path .*°.*Sway .*mm/);
-      const [box, line] = await Promise.all(['#inspector', '#signed'].map((target) => page.locator(target).boundingBox()));
-      assert.ok(line.y + line.height <= box.y + box.height, `the signed readings must not be clipped (${line.y + line.height} > ${box.y + box.height})`);
+      // The system font decides the text width, so also measure a wide one.
+      for (const font of ['', '"DejaVu Sans", Verdana']) {
+        await page.evaluate((family) => { document.body.style.fontFamily = family; }, font);
+        const [box, line] = await Promise.all(['#inspector', '#signed'].map((target) => page.locator(target).boundingBox()));
+        assert.ok(line.y + line.height <= box.y + box.height, `the signed readings must not be clipped at ${width}px in ${font || 'the system font'} (${line.y + line.height} > ${box.y + box.height})`);
+        const targets = await page.locator('#checks :is(select, button)').evaluateAll((controls) => controls.map((control) => control.offsetHeight));
+        assert.ok(targets.length === 3 && targets.every((height) => height >= 44), `the axis controls must stay easy to tap (${targets})`);
+      }
+      await page.evaluate(() => { document.body.style.fontFamily = ''; });
       await page.selectOption('#targetAxis', '-Z');
       assert.equal(await page.isDisabled('#confirmAxes'), true);
       assert.match(await page.innerText('#signed'), /Unavailable/);
