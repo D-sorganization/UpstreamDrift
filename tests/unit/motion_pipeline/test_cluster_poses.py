@@ -172,3 +172,31 @@ def test_symmetric_reflection_has_no_unique_proper_fit() -> None:
             frame.markers[label] = Marker(name=label, x=-x, y=y, z=z)
     with pytest.raises(ValueError, match="Hand.*frame 0.*ambiguous"):
         transforms.reconstruct_clusters(raw, {"Hand": tetra}, allow_lossy=True)
+
+
+@pytest.mark.parametrize("line_in_template", [False, True])
+def test_oblique_line_is_still_degenerate_after_translation(
+    line_in_template: bool,
+) -> None:
+    """Centimetre spacing at metre offsets introduces rounding during centering."""
+    raw = _capture()
+    line = {k: (1 + i / 100, 2 + i / 100, 3 + i / 100) for i, k in enumerate(_LOCAL)}
+    if line_in_template:
+        template = {"Hand": line}
+    else:
+        template = _TEMPLATE
+        for label, (x, y, z) in line.items():
+            raw.frames[0].markers[label] = Marker(name=label, x=x, y=y, z=z)
+    with pytest.raises(ValueError, match="Hand at frame 0: degenerate"):
+        transforms.reconstruct_clusters(raw, template, allow_lossy=True)
+
+
+def test_small_translated_triangle_preserves_observable_rotation() -> None:
+    raw = _capture()
+    triangle = {"a": (0.001, 0, 0), "b": (0, 0.001, 0), "c": (0, 0, 0)}
+    for frame in raw.frames:
+        for name, (x, y, z) in triangle.items():
+            frame.markers[name] = Marker(name=name, x=1 - y, y=2 + x, z=3 + z)
+    result = transforms.reconstruct_clusters(raw, {"Hand": triangle}, allow_lossy=True)
+    assert result.rotations is not None
+    np.testing.assert_allclose(result.rotations[0]["Hand"], _TURN, atol=1e-12)
