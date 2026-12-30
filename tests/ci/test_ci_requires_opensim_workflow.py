@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -285,3 +286,96 @@ class TestOpenSimJobLevelGating:
             'changed_paths=$(git diff --name-only "origin/${BASE_REF}" HEAD)'
             in classify_step
         )
+
+
+_SMOKE = "test_headless_lift_video_render_smoke"
+_MODULE = "tests.unit.lifting.test_opensim_lift_video"
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("", False),
+        (f'<testcase classname="other" name="{_SMOKE}"/>', False),
+        (
+            f'<testcase classname="{_MODULE}" name="{_SMOKE}"><skipped/></testcase>',
+            False,
+        ),
+        (
+            f'<testcase classname="{_MODULE}" name="{_SMOKE}"><failure/></testcase>',
+            False,
+        ),
+        (f'<testcase classname="{_MODULE}" name="{_SMOKE}"/>', True),
+    ],
+)
+def test_opensim_requires_real_render_result(
+    tmp_path: Path, case: str, expected: bool
+) -> None:
+    """Run the workflow's actual report check with another successful test."""
+    steps = _load()["jobs"]["requires-opensim"]["steps"]
+    body = next(
+        s["run"] for s in steps if s.get("name") == "Run requires_opensim tests"
+    )
+    check = body.split("<<'PY'\n")[-1].split("\nPY")[0]
+    report = tmp_path / "results.xml"
+    report.write_text(f'<testsuite><testcase name="other"/>{case}</testsuite>')
+    result = subprocess.run(
+        [sys.executable, "-", str(report)],
+        input=check,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == (0 if expected else 1), result.stderr
+    if not expected:
+        assert _SMOKE in result.stderr
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux fleet image")
+def test_opensim_stages_missing_capture_tools(tmp_path: Path) -> None:
+    steps = _load()["jobs"]["requires-opensim"]["steps"]
+    before_tests = steps[
+        : next(
+            i
+            for i, s in enumerate(steps)
+            if s.get("name") == "Run requires_opensim tests"
+        )
+    ]
+    setup = next((s for s in before_tests if s.get("id") == "capture-tools"), None)
+    assert setup is not None
+    assert setup["if"] == "needs.classify-changes.outputs.run == 'true'"
+    # Simulate the fleet image with Xvfb but neither capture client.
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("mkdir", "mktemp", "cp", "install"):
+        (tools / name).symlink_to(Path("/usr/bin") / name)
+    for name, body in {
+        "xvfb-run": "exit 0",
+        "xauth": "exit 0",
+        "apt-get": """for arg do
+          case "$arg" in x11-apps|x11-utils) : > "$arg.deb";; esac
+        done""",
+        "dpkg-deb": """mkdir -p "$3/usr/bin"
+        case "$2" in
+        *x11-apps*) name=xwd;;
+        *x11-utils*) name=xwininfo;;
+        *) exit 2;;
+        esac
+        cp "$0" "$3/usr/bin/$name" """,
+    }.items():
+        tool = tools / name
+        tool.write_text("#!/bin/sh\n" + body + "\n")
+        tool.chmod(0o755)
+    output = tmp_path / "path"
+    subprocess.run(
+        ["/bin/bash", "-ec", setup["run"]],
+        cwd=REPO_ROOT,
+        check=True,
+        env={
+            "PATH": str(tools),
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_PATH": str(output),
+        },
+    )
+    for tool in ("xwd", "xwininfo"):
+        assert os.access(Path(output.read_text().strip()) / tool, os.X_OK)
