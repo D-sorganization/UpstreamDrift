@@ -80,7 +80,8 @@ const clubheadMetres = frames.Clubhead.slice(12, 15);
 
 The `swinglab-kinematics/1` manifest records the canonical source digest and the
 compiled `full_body_skinned_flex_v2` driver tree. Supply all 52 finite native
-coordinates by joint name, in metres for slides and radians for hinges. Eight
+coordinates by joint name. The three pelvis translations use metres and all
+remaining joints use radians. The loader rejects swapped units. Eight
 coordinates describe bending about two axes on each of four shaft links.
 The two femur offsets locate the hip centres relative to the pelvis.
 

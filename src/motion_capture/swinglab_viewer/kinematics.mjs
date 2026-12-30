@@ -19,9 +19,13 @@ function placement({ pos, quat }) {
   return translation(pos).multiply(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion(x, y, z, w)));
 }
 
+// The v2 driver's only slides are the three pelvis translations.
+const DRIVER_SLIDES = ['TranslationInputX', 'TranslationInputY', 'TranslationInputZ'];
+
 function compileJoint({ name, unit, reference, axis, anchor }, names) {
   requireGeometry(typeof name === 'string' && name && !names.has(name));
-  requireGeometry((unit === 'm' || unit === 'rad') && Number.isFinite(reference) && unitVector(axis, 3));
+  requireGeometry(unit === (DRIVER_SLIDES.includes(name) ? 'm' : 'rad'));
+  requireGeometry(Number.isFinite(reference) && unitVector(axis, 3));
   names.add(name);
   const pivot = translation(anchor), back = pivot.clone().invert();
   const direction = new THREE.Vector3(...axis);
@@ -46,7 +50,8 @@ export async function loadKinematics(raw, expectedHash) {
   if (hex !== expectedHash) throw new Error('Kinematic manifest hash mismatch');
   const doc = JSON.parse(raw);
   requireGeometry(doc?.schema === 'swinglab-kinematics/1' && doc.model === 'full_body_skinned_flex_v2');
-  requireGeometry(/^[0-9a-f]{64}$/.test(doc.source_sha256) && Array.isArray(doc.bodies));
+  requireGeometry(typeof doc.source_sha256 === 'string' && /^[0-9a-f]{64}$/.test(doc.source_sha256));
+  requireGeometry(Array.isArray(doc.bodies));
   const names = new Set(), bodyNames = new Set();
   const tree = doc.bodies.map((body, index) => {
     const { parent, name, joints } = body;
@@ -55,7 +60,8 @@ export async function loadKinematics(raw, expectedHash) {
     bodyNames.add(name);
     return { parent, name, local: placement(body), apply: joints.map((joint) => compileJoint(joint, names)) };
   });
-  requireGeometry(names.size === 52 && doc.frames?.Grip && doc.frames.Clubhead);
+  requireGeometry(names.size === 52 && DRIVER_SLIDES.every((name) => names.has(name)));
+  requireGeometry(doc.frames?.Grip && doc.frames.Clubhead);
   const sites = Object.entries(doc.frames).map(([name, site]) => {
     requireGeometry(Number.isInteger(site.body) && site.body > 0 && site.body <= tree.length);
     return { name, body: site.body, local: placement(site) };
