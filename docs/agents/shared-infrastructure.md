@@ -77,6 +77,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      - Otherwise minimize Gaussian center prior cost plus Huber radial errors (10 mm cutoff, 4 mm noise) over center and radius. IRLS stops below a 0.1 µm step within 25 updates. Report the center block of inverse weighted information (m²).
      - Run `python -O -m pytest --disable-socket tests/unit/motion_pipeline/test_map_hjc_calibration.py`. Seed 17967 requires error below 5 mm and squared Mahalanobis distance ≤16.27. Seed 777 requires below 6 mm with 15% outliers. Synthetic evidence only.
    - Tool Contract
+   - Matched-Swing Partition Isolation
    - Grip Load Reports
    - Swing Report Capture Manifest
    - [Motion Capture Conversion](../motion_pipeline/formats.md#converting-motion-captures)
