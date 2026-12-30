@@ -20,6 +20,7 @@ from src.shared.python.golf_simulator.contracts import (
 )
 from src.shared.python.tool_contract import (
     InvalidToolInputsError,
+    ToolContract,
     ToolContractRegistry,
     validate_against_manifest,
     validate_inputs,
@@ -31,11 +32,27 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 SCHEMA_PATH = REPO_ROOT / "schemas" / "tool-contract-v1.json"
 
 
-def _defaults(contract: Any) -> dict[str, Any]:
+def _enum_values(contract: ToolContract, key: str) -> list[str]:
+    properties = contract.input_schema["properties"]
+    assert isinstance(properties, dict)
+    prop = properties[key]
+    assert isinstance(prop, dict)
+    values = prop["enum"]
+    assert isinstance(values, list)
+    result: list[str] = []
+    for value in values:
+        assert isinstance(value, str)
+        result.append(value)
+    return result
+
+
+def _defaults(contract: ToolContract) -> dict[str, Any]:
+    props = contract.input_schema["properties"]
+    assert isinstance(props, dict)
     return {
         name: prop["default"]
-        for name, prop in contract.input_schema["properties"].items()
-        if "default" in prop
+        for name, prop in props.items()
+        if isinstance(prop, dict) and "default" in prop
     }
 
 
@@ -84,14 +101,17 @@ def test_golf_simulator_contract_matches_manifest_registry_and_schema() -> None:
     envelope_schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
     jsonschema.validate(contract.model_dump(mode="json"), envelope_schema)
 
-    props = contract.input_schema["properties"]
-    assert set(props["source_kind"]["enum"]) == {
+    assert set(_enum_values(contract, "source_kind")) == {
         SourceKind.MANUAL.value,
         SourceKind.IMPORTED.value,
     }
-    assert set(props["contact_status"]["enum"]) == {e.value for e in ContactStatus}
-    assert set(props["numerical_status"]["enum"]) == {e.value for e in NumericalStatus}
-    assert set(props["scientific_status"]["enum"]) == {
+    assert set(_enum_values(contract, "contact_status")) == {
+        e.value for e in ContactStatus
+    }
+    assert set(_enum_values(contract, "numerical_status")) == {
+        e.value for e in NumericalStatus
+    }
+    assert set(_enum_values(contract, "scientific_status")) == {
         e.value for e in ScientificStatus
     }
 
@@ -108,14 +128,13 @@ def test_golf_simulator_defaults_and_all_enums_round_trip_shot_envelope() -> Non
     assert isinstance(env, ShotEnvelope)
     assert env.schema_version == 1
 
-    props = contract.input_schema["properties"]
     for key in (
         "source_kind",
         "contact_status",
         "numerical_status",
         "scientific_status",
     ):
-        for val in props[key]["enum"]:
+        for val in _enum_values(contract, key):
             built = build_shot_envelope(
                 validate_inputs(contract, {**defaults, key: val})
             )
