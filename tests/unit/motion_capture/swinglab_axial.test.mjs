@@ -72,3 +72,26 @@ test('a gap or degenerate spine breaks unwrapping, invalid event windows are ref
   assert.equal(result.stretch, null);
   assert.equal(result.peaks, null);
 });
+
+test('pure arm flexion has no axial peak, even with large transverse rates', () => {
+  const p = capture(false);
+  for (const [f, row] of p.rows.entries()) {
+    row.set([1, 0, 0, 0, Math.cos(f), Math.sin(f)], p.itemMap.LUprArm.Xx);
+  }
+  const arm = metrics.axialMetrics(p, events).peaks.find(peak => peak.segment === 'Lead arm');
+  assert.equal(arm.frame, null);
+  assert.equal(arm.rate, 0);
+});
+
+test('a half turn is ambiguous and cannot produce a rate or an unwrapped angle', () => {
+  const p = capture(false);
+  const reverse = name => {
+    const start = p.itemMap[name].Xx;
+    p.rows[3].set(p.rows[2].slice(start, start + 6).map(x => -x), start);
+  };
+  reverse('Club');
+  assert.equal(metrics.axialMetrics(p, events).peaks, null);
+  reverse('UprBody');
+  p.rows[3].set(p.rows[2].slice(p.itemMap.Pelvis.Xx, p.itemMap.Pelvis.Xx + 6), p.itemMap.Pelvis.Xx);
+  assert.equal(metrics.axialMetrics(p, events).stretch, null);
+});

@@ -1,6 +1,7 @@
 /** SwingLab viewer page. File text reaches the page only through textContent. */
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
+import { axialMetrics } from './axial.mjs';
 import { createTraceView } from './trace_view.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -50,8 +51,38 @@ function createSkeleton(tracks) {
 /** The joint the rail speaks for at `frame`: the chosen one, else the one in the worst state. */
 const railTrackAt = (frame) => railTrack() ?? swing.tracks.reduce((worst, track) => (track.status[frame] > worst.status[frame] ? track : worst));
 
+const eventFields = ['address', 'top', 'impact'];
+const angleText = value => Number.isFinite(value) ? value.toFixed(1) + '°' : 'Unavailable';
+
+function showAngle() {
+  $('angle').textContent = angleText(swing.metrics?.separation[swing.frame]);
+}
+
+function updateRotation() {
+  const [address, top, impact] = eventFields.map(id => $(id).valueAsNumber);
+  const lead = $('lead').value;
+  swing.metrics = null;
+  $('peaks').textContent = '';
+  if (![address, top, impact].every(Number.isInteger) || !lead) {
+    $('axial').textContent = 'Set all three event frames and select the lead arm.';
+  } else if (address < 0 || address >= top || top >= impact || impact > swing.last) {
+    $('axial').textContent = `Use 0 ≤ Address < Top < Impact ≤ ${swing.last}.`;
+  } else {
+    const data = axialMetrics(swing.parsed, { address, top, impact, lead });
+    swing.metrics = data;
+    const at = data.stretchFrame === null ? '' : ` at frame ${data.stretchFrame}`;
+    $('axial').textContent = `Top ${angleText(data.separation[top])} · Stretch ${angleText(data.stretch)}${at}`;
+    $('peaks').textContent = data.peaks ? 'Axial peaks by frame · ' + data.peaks.map(p =>
+      p.frame === null ? p.segment + ' no axial peak' : `${p.segment} ${p.rate.toFixed(1)}°/s at ${p.frame}`
+    ).join(' · ') : 'Axial peaks unavailable. Check the clock and sensor orientations.';
+  }
+  showAngle();
+  resize();
+}
+
 function show(frame) {
   swing.frame = frame;
+  showAngle();
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
@@ -99,7 +130,7 @@ function frameCamera(tracks) {
 }
 
 /** Replace the scene only after the whole capture has been read. */
-function load(parsed, source) {
+function load(parsed, source, anchors = []) {
   const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => buildTrack(parsed, item));
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
   stop();
@@ -107,7 +138,7 @@ function load(parsed, source) {
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.filter(({ item }) => item in TRACE_COLORS).map((track) => createTraceView(THREE, track, TRACE_COLORS[track.item]));
-  swing = { tracks, traces, skeleton: createSkeleton(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
+  swing = { parsed, tracks, traces, skeleton: createSkeleton(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   frameCamera(tracks);
   const grid = new THREE.GridHelper(4, 16, 0x36505d, 0x22343e);
@@ -118,7 +149,9 @@ function load(parsed, source) {
   $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
   $('frame').max = swing.last; $('error').textContent = '';
   $('summary').textContent = `${source} · ${swing.last + 1} frames · ${computeIntegrity(parsed).malformedRows} incomplete rows`;
-  resize(); show(0);
+  eventFields.forEach((id, i) => { $(id).max = swing.last; $(id).value = anchors[i] ?? ''; });
+  $('lead').value = anchors[3] ?? '';
+  updateRotation(); show(0);
 }
 
 /** The demo loses the club briefly and the lead hand for longer. */
@@ -185,6 +218,7 @@ $('open').onclick = () => $('file').click();
 $('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; };
 document.ondragover = (e) => e.preventDefault();
 document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0]); };
-$('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
+$('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo', [0, 131, 172, 'L']); };
+for (const id of [...eventFields, 'lead']) $(id).oninput = updateRotation;
 window.onresize = resize;
 $('demo').click();

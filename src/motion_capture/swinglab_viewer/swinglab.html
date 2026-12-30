@@ -16,6 +16,13 @@ button:hover:enabled{background:#2a4452}button:disabled{opacity:.45;cursor:defau
 #frame{display:block;width:100%;margin:0;height:24px;accent-color:#7fd6c2}#rail{display:block;width:calc(100% - 16px);height:14px;margin:0 8px;border-radius:3px;cursor:pointer}
 output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
+#rotation{border-bottom:1px solid #38505d;padding:4px 0 10px;margin-bottom:10px}
+#rotation label{display:grid;gap:3px;font-size:12px;color:#bcd2df}
+#rotation input,#rotation select{min-height:44px;width:80px;padding:6px;border-radius:6px;background:#0f1a21;border:1px solid #446070;color:#fff;font:16px system-ui}
+#rotation .row{gap:10px}#readings{flex:1 1 420px;min-width:0;overflow-wrap:anywhere}
+#rotation strong{color:#7fd6c2}#axial,#peaks{display:block;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums}
+#peaks{color:#bcd2df}#angle{margin-left:10px}
+@media(max-width:480px){#rotation label{flex:1;min-width:0}#rotation input,#rotation select{width:100%;min-width:0}#rotation .row{gap:6px}}
 </style>
 </head>
 <body>
@@ -23,6 +30,16 @@ output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-hei
 <p id="error" role="alert"></p>
 <div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas><div id="hover" hidden></div></div>
 <footer>
+<section id="rotation" aria-label="Derived axial measurements">
+<div class="row">
+<label>Address<input id="address" type="number" min="0" placeholder="Frame"></label>
+<label>Top<input id="top" type="number" min="0" placeholder="Frame"></label>
+<label>Impact<input id="impact" type="number" min="0" placeholder="Frame"></label>
+<label>Lead Arm<select id="lead"><option value="">Select</option><option value="L">Left</option><option value="R">Right</option></select></label>
+<div id="readings"><strong>Spine-Axis X-Factor</strong><span id="angle"></span> <small>· Derived</small>
+<output id="axial"></output><div id="peaks"></div></div>
+</div>
+</section>
 <div class="row"><button id="play">Play</button><button id="gap">Next gap</button><label>Rail <select id="joint"></select></label><output id="time"></output>
 <small><i class="key"></i>Tracked<i class="key short"></i>Short gap (≤ 5 frames)<i class="key lost"></i>Dropout</small></div>
 <div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div>
