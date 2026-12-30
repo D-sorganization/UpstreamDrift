@@ -37,6 +37,7 @@ def shell(n: Any) -> None:
 
 
 def render(root: Path) -> None:
+    """Render the shell passes for both panes, skipping frames already on disk."""
     sys.argv[sys.argv.index("--") + 1 :] = ["shell", "24"]
     scene = runpy.run_path("bl_sbs_v7_shading.py")
     mat = scene["D"].materials.new("Envelope")
@@ -92,6 +93,7 @@ def polarity(load: float) -> int:
 
 
 def check_core(frame: np.ndarray, mask: np.ndarray, sign: int, label: str) -> float:
+    """Return the correct-polarity pixel fraction, raising if a core is obscured."""
     if isinstance(sign, bool) or sign not in COLORS:
         raise ValueError(f"{label}: invalid polarity sign {sign!r}")
     pixels = frame[mask].astype(float)
@@ -141,6 +143,7 @@ def ribbons(
 def paint(
     im: np.ndarray, segments: list[Any], ids: np.ndarray, stripes: np.ndarray
 ) -> None:
+    """Blend the ribbon glow into ``im`` in place, then overlay solid ribbon cores."""
     import cv2
 
     palette = np.array(
@@ -154,6 +157,8 @@ def paint(
 
 
 def project(r: Any, pose: Any, q: Any, pane: str, loads: dict[str, float]) -> list[Any]:
+    """Project signed body loads and shaft bending into pane-pixel segments."""
+
     def point(joint: str) -> np.ndarray:
         return r.tl.cw(pose.joint(joint).xanchor)
 
@@ -292,6 +297,7 @@ def _paint_swing_panes(
 
 
 def compose(root: Path) -> None:
+    """Compose the 07 video and publish it only after decoded-frame verification."""
     import json
     from importlib.util import module_from_spec, spec_from_file_location
 
