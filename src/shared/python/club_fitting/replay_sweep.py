@@ -10,8 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
 from scipy.stats import qmc
 
 Point = dict[str, float]
-_AXES = TypeAdapter(dict[str, list[FiniteFloat]])
-_POINT = TypeAdapter(dict[str, FiniteFloat])
+_AXES: TypeAdapter[dict[str, list[float]]] = TypeAdapter(dict[str, list[FiniteFloat]])
+_POINT: TypeAdapter[Point] = TypeAdapter(dict[str, FiniteFloat])
 
 
 def grid(axes: Mapping[str, Sequence[float]]) -> list[Point]:
