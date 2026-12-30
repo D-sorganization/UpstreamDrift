@@ -69,14 +69,14 @@ def series() -> dict[str, Array]:
     wrist = np.deg2rad(
         np.c_[40 * np.sin(phase), 10 * np.cos(phase), 65 * np.sin(phase)]
     )
-    return dict(
-        left_rad=wrist,
-        right_rad=wrist[::-1].copy(),
-        bushing_m=np.zeros((654, 2, 3)),
-        bushing_rad=np.zeros((654, 2)),
-        clubhead_error_m=np.zeros((654, 3)),
-        clubhead_error_rad=np.zeros(654),
-    )
+    return {
+        "left_rad": wrist,
+        "right_rad": wrist[::-1].copy(),
+        "bushing_m": np.zeros((654, 2, 3)),
+        "bushing_rad": np.zeros((654, 2)),
+        "clubhead_error_m": np.zeros((654, 3)),
+        "clubhead_error_rad": np.zeros(654),
+    }
 
 
 def test_synthetic_swing_reports_all_frames_without_clipping() -> None:
@@ -138,3 +138,28 @@ def test_missing_or_invalid_sample_is_never_a_pass(key: str) -> None:
     data[key] = data[key][:-1]
     with pytest.raises(ValueError):
         audit_trajectory(**data)
+
+
+def test_active_penalty_has_matching_derivatives_across_neutral() -> None:
+    from src.shared.python.anatomical_angles.wrist_rom import evaluate_rom
+
+    # At high flexion the coupled cost is active even as deviation changes sign.
+    h = 1e-4
+    d = np.arange(-3, 4) * h
+    cost = evaluate_rom(np.deg2rad(np.c_[0 * d + 78, d, 0 * d])).penalty
+    left, right = cost[3::-1], cost[3:]
+    slope = np.array([-3, 4, -1, 0]) / (2 * h)
+    curvature = np.array([2, -5, 4, -1]) / h**2
+    assert left @ slope == pytest.approx(-(right @ slope), abs=1e-6)
+    assert left @ curvature == pytest.approx(right @ curvature, abs=1e-5)
+
+
+@pytest.mark.parametrize(
+    "key,limit", [("bushing_m", 0.003), ("bushing_rad", np.deg2rad(3))]
+)
+def test_first_value_above_limit_is_rejected(key: str, limit: float) -> None:
+    from src.shared.python.anatomical_angles.wrist_rom import audit_trajectory
+
+    data = series()
+    data[key].flat[0] = np.nextafter(limit, np.inf)
+    assert not audit_trajectory(**data).within_limits
