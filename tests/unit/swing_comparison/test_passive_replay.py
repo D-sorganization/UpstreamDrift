@@ -119,6 +119,7 @@ def test_mujoco_replay_solves_sag_retimes_body_and_relocates_impact() -> None:
         assert old.body_q == new.body_q and old.phase == new.phase
         assert new.time_s == pytest.approx(old.time_s / 1.2)
         assert new.shaft_q and len(new.shaft_q) == 8 and new.loads is None
+    assert result.samples[0].shaft_q is not None
     assert np.linalg.norm(result.samples[0].shaft_q) > 1e-5
     assert result.samples[0].shaft_q != result.samples[-1].shaft_q
 
