@@ -21,6 +21,7 @@ Layout::
 from __future__ import annotations
 
 import logging
+from itertools import islice
 from pathlib import Path
 
 from src.shared.python.motion_pipeline.contracts import (
@@ -76,7 +77,7 @@ class TRCAdapter(MocapSourceAdapter):
         except (OSError, UnicodeDecodeError):
             return False
 
-    def _parse_header(self, lines: list[str]) -> dict[str, object]:
+    def _parse_header(self, lines: list[str]) -> tuple[dict[str, str], list[str]]:
         # Line 0: PathFileType 4 (X/Y/Z) <filename>
         # Line 1: header keys
         # Line 2: header values
@@ -92,11 +93,11 @@ class TRCAdapter(MocapSourceAdapter):
         marker_tokens = lines[3].split("\t")
         # Strip leading "Frame#" and "Time" cells, then drop empty cells
         marker_names = [t.strip() for t in marker_tokens[2:] if t.strip()]
-        return {"header": header, "marker_names": marker_names}
+        return header, marker_names
 
     def _resolve_header_fps(
         self,
-        header: dict[object, object],
+        header: dict[str, str],
         path: Path,
         *,
         allow_default: bool,
@@ -122,10 +123,13 @@ class TRCAdapter(MocapSourceAdapter):
         )
 
     def metadata(self, path: Path) -> SourceMetadata:
+        return self.metadata_with_markers(path)[0]
+
+    def metadata_with_markers(self, path: Path) -> tuple[SourceMetadata, list[str]]:
+        """Read the declared labels and recording metadata in one header pass."""
         p = Path(path)
-        lines = p.read_text(encoding="utf-8").splitlines()
-        info = self._parse_header(lines)
-        header: dict = info["header"]  # type: ignore[assignment]
+        with p.open(encoding="utf-8") as stream:
+            header, marker_names = self._parse_header(list(islice(stream, 5)))
         fps = self._resolve_header_fps(header, p, allow_default=True)
         try:
             num_frames = int(header.get("NumFrames", 0))
@@ -137,14 +141,15 @@ class TRCAdapter(MocapSourceAdapter):
             format_name="TRC",
             path=p,
         )
-        return SourceMetadata(
+        metadata = SourceMetadata(
             format_name=self.format_name,
             fps=fps,
             frame_count=num_frames,
             unit_system=unit_contract.metadata_unit_system,
             marker_set_name=None,
-            notes=f"markers={len(info['marker_names'])}",  # type: ignore[arg-type]
+            notes=f"markers={len(marker_names)}",
         )
+        return metadata, marker_names
 
     def load(
         self,
@@ -164,9 +169,7 @@ class TRCAdapter(MocapSourceAdapter):
                 # wrong; the contract is byte-identical output, not "Rust wins".
                 pass
         lines = p.read_text(encoding="utf-8").splitlines()
-        info = self._parse_header(lines)
-        marker_names: list[str] = info["marker_names"]  # type: ignore[assignment]
-        header: dict = info["header"]  # type: ignore[assignment]
+        header, marker_names = self._parse_header(lines)
         units_str = str(header.get("Units", "mm")).strip().lower()
         self._resolve_header_fps(header, p, allow_default=False)
         scale = normalize_spatial_units(

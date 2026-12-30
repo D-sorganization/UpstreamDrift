@@ -18,6 +18,7 @@ use :func:`opencap_session.load_opencap_session`.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 from src.shared.python.motion_pipeline.contracts import (
@@ -91,7 +92,7 @@ def normalize_opencap_marker_name(name: str) -> str:
     return _ALIASES.get(stripped.lower(), stripped)
 
 
-def _name_mapping(source_names: list[str]) -> dict[str, str]:
+def _name_mapping(source_names: Iterable[str], *, standalone: bool) -> dict[str, str]:
     """Map each source label to its canonical name, rejecting collisions."""
     mapping: dict[str, str] = {}
     claimed: dict[str, str] = {}
@@ -104,6 +105,8 @@ def _name_mapping(source_names: list[str]) -> dict[str, str]:
             )
         claimed[canonical] = source
         mapping[source] = canonical
+    if standalone and _AUGMENTED_MARKERS.isdisjoint(mapping.values()):
+        raise ValueError("No OpenCap augmented sites in the supplied TRC")
     return mapping
 
 
@@ -156,7 +159,9 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
 
     def metadata(self, path: Path) -> SourceMetadata:
         marker_file = self._resolve_marker_file(Path(path))
-        marker_metadata = TRCAdapter().metadata(marker_file)
+        marker_metadata, names = TRCAdapter().metadata_with_markers(marker_file)
+        if Path(path).is_file():
+            _name_mapping(names, standalone=True)
         return SourceMetadata(
             format_name=self.format_name,
             fps=marker_metadata.fps,
@@ -190,12 +195,9 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         names = dict.fromkeys(
             name for frame in trajectory.frames for name in frame.markers
         )
-        mapping = _name_mapping(list(names))
+        mapping = _name_mapping(names, standalone=session_dir is None)
         frames = [_normalize_marker_frame(f, mapping) for f in trajectory.frames]
         canonical_names = list(mapping.values())
-        # A filename can suggest an adapter but cannot establish the marker set.
-        if session_dir is None and _AUGMENTED_MARKERS.isdisjoint(canonical_names):
-            raise ValueError("No OpenCap augmented sites in the supplied TRC")
         subject = (
             OpenCapSessionLayout.discover(session_dir).metadata
             if session_dir is not None
