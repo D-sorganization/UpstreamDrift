@@ -154,3 +154,39 @@ def test_invalid_or_unbounded_trials_refused_before_compiling(
     options = {"tempo_scale": 1.0, "timestep_s": 1e-4, field: bad}
     with pytest.raises(ValueError, match="tempo|timestep|budget|time"):
         replay_flexible(_preview(), b"invalid", ball_center_m=BALL, **options)
+
+
+@pytest.mark.requires_mujoco
+def test_articulated_closed_poses_get_weld_consistent_derivatives() -> None:
+    pytest.importorskip("mujoco")
+    from src.engines.physics_engines.mujoco.python.full_body_ik import (
+        FullBodyMarkerKinematics,
+    )
+    from src.engines.physics_engines.mujoco.python.full_body_model import (
+        NativeMujocoFullBodyModel,
+    )
+    from src.shared.python.motion_matching.pipeline.weld_projection import (
+        weld_consistent_track,
+    )
+    from src.shared.python.swing_comparison.passive_replay import replay_flexible
+
+    preview, spec = _preview(), _spec()
+    doc = json.loads(spec)
+    kin = FullBodyMarkerKinematics(
+        NativeMujocoFullBodyModel(spec), {"face": ("Clubhead", (0.0, 0.0, 0.0))}
+    )
+    q = np.array([s.body_q for s in preview.samples])
+    q[:, doc["coordinate_order"].index("REInput")] += 0.03 * np.sin(np.arange(len(q)))
+    closed, _ = weld_consistent_track(kin, doc, np.pad(q, ((0, 0), (0, 8))))
+    frames = tuple(
+        s.model_copy(update={"body_q": tuple(row[:-8])})
+        for s, row in zip(preview.samples, closed, strict=True)
+    )
+    result = replay_flexible(
+        preview.model_copy(update={"samples": frames}),
+        spec,
+        ball_center_m=(0.09, 0.013, 0.128),
+        tempo_scale=1,
+        timestep_s=1e-4,
+    )
+    assert [s.body_q for s in result.samples] == [s.body_q for s in frames]
