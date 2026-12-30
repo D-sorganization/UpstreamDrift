@@ -1,5 +1,6 @@
 """Strict shooting audit contracts (#18050)."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -13,24 +14,36 @@ BUNDLE = Path(__file__).resolve().parents[3] / Path(
 )
 
 
-def test_grf_requires_measurements():
-    forces = np.zeros((4, 3))
-    assert audit.grf(forces, None, 700) == "unverified"
-    assert audit.grf(forces, forces, 700) == 0
-    with pytest.raises(ValueError):
-        audit.grf(forces, forces[:1], 700)
-
-
-def test_root_command_before_simulator_can_mask_it():
-    for bad in (1e-30, np.nan):
-        effort = np.zeros((8, 47))
-        effort[-1, 5] = bad
+def test_inputs():
+    f = np.zeros((4, 3))
+    assert audit.rms([1e200, -1e200]) == 1e200
+    assert audit.grf(f, None, 700) == "unverified"
+    assert audit.grf(f, f, 700) == 0
+    for m, w in ((f[:1], 700), (f, 0), (f, True), (f, np.nan)):
         with pytest.raises(ValueError):
-            audit.check_commands(effort)
+            audit.grf(f, m, w)
+    z = np.zeros((1, 7))
+    for x in (np.eye(7), z + np.nan, z[:0], z.astype(bool), np.zeros((1, 8))):
+        with pytest.raises(ValueError):
+            audit.check_commands(x, 7)
 
 
-def test_native_pair():
+def test_native_pair(monkeypatch):
     pytest.importorskip("mujoco")
+    shoot = audit.shoot
+
+    def readonly(b, commands, *args):
+        commands.flags.writeable = False
+        env, _, measured, soles = args
+        with pytest.raises(audit.ShootingAuditInputError):
+            shoot(b, commands, env, 0, measured, soles)
+        target = b.target_q.copy()
+        target[8] = target[7]
+        with pytest.raises(audit.ShootingAuditInputError, match="positive"):
+            shoot(replace(b, target_q=target), commands, *args)
+        return shoot(b, commands, *args)
+
+    monkeypatch.setattr(audit, "shoot", readonly)
     report = audit.run(BUNDLE, 8, None)
     for name in ("tracking", "polynomial"):
         row = report[name]
@@ -65,7 +78,7 @@ def test_divergence_cannot_certify_impact(monkeypatch):
     monkeypatch.setattr(audit.FullBodySimulator, "step", interrupted)
     row = audit.run(BUNDLE, 8, None)["polynomial"]
     assert row["completed_steps"] == 3
-    assert not row["reached_impact"]
+    assert row["diverged"] and row["expected_steps"] == 8
     assert row["speed_fraction"] == "unverified"
     assert "diverged" in row["failed"]
 
@@ -84,4 +97,16 @@ def test_support_needs_independent_outline():
     hull = np.column_stack([np.cos(angle), np.sin(angle)])
     audit.contact(foot, margins, [hull, hull])
     audit.contact(foot, margins, [hull + 3, hull])
+    with pytest.raises(audit.ShootingAuditGeometryError):
+        audit.contact(foot, margins, [np.zeros((3, 2))])
     assert margins[0] > 0 > margins[1]
+
+
+def test_pickle(tmp_path, monkeypatch):
+    import sys
+
+    path = tmp_path / "soles.npy"
+    np.save(path, np.array([None]))
+    monkeypatch.setattr(sys, "argv", ["x", "b", "8", "--worker", "--soles", str(path)])
+    with pytest.raises(audit.ShootingAuditSecurityError):
+        audit.main()
