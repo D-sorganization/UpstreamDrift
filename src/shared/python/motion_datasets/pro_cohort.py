@@ -45,7 +45,8 @@ def _window(row: dict[str, Any], gap: float) -> range | None:
     events = row.get("events_s")
     times = row.get("time_s")
     if (
-        not _vector(events, 4)
+        not isinstance(events, list)
+        or not _vector(events, 4)
         or not isinstance(times, list)
         or len(times) < 2
         or not all(map(_finite, times))
