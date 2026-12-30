@@ -9,6 +9,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { buildSwingLabHtml, inlineModule } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
+import { contrastRatio } from './swinglab_contrast.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-'));
 const html = buildSwingLabHtml({ outputPath: 'viewer.html', baseDir: directory });
@@ -16,6 +17,15 @@ test.after(() => fs.rmSync(directory, { recursive: true }));
 
 function playwright() {
   try { return createRequire(import.meta.url)('playwright'); } catch { return null; }
+}
+
+/** Contrast the browser really computes for each control, so a cascade mistake cannot hide. */
+async function contrasts(page) {
+  const colors = await page.evaluate(() => ['#backdrop', '#joint', '#demo', '#play', '#gap', '#open', '#hover', '#error'].map((target) => {
+    const { color, backgroundColor } = getComputedStyle(document.querySelector(target));
+    return [target, color, backgroundColor, getComputedStyle(document.body).backgroundColor];
+  }));
+  return colors.map(([target, ...rest]) => [target, contrastRatio(...rest)]);
 }
 
 test('the bundle is one valid script with no import left and no HTML sink', () => {
@@ -31,6 +41,38 @@ test('the bundle is one valid script with no import left and no HTML sink', () =
   assert.throws(() => inlineModule("import fs from 'node:fs';\n", 'x.mjs'), /cannot be inlined/);
 });
 
+test('backdrop toggle switches modes, persists across reload, and renders at both viewports (#17980)', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const context = await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    const problems = [];
+    page.on('pageerror', (error) => problems.push(String(error)));
+    await page.goto(pathToFileURL(html).href);
+    const shots = {};
+    for (const mode of ['studio-dark', 'studio-light', 'parkland']) {
+      await page.locator('#backdrop').selectOption(mode);
+      assert.equal(await page.locator('body').getAttribute('data-backdrop'), mode);
+      assert.equal(await page.locator('#backdrop').inputValue(), mode);
+      assert.equal(await page.evaluate(() => localStorage.getItem('swinglab.backdrop.v1')), mode);
+      shots[mode] = await page.locator('#scene').screenshot();
+      assert.ok(shots[mode].length > 1000, `${mode} renders a non-blank scene`);
+      if (mode === 'studio-light') {
+        for (const [target, ratio] of await contrasts(page)) assert.ok(ratio >= 4.5, `${mode} ${target} contrast ${ratio.toFixed(2)}:1`);
+      }
+    }
+    assert.ok(!shots['studio-dark'].equals(shots['studio-light']) && !shots['studio-light'].equals(shots['parkland']), 'each mode renders differently');
+    await page.reload();
+    assert.equal(await page.locator('#backdrop').inputValue(), 'parkland', 'persisted mode is restored on reload');
+    const phone = await (await browser.newContext({ offline: true, viewport: { width: 390, height: 844 } })).newPage();
+    phone.on('pageerror', (error) => problems.push(String(error)));
+    await phone.goto(pathToFileURL(html).href);
+    await phone.locator('#backdrop').selectOption('parkland');
+    assert.ok((await phone.locator('#scene').screenshot()).length > 1000, 'parkland renders at phone size');
+    assert.deepEqual(problems, []);
+  } finally { await browser.close(); }
+});
+
 test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
@@ -42,15 +84,32 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     await page.goto(pathToFileURL(html).href);
     const frame = page.locator('#frame'), status = page.locator('#status');
 
-    assert.equal(await page.locator('#rail').getAttribute('aria-label'), 'Frame status: 2 short gaps, 1 dropouts');
+    assert.equal(await page.locator('#rail').getAttribute('aria-label'), 'Frame status: 2 interpolated gaps, 1 dropout');
     for (const start of ['60', '126', '150', '60']) {
       await page.locator('#gap').click();
       assert.equal(await frame.inputValue(), start);
     }
-    assert.match(await status.textContent(), /^LHand · frame 60 · .*short gap, no measurement · frames 60–62 \(3\)$/, 'the joint with the gap is named');
+    assert.match(await status.textContent(), /^LHand · frame 60 · .*interpolated, not measured · .* m · frames 60–62 \(3\) · confidence 0\.83$/, 'the joint with the gap is named');
     await page.locator('#joint').selectOption('Club');
     await page.locator('#gap').click();
-    assert.match(await status.textContent(), /^Club · frame 126 · .*short gap, no measurement · frames 126–129 \(4\)$/);
+    assert.match(await status.textContent(), /^Club · frame 126 · .*interpolated, not measured · .* m · frames 126–129 \(4\) · confidence 0\.83$/);
+
+    // Read the canvas in the task that drew it; WebGL clears the buffer afterwards.
+    const estimatedPixels = (at) => page.evaluate((value) => {
+      const input = document.getElementById('frame'), source = document.getElementById('scene');
+      input.value = value; input.dispatchEvent(new Event('input'));
+      const copy = Object.assign(document.createElement('canvas'), { width: source.width, height: source.height }), ctx = copy.getContext('2d');
+      ctx.drawImage(source, 0, 0);
+      const { data } = ctx.getImageData(0, 0, copy.width, copy.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 240 && Math.abs(data[i + 1] - 176) < 12 && data[i + 2] < 60) count++;
+      return count;
+    }, at);
+    assert.equal(await estimatedPixels('120'), 0, 'measured joints are not amber');
+    for (const mode of ['studio-light', 'parkland', 'studio-dark']) {
+      await page.locator('#backdrop').selectOption(mode);
+      assert.ok(await estimatedPixels('128') > 20, `the interpolated club joint is amber on ${mode}`);
+    }
 
     const rail = await page.locator('#rail').boundingBox();
     await page.mouse.move(rail.x + rail.width * (155.5 / 240), rail.y + 5);
