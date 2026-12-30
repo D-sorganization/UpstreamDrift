@@ -205,3 +205,31 @@ def test_batch_refuses_file_as_folder_even_for_preview(tmp_path: Path) -> None:
     _write_trc(inputs)
     with pytest.raises(ValueError, match="output folder"):
         convert_batch(inputs, _fixture(tmp_path), to="json", dry_run=True)
+
+
+def test_adapter_fault_keeps_diagnostics_and_continues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from src.shared.python.motion_pipeline import converter
+
+    class DecoderFault(Exception):
+        pass
+
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    broken = inputs / "broken.trc"
+    broken.touch()
+    _write_trc(inputs)
+    read = converter._read
+
+    def decode(path: Path) -> sources.LoadedPayload:
+        if path == broken:
+            raise DecoderFault
+        return read(path)
+
+    monkeypatch.setattr(converter, "_read", decode)
+    with caplog.at_level("DEBUG", logger=converter.__name__):
+        report = converter.convert_batch(inputs, tmp_path / "out", to="json")
+    assert report["summary"] == {"ok": 1, "blocked": 0, "failed": 1}
+    assert report["files"][0]["error"] == "DecoderFault"
+    assert any(r.exc_info and r.exc_info[0] is DecoderFault for r in caplog.records)
