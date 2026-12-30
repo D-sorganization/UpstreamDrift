@@ -1,4 +1,4 @@
-# Active joint torque envelopes
+# Active Joint Torque Envelopes
 
 Supply a source identifier and subject dynamometer measurements in each
 model hinge's signed angle (rad) and angular velocity (rad/s) coordinates.
