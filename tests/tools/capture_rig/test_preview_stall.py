@@ -273,22 +273,28 @@ def test_lingering_worker_past_join_timeout_is_retained_until_finished(
     preview_mod.WORKER_JOIN_MS = 20
 
     entered = threading.Event()
+    allow_second_open = threading.Event()
     release = threading.Event()
 
     class UnresponsiveSource:
-        identity = "1"
+        def __init__(self, view):
+            self.identity = view
         def open(self, mode, controls=None):
+            if self.identity == "cam_b":
+                allow_second_open.wait(timeout=5.0)
             return CaptureMode(width=16, height=12, fps=10, fourcc="BGR3")
         def read(self):
             entered.set()
             release.wait(timeout=2.0)
             return None
         def close(self):
-            pass  # intentionally ignores close until test releases it
+            # Closing cancels a pending open, but cannot interrupt a read.
+            if self.identity == "cam_b":
+                allow_second_open.set()
 
     panel = preview_mod.PreviewPanel(
         source_factory=lambda plan: {
-            c.view: UnresponsiveSource() for c in plan.cameras
+            c.view: UnresponsiveSource(c.view) for c in plan.cameras
         }
     )
     panel.start(PlanSelection(plan=Path(sys.argv[1])))
