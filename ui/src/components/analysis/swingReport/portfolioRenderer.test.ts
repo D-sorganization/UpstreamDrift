@@ -107,3 +107,46 @@ describe('swing page', () => {
     expect(screen.getAllByText('Not available: No flexible-shaft fit was supplied')).toHaveLength(2);
   });
 });
+
+describe('unavailable portfolio readings', () => {
+  it.each(['constructor', 'toString', '__proto__', null])('ignores inherited labels for %s', (key) => {
+    const data = structuredClone(page);
+    const report = data.reports[0].report;
+    Object.assign(report.sequence_order!, { check: key });
+    Object.assign(report.manifest!.metrics.sequence_fsp_normal_club_peak_speed, { provenance: key });
+    mount(data);
+    open(/^Before/);
+    expect(root).toHaveTextContent('Peak Order Not Reported');
+    expect(root).toHaveTextContent('Unknown Source');
+    expect(root).not.toHaveTextContent('native code');
+  });
+
+  it('shows reasons for null values, missing shaft data and malformed channels', () => {
+    const data = structuredClone(page);
+    const manifest = data.reports[0].report.manifest!;
+    Object.assign(manifest, { shaft: null });
+    Object.assign(manifest.metrics, {
+      sequence_fsp_normal_club_peak_speed: { value: null, detail: 'Occluded' },
+      x_factor_cardan_axial_top: null,
+      lead_flexion_impact: 3,
+    });
+    mount(data);
+    expect(screen.getByText('Occluded')).toBeVisible();
+    open(/^Before/);
+    tab('All Metrics');
+    expect(screen.getByText('Not available: Occluded')).toBeVisible();
+    expect(screen.getAllByText('Not available: Not reported').length).toBeGreaterThanOrEqual(4);
+  });
+
+  it.each([null, {}, [1], [4, 2], [NaN, 1], [1, Infinity]].map((bounds) => ({ bounds })))(
+    'does not display invalid limits $bounds',
+    ({ bounds }) => {
+      const data = structuredClone(page);
+      Object.assign(data.reports[0].report.manifest!.metrics.sequence_fsp_normal_club_peak_speed, { bounds });
+      mount(data);
+      open(/^Before/);
+      const name = 'Swing Plane (FSP Normal) · Club · Peak Speed';
+      expect(screen.getByRole('rowheader', { name }).parentElement?.children[2]).toHaveTextContent(/^—$/);
+    },
+  );
+});

@@ -272,3 +272,129 @@ def test_joined_script_is_valid_javascript(tmp_path: Path, doc: dict[str, Any]) 
     path = tmp_path / "page.mjs"
     path.write_text(script[1], encoding="utf-8")
     subprocess.run([node, "--check", str(path)], check=True, timeout=30)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "bad\x00file",
+        "file:stream",
+        r"\\server\share\page",
+        "//server/share/page",
+        "CON",
+        "aux.txt",
+        "COM9.json",
+        "lpt1/report",
+        "NUL .html",
+        r"sub\prn.txt",
+    ],
+)
+def test_output_path_checked_before_open(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Path, "open", lambda *a: pytest.fail("opened invalid path"))
+    with pytest.raises(capture_cli.InputError):
+        capture_cli._create(Path(name), "text")
+
+
+@pytest.mark.parametrize("fault", [OSError, KeyboardInterrupt, SystemExit])
+def test_sync_failure_removes_only_closed_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: type[BaseException]
+) -> None:
+    output = tmp_path / "report"
+    unlink = Path.unlink
+    synced = []
+
+    def fail(fd: int) -> None:
+        assert os.fstat(fd).st_size == 4
+        synced.append(fd)
+        raise fault()
+
+    def check_closed(path: Path, **kwargs: Any) -> None:
+        with pytest.raises(OSError):
+            os.fstat(synced[0])
+        unlink(path, **kwargs)
+
+    monkeypatch.setattr(os, "fsync", fail)
+    monkeypatch.setattr(Path, "unlink", check_closed)
+    with pytest.raises(capture_cli.InputError if fault is OSError else fault):
+        capture_cli._create(output, "text")
+    assert synced and not output.exists()
+
+
+@pytest.mark.parametrize("second", ["result", "RESULT", "sub/../result", "existing"])
+def test_paired_outputs_leave_neither_partial_nor_overwritten_results(
+    tmp_path: Path, swing: dict[str, Any], second: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _write(tmp_path / "source.json", swing)
+    first = tmp_path / "result"
+    existing = tmp_path / "existing"
+    existing.write_text("original")
+    (tmp_path / "sub").mkdir()
+    if second != "existing":
+        monkeypatch.setattr(capture_cli, "_create", lambda *a: pytest.fail("collision"))
+    assert main([source, "--html", str(first), "--out", str(tmp_path / second)]) == 2
+    assert not first.exists()
+    assert existing.read_text() == "original"
+
+
+def test_json_render_failure_precedes_any_write(
+    tmp_path: Path, swing: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _write(tmp_path / "a.json", swing)
+    monkeypatch.setattr(capture_cli, "render_portfolio", lambda page: "html")
+    monkeypatch.setattr(capture_cli, "_create", lambda *a: pytest.fail("early write"))
+
+    def reject(*args: Any, **kwargs: Any) -> None:
+        raise ValueError("unserializable")
+
+    monkeypatch.setattr(json, "dumps", reject)
+    assert (
+        main(
+            [source, "--html", str(tmp_path / "page"), "--out", str(tmp_path / "data")]
+        )
+        == 1
+    )
+
+
+def test_compact_bounds_expansion_but_accepts_shared_children(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shared = {"x": [1.23456789]}
+    assert _compact([shared, shared]) == [{"x": [1.234568]}] * 2
+    cycle: list[Any] = []
+    cycle.append({"loop": cycle})
+    with pytest.raises(ValueError, match="cycl"):
+        _compact(cycle)
+    nested: Any = 0
+    for _ in range(32):
+        nested = [nested]
+    assert _compact(nested) == nested
+    with pytest.raises(ValueError, match="depth"):
+        _compact([nested])
+    monkeypatch.setattr(portfolio, "MAX_PAGE_NODES", 6)
+    with pytest.raises(ValueError, match="budget"):
+        _compact([shared, shared])
+
+
+def test_offline_policy_hashes_actual_styles_and_rejects_script_end_tags(
+    doc: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = build_portfolio(doc)
+    html = render_portfolio(page)
+    style = re.findall(r"<style>(.*?)</style>", html, re.DOTALL)[0]
+    digest = base64.b64encode(hashlib.sha256(style.encode()).digest()).decode()
+    assert f"style-src 'sha256-{digest}'" in html
+    assert "unsafe-inline" not in html
+    assert "object-src 'none'" in html and "connect-src 'none'" in html
+    for name in (
+        "portfolio.html",
+        "portfolio.css",
+        "portfolio_parts.mjs",
+        "portfolio.mjs",
+    ):
+        shutil.copy(Path(portfolio.__file__).with_name(name), tmp_path)
+    (tmp_path / "portfolio_parts.mjs").write_text("// </ScRiPt >")
+    monkeypatch.setattr(portfolio, "files", lambda package: tmp_path)
+    with pytest.raises(ValueError, match="script"):
+        render_portfolio(page)
