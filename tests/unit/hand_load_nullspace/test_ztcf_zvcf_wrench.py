@@ -126,12 +126,104 @@ def test_rejects_unknown_provenance_unmeasured_actual_and_cyclic_metadata() -> N
         wp.AllocationProvenance(wp.LoadProvenance.MEASURED_ACTUAL, "sensor_ingest")
     assert exc_sensor.value.code == "INVALID_PROVENANCE"
 
+    measured = wp.AllocationProvenance(
+        wp.LoadProvenance.MEASURED_ACTUAL, "sensor_ingest", "grip_lc_01"
+    )
+    assert measured.sensor_evidence_id == "grip_lc_01"
+
     cyclic: dict[str, object] = {}
     cyclic["self"] = cyclic
     *_, alloc = _baseline_fixture()
     with pytest.raises(wp.WrenchContractError) as exc_cycle:
         replace(alloc, metadata=cyclic)
     assert exc_cycle.value.code == "METADATA_CYCLE_OR_DEPTH"
+
+
+def _scale_vec(v: wp.Vec, s: float) -> wp.Vec:
+    return (v[0] * s, v[1] * s, v[2] * s)
+
+
+def _scale_wrench(w: wp.Wrench6D, s: float) -> wp.Wrench6D:
+    return replace(
+        w, force_n=_scale_vec(w.force_n, s), moment_nm=_scale_vec(w.moment_nm, s)
+    )
+
+
+def test_relative_tolerance_scaling_and_validation_edge_cases() -> None:
+    w_full, w_ztcf, w_zvcf, w_grav, alloc = _baseline_fixture()
+    s = 1e6
+    s_full = _scale_wrench(w_full, s)
+    s_full = replace(
+        s_full, force_n=(s_full.force_n[0] + 0.01, s_full.force_n[1], s_full.force_n[2])
+    )
+    s_alloc = replace(
+        alloc,
+        f_lead_n=_scale_vec(alloc.f_lead_n, s),
+        tau_lead_couple_nm=_scale_vec(alloc.tau_lead_couple_nm, s),
+        f_trail_n=_scale_vec(alloc.f_trail_n, s),
+        tau_trail_couple_nm=_scale_vec(alloc.tau_trail_couple_nm, s),
+    )
+    m_scaled = wp.verify_and_build_wrench_manifest(
+        w_full=s_full,
+        w_ztcf=_scale_wrench(w_ztcf, s),
+        w_zvcf=_scale_wrench(w_zvcf, s),
+        w_gravity=_scale_wrench(w_grav, s),
+        allocation=s_alloc,
+        release_axis=(0.0, 1.0, 0.0),
+        force_tol_n=1e-6,
+        force_rtol=1e-9,
+    )
+    assert m_scaled.force_residual_n == pytest.approx(0.01, rel=1e-6)
+    with pytest.raises(wp.WrenchContractError, match="INVALID_TOLERANCE"):
+        wp.verify_and_build_wrench_manifest(
+            w_full=w_full,
+            w_ztcf=w_ztcf,
+            w_zvcf=w_zvcf,
+            w_gravity=w_grav,
+            allocation=alloc,
+            release_axis=(0.0, 1.0, 0.0),
+            force_rtol=-1e-9,
+        )
+    for bad_call in [
+        lambda: wp.Wrench6D(ORIGIN_ID, ORIGIN_M, ("1.0", 0.0, 0.0), ORIGIN_M),  # type: ignore[arg-type]
+        lambda: wp.Wrench6D(ORIGIN_ID, ORIGIN_M, (1.0, 2.0), ORIGIN_M),  # type: ignore[arg-type]
+        lambda: wp.Wrench6D(ORIGIN_ID, ORIGIN_M, ORIGIN_M, ORIGIN_M, frame_id="y_up"),
+        lambda: replace(alloc, metadata={1: "bad"}),  # type: ignore[dict-item]
+        lambda: wp.verify_and_build_wrench_manifest(
+            w_full=w_full,
+            w_ztcf=w_ztcf,
+            w_zvcf=w_zvcf,
+            w_gravity=w_grav,
+            allocation=alloc,
+            release_axis=ORIGIN_M,
+        ),
+    ]:
+        with pytest.raises(wp.WrenchContractError):
+            bad_call()
+
+
+def test_verify_wrench_manifest_recomputes_and_rejects_forged_records() -> None:
+    w_full, w_ztcf, w_zvcf, w_grav, alloc = _baseline_fixture()
+    manifest = wp.verify_and_build_wrench_manifest(
+        w_full=w_full,
+        w_ztcf=w_ztcf,
+        w_zvcf=w_zvcf,
+        w_gravity=w_grav,
+        allocation=alloc,
+        release_axis=(0.0, 1.0, 0.0),
+    )
+    assert wp.verify_wrench_manifest(manifest) == manifest
+    for forged in [
+        replace(
+            manifest, w_ztcf=replace(w_ztcf, force_n=ORIGIN_M), force_residual_n=0.0
+        ),
+        replace(manifest, m_release_nm=99.0),
+        replace(
+            manifest, two_hand=replace(manifest.two_hand, total_moment_nm=ORIGIN_M)
+        ),
+    ]:
+        with pytest.raises(wp.WrenchContractError, match="FORGED_MANIFEST"):
+            wp.verify_wrench_manifest(forged)
 
 
 def test_source_module_has_zero_bare_asserts_and_zero_prints() -> None:

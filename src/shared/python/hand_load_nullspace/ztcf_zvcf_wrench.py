@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 
 DEFAULT_FORCE_TOL_N = DEFAULT_MOMENT_TOL_NM = 1e-6
+DEFAULT_REL_TOL = 1e-9
 MAX_METADATA_DEPTH = 16
 Vec = tuple[float, float, float]
 
@@ -191,6 +192,40 @@ class WrenchDecompositionManifest(_Origin):
         return json.loads(json.dumps(asdict(self), allow_nan=False, sort_keys=True))
 
 
+def _check_same_origin(terms: tuple[_Origin, ...]) -> None:
+    if (
+        len({w.grip_origin_id for w in terms}) != 1
+        or np.ptp([w.grip_origin_m for w in terms], axis=0).max() > 1e-12
+    ):
+        raise WrenchContractError("ORIGIN_MISMATCH")
+
+
+def _closure_residual_and_scale(
+    full: Vec, drift: Vec, control: Vec, gravity: Vec, net: Vec
+) -> tuple[float, float]:
+    grip = _vec(np.add(drift, control))
+    res = max(math.dist(full, _vec(np.add(grip, gravity))), math.dist(net, grip))
+    scale = max(
+        math.hypot(*full),
+        math.hypot(*drift) + math.hypot(*control) + math.hypot(*gravity),
+        math.hypot(*net),
+    )
+    return res, scale
+
+
+def _validate_tolerances(
+    force_tol_n: float,
+    moment_tol_nm: float,
+    force_rtol: float,
+    moment_rtol: float,
+) -> tuple[float, float, float, float]:
+    ft, mt = _number(force_tol_n), _number(moment_tol_nm)
+    frt, mrt = _number(force_rtol), _number(moment_rtol)
+    if min(ft, mt) <= 0 or min(frt, mrt) < 0:
+        raise WrenchContractError("INVALID_TOLERANCE")
+    return ft, mt, frt, mrt
+
+
 def verify_and_build_wrench_manifest(
     *,
     w_full: Wrench6D,
@@ -201,16 +236,13 @@ def verify_and_build_wrench_manifest(
     release_axis: Vec,
     force_tol_n: float = DEFAULT_FORCE_TOL_N,
     moment_tol_nm: float = DEFAULT_MOMENT_TOL_NM,
+    force_rtol: float = DEFAULT_REL_TOL,
+    moment_rtol: float = DEFAULT_REL_TOL,
 ) -> WrenchDecompositionManifest:
-    terms = (w_full, w_ztcf, w_zvcf, w_gravity, allocation)
-    if (
-        len({w.grip_origin_id for w in terms}) != 1
-        or np.ptp([w.grip_origin_m for w in terms], axis=0).max() > 1e-12
-    ):
-        raise WrenchContractError("ORIGIN_MISMATCH")
-    ft, mt = _number(force_tol_n), _number(moment_tol_nm)
-    if min(ft, mt) <= 0:
-        raise WrenchContractError("INVALID_TOLERANCE")
+    _check_same_origin((w_full, w_ztcf, w_zvcf, w_gravity, allocation))
+    ft, mt, frt, mrt = _validate_tolerances(
+        force_tol_n, moment_tol_nm, force_rtol, moment_rtol
+    )
     axis = _vec(release_axis)
     length = _number(math.hypot(*axis))
     if length <= 1e-12:
@@ -218,16 +250,14 @@ def verify_and_build_wrench_manifest(
     unit = _vec(np.divide(axis, length))
     hands = reconstruct_two_hand_wrench(allocation)
 
-    def residual(full: Vec, drift: Vec, control: Vec, gravity: Vec, net: Vec) -> float:
-        grip = _vec(np.add(drift, control))
-        return max(math.dist(full, _vec(np.add(grip, gravity))), math.dist(net, grip))
-
     full, d, c, g = w_full, w_ztcf, w_zvcf, w_gravity
-    fr = residual(full.force_n, d.force_n, c.force_n, g.force_n, hands.net_force_n)
-    mr = residual(
+    fr, fscale = _closure_residual_and_scale(
+        full.force_n, d.force_n, c.force_n, g.force_n, hands.net_force_n
+    )
+    mr, mscale = _closure_residual_and_scale(
         full.moment_nm, d.moment_nm, c.moment_nm, g.moment_nm, hands.total_moment_nm
     )
-    if fr > ft or mr > mt:
+    if fr > ft + frt * fscale or mr > mt + mrt * mscale:
         raise WrenchContractError("CLOSURE_RESIDUAL")
     return WrenchDecompositionManifest(
         w_full.grip_origin_id,
@@ -246,3 +276,61 @@ def verify_and_build_wrench_manifest(
         allocation.provenance,
         _metadata(allocation.metadata),
     )
+
+
+def verify_wrench_manifest(
+    manifest: WrenchDecompositionManifest,
+    *,
+    force_rtol: float = DEFAULT_REL_TOL,
+    moment_rtol: float = DEFAULT_REL_TOL,
+) -> WrenchDecompositionManifest:
+    if not isinstance(manifest, WrenchDecompositionManifest):
+        raise WrenchContractError("FORGED_MANIFEST")
+    _check_same_origin(
+        (
+            manifest,
+            manifest.w_full,
+            manifest.w_ztcf,
+            manifest.w_zvcf,
+            manifest.w_gravity,
+        )
+    )
+    ft, mt, frt, mrt = _validate_tolerances(
+        manifest.force_tol_n, manifest.moment_tol_nm, force_rtol, moment_rtol
+    )
+    unit = _vec(manifest.release_axis_unit)
+    if abs(math.hypot(*unit) - 1.0) > 1e-9:
+        raise WrenchContractError("FORGED_MANIFEST")
+    th = manifest.two_hand
+    recomputed_total = _vec(np.add(th.moment_from_forces_nm, th.moment_from_couples_nm))
+    th_scale = max(1.0, math.hypot(*recomputed_total), math.hypot(*th.total_moment_nm))
+    if math.dist(th.total_moment_nm, recomputed_total) > 1e-12 * th_scale:
+        raise WrenchContractError("FORGED_MANIFEST")
+    full, d, c, g = (
+        manifest.w_full,
+        manifest.w_ztcf,
+        manifest.w_zvcf,
+        manifest.w_gravity,
+    )
+    fr, fscale = _closure_residual_and_scale(
+        full.force_n, d.force_n, c.force_n, g.force_n, th.net_force_n
+    )
+    mr, mscale = _closure_residual_and_scale(
+        full.moment_nm, d.moment_nm, c.moment_nm, g.moment_nm, th.total_moment_nm
+    )
+    expected_m_rel = _number(np.dot(full.moment_nm, unit))
+    if (
+        fr > ft + frt * fscale
+        or mr > mt + mrt * mscale
+        or not math.isclose(
+            _number(manifest.force_residual_n), fr, rel_tol=1e-9, abs_tol=1e-12
+        )
+        or not math.isclose(
+            _number(manifest.moment_residual_nm), mr, rel_tol=1e-9, abs_tol=1e-12
+        )
+        or not math.isclose(
+            _number(manifest.m_release_nm), expected_m_rel, rel_tol=1e-9, abs_tol=1e-12
+        )
+    ):
+        raise WrenchContractError("FORGED_MANIFEST")
+    return manifest
