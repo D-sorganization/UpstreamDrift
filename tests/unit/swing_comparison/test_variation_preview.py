@@ -18,7 +18,7 @@ from src.shared.python.swing_comparison.variation import (
 pytestmark = pytest.mark.unit
 
 
-def suite(source: str = "fixture", **changes: object) -> SwingVariationSet:
+def suite(source: str = "fixture", /, **changes: object) -> SwingVariationSet:
     data = json.loads(
         (Path(__file__).parent / "fixtures/variation_v1.json").read_text()
     )
@@ -70,6 +70,7 @@ def test_shared_camera_scale_and_events() -> None:
         assert track.shaft[[0, 60, 96, 120], 0, 0] == pytest.approx([0, 1, 0.3, -0.3])
         assert track.shaft[96, 1, 0] == pytest.approx(0.34)
     assert movie.tracks[0] is not None
+    assert movie.tracks[0].torque is not None
     assert movie.tracks[0].torque[96] == 2
 
 
@@ -156,3 +157,22 @@ def test_real_movies_match_each_quadrant(tmp_path: Path) -> None:
         assert np.abs(grid[y * h : (y + 1) * h, x * w : (x + 1) * w] - tile).mean() < 4
     with pytest.raises(FileExistsError):
         preview.render_previews(suite(), pose, out)
+
+
+def test_interpolate_signed_torques_before_taking_magnitude() -> None:
+    rows = suite().bundles[1].model_dump(mode="json")["samples"]
+    rows[0]["loads"]["joint_torques_nm"] = [-11]
+    track = preview.prepare(suite(samples=rows), pose).tracks[1]
+    assert track is not None and track.torque is not None
+    assert track.torque[30] == pytest.approx(0)
+
+
+def test_short_encode_never_publishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("cv2")
+    monkeypatch.setattr(preview.Mp4Writer, "write", lambda *_: None)
+    out = tmp_path / "empty"
+    with pytest.raises(OSError, match="incomplete"):
+        preview.render_previews(suite(), pose, out)
+    assert not out.exists()
