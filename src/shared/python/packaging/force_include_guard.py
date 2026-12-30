@@ -58,6 +58,7 @@ class PackagingAuditReport:
 
 
 def validate_config_tree(payload: object, *, max_depth: int = MAX_CONFIG_DEPTH) -> None:
+    """Reject cyclic or over-deep config trees and non-finite floats (iterative)."""
     if isinstance(max_depth, bool) or type(max_depth) is not int or max_depth < 1:
         raise PackagingManifestError("max_depth must be an int >= 1")
     active: set[int] = set()
@@ -237,6 +238,7 @@ def _smoke_keys(repo_root: Path) -> tuple[str, ...]:
 def validate_pyproject_dict(
     payload: object, repo_root: Path, *, check_tracked: bool = False
 ) -> PackagingAuditReport:
+    """Audit an already-parsed pyproject payload against the on-disk tree."""
     if not isinstance(repo_root, Path) or not isinstance(check_tracked, bool):
         raise PackagingManifestError("repo_root must be Path and check_tracked bool")
     if not repo_root.is_dir():
@@ -283,7 +285,8 @@ def validate_pyproject_dict(
     try:
         _smoke_keys(repo_root)
         smoke_ok = True
-    except Exception:  # noqa: BLE001 - reported in report, not fatal for dict audit
+    except PackagingManifestError:
+        # Reported in the report, not fatal for a dict audit.
         smoke_ok = False
     ordered = tuple(
         sorted(
@@ -298,6 +301,7 @@ def validate_pyproject_dict(
 def validate_pyproject_packaging(
     pyproject_path: Path, repo_root: Path, *, check_tracked: bool = False
 ) -> PackagingAuditReport:
+    """Parse pyproject.toml inside repo_root and audit every packaged source."""
     if not isinstance(pyproject_path, Path) or not isinstance(repo_root, Path):
         raise PackagingManifestError("pyproject_path and repo_root must be Path")
     resolved_pyproject = pyproject_path.resolve()
@@ -313,6 +317,7 @@ def validate_pyproject_packaging(
 
 
 def run_hatchling_metadata_smoke(repo_root: Path) -> tuple[str, ...]:
+    """Resolve hatchling wheel/sdist config and verify forced includes exist."""
     if not isinstance(repo_root, Path) or not repo_root.is_dir():
         raise PackagingManifestError(f"repo_root is not a directory: {repo_root!r}")
     pyproject = repo_root / "pyproject.toml"
