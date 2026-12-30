@@ -66,6 +66,7 @@ class QPStep:
     torque: Array
 
     def validate(self) -> None:
+        """Check joint order, dimensions, finite inputs and ordered limits."""
         if (
             not isinstance(self.names, tuple)
             or not all(isinstance(n, str) for n in self.names)
@@ -98,14 +99,17 @@ class QPStep:
             raise ForwardQPContractError("reversed hard limits")
 
     def box(self) -> list[tuple[float, float]]:
+        """Return signed torque bounds in joint order for the feasibility LP."""
         return [(float(lo), float(hi)) for lo, hi in self.torque]
 
     def infeasible(self, index: int) -> ValueError:
+        """Build the joint and phase diagnostic for a failed constraint."""
         return ForwardQPContractError(
             f"infeasible at joint {self.names[index]}, phase {self.phase}"
         )
 
     def check(self, values: Array, limits: Array) -> None:
+        """Reject invalid samples or excursions beyond the roundoff tolerance."""
         if values.shape != self.drift.shape or not np.isfinite(values).all():
             raise ForwardQPContractError("missing or nonfinite rollout data")
         bad = np.flatnonzero(
@@ -148,7 +152,6 @@ def _diagnose(step: QPStep, lo: Array, hi: Array) -> None:
 
 
 def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
-    # Eliminate the unrestricted tracking residual analytically.
     task = step.task.astype(float, copy=False)
     a = task @ step.response
     b = step.target - task @ step.drift
@@ -169,8 +172,6 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     h, g = h / scale, g / scale
     lo, hi = step.rom.T.astype(float, copy=False) - step.drift
 
-    # Convex QP: minimise 0.5 u^T h u - g^T u as P=h, c=-g through the
-    # shared conic core (NSX-24), with ROM rows as a two-sided row set.
     result = solve_qp(
         h,
         -g,
