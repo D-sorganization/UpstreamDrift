@@ -118,15 +118,19 @@ def training_controller_contract() -> ToolContract:
     """Return the version-1 contract of the ``training_controller`` tile."""
     frameworks = tuple(fw.value for fw in TrainingFramework)
     model_defaults = TrainingControllerContractInputs()
+    schema = build_strict_input_schema(
+        TrainingControllerContractInputs,
+        defaults=model_defaults,
+        enums={"framework": frameworks},
+    )
+    # ResourceRequest forbids a per-GPU budget on CPU-only jobs.
+    schema["if"] = {"properties": {"gpu_count": {"const": 0}}}
+    schema["then"] = {"properties": {"gpu_memory_mb": {"type": "null"}}}
     return ToolContract(
         schema_version=SCHEMA_VERSION,
         tool_id=TOOL_ID,
         title=TITLE,
         results=build_result_hints(_TRAIN_RESULTS),
         ui_hints=build_ui_hints(_TRAIN_GROUPS, _TRAIN_FIELDS),
-        input_schema=build_strict_input_schema(
-            TrainingControllerContractInputs,
-            defaults=model_defaults,
-            enums={"framework": frameworks},
-        ),
+        input_schema=schema,
     )

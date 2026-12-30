@@ -104,6 +104,7 @@ def test_bounds_align_with_training_config_and_resource_request(tmp_path: Path) 
         {"gpu_count": -1},
         {"memory_mb": MIN_MEMORY_MB - 1},
         {"gpu_memory_mb": 0},
+        {"gpu_memory_mb": 4096},
     ]
     for case in resource_bad_cases:
         with pytest.raises(InvalidToolInputsError):
