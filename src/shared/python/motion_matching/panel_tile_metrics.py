@@ -228,6 +228,12 @@ def _plain_stamp(value: Any) -> str | None:
     return str.__str__(value) if isinstance(value, str) else None
 
 
+def _plain_tile_id(tile: Mapping[str, Any]) -> str:
+    """Return the tile id as a built-in str ("" when a v1 tile has none)."""
+    raw = tile.get("id", "")
+    return str.__str__(raw if isinstance(raw, str) else str(raw))
+
+
 def _tile_record(tile: Mapping[str, Any]) -> TileRecord:
     metric = tile.get("metric")
     metric_value = (
@@ -237,7 +243,7 @@ def _tile_record(tile: Mapping[str, Any]) -> TileRecord:
     )
     sealed = _sealed_fields(tile, where="tile")
     return TileRecord(
-        tile_id=str(tile.get("id", "")),
+        tile_id=_plain_tile_id(tile),
         generated_at_utc=_plain_stamp(tile.get("generated_at_utc")),
         metric=metric_value,
         keyframe_labels=sealed["keyframe_labels"],
@@ -379,6 +385,28 @@ def _is_plain_record(panel: Any) -> bool:
     return all(_is_plain(value) for value in (*own, *nested))
 
 
+def _v2_rules_hold(panel: PanelPayload) -> bool:
+    """Re-check the rules only schema v2 adds, except the clock-skew bound.
+
+    The skew bound needs the load-time ``now``, which the record does not hold.
+    """
+    if not panel.tiles:
+        return False
+    if any(not tile.tile_id or tile.metric is None for tile in panel.tiles):
+        return False
+    field = "generated_at_utc"
+    try:
+        _check_floor(_parse_utc(panel.generated_at_utc, field=field), field=field)
+        stamps = [
+            _parse_utc(tile.generated_at_utc, field=field) for tile in panel.tiles
+        ]
+        for stamp in stamps:
+            _check_floor(stamp, field=field)
+    except PanelPayloadError:
+        return False
+    return stamps == sorted(stamps)
+
+
 def _panel_fields_valid(panel: PanelPayload) -> bool:
     """Re-check the loader contract on *panel*'s fields (fail closed).
 
@@ -401,7 +429,7 @@ def _panel_fields_valid(panel: PanelPayload) -> bool:
         ):
             return False
     for tile in panel.tiles:
-        if not isinstance(tile.tile_id, str) or not tile.tile_id:
+        if not isinstance(tile.tile_id, str):
             return False
         metric = tile.metric
         if metric is not None:
@@ -411,21 +439,11 @@ def _panel_fields_valid(panel: PanelPayload) -> bool:
                 _finite_float(metric, where="tile metric")
             except PanelPayloadError:
                 return False
-        if tile.generated_at_utc is not None and not isinstance(
-            tile.generated_at_utc, str
-        ):
+    for holder in holders:
+        stamp = holder.generated_at_utc
+        if stamp is not None and not isinstance(stamp, str):
             return False
-    if version == 2:
-        stamps = [panel.generated_at_utc, *(t.generated_at_utc for t in panel.tiles)]
-        for stamp in stamps:
-            try:
-                _check_floor(
-                    _parse_utc(stamp, field="generated_at_utc"),
-                    field="generated_at_utc",
-                )
-            except PanelPayloadError:
-                return False
-    return True
+    return version == 1 or _v2_rules_hold(panel)
 
 
 def verify_panel_seal(panel: PanelPayload) -> bool:

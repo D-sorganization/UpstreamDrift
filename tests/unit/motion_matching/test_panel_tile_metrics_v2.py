@@ -464,3 +464,41 @@ def test_string_subclass_values_load_as_plain_and_verify() -> None:
     result = load_panel_payload(payload, now=NOW)
     assert result.keyframe_labels == ("address",)
     assert verify_panel_seal(result) is True
+
+
+def test_v1_tile_without_id_round_trips_through_verifier() -> None:
+    # v1 never required a tile id, so the loader's own record must verify.
+    result = load_panel_payload({"schema_version": 1, "tiles": [{}]}, now=NOW)
+    assert result.tiles[0].tile_id == ""
+    assert verify_panel_seal(result) is True
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_tile_id_with_self_returning_str_loads_as_plain(version: int) -> None:
+    class SelfStr(str):
+        def __str__(self) -> str:
+            return self
+
+    payload = good_v2(schema_version=version)
+    payload["tiles"][0]["id"] = SelfStr("t1")
+    result = load_panel_payload(payload, now=NOW)
+    assert type(result.tiles[0].tile_id) is str
+    assert verify_panel_seal(result) is True
+
+
+@pytest.mark.parametrize(
+    "make_forged",
+    [
+        lambda r: replace(r, tiles=()),
+        lambda r: replace(r, tiles=(replace(r.tiles[0], metric=None), r.tiles[1])),
+        lambda r: replace(r, tiles=(replace(r.tiles[0], tile_id=""), r.tiles[1])),
+        lambda r: replace(r, tiles=(r.tiles[1], r.tiles[0])),
+        lambda r: replace(r, schema_version=1, generated_at_utc=123),
+    ],
+    ids=["empty-tiles", "no-metric", "empty-id", "non-monotonic", "v1-int-stamp"],
+)
+def test_verify_enforces_loader_contract_on_redigested_record(
+    make_forged: Callable[[PanelPayload], PanelPayload],
+) -> None:
+    result = load_panel_payload(good_v2(), now=NOW)
+    assert verify_panel_seal(_redigested(make_forged(result))) is False
