@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 SCHEMA_VERSION = "private_delivery/1"
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
@@ -124,6 +125,8 @@ def _walk(roots, children, identity, limit):
 
 
 def validate_manifest_graph(payload: object, *, max_depth: int = MAX_GRAPH_DEPTH):
+    """Reject cyclic or excessive nesting without recursive descent."""
+
     def children(node):
         if isinstance(node, Mapping):
             return node.values()
@@ -146,6 +149,7 @@ def verify_pre_render_ancestry(
     expected_digests: Mapping[str, str] | None = None,
     max_depth: int = MAX_GRAPH_DEPTH,
 ) -> tuple[ArtifactAncestryRecord, ...]:
+    """Check each requested source and its transitive approvals before rendering."""
     _require(isinstance(artifact_ids, (tuple, list)) and bool(artifact_ids))
     _require(isinstance(ancestry_index, Mapping))
     _require(expected_digests is None or isinstance(expected_digests, Mapping))
@@ -199,6 +203,7 @@ def verify_pre_package_ancestry(
     bundle_root: Path | None = None,
     max_depth: int = MAX_GRAPH_DEPTH,
 ) -> tuple[ArtifactAncestryRecord, ...]:
+    """Match every asset to its approval and optionally rehash its file."""
     _require(isinstance(artifacts, (tuple, list)))
     _require(all(isinstance(a, DeliveryArtifact) for a in artifacts))
     _require(bundle_root is None or isinstance(bundle_root, Path))
@@ -245,6 +250,7 @@ def verify_access_grant(
     signing_key: bytes,
     now_utc: datetime | None = None,
 ) -> bool:
+    """Recompute the signed grant and enforce its half-open UTC time window."""
     _require(now_utc is None or isinstance(now_utc, datetime))
     _require(isinstance(grant, ExpiringAccessGrant))
     _require(_text(expected_tenant_id) == grant.tenant_id, "CROSS_TENANT_LEAK")
@@ -257,6 +263,12 @@ def verify_access_grant(
     return True
 
 
+class _GrantOptions(TypedDict, total=False):
+    ttl_seconds: int | None
+    signing_key: bytes | None
+    now_utc: datetime | None
+
+
 def build_tenant_delivery_bundle(
     *,
     bundle_id: str,
@@ -265,11 +277,13 @@ def build_tenant_delivery_bundle(
     artifacts: Sequence[DeliveryArtifact],
     ancestry_index: Index,
     bundle_root: Path,
-    ttl_seconds: int | None = None,
-    signing_key: bytes | None = None,
-    now_utc: datetime | None = None,
     manifest_metadata: object = None,
+    **access: Unpack[_GrantOptions],
 ) -> TenantDeliveryBundle:
+    """Bind the checked artifact descriptors to a tenant and optional signed grant."""
+    _require(access.keys() <= _GrantOptions.__optional_keys__)
+    now_utc = access.get("now_utc")
+    signing_key, ttl_seconds = access.get("signing_key"), access.get("ttl_seconds")
     _require(now_utc is None or isinstance(now_utc, datetime))
     validate_manifest_graph(manifest_metadata)
     _require(_text(visibility) in ALLOWED_VISIBILITIES)
