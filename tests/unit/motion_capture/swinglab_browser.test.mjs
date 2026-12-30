@@ -144,8 +144,43 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     await page.mouse.move(rail.x + rail.width * (155.5 / 240), rail.y + 5);
     assert.match(await page.locator('#hover').textContent(), /frame 155 .*dropout, no measurement · frames 150–162/);
 
+    await page.locator('#backdrop').selectOption('studio-light');
+    await page.locator('#delivery summary').click({ timeout: 2000 });
+    const face = page.locator('#face');
+    await face.getByText('Unavailable').waitFor({ timeout: 2000 });
+    await page.locator('#target').selectOption('+X');
+    await page.locator('#loftInput').fill('12');
+    await page.locator('#calibrate').click();
+    assert.match(await page.locator('#reference').innerText(), /Club/, 'cannot calibrate in a gap');
+    await frame.press('Home');
+    await page.locator('#calibrate').click();
+    assert.match(await face.innerText(), /^0\.0°\s*Derived$/);
+    const readings = await page.evaluate(() => {
+      const panel = getComputedStyle(document.querySelector('#delivery')).backgroundColor;
+      return ['#face span', '#face small', '#left small', '#lag small', '#delivery dt', '#editReference'].map((selector) => {
+        const { color, backgroundColor } = getComputedStyle(document.querySelector(selector));
+        return [selector, color, backgroundColor, panel];
+      });
+    });
+    for (const [selector, ...colors] of readings) {
+      const ratio = contrastRatio(...colors);
+      assert.ok(ratio >= 4.5, `${selector} contrast ${ratio.toFixed(2)}:1`);
+    }
+    await frame.press('PageUp');
+    assert.match(await page.locator('#path').innerText(), /Derived/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const panel = await page.locator('#delivery').boundingBox();
+    const scene = await page.locator('#scene').boundingBox();
+    assert.ok(panel.y + panel.height <= scene.y && scene.height >= 260, 'calibration must leave the swing visible');
+    assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
+    await page.locator('#editReference').click({ timeout: 2000 });
+    await page.locator('#target').selectOption('-Y');
+    assert.match(await face.innerText(), /Unavailable/);
+    await page.locator('#calibrate').click();
     await page.locator('#file').setInputFiles({ name: '<img src=x>.rw3', mimeType: 'text/plain', buffer: Buffer.from('[Units]\ncms\n[Data]\n<b>A</b>|X\t<b>A</b>|Y\t<b>A</b>|Z\n1\t2\t3\n\t\t\n4\t5\t6\n') });
     await page.waitForFunction(() => document.getElementById('frame').max === '2');
+    assert.match(await face.innerText(), /Unavailable/);
+    assert.equal(await page.locator('#target').inputValue(), '');
     assert.match(await status.textContent(), /^<b>A<\/b> · frame 0 · no clock/);
     assert.equal(await page.locator('b, img').count(), 0);
 
