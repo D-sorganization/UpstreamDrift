@@ -11,7 +11,7 @@ import hashlib
 import logging
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -35,9 +35,24 @@ BUILTIN_PARTITION_RIGHTS: MappingProxyType[str, RightsClass] = MappingProxyType(
 _TENANT_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?\Z")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
+_WIN_DRIVE_PART_RE = re.compile(r"\A[A-Za-z]:\Z")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_WIN_RESERVED_DEVICES: frozenset[str] = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+# Fullwidth / confusable look-alikes for : . .. / and backslash.
+_CONFUSABLE_PATH_CHARS: frozenset[str] = frozenset(
+    "\uff1a\uff0e\u2024\u2025\u2026\uff0f\uff3c"
+)
 _NS_FIELDS = ("index_namespace", "credential_scope", "worker_pool", "dedup_namespace")
-_CONTAINERS = (Mapping, list, tuple, set, frozenset)
+_LEAF_TYPES = (str, bytes, bytearray)
 ManifestT = TypeVar("ManifestT")
 
 
@@ -120,6 +135,79 @@ def _check_builtin(tenant: str, rights: RightsClass) -> None:
         )
 
 
+def _device_stem(segment: str) -> str:
+    """Return the uppercase base device stem of a Windows path segment."""
+    return segment.split(".", 1)[0].rstrip(" ").upper()
+
+
+def _check_raw_path(raw: str, label: str) -> None:
+    """Reject blank, control-character, or confusable-character path strings."""
+    if (
+        not raw.strip()
+        or _CTRL_RE.search(raw)
+        or any(ch in _CONFUSABLE_PATH_CHARS for ch in raw)
+    ):
+        raise _err(f"Unsafe {label}: {raw!r}", "PATH_TRAVERSAL_DENIED")
+
+
+def _check_path_segment(segment: str) -> None:
+    """Reject NTFS ADS, Windows device names, dot segments, or trailing dot/space."""
+    if segment == "" or segment.strip() == "":
+        raise _err("Empty or whitespace path segment", "PATH_TRAVERSAL_DENIED")
+    if ":" in segment:
+        raise _err(f"NTFS ADS syntax denied: {segment!r}", "PATH_TRAVERSAL_DENIED")
+    if segment in (".", "..") or segment[-1] in (".", " "):
+        raise _err(
+            f"Trailing dot/space or dot segment denied: {segment!r}",
+            "PATH_TRAVERSAL_DENIED",
+        )
+    if _device_stem(segment) in _WIN_RESERVED_DEVICES:
+        raise _err(
+            f"Windows reserved device name denied: {segment!r}",
+            "PATH_TRAVERSAL_DENIED",
+        )
+
+
+def _validate_root_path(path: Path, label: str) -> None:
+    """Validate a store_root or base_root Path against NTFS and device syntax."""
+    raw = str(path)
+    _check_raw_path(raw, label)
+    if len(raw) >= 2 and raw[1] == ":":
+        if _WIN_DRIVE_PART_RE.fullmatch(raw[:2]) is None:
+            raise _err(
+                f"Invalid drive prefix in {label}: {raw!r}", "PATH_TRAVERSAL_DENIED"
+            )
+        if len(raw) == 2 or raw[2] not in ("/", "\\"):
+            raise _err(
+                f"Drive-relative {label} denied: {raw!r}", "PATH_TRAVERSAL_DENIED"
+            )
+    for idx, part in enumerate(raw.replace("\\", "/").split("/")):
+        if part == "":
+            continue
+        if idx == 0 and _WIN_DRIVE_PART_RE.fullmatch(part):
+            continue
+        _check_path_segment(part)
+
+
+def _is_config_container(node: Any) -> bool:
+    """Return True when node is a traversable container rather than a leaf."""
+    return not isinstance(node, _LEAF_TYPES) and isinstance(
+        node, (Mapping, Sequence, Set)
+    )
+
+
+def _materialize_children(node: Any) -> tuple[Any, ...]:
+    """Materialize container children once, wrapping mapping errors fail-closed."""
+    try:
+        if isinstance(node, Mapping):
+            return (*node.keys(), *node.values())
+        return tuple(node)
+    except (RecursionError, KeyError, RuntimeError, TypeError) as exc:
+        raise _err(
+            f"Unreadable config container: {exc!r}", "INVALID_CONFIG_MAPPING"
+        ) from exc
+
+
 @dataclass(frozen=True, slots=True)
 class PartitionScope:
     """Immutable isolation boundary for one tenant partition."""
@@ -137,15 +225,7 @@ class PartitionScope:
         _check_builtin(t, _req_rights(self.rights_class))
         if isinstance(self.store_root, bool) or not isinstance(self.store_root, Path):
             raise _err("store_root must be Path", "INVALID_TYPE")
-        if not str(self.store_root).strip() or "\x00" in str(self.store_root):
-            raise _err("Invalid store_root", "PATH_TRAVERSAL_DENIED")
-        if any(
-            part.endswith((".", " ")) and part not in (".", "..")
-            for part in self.store_root.parts
-        ):
-            raise _err(
-                "store_root must not end with dot or space", "PATH_TRAVERSAL_DENIED"
-            )
+        _validate_root_path(self.store_root, "store_root")
         if self.store_root.is_symlink():
             raise _err("store_root must not be a symlink", "PATH_TRAVERSAL_DENIED")
         object.__setattr__(self, "store_root", self.store_root.resolve())
@@ -159,27 +239,32 @@ def validate_acyclic_config(config: Any, *, max_depth: int = MAX_DEPTH) -> None:
         raise _err("max_depth must be int", "INVALID_TYPE")
     if max_depth < 0:
         raise _err("max_depth < 0", "CONFIG_DEPTH_EXCEEDED")
-    stack: list[tuple[Any, int, bool]] = [(config, 0, True)]
+    stack: list[tuple[Any, int, bool, tuple[Any, ...]]] = [(config, 0, True, ())]
     ancestors: set[int] = set()
     heights: dict[int, int] = {}
+    retained: list[Any] = []
     while stack:
-        node, depth, entering = stack.pop()
+        node, depth, entering, cached_kids = stack.pop()
         nid = id(node)
         if not entering:
             ancestors.discard(nid)
-            kids = (
-                (*node.keys(), *node.values())
-                if isinstance(node, Mapping)
-                else tuple(node)
-            )
-            heights[nid] = max(
-                (1 + heights[id(c)] for c in kids if isinstance(c, _CONTAINERS)),
-                default=0,
-            )
+            max_child_height = 0
+            for child in cached_kids:
+                if _is_config_container(child):
+                    cid = id(child)
+                    if cid not in heights:
+                        raise _err(
+                            "Config container identity changed during traversal",
+                            "INVALID_CONFIG_MAPPING",
+                        )
+                    candidate = 1 + heights[cid]
+                    if candidate > max_child_height:
+                        max_child_height = candidate
+            heights[nid] = max_child_height
             continue
         if isinstance(node, float) and not math.isfinite(node):
             raise _err("Non-finite float in config", "INVALID_TYPE")
-        if not isinstance(node, _CONTAINERS):
+        if not _is_config_container(node):
             continue
         if depth > max_depth or nid in ancestors:
             raise _err("Cyclic or deep config", "CONFIG_DEPTH_EXCEEDED")
@@ -187,12 +272,12 @@ def validate_acyclic_config(config: Any, *, max_depth: int = MAX_DEPTH) -> None:
             if depth + heights[nid] > max_depth:
                 raise _err("Cyclic or deep config", "CONFIG_DEPTH_EXCEEDED")
             continue
+        kids = _materialize_children(node)
+        retained.append(node)
+        retained.extend(kids)
         ancestors.add(nid)
-        stack.append((node, depth, False))
-        kids = (
-            (*node.keys(), *node.values()) if isinstance(node, Mapping) else tuple(node)
-        )
-        stack.extend((c, depth + 1, True) for c in kids)
+        stack.append((node, depth, False, kids))
+        stack.extend((c, depth + 1, True, ()) for c in kids)
 
 
 def build_partition_scope(
@@ -213,8 +298,7 @@ def build_partition_scope(
     if isinstance(base_root, bool) or not isinstance(base_root, (Path, str)):
         raise _err("base_root must be Path or str", "INVALID_TYPE")
     base = str(base_root)
-    if not base.strip() or "\x00" in base:
-        raise _err("Invalid base_root", "PATH_TRAVERSAL_DENIED")
+    _validate_root_path(Path(base), "base_root")
     req = _req_rights(rights_class) if rights_class is not None else None
     canon_name = _BUILTIN_NORM_MAP.get(_norm_builtin_key(tenant))
     if canon_name is not None:
@@ -257,19 +341,21 @@ def resolve_safe_path(scope: PartitionScope, rel_path: str | Path) -> Path:
     if isinstance(rel_path, bool) or not isinstance(rel_path, (str, Path)):
         raise _err("rel_path must be str or Path", "INVALID_TYPE")
     raw = str(rel_path)
+    _check_raw_path(raw, "rel_path")
     if (
-        not raw.strip()
-        or _CTRL_RE.search(raw)
-        or raw.startswith(("/", "\\"))
+        raw.startswith(("/", "\\"))
         or _DRIVE_RE.match(raw)
+        or ":" in raw
         or (isinstance(rel_path, Path) and rel_path.is_absolute())
-        or ".." in re.split(r"[\\/]+", raw)
     ):
         raise _err(f"Unsafe path: {raw!r}", "PATH_TRAVERSAL_DENIED")
+    norm = raw.replace("\\", "/")
+    for segment in norm.split("/"):
+        _check_path_segment(segment)
     root = scope.store_root
     if root.is_symlink() or root.resolve() != root:
         raise _err("store_root modified or symlinked", "PATH_TRAVERSAL_DENIED")
-    res = (root / raw).resolve()
+    res = (root / norm).resolve()
     if res == root or not res.is_relative_to(root):
         raise _err(f"Path escapes store_root: {raw!r}", "PATH_TRAVERSAL_DENIED")
     return res
@@ -346,6 +432,7 @@ class PartitionedSwingStore(Generic[ManifestT]):
         self._scopes = MappingProxyType(valid)
         self._records: dict[str, dict[str, _Entry[ManifestT]]] = {t: {} for t in valid}
         self._key_owner: dict[str, str] = {}
+        self._path_key: dict[str, dict[str, str]] = {t: {} for t in valid}
 
     def _reg(self, scope: Any) -> PartitionScope:
         if not isinstance(scope, PartitionScope):
@@ -365,6 +452,10 @@ class PartitionedSwingStore(Generic[ManifestT]):
         ):
             raise _err("Record failed integrity check", "FORGED_RECORD_DENIED")
         resolve_safe_path(reg, e.rel_path)
+        if self._path_key[reg.tenant_id].get(e.rel_path) != key:
+            raise _err(
+                "Record path binding failed integrity check", "FORGED_RECORD_DENIED"
+            )
         if not e.sources or any(
             s != (reg.tenant_id, reg.rights_class) for s in e.sources
         ):
@@ -412,6 +503,12 @@ class PartitionedSwingStore(Generic[ManifestT]):
                 f"Duplicate digest at conflicting path: {norm_rel!r}",
                 "DUPLICATE_DIGEST_CONFLICT",
             )
+        bound_key = self._path_key[reg.tenant_id].get(norm_rel)
+        if bound_key is not None and bound_key != key:
+            raise _err(
+                f"Conflicting digest for rel_path: {norm_rel!r}",
+                "DIGEST_CONFLICT",
+            )
         e = _Entry(
             reg.tenant_id,
             reg.rights_class,
@@ -423,6 +520,7 @@ class PartitionedSwingStore(Generic[ManifestT]):
         )
         self._records[reg.tenant_id][key] = e
         self._key_owner[key] = reg.tenant_id
+        self._path_key[reg.tenant_id][norm_rel] = key
         return key
 
     def get_manifest(self, scope: PartitionScope, dedup_key: str) -> ManifestT:
