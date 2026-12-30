@@ -98,7 +98,10 @@ def schedules(b: InputBundle, n: int) -> tuple[Any, Any, dict[str, float]]:
     sim = plant(b)
     if b.target_q is None:
         raise ValueError("Missing target")
-    times, target = np.arange(n + 1) * b.dt_s, b.target_q[: n + 1]
+    times, target = (
+        np.asarray(np.arange(n + 1) * b.dt_s, dtype=np.float64),
+        b.target_q[: n + 1],
+    )
     rates, acc, _ = reference_rates(times, target, None)
 
     def controller(balance: Any) -> Any:
@@ -221,7 +224,7 @@ def shoot(
         int(np.argmax((r[1:] * r[:-1].inv()).magnitude())) + 1
         for r in map(Rotation.from_matrix, rot.swapaxes(0, 1))
     ]
-    weight = sim.mass_kg * np.linalg.norm(sim.gravity)
+    weight = float(sim.mass_kg * np.linalg.norm(sim.gravity))
     angles = np.rad2deg(np.array(states)[:, sim.actuated])
     lo, hi = env.rom_deg[cols].T
     rom_ok = bool(np.all((angles >= lo) & (angles <= hi)))
