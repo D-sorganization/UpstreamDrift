@@ -31,3 +31,38 @@ tectonic -X compile --outdir build \
 
 CI typesets this reference with the pinned Tectonic whenever a
 `docs/research/**/*.tex` file changes. The PDF is not committed.
+
+## Optional Grip Load Report
+
+Run `python3 -m src.shared.python.reporting.swing_report capture --manifest capture.json --net-wrench samples.json --out new.html`.
+This separate, offline analysis uses a validated flexible-shaft capture manifest.
+Only supply paired, calibrated inputs for one player. The file embeds downswing
+geometry and loads. Treat it as sensitive. It does not change engine publication policy.
+
+Use a JSON object with exactly these fields, all arrays on the same sample clock.
+
+- `frame` is `world_Zup`. `times_s` is increasing seconds since capture start.
+  Cover Top through Impact with at least three downswing samples. Maximum gap
+  must satisfy both the manifest frame interval and the 60 Hz engine floor.
+- Supply one XYZ triple per sample for `grip_hub_m`, `clubhead_m` (face centre),
+  `face_normal`, `clubhead_velocity_m_s`, `clubhead_acceleration_m_s2`,
+  `force_n`, `torque_nm` and `point_m`. Supply the net grip wrench **on the club**
+  with moment about that point. Never fill missing loads with zeros.
+- `segments_m` contains one list of player links per sample. Each link has
+  two XYZ endpoints. Keep link count fixed. The line from hub to head shows
+  the instantaneous chord. Shaft deformation is not inferred.
+
+The frame engine transports the couple by adding (point − hub) × force.
+The lateral axis (face normal × shaft) points toward the heel for right-handed
+geometry and toward the toe for its left-handed mirror. The manifest selects
+the label for both loads. Neither frame is reflected to change a sign.
+Only samples inside [Top, Impact] participate. A crossing in a partial frame
+at either boundary can be missed. Find the first sign change of the moment along
+the ISP normal. Reject tangencies, gaps and adjacent normals ≥90° apart.
+Use the first exact zero between opposite signs or interpolate the bracket
+with fraction M₀/(M₀ − M₁). Apply this fraction to both frames' components
+and elapsed ms, then subtract Impact. Timing resolution remains ±one frame.
+The synthetic circle in `python3 -m pytest tests/shared/reporting/swing_report/test_manifest.py`
+requires a +1 N·m transport and a −119 ms crossing. A constant-step assumption
+failed on irregular input. The report uses recorded times. No external force
+validation, inverse dynamics, or equivalence to proprietary axes is claimed.

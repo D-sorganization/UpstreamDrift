@@ -49,6 +49,20 @@
       "probe": null
     },
     {
+      "id": "swing-report-compare",
+      "kind": "cli",
+      "surface": "swing-report",
+      "entry": "src.shared.python.reporting.swing_report.capture_cli:main",
+      "path": [
+        "src.shared.python.reporting.swing_report.capture_report:read_report",
+        "src.shared.python.reporting.swing_report.capture_comparison:compare_reports"
+      ],
+      "outcomes": [
+        "One swing, or the Impact-aligned difference of two, is printed and saved."
+      ],
+      "probe": null
+    },
+    {
       "id": "putting-green-simulate",
       "kind": "api",
       "surface": "POST /tools/putting-green/simulate",

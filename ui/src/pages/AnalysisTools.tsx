@@ -19,6 +19,7 @@ import { LoopNullSpacePanel } from '@/components/analysis/LoopNullSpacePanel';
 import { AnatomicalEventTablePanel } from '@/components/analysis/anatomicalEventTable/AnatomicalEventTablePanel';
 import { IspDynamicPanel } from '@/components/analysis/IspDynamicPanel';
 import { PlotsSection } from '@/components/analysis/PlotsSection';
+import { SwingReportPanel } from '@/components/analysis/swingReport/SwingReportPanel';
 import { WorkspaceShell } from '@/components/layout/WorkspaceShell';
 export type {
   AnalysisLoadState,
@@ -204,6 +205,8 @@ export function AnalysisToolsPage() {
 
             {/* Closed-loop null-space exploration (NSX-44, #12576) */}
             <LoopNullSpacePanel />
+
+            <SwingReportPanel />
 
             {/* Export Section */}
             <div className="bg-gray-800 rounded-lg border border-gray-700 p-4">
