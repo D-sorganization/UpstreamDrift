@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -17,6 +18,7 @@ from src.shared.python.motion_pipeline.orchestrator import (
 )
 from src.shared.python.motion_pipeline.scaling import build_default_skeleton
 from src.shared.python.motion_pipeline.sinks.trc_sink import TRCSinkAdapter
+from src.shared.python.motion_pipeline.sources import trc_adapter
 from src.shared.python.motion_pipeline.sources.loader import load_source
 from tests.unit.motion_pipeline.sources.opencap_fixtures import (
     OPENCAP_AUGMENTED_MARKERS,
@@ -189,23 +191,37 @@ def test_session_directory_retains_subject_metadata(tmp_path: Path, fmt: str) ->
 def test_auto_load_rejects_repeated_opencap_columns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duplicate: str, native: bool
 ) -> None:
-    from unittest.mock import Mock
-
-    from src.shared.python.motion_pipeline.sources import trc_adapter
-
     names = ("LHJC_study", "RHJC_study", "RShoulder", duplicate)
     path = write_trc(tmp_path / "trial.trc", names, n_frames=1)
-    monkeypatch.setattr(trc_adapter, "_HAS_RUST", native)
     if native:
-        reader = Mock()
-        reader.parse_trc.return_value = {
-            "labels": names,
-            "positions": [list(range(12))],
-            "n_frames": 1,
-            "fps": 60.0,
-            "units": "m",
-        }
-        monkeypatch.setattr(trc_adapter, "_rust_io", reader)
+        _mock_native_trc(monkeypatch, names)
+    else:
+        monkeypatch.setattr(trc_adapter, "_HAS_RUST", False)
 
     with pytest.raises(ValueError, match=duplicate):
         load_source(path, format_hint="auto")
+
+
+def _mock_native_trc(monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...]) -> None:
+    reader = Mock()
+    reader.parse_trc.return_value = {
+        "labels": names,
+        "positions": [list(range(3 * len(names)))],
+        "n_frames": 1,
+        "fps": 60.0,
+        "units": "m",
+    }
+    monkeypatch.setattr(trc_adapter, "_HAS_RUST", True)
+    monkeypatch.setattr(trc_adapter, "_rust_io", reader)
+
+
+def test_auto_load_recovers_when_native_parser_repeats_a_hip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ("LHJC_study", "RHJC_study")
+    path = write_trc(tmp_path / "trial.trc", names, n_frames=1)
+    _mock_native_trc(monkeypatch, ("LHJC_study", "LHJC_study"))
+    data = load_source(path, format_hint="auto")
+    assert isinstance(data, MarkerTrajectory)
+    assert data.frames[0].markers["LHJC_study"].x == 0.0
+    assert data.frames[0].markers["RHJC_study"].x == 1.0
