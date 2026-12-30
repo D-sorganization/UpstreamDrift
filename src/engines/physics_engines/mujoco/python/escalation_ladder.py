@@ -205,9 +205,12 @@ class LadderReceipt:
 def _validate_trajectory(
     t_in: Any, q_in: Any
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-    rt, rq = np.asarray(t_in), np.asarray(q_in)
-    if rt.dtype == np.bool_ or rq.dtype == np.bool_:
-        raise LadderValidationError("bool arrays forbidden")
+    try:
+        rt, rq = np.asarray(t_in), np.asarray(q_in)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise LadderValidationError("non-array trajectory") from exc
+    if rt.dtype.kind not in "fiu" or rq.dtype.kind not in "fiu":
+        raise LadderValidationError("bool, complex, object and text arrays forbidden")
     try:
         t, q = np.array(rt, np.float64, copy=True), np.array(rq, np.float64, copy=True)
     except (TypeError, ValueError, OverflowError) as exc:
@@ -289,24 +292,69 @@ def _sim_rung(
     return RungOutcome(rid, st, rms, drift, cnt, 0.0, cpu, wins, f"{rid}:{st}")
 
 
-def _verify_seq(hist: tuple[RungOutcome, ...], g: PassGates, fin: Any, w: Any) -> None:
+def _verify_seq(
+    hist: tuple[RungOutcome, ...],
+    g: PassGates,
+    fin: Any,
+    w: Any,
+    budgets: Mapping[str, float | None],
+) -> None:
     if tuple(r.rung_id for r in hist) != RUNG_ORDER[: len(hist)]:
         raise UnsupportedRungError("rung_history violates RUNG_ORDER")
     for idx, r in enumerate(hist):
         ok = evaluate_pass_gates(r, g)
+        budget = budgets.get(r.rung_id)
+        in_budget = budget is None or r.elapsed_cpu_s <= budget
         if r.rung_id == "rung4_terminal_fail":
-            if r.status != "FAIL" or r.elapsed_cpu_s != 0.0 or fin != "FAIL" or w:
+            prev = hist[idx - 1] if idx else None
+            same_metrics = prev is not None and (
+                r.tracking_rms_rad == prev.tracking_rms_rad
+                and r.energy_drift_j == prev.energy_drift_j
+                and r.contact_residual_n == prev.contact_residual_n
+            )
+            if (
+                r.status != "FAIL"
+                or r.elapsed_cpu_s != 0.0
+                or fin != "FAIL"
+                or w
+                or not same_metrics
+                or r.reason != "terminal_fail: no root-assist"
+            ):
                 raise LadderValidationError("invalid Rung 4 scorecard")
         elif idx == len(hist) - 1:
-            if fin != "PASS" or r.status != "PASS" or not ok or w != r.rung_id:
+            if (
+                fin != "PASS"
+                or r.status != "PASS"
+                or not ok
+                or not in_budget
+                or w != r.rung_id
+            ):
                 raise LadderValidationError("forged PASS verdict")
         elif r.status != "ESCALATE":
             raise LadderValidationError("non-terminal rung must ESCALATE")
+        elif ok and in_budget:
+            raise LadderValidationError("non-terminal rung recomputes as PASS")
+        elif r.status == "ESCALATE" and not r.failing_windows:
+            raise LadderValidationError("ESCALATE rung without failing windows")
 
 
-def verify_receipt(receipt: LadderReceipt | Mapping[str, Any]) -> bool:
-    """Recompute all rung pass-gate verdicts and invariants from a receipt."""
-    d = receipt.to_dict() if isinstance(receipt, LadderReceipt) else dict(receipt)
+def verify_receipt(
+    receipt: LadderReceipt | Mapping[str, Any],
+    *,
+    expected_gates: PassGates | None = None,
+) -> bool:
+    """Recompute all rung pass-gate verdicts and invariants from a receipt.
+
+    Gates default to the canonical PassGates() thresholds, never the
+    receipt-declared ones; trusted callers with custom gates pass them
+    explicitly via expected_gates.
+    """
+    if isinstance(receipt, LadderReceipt):
+        d = receipt.to_dict()
+    elif isinstance(receipt, Mapping):
+        d = dict(receipt)
+    else:
+        raise LadderValidationError("receipt must be LadderReceipt or Mapping")
     bad = (
         d.get("schema_version") != RECEIPT_SCHEMA_VERSION
         or d.get("plant_dof") != PLANT_DOF
@@ -315,23 +363,63 @@ def verify_receipt(receipt: LadderReceipt | Mapping[str, Any]) -> bool:
     )
     if bad:
         raise LadderValidationError("invalid receipt header")
-    _check_int(d.get("seed"), "seed")
+    seed = _check_int(d.get("seed"), "seed")
     snap = d.get("config_snapshot")
     if not isinstance(snap, Mapping) or not isinstance(snap.get("gates"), Mapping):
         raise LadderValidationError("missing gates")
-    gates = PassGates(**snap["gates"])
+    if _check_int(snap.get("seed"), "snapshot seed") != seed:
+        raise LadderValidationError("snapshot seed mismatch")
+    if snap.get("mode") != d.get("mode"):
+        raise LadderValidationError("snapshot mode mismatch")
+    budgets: dict[str, float | None] = {
+        "rung1_id_ff": None,
+        "rung2_implicitfast_pd": _check_float(
+            snap.get("rung2_budget_s"), "rung2_budget_s", upper=MAX_RUNG2_BUDGET_S
+        ),
+        "rung3_windowed_cem": _check_float(
+            snap.get("rung3_budget_s"), "rung3_budget_s", upper=MAX_RUNG3_BUDGET_S
+        ),
+    }
+    gates_map = snap["gates"]
+    if set(gates_map) != {
+        "max_tracking_rms_rad",
+        "max_energy_drift_j",
+        "max_contact_residual_n",
+    }:
+        raise LadderValidationError("gates must have exactly the canonical fields")
+    try:
+        gates = PassGates(**gates_map)
+    except TypeError as exc:
+        raise LadderValidationError("invalid gates") from exc
     gates.validate()
+    expected = PassGates() if expected_gates is None else expected_gates
+    expected.validate()
+    if gates != expected:
+        raise LadderValidationError("receipt gates do not match expected gates")
     raw = d.get("rung_history")
     if not isinstance(raw, (list, tuple)) or not (1 <= len(raw) <= len(RUNG_ORDER)):
         raise LadderValidationError("bad rung_history")
-    hist = tuple(
-        RungOutcome(**{**x, "failing_windows": _validate_windows(x["failing_windows"])})
-        for x in raw
-    )
-    _verify_seq(hist, gates, d.get("final_status"), d.get("winning_rung"))
+    outcome_fields = set(RungOutcome.__dataclass_fields__)
+    parsed: list[RungOutcome] = []
+    for x in raw:
+        if not isinstance(x, Mapping) or set(x) != outcome_fields:
+            raise LadderValidationError("malformed rung_history entry")
+        try:
+            parsed.append(
+                RungOutcome(
+                    **{
+                        **x,
+                        "failing_windows": _validate_windows(x["failing_windows"]),
+                    }
+                )
+            )
+        except TypeError as exc:
+            raise LadderValidationError("malformed rung_history entry") from exc
+    hist = tuple(parsed)
+    _verify_seq(hist, gates, d.get("final_status"), d.get("winning_rung"), budgets)
     cpu = _check_float(d.get("total_cpu_s"), "total_cpu_s", allow_zero=True)
     tot = sum(r.elapsed_cpu_s for r in hist)
-    if not math.isclose(cpu, tot, rel_tol=1e-9, abs_tol=1e-9):
+    if not math.isclose(cpu, tot, rel_tol=1e-9, abs_tol=0.0):
         raise LadderValidationError("total_cpu_s mismatch")
     return True
 
@@ -418,13 +506,18 @@ def run_escalation_ladder(
         tuple(hist),
     )
     ensure(rec.root_assist_used is False, "root_assist_used must be False")
-    verify_receipt(rec)
+    verify_receipt(rec, expected_gates=config.gates)
     return rec
 
 
-def write_receipt_atomic(receipt: LadderReceipt, output_path: Path | str) -> Path:
+def write_receipt_atomic(
+    receipt: LadderReceipt,
+    output_path: Path | str,
+    *,
+    expected_gates: PassGates | None = None,
+) -> Path:
     """Atomically write canonical RFC-8259 JSON receipt with fsync and cleanup."""
-    verify_receipt(receipt)
+    verify_receipt(receipt, expected_gates=expected_gates)
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     body = json.dumps(receipt.to_dict(), sort_keys=True, indent=2, allow_nan=False)

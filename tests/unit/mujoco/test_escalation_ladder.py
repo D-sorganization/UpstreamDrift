@@ -178,6 +178,72 @@ def test_cyclic_config_corrupt_c3d_and_non_monotonic_timestamps(tmp_path: Path) 
         run_escalation_ladder(LadderConfig(seed=0, mode="showcase"), dup_t, q4)
 
 
+def _pass_receipt_dict() -> dict[str, Any]:
+    t, q = _sample()
+    cfg = LadderConfig(seed=9, mode="showcase")
+    runners = {
+        "rung1_id_ff": lambda *_a, **_k: _out(
+            "rung1_id_ff", "ESCALATE", rms=0.12, win=((2, 6),)
+        ),
+        "rung2_implicitfast_pd": lambda *_a, **_k: _out(
+            "rung2_implicitfast_pd", "PASS"
+        ),
+    }
+    return run_escalation_ladder(cfg, t, q, rung_runners=runners).to_dict()
+
+
+def test_forged_gates_and_snapshot_binding_rejected() -> None:
+    forged = _pass_receipt_dict()
+    forged["config_snapshot"]["gates"]["max_tracking_rms_rad"] = 999.0
+    forged["rung_history"][-1]["tracking_rms_rad"] = 500.0
+    with pytest.raises(LadderValidationError):
+        verify_receipt(forged)
+
+    forged = _pass_receipt_dict()
+    forged["config_snapshot"]["seed"] = 12345
+    with pytest.raises(LadderValidationError):
+        verify_receipt(forged)
+
+    forged = _pass_receipt_dict()
+    forged["config_snapshot"]["mode"] = "c3d"
+    with pytest.raises(LadderValidationError):
+        verify_receipt(forged)
+
+    forged = _pass_receipt_dict()
+    forged["config_snapshot"]["rung2_budget_s"] = 0.001
+    with pytest.raises(LadderValidationError):
+        verify_receipt(forged)
+
+
+def test_forged_nonterminal_and_malformed_receipt_rejected() -> None:
+    forged = _pass_receipt_dict()
+    forged["rung_history"][0]["tracking_rms_rad"] = 0.001
+    with pytest.raises(LadderValidationError):
+        verify_receipt(forged)
+
+    forged = _pass_receipt_dict()
+    forged["rung_history"][0]["failing_windows"] = []
+    with pytest.raises(LadderValidationError):
+        verify_receipt(forged)
+
+    for mutate in (
+        lambda d: d["rung_history"].__setitem__(0, 42),
+        lambda d: d["rung_history"][0].update(extra=1),
+        lambda d: d["config_snapshot"]["gates"].update(extra=1.0),
+    ):
+        forged = _pass_receipt_dict()
+        mutate(forged)
+        with pytest.raises(LadderValidationError):
+            verify_receipt(forged)
+
+
+def test_complex_trajectory_rejected() -> None:
+    t, _q = _sample()
+    q_complex: np.ndarray = np.zeros((10, PLANT_DOF), dtype=np.complex128)
+    with pytest.raises(LadderValidationError):
+        run_escalation_ladder(LadderConfig(seed=0, mode="showcase"), t, q_complex)
+
+
 def test_caller_inputs_immutable_and_default_runners() -> None:
     t, q = _sample()
     t0, q0 = t.copy(), q.copy()
