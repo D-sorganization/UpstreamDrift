@@ -152,3 +152,41 @@ checks do not verify the mounting or reference pose in a physical capture.
 
 On a window up to 720 pixels wide, the open panel hides the camera, trace and playback
 options, and the swing is drawn in the space below it.
+
+## Driver Forward Kinematics
+
+Export the reference driver geometry from the repository root with MuJoCo installed.
+Choose a new filename. Keep the SHA-256 printed by the command with the consuming
+application so it can check the exact file before parsing it.
+
+```bash
+python3 -m src.engines.physics_engines.mujoco.python.swinglab_manifest driver.json
+```
+
+The offline bundle includes `loadKinematics` from `kinematics.mjs`. Code in the
+same module can evaluate one complete pose with the bundled Three.js and Web Crypto.
+
+```js
+const solve = await loadKinematics(manifestText, pinnedHash);
+const { bodies, frames } = solve(nativePositions);
+const clubheadMetres = frames.Clubhead.slice(12, 15);
+```
+
+The `swinglab-kinematics/1` manifest records the canonical source digest and the
+compiled `full_body_skinned_flex_v2` driver tree. Supply all 52 finite native
+coordinates by joint name. The three pelvis translations use metres and all
+remaining joints use radians. The loader rejects swapped units. Eight
+coordinates describe bending about two axes on each of four shaft links.
+The two femur offsets locate the hip centres relative to the pelvis.
+
+World is body zero. Each body inherits its parent's world transform, then applies
+its local translation and scalar-first quaternion. In compiled order, apply each
+coordinate minus its reference along the local axis or about the local anchor.
+Named frames such as Grip and Clubhead inherit their body's final transform.
+Outputs are column-major 4×4 matrices in the MuJoCo world frame.
+
+Run `python3 -m pytest tests/unit/motion_capture/test_swinglab_kinematics.py`
+to compare all body and frame origins within 0.1 mm and rotation entries within
+1e-10 against MuJoCo at rest and in 12 seeded poses. These are geometric tests.
+The solver does not estimate missing channels, enforce grip closure or validate a
+physical swing. The measured-trace viewer continues to show gaps.
