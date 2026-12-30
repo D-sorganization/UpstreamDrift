@@ -5,30 +5,21 @@ from __future__ import annotations
 import ast
 import inspect
 import os
+import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
 from src.shared.python.packaging import force_include_guard as guard
-from src.shared.python.packaging.force_include_guard import (
-    ConfigCycleError,
-    DuplicateDestinationError,
-    MissingForceIncludeError,
-    PackagingManifestError,
-    PathTraversalError,
-    run_hatchling_metadata_smoke,
-    validate_config_tree,
-    validate_pyproject_dict,
-    validate_pyproject_packaging,
-)
 
 pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
-def _wheel_config(entries: Any) -> dict[str, Any]:
+def _wheel_config(entries: object) -> dict[str, Any]:
     targets = {"wheel": {"force-include": entries}}
     return {"tool": {"hatch": {"build": {"targets": targets}}}}
 
@@ -41,7 +32,7 @@ def _write_pyproject(root: Path, body: str) -> Path:
 
 def test_live_pyproject_force_include_sources_exist_and_preserve_schema() -> None:
     pyproject_path = REPO_ROOT / "pyproject.toml"
-    report = validate_pyproject_packaging(pyproject_path, REPO_ROOT)
+    report = guard.validate_pyproject_packaging(pyproject_path, REPO_ROOT)
     assert report.pyproject_path == pyproject_path.resolve()
     for entry in report.entries:
         assert entry.resolved_path.is_file()
@@ -62,15 +53,15 @@ def test_dangling_force_include_entry_fails_closed(tmp_path: Path) -> None:
         '"schemas/a.json" = "pkg/a.json"\n'
         '"schemas/gone.json" = "pkg/gone.json"\n',
     )
-    with pytest.raises(MissingForceIncludeError):
-        validate_pyproject_packaging(forged, tmp_path)
+    with pytest.raises(guard.MissingForceIncludeError):
+        guard.validate_pyproject_packaging(forged, tmp_path)
     pyproject = _write_pyproject(
         tmp_path,
         "[tool.hatch.build.targets.wheel.force-include]\n"
         '"schemas/missing-manifest-v1.json" = "pkg/schemas/missing-manifest-v1.json"\n',
     )
-    with pytest.raises(MissingForceIncludeError):
-        validate_pyproject_packaging(pyproject, tmp_path)
+    with pytest.raises(guard.MissingForceIncludeError):
+        guard.validate_pyproject_packaging(pyproject, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -83,12 +74,10 @@ def test_dangling_force_include_entry_fails_closed(tmp_path: Path) -> None:
         "schemas/bad\x00name.json",
     ],
 )
-def test_path_traversal_and_bad_separators_refused(
-    tmp_path: Path, bad_source: str
-) -> None:
-    payload = _wheel_config({bad_source: "pkg/manifest.json"})
-    with pytest.raises(PathTraversalError):
-        validate_pyproject_dict(payload, tmp_path)
+def test_invalid_source_refused(tmp_path: Path, bad_source: str) -> None:
+    config = _wheel_config({bad_source: "pkg/manifest.json"})
+    with pytest.raises(guard.PathTraversalError):
+        guard.validate_pyproject_dict(config, tmp_path)
 
 
 def test_symlink_escape_outside_repo_root_refused(tmp_path: Path) -> None:
@@ -107,8 +96,8 @@ def test_symlink_escape_outside_repo_root_refused(tmp_path: Path) -> None:
         "[tool.hatch.build.targets.wheel.force-include]\n"
         '"schemas/escape.json" = "pkg/escape.json"\n',
     )
-    with pytest.raises(PathTraversalError):
-        validate_pyproject_packaging(pyproject, repo)
+    with pytest.raises(guard.PathTraversalError):
+        guard.validate_pyproject_packaging(pyproject, repo)
 
 
 def test_duplicate_force_include_destination_refused(tmp_path: Path) -> None:
@@ -121,16 +110,16 @@ def test_duplicate_force_include_destination_refused(tmp_path: Path) -> None:
         '"schemas/a.json" = "pkg/shared.json"\n'
         '"schemas/b.json" = "./pkg/shared.json"\n',
     )
-    with pytest.raises(DuplicateDestinationError):
-        validate_pyproject_packaging(pyproject, tmp_path)
+    with pytest.raises(guard.DuplicateDestinationError):
+        guard.validate_pyproject_packaging(pyproject, tmp_path)
 
 
 def test_bool_empty_string_and_cyclic_dict_rejected(tmp_path: Path) -> None:
-    with pytest.raises(PackagingManifestError):
-        validate_config_tree({}, max_depth=True)  # type: ignore[arg-type]
+    with pytest.raises(guard.PackagingManifestError):
+        guard.validate_config_tree({}, max_depth=True)  # type: ignore[arg-type]
     for bad_float in (float("nan"), float("inf"), float("-inf")):
-        with pytest.raises(PackagingManifestError):
-            validate_config_tree({"x": bad_float})
+        with pytest.raises(guard.PackagingManifestError):
+            guard.validate_config_tree({"x": bad_float})
 
     for bad_map in (
         {"": "pkg/a.json"},
@@ -140,13 +129,13 @@ def test_bool_empty_string_and_cyclic_dict_rejected(tmp_path: Path) -> None:
         {"schemas/a.json": 42},
     ):
         cfg = _wheel_config(bad_map)
-        with pytest.raises(PackagingManifestError):
-            validate_pyproject_dict(cfg, tmp_path)
+        with pytest.raises(guard.PackagingManifestError):
+            guard.validate_pyproject_dict(cfg, tmp_path)
 
     cyclic: dict[str, Any] = {}
     cyclic["self"] = cyclic
-    with pytest.raises(ConfigCycleError):
-        validate_config_tree(cyclic)
+    with pytest.raises(guard.ConfigCycleError):
+        guard.validate_config_tree(cyclic)
 
     deep: dict[str, Any] = {}
     cursor = deep
@@ -154,12 +143,17 @@ def test_bool_empty_string_and_cyclic_dict_rejected(tmp_path: Path) -> None:
         nxt: dict[str, Any] = {}
         cursor["nested"] = nxt
         cursor = nxt
-    with pytest.raises(ConfigCycleError):
-        validate_config_tree(deep)
+    with pytest.raises(guard.ConfigCycleError):
+        guard.validate_config_tree(deep)
 
 
 def test_hatchling_metadata_smoke_and_ast_hygiene() -> None:
-    packaged = run_hatchling_metadata_smoke(REPO_ROOT)
+    # test_build_hooks installs fake Hatchling modules during collection.
+    with patch.dict(sys.modules):
+        for name in tuple(sys.modules):
+            if name == "hatchling" or name.startswith("hatchling."):
+                del sys.modules[name]
+        packaged = guard.run_hatchling_metadata_smoke(REPO_ROOT)
     assert isinstance(packaged, tuple)
     nodes = list(ast.walk(ast.parse(inspect.getsource(guard))))
     assert not any(isinstance(n, ast.Assert) for n in nodes)
