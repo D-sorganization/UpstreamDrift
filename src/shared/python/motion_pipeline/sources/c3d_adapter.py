@@ -226,8 +226,18 @@ def _resolve_c3d_frame_metadata(
             frame_spec.declared_y_screen,
             frame_spec.up_axis,
         )
+    # Require the #17951 PyO3 schema (both nullable keys); older builds
+    # share version 2.1.3, so a version check alone cannot establish support.
+    frame = frame_spec.to_dict()
+    if not screen_declared_readable:
+        logger.warning("Rust C3D wheel lacks screen keys; rebuild with #17951 support")
+        frame.update(
+            screen_mismatch=None,
+            screen_params_supported=False,
+            screen_params_unread=True,
+        )
     return {
-        "coordinate_frame": frame_spec.to_dict(),
+        "coordinate_frame": frame,
         "screen_mismatch": (
             frame_spec.screen_mismatch if screen_declared_readable else None
         ),
@@ -393,7 +403,7 @@ class C3DAdapter(MocapSourceAdapter):
         pts_tn3 = np.asarray(positions, dtype=np.float64)[:, : n_markers * 3].reshape(
             n_frames, n_markers, 3
         )
-        screen_declared_readable = ("x_screen" in r) or ("y_screen" in r)
+        screen_declared_readable = ("x_screen" in r) and ("y_screen" in r)
         frame_meta = _resolve_c3d_frame_metadata(
             pts_tn3,
             labels,

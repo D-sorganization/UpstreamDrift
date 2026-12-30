@@ -12,12 +12,12 @@ const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.0
 const orbit = { yaw: 0.5, pitch: 0.15, distance: 4, target: new THREE.Vector3() };
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
 let swing = null, timer = 0, generation = 0;
-camera.up.set(0, 0, 1);
+camera.up.set(0, 1, 0);
 scene.background = new THREE.Color(0x0f1a21);
 const backdropStorage = () => { try { return window.localStorage; } catch { return null; } };
 let backdropMode = loadBackdropMode(backdropStorage()), backdropGroup = null, backdropParts = {}, floorGrid = null;
 const sun = new THREE.DirectionalLight(0xffffff, 0.35), hemisphere = new THREE.HemisphereLight(0xcfe5ff, 0x3a4a3a, 0.55);
-sun.position.set(3, -2, 5);
+sun.position.set(3, 5, 2);
 
 /** Procedural equirect sky (gradient + tree-line silhouette) and mowed fairway stripes; synthetic only. */
 function backdropTexture(kind, stripes) {
@@ -39,21 +39,21 @@ function backdropTexture(kind, stripes) {
   return texture;
 }
 
-/** Parkland meshes built once from the resolved spec; visibility is toggled by applyBackdrop. */
+/** Parkland meshes built once from the resolved spec in Three.js +Y up / +X target space. */
 function buildBackdrop(spec) {
   const group = new THREE.Group(), parts = {};
   const dome = new THREE.Mesh(new THREE.SphereGeometry(60, 24, 12), new THREE.MeshBasicMaterial({ map: backdropTexture('sky'), side: THREE.BackSide, fog: false }));
-  dome.name = 'skyDome'; dome.rotation.x = Math.PI / 2; // sphere poles are Y; world up here is Z
+  dome.name = 'skyDome'; // sphere poles are already Y (world up is +Y)
   parts.skyDome = dome; group.add(dome);
   const fairway = new THREE.Mesh(new THREE.PlaneGeometry(spec.fairway.lengthM, spec.fairway.widthM), new THREE.MeshLambertMaterial({ map: backdropTexture('fairway', spec.fairway.mowStripes) }));
-  fairway.name = 'fairway'; parts.fairway = fairway; group.add(fairway);
+  fairway.name = 'fairway'; fairway.rotation.x = -Math.PI / 2; parts.fairway = fairway; group.add(fairway);
   const greenGroup = new THREE.Group(); greenGroup.name = 'green';
   const green = new THREE.Mesh(new THREE.CircleGeometry(4, 24), new THREE.MeshLambertMaterial({ color: 0x8fd07a }));
-  green.position.set(spec.green.distanceM, 0, 0.01); greenGroup.add(green);
+  green.rotation.x = -Math.PI / 2; green.position.set(spec.green.distanceM, 0.01, 0); greenGroup.add(green);
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.2, 6), new THREE.MeshBasicMaterial({ color: 0xf2f2f2 }));
-  pole.rotation.x = Math.PI / 2; pole.position.set(spec.green.distanceM, 0, 1.1); greenGroup.add(pole);
-  const flag = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.7, 0, -0.22, 0, 0, -0.45]), 3)), new THREE.MeshBasicMaterial({ color: 0xd93a2b, side: THREE.DoubleSide }));
-  flag.position.set(spec.green.distanceM, 0, 2.2); greenGroup.add(flag);
+  pole.position.set(spec.green.distanceM, 1.1, 0); greenGroup.add(pole);
+  const flag = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.7, -0.22, 0, 0, -0.45, 0]), 3)), new THREE.MeshBasicMaterial({ color: 0xd93a2b, side: THREE.DoubleSide }));
+  flag.position.set(spec.green.distanceM, 2.2, 0); greenGroup.add(flag);
   parts.green = greenGroup; group.add(greenGroup);
   return { group, parts };
 }
@@ -85,7 +85,7 @@ const railTrack = () => swing.tracks.find((track) => track.item === $('joint').v
 
 function render() {
   const { yaw, pitch, distance, target } = orbit, flat = distance * Math.cos(pitch);
-  camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
+  camera.position.set(target.x + flat * Math.cos(yaw), target.y + distance * Math.sin(pitch), target.z - flat * Math.sin(yaw));
   camera.lookAt(target);
   renderer.render(scene, camera);
 }
@@ -161,13 +161,64 @@ function frameCamera(tracks) {
   const box = measuredBox(tracks);
   if (box.isEmpty()) return;
   box.getCenter(orbit.target);
-  orbit.distance = Math.max(1, box.getSize(point).length() * 1.1);
+  orbit.distance = Math.max(1, box.getSize(point).length() * 1.55 / Math.min(1, camera.aspect));
 }
 
+/* frame-start */
+const frameTable = /* frame-table */;
+const axes = ['+X','-X','+Y','-Y','+Z','-Z'];
+function resolveFrame(tracks, meta, override) {
+  const center = (pattern) => {
+    const sum = [0,0,0];
+    let count = 0;
+    for (const t of tracks) if (pattern.test(t.item)) {
+      const end = Math.min(30, Math.max(1, Math.floor(t.frames / 10)));
+      for (let i=0; i<end; i++) if (t.valid[i]) {
+        for (let j=0; j<3; j++) sum[j] += t.positions[3*i+j];
+        count++;
+      }
+    }
+    return sum.map(x => x/count);
+  };
+  function direction(a,b,exclude) {
+    const left = center(a), right = center(b);
+    let axis = '', best = 1e-6;
+    left.forEach((x,i) => {
+      const delta = x-right[i], letter = 'XYZ'[i];
+      if (letter !== exclude && Math.abs(delta)>best) {
+        best=Math.abs(delta); axis=(delta>0?'+':'-')+letter;
+      }
+    });
+    return axis;
+  }
+  const screen = key => axes.find(a => a === String(meta[key]).trim().toUpperCase()) || '';
+  const declared = screen('Y_SCREEN');
+  const inferred = direction(/^(Head(Top)?|LFHD|RFHD)$/i,/^[LR](Foot|Ank.*)$/i);
+  const up = override?.up || frameTable[declared+":"+inferred];
+  const target = [override?.target, direction(/^L(Sho.*|Foot|Ank.*)$/i,/^R(Sho.*|Foot|Ank.*)$/i,up[1]), screen('X_SCREEN'), ...axes]
+    .find(a => a && a[1] !== up[1]);
+  const state = frameTable[declared+":"+up+target];
+  return {...state,up,target,warnings:declared || inferred ? state.warnings : []};
+}
+/* frame-end */
+
 /** Replace the scene only after the whole capture has been read. */
-function load(parsed, source) {
+function load(parsed, source, override) {
   const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => buildTrack(parsed, item));
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
+  const state = resolveFrame(tracks,parsed.meta,override);
+  const rotation = new THREE.Matrix3().set(...state.matrix.flat());
+  for (const track of tracks) for (let i=0; i<track.positions.length; i+=3)
+    point.fromArray(track.positions,i).applyMatrix3(rotation).toArray(track.positions,i);
+  for (const key of ['up','target']) {
+    const choices = axes.filter(a => key==='up' || a[1]!==state.up[1]);
+    $(key).replaceChildren(...choices.map(a => new Option(a,a)));
+    $(key).value=state[key];
+    $(key).onchange=()=>load(parsed,source,{up:$('up').value,target:$('target').value});
+  }
+  $('confirm').onclick=()=>load(parsed,source,{...state,confirmed:true});
+  $('badge').textContent=override?.confirmed ? state.badge : override ? 'Unconfirmed' : 'Auto-Inferred';
+  $('warnings').textContent=state.warnings.join(' ');
   stop();
   for (const child of [...scene.children]) scene.remove(child);
   scene.add(backdropGroup, sun, hemisphere);
@@ -179,10 +230,11 @@ function load(parsed, source) {
   frameCamera(tracks);
   const grid = new THREE.GridHelper(4, 16, 0x36505d, 0x22343e);
   // The floor sits under the body; a swung club may pass below its lowest sensor.
-  const floor = measuredBox(tracks.filter(({ item }) => item !== 'Club')).min.z;
-  grid.rotation.x = Math.PI / 2; grid.position.copy(orbit.target).setZ(Number.isFinite(floor) ? floor : 0);
+  const floor = measuredBox(tracks.filter(({ item }) => item !== 'Club')).min.y;
+  const floorY = Number.isFinite(floor) ? floor : 0;
+  grid.position.copy(orbit.target).setY(floorY);
   floorGrid = grid; scene.add(grid);
-  backdropGroup.position.copy(orbit.target).setZ(Number.isFinite(floor) ? floor : 0);
+  backdropGroup.position.copy(orbit.target).setY(floorY);
   applyBackdrop(backdropMode);
   $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
   $('frame').max = swing.last; $('error').textContent = '';

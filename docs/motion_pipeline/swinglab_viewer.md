@@ -1,7 +1,7 @@
 # SwingLab Viewer
 
 An offline WebGL page for recorded swings: one HTML file, no server, no network.
-Build it from the repository root, then open or share only the resulting file:
+With Python and NumPy installed, build it from the repository root, then open or share only the resulting file:
 
 ```bash
 node src/motion_capture/swinglab_viewer/build.mjs SwingLab_Viewer.html
@@ -14,7 +14,7 @@ and CSV export. Both read files with the same parser.
 
 - Open or drop an `.rw3` file with X, Y, Z channels and known units. A failed import
   keeps the previous swing on screen.
-- Drag to orbit and scroll to zoom. The vertical axis is assumed to be +Z.
+- Drag to orbit and scroll to zoom. Head and foot markers set Up automatically, with Y_SCREEN then +Z as fallbacks. Check Up and Target before confirming.
 - Hover a trace or the status rail to see the frame, time, position or gap.
 
 ## Course Backdrops

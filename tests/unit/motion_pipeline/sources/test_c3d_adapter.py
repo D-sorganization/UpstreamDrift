@@ -488,3 +488,5 @@ def test_c3d_rust_load_without_screen_keys_records_unread_screen_mismatch_as_non
     assert frame_meta["target_axis"] == "+Z"
     assert frame_meta["source"] == "anatomy_inferred"
     assert trajectory.metadata["screen_mismatch"] is None
+    assert frame_meta["screen_mismatch"] is None
+    assert frame_meta["screen_params_supported"] is False

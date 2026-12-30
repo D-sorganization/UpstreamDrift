@@ -75,15 +75,69 @@ __all__ = [
 ]
 
 
+MAX_ADDRESS_FRAMES = 1_000_000
+MAX_DEPTH = 16
+_NON_CRANIAL = [
+    "driver",
+    "iron",
+    "wood",
+    "wedge",
+    "putter",
+    "club",
+    "shaft",
+    "hosel",
+    "grip",
+    "ball",
+    "femoral",
+    "humeral",
+    "humerus",
+    "metatarsal",
+    "radial",
+    "fibula",
+]
+
+
+class CoordinateFrameError(ValueError):
+    """Invalid coordinate frame contract."""
+
+
+class CoordinateFrameValidationError(CoordinateFrameError):
+    """Invalid frame input."""
+
+
+class CoordinateFrameConflictError(CoordinateFrameError):
+    """Two explicit frame declarations conflict."""
+
+
+class CoordinateFrameDepthError(CoordinateFrameError):
+    """Cyclic or excessively deep metadata."""
+
+
+def validate_frame_metadata(metadata: object) -> None:
+    """Bound container depth while allowing shared sibling values."""
+    stack: list[tuple[object, frozenset[int]]] = [(metadata, frozenset())]
+    while stack:
+        node, ancestors = stack.pop()
+        if isinstance(node, (dict, list, tuple)):
+            if id(node) in ancestors or len(ancestors) >= MAX_DEPTH:
+                raise CoordinateFrameDepthError("Cyclic or deep frame metadata")
+            children = node.values() if isinstance(node, dict) else node
+            stack.extend((child, ancestors | {id(node)}) for child in children)
+
+
 def normalize_signed_axis(axis: str) -> SignedAxis:
     """Normalize an axis label such as ``'Y'``, ``'+y'``, or ``'-Z'``."""
     if not isinstance(axis, str):
-        raise TypeError(f"axis must be a str, got {type(axis).__name__!r}")
+        raise CoordinateFrameValidationError(
+            f"axis must be a str, got {type(axis).__name__!r}"
+        )
     token = axis.strip().upper()
     if token in ("X", "Y", "Z"):
         token = f"+{token}"
     if token not in _AXIS_VECTORS:
-        raise ValueError(f"Invalid signed axis {axis!r}; expected one of {SIGNED_AXES}")
+        raise CoordinateFrameValidationError(
+            f"Invalid signed axis {axis!r}; expected one of {SIGNED_AXES}"
+        )
     return cast(SignedAxis, token)
 
 
@@ -110,14 +164,22 @@ def verify_proper_rotation(matrix: np.ndarray, *, atol: float = 1e-9) -> np.ndar
     """Assert *matrix* is a proper right-handed 3x3 rotation (``R^T R = I``, ``det = +1``)."""
     rot = np.asarray(matrix, dtype=np.float64)
     if rot.shape != (3, 3) or not np.all(np.isfinite(rot)):
-        raise ValueError(f"Expected finite 3x3 rotation matrix, got {rot.shape!r}")
-    if not np.allclose(rot.T @ rot, np.eye(3), atol=atol):
-        raise ValueError("Rotation matrix is not orthonormal (R^T R != I)")
+        raise CoordinateFrameValidationError(
+            f"Expected finite 3x3 rotation matrix, got {rot.shape!r}"
+        )
+    if not np.allclose(rot.T @ rot, np.eye(3), rtol=0, atol=atol):
+        raise CoordinateFrameValidationError(
+            "Rotation matrix is not orthonormal (R^T R != I)"
+        )
     det = float(np.linalg.det(rot))
     if det < 0.0:
-        raise ValueError(f"Left-handed reflection rejected (det(R) = {det:.6f} < 0)")
+        raise CoordinateFrameValidationError(
+            f"Left-handed reflection rejected (det(R) = {det:.6f} < 0)"
+        )
     if abs(det - 1.0) > atol:
-        raise ValueError(f"Rotation matrix determinant must be +1, got {det:.6f}")
+        raise CoordinateFrameValidationError(
+            f"Rotation matrix determinant must be +1, got {det:.6f}"
+        )
     return rot
 
 
@@ -157,15 +219,17 @@ class CoordinateFrameSpec:
         object.__setattr__(self, "up_axis", up)
         object.__setattr__(self, "target_axis", tgt)
         if up[1] == tgt[1]:
-            raise ValueError(
+            raise CoordinateFrameValidationError(
                 f"up_axis ({up!r}) and target_axis ({tgt!r}) must be orthogonal"
             )
         if self.handedness != "right":
-            raise ValueError(
+            raise CoordinateFrameValidationError(
                 f"Only right-handed frames supported, got {self.handedness!r}"
             )
         if self.source not in _VALID_SOURCES:
-            raise ValueError(f"Invalid frame source {self.source!r}")
+            raise CoordinateFrameValidationError(
+                f"Invalid frame source {self.source!r}"
+            )
         if not isinstance(self.screen_mismatch, bool):
             raise TypeError(
                 f"screen_mismatch must be bool, got {type(self.screen_mismatch).__name__!r}"
@@ -205,7 +269,7 @@ class CoordinateFrameSpec:
         """Transform ``(..., 3)`` coordinates into *target* (default: canonical ``+Z`` up)."""
         arr = np.asarray(points, dtype=np.float64)
         if arr.ndim < 1 or arr.shape[-1] != 3:
-            raise ValueError(
+            raise CoordinateFrameValidationError(
                 f"points must have trailing dim 3, got shape {arr.shape!r}"
             )
         rot = (
@@ -218,7 +282,9 @@ class CoordinateFrameSpec:
     def c3d_screen_parameters(self, units: str = "m") -> dict[str, list[str]]:
         """Return truthful C3D ``POINT`` screen/unit parameters for this frame."""
         if not isinstance(units, str) or not units.strip():
-            raise ValueError(f"units must be a non-empty string, got {units!r}")
+            raise CoordinateFrameValidationError(
+                f"units must be a non-empty string, got {units!r}"
+            )
         return {
             "X_SCREEN": [self.target_axis],
             "Y_SCREEN": [self.up_axis],
@@ -264,18 +330,30 @@ def infer_anatomical_axes(
 ) -> tuple[SignedAxis | None, SignedAxis | None]:
     """Infer ``(up_axis, target_axis)`` from Head/Ankle and Lead/Trail anatomy."""
     if golfer_handedness not in ("right", "left"):
-        raise ValueError(
+        raise CoordinateFrameValidationError(
             f"golfer_handedness must be 'right' or 'left', got {golfer_handedness!r}"
         )
-    arr = np.asarray(markers, dtype=np.float64)
+    if address_frames is not None and (
+        type(address_frames) is not int or not 1 <= address_frames <= MAX_ADDRESS_FRAMES
+    ):
+        raise CoordinateFrameValidationError(
+            "address_frames must be an integer in [1, 1000000]"
+        )
+    try:
+        raw_array = np.asarray(markers)
+        arr = np.asarray(raw_array, dtype=np.float64)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise CoordinateFrameValidationError("Invalid marker coordinates") from exc
+    if raw_array.dtype == np.bool_ or np.isinf(arr).any():
+        raise CoordinateFrameValidationError("Boolean or infinite marker coordinates")
     if arr.ndim == 2:
         arr = arr[np.newaxis, :, :]
     if arr.ndim != 3 or arr.shape[2] != 3:
-        raise ValueError(
+        raise CoordinateFrameValidationError(
             f"markers must have shape (T, N, 3) or (N, 3), got {arr.shape!r}"
         )
     if len(marker_names) != arr.shape[1]:
-        raise ValueError(
+        raise CoordinateFrameValidationError(
             f"len(marker_names)={len(marker_names)} != markers.shape[1]={arr.shape[1]}"
         )
     if arr.shape[0] == 0 or arr.shape[1] == 0:
@@ -283,7 +361,7 @@ def infer_anatomical_axes(
 
     n_frames = arr.shape[0]
     win_len = (
-        min(n_frames, max(1, int(address_frames)))
+        min(n_frames, address_frames)
         if address_frames is not None
         else min(n_frames, max(1, min(30, n_frames // 10 or 1)))
     )
@@ -295,7 +373,7 @@ def infer_anatomical_axes(
     r_sho_i: list[int] = []
     for i, raw in enumerate(marker_names):
         tok = _NON_ALNUM_RE.sub("", str(raw).rsplit(":", 1)[-1].strip().lower())
-        if not tok or "club" in tok:
+        if not tok or any(word in tok for word in _NON_CRANIAL):
             continue
         if tok in _HEAD_EXACT or "head" in tok:
             head_i.append(i)
@@ -386,14 +464,16 @@ def resolve_coordinate_frame(
 
     if user_confirmed:
         if user_up_axis is None:
-            raise ValueError("user_up_axis is required when user_confirmed=True")
+            raise CoordinateFrameValidationError(
+                "user_up_axis is required when user_confirmed=True"
+            )
         up = normalize_signed_axis(user_up_axis)
         tgt = (
             normalize_signed_axis(user_target_axis)
             if user_target_axis is not None
             else default_target_axis_for_up(up)
         )
-        user_mismatch = bool(decl_y is not None and decl_y != (anat_up or up))
+        user_mismatch = bool(decl_y is not None and decl_y != up)
         return CoordinateFrameSpec(
             up, tgt, "right", "user_confirmed", user_mismatch, decl_x, decl_y
         )
@@ -457,10 +537,10 @@ class ViewerFrameState:
     def validation_warnings(self) -> tuple[str, ...]:
         """Return Validation Inspector warnings for contradictory or missing Y_SCREEN."""
         if self.spec.screen_mismatch and self.spec.declared_y_screen is not None:
-            hint = self.anatomical_up_hint or self.spec.up_axis
+            hint = self.spec.up_axis
             return (
                 f"Y_SCREEN mismatch: C3D declares Y_SCREEN={self.spec.declared_y_screen}, "
-                f"but anatomy indicates {hint}.",
+                f"but the viewer uses {hint}.",
             )
         if (
             self.spec.declared_y_screen is None
@@ -482,7 +562,8 @@ class ViewerFrameState:
             normalize_signed_axis(target_axis),
             "right",
             "user_confirmed" if confirmed else self.spec.source,
-            self.spec.screen_mismatch,
+            self.spec.declared_y_screen is not None
+            and self.spec.declared_y_screen != normalize_signed_axis(up_axis),
             self.spec.declared_x_screen,
             self.spec.declared_y_screen,
         )
@@ -514,7 +595,8 @@ class ViewerFrameState:
             self.spec.target_axis,
             "right",
             "user_confirmed" if self.confirmed else self.spec.source,
-            fresh.spec.screen_mismatch,
+            fresh.spec.declared_y_screen is not None
+            and fresh.spec.declared_y_screen != self.spec.up_axis,
             fresh.spec.declared_x_screen,
             fresh.spec.declared_y_screen,
         )

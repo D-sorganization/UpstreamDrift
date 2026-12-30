@@ -1,4 +1,5 @@
 /** Bundle the SwingLab viewer into one offline HTML file (#17960). */
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -26,7 +27,9 @@ export function buildSwingLabHtml({ outputPath = 'SwingLab_Viewer.html', baseDir
   const target = resolveSafeOutputPath(outputPath, baseDir);
   const three = readSourceUtf8(THREE_DIR, 'three.min.js');
   if (createHash('sha256').update(three).digest('hex') !== THREE_SHA256) throw new Error('Vendored three.min.js does not match its pinned SHA-256.');
-  const script = MODULES.map((name) => inlineModule(readSourceUtf8(HERE, name), name)).join('\n');
+  const table = execFileSync(process.env.PYTHON || 'python', ['-m','src.motion_capture.swinglab_viewer.frames'],
+    {cwd:path.resolve(HERE,'../../..'), encoding:'utf8', windowsHide:true});
+  const script = MODULES.map((name) => inlineModule(readSourceUtf8(HERE, name), name)).join('\n').replace('/* frame-table */', table);
   if (/<\/script|<!--/i.test(script)) throw new Error('Unsafe inline script boundary');
   const [head, tail] = readSourceUtf8(HERE, 'swinglab.html').split(BUNDLE_MARKER);
   if (tail === undefined) throw new Error(`Template 'swinglab.html' is missing '${BUNDLE_MARKER}'.`);

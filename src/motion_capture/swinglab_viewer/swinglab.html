@@ -26,6 +26,9 @@ body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}bod
 <p id="error" role="alert"></p>
 <div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas><div id="hover" hidden></div></div>
 <footer>
+<div class="row"><label>Up <select id="up"></select></label><label>Target <select id="target"></select></label>
+<button id="confirm">Confirm</button><small id="badge"></small></div>
+<div aria-live="polite">Validation Inspector · <span id="warnings"></span></div>
 <div class="row"><button id="play">Play</button><button id="gap">Next gap</button><label>Rail <select id="joint"></select></label><output id="time"></output>
 <small><i class="key"></i>Tracked<i class="key short"></i>Short gap (≤ 5 frames)<i class="key lost"></i>Dropout</small></div>
 <div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div>
