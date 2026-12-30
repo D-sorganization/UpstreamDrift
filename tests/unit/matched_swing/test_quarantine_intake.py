@@ -9,6 +9,7 @@ import stat
 import tempfile
 import time
 from collections.abc import Callable, Iterator
+from multiprocessing.connection import Connection
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,6 +39,7 @@ from src.shared.python.motion_pipeline.coordinate_frame import (
     THREEJS_YUP_FRAME,
     CoordinateFrameSpec,
 )
+from src.shared.python.motion_pipeline.sources import c3d_adapter
 from src.shared.python.motion_pipeline.sources.c3d_adapter import C3DAdapter
 from tests.helpers.ezc3d_support import require_ezc3d
 
@@ -238,7 +240,7 @@ def test_real_c3d_coordinate_and_timing_roundtrip(
         source_frame=record.frame_spec,
         export_frame=CANONICAL_ZUP_FRAME,
     )
-    reloaded = C3DAdapter().load(reexported)
+    reloaded = C3DAdapter().load_with_declarations(reexported)
     reloaded_pts = np.array(
         [
             [
@@ -821,3 +823,109 @@ def test_corrupt_c3d_that_segfaults_ezc3d_does_not_kill_the_caller(
         validate_in_quarantine(payload, IntakeScope("a", tmp_path / "q", "v1"))
     assert exc_info.value.code == "BAD_C3D"
     assert not list(tmp_path.rglob("*.c3d"))
+
+
+def _legacy_parse_c3d(path: str) -> dict[str, object]:
+    """Payload of the native wheels that report no units and no screen axes.
+
+    They read ``UNITS`` as empty and scale every file as if it were millimetres.
+    """
+    c3d = require_ezc3d().c3d(path)
+    point = c3d["parameters"]["POINT"]
+    xyz = c3d["data"]["points"][:3].transpose(2, 1, 0) * 1e-3
+    return {
+        "labels": list(point["LABELS"]["value"]),
+        "positions": xyz.reshape(xyz.shape[0], -1).astype(np.float32),
+        "n_frames": xyz.shape[0],
+        "n_markers": xyz.shape[1],
+        "fps": float(point["RATE"]["value"][0]),
+        "units": "",
+        "events": [],
+        "analog": None,
+        "force_platforms": [],
+    }
+
+
+def _legacy_rust_child(c3d_path: Path, sender: Connection) -> None:
+    """Run the real child entry point as if a legacy native wheel were installed."""
+    c3d_adapter._rust_io = SimpleNamespace(parse_c3d=_legacy_parse_c3d)
+    c3d_adapter._HAS_RUST = True
+    qi._c3d_child(c3d_path, sender)
+
+
+def _rust_only_child(c3d_path: Path, sender: Connection) -> None:
+    c3d_adapter._HAS_EZC3D = False
+    _legacy_rust_child(c3d_path, sender)
+
+
+@pytest.fixture(params=["stubbed_legacy_wheel", "installed_wheel"])
+def rust_backend(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make the Rust C3D parser available to the spawned parser process."""
+    if request.param == "stubbed_legacy_wheel":
+        monkeypatch.setattr(qi, "_c3d_child", _legacy_rust_child)
+    else:
+        pytest.importorskip("upstream_mocap_io")
+
+
+@pytest.mark.usefixtures("rust_backend")
+def test_yup_file_declared_as_zup_is_rejected_with_rust_present(tmp_path: Path) -> None:
+    yup = _make_payload(frame_spec=THREEJS_YUP_FRAME)
+    mislabelled = dataclasses.replace(yup, frame_spec=CANONICAL_ZUP_FRAME)
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(mislabelled, IntakeScope("a", tmp_path / "q", "v1"))
+    assert exc_info.value.code == "BAD_FRAME"
+    assert not list(tmp_path.rglob("*.c3d"))
+
+
+@pytest.mark.usefixtures("rust_backend")
+def test_meters_file_declared_as_mm_is_rejected_with_rust_present(
+    tmp_path: Path,
+) -> None:
+    meters = _make_payload(declared_unit="m")
+    mislabelled = dataclasses.replace(meters, declared_unit="mm")
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(mislabelled, IntakeScope("a", tmp_path / "q", "v1"))
+    assert exc_info.value.code == "BAD_UNIT"
+    assert not list(tmp_path.rglob("*.c3d"))
+
+
+@pytest.mark.usefixtures("rust_backend")
+@pytest.mark.parametrize("frame_spec", [CANONICAL_ZUP_FRAME, THREEJS_YUP_FRAME])
+def test_meters_file_round_trips_with_rust_present(
+    tmp_path: Path, frame_spec: CoordinateFrameSpec
+) -> None:
+    payload = _make_payload(declared_unit="m", frame_spec=frame_spec)
+    record = run_quarantined_intake(
+        payload, IntakeScope("a", tmp_path / "q", "v1"), C3DIntakeConverter(), {}
+    )
+    verify_roundtrip_invariants(
+        record, _canonical_markers(), payload.marker_timestamps_s
+    )
+
+
+@pytest.mark.usefixtures("rust_backend")
+@pytest.mark.parametrize(
+    ("parameter", "expected_code"),
+    [(b"UNITS", "BAD_UNIT"), (b"X_SCREEN", "BAD_FRAME"), (b"Y_SCREEN", "BAD_FRAME")],
+)
+def test_file_without_a_required_declaration_is_rejected(
+    tmp_path: Path, parameter: bytes, expected_code: str
+) -> None:
+    payload = _make_payload()
+    renamed = payload.raw_bytes.replace(parameter, b"Q" + parameter[1:], 1)
+    assert renamed != payload.raw_bytes
+    undeclared = dataclasses.replace(payload, raw_bytes=renamed)
+    with pytest.raises(QuarantineIntakeError) as exc_info:
+        validate_in_quarantine(undeclared, IntakeScope("a", tmp_path / "q", "v1"))
+    assert exc_info.value.code == expected_code
+
+
+def test_rust_parser_alone_cannot_prove_declarations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(qi, "_c3d_child", _rust_only_child)
+    with pytest.raises(QuarantineIntakeError, match="ezc3d") as exc_info:
+        validate_in_quarantine(_make_payload(), IntakeScope("a", tmp_path / "q", "v1"))
+    assert exc_info.value.code == "BAD_C3D"

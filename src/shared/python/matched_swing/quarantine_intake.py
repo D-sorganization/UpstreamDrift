@@ -493,7 +493,7 @@ def _c3d_child(c3d_path: Path, sender: Connection) -> None:
     """Child-process entry point: send metadata and points, or an error message."""
     result: tuple[dict[str, Any], np.ndarray] | str
     try:
-        traj = C3DAdapter().load(c3d_path)
+        traj = C3DAdapter().load_with_declarations(c3d_path)
         labels = tuple(traj.metadata.get("source_labels") or ())
         result = dict(traj.metadata), _traj_to_points_m(traj, labels)
     except (AdapterContractError, RuntimeError, ValueError, OSError) as exc:
@@ -544,6 +544,8 @@ def _validate_staged_c3d(
     marker_hz: float,
 ) -> None:
     meta, pts_m = _load_c3d(c3d_path, payload.channel_names)
+    if meta.get("units_declared") is not True:
+        _fail("BAD_UNIT", "C3D does not declare POINT:UNITS")
     c3d_unit = str(meta.get("units", "")).strip().lower()
     if c3d_unit != payload.declared_unit:
         _fail(
@@ -553,19 +555,15 @@ def _validate_staged_c3d(
     c3d_fps = _scalar_float(meta.get("fps", 0.0), "c3d.fps")
     if not _close(c3d_fps, marker_hz, _MARKER_RATE_REL_TOL):
         _fail("BAD_TIMING", f"C3D fps {c3d_fps:g} != declared {marker_hz:g}")
-    frame_meta = meta.get("coordinate_frame")
-    if isinstance(frame_meta, Mapping):
-        decl_y = frame_meta.get("declared_y_screen")
-        decl_x = frame_meta.get("declared_x_screen")
-        if decl_y is not None and decl_y != payload.frame_spec.up_axis:
+    c3d_frame = meta.get("coordinate_frame") or {}
+    spec = payload.frame_spec
+    for axis, declared in (("y", spec.up_axis), ("x", spec.target_axis)):
+        actual = c3d_frame.get(f"declared_{axis}_screen")
+        # An absent axis is None, which never equals a declared axis.
+        if actual != declared:
             _fail(
                 "BAD_FRAME",
-                f"C3D Y_SCREEN {decl_y!r} != frame_spec.up_axis {payload.frame_spec.up_axis!r}",
-            )
-        if decl_x is not None and decl_x != payload.frame_spec.target_axis:
-            _fail(
-                "BAD_FRAME",
-                f"C3D X_SCREEN {decl_x!r} != frame_spec.target_axis {payload.frame_spec.target_axis!r}",
+                f"C3D {axis.upper()}_SCREEN {actual!r} != frame_spec {declared!r}",
             )
     if pts_m.shape[0] != markers.shape[0]:
         _fail(

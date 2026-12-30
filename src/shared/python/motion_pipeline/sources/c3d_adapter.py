@@ -335,6 +335,19 @@ class C3DAdapter(MocapSourceAdapter):
                     raise
         return self._load_via_ezc3d(p, calibration)
 
+    def load_with_declarations(self, path: Path) -> MarkerTrajectory:
+        """Load points, ``POINT:UNITS`` and screen axes from the same parser.
+
+        Always uses ``ezc3d``: installed native wheels may report empty units or
+        no screen axes, so their payload cannot prove what the file declares.
+
+        Raises:
+            RuntimeError: If ``ezc3d`` is not installed.
+        """
+        if not _HAS_EZC3D:
+            raise RuntimeError("Reading C3D unit and axis declarations needs ezc3d")
+        return self._load_via_ezc3d(Path(path), None)
+
     def _load_via_rust(  # pragma: no cover
         self,
         p: Path,
