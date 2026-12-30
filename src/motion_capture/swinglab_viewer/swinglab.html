@@ -16,6 +16,9 @@ button:hover:enabled{background:#2a4452}button:disabled{opacity:.45;cursor:defau
 #frame{display:block;width:100%;margin:0;height:24px;accent-color:#7fd6c2}#rail{display:block;width:calc(100% - 16px);height:14px;margin:0 8px;border-radius:3px;cursor:pointer}
 output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
+body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] header,body[data-backdrop="studio-light"] footer{background:#eef3f4}body[data-backdrop="studio-light"] small{color:#4c626b}
+body[data-backdrop="studio-light"] button,body[data-backdrop="studio-light"] select{background:#fff;color:#14232c}body[data-backdrop="studio-light"] button:hover:enabled{background:#d3e0e4;color:#14232c}body[data-backdrop="studio-light"] #open{background:#0c7a6b;color:#fff}
+body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}body[data-backdrop="studio-light"] #error{color:#a3261b}
 dialog{background:#14232c;color:inherit;border:1px solid #38505d;border-radius:14px;width:min(680px,95vw);padding:18px;overflow-wrap:anywhere}
 dialog::backdrop{background:#060c12bb}dialog h2{margin:0 auto 0 0;font-size:18px}dialog select{max-width:100%}
 #bands{width:100%;height:190px;display:block}#phase{width:100%;accent-color:#7fd6c2}
@@ -24,7 +27,7 @@ dialog::backdrop{background:#060c12bb}dialog h2{margin:0 auto 0 0;font-size:18px
 </style>
 </head>
 <body>
-<header><h1>SwingLab Viewer</h1><small id="summary"></small><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden></header>
+<header><h1>SwingLab Viewer</h1><small id="summary"></small><label>Backdrop <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden></header>
 <dialog id="comparison" aria-labelledby="comparisonTitle">
 <div class="row"><h2 id="comparisonTitle">Swing variability</h2><button id="closeProfile">Close</button></div>
 <p id="estimate"></p><select id="metric" aria-label="Comparison metric"></select>
