@@ -12,13 +12,13 @@ pytestmark = pytest.mark.unit
 
 
 def profile(**changes):
-    data = dict(
-        source="synthetic",
-        angle_rad=[-1, 1],
-        velocity_rad_s=[-2, 0, 2],
-        positive_nm=[[15, 10, 5], [12, 8, 4]],
-        negative_nm=[[2, 4, 6], [4, 8, 12]],
-    )
+    data = {
+        "source": "synthetic",
+        "angle_rad": [-1, 1],
+        "velocity_rad_s": [-2, 0, 2],
+        "positive_nm": [[15, 10, 5], [12, 8, 4]],
+        "negative_nm": [[2, 4, 6], [4, 8, 12]],
+    }
     return StrengthSurface(**(data | changes))
 
 
@@ -39,13 +39,13 @@ def test_direction_posture_and_velocity(q, v, expected):
 @pytest.mark.parametrize(
     "changes",
     [
-        dict(source=" "),
-        dict(angle_rad=[1, 1]),
-        dict(velocity_rad_s=[0, 1, 2]),
-        dict(negative_nm=[[2, 3]]),
-        dict(positive_nm=np.full((2, 3), np.nan)),
-        dict(negative_nm=[[-1, 4, 6], [4, 8, 12]]),
-        dict(positive_nm=np.ones((2, 3))),
+        {"source": " "},
+        {"angle_rad": [1, 1]},
+        {"velocity_rad_s": [0, 1, 2]},
+        {"negative_nm": [[2, 3]]},
+        {"positive_nm": np.full((2, 3), np.nan)},
+        {"negative_nm": [[-1, 4, 6], [4, 8, 12]]},
+        {"positive_nm": np.ones((2, 3))},
     ],
 )
 def test_invalid_calibration(changes):
@@ -62,15 +62,15 @@ def test_no_extrapolation(q, v):
 
 
 def verify(**updates):
-    data = dict(
-        names=["elbow"],
-        profiles={"elbow": profile()},
-        qpos=np.zeros((2, 1)),
-        qvel=np.zeros((2, 1)),
-        active_nm=[[9], [-6]],
-        passive_nm=[[5], [-5]],
-        grip_nm=[[2], [-2]],
-    )
+    data = {
+        "names": ["elbow"],
+        "profiles": {"elbow": profile()},
+        "qpos": np.zeros((2, 1)),
+        "qvel": np.zeros((2, 1)),
+        "active_nm": [[9], [-6]],
+        "passive_nm": [[5], [-5]],
+        "grip_nm": [[2], [-2]],
+    }
     return verify_active_torque(**(data | updates))
 
 
@@ -83,11 +83,11 @@ def test_passive_and_contact_neither_consume_nor_hide_active_capacity():
 @pytest.mark.parametrize(
     "changes",
     [
-        dict(names=[]),
-        dict(profiles={}),
-        dict(active_nm=[[1]]),
-        dict(grip_nm=[[0], [np.nan]]),
-        dict(passive_nm=[[0], [np.inf]]),
+        {"names": []},
+        {"profiles": {}},
+        {"active_nm": [[1]]},
+        {"grip_nm": [[0], [np.nan]]},
+        {"passive_nm": [[0], [np.inf]]},
     ],
 )
 def test_incomplete_or_misaligned_trace(changes):
