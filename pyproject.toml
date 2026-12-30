@@ -390,6 +390,7 @@ upstream-drift = "launch_upstream_drift:main"
 # build_hooks.py requires the exact Tools gitlink and assembles parent modules
 # before the UpstreamDrift-owned extensions classified in the ownership manifest.
 sidekick = "sidekick.__main__:main"
+fleet-render = "src.shared.python.fleet_render.cli:main"
 # Headless simulation batch runner CLI (Epic #14085 / #14090).
 ud-sim = "src.sim_run.cli:main"
 # Stdio MCP adapter for the sim_run Agent API (#15020).

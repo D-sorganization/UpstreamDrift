@@ -74,3 +74,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Swing Report Capture Manifest
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
+
+## Fleet Render
+
+`src/shared/python/fleet_render/` validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
