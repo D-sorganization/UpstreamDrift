@@ -167,3 +167,20 @@ def test_forward_acceleration_outside_support_cannot_invent_root_force():
     result = with_inverse_dynamics(*motion[:4])
     assert result.validity is ValidityStatus.SOLVER_FAILED
     assert result.failure_reason == "frame 0: force balance"
+
+
+@pytest.mark.parametrize("fault", ["measured", "overwrite", "foreign_contact"])
+def test_refuse_misattributed_or_overwritten_loads(chain, fault):
+    from src.shared.python.swing_comparison.variation_loads import with_inverse_dynamics
+
+    bundle, blob, v, a = chain[:4]
+    if fault == "measured":
+        bundle = bundle.model_copy(update={"source": "measured"})
+    elif fault == "overwrite":
+        bundle = with_inverse_dynamics(bundle, blob, v, a)
+    else:
+        spec = json.loads(blob)
+        spec["contact"]["spheres"][0]["name"] = "elbow_l"
+        blob = json.dumps(spec).encode()
+    with pytest.raises(ValueError, match="solver|foot"):
+        with_inverse_dynamics(bundle, blob, v, a)
