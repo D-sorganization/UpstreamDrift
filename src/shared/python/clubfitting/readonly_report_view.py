@@ -26,6 +26,8 @@ _EMPTY = "EMPTY_OR_MISSING_FIELD"
 
 
 class ClubfittingViewError(ValueError):
+    """Structured validation error raised while building a Swing Report view."""
+
     def __init__(self, message: str, *, code: str):
         super().__init__(message)
         self.code = code
@@ -79,6 +81,8 @@ def _number(value: float) -> float:
 
 @dataclass(frozen=True, slots=True)
 class MetricBand:
+    """Finite symmetric metric interval represented by center and half-width."""
+
     center: float
     half_width: float
 
@@ -90,13 +94,16 @@ class MetricBand:
 
     @property
     def low(self) -> float:
+        """Return the inclusive lower bound of the uncertainty band."""
         return self.center - self.half_width
 
     @property
     def high(self) -> float:
+        """Return the inclusive upper bound of the uncertainty band."""
         return self.center + self.half_width
 
     def overlaps(self, other: MetricBand) -> bool:
+        """Return whether this uncertainty band intersects ``other``."""
         return self.low <= other.high and other.low <= self.high
 
 
@@ -110,6 +117,8 @@ def _parse(cls: type[Any], raw: Any) -> Any:
 
 @dataclass(frozen=True, slots=True)
 class ClubResponse:
+    """Validated immutable schema v2 clubfitting evaluation record."""
+
     schema_version: Literal[2]
     record_id: str
     club_label: str
@@ -158,6 +167,8 @@ class ClubResponse:
 
 @dataclass(frozen=True, slots=True)
 class ReadOnlyFittingRow:
+    """Immutable presentation row for a single clubfitting candidate."""
+
     record_id: str
     club_label: str
     delivery_model: Delivery
@@ -171,6 +182,7 @@ class ReadOnlyFittingRow:
     metrics: Mapping[str, MetricBand]
 
     def render(self) -> str:
+        """Render this row as an escaped offline HTML list item."""
         band = self.primary_band
         status = "Feasible" if self.torque_rom_feasible else "Infeasible"
         label = _escape(self.club_label)
@@ -183,12 +195,15 @@ class ReadOnlyFittingRow:
 
 @dataclass(frozen=True, slots=True)
 class ClubfittingReportView:
+    """Read-only Swing Report view bundling rows, tie status, and HTML output."""
+
     rows: tuple[ReadOnlyFittingRow, ...]
     has_overlapping_tie: bool
     disclaimer: str
     html_fragment: str
 
     def to_dict(self) -> dict[str, Any]:
+        """Return a detached JSON-serializable snapshot dictionary of this view."""
         result = _snapshot(self)
         rows = []
         for row in self.rows:
@@ -207,6 +222,7 @@ def _snapshot(obj: Any) -> dict[str, Any]:
 def build_clubfitting_report_view(
     responses: Sequence[ClubResponse | Mapping[str, Any]], *, primary_metric: str
 ) -> ClubfittingReportView:
+    """Build an immutable Swing Report view from validated schema v2 records."""
     key = _text(primary_metric)
     if (
         not isinstance(responses, Sequence)

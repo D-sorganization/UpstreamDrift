@@ -90,15 +90,20 @@ def test_escaping() -> None:
     ("field", "value", "code"),
     [
         ("center", True, "INVALID_TYPE_BOOL"),
+        ("half_width", True, "INVALID_TYPE_BOOL"),
         ("rank", True, "INVALID_TYPE_BOOL"),
+        ("schema_version", True, "INVALID_TYPE_BOOL"),
         ("center", float("nan"), "NON_FINITE_METRIC"),
         ("center", float("inf"), "NON_FINITE_METRIC"),
+        ("center", float("-inf"), "NON_FINITE_METRIC"),
+        ("center", "72", "NON_FINITE_METRIC"),
         ("center", 10**400, "NON_FINITE_METRIC"),
         ("half_width", -1, "NEGATIVE_HALF_WIDTH"),
         ("delivery_model", "bad", "UNKNOWN_ENUM_VALUE"),
         ("tie_reason", "bad", "UNKNOWN_ENUM_VALUE"),
         ("record_id", " ", "EMPTY_OR_MISSING_FIELD"),
         ("club_label", "javascript:x", "UNSAFE_URI_SCHEME"),
+        ("schema_version", 1, "INVALID_SCHEMA_OR_RANK"),
         ("rank", 0, "INVALID_SCHEMA_OR_RANK"),
         ("is_tied", 1, "INVALID_BOOL_FIELD"),
         ("tie_reason", "identical_score", "INCONSISTENT_TIE_STATE"),
@@ -147,3 +152,15 @@ def test_imports() -> None:
             assert all(a.name.split(".")[0] in allowed for a in node.names)
         if isinstance(node, ast.ImportFrom):
             assert not node.level and (node.module or "").split(".")[0] in allowed
+
+
+def test_public_docstrings() -> None:
+    tree = ast.parse(Path(report.__file__).read_text("utf-8"))
+    missing = [
+        node.name
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        and not node.name.startswith("_")
+        and not ast.get_docstring(node)
+    ]
+    assert missing == []
