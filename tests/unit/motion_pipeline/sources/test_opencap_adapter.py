@@ -123,6 +123,7 @@ def test_legacy_json_metadata_is_still_read(tmp_path: Path) -> None:
 
     observations = OpenCapSessionAdapter().load_checked(session)
 
+    assert isinstance(observations, CanonicalObservations)
     assert observations.subject is not None
     assert observations.subject["massKg"] == 72.5
 
