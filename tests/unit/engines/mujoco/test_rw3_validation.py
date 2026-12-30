@@ -72,7 +72,8 @@ def test_no_leakage_ladder_and_worst_swing() -> None:
         code = test.poses["Pelvis"][0, 0, 3]
         assert train[0].poses["Pelvis"][0, 0, 3] == 3 - code
         calls.append((code, relax, weight))
-        test.poses["Pelvis"].fill(0)
+        with pytest.raises(ValueError):
+            test.poses["Pelvis"].fill(0)
         pred = _predict()
         pred.margin_deg[5:8] = [2.001, 2, -1]
         pred.ik_deg[:, 0] = code * 4 / weight
