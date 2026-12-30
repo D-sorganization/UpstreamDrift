@@ -59,3 +59,13 @@ def test_panel_fits_phone_and_desktop_widths(app: QApplication) -> None:
         assert panel.width() == width
         assert panel.tracer_combo.width() <= width
         panel.close()
+
+
+def test_panel_initializes_from_non_default_selection(app: QApplication) -> None:
+    initial = GuiSelectionState(tracer_style=TracerStyle.DASHED_TELEMETRY)
+    panel = QuickStartPanel(get_default_registry(), initial)
+    assert panel.selection.tracer_style is TracerStyle.DASHED_TELEMETRY
+    assert panel.tracer_combo.currentData() == "dashed_telemetry"
+    assert panel.tracer_combo.currentText() == "Dashed Telemetry"
+    assert QuickStartPanel.selection.fget is not None
+    assert QuickStartPanel.selection.fget.__doc__

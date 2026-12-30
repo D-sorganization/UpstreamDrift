@@ -13,6 +13,7 @@ from src.shared.python.gui_capabilities.core import (
     SwingVariationPreset,
     TracerStyle,
     WalkthroughCard,
+    format_tracer_style_label,
     get_default_registry,
     parse_tracer_style,
 )
@@ -24,6 +25,7 @@ __all__ = [
     "SwingVariationPreset",
     "TracerStyle",
     "WalkthroughCard",
+    "format_tracer_style_label",
     "get_default_registry",
     "parse_tracer_style",
 ]

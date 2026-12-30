@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 from src.shared.python.gui_capabilities.core import (
     GuiCapabilityRegistry,
     GuiSelectionState,
+    format_tracer_style_label,
 )
 
 
@@ -47,12 +48,9 @@ class QuickStartPanel(QWidget):
         self.tracer_combo = QComboBox()
         self.tracer_combo.setToolTip("Ball-flight tracer render style")
         for style in registry.tracer_styles:
-            self.tracer_combo.addItem(
-                style.value.replace("_", " ").title(), style.value
-            )
-        self.tracer_combo.setCurrentText(
-            self._selection.tracer_style.value.replace("_", " ").title()
-        )
+            self.tracer_combo.addItem(format_tracer_style_label(style), style.value)
+        current_style = self._selection.tracer_style
+        self.tracer_combo.setCurrentText(format_tracer_style_label(current_style))
         self.tracer_combo.currentIndexChanged.connect(self._on_tracer_changed)
         layout.addWidget(QLabel("Tracer style"))
         layout.addWidget(self.tracer_combo)
@@ -70,15 +68,18 @@ class QuickStartPanel(QWidget):
 
     @property
     def selection(self) -> GuiSelectionState:
+        """Return the current validated GUI selection state."""
         return self._selection
 
     def _on_tracer_changed(self, index: int) -> None:
+        """Update selection state when the tracer combo index changes."""
         value = self.tracer_combo.itemData(index)
         if isinstance(value, str) and value:
             self._selection = self._selection.with_tracer_style(value)
 
     @staticmethod
     def _make_card(title: str, steps: tuple[str, ...]) -> QWidget:
+        """Build a framed walkthrough card widget for ``title`` and ``steps``."""
         frame = QFrame()
         frame.setFrameShape(QFrame.Shape.StyledPanel)
         card_layout = QVBoxLayout(frame)

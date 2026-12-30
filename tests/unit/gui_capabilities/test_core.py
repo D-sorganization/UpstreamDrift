@@ -11,7 +11,11 @@ pytestmark = pytest.mark.unit
 from src.shared.python.gui_capabilities.core import (
     GuiCapabilityRegistry,
     GuiSelectionState,
+    Preset,
+    SwingVariationPreset,
     TracerStyle,
+    WalkthroughCard,
+    format_tracer_style_label,
     get_default_registry,
     parse_tracer_style,
 )
@@ -98,3 +102,50 @@ def test_registry_validation_rejects_duplicate_ids() -> None:
     with pytest.raises(ValueError, match="duplicate"):
         broken.validate()
     assert isinstance(base, GuiCapabilityRegistry)
+
+
+def test_format_tracer_style_label() -> None:
+    assert format_tracer_style_label(TracerStyle.BROADCAST_SOLID) == "Broadcast Solid"
+    assert (
+        format_tracer_style_label(TracerStyle.TRANSLUCENT_RIBBON)
+        == "Translucent Ribbon"
+    )
+    assert format_tracer_style_label(TracerStyle.DASHED_TELEMETRY) == "Dashed Telemetry"
+    assert format_tracer_style_label(TracerStyle.OFF) == "Off"
+    with pytest.raises(TypeError, match="TracerStyle"):
+        format_tracer_style_label("broadcast_solid")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "bad_scale",
+    [True, False, float("nan"), float("inf"), float("-inf"), 0.0, -0.5, "1.0"],
+)
+def test_swing_variation_preset_rejects_invalid_arc_scale(bad_scale: object) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        SwingVariationPreset("bad", "Bad", arc_length_scale=bad_scale)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "bad_chs",
+    [True, False, float("nan"), float("inf"), float("-inf"), 0.0, -10.0, "125"],
+)
+def test_swing_variation_preset_rejects_invalid_target_chs(bad_chs: object) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        SwingVariationPreset("bad", "Bad", target_chs_mph=bad_chs)  # type: ignore[arg-type]
+
+
+def test_preset_and_walkthrough_reject_empty_or_wrong_types() -> None:
+    with pytest.raises((TypeError, ValueError)):
+        Preset("", "Label")
+    with pytest.raises((TypeError, ValueError)):
+        Preset("id", "   ")
+    with pytest.raises(TypeError):
+        Preset("id", "Label", tooltip=123)  # type: ignore[arg-type]
+    with pytest.raises((TypeError, ValueError)):
+        WalkthroughCard("id", "Title", ())
+    with pytest.raises((TypeError, ValueError)):
+        WalkthroughCard("id", "Title", ("",))
+    with pytest.raises((TypeError, ValueError)):
+        parse_tracer_style(True)  # type: ignore[arg-type]
+    with pytest.raises((TypeError, ValueError)):
+        parse_tracer_style(None)  # type: ignore[arg-type]

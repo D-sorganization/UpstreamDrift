@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
+import math
 from typing import Any, Final
 
 
@@ -32,6 +33,37 @@ def parse_tracer_style(value: str | TracerStyle) -> TracerStyle:
         raise ValueError(f"unknown tracer style: {value!r}") from exc
 
 
+def format_tracer_style_label(style: TracerStyle) -> str:
+    """Return the human-readable display label for ``style``.
+
+    Precondition: ``style`` is a :class:`TracerStyle` member.
+    """
+    if not isinstance(style, TracerStyle):
+        raise TypeError(f"expected TracerStyle, got {type(style).__name__}")
+    return style.value.replace("_", " ").title()
+
+
+def _require_non_empty_str(value: object, field_name: str) -> str:
+    """Validate that ``value`` is a non-blank string."""
+    if not isinstance(value, str):
+        raise TypeError(f"{field_name} must be a str, got {type(value).__name__}")
+    if not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty string")
+    return value
+
+
+def _require_positive_finite_float(value: object, field_name: str) -> float:
+    """Validate that ``value`` is a finite positive number (rejecting bools)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(
+            f"{field_name} must be a real number, got {type(value).__name__}"
+        )
+    numeric = float(value)
+    if not math.isfinite(numeric) or numeric <= 0.0:
+        raise ValueError(f"{field_name} must be finite and > 0, got {value!r}")
+    return numeric
+
+
 @dataclass(frozen=True)
 class Preset:
     """One selectable preset: stable id, display label, guidance tooltip."""
@@ -39,6 +71,13 @@ class Preset:
     id: str
     label: str
     tooltip: str = ""
+
+    def __post_init__(self) -> None:
+        """Enforce non-empty identifier/label and string tooltip."""
+        _require_non_empty_str(self.id, "id")
+        _require_non_empty_str(self.label, "label")
+        if not isinstance(self.tooltip, str):
+            raise TypeError(f"tooltip must be a str, got {type(self.tooltip).__name__}")
 
 
 @dataclass(frozen=True)
@@ -50,6 +89,22 @@ class SwingVariationPreset:
     arc_length_scale: float = 1.0
     target_chs_mph: float | None = None
 
+    def __post_init__(self) -> None:
+        """Enforce finite positive numeric scales and non-empty labels."""
+        _require_non_empty_str(self.id, "id")
+        _require_non_empty_str(self.label, "label")
+        object.__setattr__(
+            self,
+            "arc_length_scale",
+            _require_positive_finite_float(self.arc_length_scale, "arc_length_scale"),
+        )
+        if self.target_chs_mph is not None:
+            object.__setattr__(
+                self,
+                "target_chs_mph",
+                _require_positive_finite_float(self.target_chs_mph, "target_chs_mph"),
+            )
+
 
 @dataclass(frozen=True)
 class WalkthroughCard:
@@ -58,6 +113,15 @@ class WalkthroughCard:
     id: str
     title: str
     steps: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        """Enforce non-empty id, title, and non-empty tuple of non-empty steps."""
+        _require_non_empty_str(self.id, "id")
+        _require_non_empty_str(self.title, "title")
+        if not isinstance(self.steps, tuple) or not self.steps:
+            raise ValueError("steps must be a non-empty tuple of strings")
+        for step in self.steps:
+            _require_non_empty_str(step, "step")
 
 
 @dataclass(frozen=True)
@@ -92,7 +156,7 @@ class GuiCapabilityRegistry:
         self.validate()
         return {
             "tracer_styles": [
-                {"value": s.value, "label": s.value.replace("_", " ").title()}
+                {"value": s.value, "label": format_tracer_style_label(s)}
                 for s in self.tracer_styles
             ],
             "shaft_flex_presets": [_preset_dict(p) for p in self.shaft_flex_presets],
@@ -117,6 +181,7 @@ class GuiCapabilityRegistry:
 
 
 def _preset_dict(preset: Preset) -> dict[str, str]:
+    """Serialise one preset to a plain dictionary."""
     return {"id": preset.id, "label": preset.label, "tooltip": preset.tooltip}
 
 
@@ -239,5 +304,6 @@ class GuiSelectionState:
 
 
 def _require_member(value: str, valid: set[str], kind: str) -> None:
+    """Fail closed when ``value`` is not a member of ``valid``."""
     if value not in valid:
         raise ValueError(f"unknown {kind}: {value!r}")
