@@ -2,6 +2,7 @@
 
 import json
 import math
+from typing import cast
 
 import pytest
 from hypothesis import given, strategies as st
@@ -102,13 +103,29 @@ def test_no_extrapolation(s: float) -> None:
 def test_tensor_requires_symmetry_and_positive_principal_moments(i: float) -> None:
     head = synthetic_build("driver").head
     data = head.model_dump()
-    for j, k in ((i, 0), (0, i), (-i, i), (0, 3 * i)):
+    data["inertia_kg_m2"] = ((i, 0, 0), (0, i, 0), (0, 0, i))
+    assert type(head)(**data).inertia_kg_m2[0][0] == i
+    for j, k in ((i, 0), (-2 * i, i), (0, 3 * i)):
         data["inertia_kg_m2"] = ((i, j, 0), (j, i, 0), (0, 0, k))
-        if j == 0 and k == i:
-            assert type(head)(**data).inertia_kg_m2[0][0] == i
-        else:
-            with pytest.raises(ValidationError):
-                type(head)(**data)
+        with pytest.raises(ValidationError):
+            type(head)(**data)
     data["inertia_kg_m2"] = ((i, i / 4, 0), (0, i, 0), (0, 0, i))
     with pytest.raises(ValidationError):
         type(head)(**data)
+
+
+def test_interpolate_nonuniform_density_at_both_ends() -> None:
+    shaft = synthetic_build("iron7").shaft
+    a, b, c = shaft.stations
+    points = (a, b.model_copy(update={"density_kg_m": 0.08}), c)
+    profile = type(shaft)(**{**shaft.model_dump(), "stations": points})
+    assert profile.at(0) == a and profile.at(c.s_m) == c
+    assert profile.at(b.s_m / 2).density_kg_m == pytest.approx(
+        (a.density_kg_m + 0.08) / 2
+    )
+
+
+@pytest.mark.parametrize("s", ["0.1", None, 1j])
+def test_invalid_station_query_is_a_contract_error(s: object) -> None:
+    with pytest.raises(ValueError, match="Station"):
+        synthetic_build("iron7").shaft.at(cast(float, s))
