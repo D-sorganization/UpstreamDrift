@@ -196,10 +196,11 @@ def _number(value: object) -> float:
 
 @dataclass(frozen=True, slots=True)
 class _MetricSpec:
-    """Declared unit and sign contract for one numeric gate input field."""
+    """Declared unit, sign and presence contract for one numeric input field."""
 
     unit: str
     allow_negative: bool = False
+    optional: bool = False
 
 
 _BODY_IK_METRICS = MappingProxyType(
@@ -216,8 +217,8 @@ _ESTIMATED_CLUB_METRICS = MappingProxyType(
         "impact_timing_sensitivity_mps": _MetricSpec("m/s"),
         "estimated_club_speed_mps": _MetricSpec("m/s"),
         "launch_monitor_club_speed_mps": _MetricSpec("m/s"),
-        "club_path_deg": _MetricSpec("deg", allow_negative=True),
-        "attack_angle_deg": _MetricSpec("deg", allow_negative=True),
+        "club_path_deg": _MetricSpec("deg", allow_negative=True, optional=True),
+        "attack_angle_deg": _MetricSpec("deg", allow_negative=True, optional=True),
     }
 )
 
@@ -249,7 +250,11 @@ def _metrics(
     for key, spec in specs.items():
         raw = getattr(inp, key)
         if raw is None:
-            continue
+            if spec.optional:
+                continue
+            raise QualityGateError(
+                f"Missing required measurement {key}", code="INVALID_TYPE"
+            )
         x = _number(raw)
         if x < 0 and not spec.allow_negative:
             raise QualityGateError(key, code="NEGATIVE_MAGNITUDE")

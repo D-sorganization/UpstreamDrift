@@ -338,3 +338,59 @@ def test_invalid_scalars(value: Any) -> None:
             q.BodyIkGateInput(value, 0.02, 0.03, {"hip": 0.0}, {"hip": (-1.0, 1.0)})
         )
     assert err.value.code in {"BOOL_NOT_NUMERIC", "NON_FINITE_VALUE"}
+
+
+_VALID_STAGES: dict[str, Any] = {
+    "body_ik": q.BodyIkGateInput(
+        0.012, 0.028, 0.04, {"hip": 0.25}, {"hip": (-0.7, 0.7)}
+    ),
+    "estimated_club": q.EstimatedClubGateInput(
+        "dual_hand_nominal_7iron", "ESTIMATED", 4.2, 0.65, 39.4, 40.0
+    ),
+    "forward_dynamics": q.ForwardDynamicsGateInput(
+        0.008, 0.012, 0.018, True, 0.0, 0.2, 12.0, 6.5
+    ),
+}
+
+
+def _evaluate_stage(stage: str, inp: Any) -> q.GateDecision:
+    if stage == "body_ik":
+        return q.evaluate_body_ik_gate(inp)
+    if stage == "estimated_club":
+        return q.evaluate_estimated_club_gate(inp)
+    return q.evaluate_fd_gate(inp, "optical_p17_p24_v1")
+
+
+@pytest.mark.parametrize(
+    ("stage", "field"),
+    [
+        ("body_ik", "marker_rms_m"),
+        ("body_ik", "marker_max_m"),
+        ("body_ik", "joint_rms_rad"),
+        ("estimated_club", "impact_timing_offset_ms"),
+        ("estimated_club", "impact_timing_sensitivity_mps"),
+        ("estimated_club", "estimated_club_speed_mps"),
+        ("estimated_club", "launch_monitor_club_speed_mps"),
+        ("forward_dynamics", "energy_drift_ratio"),
+        ("forward_dynamics", "momentum_error_ratio"),
+        ("forward_dynamics", "replay_joint_rms_rad"),
+        ("forward_dynamics", "min_normal_grf_n"),
+        ("forward_dynamics", "max_friction_cone_excess_n"),
+        ("forward_dynamics", "residual_force_rms_n"),
+        ("forward_dynamics", "residual_moment_rms_nm"),
+    ],
+)
+def test_missing_required_measurement_raises_typed_error(
+    stage: str, field: str
+) -> None:
+    """A required measurement set to None names the field in a typed error."""
+    with pytest.raises(q.QualityGateError, match=field) as err:
+        _evaluate_stage(stage, replace(_VALID_STAGES[stage], **{field: None}))
+    assert err.value.code == "INVALID_TYPE"
+
+
+def test_unreported_club_angles_are_not_missing_measurements() -> None:
+    """Path and attack angle are the only measurements that may be None."""
+    decision = _evaluate_stage("estimated_club", _VALID_STAGES["estimated_club"])
+    assert decision.passed
+    assert not {"club_path_deg", "attack_angle_deg"} & set(decision.metrics)
