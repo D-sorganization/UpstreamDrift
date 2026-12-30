@@ -132,13 +132,31 @@ def test_refuse_incomplete_visual_evidence(frames: tuple[int, ...]) -> None:
 
 
 @pytest.mark.slow
-def test_driver_comparison() -> None:
+@pytest.mark.timeout(240)
+@pytest.mark.parametrize("flex", [True, False])
+def test_driver_comparison(flex: bool) -> None:
     pytest.importorskip("mujoco")
     if sys.platform.startswith("linux") and not (
         os.getenv("DISPLAY") or os.getenv("MUJOCO_GL") in {"egl", "osmesa"}
     ):
         pytest.skip("offscreen GL context unavailable")
     root = Path(__file__).resolve().parents[4]
+    if flex:
+        from src.shared.python.motion_matching.club_models import DRIVER, apply_club
+        from src.shared.python.motion_matching.execution.spec_revisions import (
+            with_current_shaft,
+        )
+
+        body = root / "docs/development/full_body_models/full_body_spec_v1.json"
+        spec = with_current_shaft(apply_club(json.loads(body.read_bytes()), DRIVER))
+        order = spec["coordinate_order"]
+        poses = np.zeros((5, len(order)))
+        actual = poses.copy()
+        actual[:, order.index("SpineInputX")] = np.linspace(-0.12, 0.12, 5)
+        sheet = render_comparison(spec, poses, actual, range(5))
+        assert np.array_equal(sheet[:, 800:1200, 0], sheet[:, 800:1200, 1])
+        assert np.any(sheet[:, :400, 0] != sheet[:, :400, 1])
+        return
     bundle = (
         root
         / "docs/development/full_body_models/evidence/trunk_visuals/driver_v2_bundle.npz"
@@ -159,7 +177,7 @@ def test_driver_comparison() -> None:
     assert all(not np.array_equal(panels[0], p) for p in panels[1:])
 
 
-def test_overlay_colors_are_independent_of_background() -> None:
+def test_overlay_colors_on_light_background() -> None:
     from src.engines.physics_engines.mujoco.python.flex_scorecard import overlay
 
     gray = np.array([[200.0, 20.0, 50.0]])
