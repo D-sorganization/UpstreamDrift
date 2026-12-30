@@ -15,7 +15,18 @@ from src.shared.python.motion_matching import legend_swing_replay as lsr
 
 REPO = lsr.REPO
 DEFAULT_SWING_CONFIG_DIR: Final = REPO / "src/config/necromatcher_swings"
-EVIDENCE_TIERS: Final = ("video-fitted", "biomechanics-calibrated", "hybrid")
+# Stylized values someone wrote by hand: never calibrated, hybrid or measured.
+AUTHORED_ESTIMATE: Final = "authored-estimate"
+AUTHORED_ESTIMATE_NOTE: Final = (
+    "Authored stylized estimate: swing values are not measured, calibrated or "
+    "video-fitted, and the listed sources are background references only."
+)
+EVIDENCE_TIERS: Final = (
+    "video-fitted",
+    "biomechanics-calibrated",
+    "hybrid",
+    AUTHORED_ESTIMATE,
+)
 UnfittedGolferError = lsr.UnfittedGolferError
 
 

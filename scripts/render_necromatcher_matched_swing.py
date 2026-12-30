@@ -72,7 +72,9 @@ def swing_record(
     profile: gss.GolferSwingProfileV1, replay: lsr.LegendSwingReplay
 ) -> dict:
     """What backs the swing of ``replay`` and when its keyframes fall."""
+    authored = profile.evidence_tier == gss.AUTHORED_ESTIMATE
     return {
+        **({"evidence_note": gss.AUTHORED_ESTIMATE_NOTE} if authored else {}),
         "evidence_tier": profile.evidence_tier,
         "sources": list(profile.sources),
         "timing_uncertainty_ms": profile.timing_uncertainty_ms,

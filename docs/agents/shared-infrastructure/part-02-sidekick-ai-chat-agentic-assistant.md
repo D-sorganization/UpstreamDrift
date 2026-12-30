@@ -182,6 +182,7 @@ See [Compact Research Captions](../../development/necromatcher-compact-captions.
 `motion_matching/golfer_swing_schema.py` loads per-golfer swing profiles, resamples
 swings by phase and finds roster clones; `golfer_swing_solver.solve_golfer_swing`
 (MuJoCo) solves a swing from a profile, which is an estimate and not a capture (#16432).
+Hand-written values use the `authored-estimate` evidence tier, never a calibrated one.
 
 ### Historical Authored Generalized Efforts
 

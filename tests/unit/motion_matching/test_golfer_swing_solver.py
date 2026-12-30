@@ -7,6 +7,7 @@ import zipfile
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -35,6 +36,16 @@ def test_loader_validates_and_missing_profile_fails_closed(tmp_path: Path) -> No
         gss.load_golfer_swing_profile("no_such_golfer", config_dir=tmp_path)
     with pytest.raises(lsr.UnfittedGolferError):
         pytest.importorskip(MJ_REPLAY).replay_legend_swing("tiger_woods", config_dir=tmp_path)  # fmt: skip
+
+
+def test_loader_accepts_authored_estimate_and_rejects_unknown_tier(tmp_path: Path) -> None:  # fmt: skip
+    path = tmp_path / "alpha.json"
+    path.write_text(json.dumps(_BASE_DOC | {"evidence_tier": "authored-estimate"}), encoding="utf-8")  # fmt: skip
+    profile = gss.load_golfer_swing_profile("alpha", config_dir=tmp_path)
+    assert profile.evidence_tier == "authored-estimate"
+    path.write_text(json.dumps(_BASE_DOC | {"evidence_tier": "guess"}), encoding="utf-8")  # fmt: skip
+    with pytest.raises(ValueError, match="evidence_tier"):
+        gss.load_golfer_swing_profile("alpha", config_dir=tmp_path)
 
 
 def test_clone_detector_catches_sha_joint_and_time_warped_clones() -> None:
@@ -101,13 +112,31 @@ def test_render_receipt_names_the_profile_as_the_swings_source(tmp_path: Path) -
 
     (tmp_path / "alpha.json").write_text(json.dumps(_BASE_DOC), encoding="utf-8")
     profile = gss.load_golfer_swing_profile("alpha", config_dir=tmp_path)
-    replay = SimpleNamespace(keyframes={"top": 100}, dt_s=0.008, trajectory_sha256="ab")
+    replay: Any = SimpleNamespace(
+        keyframes={"top": 100}, dt_s=0.008, trajectory_sha256="ab"
+    )
     record = render.swing_record(profile, replay)
     assert record["evidence_tier"] == _BASE_DOC["evidence_tier"]
     assert record["sources"] == _BASE_DOC["sources"]
     assert record["keyframes_t_s"] == {"top": pytest.approx(0.8)}
     assert record["trajectory_sha256"] == "ab"
     assert "not a motion capture of the golfer" in render.DISCLOSURE
+
+
+def test_render_receipt_discloses_an_authored_estimate(tmp_path: Path) -> None:
+    pytest.importorskip("cv2")
+    pytest.importorskip("mujoco")
+    from scripts import render_necromatcher_matched_swing as render
+
+    doc = _BASE_DOC | {"evidence_tier": "authored-estimate"}
+    (tmp_path / "alpha.json").write_text(json.dumps(doc), encoding="utf-8")
+    profile = gss.load_golfer_swing_profile("alpha", config_dir=tmp_path)
+    replay: Any = SimpleNamespace(
+        keyframes={"top": 1}, dt_s=0.008, trajectory_sha256="ab"
+    )
+    record = render.swing_record(profile, replay)
+    assert record["evidence_tier"] == "authored-estimate"
+    assert "not measured, calibrated or video-fitted" in record["evidence_note"]
 
 
 def test_renderer_refuses_a_golfer_without_a_profile(
