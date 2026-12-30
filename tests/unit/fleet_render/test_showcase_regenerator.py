@@ -125,10 +125,13 @@ def test_comparison_package_keeps_the_nine(tmp_path: Path) -> None:
     path = tmp_path / "pkg/showcase_manifest.json"
     body = json.loads(path.read_bytes())
     del body["manifest_sha256"]
+    unlisted = json.loads(json.dumps(body).replace('"compare"', '"forged"'))
+    unlisted["preset_ids"].remove("forged")  # still a comparison id with assets
     body["preset_ids"].remove(IDS[0])
     body["assets"] = [a for a in body["assets"] if a["preset_id"] != IDS[0]]
-    encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
-    body["manifest_sha256"] = hashlib.sha256(encoded).hexdigest()
-    path.write_text(json.dumps(body))
-    with pytest.raises(sc.PresetSetError):
-        verify(tmp_path)
+    for forged in (unlisted, body):
+        encoded = json.dumps(forged, sort_keys=True, separators=(",", ":")).encode()
+        forged["manifest_sha256"] = hashlib.sha256(encoded).hexdigest()
+        path.write_text(json.dumps(forged))
+        with pytest.raises(sc.PresetSetError):
+            verify(tmp_path)
