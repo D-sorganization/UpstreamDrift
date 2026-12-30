@@ -146,3 +146,15 @@ right-handed `CoordinateFrameSpec` resolution, anatomical `up_axis` /
 verified SO(3) conversion to canonical `+Z` up and Three.js `+Y` up, truthful
 C3D `X_SCREEN`/`Y_SCREEN`/`UNITS` export metadata, and SwingLab
 `ViewerFrameState` gating.
+
+## Persistent Pro Cohort Selection
+
+Run `ud-swing cohort rows.json receipt.json --max-gap-s GAP --max-wrist-rate RATE`
+with the approved sample gap in seconds and wrist rate in rad/s. Supply the
+full P17–P24 snapshot described in `motion_datasets/pro_cohort.py`. The
+receipt replaces the previous snapshot atomically. Only screened trials
+enter the per-golfer median and downstream counts. Trial IDs sort lexically
+at equal distances. Body coverage counts distinct golfers with a pass.
+Overlay eligibility counts passing trials. Completion counts trials with
+both gate decisions recorded, including failures. A screen alone cannot
+establish a successful fit or completion.

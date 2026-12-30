@@ -4,6 +4,7 @@ Subcommands:
 
 * ``inspect`` -- validate a canonical trajectory JSON document, derive
   findings, and write the static HTML inspector.
+* ``cohort`` -- screen pro trials and persist ranked IDs and gate counts.
 
 Exit codes: 0 success, 1 input or schema error, 2 usage error, 3 policy
 failure (``--fail-on``). The CLI never opens a browser or a GUI.
@@ -74,6 +75,20 @@ def _add_inspect_command(subparsers: Any) -> None:
     parser.set_defaults(handler=_run_inspect, command="inspect")
 
 
+def _run_cohort(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    from src.shared.python.motion_datasets.pro_cohort import persist_cohort
+
+    try:
+        if args.source.resolve() == args.destination.resolve():
+            raise ValueError("receipt must differ from input")
+        rows = json.loads(args.source.read_text(encoding="utf-8"))
+        persist_cohort(rows, args.destination, args.max_gap_s, args.max_wrist_rate)
+    except (ValueError, OSError, OverflowError) as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return EXIT_ERROR
+    return EXIT_OK
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the ``ud-swing`` argument parser."""
     parser = argparse.ArgumentParser(
@@ -82,6 +97,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     _add_inspect_command(subparsers)
+    cohort = subparsers.add_parser("cohort", help="Select representative pro trials")
+    cohort.add_argument("source", type=Path)
+    cohort.add_argument("destination", type=Path)
+    cohort.add_argument("--max-gap-s", type=float, required=True)
+    cohort.add_argument("--max-wrist-rate", type=float, required=True, help="rad/s")
+    cohort.set_defaults(handler=_run_cohort)
     return parser
 
 
