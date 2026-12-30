@@ -88,4 +88,5 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      requires complete, evenly sampled poses. Pass the C3D source path to
      `write_any` to retain earlier calibration losses in the receipt.
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
+   - [Bilateral Wrist and Bushing Limits](../motion_pipeline/rw3_wrist.md#bilateral-wrist-and-bushing-limits)
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)

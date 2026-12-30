@@ -105,6 +105,19 @@ def _sample(angles: Array, locked: bool, neutral: float, elbow: float) -> WristS
     )
 
 
+def radial_positive_angles(raw_yzx_rad: Array, side: str) -> Array:
+    """Map proximal-Y Wu angles to flexion, radial deviation and twist in radians.
+
+    For the left wrist, positive raw X is radial and positive Y is supination.
+    For the right, positive raw X is ulnar and positive Y is pronation.
+    """
+    signs = SIDE_SIGN[check_side(side)]
+    raw = _array(raw_yzx_rad, "YZX angles")
+    if raw.ndim != 2 or raw.shape[1] != 3:
+        raise ValueError("Expected (frames, 3) YZX angles")
+    return np.asarray(raw[:, [1, 2, 0]] * signs * [1, -1, 1], dtype=float)
+
+
 def decompose_wrist(
     ulna_world: Array,
     hand_world: Array,
@@ -114,7 +127,6 @@ def decompose_wrist(
     epicondylar_rad: float,
 ) -> WristSeries:
     """Resolve paired (N,3,3) proper matrices with explicit angular error limits."""
-    signs = SIDE_SIGN[check_side(side)]
     neutral = finite_scalar(neutral_rad, "neutral_rad")
     elbow = finite_scalar(epicondylar_rad, "epicondylar_rad")
     if not (0 <= neutral < math.pi / 2 and 0 <= elbow < math.pi / 2):
@@ -126,7 +138,7 @@ def decompose_wrist(
         hand_world, u.shape
     )
     result = matrix_to_orientations(relative, "euler", RotationConvention("YZX"))
-    angles = result.values[:, [1, 2, 0]] * signs * [1, -1, 1]
+    angles = radial_positive_angles(result.values, side)
     return WristSeries(
         tuple(
             _sample(a, bool(s), neutral, elbow)

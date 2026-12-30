@@ -6,14 +6,15 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from src.shared.python.anatomical_angles.rw3_wrist import radial_positive_angles
+from src.shared.python.anatomical_angles.wrist_rom import audit_trajectory, evaluate_rom
+
 pytestmark = pytest.mark.unit
 Array = NDArray[np.float64]
 
 
 @pytest.mark.parametrize("side,sign", [("L", 1), ("R", -1)])
 def test_raw_yzx_to_flexion_radial_pronation(side: str, sign: int) -> None:
-    from src.shared.python.anatomical_angles.rw3_wrist import radial_positive_angles
-
     raw = np.deg2rad([[-sign * 60, 15, sign * 19], [sign * 70, -5, -sign * 34]])
     angles = radial_positive_angles(raw, side)
     np.testing.assert_allclose(np.rad2deg(angles), [[15, 19, 60], [-5, -34, -70]])
@@ -29,8 +30,6 @@ def test_raw_yzx_to_flexion_radial_pronation(side: str, sign: int) -> None:
 def test_inclusive_limits(
     axis: int, hard: tuple[int, int], free: tuple[int, int], end: int, sign: int
 ) -> None:
-    from src.shared.python.anatomical_angles.wrist_rom import evaluate_rom
-
     angles = np.zeros((4, 3))
     angles[:, axis] = [free[end], free[end] + sign, hard[end], hard[end] + sign]
     result = evaluate_rom(np.deg2rad(angles))
@@ -41,9 +40,7 @@ def test_inclusive_limits(
 
 
 def test_coupling_penalizes_same_sign_and_detects_box_interior_violation() -> None:
-    from src.shared.python.anatomical_angles.wrist_rom import evaluate_rom
-
-    result = evaluate_rom(np.deg2rad([[56, 14, 0], [56, -24.5, 0]]))
+    result = evaluate_rom(np.deg2rad(np.array([[56, 14, 0], [56, -24.5, 0]])))
     np.testing.assert_allclose(result.q, [2.6 * 0.7**2, 1.4 * 0.7**2])
     assert not result.axis_excess_deg.any()
     assert result.penalty[0] > 0 == result.penalty[1]
@@ -51,8 +48,6 @@ def test_coupling_penalizes_same_sign_and_detects_box_interior_violation() -> No
 
 
 def test_coupled_penalty_has_zero_value_slope_and_curvature_at_onset() -> None:
-    from src.shared.python.anatomical_angles.wrist_rom import evaluate_rom
-
     h = np.array([0.002, 0.001, 0.0005])
     q = 0.8 + np.r_[-h, 0, h]
     # Both components remain inside their independent penalty-free intervals.
@@ -80,8 +75,6 @@ def series() -> dict[str, Array]:
 
 
 def test_synthetic_swing_reports_all_frames_without_clipping() -> None:
-    from src.shared.python.anatomical_angles.wrist_rom import audit_trajectory
-
     inputs = series()
     inputs["bushing_m"][0, 0, 0] = 0.003
     inputs["bushing_rad"][-1, 1] = np.deg2rad(3)
@@ -101,16 +94,12 @@ def test_synthetic_swing_reports_all_frames_without_clipping() -> None:
 
 @pytest.mark.parametrize("key", ["bushing_m", "bushing_rad"])
 def test_independent_bushing_failures(key: str) -> None:
-    from src.shared.python.anatomical_angles.wrist_rom import audit_trajectory
-
     data = series()
     data[key][-1, 1] = [0.002] * 3 if key == "bushing_m" else np.deg2rad(3.01)
     assert not audit_trajectory(**data).within_limits
 
 
 def test_archived_driver_bushing_exceeds_both_bounds() -> None:
-    from src.shared.python.anatomical_angles.wrist_rom import audit_trajectory
-
     data = series()
     folder = (
         Path(__file__).resolve().parents[3]
@@ -129,8 +118,6 @@ def test_archived_driver_bushing_exceeds_both_bounds() -> None:
 
 @pytest.mark.parametrize("key", list(series()))
 def test_missing_or_invalid_sample_is_never_a_pass(key: str) -> None:
-    from src.shared.python.anatomical_angles.wrist_rom import audit_trajectory
-
     data = series()
     data[key].flat[-1] = np.nan
     with pytest.raises(ValueError):
@@ -141,8 +128,6 @@ def test_missing_or_invalid_sample_is_never_a_pass(key: str) -> None:
 
 
 def test_active_penalty_has_matching_derivatives_across_neutral() -> None:
-    from src.shared.python.anatomical_angles.wrist_rom import evaluate_rom
-
     # At high flexion the coupled cost is active even as deviation changes sign.
     h = 1e-4
     d = np.arange(-3, 4) * h
@@ -158,8 +143,33 @@ def test_active_penalty_has_matching_derivatives_across_neutral() -> None:
     "key,limit", [("bushing_m", 0.003), ("bushing_rad", np.deg2rad(3))]
 )
 def test_first_value_above_limit_is_rejected(key: str, limit: float) -> None:
-    from src.shared.python.anatomical_angles.wrist_rom import audit_trajectory
-
     data = series()
     data[key].flat[0] = np.nextafter(limit, np.inf)
     assert not audit_trajectory(**data).within_limits
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        np.zeros((0, 3)),
+        np.zeros((3, 1)),
+        np.ones((1, 3), dtype=bool),
+        np.full((1, 3), 60.0),
+    ],
+)
+def test_rejects_empty_misshaped_boolean_and_nonprincipal_angles(
+    invalid: Array,
+) -> None:
+    with pytest.raises(ValueError):
+        evaluate_rom(invalid)
+
+
+def test_rejects_invalid_rotation_and_vector_channels() -> None:
+    data = series()
+    data["clubhead_error_rad"][0] = 4
+    with pytest.raises(ValueError, match="rotation"):
+        audit_trajectory(**data)
+    data = series()
+    data["bushing_m"] = data["bushing_m"][:, 0]
+    with pytest.raises(ValueError, match="shape"):
+        audit_trajectory(**data)

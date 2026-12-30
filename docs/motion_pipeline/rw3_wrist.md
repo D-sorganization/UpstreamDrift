@@ -74,3 +74,42 @@ is 16.09° left and 14.32° right. The test reproduces the RMS within 1e−6 rad
 This separate kinematic-model discrepancy includes marker placement and
 skin motion. It provides neither anatomical ground truth nor an RW3 mount
 uncertainty. The calculation performs no IK or dynamics simulation.
+
+## Bilateral Wrist and Bushing Limits
+
+Use `anatomical_angles.wrist_rom.evaluate_rom` on one calibrated series of
+flexion, radial deviation and inferred pronation in radians, one row per frame.
+For raw proximal-Y angles (p, f, d), `rw3_wrist.radial_positive_angles` maps
+left to (f, d, −p) and right to (f, −d, p). Skip this conversion for
+`WristSample.angles_rad`. Resolve missing or singular samples before scoring.
+The engineering defaults from #17982 leave the canonical solver unchanged.
+
+| Angle (degrees)  | Hard interval | Independent penalty-free interval |
+| ---------------- | ------------- | --------------------------------- |
+| Flexion          | [−70, 80]     | [−55, 65]                         |
+| Radial deviation | [−35, 20]     | [−28, 15]                         |
+| Pronation        | [−85, 80]     | [−70, 65]                         |
+
+For each axis, cube the positive distance outside its free interval divided
+by the distance from that edge to its hard bound. For the coupled term divide
+flexion and deviation by their respective hard magnitudes to obtain f and d.
+A direct switch of denominator at zero caused a slope jump with 78° flexion.
+Within ±1° blend the negative and positive magnitudes using the quintic
+weight 10t³ − 15t⁴ + 6t⁵, where t goes linearly from 0 to 1 across this band.
+The weight has zero first and second derivatives at both endpoints.
+
+Set Q = f² + d² + 0.6fd. Add max(0, (Q − 0.8)/0.2)³ to the three axis
+costs. This term has zero value, slope and curvature at activation. Require
+Q ≤ 1 separately, even when every angle lies inside its hard interval.
+
+`audit_trajectory` takes both wrists, left/right bushing deflections and
+clubhead residuals on the same time grid. Compare peak Euclidean displacement
+and absolute rotation in native units against 0.003 m and π/60 rad.
+Report clubhead peaks in mm and degrees separately for the refit in #17983.
+
+Run `python -m pytest tests/unit/anatomical_angles/test_wrist_rom.py`.
+The synthetic 654-frame series has zero angular excess. The archived
+`driver_bushing_series_full_window.npz` fails at 26.75 mm and 37.16°.
+Only its bushing channels enter the regression. It cannot verify wrist
+angles or clubhead accuracy. No forward rollout or subject calibration
+is implied by these checks.
