@@ -336,6 +336,9 @@ def assemble(build: ClubBuildLike) -> AssembledClub:
 
     m_grip = _finite_float(_attr(grip, "mass_kg", "grip"), "grip.mass_kg")
     l_grip = _finite_float(_attr(grip, "length_m", "grip"), "grip.length_m")
+    centroid = _finite_float(getattr(grip, "centroid_m", l_grip / 2), "grip.centroid_m")
+    if centroid != l_grip / 2:
+        _fail("Assembly requires a uniform grip", "INVALID_PROFILE_VALUE")
     m_head = _finite_float(_attr(head, "mass_kg", "head"), "head.mass_kg")
     i_head_cg = _finite_float(_attr(head, "moi_cg_kg_m2", "head"), "head.moi_cg_kg_m2")
     dx_head = _finite_float(
