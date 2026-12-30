@@ -193,9 +193,8 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         mapping = _name_mapping(list(names))
         frames = [_normalize_marker_frame(f, mapping) for f in trajectory.frames]
         canonical_names = list(mapping.values())
-        if not _AUGMENTED_MARKERS.intersection(
-            canonical_names
-        ) and not self._is_opencap_marker_file(marker_file):
+        # A filename can suggest an adapter but cannot establish the marker set.
+        if session_dir is None and _AUGMENTED_MARKERS.isdisjoint(canonical_names):
             raise ValueError("No OpenCap augmented sites in the supplied TRC")
         subject = (
             OpenCapSessionLayout.discover(session_dir).metadata

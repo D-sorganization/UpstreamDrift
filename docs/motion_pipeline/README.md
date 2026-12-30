@@ -77,9 +77,11 @@ will not correct the input. An internal solver runtime fault returns HTTP 500.
 #### OpenCap Augmented TRC Files
 
 Upload one trial with `source_format=opencap_session` to normalize legacy site
-names. Automatic TRC loading also recognizes the canonical `LHJC_study` and
-`RHJC_study` pair. An explicit schema takes precedence. A complete Plug-in-Gait
-pelvis takes priority if an untagged file contains both sets.
+names. This format requires at least one recognized augmented site in the
+file, regardless of its name or folder. Automatic TRC loading also recognizes
+the canonical `LHJC_study` and `RHJC_study` pair. An explicit schema takes
+precedence. A complete Plug-in-Gait pelvis takes priority if an untagged file
+contains both sets.
 
 The reader converts positions to metres in the capture frame. The reference
 pelvis is the mean of the two hip centres. On each side the elbow, knee and
