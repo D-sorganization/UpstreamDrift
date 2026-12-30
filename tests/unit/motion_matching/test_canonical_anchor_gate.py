@@ -632,3 +632,52 @@ def test_variant_event_indices_bounded_and_time_delta_derived(tmp_path: Path) ->
             measured_deltas=_passing_deltas(),
             context=VariantEvaluationContext(anchor_path=ANCHOR_PATH),
         )
+
+
+def test_variant_receipt_seals_and_verifies_with_repo_subfolder_allowed_root(
+    tmp_path: Path,
+) -> None:
+    repo_root = Path(__file__).resolve().parents[3]
+    repo_subroot = repo_root / "output"
+    for allowed_root, out_path, expected_sealed in (
+        (repo_subroot, repo_subroot / "v.json", "v.json"),
+        (repo_subroot, repo_subroot / "nested" / "v.json", "nested/v.json"),
+        (repo_subroot, "nested/v.json", "nested/v.json"),
+        (repo_root, repo_root / "output" / "v.json", "output/v.json"),
+        (None, repo_root / "output" / "v.json", "output/v.json"),
+        (tmp_path / "ws", tmp_path / "ws" / "sub" / "v.json", "sub/v.json"),
+    ):
+        art = evaluate_variant_against_anchor(
+            variant_id="e2-subroot-ok",
+            controller_mode="rom_capped",
+            limits_enabled=True,
+            output_path=out_path,
+            event_indices=VALID_EVENTS,
+            measured_deltas=_passing_deltas(),
+            context=VariantEvaluationContext(
+                anchor_path=ANCHOR_PATH, allowed_root=allowed_root
+            ),
+        )
+        assert art.output_path == expected_sealed
+        verify_variant_artifact_dict(
+            art.to_dict(), anchor_path=ANCHOR_PATH, allowed_root=allowed_root
+        )
+
+    # Re-signed non-canonical relative path under repo_subroot must still fail closed.
+    art = evaluate_variant_against_anchor(
+        variant_id="e2-subroot-canon",
+        controller_mode="rom_capped",
+        limits_enabled=True,
+        output_path=repo_subroot / "v.json",
+        event_indices=VALID_EVENTS,
+        measured_deltas=_passing_deltas(),
+        context=VariantEvaluationContext(
+            anchor_path=ANCHOR_PATH, allowed_root=repo_subroot
+        ),
+    )
+    non_canon = {**art.to_dict(), "output_path": "./v.json"}
+    non_canon["artifact_sha256"] = _artifact_digest(non_canon)
+    with pytest.raises(CanonicalAnchorError, match="non-canonical"):
+        verify_variant_artifact_dict(
+            non_canon, anchor_path=ANCHOR_PATH, allowed_root=repo_subroot
+        )

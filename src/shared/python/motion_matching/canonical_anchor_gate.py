@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from src.shared.python.contracts import ContractViolationError, ensure, require
+from src.shared.python.contracts import ensure
 from src.shared.python.model_appearance.club_face import (
     IMPACT_BALL_RADIUS_M,
     IMPACT_HEIGHT_TOL_M,
@@ -108,10 +108,8 @@ class AnchorOverwriteError(CanonicalAnchorError):
 def _pre(
     cond: bool, msg: str, err: type[CanonicalAnchorError] = CanonicalAnchorError
 ) -> None:
-    try:
-        require(bool(cond), msg)
-    except ContractViolationError as exc:
-        raise err(str(exc)) from exc
+    if not bool(cond):
+        raise err(msg)
 
 
 def _req_int(name: str, val: Any, lo: int | None = None, hi: int | None = None) -> int:
@@ -1100,10 +1098,14 @@ def evaluate_variant_against_anchor(
         deltas_clean[b.metric] = v
         if abs(v) > b.max_abs_delta:
             viols.append(f"{b.metric}={v:g} {b.unit} > +/-{b.max_abs_delta:g} {b.unit}")
-    try:
-        sealed_output_path = str(safe_out.relative_to(_REPO_ROOT.resolve()))
-    except ValueError:
-        sealed_output_path = str(safe_out)
+    base = (
+        _REPO_ROOT if context.allowed_root is None else Path(context.allowed_root)
+    ).resolve()
+    sealed_output_path = (
+        safe_out.relative_to(base).as_posix()
+        if safe_out.is_relative_to(base)
+        else str(safe_out)
+    )
     fields: dict[str, Any] = {
         "schema_version": VARIANT_SCHEMA_VERSION,
         "variant_id": variant_id,
