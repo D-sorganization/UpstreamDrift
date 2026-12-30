@@ -538,15 +538,16 @@ def test_worker_env_applies_interpreter_libdir(monkeypatch: pytest.MonkeyPatch) 
     assert len(seen) == 1
 
 
-@pytest.mark.parametrize("starting", [True, False])
+@pytest.mark.parametrize("phase", ["stalled", "preparing", "capturing"])
 def test_stalled_visualizer_retries_once_inside_original_budget(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, starting: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
 ) -> None:
     """Recover a stuck native handshake without restarting a slow motion solve."""
     from src.engines.physics_engines.opensim.python import msk_lift_video as video
 
     killed = []
     clock = [100.0]
+    starting = phase == "stalled"
     monkeypatch.setattr(video, "monotonic", lambda: clock[0], raising=False)
     monkeypatch.setattr(
         os, "killpg", lambda pid, sig: killed.append(pid), raising=False
@@ -559,12 +560,18 @@ def test_stalled_visualizer_retries_once_inside_original_budget(
             not killed or len(_FakeRenderWorker.instances) == 2
         ):
             attempts.append(timeout)
-            if len(attempts) == 1 or (not starting and clock[0] + timeout < 340):
+            if len(attempts) == 1 or (not starting and sum(attempts) < 240):
+                marker = Path(worker.args[-1]).with_suffix(".starting")
                 if starting:
-                    Path(worker.args[-1]).with_suffix(".starting").write_text(
-                        str(clock[0])
-                    )
+                    marker.write_text(str(clock[0]))
                 clock[0] += timeout
+                if phase == "capturing":
+                    # Initialization begins just before halfway and completes
+                    # before the next check. Frame capture uses the rest.
+                    if len(attempts) == 1:
+                        marker.write_text(str(clock[0] - 10))
+                    else:
+                        marker.unlink(missing_ok=True)
                 raise subprocess.TimeoutExpired(worker.args, timeout)
         worker.returncode = 0
         return "", ""
