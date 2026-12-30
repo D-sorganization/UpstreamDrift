@@ -160,6 +160,8 @@ start of the capture like the curves, so the lines may be sampled differently.
 
 ## Limitations
 
+- One swing may hold at most 65,536 frames and 128 curves. The command and both
+  routes refuse a larger one; the routes answer 422 (#17870).
 - The bounds cover declared orientation error and frame timing. They are not
   statistical confidence intervals and say nothing about swing-to-swing
   variation; comparing single swings does not show a lasting change.

@@ -51,15 +51,15 @@
       "rationale": "Reviewed NSX-30 (#12570) addition of ConstrainedEquationsOfMotionProvider to protocol.py: a runtime_checkable sub-protocol of EquationsOfMotionProvider adding closure_jacobian(q) (m x n) and closure_drift(q, v) (m,) in the NSX-02 grip-frame convention. Parent protocol signatures, factory, mjcf and model_params are unchanged; the contract now documents the new optional capability. Verified by tests/unit/simulation_backends including test_constrained_ztcf_zvcf.py and test_foundation.py. No scientific approval is implied."
     },
     "pipeline-api": {
-      "fingerprint": "fbc466aa328c4dc7247c4ad1271dfd72dc8aac8c312202e5ab74656605e4be81",
+      "fingerprint": "8632b24ea5e9ab599ce1840c74988f71bbd08a5d24487d7ee380ca00c0c20c3a",
       "inputs": {
         "docs/agent_context/contracts/pipeline-api.md": "7f1895be71680976147aa6172712261887f8422e2126a100cf2a71ac1aa6ea45",
         "src/shared/python/motion_pipeline/api.py": "feaa9a3f7f903972fcb339fbaa86ee3d9301e4e53c5a312cf1b13dd59f81dffd",
-        "src/shared/python/motion_pipeline/contracts.py": "8dc6d300c96f8a96129ee233644806d3607d17ef94106d1570c5395387e8c0bd",
+        "src/shared/python/motion_pipeline/contracts.py": "5717f857a958e3f3475ddc1ec0c15c9f356e926a13b8ab628a236b9bc9406808",
         "src/shared/python/motion_pipeline/orchestrator.py": "02d1e2d70bc808e2829848ab3c155cf53a0b93955aa797c34c26adda5fc161bf",
         "tests/unit/motion_pipeline/orchestrator/test_api.py": "5d059d69c720182436454c0ec45efe567aa45b9b5aa527caab991fd782bd984d"
       },
-      "rationale": "Reviewed #17989 across the MuJoCo solver, canonical result metadata, matching stage and both upload routes. A completed solve above its finite limit now produces InvalidInputError and HTTP 400. Runtime failures and non-finite tracking metrics produce HTTP 500. The 173 scoped tests passed, including both real noisy TRC uploads, the clean control, and fault injection."
+      "rationale": "Reviewed the #17951 coordinate frame exports used by the C3D adapter alongside #17989 solver metadata and HTTP error mapping. Both upload routes return 400 for a finite tracking error over the limit. Solver runtime faults and non-finite metrics remain 500. All 164 scoped tests passed across orchestration, MuJoCo matching, skeleton inference, coordinate frames and C3D input."
     },
     "pose-conventions": {
       "fingerprint": "a967be96dead4f816e7e2046cc950985d5da2d007ac1eded50915a8fbb9db15c",

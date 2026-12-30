@@ -14,7 +14,20 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from src.shared.python.reporting.curve_limits import (
+    MAX_CURVE_CHANNELS as MAX_CURVE_CHANNELS,
+)
+from src.shared.python.reporting.curve_limits import (
+    MAX_CURVE_FRAMES as MAX_CURVE_FRAMES,
+)
+from src.shared.python.reporting.curve_limits import (
+    MAX_JSON_DEPTH as MAX_JSON_DEPTH,
+)
+
 SwingReportMode = Literal["full", "custom"]
+
+#: Hardening caps (#17870): fail closed with 422 before large allocations.
+MAX_HTTP_BODY_BYTES = 10 * 1024 * 1024
 
 
 class SwingReportViewRequest(BaseModel):
@@ -77,17 +90,19 @@ class SwingCurve(BaseModel):
     """One quantity on the capture clock; a missing frame is null."""
 
     units: str
-    values: list[float | None]
+    values: list[float | None] = Field(..., max_length=MAX_CURVE_FRAMES)
     limits: list[float | None] = Field(
-        ..., description="Largest error of each value, in the same units"
+        ...,
+        max_length=MAX_CURVE_FRAMES,
+        description="Largest error of each value, in the same units",
     )
 
 
 class SwingCurves(BaseModel):
     """Every curve of one swing on its elapsed capture clock."""
 
-    elapsed_ms: list[float]
-    series: dict[str, SwingCurve]
+    elapsed_ms: list[float] = Field(..., max_length=MAX_CURVE_FRAMES)
+    series: dict[str, SwingCurve] = Field(..., max_length=MAX_CURVE_CHANNELS)
 
 
 class SwingSequenceOrder(BaseModel):
@@ -180,22 +195,26 @@ class SwingComparisonCurve(BaseModel):
     """One quantity in both swings on the shared Impact clock."""
 
     units: str
-    baseline: list[float | None]
-    comparison: list[float | None]
-    delta: list[float | None]
-    limit: list[float | None] = Field(..., description="Combined error of the delta")
+    baseline: list[float | None] = Field(..., max_length=MAX_CURVE_FRAMES)
+    comparison: list[float | None] = Field(..., max_length=MAX_CURVE_FRAMES)
+    delta: list[float | None] = Field(..., max_length=MAX_CURVE_FRAMES)
+    limit: list[float | None] = Field(
+        ..., max_length=MAX_CURVE_FRAMES, description="Combined error of the delta"
+    )
     exceeds: list[bool | None] = Field(
-        ..., description="Shade the difference only where this is true"
+        ...,
+        max_length=MAX_CURVE_FRAMES,
+        description="Shade the difference only where this is true",
     )
 
 
 class SwingComparisonCurves(BaseModel):
     """Overlaid curves; each swing keeps its own elapsed milliseconds."""
 
-    from_impact_ms: list[float]
-    baseline_elapsed_ms: list[float]
-    comparison_elapsed_ms: list[float]
-    series: dict[str, SwingComparisonCurve]
+    from_impact_ms: list[float] = Field(..., max_length=MAX_CURVE_FRAMES)
+    baseline_elapsed_ms: list[float] = Field(..., max_length=MAX_CURVE_FRAMES)
+    comparison_elapsed_ms: list[float] = Field(..., max_length=MAX_CURVE_FRAMES)
+    series: dict[str, SwingComparisonCurve] = Field(..., max_length=MAX_CURVE_CHANNELS)
 
 
 class SwingComparisonReport(BaseModel):
