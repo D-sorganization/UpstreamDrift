@@ -1,1 +1,0 @@
-"""Matched-swing shared package."""
