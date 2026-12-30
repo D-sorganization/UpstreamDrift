@@ -415,7 +415,7 @@ def verify_panel_seal(panel: PanelPayload) -> bool:
         if not _panel_fields_valid(panel):
             return False
         return _panel_digest(panel) == panel.digest
-    except (AttributeError, OverflowError, PanelPayloadError, TypeError, ValueError):
+    except Exception:  # noqa: BLE001 - a forged record fails closed, never raises
         return False
 
 

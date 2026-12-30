@@ -389,3 +389,30 @@ def test_verify_rejects_malformed_tiles_without_raising(
 
 def test_verify_rejects_attributeless_panel_without_raising() -> None:
     assert verify_panel_seal(PanelPayload.__new__(PanelPayload)) is False
+
+
+def test_verify_rejects_tile_whose_field_access_raises() -> None:
+    # A forged tile whose attribute access raises an arbitrary exception
+    # must fail closed (False), never raise out of the verifier.
+    class ExplodingError(Exception):
+        pass
+
+    class ExplodingTile(TileRecord):
+        @property
+        def metric(self) -> float | None:  # type: ignore[override]
+            raise ExplodingError("boom")
+
+    forged_tile = TileRecord.__new__(ExplodingTile)
+    forged_tile.__dict__.update(
+        {
+            "tile_id": "t1",
+            "generated_at_utc": "2026-12-21T01:59:00Z",
+            "keyframe_labels": None,
+            "keyframe_indices": None,
+            "tile_pixel_stds": None,
+            "adjacent_tile_l1_deltas": None,
+        }
+    )
+    result = load_panel_payload(good_v2(), now=NOW)
+    forged = replace(result, tiles=(forged_tile,))
+    assert verify_panel_seal(forged) is False
