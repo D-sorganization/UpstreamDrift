@@ -5,14 +5,17 @@ Call `extract_shaft_fit(chain, run, head, impact_s, source=...)` in
 with the same chain, head and impact time used for `simulate_grip_driven_shaft`.
 Pass a stable replay identifier as the source. The simulator stores one impact
 shape without its timestamp. The caller must preserve that association.
-The immutable `shaft-fit-v1` record round-trips through `model_dump_json()`
-and `ShaftFitRecord.model_validate_json()`.
+The immutable `shaft-impact-v1` snapshot round-trips through `model_dump_json()`
+and `ShaftImpact.model_validate_json()`. Its `fit` field uses the shared
+[`ShaftFitRecord`](../../src/shared/python/clubfitting/shaft_fit_record.py)
+codec. The replay ID is `fit.record_id`. The source digest covers the chain
+calibration record serialized as compact, sorted JSON in UTF-8.
 
 ## Stiffness and Calibration
 
 The four generic ratings are X-Stiff, Stiff, Regular and Senior (soft).
 The nominal cycles per minute refer to the original 0.127 m butt clamp
-and the stated head mass. This is a calibration target, not a bench reading.
+and the stated head mass. The rating is a calibration target.
 Changing the simulation stiffness scale leaves the rating unchanged.
 
 Use the existing tapered tube and recorded Young's modulus from
@@ -20,7 +23,9 @@ Use the existing tapered tube and recorded Young's modulus from
 At each station, effective bending stiffness in N·m² is
 `scale × E × π × (outer_diameter⁴ − inner_diameter⁴) / 64`.
 Distances in metres run from the grip end to the head. Butt, middle and
-tip values sample that exposed span at 0%, 50% and 100% with linear interpolation.
+tip values are means over consecutive thirds of the exposed span. Integrate
+each linearly interpolated segment within its third and divide by the zone
+length. The reader recomputes the means even when the digest matches.
 
 ## Geometry and Delivery
 

@@ -141,7 +141,7 @@ inference and the separate CMU forearm-marker ablation. See the
 ## Shaft Fit at Impact
 
 [`club_fitting.shaft_fit`](../../../src/shared/python/club_fitting/shaft_fit.py)
-extracts a validated `ShaftFitRecord` for a prescribed grip replay. Use the
+extracts a `ShaftImpact` with the shared `ShaftFitRecord` from a grip replay. Use the
 [calculation reference](../../research/shaft_fit_record.md) for the CPM
 fixture, stiffness stations, signed offsets, twist and paired delivery angles.
 

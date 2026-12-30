@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from typing import Literal, Self
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, PositiveFloat, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    PositiveFloat,
+    field_validator,
+    model_validator,
+)
 
+from src.shared.python.clubfitting import shaft_fit_record as sf
 from src.shared.python.motion_matching import club_shaft_chain as cs
 from src.shared.python.physics.flexible_shaft import compute_EI_profile
 
@@ -19,9 +28,12 @@ Pair = tuple[float, float]
 Triple = tuple[float, float, float]
 
 
-def _summary(s: tuple[float, ...], ei: tuple[float, ...]) -> Triple:
-    """Sample the linearly interpolated profile at the ends and half-span."""
-    return ei[0], float(np.interp(s[-1] / 2, s, ei)), ei[-1]
+_FLEX: dict[str, sf.FlexClass] = {
+    "X-Stiff": "x_stiff",
+    "Stiff": "stiff",
+    "Regular": "regular",
+    "Senior": "senior_soft",
+}
 
 
 def _tangent(points: tuple[Triple, ...]) -> Pair:
@@ -30,7 +42,7 @@ def _tangent(points: tuple[Triple, ...]) -> Pair:
     return math.degrees(math.atan2(lead, along)), math.degrees(math.atan2(droop, along))
 
 
-class ShaftFitRecord(BaseModel):
+class ShaftImpact(BaseModel):
     """One impact, with a rated fixture and a separate exposed-span EI profile."""
 
     model_config = ConfigDict(
@@ -40,20 +52,16 @@ class ShaftFitRecord(BaseModel):
         allow_inf_nan=False,
         str_strip_whitespace=True,
     )
-    schema_version: Literal["shaft-fit-v1"]
+    schema_version: Literal["shaft-impact-v1"]
     delivery_model: Literal["replay"]
-    source: str
+    fit: sf.ShaftFitRecord
     club: str
     profile_status: Literal["default_not_measured"]
-    flex: Literal["X-Stiff", "Stiff", "Regular", "Senior"]
     rated_cpm: PositiveFloat
     clamp_m: PositiveFloat
     head_mass_kg: PositiveFloat
     stiffness_scale: PositiveFloat
     impact_s: float
-    s_m: tuple[float, ...]
-    ei_nm2: tuple[PositiveFloat, ...]
-    butt_mid_tip_nm2: Triple
     points_mm: tuple[Triple, ...]
     tip_mm: Pair
     tangent_deg: Pair
@@ -62,23 +70,29 @@ class ShaftFitRecord(BaseModel):
     loft_delta_deg: float
     lie_delta_deg: float
 
+    @field_validator("fit", mode="before")
+    @classmethod
+    def verify_fit(cls, value: object) -> sf.ShaftFitRecord:
+        """Check the nested record with the same codec as standalone EI files."""
+        if isinstance(value, sf.ShaftFitRecord):
+            return value
+        if not isinstance(value, dict):
+            raise ValueError("expected a shaft fit record")
+        return sf.ShaftFitRecord.from_dict(value)
+
     @model_validator(mode="after")
     def consistent(self) -> Self:
         """Refuse incomplete profiles and summaries inconsistent with stations."""
-        if not self.source or not self.club or self.clamp_m != cs.CPM_CLAMP_M:
+        if (
+            self.fit.provenance.fixture_id != self.club
+            or self.clamp_m != cs.CPM_CLAMP_M
+        ):
             raise ValueError("require source, club and the calibrated CPM fixture")
         if (self.twist_deg is not None) != self.torsion:
             raise ValueError("twist is available exactly when torsion is enabled")
-        s, p = self.s_m, self.points_mm
-        if (
-            len(s) < 2
-            or len(s) != len(self.ei_nm2)
-            or s[0] != 0
-            or np.any(np.diff(s) <= 0)
-        ):
-            raise ValueError("EI needs one value per increasing station from zero")
-        if self.butt_mid_tip_nm2 != _summary(s, self.ei_nm2):
-            raise ValueError("EI summary disagrees with profile")
+        s, p = self.fit.ei_profile.stations_m, self.points_mm
+        if s[0] != 0:
+            raise ValueError("the exposed span starts at zero")
         if len(p) < 2 or p[0] != (0, 0, 0):
             raise ValueError("need joint centres from the first joint plus a tip")
         # The first joint lies half a segment from the grip. The last
@@ -123,7 +137,7 @@ def extract_shaft_fit(
     impact_s: float,
     *,
     source: str,
-) -> ShaftFitRecord:
+) -> ShaftImpact:
     """Use the chain, head and impact time supplied to simulate_grip_driven_shaft.
 
     The source identifies that replay. A disabled twist coordinate is unavailable,
@@ -158,21 +172,31 @@ def extract_shaft_fit(
             # Chain order is Rx, Rz, Ry per link. Only Ry is material twist.
             axial = run.chain_q[:, 2::3].sum(axis=1)
             twist = math.degrees(float(np.interp(impact_s, run.times_s, axial)))
-        return ShaftFitRecord(
-            schema_version="shaft-fit-v1",
+        calibration = json.dumps(
+            record, sort_keys=True, separators=(",", ":"), allow_nan=False
+        )
+        fit = sf.extract_shaft_fit_record(
+            record_id=source,
+            flex_class=_FLEX[record["flex"]],
+            stations_m=s,
+            ei_nm2=ei,
+            provenance=sf.FixtureProvenance(
+                chain.club.name,
+                hashlib.sha256(calibration.encode()).hexdigest(),
+                "shaft-impact-v1",
+            ),
+        )
+        return ShaftImpact(
+            schema_version="shaft-impact-v1",
             delivery_model="replay",
-            source=source,
+            fit=fit,
             club=chain.club.name,
             profile_status=record["profile_status"],
-            flex=record["flex"],
             rated_cpm=record["flex_cpm"],
             clamp_m=profile["cpm_clamp_m"],
             head_mass_kg=chain.club.head_mass_kg,
             stiffness_scale=chain.stiffness_scale,
             impact_s=impact_s,
-            s_m=s,
-            ei_nm2=ei,
-            butt_mid_tip_nm2=_summary(s, ei),
             points_mm=points,
             tip_mm=points[-1][1:],
             tangent_deg=_tangent(points),

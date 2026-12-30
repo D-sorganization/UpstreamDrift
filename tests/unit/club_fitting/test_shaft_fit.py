@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from src.shared.python.club_fitting import HeadGeometry, ShaftRun
-from src.shared.python.club_fitting.shaft_fit import ShaftFitRecord, extract_shaft_fit
+from src.shared.python.club_fitting.shaft_fit import ShaftImpact, extract_shaft_fit
 from src.shared.python.clubfitting import shaft_fit_record as sf
 from src.shared.python.motion_matching import club_shaft_chain as cs
 from src.shared.python.motion_matching.club_models import DRIVER, IRON_7
@@ -40,7 +40,6 @@ def _run(chain: cs.ShaftChain, angle: float = 0.0) -> ShaftRun:
 def test_straight_at_each_rating(flex: str) -> None:
     chain = cs.build_shaft_chain(IRON_7, 2, flex=flex)
     row = extract_shaft_fit(chain, _run(chain), HEAD, 0.0, source="straight")
-    assert row.flex == flex and row.source == "straight"
     assert row.rated_cpm == pytest.approx(60 * cs.flex_frequency_hz(flex))
     assert row.clamp_m == 0.127 and row.head_mass_kg == IRON_7.head_mass_kg
     assert row.tip_mm == row.tangent_deg == (0.0, 0.0)
@@ -48,7 +47,7 @@ def test_straight_at_each_rating(flex: str) -> None:
     assert row.loft_delta_deg == row.lie_delta_deg == 0.0
     profile = cs.station_profile(cs.span_properties(IRON_7, flex), IRON_7)
     expected = [s.ei_about_x_n_m2 for s in profile.stations]
-    np.testing.assert_allclose(row.ei_nm2, expected)
+    np.testing.assert_allclose(row.fit.ei_profile.ei_nm2, expected)
     saved = json.loads(row.model_dump_json())
     fit = sf.ShaftFitRecord.from_dict(saved["fit"])
     assert fit.record_id == "straight"
@@ -61,12 +60,18 @@ def test_straight_at_each_rating(flex: str) -> None:
             "Senior": "senior_soft",
         }[flex]
     )
-    assert fit.zone_summary == sf.EIProfile(row.s_m, row.ei_nm2).summary()
+    assert fit == row.fit
+    assert (
+        fit.zone_summary
+        == sf.EIProfile(
+            tuple(s.position_m for s in profile.stations), tuple(expected)
+        ).summary()
+    )
     saved["fit"]["zone_summary"]["mid_nm2"] += 1
     saved["fit"]["content_hash"] = sf.compute_content_hash(saved["fit"])
     with pytest.raises(ValueError, match="ZONE_MISMATCH"):
         type(row).model_validate_json(json.dumps(saved))
-    assert ShaftFitRecord.model_validate_json(row.model_dump_json()) == row
+    assert ShaftImpact.model_validate_json(row.model_dump_json()) == row
 
 
 @pytest.mark.parametrize("angle", [-0.12, 0.12])
@@ -77,7 +82,9 @@ def test_known_bend_and_scale(angle: float) -> None:
     assert row.tangent_deg == pytest.approx((math.degrees(angle), 0))
     base = cs.build_shaft_chain(IRON_7, 2)
     nominal = extract_shaft_fit(base, _run(base), HEAD, 0.0, source="base")
-    np.testing.assert_allclose(row.ei_nm2, np.array(nominal.ei_nm2) / 2)
+    np.testing.assert_allclose(
+        row.fit.ei_profile.ei_nm2, np.array(nominal.fit.ei_profile.ei_nm2) / 2
+    )
     assert row.rated_cpm == nominal.rated_cpm
 
 
@@ -95,24 +102,21 @@ def test_schema_and_extraction_fail_closed() -> None:
     run = _run(chain)
     row = extract_shaft_fit(chain, run, HEAD, 0.0, source="validation")
     patches: tuple[dict[str, object], ...] = (
-        {"flex": "unknown"},
-        {"source": " "},
+        {"fit": None},
+        {"club": "wrong"},
         {"mistyped": 0},
         {"rated_cpm": True},
         {"clamp_m": 0},
-        {"s_m": row.s_m[::-1]},
-        {"ei_nm2": [0.0]},
         {"tip_mm": [1.0, 0.0]},
         {"points_mm": []},
         {"loft_delta_deg": "1"},
         {"twist_deg": 0},
-        {"butt_mid_tip_nm2": [1, 2, 3]},
     )
     for patch in patches:
         with pytest.raises(ValueError):
-            ShaftFitRecord.model_validate_json(
-                json.dumps({**row.model_dump(), **patch})
-            )
+            ShaftImpact.model_validate_json(json.dumps({**row.model_dump(), **patch}))
+    with pytest.raises(ValueError):
+        extract_shaft_fit(chain, run, HEAD, 0.0, source=" ")
     for bad in (
         replace(run, impact_chain_club_m=None),
         replace(run, chain_q=np.zeros((2, 1))),
@@ -173,7 +177,13 @@ if forbidden:
 
 @pytest.mark.parametrize(
     "change",
-    [{"stiffness_scale": 2.0}, {"n_links": 4}, {"torsion": True}, {"span_m": 1.0}],
+    [
+        {"stiffness_scale": 2.0},
+        {"n_links": 4},
+        {"torsion": True},
+        {"span_m": 1.0},
+        {"flex": "unknown"},
+    ],
 )
 def test_stale_calibration_is_rejected(change: dict[str, object]) -> None:
     chain = cs.build_shaft_chain(IRON_7, 2)
