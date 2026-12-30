@@ -382,6 +382,8 @@ ui = [
 all = ["upstream-drift[all-engines,analysis,pose,biomechanics,rl,urdf,dev]"]
 
 [project.scripts]
+mocap-convert = "src.shared.python.motion_pipeline.converter:main"
+ud = "src.shared.python.motion_pipeline.converter:ud_main"
 # Point at the canonical launcher rather than the deprecated launch_golf_suite
 # shim: the shim emits a DeprecationWarning telling the user to "use the
 # upstream-drift console script", which is what they just ran (#8031).
