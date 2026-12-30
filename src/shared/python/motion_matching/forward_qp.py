@@ -192,7 +192,10 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     if result.status is not SolveStatus.OPTIMAL or result.x is None:
         _diagnose(step, lo, hi)
         raise ForwardQPSolverError(f"QP failed at {step.phase}: {result.status.value}")
-    u = np.asarray(result.x, dtype=float)
+    # The solver meets a locked torque (lo == hi) only to roundoff. Return the
+    # bound itself; the ROM check below then runs on the effort actually applied.
+    cap_lo, cap_hi = step.torque.T.astype(float, copy=False)
+    u = np.where(cap_lo == cap_hi, cap_lo, np.asarray(result.x, dtype=float))
     step.check(u, step.torque)
     step.check(step.drift + step.response @ u, step.rom)
     return u

@@ -219,3 +219,21 @@ def test_diagnostic_lp_method(monkeypatch):
 
     monkeypatch.setattr(qp, "linprog", checked)
     test_infeasible_before_advance()
+
+
+@pytest.mark.parametrize("lock", [0.0, 0.3])
+def test_torque_lock_is_exact_and_feasible(lock):
+    problem = replace(step(), torque=np.array([[lock, lock], [-4.0, 4.0]]))
+    wrist, elbow = run(problem).active_nm[0]
+    assert wrist == lock
+    assert elbow == pytest.approx((3.0 - lock) / 1.01, abs=1e-6)
+
+
+def test_torque_lock_still_enforces_rom():
+    problem = replace(
+        step(),
+        torque=np.array([[0.0, 0.0], [-4.0, 4.0]]),
+        rom=np.array([[0.5, 1.0], [-4.0, 4.0]]),
+    )
+    with pytest.raises(ValueError, match="^infeasible at joint wrist, phase impact$"):
+        run(problem, forward=lambda _: pytest.fail("unsafe advance"))
