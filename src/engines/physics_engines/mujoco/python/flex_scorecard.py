@@ -121,11 +121,30 @@ class Track:
     joints_rad: Array
 
     def validate(self, n: int, markers: int, joints: int) -> None:
+        """Raise ValueError unless every history is finite with the given counts."""
         _require(self.time_s, n)
         _require(self.head_m, n, 3)
         _require(self.velocity_m_s, n, 3)
         _require(self.markers_m, n, markers, 3)
         _require(self.joints_rad, n, joints)
+
+
+@dataclass
+class Efforts:
+    """Total applied and feedback efforts per actuator, with symmetric caps."""
+
+    applied_nm: Array
+    feedback_nm: Array
+    caps_nm: Array
+
+    def validate(self, n: int) -> None:
+        """Raise ValueError unless n finite samples share one positive cap per axis."""
+        axes = self.caps_nm.size
+        _require(self.caps_nm, axes)
+        _require(self.applied_nm, n, axes)
+        _require(self.feedback_nm, n, axes)
+        if np.any(self.caps_nm <= 0):
+            raise ValueError("Expected positive actuator caps")
 
 
 _LIMITS = dict(
@@ -174,9 +193,7 @@ def score_match(
     *,
     impact: int,
     grip_gap_m: Array,
-    effort_nm: Array,
-    feedback_nm: Array,
-    caps_nm: Array,
+    efforts: Efforts,
     rom_rad: Array,
     timings_s: Mapping[str, tuple[float, float]],
 ) -> dict[str, Any]:
@@ -196,11 +213,9 @@ def score_match(
         raise ValueError("Expected synchronized frames and a valid impact index")
     _require(grip_gap_m, n)
     _require(rom_rad, joints, 2)
-    _require(caps_nm, caps_nm.size)
-    for torques in (effort_nm, feedback_nm):
-        _require(torques, n, caps_nm.size)
+    efforts.validate(n)
     lower, upper = rom_rad.T
-    if np.any(lower >= upper) or np.any(caps_nm <= 0) or np.any(grip_gap_m < 0):
+    if np.any(lower >= upper) or np.any(grip_gap_m < 0):
         raise ValueError("Invalid limits or grip separation")
     if not timings_s or not all(isinstance(k, str) and k.strip() for k in timings_s):
         raise ValueError("Provide named stage timings")
@@ -211,6 +226,7 @@ def score_match(
 
     with np.errstate(over="raise", invalid="raise"):
         angles = actual.joints_rad
+        applied, feedback = efforts.applied_nm, efforts.feedback_nm
         metrics = _club_metrics(reference, actual, impact)
         metrics.update(
             marker_mm=float(
@@ -219,10 +235,10 @@ def score_match(
             ),
             joint_deg=float(np.degrees(np.abs(angles - reference.joints_rad).max())),
             grip_mm=float(1000 * grip_gap_m.max()),
-            torque_violations=int(np.count_nonzero(np.abs(effort_nm) > caps_nm)),
+            torque_violations=int(np.count_nonzero(np.abs(applied) > efforts.caps_nm)),
             rom_violations=int(np.count_nonzero((angles < lower) | (angles > upper))),
         )
-        fb, ff = _rms(feedback_nm), _rms(effort_nm - feedback_nm)
+        fb, ff = _rms(feedback), _rms(applied - feedback)
     failures = [key for key, limit in _LIMITS.items() if metrics[key] > limit]
     return dict(
         **metrics,

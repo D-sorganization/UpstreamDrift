@@ -19,9 +19,9 @@ zero target impact speed makes the evidence invalid.
 Use maxima for marker distance (15 mm), absolute angular difference (5°)
 and grip separation (3 mm). Count each angle outside its J × 2 bounds
 and each applied torque outside its symmetric actuator cap. Both counts
-must be zero. Include every controlled axis in the N × A effort and
-feedback arrays, in cap order. Use applied feedback after saturation.
-Feedforward equals effort minus feedback. Report both RMS values across
+must be zero. Pass `Efforts` with N × A applied and feedback arrays and A
+positive caps. Include every controlled axis in cap order. Use applied
+feedback after saturation. Feedforward equals effort minus feedback. Report both RMS values across
 samples and actuators in N·m. Feedback share is its RMS divided by the
 sum of both RMS values, or zero when both vanish. Provide measured
 (wall, CPU) seconds for each stage. A PASS depends on the supplied traces.

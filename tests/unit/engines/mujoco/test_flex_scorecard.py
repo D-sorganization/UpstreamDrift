@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from src.engines.physics_engines.mujoco.python.flex_scorecard import (
+    Efforts,
     Track,
     render_comparison,
     score_match,
@@ -37,9 +38,7 @@ def case() -> dict[str, Any]:
         "actual": track(),
         "impact": 2,
         "grip_gap_m": np.zeros(5),
-        "effort_nm": np.full((5, 2), 4.0),
-        "feedback_nm": np.ones((5, 2)),
-        "caps_nm": np.array([4.0, 5.0]),
+        "efforts": Efforts(np.full((5, 2), 4.0), np.ones((5, 2)), np.array([4.0, 5.0])),
         "rom_rad": np.array([[-1.0, 1.0], [-1.0, 1.0]]),
         "timings_s": {"pd": (1.2, 0.8)},
     }
@@ -88,7 +87,7 @@ def test_single_failure(case: dict[str, Any], gate: str) -> None:
     elif gate == "grip_mm":
         case["grip_gap_m"][1] = 0.0031
     elif gate == "torque_violations":
-        case["effort_nm"][2, 0] = -4.01
+        case["efforts"].applied_nm[2, 0] = -4.01
     else:
         case["rom_rad"][1, 0] = 0.01
     assert score_match(**case)["failures"] == [gate]
@@ -103,13 +102,13 @@ def test_use_reference_speed_and_vector_direction(case: dict[str, Any]) -> None:
 
 
 @pytest.mark.parametrize(
-    "fault", ["time", "nonfinite", "gap", "shape", "impact", "timing", "speed"]
+    "fault", ["time", "nonfinite", "gap", "shape", "impact", "timing", "speed", "cap"]
 )
 def test_invalid_evidence(case: dict[str, Any], fault: str) -> None:
     if fault == "time":
         case["actual"].time_s[1] += 0.1
     elif fault == "nonfinite":
-        case["feedback_nm"][0, 1] = np.nan
+        case["efforts"].feedback_nm[0, 1] = np.nan
     elif fault == "gap":
         case["grip_gap_m"][0] = -0.1
     elif fault == "shape":
@@ -118,6 +117,8 @@ def test_invalid_evidence(case: dict[str, Any], fault: str) -> None:
         case["impact"] = -1
     elif fault == "timing":
         case["timings_s"]["pd"] = (1, -1)
+    elif fault == "cap":
+        case["efforts"].caps_nm[1] = 0
     else:
         case["reference"].velocity_m_s[2] = 0
     with pytest.raises(ValueError):
@@ -188,7 +189,7 @@ def test_overlay_colors_on_light_background() -> None:
 
 
 def test_reject_integer_overflow_in_effort(case: dict[str, Any]) -> None:
-    case["effort_nm"] = np.full((5, 2), np.iinfo(np.int64).min)
+    case["efforts"].applied_nm = np.full((5, 2), np.iinfo(np.int64).min)
     with pytest.raises(ValueError):
         score_match(**case)
 
