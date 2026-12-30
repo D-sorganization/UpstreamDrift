@@ -1,0 +1,142 @@
+"""Offline Preset 10 package contract."""
+
+import ast
+import hashlib
+import inspect
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from src.shared.python.showcase import preset10_report_adapter as a
+
+pytestmark = pytest.mark.unit
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+@pytest.fixture
+def entry(tmp_path: Path) -> dict[str, Any]:
+    (tmp_path / "a.png").write_bytes(b"png")
+    meta = {
+        "interpolated_event_time_s": 0.81,
+        "rendered_sample_time_s": 0.8,
+        "force_n": [1, 2, 3],
+        "moment_nm": [4, 5, 6],
+        "dominance_index": 0.5,
+        "detector_settings": {"threshold": 2},
+        "gravity_mps2": 9.8,
+        "allocation_provenance": "affine",
+    }
+    return {
+        "still_id": digest(b"id"),
+        "kind": "keypoint",
+        "label": "Impact",
+        "caption": '<img src=x onerror="alert(1)">',
+        "rel_path": "a.png",
+        "sha256": digest(b"png"),
+        "width_px": 3840,
+        "height_px": 2160,
+        "metadata": meta,
+    }
+
+
+def load(
+    root: Path, k: list[Any], tr: tuple[Any, ...] = (), expected: str | None = None
+) -> a.Preset10ReportSection:
+    doc = {
+        "schema_version": "1.0",
+        "preset_id": a.PRESET_ID,
+        "keypoint_stills": k,
+        "transition_stills": tr,
+    }
+    mid = digest(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode())
+    path = root / "manifest.json"
+    path.write_text(json.dumps(dict(doc, manifest_id=mid)))
+    return a.load_preset10_report_section(
+        path, root, expected_manifest_id=expected or mid
+    )
+
+
+def test_embed(tmp_path: Path, entry: dict[str, Any]) -> None:
+    sec = load(tmp_path, [entry])
+    assert (
+        not sec.transition_stills
+        and 'data-still-kind="transition"' not in sec.html_fragment
+    )
+    assert "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;" in sec.html_fragment
+    tr = dict(entry, kind="transition", still_id=digest(b"tr"))
+    html = load(tmp_path, [entry], (tr,)).html_fragment
+    assert all(s["still_id"] in html for s in (entry, tr))
+    assert "<img src=x" not in html and "//" not in html
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "interpolated_event_time_s",
+        "rendered_sample_time_s",
+        "force_n",
+        "moment_nm",
+        "dominance_index",
+        "detector_settings",
+        "gravity_mps2",
+        "allocation_provenance",
+    ],
+)
+def test_missing(tmp_path: Path, entry: dict[str, Any], key: str) -> None:
+    del entry["metadata"][key]
+    with pytest.raises(a.Preset10ReportAdapterError, match="MISSING_METADATA"):
+        load(tmp_path, [entry])
+
+
+def test_rejections(tmp_path: Path, entry: dict[str, Any]) -> None:
+    def reject(code: str, **updates: Any) -> None:
+        with pytest.raises(a.Preset10ReportAdapterError, match=code):
+            load(tmp_path, [dict(entry, **updates)])
+
+    reject("UNSAFE_ASSET_PATH", rel_path="../outside.png")
+    reject("MISSING_ASSET_FILE", rel_path="missing.png")
+    reject("BOOL_NOT_ALLOWED", metadata=dict(entry["metadata"], gravity_mps2=True))
+    reject("INVALID_METADATA", metadata=dict(entry["metadata"], force_n=[1, 2]))
+    for mid, code in [
+        ("bad", "INVALID_MANIFEST_ID"),
+        ("0" * 64, "MANIFEST_ID_MISMATCH"),
+    ]:
+        with pytest.raises(a.Preset10ReportAdapterError, match=code):
+            load(tmp_path, [entry], expected=mid)
+    (tmp_path / "a.png").write_bytes(b"changed")
+    reject("ASSET_DIGEST_MISMATCH")
+    with pytest.raises(a.Preset10ReportAdapterError, match="MAX_STILLS_EXCEEDED"):
+        load(tmp_path, [entry] * (a.MAX_STILLS + 1))
+    path = tmp_path / "huge"
+    path.write_bytes(b" " * (a.MAX_MANIFEST_BYTES + 1))
+    with pytest.raises(a.Preset10ReportAdapterError, match="MANIFEST_TOO_LARGE"):
+        a.load_preset10_report_section(path, tmp_path, expected_manifest_id="a" * 64)
+    entry["loop"] = entry
+    with pytest.raises(a.Preset10ReportAdapterError, match="MANIFEST_DEPTH_OR_CYCLE"):
+        a.validate_manifest_structure(entry)
+
+
+def test_boundary() -> None:
+    import sys
+
+    for node in ast.walk(ast.parse(inspect.getsource(a))):
+        assert not isinstance(node, ast.Assert)
+        assert not isinstance(node, ast.Name) or node.id != "print"
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = (
+                [node.module or ""]
+                if isinstance(node, ast.ImportFrom)
+                else [x.name for x in node.names]
+            )
+            assert all(n.split(".")[0] in sys.stdlib_module_names for n in names)
+
+
+def test_external_text(tmp_path: Path, entry: dict[str, Any]) -> None:
+    entry["caption"] = "https://cdn.example/a.js"
+    html = load(tmp_path, [entry]).html_fragment
+    assert "//" not in html and "cdn.example" in html
