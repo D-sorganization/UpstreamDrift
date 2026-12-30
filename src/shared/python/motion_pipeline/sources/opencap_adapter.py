@@ -188,6 +188,10 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         calibration: Calibration | None = None,
     ) -> CanonicalObservations:
         """Load one trial's TRC; ``session_dir`` supplies subject metadata."""
+        if session_dir is None:
+            # Validate declared columns before TRC folds them into dictionaries.
+            # load_checked treats metadata errors after loading as advisory.
+            self.metadata(marker_file)
         trajectory = TRCAdapter().load_checked(marker_file, calibration=calibration)
         if not isinstance(trajectory, MarkerTrajectory):
             raise TypeError("OpenCap marker import expected a MarkerTrajectory")
