@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -19,13 +20,55 @@ def test_inputs():
     assert audit.rms([1e200, -1e200]) == 1e200
     assert audit.grf(f, None, 700) == "unverified"
     assert audit.grf(f, f, 700) == 0
-    for m, w in ((f[:1], 700), (f, 0), (f, True), (f, np.nan)):
+    assert audit.grf(f.tolist(), f, 700) == 0
+    for bad in (True, False, np.nan, np.inf, -np.inf, 0, -1.0, "700", None, [1.0]):
+        with pytest.raises(audit.ShootingAuditInputError):
+            audit.positive(bad)
+    for bad in (True, np.nan, np.inf, -np.inf, "bad", None, []):
+        with pytest.raises(audit.ShootingAuditInputError):
+            audit.finite(bad)
+    bad_grf: tuple[tuple[Any, Any], ...] = (
+        (f[:1], 700),
+        (f, 0),
+        (f, -10.0),
+        (f, True),
+        (f, np.nan),
+        (f, np.inf),
+        (f, "700"),
+    )
+    for m, w in bad_grf:
         with pytest.raises(ValueError):
             audit.grf(f, m, w)
     z = np.zeros((1, 7))
-    for x in (np.eye(7), z + np.nan, z[:0], z.astype(bool), np.zeros((1, 8))):
+    for x in (
+        np.eye(7),
+        z + np.nan,
+        z + np.inf,
+        z[:0],
+        z.astype(bool),
+        np.zeros((1, 8)),
+    ):
         with pytest.raises(ValueError):
             audit.check_commands(x, 7)
+
+
+def test_public_functions_have_docstrings():
+    for name in (
+        "finite",
+        "positive",
+        "rms",
+        "grf",
+        "check_commands",
+        "plant",
+        "schedules",
+        "contact",
+        "sample",
+        "shoot",
+        "run",
+        "main",
+    ):
+        doc = getattr(audit, name).__doc__
+        assert isinstance(doc, str) and doc.strip(), f"{name} missing docstring"
 
 
 def test_native_pair(monkeypatch):

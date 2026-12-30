@@ -61,6 +61,7 @@ class ShootingAuditSecurityError(ShootingAuditInputError):
 
 
 def finite(x: Any) -> Any:
+    """Validate and coerce non-empty numeric array data to finite floats."""
     a = np.asarray(x)
     if not a.size or a.dtype.kind not in "iuf" or not np.isfinite(a).all():
         raise ShootingAuditInputError("Expected finite numeric data")
@@ -68,28 +69,33 @@ def finite(x: Any) -> Any:
 
 
 def positive(x: Any) -> float:
+    """Validate and return a strictly positive finite scalar float."""
     if finite(x).ndim or x <= 0:
         raise ShootingAuditInputError("Expected positive scalar")
     return float(x)
 
 
 def rms(x: Any) -> float:
+    """Compute overflow-safe root-mean-square over finite numeric data."""
     a = finite(x)
     scale = float(np.abs(a).max())
     return scale * float(np.sqrt(np.mean((a / scale) ** 2))) if scale else 0.0
 
 
 def grf(predicted: Any, measured: Any, weight: float) -> float | str:
+    """Return weight-normalized 3D GRF RMS error or 'unverified' when absent."""
     weight = positive(weight)
     if measured is None:
         return "unverified"
+    p = finite(predicted)
     m = finite(measured)
-    if m.ndim != 2 or m.shape[1] != 3 or m.shape != predicted.shape:
+    if m.ndim != 2 or m.shape[1] != 3 or m.shape != p.shape:
         raise ShootingAuditInputError("Unaligned GRF")
-    return rms(finite(predicted) - m) / weight * float(np.sqrt(3))
+    return rms(p - m) / weight * float(np.sqrt(3))
 
 
 def check_commands(commands: Any, nv: int | None = None) -> Any:
+    """Validate finite 2D generalized-force commands with zero root wrenches."""
     c = finite(commands)
     if c.ndim != 2 or c.shape[1] < 7 or nv not in (None, c.shape[1]) or c[:, :6].any():
         raise ShootingAuditInputError("Expected full efforts with zero root")
