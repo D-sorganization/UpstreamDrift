@@ -773,7 +773,7 @@ jobs:
           python -m ensurepip --upgrade || true
           "$audit_python" -m pip install --upgrade pip
           python -m ensurepip --upgrade || true
-          "$audit_python" -m pip install "pip-audit==2.10.0"
+          "$audit_python" -m pip install "pip-audit==2.10.0" "cvss==3.6"
 
           set +e
           # OSV, not the default PyPI/ESMS source: on requirements.lock the PyPI
