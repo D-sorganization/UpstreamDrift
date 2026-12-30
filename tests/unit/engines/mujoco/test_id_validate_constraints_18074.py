@@ -7,6 +7,8 @@ from mujoco_humanoid_golf.inverse_dynamics import InverseDynamicsSolver
 
 from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
 
+pytestmark = pytest.mark.unit
+
 TOL = 1e-6
 
 WELD_XML = """
@@ -103,10 +105,19 @@ def test_validate_solution_still_detects_wrong_torque(reference) -> None:
     ("argument", "value"),
     [
         ("qpos", np.zeros(5)),
+        ("qpos", np.zeros((2, 1))),
+        ("qpos", np.array([True, False])),
+        ("qpos", [True, False]),
+        ("qpos", [True, 1.0]),
         ("qvel", np.zeros(5)),
+        ("qvel", np.array([True, False])),
         ("qacc", np.array([0.0, np.nan])),
+        ("qacc", np.array([True, False])),
         ("computed_torques", np.zeros(5)),
         ("computed_torques", np.array([np.inf, 0.0])),
+        ("computed_torques", np.array([True, False])),
+        ("computed_torques", np.array(["a", "b"])),
+        ("computed_torques", None),
     ],
 )
 def test_validate_solution_rejects_bad_input(argument, value) -> None:

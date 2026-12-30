@@ -42,6 +42,38 @@ def _validate_state(
         )
 
 
+def _validate_real_vector(
+    name: str,
+    value: Any,
+    expected_length: int,
+) -> np.ndarray:
+    """Validate that ``value`` is a finite 1D real-numeric vector."""
+    if value is None:
+        raise ValueError(f"{name} must be provided")
+    if not isinstance(value, np.ndarray):
+        if isinstance(value, (str, bytes, bool)):
+            raise ValueError(f"{name} must be a 1D real numeric sequence")
+        if isinstance(value, (list, tuple)) and any(
+            isinstance(item, bool) for item in value
+        ):
+            raise ValueError(f"{name} must not contain boolean values")
+    arr = np.asarray(value)
+    if arr.dtype == np.bool_ or not (
+        np.issubdtype(arr.dtype, np.integer) or np.issubdtype(arr.dtype, np.floating)
+    ):
+        raise ValueError(
+            f"{name} must contain real numeric values, got dtype {arr.dtype}"
+        )
+    if arr.shape != (expected_length,):
+        raise ValueError(
+            f"{name} must have shape ({expected_length},), got {arr.shape}"
+        )
+    vec = arr.astype(np.float64, copy=False)
+    if not np.all(np.isfinite(vec)):
+        raise ValueError(f"{name} must contain only finite values")
+    return vec
+
+
 def _replay_qacc(
     model: mujoco.MjModel,
     source: mujoco.MjData,
@@ -433,34 +465,28 @@ class _InverseDynamicsSolverMixin:
             ValueError: If an input is missing, mis-shaped or non-finite.
             PostconditionError: If the replayed acceleration is non-finite.
         """
-        _validate_state(self.model, qpos, qvel, qacc)
-        if np.shape(computed_torques) != (self.model.nv,):
-            raise ValueError(
-                f"computed_torques must have shape ({self.model.nv},), "
-                f"got {np.shape(computed_torques)}"
-            )
-        for name, value in (
-            ("qpos", qpos),
-            ("qvel", qvel),
-            ("qacc", qacc),
-            ("computed_torques", computed_torques),
-        ):
-            if not np.all(np.isfinite(value)):
-                raise ValueError(f"{name} must contain only finite values")
+        qpos_vec = _validate_real_vector("qpos", qpos, self.model.nq)
+        qvel_vec = _validate_real_vector("qvel", qvel, self.model.nv)
+        qacc_vec = _validate_real_vector("qacc", qacc, self.model.nv)
+        torques_vec = _validate_real_vector(
+            "computed_torques", computed_torques, self.model.nv
+        )
 
-        replayed = _replay_qacc(self.model, self.data, qpos, qvel, computed_torques)
+        replayed = _replay_qacc(self.model, self.data, qpos_vec, qvel_vec, torques_vec)
         if not np.all(np.isfinite(replayed)):
             raise PostconditionError("replayed acceleration must be finite")
 
-        diff = replayed - qacc
+        diff = replayed - qacc_vec
         acc_error = float(np.sqrt(np.dot(diff, diff)))
-        relative_error = acc_error / (float(np.sqrt(np.dot(qacc, qacc))) + 1e-10)
+        relative_error = acc_error / (
+            float(np.sqrt(np.dot(qacc_vec, qacc_vec))) + 1e-10
+        )
 
         return {
             "acceleration_error": acc_error,
             "relative_error": float(relative_error),
-            "max_torque": float(np.max(np.abs(computed_torques))),
-            "mean_torque": float(np.mean(np.abs(computed_torques))),
+            "max_torque": float(np.max(np.abs(torques_vec))),
+            "mean_torque": float(np.mean(np.abs(torques_vec))),
         }
 
     def compute_actuator_efficiency(
