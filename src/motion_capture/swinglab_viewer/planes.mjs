@@ -60,7 +60,11 @@ function functionalPlane(points, top, impact, rate) {
 
 // A five-point, degree-two least-squares fit evaluated at the center.
 // Columns of the derivative operator are in sample units before Hz scaling.
-function localPlane(points, i, rate) {
+// Orthogonal polynomials [-1,2,0,-2,1] (norm^2=10) and [1,-4,6,-4,1] (norm^2=70)
+// span the two residual degrees of freedom per axis (6 DOF total; 4 DOF normal to v).
+const BEND_TO_RESIDUAL_SNR = 6;
+
+function localFit(points, i, rate) {
   if (i < 2 || i+2 >= points.length) return null;
   const window = points.slice(i-2,i+3);
   if (window.includes(null)) return null;
@@ -68,10 +72,22 @@ function localPlane(points, i, rate) {
     (sum,w,j) => sum+w*(window[j][k]-window[2][k]),0));
   const velocityMps = derivative([-2,-1,0,1,2], rate/10);
   const accelerationMps2 = derivative([2,-1,-2,-1,2], rate*rate/7);
+  const p3 = derivative([-1,2,0,-2,1], 1);
+  const p4 = derivative([1,-4,6,-4,1], 1);
   const axis = cross3(velocityMps, accelerationMps2);
   const speed = norm3(velocityMps), area = norm3(axis);
   const curvature = area / speed**3;
-  const stable = speed > 1e-6 && curvature > 1e-6 &&
+  const ssrTotal = dot3(p3, p3)/10 + dot3(p4, p4)/70;
+  let ssrPerp = ssrTotal;
+  if (speed > 0) {
+    const t3 = dot3(p3, velocityMps)/speed;
+    const t4 = dot3(p4, velocityMps)/speed;
+    ssrPerp = Math.max(0, ssrTotal - (t3*t3)/10 - (t4*t4)/70);
+  }
+  const residualM = Math.sqrt(ssrTotal/6);
+  const perpResidualM = Math.sqrt(ssrPerp/4);
+  const bendM = speed > 0 ? (2*area)/(speed*rate*rate) : 0;
+  const geomStable = speed > 1e-6 && curvature > 1e-6 &&
     area > 1e-6*speed*norm3(accelerationMps2) &&
     [1,2,3].every(j => {
       const before = minus3(window[j], window[j-1]);
@@ -79,7 +95,31 @@ function localPlane(points, i, rate) {
       return dot3(cross3(before, after), axis) > 0;
     });
   return { velocityMps, accelerationMps2, originM: points[i],
-    normal: stable ? axis.map(v => v/area) : null };
+    residualM, bendM, perpResidualM, axis, area, geomStable };
+}
+
+function localPlanes(points, rate) {
+  const fits = points.map((_, i) => localFit(points, i, rate));
+  return fits.map((fit, i) => {
+    if (!fit) return null;
+    let sumSq = 0, count = 0;
+    for (let j = Math.max(0, i-2); j <= Math.min(fits.length-1, i+2); j++) {
+      if (fits[j]) {
+        sumSq += fits[j].perpResidualM**2;
+        count++;
+      }
+    }
+    const noiseFloorM = Math.max(fit.perpResidualM, Math.sqrt(sumSq/count));
+    const stable = fit.geomStable && fit.bendM > BEND_TO_RESIDUAL_SNR*noiseFloorM;
+    return {
+      velocityMps: fit.velocityMps,
+      accelerationMps2: fit.accelerationMps2,
+      originM: fit.originM,
+      residualM: fit.residualM,
+      bendM: fit.bendM,
+      normal: stable ? fit.axis.map(v => v/fit.area) : null,
+    };
+  });
 }
 
 /** Top and Impact are inclusive native frame indices. Supply the measured rate. */
@@ -99,6 +139,6 @@ export function analyzePlanes(track, { sampleRate, top, impact }) {
   return {
     filter: { window: 5, order: 2, endpoints: 'unavailable' },
     fsp: functionalPlane(points, top, impact, sampleRate),
-    frames: points.map((_,i) => localPlane(points, i, sampleRate)),
+    frames: localPlanes(points, sampleRate),
   };
 }
