@@ -7,7 +7,7 @@ import math
 import re
 import struct
 import zlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, fields
 from html import escape
 from pathlib import Path
@@ -216,10 +216,9 @@ def render_preset10_stills_html(
     )
 
 
-def _scanline_bytes(header: bytes, width: int, height: int) -> int:
-    """Return the exact inflated size, including filter bytes and packed row padding."""
+def _scanline_bytes(header: bytes, width: int, height: int) -> Iterator[int]:
+    """Yield each inflated row length, including its filter and packed padding."""
     code = "INVALID_PNG_IMAGE"
-    _check(len(header) == 13, code)
     w, h, depth, color, compression, filtering, interlace = struct.unpack(
         ">IIBBBBB", header
     )
@@ -243,26 +242,35 @@ def _scanline_bytes(header: bytes, width: int, height: int) -> int:
         if interlace
         else ((0, 0, 1, 1),)
     )
-    return sum(
-        len(range(y, height, dy)) * (1 + (len(range(x, width, dx)) * bits + 7) // 8)
+    return (
+        1 + (len(range(x, width, dx)) * bits + 7) // 8
         for x, y, dx, dy in passes
+        for _ in range(y, height, dy)
     )
 
 
-def _check_png(stream: BinaryIO, width: int, height: int) -> None:
-    """Check CRCs and a complete zlib stream with bounded memory through IEND."""
+def _image_data(stream: BinaryIO, depth: int, color: int) -> Iterator[bytes]:
+    """Yield consecutive image data and check critical chunks and CRCs through IEND."""
     code = "INVALID_PNG_IMAGE"
-    _check(stream.read(8) == PNG_SIGNATURE, code)
-    _check(stream.read(8) == PNG_IHDR_HEADER, code)
-    header = stream.read(13)
-    budget = _scanline_bytes(header, width, height)
-    _check(stream.read(4) == struct.pack(">I", zlib.crc32(b"IHDR" + header)), code)
-    pixels = zlib.decompressobj()
+    palette = started = ended = False
     while True:
         chunk = stream.read(8)
         _check(len(chunk) == 8, code)
         remaining, kind = struct.unpack(">I4s", chunk)
-        _check(kind != b"IHDR" and (kind != b"IEND" or remaining == 0), code)
+        _check(remaining < 2**31 and kind.isalpha() and kind[2:3].isupper(), code)
+        if kind == b"IDAT":
+            _check(not ended and (color != 3 or palette), code)
+            started = True
+        elif kind == b"PLTE":
+            _check(not started and not palette and color not in (0, 4), code)
+            entries, remainder = divmod(remaining, 3)
+            _check(not remainder and 1 <= entries <= min(256, 2**depth), code)
+            palette = True
+        elif kind == b"IEND":
+            _check(started and remaining == 0, code)
+        else:
+            _check(kind[:1].islower(), code)
+            ended = started
         crc = zlib.crc32(kind)
         while remaining:
             block = stream.read(min(remaining, 65536))
@@ -270,17 +278,38 @@ def _check_png(stream: BinaryIO, width: int, height: int) -> None:
             crc = zlib.crc32(block, crc)
             remaining -= len(block)
             if kind == b"IDAT":
-                while block:
-                    try:
-                        budget -= len(pixels.decompress(block, 65536))
-                    except zlib.error:
-                        _fail(code)
-                    _check(budget >= 0 and not pixels.unused_data, code)
-                    block = pixels.unconsumed_tail
+                yield block
         _check(stream.read(4) == struct.pack(">I", crc), code)
         if kind == b"IEND":
-            _check(pixels.eof and budget == 0 and not stream.read(1), code)
+            _check(not stream.read(1), code)
             return
+
+
+def _check_png(stream: BinaryIO, width: int, height: int) -> None:
+    """Verify the zlib stream and each row filter across arbitrary block boundaries."""
+    code = "INVALID_PNG_IMAGE"
+    _check(stream.read(8) == PNG_SIGNATURE, code)
+    _check(stream.read(8) == PNG_IHDR_HEADER, code)
+    header = stream.read(13)
+    _check(len(header) == 13, code)
+    _check(stream.read(4) == struct.pack(">I", zlib.crc32(b"IHDR" + header)), code)
+    rows = _scanline_bytes(header, width, height)
+    pixels = zlib.decompressobj()
+    until_filter = 0
+    for block in _image_data(stream, header[8], header[9]):
+        while block:
+            try:
+                decoded = pixels.decompress(block, 65536)
+            except zlib.error:
+                _fail(code)
+            _check(not pixels.unused_data, code)
+            while until_filter < len(decoded):
+                row_size = next(rows, 0)
+                _check(row_size and decoded[until_filter] <= 4, code)
+                until_filter += row_size
+            until_filter -= len(decoded)
+            block = pixels.unconsumed_tail
+    _check(pixels.eof and until_filter == 0 and next(rows, None) is None, code)
 
 
 def _asset(root: Path, row: Any, limit_s: float) -> VerifiedStillAsset:
