@@ -4,22 +4,16 @@ from __future__ import annotations
 
 import ast
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from src.shared.python.club_data.assemble import AssembledClub
-from src.shared.python.club_data.shaft_discretizer import CANTILEVER_BETA1, MAX_LINKS
-from src.shared.python.club_data.shaft_discretizer import (
-    DiscretizedShaft,
-    ShaftDiscretizationError,
-)
-from src.shared.python.club_data.shaft_discretizer import discretize_shaft
-from src.shared.python.club_data.shaft_discretizer import (
-    evaluate_convergence_gate as gate,
-)
+from src.shared.python.club_data import shaft_discretizer as shaft
 
+pytestmark = pytest.mark.unit
 _ROOT = Path(__file__).resolve().parents[3]
 SRC_PATH = _ROOT / "src/shared/python/club_data/shaft_discretizer.py"
 FORBIDDEN = {
@@ -68,7 +62,7 @@ def _make_club(
     )
 
 
-def _metrics(d: DiscretizedShaft, force_n: float = 10.0) -> tuple[float, float]:
+def _metrics(d: shaft.DiscretizedShaft, force_n: float = 10.0) -> tuple[float, float]:
     n = d.n_links
     a = np.array([lk.s_start_m for lk in d.links], dtype=np.float64)
     xcg = np.array([lk.x_cg_m for lk in d.links], dtype=np.float64)
@@ -94,7 +88,7 @@ def test_exact_mass_com_and_inertia_conservation(tapered: bool, n_links: int) ->
         rho_butt=0.075,
         rho_tip=0.045 if tapered else 0.075,
     )
-    disc = discretize_shaft(club, n_links)
+    disc = shaft.discretize_shaft(club, n_links)
     assert len(disc.links) == n_links
     m_sum = sum(lk.mass_kg for lk in disc.links)
     x_cg = sum(lk.mass_kg * lk.x_cg_m for lk in disc.links) / m_sum
@@ -114,9 +108,9 @@ def test_cantilever_static_deflection_and_modal_convergence() -> None:
         length_m=length_m, ei_butt=ei, ei_tip=ei, rho_butt=rho, rho_tip=rho
     )
     delta_exact = force_n * length_m**3 / (3.0 * ei)
-    omega_exact = (CANTILEVER_BETA1**2) * math.sqrt(ei / (rho * length_m**4))
-    d4, w4 = _metrics(discretize_shaft(club, 4), force_n)
-    d12, w12 = _metrics(discretize_shaft(club, 12), force_n)
+    omega_exact = (shaft.CANTILEVER_BETA1**2) * math.sqrt(ei / (rho * length_m**4))
+    d4, w4 = _metrics(shaft.discretize_shaft(club, 4), force_n)
+    d12, w12 = _metrics(shaft.discretize_shaft(club, 12), force_n)
     err_d4, err_d12 = [abs(v - delta_exact) / delta_exact for v in (d4, d12)]
     err_w4, err_w12 = [abs(v - omega_exact) / omega_exact for v in (w4, w12)]
     assert err_d4 <= 0.05 and err_d12 <= 0.005 and err_d12 < err_d4
@@ -124,13 +118,13 @@ def test_cantilever_static_deflection_and_modal_convergence() -> None:
 
 
 def test_convergence_gate_passes_and_flags_rank_flip() -> None:
-    ok = gate(
+    ok = shaft.evaluate_convergence_gate(
         {"A": 100.0, "B": 95.0, "C": 90.0},
         {"A": 101.0, "B": 96.0, "C": 91.0},
         max_rel_diff=0.05,
     )
     assert ok.passed is True and ok.rank_flipped is False and ok.flipped_pairs == ()
-    flipped = gate(
+    flipped = shaft.evaluate_convergence_gate(
         {"A": 100.0, "B": 98.0, "C": 90.0},
         {"A": 97.5, "B": 99.0, "C": 90.5},
         max_rel_diff=0.05,
@@ -145,12 +139,12 @@ def test_convergence_gate_passes_and_flags_rank_flip() -> None:
         (True, "BOOL_AS_NUMERIC"),
         (np.bool_(True), "BOOL_AS_NUMERIC"),
         (0, "INVALID_LINK_COUNT"),
-        (MAX_LINKS + 1, "INVALID_LINK_COUNT"),
+        (shaft.MAX_LINKS + 1, "INVALID_LINK_COUNT"),
     ],
 )
 def test_invalid_n_links_refused(bad_n: object, expected_code: str) -> None:
-    with pytest.raises(ShaftDiscretizationError) as exc:
-        discretize_shaft(_make_club(), bad_n)  # type: ignore[arg-type]
+    with pytest.raises(shaft.ShaftDiscretizationError) as exc:
+        shaft.discretize_shaft(_make_club(), bad_n)  # type: ignore[arg-type]
     assert exc.value.code == expected_code
 
 
@@ -158,18 +152,18 @@ def test_invalid_physics_and_cyclic_payload_guards() -> None:
     base = _make_club()
     nan_ei = base.ei_nm2.copy()
     nan_ei[3] = math.nan
-    with pytest.raises(ShaftDiscretizationError) as exc_nan:
-        discretize_shaft(AssembledClub(**{**base.__dict__, "ei_nm2": nan_ei}), 4)
+    with pytest.raises(shaft.ShaftDiscretizationError) as exc_nan:
+        shaft.discretize_shaft(replace(base, ei_nm2=nan_ei), 4)
     assert exc_nan.value.code == "NON_FINITE_PROPERTY"
     neg_rho = base.rho_lin_kg_m.copy()
     neg_rho[2] = -0.01
-    with pytest.raises(ShaftDiscretizationError) as exc_neg:
-        discretize_shaft(AssembledClub(**{**base.__dict__, "rho_lin_kg_m": neg_rho}), 4)
+    with pytest.raises(shaft.ShaftDiscretizationError) as exc_neg:
+        shaft.discretize_shaft(replace(base, rho_lin_kg_m=neg_rho), 4)
     assert exc_neg.value.code == "NON_POSITIVE_PHYSICS"
     cyclic: dict[str, object] = {}
     cyclic["self"] = cyclic
-    with pytest.raises(ShaftDiscretizationError) as exc_cyc:
-        gate(cyclic, cyclic)  # type: ignore[arg-type]
+    with pytest.raises(shaft.ShaftDiscretizationError) as exc_cyc:
+        shaft.evaluate_convergence_gate(cyclic, cyclic)  # type: ignore[arg-type]
     assert exc_cyc.value.code == "CYCLIC_OR_DEEP_PAYLOAD"
 
 
