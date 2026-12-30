@@ -80,7 +80,9 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
 
     The result's ``tracked_trajectory`` is the (kinematic) reference
     trajectory; the computed torques are returned as a ``JointTrajectory``
-    in ``torque_trajectory`` (the ``q`` slot carries tau).
+    in ``torque_trajectory`` (the ``q`` slot carries tau). Nothing is simulated,
+    so there is no tracking error: ``residual_report`` and ``fit_metrics`` are
+    ``None``.
     """
 
     backend_type = MatchingBackendType.INVERSE_DYN_PINOCCHIO
@@ -451,8 +453,6 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
             torque_frames = self._reorder_tau_to_rig_order(torque_frames, permutation)
 
         torque_traj = self._build_torque_trajectory(reference, rig, torque_frames)
-        residual_report = self._compute_residual_report(reference, reference)
-        rmse = self._compute_rmse(reference, reference)
         solve_time = time.perf_counter() - t_start
 
         shadow_report = self._run_shadow_observation(
@@ -472,8 +472,6 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
             request_id,
             reference,
             torque_traj,
-            residual_report,
-            rmse,
             solve_time,
             production_ready,
             metadata,
@@ -495,8 +493,6 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
         request_id: str,
         reference: JointTrajectory,
         torque_traj: TorqueTrajectory,
-        residual_report: Any,
-        rmse: float,
         solve_time: float,
         prod_ready: bool,
         metadata: dict[str, Any],
@@ -506,18 +502,14 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
             "provide matching_model_urdf for production inverse dynamics"
         )
         msg = "Pinocchio RNEA inverse-dynamics solve OK" if prod_ready else diag
-        fit = {"rmse": float(rmse), "max_error": 0.0}
         return MotionMatchingResult(
-            request_id,
-            prod_ready,
-            reference,
-            torque_traj,
-            None,
-            residual_report,
-            fit,
-            float(solve_time),
-            msg,
-            metadata,
+            request_id=request_id,
+            success=prod_ready,
+            tracked_trajectory=reference,
+            torque_trajectory=torque_traj,
+            solve_time=float(solve_time),
+            message=msg,
+            metadata=metadata,
         )
 
     def _run_shadow_observation(

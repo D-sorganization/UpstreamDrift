@@ -28,11 +28,11 @@ separated from current guidance.
 ### Stable
 
 - [`adapters/`](adapters/authoring_guide.md) - 1 page
-- [`adr/`](adr/README.md) - 63 pages
+- [`adr/`](adr/README.md) - 69 pages
 - [`agent_context/`](agent_context/) - 8 pages
-- [`agents/`](agents/) - 17 pages
+- [`agents/`](agents/) - 19 pages
 - [`api/`](api/README.md) - 7 pages
-- [`architecture/`](architecture/) - 22 pages
+- [`architecture/`](architecture/) - 23 pages
 - [`audits/`](audits/) - 9 pages
 - [`ci/`](ci/optional_stack_14227.md) - 1 page
 - [`ci-failures/`](ci-failures/) - 5 pages
@@ -40,25 +40,26 @@ separated from current guidance.
 - [`codemap/`](codemap/README.md) - 3 pages
 - [`conformance/`](conformance/) - no Markdown pages
 - [`conventions/`](conventions/) - 3 pages
-- [`critiques/`](critiques/README.md) - 5 pages
+- [`critiques/`](critiques/README.md) - 9 pages
 - [`deployment/`](deployment/) - 5 pages
-- [`development/`](development/README.md) - 472 pages
+- [`development/`](development/README.md) - 836 pages
 - [`engineering/`](engineering/) - 2 pages
-- [`engines/`](engines/README.md) - 17 pages
+- [`engines/`](engines/README.md) - 18 pages
 - [`estimation/`](estimation/) - 2 pages
+- [`evidence/`](evidence/necromatcher_qc/README.md) - 1 page
 - [`examples/`](examples/) - no Markdown pages
-- [`governance/`](governance/) - 6 pages
-- [`help/`](help/) - 67 pages
+- [`governance/`](governance/) - 7 pages
+- [`help/`](help/) - 69 pages
 - [`installation/`](installation/) - 3 pages
-- [`legal/`](legal/licenses.md) - 1 page
+- [`legal/`](legal/) - 2 pages
 - [`motion_matching/`](motion_matching/README.md) - 2 pages
-- [`motion_pipeline/`](motion_pipeline/README.md) - 6 pages
-- [`operations/`](operations/) - 29 pages
-- [`physics/`](physics/) - 4 pages
+- [`motion_pipeline/`](motion_pipeline/README.md) - 7 pages
+- [`operations/`](operations/) - 34 pages
+- [`physics/`](physics/) - 8 pages
 - [`portfolio/`](portfolio/golf_modeling_demo.md) - 1 page
 - [`references/`](references/README.md) - 1 page
 - [`reviews/`](reviews/) - 4 pages
-- [`shared_tools/`](shared_tools/README.md) - 1 page
+- [`shared_tools/`](shared_tools/README.md) - 2 pages
 - [`sidekick/`](sidekick/README.md) - 3 pages
 - [`simulation_backends/`](simulation_backends/README.md) - 4 pages
 - [`specs/`](specs/README.md) - 4 pages
@@ -68,14 +69,14 @@ separated from current guidance.
 - [`testing/`](testing/) - 15 pages
 - [`troubleshooting/`](troubleshooting/README.md) - 6 pages
 - [`tutorials/`](tutorials/README.md) - 6 pages
-- [`user_guide/`](user_guide/README.md) - 64 pages
+- [`user_guide/`](user_guide/README.md) - 65 pages
 - [`validation/`](validation/) - 2 pages
 - [`workflows/`](workflows/) - 2 pages
 
 ### Draft
 
 - [`ai_implementation/`](ai_implementation/README.md) - 5 pages
-- [`bunkershot3d/`](bunkershot3d/README.md) - 11 pages
+- [`bunkershot3d/`](bunkershot3d/README.md) - 12 pages
 - [`competitive_analysis/`](competitive_analysis/COMPETITOR_ANALYSIS.md) - 1 page
 - [`config/`](config/pydantic-settings-migration.md) - 1 page
 - [`design/`](design/) - 3 pages
@@ -83,10 +84,11 @@ separated from current guidance.
 - [`model_explorer/`](model_explorer/attachment-manifests.md) - 1 page
 - [`motion_capture/`](motion_capture/) - 22 pages
 - [`motion_training/`](motion_training/README.md) - 1 page
-- [`plans/`](plans/README.md) - 79 pages
-- [`project/`](project/) - 2 pages
+- [`plans/`](plans/README.md) - 80 pages
+- [`prediction_validation/`](prediction_validation/README.md) - 5 pages
+- [`project/`](project/) - 4 pages
 - [`proposals/`](proposals/) - 2 pages
-- [`research/`](research/) - 270 pages
+- [`research/`](research/) - 281 pages
 - [`screenshots/`](screenshots/) - 13 pages
 - [`sg_optimizer/`](sg_optimizer/README.md) - 3 pages
 - [`status/`](status/) - no Markdown pages
@@ -95,7 +97,7 @@ separated from current guidance.
 
 ### Archived
 
-- [`assessments/`](assessments/README.md) - 294 pages
+- [`assessments/`](assessments/README.md) - 296 pages
 - [`audit_reports/`](audit_reports/induced_acceleration_audit.md) - 1 page
 - [`historical/`](historical/README.md) - 4 pages
 - [`issues/`](issues/README.md) - 57 pages
@@ -152,79 +154,80 @@ repository, which made them effectively unreachable.
 
 ## Directory Catalog
 
-| Directory               | Owner                 | Stability | Description                                                                                                                         |
-| ----------------------- | --------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `adapters/`             | @physics-team         | stable    | Adapter authoring guidance for engine contracts, canonical state remaps, capabilities, and conformance gates.                       |
-| `adr/`                  | @architecture-team    | stable    | Architecture decision records and templates for durable design decisions.                                                           |
-| `ai_implementation/`    | @automation-team      | draft     | AI-assisted implementation notes and operational agent guidance.                                                                    |
-| `api/`                  | @api-team             | stable    | REST API architecture, endpoint references, and integration guidance.                                                               |
-| `architecture/`         | @architecture-team    | stable    | System architecture diagrams, dependency boundaries, and design overviews.                                                          |
-| `assessments/`          | @quality-team         | archived  | Generated repository health assessments retained for historical comparison.                                                         |
-| `audit_reports/`        | @quality-team         | archived  | Audit outputs and review evidence from repository-wide inspections.                                                                 |
-| `audits/`               | @quality-team         | stable    | Dated audit records, including the current adversarial and hardening reviews.                                                       |
-| `bunkershot3d/`         | @physics-team         | draft     | Granular bunker-shot backend comparison notes (Project Chrono, LIGGGHTS, MuJoCo MPM).                                               |
-| `ci/`                   | @quality-team         | stable    | CI runbooks, optional-stack notes, and workflow-adjacent operator guides for scheduled jobs.                                          |
-| `ci-failures/`          | @quality-team         | stable    | CI failure reports and evidence for tracked regressions, blockers, and qualification-gate outcomes.                                 |
-| `code-quality/`         | @quality-team         | stable    | Coding standards, quality gates, and maintainability guidance.                                                                      |
-| `codemap/`              | @docs-team            | stable    | Code-map indexer (chat + MCP) integration notes, agent setup, and MCP wiring guidance.                                              |
-| `competitive_analysis/` | @product-team         | draft     | Market and ecosystem comparisons used for planning context.                                                                         |
-| `config/`               | @platform-team        | draft     | Configuration and settings documentation (e.g. the pydantic-settings migration guide).                                              |
-| `conformance/`          | @physics-team         | stable    | Cross-engine conformance notes, divergence ledgers, and canonical-core parity records.                                              |
-| `conventions/`          | @architecture-team    | stable    | Cross-subsystem data contracts and naming conventions, including canonical pose/state interchange.                                  |
-| `critiques/`            | @quality-team         | stable    | Scheduled Fleet Critic reviews: dated weakness catalogs and summaries of recent changes.                                            |
-| `deployment/`           | @platform-team        | stable    | Deployment procedures, packaging notes, and release environment guidance.                                                           |
-| `design/`               | @architecture-team    | draft     | Feature design sketches and deeper design rationale before ADR promotion.                                                           |
-| `agent_context/`        | @engineering-team     | stable    | Verified module graphs, integration contracts, source evidence and agent navigation.                                                |
-| `agents/`               | @engineering-team     | stable    | Shared infrastructure discovery references for agent and contributor workflows.                                                     |
-| `development/`          | @engineering-team     | stable    | Developer workflow notes, implementation reports, and local contribution guidance.                                                  |
-| `engineering/`          | @engineering-team     | stable    | Engineering practices and cross-cutting technical standards.                                                                        |
-| `engines/`              | @physics-team         | stable    | Physics engine support tiers, capabilities, and backend-specific documentation.                                                     |
-| `estimation/`           | @engineering-team     | stable    | Estimation validation, synthetic fixtures, identifiability probes, and offline estimator readiness notes.                           |
-| `evidence/`             | @quality-team         | stable    | Review evidence for quality-control gates: generated stills, contact sheets, and their provenance notes.                             |
-| `examples/`             | @engineering-team     | stable    | Runnable example scripts (mock-engine sim, kinematics estimation, synthetic motion matching) and their index.                       |
-| `golf-model/`           | @physics-team         | draft     | Golf-model investigation notes and motion-matching diagnostics.                                                                     |
-| `governance/`           | @maintainers          | stable    | Repository governance policies, documentation rules, and maintenance process.                                                       |
-| `help/`                 | @support-team         | stable    | User support material and task-oriented help pages.                                                                                 |
-| `historical/`           | @maintainers          | archived  | Historical records preserved for context but not current guidance.                                                                  |
-| `installation/`         | @developer-experience | stable    | Installation instructions and environment setup guidance.                                                                           |
-| `issues/`               | @maintainers          | archived  | Issue-derived notes and local tracking artifacts retained under docs.                                                               |
-| `legal/`                | @maintainers          | stable    | License, compliance, and legal reference material.                                                                                  |
-| `model_explorer/`       | @ui-team              | draft     | Model Explorer attachment manifest documentation and related UI workflow notes.                                                     |
-| `motion_capture/`       | @research-team        | draft     | Motion capture intake notes and source-format reference material.                                                                   |
-| `motion_matching/`      | @research-team        | stable    | Motion-matching system documentation including surrogate training and cross-option leaderboards.                                    |
-| `motion_pipeline/`      | @research-team        | stable    | User-facing motion pipeline workflow guide, format matrix, troubleshooting, and backend compatibility tables.                       |
-| `motion_training/`      | @research-team        | draft     | Motion training research notes and prototype workflow documentation.                                                                |
-| `operations/`           | @platform-team        | stable    | Operational runbooks, observability notes, and production maintenance guidance.                                                     |
-| `physics/`              | @physics-team         | stable    | Physics assumptions, validation sources, and biomechanical modeling references.                                                     |
-| `plans/`                | @product-team         | draft     | Roadmaps, implementation plans, and active planning documents.                                                                      |
-| `project/`              | @product-team         | draft     | Project charter, deferred-validation visibility, and pending Board resource decisions.                                              |
-| `portfolio/`            | @developer-experience | stable    | Reviewer-facing demonstrations and concise project showcase material.                                                               |
-| `proposals/`            | @product-team         | draft     | Proposed changes and design alternatives pending acceptance or archival.                                                            |
-| `references/`           | @research-team        | stable    | External references, source maps, and supporting research material.                                                                 |
-| `research/`             | @research-team        | draft     | Long-form research articles (Quarto/LaTeX/PDF) produced from repository analyses, with verified bibliographies.                     |
-| `review_archive/`       | @quality-team         | archived  | Older review records retained in place; see the consolidation decisions below.                                                      |
-| `reviews/`              | @quality-team         | stable    | Current review records, remediation notes, and quality findings.                                                                    |
-| `screenshots/`          | @ui-team              | draft     | Governed companion screenshot assets: authoritative registry, capture metadata, and qualified representative visuals.               |
-| `sg_optimizer/`         | @physics-team         | draft     | Strokes Gained Optimizer spec, data sources, and documentation.                                                                     |
-| `shared_tools/`         | @platform-team        | stable    | UpstreamDrift <-> Tools seam: divergence inventory, per-package rulings, drift-gate docs (UD #9406).                                |
-| `sidekick/`             | @platform-team        | stable    | Sidekick shared-utilities docs, launcher sidebar, chat/provider integration, tools library, and integration guides.                 |
-| `simulation_backends/`  | @physics-team         | stable    | Backend-agnostic golf-model simulation layer (ODE / MuJoCo CPU / MuJoCo Warp GPU): user guide, launcher tile, and cross-validation. |
-| `spec/`                 | @maintainers          | archived  | Verbatim SPEC.md Section 12 change-log archive kept outside the live spec cap (#9415).                                              |
-| `specs/`                | @architecture-team    | stable    | Specifications that expand or support the root `SPEC.md` contract.                                                                  |
-| `sphinx/`               | @docs-team            | stable    | Sphinx source and generated artifacts for the rendered documentation site.                                                          |
-| `status/`               | @maintainers          | draft     | Repository status snapshots and rolling state-of-the-fleet notes.                                                                   |
-| `status_quo_analysis/`  | @product-team         | archived  | Status quo analysis snapshots preserved for planning history.                                                                       |
-| `technical/`            | @engineering-team     | stable    | Technical reference pages for implementation details and subsystem behavior.                                                        |
-| `technical_debt/`       | @quality-team         | draft     | Technical debt inventories, cleanup plans, and remediation tracking.                                                                |
-| `templates/`            | @maintainers          | stable    | Standard document templates and reporting scaffolding across the repository.                                                        |
-| `testing/`              | @quality-team         | stable    | Testing strategy, validation guidance, and quality assurance references.                                                            |
-| `troubleshooting/`      | @support-team         | stable    | Troubleshooting guides for installation, runtime, and development issues.                                                           |
-| `tutorials/`            | @developer-experience | stable    | Step-by-step learning paths and task walkthroughs for users.                                                                        |
-| `ui/`                   | @ui-team              | archived  | Obsolete UI feature parity matrix snapshot; superseded by docs/development/feature_parity_matrix.md.                                |
-| `user_guide/`           | @docs-team            | stable    | User-facing guides for common workflows and product capabilities.                                                                   |
-| `ux/`                   | @ui-team              | draft     | UX infrastructure for epic #5968: field metadata registry, copy style, walkthrough specs, and contributor guidance.                 |
-| `validation/`           | @quality-team         | stable    | Cross-engine validation artifacts, differential reports, and machine-readable evidence snapshots.                                   |
-| `workflows/`            | @platform-team        | stable    | Automation workflow documentation and CI/CD process references.                                                                     |
+| Directory                | Owner                 | Stability | Description                                                                                                                         |
+| ------------------------ | --------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `adapters/`              | @physics-team         | stable    | Adapter authoring guidance for engine contracts, canonical state remaps, capabilities, and conformance gates.                       |
+| `adr/`                   | @architecture-team    | stable    | Architecture decision records and templates for durable design decisions.                                                           |
+| `ai_implementation/`     | @automation-team      | draft     | AI-assisted implementation notes and operational agent guidance.                                                                    |
+| `api/`                   | @api-team             | stable    | REST API architecture, endpoint references, and integration guidance.                                                               |
+| `architecture/`          | @architecture-team    | stable    | System architecture diagrams, dependency boundaries, and design overviews.                                                          |
+| `assessments/`           | @quality-team         | archived  | Generated repository health assessments retained for historical comparison.                                                         |
+| `audit_reports/`         | @quality-team         | archived  | Audit outputs and review evidence from repository-wide inspections.                                                                 |
+| `audits/`                | @quality-team         | stable    | Dated audit records, including the current adversarial and hardening reviews.                                                       |
+| `bunkershot3d/`          | @physics-team         | draft     | Granular bunker-shot backend comparison notes (Project Chrono, LIGGGHTS, MuJoCo MPM).                                               |
+| `ci/`                    | @quality-team         | stable    | CI runbooks, optional-stack notes, and workflow-adjacent operator guides for scheduled jobs.                                        |
+| `ci-failures/`           | @quality-team         | stable    | CI failure reports and evidence for tracked regressions, blockers, and qualification-gate outcomes.                                 |
+| `code-quality/`          | @quality-team         | stable    | Coding standards, quality gates, and maintainability guidance.                                                                      |
+| `codemap/`               | @docs-team            | stable    | Code-map indexer (chat + MCP) integration notes, agent setup, and MCP wiring guidance.                                              |
+| `competitive_analysis/`  | @product-team         | draft     | Market and ecosystem comparisons used for planning context.                                                                         |
+| `config/`                | @platform-team        | draft     | Configuration and settings documentation (e.g. the pydantic-settings migration guide).                                              |
+| `conformance/`           | @physics-team         | stable    | Cross-engine conformance notes, divergence ledgers, and canonical-core parity records.                                              |
+| `conventions/`           | @architecture-team    | stable    | Cross-subsystem data contracts and naming conventions, including canonical pose/state interchange.                                  |
+| `critiques/`             | @quality-team         | stable    | Scheduled Fleet Critic reviews: dated weakness catalogs and summaries of recent changes.                                            |
+| `deployment/`            | @platform-team        | stable    | Deployment procedures, packaging notes, and release environment guidance.                                                           |
+| `design/`                | @architecture-team    | draft     | Feature design sketches and deeper design rationale before ADR promotion.                                                           |
+| `agent_context/`         | @engineering-team     | stable    | Verified module graphs, integration contracts, source evidence and agent navigation.                                                |
+| `agents/`                | @engineering-team     | stable    | Shared infrastructure discovery references for agent and contributor workflows.                                                     |
+| `development/`           | @engineering-team     | stable    | Developer workflow notes, implementation reports, and local contribution guidance.                                                  |
+| `engineering/`           | @engineering-team     | stable    | Engineering practices and cross-cutting technical standards.                                                                        |
+| `engines/`               | @physics-team         | stable    | Physics engine support tiers, capabilities, and backend-specific documentation.                                                     |
+| `estimation/`            | @engineering-team     | stable    | Estimation validation, synthetic fixtures, identifiability probes, and offline estimator readiness notes.                           |
+| `evidence/`              | @quality-team         | stable    | Review evidence for quality-control gates: generated stills, contact sheets, and their provenance notes.                            |
+| `examples/`              | @engineering-team     | stable    | Runnable example scripts (mock-engine sim, kinematics estimation, synthetic motion matching) and their index.                       |
+| `golf-model/`            | @physics-team         | draft     | Golf-model investigation notes and motion-matching diagnostics.                                                                     |
+| `governance/`            | @maintainers          | stable    | Repository governance policies, documentation rules, and maintenance process.                                                       |
+| `help/`                  | @support-team         | stable    | User support material and task-oriented help pages.                                                                                 |
+| `historical/`            | @maintainers          | archived  | Historical records preserved for context but not current guidance.                                                                  |
+| `installation/`          | @developer-experience | stable    | Installation instructions and environment setup guidance.                                                                           |
+| `issues/`                | @maintainers          | archived  | Issue-derived notes and local tracking artifacts retained under docs.                                                               |
+| `legal/`                 | @maintainers          | stable    | License, compliance, and legal reference material.                                                                                  |
+| `model_explorer/`        | @ui-team              | draft     | Model Explorer attachment manifest documentation and related UI workflow notes.                                                     |
+| `motion_capture/`        | @research-team        | draft     | Motion capture intake notes and source-format reference material.                                                                   |
+| `motion_matching/`       | @research-team        | stable    | Motion-matching system documentation including surrogate training and cross-option leaderboards.                                    |
+| `motion_pipeline/`       | @research-team        | stable    | User-facing motion pipeline workflow guide, format matrix, troubleshooting, and backend compatibility tables.                       |
+| `motion_training/`       | @research-team        | draft     | Motion training research notes and prototype workflow documentation.                                                                |
+| `operations/`            | @platform-team        | stable    | Operational runbooks, observability notes, and production maintenance guidance.                                                     |
+| `physics/`               | @physics-team         | stable    | Physics assumptions, validation sources, and biomechanical modeling references.                                                     |
+| `plans/`                 | @product-team         | draft     | Roadmaps, implementation plans, and active planning documents.                                                                      |
+| `prediction_validation/` | @physics-team         | draft     | Measured Prediction Loop user guide and study protocols; software-only, no physical validation (#17175).                            |
+| `project/`               | @product-team         | draft     | Project charter, deferred-validation visibility, and pending Board resource decisions.                                              |
+| `portfolio/`             | @developer-experience | stable    | Reviewer-facing demonstrations and concise project showcase material.                                                               |
+| `proposals/`             | @product-team         | draft     | Proposed changes and design alternatives pending acceptance or archival.                                                            |
+| `references/`            | @research-team        | stable    | External references, source maps, and supporting research material.                                                                 |
+| `research/`              | @research-team        | draft     | Long-form research articles (Quarto/LaTeX/PDF) produced from repository analyses, with verified bibliographies.                     |
+| `review_archive/`        | @quality-team         | archived  | Older review records retained in place; see the consolidation decisions below.                                                      |
+| `reviews/`               | @quality-team         | stable    | Current review records, remediation notes, and quality findings.                                                                    |
+| `screenshots/`           | @ui-team              | draft     | Governed companion screenshot assets: authoritative registry, capture metadata, and qualified representative visuals.               |
+| `sg_optimizer/`          | @physics-team         | draft     | Strokes Gained Optimizer spec, data sources, and documentation.                                                                     |
+| `shared_tools/`          | @platform-team        | stable    | UpstreamDrift <-> Tools seam: divergence inventory, per-package rulings, drift-gate docs (UD #9406).                                |
+| `sidekick/`              | @platform-team        | stable    | Sidekick shared-utilities docs, launcher sidebar, chat/provider integration, tools library, and integration guides.                 |
+| `simulation_backends/`   | @physics-team         | stable    | Backend-agnostic golf-model simulation layer (ODE / MuJoCo CPU / MuJoCo Warp GPU): user guide, launcher tile, and cross-validation. |
+| `spec/`                  | @maintainers          | archived  | Verbatim SPEC.md Section 12 change-log archive kept outside the live spec cap (#9415).                                              |
+| `specs/`                 | @architecture-team    | stable    | Specifications that expand or support the root `SPEC.md` contract.                                                                  |
+| `sphinx/`                | @docs-team            | stable    | Sphinx source and generated artifacts for the rendered documentation site.                                                          |
+| `status/`                | @maintainers          | draft     | Repository status snapshots and rolling state-of-the-fleet notes.                                                                   |
+| `status_quo_analysis/`   | @product-team         | archived  | Status quo analysis snapshots preserved for planning history.                                                                       |
+| `technical/`             | @engineering-team     | stable    | Technical reference pages for implementation details and subsystem behavior.                                                        |
+| `technical_debt/`        | @quality-team         | draft     | Technical debt inventories, cleanup plans, and remediation tracking.                                                                |
+| `templates/`             | @maintainers          | stable    | Standard document templates and reporting scaffolding across the repository.                                                        |
+| `testing/`               | @quality-team         | stable    | Testing strategy, validation guidance, and quality assurance references.                                                            |
+| `troubleshooting/`       | @support-team         | stable    | Troubleshooting guides for installation, runtime, and development issues.                                                           |
+| `tutorials/`             | @developer-experience | stable    | Step-by-step learning paths and task walkthroughs for users.                                                                        |
+| `ui/`                    | @ui-team              | archived  | Obsolete UI feature parity matrix snapshot; superseded by docs/development/feature_parity_matrix.md.                                |
+| `user_guide/`            | @docs-team            | stable    | User-facing guides for common workflows and product capabilities.                                                                   |
+| `ux/`                    | @ui-team              | draft     | UX infrastructure for epic #5968: field metadata registry, copy style, walkthrough specs, and contributor guidance.                 |
+| `validation/`            | @quality-team         | stable    | Cross-engine validation artifacts, differential reports, and machine-readable evidence snapshots.                                   |
+| `workflows/`             | @platform-team        | stable    | Automation workflow documentation and CI/CD process references.                                                                     |
 
 ## Consolidation Decisions
 

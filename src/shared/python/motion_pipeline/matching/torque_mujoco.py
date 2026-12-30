@@ -11,6 +11,7 @@ import math
 import time
 from dataclasses import dataclass
 from html import escape
+from typing import Literal
 
 import numpy as np
 
@@ -240,8 +241,8 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
                     data.qpos[:] = q_row  # type: ignore[attr-defined]
                     data.qvel[:] = v_row  # type: ignore[attr-defined]
                     data.qacc[:] = a_row  # type: ignore[attr-defined]
-                    mujoco.mj_inverse(model, data)  # type: ignore
-                    return np.asarray(data.qfrc_inverse.copy(), dtype=np.float64)  # type: ignore
+                    mujoco.mj_inverse(model, data)  # type: ignore[arg-type]
+                    return np.asarray(data.qfrc_inverse.copy(), dtype=np.float64)  # type: ignore[attr-defined]
             except Exception as exc:  # noqa: BLE001
                 logger.debug("MuJoCo per-frame inverse step failed: %s", exc)
 
@@ -313,25 +314,30 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
             raise ValueError("reference must have at least one frame")
 
     @staticmethod
-    def _feedback_torque(
+    def _frame_accelerations(
         model: object,
-        scratch: object,
         q: np.ndarray,
         qdot: np.ndarray,
-        accel: np.ndarray,
+        tau: np.ndarray,
     ) -> np.ndarray:
-        """Return ``M(q) @ accel`` as the difference of two inverse-dynamics calls."""
+        """Recover the accelerations produced by the actual frame torques.
+
+        Interpolating torques across poses mixes different inertia matrices
+        and bias forces. On long articulated chains even small differences
+        can excite a low-inertia axis. Interpolate in acceleration space
+        instead, retaining any errors in the supplied torques.
+        """
         import mujoco
 
-        torques = []
-        for qacc in (accel, np.zeros_like(accel)):
-            scratch.qpos[:] = q  # type: ignore[attr-defined]
-            scratch.qvel[:] = qdot  # type: ignore[attr-defined]
-            scratch.qacc[:] = qacc  # type: ignore[attr-defined]
-            mujoco.mj_inverse(model, scratch)  # type: ignore[arg-type]
-            inverse = scratch.qfrc_inverse  # type: ignore[attr-defined]
-            torques.append(np.array(inverse, dtype=np.float64))
-        return torques[0] - torques[1]
+        data = mujoco.MjData(model)  # type: ignore[arg-type]
+        accelerations = np.empty_like(q, dtype=np.float64)
+        for i, torque in enumerate(tau):
+            data.qpos[:] = q[i]
+            data.qvel[:] = qdot[i]
+            data.qfrc_applied[:] = torque
+            mujoco.mj_forward(model, data)  # type: ignore[arg-type]
+            accelerations[i] = data.qacc
+        return accelerations
 
     @staticmethod
     def _simulate_trajectory(
@@ -362,15 +368,18 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
 
         sim_data = mujoco.MjData(model)  # type: ignore[arg-type]
         scratch = mujoco.MjData(model)  # type: ignore[arg-type]
+        accelerations = MuJoCoTorqueMatchingSolver._frame_accelerations(
+            model, q_all, qdot_all, tau_all
+        )
         max_feedback = 0.0
         opt = model.opt  # type: ignore[attr-defined]
         prev_timestep, prev_integrator = float(opt.timestep), int(opt.integrator)
-        rk4_enum = getattr(getattr(mujoco, "mjtIntegrator", None), "mjINT_RK4", None)
         q_sim = np.zeros((n_frames, n_dof), dtype=np.float64)
         qdot_sim = np.zeros((n_frames, n_dof), dtype=np.float64)
         try:
-            if rk4_enum is not None:
-                opt.integrator = rk4_enum
+            # The applied torque is valid at the current pose only. Semi-implicit
+            # Euler evaluates it there, whereas RK4 holds it across trial poses.
+            opt.integrator = mujoco.mjtIntegrator.mjINT_EULER
             sim_data.qpos[:] = q_all[0]
             sim_data.qvel[:] = qdot_all[0]
             mujoco.mj_forward(model, sim_data)  # type: ignore[arg-type]
@@ -385,18 +394,21 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
                     beta = step_idx / n_substeps
                     q_ref = (1.0 - beta) * q_all[i] + beta * q_all[i + 1]
                     v_ref = (1.0 - beta) * qdot_all[i] + beta * qdot_all[i + 1]
-                    feedback = MuJoCoTorqueMatchingSolver._feedback_torque(
-                        model,
-                        scratch,
-                        sim_data.qpos,
-                        sim_data.qvel,
-                        TRACKING_BANDWIDTH_RAD_S**2 * (q_ref - sim_data.qpos)
-                        + 2.0 * TRACKING_BANDWIDTH_RAD_S * (v_ref - sim_data.qvel),
+                    # Computed-torque control at the simulated pose. Count
+                    # the full correction to interpolated torque as feedback.
+                    scratch.qpos[:] = sim_data.qpos
+                    scratch.qvel[:] = sim_data.qvel
+                    scratch.qacc[:] = (
+                        (1.0 - alpha) * accelerations[i]
+                        + alpha * accelerations[i + 1]
+                        + TRACKING_BANDWIDTH_RAD_S**2 * (q_ref - sim_data.qpos)
+                        + 2.0 * TRACKING_BANDWIDTH_RAD_S * (v_ref - sim_data.qvel)
                     )
+                    mujoco.mj_inverse(model, scratch)  # type: ignore[arg-type]
+                    nominal = (1.0 - alpha) * tau_all[i] + alpha * tau_all[i + 1]
+                    feedback = scratch.qfrc_inverse - nominal
                     max_feedback = max(max_feedback, float(np.max(np.abs(feedback))))
-                    sim_data.qfrc_applied[:] = (
-                        (1.0 - alpha) * tau_all[i] + alpha * tau_all[i + 1] + feedback
-                    )
+                    sim_data.qfrc_applied[:] = scratch.qfrc_inverse
                     time_before = float(sim_data.time)
                     mujoco.mj_step(model, sim_data)  # type: ignore[arg-type]
                     # MuJoCo answers a bad state by resetting to the rest pose
@@ -490,23 +502,27 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
         simulation_error: str | None,
         has_torque_signal: bool,
         rmse: float,
-    ) -> tuple[bool, str]:
+    ) -> tuple[Literal["ok", "failed", "tracking_limit"], str]:
         if model_error is not None:
-            return False, model_error
+            return "failed", model_error
         if simulation_error is not None:
-            return False, simulation_error
+            return "failed", simulation_error
         if not mujoco_available:
-            return False, "MuJoCo unavailable; torques are zero (no real solve)"
+            return "failed", "MuJoCo unavailable; torques are zero (no real solve)"
         if not has_torque_signal:
             return (
-                False,
+                "failed",
                 "MuJoCo present but generated rig model produced zero torques (no real inverse-dynamics signal)",
             )
+        if not math.isfinite(rmse):
+            return "failed", "MuJoCo forward rollout produced non-finite tracking RMSE"
         if rmse <= self._max_rmse:
-            return True, "MuJoCo torque tracking solve OK"
+            return "ok", "MuJoCo torque tracking solve OK"
         return (
-            False,
-            f"MuJoCo forward rollout tracking RMSE {rmse:.4g} rad exceeds max_rmse {self._max_rmse:.4g} rad",
+            "tracking_limit",
+            f"MuJoCo forward rollout tracking RMSE {rmse:.4g} rad exceeds "
+            f"max_rmse {self._max_rmse:.4g} rad. Check for marker jumps or "
+            "incorrect sample timing and retry with a corrected capture.",
         )
 
     def match(
@@ -630,7 +646,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
         max_tau = float(np.max(np.abs(tau_all))) if tau_all.size else 0.0
         solve_time = time.perf_counter() - t_start
 
-        success, message = self._resolve_status(
+        status, message = self._resolve_status(
             mujoco_available,
             model_error,
             simulation_error,
@@ -640,7 +656,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
 
         result = MotionMatchingResult(
             request_id=request_id,
-            success=success,
+            success=status == "ok",
             tracked_trajectory=tracked_trajectory,
             torque_trajectory=torque_traj,
             residual_report=residual_report,
@@ -649,6 +665,7 @@ class MuJoCoTorqueMatchingSolver(BaseMotionMatchingSolver):
             message=message,
             metadata={
                 "backend": self.backend_type.value,
+                "status": status,
                 "mujoco_available": mujoco_available,
                 "n_frames": n_frames,
                 "n_dof": n_dof,

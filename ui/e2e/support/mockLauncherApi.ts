@@ -9,6 +9,10 @@ const MINIMAL_MANIFEST = {
   tiles: [
     {
       id: "chat_assistant",
+      order: 1,
+      capabilities: ["chat"],
+      path: "fixture",
+      default_launch: "tab",
       name: "Sidekick",
       description: "Chat assistant",
       category: "tool",
@@ -27,6 +31,17 @@ const MINIMAL_MANIFEST = {
 export async function installLauncherApiMocks(page: Page): Promise<void> {
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/api/simulation/actuators")) {
+      await route.fulfill({
+        json: {
+          n_actuators: 0,
+          actuators: [],
+          available_control_types: ["constant"],
+          engine_name: "none",
+        },
+      });
+      return;
+    }
     if (url.pathname.endsWith("/api/launcher/manifest")) {
       await route.fulfill({
         status: 200,
@@ -41,6 +56,14 @@ export async function installLauncherApiMocks(page: Page): Promise<void> {
         contentType: "image/svg+xml",
         body: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'/>",
       });
+      return;
+    }
+    if (
+      ["/api/tools/motion-capture/sources", "/api/tools/motion-capture/recordings"].includes(
+        url.pathname,
+      )
+    ) {
+      await route.fulfill({ json: [] });
       return;
     }
     if (url.pathname.includes("/api/web/settings")) {

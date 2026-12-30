@@ -21,15 +21,21 @@ from src.shared.python.motion_datasets.canonical import (
     SwingEventsV1,
 )
 from src.shared.python.motion_datasets.golfpose_contract import (
+    CLUB_KEYPOINTS_5,
     GOLFPOSE_KEYPOINTS,
     GolfPoseContractError,
+    GolfPoseFrameError,
     GolfPoseFrameV1,
     GolfPoseKeypointError,
     GolfPoseSequenceV1,
 )
 from src.shared.python.motion_datasets.golfpose_fit import (
+    DEFAULT_GOLFPOSE_CLUB_HAND_SITE_MAP,
+    FrameWeightOptions,
     GolfPoseFitResult,
+    compute_frame_confidence_weights,
     fit_golfpose_sequence,
+    validate_golfpose_site_map,
 )
 from src.shared.python.motion_datasets.retarget import default_trunk_coupling
 
@@ -94,7 +100,10 @@ FIXTURE_MJCF = f"""
           <site name="right_shoulder" pos="0 -0.18 0.25"/>
           <site name="nose" pos="0.05 0 0.45"/>
           <site name="club_grip" pos="0.30 0 -0.10"/>
+          <site name="club_shaft" pos="0.42 0 -0.27"/>
           <site name="club_head" pos="0.55 0 -0.45"/>
+          <site name="left_hand" pos="0.28 0.02 -0.08"/>
+          <site name="right_hand" pos="0.32 -0.02 -0.12"/>
           <body name="l_arm" pos="0 0.18 0.25">
             <joint name="l_shoulder_flex" axis="0 1 0"/>
             <geom type="capsule" fromto="0 0 0 0 0 -0.5" size="0.03"/>
@@ -151,7 +160,10 @@ def _site_positions(model: mujoco.MjModel, qpos: np.ndarray) -> dict[str, np.nda
 
 
 def _sequence(
-    model: mujoco.MjModel, *, low_confidence: tuple[str, ...] = ()
+    model: mujoco.MjModel,
+    *,
+    low_confidence: tuple[str, ...] = (),
+    frame_occlusions: tuple[tuple[int, str], ...] = (),
 ) -> GolfPoseSequenceV1:
     positions = _site_positions(model, _true_qpos(model))
     nose = positions["nose"]
@@ -171,6 +183,8 @@ def _sequence(
     confidence = np.full((FRAMES, len(GOLFPOSE_KEYPOINTS)), 0.95)
     for name in low_confidence:
         confidence[:, GOLFPOSE_KEYPOINTS.index(name)] = 0.0
+    for frame_index, name in frame_occlusions:
+        confidence[frame_index, GOLFPOSE_KEYPOINTS.index(name)] = 0.05
     frames = tuple(
         GolfPoseFrameV1(
             frame_index=i,
@@ -241,6 +255,210 @@ def test_invalid_confidence_threshold_fails_closed(model) -> None:
     ):
         fit_golfpose_sequence(
             model, _sequence(model), SITE_MAP, min_mean_confidence=1.5
+        )
+
+
+def test_local_occlusion_downweights_frame_without_dropping_keypoint() -> None:
+    confidence = np.full((6, len(GOLFPOSE_KEYPOINTS)), 0.95, dtype=np.float64)
+    club_shaft_idx = GOLFPOSE_KEYPOINTS.index("club_shaft")
+    confidence[2, club_shaft_idx] = 0.05
+    weights = compute_frame_confidence_weights(
+        confidence, min_frame_confidence=0.25, confidence_power=2.0
+    )
+    assert weights.shape == (6, len(GOLFPOSE_KEYPOINTS))
+    assert weights[2, club_shaft_idx] == 0.0
+    assert np.isclose(weights[0, club_shaft_idx], 0.95**2)
+
+
+def test_all_zero_frame_fails_closed_with_frame_error() -> None:
+    confidence = np.full((4, len(GOLFPOSE_KEYPOINTS)), 0.8, dtype=np.float64)
+    confidence[1, :] = 0.0
+    with pytest.raises(GolfPoseFrameError):
+        compute_frame_confidence_weights(confidence, min_frame_confidence=0.25)
+
+
+def test_rejects_bool_threshold_and_nan_confidence() -> None:
+    confidence = np.full((4, len(GOLFPOSE_KEYPOINTS)), 0.8, dtype=np.float64)
+    with pytest.raises(GolfPoseContractError):
+        compute_frame_confidence_weights(confidence, min_frame_confidence=True)  # type: ignore[arg-type]
+    with pytest.raises(GolfPoseContractError):
+        compute_frame_confidence_weights(confidence, confidence_power=False)  # type: ignore[arg-type]
+    confidence[0, 0] = np.nan
+    with pytest.raises(GolfPoseContractError):
+        compute_frame_confidence_weights(confidence)
+
+
+def test_rejects_out_of_range_confidence_and_frame_count_mismatch() -> None:
+    confidence = np.full((4, len(GOLFPOSE_KEYPOINTS)), 1.2, dtype=np.float64)
+    with pytest.raises(GolfPoseContractError):
+        compute_frame_confidence_weights(confidence)
+    bad_conf = np.ones((3, len(GOLFPOSE_KEYPOINTS)), dtype=np.float64)
+    with pytest.raises(GolfPoseFrameError):
+        compute_frame_confidence_weights(bad_conf, expected_frames=4)
+
+
+def test_rejects_inf_and_bool_array_confidence() -> None:
+    confidence = np.full((4, len(GOLFPOSE_KEYPOINTS)), 0.8, dtype=np.float64)
+    confidence[0, 0] = np.inf
+    with pytest.raises(GolfPoseContractError):
+        compute_frame_confidence_weights(confidence)
+    with pytest.raises(GolfPoseContractError):
+        compute_frame_confidence_weights(np.ones((2, 3), dtype=bool))
+
+
+@pytest.mark.parametrize(
+    "confidence",
+    [
+        [[True, 0.5], [0.9, 0.8]],
+        ((0.9, 0.5), (0.9, False)),
+        [[np.True_, 0.5], [0.9, 0.8]],
+        [np.array([True, True]), np.array([0.9, 0.8])],
+        [["0.9", 0.5], [0.9, 0.8]],
+        np.array([[True, 0.5], [0.9, 0.8]], dtype=object),
+    ],
+    ids=["list", "tuple", "np-bool", "mixed-rows", "string", "object-array"],
+)
+def test_rejects_bool_or_string_element_in_mixed_confidence(confidence) -> None:
+    """``np.asarray`` promotes a mixed-in bool to 1.0, hiding it from the dtype."""
+    with pytest.raises(GolfPoseContractError, match="confidence"):
+        compute_frame_confidence_weights(confidence)
+
+
+def test_numeric_list_confidence_is_still_accepted() -> None:
+    weights = compute_frame_confidence_weights([[1, 0.5], [0.9, 0.8]])
+    np.testing.assert_array_equal(weights, [[1.0, 0.5], [0.9, 0.8]])
+
+
+def test_ragged_confidence_raises_contract_error() -> None:
+    with pytest.raises(GolfPoseContractError, match="confidence"):
+        compute_frame_confidence_weights([[0.9, 0.5], [0.9]])
+
+
+def test_cyclic_site_map_raises_contract_error_not_recursion() -> None:
+    cyclic: dict = {"club_shaft": "site_shaft"}
+    cyclic["self"] = cyclic
+    with pytest.raises(GolfPoseContractError):
+        validate_golfpose_site_map(object(), cyclic, required_keypoints=("club_shaft",))
+
+
+def test_missing_club_site_raises_keypoint_error() -> None:
+    partial_map = {
+        k: v
+        for k, v in DEFAULT_GOLFPOSE_CLUB_HAND_SITE_MAP.items()
+        if k != "club_shaft"
+    }
+    with pytest.raises(GolfPoseKeypointError):
+        validate_golfpose_site_map(
+            object(), partial_map, required_keypoints=CLUB_KEYPOINTS_5
+        )
+
+
+def test_default_club_hand_site_map_covers_club_keypoints(model) -> None:
+    assert tuple(DEFAULT_GOLFPOSE_CLUB_HAND_SITE_MAP) == CLUB_KEYPOINTS_5
+    validate_golfpose_site_map(model, DEFAULT_GOLFPOSE_CLUB_HAND_SITE_MAP)
+
+
+def test_missing_model_site_raises_keypoint_error(model) -> None:
+    bad = dict(DEFAULT_GOLFPOSE_CLUB_HAND_SITE_MAP, club_shaft="no_such_site")
+    with pytest.raises(GolfPoseKeypointError, match="no_such_site"):
+        validate_golfpose_site_map(model, bad, required_keypoints=CLUB_KEYPOINTS_5)
+
+
+@pytest.mark.parametrize("site", ["no_such_site", "left_ankle"])
+def test_validator_rejects_unknown_keypoint(model, site) -> None:
+    bad = {**DEFAULT_GOLFPOSE_CLUB_HAND_SITE_MAP, "left_toe": site}
+    with pytest.raises(GolfPoseKeypointError, match="left_toe"):
+        validate_golfpose_site_map(model, bad)
+
+
+def test_validator_rejects_duplicate_site(model) -> None:
+    bad = {**DEFAULT_GOLFPOSE_CLUB_HAND_SITE_MAP, "club_shaft": "club_head"}
+    with pytest.raises(GolfPoseKeypointError, match="club_head"):
+        validate_golfpose_site_map(model, bad)
+
+
+def test_fit_runs_site_map_validator(model) -> None:
+    """The fit path shares the validator, so both reject the same maps."""
+    bad = {**SITE_MAP, "club_head": "no_such_site"}
+    with pytest.raises(GolfPoseKeypointError, match="no_such_site"):
+        fit_golfpose_sequence(model, _sequence(model), bad)
+    with pytest.raises(GolfPoseKeypointError, match="strings"):
+        fit_golfpose_sequence(model, _sequence(model), {**SITE_MAP, 7: "left_hand"})
+
+
+def test_fit_weights_follow_permuted_site_map_order(model) -> None:
+    """A map in non-GolfPose order keeps each weight on its own keypoint."""
+    seq = _sequence(model, frame_occlusions=((2, "nose"),))
+    permuted = dict(reversed(SITE_MAP.items()))
+    result = fit_golfpose_sequence(model, seq, permuted, min_frame_confidence=0.25)
+    names = result.retarget.keypoint_names
+    assert names == tuple(permuted)
+    zero = np.argwhere(result.retarget.weights == 0.0).tolist()
+    assert zero == [[2, names.index("nose")]]
+
+
+def test_fit_downweights_local_occlusion_without_excluding_keypoint(model) -> None:
+    seq = _sequence(model, frame_occlusions=((2, "club_head"),))
+    result = fit_golfpose_sequence(model, seq, SITE_MAP, min_frame_confidence=0.25)
+    assert result.excluded_keypoints == ()
+    assert "club_head" in result.retarget.keypoint_names
+    col = result.retarget.keypoint_names.index("club_head")
+    assert result.retarget.weights[2, col] == 0.0
+    assert result.retarget.weights[0, col] > 0.0
+
+
+def test_frame_weight_options_validates_contract_edges() -> None:
+    opts = FrameWeightOptions(
+        min_frame_confidence=0.25,
+        confidence_power=2.0,
+        fail_on_empty_frame=True,
+        strict_frame_floor=True,
+    )
+    assert opts.min_frame_confidence == 0.25
+    assert opts.confidence_power == 2.0
+    assert opts.fail_on_empty_frame is True
+    assert opts.strict_frame_floor is True
+
+    for bad_kwargs in (
+        {"min_frame_confidence": True},
+        {"min_frame_confidence": float("nan")},
+        {"min_frame_confidence": float("inf")},
+        {"min_frame_confidence": -0.1},
+        {"min_frame_confidence": 1.1},
+        {"min_frame_confidence": "0.5"},
+        {"confidence_power": False},
+        {"confidence_power": 0.0},
+        {"confidence_power": float("nan")},
+        {"confidence_power": float("inf")},
+        {"fail_on_empty_frame": 1},
+        {"strict_frame_floor": "yes"},
+    ):
+        with pytest.raises(GolfPoseContractError):
+            FrameWeightOptions(**bad_kwargs)  # type: ignore[arg-type]
+
+
+def test_fit_accepts_weight_options_and_rejects_conflict_or_bad_type(model) -> None:
+    seq = _sequence(model, frame_occlusions=((2, "club_head"),))
+    opts = FrameWeightOptions(min_frame_confidence=0.25, confidence_power=2.0)
+    result = fit_golfpose_sequence(model, seq, SITE_MAP, weight_options=opts)
+    col = result.retarget.keypoint_names.index("club_head")
+    assert result.retarget.weights[2, col] == 0.0
+    assert np.isclose(result.retarget.weights[0, col], 0.95**2)
+
+    with pytest.raises(GolfPoseContractError, match="not both"):
+        fit_golfpose_sequence(
+            model,
+            seq,
+            SITE_MAP,
+            min_frame_confidence=0.25,
+            weight_options=opts,
+        )
+    with pytest.raises(GolfPoseContractError, match="weight_options"):
+        fit_golfpose_sequence(
+            model,
+            seq,
+            SITE_MAP,
+            weight_options={"min_frame_confidence": 0.25},  # type: ignore[arg-type]
         )
 
 
