@@ -414,3 +414,19 @@ def test_capture_labels_smoothed_loads(
         == 0
     )
     assert "15-sample" in report.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("edge", ["Top", "Impact"])
+def test_centered_filter_needs_context_at_both_edges(
+    capture: dict, full_swing: dict, edge: str
+) -> None:
+    from src.shared.python.reporting.swing_report.hub import hub_report
+
+    if edge == "Top":
+        capture["events"]["Top"]["elapsed_ms"] = 612
+    else:
+        for key in full_swing.keys() - {"frame"}:
+            full_swing[key] = full_swing[key][:87]
+    manifest = validate_manifest(capture)
+    with pytest.raises(ValueError, match="seven samples"):
+        hub_report(manifest, full_swing, smooth_loads=True)
