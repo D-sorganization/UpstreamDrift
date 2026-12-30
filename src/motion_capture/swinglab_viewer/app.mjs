@@ -185,17 +185,18 @@ function clearDelivery() {
   showDelivery();
 }
 $('delivery').ontoggle = showDelivery;
-$('editReference').onclick = () => { clearDelivery(); $('target').focus(); };
-for (const key of ['target', 'loftInput', 'lead']) $(key).oninput = clearDelivery;
+$('editReference').onclick = () => { clearDelivery(); $('deliveryTarget').focus(); };
+for (const key of ['deliveryTarget', 'loftInput', 'lead']) $(key).oninput = clearDelivery;
 $('calibrate').onclick = () => {
   stop();
   try {
+    if (swing.up !== '+Z') throw new RangeError('Club delivery needs a +Z-up capture.');
     swing.calibration = calibrateDelivery(swing.capture, swing.frame, {
-      target: $('target').value, loft: $('loftInput').valueAsNumber, lead: $('lead').value,
+      target: $('deliveryTarget').value, loft: $('loftInput').valueAsNumber, lead: $('lead').value,
     });
     $('settings').hidden = true;
     $('editReference').hidden = false;
-    $('reference').textContent = 'Frame ' + swing.frame + ' · ' + $('target').value + ' · ' + $('loftInput').value + '° · ' + $('lead').value + ' lead';
+    $('reference').textContent = 'Frame ' + swing.frame + ' · ' + $('deliveryTarget').value + ' · ' + $('loftInput').value + '° · ' + $('lead').value + ' lead';
   } catch (error) {
     swing.calibration = null;
     $('reference').textContent = error.message;
@@ -266,6 +267,78 @@ function placeFloor(tracks) {
   scene.add(floorGrid);
 }
 
+/* frame-start */
+const frameTable = /* frame-table */;
+const axes = ['+X','-X','+Y','-Y','+Z','-Z'];
+const nonCranialRe = /driver|iron|wood|wedge|putter|club|shaft|hosel|grip|ball|femoral|humeral|humerus|metatarsal|radial|fibula/i;
+const cleanMarkerToken = (item) => String(item).split(':').pop().trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+function resolveFrame(tracks, meta, override) {
+  const median = (vals) => {
+    vals.sort((a, b) => a - b);
+    const mid = vals.length >> 1;
+    return vals.length % 2 ? vals[mid] : 0.5 * (vals[mid - 1] + vals[mid]);
+  };
+  const xyz = [0,1,2];
+  const trackCenter = ({frames, valid, positions}) => {
+    for (const limit of [Math.max(1, Math.min(30, Math.floor(frames / 10))), frames]) {
+      const pts = [];
+      for (let i=0; i<limit; i++) if (valid[i]) {
+        const pt = positions.subarray ? positions.subarray(3*i,3*i+3) : positions.slice(3*i,3*i+3);
+        if (pt.every(Number.isFinite)) pts.push(pt);
+      }
+      if (pts.length) return xyz.map(j => median(pts.map(p=>p[j])));
+    }
+  };
+  const mean = pts => xyz.map(j => pts.reduce((sum,p)=>sum+p[j],0)/pts.length);
+  const center = match => mean(tracks.filter(t=>match(cleanMarkerToken(t.item))).map(trackCenter).filter(Boolean));
+  const delta = (a,b) => {
+    const l = center(a), r = center(b);
+    return xyz.map(i => l[i]-r[i]);
+  };
+  function direction(vec,exclude) {
+    const i = xyz.filter(j=>'XYZ'[j]!==exclude).sort((a,b)=>Math.abs(vec[b])-Math.abs(vec[a]))[0];
+    return Math.abs(vec[i])>1e-6 ? (vec[i]>0?'+':'-')+'XYZ'[i] : '';
+  }
+  const isHead = (tok) => (/^(head(top|front|side|l|r)?|[lr][fb]hd|skull|vertex)$/.test(tok) || tok.includes('head')) && !nonCranialRe.test(tok);
+  const isLeftAnkle = (tok) => /^(lank|lhee|ltoe|lfoot|lmt1|lmt5)/.test(tok) || (tok.includes('left') && /(ankle|heel|foot|toe)/.test(tok));
+  const isRightAnkle = (tok) => /^(rank|rhee|rtoe|rfoot|rmt1|rmt5)/.test(tok) || (tok.includes('right') && /(ankle|heel|foot|toe)/.test(tok));
+  const params = Object.fromEntries(Object.entries(meta).map(([k,v])=>[k.toUpperCase(),v]));
+  const hand = params.GOLFER_HANDEDNESS ?? 'right';
+  if (!['left','right'].includes(hand)) throw new RangeError('Invalid golfer_handedness');
+  const segments = [delta(t=>/^(lsho|leftsho|lacr|luprarm)/.test(t), t=>/^(rsho|rightsho|racr|ruprarm)/.test(t)),
+    delta(isLeftAnkle,isRightAnkle)].filter(v=>v.every(Number.isFinite));
+  const screen = key => {
+    const raw = params[key];
+    if (raw == null) return '';
+    if (typeof raw !== 'string' || !/^[+-]?[xyz]$/i.test(raw.trim())) throw new RangeError(key);
+    return raw.trim().toUpperCase().replace(/^[XYZ]$/, '+$&');
+  };
+  if (override != null && (!axes.includes(override.up) || !axes.includes(override.target) ||
+      override.up[1]===override.target[1])) throw new RangeError('Invalid Up/Target pair');
+  const declared = screen('Y_SCREEN'), horizontal = screen('X_SCREEN');
+  const inferred = direction(delta(isHead,t=>isLeftAnkle(t)||isRightAnkle(t)));
+  const up = override?.up || inferred || declared || '+Z';
+  const aim = inferred && direction(mean(segments).map(x=>hand==='left'?-x:x),up[1]);
+  const target = override?.target || aim || ((declared||inferred) && horizontal[1]!==up[1] && horizontal)
+    || (up[1]==='X'?'+Z':'+X');
+  const state = frameTable[declared+":"+up+target];
+  return {...state,up,target,warnings:!declared && inferred && !override?.confirmed ? frameTable[up] : state.warnings};
+}
+function applyFrameRotation(tracks, matrix) {
+  return tracks.map(track => {
+    const sourcePositions = track.sourcePositions ?? track.positions;
+    const positions = new Float32Array(sourcePositions.length);
+    for (let i=0; i<positions.length; i+=3) {
+      for (let j=0; j<3; j++) {
+        const [x,y,z] = matrix[j];
+        positions[i+j] = x*sourcePositions[i]+y*sourcePositions[i+1]+z*sourcePositions[i+2];
+      }
+    }
+    return {...track, sourcePositions, positions};
+  });
+}
+/* frame-end */
+
 function captureTracks(parsed) {
   const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => fillTrack(buildTrack(parsed, item), parsed.sampleRate));
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
@@ -273,8 +346,27 @@ function captureTracks(parsed) {
 }
 
 /** Replace the scene only after the whole capture has been read. */
-function load(parsed, source) {
-  const tracks = captureTracks(parsed);
+function load(parsed, source, override) {
+  // Gaps are filled in source axes, then rotated: hover text keeps source coordinates for estimates too.
+  const raw = captureTracks(parsed);
+  const state = resolveFrame(raw,parsed.meta,override);
+  // The frame table is Three.js +Y up; this scene is +Z up, so (x, y, z) becomes (x, -z, y).
+  const [x, y, z] = state.matrix, matrix = [x, z.map((v) => -v), y];
+  const tracks = applyFrameRotation(raw, matrix);
+  // New axes for the same recording keep its pins and ghost; another recording clears them.
+  const kept = swing?.capture === parsed ? { pins: swing.pins, ghost } : {};
+  for (const key of ['up','target']) {
+    const choices = axes.filter(a => key==='up' || a[1]!==state.up[1]);
+    $(key).replaceChildren(...choices.map(a => new Option(a,a)));
+    $(key).value=state[key];
+    $(key).onchange=()=>{
+      const up=$('up').value, target=$('target').value;
+      load(parsed,source,{up,target:up[1]===target[1] ? (up[1]==='X'?'+Z':'+X') : target});
+    };
+  }
+  $('confirm').onclick=()=>load(parsed,source,{...state,confirmed:true});
+  $('badge').textContent=override?.confirmed ? state.badge : override ? 'Unconfirmed' : 'Auto-Inferred';
+  $('warnings').textContent=state.warnings.join(' ');
   stop();
   removeGhost();
   for (const child of [...scene.children]) scene.remove(child);
@@ -286,10 +378,12 @@ function load(parsed, source) {
   const traces = tracks.map((track) => createTraceView(THREE, track));
   swing = { metrics: captureMetrics(parsed), tracks, traces, skeleton: createSkeleton(tracks), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
   swing.capture = parsed;
-  $('target').value = $('loftInput').value = '';
+  swing.up = state.up; swing.matrix = matrix;
+  $('deliveryTarget').value = $('loftInput').value = '';
   $('lead').value = 'L';
   clearDelivery();
-  swing.pins = parsed.rows.length >= 10 ? eventPins(parsed.rows.length) : null;
+  swing.pins = kept.pins ?? (parsed.rows.length >= 10 ? eventPins(parsed.rows.length) : null);
+  if (kept.ghost) placeGhost(kept.ghost);
   updatePins();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   placeFloor(tracks);
@@ -422,6 +516,14 @@ function removeGhost() {
   $('ghostTime').textContent = '';
 }
 
+/** Show a ghost in the main recording's display axes; both files must share their source axes. */
+function placeGhost({ raw, pins, rate }) {
+  const skeleton = createSkeleton(applyFrameRotation(raw, swing.matrix), true);
+  removeGhost();
+  ghost = { raw, skeleton, pins, rate };
+  scene.add(...skeleton.objects);
+}
+
 async function openGhost(file) {
   if (!file || !swing.pins) return;
   const request = ++ghostGeneration;
@@ -429,12 +531,9 @@ async function openGhost(file) {
     const text = await file.text();
     if (request !== ghostGeneration) return;
     const parsed = parseRW3(text, file.name);
-    const pins = eventPins(parsed.rows.length), tracks = captureTracks(parsed);
-    if (measuredBox(tracks).isEmpty()) throw new Error('No measured positions.');
-    const skeleton = createSkeleton(tracks, true);
-    removeGhost();
-    ghost = { skeleton, pins, rate: parsed.sampleRate };
-    scene.add(...skeleton.objects);
+    const pins = eventPins(parsed.rows.length), raw = captureTracks(parsed);
+    if (measuredBox(raw).isEmpty()) throw new Error('No measured positions.');
+    placeGhost({ raw, pins, rate: parsed.sampleRate });
     $('error').textContent = '';
     focusEvent();
   } catch (error) {

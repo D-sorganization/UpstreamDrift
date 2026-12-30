@@ -1,7 +1,7 @@
 # SwingLab Viewer
 
 An offline WebGL page for recorded swings: one HTML file, no server, no network.
-Build it from the repository root, then open or share only the resulting file:
+With Python and NumPy installed, build it from the repository root, then open or share only the resulting file:
 
 ```bash
 node src/motion_capture/swinglab_viewer/build.mjs SwingLab_Viewer.html
@@ -14,7 +14,7 @@ and CSV export. Both read files with the same parser.
 
 - Open or drop an `.rw3` file with X, Y, Z channels and known units. A failed import
   keeps the previous swing on screen.
-- Drag to orbit and scroll to zoom. The vertical axis is assumed to be +Z.
+- Drag to orbit and scroll to zoom. Head and foot markers set Up automatically, with Y_SCREEN then +Z as fallbacks. Check Up and Target before confirming.
 - Camera presets are placed from the shoulder line over the first tenth of the
   recording. **DTL** looks from the trail side, taken from the club's direction at its
   fastest. **Impact** looks at the lowest club sample. Without both upper-arm sensors
@@ -128,6 +128,8 @@ as on the main skeleton; longer dropouts stay hidden.
 Frame numbers start at zero. Each time uses that recording’s sample rate
 and shows **no clock** if unknown. Alignment changes only the displayed frame.
 Opening another main recording clears the edits and overlay.
+Changing or confirming the **Up** and **Target** axes keeps them, and turns the
+ghost together with the main recording.
 
 ## Calibrating Club Delivery
 
@@ -137,6 +139,9 @@ and a known face loft at that frame. Select the horizontal target axis and
 lead side, enter the reference loft in degrees, then choose **Use current frame**.
 The synthetic demo can illustrate the controls, but has no physical calibration.
 **Edit** clears the reference, as does loading another recording.
+
+The viewer refuses calibration unless the **Up** selector reads +Z, because the
+delivery math reads source coordinates.
 
 The readings follow the scrubber. They describe that frame, without identifying
 impact. Right of target is positive, as in Shot Pattern Analysis. All positions

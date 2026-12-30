@@ -19,6 +19,22 @@ function playwright() {
   try { return createRequire(import.meta.url)('playwright'); } catch { return null; }
 }
 
+/** Ghost-pink pixels and their bounds, read in the task that drew them: WebGL clears its buffer afterwards. */
+const ghostPixels = (page) => page.evaluate(() => {
+  document.getElementById('frame').dispatchEvent(new Event('input'));
+  const source = document.getElementById('scene');
+  const copy = Object.assign(document.createElement('canvas'), { width: source.width, height: source.height }), ctx = copy.getContext('2d');
+  ctx.drawImage(source, 0, 0);
+  const { data } = ctx.getImageData(0, 0, copy.width, copy.height);
+  let count = 0, left = copy.width, right = 0, top = copy.height, bottom = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (!(data[i] > 150 && data[i] - data[i + 1] > 40 && data[i + 2] - data[i + 1] > 20)) continue;
+    const x = (i / 4) % copy.width, y = Math.floor(i / 4 / copy.width);
+    count++; left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+  }
+  return { count, bounds: [left, right, top, bottom] };
+});
+
 test('edit Top on both native clocks, reset and clear the ghost on reload', { skip: !playwright() }, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
@@ -99,17 +115,7 @@ test('the ghost skeleton stays visible through the solid golfer figure', { skip:
     await page.goto(pathToFileURL(html).href);
     await page.getByRole('button', { name: 'Clear' }).click();
     await page.locator('#events summary').click();
-    // Read in the task that drew it: WebGL clears its buffer afterwards.
-    const pink = () => page.evaluate(() => {
-      document.getElementById('frame').dispatchEvent(new Event('input'));
-      const source = document.getElementById('scene');
-      const copy = Object.assign(document.createElement('canvas'), { width: source.width, height: source.height }), ctx = copy.getContext('2d');
-      ctx.drawImage(source, 0, 0);
-      const { data } = ctx.getImageData(0, 0, copy.width, copy.height);
-      let count = 0;
-      for (let i = 0; i < data.length; i += 4) if (data[i] > 150 && data[i] - data[i + 1] > 40 && data[i + 2] - data[i + 1] > 20) count++;
-      return count;
-    });
+    const pink = async () => (await ghostPixels(page)).count;
     assert.equal(await pink(), 0, 'nothing is pink without a ghost');
     // The same recording puts every ghost joint inside the figure.
     await page.locator('#ghostFile').setInputFiles({ name: 'same.rw3', mimeType: 'text/plain', buffer: Buffer.from(generateDemoRW3()) });
@@ -121,5 +127,47 @@ test('the ghost skeleton stays visible through the solid golfer figure', { skip:
     }
     await page.locator('#clearGhost').click();
     assert.equal(await pink(), 0, 'removing the ghost clears it');
+  } finally { await browser.close(); }
+});
+
+test('the ghost follows the display axes, and new axes keep the pins and the ghost (#18018)', { skip: !playwright() }, async () => {
+  const demo = generateDemoRW3();
+  // A cyclic relabelling is a proper rotation: the same swing, recorded Y-up.
+  const turned = demo.replace(/\|([XYZ])(?=[\t\r\n])/g, (_, axis) => `|${{ X: 'Z', Y: 'X', Z: 'Y' }[axis]}`);
+  assert.notEqual(turned, demo);
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } });
+    page.setDefaultTimeout(4000);
+    await page.goto(pathToFileURL(html).href);
+    await page.locator('#events summary').click();
+    const seen = [];
+    for (const [name, text, up] of [['z.rw3', demo, '+Z'], ['y.rw3', turned, '+Y']]) {
+      const file = { name, mimeType: 'text/plain', buffer: Buffer.from(text) };
+      await page.locator('#file').setInputFiles(file);
+      await page.waitForFunction((axis) => document.getElementById('summary').textContent.startsWith('Local file') && document.getElementById('up').value === axis, up);
+      await page.getByRole('button', { name: 'Clear' }).click();
+      await page.locator('#ghostFile').setInputFiles(file);
+      await page.locator('#ghostPin').waitFor();
+      seen.push(await ghostPixels(page));
+    }
+    assert.ok(seen[0].count > 1000);
+    seen[0].bounds.forEach((edge, i) => assert.ok(Math.abs(edge - seen[1].bounds[i]) <= 2, `ghost bounds ${seen[0].bounds} and ${seen[1].bounds}`));
+
+    await page.locator('#primaryPin').fill('120');
+    await page.locator('#ghostPin').fill('60');
+    const kept = async (step) => {
+      assert.equal(await page.locator('#primaryPin').inputValue(), '120', `${step} keeps the main pin`);
+      assert.equal(await page.locator('#ghostPin').isVisible(), true, `${step} keeps the ghost`);
+      assert.equal(await page.locator('#ghostPin').inputValue(), '60', `${step} keeps the ghost pin`);
+      await page.getByRole('button', { name: 'Clear' }).click();
+      assert.ok((await ghostPixels(page)).count > 300, `${step} still draws the ghost`);
+    };
+    await page.locator('#confirm').click();
+    await kept('Confirm');
+    const upright = await ghostPixels(page);
+    await page.locator('#up').selectOption('-Y');
+    await kept('A new up axis');
+    assert.notDeepEqual((await ghostPixels(page)).bounds, upright.bounds, 'the ghost turns with the main recording');
   } finally { await browser.close(); }
 });
