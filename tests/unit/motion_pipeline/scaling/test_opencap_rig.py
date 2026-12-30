@@ -1,0 +1,115 @@
+"""Verify OpenCap inference against marker motion in metres (#18096)."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import pytest
+
+from src.shared.python.motion_pipeline import Marker, MarkerFrame, MarkerTrajectory
+from src.shared.python.motion_pipeline.orchestrator import (
+    AdapterOverride,
+    MotionPipeline,
+    PipelineConfig,
+)
+from src.shared.python.motion_pipeline.scaling import build_default_skeleton
+from src.shared.python.motion_pipeline.sinks.trc_sink import TRCSinkAdapter
+from tests.unit.motion_pipeline.sources.opencap_fixtures import (
+    OPENCAP_AUGMENTED_MARKERS,
+    OPENCAP_DETECTOR_KEYPOINTS,
+    write_trc,
+)
+
+
+pytestmark = pytest.mark.motion_pipeline
+
+
+def _pipeline(fmt: str) -> MotionPipeline:
+    return MotionPipeline(PipelineConfig(adapter=AdapterOverride(format=fmt)))
+
+
+def _swing() -> MarkerTrajectory:
+    """Rotate the right arm about the shoulder and flex the left knee."""
+    frames = []
+    for i in range(13):
+        angle = i / 12
+        points = {
+            "RHJC_study": (0.1, 1.0, 0.0),
+            "LHJC_study": (-0.1, 1.0, 0.0),
+            "C7_study": (0.0, 1.6, 0.0),
+            "r_shoulder_study": (0.2, 1.5, 0.0),
+            "L_shoulder_study": (-0.2, 1.5, 0.0),
+            "RShoulder": (2.0 + i, 3.0, 4.0),
+        }
+        for sign, side in ((1, "l"), (-1, "m")):
+            for joint, length in (("elbow", 0.3), ("wrist", 0.6)):
+                points[f"r_{side}{joint}_study"] = (
+                    0.2 + length * math.sin(angle),
+                    1.5 - length * math.cos(angle),
+                    sign * 0.025,
+                )
+        for sign, prefix in ((1, "m"), (-1, "")):
+            x = -0.1 + sign * 0.03
+            points[f"L_{prefix}knee_study"] = (x, 0.55, 0.0)
+            points[f"L_{prefix}ankle_study"] = (
+                x,
+                0.55 - 0.4 * math.cos(angle),
+                0.4 * math.sin(angle),
+            )
+        frames.append(
+            MarkerFrame(
+                timestamp=i / 60,
+                frame_index=i + 1,
+                markers={
+                    n: Marker(name=n, x=x, y=y, z=z) for n, (x, y, z) in points.items()
+                },
+            )
+        )
+    return MarkerTrajectory(id="swing", frames=frames)
+
+
+@pytest.mark.parametrize("fmt", ["opencap_session", "auto"])
+def test_pipeline_fits_moving_augmented_sites(tmp_path: Path, fmt: str) -> None:
+    pytest.importorskip("mujoco")
+    path = tmp_path / "augmented.trc"
+    TRCSinkAdapter().write(_swing(), path)
+    result = _pipeline(fmt).run(path)
+    assert result.success and result.matched_trajectory is not None
+    assert result.metadata["marker_fit"]["ik_marker_max_error"] < 0.01
+    rig = result.matched_trajectory.skeleton
+    assert rig.metadata["body_model_schema"] == "opencap-laiuhlrich2022"
+    assert rig.metadata["unmodelled_markers"] == ["RShoulder"]
+    assert "r_mwrist_study" in rig.joints and "L_ankle_study" in rig.joints
+
+
+def test_augmented_sites_and_detector_names_stay_distinct(tmp_path: Path) -> None:
+    names = OPENCAP_AUGMENTED_MARKERS + OPENCAP_DETECTOR_KEYPOINTS
+    path = write_trc(tmp_path / "MarkerData" / "trial.trc", names)
+    data = _pipeline("opencap_session")._run_adapter(path).data
+    assert isinstance(data, MarkerTrajectory)
+    assert set(data.frames[0].markers) == set(names)
+    rig = build_default_skeleton(data)
+    assert set(OPENCAP_AUGMENTED_MARKERS) <= rig.joints.keys()
+    assert set(rig.metadata["unmodelled_markers"]) == set(OPENCAP_DETECTOR_KEYPOINTS)
+    parents = {name: j.parent for name, j in rig.joints.items()}
+    for side, hip in (("L", "LHJC_study"), ("r", "RHJC_study")):
+        assert parents[f"{side}_thigh1_study"] == hip
+        knee = parents[f"{side}_sh1_study"]
+        elbow = parents[f"{side}_lwrist_study"]
+        ankle = parents[f"{side}_toe_study"]
+        assert knee and parents[knee] == hip
+        assert ankle and parents[ankle] == knee
+        assert elbow and parents[elbow] == f"{side}_shoulder_study"
+
+
+def test_inference_requires_a_pelvis_and_respects_explicit_schema() -> None:
+    swing = _swing()
+    swing.metadata["marker_set_name"] = "OpenCap-LaiUhlrich2022"
+    assert build_default_skeleton(swing).root_joint == "_pelvis"
+    swing.metadata["source_schema"] = "custom"
+    assert build_default_skeleton(swing).root_joint == "root"
+    del swing.metadata["source_schema"]
+    for frame in swing.frames:
+        frame.markers["RHJC_study"].occluded = True
+    assert build_default_skeleton(swing).root_joint == "root"
