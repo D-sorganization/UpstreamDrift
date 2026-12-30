@@ -27,6 +27,19 @@ from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
 from ._effective_mass_kernel import compute_effective_mass_from_solve
 
 
+def _world_point_kinematics(
+    data: mujoco.MjData, body: int, offset: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return world position, J and J-dot after the position and velocity stages."""
+    model = data.model
+    point = data.xpos[body] + data.xmat[body].reshape(3, 3) @ offset
+    jac = np.empty((3, model.nv))
+    derivative = np.empty_like(jac)
+    mujoco.mj_jac(model, data, jac, None, point, body)
+    mujoco.mj_jacDot(model, data, derivative, None, point, body)
+    return point, jac, derivative
+
+
 def compute_jacobian(
     model: mujoco.MjModel,
     data: mujoco.MjData,

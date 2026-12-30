@@ -12,6 +12,7 @@ joint mapping, Kalman temporal smoothing, and the joint-angle output.
 
 from __future__ import annotations
 
+import math
 import time
 from pathlib import Path
 from typing import Any, ClassVar
@@ -189,6 +190,7 @@ class MediaPipeEstimator(PoseEstimator):
             min_pose_detection_confidence=self.min_detection_confidence,
             min_tracking_confidence=self.min_tracking_confidence,
         )
+        self.close()
         try:
             self.pose_detector = landmarker_cls.create_from_options(options)
         except (RuntimeError, TypeError, ValueError):
@@ -196,16 +198,15 @@ class MediaPipeEstimator(PoseEstimator):
             raise
         self.model_path = path
         self._is_loaded = True
-        self._frame_index = 0
-        self._last_timestamp_ms = -1
         logger.info("MediaPipe PoseLandmarker loaded from %s", path)
 
     def close(self) -> None:
         """Release the landmarker; safe to call twice."""
-        if self.pose_detector is not None:
-            self.pose_detector.close()
-            self.pose_detector = None
+        old, self.pose_detector = self.pose_detector, None
         self._is_loaded = False
+        self._clear_history()
+        if old is not None:
+            old.close()
 
     def _next_timestamp_ms(self, provided: int | None) -> int:
         """VIDEO mode needs strictly increasing timestamps; derive or validate one."""
@@ -274,28 +275,31 @@ class MediaPipeEstimator(PoseEstimator):
         self.reset_temporal_state()
 
         cap = cv2.VideoCapture(str(video_path))
-        if not cap.isOpened():
-            raise FileNotFoundError(f"Could not open video file: {video_path}")
-        fps = cap.get(cv2.CAP_PROP_FPS) or self.nominal_fps
-        frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        logger.info("Processing video: %d frames at %.2f FPS", frame_count, fps)
+        try:
+            if not cap.isOpened():
+                raise FileNotFoundError(f"Could not open video file: {video_path}")
+            fps = cap.get(cv2.CAP_PROP_FPS)
+            if not math.isfinite(fps) or fps <= 0:
+                fps = self.nominal_fps
+            frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            logger.info("Processing video: %d frames at %.2f FPS", frame_count, fps)
 
-        results: list[PoseEstimationResult] = []
-        frame_idx = 0
-        while True:
-            ret, frame = cap.read()
-            if not ret:
-                break
-            timestamp_s = frame_idx / fps
-            result = self.estimate_from_image(frame, int(round(timestamp_s * 1000)))
-            result.timestamp = timestamp_s
-            results.append(result)
-            frame_idx += 1
-            if frame_idx % 100 == 0:
-                logger.info("Processed %d/%d frames", frame_idx, frame_count)
-        cap.release()
-        logger.info("Video processing complete: %d frames processed", len(results))
-        return results
+            results: list[PoseEstimationResult] = []
+            frame_idx = 0
+            while True:
+                ret, frame = cap.read()
+                if not ret:
+                    break
+                timestamp_s = frame_idx / fps
+                result = self.estimate_from_image(frame, int(round(timestamp_s * 1000)))
+                result.timestamp = timestamp_s
+                results.append(result)
+                frame_idx += 1
+                if frame_idx % 100 == 0:
+                    logger.info("Processed %d/%d frames", frame_idx, frame_count)
+            return results
+        finally:
+            cap.release()
 
     def _apply_temporal_smoothing(
         self, keypoints_3d: dict[str, np.ndarray]
@@ -336,7 +340,19 @@ class MediaPipeEstimator(PoseEstimator):
             return {}
 
     def reset_temporal_state(self) -> None:
-        """Reset smoothing and VIDEO-mode timestamps (call between videos)."""
+        """Start a new independent clip without rewinding an active VIDEO task.
+
+        MediaPipe retains its own tracking graph and timestamp. Recreate it
+        only after it has seen a frame. Keep the resolved model path and
+        configured thresholds, even if the default model has since changed.
+        """
+        if self._is_loaded and self._last_timestamp_ms >= 0:
+            self.load_model(self.model_path)
+        else:
+            self._clear_history()
+
+    def _clear_history(self) -> None:
+        """Forget the previous clip's smoothing state and local clock."""
         self.previous_landmarks = None
         self.kalman_filters.clear()
         self._frame_index = 0

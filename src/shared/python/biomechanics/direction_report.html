@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'sha256-@@hash@@'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Rotation Directions · UpstreamDrift</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        --page: #0b1724;
+        --card: #122335;
+        --ink: #ecf6fb;
+        --soft: #aec3d6;
+        --border: #314659;
+        --a: #6dded0;
+        --b: #ffc481;
+        --c: #ccacff;
+      }
+      body {
+        margin: 0 auto;
+        max-width: 1080px;
+        padding: 30px 22px;
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+        background: var(--page);
+        color: var(--ink);
+        overflow-wrap: anywhere;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(26px, 4vw, 38px);
+        letter-spacing: -0.03em;
+        line-height: 1.2;
+        margin: 6px 0 12px;
+      }
+      h2 {
+        font-size: 18px;
+      }
+      small,
+      p,
+      label {
+        color: var(--soft);
+      }
+      small,
+      label {
+        font-size: 13px;
+      }
+      b {
+        color: var(--ink);
+      }
+      header > small {
+        color: var(--a);
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        font-weight: 700;
+      }
+      header > p {
+        max-width: 78ch;
+      }
+      nav,
+      section,
+      .row,
+      .toolbar,
+      .keys,
+      dl {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      nav {
+        margin: 20px 0 14px;
+      }
+      label {
+        display: grid;
+        gap: 4px;
+        flex: 1 1 146px;
+        min-width: 0;
+      }
+      button,
+      select {
+        color: var(--ink);
+        background: #21364c;
+        border: 1px solid #435b71;
+        border-radius: 8px;
+        font: inherit;
+        font-size: 14px;
+        padding: 8px 12px;
+        min-height: 42px;
+        cursor: pointer;
+        min-width: 0;
+        max-width: 100%;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.5;
+      }
+      :focus-visible {
+        outline: 3px solid var(--a);
+        outline-offset: 3px;
+      }
+      #play {
+        background: var(--a);
+        color: #102435;
+        font-weight: 650;
+        min-width: 72px;
+      }
+      .track,
+      article {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        padding: 18px;
+        min-width: 0;
+      }
+      .track {
+        margin-bottom: 13px;
+      }
+      svg {
+        display: block;
+        width: 100%;
+        font: 12px system-ui;
+        overflow: visible;
+      }
+      #plot {
+        cursor: crosshair;
+        touch-action: pan-y;
+      }
+      .toolbar,
+      .keys {
+        font-size: 13px;
+        justify-content: space-between;
+      }
+      #slider {
+        width: 100%;
+        accent-color: var(--a);
+        height: 22px;
+        margin: 0;
+      }
+      .row {
+        margin-top: 6px;
+      }
+      #time {
+        font-variant-numeric: tabular-nums;
+        margin-left: auto;
+      }
+      section {
+        align-items: stretch;
+      }
+      article {
+        flex: 1 1 350px;
+      }
+      article > svg {
+        max-height: 210px;
+        margin: 2px auto;
+      }
+      dl {
+        margin: 8px 0 10px;
+        gap: 8px;
+      }
+      dl > div {
+        flex: 1 1 130px;
+        padding: 8px;
+        border-radius: 8px;
+        background: var(--page);
+      }
+      dt {
+        font-size: 12px;
+        color: var(--soft);
+      }
+      dd {
+        margin: 3px 0 0;
+        font: 600 16px/1.3 system-ui;
+        font-variant-numeric: tabular-nums;
+      }
+      .keys {
+        justify-content: flex-start;
+        margin: 10px 0 0;
+        gap: 14px;
+      }
+      footer {
+        margin: 18px 0;
+        display: grid;
+        gap: 8px;
+        font-size: 14px;
+      }
+      footer p {
+        max-width: 90ch;
+      }
+      @media (max-width: 520px) {
+        body {
+          padding: 18px 10px;
+        }
+        .track,
+        article {
+          padding: 12px;
+        }
+        .row {
+          gap: 6px;
+        }
+        button {
+          padding: 7px 10px;
+          min-height: 44px;
+        }
+        dd {
+          font-size: 15px;
+        }
+        dl > div {
+          flex-basis: 112px;
+        }
+      }
+      @media print {
+        :root {
+          color-scheme: light;
+          --page: white;
+          --ink: #152436;
+          --soft: #344454;
+          --card: white;
+          --border: #b0bfd1;
+          --a: #006457;
+          --b: #9b4d00;
+          --c: #6833a2;
+        }
+        body {
+          padding: 0;
+          font-size: 12px;
+        }
+        nav,
+        .row,
+        #slider,
+        #print {
+          display: none;
+        }
+        article,
+        .track {
+          break-inside: avoid;
+          padding: 10px;
+        }
+        article {
+          flex: 1 1 240px;
+        }
+        article > svg {
+          max-height: 132px;
+        }
+        dl > div {
+          flex-basis: 126px;
+          padding: 4px;
+        }
+        dd {
+          font-size: 13px;
+        }
+        footer {
+          font-size: 12px;
+          line-height: 1.4;
+          margin: 10px 0 0;
+          gap: 6px;
+        }
+        header > p {
+          margin-bottom: 10px;
+        }
+        h1 {
+          font-size: 24px;
+        }
+      }
+    </style>
+  </head>
+  <body data-model="@@model@@">
+    <header>
+      <small>UpstreamDrift · Angular velocity</small>
+      <h1>How do the rotation directions compare?</h1>
+      <p>
+        Watch the arrows as you scrub. Equal speeds can hide a difference in direction. The line
+        between the arrow tips measures relative speed.
+      </p>
+    </header>
+    <nav aria-label="Report controls">
+      <label>Segment pair<select id="pair"></select></label>
+      <label>Comparison<select id="other"></select></label>
+      <label
+        >Speed floor<select id="floor">
+          <option value="0">Above zero</option>
+          <option value="30" selected>30°/s</option>
+          <option value="60">60°/s</option>
+          <option value="120">120°/s</option>
+        </select></label
+      >
+      <label
+        >Trace<select id="metric">
+          <option value="angle_deg">Direction angle</option>
+          <option value="relative_dps">Relative speed</option>
+          <option value="speed_gap_dps">Speed gap</option>
+        </select></label
+      >
+      <label
+        >Angle scale<select id="scale">
+          <option value="full">Full · 180°</option>
+          <option value="fit">Fit both traces</option>
+        </select></label
+      >
+    </nav>
+    <div class="track">
+      <div class="toolbar"><b id="caption"></b><span id="event"></span></div>
+      <svg id="plot" role="img" aria-label="Two recordings on one event clock"></svg>
+      <input id="slider" type="range" min="0" aria-label="Reference sample" />
+      <div class="row">
+        <button id="play">Play</button><button id="pin">Event</button>
+        <select id="rate" aria-label="Playback rate">
+          <option value=".0625">1/16×</option>
+          <option value=".125" selected>1/8×</option>
+          <option value=".25">1/4×</option>
+          <option value="1">1×</option>
+        </select>
+        <output id="time"></output>
+      </div>
+      <div id="key" class="keys"></div>
+    </div>
+    <section aria-label="Selected observations">
+      <article id="a"></article>
+      <article id="b"></article>
+    </section>
+    <footer>
+      <p id="readout"></p>
+      <p>
+        <b>How to read the diagram.</b> Both cards use one speed scale at this instant. The arrows
+        are placed in their common plane to show their 3D angle. Their screen directions have no
+        anatomical meaning. The angle compares instantaneous rotation directions. It cannot measure
+        posture, turn, energy transfer or performance.
+      </p>
+      <p>
+        <b>Speed gap</b> measures the absolute difference of the two magnitudes.
+        <b>Relative speed</b> uses the magnitude of the vector difference. They agree for rotation
+        in the same direction.
+      </p>
+      <p id="policy"></p>
+      <p id="note"></p>
+      <div><button id="print">Print snapshot</button></div>
+    </footer>
+    <script>
+      'use strict';
+      const model = JSON.parse(document.body.dataset.model);
+      const $ = (id) => document.getElementById(id);
+      const colors = ['var(--a)', 'var(--b)', 'var(--c)'];
+      const first = model.trials[0],
+        clock = first.views[0],
+        slider = $('slider'),
+        plot = $('plot');
+      const other = () => model.trials[+$('other').value];
+      const pair = () => model.pairs[+$('pair').value];
+      const rows = (trial) => trial.views[+$('pair').value];
+      const ms = (t) => (t > 0 ? '+' : '') + t.toFixed(2) + ' ms';
+      const speed = (n) => n.toFixed(1) + '°/s';
+      const angle = (r) =>
+        r?.angle_deg != null && Math.min(r.first_dps, r.second_dps) >= +$('floor').value
+          ? r.angle_deg
+          : null;
+      function node(parent, tag, text, color) {
+        const el = document.createElement(tag);
+        parent.append(el);
+        if (text != null) el.textContent = text;
+        if (color) el.style.color = color;
+        return el;
+      }
+      function draw(parent, tag, attrs, text) {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [attr, value] of Object.entries(attrs)) el.setAttribute(attr, value);
+        if (text != null) el.textContent = text;
+        parent.append(el);
+        return el;
+      }
+      function nearest(samples, t) {
+        let low = 0,
+          high = samples.length - 1;
+        while (low < high) {
+          const mid = (low + high) >> 1;
+          if (samples[mid].time_ms < t) low = mid + 1;
+          else high = mid;
+        }
+        if (low > 0 && t - samples[low - 1].time_ms <= samples[low].time_ms - t + 1e-9)
+          return low - 1;
+        return low;
+      }
+      function aligned(samples, t) {
+        const row = samples[nearest(samples, t)];
+        return Math.abs(row.time_ms - t) <= model.maxStep / 2 + 1e-9 ? row : null;
+      }
+      function arrow(svg, dx, dy, color) {
+        const length = Math.hypot(dx, dy);
+        const a = Math.atan2(dy, dx);
+        const l = Math.min(10, length * 0.25),
+          w = 0.45 * l;
+        draw(svg, 'line', {
+          x1: 65,
+          y1: 103,
+          x2: 65 + dx * 0.97,
+          y2: 103 + dy * 0.97,
+          stroke: color,
+          'stroke-width': 3,
+        });
+        draw(svg, 'polygon', {
+          points: '0,0 ' + -l + ',' + w + ' ' + -l + ',' + -w,
+          fill: color,
+          transform:
+            'translate(' + (65 + dx) + ' ' + (103 + dy) + ') rotate(' + (a * 180) / Math.PI + ')',
+        });
+      }
+      function diagram(svg, row, scale) {
+        const half = (angle(row) * Math.PI) / 360;
+        const tip = (v, sign) => [scale * v * Math.cos(half), sign * scale * v * Math.sin(half)];
+        const [x, y] = tip(row.first_dps, 1),
+          [u, v] = tip(row.second_dps, -1);
+        draw(svg, 'line', {
+          x1: 65 + x,
+          y1: 103 + y,
+          x2: 65 + u,
+          y2: 103 + v,
+          stroke: colors[2],
+          'stroke-width': 2.5,
+          'stroke-dasharray': '4 3',
+        });
+        arrow(svg, x, y, colors[0]);
+        arrow(svg, u, v, colors[1]);
+        draw(svg, 'circle', { cx: 65, cy: 103, r: 4, fill: 'var(--ink)' });
+      }
+      function card(id, trial, row, scale) {
+        const box = $(id);
+        box.replaceChildren();
+        const [, one, two] = pair();
+        node(box, 'h2', trial.source);
+        node(
+          box,
+          'small',
+          row ? 'Sample ' + row.index + ' · ' + ms(row.time_ms) : 'Outside clock tolerance',
+        );
+        const svg = draw(box, 'svg', {
+          viewBox: '0 0 340 206',
+          role: 'img',
+          'aria-label': 'Angular velocity diagram',
+        });
+        const measured = row?.relative_dps != null;
+        const state = !measured
+          ? 'No paired rate'
+          : angle(row) == null
+            ? 'Below floor'
+            : angle(row).toFixed(1) + '°';
+        if (angle(row) != null) {
+          diagram(svg, row, scale);
+          draw(svg, 'text', { x: 8, y: 107, fill: 'var(--ink)', 'font-size': 14 }, state);
+        } else
+          draw(
+            svg,
+            'text',
+            { x: 170, y: 106, fill: 'var(--soft)', 'text-anchor': 'middle' },
+            state,
+          );
+        const dl = node(box, 'dl');
+        for (const [name, key, color] of [
+          [one, 'first_dps', colors[0]],
+          [two, 'second_dps', colors[1]],
+          ['Relative speed', 'relative_dps', colors[2]],
+          ['Speed gap', 'speed_gap_dps'],
+        ]) {
+          const cell = node(dl, 'div');
+          node(cell, 'dt', name, color);
+          node(cell, 'dd', measured ? speed(row[key]) : '—');
+        }
+        node(box, 'small', trial.world + ' · ' + trial.calibration);
+      }
+      let cursor,
+        xPosition,
+        chartWidth,
+        playing = false,
+        request = 0;
+      function chart() {
+        plot.replaceChildren();
+        $('key').replaceChildren();
+        const name = $('metric').value,
+          isAngle = name === 'angle_deg';
+        const series = first === other() ? [first] : [first, other()];
+        const value = (r) => (isAngle ? angle(r) : r[name]);
+        const data = series.map((trial) => rows(trial).map((r) => [r.time_ms, value(r)]));
+        const max = data.flat().reduce((v, p) => Math.max(v, p[1] ?? 0), 0);
+        $('scale').disabled = !isAngle;
+        const step = isAngle ? 10 : 50;
+        const limit =
+          isAngle && $('scale').value === 'full'
+            ? 180
+            : Math.max(step, Math.ceil(max / step) * step);
+        chartWidth = Math.max(245, plot.clientWidth);
+        const left = 62,
+          right = chartWidth - 25,
+          h = 133;
+        const [start, end] = model.window;
+        xPosition = (t) => left + ((t - start) * (right - left)) / (end - start);
+        const y = (v) => h - (111 * v) / limit;
+        plot.setAttribute('viewBox', '0 0 ' + chartWidth + ' 166');
+        for (const v of [0, limit / 2, limit]) {
+          draw(plot, 'path', { d: 'M' + left + ' ' + y(v) + 'H' + right, stroke: 'var(--border)' });
+          draw(
+            plot,
+            'text',
+            { x: left - 8, y: y(v) + 4, 'text-anchor': 'end', fill: 'var(--soft)' },
+            v + (isAngle ? '°' : ''),
+          );
+        }
+        const ticks = [start, end];
+        if (xPosition(0) - left > 42 && right - xPosition(0) > 42) ticks.push(0);
+        for (const t of ticks)
+          draw(
+            plot,
+            'text',
+            { x: xPosition(t), y: 154, fill: 'var(--soft)', 'text-anchor': 'middle' },
+            t,
+          );
+        draw(plot, 'path', {
+          d: 'M' + xPosition(0) + ' 12V' + h,
+          'stroke-dasharray': '3 4',
+          stroke: 'var(--soft)',
+        });
+        data.forEach((points, i) => {
+          const color = i ? colors[2] : 'var(--ink)';
+          node($('key'), 'span', (i ? '┄ ' : '━ ') + series[i].source, color);
+          let path = '',
+            previous = null;
+          for (const [t, v] of points) {
+            if (v == null) {
+              previous = null;
+              continue;
+            }
+            const connected = previous != null && t - previous <= model.maxStep + 1e-9;
+            const x = xPosition(t),
+              yy = y(v);
+            if (!connected) draw(plot, 'circle', { cx: x, cy: yy, r: 2.2, fill: color });
+            path += (connected ? 'L' : 'M') + x + ',' + yy;
+            previous = t;
+          }
+          draw(plot, 'path', {
+            d: path,
+            fill: 'none',
+            stroke: color,
+            'stroke-width': 2.3,
+            'stroke-dasharray': i ? '6 3' : 'none',
+          });
+        });
+        cursor = draw(plot, 'line', { y1: 10, y2: h, stroke: colors[1], 'stroke-width': 2 });
+        $('caption').textContent =
+          $('metric').selectedOptions[0].textContent + ' · ' + (isAngle ? '°' : '°/s');
+        $('readout').textContent =
+          pair()[0] +
+          ' · ' +
+          pair()[1] +
+          ' and ' +
+          pair()[2] +
+          ' · Speed floor ' +
+          $('floor').selectedOptions[0].textContent;
+      }
+      function update(index) {
+        slider.value = String(index);
+        const a = rows(first)[index],
+          b = aligned(rows(other()), a.time_ms);
+        $('time').textContent = ms(a.time_ms);
+        cursor.setAttribute('x1', xPosition(a.time_ms));
+        cursor.setAttribute('x2', xPosition(a.time_ms));
+        const visible = [a, b].filter((r) => angle(r) != null);
+        const speedScale = Math.max(1, ...visible.map((r) => Math.max(r.first_dps, r.second_dps)));
+        const vertical = Math.max(
+          1,
+          ...visible.map(
+            (r) => Math.max(r.first_dps, r.second_dps) * Math.sin((angle(r) * Math.PI) / 360),
+          ),
+        );
+        const scale = Math.min(257 / speedScale, 88 / vertical);
+        card('a', first, a, scale);
+        $('b').hidden = first === other();
+        if (!$('b').hidden) card('b', other(), b, scale);
+      }
+      function refresh() {
+        chart();
+        update(+slider.value);
+      }
+      function pause() {
+        playing = false;
+        cancelAnimationFrame(request);
+        $('play').textContent = 'Play';
+      }
+      function seek(index) {
+        pause();
+        update(index);
+      }
+      function play() {
+        if (playing) {
+          pause();
+          return;
+        }
+        playing = true;
+        $('play').textContent = 'Pause';
+        const start = clock[0].time_ms,
+          end = clock[clock.length - 1].time_ms;
+        const repeat = end - start + (end - clock[clock.length - 2].time_ms);
+        const epoch = performance.now(),
+          base = clock[+slider.value].time_ms - start;
+        function tick(now) {
+          const t = start + ((base + Math.max(0, now - epoch) * Number($('rate').value)) % repeat);
+          const index = nearest(clock, t);
+          if (index !== +slider.value) update(index);
+          request = requestAnimationFrame(tick);
+        }
+        request = requestAnimationFrame(tick);
+      }
+      model.pairs.forEach(([name], i) => $('pair').add(new Option(name, i)));
+      model.trials.forEach(({ source }, i) => $('other').add(new Option(source, i)));
+      $('other').selectedIndex = model.trials.length > 1 ? 1 : 0;
+      $('event').textContent = model.event + ' · ms';
+      $('policy').textContent =
+        'Both rates require observations on each side, at most ' +
+        model.maxStep +
+        ' ms apart. The comparison uses the nearest sample within ' +
+        model.maxStep / 2 +
+        ' ms. A missing direction or a speed below the floor hides the arrows. Rates assume less than half a turn between samples.';
+      $('note').textContent = model.note || '';
+      slider.max = String(clock.length - 1);
+      slider.value = String(nearest(clock, 0));
+      slider.oninput = () => seek(+slider.value);
+      $('play').onclick = play;
+      $('play').disabled = clock.length < 2;
+      $('pin').onclick = () => seek(nearest(clock, 0));
+      $('print').onclick = () => {
+        pause();
+        window.print();
+      };
+      document.querySelectorAll('select').forEach(
+        (el) =>
+          (el.onchange = () => {
+            pause();
+            refresh();
+          }),
+      );
+      function scrub(event) {
+        const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(
+          plot.getScreenCTM().inverse(),
+        );
+        const fraction =
+          (point.x - xPosition(model.window[0])) /
+          (xPosition(model.window[1]) - xPosition(model.window[0]));
+        seek(nearest(clock, model.window[0] + fraction * (model.window[1] - model.window[0])));
+      }
+      plot.onpointerdown = (e) => {
+        plot.setPointerCapture(e.pointerId);
+        scrub(e);
+      };
+      plot.onpointermove = (e) => {
+        if (plot.hasPointerCapture(e.pointerId)) scrub(e);
+      };
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) pause();
+      });
+      window.addEventListener('beforeprint', pause);
+      new ResizeObserver(() => {
+        if (plot.clientWidth !== chartWidth) refresh();
+      }).observe(plot);
+      refresh();
+    </script>
+  </body>
+</html>

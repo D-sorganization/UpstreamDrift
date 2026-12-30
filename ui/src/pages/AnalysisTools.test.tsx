@@ -84,6 +84,7 @@ describe('AnalysisToolsPage', () => {
   it('renders empty state before any fetch', () => {
     render(<AnalysisToolsPage />);
     expect(screen.getByText(/No metrics loaded/)).toBeTruthy();
+    expect(screen.getByText('Swing Report ZIP')).toBeInTheDocument();
     expect(screen.getByText(/Click "Load Statistics"/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Compute Event Table' })).toBeInTheDocument();
   });

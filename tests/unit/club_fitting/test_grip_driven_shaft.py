@@ -5,6 +5,8 @@ from __future__ import annotations
 import dataclasses
 import functools
 import json
+import math
+from typing import Any
 
 import numpy as np
 import pytest
@@ -200,3 +202,104 @@ def test_input_contracts() -> None:
         ClubPoseTrack(track.times_s[::-1], track.grip_m, track.rotation)
     with pytest.raises(ValueError):
         HeadGeometry(np.zeros(3), np.zeros(3))
+
+
+# --- numerical state of a run -----------------------------------------------
+
+
+def test_run_reports_a_converged_start() -> None:
+    result = run(1.0)
+    assert result.static_bend_residual_rad is not None
+    assert 0.0 <= result.static_bend_residual_rad < 1e-12
+
+
+@pytest.mark.parametrize("residual", [True, "1e-9", 1 + 1j, np.nan, np.inf, -1e-9])
+def test_run_record_refuses_an_invalid_residual(residual: Any) -> None:
+    with pytest.raises((TypeError, ValueError), match="static_bend_residual_rad"):
+        dataclasses.replace(run(1.0), static_bend_residual_rad=residual)
+
+
+def arc_sim(links: int) -> g._ChainSim:
+    """Sim of :func:`run` for the Stiff driver with ``links`` links."""
+    t0 = IMPACT_S - FAST.lead_in_s - FAST.history_before_start_s
+    motion = GripMotion(
+        arc_track(), grip_point_in_club(cm.DRIVER), t0, -SAMPLE_DT, FAST
+    )
+    chain = build_shaft_chain(cm.DRIVER, links)
+    return g._ChainSim(g.chain_model(chain, FAST.integration_dt_s), motion)
+
+
+def test_start_residual_is_the_load_of_the_returned_bends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With two iterations another solver finds the bends; its load is reported.
+
+    The last step of the two iterations is above 1e-6 rad and describes no bend
+    that the run uses.
+    """
+    exact = moving_bend_sim().quasi_static(T0_S)
+    monkeypatch.setattr(g, "_QUASI_STATIC_ITERATIONS", 2)
+    sim = moving_bend_sim()
+    sim.run(T0_S, T0_S, 1e-4, 1)
+    loads = []
+    for t in (T0_S - g._STATIC_RATE_STEP_S, T0_S, T0_S + g._STATIC_RATE_STEP_S):
+        bend = sim.quasi_static(t)
+        acceleration = sim.accel(t, bend, np.zeros(sim.nc))
+        loads.append(np.abs(sim.M[6:, 6:] @ acceleration / sim.stiff).max())
+    assert max(loads) < 1e-12
+    assert sim.start_bend_residual_rad == pytest.approx(max(loads), abs=1e-13)
+    assert sim.quasi_static(T0_S) == pytest.approx(exact, abs=1e-11)
+
+
+def test_folded_over_bend_is_no_equilibrium(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A joint that balances beyond a right angle is refused although balanced."""
+    sim = moving_bend_sim()
+    sim.M[:] = np.eye(sim.m.nv)
+    folded = 0.75 * math.pi
+
+    def balances_folded(t: float, q: np.ndarray, v: np.ndarray) -> np.ndarray:
+        return sim.stiff * (folded - q)
+
+    monkeypatch.setattr(sim, "accel", balances_folded)
+    with pytest.raises(FloatingPointError, match="did not converge"):
+        sim.quasi_static(T0_S)
+    folded = 0.25 * math.pi
+    assert sim.quasi_static(T0_S) == pytest.approx(folded)
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_start_residual_covers_the_bends_of_the_rate(
+    offset: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A load left at any one of the three bends shows, not only at the first.
+
+    The tolerance is raised so that the small load is accepted and reported; at
+    the real tolerance it stops the run (#17343, see the tests above).
+    """
+    sim = moving_bend_sim()
+    late = T0_S + offset * g._STATIC_RATE_STEP_S
+    sim.M[:] = np.eye(sim.m.nv)
+
+    def slightly_unbalanced(t: float, q: np.ndarray, v: np.ndarray) -> np.ndarray:
+        return 1e-7 * sim.stiff if t == late else np.zeros_like(q)
+
+    monkeypatch.setattr(sim, "accel", slightly_unbalanced)
+    monkeypatch.setattr(g, "_QUASI_STATIC_TOL", 1e-6)
+    sim.run(T0_S, T0_S, 1e-4, 1)
+    assert sim.start_bend_residual_rad == pytest.approx(1e-7)
+
+
+def test_fastest_rate_of_one_link_is_its_natural_frequency() -> None:
+    """For a lightly damped joint the eigenvalue magnitude is sqrt(k / m)."""
+    sim = arc_sim(1)
+    bend = np.zeros(sim.nc)
+    rate = sim.fastest_rate(-0.06, bend)
+    eigenvalues = np.linalg.eigvals(np.linalg.solve(sim.M[6:, 6:], np.diag(sim.stiff)))
+    assert rate == pytest.approx(float(np.sqrt(eigenvalues.real.max())), rel=1e-6)
+
+
+def test_step_stability_number_is_the_step_times_the_fastest_rate() -> None:
+    result = run(1.0)
+    sim = arc_sim(4)
+    rate = sim.fastest_rate(-0.06, result.chain_q[0])
+    assert result.step_stability_number == pytest.approx(2e-4 * rate)

@@ -11,12 +11,13 @@ The lazy re-exports must still resolve, so the public names keep working.
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+from tests.support.fresh_imports import modules_loaded_by
 
 pytestmark = pytest.mark.unit
 
@@ -34,32 +35,10 @@ _HEADLESS_MODULES = (
 _FORBIDDEN_PREFIXES = ("PyQt6", "mpl_toolkits")
 
 
-def _loaded_forbidden_modules(module: str) -> list[str]:
-    """Import *module* in a fresh interpreter; return forbidden modules loaded."""
-    probe = (
-        "import importlib, json, sys\n"
-        f"importlib.import_module({module!r})\n"
-        f"prefixes = {_FORBIDDEN_PREFIXES!r}\n"
-        "print(json.dumps(sorted(\n"
-        "    m for m in sys.modules if m.split('.')[0] in prefixes\n"
-        ")))\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", probe],
-        cwd=_REPO_ROOT,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout.strip().splitlines()[-1])
-
-
 @pytest.mark.parametrize("module", _HEADLESS_MODULES)
 def test_headless_module_does_not_import_gui_stack(module: str) -> None:
     """Importing a headless module leaves PyQt6 and mplot3d unloaded."""
-    loaded = _loaded_forbidden_modules(module)
+    loaded = modules_loaded_by(module, _FORBIDDEN_PREFIXES)
     assert loaded == [], f"{module} eagerly imported {loaded}"
 
 
