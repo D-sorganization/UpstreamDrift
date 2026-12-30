@@ -7,6 +7,8 @@ import numpy as np
 from src.motion_capture.canonical_c3d_exporter import export_markers_to_c3d
 from src.shared.python.motion_pipeline import coordinate_frame as cf
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.mark.parametrize(
     "name",
