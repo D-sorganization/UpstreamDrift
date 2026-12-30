@@ -4,39 +4,12 @@
 
 ## Converting Motion Captures
 
-Use a fresh output path. The extension selects the writer for a single file.
-For a folder, pass the registered output format with `--to`.
-
-```sh
-mocap-convert trial.rw3 trial.c3d --dry-run
-ud mocap convert trial.rw3 trial.c3d --allow-lossy
-python -m src.shared.python.motion_pipeline.converter captures exports --to trc --dry-run
-```
-
-Review `dropped_fields` before consenting. For example, C3D can encode
-orientations as tagged triads but cannot retain RW3 sensor mounts.
-C3D input uses ezc3d to read those tags even when the native parser is
-installed. Marker positions alone cannot supply RW3 segment rotations.
-Use a registered cluster template to reconstruct poses first.
-
-```python
-from src.shared.python.motion_pipeline.converter import convert
-
-plan = convert("trial.trc", "trial.json", dry_run=True)
-if not plan.remedies:
-    receipt = convert("trial.trc", "trial.json")
-```
-
-The Python preview returns the field plan without creating files. The CLI
-counts a preview requiring consent as blocked until you pass `--allow-lossy`.
-The JSON report includes each input, its destination, and either the plan,
-the write receipt or a diagnostic. Exit status is 0 for all successful inputs,
-1 for any blocked or failed input and 2 for invalid command arguments.
-
-Folder conversion processes direct child files in name order, skipping
-`.receipt.json` sidecars. It appends the output extension to the full name
-so two captures with the same stem remain distinct. Each successful write
-creates a sidecar beside the capture. A bad input leaves later files eligible.
+Run `mocap-convert trial.rw3 trial.c3d --dry-run` to preview losses.
+Python `convert` raises `ConversionBlocked` for missing capabilities or consent.
+Review losses before passing `--allow-lossy`. For folders use
+`ud mocap convert captures exports --to trc` with a separate output directory.
+Each receipt tracks raw input SHA-256 and chain origin. JSON reports use exit
+0 for success, 1 for failures, 2 for blocks alone and 64 for usage errors.
 
 ## Format Support Matrix
 

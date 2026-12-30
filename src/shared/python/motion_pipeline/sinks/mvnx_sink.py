@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 
 from .base import ConversionPlan, MocapSinkAdapter, SinkWriteResult
+from .base import UnsupportedSinkFormatError
 from .trc_sink import _infer_fps
 
 
@@ -78,7 +79,7 @@ def _collect_segment_labels(traj: MarkerTrajectory) -> tuple[str, ...]:
     for frame_pos, frame in enumerate(frames):
         markers = frame.markers
         if set(markers) != expected_set:
-            raise ValueError(
+            raise UnsupportedSinkFormatError(
                 f"MVNX frame {frame_pos} segment mismatch: "
                 f"expected {expected}, got {tuple(markers)}"
             )

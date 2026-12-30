@@ -9,6 +9,7 @@ import numpy as np
 from ..contracts import MarkerTrajectory
 from ..sources import RW3Adapter, RW3Trajectory
 from .base import ConversionPlan, MocapSinkAdapter, SinkWriteResult
+from .base import UnsupportedSinkFormatError
 from .trc_sink import _infer_fps
 
 
@@ -17,7 +18,7 @@ def _stream(channel: MarkerTrajectory) -> RW3Trajectory:
     data = channel.model_dump()
     names = set(channel.marker_names)
     if not names or not channel.rotations:
-        raise ValueError(
+        raise UnsupportedSinkFormatError(
             "RW3 requires complete segment rotations. Supply tagged pose triads or reconstruct with a cluster template first."
         )
     rate = getattr(channel, "rate_hz", channel.metadata.get("fps"))
