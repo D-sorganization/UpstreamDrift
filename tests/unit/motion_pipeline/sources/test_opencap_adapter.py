@@ -155,3 +155,15 @@ def test_standalone_metadata_recognizes_legacy_site_in_renamed_upload(
     assert metadata.marker_set_name == "OpenCap-LaiUhlrich2022"
     assert metadata.frame_count == 3
     assert metadata.fps == pytest.approx(60.0)
+
+
+@pytest.mark.parametrize("duplicate", ["RHJC_study", "RShoulder"])
+def test_standalone_load_rejects_repeated_columns(
+    tmp_path: Path, duplicate: str
+) -> None:
+    path = write_trc(tmp_path / "upload.trc", ("LHJC_study", duplicate, duplicate))
+    adapter = OpenCapSessionAdapter()
+    with pytest.raises(ValueError, match=duplicate):
+        adapter.metadata(path)
+    with pytest.raises(ValueError, match=duplicate):
+        adapter.load_checked(path)
