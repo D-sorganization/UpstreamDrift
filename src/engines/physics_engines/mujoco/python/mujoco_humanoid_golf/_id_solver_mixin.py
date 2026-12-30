@@ -1,13 +1,13 @@
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 import mujoco
 import numpy as np
 from scipy.linalg import lstsq
 
-from src.shared.python.core.contracts import precondition
-from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+from src.shared.python.core.contracts import PostconditionError, precondition
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 from ._id_models import (
@@ -15,9 +15,58 @@ from ._id_models import (
     InducedAccelerationResult,
     InverseDynamicsResult,
 )
-from .kinematic_forces import KinematicForceAnalyzer, MjDataContext
+from .kinematic_forces import KinematicForceAnalyzer
 
 logger = get_logger(__name__)
+
+
+def _validate_state(
+    model: mujoco.MjModel,
+    qpos: np.ndarray,
+    qvel: np.ndarray,
+    qacc: np.ndarray,
+) -> None:
+    """Raise ValueError if a state vector is missing or has the wrong length."""
+    if qpos is None:
+        raise ValueError("qpos must be provided")
+    if qvel is None:
+        raise ValueError("qvel must be provided")
+    if qacc is None:
+        raise ValueError("qacc must be provided")
+    if len(qpos) != model.nq:
+        raise ValueError(f"qpos must have length nq={model.nq}, got {len(qpos)}")
+    if len(qvel) != model.nv or len(qacc) != model.nv:
+        raise ValueError(
+            f"qvel and qacc must have length nv={model.nv}, "
+            f"got {len(qvel)} and {len(qacc)}"
+        )
+
+
+def _replay_qacc(
+    model: mujoco.MjModel,
+    source: mujoco.MjData,
+    qpos: np.ndarray,
+    qvel: np.ndarray,
+    torques: np.ndarray,
+) -> np.ndarray:
+    """Return the constrained forward-dynamics acceleration under ``torques``.
+
+    Works on a copy of ``source``, which is never mutated. ``torques`` is the
+    total external generalized force (the ``mj_inverse`` convention), so
+    controls and Cartesian forces are cleared, and the actuator bias that
+    remains at zero control is cancelled.
+    """
+    replay = copy.copy(source)
+    replay.qpos[:] = qpos
+    replay.qvel[:] = qvel
+    replay.ctrl[:] = 0
+    replay.xfrc_applied[:] = 0
+    replay.qfrc_applied[:] = torques
+    mujoco.mj_forward(model, replay)
+    replay.qfrc_applied[:] = torques - replay.qfrc_actuator
+    replay.qacc_warmstart[:] = 0  # solve independently of the caller's history
+    mujoco.mj_forward(model, replay)
+    return replay.qacc.copy()
 
 
 class _InverseDynamicsSolverMixin:
@@ -363,59 +412,56 @@ class _InverseDynamicsSolverMixin:
         qacc: np.ndarray,
         computed_torques: np.ndarray,
     ) -> dict[str, float]:
-        """Validate inverse dynamics solution.
+        """Validate an inverse dynamics solution under active constraints.
 
-        Checks if computed torques actually produce desired acceleration.
-
-        FIXED: This method now uses MjDataContext for state isolation and
-        static calculation (mj_forward) instead of mj_step to avoid the
-        "Observer Effect" bug where validation would advance simulation time
-        and corrupt subsequent calculations.
-        See Issues A-003 and F-001.
+        Replays the torques through ``mj_forward`` on a copy of ``self.data``,
+        so weld, contact, limit and friction forces (``qfrc_constraint``) are
+        included and the live state is left untouched.
 
         Args:
-            qpos: Joint positions [nv]
-            qvel: Joint velocities [nv]
-            qacc: Desired accelerations [nv]
-            computed_torques: Computed torques [nv]
+            qpos: Joint positions [nq] (m, rad, unit quaternions)
+            qvel: Joint velocities [nv] (m/s, rad/s)
+            qacc: Desired accelerations [nv] (m/s^2, rad/s^2)
+            computed_torques: Generalized forces [nv] (N, N*m)
 
         Returns:
-            Validation metrics
+            Finite validation metrics: ``acceleration_error`` (acceleration
+            units), ``relative_error`` (dimensionless), ``max_torque`` and
+            ``mean_torque`` (force units).
+
+        Raises:
+            ValueError: If an input is missing, mis-shaped or non-finite.
+            PostconditionError: If the replayed acceleration is non-finite.
         """
-        # Use context manager for automatic state save/restore (Issues A-003, F-001)
-        with MjDataContext(self.model, self.data):
-            # Apply torques in forward dynamics
-            self.data.qpos[:] = qpos
-            self.data.qvel[:] = qvel
-            self.data.ctrl[: self.model.nu] = computed_torques[: self.model.nu]
+        _validate_state(self.model, qpos, qvel, qacc)
+        if np.shape(computed_torques) != (self.model.nv,):
+            raise ValueError(
+                f"computed_torques must have shape ({self.model.nv},), "
+                f"got {np.shape(computed_torques)}"
+            )
+        for name, value in (
+            ("qpos", qpos),
+            ("qvel", qvel),
+            ("qacc", qacc),
+            ("computed_torques", computed_torques),
+        ):
+            if not np.all(np.isfinite(value)):
+                raise ValueError(f"{name} must contain only finite values")
 
-            # Compute forward dynamics (static calculation, no time advancement)
-            # FIXED: Removed mj_step which was causing Observer Effect
-            mujoco.mj_forward(self.model, self.data)
+        replayed = _replay_qacc(self.model, self.data, qpos, qvel, computed_torques)
+        if not np.all(np.isfinite(replayed)):
+            raise PostconditionError("replayed acceleration must be finite")
 
-            # Get resulting acceleration
-            m_matrix = full_mass_matrix(mujoco, self.model, self.data)
+        diff = replayed - qacc
+        acc_error = float(np.sqrt(np.dot(diff, diff)))
+        relative_error = acc_error / (float(np.sqrt(np.dot(qacc, qacc))) + 1e-10)
 
-            # Acceleration from dynamics: M^{-1}(τ - C q̇ - g)
-            coriolis = self.kinematic_analyzer.compute_coriolis_forces(qpos, qvel)
-            gravity = self.kinematic_analyzer.compute_gravity_forces(qpos)
-
-            m_inv = np.linalg.inv(m_matrix)
-            computed_qacc = m_inv @ (computed_torques - coriolis - gravity)
-
-            # Error metrics
-            # ⚡ Bolt: math.hypot is much faster than np.linalg.norm for small 1D arrays
-            diff = computed_qacc - qacc
-            acc_error = float(np.sqrt(np.dot(diff, diff)))
-            relative_error = acc_error / (float(np.sqrt(np.dot(qacc, qacc))) + 1e-10)
-
-            return {
-                "acceleration_error": float(acc_error),
-                "relative_error": float(relative_error),
-                "max_torque": float(np.max(np.abs(computed_torques))),
-                "mean_torque": float(np.mean(np.abs(computed_torques))),
-            }
-        # State is automatically restored here by context manager
+        return {
+            "acceleration_error": acc_error,
+            "relative_error": float(relative_error),
+            "max_torque": float(np.max(np.abs(computed_torques))),
+            "mean_torque": float(np.mean(np.abs(computed_torques))),
+        }
 
     def compute_actuator_efficiency(
         self,
