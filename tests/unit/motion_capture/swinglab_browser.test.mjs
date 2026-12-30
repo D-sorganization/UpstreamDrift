@@ -239,6 +239,29 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     assert.equal(await page.locator('#coachList section').count(), 3);
     await page.click('#demo');
     assert.equal(await page.locator('#coachList input[type=text]').count(), 0);
+    const open = async x => {
+      const data = '[Units]\nm\n[Data]\nClub|X\tClub|Y\tClub|Z\n0\t0\t0\n' + x + '\t0\t0';
+      await page.setInputFiles('#file', { name: 'swing.rw3', mimeType: 'text/plain', buffer: Buffer.from(data) });
+      await page.locator('#frame[max="1"]').waitFor();
+      await page.locator('#coachList section').waitFor({ state: 'detached' });
+    };
+    await open(1);
+    await page.selectOption('#coachKind', 'note');
+    await page.fill('#coachText', 'First swing');
+    await page.click('#addCoach');
+    const saved = page.waitForEvent('download');
+    await page.click('#saveCoach');
+    const notes = fs.readFileSync(await (await saved).path());
+    await open(2);
+    await page.fill('#coachText', 'Second swing');
+    await page.click('#addCoach');
+    await upload(notes);
+    await page.waitForFunction(() => document.getElementById('coachError').textContent || document.getElementById('coachCues').textContent === 'First swing');
+    assert.equal(await cues.innerText(), 'Second swing', 'a different capture with the same name and frame count must keep its notes');
+    await open(1);
+    await upload(notes);
+    await page.locator('#coachList section').waitFor();
+    assert.equal(await cues.innerText(), 'First swing');
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
