@@ -154,3 +154,12 @@ def test_stiff_contact_and_root_actuation_rejected_before_integration(
     with pytest.raises(ValueError, match="substeps"):
         runner.step()
     assert adapter.data.time == 0
+
+
+def test_invalid_native_time_cannot_produce_evidence(adapter: Any) -> None:
+    from src.engines.physics_engines.mujoco.python.flex_contact import FlexContact
+
+    runner = FlexContact(adapter, default_bushing())
+    adapter.data.time = np.nan
+    with pytest.raises(ValueError, match="time"):
+        runner.step()
