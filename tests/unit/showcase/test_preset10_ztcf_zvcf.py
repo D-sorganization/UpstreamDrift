@@ -1,6 +1,8 @@
 import ast
 import inspect
 import json
+import struct
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +17,22 @@ EVENTS: list[dict[str, object]] = [
     {"label": "power_reversal", "frame_idx": 71},
 ]
 Error = p.Preset10ContractError
+
+
+def _make_png(width: int = 3840, height: int = 2160) -> bytes:
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+
+    def chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IEND", b"")
+
+
+def _make_script(tmp_path: Path) -> Path:
+    script = tmp_path / "render_preset10.py"
+    script.write_text("# regenerator entry\n", encoding="utf-8")
+    return script
 
 
 def test_registration() -> None:
@@ -45,19 +63,33 @@ def test_manifest(tmp_path: Path, dataset: str) -> None:
     b = p.select_render_frames(dataset, KEYS, EVENTS[::-1], total_frames=120)
     assert a == b and a.keypoint_frames == tuple(KEYS.items())
     assert a.transition_frames == tuple((e["label"], e["frame_idx"]) for e in EVENTS)
-    plan = p.wire_regenerator(spec, a, tmp_path)
+    script = _make_script(tmp_path)
+    out_dir = tmp_path / "out"
+    plan = p.wire_regenerator(spec, a, out_dir, regenerator_script=script)
     m = plan.manifest
-    assert m == p.build_output_manifest(spec, b, tmp_path)
+    assert m == p.build_output_manifest(spec, b, out_dir)
     assert len(m.manifest_id) == 64 and len(m.transition_stills) == 2
     parsed = json.loads(m.canonical_json)
+    assert parsed["schema_version"] == p.SCHEMA_VERSION == "1.0"
     assert parsed["preset_id"] == p.PRESET_ID and parsed["dataset"] == dataset
     assert plan.dry_run and plan.blender_version == "5.1.0"
+    assert "--python" in plan.command
+    assert plan.command.index("--python") < plan.command.index("--")
+    assert str(script.resolve()) == plan.command[plan.command.index("--python") + 1]
+    assert "--manifest-path" in plan.command
     assert p.PRESET_ID in plan.command and m.manifest_id in plan.command
     assert m.video_path == p.VIDEO_FILENAME
     with pytest.raises(Error, match="REGENERATOR_FAILED"):
-        p.wire_regenerator(spec, a, tmp_path, dry_run=False, runner=lambda cmd: 1)
+        p.wire_regenerator(
+            spec,
+            a,
+            out_dir,
+            regenerator_script=script,
+            dry_run=False,
+            runner=lambda cmd: 1,
+        )
     empty = p.select_render_frames(dataset, KEYS, (), total_frames=120)
-    out = p.build_output_manifest(spec, empty, tmp_path)
+    out = p.build_output_manifest(spec, empty, out_dir)
     assert empty.transition_frames == out.transition_stills == ()
     assert len(out.keypoint_stills) == 4
 
@@ -115,3 +147,210 @@ def test_validation() -> None:
         isinstance(n, ast.Call) and getattr(n.func, "id", None) == "print"
         for n in nodes
     )
+
+
+def test_wire_regenerator_rejects_noop_missing_and_bool_runners(tmp_path: Path) -> None:
+    spec = p.build_preset10_spec()
+    selection = p.select_render_frames("tour_average", KEYS, EVENTS, total_frames=120)
+    script = _make_script(tmp_path)
+
+    # Missing or non-.py script rejected
+    with pytest.raises(Error, match="INVALID_REGENERATOR_SCRIPT"):
+        p.wire_regenerator(
+            spec,
+            selection,
+            tmp_path / "no_script",
+            regenerator_script=tmp_path / "nope.py",
+        )
+    txt_file = tmp_path / "not_python.txt"
+    txt_file.write_text("hi", encoding="utf-8")
+    with pytest.raises(Error, match="INVALID_REGENERATOR_SCRIPT"):
+        p.wire_regenerator(
+            spec, selection, tmp_path / "bad_ext", regenerator_script=txt_file
+        )
+
+    # Runner returning 0 without writing any artifacts must fail
+    out_empty = tmp_path / "out_empty"
+    seen_commands: list[tuple[str, ...]] = []
+
+    def noop_runner(cmd: tuple[str, ...]) -> int:
+        seen_commands.append(cmd)
+        manifest_file = Path(cmd[cmd.index("--manifest-path") + 1])
+        assert manifest_file.is_file()
+        assert (
+            json.loads(manifest_file.read_text(encoding="utf-8"))["preset_id"]
+            == p.PRESET_ID
+        )
+        return 0
+
+    with pytest.raises(Error, match="REGENERATOR_FAILED"):
+        p.wire_regenerator(
+            spec,
+            selection,
+            out_empty,
+            regenerator_script=script,
+            dry_run=False,
+            runner=noop_runner,
+        )
+    assert seen_commands and "--python" in seen_commands[0]
+    assert seen_commands[0].index("--python") < seen_commands[0].index("--")
+
+    # Runner that writes all artifacts except one missing still must fail
+    out_missing = tmp_path / "out_missing"
+
+    def partial_runner(cmd: tuple[str, ...]) -> int:
+        root = Path(cmd[cmd.index("--output-root") + 1])
+        doc = json.loads(
+            Path(cmd[cmd.index("--manifest-path") + 1]).read_text(encoding="utf-8")
+        )
+        (root / doc["video_path"]).write_bytes(b"mp4bytes")
+        stills = [*doc["keypoint_stills"], *doc["transition_stills"]]
+        for rel in stills[:-1]:
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(_make_png())
+        return 0
+
+    with pytest.raises(Error, match="REGENERATOR_FAILED"):
+        p.wire_regenerator(
+            spec,
+            selection,
+            out_missing,
+            regenerator_script=script,
+            dry_run=False,
+            runner=partial_runner,
+        )
+
+    # Runner writing a 0-byte still must fail
+    out_zero = tmp_path / "out_zero"
+
+    def zero_byte_runner(cmd: tuple[str, ...]) -> int:
+        partial_runner(cmd)
+        root = Path(cmd[cmd.index("--output-root") + 1])
+        doc = json.loads(
+            Path(cmd[cmd.index("--manifest-path") + 1]).read_text(encoding="utf-8")
+        )
+        last = root / doc["transition_stills"][-1]
+        last.parent.mkdir(parents=True, exist_ok=True)
+        last.write_bytes(b"")
+        return 0
+
+    with pytest.raises(Error, match="REGENERATOR_FAILED"):
+        p.wire_regenerator(
+            spec,
+            selection,
+            out_zero,
+            regenerator_script=script,
+            dry_run=False,
+            runner=zero_byte_runner,
+        )
+
+    # Runner returning False (bool == 0) must fail even if files exist
+    out_bool = tmp_path / "out_bool"
+
+    def write_all(cmd: tuple[str, ...]) -> None:
+        root = Path(cmd[cmd.index("--output-root") + 1])
+        doc = json.loads(
+            Path(cmd[cmd.index("--manifest-path") + 1]).read_text(encoding="utf-8")
+        )
+        (root / doc["video_path"]).write_bytes(b"mp4bytes")
+        for rel in (*doc["keypoint_stills"], *doc["transition_stills"]):
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(_make_png())
+
+    def bool_runner(cmd: tuple[str, ...]) -> int:
+        write_all(cmd)
+        return False  # type: ignore[return-value]
+
+    with pytest.raises(Error, match="REGENERATOR_FAILED"):
+        p.wire_regenerator(
+            spec,
+            selection,
+            out_bool,
+            regenerator_script=script,
+            dry_run=False,
+            runner=bool_runner,
+        )
+
+    # Runner writing all artifacts non-empty and returning int 0 succeeds
+    out_ok = tmp_path / "out_ok"
+
+    def ok_runner(cmd: tuple[str, ...]) -> int:
+        write_all(cmd)
+        return 0
+
+    done = p.wire_regenerator(
+        spec,
+        selection,
+        out_ok,
+        regenerator_script=script,
+        dry_run=False,
+        runner=ok_runner,
+    )
+    assert done.dry_run is False
+    assert done.manifest_path is not None and done.manifest_path.is_file()
+
+
+def test_build_output_manifest_validates_hand_built_selection(tmp_path: Path) -> None:
+    spec = p.build_preset10_spec()
+    with pytest.raises(Error, match="INVALID_DATASET"):
+        p.build_output_manifest(
+            spec, p.FrameSelection("nonsense", (("top", 1),), ()), tmp_path
+        )
+    with pytest.raises(Error, match="FRAME_OUT_OF_RANGE"):
+        p.build_output_manifest(
+            spec, p.FrameSelection("tour_average", (("top", -5),), ()), tmp_path
+        )
+    with pytest.raises(Error, match="BOOL_NOT_NUMERIC"):
+        p.build_output_manifest(
+            spec,
+            p.FrameSelection("tour_average", (("top", True),), ()),
+            tmp_path,
+        )
+
+
+def test_build_report_package_manifest_matches_adapter_schema(tmp_path: Path) -> None:
+    spec = p.build_preset10_spec()
+    selection = p.select_render_frames(
+        "tour_average",
+        {"impact": 78},
+        [{"label": "flip", "frame_idx": 64}],
+        total_frames=120,
+    )
+    out = tmp_path / "pkg"
+    out.mkdir()
+    manifest = p.build_output_manifest(spec, selection, out)
+    png_bytes = _make_png(3840, 2160)
+    for rel in (*manifest.keypoint_stills, *manifest.transition_stills):
+        target = out / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(png_bytes)
+    meta = {
+        "interpolated_event_time_s": 0.81,
+        "rendered_sample_time_s": 0.80,
+        "force_n": [1.0, 2.0, 3.0],
+        "moment_nm": [4.0, 5.0, 6.0],
+        "dominance_index": 0.5,
+        "detector_settings": {"threshold": 2},
+        "gravity_mps2": 9.81,
+        "allocation_provenance": "affine",
+    }
+    still_metadata = dict.fromkeys(
+        (*manifest.keypoint_stills, *manifest.transition_stills), meta
+    )
+    pkg = p.build_report_package_manifest(spec, selection, out, still_metadata)
+    assert pkg.manifest_path.is_file()
+    doc = json.loads(pkg.manifest_path.read_text(encoding="utf-8"))
+    assert doc["schema_version"] == "1.0"
+    assert doc["preset_id"] == p.PRESET_ID
+    assert doc["manifest_id"] == pkg.manifest_id
+    assert len(doc["keypoint_stills"]) == 1
+    assert len(doc["transition_stills"]) == 1
+    kp = doc["keypoint_stills"][0]
+    assert kp["width_px"] == 3840 and kp["height_px"] == 2160
+    assert kp["metadata"]["allocation_provenance"] == "affine"
+    # Non-4K PNG must be rejected when finalizing package manifest
+    (out / manifest.keypoint_stills[0]).write_bytes(_make_png(64, 36))
+    with pytest.raises(Error, match="INVALID_4K_DIMENSIONS"):
+        p.build_report_package_manifest(spec, selection, out, still_metadata)
