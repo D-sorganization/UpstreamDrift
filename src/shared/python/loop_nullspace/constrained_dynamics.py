@@ -152,13 +152,15 @@ def _block_solve(
 
 
 @overload
-def kkt_projector(mass: ArrayLike, jac: ArrayLike, *, drift: None = None) -> Array: ...
+def kkt_projector(mass: ArrayLike, jac: ArrayLike, *, drift: None = None) -> Array:
+    """Return the load projector for a homogeneous constraint."""
 
 
 @overload
 def kkt_projector(
     mass: ArrayLike, jac: ArrayLike, *, drift: ArrayLike
-) -> tuple[Array, Array]: ...
+) -> tuple[Array, Array]:
+    """Return the load projector and the acceleration due to weld drift."""
 
 
 def kkt_projector(
