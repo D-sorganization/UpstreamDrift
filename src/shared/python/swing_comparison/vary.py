@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from bisect import bisect_left
 import json
-from math import isfinite
+from math import isclose, isfinite
 from pathlib import Path
 import sys
 from typing import Any
@@ -32,7 +32,7 @@ Rows = list[tuple[float, ...]]
 def _interpolate(axis: list[float], values: Rows, x: float) -> tuple[float, ...] | None:
     i = bisect_left(axis, x)
     if i == len(axis):
-        return None
+        return values[-1] if isclose(x, axis[-1], rel_tol=1e-14) else None
     if x == axis[i]:
         return values[i]
     if not i:
