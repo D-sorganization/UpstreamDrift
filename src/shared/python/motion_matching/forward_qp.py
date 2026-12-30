@@ -41,7 +41,7 @@ class QPStep:
             raise ValueError("expected unique joints and a phase")
         m = self.target.size
         if not m or any(
-            a.shape != shape or not np.isfinite(a).all()
+            a.dtype.kind not in "iuf" or a.shape != shape or not np.isfinite(a).all()
             for a, shape in (
                 (self.drift, (n,)),
                 (self.response, (n, n)),
@@ -128,6 +128,14 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     return u
 
 
+def _snapshot(values: Array) -> Array:
+    """Copy real simulator data before the next step can mutate its buffer."""
+    raw = np.asarray(values)
+    if raw.dtype.kind not in "iuf":
+        raise ValueError("expected real numeric joint data")
+    return raw.astype(float, copy=True)
+
+
 def retune_rollout(
     steps: Iterable[QPStep],
     *,
@@ -147,7 +155,7 @@ def retune_rollout(
     penalty = rate_weight / dt_s / dt_s
     if not np.isfinite(penalty) or penalty <= 0:
         raise ValueError("unrepresentable rate penalty")
-    previous = np.array(initial_nm, dtype=float, copy=True)
+    previous = _snapshot(initial_nm)
     names = None
     controls = []
     measured = []
@@ -162,7 +170,7 @@ def retune_rollout(
         ):
             raise ValueError("joint order or initial effort mismatch")
         previous = _solve(step, previous, penalty)
-        actual = np.array(advance(previous.copy()), dtype=float, copy=True)
+        actual = _snapshot(advance(previous.copy()))
         step.check(actual, step.rom)
         controls.append(previous)
         measured.append(actual)

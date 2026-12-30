@@ -8,8 +8,9 @@ The task matrix A projects angles onto tracking coordinates with target y.
 
 Minimize the squared tracking residual A(d + B u) − y plus a positive
 weight times the squared torque rate (u − previous)/dt, with dt in seconds.
-Only the tracking residual is free. SLSQP receives analytic derivatives,
-linear ROM constraints and hard actuator bounds. Solver failure triggers a
+Only the tracking residual is free. The shared Clarabel solver (loop-nullspace
+extra) receives the quadratic objective, linear ROM constraints and hard
+actuator bounds. Solver failure triggers a
 linear feasibility check by joint prefix. The reported joint completes
 the first inconsistent prefix in input order and need not be the sole cause.
 Numerical failure without proof of infeasibility is a solver error.
