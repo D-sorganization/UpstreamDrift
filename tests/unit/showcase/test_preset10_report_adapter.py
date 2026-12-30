@@ -140,3 +140,71 @@ def test_external_text(tmp_path: Path, entry: dict[str, Any]) -> None:
     entry["caption"] = "https://cdn.example/a.js"
     html = load(tmp_path, [entry]).html_fragment
     assert "//" not in html and "cdn.example" in html
+
+
+def test_forged_manifest_record_rejected(tmp_path: Path, entry: dict[str, Any]) -> None:
+    doc = {
+        "schema_version": "1.0",
+        "preset_id": a.PRESET_ID,
+        "keypoint_stills": [entry],
+        "transition_stills": [],
+    }
+    mid = digest(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode())
+    forged_entry = dict(entry, label="Forged Impact")
+    forged_doc = dict(doc, keypoint_stills=[forged_entry], manifest_id=mid)
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(forged_doc))
+    with pytest.raises(a.Preset10ReportAdapterError, match="MANIFEST_ID_MISMATCH"):
+        a.load_preset10_report_section(path, tmp_path, expected_manifest_id=mid)
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_non_finite_json_constants_rejected(
+    tmp_path: Path, entry: dict[str, Any], token: str
+) -> None:
+    doc = {
+        "schema_version": "1.0",
+        "preset_id": a.PRESET_ID,
+        "keypoint_stills": [entry],
+        "transition_stills": [],
+    }
+    mid = digest(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode())
+    raw = json.dumps(dict(doc, manifest_id=mid)).replace("0.5", token, 1)
+    path = tmp_path / "manifest.json"
+    path.write_text(raw)
+    with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_METADATA"):
+        a.load_preset10_report_section(path, tmp_path, expected_manifest_id=mid)
+
+
+def test_validation_edge_cases(tmp_path: Path, entry: dict[str, Any]) -> None:
+    base_meta = dict(entry["metadata"])
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_METADATA"):
+            a.StillMetadata(**dict(base_meta, dominance_index=bad))
+        with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_METADATA"):
+            a.StillMetadata(**dict(base_meta, force_n=(bad, 0.0, 0.0)))
+        with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_METADATA"):
+            a.StillMetadata(**dict(base_meta, detector_settings={"k": bad}))
+
+    for meta_updates, code in (
+        ({"dominance_index": False}, "BOOL_NOT_ALLOWED"),
+        ({"force_n": [True, 2, 3]}, "BOOL_NOT_ALLOWED"),
+        ({"dominance_index": 1.01}, "INVALID_METADATA"),
+        ({"dominance_index": -1.01}, "INVALID_METADATA"),
+        ({"gravity_mps2": 0.0}, "INVALID_METADATA"),
+        ({"dominance_index": "0.5"}, "INVALID_METADATA"),
+        ({"force_n": ["1", 2, 3]}, "INVALID_METADATA"),
+        ({"detector_settings": {}}, "INVALID_METADATA"),
+        ({"detector_settings": []}, "INVALID_METADATA"),
+        ({"allocation_provenance": "   "}, "INVALID_METADATA"),
+    ):
+        with pytest.raises(a.Preset10ReportAdapterError, match=code):
+            a.StillMetadata(**dict(base_meta, **meta_updates))
+
+    for asset_updates, code in (
+        ({"width_px": True}, "BOOL_NOT_ALLOWED"),
+        ({"width_px": 1920}, "INVALID_4K_DIMENSIONS"),
+        ({"height_px": 1080}, "INVALID_4K_DIMENSIONS"),
+    ):
+        with pytest.raises(a.Preset10ReportAdapterError, match=code):
+            load(tmp_path, [dict(entry, **asset_updates)])
