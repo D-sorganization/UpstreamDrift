@@ -28,10 +28,10 @@ Euclidean path RMS against target FK. Joint RMS pools actuated angles. Root resi
 of M a + bias - contact - Jᵀλ in spec order, grouped by translation and rotation, RMS of norms divided by weight and
 weight times stature respectively. This measures equation consistency, not independent force-plate validation. Report worst
 translation and rotation-vector weld norms and negative minimum vertical-load-weighted CoP margin over independently supplied
-sole outlines (Z up). Supply --soles with an NPY of ordered convex world XY polygons in metres (frames x left/right x
-vertices x 2). Without outlines the margin is unverified. Contact spheres alone give nearly collinear points and a circular
-containment test. Sequence diagnostics give peak world angular speed frames for Hip, Torso, LS and Clubhead using adjacent
-rotations. GRF uses RMS vector error over weight.
+sole outlines (Z up). Supply --soles with an NPY of world XY outline points in metres (frames x left/right x points x 2).
+Support is their convex hull, so point order is irrelevant. Without outlines the margin is unverified. Contact spheres
+alone give nearly collinear points and a circular containment test. Sequence diagnostics give peak world angular speed
+frames for Hip, Torso, LS and Clubhead using adjacent rotations. GRF uses RMS vector error over weight.
 
 Both shots diverged before impact. Metrics cover only the finite prefix and include unstable terminal samples. Neither
 qualifies. A four-substep trial also overflowed. No resets, tolerance changes or extrapolated impact scores.

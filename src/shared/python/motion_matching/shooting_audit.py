@@ -12,6 +12,7 @@ import sys
 from typing import Any
 
 import numpy as np
+from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
 from src.shared.python.biomechanics.grf_cop_physics import evaluate_cop_bos_margin
@@ -148,12 +149,11 @@ def contact(samples: Any, margins: list[float], outlines: Any = None) -> Any:
         foot = [s for name, s in samples.items() if name.endswith(suffix)]
         loads = np.array([s.normal_force_n[2] for s in foot])
         if outlines is not None and loads.sum() > 0:
-            hull = np.array([s.contact_point_m[:2] for s in foot])
-            cop = np.average(hull, axis=0, weights=loads)
+            points = np.array([s.contact_point_m[:2] for s in foot])
+            cop = np.average(points, axis=0, weights=loads)
+            hull = outlines[side][ConvexHull(outlines[side]).vertices]
             margins.append(
-                float(
-                    evaluate_cop_bos_margin(cop[None], outlines[side]).bos_margin_m[0]
-                )
+                float(evaluate_cop_bos_margin(cop[None], hull).bos_margin_m[0])
             )
     return np.sum(
         [s.normal_force_n + s.friction_force_n for s in samples.values()], axis=0
@@ -296,7 +296,7 @@ def run(path: Path, impact: int, measured: Any, soles: Any = None) -> dict[str, 
         or soles.shape[-1] != 2
         or not np.isfinite(soles).all()
     ):
-        raise ValueError("Expected finite aligned left and right sole polygons")
+        raise ValueError("Expected finite aligned left and right sole outlines")
     spec = json.loads(b.spec_bytes)
     subject = spec["subject"]
     h = subject["stature_m"]

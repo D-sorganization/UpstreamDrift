@@ -79,7 +79,9 @@ def test_support_needs_independent_outline():
     margins: list[float] = []
     audit.contact(foot, margins)
     assert not margins
-    hull = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]])
+    # Star order: read as a polygon, the centre would count as outside.
+    angle = np.arange(5) * 0.8 * np.pi
+    hull = np.column_stack([np.cos(angle), np.sin(angle)])
     audit.contact(foot, margins, [hull, hull])
     audit.contact(foot, margins, [hull + 3, hull])
     assert margins[0] > 0 > margins[1]
