@@ -34,7 +34,7 @@ test('pelvic Cardan signs and projected X-Factor use assumed mounts, never measu
 test('ISB thoracohumeral YXY reports plane, elevation, internal rotation by side', () => {
   const data = demo();
   // Y(90) X(-90) Y(90) in anterior / proximal / right coordinates.
-  for (const item of ['LUprArm', 'RUprArm']) axes(data, 0, item, [0, 0, -1], [1, 0, 0]);
+  for (const item of ['LUprArm', 'RUprArm']) axes(data, 0, item, [0, 0, -1], [0, -1, 0]);
   const frame = metrics.captureMetrics(data)(0);
   assert.equal(frame.rightArm.tag, 'PRIOR_DRIVEN');
   frame.rightArm.value.forEach((angle, i) => near(angle, [90, 90, 90][i]));

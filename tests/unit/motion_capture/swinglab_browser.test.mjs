@@ -41,7 +41,7 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     page.on('request', (request) => request.url() !== pathToFileURL(html).href && problems.push(request.url()));
     await page.goto(pathToFileURL(html).href);
     const frame = page.locator('#frame'), status = page.locator('#status');
-    assert.match(await page.locator('#metrics').textContent(), /PRIOR_DRIVEN/);
+    assert.equal(await page.locator('#metrics [data-tag=PRIOR_DRIVEN]').count(), 3);
 
     assert.equal(await page.locator('#rail').getAttribute('aria-label'), 'Frame status: 2 short gaps, 1 dropouts');
     for (const start of ['60', '126', '150', '60']) {
