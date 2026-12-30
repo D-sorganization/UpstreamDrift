@@ -55,7 +55,7 @@ with one number or `null` per native frame. Check the sensor location, axis
 conventions, filtering and event definitions across trials before comparing.
 
 ```bash
-python3 -m src.motion_capture.swinglab_viewer.variability first.json second.json --output comparison.json
+python3 -m src.motion_capture.swinglab_viewer.swing_variability first.json second.json --output comparison.json
 ```
 
 Choose **Open comparison** in the rebuilt viewer. Select a metric and drag

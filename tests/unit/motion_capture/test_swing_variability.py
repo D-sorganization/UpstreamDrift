@@ -6,7 +6,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from src.motion_capture.swinglab_viewer.variability import Trial, compare, read_trial
+from src.motion_capture.swinglab_viewer.swing_variability import (
+    Trial,
+    compare,
+    read_trial,
+)
 
 pytestmark = pytest.mark.unit
 
