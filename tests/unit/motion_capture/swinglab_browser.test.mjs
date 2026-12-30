@@ -21,9 +21,11 @@ function playwright() {
 
 /** Contrast the browser really computes for each control, so a cascade mistake cannot hide. */
 async function contrasts(page) {
-  const colors = await page.evaluate(() => ['#backdrop', '#joint', '#demo', '#play', '#gap', '#open', '#hover', '#error'].map((target) => {
-    const { color, backgroundColor } = getComputedStyle(document.querySelector(target));
-    return [target, color, backgroundColor, getComputedStyle(document.body).backgroundColor];
+  const colors = await page.evaluate(() => ['#backdrop', '#joint', '#demo', '#play', '#gap', '#open', '#hover', '#error', '#warning', '#cameras button', '#presets button', 'legend', '#joints label'].map((target) => {
+    let surface = document.querySelector(target);
+    const { color } = getComputedStyle(surface), background = () => getComputedStyle(surface).backgroundColor;
+    while (background() === 'rgba(0, 0, 0, 0)') surface = surface.parentElement;
+    return [target, color, background(), getComputedStyle(document.body).backgroundColor];
   }));
   return colors.map(([target, ...rest]) => [target, contrastRatio(...rest)]);
 }
@@ -65,6 +67,8 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
         const ratio = contrastRatio(color, panel, panel);
         assert.ok(ratio >= 4.5, `${mode} ${label} contrast ${ratio.toFixed(2)}:1`);
       }
+      const swatches = await page.locator('.swatch:visible').evaluateAll((all) => all.map((swatch) => swatch.style.background));
+      assert.deepEqual(swatches, mode === 'studio-dark' ? ['rgb(128, 255, 128)', 'rgb(188, 217, 245)', 'rgb(210, 77, 255)'] : ['rgb(51, 0, 255)', 'rgb(204, 17, 0)', 'rgb(136, 51, 204)'], `${mode} trace colors`);
       if (mode === 'studio-light') {
         for (const [target, ratio] of await contrasts(page)) assert.ok(ratio >= 4.5, `${mode} ${target} contrast ${ratio.toFixed(2)}:1`);
       }
@@ -75,17 +79,86 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
     const phone = await (await browser.newContext({ offline: true, viewport: { width: 390, height: 844 } })).newPage();
     phone.on('pageerror', (error) => problems.push(String(error)));
     await phone.goto(pathToFileURL(html).href);
+    await phone.locator('#toggle').click();
     await phone.locator('#backdrop').selectOption('parkland');
     assert.ok((await phone.locator('#scene').screenshot()).length > 1000, 'parkland renders at phone size');
     assert.deepEqual(problems, []);
   } finally { await browser.close(); }
 });
 
+/** The drawn canvas alone, read in the task that drew it: WebGL clears its buffer afterwards. */
+const drawn = (page) => page.evaluate(() => {
+  document.getElementById('frame').dispatchEvent(new Event('input'));
+  return document.getElementById('scene').toDataURL();
+});
+const SKIP = { skip: playwright() ? false : 'Playwright is not installed' };
+
+test('controls: step, speed, keys, cameras, traces and a clear stage', SKIP, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    for (const [width, height] of [[1280, 800], [390, 844]]) {
+      const page = await (await browser.newContext({ offline: true, viewport: { width, height } })).newPage();
+      const problems = [];
+      page.on('pageerror', (error) => problems.push(String(error)));
+      await page.goto(pathToFileURL(html).href);
+      const frame = page.locator('#frame'), toggle = page.locator('#toggle');
+      if (await toggle.textContent() === 'Hide controls') await toggle.click();
+      const covered = await page.evaluate(() => [...document.querySelectorAll('#hud > *, #side > *')]
+        .filter((e) => e.id !== 'side').reduce((sum, e) => { const b = e.getBoundingClientRect(); return sum + b.width * b.height; }, 0) / (innerWidth * innerHeight));
+      assert.ok(covered > 0 && covered < 0.15, `collapsed controls cover ${(100 * covered).toFixed(1)}%`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+      await page.locator('#forward').click(); await page.locator('#forward').click(); await page.locator('#back').click();
+      assert.equal(await frame.inputValue(), '1');
+      await page.locator('#scene').click({ position: { x: 5, y: 200 } });
+      await page.evaluate(() => document.activeElement.blur());
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await frame.inputValue(), '2');
+      await page.keyboard.press('H');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true', 'Caps Lock does not matter');
+      const controlled = (await toggle.getAttribute('aria-controls')).split(' ');
+      assert.deepEqual(await page.evaluate((ids) => ids.map((id) => document.getElementById(id)?.contains(document.getElementById('toggle'))), controlled), controlled.map(() => false), 'the switch controls panels, not itself');
+
+      const views = [await drawn(page)];
+      for (const name of ['Face-On', 'DTL', 'Overhead', 'Impact']) {
+        await page.getByRole('button', { name, exact: true }).click();
+        const image = await drawn(page);
+        assert.ok(!views.includes(image), `${name} changes the view`);
+        views.push(image);
+      }
+      await page.evaluate(() => document.activeElement.blur());
+      await page.keyboard.press('r');
+      assert.ok(views[0] === await drawn(page), 'R restores the first view');
+
+      if (!await page.locator('#drawer').getAttribute('open').then((open) => open !== null)) await page.locator('#drawer summary').click();
+      const active = () => page.locator('#joints input:checked').evaluateAll((boxes) => boxes.map((box) => box.value));
+      assert.deepEqual(await active(), ['Club', 'LHand', 'RHand']);
+      await page.getByRole('button', { name: 'Lower Body' }).click();
+      assert.deepEqual(await active(), ['Pelvis', 'LShin', 'LFoot', 'RShin', 'RFoot']);
+      await page.getByRole('checkbox', { name: 'Head', exact: true }).check();
+      assert.equal(await page.locator('#warning').textContent(), '');
+      await page.getByRole('checkbox', { name: 'Club', exact: true }).check();
+      assert.match(await page.locator('#warning').textContent(), /^7 traces/);
+      await page.getByRole('button', { name: 'Clear' }).click();
+      assert.deepEqual(await active(), []);
+
+      assert.deepEqual(await page.locator('#rate option').evaluateAll((o) => o.map((e) => e.value)), ['0.1', '0.25', '0.5', '1']);
+      await page.locator('#rate').selectOption('0.1');
+      await frame.evaluate((input) => { input.value = 0; input.dispatchEvent(new Event('input')); });
+      await page.locator('#play').click(); await page.waitForTimeout(500); await page.locator('#play').click();
+      const reached = Number(await frame.inputValue());
+      assert.ok(reached >= 1 && reached <= 40, `0.1x reached frame ${reached} in about 0.5 s`);
+      assert.deepEqual(problems, []);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
 /** Lowest drawn pixel of `rgb` in the scene, as a fraction of its height. */
 async function lowestPixel(page, rgb) {
-  const shot = (await page.locator('#scene').screenshot()).toString('base64');
+  const shot = await drawn(page);
   return page.evaluate(async ([data, [r, g, b]]) => {
-    const image = new Image(); image.src = `data:image/png;base64,${data}`; await image.decode();
+    const image = new Image(); image.src = data; await image.decode();
     const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
     const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
     const pixels = context.getImageData(0, 0, image.width, image.height).data;
@@ -96,7 +169,7 @@ async function lowestPixel(page, rgb) {
   }, [shot, rgb]);
 }
 
-test('parkland ground never hides a measured club below the lowest body sensor (#18114)', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
+test('parkland ground never hides a measured club below the lowest body sensor (#18114)', SKIP, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
@@ -110,7 +183,7 @@ test('parkland ground never hides a measured club below the lowest body sensor (
   } finally { await browser.close(); }
 });
 
-test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
+test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
@@ -132,7 +205,6 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     await page.locator('#gap').click();
     assert.match(await status.textContent(), /^Club · frame 126 · .*interpolated, not measured · .* m · frames 126–129 \(4\) · confidence 0\.83$/);
 
-    // Read the canvas in the task that drew it; WebGL clears the buffer afterwards.
     const estimatedPixels = (at) => page.evaluate((value) => {
       const input = document.getElementById('frame'), source = document.getElementById('scene');
       input.value = value; input.dispatchEvent(new Event('input'));
@@ -181,13 +253,18 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     const panel = await page.locator('#delivery').boundingBox();
     const scene = await page.locator('#scene').boundingBox();
     assert.ok(panel.y + panel.height <= scene.y && scene.height >= 260, 'calibration must leave the swing visible');
+    const bar = await page.locator('#bar').boundingBox();
+    assert.ok(scene.y + scene.height <= bar.y + 1, 'the playback bar must not cover the swing either');
     assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
-    const opened = () => page.locator('details[open]').evaluateAll((panels) => panels.map(({ id }) => id));
+    const opened = () => page.locator('#views details[open]').evaluateAll((panels) => panels.map(({ id }) => id));
     await page.locator('#metrics summary').click();
     await page.waitForFunction(() => !document.getElementById('delivery').open, null, { timeout: 2000 });
     await page.locator('#delivery summary').click();
     await page.waitForFunction(() => !document.getElementById('metrics').open, null, { timeout: 2000 });
     assert.deepEqual(await opened(), ['delivery'], 'a phone has room for one panel');
+    await page.locator('#delivery summary').click();
+    await page.waitForFunction(() => document.getElementById('stage').clientHeight === 844, null, { timeout: 2000 });
+    await page.locator('#delivery summary').click();
     await page.locator('#editReference').click({ timeout: 2000 });
     await page.locator('#target').selectOption('-Y');
     assert.match(await face.innerText(), /Unavailable/);

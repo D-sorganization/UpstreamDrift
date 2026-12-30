@@ -6,30 +6,25 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SwingLab Viewer · UpstreamDrift</title>
 <style>
-*{box-sizing:border-box}html,body{height:100%}body{margin:0;display:flex;flex-direction:column;background:#0f1a21;color:#e6eef0;font:14px/1.4 system-ui,sans-serif}
-header,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{padding:8px 14px;background:#14232c}h1{margin:0 auto 0 0;font-size:16px}
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;overflow:hidden;background:#0f1a21;color:#e6eef0;font:14px/1.4 system-ui,sans-serif}
+#stage{position:absolute;inset:0}#scene{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#hud{position:absolute;inset:0;display:flex;flex-direction:column;pointer-events:none}#hud>*,#side>*{pointer-events:auto}
+header,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,#tools,#bar{padding:8px 14px;background:#14232cee}h1{margin:0 auto 0 0;font-size:16px}
 button,select{min-height:36px;padding:6px 12px;border:1px solid #38505d;border-radius:8px;background:#1d303b;color:inherit;font:inherit;cursor:pointer}
 button:hover:enabled{background:#2a4452}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid #7fd6c2;outline-offset:2px}
-#open{background:#0c7a6b;border-color:transparent}#stage{position:relative;flex:1;min-height:200px}#scene{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
-#hover{position:absolute;max-width:320px;padding:6px 10px;border-radius:6px;background:#0a1217e6;pointer-events:none;font-size:13px}
-#error{margin:0;padding:0 14px;color:#ff9d8a}footer{padding:8px 14px 12px;background:#14232c}#track{margin:8px 0 4px}
-#frame{display:block;width:100%;margin:0;height:24px;accent-color:#7fd6c2}#rail{display:block;width:calc(100% - 16px);height:14px;margin:0 8px;border-radius:3px;cursor:pointer}
-output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
+#open{background:#0c7a6b;border-color:transparent}#side{flex:1;min-height:0;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:10px 14px}#hud #side{pointer-events:none}
+#drawer{width:230px;max-height:100%;overflow:auto;padding:8px 12px;border-radius:10px;background:#14232cee}summary{cursor:pointer;font-weight:600;min-height:28px}
+fieldset{margin:8px 0 0;padding:0;border:0}legend{padding:0;color:#a9bcc4;font-size:12px}fieldset label{display:flex;align-items:center;gap:6px;min-height:26px}
+#presets button{min-height:30px;padding:3px 8px;font-size:13px}#warning{min-height:0;margin:6px 0 0;color:#ffcf70;font-size:13px}.swatch{width:18px;height:4px;margin-left:auto;border-radius:2px}
+#hover{position:absolute;z-index:1;max-width:320px;padding:6px 10px;border-radius:6px;background:#0a1217e6;pointer-events:none;font-size:13px}
+#error{margin:0;padding:0 14px;color:#ff9d8a;background:#14232cee}#bar{flex-wrap:nowrap}#track{flex:1;min-width:120px}
+#frame{display:block;width:100%;margin:0;height:20px;accent-color:#7fd6c2}#rail{display:block;width:calc(100% - 16px);height:12px;margin:0 8px;border-radius:3px;cursor:pointer}
+output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{flex-basis:100%;min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
-#metrics{background:#14232c;color:#e6eef0;padding:0 14px;border-bottom:1px solid #324953}
-#metrics summary{cursor:pointer;padding:12px 0;color:#93dfd1;font-weight:600}
-#measurements{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:8px 20px}
-#measurements small{color:#a9bcc4;float:right;font:11px/1.8 ui-monospace,monospace;letter-spacing:.04em}
-#measurements span{display:block;font-variant-numeric:tabular-nums;color:#c1d3dd}
-#measurements [data-tag=PRIOR_DRIVEN]{color:#ffcb84}#measurements [data-tag=CONSTRAINED]{color:#93dfd1}
-#metrics p{margin:8px 0 12px;color:#b4c7d0;font-size:12px}
-@media(max-width:580px){
-#metrics{max-height:40vh;overflow:auto}#measurements{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-size:12px}
-#measurements small{display:block;float:none;font-size:10px;line-height:1.4}
-#metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
-}
-#delivery{color:#e6eef0;position:absolute;top:12px;left:12px;max-width:calc(100% - 24px);max-height:calc(100% - 24px);overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
-#delivery[open]{width:314px}summary{cursor:pointer;color:#8be4d1;font-weight:650;padding:12px 14px;min-height:44px}
+body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] :is(header,#tools,#bar,#drawer,#error){background:#eef3f4ee}body[data-backdrop="studio-light"] :is(small,legend){color:#4c626b}
+#views{align-self:stretch;min-height:0;display:flex;flex-direction:column;align-items:flex-start;gap:8px}#hud #views{pointer-events:none}#views>*{pointer-events:auto}
+#delivery{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
+#delivery[open]{width:314px}#delivery summary{color:#8be4d1;font-weight:650;padding:12px 14px;min-height:44px}
 #setup{padding:0 14px 12px}#setup .row{justify-content:space-between;gap:4px}
 #setup label{font-size:12px;color:#b7cbd5}#setup :is(input,select){display:block;min-height:44px;border-radius:6px;padding:5px 8px;border:1px solid #435e6b;background:#0f1a21;color:#fff;font:14px system-ui}
 #loftInput{width:72px}#setup button{margin:10px 0 4px;width:100%;min-height:44px;background:#11675d;border-color:#28877b}
@@ -37,27 +32,38 @@ output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-hei
 dl{display:grid;grid-template-columns:auto 1fr;align-items:baseline;margin:8px 0 0;padding-top:6px;border-top:1px solid #36505d;font-size:13px}
 dd{display:flex;align-items:baseline;justify-content:space-between;gap:4px;margin:0 0 0 6px;padding:4px 0;font-variant-numeric:tabular-nums}
 dd span{margin-left:auto;font-weight:600}dd small{width:68px;text-align:right}#delivery dd[data-source=Derived] small{color:#83ddc8}#delivery dd[data-source=Inferred] small{color:#ffca80}
-main{display:flex;position:relative;flex:1;min-height:200px}
 #delivery #setup button{color:inherit}#delivery dd[data-source=Unavailable] small{color:#a9bcc4}
 #setup #editReference{width:auto;margin:0;background:#1d303b}
-@media(max-width:720px){
- main{flex-direction:column;min-height:260px}
- #delivery[open]{order:-1;position:static;flex:none;width:auto;max-width:none;max-height:calc(100% - 260px);margin:0 8px}
- #delivery[open] summary{padding:10px 14px}
- #setup{padding-bottom:4px}
- #setup dl{margin-top:4px}
- dd{padding:2px 0}
+#metrics{max-width:100%;min-height:44px;overflow:auto;padding:0 14px;border:1px solid #36505d;border-radius:12px;background:#14232c;color:#e6eef0;box-shadow:0 6px 18px #0003}#metrics[open]{width:314px}
+#metrics summary{padding:12px 0;min-height:44px;color:#93dfd1;font-weight:600}
+#measurements{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:8px 20px}
+#measurements small{color:#a9bcc4;float:right;font:11px/1.8 ui-monospace,monospace;letter-spacing:.04em}
+#measurements span{display:block;font-variant-numeric:tabular-nums;color:#c1d3dd}
+#measurements [data-tag=PRIOR_DRIVEN]{color:#ffcb84}#measurements [data-tag=CONSTRAINED]{color:#93dfd1}
+#metrics p{margin:8px 0 12px;color:#b4c7d0;font-size:12px}
+@media(max-width:580px){
+#measurements{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-size:12px}
+#measurements small{display:block;float:none;font-size:10px;line-height:1.4}
+#metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
 }
-body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] header,body[data-backdrop="studio-light"] footer{background:#eef3f4}body[data-backdrop="studio-light"] small{color:#4c626b}
+@media(max-width:720px){
+ body:has(:is(#delivery,#metrics)[open]) :is(#cameras,#drawer,#tools){display:none}
+ #side:has(:is(#delivery,#metrics)[open])>#views{flex:1}
+ :is(#delivery,#metrics)[open]{width:auto;align-self:stretch;max-height:calc(100% - 322px)}
+ #delivery[open] summary{padding:10px 14px}#setup{padding-bottom:4px}#setup dl{margin-top:4px}dd{padding:2px 0}
+}
 body[data-backdrop="studio-light"] button,body[data-backdrop="studio-light"] select{background:#fff;color:#14232c}body[data-backdrop="studio-light"] button:hover:enabled{background:#d3e0e4;color:#14232c}body[data-backdrop="studio-light"] #open{background:#0c7a6b;color:#fff}
-body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}body[data-backdrop="studio-light"] #error{color:#a3261b}
+body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}body[data-backdrop="studio-light"] #error{color:#a3261b}body[data-backdrop="studio-light"] #warning{color:#7a4a00}
+body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
+.compact header,.compact #tools,.compact #side>*{display:none}@media(max-width:700px){#bar{flex-wrap:wrap}#track{order:1;flex-basis:100%}#time{margin-left:auto}}
 </style>
 </head>
 <body>
-<header><h1>SwingLab Viewer</h1><small id="summary"></small><label>Backdrop <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
+<div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas></div>
+<div id="hud">
+<header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label>Backdrop <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
 <p id="error" role="alert"></p>
-<main>
-<div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas><div id="hover" hidden></div></div>
+<div id="side"><div id="views"><nav id="cameras" class="row" aria-label="Camera"></nav>
 <details id="delivery">
 <summary>Club delivery</summary>
 <div id="setup">
@@ -81,18 +87,20 @@ body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}bod
 </dl>
 </div>
 </details>
-</main>
 <details id="metrics">
 <summary>Biomechanics and Evidence</summary>
 <div id="measurements"></div>
 <p>Prior-driven angles assume aligned sensors. Arm angles show plane, elevation and internal rotation. Peak times cover the full recording.</p>
 </details>
-<footer>
-<div class="row"><button id="play">Play</button><button id="gap">Next gap</button><label>Rail <select id="joint"></select></label><output id="time"></output>
-<small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small></div>
-<div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div>
-<div id="status"></div>
-</footer>
+</div>
+<details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details></div>
+<div id="tools" class="row"><label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
+<button id="gap">Next gap</button><label>Rail <select id="joint"></select></label>
+<small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>
+<footer id="bar" class="row"><button id="play">Play</button><button id="back" aria-label="Previous frame">◀</button><button id="forward" aria-label="Next frame">▶</button>
+<div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div><output id="time"></output><button id="toggle" aria-expanded="true" aria-controls="head tools side">Hide controls</button></footer>
+</div>
+<div id="hover" hidden></div>
 <!-- bundle -->
 </body>
 </html>
