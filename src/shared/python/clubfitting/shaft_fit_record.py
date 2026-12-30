@@ -140,6 +140,7 @@ def _json(data: Any) -> str:
 
 
 def compute_content_hash(record: "ShaftFitRecord | Mapping[str, Any]") -> str:
+    """Hash canonical record fields excluding the seal."""
     data = asdict(record) if isinstance(record, ShaftFitRecord) else dict(record)
     data.pop("content_hash", None)
     return hashlib.sha256(_json(data).encode()).hexdigest()
@@ -204,13 +205,16 @@ class ShaftFitRecord:
         )
 
     def to_json(self) -> str:
+        """Encode the sealed record as compact, sorted JSON."""
         return _json(asdict(self))
 
     def to_dict(self) -> dict[str, Any]:
+        """Return a fresh JSON-compatible tree."""
         return dict(json.loads(self.to_json()))
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "ShaftFitRecord":
+        """Verify the schema, digest and independently derived zone means."""
         _guard(data)
         d = _checked(cls, data)
         for key, model in (
@@ -223,6 +227,7 @@ class ShaftFitRecord:
 
     @classmethod
     def from_json(cls, raw: str) -> "ShaftFitRecord":
+        """Reject nonfinite constants before validating a decoded record."""
         _require(type(raw) is str, "json")
         try:
             return cls.from_dict(json.loads(raw, parse_constant=_nonfinite))
@@ -240,6 +245,7 @@ def extract_shaft_fit_record(
     ei_nm2: Sequence[float],
     provenance: FixtureProvenance,
 ) -> "ShaftFitRecord":
+    """Seal a butt-to-tip profile and its three equal-span mean EI values."""
     _require(type(provenance) is FixtureProvenance, "provenance")
     _text(record_id)
     _flex(flex_class)

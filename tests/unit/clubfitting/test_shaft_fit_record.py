@@ -47,11 +47,8 @@ def test_piecewise_linear_means_and_codec() -> None:
     )
     assert math.copysign(1, r.ei_profile.stations_m[0]) == 1
     assert astuple(r.zone_summary) == pytest.approx((6.25, 6, 4), rel=1e-12, abs=0)
-    assert (
-        sf.ShaftFitRecord.from_json(r.to_json())
-        == sf.ShaftFitRecord.from_dict(r.to_dict())
-        == r
-    )
+    assert sf.ShaftFitRecord.from_json(r.to_json()) == r
+    assert sf.ShaftFitRecord.from_dict(r.to_dict()) == r
     d = r.to_dict()
     d["zone_summary"]["mid_nm2"] = 42.0
     d.pop("content_hash")
