@@ -99,9 +99,11 @@ def _history(source: Path) -> SinkWriteResult | None:
 # Joint formats additionally inspect their rig layout and sample timing.
 _POSITION = ("calibration", "subject_id", "residual")
 _COMPATIBILITY: dict[str, tuple[Channel, tuple[str, ...]]] = {
+    "c3d": ("marker_trajectory", (*_POSITION, "sensor_frames", "neutral_frame")),
     "trc": ("marker_trajectory", _POSITION),
     "csv": ("marker_trajectory", _POSITION),
     "qtm_tsv": ("marker_trajectory", _POSITION),
+    "mujoco_sites": ("marker_trajectory", _POSITION),
     "mvnx": ("marker_trajectory", ("calibration", "residual")),
     "json": ("marker_trajectory", ()),
     "bvh": ("joint_trajectory", ()),
@@ -148,7 +150,9 @@ class MocapSinkAdapter(ABC):
             )
         if channel == "marker_trajectory":
             for field in _COMPATIBILITY[self.format_name][1]:
-                if field == "residual":
+                if field == "sensor_frames":
+                    present = bool(value.sensor_frames)
+                elif field == "residual":
                     present = any(
                         m.residual is not None
                         for f in value.frames

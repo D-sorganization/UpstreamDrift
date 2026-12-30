@@ -150,6 +150,20 @@ def test_distinct_contracts(capture: dict, valid_full: dict) -> None:
         validate_swing_report(capture)
 
 
+def test_deep_nesting_is_refused_before_it_overflows(capture: dict) -> None:
+    nested: list[Any] = []
+    for _ in range(5000):
+        nested = [nested]
+    capture["conventions"]["x"] = nested
+    # Assert outside the handler: pytest takes minutes to format a recursive traceback.
+    outcome = "accepted"
+    try:
+        validate_manifest(capture)
+    except (RecursionError, SwingReportContractError) as exc:
+        outcome = str(exc)
+    assert "nested too deeply" in outcome
+
+
 def test_constructor_cannot_bypass_validation(capture: dict) -> None:
     capture["metrics"]["speed"]["provenance"] = "validated"
     with pytest.raises(SwingReportContractError):

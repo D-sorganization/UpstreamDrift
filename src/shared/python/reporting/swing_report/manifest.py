@@ -12,6 +12,9 @@ from jsonschema import Draft202012Validator
 
 from .validator import SCHEMA_PATH, SwingReportContractError, Violation
 
+# Far deeper than any valid manifest.
+_MAX_DEPTH = 32
+
 
 @cache
 def _validator() -> Draft202012Validator:
@@ -71,15 +74,19 @@ def _require(condition: bool, path: str, message: str) -> None:
         raise SwingReportContractError([Violation("MANIFEST", path, message)])
 
 
-def _check_json(node: Any, path: str = "$") -> None:
-    """Reject Python extensions to JSON before schema comparisons or arithmetic."""
+def _check_json(node: Any, path: str = "$", depth: int = 0) -> None:
+    """Reject Python extensions to JSON before schema comparisons or arithmetic.
+
+    Also bounds the nesting, so the recursive checks that follow cannot overflow.
+    """
+    _require(depth <= _MAX_DEPTH, "$", "nested too deeply")
     if type(node) is dict:
         for key, value in node.items():
             _require(type(key) is str, path, "expected a string key")
-            _check_json(value, f"{path}/{key}")
+            _check_json(value, f"{path}/{key}", depth + 1)
     elif type(node) is list:
         for i, item in enumerate(node):
-            _check_json(item, f"{path}/{i}")
+            _check_json(item, f"{path}/{i}", depth + 1)
     elif type(node) is not str:
         try:
             finite = type(node) in (int, float) and math.isfinite(node)

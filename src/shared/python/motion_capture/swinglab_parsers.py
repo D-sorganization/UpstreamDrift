@@ -154,6 +154,21 @@ def _walk_params(data: bytes, offset: int) -> _PMap:
     return {(groups[g], n): (dt, dm, pl) for g, n, dt, dm, pl in recs if g in groups}
 
 
+def _analog_samples_per_frame(analog_rate: float, point_rate: float) -> int:
+    """Require a bounded integral number of analog samples per point frame."""
+    ratio = analog_rate / point_rate
+    _req(
+        math.isfinite(ratio) and 1.0 <= ratio <= MAX_FILE_BYTES,
+        "Bad ANALOG:RATE ratio",
+    )
+    samples = round(ratio)
+    _req(
+        samples >= 1 and abs(analog_rate - samples * point_rate) <= 1e-6 * point_rate,
+        "Bad ANALOG:RATE ratio",
+    )
+    return samples
+
+
 def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajectory:
     """Parse an Intel little-endian (processor 84) C3D binary payload into SI meters.
 
@@ -218,19 +233,7 @@ def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajecto
     ok_l = all(s and s.isascii() and all(32 <= ord(c) != 127 for c in s) for s in lbls)
     _req(ok_l, "Bad C3D label", ParserError)
     arate = _flt(pf("ANALOG", "RATE", 0.0), False, CorruptBinaryError)
-    if na > 0:
-        ratio = arate / rate
-        _req(
-            math.isfinite(ratio) and 1.0 <= ratio <= MAX_FILE_BYTES,
-            "Bad ANALOG:RATE ratio",
-        )
-        ns = round(ratio)
-        _req(
-            ns >= 1 and abs(arate - ns * rate) <= 1e-6 * rate,
-            "Bad ANALOG:RATE ratio",
-        )
-    else:
-        ns = 0
+    ns = _analog_samples_per_frame(arate, rate) if na else 0
     adv: tuple[str, str] | None = None
     if ("POINT", "X_SCREEN") in pm and ("POINT", "Y_SCREEN") in pm:
         xs, ys = ps("POINT", "X_SCREEN")[0].strip(), ps("POINT", "Y_SCREEN")[0].strip()
