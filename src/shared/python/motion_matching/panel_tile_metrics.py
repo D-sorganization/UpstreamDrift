@@ -404,12 +404,19 @@ def _panel_fields_valid(panel: PanelPayload) -> bool:
 
 
 def verify_panel_seal(panel: PanelPayload) -> bool:
-    """Recompute the seal from *panel*'s validated fields and compare."""
+    """Recompute the seal from *panel*'s validated fields and compare.
+
+    Fail closed: a forged or malformed record (wrong tile types, missing
+    attributes, unrepresentable values) returns False instead of raising.
+    """
     if isinstance(panel, bool) or not isinstance(panel, PanelPayload):
         return False
-    if not _panel_fields_valid(panel):
+    try:
+        if not _panel_fields_valid(panel):
+            return False
+        return _panel_digest(panel) == panel.digest
+    except (AttributeError, OverflowError, PanelPayloadError, TypeError, ValueError):
         return False
-    return _panel_digest(panel) == panel.digest
 
 
 def load_panel_batch(

@@ -11,6 +11,7 @@ from src.shared.python.motion_matching.panel_tile_metrics import (
     MAX_CLOCK_SKEW_S,
     PanelPayload,
     PanelPayloadError,
+    TileRecord,
     _panel_digest,
     load_panel_batch,
     load_panel_payload,
@@ -369,3 +370,22 @@ def test_verify_rejects_redigested_out_of_contract_record(
     result = load_panel_payload(good_v2(**SEALED_FIELDS), now=NOW)
     forged = _redigested(make_forged(result))
     assert verify_panel_seal(forged) is False
+
+
+@pytest.mark.parametrize(
+    "make_forged",
+    [
+        lambda r: replace(r, tiles=(object(),)),  # type: ignore[arg-type]
+        lambda r: replace(r, tiles=(TileRecord.__new__(TileRecord),)),
+    ],
+)
+def test_verify_rejects_malformed_tiles_without_raising(
+    make_forged: Callable[[PanelPayload], PanelPayload],
+) -> None:
+    # A forged record must fail closed (False), never raise out of the verifier.
+    result = load_panel_payload(good_v2(), now=NOW)
+    assert verify_panel_seal(make_forged(result)) is False
+
+
+def test_verify_rejects_attributeless_panel_without_raising() -> None:
+    assert verify_panel_seal(PanelPayload.__new__(PanelPayload)) is False
