@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import FrozenInstanceError, replace
 
 import pytest
@@ -416,3 +416,51 @@ def test_verify_rejects_tile_whose_field_access_raises() -> None:
     result = load_panel_payload(good_v2(), now=NOW)
     forged = replace(result, tiles=(forged_tile,))
     assert verify_panel_seal(forged) is False
+
+
+def test_verify_rejects_exploding_leaf_values_without_raising() -> None:
+    # Leaf subclasses can also run forged code while being re-validated.
+    class ExplodingError(Exception):
+        pass
+
+    class ExplodingStr(str):
+        def strip(self, *_args: object) -> str:  # type: ignore[override]
+            raise ExplodingError("boom")
+
+    class ExplodingTuple(tuple):  # type: ignore[type-arg]
+        def __iter__(self) -> Iterator[object]:
+            raise ExplodingError("boom")
+
+    result = load_panel_payload(good_v2(), now=NOW)
+    stamp = ExplodingStr(result.generated_at_utc)
+    assert verify_panel_seal(replace(result, generated_at_utc=stamp)) is False
+    labels = ExplodingTuple(("a",))
+    assert verify_panel_seal(replace(result, keyframe_labels=labels)) is False
+    assert verify_panel_seal(replace(result, tiles=ExplodingTuple())) is False
+
+
+def test_verify_never_runs_forged_field_access() -> None:
+    # Forged subclasses are rejected by type, before any field is read.
+    accessed: list[str] = []
+
+    class SpyTile(TileRecord):
+        def __getattribute__(self, name: str) -> object:
+            accessed.append(name)
+            return super().__getattribute__(name)
+
+    result = load_panel_payload(good_v2(), now=NOW)
+    forged = replace(result, tiles=(SpyTile("t1", NOW, 1.0),))
+    accessed.clear()
+    assert verify_panel_seal(forged) is False
+    assert accessed == []
+
+
+def test_string_subclass_values_load_as_plain_and_verify() -> None:
+    class Label(str):
+        pass
+
+    payload = good_v2(keyframe_labels=[Label("address")])
+    payload["generated_at_utc"] = Label(payload["generated_at_utc"])
+    result = load_panel_payload(payload, now=NOW)
+    assert result.keyframe_labels == ("address",)
+    assert verify_panel_seal(result) is True

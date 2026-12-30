@@ -13,12 +13,13 @@ import hashlib
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 MAX_CLOCK_SKEW_S = 300
 _MAX_DEPTH = 8
+_PLAIN_LEAF_TYPES = (str, int, float, bool)
 MIN_GENERATED_AT_UTC = datetime(2000, 1, 1, tzinfo=timezone.utc)
 SEALED_FIELDS = (
     "keyframe_labels",
@@ -138,14 +139,14 @@ def _sealed_value(record: Mapping[str, Any], field: str, *, where: str) -> Any:
                 raise PanelPayloadError(
                     f"{where}.{field} entries must be non-empty strings"
                 )
-        return tuple(value)
+        return tuple(str.__str__(item) for item in value)
     if field == "keyframe_indices":
         for item in value:
             if isinstance(item, bool) or not isinstance(item, int) or item < 0:
                 raise PanelPayloadError(
                     f"{where}.{field} entries must be non-negative ints"
                 )
-        return tuple(value)
+        return tuple(int(item) for item in value)
     numbers: list[float] = []
     for item in value:
         if isinstance(item, bool) or not isinstance(item, (int, float)):
@@ -222,6 +223,11 @@ def _validate_tile_metrics_v2(payload: Mapping[str, Any], *, now: datetime) -> N
         previous = stamp
 
 
+def _plain_stamp(value: Any) -> str | None:
+    """Return *value* as a built-in str, or None when it is not a string."""
+    return str.__str__(value) if isinstance(value, str) else None
+
+
 def _tile_record(tile: Mapping[str, Any]) -> TileRecord:
     metric = tile.get("metric")
     metric_value = (
@@ -232,9 +238,7 @@ def _tile_record(tile: Mapping[str, Any]) -> TileRecord:
     sealed = _sealed_fields(tile, where="tile")
     return TileRecord(
         tile_id=str(tile.get("id", "")),
-        generated_at_utc=tile.get("generated_at_utc")
-        if isinstance(tile.get("generated_at_utc"), str)
-        else None,
+        generated_at_utc=_plain_stamp(tile.get("generated_at_utc")),
         metric=metric_value,
         keyframe_labels=sealed["keyframe_labels"],
         keyframe_indices=sealed["keyframe_indices"],
@@ -273,8 +277,8 @@ def load_panel_payload(payload: Any, *, now: Any) -> PanelPayload:
     generated = payload.get("generated_at_utc")
     top_sealed = _sealed_fields(payload, where="payload")
     record = PanelPayload(
-        schema_version=version,
-        generated_at_utc=generated if isinstance(generated, str) else None,
+        schema_version=int(version),
+        generated_at_utc=_plain_stamp(generated),
         tiles=tuple(tiles),
         keyframe_labels=top_sealed["keyframe_labels"],
         keyframe_indices=top_sealed["keyframe_indices"],
@@ -353,8 +357,33 @@ def _sealed_tuple_valid(value: Any, field: str) -> bool:
     return True
 
 
+def _is_plain(value: Any) -> bool:
+    """True for exact built-in leaves, or an exact tuple of them.
+
+    Subclasses are refused because their overridden methods could run
+    forged code (and raise anything) while the record is re-validated.
+    """
+    if type(value) is tuple:
+        return all(type(item) in _PLAIN_LEAF_TYPES for item in value)
+    return value is None or type(value) in _PLAIN_LEAF_TYPES
+
+
+def _is_plain_record(panel: Any) -> bool:
+    """True when *panel* holds only exact record and built-in types."""
+    if type(panel) is not PanelPayload or type(panel.tiles) is not tuple:
+        return False
+    if any(type(tile) is not TileRecord for tile in panel.tiles):
+        return False
+    own = [getattr(panel, f.name) for f in fields(PanelPayload) if f.name != "tiles"]
+    nested = [getattr(tile, f.name) for tile in panel.tiles for f in fields(TileRecord)]
+    return all(_is_plain(value) for value in (*own, *nested))
+
+
 def _panel_fields_valid(panel: PanelPayload) -> bool:
-    """Re-check the loader contract on *panel*'s fields (fail closed)."""
+    """Re-check the loader contract on *panel*'s fields (fail closed).
+
+    Pre: *panel* passed ``_is_plain_record``.
+    """
     version = panel.schema_version
     if (
         isinstance(version, bool)
@@ -364,8 +393,6 @@ def _panel_fields_valid(panel: PanelPayload) -> bool:
         return False
     if not isinstance(panel.digest, str) or not panel.digest:
         return False
-    if not isinstance(panel.tiles, tuple):
-        return False
     holders: list[Any] = [panel, *panel.tiles]
     for holder in holders:
         if not all(
@@ -374,8 +401,6 @@ def _panel_fields_valid(panel: PanelPayload) -> bool:
         ):
             return False
     for tile in panel.tiles:
-        if not isinstance(tile, TileRecord):
-            return False
         if not isinstance(tile.tile_id, str) or not tile.tile_id:
             return False
         metric = tile.metric
@@ -408,14 +433,13 @@ def verify_panel_seal(panel: PanelPayload) -> bool:
 
     Fail closed: a forged or malformed record (wrong tile types, missing
     attributes, unrepresentable values) returns False instead of raising.
+    Only exact built-in types are read, so forged subclasses never execute.
     """
-    if isinstance(panel, bool) or not isinstance(panel, PanelPayload):
-        return False
     try:
-        if not _panel_fields_valid(panel):
+        if not _is_plain_record(panel) or not _panel_fields_valid(panel):
             return False
         return _panel_digest(panel) == panel.digest
-    except Exception:  # noqa: BLE001 - a forged record fails closed, never raises
+    except (AttributeError, OverflowError, TypeError, ValueError):
         return False
 
 
