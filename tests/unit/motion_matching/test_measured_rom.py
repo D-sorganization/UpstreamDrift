@@ -88,3 +88,23 @@ def test_fail_closed(trace):
             check(order, values)
     with pytest.raises(ValueError):
         check(names, q, lambda *_: np.zeros((3, 3, 3)))
+
+
+def test_rejects_bool_wrong_types_and_inf(trace):
+    names, q = trace
+    with pytest.raises(ValueError):
+        verify_measured_rom(names, q, mirrored=1, shoulder_fk=shoulders)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        verify_measured_rom(names, q.astype(bool), mirrored=True, shoulder_fk=shoulders)
+    with pytest.raises(ValueError):
+        verify_measured_rom(names, q + np.inf, mirrored=True, shoulder_fk=shoulders)
+    bad_names = list(names)
+    bad_names[0] = 7  # type: ignore[list-item]
+    with pytest.raises(ValueError):
+        verify_measured_rom(bad_names, q, mirrored=True, shoulder_fk=shoulders)
+    with pytest.raises(ValueError):
+        verify_measured_rom(names, q, mirrored=True, shoulder_fk=None)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        check(names, q, lambda *_: np.full((3, 3, 3), True))
+    with pytest.raises(ValueError):
+        check(names, q, lambda *_: np.full((3, 3, 3), np.inf))

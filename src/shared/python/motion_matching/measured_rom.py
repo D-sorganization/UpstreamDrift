@@ -59,6 +59,10 @@ def _reject(name: str, mask: NDArray[np.bool_]) -> None:
 
 
 def _verify_shoulder(side: str, rotations: Array, frames: int) -> None:
+    raw = np.asarray(rotations)
+    if raw.dtype == bool or not np.issubdtype(raw.dtype, np.number):
+        raise ValueError("one finite calibrated shoulder rotation per frame required")
+    rotations = raw.astype(float, copy=False)
     if rotations.shape != (frames, 3, 3) or not np.isfinite(rotations).all():
         raise ValueError("one finite calibrated shoulder rotation per frame required")
     if not np.allclose(
@@ -94,8 +98,23 @@ def verify_measured_rom(
     Rows must be in model order, radians for hinges. Never project, wrap or
     overwrite measured states. A singular shoulder cannot certify axial ROM.
     """
-    order = tuple(names)
-    q = np.array(qpos, dtype=float, copy=True)
+    if not callable(shoulder_fk):
+        raise ValueError("expected a callable shoulder FK")
+    try:
+        order = tuple(names)
+    except TypeError as exc:
+        raise ValueError("expected a sequence of column names") from exc
+    if any(not isinstance(name, str) or not name.strip() for name in order):
+        raise ValueError("expected nonempty string column names")
+    raw_q = np.asarray(qpos)
+    if raw_q.dtype == bool or not np.issubdtype(raw_q.dtype, np.number):
+        raise ValueError("expected nonempty finite qpos with unique column names")
+    try:
+        q = raw_q.astype(float, copy=True)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            "expected nonempty finite qpos with unique column names"
+        ) from exc
     if (
         q.ndim != 2
         or not len(q)
@@ -115,6 +134,8 @@ def verify_measured_rom(
     ratios = trunk_coupling_ratios(RegionalPrior.from_coupling_law())
     for stem, ratio in ratios.items():
         name = "thoracic_" + stem
-        _reject(name, np.abs(columns[name] - ratio * columns["lumbar_" + stem]) > 1e-9)
+        lumbar = columns["lumbar_" + stem]
+        scale = np.maximum(1.0, np.abs(lumbar))
+        _reject(name, np.abs(columns[name] - ratio * lumbar) > 1e-9 * scale)
     for side in "LR":
         _verify_shoulder(side, shoulder_fk(side, order, q), len(q))
