@@ -23,6 +23,12 @@ rig, the [inference rules](../../motion_pipeline/README.md#how-the-pipeline-infe
 can produce an articulated skeleton or a generic fallback. The detector point
 count alone does not determine the number of joint coordinates.
 
+For an augmented OpenCap TRC upload, `source_format=opencap_session` selects
+the OpenCap adapter even after temporary file renaming. The pipeline loader
+projects its named observations into marker frames in metres. The inferred
+LaiUhlrich2022 rig fits augmented sites only. Detector labels remain available
+in `unmodelled_markers`. Direct adapter calls still return canonical observations.
+
 A `MarkerTrajectory` may carry segment rotations aligned to its marker frames.
 Columns are local axes in the source frame. MVNX uses scalar-first quaternions.
 An empty sample map means no orientation was measured at that instant.

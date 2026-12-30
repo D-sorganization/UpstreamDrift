@@ -30,16 +30,34 @@ falls back to Studio Dark.
 ## Gaps Are Never Drawn as Measured
 
 A trace ends at a missing frame and a new one starts at the next measured frame. A
-joint without a measurement is hidden, with every bone that needs it.
+joint without a position is hidden, with every bone that needs it.
 
-| Rail Color    | Meaning                                                   |
-| ------------- | --------------------------------------------------------- |
-| Green         | Every selected joint was measured                         |
-| Amber stripes | A gap of 1 to 5 frames with measurements on both sides    |
-| Red           | A longer gap, or one at the start or end of the recording |
+| Rail Color    | Meaning                                                             |
+| ------------- | ------------------------------------------------------------------- |
+| Green         | Every selected joint was measured                                   |
+| Amber stripes | A gap of 1 to 5 frames, filled by interpolation                     |
+| Red           | A longer gap, a gap at either end, or a short gap that was not safe |
 
 The rail shows the worst joint unless one is selected. **Next gap** jumps to the next
 break and wraps to the first.
+
+## Short-Gap Interpolation
+
+`gap_fill.mjs` fills gaps of 1 to 5 frames. Filled spans are drawn as separate amber
+lines and amber joints, and hover text calls them interpolated.
+
+- **Method:** a cubic Hermite curve through the frames beside the gap. End slopes are
+  second-order one-sided differences, shortened to three chords at most to bound any
+  overshoot. A club pose uses the same cubic on the rotation vector from the
+  frame before the gap, then rebuilds the hosel from the rigid shape.
+- **Refused:** no recorded sample rate; fewer than two measured frames beside the gap;
+  more than 75 m/s for the club, 20 m/s for the body or 80 rad/s of club rotation; a
+  loss of at least 15% starting at or above 20 m/s, treated as impact; or a velocity
+  across the gap that does not fit those beside it. Hover text gives the reason.
+- **Confidence:** 1 for a measured point, or the share of agreeing markers for a club
+  pose. It falls with distance from a measurement. It is a display weight, not a
+  probability.
+- **Limitation:** the limits are engineering defaults, checked on synthetic paths only.
 
 ## Rigid Club Fit
 
