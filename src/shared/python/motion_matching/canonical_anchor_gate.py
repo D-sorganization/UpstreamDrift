@@ -1025,6 +1025,52 @@ class VariantEvaluationContext:
     allowed_root: Path | str | None = None
 
 
+def _validate_and_score_variant_metrics(
+    event_indices: Mapping[str, Any],
+    measured_deltas: Mapping[str, Any],
+    tolerance_profile: BandedToleranceProfile,
+) -> tuple[dict[str, int], dict[str, float], list[str]]:
+    _pre(
+        isinstance(event_indices, Mapping)
+        and set(event_indices) == set(SWING_EVENT_NAMES),
+        f"event_indices must match {SWING_EVENT_NAMES}",
+    )
+    ev_clean = {
+        n: _req_int(
+            f"event_indices[{n!r}]", event_indices[n], 0, CANONICAL_ANCHOR_STEPS - 1
+        )
+        for n in SWING_EVENT_NAMES
+    }
+    expected_dt = (
+        max(
+            abs(ev_clean[n] - c)
+            for n, c in zip(SWING_EVENT_NAMES, DEFAULT_REPLAY_CHECKPOINTS, strict=True)
+        )
+        * CANONICAL_ANCHOR_DT_S
+    )
+    vals = [ev_clean[n] for n in SWING_EVENT_NAMES]
+    _pre(all(a < b for a, b in pairwise(vals)), f"event_indices out of order: {vals}")
+    _pre(isinstance(measured_deltas, Mapping), "measured_deltas mapping required")
+    expected = {b.metric for b in tolerance_profile.bands}
+    unknown = sorted(str(k) for k in set(measured_deltas) - expected)
+    _pre(not unknown, f"unknown metrics in measured_deltas: {unknown}")
+    deltas_clean: dict[str, float] = {}
+    viols: list[str] = []
+    for b in tolerance_profile.bands:
+        _pre(b.metric in measured_deltas, f"missing metric {b.metric!r}")
+        v = _req_float(f"measured_deltas[{b.metric!r}]", measured_deltas[b.metric])
+        if b.metric == "event_time_delta_s":
+            _pre(
+                math.isclose(v, expected_dt, rel_tol=0.0, abs_tol=1e-12),
+                f"event_time_delta_s={v:g} contradicts event_indices "
+                f"(derived {expected_dt:g} s vs canonical anchor)",
+            )
+        deltas_clean[b.metric] = v
+        if abs(v) > b.max_abs_delta:
+            viols.append(f"{b.metric}={v:g} {b.unit} > +/-{b.max_abs_delta:g} {b.unit}")
+    return ev_clean, deltas_clean, viols
+
+
 def evaluate_variant_against_anchor(
     *,
     variant_id: str,
@@ -1042,9 +1088,8 @@ def evaluate_variant_against_anchor(
     )
     _pre(controller_mode in ALLOWED_CONTROLLER_MODES, f"bad mode: {controller_mode!r}")
     _pre(isinstance(limits_enabled, bool), "limits_enabled: bool required")
-    expected_limits = controller_mode != "limits_off_anchor"
     _pre(
-        limits_enabled is expected_limits,
+        limits_enabled is (controller_mode != "limits_off_anchor"),
         f"limits_enabled={limits_enabled} contradicts controller_mode={controller_mode!r}",
     )
     _pre(isinstance(context, VariantEvaluationContext), "context required")
@@ -1053,55 +1098,13 @@ def evaluate_variant_against_anchor(
     safe_out = validate_variant_output_path(
         output_path, context.anchor_path, allowed_root=context.allowed_root
     )
-    _pre(
-        isinstance(event_indices, Mapping)
-        and set(event_indices) == set(SWING_EVENT_NAMES),
-        f"event_indices must match {SWING_EVENT_NAMES}",
+    ev_clean, deltas_clean, viols = _validate_and_score_variant_metrics(
+        event_indices, measured_deltas, tolerance_profile
     )
-    ev_clean = {
-        n: _req_int(
-            f"event_indices[{n!r}]", event_indices[n], 0, CANONICAL_ANCHOR_STEPS - 1
-        )
-        for n in SWING_EVENT_NAMES
-    }
-    expected_event_delta_s = (
-        max(
-            abs(ev_clean[n] - canonical)
-            for n, canonical in zip(
-                SWING_EVENT_NAMES, DEFAULT_REPLAY_CHECKPOINTS, strict=True
-            )
-        )
-        * CANONICAL_ANCHOR_DT_S
-    )
-    vals = [ev_clean[n] for n in SWING_EVENT_NAMES]
-    _pre(all(a < b for a, b in pairwise(vals)), f"event_indices out of order: {vals}")
-    _pre(isinstance(measured_deltas, Mapping), "measured_deltas mapping required")
-    expected_metrics = {b.metric for b in tolerance_profile.bands}
-    unknown_metrics = sorted(
-        str(k) for k in set(measured_deltas.keys()) - expected_metrics
-    )
-    _pre(
-        not unknown_metrics,
-        f"unknown metrics in measured_deltas: {unknown_metrics}",
-    )
-    deltas_clean: dict[str, float] = {}
-    viols: list[str] = []
-    for b in tolerance_profile.bands:
-        _pre(b.metric in measured_deltas, f"missing metric {b.metric!r}")
-        v = _req_float(f"measured_deltas[{b.metric!r}]", measured_deltas[b.metric])
-        if b.metric == "event_time_delta_s":
-            _pre(
-                math.isclose(v, expected_event_delta_s, rel_tol=0.0, abs_tol=1e-12),
-                f"event_time_delta_s={v:g} contradicts event_indices "
-                f"(derived {expected_event_delta_s:g} s vs canonical anchor)",
-            )
-        deltas_clean[b.metric] = v
-        if abs(v) > b.max_abs_delta:
-            viols.append(f"{b.metric}={v:g} {b.unit} > +/-{b.max_abs_delta:g} {b.unit}")
     base = (
         _REPO_ROOT if context.allowed_root is None else Path(context.allowed_root)
     ).resolve()
-    sealed_output_path = (
+    sealed_out = (
         safe_out.relative_to(base).as_posix()
         if safe_out.is_relative_to(base)
         else str(safe_out)
@@ -1113,11 +1116,11 @@ def evaluate_variant_against_anchor(
         "limits_enabled": limits_enabled,
         "anchor_bundle_sha256": CANONICAL_ANCHOR_SHA256,
         "anchor_spec_sha256": CANONICAL_SPEC_SHA256,
-        "output_path": sealed_output_path,
+        "output_path": sealed_out,
         "tolerance_profile_id": tolerance_profile.profile_id,
         "event_indices": ev_clean,
         "measured_deltas": deltas_clean,
-        "passed": len(viols) == 0,
+        "passed": not viols,
         "violations": viols,
     }
     return VariantArtifact(
