@@ -158,6 +158,51 @@ def test_gate_exit_codes(tmp_path, extra, record, expected) -> None:
     assert _run(tmp_path, _fixture(tmp_path) + extra, record) == expected
 
 
+# PYSEC-2026-4322 is v4-only. Its 9.2 base score must block as Critical.
+V4_CRITICAL = "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+V4_MEDIUM = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N"
+
+
+@pytest.mark.parametrize(
+    ("vector", "expected"),
+    [
+        (V4_CRITICAL, 1),
+        (V4_MEDIUM, 0),
+        (V4_CRITICAL + "/AV:L", 2),
+        (V4_CRITICAL + "/E:invalid", 2),
+        ("CVSS:4.0/AV:N", 2),
+        ("CVSS:3.1/" + HIGH_VECTOR, 2),
+    ],
+)
+def test_v4_only_audit_decision(tmp_path: Path, vector: str, expected: int) -> None:
+    record = {"severity": [{"type": "CVSS_V4", "score": vector}]}
+    assert _run(tmp_path, _fixture(tmp_path), record) == expected
+
+
+@pytest.mark.parametrize("suffix", ["", "/E:U", "/MVC:N/MVI:N/MVA:N"])
+def test_v4_base_score_ignores_threat_and_environment(suffix: str) -> None:
+    assert gate.cvss_v4_base_score(V4_CRITICAL + suffix) == pytest.approx(9.2)
+
+
+@pytest.mark.parametrize(
+    ("vector", "expected"), [(V4_CRITICAL, "critical"), (V4_MEDIUM, "high")]
+)
+def test_mixed_vectors_keep_the_worst_severity(vector: str, expected: str) -> None:
+    v4 = {"type": "CVSS_V4", "score": vector}
+    record = {**MEDIUM_RECORD, "severity": [*HIGH_RECORD["severity"], v4]}
+    assert gate.severity_from_osv_record(record) == expected
+
+
+def test_isolated_audit_installs_the_locked_v4_scorer() -> None:
+    lock = (REPO_ROOT / "requirements-dev.lock").read_text(encoding="utf-8")
+    pin = next(line for line in lock.splitlines() if line.startswith("cvss=="))
+    step = _step("code-quality", "Security Audit")["run"]
+    assert any(
+        line.strip().startswith('"$audit_python" -m pip install ') and pin in line
+        for line in step.splitlines()
+    )
+
+
 def test_waivers_only_cover_the_advisory_and_expiry_they_name(tmp_path: Path) -> None:
     cases = ((_waiver(),), (_waiver("other"),), (_waiver(expires_on="2020-01-01"),))
     for waivers, expected in zip(cases, (0, 1, 1), strict=True):
