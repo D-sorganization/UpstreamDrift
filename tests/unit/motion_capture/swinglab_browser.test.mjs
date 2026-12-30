@@ -21,9 +21,11 @@ function playwright() {
 
 /** Contrast the browser really computes for each control, so a cascade mistake cannot hide. */
 async function contrasts(page) {
-  const colors = await page.evaluate(() => ['#backdrop', '#joint', '#demo', '#play', '#gap', '#open', '#hover', '#error'].map((target) => {
-    const { color, backgroundColor } = getComputedStyle(document.querySelector(target));
-    return [target, color, backgroundColor, getComputedStyle(document.body).backgroundColor];
+  const colors = await page.evaluate(() => ['#backdrop', '#joint', '#demo', '#play', '#gap', '#open', '#hover', '#error', '#warning', '#cameras button', '#presets button', 'legend', '#joints label'].map((target) => {
+    let surface = document.querySelector(target);
+    const { color } = getComputedStyle(surface), background = () => getComputedStyle(surface).backgroundColor;
+    while (background() === 'rgba(0, 0, 0, 0)') surface = surface.parentElement;
+    return [target, color, background(), getComputedStyle(document.body).backgroundColor];
   }));
   return colors.map(([target, ...rest]) => [target, contrastRatio(...rest)]);
 }
@@ -57,6 +59,8 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
       assert.equal(await page.evaluate(() => localStorage.getItem('swinglab.backdrop.v1')), mode);
       shots[mode] = await page.locator('#scene').screenshot();
       assert.ok(shots[mode].length > 1000, `${mode} renders a non-blank scene`);
+      const swatches = await page.locator('.swatch:visible').evaluateAll((all) => all.map((swatch) => swatch.style.background));
+      assert.deepEqual(swatches, mode === 'studio-dark' ? ['rgb(128, 255, 128)', 'rgb(188, 217, 245)', 'rgb(210, 77, 255)'] : ['rgb(51, 0, 255)', 'rgb(204, 17, 0)', 'rgb(136, 51, 204)'], `${mode} trace colors`);
       if (mode === 'studio-light') {
         for (const [target, ratio] of await contrasts(page)) assert.ok(ratio >= 4.5, `${mode} ${target} contrast ${ratio.toFixed(2)}:1`);
       }
@@ -67,13 +71,80 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
     const phone = await (await browser.newContext({ offline: true, viewport: { width: 390, height: 844 } })).newPage();
     phone.on('pageerror', (error) => problems.push(String(error)));
     await phone.goto(pathToFileURL(html).href);
+    await phone.locator('#toggle').click();
     await phone.locator('#backdrop').selectOption('parkland');
     assert.ok((await phone.locator('#scene').screenshot()).length > 1000, 'parkland renders at phone size');
     assert.deepEqual(problems, []);
   } finally { await browser.close(); }
 });
 
-test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
+/** The drawn canvas alone, read in the task that drew it: WebGL clears its buffer afterwards. */
+const drawn = (page) => page.evaluate(() => {
+  document.getElementById('frame').dispatchEvent(new Event('input'));
+  return document.getElementById('scene').toDataURL();
+});
+const SKIP = { skip: playwright() ? false : 'Playwright is not installed' };
+
+test('controls: step, speed, keys, cameras, traces and a clear stage', SKIP, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    for (const [width, height] of [[1280, 800], [390, 844]]) {
+      const page = await (await browser.newContext({ offline: true, viewport: { width, height } })).newPage();
+      const problems = [];
+      page.on('pageerror', (error) => problems.push(String(error)));
+      await page.goto(pathToFileURL(html).href);
+      const frame = page.locator('#frame'), toggle = page.locator('#toggle');
+      if (await toggle.textContent() === 'Hide controls') await toggle.click();
+      const covered = await page.evaluate(() => [...document.querySelectorAll('#hud > *, #side > *')]
+        .filter((e) => e.id !== 'side').reduce((sum, e) => { const b = e.getBoundingClientRect(); return sum + b.width * b.height; }, 0) / (innerWidth * innerHeight));
+      assert.ok(covered > 0 && covered < 0.15, `collapsed controls cover ${(100 * covered).toFixed(1)}%`);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+      await page.locator('#forward').click(); await page.locator('#forward').click(); await page.locator('#back').click();
+      assert.equal(await frame.inputValue(), '1');
+      await page.locator('#scene').click({ position: { x: 5, y: 200 } });
+      await page.evaluate(() => document.activeElement.blur());
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await frame.inputValue(), '2');
+      await page.keyboard.press('h');
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+
+      const views = [await drawn(page)];
+      for (const name of ['Face-On', 'DTL', 'Overhead', 'Impact']) {
+        await page.getByRole('button', { name, exact: true }).click();
+        const image = await drawn(page);
+        assert.ok(!views.includes(image), `${name} changes the view`);
+        views.push(image);
+      }
+      await page.evaluate(() => document.activeElement.blur());
+      await page.keyboard.press('r');
+      assert.ok(views[0] === await drawn(page), 'R restores the first view');
+
+      if (!await page.locator('#drawer').getAttribute('open').then((open) => open !== null)) await page.locator('summary').click();
+      const active = () => page.locator('#joints input:checked').evaluateAll((boxes) => boxes.map((box) => box.value));
+      assert.deepEqual(await active(), ['Club', 'LHand', 'RHand']);
+      await page.getByRole('button', { name: 'Lower Body' }).click();
+      assert.deepEqual(await active(), ['Pelvis', 'LShin', 'LFoot', 'RShin', 'RFoot']);
+      await page.getByRole('checkbox', { name: 'Head', exact: true }).check();
+      assert.equal(await page.locator('#warning').textContent(), '');
+      await page.getByRole('checkbox', { name: 'Club', exact: true }).check();
+      assert.match(await page.locator('#warning').textContent(), /^7 traces/);
+      await page.getByRole('button', { name: 'Clear' }).click();
+      assert.deepEqual(await active(), []);
+
+      assert.deepEqual(await page.locator('#rate option').evaluateAll((o) => o.map((e) => e.value)), ['0.1', '0.25', '0.5', '1']);
+      await page.locator('#rate').selectOption('0.1');
+      await frame.evaluate((input) => { input.value = 0; input.dispatchEvent(new Event('input')); });
+      await page.locator('#play').click(); await page.waitForTimeout(500); await page.locator('#play').click();
+      const reached = Number(await frame.inputValue());
+      assert.ok(reached >= 1 && reached <= 40, `0.1x reached frame ${reached} in about 0.5 s`);
+      assert.deepEqual(problems, []);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
+test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
@@ -94,7 +165,6 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     await page.locator('#gap').click();
     assert.match(await status.textContent(), /^Club · frame 126 · .*interpolated, not measured · .* m · frames 126–129 \(4\) · confidence 0\.83$/);
 
-    // Read the canvas in the task that drew it; WebGL clears the buffer afterwards.
     const estimatedPixels = (at) => page.evaluate((value) => {
       const input = document.getElementById('frame'), source = document.getElementById('scene');
       input.value = value; input.dispatchEvent(new Event('input'));
