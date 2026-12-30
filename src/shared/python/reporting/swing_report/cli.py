@@ -136,7 +136,9 @@ def _run_capture(args: argparse.Namespace) -> int:
     from .manifest import validate_manifest
 
     report = hub_report(
-        validate_manifest(_read_json(args.manifest)), _read_json(args.net_wrench)
+        validate_manifest(_read_json(args.manifest)),
+        _read_json(args.net_wrench),
+        smooth_loads=args.smooth_loads,
     )
     try:
         template = Path(__file__).with_name("hub.html").read_text(encoding="utf-8")
@@ -174,6 +176,11 @@ def _parser() -> argparse.ArgumentParser:
     capture.add_argument("--manifest", type=Path, required=True)
     capture.add_argument("--net-wrench", type=Path, required=True)
     capture.add_argument("--out", type=Path, required=True)
+    capture.add_argument(
+        "--smooth-loads",
+        action="store_true",
+        help="use a centered 15-sample cubic fit and continuous plane normals",
+    )
     capture.set_defaults(run=_run_capture)
     return parser
 

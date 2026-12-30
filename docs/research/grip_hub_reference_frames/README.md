@@ -66,3 +66,20 @@ The synthetic circle in `python3 -m pytest tests/shared/reporting/swing_report/t
 requires a +1 N·m transport and a −119 ms crossing. A constant-step assumption
 failed on irregular input. The report uses recorded times. No external force
 validation, inverse dynamics, or equivalence to proprietary axes is claimed.
+
+### Optional Whole-Swing Smoothing
+
+Add `--smooth-loads` to the capture command or call
+`hub_report(manifest, samples, smooth_loads=True)`. The default keeps the
+original measurements and frame convention. Supply the whole recording on
+a uniform clock with seven samples before Top and seven beyond Impact.
+Include valid plane samples at or before −275 ms and between −160 ms and
+Impact. Times here are relative to Impact. A short or uneven recording
+raises an error. The program never pads it with invented measurements.
+
+The [calculation reference](grip_hub_reference_frames.tex) describes the
+centered fit and the oriented display frame. Filtered vectors, magnitudes,
+both sets of projections and the reversal use the same transported loads.
+Run `python3 -m pytest tests/unit/biomechanics/test_frames.py tests/shared/reporting/swing_report/test_manifest.py`
+to reproduce the synthetic checks. Filtering can move a crossing on noisy
+data. Compare with the raw report before interpreting a reversal.

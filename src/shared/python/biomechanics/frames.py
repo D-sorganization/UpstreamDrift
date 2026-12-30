@@ -39,6 +39,7 @@ ISP_FRAME = "mackenzie_nesbit_isp"
 CLUB_FRAME = "club"
 QUANTITIES = ("force_n", "torque_nm", "velocity_m_s", "acceleration_m_s2")
 MAX_DT_S = 1.0 / 60.0
+LOAD_WINDOW_SAMPLES = 15
 ORTHONORMAL_TOL = 1e-10
 _DT_SLACK_S = 1e-12
 
@@ -46,6 +47,7 @@ __all__ = [
     "CLUB_FRAME",
     "ISP_FRAME",
     "MAX_DT_S",
+    "LOAD_WINDOW_SAMPLES",
     "meets_frame_rate",
     "QUANTITIES",
     "ClubKinematics",
@@ -186,8 +188,9 @@ class ReferenceFrameDTO:
 
     times_s: Arr
     isp_valid: NDArray[np.bool_]
-    isp_normal_world: Arr  # oriented v × a unit axis, NaN at singular samples
+    isp_normal_world: Arr  # unit axis (downswing sense if smoothed), NaN at gaps
     origin_m: Arr
+    origin_force_world_n: Arr
     origin_torque_world_nm: Arr
     clubhead_world_m: Arr
     fsp_normal: Arr
@@ -274,18 +277,79 @@ class ClubWrench:
     point_m: ArrayLike
 
 
+def _continuous_isp(frame: FrameSeries, relative_ms: Arr) -> FrameSeries:
+    """Orient from the last valid downswing sample, bridging the unstable top."""
+    valid = frame.valid
+    left = np.flatnonzero(valid & (relative_ms <= -275 + 1e-8))
+    down = np.flatnonzero(valid & (relative_ms >= -160 - 1e-8) & (relative_ms <= 1e-8))
+    if not left.size or not down.size:
+        raise ValueError(
+            "Need valid plane anchors before -275 ms and from -160 ms to impact"
+        )
+    a, b, anchor = left[-1], down[0], down[-1]
+    tangent = frame.rotations[:, :, 0]
+    normal = frame.rotations[:, :, 2].copy()
+    # Do not let an arbitrary curvature sign inside the bridge choose its endpoints.
+    outside = np.flatnonzero(
+        valid & ((relative_ms <= relative_ms[a]) | (relative_ms >= relative_ms[b]))
+    )
+    for indices in (outside[outside < anchor][::-1], outside[outside > anchor]):
+        previous = anchor
+        for i in indices:
+            if normal[i] @ normal[previous] < 0:
+                normal[i] *= -1
+            previous = i
+
+    rows = slice(a + 1, b)
+    span = relative_ms[b] - relative_ms[a]
+    u = (relative_ms[rows, None] - relative_ms[a]) / span
+    blend = (1 - u) * normal[a] + u * normal[b]
+    # Keep the tangent and rebuild the other two axes as a right-handed pair.
+    t = tangent[rows]
+    projected = blend - np.sum(blend * t, axis=1)[:, None] * t
+    unit, length = _unit_rows(projected)
+    unit[length < 1e-9] = np.nan
+    normal[rows] = unit
+    return _stack_frame(
+        frame.name, frame.axis_labels, (tangent, np.cross(normal, tangent), normal)
+    )
+
+
+def _smooth_loads(
+    times: Arr, impact_s: float, force: Arr, couple: Arr
+) -> tuple[Arr, Arr]:
+    """Fit a centered local cubic to each world component on the capture grid."""
+    from scipy.signal import savgol_filter
+
+    window = LOAD_WINDOW_SAMPLES
+    if times.size < window:
+        raise ValueError("Need at least 15 samples for the cubic filter")
+    dt = np.diff(times)
+    if not np.allclose(dt, dt[0], rtol=1e-7, atol=_DT_SLACK_S):
+        raise ValueError("Smoothed loads require uniform sampling")
+    if not np.isfinite(impact_s) or impact_s > times[-1 - window // 2] + _DT_SLACK_S:
+        raise ValueError("Need seven samples after impact for the centered fit")
+    filtered = savgol_filter(np.column_stack((force, couple)), window, 3, axis=0)
+    if not np.isfinite(filtered).all():
+        raise ValueError("Non-finite smoothed force or couple")
+    return filtered[:, :3], filtered[:, 3:]
+
+
 def compute_reference_frames(
     kinematics: ClubKinematics,
     wrench: ClubWrench,
     *,
     fsp_mask: ArrayLike | None = None,
     isp_eps: float = 1e-6,
+    smooth_impact_s: float | None = None,
 ) -> ReferenceFrameDTO:
     """Express the club wrench (about ``O_h``) and clubhead kinematics in both frames.
 
     ``wrench.torque_nm`` is the free torque about ``wrench.point_m``; it is
     moved exactly to the grip hub ``kinematics.grip_hub_m``.  ``fsp_mask``
     selects the downswing samples for the global FSP fit (default: all).
+    Supply the impact time in seconds as ``smooth_impact_s`` to filter the
+    transported loads before projection and orient the ISP for display.
     """
     times = _check_times(kinematics.times_s)
     n = times.size
@@ -308,8 +372,14 @@ def compute_reference_frames(
     s["torque_nm"] = _torque_about_hub(
         s["force_n"], s["torque_nm"], s["wrench_point_m"], s["grip_hub_m"]
     )
+    isp = build_isp_frame(s["velocity_m_s"], s["acceleration_m_s2"], eps=isp_eps)
+    if smooth_impact_s is not None:
+        s["force_n"], s["torque_nm"] = _smooth_loads(
+            times, smooth_impact_s, s["force_n"], s["torque_nm"]
+        )
+        isp = _continuous_isp(isp, (times - smooth_impact_s) * 1000)
     frames = (
-        build_isp_frame(s["velocity_m_s"], s["acceleration_m_s2"], eps=isp_eps),
+        isp,
         build_club_frame(
             _as_series(kinematics.shaft_axis, "shaft_axis", n), kinematics.face_normal
         ),
@@ -323,6 +393,7 @@ def compute_reference_frames(
         isp_valid=frames[0].valid,
         isp_normal_world=frames[0].rotations[:, :, 2],
         origin_m=_frozen(s["grip_hub_m"]),
+        origin_force_world_n=_frozen(s["force_n"]),
         origin_torque_world_nm=_frozen(s["torque_nm"]),
         clubhead_world_m=_frozen(s["clubhead_m"]),
         fsp_normal=_frozen(np.asarray(normal, dtype=np.float64)),

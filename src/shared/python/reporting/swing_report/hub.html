@@ -24,6 +24,7 @@ i:nth-child(1){color:#006965}i:nth-child(2){color:#9b470e}i:nth-child(3){color:#
 </style>
 <header><small>SWING REPORT　 /　 FLEXIBLE SHAFT</small>
 <h1>Grip loads</h1>
+<p id="processing" hidden></p>
 <p id="event"></p>Release is the moment about the moving plane normal (right-hand rule).</header>
 <section id="stage">
 <canvas id="pose" aria-label="Orbitable 3D player, club and grip hub vectors"></canvas>
@@ -34,8 +35,8 @@ i:nth-child(1){color:#006965}i:nth-child(2){color:#9b470e}i:nth-child(3){color:#
 <label>Orbit camera<input id="yaw" type="range" min="-180" max="180" value="28"></label>
 Arrows use separate peak scales. The club line joins the hub and face centre.</div></section>
 <main>
-<section><h2>MacKenzie–Nesbit ISP</h2>
-<p><i>+ Tangent</i><i>+ Inward</i><i>+ Normal (v × a)</i></p>
+<section><h2 id="plane">MacKenzie–Nesbit ISP</h2>
+<p><i>+ Tangent</i><i id="inward">+ Inward</i><i id="normal">+ Normal (v × a)</i></p>
 <p>Gaps indicate an undefined swing plane.</p></section>
 <section><h2>Grip midpoint · Club</h2>
 <p><i>+ Head</i><i id="lateral"></i><i>+ Face normal</i></p>
@@ -48,6 +49,13 @@ Time is in ms relative to impact. Capture analysis only. No cross-engine validat
 const d = __DATA__;
 const get = id => document.getElementById(id);
 get("lateral").textContent = "+ " + d.lateral;
+if (d.smooth_loads) {
+  get("processing").hidden = false;
+  get("processing").textContent = "Force and couple use a centered 15-sample cubic fit. The plane normal is interpolated near the top.";
+  get("plane").textContent = "Continuous swing plane";
+  get("inward").textContent = "+ In plane";
+  get("normal").textContent = "+ Downswing normal";
+}
 const colors = ["#007672","#af500f","#594bc8"];
 const fmt = x => Number(x.toFixed(3)).toString();
 const t = d.ms, eventTime = d.reversal;

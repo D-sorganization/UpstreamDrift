@@ -8,6 +8,7 @@ from numpy.typing import NDArray
 from src.shared.python.biomechanics.frames import (
     CLUB_FRAME,
     ISP_FRAME,
+    LOAD_WINDOW_SAMPLES,
     ClubKinematics,
     ClubWrench,
     compute_reference_frames,
@@ -52,19 +53,23 @@ def _array(samples: dict, key: str) -> Array:
     return data.astype(float)
 
 
-def hub_report(manifest: SwingReportManifest, samples: dict) -> dict[str, Any]:
+def hub_report(
+    manifest: SwingReportManifest, samples: dict, *, smooth_loads: bool = False
+) -> dict[str, Any]:
     """Return JSON-ready world geometry and dual-frame series over Top to Impact."""
     _check_json(samples)
     if not isinstance(samples, dict) or samples.get("frame") != "world_Zup":
         raise ValueError("Expected world_Zup grip samples")
     with np.errstate(over="raise", invalid="raise", divide="raise"):
         try:
-            return _project(manifest, samples)
+            return _project(manifest, samples, smooth_loads=smooth_loads)
         except (FloatingPointError, np.linalg.LinAlgError) as exc:
             raise ValueError("Unresolved grip geometry or load") from exc
 
 
-def _project(manifest: SwingReportManifest, samples: dict) -> dict[str, Any]:
+def _project(
+    manifest: SwingReportManifest, samples: dict, *, smooth_loads: bool = False
+) -> dict[str, Any]:
     times = _array(samples, "times_s")
     dt = manifest.clock["dt_ms"]
     start, stop = (manifest.events[e]["elapsed_ms"] for e in ("Top", "Impact"))
@@ -79,6 +84,8 @@ def _project(manifest: SwingReportManifest, samples: dict) -> dict[str, Any]:
     ):
         raise ValueError("Samples must span Top to Impact at manifest cadence")
     mask = (ms >= start - 1e-8) & (ms <= stop + 1e-8)
+    if smooth_loads and np.count_nonzero(ms < start - 1e-8) < LOAD_WINDOW_SAMPLES // 2:
+        raise ValueError("Need seven samples before Top for the centered fit")
     body = _array(samples, "segments_m")
     shape = body.shape
     if len(shape) != 4 or shape[0] != ms.size or shape[2:] != (2, 3) or not shape[1]:
@@ -103,7 +110,9 @@ def _project(manifest: SwingReportManifest, samples: dict) -> dict[str, Any]:
         ClubKinematics(times, hub, head, vel, acc, head - hub, face),
         ClubWrench(force, torque, point),
         fsp_mask=mask,
+        smooth_impact_s=stop / 1000 if smooth_loads else None,
     )
+    force = dto.origin_force_world_n
     normals = dto.isp_normal_world[mask]
     plots = [
         dto.series(frame, quantity)[mask]
@@ -119,6 +128,7 @@ def _project(manifest: SwingReportManifest, samples: dict) -> dict[str, Any]:
         np.linalg.norm(body[mask] - hub[mask, None, None, :], axis=-1).max(),
     )
     return {
+        **({"smooth_loads": True} if smooth_loads else {}),
         "lateral": "Toe" if manifest.handedness == "left" else "Heel",
         "radius": float(radius),
         "loads": loads.tolist(),

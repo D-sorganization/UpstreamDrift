@@ -238,3 +238,25 @@ For the coupled free-body fixture with zero armature, require agreement
 with $v^T M v/2$ within $10^{-12}$ J. Using world rates directly gave
 29.5 J instead of 30.5 J of rotational energy. Reproduce these fixed-state
 checks with `python -m pytest tests/unit/engines/physics_engines/mujoco/mujoco_humanoid_golf/test_analyzer_physics.py`.
+
+## Whole-Swing Grip Load Display
+
+The optional `swing_report capture --smooth-loads` mode (#17976) transports
+the measured world-frame moment to the grip hub before smoothing. On a
+uniform grid it fits a cubic to each component of force (N) and hub couple
+(N·m) over 15 consecutive samples and takes the center value. The displayed
+interval needs seven extra samples on each side. A fit made after cropping
+uses one-sided data at Impact and can bend the last part of the trace.
+
+The display keeps the downswing sense of the normal. It interpolates
+across the unstable top from −275 to −160 ms relative to Impact and
+rebuilds a right-handed frame about the path tangent. Invalid samples stay
+unavailable. Norms and projections use the filtered vectors. The raw
+frame engine remains available with its original sign convention.
+
+The synthetic linear couple in
+`tests/shared/reporting/swing_report/test_manifest.py` crosses zero at
+−34.6 ms and has a maximum absolute second difference below 0.5 N·m
+per sample squared. See `docs/research/grip_hub_reference_frames/` for
+reproduction and numerical details. This display has no calibration
+against measured forces. Noise can shift the estimated crossing.

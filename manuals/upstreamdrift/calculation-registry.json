@@ -517,7 +517,9 @@
       "evidence_class": "provisional",
       "manual_chapter": "manuals/upstreamdrift/chapters/11-grip-wrench.qmd",
       "implementation_paths": [
-        "src/shared/python/biomechanics/grip_wrench.py"
+        "src/shared/python/biomechanics/grip_wrench.py",
+        "src/shared/python/biomechanics/frames.py",
+        "src/shared/python/reporting/swing_report/hub.py"
       ],
       "notation_symbol_ids": [
         "B",

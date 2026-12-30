@@ -216,10 +216,44 @@ return stub of \code{np.cross} does not satisfy that alias under the pinned
 operands are already float64. The contractions $R^{\mathsf T}v$ and $Rv$ are
 single \code{np.einsum} calls (\code{nji,nj->ni} and \code{nij,nj->ni}).
 Transport is a Python loop over samples, since the shared mover accepts one
-wrench at a time: $O(N)$ wrench constructions, the module's only non-vectorised
-step. Published series are frozen (\code{flags.writeable = False}) inside a
+wrench at a time: $O(N)$ wrench constructions, the raw path's only
+non-vectorised step. Published series are frozen (\code{flags.writeable = False}) inside a
 frame-keyed DTO backed by \code{MappingProxyType}, so a consumer cannot mutate a
 published series, and an unknown frame or quantity raises \code{KeyError}.
+
+\subsection{Optional Continuous Display Frame and Smoothed Loads}
+For the capture display (\#17976), supply impact time in seconds via
+\code{smooth\_impact\_s}. The raw engine remains the default.
+Transport first, since filtering a changing moment arm and force separately
+would change their cross product. For each world component $x$ of the force
+(N) and hub moment (N$\cdot$m), evaluate the least-squares fit
+\[
+ p_i=\arg\min_{p\in\mathcal P_3}\sum_{k=-7}^{7}(x_{i+k}-p(k))^2,
+ \qquad \widetilde{x}_i=p_i(0).
+\]
+The symmetric Savitzky--Golay weights have zero phase in the passband.
+Fifteen samples correspond to about 42 ms at 360 Hz. The fit uses the
+whole capture before norms, projections or display cropping. The recording
+must be uniform (relative tolerance $10^{-7}$, absolute $10^{-12}$ s).
+At least seven samples must surround each displayed endpoint so the
+one-sided cubic edge fits stay outside the chart.
+
+Use the last valid normal from $-160$ ms through impact as the sign anchor.
+Step in both time directions, negating a normal when its dot product with
+the previous oriented normal is negative. Skip the unstable interval
+between the last valid sample at or before $-275$ ms and the first valid
+sample at or after $-160$ ms up to impact. Both are required. Within it,
+linearly blend those oriented endpoint normals in recorded time to obtain
+$u$. Project $u$ perpendicular to $\that$ and normalize. A projected length
+below $10^{-9}$ or an invalid raw ISP leaves a gap. The second axis is the
+new normal crossed with $\that$. It need not point inward.
+
+The synthetic 250 Hz linear hub couple crosses zero at $-34.6$ ms with
+maximum absolute second difference below $0.5$ N$\cdot$m per sample squared.
+An impulse one sample after impact contributes to the displayed endpoint,
+which a cropped fit misses. Reproduce with the frame and manifest tests
+listed in the accompanying README. Neither a noisy crossing time nor
+agreement with instrumented grip data is guaranteed.
 
 \section{Acceptance Criteria and Evidence Provenance}
 \label{sec:acceptance}
