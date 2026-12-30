@@ -190,3 +190,22 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     assert.deepEqual(problems, []);
   } finally { await browser.close(); }
 });
+
+test('cohort labels stay literal and a failed import preserves the last plot', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
+    await page.goto(pathToFileURL(html).href);
+    await page.locator('#explore').click({ timeout: 4000 });
+    const label = '<img src=x onerror=alert(1)>';
+    const captures = [1, 2, 3].map(x => ({ player: label, group: label, club: 'Iron', source: 'c3d', metrics: { x, y: 2*x } }));
+    const upload = content => page.locator('#cohortFile').setInputFiles({ name: 'local.json', mimeType: 'application/json', buffer: Buffer.from(content) });
+    await upload(JSON.stringify({ version: 1, captures }));
+    await page.locator('#stats').getByText('3', { exact: true }).first().waitFor({ timeout: 3000 });
+    await upload('invalid');
+    await page.locator('#cohortError').getByText(/invalid/i).waitFor({ timeout: 3000 });
+    assert.match(await page.locator('dialog').textContent(), /<img src=x/);
+    assert.equal(await page.locator('dialog img').count(), 0);
+    assert.equal(await page.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  } finally { await browser.close(); }
+});
