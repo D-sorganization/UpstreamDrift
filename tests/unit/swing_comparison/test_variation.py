@@ -15,6 +15,9 @@ from src.shared.python.swing_comparison.variation import (
 )
 
 
+pytestmark = pytest.mark.unit
+
+
 @pytest.fixture
 def payload() -> dict[str, Any]:
     fixture = Path(__file__).with_name("fixtures") / "variation_v1.json"
