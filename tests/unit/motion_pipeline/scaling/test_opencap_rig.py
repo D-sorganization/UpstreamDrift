@@ -193,16 +193,14 @@ def test_auto_load_rejects_repeated_opencap_columns(
 ) -> None:
     names = ("LHJC_study", "RHJC_study", "RShoulder", duplicate)
     path = write_trc(tmp_path / "trial.trc", names, n_frames=1)
-    if native:
-        _mock_native_trc(monkeypatch, names)
-    else:
-        monkeypatch.setattr(trc_adapter, "_HAS_RUST", False)
+    _mock_native_trc(monkeypatch, names if native else ())
 
     with pytest.raises(ValueError, match=duplicate):
         load_source(path, format_hint="auto")
 
 
 def _mock_native_trc(monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...]) -> None:
+    monkeypatch.setattr(trc_adapter, "_HAS_RUST", bool(names))
     reader = Mock()
     reader.parse_trc.return_value = {
         "labels": names,
@@ -211,7 +209,6 @@ def _mock_native_trc(monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...]) ->
         "fps": 60.0,
         "units": "m",
     }
-    monkeypatch.setattr(trc_adapter, "_HAS_RUST", True)
     monkeypatch.setattr(trc_adapter, "_rust_io", reader)
 
 
@@ -225,3 +222,26 @@ def test_auto_load_recovers_when_native_parser_repeats_a_hip(
     assert isinstance(data, MarkerTrajectory)
     assert data.frames[0].markers["LHJC_study"].x == 0.0
     assert data.frames[0].markers["RHJC_study"].x == 1.0
+
+
+@pytest.mark.parametrize("fmt", ["opencap_session", "auto"])
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("hip", [("", " ", ""), ("1", " ", "3")])
+def test_blank_hip_does_not_absorb_detector_coordinates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fmt: str,
+    native: bool,
+    hip: tuple[str, ...],
+) -> None:
+    names = ("LHJC_study", "RHJC_study", "RShoulder")
+    path = write_trc(tmp_path / "trial.trc", names, n_frames=1)
+    rows = path.read_text().splitlines()
+    cells = rows[-1].split("\t")
+    cells[5:8] = hip
+    path.write_text("\n".join([*rows[:-1], "\t".join(cells)]))
+    _mock_native_trc(monkeypatch, names if native else ())
+    data = load_source(path, format_hint=fmt)
+    assert isinstance(data, MarkerTrajectory)
+    assert "RHJC_study" not in data.frames[0].markers
+    assert data.frames[0].markers["RShoulder"].x == 2.0
