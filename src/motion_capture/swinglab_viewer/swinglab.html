@@ -16,7 +16,7 @@ button:hover:enabled{background:#2a4452}button:disabled{opacity:.45;cursor:defau
 #frame{display:block;width:100%;margin:0;height:24px;accent-color:#7fd6c2}#rail{display:block;width:calc(100% - 16px);height:14px;margin:0 8px;border-radius:3px;cursor:pointer}
 output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
-#delivery{position:absolute;top:12px;left:12px;max-width:calc(100% - 24px);max-height:calc(100% - 24px);overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
+#delivery{color:#e6eef0;position:absolute;top:12px;left:12px;max-width:calc(100% - 24px);max-height:calc(100% - 24px);overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
 #delivery[open]{width:314px}summary{cursor:pointer;color:#8be4d1;font-weight:650;padding:12px 14px;min-height:44px}
 #setup{padding:0 14px 12px}#setup .row{justify-content:space-between;gap:4px}
 #setup label{font-size:12px;color:#b7cbd5}#setup :is(input,select){display:block;min-height:44px;border-radius:6px;padding:5px 8px;border:1px solid #435e6b;background:#0f1a21;color:#fff;font:14px system-ui}
@@ -24,14 +24,16 @@ output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-hei
 #reference{display:block;color:#a9c8d5}#setup p{margin:0 0 10px;color:#c0d2da;font-size:13px}
 dl{display:grid;grid-template-columns:auto 1fr;align-items:baseline;margin:8px 0 0;padding-top:6px;border-top:1px solid #36505d;font-size:13px}
 dd{display:flex;align-items:baseline;justify-content:space-between;gap:4px;margin:0 0 0 6px;padding:4px 0;font-variant-numeric:tabular-nums}
-dd span{margin-left:auto;font-weight:600}dd small{width:68px;text-align:right}dd[data-source=Derived] small{color:#83ddc8}dd[data-source=Inferred] small{color:#ffca80}
+dd span{margin-left:auto;font-weight:600}dd small{width:68px;text-align:right}#delivery dd[data-source=Derived] small{color:#83ddc8}#delivery dd[data-source=Inferred] small{color:#ffca80}
 main{display:flex;position:relative;flex:1;min-height:200px}
+#delivery #setup button{color:inherit}#delivery dd[data-source=Unavailable] small{color:#a9bcc4}
 #setup #editReference{width:auto;margin:0;background:#1d303b}
 @media(max-width:720px){
  main{flex-direction:column;min-height:260px}
  #delivery[open]{order:-1;position:static;flex:none;width:auto;max-width:none;max-height:calc(100% - 200px);margin:0 8px}
- #delivery[open] summary{padding:12px 14px}
- #setup{padding-bottom:6px}
+ #delivery[open] summary{padding:10px 14px}
+ #setup{padding-bottom:4px}
+ #setup dl{margin-top:4px}
  dd{padding:2px 0}
 }
 body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] header,body[data-backdrop="studio-light"] footer{background:#eef3f4}body[data-backdrop="studio-light"] small{color:#4c626b}
