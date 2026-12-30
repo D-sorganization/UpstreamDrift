@@ -58,16 +58,22 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
 
     await page.locator('#delivery summary').click({ timeout: 2000 });
     const face = page.locator('#face');
-    assert.match(await face.innerText(), /Unavailable/);
+    await face.getByText('Unavailable').waitFor({ timeout: 2000 });
     await page.locator('#target').selectOption('+X');
     await page.locator('#loftInput').fill('12');
     await page.locator('#calibrate').click();
     assert.match(await page.locator('#reference').innerText(), /Club/, 'cannot calibrate in a gap');
     await frame.press('Home');
     await page.locator('#calibrate').click();
-    assert.match(await face.innerText(), /0.0°.*Derived/);
+    assert.match(await face.innerText(), /^0\.0°\s*Derived$/);
     await frame.press('PageUp');
     assert.match(await page.locator('#path').innerText(), /Derived/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const panel = await page.locator('#delivery').boundingBox();
+    const scene = await page.locator('#scene').boundingBox();
+    assert.ok(panel.y + panel.height <= scene.y && scene.height >= 260, 'calibration must leave the swing visible');
+    assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
+    await page.locator('#editReference').click({ timeout: 2000 });
     await page.locator('#target').selectOption('-Y');
     assert.match(await face.innerText(), /Unavailable/);
     await page.locator('#calibrate').click();
