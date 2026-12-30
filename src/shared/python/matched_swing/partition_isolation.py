@@ -32,7 +32,7 @@ BUILTIN_PARTITION_RIGHTS: MappingProxyType[str, RightsClass] = MappingProxyType(
         "CMU": "rights_hold",
     }
 )
-_TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+_TENANT_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?\Z")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -82,6 +82,19 @@ def _req_rights(val: Any) -> RightsClass:
     return cast(RightsClass, text)
 
 
+def _req_tenant(val: Any) -> str:
+    text = _req_str(val, "tenant_id")
+    canon_name = _BUILTIN_NORM_MAP.get(_norm_builtin_key(text))
+    if canon_name is not None and text != canon_name:
+        raise _err(
+            f"Tenant {text!r} aliases built-in partition {canon_name!r}",
+            "AMBIGUOUS_SCOPE",
+        )
+    if not _TENANT_RE.match(text):
+        raise _err("Invalid tenant_id", "INVALID_TENANT_ID")
+    return text
+
+
 def _req_ns(val: Any, field: str) -> str:
     text = _req_str(val, field)
     if not text.strip() or _CTRL_RE.search(text):
@@ -120,12 +133,19 @@ class PartitionScope:
     dedup_namespace: str
 
     def __post_init__(self) -> None:
-        t = _req_match(self.tenant_id, "tenant_id", _TENANT_RE, "INVALID_TENANT_ID")
+        t = _req_tenant(self.tenant_id)
         _check_builtin(t, _req_rights(self.rights_class))
         if isinstance(self.store_root, bool) or not isinstance(self.store_root, Path):
             raise _err("store_root must be Path", "INVALID_TYPE")
         if not str(self.store_root).strip() or "\x00" in str(self.store_root):
             raise _err("Invalid store_root", "PATH_TRAVERSAL_DENIED")
+        if any(
+            part.endswith((".", " ")) and part not in (".", "..")
+            for part in self.store_root.parts
+        ):
+            raise _err(
+                "store_root must not end with dot or space", "PATH_TRAVERSAL_DENIED"
+            )
         if self.store_root.is_symlink():
             raise _err("store_root must not be a symlink", "PATH_TRAVERSAL_DENIED")
         object.__setattr__(self, "store_root", self.store_root.resolve())
@@ -187,7 +207,7 @@ def build_partition_scope(
     Optional ``config`` is pre-flight validated for acyclicity, depth, and
     finite floats before construction and is not retained on the scope.
     """
-    tenant = _req_match(tenant_id, "tenant_id", _TENANT_RE, "INVALID_TENANT_ID")
+    tenant = _req_tenant(tenant_id)
     if config is not None:
         validate_acyclic_config(config)
     if isinstance(base_root, bool) or not isinstance(base_root, (Path, str)):
@@ -296,13 +316,18 @@ class PartitionedSwingStore(Generic[ManifestT]):
         if not isinstance(scopes, Mapping) or not scopes:
             raise _err("scopes must be non-empty Mapping", "AMBIGUOUS_SCOPE")
         seen: dict[str, set[Any]] = {f: set() for f in _NS_FIELDS}
+        seen_tenants_ci: set[str] = set()
         roots: list[Path] = []
         valid: dict[str, PartitionScope] = {}
         for k, sc in scopes.items():
-            t = _req_match(k, "tenant_id", _TENANT_RE, "INVALID_TENANT_ID")
+            t = _req_tenant(k)
             if not isinstance(sc, PartitionScope) or t != sc.tenant_id:
                 raise _err("Invalid or mismatched scope", "AMBIGUOUS_SCOPE")
             _check_builtin(sc.tenant_id, sc.rights_class)
+            t_ci = t.casefold()
+            if t_ci in seen_tenants_ci:
+                raise _err(f"Case-colliding tenant_id: {t!r}", "AMBIGUOUS_SCOPE")
+            seen_tenants_ci.add(t_ci)
             root = sc.store_root
             if root.is_symlink() or root.resolve() != root:
                 raise _err("store_root modified or symlinked", "PATH_TRAVERSAL_DENIED")
@@ -369,7 +394,7 @@ class PartitionedSwingStore(Generic[ManifestT]):
             if not isinstance(item, (tuple, list)) or len(item) != 2:
                 raise _err("Malformed source_partition", "MIXED_ANCESTRY_DENIED")
             pair = (
-                _req_match(item[0], "tenant_id", _TENANT_RE, "INVALID_TENANT_ID"),
+                _req_tenant(item[0]),
                 _req_rights(item[1]),
             )
             if pair != (reg.tenant_id, reg.rights_class):

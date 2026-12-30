@@ -365,3 +365,68 @@ def test_pinned_store_root_symlink_duplicate_path_and_dag_config(
     except OSError:
         pytest.skip("OS does not allow unprivileged directory symlinks")
     _assert_err("PATH_TRAVERSAL_DENIED", pi.resolve_safe_path, g, "s1.json")
+
+
+def test_trailing_dot_tenant_ids_and_case_collisions_rejected(tmp_path: Path) -> None:
+    for bad_tenant in ("ClientB.", "ClientB..", "a.", "client_1."):
+        _assert_err(
+            "INVALID_TENANT_ID",
+            pi.build_partition_scope,
+            bad_tenant,
+            tmp_path,
+            rights_class="private_tenant",
+        )
+        _assert_err(
+            "INVALID_TENANT_ID",
+            pi.PartitionScope,
+            "private_tenant",
+            bad_tenant,
+            tmp_path / "safe_dir",
+            f"idx:{bad_tenant}",
+            f"cred:{bad_tenant}",
+            f"pool:{bad_tenant}",
+            f"dedup:{bad_tenant}",
+        )
+    # Direct store_root with trailing dot or space must fail closed (Windows aliasing).
+    for bad_dir in ("ClientB.", "ClientB "):
+        _assert_err(
+            "PATH_TRAVERSAL_DENIED",
+            pi.PartitionScope,
+            "private_tenant",
+            "ClientB",
+            tmp_path / bad_dir,
+            "idx:cb",
+            "cred:cb",
+            "pool:cb",
+            "dedup:cb",
+        )
+    # Case-folding tenant collision must fail closed regardless of OS filesystem.
+    c1 = pi.PartitionScope(
+        "private_tenant",
+        "ClientB",
+        tmp_path / "dir_one",
+        "idx:c1",
+        "cred:c1",
+        "pool:c1",
+        "dedup:c1",
+    )
+    c2 = pi.PartitionScope(
+        "private_tenant",
+        "clientb",
+        tmp_path / "dir_two",
+        "idx:c2",
+        "cred:c2",
+        "pool:c2",
+        "dedup:c2",
+    )
+    _assert_err(
+        "AMBIGUOUS_SCOPE",
+        pi.PartitionedSwingStore,
+        {"ClientB": c1, "clientb": c2},
+    )
+    # Valid single-char and internal-dot tenant names remain accepted.
+    for ok_tenant in ("A", "Client.B", "tenant_1-v2"):
+        sc = pi.build_partition_scope(
+            ok_tenant, tmp_path, rights_class="private_tenant"
+        )
+        assert sc.tenant_id == ok_tenant
