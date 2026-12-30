@@ -141,14 +141,21 @@ def _rays(v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _rom_deg(rays: np.ndarray) -> float:
-    """Estimate angular span robustly as 2 * 80th-percentile angle from median ray."""
+    """Estimate angular span robustly as max pairwise angle over 80% closest to median ray."""
     median_ray = np.median(rays, axis=0)
     norm = float(np.linalg.norm(median_ray))
     if norm == 0.0:
-        return 180.0
-    median_ray = median_ray / norm
-    angles = np.degrees(np.arccos(np.clip(rays @ median_ray, -1.0, 1.0)))
-    return min(180.0, float(2.0 * np.percentile(angles, 80.0)))
+        trimmed = rays
+    else:
+        median_ray = median_ray / norm
+        angles = np.arccos(np.clip(rays @ median_ray, -1.0, 1.0))
+        keep = max(2, int(0.8 * len(rays)))
+        trimmed = rays[np.argsort(angles)[:keep]]
+    cosine = min(
+        (block @ trimmed.T).min()
+        for block in np.array_split(trimmed, 1 + len(trimmed) // 256)
+    )
+    return float(np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))))
 
 
 @np.errstate(over="raise", invalid="raise", divide="raise")
@@ -187,17 +194,17 @@ def estimate_map_hjc(
             step = np.linalg.solve(h, weighted @ e + precision @ (theta - start))
             if np.linalg.norm(step) < config.irls_tol_m:
                 inliers = w == 1
-                if int(np.sum(inliers)) >= config.min_frames:
-                    inlier_rom = _rom_deg(rays[inliers])
-                    if inlier_rom < config.min_rom_deg:
-                        return MapHjcResult(
-                            mu,
-                            s * config.low_rom_cov_scale,
-                            "prior_fallback_low_rom",
-                            inlier_rom,
-                            0.0,
-                            0,
-                        )
+                n_inliers = int(np.sum(inliers))
+                inlier_rom = _rom_deg(rays[inliers]) if n_inliers >= 2 else 0.0
+                if n_inliers < config.min_frames or inlier_rom < config.min_rom_deg:
+                    return MapHjcResult(
+                        mu,
+                        s * config.low_rom_cov_scale,
+                        "prior_fallback_low_rom",
+                        inlier_rom,
+                        0.0,
+                        0,
+                    )
                 cov = np.linalg.inv(h)[:3, :3]
                 _require(cov.trace() < s.trace(), "no information gain")
                 fraction = float(np.mean(inliers))

@@ -76,6 +76,40 @@ def test_fallback_and_refusals() -> None:
     r_frac = m.estimate_map_hjc(fx_outliers.femur_points_pelvis, fx_outliers.prior)
     assert r_frac.observability_status == "prior_fallback_low_rom"
     assert r_frac.iterations == 0
+
+    # One-sided hold-move-hold (~12 deg true span) with and without a displaced frame.
+    rng = np.random.default_rng(123)
+    center = p.mu_prior - np.array([0.009, -0.006, 0.002])
+    radius = 0.44
+    n_hold = 60
+    angles_hmh = np.concatenate(
+        [
+            np.zeros(20),
+            np.linspace(0.0, np.radians(12.0), 20),
+            np.full(20, np.radians(12.0)),
+        ]
+    )
+    hmh = center + radius * np.column_stack(
+        (np.sin(angles_hmh), np.zeros(n_hold), -np.cos(angles_hmh))
+    )
+    hmh += rng.normal(0.0, 0.001, hmh.shape)
+    r_hmh = m.estimate_map_hjc(hmh, p)
+    assert r_hmh.observability_status == "prior_fallback_low_rom"
+    assert r_hmh.iterations == 0
+    hmh_outlier = hmh.copy()
+    hmh_outlier[30] += [0.2, 0.0, 0.0]
+    r_hmh_outlier = m.estimate_map_hjc(hmh_outlier, p)
+    assert r_hmh_outlier.observability_status == "prior_fallback_low_rom"
+    assert r_hmh_outlier.iterations == 0
+
+    # Fewer than min_frames inliers remaining post-fit must also fall back.
+    fx_30 = fixture(99, 30, 6, 0.001)
+    many_bad = fx_30.femur_points_pelvis.copy()
+    many_bad[:4] += [0.2, 0.0, 0.0]
+    many_bad[4:8] += [0.0, 0.0, -0.2]
+    r_few_inliers = m.estimate_map_hjc(many_bad, fx_30.prior)
+    assert r_few_inliers.observability_status == "prior_fallback_low_rom"
+    assert r_few_inliers.iterations == 0
     with pytest.raises(m.InsufficientFramesError):
         m.estimate_map_hjc(fx.femur_points_pelvis[:10], p)
     for cov in (np.zeros((3, 3)), -np.eye(3), np.triu(np.ones((3, 3)))):
