@@ -6,7 +6,7 @@ scan built on it can call a locked dependency clean while OSV still lists an adv
 for it. This gate reads the OSV-backed pip-audit JSON report (``pip_audit
 --vulnerability-service osv --format json``) and fails when an advisory that no
 active waiver covers resolves to High or Critical. Severity is the worst the OSV
-record asserts: the CVSS v3 base score of each published vector, or the source's
+record asserts: the CVSS v3 or v4 base score of each published vector, or the source's
 ``database_specific.severity`` label. When OSV has no record under the reported id,
 the entry's aliases are looked up and the worst severity among them applies (#17054).
 
@@ -162,19 +162,35 @@ def cvss_v3_base_score(vector: str) -> float:
     return math.ceil(min(total, 10.0) * 10) / 10
 
 
+def cvss_v4_base_score(vector: str) -> float:
+    """Validate the entire vector and score only its CVSS-B metrics."""
+    from cvss import CVSS4
+    from cvss.constants4 import METRICS_MANDATORY
+    from cvss.exceptions import CVSS4Error
+
+    try:
+        parsed = CVSS4(vector.strip())
+        # Threat and environmental modifiers must never lower the base floor.
+        base = "/".join(f"{key}:{parsed.metrics[key]}" for key in METRICS_MANDATORY)
+        return float(CVSS4(f"CVSS:4.0/{base}").scores()[0])
+    except CVSS4Error as exc:
+        raise ValueError("Invalid CVSS v4 vector") from exc
+
+
 def _severity_and_found(record: dict[str, Any]) -> tuple[str, bool]:
     ranked = "low"
     found = False
-    vectors = [
-        entry["score"]
-        for entry in record.get("severity") or []
-        if isinstance(entry, dict)
-        and "CVSS_V3" in str(entry.get("type", ""))
-        and isinstance(entry.get("score"), str)
-    ]
-    for score in vectors:
+    for entry in record.get("severity") or []:
+        if not isinstance(entry, dict) or not isinstance(entry.get("score"), str):
+            continue
         try:
-            candidate = severity_from_cvss(cvss_v3_base_score(score))
+            if entry.get("type") == "CVSS_V4":
+                score = cvss_v4_base_score(entry["score"])
+            elif entry.get("type") == "CVSS_V3":
+                score = cvss_v3_base_score(entry["score"])
+            else:
+                continue
+            candidate = severity_from_cvss(score)
         except ValueError:
             continue
         found = True
