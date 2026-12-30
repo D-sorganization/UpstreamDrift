@@ -182,3 +182,30 @@ def test_session_directory_retains_subject_metadata(tmp_path: Path, fmt: str) ->
     assert isinstance(data, CanonicalObservations)
     assert data.subject is not None
     assert data.subject["mass_kg"] == pytest.approx(79.5)
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("duplicate", ["RHJC_study", "RShoulder"])
+def test_auto_load_rejects_repeated_opencap_columns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duplicate: str, native: bool
+) -> None:
+    from unittest.mock import Mock
+
+    from src.shared.python.motion_pipeline.sources import trc_adapter
+
+    names = ("LHJC_study", "RHJC_study", "RShoulder", duplicate)
+    path = write_trc(tmp_path / "trial.trc", names, n_frames=1)
+    monkeypatch.setattr(trc_adapter, "_HAS_RUST", native)
+    if native:
+        reader = Mock()
+        reader.parse_trc.return_value = {
+            "labels": names,
+            "positions": [list(range(12))],
+            "n_frames": 1,
+            "fps": 60.0,
+            "units": "m",
+        }
+        monkeypatch.setattr(trc_adapter, "_rust_io", reader)
+
+    with pytest.raises(ValueError, match=duplicate):
+        load_source(path, format_hint="auto")
