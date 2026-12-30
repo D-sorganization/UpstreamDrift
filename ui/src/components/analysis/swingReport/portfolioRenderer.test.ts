@@ -109,6 +109,20 @@ describe('swing page', () => {
 });
 
 describe('impact-aligned comparison', () => {
+  it('omits units for invalid ranges and keeps them for valid comparisons', () => {
+    const data = structuredClone(page);
+    const { metrics, events } = data.comparisons[0].result;
+    Object.assign(metrics[0], { bounds: [4, 2] });
+    Object.assign(events[0], { bounds_ms: [null, 8] });
+    mount(data);
+    open(/After minus Before/);
+    for (const name of ['Metric Differences', 'Event Timing (ms)']) {
+      const rows = screen.getByRole('table', { name }).querySelectorAll('tbody tr');
+      expect(rows[0].children[4]).toHaveTextContent(/^—$/);
+      expect(rows[1].children[4]).toHaveTextContent(/ to .* (deg\/s|ms)$/);
+    }
+  });
+
   it('opens an event table and scrubs the two elapsed clocks together', () => {
     mount();
     open(/After minus Before/);
