@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from src.shared.python.motion_pipeline import Marker, MarkerFrame, MarkerTrajectory
+from src.shared.python.motion_pipeline.contracts import CanonicalObservations
 from src.shared.python.motion_pipeline.ik.geometric_backend import forward_kinematics
 from src.shared.python.motion_pipeline.orchestrator import (
     AdapterOverride,
@@ -16,9 +17,11 @@ from src.shared.python.motion_pipeline.orchestrator import (
 )
 from src.shared.python.motion_pipeline.scaling import build_default_skeleton
 from src.shared.python.motion_pipeline.sinks.trc_sink import TRCSinkAdapter
+from src.shared.python.motion_pipeline.sources.loader import load_source
 from tests.unit.motion_pipeline.sources.opencap_fixtures import (
     OPENCAP_AUGMENTED_MARKERS,
     OPENCAP_DETECTOR_KEYPOINTS,
+    write_opencap_session,
     write_trc,
 )
 
@@ -170,3 +173,12 @@ def test_explicit_format_does_not_relabel_unrelated_trc(
     path = write_trc(tmp_path / filename, ("other1", "other2"))
     stage = _pipeline("opencap_session")._run_adapter(path)
     assert not stage.success and stage.error_kind == "invalid_input"
+
+
+@pytest.mark.parametrize("fmt", ["opencap_session", "auto"])
+def test_session_directory_retains_subject_metadata(tmp_path: Path, fmt: str) -> None:
+    session = write_opencap_session(tmp_path)
+    data = load_source(session, format_hint=fmt)
+    assert isinstance(data, CanonicalObservations)
+    assert data.subject is not None
+    assert data.subject["mass_kg"] == pytest.approx(79.5)
