@@ -50,7 +50,7 @@ the response's `pipeline` field alongside the recording.
 ### How the Pipeline Infers a Skeleton
 
 A supplied rig takes precedence. Otherwise `metadata["source_schema"]` selects
-COCO_17, BODY_25, OpenPose_25, MediaPipe_33 or plug-in-gait. Untagged captures
+COCO_17, BODY_25, OpenPose_25, MediaPipe_33, plug-in-gait or OpenCap-LaiUhlrich2022. Untagged captures
 need LASI, RASI, LPSI and RPSI for Plug-in-Gait. Anonymous points require full
 frames for detector ordering. The model rejects malformed schema tags, boolean
 coordinates and non-numeric, boolean or out-of-range confidence. Zero omits a target.
@@ -73,6 +73,28 @@ Marker fit measures position error in the source units.
 Inspect marker paths for sudden jumps and check the frame times against the
 capture rate before retrying. Repeating the same upload can be slow and
 will not correct the input. An internal solver runtime fault returns HTTP 500.
+
+#### OpenCap augmented TRC files
+
+Upload one trial with `source_format=opencap_session` to normalize legacy site
+names. Automatic TRC loading also recognizes the canonical `LHJC_study` and
+`RHJC_study` pair. An explicit schema takes precedence. A complete Plug-in-Gait
+pelvis takes priority if an untagged file contains both sets.
+
+The reader converts positions to metres in the capture frame. The reference
+pelvis is the mean of the two hip centres. On each side the elbow, knee and
+ankle pivots are the midpoints of their medial and lateral sites. The shoulder
+site anchors the upper arm. Each neutral offset is the child position minus
+the parent position. An absent pivot falls back to its nearest observed ancestor.
+If no frame provides both hips and all observed model sites together, inference
+uses the generic rig. Detector points such as `RShoulder` remain separate from
+`r_shoulder_study` and do not enter the articulated fit.
+
+Run `python -m pytest tests/unit/motion_pipeline/scaling/test_opencap_rig.py`
+with MuJoCo installed to check a synthetic arm swing and knee bend. The maximum
+Euclidean error over visible model sites must stay below 0.01 m. This checks
+kinematic tracking only. The pelvis stays fixed and marker fit cannot establish
+anatomical joint angles or validate forces.
 
 ### Solving a Keypoint IK Seed
 

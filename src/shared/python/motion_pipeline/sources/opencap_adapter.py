@@ -193,6 +193,10 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         mapping = _name_mapping(list(names))
         frames = [_normalize_marker_frame(f, mapping) for f in trajectory.frames]
         canonical_names = list(mapping.values())
+        if not _AUGMENTED_MARKERS.intersection(
+            canonical_names
+        ) and not self._is_opencap_marker_file(marker_file):
+            raise ValueError("No OpenCap augmented sites in the supplied TRC")
         subject = (
             OpenCapSessionLayout.discover(session_dir).metadata
             if session_dir is not None
@@ -226,6 +230,8 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         if path.is_dir():
             layout = OpenCapSessionLayout.discover(path)
             return layout.marker_files[layout.resolve_trial()]
-        if self._is_opencap_marker_file(path):
+        # Explicit uploads retain the suffix but lose the original file name.
+        # Registry probing stays conservative. load_trial checks site names.
+        if TRCAdapter.supports(path):
             return path
         raise ValueError(f"Not an OpenCap marker file or session directory: {path}")
