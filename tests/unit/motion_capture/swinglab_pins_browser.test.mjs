@@ -50,11 +50,20 @@ test('edit Top on both native clocks, reset and clear the ghost on reload', { sk
     const [panel, scene, bar] = [await box('#events'), await box('#scene'), await box('#bar')];
     assert.ok(panel.y + panel.height <= scene.y && scene.height >= 260, `pins must leave the swing visible (${scene.height})`);
     assert.ok(scene.y + scene.height <= bar.y + 1, 'the playback bar must not cover the swing');
-    await page.locator('#delivery summary').click();
-    assert.equal(await page.locator('#events').getAttribute('open'), null, 'one side panel at a time');
+    const opened = () => page.locator('#views details[open]').evaluateAll((panels) => panels.map(({ id }) => id));
+    for (const id of ['metrics', 'delivery']) {
+      await page.locator(`#${id} summary`).click();
+      assert.deepEqual(await opened(), [id], 'one side panel at a time');
+      await page.waitForFunction((name) => document.getElementById(name).getBoundingClientRect().bottom <= document.getElementById('scene').getBoundingClientRect().top, id);
+      assert.ok((await box('#scene')).height >= 260, `${id} must leave the swing visible`);
+    }
     await page.locator('#events summary').click();
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.waitForFunction(() => document.getElementById('stage').clientHeight === 800);
+    for (const id of ['delivery', 'metrics', 'events']) {
+      await page.locator(`#${id} summary`).click();
+      assert.deepEqual(await opened(), [id], 'one side panel at a time on a desktop too');
+    }
     const wide = await box('#events');
     assert.ok(wide.width * wide.height < 0.2 * 1280 * 800, 'the open panel leaves the desktop scene clear');
     assert.ok(wide.x + wide.width < 1280 / 3 && wide.y + wide.height <= (await box('#tools')).y + 1, 'the panel keeps to its column');
