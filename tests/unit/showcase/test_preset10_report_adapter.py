@@ -2,6 +2,7 @@
 
 import ast
 import hashlib
+import importlib.util
 import inspect
 import json
 import math
@@ -21,7 +22,9 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def make_png(width: int = 3840, height: int = 2160) -> bytes:
+def make_png(
+    width: int = 3840, height: int = 2160, *, data: bytes | None = None
+) -> bytes:
     """Create a complete 1-bit grayscale PNG with unfiltered scanlines."""
     ihdr_data = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0)
 
@@ -33,7 +36,7 @@ def make_png(width: int = 3840, height: int = 2160) -> bytes:
     return (
         a.PNG_SIGNATURE
         + chunk(b"IHDR", ihdr_data)
-        + chunk(b"IDAT", zlib.compress(pixels))
+        + chunk(b"IDAT", zlib.compress(pixels) if data is None else data)
         + chunk(b"IEND", b"")
     )
 
@@ -350,11 +353,10 @@ def test_consumes_preset10_writer_schema_manifest(
 
 
 def test_writer_round_trip(tmp_path: Path, entry: dict[str, Any]) -> None:
-    writer = pytest.importorskip(
-        "src.shared.python.showcase.preset10_ztcf_zvcf",
-        reason="Preset 10 manifest writer lands in #18049",
-        exc_type=ModuleNotFoundError,
-    )
+    module = "src.shared.python.showcase.preset10_ztcf_zvcf"
+    if importlib.util.find_spec(module) is None:
+        pytest.skip("Preset 10 manifest writer lands in #18049")
+    writer = importlib.import_module(module)
     spec = writer.build_preset10_spec()
     selection = writer.select_render_frames(
         "tour_average",
@@ -435,3 +437,15 @@ def test_invalid_fps(tmp_path: Path, entry: dict[str, Any], fps: object) -> None
         a.Preset10ReportAdapterError, match="INVALID_FPS|BOOL_NOT_ALLOWED"
     ):
         load(tmp_path, [entry], fps=fps)
+
+
+@pytest.mark.parametrize(
+    "data", [zlib.compress(b"pixels")[:-1], b"bad", zlib.compress(b"")]
+)
+def test_rejects_incomplete_pixel_stream_even_with_valid_crc(
+    tmp_path: Path, entry: dict[str, Any], data: bytes
+) -> None:
+    png = make_png(data=data)
+    (tmp_path / "a.png").write_bytes(png)
+    with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_PNG_IMAGE"):
+        load(tmp_path, [dict(entry, sha256=digest(png))])
