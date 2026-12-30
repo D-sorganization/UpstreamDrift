@@ -1,0 +1,236 @@
+"""The inertia view draws the solids the dynamics use, unaltered (#18129)."""
+
+from __future__ import annotations
+
+import copy
+import csv
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from scipy.spatial.transform import Rotation
+
+from src.shared.python.body_part_viz.inertia_export import NOTICE, build_inertia_view
+from src.shared.python.body_part_viz.inertia_geometry import inertia_ellipsoid
+
+pytestmark = pytest.mark.unit
+
+FIXTURE = Path(__file__).resolve().parents[2] / "fixtures/club_face/spec_iron7.json"
+
+
+def box_tensor(mass: float, axes: tuple[float, float, float]) -> np.ndarray:
+    a, b, c = np.square(axes)
+    return mass / 5 * np.diag([b + c, a + c, a + b])
+
+
+def pose(rotvec: list[float], position: list[float]) -> np.ndarray:
+    result = np.eye(4)
+    result[:3, :3] = Rotation.from_rotvec(rotvec).as_matrix()
+    result[:3, 3] = position
+    return result
+
+
+def solid(name: str, mass: float, tensor: np.ndarray, **kw: Any) -> dict[str, Any]:
+    placement = kw.get("placement", np.eye(4))
+    return {
+        "name": name,
+        "mass_kg": mass,
+        "com_m": kw.get("com", [0.0, 0.0, 0.0]),
+        "placement": np.asarray(placement).tolist(),
+        "inertia_com_kg_m2": np.asarray(tensor).tolist(),
+    }
+
+
+def small_spec() -> dict[str, Any]:
+    """Two bodies: one offset, rotated solid pair and one impossible tensor."""
+    turned = pose([0.3, -0.5, 0.9], [0.1, 0.2, -0.3])
+    return {
+        "coordinate_order": ["q"],
+        "bodies": [
+            {"name": "world", "solids": []},
+            {
+                "name": "arm",
+                "solids": [
+                    solid(
+                        "arm/long",
+                        2.0,
+                        box_tensor(2.0, (0.3, 0.1, 0.05)),
+                        placement=turned,
+                        com=[0.02, 0.0, 0.1],
+                    ),
+                    solid("arm/tiny", 0.01, box_tensor(0.01, (0.003, 0.003, 0.003))),
+                    solid("arm/reference", 0.0, np.zeros((3, 3))),
+                ],
+            },
+            {"name": "bad", "solids": [solid("bad", 1.0, np.diag([1.0, 1.0, 3.0]))]},
+        ],
+    }
+
+
+def view_of(spec: dict[str, Any], poses: dict[str, np.ndarray] | None = None) -> Any:
+    fixed = poses or {"arm": np.eye(4), "bad": np.eye(4)}
+    return build_inertia_view(
+        json.dumps(spec).encode(), np.zeros((2, 1)), lambda q: fixed
+    )
+
+
+@pytest.mark.parametrize("rotvec", [[0.0, 0.0, 0.0], [0.4, -1.1, 0.7]])
+def test_ellipsoid_reproduces_the_tensor(rotvec: list[float]) -> None:
+    turn = Rotation.from_rotvec(rotvec).as_matrix()
+    tensor = turn @ box_tensor(3.0, (0.4, 0.2, 0.1)) @ turn.T
+    shape = inertia_ellipsoid(3.0, tensor)
+    np.testing.assert_allclose(sorted(shape.semi_axes_m), [0.1, 0.2, 0.4])
+    assert np.linalg.det(shape.axes) == pytest.approx(1.0)
+    second = shape.axes @ np.diag(shape.semi_axes_m**2) @ shape.axes.T * 3.0 / 5
+    np.testing.assert_allclose(np.trace(second) * np.eye(3) - second, tensor)
+
+
+def test_impossible_tensor_is_reported_and_never_repaired() -> None:
+    shape = inertia_ellipsoid(1.0, np.diag([1.0, 1.0, 3.0]))
+    assert not shape.physical
+    assert min(shape.squared_semi_axes_m2) == pytest.approx(-2.5)
+    with pytest.raises(ValueError, match="no real equivalent body"):
+        _ = shape.semi_axes_m
+
+
+def test_thin_rod_round_off_is_not_an_impossible_tensor() -> None:
+    shape = inertia_ellipsoid(1.0, np.diag([1.0, 1.0, 0.0]))
+    assert shape.physical
+    assert shape.axes_arbitrary
+
+
+@pytest.mark.parametrize(
+    ("mass", "tensor"),
+    [
+        (0.0, np.eye(3)),
+        (np.nan, np.eye(3)),
+        (1.0, np.eye(2)),
+        (1.0, np.array([[1.0, 0.5, 0], [0, 1, 0], [0, 0, 1]])),
+    ],
+)
+def test_invalid_input_is_rejected(mass: float, tensor: np.ndarray) -> None:
+    with pytest.raises(ValueError):
+        inertia_ellipsoid(mass, tensor)
+
+
+def test_records_keep_true_size_and_flag_what_a_viewer_must_know() -> None:
+    view = view_of(small_spec())
+    rows = {row["solid"]: row for row in view.document["solids"]}
+    assert rows["arm/tiny"]["semi_axes_m"] == pytest.approx([0.003] * 3)
+    assert "small solid, true size" in rows["arm/tiny"]["flags"]
+    assert "near-equal moments, axis directions arbitrary" in rows["arm/tiny"]["flags"]
+    assert rows["bad"]["semi_axes_m"] is None
+    assert "no real equivalent body" in rows["bad"]["flags"]
+    assert rows["bad"]["source"] == "unknown"
+    assert view.document["massless_solids"] == ["arm/reference"]
+
+
+def test_changing_one_tensor_changes_only_that_shape() -> None:
+    spec = small_spec()
+    base = view_of(spec)
+    changed = copy.deepcopy(spec)
+    changed["bodies"][1]["solids"][0]["inertia_com_kg_m2"] = box_tensor(
+        2.0, (0.2, 0.15, 0.05)
+    ).tolist()
+    changed["visual_hints"] = {"capsule_radius_m": {"arm": 9.0}}
+    other = view_of(changed)
+    np.testing.assert_array_equal(base.positions_m, other.positions_m)
+    assert not np.allclose(base.semi_axes_m[0], other.semi_axes_m[0])
+    np.testing.assert_array_equal(base.semi_axes_m[1:], other.semi_axes_m[1:])
+
+
+def test_written_files_carry_hashes_notice_and_samples(tmp_path: Path) -> None:
+    spec = small_spec()
+    view = view_of(spec)
+    view.write(tmp_path)
+    document = json.loads((tmp_path / "inertia_view.json").read_text(encoding="utf-8"))
+    raw = json.dumps(spec).encode()
+    assert document["spec_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert len(document["trajectory_sha256"]) == 64
+    assert document["notice"] == NOTICE
+    with (tmp_path / "inertia_solids.csv").open(encoding="utf-8", newline="") as file:
+        assert [row["solid"] for row in csv.DictReader(file)] == [
+            "arm/long",
+            "arm/tiny",
+            "bad",
+        ]
+    with np.load(tmp_path / "inertia_view.npz", allow_pickle=False) as data:
+        assert data["positions_m"].shape == (2, 3, 3)
+        np.testing.assert_array_equal(data["sample_ids"], [0.0, 1.0])
+    with pytest.raises(FileExistsError):
+        view.write(tmp_path)
+
+
+def test_missing_body_pose_and_bad_trajectory_are_rejected() -> None:
+    with pytest.raises(ValueError, match="No pose for body"):
+        view_of(small_spec(), {"arm": np.eye(4)})
+    with pytest.raises(ValueError, match="configurations"):
+        build_inertia_view(
+            json.dumps(small_spec()).encode(), np.zeros((2, 3)), lambda q: {}
+        )
+
+
+def spec_forward_kinematics(
+    spec: dict[str, Any], q: dict[str, float]
+) -> dict[str, np.ndarray]:
+    """Body poses straight from the joint table, sharing no engine code."""
+    poses = {"world": np.eye(4)}
+    pending = list(spec["joints"])
+    while pending:
+        joint = next(j for j in pending if j["parent"] in poses)
+        pending.remove(joint)
+        current = poses[joint["parent"]] @ np.asarray(joint["parent_to_base"])
+        for primitive in joint["primitives"]:
+            axis = np.eye(3)["xyz".index(primitive["primitive"][1])]
+            step = axis * q[primitive["coordinate"]]
+            slides = primitive["primitive"][0] == "P"
+            current = current @ (
+                pose([0, 0, 0], step) if slides else pose(step, [0] * 3)
+            )
+        poses[joint["child"]] = current @ np.linalg.inv(joint["child_to_follower"])
+    return poses
+
+
+@pytest.mark.requires_mujoco
+def test_drawn_solids_follow_and_reconcile_with_the_compiled_model() -> None:
+    mujoco = pytest.importorskip("mujoco")
+    from src.engines.physics_engines.mujoco.python.inertia_view_export import (
+        MujocoBodyPoses,
+    )
+
+    raw = FIXTURE.read_bytes()
+    spec = json.loads(raw)
+    order = spec["coordinate_order"]
+    q = np.random.default_rng(18129).uniform(-0.6, 0.6, (3, len(order)))
+    physics = MujocoBodyPoses(raw)
+    view = build_inertia_view(raw, q, physics)
+    solids = {s["name"]: s for b in spec["bodies"] for s in b["solids"]}
+    for i, row in enumerate(q):
+        expected = spec_forward_kinematics(spec, dict(zip(order, row, strict=True)))
+        for j, record in enumerate(view.document["solids"]):
+            item = solids[record["solid"]]
+            world = expected[record["body"]] @ np.asarray(item["placement"])
+            com = world[:3, :3] @ item["com_m"] + world[:3, 3]
+            np.testing.assert_allclose(view.positions_m[i, j], com, atol=1e-9)
+            turn = view.rotations[i, j]
+            drawn = turn @ np.diag(record["principal_moments_kg_m2"]) @ turn.T
+            tensor = np.asarray(item["inertia_com_kg_m2"])
+            np.testing.assert_allclose(
+                drawn, world[:3, :3] @ tensor @ world[:3, :3].T, atol=1e-9
+            )
+    model, data = physics.model, physics.data
+    total = view.document["total_mass_kg"]
+    assert total == pytest.approx(float(model.body_mass.sum()))
+    mujoco.mj_comPos(model, data)
+    np.testing.assert_allclose(
+        view.whole_body_com_m[-1], data.subtree_com[0], atol=1e-9
+    )
+    for record in view.document["bodies"]:
+        body = model.body(record["body"])
+        assert record["mass_kg"] == pytest.approx(float(body.mass[0]))
+        np.testing.assert_allclose(
+            sorted(record["principal_moments_kg_m2"]), sorted(body.inertia), rtol=1e-6
+        )
