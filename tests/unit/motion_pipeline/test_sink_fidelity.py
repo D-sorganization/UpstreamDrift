@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from src.shared.python.motion_pipeline import sinks
+from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 from src.shared.python.motion_pipeline.sources import load_any
 
 from tests.helpers.ezc3d_support import require_ezc3d
@@ -28,6 +29,12 @@ def test_preview_matches_receipt(name: str, tmp_path: Path) -> None:
         if name in factories
         else _sample_trajectory(with_calibration=True)
     )
+    if name == "rw3":
+        assert isinstance(payload, MarkerTrajectory)
+        basis = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        payload.rotations = [
+            dict.fromkeys(payload.marker_names, basis) for _ in payload.frames
+        ]
     plan = sinks.inspect_conversion(payload, name)
     assert not list(tmp_path.iterdir())
     field = "qdot" if name in factories else "calibration"
