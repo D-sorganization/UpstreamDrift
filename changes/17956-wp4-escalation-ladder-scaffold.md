@@ -1,4 +1,4 @@
 ---
 issue: 17956
-summary: "Added the WP4 four-rung escalation ladder's control flow, receipt checks and CLI. The default rungs are a NumPy surrogate that does not call MuJoCo, and c3d mode checks only the file header, so a PASS is not yet dynamics evidence."
+summary: "Added WP4 scorecard contracts for externally supplied measurements, separate feedback and feedforward torque checks, and C3D payload validation. The MuJoCo runner and CLI remain open."
 ---
