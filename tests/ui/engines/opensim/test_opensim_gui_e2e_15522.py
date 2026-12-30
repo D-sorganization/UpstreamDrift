@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import importlib
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -25,7 +25,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PyQt6")
 pytest.importorskip("matplotlib")
 
-from PyQt6.QtCore import QTimer, Qt  # noqa: E402
+from PyQt6.QtCore import QEvent, QTimer, Qt  # noqa: E402
 from PyQt6.QtTest import QTest  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QDialog, QPushButton, QTextEdit  # noqa: E402
 
@@ -189,41 +189,274 @@ def test_run_click_surfaces_solver_failure_and_recovers(
     assert window.btn_run.isEnabled()
 
 
-def test_help_click_opens_modal_guide_and_close_click_dismisses_it(
-    window: Any, monkeypatch: pytest.MonkeyPatch
+ALLOWED_MODAL_ACTIONS: frozenset[str] = frozenset({"help", "close", "accept"})
+ALLOWED_MODAL_KEYS: frozenset[int] = frozenset(
+    {int(Qt.Key.Key_Space), int(Qt.Key.Key_Return), int(Qt.Key.Key_Escape)}
+)
+MAX_TIMEOUT_MS: int = 30_000
+MAX_PAYLOAD_DEPTH: int = 16
+
+
+class ModalHarnessError(RuntimeError):
+    """Base contract error for the offscreen OpenSim modal test harness."""
+
+
+class InvalidEventSpecError(ModalHarnessError, ValueError):
+    """Raised on invalid event codes, actions, timeouts, or bool smuggling."""
+
+
+class CyclicEventPayloadError(ModalHarnessError, ValueError):
+    """Raised on cyclic or excessively deep mock event payloads."""
+
+
+class MissingModalHandleError(ModalHarnessError, LookupError):
+    """Raised when an expected modal QDialog or Close button is absent."""
+
+
+def _validate_timeout_ms(timeout_ms: object) -> int:
+    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, (int, float)):
+        raise InvalidEventSpecError(
+            f"timeout_ms must be int|float, got {type(timeout_ms).__name__}"
+        )
+    if not 0 <= timeout_ms <= MAX_TIMEOUT_MS:
+        raise InvalidEventSpecError(
+            f"timeout_ms out of [0, {MAX_TIMEOUT_MS}]: {timeout_ms!r}"
+        )
+    return int(timeout_ms)
+
+
+def _validate_event_code(
+    code: object, allowed: frozenset[int] = ALLOWED_MODAL_KEYS
+) -> int:
+    if isinstance(code, bool) or not isinstance(code, int):
+        raise InvalidEventSpecError(
+            f"event code must be non-bool int, got {type(code).__name__}"
+        )
+    if code not in allowed:
+        raise InvalidEventSpecError(f"unexpected event code: {code}")
+    return code
+
+
+def _validate_action_name(action: object) -> str:
+    if not isinstance(action, str) or action not in ALLOWED_MODAL_ACTIONS:
+        raise InvalidEventSpecError(f"unexpected modal action: {action!r}")
+    return action
+
+
+def _validate_event_payload(
+    payload: object, *, max_depth: int = MAX_PAYLOAD_DEPTH
 ) -> None:
-    # A timer inside exec() drove Close while QTest was still delivering
-    # Help, crashing a Linux worker (#18053). open() keeps the real modal
-    # dialog and signal connections without nesting the input events.
-    monkeypatch.setattr(QDialog, "exec", lambda dialog: dialog.open())
-    _click(window.btn_help)
-    # Help must finish delivering its mouse release before we drive Close.
-    dialog = QApplication.activeModalWidget()
-    assert isinstance(dialog, QDialog), "guide dismissed during Help input"
+    if isinstance(max_depth, bool) or not isinstance(max_depth, int) or max_depth < 1:
+        raise InvalidEventSpecError(
+            f"max_depth must be positive int, got {max_depth!r}"
+        )
+    active: set[int] = set()
+    stack: list[tuple[object, int, bool]] = [(payload, 0, False)]
+    while stack:
+        node, depth, exiting = stack.pop()
+        if exiting:
+            active.discard(id(node))
+            continue
+        if depth > max_depth:
+            raise CyclicEventPayloadError(
+                f"event payload exceeds max_depth={max_depth}"
+            )
+        if not isinstance(node, (Mapping, list, tuple)):
+            continue
+        if id(node) in active:
+            raise CyclicEventPayloadError("cyclic event payload")
+        active.add(id(node))
+        stack.append((node, depth, True))
+        children = node.values() if isinstance(node, Mapping) else node
+        stack.extend((child, depth + 1, False) for child in children)
+
+
+def _flush_events(app: QApplication, *, passes: int = 2) -> None:
+    if isinstance(passes, bool) or not isinstance(passes, int) or passes < 1:
+        raise InvalidEventSpecError(f"passes must be positive int, got {passes!r}")
+    for _ in range(passes):
+        app.processEvents()
+
+
+def _require_modal_handle(dialogs: Sequence[QDialog], index: int = -1) -> QDialog:
+    if isinstance(index, bool) or not isinstance(index, int):
+        raise InvalidEventSpecError(
+            f"index must be non-bool int, got {type(index).__name__}"
+        )
+    if not dialogs or index < -len(dialogs) or index >= len(dialogs):
+        raise MissingModalHandleError("expected an open modal QDialog handle")
+    handle = dialogs[index]
+    if handle is None or not isinstance(handle, QDialog):
+        raise MissingModalHandleError(f"invalid modal handle: {handle!r}")
+    return handle
+
+
+def _find_close_button(dialog: QDialog | None) -> QPushButton:
+    if dialog is None or not isinstance(dialog, QDialog):
+        raise MissingModalHandleError("cannot locate Close button on None/non-QDialog")
+    for btn in dialog.findChildren(QPushButton):
+        if btn.text() == "Close":
+            return btn
+    raise MissingModalHandleError("modal dialog missing Close QPushButton")
+
+
+def _dispose_dialog(dialog: QDialog | None, app: QApplication) -> None:
+    if dialog is None:
+        return
+    if dialog.isVisible():
+        dialog.close()
+    dialog.deleteLater()
+    _flush_events(app)
+    app.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
+
+
+@pytest.fixture
+def guides(qapp: QApplication) -> Iterator[list[QDialog]]:
+    opened: list[QDialog] = []
+    try:
+        yield opened
+    finally:
+        for dialog in opened:
+            _dispose_dialog(dialog, qapp)
+
+
+@pytest.fixture
+def trace(monkeypatch: pytest.MonkeyPatch, guides: list[QDialog]) -> list[str]:
+    events: list[str] = []
+
+    def _open(dialog: QDialog) -> int:
+        guides.append(dialog)
+        dialog.accepted.connect(lambda: events.append("dialog_accepted"))
+        dialog.open()
+        events.append("help_exec_opened")
+        return 0
+
+    monkeypatch.setattr(QDialog, "exec", _open)
+    return events
+
+
+def _drive_mouse(
+    action: str, button: QPushButton, events: list[str], app: QApplication
+) -> None:
+    _validate_action_name(action)
+    if action == "close" and not button.isVisible():
+        return
+    events.append(f"{action}_click_enter")
+    _click(button)
+    events.append(f"{action}_click_exit")
+    _flush_events(app)
+
+
+def test_help_click_opens_modal_guide_and_close_click_dismisses_it(
+    window: Any, qapp: QApplication, guides: list[QDialog], trace: list[str]
+) -> None:
+    # Nested Close during Help mouse release crashed a Linux worker (#18053).
+    _drive_mouse("help", window.btn_help, trace, qapp)
+    dialog = _require_modal_handle(guides)
+    assert QApplication.activeModalWidget() is dialog
     assert dialog.isVisible() and dialog.isModal()
     assert dialog.windowTitle() == "OpenSim Golf - Getting Started Guide"
-    guide = dialog.findChild(QTextEdit)
-    assert guide is not None and "OpenSim" in guide.toPlainText()
-    close = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Close")
-    _click(close)
+    _drive_mouse("close", _find_close_button(dialog), trace, qapp)
+    assert trace == [
+        "help_click_enter",
+        "help_exec_opened",
+        "help_click_exit",
+        "close_click_enter",
+        "dialog_accepted",
+        "close_click_exit",
+    ]
     assert dialog.result() == QDialog.DialogCode.Accepted
     assert not dialog.isVisible()
     assert QApplication.activeModalWidget() is None
 
 
-def test_keyboard_activation_of_help_button_opens_the_guide(
-    window: Any, qapp: QApplication
+def test_help_only_opens_guide_without_firing_close_side_effects(
+    window: Any, qapp: QApplication, guides: list[QDialog], trace: list[str]
 ) -> None:
-    """Space on the focused button is the keyboard path to the same dialog."""
-    opened: list[str] = []
+    _drive_mouse("help", window.btn_help, trace, qapp)
+    dialog = _require_modal_handle(guides)
+    guide = dialog.findChild(QTextEdit)
+    assert guide is not None and "OpenSim" in guide.toPlainText()
+    assert dialog.isVisible() and dialog.result() == 0
+    assert len(guides) == 1 and "dialog_accepted" not in trace
 
+
+def test_close_only_dismisses_modal_without_reinvoking_help(
+    window: Any, qapp: QApplication, guides: list[QDialog], trace: list[str]
+) -> None:
+    for count in (1, 2):
+        _drive_mouse("help", window.btn_help, trace, qapp)
+        dialog = _require_modal_handle(guides)
+        close = _find_close_button(dialog)
+        _drive_mouse("close", close, trace, qapp)
+        _drive_mouse("close", close, trace, qapp)
+        assert not dialog.isVisible()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert trace.count("dialog_accepted") == len(guides) == count
+
+
+def test_keyboard_activation_of_help_button_opens_the_guide(
+    window: Any, qapp: QApplication, guides: list[QDialog]
+) -> None:
     def _dismiss() -> None:
         dialog = QApplication.activeModalWidget()
-        assert isinstance(dialog, QDialog)
-        opened.append(dialog.windowTitle())
-        dialog.accept()
+        if isinstance(dialog, QDialog):
+            guides.append(dialog)
+            dialog.accept()
 
     window.btn_help.setFocus()
-    QTimer.singleShot(0, _dismiss)
-    QTest.keyClick(window.btn_help, Qt.Key.Key_Space)  # type: ignore[call-overload]  # PyQt6 6.9 stubs
-    assert opened == ["OpenSim Golf - Getting Started Guide"]
+    QTimer.singleShot(_validate_timeout_ms(0), _dismiss)
+    key = Qt.Key(_validate_event_code(int(Qt.Key.Key_Space)))
+    QTest.keyClick(window.btn_help, key)  # type: ignore[call-overload]  # PyQt6 6.9 stubs
+    _flush_events(qapp)
+    dialog = _require_modal_handle(guides)
+    assert dialog.windowTitle() == "OpenSim Golf - Getting Started Guide"
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    guide = dialog.findChild(QTextEdit)
+    assert guide is not None and "OpenSim" in guide.toPlainText()
+
+
+def test_modal_harness_input_validation_and_cyclic_payload_guards(
+    qapp: QApplication,
+) -> None:
+    """Verifies Dec 19 Efficiency Policy guards (python -O safe)."""
+    for bad_timeout in (
+        True,
+        False,
+        float("nan"),
+        float("inf"),
+        -1,
+        MAX_TIMEOUT_MS + 1,
+    ):
+        with pytest.raises(InvalidEventSpecError):
+            _validate_timeout_ms(bad_timeout)
+
+    for bad_code in (True, False, 999_999, "Key_Space"):
+        with pytest.raises(InvalidEventSpecError):
+            _validate_event_code(bad_code)
+
+    with pytest.raises(InvalidEventSpecError):
+        _validate_action_name("teleport")
+
+    with pytest.raises(MissingModalHandleError):
+        _require_modal_handle([])
+    with pytest.raises(MissingModalHandleError):
+        _find_close_button(None)
+
+    with pytest.raises(InvalidEventSpecError):
+        _flush_events(qapp, passes=True)
+    shared: list[str] = ["help"]
+    _validate_event_payload([shared, shared])
+    cyclic: dict[str, object] = {}
+    cyclic["self"] = cyclic
+    with pytest.raises(CyclicEventPayloadError):
+        _validate_event_payload(cyclic)
+
+    deep: dict[str, object] = {}
+    cur = deep
+    for _ in range(MAX_PAYLOAD_DEPTH + 2):
+        nxt: dict[str, object] = {}
+        cur["child"] = nxt
+        cur = nxt
+    with pytest.raises(CyclicEventPayloadError):
+        _validate_event_payload(deep)
