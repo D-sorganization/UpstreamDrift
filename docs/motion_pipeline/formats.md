@@ -31,6 +31,62 @@
 
 ## Source-Specific Quirks
 
+### RW3 Structural Inspection
+
+See the [offline viewer quick start](rw3_quickstart.md) and [local agent guide](rw3_agent_guide.md).
+
+Run `python3 -m src.shared.python.motion_pipeline.inspect_rw3 recording.rw3`
+locally. Inspection is read-only.
+Do not publish a source file or its identifying metadata. The manifest
+includes a file digest and size. Treat those as potentially linkable.
+
+For a sectioned text export, the inspector accepts numeric declarations
+immediately below bracketed headings and a tab-separated table under
+`[Data]`. Inspect the JSON before deciding whether two recordings can
+be compared.
+
+- `rate_hz_hint` and `units_hint` come from the declared sample rate and
+  units. The centimetre spelling `cms` is recognized. Coordinate frames,
+  handedness and contact events remain unverified.
+- `column_count_delta` is the observed number of labelled columns minus
+  items times subitems. A disagreement suppresses the channel count hint.
+- `sample_count_delta` is the number of nonblank data rows minus the
+  declared sample count. A value of +1 can indicate a count convention
+  or an extra record. Keep the source intact until that is resolved.
+- `malformed_rows` counts records with missing, extra or non-finite cells.
+  A frame count hint requires a nonempty table with both deltas zero and
+  no malformed rows. Missing or ambiguous fields remain null. Null does
+  not mean zero.
+
+The extra diagnostic fields appear only on sectioned manifests. No item
+names, notes, dates or numeric trajectories are included. Passing these
+checks establishes table shape only. It cannot validate a sensor mounting,
+rotation convention or professional reference match.
+
+### Sectioned RW3 Poses
+
+`RW3Adapter.load(path)` reads ordered X, Y, Z, Xx, Xy, Xz, Yx, Yy, Yz blocks.
+Segment origins use metres and timestamps use sample index divided by Hz.
+The two direction vectors are local axes in capture coordinates. Their
+cross product supplies the third column. The adapter retains a possible
+extra final sample and reports the discrepancy in metadata. Larger
+discrepancies, missing samples and binary layouts fail closed.
+
+The optional neutral transform is a row-major homogeneous matrix. Each
+sensor row stores nine basis entries in file order followed by XYZ.
+A twelve-zero row means unavailable calibration. No mounting direction
+or anatomical zero is inferred. Before polar decomposition, the maximum
+absolute errors in both the Gram matrix and determinant must be within
+0.0004 for four-decimal measured axes or 0.003 for three-decimal calibration
+matrices. These bounds allow rounding and cross-product propagation.
+These checks establish proper rotations, leaving wrist accuracy untested.
+
+`RW3Adapter.export(stream, path)` checks the SI pose and calibration round
+trip before writing. It omits unrelated sections, including notes and
+digitized landmarks. Keep originals private. Reproduce the synthetic
+static-neutral baseline (50 mm, π/2 rad) with
+`python3 -m pytest tests/unit/motion_pipeline/test_rw3_poses.py`.
+
 ### Theia
 
 - **World Axis**: Y-up, Z-forward (differs from MuJoCo's Z-up)
@@ -73,12 +129,20 @@
 - **Evidence Level**: OpenCap kinematics are model-conditioned estimates
   (learned augmenter plus IK), not observed 3-D markers (ADR-0053).
 
+### Detector JSON Values
+
+AlphaPose, HRNet, OpenPose and MediaPipe require finite JSON numbers for point
+coordinates and confidence. Scores range from 0 through 1. Zero preserves the
+point's position in the detector sequence and marks it as undetected.
+Booleans, numeric strings, non-finite numbers and out-of-range scores cause
+the upload to fail with HTTP 400.
+
+HRNet pairs and MediaPipe landmarks may omit confidence, which defaults to 1.
+For MediaPipe objects the reader uses `visibility`, then `presence` if
+`visibility` is absent. An explicit null score is invalid.
+
 ### OpenPose
 
-- **Confidence Semantics**:
-  - `0`: Not detected
-  - `1`: Low confidence (occluded)
-  - `2`: High confidence
 - **Keypoint Order**: COCO (18 keypoints) or Body25 (25 keypoints)
 - **2D Only**: Requires lifting to 3D via triangulation or learned methods
 - **Example**:
@@ -206,3 +270,71 @@ This produces `docs/motion_pipeline/formats.md` from the canonical format defini
 - [User Workflow Guide](README.md) — How to run the pipeline
 - [Troubleshooting](troubleshooting.md) — Common failure modes
 - [ADR 0007](../adr/0007-motion-pipeline-architecture.md) — Architecture decisions
+
+## MuJoCo Site Trajectories
+
+Use `sinks.write_any(trajectory, "sites.npz")` or select `mujoco_sites`.
+Open the resulting `mujoco-sites-v1` archive with
+`numpy.load(path, allow_pickle=False)`. The writer needs no simulation engine.
+
+- `sites` lists all labels in lexical order, including sites first seen after frame zero.
+- `timestamps` preserves the strictly increasing sample times in seconds (`time_units = s`).
+- `positions_m` stores float64 XYZ values in metres (`position_units = m`) with
+  shape `(frames, sites, 3)`. Coordinates stay in the input frame. Align the
+  capture with the target model before comparing world positions.
+- `world_up_axis` records the up axis of that frame: the calibration's
+  declaration, or the CIR default `+Y` when none is attached. MuJoCo's world is
+  Z-up, so a `+Y` capture needs a reorientation before it is used as sites.
+- `visible` is a boolean array with shape `(frames, sites)`. Absent and
+  occluded sites have a false entry and three NaNs. A measured origin stays visible.
+
+Coordinates and times must survive the float64 conversion. A value that
+overflows to infinity, or a nonzero value that underflows to zero, is refused
+instead of being written as a corrupted sample; two distinct source times that
+round to the same float64 are also refused. A calibration that declares any
+unit other than metres is refused, so convert the capture first.
+
+Only positions are exported. Dropping rotations, mounts, the neutral frame,
+calibration, subject identity or residuals requires `allow_lossy=True`.
+This export does not infer joint coordinates.
+
+The archive is written to a temporary file beside the destination and renamed
+into place, so a failed write leaves any previous file intact. A destination
+that is a symlink is refused rather than followed.
+
+## Export Fidelity and Receipts
+
+Call `sinks.inspect_conversion(payload, destination, source_path=source)` before
+`sinks.write_any(payload, destination, source_path=source)`. Both use the same
+field rules. New losses require `allow_lossy=True`. Inspection checks channel
+compatibility and losses. Writers also check format constraints such as valid
+XML characters and visible segments.
+
+Each write adds `<destination>.receipt.json` (version 1). Pass the input file
+as `source_path` at each step to hash its bytes and verify any prior receipt
+against the intermediate file. Without a path the hash identifies the in-memory
+trajectory. Receipts retain prior losses and the ordered list of output formats.
+Writers report exact retention, encoded poses or field loss. Reconstruction
+remains a separate transform. Hashes detect mismatched
+files and receipts but cannot authenticate who produced them.
+
+### C3D Pose Export
+
+Call `sinks.write_any(trajectory, "capture.c3d")` with uniformly sampled marker
+positions in metres. Without calibration the writer assumes Z up. For +Y up
+it rotates positions and axis endpoints together to Z up. Other calibrated
+up axes are rejected. The canonical exporter writes all C3D bytes.
+
+For each segment with a measured rotation, `UD_TRIAD:SCHEMA = ud-triad-v1`
+identifies triples in `UD_TRIAD:LABELS`. Each triple names the origin, its
+`_X` point and its `_Y` point. For origin **o** and rotation columns **x**, **y**,
+the points are **o**, **o** + L **x** and **o** + L **y**, with L = 0.1 m.
+The right-handed third axis is **x** cross **y**. Missing orientations leave
+both endpoints missing. Ordinary markers retain their own labels. Labels
+must be unique ignoring case, printable ASCII and fit a single C3D parameter
+(up to 255 points including virtual points).
+
+Pose fidelity is `encoded`. The receipt records overall loss separately when
+dropping sensor mounts, the neutral frame, camera calibration, a subject ID
+or residuals. Such losses require `allow_lossy=True`. C3D decoding into poses
+is a separate transform. The sink never reads an intermediate file as C3D.

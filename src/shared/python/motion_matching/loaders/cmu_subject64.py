@@ -8,8 +8,8 @@ reason each unmapped marker is unused, and the basis of the trial kind.
 
 Every setting lives in ``src/config/cmu_subject64_marker_map.json``:
 
-* each mapped entry cites the canonical target's definition in
-  ``src/config/cov_landmark_correspondence.json``;
+* reference targets cite the landmark correspondence file. Additional
+  Plug-in-Gait targets preserve measured surface locations;
 * the source up axis is declared (``+z`` for the CMU capture, so no rotation
   is applied) and checked against the data: the mean shoulder-over-ankle
   offset of the output must point along +Z;
@@ -57,6 +57,22 @@ _UP_AXIS_TRANSFORMS: Mapping[str, Callable[[np.ndarray], np.ndarray]] = (
     MappingProxyType({"+z": lambda xyz: xyz, "+y": y_up_to_z_up})
 )
 _Z = 2
+# Required even if a configuration accidentally lists them as unused.
+_RECOVERED_SOURCES = frozenset(
+    f"Subject1:{label}"
+    for label in (
+        "CLAV",
+        "STRN",
+        "T10",
+        "RBAC",
+        *(
+            side + suffix
+            for side in "LR"
+            for suffix in ("WRA", "FIN", "FRM", "FHD", "BHD", "THI", "SHN", "HEE")
+        ),
+    )
+)
+_HEEL_ALIAS = "Subject1:RHEE-1"
 #: Alignments whose window starts at the first source frame, so a window of the
 #: trial's own length covers the whole trial.
 _WHOLE_TRIAL_ALIGNMENTS: Mapping[str, ValidAlignment] = MappingProxyType(
@@ -77,6 +93,7 @@ class CmuSubject64Config:
     club_markers: tuple[str, ...]
     marker_map: Mapping[str, str]
     marker_basis: Mapping[str, str]
+    marker_aliases: Mapping[str, str]
     unmapped_reasons: Mapping[str, str]
     trials: Mapping[str, tuple[str, str]]
 
@@ -192,6 +209,11 @@ def _validate_marker_map(
     if len(set(targets)) != len(targets):
         dupes = sorted({t for t in targets if targets.count(t) > 1})
         raise ValueError(f"marker_map has duplicate target names: {dupes}")
+    missing = sorted(_RECOVERED_SOURCES - marker_map.keys())
+    if missing:
+        raise ValueError(f"marker_map missing anatomical sources: {missing}")
+    if _HEEL_ALIAS in marker_map or _HEEL_ALIAS in club_markers:
+        raise ValueError(f"{_HEEL_ALIAS} is reserved for the right heel alias")
     return marker_map
 
 
@@ -254,13 +276,16 @@ def load_cmu_subject64_config(
         )
         for src, e in entries.items()
     }
+    aliases = _field(raw, "marker_aliases", dict, where)
+    if aliases != {_HEEL_ALIAS: "Subject1:RHEE"}:
+        raise ValueError(f"{where}: {_HEEL_ALIAS} must alias Subject1:RHEE")
     reasons = _field(raw, "unmapped_reasons", dict, where)
     for marker in reasons:
         _non_empty_text(
             _field(reasons, marker, str, f"{where}: unmapped_reasons[{marker}]"),
             f"{where}: unmapped_reasons[{marker}]",
         )
-    if set(reasons) & (set(marker_map) | set(club_markers)):
+    if set(reasons) & (set(marker_map) | set(aliases) | set(club_markers)):
         raise ValueError(f"{where}: unmapped_reasons overlaps mapped or club markers")
     orient = (
         _str_tuple(raw, "orientation_upper_targets", where),
@@ -298,6 +323,7 @@ def load_cmu_subject64_config(
         club_markers=club_markers,
         marker_map=MappingProxyType(dict(marker_map)),
         marker_basis=MappingProxyType(basis),
+        marker_aliases=MappingProxyType(aliases),
         unmapped_reasons=MappingProxyType(dict(reasons)),
         trials=MappingProxyType(trials),
     )
@@ -418,6 +444,20 @@ def _resolve_trial(
     return tid, kind, f"pinned_sha256:{pinned}"
 
 
+def _merge_marker_aliases(
+    raw: dict[str, np.ndarray], aliases: Mapping[str, str]
+) -> None:
+    """Prefer whole primary samples and never mix axes from different traces."""
+    for name, xyz in raw.items():
+        if np.isinf(xyz).any() or not np.isfinite(xyz).all(axis=1).any():
+            raise ValueError(f"{name}: infinite coordinates or no finite samples")
+    for alias, source in aliases.items():
+        if alias in raw:
+            primary, alternate = raw[source], raw[alias]
+            use = ~np.isfinite(primary).all(axis=1) & np.isfinite(alternate).all(axis=1)
+            primary[use] = alternate[use]
+
+
 def load_cmu_subject64_body_target(
     path: Path | str,
     opts: AlignOptions | None = None,
@@ -460,7 +500,10 @@ def load_cmu_subject64_body_target(
     tid, trial_kind, kind_basis = _resolve_trial(p, trial_id, cfg)
 
     src_names = tuple(effective_map)
-    metadata, raw_time, raw_dict = read_c3d_marker_arrays(p, src_names)
+    metadata, raw_time, raw_dict = read_c3d_marker_arrays(
+        p, src_names, optional_names=tuple(cfg.marker_aliases)
+    )
+    _merge_marker_aliases(raw_dict, cfg.marker_aliases)
     to_z_up = _UP_AXIS_TRANSFORMS[cfg.source_up_axis]
     z_up = {
         effective_map[src]: to_z_up(fill_short_gaps(raw_dict[src])) for src in src_names
@@ -472,23 +515,22 @@ def load_cmu_subject64_body_target(
     )
     _require_valid_frames(body_target, cfg, p.name)
 
-    available = list(metadata.marker_labels)
-    club_present = tuple(m for m in cfg.club_markers if m in set(available))
-    unmapped = tuple(
-        m for m in available if m not in set(src_names) | set(club_present)
-    )
+    available = set(metadata.marker_labels)
+    club_present = tuple(m for m in cfg.club_markers if m in available)
+    accounted = raw_dict.keys() | set(club_present)
+    unmapped = tuple(m for m in metadata.marker_labels if m not in accounted)
+    undocumented = sorted(set(unmapped) - cfg.unmapped_reasons.keys())
+    if undocumented:
+        raise ValueError(f"{p.name}: undocumented markers: {undocumented}")
     return CmuSubject64TrialMapping(
         trial_id=tid,
         trial_kind=trial_kind,
         trial_kind_basis=kind_basis,
         body_target=body_target,
-        mapped_markers=src_names,
+        mapped_markers=tuple(raw_dict),
         unmapped_markers=unmapped,
         unmapped_reasons=MappingProxyType(
-            {
-                m: cfg.unmapped_reasons.get(m, "no documented correspondence")
-                for m in unmapped
-            }
+            {m: cfg.unmapped_reasons[m] for m in unmapped}
         ),
         club_markers_present=club_present,
         club_marker_status="wep_markers_present" if club_present else "absent",

@@ -54,6 +54,8 @@ export interface MatchedSwingLedgerParams {
 export interface CandidatePreviewFrame {
   id: string;
   frame_index: number;
+  /** A lost coordinate arrives as null, with the marker invalid. */
+  target_markers?: Array<{ name: string; position: Array<number | null>; valid: boolean }>;
   frame_count: number;
   joints: Array<{
     name: string;
@@ -141,9 +143,11 @@ export async function fetchCandidatePreviewFrame(
   runId: string,
   frameIndex: number,
 ): Promise<CandidatePreviewFrame> {
-  const url = new URL(apiUrl(`/api/v1/matched-swings/${encodeURIComponent(runId)}/candidate`));
-  url.searchParams.set('preview_frame', String(frameIndex));
-  const resp = await launcherFetch(url.toString());
+  if (!Number.isSafeInteger(frameIndex) || frameIndex < 0) {
+    throw new RangeError('Select a non-negative candidate frame index.');
+  }
+  const path = `/api/v1/matched-swings/${encodeURIComponent(runId)}/candidate`;
+  const resp = await launcherFetch(apiUrl(`${path}?preview_frame=${frameIndex}`));
   if (!resp.ok) {
     const text = await resp.text();
     throw new Error(`Failed to load candidate preview: ${resp.status} ${text}`);

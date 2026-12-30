@@ -3,9 +3,15 @@ import { expect, it, vi } from 'vitest';
 import * as downloads from '@/utils/saveBlob';
 import { BiomechanicsExplorer } from '../BiomechanicsExplorer';
 
-const load = (label: string, values: (number | null)[], offset = 0, unit = 'rad') => {
+const load = (
+  label: string,
+  values: (number | null)[],
+  offset = 0,
+  unit = 'rad',
+  times = [0, 0.1, 0.2, 0.3],
+) => {
   const payload = {
-    times: [0, 0.1, 0.2, 0.3].map((t) => t + offset),
+    times: times.map((t) => t + offset),
     provenance: { source: label, world_frame: 'Z up', convention: 'SI', calibration_id: 'test' },
     events: { impact: 2, top: 0 },
     channels: {
@@ -39,6 +45,25 @@ it('compares locally, preserves a gap, re-anchors and removes both clips', async
   } finally {
     network.mockRestore();
   }
+});
+
+it('recalculates event bands for each clock and clears the view on replacement', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', [0, 5, 10, 4]);
+  load('Player Clip', [0, 10, 20, 19], 7);
+  fireEvent.click(await screen.findByText('Event Bands'));
+  expect(screen.getAllByText(/Sample interval exceeds/)[0]).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Maximum Interval'), { target: { value: '100' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect 50%' }));
+  expect(screen.getByText('A · 5 rad')).toBeVisible();
+  expect(screen.getByText('B · 10 rad')).toBeVisible();
+  expect(screen.getByText('3 samples · 200 ms')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'top' } });
+  expect(screen.getAllByText(/positive event reading/)).toHaveLength(2);
+  expect(screen.queryByText('B · 10 rad')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Clear Clips' }));
+  expect(screen.queryByText('Event Bands')).toBeNull();
 });
 
 it('forgets pending reads on clear and rejects broken replacements', async () => {
@@ -171,6 +196,37 @@ it('shows unitless ratios without a spurious 1 suffix', async () => {
   expect(screen.queryByText('1 1')).toBeNull();
 });
 
+it('offers an optical pair only before loading and resets it on clear', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  const examples = () => screen.queryByRole('button', { name: 'Try Driver and Iron' });
+  fireEvent.click(examples()!);
+  expect(await screen.findByText('Right arm angle (deg)')).toBeVisible();
+  expect(screen.getByText(/different clubs/i)).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'tour_baseline_impact' } });
+  expect(screen.getByLabelText('Align At')).toHaveValue('tour_baseline_impact');
+  fireEvent.change(screen.getByLabelText('Channel'), { target: { value: 'l_elbow' } });
+  expect(screen.getByText('Left arm angle (deg)')).toBeVisible();
+  expect(examples()).toBeNull();
+  load('Player Clip', [1, 2, 3, 4]);
+  expect(await screen.findByText(/No matching scalar/)).toBeVisible();
+  expect(screen.queryByText('Save Iron Example')).toBeNull();
+  expect(screen.getByText('Save Driver Example')).toBeVisible();
+  fireEvent.click(screen.getByText('Clear Clips'));
+  expect(examples()).toBeVisible();
+  expect(screen.queryByText('Save Driver Example')).toBeNull();
+});
+
+it('keeps examples out of the way of pending and rejected files', async () => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  const file = { size: 5, text: () => Promise.resolve('oops') };
+  fireEvent.change(screen.getByLabelText('Player Clip'), { target: { files: [file] } });
+  expect(screen.queryByText('Try Driver and Iron')).toBeNull();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Cannot read');
+  expect(screen.queryByText('Try Driver and Iron')).toBeNull();
+});
+
 it('checks event placement without moving the plot and forgets scenarios on channel reset', async () => {
   render(<BiomechanicsExplorer />);
   fireEvent.click(screen.getByText('Compare Two Swings'));
@@ -190,6 +246,24 @@ it('checks event placement without moving the plot and forgets scenarios on chan
   expect(screen.getByText('9 of 25 pairs')).toBeVisible();
   fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'top' } });
   expect(screen.queryByLabelText('Selected difference')).toBeNull();
+});
+
+it.each([
+  [-100, -110, '+7 rad'],
+  [100, 110, '-3 rad'],
+])('keeps the original pair at the %i ms chart edge without drawing offscreen', async (ms, at, delta) => {
+  render(<BiomechanicsExplorer />);
+  fireEvent.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', [0, 2, 3, 5], 0, 'rad', [-0.2, -0.1, 0, 0.1]);
+  load('Player Clip', [8, 9, 4, 2], 0, 'rad', [-0.2, -0.11, 0, 0.11]);
+  fireEvent.change(await screen.findByLabelText('Window'), { target: { value: '100' } });
+  fireEvent.change(screen.getByLabelText('Review Time'), { target: { value: String(ms) } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check event timing' }));
+  expect(screen.getByText('Original ' + delta)).toBeVisible();
+  expect(screen.getByText(delta)).toBeVisible();
+  expect(screen.getByText(at + ' ms · Outside window')).toBeVisible();
+  const plot = screen.getByRole('img', { name: /Turn/ });
+  expect(plot.parentElement!.querySelectorAll('span')).toHaveLength(1);
 });
 
 it('distinguishes an unobserved scenario from a negative difference without color', async () => {
@@ -242,35 +316,4 @@ it('reports when moving an extreme clock origin collapses distinct timestamps', 
   }
   fireEvent.click(await screen.findByRole('button', { name: 'Check event timing' }));
   expect(screen.getByRole('alert')).toHaveTextContent('increasing');
-});
-
-it('offers an optical pair only before loading and resets it on clear', async () => {
-  render(<BiomechanicsExplorer />);
-  fireEvent.click(screen.getByText('Compare Two Swings'));
-  const examples = () => screen.queryByRole('button', { name: 'Try Driver and Iron' });
-  fireEvent.click(examples()!);
-  expect(await screen.findByText('Right arm angle (deg)')).toBeVisible();
-  expect(screen.getByText(/different clubs/i)).toBeVisible();
-  fireEvent.change(screen.getByLabelText('Align At'), { target: { value: 'tour_baseline_impact' } });
-  expect(screen.getByLabelText('Align At')).toHaveValue('tour_baseline_impact');
-  fireEvent.change(screen.getByLabelText('Channel'), { target: { value: 'l_elbow' } });
-  expect(screen.getByText('Left arm angle (deg)')).toBeVisible();
-  expect(examples()).toBeNull();
-  load('Player Clip', [1, 2, 3, 4]);
-  expect(await screen.findByText(/No matching scalar/)).toBeVisible();
-  expect(screen.queryByText('Save Iron Example')).toBeNull();
-  expect(screen.getByText('Save Driver Example')).toBeVisible();
-  fireEvent.click(screen.getByText('Clear Clips'));
-  expect(examples()).toBeVisible();
-  expect(screen.queryByText('Save Driver Example')).toBeNull();
-});
-
-it('keeps examples out of the way of pending and rejected files', async () => {
-  render(<BiomechanicsExplorer />);
-  fireEvent.click(screen.getByText('Compare Two Swings'));
-  const file = { size: 5, text: () => Promise.resolve('oops') };
-  fireEvent.change(screen.getByLabelText('Player Clip'), { target: { files: [file] } });
-  expect(screen.queryByText('Try Driver and Iron')).toBeNull();
-  expect(await screen.findByRole('alert')).toHaveTextContent('Cannot read');
-  expect(screen.queryByText('Try Driver and Iron')).toBeNull();
 });

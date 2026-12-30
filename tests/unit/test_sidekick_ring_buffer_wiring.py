@@ -16,6 +16,8 @@ import pytest
 
 import src.shared.python.ai.chat_context as chat_context
 
+pytestmark = pytest.mark.unit
+
 # ── Fixtures ─────────────────────────────────────────────────────────
 
 
@@ -155,6 +157,7 @@ class TestAssistantPanelToolsWiring:
             return "ok"
 
         captured_tools: list[Any] = []
+        captured_executors: list[Any] = []
 
         class _WorkerStub:
             def __init__(
@@ -163,8 +166,10 @@ class TestAssistantPanelToolsWiring:
                 message: str,
                 context: Any,
                 tools: list[Any],
+                tool_executor: Any = None,
             ) -> None:
                 captured_tools.extend(tools)
+                captured_executors.append(tool_executor)
 
             def start(self) -> None:
                 pass
@@ -208,6 +213,7 @@ class TestAssistantPanelToolsWiring:
             "StreamWorker must receive non-empty tools list (issue #5475). "
             "Fix the tools=[] placeholder in _process_message."
         )
+        assert captured_executors and callable(captured_executors[0])
 
     def test_tool_declarations_have_name_and_description(self) -> None:
         """Tool declarations passed to StreamWorker have name and description."""
@@ -230,6 +236,7 @@ class TestAssistantPanelToolsWiring:
             return run_id
 
         captured_tools: list[Any] = []
+        captured_executors: list[Any] = []
 
         class _WorkerStub:
             def __init__(
@@ -238,8 +245,10 @@ class TestAssistantPanelToolsWiring:
                 message: str,
                 context: Any,
                 tools: list[Any],
+                tool_executor: Any = None,
             ) -> None:
                 captured_tools.extend(tools)
+                captured_executors.append(tool_executor)
 
             def start(self) -> None:
                 pass
@@ -277,6 +286,7 @@ class TestAssistantPanelToolsWiring:
             panel._process_message("analyse this")
 
         assert len(captured_tools) >= 1
+        assert captured_executors and callable(captured_executors[0])
         for tool in captured_tools:
             assert isinstance(tool, ToolDeclaration)
             assert tool.name

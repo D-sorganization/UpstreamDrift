@@ -64,7 +64,7 @@ function seek({ line, zero, gapMs }: AlignedClock, cursor: number, shift: number
   const after = line[right].ms - target;
   if (before > tolerance && after > tolerance && before + after > gapMs + tolerance)
     return { ...base, reason: 'Clock gap' };
-  // Use the cursor's own reader, so the original pair always repeats the headline.
+  // Share the cursor's nearest-sample rule after applying the grid's gap checks.
   const nearest = sample(line, Math.min(Math.max(target, line[0].ms), line[line.length - 1].ms));
   const index = nearest === line[left] ? left : right;
   const { ms, value } = line[index];
