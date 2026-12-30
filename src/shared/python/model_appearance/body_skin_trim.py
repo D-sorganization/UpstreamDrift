@@ -404,7 +404,7 @@ def _ring_weights(weights: Array, stations: int, sides: int) -> Array:
     share can jump from one station to the next. Evening them along the ring keeps
     a folded collar one piece when it is posed, with no step left to shear it.
     """
-    ring = weights.reshape(stations, sides, -1)
+    ring: Array = weights.reshape(stations, sides, -1)
     for _ in range(_EVEN_PASSES):
         ring = _even(ring)
     return ring.reshape(-1, weights.shape[1])
