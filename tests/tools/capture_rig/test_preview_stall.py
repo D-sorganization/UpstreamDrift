@@ -272,7 +272,7 @@ def test_lingering_worker_past_join_timeout_is_retained_until_finished(
     app = QApplication(sys.argv[:1])
     preview_mod.WORKER_JOIN_MS = 20
 
-    entered = threading.Event()
+    entered = {view: threading.Event() for view in ("cam_a", "cam_b")}
     allow_second_open = threading.Event()
     release = threading.Event()
 
@@ -284,8 +284,8 @@ def test_lingering_worker_past_join_timeout_is_retained_until_finished(
                 allow_second_open.wait(timeout=5.0)
             return CaptureMode(width=16, height=12, fps=10, fourcc="BGR3")
         def read(self):
-            entered.set()
-            release.wait(timeout=2.0)
+            entered[self.identity].set()
+            release.wait()  # released in finally, subprocess bounded by parent
             return None
         def close(self):
             # Closing cancels a pending open, but cannot interrupt a read.
@@ -300,13 +300,17 @@ def test_lingering_worker_past_join_timeout_is_retained_until_finished(
     panel.start(PlanSelection(plan=Path(sys.argv[1])))
 
     deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline and not (entered.is_set() and panel._workers):
-        app.processEvents()
-        time.sleep(0.005)
-    assert entered.is_set() and panel._workers
-    lingering = list(panel._workers.values())
-
     try:
+        # One blocked reader says nothing about a worker still opening.
+        for view, ready in entered.items():
+            if view == "cam_b":
+                allow_second_open.set()
+            while time.monotonic() < deadline and not ready.is_set():
+                app.processEvents()
+                time.sleep(0.005)
+            assert ready.is_set(), f"{view} did not enter read()"
+        assert panel._workers.keys() == entered.keys()
+        lingering = list(panel._workers.values())
         panel.stop()
         assert all(w in preview_mod._LINGERING_THREADS for w in lingering), (
             "workers past join timeout were not retained"
@@ -315,6 +319,7 @@ def test_lingering_worker_past_join_timeout_is_retained_until_finished(
         app.processEvents()
         gc.collect()
     finally:
+        allow_second_open.set()
         release.set()
 
     deadline = time.monotonic() + 5.0
