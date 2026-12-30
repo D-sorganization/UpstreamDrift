@@ -14,7 +14,9 @@ from src.shared.python.showcase import preset_07_registry as r
 
 pytestmark = pytest.mark.unit
 _ROOT = Path(__file__).resolve().parents[3]
-PRESET_07_JSON = _ROOT / "render/presets/preset_07_tension_compression.json"
+PRESET_07_JSON = (
+    _ROOT / "src/shared/python/showcase/presets/preset_07_tension_compression.json"
+)
 MODULE_PATH = _ROOT / "src/shared/python/showcase/preset_07_registry.py"
 
 

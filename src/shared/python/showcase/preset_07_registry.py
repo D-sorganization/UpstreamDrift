@@ -240,6 +240,7 @@ class PresetRegistry:
         self._outputs: set[str] = set()
 
     def register(self, spec: CanonicalPresetSpec) -> CanonicalPresetSpec:
+        """Verify and register ``spec``, rejecting forged or duplicate records."""
         _verify_spec(spec)
         dup = spec.preset_id in self._by_id or spec.output_relpath in self._outputs
         _ok(not dup, f"Duplicate: {spec.preset_id}", "DUPLICATE_PRESET_ID")
@@ -248,11 +249,13 @@ class PresetRegistry:
         return spec
 
     def get(self, preset_id: str) -> CanonicalPresetSpec:
+        """Return the registered spec for ``preset_id`` or fail closed."""
         pid = _str(preset_id, "preset_id")
         _ok(pid in self._by_id, f"Unknown: {pid!r}", "UNKNOWN_PRESET_ID")
         return self._by_id[pid]
 
     def list_presets(self) -> tuple[CanonicalPresetSpec, ...]:
+        """Return all registered specs in registration order."""
         return tuple(self._by_id.values())
 
 
