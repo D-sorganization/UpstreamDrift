@@ -58,7 +58,7 @@ PREVIEWS = (
     ),
     (
         "09_Shaft_Fitting_4Flex_Comparison.mp4",
-        "28e2a19e2463887ae5e1e3012c9a6447b8134f854f957011c97e51f5fca21bee",
+        "c97dcec040cbdb9637e293cc8594151d2de730feb185b4b925f7a5541a14cdd6",
         "shaft-flex",
         832,
         12,
