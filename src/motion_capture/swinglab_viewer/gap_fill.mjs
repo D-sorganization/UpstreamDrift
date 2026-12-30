@@ -3,7 +3,7 @@
  * A filled frame is an estimate. It gets status INTERPOLATED and `valid` stays 0,
  * so measured traces still break at the gap.
  */
-import { quatConjugate, quatExp, quatLog, quatMultiply, quatRotate } from './quaternion.mjs';
+import { assertFiniteNumber, assertVec, unitQuat, quatConjugate, quatExp, quatLog, quatMultiply, quatRotate } from './quaternion.mjs';
 import { FRAME_STATUS, MAX_SHORT_GAP_FRAMES, gapsOf, statusOf } from './traces.mjs';
 
 export const FILL_REASON = Object.freeze({ NONE: 0, NO_CLOCK: 1, NO_SLOPE: 2, TOO_FAST: 3, IMPACT: 4, SPEED_JUMP: 5, HALF_TURN: 6 });
@@ -13,24 +13,30 @@ export const FILL_REASON_LABELS = Object.freeze([
 ]);
 /** Engineering limits: metres per second and radians per second. */
 export const SPEED_LIMITS = Object.freeze({ club: 75, body: 20, clubRotation: 80 });
-/** Above this speed, losing more than this share of it inside a gap is treated as impact. */
+/** At or above this speed, losing at least this share of it inside a gap is treated as impact. */
 const IMPACT_SPEED = 20, IMPACT_LOSS = 0.15;
 const CLUB_ITEM = /club|shaft|grip|hosel|toe|heel|crown/i;
 
 const norm = (v) => Math.hypot(v[0], v[1], v[2]);
-const vectorAt = (array, frame) => [array[3 * frame], array[3 * frame + 1], array[3 * frame + 2]];
+function vectorAt(array, frame) {
+  const point = [array[3 * frame], array[3 * frame + 1], array[3 * frame + 2]];
+  assertVec(point);
+  return point;
+}
 
 /** Shorten slope `m` to at most three chords, the Fritsch–Carlson bound that prevents overshoot. */
 export function limitSlope(m, chord) {
-  const length = norm(m), limit = 3 * norm(chord);
-  return length > limit ? m.map((v) => (v * limit) / length) : m;
+  assertVec(m); assertVec(chord);
+  return Array.from(m, (v, k) => v * chord[k] <= 0 ? 0 : Math.sign(v) * Math.min(Math.abs(v), 3 * Math.abs(chord[k])));
 }
 
 /** Cubic Hermite point at u in [0, 1] with limited end slopes (per unit u). */
 export function limitedHermite(p0, p1, m0, m1, u) {
-  const chord = p1.map((v, k) => v - p0[k]), a = limitSlope(m0, chord), b = limitSlope(m1, chord);
+  assertVec(p0); assertVec(p1); assertFiniteNumber(u);
+  if (u < 0 || u > 1) throw new RangeError('Expected u in [0, 1]');
+  const chord = Array.from(p1, (v, k) => v - p0[k]), a = limitSlope(m0, chord), b = limitSlope(m1, chord);
   const u2 = u * u, u3 = u2 * u;
-  return p0.map((v, k) => v + (3 * u2 - 2 * u3) * chord[k] + (u3 - 2 * u2 + u) * a[k] + (u3 - u2) * b[k]);
+  return Array.from(p0, (v, k) => v + (3 * u2 - 2 * u3) * chord[k] + (u3 - 2 * u2 + u) * a[k] + (u3 - u2) * b[k]);
 }
 
 /** One-sided rate at a gap edge from `step(i)`, the change per frame i steps from the edge; null without evidence. */
@@ -47,11 +53,21 @@ const edgeVelocity = (points, valid, edge, direction) => edgeRate(valid, edge, d
 
 /** Why a point must not be interpolated over a gap; velocities are metres per second. */
 export function judgeSpeeds(before, across, after, limit) {
+  assertFiniteNumber(limit);
+  for (const v of [before, across, after]) assertVec(v);
   const [b, x, a] = [before, across, after].map(norm);
   if (Math.max(a, b, x) > limit) return FILL_REASON.TOO_FAST;
-  if (b > IMPACT_SPEED && a < (1 - IMPACT_LOSS) * b) return FILL_REASON.IMPACT;
+  if (b >= IMPACT_SPEED && a <= (1 - IMPACT_LOSS) * b) return FILL_REASON.IMPACT;
   if (x > 1.5 * Math.max(a, b) + 1 || x < 0.5 * Math.min(a, b) - 1) return FILL_REASON.SPEED_JUMP;
   return FILL_REASON.NONE;
+}
+
+// The derivative is quadratic Bezier. Bound both halves by their control hulls.
+function tooFast(chord, m0, m1, maxStep) {
+  const a = limitSlope(m0, chord), b = limitSlope(m1, chord);
+  const middle = chord.map((v, k) => 3 * v - a[k] - b[k]);
+  const half = (edge) => edge.map((v, k) => (v + middle[k]) / 2);
+  return Math.max(norm(chord), norm(a), norm(b), norm(half(a)), norm(half(b))) > maxStep;
 }
 
 /** Guarded point interpolation over one gap: { reason } or { at(u) }. */
@@ -60,7 +76,9 @@ function bridgePoint(points, valid, { start, end }, rate, limit) {
   const m0 = edgeVelocity(points, valid, a, -1), m1 = edgeVelocity(points, valid, b, 1);
   if (!m0 || !m1) return { reason: FILL_REASON.NO_SLOPE };
   const perSecond = (v) => v.map((c) => c * rate), perGap = (v) => v.map((c) => c * span);
-  const reason = judgeSpeeds(perSecond(m0), perSecond(p1.map((v, k) => (v - p0[k]) / span)), perSecond(m1), limit);
+  const chord = p1.map((v, k) => v - p0[k]);
+  const reason = judgeSpeeds(perSecond(m0), chord.map((v) => v * rate / span), perSecond(m1), limit);
+  if (!reason && tooFast(chord, perGap(m0), perGap(m1), limit * span / rate)) return { reason: FILL_REASON.TOO_FAST };
   return { reason, at: (u) => limitedHermite(p0, p1, perGap(m0), perGap(m1), u) };
 }
 
@@ -74,7 +92,7 @@ function rotationVectorRate(phi, w) {
 
 /** Guarded quaternion interpolation over one gap, as a limited cubic in the rotation vector from its start. */
 function bridgeRotation(quaternions, valid, { start, end }, rate, limit) {
-  const a = start - 1, b = end + 1, span = b - a, q = (f) => Array.from(quaternions.subarray(4 * f, 4 * f + 4));
+  const a = start - 1, b = end + 1, span = b - a, q = (f) => unitQuat(quaternions.subarray(4 * f, 4 * f + 4));
   const turn = (from, to) => quatLog(quatMultiply(quatConjugate(q(from)), q(to)));
   const spin = (edge, direction) => edgeRate(valid, edge, direction, (i) => {
     const near = edge + i * direction, far = near + direction;
@@ -82,9 +100,10 @@ function bridgeRotation(quaternions, valid, { start, end }, rate, limit) {
   });
   const w0 = spin(a, -1), w1 = spin(b, 1), phi = turn(a, b);
   if (!w0 || !w1) return { reason: FILL_REASON.NO_SLOPE };
-  if (norm(phi) > 0.9 * Math.PI) return { reason: FILL_REASON.HALF_TURN };
+  if (norm(phi) >= Math.PI - 1e-3) return { reason: FILL_REASON.HALF_TURN };
   if (Math.max(norm(w0), norm(w1), norm(phi) / span) * rate > limit) return { reason: FILL_REASON.TOO_FAST };
   const m0 = w0.map((v) => v * span), m1 = rotationVectorRate(phi, w1.map((v) => v * span));
+  if (tooFast(phi, m0, m1, limit * span / rate)) return { reason: FILL_REASON.TOO_FAST };
   return { reason: FILL_REASON.NONE, at: (u) => quatMultiply(q(a), quatExp(limitedHermite([0, 0, 0], phi, m0, m1, u))) };
 }
 
@@ -128,7 +147,7 @@ export function fillTrack(track, rate) {
 
 /** Copy of a fitted club pose with short gaps interpolated; the hosel is rebuilt from the rigid shape. */
 export function fillClubPose(pose, calibration, rate) {
-  const quaternions = Float32Array.from(pose.quaternions), grip = Float32Array.from(pose.grip), hosel = Float32Array.from(pose.hosel);
+  const quaternions = Float64Array.from(pose.quaternions), grip = Float32Array.from(pose.grip), hosel = Float32Array.from(pose.hosel);
   const quality = { ...qualityOf(pose.valid), inliers: pose.inliers };
   for (let f = 0; f < pose.frames; f++) if (pose.valid[f]) quality.confidence[f] = pose.inliers[f] / calibration.labels.length;
   const shaft = calibration.local[calibration.hosel].map((v, k) => v - calibration.local[calibration.grip][k]);

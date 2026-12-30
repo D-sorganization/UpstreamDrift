@@ -16,14 +16,32 @@ export const quatMultiply = ([a, b, c, d], [w, x, y, z]) => [
 ];
 export const quatConjugate = ([w, x, y, z]) => [w, -x, -y, -z];
 
+export function assertFiniteNumber(value) {
+  if (typeof value !== 'number') throw new TypeError('Expected a number');
+  if (!Number.isFinite(value)) throw new RangeError('Expected a finite number');
+}
+export function assertVec(v, size = 3) {
+  if (!(Array.isArray(v) || ArrayBuffer.isView(v)) || v.length !== size) throw new TypeError(`Expected ${size} components`);
+  for (const value of v) assertFiniteNumber(value);
+}
+export function unitQuat(q) {
+  assertVec(q, 4);
+  const length = Math.hypot(...q);
+  if (length <= 1e-6 || !Number.isFinite(length)) throw new RangeError('Invalid quaternion norm');
+  return Array.from(q, (v) => v / length);
+}
+
 /** Rotation vector (radians) of the shorter turn that `q` describes. */
 export function quatLog(q) {
-  const sign = q[0] < 0 ? -1 : 1, sine = Math.hypot(q[1], q[2], q[3]), angle = 2 * Math.atan2(sine, sign * q[0]);
+  q = unitQuat(q);
+  const sign = q.find((v) => v !== 0) < 0 ? -1 : 1, sine = Math.hypot(q[1], q[2], q[3]), angle = 2 * Math.atan2(sine, sign * q[0]);
   const scale = sine < 1e-9 ? 2 : angle / sine;
-  return [1, 2, 3].map((k) => sign * scale * q[k]);
+  return [1, 2, 3].map((k) => sign * scale * q[k] || 0);
 }
 export function quatExp(v) {
+  assertVec(v);
   const angle = Math.hypot(...v), scale = angle < 1e-9 ? 0.5 : Math.sin(angle / 2) / angle;
+  assertFiniteNumber(angle);
   return [Math.cos(angle / 2), scale * v[0], scale * v[1], scale * v[2]];
 }
 

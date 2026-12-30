@@ -47,12 +47,12 @@ break and wraps to the first.
 lines and amber joints, and hover text calls them interpolated.
 
 - **Method:** a cubic Hermite curve through the frames beside the gap. End slopes are
-  second-order one-sided differences, shortened to three chords at most so the curve
+  second-order one-sided differences, limited per axis to 0–3 times its displacement so the curve
   cannot overshoot. A club pose uses the same cubic on the rotation vector from the
   frame before the gap, then rebuilds the hosel from the rigid shape.
 - **Refused:** no recorded sample rate; fewer than two measured frames beside the gap;
   more than 75 m/s for the club, 20 m/s for the body or 80 rad/s of club rotation; a
-  loss of more than 15% from above 20 m/s, treated as impact; or a mean speed across
+  loss of at least 15% starting at or above 20 m/s, treated as impact; or a mean speed across
   the gap that does not fit the speeds beside it. Hover text gives the reason.
 - **Confidence:** 1 for a measured point, or the share of agreeing markers for a club
   pose. It falls with distance from a measurement. It is a display weight, not a

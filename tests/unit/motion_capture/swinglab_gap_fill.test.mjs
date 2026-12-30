@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { quatLog, quatExp } from '../../../src/motion_capture/swinglab_viewer/quaternion.mjs';
 import * as fill from '../../../src/motion_capture/swinglab_viewer/gap_fill.mjs';
 import { calibrateClub, fitClub } from '../../../src/motion_capture/swinglab_viewer/rigid_fit.mjs';
 import { FRAME_STATUS as S, buildTrack, describeFrame } from '../../../src/motion_capture/swinglab_viewer/traces.mjs';
@@ -21,7 +22,8 @@ function track(path, missing, { frames = 60, item = 'Club' } = {}) {
 const arc = (speed, radius = 1.5) => (t) => [radius * Math.cos((speed / radius) * t), radius * Math.sin((speed / radius) * t), 1];
 
 test('a five-frame gap on a fast arc is filled close to the true path and tagged', () => {
-  const path = arc(35), gap = span(30, 34), out = fill.fillTrack(track(path, gap), RATE);
+  // Keep the accuracy fixture on a monotone quadrant, away from the x reversal.
+  const path = (t) => arc(35)(t - 7 / RATE), gap = span(30, 34), out = fill.fillTrack(track(path, gap), RATE);
   for (const f of gap) {
     assert.ok(distance(at(out.positions, f), path(f / RATE)) < 0.006, `frame ${f}`);
     assert.equal(out.status[f], S.INTERPOLATED);
@@ -73,7 +75,11 @@ test('a gap over impact is never smoothed over', () => {
 });
 
 test('no clock, or a lone neighbour, means no fill', () => {
-  assert.equal(fill.fillTrack(track(arc(10), span(30, 31)), null).reasons[30], R.NO_CLOCK);
+  const raw = track(arc(10), span(30, 31));
+  for (const rate of [null, true, NaN, Infinity, 0, -1]) assert.equal(fill.fillTrack(raw, rate).reasons[30], R.NO_CLOCK);
+  const positions = Array.from(raw.positions);
+  positions[3 * 29] = true;
+  assert.throws(() => fill.fillTrack({ ...raw, positions }, RATE), TypeError);
   assert.equal(fill.fillTrack(track(arc(10), [28, 30, 31]), RATE).reasons[30], R.NO_SLOPE);
 });
 
@@ -86,8 +92,11 @@ test('filling does not change the input track', () => {
 test('a lost club pose follows the true rotation and keeps its length', () => {
   const ends = { grip: 'GripEnd', hosel: 'Hosel' }, lost = Object.fromEntries(Object.keys(CLUB_MARKERS).map((item) => [item, [...span(20, 24), ...span(40, 46)]]));
   const clean = rotatingClub(), calibration = calibrateClub(clean.tracks, ends);
-  const out = fill.fillClubPose(fitClub(rotatingClub({ missing: lost }).tracks, calibration), calibration, RATE);
+  const pose = fitClub(rotatingClub({ missing: lost }).tracks, calibration);
+  pose.quaternions = pose.quaternions.map((v) => 2 * v);
+  const out = fill.fillClubPose(pose, calibration, RATE);
   for (const f of span(20, 24)) {
+    assert.ok(Math.abs(Math.hypot(...out.quaternions.subarray(4 * f, 4 * f + 4)) - 1) < 1e-12);
     assert.equal(out.quality.status[f], S.INTERPOLATED);
     assert.ok(distance(at(out.hosel, f), clean.truth[f].hosel) < 0.002, `frame ${f}`);
     assert.ok(Math.abs(distance(at(out.hosel, f), at(out.grip, f)) - calibration.length) < 1e-5);
@@ -96,4 +105,29 @@ test('a lost club pose follows the true rotation and keeps its length', () => {
   assert.equal(out.quality.status[10], S.TRACKED);
   assert.deepEqual([out.quality.inliers[10], out.quality.inliers[22], out.quality.confidence[10]], [6, 0, 1]);
   assert.ok(Number.isNaN(out.hosel[3 * 43]));
+  pose.quaternions.set([1, 0, 0, 0], 4 * 19);
+  pose.quaternions.set(quatExp([Math.PI - 0.0005, 0, 0]), 4 * 25);
+  assert.equal(fill.fillClubPose(pose, calibration, RATE).quality.reasons[22], R.HALF_TURN);
+});
+
+test('each component stays monotone and slopes are fresh', () => {
+  const zero = [0, 0, 0], slope = [-2, 2, -0];
+  assert.deepEqual(fill.limitedHermite(zero, [1, 0, 0], slope, zero, 0.5), [0.5, 0, 0]);
+  assert.notEqual(fill.limitSlope(zero, zero), zero);
+  assert.deepEqual(fill.limitSlope(slope, zero), zero);
+  assert.throws(() => fill.limitSlope([1, Infinity, 0], zero), RangeError);
+  for (const u of [false, -1, 1.1]) assert.throws(() => fill.limitedHermite(zero, zero, zero, zero, u), u === false ? TypeError : RangeError);
+});
+
+test('rotation vectors respect quaternion scale and antipodes', () => {
+  assert.deepEqual(quatLog([2, 1e-10, 0, 0]), [1e-10, 0, 0]);
+  assert.deepEqual(quatLog([-0, -1, 0, 0]), quatLog([0, 1, 0, 0]));
+  for (const w of [0, 1e-6, NaN, true]) assert.throws(() => quatLog([w, 0, 0, 0]), w === true ? TypeError : RangeError);
+  assert.throws(() => quatExp([0, NaN, 0]), RangeError);
+});
+
+test('interior speed peaks and threshold impact are refused', () => {
+  const path = (t) => [50 * t + (t * RATE > 30 ? 40 / RATE : 0), 0, 0];
+  assert.equal(fill.fillTrack(track(path, [30]), RATE).reasons[30], R.TOO_FAST);
+  assert.equal(fill.judgeSpeeds([20, 0, 0], [19, 0, 0], [17, 0, 0], 75), R.IMPACT);
 });
