@@ -11,6 +11,22 @@ export function quatRotate(q, v) {
   return [a + w * tx + y * tz - z * ty, b + w * ty + z * tx - x * tz, c + w * tz + x * ty - y * tx];
 }
 
+export const quatMultiply = ([a, b, c, d], [w, x, y, z]) => [
+  a * w - b * x - c * y - d * z, a * x + b * w + c * z - d * y, a * y - b * z + c * w + d * x, a * z + b * y - c * x + d * w,
+];
+export const quatConjugate = ([w, x, y, z]) => [w, -x, -y, -z];
+
+/** Rotation vector (radians) of the shorter turn that `q` describes. */
+export function quatLog(q) {
+  const sign = q[0] < 0 ? -1 : 1, sine = Math.hypot(q[1], q[2], q[3]), angle = 2 * Math.atan2(sine, sign * q[0]);
+  const scale = sine < 1e-9 ? 2 : angle / sine;
+  return [1, 2, 3].map((k) => sign * scale * q[k]);
+}
+export function quatExp(v) {
+  const angle = Math.hypot(...v), scale = angle < 1e-9 ? 0.5 : Math.sin(angle / 2) / angle;
+  return [Math.cos(angle / 2), scale * v[0], scale * v[1], scale * v[2]];
+}
+
 /** Unit eigenvector of the largest eigenvalue of a non-zero symmetric 4x4 matrix (cyclic Jacobi). */
 export function dominantEigenvector(symmetric) {
   if (!Array.isArray(symmetric) || symmetric.length !== 4 || !symmetric.every((row) => isFiniteTuple(row, 4))) {
