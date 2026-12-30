@@ -75,12 +75,21 @@ def test_matrix(tmp_path: Path, source: str, target: str) -> None:
         with pytest.raises(ConversionBlocked) as caught:
             convert(src, dst, dry_run=True)
         assert str(error) in str(caught.value)
+        with pytest.raises(ConversionBlocked):
+            convert(src, dst, allow_lossy=True)
+        assert not dst.parent.exists()
     else:
         assert convert(src, dst, dry_run=True) == expected
         if expected.remedies:
             with pytest.raises(ConversionBlocked, match="--allow-lossy"):
                 convert(src, dst)
-    assert not dst.parent.exists()
+        assert not dst.parent.exists()
+        if target == "c3d":
+            require_ezc3d()
+        actual = convert(src, dst, allow_lossy=True)
+        assert actual.fidelity == expected.fidelity
+        assert actual.dropped_fields == expected.dropped_fields
+        assert dst.is_file() and Path(f"{dst}.receipt.json").is_file()
 
 
 def test_tagged_roundtrip_and_consent(tmp_path: Path) -> None:
