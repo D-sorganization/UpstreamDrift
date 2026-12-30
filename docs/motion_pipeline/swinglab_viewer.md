@@ -17,6 +17,19 @@ and CSV export. Both read files with the same parser.
 - Drag to orbit and scroll to zoom. The vertical axis is assumed to be +Z.
 - Hover a trace or the status rail to see the frame, time, position or gap.
 
+## Studio Figure
+
+Select **L/R tint** to distinguish the left limbs (steel blue) from the right
+limbs (clay). The neutral view uses a gray torso and charcoal limbs. The key
+light and its shadow region cover the full measured swing, including the club.
+
+The figure connects recorded centers. Limb widths, shoe shapes and the cap
+direction are visual guides. They do not measure anatomy or gaze. Head height
+is the largest simultaneous vertical head-to-foot separation divided by 7.5,
+clamped to 18–27 cm. Without a positive separation the viewer uses 22 cm.
+Missing endpoints hide the connecting limb. The rail remains the reference
+for measurement quality.
+
 ## Gaps Are Never Drawn as Measured
 
 A trace ends at a missing frame and a new one starts at the next measured frame. A

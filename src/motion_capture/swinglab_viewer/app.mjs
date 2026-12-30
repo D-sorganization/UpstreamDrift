@@ -2,6 +2,7 @@
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
 import { createTraceView } from './trace_view.mjs';
+import { createStudio } from './studio.mjs';
 
 const $ = (id) => document.getElementById(id);
 const TRACE_COLORS = Object.freeze({ Club: 0xffb454, LHand: 0x5fd08a, RHand: 0x58b7f0 });
@@ -11,6 +12,8 @@ const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.0
 const orbit = { yaw: 0.5, pitch: 0.15, distance: 4, target: new THREE.Vector3() };
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
 let swing = null, timer = 0, generation = 0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 camera.up.set(0, 0, 1);
 scene.background = new THREE.Color(0x0f1a21);
 
@@ -56,6 +59,7 @@ function show(frame) {
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
   swing.skeleton.show(frame);
+  swing.studio.show(frame);
   for (const view of swing.traces) view.show(trailStart(), frame);
   render();
 }
@@ -91,8 +95,7 @@ function measuredBox(tracks) {
   for (const track of tracks) for (let f = 0; f < track.frames; f++) if (track.valid[f]) box.expandByPoint(point.fromArray(track.positions, 3 * f));
   return box;
 }
-function frameCamera(tracks) {
-  const box = measuredBox(tracks);
+function frameCamera(box) {
   if (box.isEmpty()) return;
   box.getCenter(orbit.target);
   orbit.distance = Math.max(1, box.getSize(point).length() * 1.1);
@@ -104,17 +107,23 @@ function load(parsed, source) {
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
   stop();
   for (const child of [...scene.children]) scene.remove(child);
+  swing?.studio.dispose();
+  swing?.grid.geometry.dispose();
+  swing?.grid.material.dispose();
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.filter(({ item }) => item in TRACE_COLORS).map((track) => createTraceView(THREE, track, TRACE_COLORS[track.item]));
-  swing = { tracks, traces, skeleton: createSkeleton(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
-  scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
-  frameCamera(tracks);
-  const grid = new THREE.GridHelper(4, 16, 0x36505d, 0x22343e);
+  const bounds = measuredBox(tracks);
+  frameCamera(bounds);
   // The floor sits under the body; a swung club may pass below its lowest sensor.
-  const floor = measuredBox(tracks.filter(({ item }) => item !== 'Club')).min.z;
-  grid.rotation.x = Math.PI / 2; grid.position.copy(orbit.target).setZ(Number.isFinite(floor) ? floor : 0);
-  scene.add(grid);
+  const lowest = measuredBox(tracks.filter(({ item }) => item !== 'Club')).min.z;
+  const floor = Number.isFinite(lowest) ? lowest : 0;
+  const grid = new THREE.GridHelper(4, 16, 0x36505d, 0x22343e);
+  grid.rotation.x = Math.PI / 2; grid.position.copy(orbit.target).setZ(floor);
+  const studio = createStudio(THREE, tracks, bounds, floor);
+  studio.tint($('sides').checked);
+  swing = { tracks, traces, studio, grid, skeleton: createSkeleton(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
+  scene.add(grid, studio.object, ...swing.skeleton.objects, ...traces.map((view) => view.object));
   $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
   $('frame').max = swing.last; $('error').textContent = '';
   $('summary').textContent = `${source} · ${swing.last + 1} frames · ${computeIntegrity(parsed).malformedRows} incomplete rows`;
@@ -181,6 +190,7 @@ $('play').onclick = () => {
   };
   $('play').textContent = 'Pause'; timer = requestAnimationFrame(tick);
 };
+$('sides').onchange = () => { swing.studio.tint($('sides').checked); render(); };
 $('open').onclick = () => $('file').click();
 $('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; };
 document.ondragover = (e) => e.preventDefault();

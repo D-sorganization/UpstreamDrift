@@ -7,6 +7,7 @@
 <title>SwingLab Viewer · UpstreamDrift</title>
 <style>
 *{box-sizing:border-box}html,body{height:100%}body{margin:0;display:flex;flex-direction:column;background:#0f1a21;color:#e6eef0;font:14px/1.4 system-ui,sans-serif}
+#sides{accent-color:#7fd6c2}header label{display:flex;align-items:center;min-height:44px;cursor:pointer}
 header,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{padding:8px 14px;background:#14232c}h1{margin:0 auto 0 0;font-size:16px}
 button,select{min-height:36px;padding:6px 12px;border:1px solid #38505d;border-radius:8px;background:#1d303b;color:inherit;font:inherit;cursor:pointer}
 button:hover:enabled{background:#2a4452}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid #7fd6c2;outline-offset:2px}
@@ -16,10 +17,11 @@ button:hover:enabled{background:#2a4452}button:disabled{opacity:.45;cursor:defau
 #frame{display:block;width:100%;margin:0;height:24px;accent-color:#7fd6c2}#rail{display:block;width:calc(100% - 16px);height:14px;margin:0 8px;border-radius:3px;cursor:pointer}
 output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
+@media(max-width:640px){header{gap:2px 8px;padding:4px 14px}header h1{order:-2}header label{order:-1}#summary{width:100%}header button{min-height:44px;padding:6px 9px}}
 </style>
 </head>
 <body>
-<header><h1>SwingLab Viewer</h1><small id="summary"></small><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
+<header><h1>SwingLab Viewer</h1><small id="summary"></small><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
 <p id="error" role="alert"></p>
 <div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas><div id="hover" hidden></div></div>
 <footer>
