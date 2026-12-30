@@ -10,6 +10,8 @@ import pytest
 
 from src.shared.python.qc import preset10_qc_gate as q
 
+pytestmark = pytest.mark.unit
+
 BOX = q.BBox(40, 40, 200, 100)
 KEY = ("blue", "solid", "vermilion", "dashed", "circled_L", "diamond_R")
 STYLE = q.EncodingStyle(*KEY, "arc", "lever", 3, 18, 4.5)
