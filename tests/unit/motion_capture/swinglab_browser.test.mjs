@@ -109,3 +109,35 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     assert.deepEqual(problems, []);
   } finally { await browser.close(); }
 });
+
+test('validation follows selection and resets target confirmation on each import', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    for (const width of [1280, 390]) {
+      const page = await browser.newPage({ offline: true, viewport: { width, height: 844 } });
+      await page.goto(pathToFileURL(html).href);
+      assert.equal(await page.locator('#inspector').count(), 1);
+      await page.locator('#inspector summary').click();
+      assert.match(await page.innerText('#quality'), /240 Hz.*cms.*20\/2880/);
+      assert.match(await page.innerText('#signed'), /Unavailable/);
+      await page.locator('#frame').press('ArrowRight');
+      await page.locator('#confirmAxes').click();
+      assert.match(await page.innerText('#signed'), /Path .*°.*Sway .*mm/);
+      await page.selectOption('#targetAxis', '-Z');
+      assert.equal(await page.isDisabled('#confirmAxes'), true);
+      assert.match(await page.innerText('#signed'), /Unavailable/);
+      await page.selectOption('#targetAxis', '+X');
+      await page.click('#confirmAxes');
+      const raw = '[Units]\nm\n[Data]\nClub|X\tClub|Y\tClub|Z\tClub|Xx\tClub|Xy\tClub|Xz\tClub|Yx\tClub|Yy\tClub|Yz\n0\t0\t0\t1.2\t0\t0\t0\t1\t0';
+      await page.setInputFiles('#file', { name: 'test.rw3', mimeType: 'text/plain', buffer: Buffer.from(raw) });
+      await page.locator('#frame[max="0"]').waitFor({ timeout: 3000 });
+      assert.match(await page.innerText('#signed'), /Unavailable/);
+      assert.match(await page.innerText('#triad'), /120\.00.*100\.00.*90\.00°.*outside/i);
+      assert.match(await page.innerText('#quality'), /Rate unavailable/i);
+      assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
+      await page.click('#demo');
+      assert.match(await page.innerText('#signed'), /Unavailable/);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
