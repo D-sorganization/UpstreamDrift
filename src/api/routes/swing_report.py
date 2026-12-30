@@ -23,6 +23,7 @@ runtime without them answers 503.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Coroutine
 import io
 import logging
 from pathlib import Path
@@ -32,10 +33,13 @@ from types import ModuleType
 from typing import Any
 import zipfile
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
+from fastapi.routing import APIRoute
 
 from src.api.models.swing_report import (
+    MAX_HTTP_BODY_BYTES,
+    MAX_JSON_DEPTH,
     SwingCaptureReport,
     SwingCaptureReportRequest,
     SwingComparisonReport,
@@ -47,10 +51,63 @@ from src.api.models.swing_report import (
     SwingReportViewRequest,
     SwingReportViewResponse,
 )
+from src.shared.python.reporting.curve_limits import json_depth_exceeded
 
 logger = logging.getLogger(__name__)
 
+_CONTENT_LENGTH_RE = re.compile(r"\A[0-9]+\Z", re.ASCII)
+
+
+def _json_depth_exceeded(body: bytes) -> bool:
+    """True when JSON brackets nest past ``MAX_JSON_DEPTH`` (strings skipped)."""
+    return json_depth_exceeded(body, MAX_JSON_DEPTH)
+
+
+async def _enforce_body_cap(request: Request) -> None:
+    """413 past ``MAX_HTTP_BODY_BYTES``; 400 on a malformed Content-Length.
+
+    Reads ``request.stream()`` in bounded chunks so chunked transfer cannot
+    bypass the cap, then caches the body for FastAPI's own parsing.
+    """
+    raw_lengths = request.headers.getlist("content-length")
+    if len(raw_lengths) > 1:
+        raise HTTPException(status_code=400, detail="invalid Content-Length")
+    if len(raw_lengths) == 1:
+        raw_length = raw_lengths[0]
+        if not _CONTENT_LENGTH_RE.fullmatch(raw_length):
+            raise HTTPException(status_code=400, detail="invalid Content-Length")
+        declared = int(raw_length)
+        if declared > MAX_HTTP_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="request body too large")
+    parts: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_HTTP_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="request body too large")
+        parts.append(chunk)
+    body = b"".join(parts)
+    request._body = body  # Starlette cache consumed by the route handler
+    if _json_depth_exceeded(body):
+        raise HTTPException(status_code=422, detail="request body is nested too deeply")
+
+
+class _CappedRoute(APIRoute):
+    """Route whose body cap runs before FastAPI parses the payload (#17870)."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """Return FastAPI's handler wrapped so the body cap is enforced first."""
+        original = super().get_route_handler()
+
+        async def capped(request: Request) -> Any:
+            await _enforce_body_cap(request)
+            return await original(request)
+
+        return capped
+
+
 router = APIRouter()
+_capture_router = APIRouter(route_class=_CappedRoute)
 
 _UNSAFE_FILENAME = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -165,12 +222,20 @@ def export_swing_report(request: SwingReportExportRequest) -> Response:
     )
 
 
-@router.post("/swing-report/capture", response_model=SwingCaptureReport)
+def _require_model(request: Any, model: type, what: str) -> Any:
+    """Fail closed on bool/wrong-type direct calls (#17870), never coerce."""
+    if isinstance(request, bool) or not isinstance(request, model):
+        raise TypeError(f"{what} must be a {model.__name__}")
+    return request
+
+
+@_capture_router.post("/swing-report/capture", response_model=SwingCaptureReport)
 def read_capture_report(request: SwingCaptureReportRequest) -> dict[str, Any]:
     """Validate one swing report or capture manifest and return the full report.
 
     An averaged reference is not a swing, so it answers 422 here.
     """
+    _require_model(request, SwingCaptureReportRequest, "capture request")
     reports, _ = _capture_modules()
     try:
         reading = reports.read_report(request.input)
@@ -185,9 +250,10 @@ def read_capture_report(request: SwingCaptureReportRequest) -> dict[str, Any]:
     return document
 
 
-@router.post("/swing-report/compare", response_model=SwingComparisonReport)
+@_capture_router.post("/swing-report/compare", response_model=SwingComparisonReport)
 def compare_capture_reports(request: SwingComparisonRequest) -> dict[str, Any]:
     """Compare two reports; every difference is comparison minus baseline."""
+    _require_model(request, SwingComparisonRequest, "comparison request")
     _, comparisons = _capture_modules()
     try:
         result: dict[str, Any] = comparisons.compare_reports(
@@ -206,3 +272,6 @@ def read_portfolio(request: SwingPortfolioRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return page
+
+
+router.include_router(_capture_router)
