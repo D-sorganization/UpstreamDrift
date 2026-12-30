@@ -45,10 +45,12 @@ SUBSTEPS = 8
 
 
 def rms(x: Any) -> float:
+    """Return root mean square over all entries."""
     return float(np.sqrt(np.mean(np.square(x))))
 
 
 def grf(predicted: Any, measured: Any, weight: float) -> float | str:
+    """Normalize aligned world-force vector RMS by body weight when measured."""
     if measured is None:
         return "unverified"
     if measured.shape != predicted.shape or not np.isfinite(measured).all():
@@ -57,6 +59,7 @@ def grf(predicted: Any, measured: Any, weight: float) -> float | str:
 
 
 def check_commands(commands: Any) -> None:
+    """Reject nonfinite or rooted efforts before simulator masking."""
     if (
         commands.ndim != 2
         or commands.shape[1] < 7
@@ -67,6 +70,7 @@ def check_commands(commands: Any) -> None:
 
 
 def plant(bundle: InputBundle) -> FullBodySimulator:
+    """Construct an isolated native plant with only physical foot contact."""
     from src.engines.physics_engines.mujoco.python.full_body_model import (
         NativeMujocoFullBodyModel,
     )
@@ -97,6 +101,7 @@ def plant(bundle: InputBundle) -> FullBodySimulator:
 
 
 def schedules(b: InputBundle, n: int) -> tuple[Any, Any, dict[str, float]]:
+    """Freeze both command tables and measure offline feedback contributions."""
     sim = plant(b)
     if b.target_q is None:
         raise ValueError("Missing target")
@@ -138,6 +143,7 @@ def schedules(b: InputBundle, n: int) -> tuple[Any, Any, dict[str, float]]:
 
 
 def contact(samples: Any, margins: list[float]) -> Any:
+    """Return total world force and record each loaded foot's signed margin."""
     for suffix in ("_l", "_r"):
         foot = [s for name, s in samples.items() if name.endswith(suffix)]
         loads = np.array([s.normal_force_n[2] for s in foot])
@@ -153,6 +159,7 @@ def contact(samples: Any, margins: list[float]) -> Any:
 
 
 def sample(sim: Any, q: Any, v: Any, tau: Any, margins: list[float]) -> tuple[Any, ...]:
+    """Reconstruct root balance, weld error and frame observables at one state."""
     a = sim.adapter
     pos, vel = sim._map(q), sim._map(v)
     acc, lam = a.solve_with_multipliers(pos, vel, sim._map(tau))
@@ -174,6 +181,7 @@ def sample(sim: Any, q: Any, v: Any, tau: Any, margins: list[float]) -> tuple[An
 def shoot(
     b: InputBundle, commands: Any, env: Any, height: float, measured: Any
 ) -> dict[str, Any]:
+    """Integrate one fixed schedule and label any incomplete prefix as divergent."""
     if b.target_q is None:
         raise ValueError("Missing target")
     check_commands(commands)
@@ -258,6 +266,7 @@ def shoot(
 
 
 def run(path: Path, impact: int, measured: Any) -> dict[str, Any]:
+    """Compare both schedules under one calibrated envelope and impact budget."""
     b = InputBundle.load(path)
     if (
         not 7 <= impact <= b.steps
@@ -295,6 +304,7 @@ def run(path: Path, impact: int, measured: Any) -> dict[str, Any]:
 
 
 def main() -> None:
+    """Require identical reports including sampled state hashes across workers."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("impact", type=int)
