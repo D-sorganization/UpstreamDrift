@@ -6,7 +6,10 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from src.shared.python.motion_datasets.matched_manifest import MatchedSwingManifest
+from src.shared.python.motion_datasets.matched_manifest import (
+    MatchedSwingManifest,
+    ToolVersion,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -142,3 +145,43 @@ def test_rejects_cross_artifact_sha256_collision(
     mutate(record)  # type: ignore[operator]
     with pytest.raises(ValidationError):
         MatchedSwingManifest.model_validate_json(json.dumps(record))
+
+
+@pytest.mark.parametrize(
+    "version", ["3.12.0.1", "2026.1.0.4", "10.0.19045.1", "3.12.0.1+dev"]
+)
+def test_four_part_version(version: str) -> None:
+    assert ToolVersion(name="python", version=version).version == version
+
+
+def test_ipv4_check_is_scoped_to_valid_octets_and_non_version_fields() -> None:
+    with pytest.raises(ValidationError):
+        ToolVersion(name="host 3.12.0.1", version="1")
+    for label in ("999.999.999.999", "dataset/subset", "time 12:30:00"):
+        assert ToolVersion(name=label, version="1").name == label
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        r"trial C:\Users\bob\a.c3d",
+        "trial=C:/Users/bob/a.c3d",
+        r"export \\server\share\a",
+        "run /Users/alice/x.c3d",
+        "capture=/home/dev/sample",
+        "export smb://nas/share",
+        "source ssh://example.test",
+        "from file:///tmp/data",
+        "host ::1",
+        "link fe80::1%eth0",
+        "server [2001:db8::1]:443",
+        "host 2001:db8:0:0:0:0:0:1",
+        "user@example.org",
+        "broken\ntext",
+    ],
+)
+def test_host_data_rejected_in_both_tool_fields(value: str) -> None:
+    with pytest.raises(ValidationError):
+        ToolVersion(name=value, version="1")
+    with pytest.raises(ValidationError):
+        ToolVersion(name="python", version=value)

@@ -6,6 +6,7 @@ belong to the store and the producers of the referenced receipts.
 """
 
 import re
+from ipaddress import IPv6Address
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -21,21 +22,36 @@ from .canonical import SCHEMA_VERSION
 
 EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 _EMAIL_RE = re.compile(r"[^\s@/:\\]+@[^\s@/:\\]+\.[^\s@/:\\]+")
-_IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_OCTET = r"(?:25[0-5]|2[0-4][0-9]|[01]?[0-9]?[0-9])"
+_IPV4_RE = re.compile(rf"\b(?:{_OCTET}\.){{3}}{_OCTET}\b")
+# Preserve relative dataset identifiers such as MultiSenseGolf/session.
+_HOST_PATH_RE = re.compile(r"\\|://|//|\b[A-Za-z]:/|(?<!\w)/")
+_IPV6_TOKEN_RE = re.compile(r"[0-9a-fA-F:.]+")
+
+
+def _contains_ipv6(value: str) -> bool:
+    """Parse address candidates without treating timestamps as addresses."""
+    for match in _IPV6_TOKEN_RE.finditer(value):
+        token = match.group().strip(".")
+        if token.count(":") < 2:
+            continue
+        try:
+            IPv6Address(token)
+        except ValueError:
+            continue
+        return True
+    return False
 
 
 def _reject_unsafe_text(value: str) -> str:
     """Reject control chars, host paths, emails, and IP literals in Text fields."""
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
         raise ValueError("text must not contain control characters")
-    stripped = value.strip()
     if (
-        stripped.startswith(("/", "\\"))
-        or _DRIVE_RE.match(stripped)
-        or stripped.casefold().startswith("file://")
+        _HOST_PATH_RE.search(value)
         or _EMAIL_RE.search(value)
         or _IPV4_RE.search(value)
+        or _contains_ipv6(value)
     ):
         raise ValueError("text must not contain host paths, emails, or IP literals")
     return value
@@ -59,6 +75,11 @@ Text = Annotated[
     str,
     StringConstraints(min_length=1, pattern=r"\S"),
     AfterValidator(_reject_unsafe_text),
+]
+# Release tokens may be indistinguishable from IPv4. Restrict the exemption
+# to version syntax, which excludes path separators, email, IPv6 and controls.
+VersionText = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9.!+_-]*$")
 ]
 _MULTISENSE_GOLF_NAMES = frozenset({"multisensegolf", "multisensegolfraw"})
 
@@ -99,7 +120,7 @@ class Trajectory(_Record):
 
 class ToolVersion(_Record):
     name: Text
-    version: Text
+    version: VersionText
 
 
 class QualityReceipt(_Record):
