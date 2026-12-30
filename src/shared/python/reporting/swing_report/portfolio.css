@@ -185,3 +185,122 @@
 .sp .sp-muted td {
   color: var(--sp-ink-2);
 }
+
+/* Shared swing time and measured traces */
+.sp .sp-time,
+.sp .sp-legend,
+.sp figcaption,
+.sp .sp-axis {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+.sp .sp-time {
+  background: var(--sp-page);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.sp .sp-time[hidden] {
+  display: none;
+}
+.sp .sp-time output {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.sp .sp-time input {
+  accent-color: var(--sp-accent);
+  cursor: pointer;
+  height: 24px;
+  width: 100%;
+}
+.sp .sp-time button:disabled {
+  cursor: default;
+}
+.sp .sp-lab {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr));
+  gap: 18px;
+}
+.sp .sp-chart {
+  border: 1px solid var(--sp-border);
+  border-radius: 8px;
+  display: grid;
+  gap: 12px;
+  padding: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sp figcaption {
+  font-weight: 600;
+}
+.sp .sp-graph {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+}
+.sp .sp-axis {
+  color: var(--sp-ink-2);
+  font-size: 12px;
+}
+.sp .sp-axis:first-child {
+  flex-direction: column;
+  align-items: flex-end;
+}
+.sp .sp-axis:last-child {
+  grid-column: 2;
+}
+.sp .sp-plot {
+  position: relative;
+  cursor: crosshair;
+  height: clamp(145px, 18vw, 210px);
+}
+.sp .sp-plot svg {
+  height: 100%;
+  width: 100%;
+}
+.sp .sp-plot :is(path, line) {
+  fill: none;
+  stroke: currentColor;
+  vector-effect: non-scaling-stroke;
+}
+.sp .sp-plot path {
+  stroke-width: 2.5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sp .sp-guide { color: var(--sp-grid); }
+.sp .sp-impact { stroke-dasharray: 3 5; color: var(--sp-ink-2); }
+.sp .sp-line-0 { --trace: var(--sp-accent); }
+.sp .sp-line-1 { --trace: light-dark(#a84218, #fea281); }
+.sp .sp-line-2 { --trace: light-dark(#137262, #69d7ba); }
+.sp .sp-line-3 { --trace: light-dark(#7c49a4, #ce9ffa); }
+.sp .sp-plot path { color: var(--trace); }
+.sp .sp-dot {
+  position: absolute;
+  background: var(--trace);
+  border: 1px solid var(--sp-surface);
+  border-radius: 50%;
+  height: 10px;
+  width: 10px;
+  transform: translate(-50%, -50%);
+}
+.sp .sp-legend {
+  justify-content: flex-start;
+  gap: 10px 20px;
+}
+.sp .sp-legend input {
+  accent-color: var(--trace);
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.sp .sp-legend label {
+  cursor: pointer;
+  border-left: 4px solid var(--trace);
+  padding-left: 8px;
+  font-size: 13px;
+}
+.sp .sp-legend b {
+  display: block;
+  font-size: 15px;
+}

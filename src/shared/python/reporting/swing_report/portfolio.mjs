@@ -18,6 +18,7 @@ import {
   range,
   row,
   table,
+  timeline,
   unitText,
   words,
 } from './portfolio_parts.mjs';
@@ -73,11 +74,13 @@ const ORDER = {
   unresolved: ['?', 'Unresolved', 'Some peaks are closer in time than the timing resolution.'],
 };
 
+const sequencePrefix = (id) => id === 'axial_roll' ? 'axial_roll_' : `sequence_${id}_`;
+
 /** Name a metric or curve key for a reader. */
 function nameOf(key) {
   if (key in SHAFT) return SHAFT[key];
   for (const [id, convention] of Object.entries(CONVENTIONS)) {
-    const prefix = id === 'axial_roll' ? 'axial_roll_' : `sequence_${id}_`;
+    const prefix = sequencePrefix(id);
     if (!key.startsWith(prefix)) continue;
     const rest = key.slice(prefix.length);
     const segment = Object.keys(SEGMENTS).find((name) => rest === name || rest.startsWith(`${name}_`));
@@ -189,19 +192,29 @@ function kpiStrip(report) {
 
 // ---------------------------------------------------------------- Swing page
 
-function sequenceTab({ report }) {
+function sequencePlot(time, id) {
+  if (!time) return null;
+  const roll = id === 'axial_roll';
+  const { letter, title } = CONVENTIONS[id];
+  const parts = roll ? ['lead_upper_arm', 'lead_forearm', 'club'] : ['pelvis', 'thorax', 'lead_upper_arm', 'club'];
+  return time.plot(`(${letter}) ${title}`, 'deg/s', parts.map((part) => [sequencePrefix(id) + part, SEGMENTS[part]]));
+}
+
+function sequenceTab({ report, time }) {
   const body = el('div', { class: 'sp-stack' });
-  const show = (id) =>
+  const show = (id) => {
+    time?.clear();
     body.replaceChildren(
+      ...(time ? [sequencePlot(time, id)] : []),
       note(CONVENTIONS[id].caveat),
       metricTable(
         CONVENTIONS[id].title,
-        pick(metricsOf(report), starts(id === 'axial_roll' ? 'axial_roll_' : `sequence_${id}_`)),
+        pick(metricsOf(report), starts(sequencePrefix(id))),
       ),
     );
+  };
   show('fsp_normal');
   return [
-    orderList(report.sequence_order),
     choice(
       'Angular Velocity Convention',
       Object.entries(CONVENTIONS).map(([id, { letter, title }]) => [id, `(${letter}) ${title}`]),
@@ -209,15 +222,27 @@ function sequenceTab({ report }) {
       show,
     ),
     body,
+    orderList(report.sequence_order),
   ];
 }
 
-const wristTab = ({ page, report }) => [
-  WRIST.map((name) => note(`${page.wrist_labels[name].coaching} · ISB: ${page.wrist_labels[name].isb}`)),
+const labTab = ({ time }) => el('div', { class: 'sp-lab' },
+  Object.entries(CONVENTIONS).map(([id, c]) =>
+    el('div', { class: 'sp-stack' }, sequencePlot(time, id) ?? el('h3', null, c.title), note(c.caveat)),
+  ),
+);
+
+const wristTab = ({ page, report, time }) => [
+  WRIST.map((name) => {
+    const labels = page.wrist_labels[name];
+    return [note(`${labels.coaching} · ISB: ${labels.isb}`),
+      time?.plot(labels.coaching, 'deg', [[`lead_${name}`, 'Lead'], [`trail_${name}`, 'Trail']])];
+  }),
   metricTable('Wrist and Forearm at Events', pick(metricsOf(report), (key) => /^(lead|trail)_/.test(key))),
 ];
 
-const xFactorTab = ({ report }) => [
+const xFactorTab = ({ report, time }) => [
+  time?.plot('X-Factor', 'deg', Object.entries(X_FACTOR).map(([id, label]) => [`x_factor_${id}`, label])),
   note('Stretch is the peak from Top to P6 minus the value at Top. Compare values within one convention only.'),
   metricTable('X-Factor and Stretch', pick(metricsOf(report), starts('x_factor_'))),
 ];
@@ -229,6 +254,7 @@ const shaftTab = ({ report }) => [
 
 const TABS = {
   'Kinematic Sequence': sequenceTab,
+  'Convention Lab': labTab,
   Wrists: wristTab,
   'X-Factor Stretch': xFactorTab,
   Shaft: shaftTab,
@@ -266,12 +292,16 @@ function tabs(context) {
       button.setAttribute('aria-selected', String(i === index));
       button.tabIndex = i === index ? 0 : -1;
     });
+    context.time?.clear();
     panel.setAttribute('aria-labelledby', buttons[index].id);
     panel.replaceChildren(...flat([TABS[names[index]](context)]));
   }
   list.append(...buttons);
   open(0);
-  return card('Biomechanics', list, panel);
+  const missing = context.report.curves
+    ? 'Curves need strictly increasing elapsed times and a valid impact offset.'
+    : 'No sampled curves in this report.';
+  return card('Biomechanics', list, context.time?.controls ?? note(missing), panel);
 }
 
 // ---------------------------------------------------------------- Page
@@ -312,7 +342,7 @@ function hubView(page, link) {
 const swingView = (page, { id, report }) => [
   el('p', null, orderBadge(report.sequence_order), badge('source', null, `${words(report.manifest.handedness)}-Handed`)),
   card('Key Numbers', kpiStrip(report)),
-  tabs({ page, id, report }),
+  tabs({ page, id, report, time: timeline(report) }),
 ];
 
 /**
