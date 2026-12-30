@@ -122,6 +122,7 @@ class PassGates:
     max_contact_residual_n: float = 25.0
 
     def validate(self) -> None:
+        """Raise LadderValidationError unless every gate is finite and positive."""
         _check_float(self.max_tracking_rms_rad, "max_tracking_rms_rad")
         _check_float(self.max_energy_drift_j, "max_energy_drift_j")
         _check_float(self.max_contact_residual_n, "max_contact_residual_n")
@@ -156,6 +157,7 @@ class LadderConfig:
             validate_config_tree(self.extra_config)
 
     def snapshot(self) -> dict[str, Any]:
+        """Return the config as a receipt-ready dict, omitting extra_config."""
         c3d = str(self.c3d_path) if self.c3d_path is not None else None
         d = {k: v for k, v in asdict(self).items() if k != "extra_config"}
         return {**d, "seed": int(self.seed), "c3d_path": c3d}
@@ -192,6 +194,7 @@ class LadderReceipt:
     rung_history: tuple[RungOutcome, ...]
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the receipt as a dict with failing windows as lists."""
         hist = [
             {**asdict(r), "failing_windows": [list(w) for w in r.failing_windows]}
             for r in self.rung_history
