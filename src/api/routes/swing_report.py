@@ -274,4 +274,19 @@ def read_portfolio(request: SwingPortfolioRequest) -> dict[str, Any]:
     return page
 
 
+@_capture_router.post("/swing-variations/compare")
+def compare_swing_variations(
+    collection: dict[str, Any], bundle_ids: list[str]
+) -> dict[str, Any]:
+    """Align selected v1 bundles from this request on phase and elapsed time."""
+    from src.shared.python.swing_comparison.vary import compare_variations
+
+    try:
+        return compare_variations(collection, bundle_ids)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="Invalid variation selection or data"
+        ) from exc
+
+
 router.include_router(_capture_router)
