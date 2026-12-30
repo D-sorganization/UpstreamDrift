@@ -17,10 +17,11 @@ Differences are the `--compare` input minus the first input. `--out` writes the
 full JSON result and never overwrites a file. Exit codes: `0` success, `1` the
 content breaks its contract, `2` usage or unreadable input.
 
-| Route                        | Body                                 | Result          |
-| ---------------------------- | ------------------------------------ | --------------- |
-| `POST /swing-report/capture` | `input`                              | Swing report    |
-| `POST /swing-report/compare` | `baseline`, `comparison`, `pairing?` | Comparison JSON |
+| Route                          | Body                                 | Result              |
+| ------------------------------ | ------------------------------------ | ------------------- |
+| `POST /swing-report/capture`   | `input`                              | Swing report        |
+| `POST /swing-report/compare`   | `baseline`, `comparison`, `pairing?` | Comparison JSON     |
+| `POST /swing-report/portfolio` | `document`                           | Portfolio page data |
 
 The routes take documents only. They never open a file named in a request.
 
@@ -84,6 +85,49 @@ An averaged reference looks like this:
 }
 ```
 
+## Portfolio
+
+A portfolio holds several reports and says which to compare. The route checks it and
+returns the data for one page: each report, the tilt of its swing plane, every
+comparison, and the wrist labels.
+
+```json
+{
+  "kind": "portfolio",
+  "schema_version": "1.0.0",
+  "title": "Driver Review",
+  "reports": [
+    { "id": "before", "report": {}, "video": null },
+    { "id": "after", "report": {}, "video": null }
+  ],
+  "comparisons": [
+    { "baseline": "before", "comparison": "after", "pairing": null }
+  ]
+}
+```
+
+- `report` is an embedded document of any kind above except a declaration. File names
+  are refused.
+- `video` is null, or `media` (an embedded MP4 or WebM as a `data:` address) and
+  `impact_s`, the time of Impact in the video.
+- A portfolio takes at most 50 reports and 50 comparisons, and each pair once. Its
+  videos together take at most 64 MiB of base64 text, about 48 MB of video. The web
+  API also limits a request to 10 MB.
+
+### Offline Page
+
+```bash
+swing-report before.json --compare after.json --html review.html
+```
+
+`--html` writes one new file that opens without a network: a card for each swing with
+its key numbers, limits and sources, and a card for each comparison. A swing card
+opens the swing's own page, which has an address to bookmark. Its tabs show the peak
+order in each convention, wrists, X-Factor, shaft, and every metric or the reason it is
+missing. The sequence opens on the swing plane, and one click reads it in another
+convention. The page blocks every script but its own, and embedded numbers keep seven
+digits. An existing file is never replaced.
+
 ## 3D Playback
 
 A swing report carries `playback`: world lines in metres with Z up, to a tenth of a
@@ -91,7 +135,8 @@ millimetre. A line runs through the points that define each captured segment, an
 the club ends at the clubhead. For a MuJoCo fit, pass `lines` to
 `capture_from_mujoco` and list the flexible-shaft bodies under `club` to include the
 bending shaft. A missing point is null. The lines are for drawing only, and reports
-saved without them still load.
+saved without them still load. `playback` has its own `elapsed_ms`, counted from the
+start of the capture like the curves, so the lines may be sampled differently.
 
 ## Comparison Rules
 
@@ -115,6 +160,8 @@ saved without them still load.
 
 ## Limitations
 
+- One swing may hold at most 65,536 frames and 128 curves. The command and both
+  routes refuse a larger one; the routes answer 422 (#17870).
 - The bounds cover declared orientation error and frame timing. They are not
   statistical confidence intervals and say nothing about swing-to-swing
   variation; comparing single swings does not show a lasting change.
@@ -129,5 +176,6 @@ saved without them still load.
 python3 -m pytest tests/shared/reporting/swing_report/test_capture_report.py
 python3 -m pytest tests/shared/reporting/swing_report/test_capture_comparison.py
 python3 -m pytest tests/shared/reporting/swing_report/test_capture_cli.py
+python3 -m pytest tests/shared/reporting/swing_report/test_portfolio.py
 python3 -m pytest tests/unit/api/test_routes_swing_capture_report.py
 ```

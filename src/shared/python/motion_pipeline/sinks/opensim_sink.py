@@ -12,8 +12,7 @@ from src.shared.python.motion_pipeline.contracts import (
     SkeletonRig,
 )
 
-from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
-
+from .base import MocapSinkAdapter, SinkWriteResult
 
 _MOTION_CARRIED_FIELDS = frozenset({"skeleton", "trajectory"})
 _JOINT_CARRIED_FIELDS = frozenset({"skeleton", "frames"})
@@ -69,11 +68,8 @@ def _survives_reload(skeleton: SkeletonRig) -> bool:
     return True
 
 
-def _extract_joint_trajectory(
-    sink: MocapSinkAdapter, payload: Any, allow_lossy: bool
-) -> tuple[JointTrajectory, list[str]]:
-    """Extract a ``JointTrajectory`` and list any fields dropped by STO/MOT."""
-    traj, dropped = sink.resolve_channel(payload, allow_lossy)
+def _joint_losses(payload: Any, traj: JointTrajectory, dropped: list[str]) -> None:
+    """Record fields the joint format cannot restore."""
     wrapped = traj is not payload and not dropped
     if wrapped:
         dropped.extend(_lost_model_fields(payload, _MOTION_CARRIED_FIELDS))
@@ -92,7 +88,6 @@ def _extract_joint_trajectory(
         dropped.append("qdot")
     if any(frame.qddot is not None for frame in traj.frames):
         dropped.append("qddot")
-    return traj, dropped
 
 
 def _column_names(traj: JointTrajectory) -> list[str]:
@@ -154,24 +149,13 @@ def _format_sto_mot(title: str, names: list[str], traj: JointTrajectory) -> str:
 class OpenSimSTOMOTSinkAdapter(MocapSinkAdapter):
     """Write a ``JointTrajectory`` or ``MotionTrajectory`` to OpenSim ``.sto``/``.mot``."""
 
-    required_capability = "joint_trajectory"
+    joint_losses = staticmethod(_joint_losses)
     format_name: ClassVar[str] = "opensim_sto_mot"
     file_extensions: ClassVar[tuple[str, ...]] = (".sto", ".mot")
 
-    def write(
-        self,
-        payload: Any,
-        dst: Path,
-        *,
-        allow_lossy: bool = False,
+    def _serialize(
+        self, traj: JointTrajectory, dst: Path, dropped: list[str]
     ) -> SinkWriteResult:
-        """Write *payload* as OpenSim STO/MOT (radians, ``inDegrees=no``)."""
-        traj, dropped = _extract_joint_trajectory(self, payload, allow_lossy)
-        if dropped and not allow_lossy:
-            raise LossyConversionError(
-                f"Writing to STO/MOT drops fields {tuple(dropped)}; "
-                "pass allow_lossy=True to opt in"
-            )
         names = _column_names(traj)
         content = _format_sto_mot(dst.stem, names, traj)
         return self._write_text_result(

@@ -8,6 +8,7 @@ right in the anatomical position. Nothing here comes from a real capture.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import re
 from typing import Any
 
 import numpy as np
@@ -252,6 +253,9 @@ def averaged_reference() -> dict[str, Any]:
     }
 
 
+VIDEO = "data:video/mp4;base64,AAAA"
+
+
 def playback_lines(swing: SyntheticSwing) -> dict[str, np.ndarray]:
     """A stick figure around the analytic swing, with a bending shaft."""
 
@@ -276,3 +280,48 @@ def playback_lines(swing: SyntheticSwing) -> dict[str, np.ndarray]:
     for role, side in (("lead", -0.2), ("trail", 0.2)):
         lines[f"{role}_arm"] = [along("thorax", neck, (0, 0, side)), grip]
     return {name: np.stack(points, axis=1) for name, points in lines.items()}
+
+
+def portfolio(*reports: dict[str, Any]) -> dict[str, Any]:
+    """An offline portfolio of the given reports, the first two compared."""
+    names = [f"swing-{index}" for index in range(1, len(reports) + 1)]
+    return {
+        "kind": "portfolio",
+        "schema_version": "1.0.0",
+        "title": "Synthetic Swings",
+        "reports": [
+            {"id": name, "report": report, "video": None}
+            for name, report in zip(names, reports, strict=True)
+        ],
+        "comparisons": [
+            {"baseline": names[0], "comparison": name, "pairing": None}
+            for name in names[1:]
+        ],
+    }
+
+
+def thinned(report: dict[str, Any], step: int = 25) -> dict[str, Any]:
+    """Keep every ``step``-th sample of a few curves, for a small UI fixture."""
+    keep = re.compile(
+        r"(sequence|axial_roll|x_factor)_|lead_(flexion|ulnar_deviation|pronation)$"
+    )
+    curves, playback = report["curves"], report["playback"]
+    return {
+        **report,
+        "curves": {
+            "elapsed_ms": curves["elapsed_ms"][::step],
+            "series": {
+                name: {
+                    **curve,
+                    "values": curve["values"][::step],
+                    "limits": curve["limits"][::step],
+                }
+                for name, curve in curves["series"].items()
+                if keep.match(name)
+            },
+        },
+        "playback": {
+            "elapsed_ms": playback["elapsed_ms"][::step],
+            "lines": {n: line[::step] for n, line in playback["lines"].items()},
+        },
+    }

@@ -4,34 +4,12 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 
-from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
+from .base import MocapSinkAdapter, SinkWriteResult
 from .trc_sink import _infer_fps
-
-
-def _has_populated_residual(traj: MarkerTrajectory) -> bool:
-    """Return True if any marker across *traj* carries a non-None residual."""
-    for frame in traj.frames:
-        markers = frame.markers
-        for marker in markers.values():
-            if marker.residual is not None:
-                return True
-    return False
-
-
-def _extract_marker_trajectory(
-    sink: MocapSinkAdapter, payload: Any, allow_lossy: bool
-) -> tuple[MarkerTrajectory, list[str]]:
-    """Record marker losses common to QTM and MVNX."""
-    traj, dropped = sink.resolve_channel(payload, allow_lossy)
-    if traj.calibration is not None:
-        dropped.append("calibration")
-    if _has_populated_residual(traj):
-        dropped.append("residual")
-    return traj, dropped
 
 
 def _marker_names(traj: MarkerTrajectory) -> list[str]:
@@ -103,20 +81,9 @@ class QTMTSVSinkAdapter(MocapSinkAdapter):
     format_name: ClassVar[str] = "qtm_tsv"
     file_extensions: ClassVar[tuple[str, ...]] = (".tsv",)
 
-    def write(
-        self,
-        payload: Any,
-        dst: Path,
-        *,
-        allow_lossy: bool = False,
+    def _serialize(
+        self, traj: MarkerTrajectory, dst: Path, dropped: list[str]
     ) -> SinkWriteResult:
-        """Write *payload* as QTM ASCII TSV, failing closed on lossy drops."""
-        traj, dropped = _extract_marker_trajectory(self, payload, allow_lossy)
-        if dropped and not allow_lossy:
-            raise LossyConversionError(
-                f"Writing to QTM TSV drops fields {tuple(dropped)}; "
-                "pass allow_lossy=True to opt in"
-            )
         names = _marker_names(traj)
         fps = _infer_fps(traj)
         content = _format_qtm_tsv(traj, names, fps)

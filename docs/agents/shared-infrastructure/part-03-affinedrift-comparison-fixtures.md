@@ -76,6 +76,12 @@ Further modules of the paired study:
 
 `src/shared/python/biomechanics/swing_band.py` (#17571) computes event-relative scalar quartiles for a set of `GolfMetrics` recordings, with sample counts and timing discrepancies. Reuse `swing_band_plot.band_html` for the standalone report. See [measurement assumptions](../../motion_capture/swing_repeatability.md).
 
+## Twelve-Sensor RW3 Inverse Kinematics
+
+Use `src.engines.physics_engines.mujoco.python.rw3_sensor_ik.RW3SensorIK`
+for [calibrated pose residuals](../../motion_pipeline/rw3_ik.md) with
+the shared club-frame covariance and Huber calculation.
+
 ## Tool Contract
 
 `src/shared/python/tool_contract/` (#17271) is the one Qt-free, versioned description of a tool that schema-driven tool pages render: inputs as JSON Schema, `UiHints` (groups and field controls) and `ResultHint` viewers. Inconsistent contracts raise `ValueError` naming the tool or field. `ordered_fields` gives the render order, with inputs that have no hint last; `validate_against_manifest` rejects a `tool_id` that is not a launcher tile. `ToolContractRegistry` (#17282) holds the served contracts and refuses duplicate ids and ids that are not a launcher tile (from `launcher_manifest.json` or `models.yaml`); a tool's own contract lives in its package (`src/tools/<tool>/tool_contract.py`), or beside the API route whose request models it derives from (`src/api/routes/cross_engine_tool_contract.py`, #17330), and `src/api/routes/tool_contracts.py` registers and serves them read-only. `validate_inputs` (`inputs.py`, #17328) checks input values against a contract without running anything: it fills in defaults, returns the inputs in render order, and raises `InvalidToolInputsError` with every error keyed by field; `input_digest` is the SHA-256 that identifies the result. `POST /tool-contracts/{tool_id}/validate` serves both. `schemas/tool-contract-v1.json` is generated and byte-checked; regenerate it with `python3 -c "from src.shared.python.tool_contract import render_tool_contract_schema as r; print(r(), end='')" > schemas/tool-contract-v1.json`.
@@ -131,3 +137,12 @@ and `club_rotation_view.html` for pinning, CSV and print.
 Use `src.shared.python.anatomical_angles.rw3_wrist` for calibrated YZX
 inference and the separate CMU forearm-marker ablation. See the
 [calculation reference](../../motion_pipeline/rw3_wrist.md).
+
+## Unified Mocap Coordinate Frames
+
+Use `src.shared.python.motion_pipeline.coordinate_frame` (#17949) for
+right-handed `CoordinateFrameSpec` resolution, anatomical `up_axis` /
+`target_axis` inference overriding missing or contradictory `POINT:Y_SCREEN`,
+verified SO(3) conversion to canonical `+Z` up and Three.js `+Y` up, truthful
+C3D `X_SCREEN`/`Y_SCREEN`/`UNITS` export metadata, and SwingLab
+`ViewerFrameState` gating.

@@ -29,6 +29,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Model Appearance (Engine-Agnostic Visuals)
    - Theme / Typography
    - Mocap Data Loading
+     - [Detector JSON Values](../motion_pipeline/formats.md#detector-json-values) use `motion_pipeline/sources/_detector_json.py` before point construction.
    - Launch Monitor Analytics
    - Logging / Config
    - Launcher Base
@@ -67,6 +68,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Support Polygon Geometry
    - CI Runner Routing Evaluator
    - Measured Prediction Loop
+   - [Twelve-Sensor RW3 Inverse Kinematics](../motion_pipeline/rw3_ik.md)
    - Tool Contract
    - Grip Load Reports
    - Swing Report Capture Manifest
