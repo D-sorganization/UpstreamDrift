@@ -178,9 +178,9 @@ def test_rejects_invalid_rotation_and_vector_channels() -> None:
 @pytest.mark.parametrize("key", list(series()))
 def test_masked_sample_cannot_be_scored_as_a_valid_reading(key: str) -> None:
     data = series()
-    samples = np.ma.array(data[key], mask=False)
-    samples.mask[-1] = True
-    data[key] = samples
+    missing = np.zeros_like(data[key], dtype=bool)
+    missing[-1] = True
+    data[key] = np.ma.array(data[key], mask=missing)
     with pytest.raises(ValueError, match="masked"):
         audit_trajectory(**data)
 
