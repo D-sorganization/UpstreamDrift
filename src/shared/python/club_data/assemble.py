@@ -49,19 +49,24 @@ class ShaftProfileLike(Protocol):
     """Structural contract for raw butt-to-tip shaft profile inputs."""
 
     @property
-    def raw_length_m(self) -> float: ...
+    def raw_length_m(self) -> float:
+        """Raw shaft length in metres."""
 
     @property
-    def s_m(self) -> np.ndarray: ...
+    def s_m(self) -> np.ndarray:
+        """Butt-to-tip stations in metres."""
 
     @property
-    def ei_nm2(self) -> np.ndarray: ...
+    def ei_nm2(self) -> np.ndarray:
+        """Bending stiffness at each station in N*m^2."""
 
     @property
-    def gj_nm2(self) -> np.ndarray: ...
+    def gj_nm2(self) -> np.ndarray:
+        """Torsional stiffness at each station in N*m^2."""
 
     @property
-    def rho_lin_kg_m(self) -> np.ndarray: ...
+    def rho_lin_kg_m(self) -> np.ndarray:
+        """Linear density at each station in kg/m."""
 
 
 @runtime_checkable
@@ -79,10 +84,12 @@ class HeadSpecLike(Protocol):
     mass_kg: float
 
     @property
-    def moi_cg_kg_m2(self) -> float: ...
+    def moi_cg_kg_m2(self) -> float:
+        """Head moment of inertia about its CG in kg*m^2."""
 
     @property
-    def cg_offset_along_shaft_m(self) -> float: ...
+    def cg_offset_along_shaft_m(self) -> float:
+        """Head CG offset along the shaft axis in metres."""
 
 
 @runtime_checkable
@@ -97,25 +104,31 @@ class ClubBuildLike(Protocol):
     """Structural contract for a complete parametric club build specification."""
 
     @property
-    def build_id(self) -> str: ...
+    def build_id(self) -> str:
+        """Stable identifier of the build."""
 
     @property
-    def shaft(self) -> ShaftProfileLike: ...
+    def shaft(self) -> ShaftProfileLike:
+        """Shaft profile inputs."""
 
     @property
-    def grip(self) -> GripSpecLike: ...
+    def grip(self) -> GripSpecLike:
+        """Grip mass and length inputs."""
 
     @property
-    def head(self) -> HeadSpecLike: ...
+    def head(self) -> HeadSpecLike:
+        """Head mass and inertia inputs."""
 
     @property
-    def hosel(self) -> HoselSpecLike: ...
+    def hosel(self) -> HoselSpecLike:
+        """Hosel insertion inputs."""
 
     butt_trim_m: float
     tip_trim_m: float
 
     @property
-    def metadata(self) -> Mapping[str, Any]: ...
+    def metadata(self) -> Mapping[str, Any]:
+        """Acyclic descriptive metadata."""
 
 
 @dataclass(frozen=True, slots=True, eq=False)
