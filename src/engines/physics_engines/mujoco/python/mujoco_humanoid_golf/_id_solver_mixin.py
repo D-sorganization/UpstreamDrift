@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import copy
-from typing import Any
+import math
+from typing import Any, Final
 
 import mujoco
 import numpy as np
@@ -19,6 +20,9 @@ from .kinematic_forces import KinematicForceAnalyzer
 
 logger = get_logger(__name__)
 
+_RELATIVE_ERROR_EPS: Final[float] = 1e-10
+_UNIT_QUATERNION_TOL: Final[float] = 1e-6
+
 
 def _validate_state(
     model: mujoco.MjModel,
@@ -26,20 +30,10 @@ def _validate_state(
     qvel: np.ndarray,
     qacc: np.ndarray,
 ) -> None:
-    """Raise ValueError if a state vector is missing or has the wrong length."""
-    if qpos is None:
-        raise ValueError("qpos must be provided")
-    if qvel is None:
-        raise ValueError("qvel must be provided")
-    if qacc is None:
-        raise ValueError("qacc must be provided")
-    if len(qpos) != model.nq:
-        raise ValueError(f"qpos must have length nq={model.nq}, got {len(qpos)}")
-    if len(qvel) != model.nv or len(qacc) != model.nv:
-        raise ValueError(
-            f"qvel and qacc must have length nv={model.nv}, "
-            f"got {len(qvel)} and {len(qacc)}"
-        )
+    """Raise ValueError unless every state vector is finite, real and 1D."""
+    _validate_real_vector("qpos", qpos, model.nq)
+    _validate_real_vector("qvel", qvel, model.nv)
+    _validate_real_vector("qacc", qacc, model.nv)
 
 
 def _validate_real_vector(
@@ -74,6 +68,27 @@ def _validate_real_vector(
     return vec
 
 
+def _validate_unit_quaternions(model: mujoco.MjModel, qpos: np.ndarray) -> None:
+    """Raise ValueError if a free or ball joint quaternion is not unit length.
+
+    MuJoCo silently normalizes these, and maps a zero quaternion to identity.
+    """
+    offsets = {mujoco.mjtJoint.mjJNT_FREE: 3, mujoco.mjtJoint.mjJNT_BALL: 0}
+    for joint, (kind, address) in enumerate(
+        zip(model.jnt_type, model.jnt_qposadr, strict=True)
+    ):
+        offset = offsets.get(mujoco.mjtJoint(int(kind)))
+        if offset is None:
+            continue
+        start = int(address) + offset
+        norm = math.hypot(*qpos[start : start + 4])
+        if abs(norm - 1.0) > _UNIT_QUATERNION_TOL:
+            raise ValueError(
+                f"qpos[{start}:{start + 4}] (joint {joint}) must be a unit "
+                f"quaternion, got norm {norm}"
+            )
+
+
 def _replay_qacc(
     model: mujoco.MjModel,
     source: mujoco.MjData,
@@ -85,13 +100,15 @@ def _replay_qacc(
 
     Works on a copy of ``source``, which is never mutated. ``torques`` is the
     total external generalized force (the ``mj_inverse`` convention), so
-    controls and Cartesian forces are cleared, and the actuator bias that
-    remains at zero control is cancelled.
+    controls, actuator activations and Cartesian forces are cleared, and the
+    actuator bias that remains at zero control is cancelled. The source's
+    ``eq_active`` and mocap poses are kept: they define the active constraints.
     """
     replay = copy.copy(source)
     replay.qpos[:] = qpos
     replay.qvel[:] = qvel
     replay.ctrl[:] = 0
+    replay.act[:] = 0  # a stale or NaN activation would poison qfrc_actuator
     replay.xfrc_applied[:] = 0
     replay.qfrc_applied[:] = torques
     mujoco.mj_forward(model, replay)
@@ -462,32 +479,39 @@ class _InverseDynamicsSolverMixin:
             ``mean_torque`` (force units).
 
         Raises:
-            ValueError: If an input is missing, mis-shaped or non-finite.
-            PostconditionError: If the replayed acceleration is non-finite.
+            ValueError: If the model has no degrees of freedom, or an input is
+                missing, mis-shaped, non-finite or has a non-unit quaternion.
+            PostconditionError: If the replayed acceleration or a metric is
+                non-finite.
         """
+        if self.model.nv == 0:
+            raise ValueError("model must have degrees of freedom (nv > 0)")
         qpos_vec = _validate_real_vector("qpos", qpos, self.model.nq)
         qvel_vec = _validate_real_vector("qvel", qvel, self.model.nv)
         qacc_vec = _validate_real_vector("qacc", qacc, self.model.nv)
         torques_vec = _validate_real_vector(
             "computed_torques", computed_torques, self.model.nv
         )
+        _validate_unit_quaternions(self.model, qpos_vec)
 
         replayed = _replay_qacc(self.model, self.data, qpos_vec, qvel_vec, torques_vec)
         if not np.all(np.isfinite(replayed)):
             raise PostconditionError("replayed acceleration must be finite")
 
-        diff = replayed - qacc_vec
-        acc_error = float(np.sqrt(np.dot(diff, diff)))
-        relative_error = acc_error / (
-            float(np.sqrt(np.dot(qacc_vec, qacc_vec))) + 1e-10
-        )
-
-        return {
+        # math.hypot scales internally; np.linalg.norm squares and can overflow.
+        with np.errstate(over="ignore"):  # overflow is rejected below
+            acc_error = math.hypot(*(replayed - qacc_vec))
+            mean_torque = float(np.mean(np.abs(torques_vec)))
+        metrics = {
             "acceleration_error": acc_error,
-            "relative_error": float(relative_error),
+            "relative_error": acc_error / (math.hypot(*qacc_vec) + _RELATIVE_ERROR_EPS),
             "max_torque": float(np.max(np.abs(torques_vec))),
-            "mean_torque": float(np.mean(np.abs(torques_vec))),
+            "mean_torque": mean_torque,
         }
+        non_finite = [name for name, v in metrics.items() if not math.isfinite(v)]
+        if non_finite:
+            raise PostconditionError(f"validation metrics not finite: {non_finite}")
+        return metrics
 
     def compute_actuator_efficiency(
         self,
