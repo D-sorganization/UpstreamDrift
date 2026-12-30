@@ -190,3 +190,13 @@ def test_stale_calibration_is_rejected(change: dict[str, object]) -> None:
     stale = replace(chain, record={**chain.record, **change})
     with pytest.raises(ValueError, match="calibration"):
         extract_shaft_fit(stale, _run(chain), HEAD, 0.0, source="mismatched")
+
+
+@pytest.mark.parametrize("field", ["rated_cpm", "head_mass_kg", "stiffness_scale"])
+def test_replay_fixture_must_match_fit_provenance(field: str) -> None:
+    chain = cs.build_shaft_chain(IRON_7, 2)
+    row = extract_shaft_fit(chain, _run(chain), HEAD, 0.0, source="fixture")
+    data = json.loads(row.model_dump_json())
+    data[field] *= 1.1
+    with pytest.raises(ValueError, match="fixture"):
+        ShaftImpact.model_validate_json(json.dumps(data))
