@@ -113,3 +113,15 @@ def test_inference_requires_a_pelvis_and_respects_explicit_schema() -> None:
     for frame in swing.frames:
         frame.markers["RHJC_study"].occluded = True
     assert build_default_skeleton(swing).root_joint == "root"
+
+
+def test_late_hip_observation_sets_reference_frame(tmp_path: Path) -> None:
+    swing = _swing()
+    swing.frames[0].markers["LHJC_study"].occluded = True
+    path = tmp_path / "augmented.trc"
+    TRCSinkAdapter().write(swing, path, allow_lossy=True)
+    stage = _pipeline("opencap_session")._run_adapter(path)
+    assert stage.success, stage.error
+    rig = build_default_skeleton(stage.data)
+    assert rig.metadata["reference_frame"] == 1
+    assert "LHJC_study" in rig.joints
