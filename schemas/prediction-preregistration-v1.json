@@ -1,0 +1,593 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/prediction-preregistration-v1.json",
+  "title": "UpstreamDrift Prediction Pre-Registration (v1)",
+  "description": "Scoring rules fixed before held-out data is read (epic #17175, issue #17177).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "protocol_id",
+    "status_note",
+    "scored_quantities",
+    "plausible_ranges",
+    "interval_level",
+    "metrics",
+    "baselines",
+    "kinematic_regression",
+    "split",
+    "exclusions",
+    "thresholds",
+    "gates",
+    "rungs",
+    "paired_study",
+    "rationale",
+    "sign_off"
+  ],
+  "properties": {
+    "schema": {
+      "const": "ud-prediction-preregistration/v1"
+    },
+    "protocol_id": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "status_note": {
+      "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+    },
+    "scored_quantities": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+      }
+    },
+    "plausible_ranges": {
+      "type": "object",
+      "description": "Plausible range of every scored quantity in SI units; a study file with a value outside is refused. The loader checks that the keys equal scored_quantities.",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/plausibleRange"
+      }
+    },
+    "interval_level": {
+      "$ref": "#/$defs/openFraction"
+    },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "rmse",
+          "mae",
+          "bias",
+          "sign_agreement",
+          "interval_coverage",
+          "skill_vs_no_change",
+          "skill_vs_kinematic_regression"
+        ]
+      }
+    },
+    "baselines": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "enum": ["no_change", "kinematic_regression"]
+      }
+    },
+    "kinematic_regression": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ridge_lambda",
+        "fit_on",
+        "features",
+        "feature_units",
+        "feature_ranges",
+        "peak_prominence_fraction"
+      ],
+      "properties": {
+        "ridge_lambda": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fit_on": {
+          "const": "calibration_only"
+        },
+        "features": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          }
+        },
+        "peak_prominence_fraction": {
+          "$ref": "#/$defs/openFraction"
+        },
+        "feature_units": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "description": "Unit of every feature, stated here only; records in another unit are refused."
+        },
+        "feature_ranges": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/plausibleRange"
+          },
+          "description": "Plausible range of every feature in its registered unit; a study file with a value outside is refused."
+        }
+      }
+    },
+    "split": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["held_out_fraction", "seed"],
+      "properties": {
+        "held_out_fraction": {
+          "$ref": "#/$defs/openFraction"
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "exclusions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "rule"],
+        "properties": {
+          "id": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          },
+          "rule": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+          }
+        }
+      }
+    },
+    "thresholds": {
+      "type": "object",
+      "description": "One rule per scored quantity; the loader checks that the keys equal scored_quantities.",
+      "minProperties": 1,
+      "propertyNames": {
+        "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/threshold"
+      }
+    },
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "baseline_test_confidence",
+        "coverage_band_confidence",
+        "coverage_band_draws",
+        "coverage_band_seed",
+        "max_interval_width_ratio",
+        "baseline_test_family",
+        "min_yield",
+        "promotion_rule",
+        "derived_comparisons"
+      ],
+      "properties": {
+        "baseline_test_confidence": {
+          "$ref": "#/$defs/openFraction"
+        },
+        "coverage_band_confidence": {
+          "$ref": "#/$defs/openFraction"
+        },
+        "coverage_band_draws": {
+          "type": "integer",
+          "minimum": 4000,
+          "description": "The loader also refuses fewer draws than the number of scored quantities needs."
+        },
+        "coverage_band_seed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_interval_width_ratio": {
+          "type": "number",
+          "minimum": 1
+        },
+        "baseline_test_family": {
+          "enum": ["per_quantity", "bonferroni_across_quantities"]
+        },
+        "min_yield": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "promotion_rule": {
+          "enum": ["all_quantities", "each_quantity"],
+          "description": "The loader refuses each_quantity unless baseline_test_family is bonferroni_across_quantities."
+        },
+        "derived_comparisons": {
+          "const": ["doubled_prediction"],
+          "description": "Comparisons that scoring computes from the prediction itself. Each one is a required gate."
+        }
+      }
+    },
+    "rungs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["synthetic", "open_data", "paired_study"],
+      "properties": {
+        "synthetic": {
+          "$ref": "#/$defs/rung"
+        },
+        "open_data": {
+          "$ref": "#/$defs/rung"
+        },
+        "paired_study": {
+          "$ref": "#/$defs/rung"
+        }
+      }
+    },
+    "paired_study": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "noise_rule",
+        "min_null_change_degrees_of_freedom",
+        "noise_interval_rule",
+        "min_scored_shots",
+        "min_repeat_block_yield",
+        "max_noise_sd",
+        "noise_ceiling_basis",
+        "max_feature_distance",
+        "min_linearity_probe_sds",
+        "max_linearity_design_tolerance"
+      ],
+      "properties": {
+        "noise_rule": {
+          "const": "within_block_null_changes"
+        },
+        "min_null_change_degrees_of_freedom": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "One per repeat block with two valid visits to the reference shaft."
+        },
+        "noise_interval_rule": {
+          "const": "student_t"
+        },
+        "min_scored_shots": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "min_repeat_block_yield": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "description": "Share of the planned repeat blocks that must give a null change; below it the quantity is blocked."
+        },
+        "max_noise_sd": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": "Largest admitted standard deviation of a null change by scored quantity, in SI units; above it the quantity is blocked. Null until the owner decides; a document with a null cannot be signed."
+        },
+        "noise_ceiling_basis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source", "factor", "pilot_noise_sd", "pilot_digest"],
+          "properties": {
+            "source": {
+              "enum": ["undecided", "entered_by_hand", "pilot_repeat_blocks"]
+            },
+            "factor": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 3
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pilot_noise_sd": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "minProperties": 1,
+                  "propertyNames": {
+                    "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/scoredQuantity"
+                  },
+                  "additionalProperties": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "pilot_digest": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "description": "Where max_noise_sd comes from. With pilot_repeat_blocks every ceiling is factor times pilot_noise_sd, and pilot_digest names the pilot records; otherwise the last three are null."
+        },
+        "max_feature_distance": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Largest distance of a held-out visit's kinematics from the golfer's calibration swings, in robustly estimated standard deviations of those; beyond it the quantity is blocked."
+        },
+        "min_linearity_probe_sds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Smallest probe distance a study may use in the design check of the golfer fits."
+        },
+        "max_linearity_design_tolerance": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Largest tolerance a study may use in that check."
+        }
+      }
+    },
+    "rationale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scored_quantities",
+        "plausible_ranges",
+        "interval_level",
+        "metrics",
+        "baselines",
+        "kinematic_regression",
+        "split",
+        "exclusions",
+        "thresholds",
+        "gates",
+        "rungs",
+        "paired_study"
+      ],
+      "properties": {
+        "scored_quantities": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "plausible_ranges": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "interval_level": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "metrics": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "baselines": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "kinematic_regression": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "split": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "exclusions": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "thresholds": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "gates": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "rungs": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "paired_study": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        }
+      },
+      "description": "Reasons and limits of every rule group."
+    },
+    "sign_off": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "signed_by", "signed_on", "pinned_digest"],
+      "properties": {
+        "status": {
+          "enum": ["draft", "signed"]
+        },
+        "signed_by": {
+          "anyOf": [
+            {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signed_on": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pinned_digest": {
+          "anyOf": [
+            {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "Excluded from the pinned digest. The loader refuses a draft with any non-null value here and a signed document whose pin differs from its body."
+    }
+  },
+  "$defs": {
+    "openFraction": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "exclusiveMaximum": 1
+    },
+    "plausibleRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lowest", "highest"],
+      "properties": {
+        "lowest": {
+          "type": "number"
+        },
+        "highest": {
+          "type": "number"
+        }
+      }
+    },
+    "threshold": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repeatability_source",
+        "repeatability_sd",
+        "accuracy_multiplier"
+      ],
+      "properties": {
+        "repeatability_source": {
+          "enum": ["calibration_within_subject_sd", "declared"]
+        },
+        "repeatability_sd": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accuracy_multiplier": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "if": {
+        "properties": {
+          "repeatability_source": {
+            "const": "declared"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "repeatability_sd": {
+            "type": "number"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "repeatability_sd": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    "rung": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scored_unit",
+        "cluster",
+        "min_units",
+        "min_clusters",
+        "within_cluster_correlation",
+        "split_mode",
+        "split_digest"
+      ],
+      "properties": {
+        "scored_unit": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "cluster": {
+          "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/text"
+        },
+        "min_units": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "min_clusters": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "within_cluster_correlation": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "const": "shared_calibration_mean"
+            }
+          ],
+          "description": "A number, or the rule 1 / (1 + smallest calibration shot count)."
+        },
+        "split_mode": {
+          "enum": ["within_subject", "by_subject", "declared_by_design"]
+        },
+        "split_digest": {
+          "anyOf": [
+            {
+              "$ref": "https://upstreamdrift.dev/schemas/prediction-claim-record-v1.json#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Digest of a declared split plan; null for the hash modes."
+        }
+      }
+    }
+  }
+}

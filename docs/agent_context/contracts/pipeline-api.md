@@ -16,6 +16,21 @@ frame or units across imported formats: inspect the selected source adapter
 and canonical contract. Production MuJoCo matching requires a real model;
 experimental backend declarations are not proof of supported execution.
 
+Both upload routes return the matched rig in
+`result.matched_trajectory.skeleton` when a trajectory is available. Read the
+joint layout from that rig. For marker and keypoint captures without a supplied
+rig, the [inference rules](../../motion_pipeline/README.md#how-the-pipeline-infers-a-skeleton)
+can produce an articulated skeleton or a generic fallback. The detector point
+count alone does not determine the number of joint coordinates.
+
+A `MarkerTrajectory` may carry segment rotations aligned to its marker frames.
+Columns are local axes in the source frame. MVNX uses scalar-first quaternions.
+An empty sample map means no orientation was measured at that instant.
+Missing sensor mounts, neutral transforms and camera calibration stay absent.
+JSON retains these channels. Position-only writers require `allow_lossy=True`
+to drop them and identify the losses in the receipt. Neither upload route
+requires new parameters.
+
 ## Lifecycle and Failures
 
 The request creates pipeline configuration and runs the ordered stages.
