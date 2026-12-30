@@ -63,6 +63,19 @@ def test_fallback_and_refusals() -> None:
     assert r.observability_status == "prior_fallback_low_rom" and r.iterations == 0
     np.testing.assert_array_equal(r.mu_post, p.mu_prior)
     np.testing.assert_allclose(r.sigma_post, 1.05 * p.sigma_prior)
+
+    displaced = fx.femur_points_pelvis.copy()
+    displaced[40] += [0.2, 0.0, 0.0]
+    r_outlier = m.estimate_map_hjc(displaced, p)
+    assert r_outlier.observability_status == "prior_fallback_low_rom"
+    assert r_outlier.iterations == 0
+    np.testing.assert_array_equal(r_outlier.mu_post, p.mu_prior)
+    np.testing.assert_allclose(r_outlier.sigma_post, 1.05 * p.sigma_prior)
+
+    fx_outliers = fixture(99, 80, 6, 0.001, outlier_fraction=0.05, outlier_scale_m=0.2)
+    r_frac = m.estimate_map_hjc(fx_outliers.femur_points_pelvis, fx_outliers.prior)
+    assert r_frac.observability_status == "prior_fallback_low_rom"
+    assert r_frac.iterations == 0
     with pytest.raises(m.InsufficientFramesError):
         m.estimate_map_hjc(fx.femur_points_pelvis[:10], p)
     for cov in (np.zeros((3, 3)), -np.eye(3), np.triu(np.ones((3, 3)))):

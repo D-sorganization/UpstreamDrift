@@ -140,6 +140,17 @@ def _rays(v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return v / d[:, None], d
 
 
+def _rom_deg(rays: np.ndarray) -> float:
+    """Estimate angular span robustly as 2 * 80th-percentile angle from median ray."""
+    median_ray = np.median(rays, axis=0)
+    norm = float(np.linalg.norm(median_ray))
+    if norm == 0.0:
+        return 180.0
+    median_ray = median_ray / norm
+    angles = np.degrees(np.arccos(np.clip(rays @ median_ray, -1.0, 1.0)))
+    return min(180.0, float(2.0 * np.percentile(angles, 80.0)))
+
+
 @np.errstate(over="raise", invalid="raise", divide="raise")
 def estimate_map_hjc(
     femur_points_pelvis: np.ndarray,
@@ -157,10 +168,7 @@ def estimate_map_hjc(
     mu, s = prior.mu_prior, prior.sigma_prior
     try:
         rays, d = _rays(p - mu)
-        cosine = min(
-            (block @ rays.T).min() for block in np.array_split(rays, 1 + len(p) // 256)
-        )
-        rom = float(np.degrees(np.arccos(np.clip(cosine, -1, 1))))
+        rom = _rom_deg(rays)
         if rom < config.min_rom_deg:
             return MapHjcResult(
                 mu, s * config.low_rom_cov_scale, "prior_fallback_low_rom", rom, 0.0, 0
@@ -178,9 +186,21 @@ def estimate_map_hjc(
             h = precision + weighted @ jac
             step = np.linalg.solve(h, weighted @ e + precision @ (theta - start))
             if np.linalg.norm(step) < config.irls_tol_m:
+                inliers = w == 1
+                if int(np.sum(inliers)) >= config.min_frames:
+                    inlier_rom = _rom_deg(rays[inliers])
+                    if inlier_rom < config.min_rom_deg:
+                        return MapHjcResult(
+                            mu,
+                            s * config.low_rom_cov_scale,
+                            "prior_fallback_low_rom",
+                            inlier_rom,
+                            0.0,
+                            0,
+                        )
                 cov = np.linalg.inv(h)[:3, :3]
                 _require(cov.trace() < s.trace(), "no information gain")
-                fraction = float(np.mean(w == 1))
+                fraction = float(np.mean(inliers))
                 cov = (cov + cov.T) / 2
                 return MapHjcResult(theta[:3], cov, "calibrated", rom, fraction, i)
             theta -= step
