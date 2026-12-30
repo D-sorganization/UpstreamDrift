@@ -22,7 +22,7 @@ from tests.unit.motion_pipeline.sources.opencap_fixtures import (
 )
 
 
-pytestmark = pytest.mark.motion_pipeline
+pytestmark = pytest.mark.unit
 
 
 def _pipeline(fmt: str) -> MotionPipeline:

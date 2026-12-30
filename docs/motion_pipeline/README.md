@@ -74,7 +74,7 @@ Inspect marker paths for sudden jumps and check the frame times against the
 capture rate before retrying. Repeating the same upload can be slow and
 will not correct the input. An internal solver runtime fault returns HTTP 500.
 
-#### OpenCap augmented TRC files
+#### OpenCap Augmented TRC Files
 
 Upload one trial with `source_format=opencap_session` to normalize legacy site
 names. Automatic TRC loading also recognizes the canonical `LHJC_study` and
