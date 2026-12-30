@@ -490,3 +490,7 @@ def test_c3d_rust_load_without_screen_keys_records_unread_screen_mismatch_as_non
     assert trajectory.metadata["screen_mismatch"] is None
     assert frame_meta["screen_mismatch"] is None
     assert frame_meta["screen_params_supported"] is False
+    payload = fake_rust.parse_c3d("")
+    fake_rust.parse_c3d = lambda _: dict(payload, x_screen="X")
+    with pytest.raises(ValueError, match="Partial"):
+        C3DAdapter().load(c3d_file)

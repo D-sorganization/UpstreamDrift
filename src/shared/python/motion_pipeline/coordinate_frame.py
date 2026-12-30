@@ -77,24 +77,10 @@ __all__ = [
 
 MAX_ADDRESS_FRAMES = 1_000_000
 MAX_DEPTH = 16
-_NON_CRANIAL = [
-    "driver",
-    "iron",
-    "wood",
-    "wedge",
-    "putter",
-    "club",
-    "shaft",
-    "hosel",
-    "grip",
-    "ball",
-    "femoral",
-    "humeral",
-    "humerus",
-    "metatarsal",
-    "radial",
-    "fibula",
-]
+_NON_CRANIAL = re.compile(
+    "driver|iron|wood|wedge|putter|club|shaft|hosel|grip|ball|femoral|humeral|"
+    "humerus|metatarsal|radial|fibula"
+)
 
 
 class CoordinateFrameError(ValueError):
@@ -128,26 +114,31 @@ def validate_frame_metadata(metadata: object) -> None:
 def normalize_signed_axis(axis: str) -> SignedAxis:
     """Normalize an axis label such as ``'Y'``, ``'+y'``, or ``'-Z'``."""
     if not isinstance(axis, str):
-        raise CoordinateFrameValidationError(
-            f"axis must be a str, got {type(axis).__name__!r}"
-        )
+        raise CoordinateFrameValidationError(f"Expected axis string: {axis!r}")
     token = axis.strip().upper()
     if token in ("X", "Y", "Z"):
         token = f"+{token}"
     if token not in _AXIS_VECTORS:
-        raise CoordinateFrameValidationError(
-            f"Invalid signed axis {axis!r}; expected one of {SIGNED_AXES}"
-        )
+        raise CoordinateFrameValidationError(f"Invalid signed axis {axis!r}")
     return cast(SignedAxis, token)
 
 
 def _parse_optional_axis(axis: str | None) -> SignedAxis | None:
-    if axis is None or not isinstance(axis, str) or not axis.strip():
-        return None
+    return None if axis is None else normalize_signed_axis(axis)
+
+
+def _numeric(value: object, *, gaps: bool = False) -> np.ndarray:
+    """Accept real numeric data, allowing NaN only for missing markers."""
     try:
-        return normalize_signed_axis(axis)
-    except ValueError:
-        return None
+        raw = np.asarray(value)
+        if raw.dtype.kind in "iuf":
+            with np.errstate(over="raise"):
+                data = raw.astype(np.float64, copy=False)
+            if not np.isinf(data).any() and (gaps or not np.isnan(data).any()):
+                return data
+    except (TypeError, ValueError, OverflowError, FloatingPointError) as exc:
+        raise CoordinateFrameValidationError("Invalid numeric data") from exc
+    raise CoordinateFrameValidationError("Expected finite real coordinates")
 
 
 def axis_to_vector(axis: SignedAxis | str) -> np.ndarray:
@@ -162,24 +153,22 @@ def default_target_axis_for_up(up_axis: SignedAxis | str) -> SignedAxis:
 
 def verify_proper_rotation(matrix: np.ndarray, *, atol: float = 1e-9) -> np.ndarray:
     """Assert *matrix* is a proper right-handed 3x3 rotation (``R^T R = I``, ``det = +1``)."""
-    rot = np.asarray(matrix, dtype=np.float64)
-    if rot.shape != (3, 3) or not np.all(np.isfinite(rot)):
-        raise CoordinateFrameValidationError(
-            f"Expected finite 3x3 rotation matrix, got {rot.shape!r}"
-        )
-    if not np.allclose(rot.T @ rot, np.eye(3), rtol=0, atol=atol):
-        raise CoordinateFrameValidationError(
-            "Rotation matrix is not orthonormal (R^T R != I)"
-        )
+    tol = _numeric(atol)
+    if tol.ndim or tol < 0:
+        raise CoordinateFrameValidationError("Invalid atol")
+    atol = float(tol)
+    rot = _numeric(matrix)
+    if rot.shape != (3, 3):
+        raise CoordinateFrameValidationError(f"Expected 3x3, got {rot.shape}")
+    with np.errstate(over="ignore", invalid="ignore"):
+        gram = rot.T @ rot
+    if not np.allclose(gram, np.eye(3), rtol=0, atol=atol):
+        raise CoordinateFrameValidationError("Rotation is not orthonormal")
     det = float(np.linalg.det(rot))
-    if det < 0.0:
-        raise CoordinateFrameValidationError(
-            f"Left-handed reflection rejected (det(R) = {det:.6f} < 0)"
-        )
+    if det <= 0.0:
+        raise CoordinateFrameValidationError(f"Singular or reflection: {det}")
     if abs(det - 1.0) > atol:
-        raise CoordinateFrameValidationError(
-            f"Rotation matrix determinant must be +1, got {det:.6f}"
-        )
+        raise CoordinateFrameValidationError(f"Expected det +1, got {det}")
     return rot
 
 
@@ -227,9 +216,7 @@ class CoordinateFrameSpec:
                 f"Only right-handed frames supported, got {self.handedness!r}"
             )
         if self.source not in _VALID_SOURCES:
-            raise CoordinateFrameValidationError(
-                f"Invalid frame source {self.source!r}"
-            )
+            raise CoordinateFrameValidationError(f"Invalid source {self.source!r}")
         if not isinstance(self.screen_mismatch, bool):
             raise TypeError(
                 f"screen_mismatch must be bool, got {type(self.screen_mismatch).__name__!r}"
@@ -267,11 +254,9 @@ class CoordinateFrameSpec:
         self, points: np.ndarray, *, target: CoordinateFrameSpec | None = None
     ) -> np.ndarray:
         """Transform ``(..., 3)`` coordinates into *target* (default: canonical ``+Z`` up)."""
-        arr = np.asarray(points, dtype=np.float64)
+        arr = _numeric(points)
         if arr.ndim < 1 or arr.shape[-1] != 3:
-            raise CoordinateFrameValidationError(
-                f"points must have trailing dim 3, got shape {arr.shape!r}"
-            )
+            raise CoordinateFrameValidationError(f"Expected (..., 3): {arr.shape}")
         rot = (
             self.to_canonical_zup_matrix()
             if target is None
@@ -282,9 +267,7 @@ class CoordinateFrameSpec:
     def c3d_screen_parameters(self, units: str = "m") -> dict[str, list[str]]:
         """Return truthful C3D ``POINT`` screen/unit parameters for this frame."""
         if not isinstance(units, str) or not units.strip():
-            raise CoordinateFrameValidationError(
-                f"units must be a non-empty string, got {units!r}"
-            )
+            raise CoordinateFrameValidationError(f"Invalid units {units!r}")
         return {
             "X_SCREEN": [self.target_axis],
             "Y_SCREEN": [self.up_axis],
@@ -336,16 +319,8 @@ def infer_anatomical_axes(
     if address_frames is not None and (
         type(address_frames) is not int or not 1 <= address_frames <= MAX_ADDRESS_FRAMES
     ):
-        raise CoordinateFrameValidationError(
-            "address_frames must be an integer in [1, 1000000]"
-        )
-    try:
-        raw_array = np.asarray(markers)
-        arr = np.asarray(raw_array, dtype=np.float64)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise CoordinateFrameValidationError("Invalid marker coordinates") from exc
-    if raw_array.dtype == np.bool_ or np.isinf(arr).any():
-        raise CoordinateFrameValidationError("Boolean or infinite marker coordinates")
+        raise CoordinateFrameValidationError("Invalid address_frames")
+    arr = _numeric(markers, gaps=True)
     if arr.ndim == 2:
         arr = arr[np.newaxis, :, :]
     if arr.ndim != 3 or arr.shape[2] != 3:
@@ -375,9 +350,7 @@ def infer_anatomical_axes(
         tok = _NON_ALNUM_RE.sub("", str(raw).rsplit(":", 1)[-1].strip().lower())
         if not tok:
             continue
-        if (tok in _HEAD_EXACT or "head" in tok) and not any(
-            word in tok for word in _NON_CRANIAL
-        ):
+        if (tok in _HEAD_EXACT or "head" in tok) and not _NON_CRANIAL.search(tok):
             head_i.append(i)
         if tok.startswith(_L_ANKLE) or (
             "left" in tok and any(k in tok for k in _ANKLE_WORDS)
@@ -466,9 +439,7 @@ def resolve_coordinate_frame(
 
     if user_confirmed:
         if user_up_axis is None:
-            raise CoordinateFrameValidationError(
-                "user_up_axis is required when user_confirmed=True"
-            )
+            raise CoordinateFrameValidationError("user_up_axis required")
         up = normalize_signed_axis(user_up_axis)
         tgt = (
             normalize_signed_axis(user_target_axis)

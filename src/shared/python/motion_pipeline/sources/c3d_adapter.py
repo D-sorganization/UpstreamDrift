@@ -20,6 +20,9 @@ from typing import Any
 import numpy as np
 
 from src.shared.python.data_io.native_dll_guard import import_ezc3d
+from src.shared.python.motion_pipeline.coordinate_frame import (
+    CoordinateFrameValidationError,
+)
 from src.shared.python.motion_pipeline.contracts import (
     Calibration,
     Marker,
@@ -198,8 +201,9 @@ def _optional_screen_value(raw: object) -> str | None:
     """Normalize an optional C3D X_SCREEN / Y_SCREEN scalar string."""
     if raw is None:
         return None
-    text = str(raw).strip()
-    return text or None
+    if not isinstance(raw, str):
+        raise CoordinateFrameValidationError("Invalid screen parameter")
+    return raw
 
 
 def _resolve_c3d_frame_metadata(
@@ -212,6 +216,8 @@ def _resolve_c3d_frame_metadata(
     screen_declared_readable: bool = True,
 ) -> dict[str, Any]:
     """Resolve coordinate frame metadata identically across C3D backends."""
+    if (x_screen is None) != (y_screen is None):
+        raise CoordinateFrameValidationError("Partial screen declaration")
     frame_spec = resolve_coordinate_frame(
         pts_tn3,
         labels,
@@ -226,8 +232,6 @@ def _resolve_c3d_frame_metadata(
             frame_spec.declared_y_screen,
             frame_spec.up_axis,
         )
-    # Require the #17951 PyO3 schema (both nullable keys); older builds
-    # share version 2.1.3, so a version check alone cannot establish support.
     frame = frame_spec.to_dict()
     if not screen_declared_readable:
         logger.warning("Rust C3D wheel lacks screen keys; rebuild with #17951 support")
@@ -403,7 +407,9 @@ class C3DAdapter(MocapSourceAdapter):
         pts_tn3 = np.asarray(positions, dtype=np.float64)[:, : n_markers * 3].reshape(
             n_frames, n_markers, 3
         )
-        screen_declared_readable = ("x_screen" in r) and ("y_screen" in r)
+        if ("x_screen" in r) != ("y_screen" in r):
+            raise CoordinateFrameValidationError("Partial screen schema")
+        screen_declared_readable = "x_screen" in r
         frame_meta = _resolve_c3d_frame_metadata(
             pts_tn3,
             labels,

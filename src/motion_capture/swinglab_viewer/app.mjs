@@ -175,91 +175,81 @@ function resolveFrame(tracks, meta, override) {
     const mid = vals.length >> 1;
     return vals.length % 2 ? vals[mid] : 0.5 * (vals[mid - 1] + vals[mid]);
   };
-  const trackCenter = (t) => {
-    const end = Math.min(t.frames, Math.max(1, Math.min(30, Math.floor(t.frames / 10) || 1)));
-    for (const limit of [end, t.frames]) {
-      const xs = [], ys = [], zs = [];
-      for (let i = 0; i < limit; i++) {
-        if (!t.valid[i]) continue;
-        const x = t.positions[3 * i], y = t.positions[3 * i + 1], z = t.positions[3 * i + 2];
-        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
-          xs.push(x); ys.push(y); zs.push(z);
-        }
+  const xyz = [0,1,2];
+  const trackCenter = ({frames, valid, positions}) => {
+    for (const limit of [Math.max(1, Math.min(30, Math.floor(frames / 10))), frames]) {
+      const pts = [];
+      for (let i=0; i<limit; i++) if (valid[i]) {
+        const pt = positions.subarray ? positions.subarray(3*i,3*i+3) : positions.slice(3*i,3*i+3);
+        if (pt.every(Number.isFinite)) pts.push(pt);
       }
-      if (xs.length) return [median(xs), median(ys), median(zs)];
+      if (pts.length) return xyz.map(j => median(pts.map(p=>p[j])));
     }
-    return null;
   };
-  const center = (match) => {
-    const pts = [];
-    for (const t of tracks) {
-      const tok = cleanMarkerToken(t.item);
-      if (!tok || !match(tok)) continue;
-      const pt = trackCenter(t);
-      if (pt) pts.push(pt);
-    }
-    if (!pts.length) return [Number.NaN, Number.NaN, Number.NaN];
-    return [0, 1, 2].map((j) => pts.reduce((acc, p) => acc + p[j], 0) / pts.length);
+  const mean = pts => xyz.map(j => pts.reduce((sum,p)=>sum+p[j],0)/pts.length);
+  const center = match => mean(tracks.filter(t=>match(cleanMarkerToken(t.item))).map(trackCenter).filter(Boolean));
+  const delta = (a,b) => {
+    const l = center(a), r = center(b);
+    return xyz.map(i => l[i]-r[i]);
   };
-  function direction(a,b,exclude) {
-    const left = center(a), right = center(b);
-    let axis = '', best = 1e-6;
-    left.forEach((x,i) => {
-      const delta = x-right[i], letter = 'XYZ'[i];
-      if (letter !== exclude && Math.abs(delta)>best) {
-        best=Math.abs(delta); axis=(delta>0?'+':'-')+letter;
-      }
-    });
-    return axis;
+  function direction(vec,exclude) {
+    const i = xyz.filter(j=>'XYZ'[j]!==exclude).sort((a,b)=>Math.abs(vec[b])-Math.abs(vec[a]))[0];
+    return Math.abs(vec[i])>1e-6 ? (vec[i]>0?'+':'-')+'XYZ'[i] : '';
   }
   const isHead = (tok) => (/^(head(top|front|side|l|r)?|[lr][fb]hd|skull|vertex)$/.test(tok) || tok.includes('head')) && !nonCranialRe.test(tok);
   const isLeftAnkle = (tok) => /^(lank|lhee|ltoe|lfoot|lmt1|lmt5)/.test(tok) || (tok.includes('left') && /(ankle|heel|foot|toe)/.test(tok));
   const isRightAnkle = (tok) => /^(rank|rhee|rtoe|rfoot|rmt1|rmt5)/.test(tok) || (tok.includes('right') && /(ankle|heel|foot|toe)/.test(tok));
-  const isLeftLead = (tok) => /^(lsho|leftsho|lacr|luprarm)/.test(tok) || isLeftAnkle(tok);
-  const isRightTrail = (tok) => /^(rsho|rightsho|racr|ruprarm)/.test(tok) || isRightAnkle(tok);
-  const screen = key => axes.find(a => a === String(meta[key]).trim().toUpperCase()) || '';
-  const declared = screen('Y_SCREEN');
-  const inferred = direction(isHead, (tok) => isLeftAnkle(tok) || isRightAnkle(tok));
-  const up = override?.up || frameTable[declared+":"+inferred];
-  const targetCandidates = override?.target
-    ? [override.target]
-    : inferred
-      ? [direction(isLeftLead, isRightTrail, up[1]), screen('X_SCREEN')]
-      : declared
-        ? [screen('X_SCREEN')]
-        : [];
-  const defaultTarget = up[1] === 'X' ? '+Z' : '+X';
-  const target = [...targetCandidates, defaultTarget, ...axes].find(a => a && a[1] !== up[1]);
+  const params = Object.fromEntries(Object.entries(meta).map(([k,v])=>[k.toUpperCase(),v]));
+  const hand = params.GOLFER_HANDEDNESS ?? 'right';
+  if (!['left','right'].includes(hand)) throw new RangeError('Invalid golfer_handedness');
+  const segments = [delta(t=>/^(lsho|leftsho|lacr|luprarm)/.test(t), t=>/^(rsho|rightsho|racr|ruprarm)/.test(t)),
+    delta(isLeftAnkle,isRightAnkle)].filter(v=>v.every(Number.isFinite));
+  const screen = key => {
+    const raw = params[key];
+    if (raw == null) return '';
+    if (typeof raw !== 'string' || !/^[+-]?[xyz]$/i.test(raw.trim())) throw new RangeError(key);
+    return raw.trim().toUpperCase().replace(/^[XYZ]$/, '+$&');
+  };
+  if (override != null && (!axes.includes(override.up) || !axes.includes(override.target) ||
+      override.up[1]===override.target[1])) throw new RangeError('Invalid Up/Target pair');
+  const declared = screen('Y_SCREEN'), horizontal = screen('X_SCREEN');
+  const inferred = direction(delta(isHead,t=>isLeftAnkle(t)||isRightAnkle(t)));
+  const up = override?.up || inferred || declared || '+Z';
+  const aim = inferred && direction(mean(segments).map(x=>hand==='left'?-x:x),up[1]);
+  const target = override?.target || aim || ((declared||inferred) && horizontal[1]!==up[1] && horizontal)
+    || (up[1]==='X'?'+Z':'+X');
   const state = frameTable[declared+":"+up+target];
-  return {...state,up,target,warnings:override?.confirmed && !declared ? [] : (declared || inferred ? state.warnings : [])};
+  return {...state,up,target,warnings:!declared && inferred && !override?.confirmed ? frameTable[up] : state.warnings};
 }
 function applyFrameRotation(tracks, matrix) {
-  const [[r00, r01, r02], [r10, r11, r12], [r20, r21, r22]] = matrix;
-  for (const track of tracks) {
-    const source = track.sourcePositions ?? Float32Array.from(track.positions);
-    track.sourcePositions = source;
-    for (let i = 0; i < source.length; i += 3) {
-      const x = source[i], y = source[i + 1], z = source[i + 2];
-      track.positions[i] = r00 * x + r01 * y + r02 * z;
-      track.positions[i + 1] = r10 * x + r11 * y + r12 * z;
-      track.positions[i + 2] = r20 * x + r21 * y + r22 * z;
+  return tracks.map(track => {
+    const sourcePositions = track.sourcePositions ?? track.positions;
+    const positions = new Float32Array(sourcePositions.length);
+    for (let i=0; i<positions.length; i+=3) {
+      for (let j=0; j<3; j++) {
+        const [x,y,z] = matrix[j];
+        positions[i+j] = x*sourcePositions[i]+y*sourcePositions[i+1]+z*sourcePositions[i+2];
+      }
     }
-  }
-  return tracks;
+    return {...track, sourcePositions, positions};
+  });
 }
 /* frame-end */
 
 /** Replace the scene only after the whole capture has been read. */
 function load(parsed, source, override) {
-  const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => buildTrack(parsed, item));
-  if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
-  const state = resolveFrame(tracks,parsed.meta,override);
-  applyFrameRotation(tracks, state.matrix);
+  const raw = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => buildTrack(parsed, item));
+  if (raw.length === 0) throw new Error('No item has X, Y, Z channels.');
+  const state = resolveFrame(raw,parsed.meta,override);
+  const tracks = applyFrameRotation(raw, state.matrix);
   for (const key of ['up','target']) {
     const choices = axes.filter(a => key==='up' || a[1]!==state.up[1]);
     $(key).replaceChildren(...choices.map(a => new Option(a,a)));
     $(key).value=state[key];
-    $(key).onchange=()=>load(parsed,source,{up:$('up').value,target:$('target').value});
+    $(key).onchange=()=>{
+      const up=$('up').value, target=$('target').value;
+      load(parsed,source,{up,target:up[1]===target[1] ? (up[1]==='X'?'+Z':'+X') : target});
+    };
   }
   $('confirm').onclick=()=>load(parsed,source,{...state,confirmed:true});
   $('badge').textContent=override?.confirmed ? state.badge : override ? 'Unconfirmed' : 'Auto-Inferred';

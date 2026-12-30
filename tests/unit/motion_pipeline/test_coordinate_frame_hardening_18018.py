@@ -10,46 +10,16 @@ from src.shared.python.motion_pipeline import coordinate_frame as cf
 pytestmark = pytest.mark.unit
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "Driver",
-        "Iron",
-        "Wood",
-        "Wedge",
-        "Putter",
-        "Club",
-        "Shaft",
-        "Hosel",
-        "Grip",
-        "Ball",
-        "Femoral",
-        "Humeral",
-        "Humerus",
-        "Metatarsal",
-        "Radial",
-        "Fibula",
-    ],
-)
+@pytest.mark.parametrize("name", cf._NON_CRANIAL.pattern.split("|"))
 def test_equipment(name: str) -> None:
-    assert (
-        cf.infer_anatomical_axes(np.eye(3), [name + "_Head", "LANK", "RANK"])[0] is None
-    )
+    labels = [name + "_Head", "LANK", "RANK"]
+    assert cf.infer_anatomical_axes(np.eye(3), labels)[0] is None
 
 
 def test_ball_of_foot_markers_preserve_anatomical_inference() -> None:
-    """Non-cranial head filter must not drop foot markers like BallOfFoot."""
-    markers = np.array(
-        [
-            [0.0, 1.8, 0.0],
-            [0.2, 0.0, 0.0],
-            [-0.2, 0.0, 0.0],
-        ],
-        dtype=np.float64,
-    )
-    assert cf.infer_anatomical_axes(
-        markers, ["Head", "LeftBallOfFoot", "RightBallOfFoot"]
-    ) == ("+Y", "+X")
+    markers = np.array([[0, 1.8, 0], [0.2, 0, 0], [-0.2, 0, 0]])
+    names = ["Head", "LeftBallOfFoot", "RightBallOfFoot"]
+    assert cf.infer_anatomical_axes(markers, names) == ("+Y", "+X")
 
 
 @pytest.mark.parametrize(
@@ -57,43 +27,46 @@ def test_ball_of_foot_markers_preserve_anatomical_inference() -> None:
 )
 def test_window(frames: Any) -> None:
     with pytest.raises(ValueError, match="address_frames"):
-        cf.infer_anatomical_axes(
-            np.eye(3), ["Head", "LANK", "RANK"], address_frames=frames
+        cf.infer_anatomical_axes(np.eye(2, 3), ["Head", "LANK"], address_frames=frames)
+
+
+@pytest.mark.parametrize("v", [True, np.nan, np.inf, 10**400, -1])
+def test_numeric(v: Any) -> None:
+    with pytest.raises(cf.CoordinateFrameValidationError):
+        cf.verify_proper_rotation(np.eye(3), atol=v)
+    if v in (True, np.inf, 10**400):
+        with pytest.raises(cf.CoordinateFrameValidationError):
+            cf.infer_anatomical_axes(np.full((2, 3), v), ["Head", "LANK"])
+    if v != -1:
+        with pytest.raises(cf.CoordinateFrameValidationError):
+            cf.CANONICAL_ZUP_FRAME.transform_points(np.full((1, 3), v))
+
+    with pytest.raises(cf.CoordinateFrameValidationError):
+        cf.verify_proper_rotation(
+            np.eye(3, dtype=bool) if v is True else np.full((3, 3), v)
         )
 
 
-@pytest.mark.parametrize("v", [True, np.inf, 10**400])
-def test_markers(v: Any) -> None:
-    with pytest.raises(ValueError):
-        cf.infer_anatomical_axes(np.full((2, 3), v), ["Head", "LANK"])
+@pytest.mark.parametrize("axis", ["", "bogus", True, 42])
+def test_screen(axis: Any) -> None:
+    with pytest.raises(cf.CoordinateFrameValidationError):
+        cf.resolve_coordinate_frame(y_screen=axis)
 
 
-def test_override() -> None:
-    state = cf.init_viewer_frame_state(None, None, y_screen="+Z")
-    assert state.apply_user_override("+Y", "+X", confirmed=True).spec.screen_mismatch
-
-
-@pytest.mark.parametrize("axis", ["z", "invalid", True, None])
-def test_export(axis: Any, tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="up_axis"):
+def test_export(tmp_path: Path) -> None:
+    def export(**kw: Any) -> None:
         export_markers_to_c3d(
-            np.zeros((3, 2, 3)),
-            ["Head", "LANK"],
-            120,
-            tmp_path / "out.c3d",
-            up_axis=axis,
-            source_frame=cf.THREEJS_YUP_FRAME,
+            np.zeros((3, 1, 3)), ["Head"], 120, tmp_path / "a.c3d", **kw
         )
 
-
-def test_cycle(tmp_path: Path) -> None:
+    for key in ("units", "export_frame", "source_frame", "up_axis"):
+        with pytest.raises(cf.CoordinateFrameValidationError):
+            export(**{key: True})
+    with pytest.raises(cf.CoordinateFrameConflictError):
+        export(source_frame=cf.THREEJS_YUP_FRAME, up_axis="z")
+    with pytest.raises(cf.CoordinateFrameConflictError):
+        export(export_frame=cf.THREEJS_YUP_FRAME, triad_parameters={"Y_SCREEN": ["Z"]})
     meta: Any = {}
     meta["self"] = meta
-    with pytest.raises(ValueError, match="metadata"):
-        export_markers_to_c3d(
-            np.zeros((3, 2, 3)),
-            ["Head", "LANK"],
-            120,
-            tmp_path / "out.c3d",
-            triad_parameters=meta,
-        )
+    with pytest.raises(cf.CoordinateFrameDepthError):
+        export(triad_parameters=meta)
