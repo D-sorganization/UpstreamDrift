@@ -121,3 +121,32 @@ Duplicate columns prevent calibration. No smoothing or gap filling is applied.
 Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
 check known yaw, pitch, both wrist rates and missing data. These synthetic
 checks do not verify the mounting or reference pose in a physical capture.
+
+## Coaching Guides and Notes
+
+Open **Coaching**, pause at a frame and select a pin, line, plane or note.
+Choose measured anchors or enter an XYZ point in metres. **Ground** projects
+the selected point onto the viewer grid. For a spine line, choose Pelvis and
+UprBody. A custom plane needs a nonzero normal, such as `0 1 1`.
+
+**Add at frame** freezes the guide at that position. Choose a P1–P10 label
+to mark a landmark manually. Select the frame number to return, edit the
+text inline, or switch to **All frames** for a fixed reference or swing-wide
+note. Hide, recolor or delete individual guides as needed.
+
+Use **Save JSON** before clearing the list, replacing the capture or closing
+the page. **Load JSON** replaces the current list with up to 100 entries.
+Reopen the same capture first. The viewer checks frame count only, so two
+different swings of the same length can accept each other's notes. The JSON
+contains text and guide coordinates. Keep it with your private capture.
+
+### Preparing C3D Captures
+
+For Intel-format C3D, run the local converter, then open the resulting RW3
+file in the viewer. It preserves point positions, gaps and sample rate.
+It omits analog channels and does not infer sensor orientations or change
+the up axis. Check that the capture uses +Z up before placing guides.
+
+```bash
+python3 -m src.motion_capture.swinglab_coaching swing.c3d swing.rw3
+```

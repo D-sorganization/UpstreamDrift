@@ -6,6 +6,8 @@ import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 
+import { createCoach } from './coach_view.mjs';
+
 const $ = (id) => document.getElementById(id);
 const TRACE_COLORS = Object.freeze({ Club: 0xffb454, LHand: 0x5fd08a, RHand: 0x58b7f0 });
 const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints';
@@ -170,7 +172,10 @@ $('calibrate').onclick = () => {
   showDelivery();
 };
 
+const coach = createCoach(THREE, scene, seek, render);
+
 function show(frame) {
+  coach.show(frame);
   swing.frame = frame;
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
@@ -240,6 +245,7 @@ function load(parsed, source) {
   // The floor sits under the body; a swung club may pass below its lowest sensor.
   const floor = measuredBox(tracks.filter(({ item }) => item !== 'Club')).min.z;
   grid.rotation.x = Math.PI / 2; grid.position.copy(orbit.target).setZ(Number.isFinite(floor) ? floor : 0);
+  coach.reset(swing, grid.position.z);
   floorGrid = grid; scene.add(grid);
   backdropGroup.position.copy(orbit.target).setZ(Number.isFinite(floor) ? floor : 0);
   applyBackdrop(backdropMode);

@@ -39,13 +39,25 @@ main{display:flex;position:relative;flex:1;min-height:200px}
 body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] header,body[data-backdrop="studio-light"] footer{background:#eef3f4}body[data-backdrop="studio-light"] small{color:#4c626b}
 body[data-backdrop="studio-light"] button,body[data-backdrop="studio-light"] select{background:#fff;color:#14232c}body[data-backdrop="studio-light"] button:hover:enabled{background:#d3e0e4;color:#14232c}body[data-backdrop="studio-light"] #open{background:#0c7a6b;color:#fff}
 body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}body[data-backdrop="studio-light"] #error{color:#a3261b}
+#coach{position:absolute;right:12px;top:12px;max-height:calc(100% - 24px);max-width:calc(100% - 24px);overflow:auto;color:#e6eef0;background:#14232cf7;border:1px solid #36505d;border-radius:12px;box-shadow:0 6px 18px #0003}
+#coach[open]{width:330px;z-index:2}#coachTools{padding:0 14px 12px}#coachTools [hidden]{display:none}
+#coach .row{justify-content:space-between;margin-bottom:8px;gap:4px}#coach label{font-size:13px;color:#c0d2da}
+#coach :where(textarea,select,input:not([type=checkbox])){display:block;font:14px system-ui;padding:6px 8px;border-radius:7px;border:1px solid #435e6b;background:#0f1a21;color:white;min-height:38px;max-width:100%}
+#coach label select{max-width:165px}#coach textarea,#coachPoint,#coachXYZ{width:100%;margin:6px 0;resize:vertical}
+#coach section,#coachList{border-top:1px solid #36505d;padding-top:10px}
+#coach button{padding:6px 9px;font-size:13px}#coach #addCoach{background:#11675d;color:white;border-color:#28877b}
+#coachError{color:#ffafa5;font-size:13px;margin:6px 0}#coach input[type=checkbox]{accent-color:#8be4d1}
+@media(max-width:720px){#coach[open]{order:-2;position:static;flex:none;width:auto;max-width:none;max-height:calc(100% - 200px);margin:0 8px}#coach button,#coach select{min-height:44px}}
+#coachCues{position:absolute;bottom:10px;left:12px;max-width:min(320px,85%);max-height:35%;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;color:white}
+#coachCues div{background:#14232cef;border-left:3px solid #8be4d1;margin-top:4px;padding:5px 10px;border-radius:3px}
+@media(max-width:720px){main:has(#coach[open]) #delivery,main:has(#delivery[open]) #coach{display:none}#coach[open]{background:#14232c}}
 </style>
 </head>
 <body>
 <header><h1>SwingLab Viewer</h1><small id="summary"></small><label>Backdrop <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
 <p id="error" role="alert"></p>
 <main>
-<div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas><div id="hover" hidden></div></div>
+<div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas><div id="coachCues"></div><div id="hover" hidden></div></div>
 <details id="delivery">
 <summary>Club delivery</summary>
 <div id="setup">
@@ -67,6 +79,34 @@ body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}bod
 <dt>L wrist rate</dt><dd id="left"><span></span><small></small></dd>
 <dt>R wrist rate</dt><dd id="right"><span></span><small></small></dd>
 </dl>
+</div>
+</details>
+<details id="coach">
+<summary>Coaching</summary>
+<div id="coachTools">
+<div class="row">
+<label>Guide<select id="coachKind"><option value="pin">Pin</option><option value="line">Line</option><option value="plane">Plane</option><option value="note">Note</option></select></label>
+<label>Landmark<select id="coachLandmark"><option value="">None</option><option>P1</option><option>P2</option><option>P3</option><option>P4</option><option>P5</option><option>P6</option><option>P7</option><option>P8</option><option>P9</option><option>P10</option></select></label>
+<label>Color<input id="coachColor" type="color" value="#ff7488"></label>
+</div>
+<div id="coachPoints">
+<div class="row"><label>Anchor<select id="coachStart"></select></label><label><input type="checkbox" id="coachStartFloor"> Ground</label></div>
+<input id="coachPoint" aria-label="Custom anchor in metres" placeholder="X Y Z (m), e.g. 1 0 0">
+<div id="secondPoint" class="row"><label>End<select id="coachEnd"></select></label><label><input type="checkbox" id="coachEndFloor"> Ground</label></div>
+<div id="normal"><label>Plane normal<select id="coachNormal"><option value="[0,0,1]">Horizontal · Z</option><option value="[1,0,0]">Vertical · X</option><option value="[0,1,0]">Vertical · Y</option><option value="custom">Custom</option></select></label>
+<input id="coachXYZ" aria-label="Custom normal X Y Z" placeholder="X Y Z, e.g. 0 1 1"></div>
+</div>
+<textarea id="coachText" rows="2" maxlength="1000" placeholder="Label or coaching note" aria-label="Label or coaching note"></textarea>
+<div class="row"><label><input type="checkbox" id="coachLock"> All frames</label><button id="addCoach">Add at frame</button></div>
+<p id="coachError" role="alert"></p>
+<div id="coachList"></div>
+<div class="row"><button id="saveCoach">Save JSON</button><button id="importCoach">Load JSON</button><button id="clearCoach">Clear</button></div>
+<input type="file" id="readCoach" accept=".json" hidden>
+<template id="coachRow"><section>
+<div class="row"><button title="Go to frame"></button><button title="Change scope"></button><input type="color" aria-label="Guide color"></div>
+<textarea rows="2" maxlength="1000" aria-label="Edit label or note"></textarea>
+<div class="row"><button></button><button>Delete</button></div>
+</section></template>
 </div>
 </details>
 </main>
