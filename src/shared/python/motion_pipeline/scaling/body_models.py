@@ -145,7 +145,7 @@ def _opencap_model() -> BodyModel:
     """Use reported hip centres and paired sites for elbow, knee and ankle pivots."""
     hips = ("LHJC_study", "RHJC_study")
     centres = {PELVIS: hips, _THORAX: hips}
-    parents = {"C7_study": _THORAX}
+    parents = {_THORAX: PELVIS, "C7_study": _THORAX}
     for side, hip in zip(("L", "r"), hips, strict=True):
         shoulder = f"{side}_shoulder_study"
         parents[hip] = PELVIS

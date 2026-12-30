@@ -84,7 +84,9 @@ precedence. A complete Plug-in-Gait pelvis takes priority if an untagged file
 contains both sets.
 
 The reader converts positions to metres in the capture frame. The reference
-pelvis is the mean of the two hip centres. On each side the elbow, knee and
+pelvis is the mean of the two hip centres. The thorax pivots at that same
+point as a child of the pelvis. A pelvic turn therefore moves both shoulders
+unless a relative trunk rotation compensates. On each side the elbow, knee and
 ankle pivots are the midpoints of their medial and lateral sites. The shoulder
 site anchors the upper arm. Each neutral offset is the child position minus
 the parent position. An absent pivot falls back to its nearest observed ancestor.
@@ -93,10 +95,12 @@ uses the generic rig. Detector points such as `RShoulder` remain separate from
 `r_shoulder_study` and do not enter the articulated fit.
 
 Run `python -m pytest tests/unit/motion_pipeline/scaling/test_opencap_rig.py`
-with MuJoCo installed to check a synthetic arm swing and knee bend. The maximum
-Euclidean error over visible model sites must stay below 0.01 m. This checks
-kinematic tracking only. The pelvis stays fixed and marker fit cannot establish
-anatomical joint angles or validate forces.
+with MuJoCo installed to check a synthetic arm swing and knee bend. A separate
+90-degree turn about the vertical Y axis checks that the hips and shoulders
+rotate together. The original two-root rig left the shoulders stationary.
+The maximum Euclidean error over visible model sites must stay below 0.01 m.
+This checks kinematic tracking only. The pelvis centre stays fixed and marker
+fit cannot establish anatomical joint angles or validate forces.
 
 ### Solving a Keypoint IK Seed
 
