@@ -286,6 +286,20 @@ def _analog_samples_per_frame(analog_rate: float, point_rate: float) -> int:
     return samples
 
 
+def _param_section_bounds(raw: bytes) -> tuple[int, int]:
+    """Return validated ``(start, end)`` byte offsets of the parameter section.
+
+    Postcondition: ``0 < start < end <= len(raw)`` and the processor is Intel (84).
+    """
+    ok_h = 512 <= len(raw) <= MAX_FILE_BYTES and raw[0] >= 2 and raw[1] == 0x50
+    _req(ok_h and (p_off := (raw[0] - 1) * 512) + 4 <= len(raw), "Bad C3D header")
+    _req(raw[p_off + 3] == 84, "Unsupported C3D processor", UnsupportedProcessorError)
+    blocks = raw[p_off + 2]
+    param_end = p_off + blocks * 512
+    _req(blocks > 0 and param_end <= len(raw), "Invalid parameter section")
+    return p_off, param_end
+
+
 def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajectory:
     """Parse an Intel little-endian (processor 84) C3D binary payload into SI meters.
 
@@ -294,12 +308,7 @@ def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajecto
     """
     _req(isinstance(data, (bytes, bytearray, memoryview)), "C3D input must be bytes")
     raw = bytes(data)
-    ok_h = 512 <= len(raw) <= MAX_FILE_BYTES and raw[0] >= 2 and raw[1] == 0x50
-    _req(ok_h and (p_off := (raw[0] - 1) * 512) + 4 <= len(raw), "Bad C3D header")
-    _req(raw[p_off + 3] == 84, "Unsupported C3D processor", UnsupportedProcessorError)
-    blocks = raw[p_off + 2]
-    param_end = p_off + blocks * 512
-    _req(blocks > 0 and param_end <= len(raw), "Invalid parameter section")
+    p_off, param_end = _param_section_bounds(raw)
     pm = _walk_params(raw[:param_end], p_off)
 
     def pf(g: str, n: str, d: float | None = None, *, unsigned: bool = False) -> float:
