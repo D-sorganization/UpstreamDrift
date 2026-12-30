@@ -4,33 +4,74 @@ import ast
 import dataclasses
 import hashlib
 import inspect
+import tempfile
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from src.motion_capture.canonical_c3d_exporter import export_markers_to_c3d
 from src.shared.python.matched_swing import quarantine_intake as qi
 from src.shared.python.matched_swing.quarantine_intake import (
     CANONICAL_MARKER_HZ,
     INSOLE_NATIVE_HZ,
     MAX_C3D_BYTES,
+    C3DIntakeConverter,
     CanonicalIntakeRecord,
     InsoleSidecar,
     IntakeScope,
     QuarantineIntakeError,
     QuarantineReceipt,
     RawIntakePayload,
+    compute_canonical_sha256,
     run_quarantined_intake,
     validate_in_quarantine,
     verify_roundtrip_invariants,
 )
-from src.shared.python.motion_pipeline.coordinate_frame import CANONICAL_ZUP_FRAME
+from src.shared.python.motion_pipeline.coordinate_frame import (
+    CANONICAL_ZUP_FRAME,
+    THREEJS_YUP_FRAME,
+    CoordinateFrameSpec,
+)
+from src.shared.python.motion_pipeline.sources.c3d_adapter import C3DAdapter
+from tests.helpers.ezc3d_support import require_ezc3d
 
 pytestmark = pytest.mark.unit
 
 
-def _valid_c3d_bytes(tag: bytes = b"v1") -> bytes:
-    return b"\x02\x50" + tag.ljust(510, b"\x00")
+def _canonical_markers(n_frames: int = 96, offset: float = 0.0) -> np.ndarray:
+    t = np.linspace(0.0, 1.0, n_frames, dtype=np.float64)[:, None]
+    pts = np.zeros((n_frames, 2, 3), dtype=np.float64)
+    pts[:, 0, :] = np.hstack([0.25 + 0.1 * t + offset, -0.5 + 0.05 * t, 1.2 + 0.02 * t])
+    pts[:, 1, :] = np.hstack(
+        [0.35 - 0.05 * t + offset, 0.4 + 0.02 * t, 1.15 - 0.03 * t]
+    )
+    return pts
+
+
+def _real_c3d_bytes(
+    *,
+    markers_xyz: np.ndarray,
+    channel_names: tuple[str, ...] = ("LSHO", "RSHO"),
+    marker_hz: float = CANONICAL_MARKER_HZ,
+    declared_unit: str = "mm",
+    frame_spec: CoordinateFrameSpec = CANONICAL_ZUP_FRAME,
+) -> bytes:
+    require_ezc3d()
+    scale = 1e-3 if declared_unit == "mm" else 1.0
+    pts_m = np.asarray(markers_xyz, dtype=np.float64) * scale
+    with tempfile.TemporaryDirectory() as td:
+        out = Path(td) / "sample.c3d"
+        export_markers_to_c3d(
+            pts_m,
+            list(channel_names),
+            float(marker_hz),
+            out,
+            units=declared_unit,
+            source_frame=frame_spec,
+            export_frame=frame_spec,
+        )
+        return out.read_bytes()
 
 
 def _make_payload(
@@ -38,35 +79,72 @@ def _make_payload(
     filename: str = "swing_001.c3d",
     raw_bytes: bytes | None = None,
     declared_unit: str = "mm",
+    frame_spec: CoordinateFrameSpec = CANONICAL_ZUP_FRAME,
     marker_hz: float = CANONICAL_MARKER_HZ,
     n_frames: int = 96,
     markers_xyz: np.ndarray | None = None,
     marker_timestamps_s: np.ndarray | None = None,
     channel_names: tuple[str, ...] = ("LSHO", "RSHO"),
     insole: InsoleSidecar | None = None,
+    include_insole: bool = True,
     metadata: dict[str, object] | None = None,
+    offset: float = 0.0,
 ) -> RawIntakePayload:
     ts = (
         np.arange(n_frames, dtype=np.float64) / CANONICAL_MARKER_HZ
         if marker_timestamps_s is None
         else marker_timestamps_s
     )
-    pts = (
-        np.full((n_frames, 2, 3), 1000.0, dtype=np.float64)
-        if markers_xyz is None
-        else markers_xyz
-    )
-    if insole is None:
+    if markers_xyz is None:
+        base_m = _canonical_markers(n_frames, offset=offset)
+        in_frame_m = CANONICAL_ZUP_FRAME.transform_points(base_m, target=frame_spec)
+        pts = in_frame_m * (1000.0 if declared_unit == "mm" else 1.0)
+    else:
+        pts = markers_xyz
+    if insole is None and include_insole:
         insole = InsoleSidecar(
             timestamps_s=np.arange(10, dtype=np.float64) / INSOLE_NATIVE_HZ,
             cop_norm=np.full((10, 2), 0.5, dtype=np.float64),
             sample_rate_hz=INSOLE_NATIVE_HZ,
         )
+    if raw_bytes is None:
+        c3d_pts = (
+            pts
+            if isinstance(pts, np.ndarray)
+            and pts.dtype.kind not in ("b", "O")
+            and pts.ndim == 3
+            and pts.shape[2] == 3
+            and np.all(np.isfinite(pts))
+            else _canonical_markers(n_frames, offset=offset) * 1000.0
+        )
+        c3d_unit = declared_unit if declared_unit in ("m", "mm") else "mm"
+        c3d_hz = (
+            float(marker_hz)
+            if not isinstance(marker_hz, bool)
+            and isinstance(marker_hz, (int, float))
+            and 1.0 <= float(marker_hz) <= 10_000.0
+            else CANONICAL_MARKER_HZ
+        )
+        c3d_ch = (
+            channel_names
+            if len(set(channel_names)) == len(channel_names)
+            and len(channel_names) == c3d_pts.shape[1]
+            else ("LSHO", "RSHO")
+        )
+        raw = _real_c3d_bytes(
+            markers_xyz=c3d_pts,
+            channel_names=c3d_ch,
+            marker_hz=c3d_hz,
+            declared_unit=c3d_unit,
+            frame_spec=frame_spec,
+        )
+    else:
+        raw = raw_bytes
     return RawIntakePayload(
         filename=filename,
-        raw_bytes=_valid_c3d_bytes() if raw_bytes is None else raw_bytes,
+        raw_bytes=raw,
         declared_unit=declared_unit,
-        frame_spec=CANONICAL_ZUP_FRAME,
+        frame_spec=frame_spec,
         marker_hz=marker_hz,
         marker_timestamps_s=ts,
         markers_xyz=pts,
@@ -79,41 +157,22 @@ def _make_payload(
 class _SpyConverter:
     def __init__(self) -> None:
         self.call_count = 0
+        self._inner = C3DIntakeConverter()
 
     def convert(
         self, receipt: QuarantineReceipt, payload: RawIntakePayload
     ) -> CanonicalIntakeRecord:
         self.call_count += 1
-        pts_m = (payload.markers_xyz * receipt.unit_scale_to_m).astype(np.float64)
-        pts_m.flags.writeable = False
-        ts = payload.marker_timestamps_s.astype(np.float64).copy()
-        ts.flags.writeable = False
-        insole_ts = (
-            payload.insole.timestamps_s.astype(np.float64).copy()
-            if payload.insole is not None
-            else None
-        )
-        if insole_ts is not None:
-            insole_ts.flags.writeable = False
-        digest = hashlib.sha256(pts_m.tobytes() + ts.tobytes()).hexdigest()
-        return CanonicalIntakeRecord(
-            intake_key=receipt.intake_key,
-            raw_sha256=receipt.raw_sha256,
-            canonical_sha256=digest,
-            marker_hz=CANONICAL_MARKER_HZ,
-            markers_zup_m=pts_m,
-            marker_timestamps_s=ts,
-            insole_hz=INSOLE_NATIVE_HZ if insole_ts is not None else None,
-            insole_timestamps_s=insole_ts,
-            frame_spec=CANONICAL_ZUP_FRAME,
-        )
+        return self._inner.convert(receipt, payload)
 
 
 @pytest.mark.parametrize(
     ("override", "expected_code"),
     [
         ({"raw_bytes": b"\x00\x00" + b"\x00" * 510}, "BAD_MAGIC"),
+        ({"raw_bytes": b"\x02\x50" + b"v1".ljust(510, b"\x00")}, "BAD_C3D"),
         ({"filename": "../../escape.c3d"}, "ZIP_SLIP"),
+        ({"filename": "."}, "ZIP_SLIP"),
         ({"markers_xyz": np.full((96, 2, 3), np.nan)}, "NON_FINITE"),
         ({"declared_unit": "cm"}, "BAD_UNIT"),
         ({"raw_bytes": b""}, "SIZE_LIMIT"),
@@ -130,37 +189,198 @@ def test_stage1_rejects_malformed_payload_with_zero_converter_calls(
     assert exc_info.value.code == expected_code
     assert spy.call_count == 0
     assert store == {}
+    assert not any((tmp_path / "quarantine").rglob("*.c3d"))
 
 
-def test_96hz_c3d_and_10hz_insole_roundtrip_invariants(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("frame_spec", "declared_unit", "include_insole"),
+    [
+        (CANONICAL_ZUP_FRAME, "mm", True),
+        (THREEJS_YUP_FRAME, "mm", True),
+        (CoordinateFrameSpec("+Y", "-Z"), "m", False),
+    ],
+)
+def test_real_c3d_coordinate_and_timing_roundtrip(
+    tmp_path: Path,
+    frame_spec: CoordinateFrameSpec,
+    declared_unit: str,
+    include_insole: bool,
+) -> None:
     scope = IntakeScope("tenant_a", tmp_path / "quarantine", "c3d-17893-v1")
-    payload = _make_payload(declared_unit="mm")
+    payload = _make_payload(
+        declared_unit=declared_unit,
+        frame_spec=frame_spec,
+        include_insole=include_insole,
+    )
     spy = _SpyConverter()
     store: dict[tuple[str, str, str], CanonicalIntakeRecord] = {}
     record = run_quarantined_intake(payload, scope, spy, store)
     assert spy.call_count == 1
     assert record.marker_hz == pytest.approx(96.0, rel=1e-9)
-    assert record.insole_hz == pytest.approx(10.0, rel=1e-9)
     assert record.frame_spec == CANONICAL_ZUP_FRAME
     assert record.markers_zup_m.flags.writeable is False
     assert record.marker_timestamps_s.flags.writeable is False
-    expected_m = np.full((96, 2, 3), 1.0, dtype=np.float64)
+    expected_m = _canonical_markers(96)
     verify_roundtrip_invariants(record, expected_m, payload.marker_timestamps_s)
 
+    reexported = tmp_path / "reexported.c3d"
+    export_markers_to_c3d(
+        record.markers_zup_m,
+        list(payload.channel_names),
+        record.marker_hz,
+        reexported,
+        units="m",
+        source_frame=record.frame_spec,
+        export_frame=CANONICAL_ZUP_FRAME,
+    )
+    reloaded = C3DAdapter().load(reexported)
+    reloaded_pts = np.array(
+        [
+            [
+                [f.markers[n].x, f.markers[n].y, f.markers[n].z]
+                for n in payload.channel_names
+            ]
+            for f in reloaded.frames
+        ],
+        dtype=np.float64,
+    )
+    assert float(np.max(np.abs(reloaded_pts - expected_m))) <= 1e-6
 
-def test_idempotent_retry_returns_same_digest_without_duplicates(
-    tmp_path: Path,
-) -> None:
+
+def test_idempotent_retry_and_corrected_resubmission(tmp_path: Path) -> None:
     scope = IntakeScope("tenant_a", tmp_path / "quarantine", "c3d-17893-v1")
-    payload = _make_payload()
+    payload = _make_payload(declared_unit="mm")
     spy = _SpyConverter()
     store: dict[tuple[str, str, str], CanonicalIntakeRecord] = {}
+
     first = run_quarantined_intake(payload, scope, spy, store)
     second = run_quarantined_intake(payload, scope, spy, store)
     assert first.intake_key == second.intake_key
     assert first.canonical_sha256 == second.canonical_sha256
     assert spy.call_count == 1
     assert len(store) == 1
+
+    # Same raw_bytes with updated insole sidecar must NOT return stale cached record.
+    shifted_insole = InsoleSidecar(
+        timestamps_s=np.arange(10, dtype=np.float64) / INSOLE_NATIVE_HZ + 0.02,
+        cop_norm=np.full((10, 2), 0.75, dtype=np.float64),
+        sample_rate_hz=INSOLE_NATIVE_HZ,
+    )
+    resub = dataclasses.replace(payload, insole=shifted_insole)
+    third = run_quarantined_intake(resub, scope, spy, store)
+    assert third.intake_key != first.intake_key
+    assert third.canonical_sha256 != first.canonical_sha256
+    assert spy.call_count == 2
+    assert len(store) == 2
+
+    # Same raw_bytes with mismatched declared_unit or markers_xyz must fail closed.
+    wrong_unit = dataclasses.replace(payload, declared_unit="m")
+    with pytest.raises(QuarantineIntakeError) as exc_unit:
+        run_quarantined_intake(wrong_unit, scope, spy, store)
+    assert exc_unit.value.code == "BAD_UNIT"
+
+    wrong_pts = dataclasses.replace(payload, markers_xyz=payload.markers_xyz + 50.0)
+    with pytest.raises(QuarantineIntakeError) as exc_pts:
+        run_quarantined_intake(wrong_pts, scope, spy, store)
+    assert exc_pts.value.code == "BAD_C3D"
+    assert spy.call_count == 2
+
+
+def test_quarantine_staging_is_content_addressed_and_isolated(tmp_path: Path) -> None:
+    qroot = tmp_path / "quarantine"
+    scope = IntakeScope("tenant_a", qroot, "c3d-17893-v1")
+    p1 = _make_payload(filename="same.c3d", offset=0.0)
+    p2 = _make_payload(filename="same.c3d", offset=0.25)
+    r1 = validate_in_quarantine(p1, scope)
+    r2 = validate_in_quarantine(p2, scope)
+
+    assert r1.raw_sha256 != r2.raw_sha256
+    assert r1.quarantined_path != r2.quarantined_path
+    assert hashlib.sha256(r1.quarantined_path.read_bytes()).hexdigest() == r1.raw_sha256
+    assert hashlib.sha256(r2.quarantined_path.read_bytes()).hexdigest() == r2.raw_sha256
+    assert r1.quarantined_path.parent == (qroot / "tenant_a").resolve()
+
+    # Tenant "." must never write into root and block another tenant.
+    dot_scope = IntakeScope(".", qroot, "c3d-17893-v1")
+    with pytest.raises(QuarantineIntakeError) as exc_dot:
+        validate_in_quarantine(_make_payload(filename="tenant_b"), dot_scope)
+    assert exc_dot.value.code == "ZIP_SLIP"
+    assert not (qroot / "tenant_b").exists()
+
+
+def test_stage1_cross_checks_c3d_channels_units_axes_and_timing(
+    tmp_path: Path,
+) -> None:
+    scope = IntakeScope("tenant_a", tmp_path / "quarantine", "c3d-17893-v1")
+    base = _make_payload(declared_unit="mm", frame_spec=THREEJS_YUP_FRAME)
+
+    bad_ch = dataclasses.replace(base, channel_names=("FAKE1", "FAKE2"))
+    with pytest.raises(QuarantineIntakeError) as exc_ch:
+        validate_in_quarantine(bad_ch, scope)
+    assert exc_ch.value.code == "BAD_CHANNELS"
+
+    bad_frame = dataclasses.replace(base, frame_spec=CANONICAL_ZUP_FRAME)
+    with pytest.raises(QuarantineIntakeError) as exc_frame:
+        validate_in_quarantine(bad_frame, scope)
+    assert exc_frame.value.code == "BAD_FRAME"
+
+    bad_rate_ts = _make_payload(
+        marker_hz=96.0,
+        marker_timestamps_s=np.arange(96, dtype=np.float64) / 50.0,
+    )
+    with pytest.raises(QuarantineIntakeError) as exc_rate:
+        validate_in_quarantine(bad_rate_ts, scope)
+    assert exc_rate.value.code == "BAD_TIMING"
+
+    huge_rate = _make_payload(
+        marker_hz=1e6,
+        marker_timestamps_s=np.arange(96, dtype=np.float64) / 1e6,
+    )
+    with pytest.raises(QuarantineIntakeError) as exc_huge:
+        validate_in_quarantine(huge_rate, scope)
+    assert exc_huge.value.code == "BAD_TIMING"
+
+    offset_insole = InsoleSidecar(
+        timestamps_s=np.arange(10, dtype=np.float64) / INSOLE_NATIVE_HZ + 1000.0,
+        cop_norm=np.full((10, 2), 0.5, dtype=np.float64),
+        sample_rate_hz=INSOLE_NATIVE_HZ,
+    )
+    with pytest.raises(QuarantineIntakeError) as exc_align:
+        validate_in_quarantine(_make_payload(insole=offset_insole), scope)
+    assert exc_align.value.code == "BAD_TIMING"
+
+
+def test_converter_output_validated_before_caching(tmp_path: Path) -> None:
+    scope = IntakeScope("tenant_a", tmp_path / "quarantine", "c3d-17893-v1")
+    payload = _make_payload()
+    good = C3DIntakeConverter()
+
+    class _MutatingConverter:
+        def __init__(self, mutator: object) -> None:
+            self._mutator = mutator
+
+        def convert(
+            self, receipt: QuarantineReceipt, pl: RawIntakePayload
+        ) -> CanonicalIntakeRecord:
+            rec = good.convert(receipt, pl)
+            return self._mutator(rec)  # type: ignore[operator]
+
+    bad_mutators = [
+        lambda r: dataclasses.replace(
+            r,
+            markers_zup_m=np.zeros((5, 7, 2), dtype=np.float64),
+            marker_timestamps_s=np.arange(5, dtype=np.float64) / 96.0,
+        ),
+        lambda r: dataclasses.replace(r, marker_hz=-3.0),
+        lambda r: dataclasses.replace(r, canonical_sha256="garbage"),
+        lambda r: dataclasses.replace(r, insole_hz=None, insole_timestamps_s=None),
+    ]
+    for mut in bad_mutators:
+        store: dict[tuple[str, str, str], CanonicalIntakeRecord] = {}
+        with pytest.raises(QuarantineIntakeError) as exc_info:
+            run_quarantined_intake(payload, scope, _MutatingConverter(mut), store)
+        assert exc_info.value.code == "BAD_CONVERTER_OUTPUT"
+        assert store == {}
 
 
 def test_invalid_input_matrix_fails_closed(tmp_path: Path) -> None:
@@ -174,28 +394,45 @@ def test_invalid_input_matrix_fails_closed(tmp_path: Path) -> None:
         cur["k"] = nxt
         cur = nxt
     huge_ts: object = np.array([10**400, 0.01, 0.02], dtype=object)
+    obj_bools: object = np.full((96, 2, 3), True, dtype=object)
     bad_insole = InsoleSidecar(
         timestamps_s=np.array([0.0, 0.1, 0.1]),
         cop_norm=np.full((3, 2), 0.5),
         sample_rate_hz=10.0,
     )
-    bad_cases = [
-        _make_payload(marker_hz=True),  # type: ignore[arg-type]
-        _make_payload(markers_xyz=np.ones((96, 2, 3), dtype=np.bool_)),
-        _make_payload(markers_xyz=np.full((96, 2, 3), np.inf)),
-        _make_payload(declared_unit="cm"),
-        _make_payload(marker_timestamps_s=np.array([0.0, 0.01, 0.01, 0.02])),
-        _make_payload(marker_timestamps_s=np.array([0.0, 0.02, 0.01, 0.03])),
-        _make_payload(raw_bytes=b"\x02\x50" + b"\x00" * MAX_C3D_BYTES),
-        _make_payload(metadata=cyclic),
-        _make_payload(metadata=deep),
-        _make_payload(insole=bad_insole),
-        _make_payload(channel_names=("LSHO", "LSHO")),
-        _make_payload(marker_timestamps_s=huge_ts),
+    bad_cases: list[tuple[RawIntakePayload, str]] = [
+        (_make_payload(marker_hz=True), "TYPE_BOOL"),  # type: ignore[arg-type]
+        (_make_payload(markers_xyz=np.ones((96, 2, 3), dtype=np.bool_)), "TYPE_BOOL"),
+        (_make_payload(markers_xyz=obj_bools), "TYPE_BOOL"),  # type: ignore[arg-type]
+        (_make_payload(markers_xyz=np.full((96, 2, 3), np.inf)), "NON_FINITE"),
+        (_make_payload(declared_unit="cm"), "BAD_UNIT"),
+        (
+            _make_payload(marker_timestamps_s=np.array([0.0, 0.01, 0.01, 0.02])),
+            "NON_MONOTONIC_TIME",
+        ),
+        (
+            _make_payload(marker_timestamps_s=np.array([0.0, 0.02, 0.01, 0.03])),
+            "NON_MONOTONIC_TIME",
+        ),
+        (_make_payload(raw_bytes=b"\x02\x50" + b"\x00" * MAX_C3D_BYTES), "SIZE_LIMIT"),
+        (_make_payload(metadata=cyclic), "DEPTH_OR_CYCLE"),
+        (_make_payload(metadata=deep), "DEPTH_OR_CYCLE"),
+        (_make_payload(insole=bad_insole), "NON_MONOTONIC_TIME"),
+        (_make_payload(channel_names=("LSHO", "LSHO")), "BAD_CHANNELS"),
+        (_make_payload(marker_timestamps_s=huge_ts), "NON_FINITE"),  # type: ignore[arg-type]
     ]
-    for bad in bad_cases:
-        with pytest.raises(QuarantineIntakeError):
+    for bad, expected_code in bad_cases:
+        with pytest.raises(QuarantineIntakeError) as exc_info:
             validate_in_quarantine(bad, scope)
+        assert exc_info.value.code == expected_code
+
+    # Shared acyclic references in metadata must be allowed.
+    shared_list = [1, 2, 3]
+    receipt = validate_in_quarantine(
+        _make_payload(metadata={"a": (), "b": (), "c": shared_list, "d": shared_list}),
+        scope,
+    )
+    assert receipt.frame_count == 96
 
 
 def test_symlink_escape_rejected(tmp_path: Path) -> None:
@@ -210,17 +447,74 @@ def test_symlink_escape_rejected(tmp_path: Path) -> None:
     assert exc_info.value.code == "ZIP_SLIP"
 
 
-def test_forged_record_fails_roundtrip_verification(tmp_path: Path) -> None:
+def test_forged_records_fail_roundtrip_verification_independently(
+    tmp_path: Path,
+) -> None:
     scope = IntakeScope("tenant_a", tmp_path / "quarantine", "c3d-17893-v1")
     payload = _make_payload()
     store: dict[tuple[str, str, str], CanonicalIntakeRecord] = {}
-    record = run_quarantined_intake(payload, scope, _SpyConverter(), store)
-    expected_m = np.full((96, 2, 3), 1.0, dtype=np.float64)
+    record = run_quarantined_intake(payload, scope, C3DIntakeConverter(), store)
+    expected_m = _canonical_markers(96)
+
+    # 1. Forged marker coordinate ONLY (digest recomputed so 1e-6 m check fires).
     forged_pts = record.markers_zup_m.copy()
     forged_pts[0, 0, 0] += 1e-3
-    forged = dataclasses.replace(record, markers_zup_m=forged_pts, marker_hz=50.0)
-    with pytest.raises(QuarantineIntakeError):
-        verify_roundtrip_invariants(forged, expected_m, payload.marker_timestamps_s)
+    forged_pts.flags.writeable = False
+    forged_pts_rec = dataclasses.replace(
+        record,
+        markers_zup_m=forged_pts,
+        canonical_sha256=compute_canonical_sha256(
+            intake_key=record.intake_key,
+            raw_sha256=record.raw_sha256,
+            marker_hz=record.marker_hz,
+            markers_zup_m=forged_pts,
+            marker_timestamps_s=record.marker_timestamps_s,
+            insole_hz=record.insole_hz,
+            insole_timestamps_s=record.insole_timestamps_s,
+            frame_spec=record.frame_spec,
+        ),
+    )
+    with pytest.raises(QuarantineIntakeError) as exc_pts:
+        verify_roundtrip_invariants(
+            forged_pts_rec, expected_m, payload.marker_timestamps_s
+        )
+    assert exc_pts.value.code == "ROUNDTRIP_MISMATCH"
+    assert "exceeds" in str(exc_pts.value)
+
+    # 2. Forged digest ONLY.
+    forged_sha = dataclasses.replace(record, canonical_sha256="0" * 64)
+    with pytest.raises(QuarantineIntakeError) as exc_sha:
+        verify_roundtrip_invariants(forged_sha, expected_m, payload.marker_timestamps_s)
+    assert exc_sha.value.code == "ROUNDTRIP_MISMATCH"
+
+    # 3. Forged marker_hz ONLY.
+    forged_hz = dataclasses.replace(record, marker_hz=50.0)
+    with pytest.raises(QuarantineIntakeError) as exc_hz:
+        verify_roundtrip_invariants(forged_hz, expected_m, payload.marker_timestamps_s)
+    assert exc_hz.value.code == "ROUNDTRIP_MISMATCH"
+
+    # 4. Forged insole alignment offset ONLY (digest recomputed so alignment fires).
+    bad_its = (np.arange(10, dtype=np.float64) / INSOLE_NATIVE_HZ) + 1.0
+    bad_its.flags.writeable = False
+    forged_align = dataclasses.replace(
+        record,
+        insole_timestamps_s=bad_its,
+        canonical_sha256=compute_canonical_sha256(
+            intake_key=record.intake_key,
+            raw_sha256=record.raw_sha256,
+            marker_hz=record.marker_hz,
+            markers_zup_m=record.markers_zup_m,
+            marker_timestamps_s=record.marker_timestamps_s,
+            insole_hz=record.insole_hz,
+            insole_timestamps_s=bad_its,
+            frame_spec=record.frame_spec,
+        ),
+    )
+    with pytest.raises(QuarantineIntakeError) as exc_align:
+        verify_roundtrip_invariants(
+            forged_align, expected_m, payload.marker_timestamps_s
+        )
+    assert exc_align.value.code == "ROUNDTRIP_MISMATCH"
 
 
 def test_source_ast_has_zero_bare_assert_and_print() -> None:

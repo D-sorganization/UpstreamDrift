@@ -1,12 +1,15 @@
 """Quarantined client intake for C3D uploads (WP3 #18023; converter #17893).
 
-Stage 1 validates and atomically stages raw bytes in an isolated quarantine
-directory; Stage 2 runs the converter once per content-addressed intake key.
+Stage 1 validates payload contracts plus real C3D binary contents before
+atomically staging content-addressed raw bytes in an isolated quarantine
+directory; Stage 2 invokes the converter once per content-addressed intake
+key and verifies converter outputs before caching.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -14,7 +17,7 @@ import tempfile
 from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final, NoReturn, Protocol
+from typing import Any, Final, NoReturn, Protocol
 
 import numpy as np
 
@@ -24,12 +27,23 @@ from src.shared.python.motion_pipeline.coordinate_frame import (
     resolve_coordinate_frame,
     verify_proper_rotation,
 )
+from src.shared.python.motion_pipeline.sources.base import AdapterContractError
+from src.shared.python.motion_pipeline.sources.c3d_adapter import C3DAdapter
 
 logger = logging.getLogger(__name__)
 MAX_C3D_BYTES: Final = 32 * 1024 * 1024
 MAX_DEPTH: Final = 16
 CANONICAL_MARKER_HZ: Final = 96.0
 INSOLE_NATIVE_HZ: Final = 10.0
+_MIN_MARKER_HZ: Final = 1.0
+_MAX_MARKER_HZ: Final = 10_000.0
+_MIN_INSOLE_HZ: Final = 1.0
+_MAX_INSOLE_HZ: Final = 1_000.0
+_MARKER_RATE_REL_TOL: Final = 1e-3
+_INSOLE_RATE_REL_TOL: Final = 5e-3
+_INSOLE_START_ALIGN_S: Final = 0.05
+_C3D_COORD_REL_TOL: Final = 1e-4
+_ROUNDTRIP_REL_TOL: Final = 1e-6
 _MAX_COORD_M: Final = 1e4
 _UNIT_SCALE: Final = {"m": 1.0, "mm": 1e-3}
 _DRIVE_RE: Final = re.compile(r"^[A-Za-z]:")
@@ -47,6 +61,14 @@ def _fail(code: str, message: str) -> NoReturn:
     raise QuarantineIntakeError(message, code=code)
 
 
+def _norm_float(value: float) -> float:
+    return 0.0 if value == 0.0 else float(value)
+
+
+def _close(actual: float, expected: float, rel: float) -> bool:
+    return abs(actual - expected) <= rel * max(abs(expected), 1e-12)
+
+
 def _scalar_float(value: object, name: str) -> float:
     if isinstance(value, (bool, np.bool_)):
         _fail("TYPE_BOOL", f"{name} must be a number, got bool")
@@ -58,14 +80,18 @@ def _scalar_float(value: object, name: str) -> float:
         _fail("NON_FINITE", f"{name} not representable as float64")
     if not np.isfinite(out):
         _fail("NON_FINITE", f"{name} must be finite, got {out!r}")
-    return out
+    return _norm_float(out)
 
 
 def _float_array(value: object, name: str) -> np.ndarray:
-    if isinstance(value, np.ndarray) and value.dtype.kind == "b":
-        _fail("TYPE_BOOL", f"{name} must not be bool dtype")
     if not isinstance(value, np.ndarray):
-        _fail("NON_FINITE", f"{name} must be ndim array, got {type(value).__name__}")
+        _fail("NON_FINITE", f"{name} must be ndarray, got {type(value).__name__}")
+    if value.dtype.kind == "b":
+        _fail("TYPE_BOOL", f"{name} must not be bool dtype")
+    if value.dtype == object and any(
+        isinstance(elem, (bool, np.bool_)) for elem in value.flat
+    ):
+        _fail("TYPE_BOOL", f"{name} must not contain bool elements")
     try:
         return np.asarray(value, dtype=np.float64)
     except (OverflowError, TypeError, ValueError):
@@ -85,13 +111,55 @@ def _timestamps(value: object, name: str) -> np.ndarray:
     return ts
 
 
+def _validate_rate_timing(
+    rate_hz: float,
+    ts: np.ndarray,
+    *,
+    min_hz: float,
+    max_hz: float,
+    rel_tol: float,
+    name: str,
+    code: str = "BAD_TIMING",
+) -> None:
+    if not min_hz <= rate_hz <= max_hz:
+        _fail(code, f"{name} {rate_hz:g} Hz outside [{min_hz:g}, {max_hz:g}]")
+    median_dt = float(np.median(np.diff(ts)))
+    if not _close(median_dt, 1.0 / rate_hz, rel_tol):
+        _fail(
+            code,
+            f"{name} median dt {median_dt:g} s disagrees with {rate_hz:g} Hz",
+        )
+
+
+def _validate_insole_alignment(
+    marker_ts: np.ndarray,
+    insole_ts: np.ndarray,
+    insole_hz: float,
+    *,
+    code: str = "BAD_TIMING",
+) -> None:
+    start_gap = abs(float(insole_ts[0] - marker_ts[0]))
+    if start_gap > _INSOLE_START_ALIGN_S:
+        _fail(
+            code,
+            f"insole start offset {start_gap:g} s exceeds {_INSOLE_START_ALIGN_S} s",
+        )
+    end_limit = max(_INSOLE_START_ALIGN_S, 1.0 / insole_hz)
+    end_gap = abs(float(insole_ts[-1] - marker_ts[-1]))
+    if end_gap > end_limit:
+        _fail(code, f"insole end offset {end_gap:g} s exceeds {end_limit:g} s")
+
+
 def _metadata(value: object) -> None:
     if value is None:
         return
-    seen: set[int] = set()
-    stack: list[tuple[object, int]] = [(value, 0)]
+    active: set[int] = set()
+    stack: list[tuple[object, int, bool]] = [(value, 0, False)]
     while stack:
-        node, depth = stack.pop()
+        node, depth, exiting = stack.pop()
+        if exiting:
+            active.discard(id(node))
+            continue
         if depth > MAX_DEPTH:
             _fail("DEPTH_OR_CYCLE", f"metadata exceeds MAX_DEPTH={MAX_DEPTH}")
         if isinstance(node, Mapping):
@@ -100,16 +168,20 @@ def _metadata(value: object) -> None:
             children = tuple(node)
         else:
             continue
-        if id(node) in seen:
+        node_id = id(node)
+        if node_id in active:
             _fail("DEPTH_OR_CYCLE", "metadata contains a cycle")
-        seen.add(id(node))
-        stack.extend((c, depth + 1) for c in children)
+        active.add(node_id)
+        stack.append((node, depth, True))
+        stack.extend((c, depth + 1, False) for c in children)
 
 
 def _safe_name(value: object, name: str) -> str:
     bad = (
         not isinstance(value, str)
         or not value.strip()
+        or value != value.strip()
+        or value in {".", ".."}
         or any(ord(c) < 32 or ord(c) == 127 for c in value)
         or "/" in value
         or "\\" in value
@@ -122,8 +194,25 @@ def _safe_name(value: object, name: str) -> str:
     return value  # type: ignore[return-value]
 
 
+def _array_sha256(arr: np.ndarray) -> str:
+    norm = np.where(arr == 0.0, 0.0, arr.astype(np.float64, copy=False))
+    return hashlib.sha256(np.ascontiguousarray(norm, dtype="<f8").tobytes()).hexdigest()
+
+
+def _canonical_json_sha256(document: Mapping[str, object]) -> str:
+    encoded = json.dumps(
+        document,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
 @dataclass(frozen=True, slots=True)
 class IntakeScope:
+    """Tenant, quarantine root, and converter version binding."""
+
     tenant_id: str
     quarantine_root: Path
     converter_version: str
@@ -131,6 +220,8 @@ class IntakeScope:
 
 @dataclass(frozen=True, slots=True)
 class InsoleSidecar:
+    """Native-timestamp insole pressure sidecar stream."""
+
     timestamps_s: np.ndarray
     cop_norm: np.ndarray
     sample_rate_hz: float = INSOLE_NATIVE_HZ
@@ -138,6 +229,8 @@ class InsoleSidecar:
 
 @dataclass(frozen=True, slots=True)
 class RawIntakePayload:
+    """Client upload payload entering Stage 1 quarantine."""
+
     filename: str
     raw_bytes: bytes
     declared_unit: str
@@ -152,6 +245,8 @@ class RawIntakePayload:
 
 @dataclass(frozen=True, slots=True)
 class QuarantineReceipt:
+    """Frozen Stage 1 validation and staging receipt."""
+
     intake_key: tuple[str, str, str]
     raw_sha256: str
     quarantined_path: Path
@@ -163,6 +258,8 @@ class QuarantineReceipt:
 
 @dataclass(frozen=True, slots=True)
 class CanonicalIntakeRecord:
+    """Frozen Stage 2 canonical Z-up intake record in metres."""
+
     intake_key: tuple[str, str, str]
     raw_sha256: str
     canonical_sha256: str
@@ -183,35 +280,213 @@ class ConverterProtocol(Protocol):
         """Convert a staged payload into a canonical Z-up record in metres."""
 
 
-def _quarantine_path(scope: IntakeScope, safe_name: str) -> Path:
+def compute_canonical_sha256(
+    *,
+    intake_key: tuple[str, str, str],
+    raw_sha256: str,
+    marker_hz: float,
+    markers_zup_m: np.ndarray,
+    marker_timestamps_s: np.ndarray,
+    insole_hz: float | None,
+    insole_timestamps_s: np.ndarray | None,
+    frame_spec: CoordinateFrameSpec,
+) -> str:
+    """Compute RFC-8259 sorted-key UTF-8 JSON SHA-256 over a canonical record."""
+    doc: dict[str, object] = {
+        "frame_spec": frame_spec.to_dict(),
+        "insole_hz": None if insole_hz is None else _norm_float(float(insole_hz)),
+        "insole_timestamps_sha256": (
+            None if insole_timestamps_s is None else _array_sha256(insole_timestamps_s)
+        ),
+        "insole_timestamps_shape": (
+            None if insole_timestamps_s is None else list(insole_timestamps_s.shape)
+        ),
+        "intake_key": list(intake_key),
+        "marker_hz": _norm_float(float(marker_hz)),
+        "marker_timestamps_sha256": _array_sha256(marker_timestamps_s),
+        "marker_timestamps_shape": list(marker_timestamps_s.shape),
+        "markers_zup_m_sha256": _array_sha256(markers_zup_m),
+        "markers_zup_m_shape": list(markers_zup_m.shape),
+        "raw_sha256": raw_sha256,
+    }
+    return _canonical_json_sha256(doc)
+
+
+def _compute_input_digest(
+    *,
+    raw_sha256: str,
+    payload: RawIntakePayload,
+    marker_hz: float,
+    markers: np.ndarray,
+    marker_ts: np.ndarray,
+    insole_parts: tuple[float, np.ndarray, np.ndarray] | None,
+) -> str:
+    insole_doc: dict[str, object] | None = None
+    if insole_parts is not None:
+        ihz, its, icop = insole_parts
+        insole_doc = {
+            "cop_norm_sha256": _array_sha256(icop),
+            "cop_norm_shape": list(icop.shape),
+            "sample_rate_hz": _norm_float(ihz),
+            "timestamps_sha256": _array_sha256(its),
+            "timestamps_shape": list(its.shape),
+        }
+    return _canonical_json_sha256(
+        {
+            "channel_names": list(payload.channel_names),
+            "declared_unit": payload.declared_unit,
+            "frame_spec": {
+                "handedness": payload.frame_spec.handedness,
+                "target_axis": payload.frame_spec.target_axis,
+                "up_axis": payload.frame_spec.up_axis,
+            },
+            "insole": insole_doc,
+            "marker_hz": _norm_float(marker_hz),
+            "marker_timestamps_sha256": _array_sha256(marker_ts),
+            "marker_timestamps_shape": list(marker_ts.shape),
+            "markers_xyz_sha256": _array_sha256(markers),
+            "markers_xyz_shape": list(markers.shape),
+            "raw_sha256": raw_sha256,
+        }
+    )
+
+
+def _quarantine_path(scope: IntakeScope, safe_name: str, raw_sha256: str) -> Path:
     tenant = _safe_name(scope.tenant_id, "tenant_id")
     if not isinstance(scope.quarantine_root, Path):
         _fail("ZIP_SLIP", "quarantine_root must be a Path")
-    parent = scope.quarantine_root / tenant
-    if parent.is_symlink() or (parent / safe_name).is_symlink():
+    if scope.quarantine_root.is_symlink():
+        _fail("ZIP_SLIP", "quarantine_root symlink is rejected")
+    root_resolved = scope.quarantine_root.resolve()
+    tenant_dir = scope.quarantine_root / tenant
+    if tenant_dir.is_symlink():
         _fail("ZIP_SLIP", "symlink inside quarantine root is rejected")
-    resolved = (parent / safe_name).resolve()
-    if not resolved.is_relative_to(scope.quarantine_root.resolve()):
-        _fail("ZIP_SLIP", f"resolved path escapes quarantine root: {resolved}")
+    tenant_resolved = tenant_dir.resolve()
+    if (
+        tenant_resolved == root_resolved
+        or tenant_resolved.parent != root_resolved
+        or not tenant_resolved.is_relative_to(root_resolved)
+    ):
+        _fail("ZIP_SLIP", f"tenant path must sit strictly inside root: {tenant_dir}")
+    staged = tenant_dir / f"{raw_sha256}_{safe_name}"
+    if staged.is_symlink():
+        _fail("ZIP_SLIP", "symlink inside quarantine root is rejected")
+    resolved = staged.resolve()
+    if (
+        resolved == tenant_resolved
+        or resolved.parent != tenant_resolved
+        or not resolved.is_relative_to(tenant_resolved)
+    ):
+        _fail("ZIP_SLIP", f"resolved path escapes tenant dir: {resolved}")
     return resolved
 
 
-def _insole(insole: object) -> None:
+def _traj_to_points_m(traj: Any, channel_names: tuple[str, ...]) -> np.ndarray:
+    pts = np.empty((traj.num_frames, len(channel_names), 3), dtype=np.float64)
+    for fi, frame in enumerate(traj.frames):
+        for mi, label in enumerate(channel_names):
+            marker = frame.markers.get(label)
+            if marker is None:
+                _fail("BAD_C3D", f"C3D missing finite sample for {label!r} at {fi}")
+            pts[fi, mi] = (marker.x, marker.y, marker.z)
+    _finite(pts, "c3d.points")
+    return pts
+
+
+def _extract_c3d_points_m(
+    c3d_path: Path, channel_names: tuple[str, ...]
+) -> tuple[np.ndarray, dict[str, Any]]:
+    try:
+        traj = C3DAdapter().load(c3d_path)
+    except (AdapterContractError, RuntimeError, ValueError, OSError) as exc:
+        _fail("BAD_C3D", f"C3D parse failed: {exc}")
+    return _traj_to_points_m(traj, channel_names), dict(traj.metadata)
+
+
+def _validate_staged_c3d(
+    c3d_path: Path,
+    payload: RawIntakePayload,
+    markers: np.ndarray,
+    scale: float,
+    marker_hz: float,
+) -> None:
+    try:
+        traj = C3DAdapter().load(c3d_path)
+    except (AdapterContractError, RuntimeError, ValueError, OSError) as exc:
+        _fail("BAD_C3D", f"C3D parse failed: {exc}")
+    meta = traj.metadata
+    c3d_labels = tuple(meta.get("source_labels") or ())
+    if c3d_labels != payload.channel_names:
+        _fail(
+            "BAD_CHANNELS",
+            f"C3D labels {c3d_labels!r} != declared {payload.channel_names!r}",
+        )
+    c3d_unit = str(meta.get("units", "")).strip().lower()
+    if c3d_unit != payload.declared_unit:
+        _fail(
+            "BAD_UNIT",
+            f"C3D units {c3d_unit!r} != declared_unit {payload.declared_unit!r}",
+        )
+    c3d_fps = _scalar_float(meta.get("fps", 0.0), "c3d.fps")
+    if not _close(c3d_fps, marker_hz, _MARKER_RATE_REL_TOL):
+        _fail("BAD_TIMING", f"C3D fps {c3d_fps:g} != declared {marker_hz:g}")
+    frame_meta = meta.get("coordinate_frame")
+    if isinstance(frame_meta, Mapping):
+        decl_y = frame_meta.get("declared_y_screen")
+        decl_x = frame_meta.get("declared_x_screen")
+        if decl_y is not None and decl_y != payload.frame_spec.up_axis:
+            _fail(
+                "BAD_FRAME",
+                f"C3D Y_SCREEN {decl_y!r} != frame_spec.up_axis {payload.frame_spec.up_axis!r}",
+            )
+        if decl_x is not None and decl_x != payload.frame_spec.target_axis:
+            _fail(
+                "BAD_FRAME",
+                f"C3D X_SCREEN {decl_x!r} != frame_spec.target_axis {payload.frame_spec.target_axis!r}",
+            )
+    if traj.num_frames != markers.shape[0]:
+        _fail(
+            "BAD_C3D",
+            f"C3D frame count {traj.num_frames} != payload {markers.shape[0]}",
+        )
+    pts_m = _traj_to_points_m(traj, payload.channel_names)
+    declared_m = markers * scale
+    ref_scale = max(1.0, float(np.max(np.abs(declared_m))))
+    max_diff = float(np.max(np.abs(pts_m - declared_m)))
+    if max_diff > _C3D_COORD_REL_TOL * ref_scale:
+        _fail(
+            "BAD_C3D",
+            f"C3D coordinates disagree with payload markers by {max_diff:g} m",
+        )
+
+
+def _validate_insole(
+    insole: object, marker_ts: np.ndarray
+) -> tuple[float, np.ndarray, np.ndarray]:
     if not isinstance(insole, InsoleSidecar):
         _fail("NON_FINITE", "insole must be InsoleSidecar or None")
-    if _scalar_float(insole.sample_rate_hz, "insole.sample_rate_hz") <= 0:
-        _fail("NON_FINITE", "insole.sample_rate_hz must be > 0")
-    ts = _timestamps(insole.timestamps_s, "insole.timestamps_s")
+    ihz = _scalar_float(insole.sample_rate_hz, "insole.sample_rate_hz")
+    its = _timestamps(insole.timestamps_s, "insole.timestamps_s")
+    _validate_rate_timing(
+        ihz,
+        its,
+        min_hz=_MIN_INSOLE_HZ,
+        max_hz=_MAX_INSOLE_HZ,
+        rel_tol=_INSOLE_RATE_REL_TOL,
+        name="insole.sample_rate_hz",
+    )
+    _validate_insole_alignment(marker_ts, its, ihz)
     cop = _float_array(insole.cop_norm, "insole.cop_norm")
     _finite(cop, "insole.cop_norm")
-    if cop.ndim != 2 or cop.shape[0] != ts.size or cop.shape[1] < 1:
+    if cop.ndim != 2 or cop.shape[0] != its.size or cop.shape[1] < 1:
         _fail("NON_FINITE", "insole.cop_norm must be (len(timestamps), C>=1)")
+    return ihz, its, cop
 
 
 def validate_in_quarantine(
     payload: RawIntakePayload, scope: IntakeScope
 ) -> QuarantineReceipt:
-    """Stage 1: fail-closed validation plus atomic staging of raw C3D bytes."""
+    """Stage 1: fail-closed validation, C3D cross-check, and atomic staging."""
     if not isinstance(payload, RawIntakePayload) or not isinstance(scope, IntakeScope):
         _fail("TYPE_BOOL", "payload/scope must be typed intake dataclasses")
     if not isinstance(payload.raw_bytes, (bytes, bytearray)):
@@ -221,15 +496,15 @@ def validate_in_quarantine(
         _fail("SIZE_LIMIT", f"raw_bytes length {len(raw)} outside (0,{MAX_C3D_BYTES}]")
     if len(raw) < 512 or raw[1] != 0x50:
         _fail("BAD_MAGIC", "C3D header magic failed (byte 1 must be 0x50)")
-    path = _quarantine_path(scope, _safe_name(payload.filename, "filename"))
+    sha = hashlib.sha256(raw).hexdigest()
+    path = _quarantine_path(scope, _safe_name(payload.filename, "filename"), sha)
     if (
         not isinstance(payload.declared_unit, str)
         or payload.declared_unit not in _UNIT_SCALE
     ):
         _fail("BAD_UNIT", f"declared_unit must be in {sorted(_UNIT_SCALE)}")
     scale = _UNIT_SCALE[payload.declared_unit]
-    if _scalar_float(payload.marker_hz, "marker_hz") <= 0:
-        _fail("NON_FINITE", "marker_hz must be > 0")
+    marker_hz = _scalar_float(payload.marker_hz, "marker_hz")
     if not isinstance(payload.frame_spec, CoordinateFrameSpec):
         _fail("BAD_FRAME", "frame_spec must be a CoordinateFrameSpec")
     try:
@@ -260,25 +535,44 @@ def validate_in_quarantine(
     ts = _timestamps(payload.marker_timestamps_s, "marker_timestamps_s")
     if ts.size != markers.shape[0]:
         _fail("NON_MONOTONIC_TIME", "timestamps must match marker frame count")
-    if payload.insole is not None:
-        _insole(payload.insole)
+    _validate_rate_timing(
+        marker_hz,
+        ts,
+        min_hz=_MIN_MARKER_HZ,
+        max_hz=_MAX_MARKER_HZ,
+        rel_tol=_MARKER_RATE_REL_TOL,
+        name="marker_hz",
+    )
+    insole_parts = (
+        _validate_insole(payload.insole, ts) if payload.insole is not None else None
+    )
     _metadata(payload.metadata)
-    sha = hashlib.sha256(raw).hexdigest()
+
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.parent.is_symlink():
         _fail("ZIP_SLIP", "symlink inside quarantine root is rejected")
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".intake-")
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".intake-", suffix=".c3d")
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(raw)
+        _validate_staged_c3d(Path(tmp), payload, markers, scale, marker_hz)
         os.replace(tmp, path)
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)
         raise
+
+    input_digest = _compute_input_digest(
+        raw_sha256=sha,
+        payload=payload,
+        marker_hz=marker_hz,
+        markers=markers,
+        marker_ts=ts,
+        insole_parts=insole_parts,
+    )
     logger.info("quarantined intake staged: %s", path)
     return QuarantineReceipt(
-        (scope.tenant_id, sha, scope.converter_version),
+        (scope.tenant_id, input_digest, scope.converter_version),
         sha,
         path,
         scale,
@@ -294,6 +588,139 @@ def _readonly(arr: np.ndarray) -> np.ndarray:
     return out
 
 
+class C3DIntakeConverter:
+    """#17893 C3D intake converter backed by ``C3DAdapter``."""
+
+    def convert(
+        self, receipt: QuarantineReceipt, payload: RawIntakePayload
+    ) -> CanonicalIntakeRecord:
+        """Read staged C3D bytes, rotate to canonical +Z-up metres, and seal."""
+        pts_m, meta = _extract_c3d_points_m(
+            receipt.quarantined_path, payload.channel_names
+        )
+        fps = _scalar_float(meta.get("fps", payload.marker_hz), "c3d.fps")
+        markers_zup_m = payload.frame_spec.transform_points(
+            pts_m, target=CANONICAL_ZUP_FRAME
+        )
+        ts = _readonly(payload.marker_timestamps_s)
+        insole_hz = (
+            _scalar_float(payload.insole.sample_rate_hz, "insole.sample_rate_hz")
+            if payload.insole is not None
+            else None
+        )
+        insole_ts = (
+            _readonly(payload.insole.timestamps_s)
+            if payload.insole is not None
+            else None
+        )
+        ro_markers = _readonly(markers_zup_m)
+        digest = compute_canonical_sha256(
+            intake_key=receipt.intake_key,
+            raw_sha256=receipt.raw_sha256,
+            marker_hz=fps,
+            markers_zup_m=ro_markers,
+            marker_timestamps_s=ts,
+            insole_hz=insole_hz,
+            insole_timestamps_s=insole_ts,
+            frame_spec=CANONICAL_ZUP_FRAME,
+        )
+        return CanonicalIntakeRecord(
+            intake_key=receipt.intake_key,
+            raw_sha256=receipt.raw_sha256,
+            canonical_sha256=digest,
+            marker_hz=fps,
+            markers_zup_m=ro_markers,
+            marker_timestamps_s=ts,
+            insole_hz=insole_hz,
+            insole_timestamps_s=insole_ts,
+            frame_spec=CANONICAL_ZUP_FRAME,
+        )
+
+
+def _validate_converter_record(
+    record: object, receipt: QuarantineReceipt, payload: RawIntakePayload
+) -> CanonicalIntakeRecord:
+    if not isinstance(record, CanonicalIntakeRecord):
+        _fail("BAD_CONVERTER_OUTPUT", "converter must return CanonicalIntakeRecord")
+    if (
+        record.intake_key != receipt.intake_key
+        or record.raw_sha256 != receipt.raw_sha256
+    ):
+        _fail("BAD_CONVERTER_OUTPUT", "record key/sha256 must match receipt")
+    if record.frame_spec != CANONICAL_ZUP_FRAME:
+        _fail("BAD_FRAME", "record frame_spec must be CANONICAL_ZUP_FRAME")
+    marker_hz = _scalar_float(record.marker_hz, "record.marker_hz")
+    markers = _float_array(record.markers_zup_m, "record.markers_zup_m")
+    _finite(markers, "record.markers_zup_m")
+    expected_shape = (receipt.frame_count, receipt.marker_count, 3)
+    if markers.shape != expected_shape:
+        _fail(
+            "BAD_CONVERTER_OUTPUT",
+            f"record markers shape {markers.shape} != expected {expected_shape}",
+        )
+    if float(np.max(np.abs(markers))) > _MAX_COORD_M:
+        _fail("BAD_CONVERTER_OUTPUT", f"record markers exceed {_MAX_COORD_M} m")
+    ts = _timestamps(record.marker_timestamps_s, "record.marker_timestamps_s")
+    if ts.size != receipt.frame_count:
+        _fail("BAD_CONVERTER_OUTPUT", "record timestamps disagree with frame count")
+    _validate_rate_timing(
+        marker_hz,
+        ts,
+        min_hz=_MIN_MARKER_HZ,
+        max_hz=_MAX_MARKER_HZ,
+        rel_tol=_MARKER_RATE_REL_TOL,
+        name="record.marker_hz",
+        code="BAD_CONVERTER_OUTPUT",
+    )
+    insole_hz: float | None = None
+    insole_ts: np.ndarray | None = None
+    if payload.insole is None:
+        if record.insole_hz is not None or record.insole_timestamps_s is not None:
+            _fail("BAD_CONVERTER_OUTPUT", "unexpected insole data on record")
+    else:
+        if record.insole_hz is None or record.insole_timestamps_s is None:
+            _fail("BAD_CONVERTER_OUTPUT", "missing insole data on record")
+        insole_hz = _scalar_float(record.insole_hz, "record.insole_hz")
+        insole_ts = _timestamps(
+            record.insole_timestamps_s, "record.insole_timestamps_s"
+        )
+        _validate_rate_timing(
+            insole_hz,
+            insole_ts,
+            min_hz=_MIN_INSOLE_HZ,
+            max_hz=_MAX_INSOLE_HZ,
+            rel_tol=_INSOLE_RATE_REL_TOL,
+            name="record.insole_hz",
+            code="BAD_CONVERTER_OUTPUT",
+        )
+        _validate_insole_alignment(
+            ts, insole_ts, insole_hz, code="BAD_CONVERTER_OUTPUT"
+        )
+    expected_digest = compute_canonical_sha256(
+        intake_key=record.intake_key,
+        raw_sha256=record.raw_sha256,
+        marker_hz=marker_hz,
+        markers_zup_m=markers,
+        marker_timestamps_s=ts,
+        insole_hz=insole_hz,
+        insole_timestamps_s=insole_ts,
+        frame_spec=record.frame_spec,
+    )
+    if (
+        not isinstance(record.canonical_sha256, str)
+        or record.canonical_sha256 != expected_digest
+    ):
+        _fail("BAD_CONVERTER_OUTPUT", "record canonical_sha256 mismatch")
+    return replace(
+        record,
+        marker_hz=marker_hz,
+        markers_zup_m=_readonly(markers),
+        marker_timestamps_s=_readonly(ts),
+        insole_hz=insole_hz,
+        insole_timestamps_s=_readonly(insole_ts) if insole_ts is not None else None,
+    )
+
+
 def run_quarantined_intake(
     payload: RawIntakePayload,
     scope: IntakeScope,
@@ -305,37 +732,9 @@ def run_quarantined_intake(
     if receipt.intake_key in store:
         return store[receipt.intake_key]
     record = converter.convert(receipt, payload)
-    if not isinstance(record, CanonicalIntakeRecord):
-        _fail("BAD_CONVERTER_OUTPUT", "converter must return CanonicalIntakeRecord")
-    if (
-        record.intake_key != receipt.intake_key
-        or record.raw_sha256 != receipt.raw_sha256
-    ):
-        _fail("BAD_CONVERTER_OUTPUT", "record key/sha256 must match receipt")
-    if record.frame_spec != CANONICAL_ZUP_FRAME:
-        _fail("BAD_FRAME", "record frame_spec must be CANONICAL_ZUP_FRAME")
-    _scalar_float(record.marker_hz, "record.marker_hz")
-    markers = _float_array(record.markers_zup_m, "record.markers_zup_m")
-    _finite(markers, "record.markers_zup_m")
-    ts = _timestamps(record.marker_timestamps_s, "record.marker_timestamps_s")
-    if markers.ndim != 3 or markers.shape[0] != ts.size:
-        _fail("BAD_CONVERTER_OUTPUT", "record markers/timestamp shapes disagree")
-    sealed = replace(
-        record,
-        markers_zup_m=_readonly(markers),
-        marker_timestamps_s=_readonly(ts),
-        insole_timestamps_s=(
-            _readonly(record.insole_timestamps_s)
-            if record.insole_timestamps_s is not None
-            else None
-        ),
-    )
+    sealed = _validate_converter_record(record, receipt, payload)
     store[receipt.intake_key] = sealed
     return sealed
-
-
-def _close(actual: float, expected: float, rel: float) -> bool:
-    return abs(actual - expected) <= rel * max(abs(expected), 1e-12)
 
 
 def verify_roundtrip_invariants(
@@ -348,9 +747,8 @@ def verify_roundtrip_invariants(
         _fail("ROUNDTRIP_MISMATCH", "record must be CanonicalIntakeRecord")
     if record.frame_spec != CANONICAL_ZUP_FRAME:
         _fail("BAD_FRAME", "record frame_spec must be CANONICAL_ZUP_FRAME")
-    if not _close(
-        _scalar_float(record.marker_hz, "record.marker_hz"), CANONICAL_MARKER_HZ, 1e-3
-    ):
+    marker_hz = _scalar_float(record.marker_hz, "record.marker_hz")
+    if not _close(marker_hz, CANONICAL_MARKER_HZ, _MARKER_RATE_REL_TOL):
         _fail("ROUNDTRIP_MISMATCH", f"marker_hz must be ~{CANONICAL_MARKER_HZ}")
     markers = _float_array(record.markers_zup_m, "record.markers_zup_m")
     expected = _float_array(expected_markers_m, "expected_markers_m")
@@ -360,22 +758,49 @@ def verify_roundtrip_invariants(
         _fail(
             "ROUNDTRIP_MISMATCH", f"shape {markers.shape} != expected {expected.shape}"
         )
+    ref_scale = max(1.0, float(np.max(np.abs(expected)))) if expected.size else 1.0
+    tol_m = _ROUNDTRIP_REL_TOL * ref_scale
     err = float(np.max(np.abs(markers - expected))) if markers.size else 0.0
-    if err > 1e-6:
-        _fail("ROUNDTRIP_MISMATCH", f"round-trip marker error {err:g} m exceeds 1e-6 m")
+    if err > tol_m:
+        _fail(
+            "ROUNDTRIP_MISMATCH",
+            f"round-trip marker error {err:g} m exceeds {tol_m:g} m",
+        )
     ts = _timestamps(record.marker_timestamps_s, "record.marker_timestamps_s")
     exp_ts = _float_array(expected_timestamps_s, "expected_timestamps_s")
     _finite(exp_ts, "expected_timestamps_s")
     if ts.shape != exp_ts.shape or not np.allclose(ts, exp_ts, rtol=1e-9, atol=1e-12):
         _fail("ROUNDTRIP_MISMATCH", "record timestamps != expected timestamps")
-    if not _close(float(np.median(np.diff(ts))), 1.0 / CANONICAL_MARKER_HZ, 1e-3):
+    if not _close(
+        float(np.median(np.diff(ts))), 1.0 / CANONICAL_MARKER_HZ, _MARKER_RATE_REL_TOL
+    ):
         _fail("ROUNDTRIP_MISMATCH", "median marker dt not within 1e-3 of 1/96 s")
+    insole_hz: float | None = None
+    insole_ts: np.ndarray | None = None
     if record.insole_timestamps_s is not None:
         if record.insole_hz is None:
             _fail("ROUNDTRIP_MISMATCH", "insole_hz required with insole timestamps")
-        ihz = _scalar_float(record.insole_hz, "record.insole_hz")
-        if not _close(ihz, INSOLE_NATIVE_HZ, 5e-3):
+        insole_hz = _scalar_float(record.insole_hz, "record.insole_hz")
+        if not _close(insole_hz, INSOLE_NATIVE_HZ, _INSOLE_RATE_REL_TOL):
             _fail("ROUNDTRIP_MISMATCH", f"insole_hz must be ~{INSOLE_NATIVE_HZ}")
-        its = _timestamps(record.insole_timestamps_s, "record.insole_timestamps_s")
-        if not _close(float(np.median(np.diff(its))), 0.1, 5e-3):
+        insole_ts = _timestamps(
+            record.insole_timestamps_s, "record.insole_timestamps_s"
+        )
+        if not _close(float(np.median(np.diff(insole_ts))), 0.1, _INSOLE_RATE_REL_TOL):
             _fail("ROUNDTRIP_MISMATCH", "median insole dt not within 5e-3 of 0.1 s")
+        _validate_insole_alignment(ts, insole_ts, insole_hz, code="ROUNDTRIP_MISMATCH")
+    expected_digest = compute_canonical_sha256(
+        intake_key=record.intake_key,
+        raw_sha256=record.raw_sha256,
+        marker_hz=marker_hz,
+        markers_zup_m=markers,
+        marker_timestamps_s=ts,
+        insole_hz=insole_hz,
+        insole_timestamps_s=insole_ts,
+        frame_spec=record.frame_spec,
+    )
+    if (
+        not isinstance(record.canonical_sha256, str)
+        or record.canonical_sha256 != expected_digest
+    ):
+        _fail("ROUNDTRIP_MISMATCH", "record canonical_sha256 does not match payload")
