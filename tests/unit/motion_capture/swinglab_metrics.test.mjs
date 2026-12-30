@@ -38,8 +38,29 @@ test('ISB thoracohumeral YXY reports plane, elevation, internal rotation by side
   const frame = metrics.captureMetrics(data)(0);
   assert.equal(frame.rightArm.tag, 'PRIOR_DRIVEN');
   frame.rightArm.value.forEach((angle, i) => near(angle, [90, 90, 90][i]));
-  frame.leftArm.value.forEach((angle, i) => near(angle, [-90, 90, -90][i]));
+  frame.leftArm.value.forEach((angle, i) => near(angle, [90, 90, 90][i]));
   suppress(metrics.captureMetrics(demo())(0).rightArm);
+});
+
+/** World X (anterior) and Y (left) sensor axes of a right arm at Y(plane) X(-elevation) Y(rotation). */
+function rightArmAxes(...degrees) {
+  const [p, e, r] = degrees.map((value) => value * Math.PI / 180);
+  const turn = (a, [x, y, z]) => [x * Math.cos(a) + z * Math.sin(a), y, z * Math.cos(a) - x * Math.sin(a)];
+  const raise = (a, [x, y, z]) => [x, y * Math.cos(a) - z * Math.sin(a), y * Math.sin(a) + z * Math.cos(a)];
+  const world = (v) => { const [x, y, z] = turn(p, raise(-e, turn(r, v))); return [x, -z, y]; };
+  return [world([1, 0, 0]), world([0, 0, -1])];
+}
+
+test('mirror-image arms read the same plane, elevation and internal rotation', () => {
+  // Abduction, scapular plane, forward flexion, across the body, behind the back.
+  for (const pose of [[0, 90, 0], [30, 60, 20], [90, 90, -90], [120, 75, 40], [-60, 45, -35]]) {
+    const data = demo(), [x, y] = rightArmAxes(...pose);
+    axes(data, 0, 'RUprArm', x, y);
+    axes(data, 0, 'LUprArm', [x[0], -x[1], x[2]], [-y[0], y[1], -y[2]]);
+    const { leftArm, rightArm } = metrics.captureMetrics(data)(0);
+    rightArm.value.forEach((angle, i) => near(angle, pose[i]));
+    leftArm.value.forEach((angle, i) => near(angle, pose[i]));
+  }
 });
 
 test('missing or malformed axes suppress only dependent estimates', () => {
@@ -93,6 +114,27 @@ test('sequence orders interval midpoints, suppressing gaps, ties within a trace 
   data.rows[1][data.itemMap.Club.X] = NaN;
   suppress(metrics.captureMetrics(data)(0).sequence);
   suppress(metrics.captureMetrics(demo())(0).sequence);
+});
+
+test('a peak within the tie tolerance of another step is never unique, in any order', () => {
+  const sequenceOf = (steps) => {
+    const data = demo();
+    data.rows = data.rows.slice(0, steps.length + 1);
+    data.declaredSamples = data.rows.length;
+    data.sampleRate = 100;
+    let a = 0;
+    data.rows.forEach((_, f) => {
+      if (f) a += steps[f - 1];
+      for (const item of ['Pelvis', 'UprBody', 'LUprArm', 'RUprArm', 'Club']) {
+        axes(data, f, item, [Math.cos(a), Math.sin(a), 0], [-Math.sin(a), Math.cos(a), 0]);
+      }
+    });
+    return metrics.captureMetrics(data)(0).sequence;
+  };
+  suppress(sequenceOf([0.4, 0.4 + 0.6e-7, 0.4 + 1.2e-7]));
+  suppress(sequenceOf([0.4 + 1.2e-7, 0.4 + 0.6e-7, 0.4]));
+  // A tie below a clear peak does not hide it.
+  assert.equal(sequenceOf([0.4, 0.4 + 0.6e-7, 0.5]).value[0].timeMs, 25);
 });
 
 test('ambiguous headers cannot produce any estimate', () => {
