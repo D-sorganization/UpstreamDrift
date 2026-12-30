@@ -148,13 +148,6 @@ def test_bool_empty_string_and_cyclic_dict_rejected(tmp_path: Path) -> None:
 
 
 def test_hatchling_metadata_smoke_and_ast_hygiene() -> None:
-    # test_build_hooks installs fake Hatchling modules during collection.
-    with patch.dict(sys.modules):
-        for name in tuple(sys.modules):
-            if name == "hatchling" or name.startswith("hatchling."):
-                del sys.modules[name]
-        packaged = guard.run_hatchling_metadata_smoke(REPO_ROOT)
-    assert isinstance(packaged, tuple)
     nodes = list(ast.walk(ast.parse(inspect.getsource(guard))))
     assert not any(isinstance(n, ast.Assert) for n in nodes)
     assert not any(
@@ -163,3 +156,11 @@ def test_hatchling_metadata_smoke_and_ast_hygiene() -> None:
         and n.func.id == "print"
         for n in nodes
     )
+    # test_build_hooks installs fake Hatchling modules during collection.
+    with patch.dict(sys.modules):
+        for name in tuple(sys.modules):
+            if name == "hatchling" or name.startswith("hatchling."):
+                del sys.modules[name]
+        pytest.importorskip("hatchling")
+        packaged = guard.run_hatchling_metadata_smoke(REPO_ROOT)
+    assert isinstance(packaged, tuple)
