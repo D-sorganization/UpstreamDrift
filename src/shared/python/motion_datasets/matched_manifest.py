@@ -8,12 +8,58 @@ belong to the store and the producers of the referenced receipts.
 import re
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from .canonical import SCHEMA_VERSION
 
-Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
-Text = Annotated[str, StringConstraints(min_length=1, pattern=r"\S")]
+EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+_EMAIL_RE = re.compile(r"[^\s@/:\\]+@[^\s@/:\\]+\.[^\s@/:\\]+")
+_IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_DRIVE_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _reject_unsafe_text(value: str) -> str:
+    """Reject control chars, host paths, emails, and IP literals in Text fields."""
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise ValueError("text must not contain control characters")
+    stripped = value.strip()
+    if (
+        stripped.startswith(("/", "\\"))
+        or _DRIVE_RE.match(stripped)
+        or stripped.casefold().startswith("file://")
+        or _EMAIL_RE.search(value)
+        or _IPV4_RE.search(value)
+    ):
+        raise ValueError("text must not contain host paths, emails, or IP literals")
+    return value
+
+
+def _validate_digest(value: str) -> str:
+    """Reject placeholder and newline-suffixed digests (``$`` allows trailing ``\\n``)."""
+    if re.fullmatch(r"[0-9a-f]{64}", value) is None:
+        raise ValueError("digest must be exactly 64 lowercase hex characters")
+    if value == EMPTY_SHA256:
+        raise ValueError("empty-input SHA-256 is not a valid artifact digest")
+    return value
+
+
+Digest = Annotated[
+    str,
+    StringConstraints(pattern=r"^[0-9a-f]{64}$"),
+    AfterValidator(_validate_digest),
+]
+Text = Annotated[
+    str,
+    StringConstraints(min_length=1, pattern=r"\S"),
+    AfterValidator(_reject_unsafe_text),
+]
 _MULTISENSE_GOLF_NAMES = frozenset({"multisensegolf", "multisensegolfraw"})
 
 
@@ -96,6 +142,23 @@ class MatchedSwingManifest(_Record):
             raise ValueError("MultiSenseGolf requires the native insole sidecar")
         if self.insole and self.insole.sha256 == self.c3d.sha256:
             raise ValueError("insole and C3D must reference distinct objects")
+        source_pairs = [(s.dataset, s.sha256) for s in self.sources]
+        if len(set(source_pairs)) != len(source_pairs):
+            raise ValueError("duplicate sources")
+        if len({s.sha256 for s in self.sources}) != len(self.sources):
+            raise ValueError("duplicate source digests")
+        artifact_digests = [
+            self.c3d.sha256,
+            self.trajectory.sha256,
+            *(r.sha256 for r in self.receipts),
+        ]
+        if self.insole is not None:
+            artifact_digests.append(self.insole.sha256)
+        for digest in (self.mujoco_ik_sha256, self.mujoco_fd_sha256):
+            if digest is not None:
+                artifact_digests.append(digest)
+        if len(set(artifact_digests)) != len(artifact_digests):
+            raise ValueError("artifact digests must be pairwise distinct")
         if len({tool.name for tool in self.tools}) != len(self.tools):
             raise ValueError("ambiguous tool versions")
         if len({r.gate for r in self.receipts}) != len(self.receipts):
