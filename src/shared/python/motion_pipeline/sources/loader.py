@@ -10,11 +10,12 @@ from .opencap_markers import OPENCAP_MARKER_SET_NAME
 from .registry import load_any, registered_adapters
 
 
-def _pipeline_payload(data: LoadedPayload) -> LoadedPayload:
-    """Expose the OpenCap marker channel to preprocessing and geometric IK."""
+def _pipeline_payload(path: Path, data: LoadedPayload) -> LoadedPayload:
+    """Project standalone OpenCap files for IK, preserving complete sessions."""
     if (
         not isinstance(data, CanonicalObservations)
         or data.marker_set_name != OPENCAP_MARKER_SET_NAME
+        or not path.is_file()
     ):
         return data
     return MarkerTrajectory(
@@ -47,11 +48,11 @@ def load_source(path: Path, format_hint: str | None = None) -> LoadedPayload:
         for cls in registered_adapters():
             if cls.format_name.lower() == format_hint.lower():
                 adapter = cls()
-                return _pipeline_payload(adapter.load_checked(path))
+                return _pipeline_payload(path, adapter.load_checked(path))
         known = sorted(cls.format_name for cls in registered_adapters())
         raise ValueError(
             f"Unknown source format {format_hint!r}; "
             f"no registered adapter matches. Known formats: {known}"
         )
 
-    return _pipeline_payload(load_any(path))
+    return _pipeline_payload(path, load_any(path))
