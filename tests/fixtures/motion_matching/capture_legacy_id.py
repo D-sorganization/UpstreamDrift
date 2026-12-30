@@ -35,7 +35,7 @@ def capture(destination: Path) -> None:
     sim = FullBodySimulator(NativeMujocoFullBodyModel(SPEC.read_bytes()))
     # Break the singular symmetry of a straight, all-zero dual grip.
     q = preload_feet(sim, 0.1 * np.sin(np.arange(sim.nv)))
-    v = sim.consistent_velocity(q, np.linspace(-0.1, 0.1, sim.nv))
+    v = sim.consistent_velocity(q, np.linspace(-0.1, 0.1, sim.nv, dtype=np.float64))
     phase = np.linspace(-np.pi, np.pi, sim.actuated.size, endpoint=False)
 
     def target(t: float) -> Vector:
