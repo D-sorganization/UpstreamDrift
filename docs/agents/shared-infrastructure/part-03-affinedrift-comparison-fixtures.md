@@ -155,3 +155,6 @@ for versioned SI shaft, grip and head specifications, trim instructions and
 
 Use [club_fitting.assembly](../../../src/shared/python/club_fitting/assembly.py)
 for [trimmed mass properties and swingweight](../../research/club_assembly.md).
+
+Use [club_fitting.shaft_links](../../../src/shared/python/club_fitting/shaft_links.py)
+for [conservative shaft discretization](../../research/shaft_links.md).
