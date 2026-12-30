@@ -18,10 +18,15 @@ from src.shared.python.motion_pipeline.contracts import (
     MarkerTrajectory,
     SkeletonRig,
 )
+from src.shared.python.motion_pipeline.ik.base import IKConfig
 from src.shared.python.motion_pipeline.ik.geometric_backend import (
     GeometricIKSolver,
     forward_kinematics,
+    forward_kinematics_frames,
+    marker_fit_error,
 )
+
+from src.shared.python.motion_pipeline.scaling import build_default_skeleton
 
 pytestmark = pytest.mark.unit
 
@@ -371,14 +376,14 @@ def _asymmetric_trajectory(
                 if name in points:
                     points[name] = pivot + rot @ (points[name] - pivot)
         # Asymmetric arms: reuse _ARMS but angle differs per side by order.
-        for index, (shoulders, distal) in enumerate(_ARMS):
+        for index, (shoulders, arm_markers) in enumerate(_ARMS):
             shoulder = next((s for s in shoulders if s in points), None)
             if shoulder is None:
                 continue
             angle = (1.1 if index % 2 == 0 else 2.0) * phase
             rot = _rotation("Z", angle)
             sp = points[shoulder]
-            for name in distal:
+            for name in arm_markers:
                 if name in points:
                     points[name] = sp + rot @ (points[name] - sp)
         poses.append(points)
@@ -404,3 +409,133 @@ def test_asymmetric_limb_swing_fits_every_schema() -> None:
         right_hip="RASI+RPSI",
     )
     assert _max_fit_error(_build(pip, "plug-in-gait"), pip) < _MAX_FIT_ERROR_M
+
+
+@pytest.mark.parametrize("schema", sorted(_POSES))
+def test_inferred_body_follows_swing_through_pipeline(schema: str) -> None:
+    pytest.importorskip("mujoco")
+    from src.shared.python.motion_pipeline import orchestrator as pipeline
+
+    markers = _swing(_POSES[schema])
+    if schema != "plug-in-gait":
+        markers.metadata["source_schema"] = schema
+    config = pipeline.PipelineConfig(adapter=pipeline.AdapterOverride(format="auto"))
+    result = pipeline.MotionPipeline(config).run(markers)
+    assert result.success and result.matched_trajectory is not None
+    assert result.metadata["marker_fit"]["ik_marker_max_error"] < _MAX_FIT_ERROR_M
+    rig = result.matched_trajectory.skeleton
+    assert rig.metadata["body_model_schema"] == schema.lower()
+    assert rig.metadata["marker_count"] == len(_POSES[schema])
+    assert result.metadata["skeleton_inferred"]
+    assert "not anatomical" in (result.message or "")
+
+
+@pytest.fixture
+def markers() -> MarkerTrajectory:
+    capture = _swing(_COCO_POSE, frames=3)
+    capture.metadata["source_schema"] = "COCO_17"
+    return capture
+
+
+def test_late_markers_and_unknowns(markers: MarkerTrajectory) -> None:
+    markers.frames[0].markers["left_wrist"].occluded = True
+    markers.frames[-1].markers["club"] = Marker(name="club", x=1, y=2, z=3)
+    rig = build_default_skeleton(markers)
+    assert rig.joints["left_wrist"].parent == "left_elbow"
+    assert rig.metadata["reference_frame"] == 1
+    assert rig.metadata["unmodelled_markers"] == ["club"]
+
+
+@pytest.mark.parametrize(
+    "schema", ["custom", "plug-in-gait", "untagged", "other", None, 1, False, []]
+)
+def test_invalid_or_incomplete_schema(schema: object) -> None:
+    markers = _swing(_PLUG_IN_GAIT_POSE, frames=2)
+    if schema != "untagged":
+        tag = "source_marker_set" if schema == "other" else "source_schema"
+        markers.metadata[tag] = schema
+    if not isinstance(schema, str):
+        with pytest.raises(ValueError, match="schema"):
+            build_default_skeleton(markers)
+        return
+    if schema in {"plug-in-gait", "untagged"}:
+        for frame in markers.frames:
+            del frame.markers["LASI"]
+    rig = build_default_skeleton(markers)
+    assert "body_model_schema" not in rig.metadata and rig.root_joint == "root"
+    assert set(rig.joints) == {"root", *markers.frames[0].markers}
+
+
+@pytest.mark.parametrize("occluded_wrist", [False, True])
+def test_sparse_frame(markers: MarkerTrajectory, occluded_wrist: bool) -> None:
+    sparse = markers.frames[1]
+    wrist = sparse.markers["left_wrist"]
+    sparse.markers = {"club": Marker(name="club", x=1, y=2, z=3)}
+    if occluded_wrist:
+        wrist.occluded = True
+        sparse.markers["left_wrist"] = wrist
+    rig = build_default_skeleton(markers)
+    assert len(GeometricIKSolver().solve(markers, rig).frames) == 3
+    assert "club" in rig.joints
+
+
+def test_occluded_equals_missing(markers: MarkerTrajectory) -> None:
+    wrist = markers.frames[1].markers.pop("left_wrist")
+    rig = build_default_skeleton(markers)
+    solver = GeometricIKSolver()
+    expected = solver.solve(markers, rig)
+    fit = marker_fit_error(markers, expected)
+    wrist.occluded = True
+    wrist.x = 10.0
+    markers.frames[1].markers["left_wrist"] = wrist
+    actual = solver.solve(markers, rig)
+    for got, want in zip(actual.frames, expected.frames, strict=True):
+        assert got.q == pytest.approx(want.q)
+    assert marker_fit_error(markers, expected) == pytest.approx(fit)
+    wrist.occluded = False
+    assert marker_fit_error(markers, expected)["ik_marker_max_error"] > 9.0
+    for marker in markers.frames[1].markers.values():
+        marker.occluded = True
+    with pytest.raises(ValueError, match="No marker matches"):
+        GeometricIKSolver().solve(markers, rig)
+
+
+@pytest.mark.parametrize("count", [1, 3])
+def test_degenerate_references(markers: MarkerTrajectory, count: int) -> None:
+    for frame in markers.frames[:count]:
+        shoulder = frame.markers["left_shoulder"]
+        frame.markers["left_elbow"] = shoulder.model_copy(update={"name": "left_elbow"})
+    rig = build_default_skeleton(markers)
+    if count == len(markers.frames):
+        assert "body_model_schema" not in rig.metadata and rig.root_joint == "root"
+    else:
+        assert rig.metadata["body_model_schema"] == "coco_17"
+        assert rig.metadata["reference_frame"] == 1
+        assert np.linalg.norm(rig.joints["left_elbow"].tpose_offset) > 0.0
+
+
+def test_articulated_fit_preserves_rigid_segments() -> None:
+    markers = _swing(_COCO_POSE, frames=9)
+    markers.metadata["source_schema"] = "COCO_17"
+    rig = build_default_skeleton(markers)
+    solved = GeometricIKSolver().solve(markers, rig)
+    step = GeometricIKSolver(IKConfig(max_iterations=1)).solve(markers, rig)
+    error = marker_fit_error(markers, solved)["ik_marker_rmse"]
+    assert error < marker_fit_error(markers, step)["ik_marker_rmse"]
+    summary = solved.metadata["convergence"]
+    assert summary["all_converged"] and summary["monotonic_descent"]
+    assert step.metadata["convergence"]["monotonic_descent"]
+    for state in solved.frames:
+        xyz = forward_kinematics(rig, state.q)
+        frames = forward_kinematics_frames(rig, state.q)
+        assert frames.keys() == rig.joints.keys()
+        rot = np.stack(list(frames.values()))
+        assert np.isfinite(rot).all()
+        assert np.allclose(rot.transpose(0, 2, 1) @ rot, np.eye(3), atol=1e-6, rtol=0)
+        assert np.allclose(np.linalg.det(rot), 1, atol=1e-6, rtol=0)
+        for name, joint in rig.joints.items():
+            if joint.parent:
+                bone_len = float(np.linalg.norm(joint.tpose_offset))
+                assert name == "_thorax" or bone_len > 0.0
+                length = math.dist(xyz[name], xyz[joint.parent])
+                assert length == pytest.approx(bone_len)

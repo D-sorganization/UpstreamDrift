@@ -4,6 +4,7 @@ Open `rw3_viewer.html` in a modern browser. The single file works offline.
 To make a copy from the repository root, run
 `node src/motion_capture/rw3_viewer/build.mjs` and share only the resulting HTML.
 Recipients need neither Node nor UpstreamDrift.
+For a WebGL view with a gap status rail, see the [SwingLab viewer](swinglab_viewer.md).
 
 1. Start with **Synthetic demo**. Play the swing, change speed, or move the frame slider. Click the plot to jump to a frame.
 2. Choose **Open RW3 file** or drop a sectioned text export anywhere on the page. Check the source indicator. A failed import leaves the previous capture visible.

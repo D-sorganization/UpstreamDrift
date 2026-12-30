@@ -13,6 +13,19 @@ def reject_boolean(value: object) -> object:
     return value
 
 
+def check_confidence(value: object) -> float:
+    """Reject boolean and out-of-range scores before coercion and after mutation."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError("confidence must be numeric")
+    if not value >= 0:
+        raise ValueError("confidence must be greater than or equal to 0")
+    if not value <= 1:
+        raise ValueError("confidence must be less than or equal to 1")
+    return float(value)
+
+
 def check_rotation(v: list[list[float]]) -> list[list[float]]:
     """Require a finite orthonormal right-handed basis."""
     if len(v) != 3 or any(len(row) != 3 for row in v):
