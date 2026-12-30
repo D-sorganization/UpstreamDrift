@@ -252,3 +252,170 @@ def test_untyped_corrupt_inputs_raise_parser_error() -> None:
     blob[payload_pos : payload_pos + 4] = struct.pack("<f", 1e30)
     with pytest.raises(sp.CorruptBinaryError):
         sp.parse_c3d_bytes(bytes(blob))
+
+
+@pytest.mark.parametrize(
+    ("rate", "ns"),
+    [
+        (29.97, 20),
+        (59.94, 20),
+        (119.88, 20),
+        (239.76, 20),
+        (59.94, 10),
+        (60.0, 20),
+    ],
+)
+def test_c3d_accepts_ntsc_analog_rates(rate: float, ns: int) -> None:
+    pts = np.array([[[100.0, 200.0, 300.0]]], dtype=np.float64)
+    traj = sp.parse_c3d_bytes(_make_c3d(pts, ("M1",), rate=rate, na=1, ns=ns))
+    assert traj.analog_data is not None
+    assert traj.analog_data.shape == (1, 1, ns)
+
+
+def test_c3d_accepts_float32_step_below_point_rate_and_rejects_bad_ratios() -> None:
+    pts = np.array([[[100.0, 200.0, 300.0]]], dtype=np.float64)
+    rate_f32 = float(np.float32(59.94))
+    one_ulp_below = float(np.nextafter(np.float32(59.94), np.float32(0.0)))
+    blob = bytearray(_make_c3d(pts, ("M1",), rate=rate_f32, na=1, ns=1))
+    marker = (
+        b"RATE"
+        + struct.pack("<h", 9)
+        + struct.pack("<bB", 4, 0)
+        + struct.pack("<f", rate_f32)
+    )
+    idx = blob.rfind(marker)
+    assert idx != -1
+    payload_pos = idx + len(marker) - 4
+    blob[payload_pos : payload_pos + 4] = struct.pack("<f", one_ulp_below)
+    traj = sp.parse_c3d_bytes(bytes(blob))
+    assert traj.analog_data is not None
+    assert traj.analog_data.shape == (1, 1, 1)
+
+    for bad_ratio in (0.5, 0.999, 1.5):
+        bad_blob = bytearray(blob)
+        bad_blob[payload_pos : payload_pos + 4] = struct.pack(
+            "<f", rate_f32 * bad_ratio
+        )
+        with pytest.raises(sp.CorruptBinaryError):
+            sp.parse_c3d_bytes(bytes(bad_blob))
+
+
+def test_file_reads_wrap_missing_loop_and_unlink_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pts = np.zeros((1, 1, 3), dtype=np.float64)
+    root = tmp_path / "sandbox"
+    root.mkdir()
+    c3d_bytes = _make_c3d(pts, ("M1",))
+
+    # Missing files raise PathBoundaryError, never bare FileNotFoundError.
+    with pytest.raises(sp.PathBoundaryError):
+        sp.parse_c3d_file(root / "missing.c3d", allowed_root=root)
+    with pytest.raises(sp.PathBoundaryError):
+        sp.parse_rw3_file(root / "missing.rw3", allowed_root=root)
+
+    # Symlink loops raising RuntimeError during resolve() map to PathBoundaryError.
+    real_resolve = Path.resolve
+
+    def _raise_loop(self: Path, strict: bool = False) -> Path:
+        if self.name == "loop.c3d":
+            raise RuntimeError("Symlink loop from loop.c3d")
+        return real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", _raise_loop)
+    with pytest.raises(sp.PathBoundaryError):
+        sp.parse_c3d_file(root / "loop.c3d", allowed_root=root)
+    monkeypatch.setattr(Path, "resolve", real_resolve)
+
+    # File deleted after resolve() raises PathBoundaryError, never FileNotFoundError.
+    victim = root / "vanish.c3d"
+    victim.write_bytes(c3d_bytes)
+
+    def _unlink_after_resolve(self: Path, strict: bool = False) -> Path:
+        resolved = real_resolve(self, strict=strict)
+        if self == victim and victim.exists():
+            victim.unlink()
+        return resolved
+
+    monkeypatch.setattr(Path, "resolve", _unlink_after_resolve)
+    with pytest.raises(sp.PathBoundaryError):
+        sp.parse_c3d_file(victim, allowed_root=root)
+
+
+def test_file_reads_enforce_bounded_fd_on_growth_and_symlink_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pts = np.zeros((1, 1, 3), dtype=np.float64)
+    root = tmp_path / "sandbox"
+    root.mkdir()
+    c3d_bytes = _make_c3d(pts, ("M1",))
+    rw3_bytes = _make_rw3(pts, ("M1",)).encode("utf-8")
+    rw3_path = root / "ok.rw3"
+    rw3_path.write_bytes(rw3_bytes)
+    real_resolve = Path.resolve
+
+    # RW3 file path parses the bounded bytes without reopening the caller's path.
+    seen_paths: list[Path] = []
+    orig_load = sp.RW3Adapter.load
+
+    def _spy_load(self: Any, path: Path, calibration: Any = None) -> Any:
+        seen_paths.append(path)
+        return orig_load(self, path, calibration)
+
+    monkeypatch.setattr(sp.RW3Adapter, "load", _spy_load)
+    sp.parse_rw3_file(rw3_path, allowed_root=root)
+    assert seen_paths and seen_paths[-1].resolve() != rw3_path.resolve()
+
+    # Growth past MAX_FILE_BYTES after resolve() is rejected for both RW3 and C3D.
+    monkeypatch.setattr(sp, "MAX_FILE_BYTES", 200)
+    for name, payload, parser in (
+        ("grow.rw3", rw3_bytes + b" " * 400, sp.parse_rw3_file),
+        ("grow.c3d", c3d_bytes + b"\x00" * 400, sp.parse_c3d_file),
+    ):
+        target = root / name
+        target.write_bytes(b"x" * 100)
+
+        def _grow(
+            self: Path,
+            strict: bool = False,
+            *,
+            _t: Path = target,
+            _p: bytes = payload,
+        ) -> Path:
+            resolved = real_resolve(self, strict=strict)
+            if self == _t:
+                _t.write_bytes(_p)
+            return resolved
+
+        monkeypatch.setattr(Path, "resolve", _grow)
+        with pytest.raises(sp.ParserError):
+            parser(target, allowed_root=root)
+        monkeypatch.setattr(Path, "resolve", real_resolve)
+
+    # Symlink swap after resolve() must raise PathBoundaryError (when symlinks allowed).
+    outside = tmp_path / "outside_swap.c3d"
+    outside.write_bytes(c3d_bytes)
+    swap = root / "swap.c3d"
+    swap.write_bytes(c3d_bytes)
+    swapped = False
+
+    def _swap(self: Path, strict: bool = False) -> Path:
+        nonlocal swapped
+        resolved = real_resolve(self, strict=strict)
+        if self == swap and not swapped:
+            swap.unlink()
+            try:
+                swap.symlink_to(outside)
+                swapped = True
+            except OSError:
+                swap.write_bytes(c3d_bytes)
+        return resolved
+
+    monkeypatch.setattr(sp, "MAX_FILE_BYTES", 32 * 1024 * 1024)
+    monkeypatch.setattr(Path, "resolve", _swap)
+    try:
+        sp.parse_c3d_file(swap, allowed_root=root)
+    except sp.PathBoundaryError:
+        assert swapped
+    else:
+        assert not swapped

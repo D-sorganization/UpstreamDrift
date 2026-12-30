@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import os
 import stat
 import struct
 import tempfile
@@ -100,7 +101,42 @@ class ParsedMocapTrajectory:
             _req(ok_r, "Invalid rotations", ParserError)
 
 
-def _safe_file(path: Path | str, root: Path | str) -> Path:
+def _open_safe_fd(rr: Path, rel: Path) -> int:
+    parts = rel.parts
+    _req(bool(parts), "Path boundary violation", PathBoundaryError)
+    o_bin = getattr(os, "O_BINARY", 0)
+    o_nof = getattr(os, "O_NOFOLLOW", 0)
+    o_nb = getattr(os, "O_NONBLOCK", 0)
+    if os.open in os.supports_dir_fd:
+        o_dir = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+        cur = os.open(rr, o_dir)
+        try:
+            for part in parts[:-1]:
+                nxt = os.open(part, o_dir | o_nof, dir_fd=cur)
+                os.close(cur)
+                cur = nxt
+            return os.open(parts[-1], os.O_RDONLY | o_nof | o_nb | o_bin, dir_fd=cur)
+        finally:
+            os.close(cur)
+    cur_p = rr
+    for part in parts:
+        cur_p = cur_p / part
+        _req(not cur_p.is_symlink(), "Path boundary violation", PathBoundaryError)
+    fd = os.open(cur_p, os.O_RDONLY | o_nof | o_nb | o_bin)
+    try:
+        lst, fst = cur_p.lstat(), os.fstat(fd)
+        same = not stat.S_ISLNK(lst.st_mode) and (lst.st_dev, lst.st_ino) == (
+            fst.st_dev,
+            fst.st_ino,
+        )
+        _req(same, "Path boundary violation", PathBoundaryError)
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read_safe_bytes(path: Path | str, root: Path | str) -> bytes:
     ok_p = isinstance(path, (str, Path)) and isinstance(root, (str, Path))
     ok_b = not any(isinstance(x, (bool, np.bool_)) for x in (path, root))
     _req(ok_p and ok_b, "Path args must be Path or str", ParserError)
@@ -108,13 +144,24 @@ def _safe_file(path: Path | str, root: Path | str) -> Path:
     _req(not bad, "Unsafe path component", PathBoundaryError)
     try:
         rr, rp = Path(root).resolve(strict=True), Path(path).resolve(strict=True)
-    except OSError as exc:
+    except (OSError, RuntimeError) as exc:
         raise PathBoundaryError("Cannot resolve path") from exc
-    st = rp.stat()
-    ok_r = rr.is_dir() and rp.is_relative_to(rr) and stat.S_ISREG(st.st_mode)
+    ok_r = rr.is_dir() and rp.is_relative_to(rr)
     _req(ok_r, "Path boundary violation", PathBoundaryError)
-    _req(0 < st.st_size <= MAX_FILE_BYTES, "File size out of bounds")
-    return rp
+    try:
+        fd = _open_safe_fd(rr, rp.relative_to(rr))
+    except OSError as exc:
+        raise PathBoundaryError("Cannot open path") from exc
+    try:
+        with os.fdopen(fd, "rb") as handle:
+            st = os.fstat(handle.fileno())
+            _req(stat.S_ISREG(st.st_mode), "Path boundary violation", PathBoundaryError)
+            _req(0 < st.st_size <= MAX_FILE_BYTES, "File size out of bounds")
+            data = handle.read(MAX_FILE_BYTES + 1)
+    except OSError as exc:
+        raise PathBoundaryError("Cannot read path") from exc
+    _req(0 < len(data) <= MAX_FILE_BYTES, "File size out of bounds")
+    return data
 
 
 def _walk_params(data: bytes, offset: int) -> _PMap:
@@ -158,12 +205,12 @@ def _analog_samples_per_frame(analog_rate: float, point_rate: float) -> int:
     """Require a bounded integral number of analog samples per point frame."""
     ratio = analog_rate / point_rate
     _req(
-        math.isfinite(ratio) and 1.0 <= ratio <= MAX_FILE_BYTES,
+        math.isfinite(ratio) and 0.0 < ratio <= MAX_FILE_BYTES,
         "Bad ANALOG:RATE ratio",
     )
     samples = round(ratio)
     _req(
-        samples >= 1 and abs(analog_rate - samples * point_rate) <= 1e-6 * point_rate,
+        samples >= 1 and abs(ratio - samples) <= 1e-6 * samples,
         "Bad ANALOG:RATE ratio",
     )
     return samples
@@ -272,7 +319,7 @@ def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajecto
 
 def parse_c3d_file(path: Path | str, *, allowed_root: Path) -> ParsedMocapTrajectory:
     """Safely validate path boundaries and parse an Intel-endian C3D file."""
-    return parse_c3d_bytes(_safe_file(path, allowed_root).read_bytes())
+    return parse_c3d_bytes(_read_safe_bytes(path, allowed_root))
 
 
 def _map_rw3_trajectory(traj: RW3Trajectory) -> ParsedMocapTrajectory:
@@ -299,13 +346,7 @@ def _map_rw3_trajectory(traj: RW3Trajectory) -> ParsedMocapTrajectory:
     )
 
 
-def parse_rw3_text(text: str) -> ParsedMocapTrajectory:
-    """Parse an RW3 sectioned text trajectory into SI meters via ``RW3Adapter``."""
-    _req(isinstance(text, str), "RW3 input must be str", ParserError)
-    try:
-        raw = text.encode("utf-8")
-    except UnicodeEncodeError as exc:
-        raise ParserError("RW3 input contains invalid Unicode") from exc
+def _parse_rw3_bytes(raw: bytes) -> ParsedMocapTrajectory:
     _req(0 < len(raw) <= MAX_FILE_BYTES, "RW3 payload size out of bounds", ParserError)
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir) / "capture.rw3"
@@ -317,11 +358,16 @@ def parse_rw3_text(text: str) -> ParsedMocapTrajectory:
     return _map_rw3_trajectory(traj)
 
 
+def parse_rw3_text(text: str) -> ParsedMocapTrajectory:
+    """Parse an RW3 sectioned text trajectory into SI meters via ``RW3Adapter``."""
+    _req(isinstance(text, str), "RW3 input must be str", ParserError)
+    try:
+        raw = text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ParserError("RW3 input contains invalid Unicode") from exc
+    return _parse_rw3_bytes(raw)
+
+
 def parse_rw3_file(path: Path | str, *, allowed_root: Path) -> ParsedMocapTrajectory:
     """Safely validate path boundaries and parse an RW3 file via ``RW3Adapter``."""
-    rp = _safe_file(path, allowed_root)
-    try:
-        traj = RW3Adapter().load(rp)
-    except UnverifiedRW3SchemaError as exc:
-        raise ParserError("Invalid RW3 data") from exc
-    return _map_rw3_trajectory(traj)
+    return _parse_rw3_bytes(_read_safe_bytes(path, allowed_root))
