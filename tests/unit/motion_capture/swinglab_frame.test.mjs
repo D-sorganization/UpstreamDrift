@@ -55,3 +55,57 @@ test('resolveFrame recognizes upper-arm, ball-of-foot, and namespaced labels', (
   assert.equal(state.up, '+Z');
   assert.equal(state.target, '+Y');
 });
+
+test('resolveFrame falls back across full capture when opening window has marker dropout', () => {
+  const page = readFileSync(buildSwingLabHtml({ baseDir: mkdtempSync(join(tmpdir(), 'frame-')) }), 'utf8');
+  const code = page.split('/* frame-start */')[1].split('/* frame-end */')[0];
+  const resolve = Function(code + ';return resolveFrame')();
+  const makeTrack = (item, frames, xyz, dropoutFrames = 0, badValue = Number.NaN) => {
+    const positions = new Float32Array(frames * 3);
+    const valid = new Uint8Array(frames);
+    for (let f = 0; f < frames; f++) {
+      if (f < dropoutFrames) {
+        positions[3 * f] = badValue;
+        positions[3 * f + 1] = badValue;
+        positions[3 * f + 2] = badValue;
+        valid[f] = Number.isFinite(badValue) ? 0 : 1;
+      } else {
+        positions[3 * f] = xyz[0];
+        positions[3 * f + 1] = xyz[1];
+        positions[3 * f + 2] = xyz[2];
+        valid[f] = 1;
+      }
+    }
+    return { item, positions, valid, frames };
+  };
+
+  // 300-frame capture: Head blank for the entire 30-frame opening window, contradictory Y_SCREEN=+Z
+  const state300 = resolve([
+    makeTrack('Head', 300, [0, 1.8, 0], 30, 0),
+    makeTrack('LeftFoot', 300, [0.2, 0, 0], 0),
+    makeTrack('RightFoot', 300, [-0.2, 0, 0], 0),
+  ], { Y_SCREEN: '+Z' });
+  assert.equal(state300.up, '+Y');
+  assert.equal(state300.matrix[1][1], 1);
+  assert.match(state300.warnings.join(' '), /Y_SCREEN.*\+Z.*\+Y/);
+
+  // 100-frame capture: Head has non-finite values in opening 10 frames, no Y_SCREEN
+  const tracks100 = [
+    makeTrack('Head', 100, [0, 1.8, 0], 10, Number.NaN),
+    makeTrack('LeftFoot', 100, [0.2, 0, 0], 0),
+    makeTrack('RightFoot', 100, [-0.2, 0, 0], 0),
+  ];
+  const state100 = resolve(tracks100, {});
+  assert.equal(state100.up, '+Y');
+  assert.match(state100.warnings.join(' '), /Y_SCREEN missing/);
+  const confirmed = resolve(tracks100, {}, { up: '+Y', target: '+X', confirmed: true });
+  assert.deepEqual(confirmed.warnings, []);
+
+  // Missing head/foot markers with no Y_SCREEN defaults to (+Z, +X) matching Python
+  const fallback = resolve([
+    makeTrack('LSHO', 10, [0, 0.25, 1.4], 0),
+    makeTrack('RSHO', 10, [0, -0.25, 1.4], 0),
+  ], { X_SCREEN: '-Y' });
+  assert.equal(fallback.up, '+Z');
+  assert.equal(fallback.target, '+X');
+});

@@ -170,20 +170,36 @@ const axes = ['+X','-X','+Y','-Y','+Z','-Z'];
 const nonCranialRe = /driver|iron|wood|wedge|putter|club|shaft|hosel|grip|ball|femoral|humeral|humerus|metatarsal|radial|fibula/i;
 const cleanMarkerToken = (item) => String(item).split(':').pop().trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
 function resolveFrame(tracks, meta, override) {
-  const center = (match) => {
-    const sum = [0,0,0];
-    let count = 0;
-    for (const t of tracks) {
-      const tok = cleanMarkerToken(t.item);
-      if (tok && match(tok)) {
-        const end = Math.min(30, Math.max(1, Math.floor(t.frames / 10)));
-        for (let i=0; i<end; i++) if (t.valid[i]) {
-          for (let j=0; j<3; j++) sum[j] += t.positions[3*i+j];
-          count++;
+  const median = (vals) => {
+    vals.sort((a, b) => a - b);
+    const mid = vals.length >> 1;
+    return vals.length % 2 ? vals[mid] : 0.5 * (vals[mid - 1] + vals[mid]);
+  };
+  const trackCenter = (t) => {
+    const end = Math.min(t.frames, Math.max(1, Math.min(30, Math.floor(t.frames / 10) || 1)));
+    for (const limit of [end, t.frames]) {
+      const xs = [], ys = [], zs = [];
+      for (let i = 0; i < limit; i++) {
+        if (!t.valid[i]) continue;
+        const x = t.positions[3 * i], y = t.positions[3 * i + 1], z = t.positions[3 * i + 2];
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+          xs.push(x); ys.push(y); zs.push(z);
         }
       }
+      if (xs.length) return [median(xs), median(ys), median(zs)];
     }
-    return count ? sum.map(x => x/count) : [Number.NaN, Number.NaN, Number.NaN];
+    return null;
+  };
+  const center = (match) => {
+    const pts = [];
+    for (const t of tracks) {
+      const tok = cleanMarkerToken(t.item);
+      if (!tok || !match(tok)) continue;
+      const pt = trackCenter(t);
+      if (pt) pts.push(pt);
+    }
+    if (!pts.length) return [Number.NaN, Number.NaN, Number.NaN];
+    return [0, 1, 2].map((j) => pts.reduce((acc, p) => acc + p[j], 0) / pts.length);
   };
   function direction(a,b,exclude) {
     const left = center(a), right = center(b);
@@ -205,10 +221,17 @@ function resolveFrame(tracks, meta, override) {
   const declared = screen('Y_SCREEN');
   const inferred = direction(isHead, (tok) => isLeftAnkle(tok) || isRightAnkle(tok));
   const up = override?.up || frameTable[declared+":"+inferred];
-  const target = [override?.target, direction(isLeftLead, isRightTrail, up[1]), screen('X_SCREEN'), ...axes]
-    .find(a => a && a[1] !== up[1]);
+  const targetCandidates = override?.target
+    ? [override.target]
+    : inferred
+      ? [direction(isLeftLead, isRightTrail, up[1]), screen('X_SCREEN')]
+      : declared
+        ? [screen('X_SCREEN')]
+        : [];
+  const defaultTarget = up[1] === 'X' ? '+Z' : '+X';
+  const target = [...targetCandidates, defaultTarget, ...axes].find(a => a && a[1] !== up[1]);
   const state = frameTable[declared+":"+up+target];
-  return {...state,up,target,warnings:declared || inferred ? state.warnings : []};
+  return {...state,up,target,warnings:override?.confirmed && !declared ? [] : (declared || inferred ? state.warnings : [])};
 }
 function applyFrameRotation(tracks, matrix) {
   const [[r00, r01, r02], [r10, r11, r12], [r20, r21, r22]] = matrix;
