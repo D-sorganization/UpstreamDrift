@@ -251,7 +251,7 @@ def _encode(stream: RW3Trajectory) -> bytes:
         for name in names:
             mount = stream.sensor_frames[name]
             row = (
-                np.zeros(12)
+                np.zeros(12, dtype=int)
                 if mount is None
                 else np.append(mount.rotation, mount.position_m)
             )
