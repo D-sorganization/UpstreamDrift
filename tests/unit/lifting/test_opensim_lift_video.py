@@ -559,7 +559,7 @@ def test_stalled_visualizer_retries_once_inside_original_budget(
             not killed or len(_FakeRenderWorker.instances) == 2
         ):
             attempts.append(timeout)
-            if len(attempts) == 1:
+            if len(attempts) == 1 or (not starting and clock[0] + timeout < 340):
                 if starting:
                     Path(worker.args[-1]).with_suffix(".starting").write_text(
                         str(clock[0])
@@ -579,4 +579,52 @@ def test_stalled_visualizer_retries_once_inside_original_budget(
         assert attempts == [120, 120]
         assert workers[1].kwargs["env"]["GALLIUM_DRIVER"] == "softpipe"
     else:
-        assert not killed and attempts == [120, 120]
+        assert not killed and len(workers) == 1
+        assert sum(attempts) == 240
+
+
+@pytest.mark.parametrize("start_s", [105.0, 135.0])
+@pytest.mark.parametrize("retry_hangs", [False, True])
+def test_late_simbody_stall_shares_deadline_with_one_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start_s: float, retry_hangs: bool
+) -> None:
+    """A young or absent marker at halfway must not disable recovery (#18104)."""
+    from src.engines.physics_engines.opensim.python import msk_lift_video as video
+
+    clock = [0.0]
+    stopped: list[float] = []
+    retry_budgets: list[float] = []
+    _install_render_worker(monkeypatch)
+    monkeypatch.setattr(video, "monotonic", lambda: clock[0])
+
+    def stop(worker: _FakeRenderWorker) -> None:
+        stopped.append(clock[0])
+        worker.kill()
+
+    def communicate(worker: _FakeRenderWorker, timeout: float) -> tuple[str, str]:
+        if worker.kills:
+            return "", ""
+        if worker is not _FakeRenderWorker.instances[0]:
+            retry_budgets.append(timeout)
+            if not retry_hangs:
+                worker.returncode = 0
+                return "", ""
+        clock[0] += timeout
+        if clock[0] >= start_s:
+            Path(worker.args[-1]).with_suffix(".starting").write_text(str(start_s))
+        raise subprocess.TimeoutExpired(worker.args, timeout)
+
+    monkeypatch.setattr(video, "_stop_worker_group", stop)
+    monkeypatch.setattr(_FakeRenderWorker, "communicate", communicate)
+    cfg = _squat_config(timeout_s=240)
+    cmd = ["worker", str(tmp_path / "job.json")]
+    if retry_hangs:
+        with pytest.raises(RuntimeError, match="exceeded its 240 s budget"):
+            video._run_render_worker(cmd, {}, cfg)
+        assert clock[0] == 240
+    else:
+        video._run_render_worker(cmd, {}, cfg)
+    assert len(_FakeRenderWorker.instances) == 2
+    assert start_s + 30 <= stopped[0] <= start_s + 35
+    assert retry_budgets == [240 - stopped[0]]
+    assert len(stopped) == (2 if retry_hangs else 1)
