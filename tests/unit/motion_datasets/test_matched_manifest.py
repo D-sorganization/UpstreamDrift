@@ -105,3 +105,33 @@ def test_fd_pass_needs_states(record: dict[str, Any]) -> None:
     assert MatchedSwingManifest.model_validate_json(
         json.dumps(record)
     ).showcase_eligible
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "bad"),
+    [
+        ("c3d", "point_rate_hz", True),
+        ("c3d", "point_rate_hz", False),
+        ("c3d", "point_rate_hz", float("nan")),
+        ("c3d", "point_rate_hz", float("inf")),
+        ("c3d", "point_rate_hz", float("-inf")),
+        ("c3d", "point_rate_hz", -96),
+        ("c3d", "point_rate_hz", "96"),
+        ("insole", "rate_hz", True),
+        ("insole", "rate_hz", False),
+        ("insole", "rate_hz", float("nan")),
+        ("insole", "rate_hz", float("inf")),
+        ("insole", "rate_hz", -10),
+        ("insole", "rate_hz", "10"),
+    ],
+)
+def test_rejects_numeric_edge_cases(
+    record: dict[str, Any], section: str, field: str, bad: object
+) -> None:
+    record[section][field] = bad
+    with pytest.raises(ValidationError):
+        MatchedSwingManifest.model_validate(record)
+
+
+def test_validator_contract_documented() -> None:
+    assert (MatchedSwingManifest.check_links.__doc__ or "").strip()

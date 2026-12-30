@@ -77,6 +77,7 @@ class MatchedSwingManifest(_Record):
 
     @model_validator(mode="after")
     def check_links(self) -> Self:
+        """Validate cross-field schema, sidecar, tool, and receipt invariants."""
         if self.trajectory.schema_version != SCHEMA_VERSION:
             raise ValueError("unknown canonical trajectory schema")
         if any(s.dataset == "MultiSenseGolf" for s in self.sources) and not self.insole:
