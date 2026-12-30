@@ -104,6 +104,7 @@ def test_invalid_geometry() -> None:
     for matrix in (np.diag([-1, 1, 1]), np.full((3, 3), 2)):
         with pytest.raises(wc.WristCalibrationError):
             wc.decompose_wrist_angles(frame(), matrix)
+    q: object
     for q in ([0] * 4, [2, 0, 0, 0], [True, 0, 0, 0], np.ones(4, dtype=bool)):
         with pytest.raises(wc.WristCalibrationError):
             wc.quat_to_rotation_matrix(q)
