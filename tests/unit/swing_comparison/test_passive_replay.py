@@ -190,3 +190,21 @@ def test_articulated_closed_poses_get_weld_consistent_derivatives() -> None:
         timestep_s=1e-4,
     )
     assert [s.body_q for s in result.samples] == [s.body_q for s in frames]
+
+
+def test_grazing_pass_has_no_incoming_normal_speed() -> None:
+    from src.shared.python.swing_comparison.passive_replay import first_contact
+
+    path = np.zeros((4, 3))
+    path[:, 0] = [-0.05, -0.2, -0.1, 0.1]
+    path[:, 1] = GOLF_BALL_RADIUS_M
+    with pytest.raises(ValueError, match="miss"):
+        first_contact(np.arange(4), path, 1, BALL)
+
+
+def test_endpoint_entry_is_a_hit_even_when_the_next_segment_moves_away() -> None:
+    from src.shared.python.swing_comparison.passive_replay import first_contact
+
+    path = np.zeros((4, 3))
+    path[:, 0] = [-0.05, -0.2, -GOLF_BALL_RADIUS_M, -0.25]
+    assert first_contact(np.arange(4), path, 1, BALL).time_s == pytest.approx(2)
