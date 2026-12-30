@@ -4,16 +4,22 @@
   "wave": 0,
   "era": "c. 1926-1930",
   "club_id": "hickory_persimmon_1920s",
-  "evidence_tier": "biomechanics-calibrated",
+  "evidence_tier": "hybrid",
   "timing_uncertainty_ms": 45.0,
   "sources": [
-    "USGA 1931 instructional film 'How I Play Golf by Bob Jones' (kinematic phase ratios)",
-    "Published golf biomechanics literature: classic hickory-era rotary swing priors"
+    "Authored estimates for all swing values and timing uncertainty. No independent swing measurements are available.",
+    "Hybrid combines the hickory_persimmon_1920s equipment preset with an illustrative motion profile. The era describes styling only."
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",
     "club_shaft_deflection_mm",
-    "exact_frame_rate_16_24fps_interframe_dynamics"
+    "exact_frame_rate_16_24fps_interframe_dynamics",
+    "stance_width_shoulder_ratio",
+    "tempo_ratio",
+    "x_factor_deg",
+    "lead_heel_lift_top_mm",
+    "pelvis_turn_top_deg",
+    "thorax_turn_top_deg"
   ],
   "address_hold_s": 0.04,
   "backswing_duration_s": 0.96,
@@ -42,12 +48,5 @@
   "finish_spine_extension_deg": 22.0,
   "finish_hand_height_offset_m": 0.08,
   "tee_height_m": 0.028,
-  "reference_benchmarks": {
-    "stance_width_shoulder_ratio": {"target": 1.06, "uncertainty": 0.08},
-    "tempo_ratio": {"target": 3.31, "uncertainty": 0.2},
-    "x_factor_deg": {"target": 36.0, "uncertainty": 5.0},
-    "lead_heel_lift_top_mm": {"target": 80.0, "uncertainty": 10.0},
-    "pelvis_turn_top_deg": {"target": 72.0, "uncertainty": 6.0},
-    "thorax_turn_top_deg": {"target": 108.0, "uncertainty": 6.0}
-  }
+  "reference_benchmarks": {}
 }

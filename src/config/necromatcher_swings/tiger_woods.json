@@ -7,12 +7,18 @@
   "evidence_tier": "hybrid",
   "timing_uncertainty_ms": 25.0,
   "sources": [
-    "Titleist Titanium 975D 7.5 deg / Dynamic Gold X100 43.5 in spec (UD #16097)",
-    "Published 2000 Tour biomechanics benchmarks: X-factor, tempo, dynamic squat"
+    "Authored estimates for all swing values and timing uncertainty. No independent swing measurements are available.",
+    "Hybrid combines the sourced club specification in src/config/tiger_2000_driver_spec.json (Titleist 975D 7.5 deg, Dynamic Gold X100, 43.5 in) with an illustrative motion profile. The era describes the club and styling only."
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",
-    "muscle_activation_emg"
+    "muscle_activation_emg",
+    "stance_width_shoulder_ratio",
+    "tempo_ratio",
+    "x_factor_deg",
+    "lead_heel_lift_top_mm",
+    "pelvis_turn_top_deg",
+    "thorax_turn_top_deg"
   ],
   "address_hold_s": 0.04,
   "backswing_duration_s": 0.72,
@@ -41,12 +47,5 @@
   "finish_spine_extension_deg": 10.0,
   "finish_hand_height_offset_m": -0.02,
   "tee_height_m": 0.042,
-  "reference_benchmarks": {
-    "stance_width_shoulder_ratio": {"target": 1.4, "uncertainty": 0.08},
-    "tempo_ratio": {"target": 2.67, "uncertainty": 0.18},
-    "x_factor_deg": {"target": 64.0, "uncertainty": 5.0},
-    "lead_heel_lift_top_mm": {"target": 0.0, "uncertainty": 10.0},
-    "pelvis_turn_top_deg": {"target": 38.0, "uncertainty": 6.0},
-    "thorax_turn_top_deg": {"target": 102.0, "uncertainty": 6.0}
-  }
+  "reference_benchmarks": {}
 }
