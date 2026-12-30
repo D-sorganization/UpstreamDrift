@@ -62,6 +62,18 @@ visible targets in source units. A moving pelvis can leave large residuals.
 The synthetic 1 cm fit test in `tests/unit/motion_pipeline/scaling/test_body_models_17483.py`
 requires MuJoCo and cannot validate anatomical angles or torques.
 
+### When Tracking Exceeds the Limit
+
+Both `/api/v1/motion-pipeline/run` and `/api/v1/motion-pipeline/run-config`
+return HTTP 400 when a completed MuJoCo rollout exceeds the joint tracking
+limit. The `detail` string gives the measured tracking RMSE and the limit
+(default 0.1 rad). This compares simulated joint angles with the IK trajectory.
+Marker fit measures position error in the source units.
+
+Inspect marker paths for sudden jumps and check the frame times against the
+capture rate before retrying. Repeating the same upload can be slow and
+will not correct the input. An internal solver runtime fault returns HTTP 500.
+
 ### Solving a Keypoint IK Seed
 
 `POST /api/v1/tools/motion-capture/keypoint-ik` turns body-plus-club keypoints
