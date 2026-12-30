@@ -63,3 +63,19 @@ def _neutral(value: Matrix) -> Matrix:
 
 
 NeutralFrame = Annotated[Matrix, AfterValidator(_neutral)]
+
+
+TRIAD_LENGTH_M = 0.1
+
+
+def triad_parameters(labels: list[str]) -> dict[str, list[str] | list[float]]:
+    """Shared C3D UD_TRIAD v1 fields for export and validation."""
+    return {
+        "SCHEMA": ["ud-triad-v1"],
+        "LABELS": labels,
+        "LENGTH": [TRIAD_LENGTH_M],
+        "UNITS": ["m"],
+        "HANDEDNESS": ["right"],
+        "AXES": ["local X,Y columns / Z up"],
+        "FIDELITY": ["encoded"],
+    }
