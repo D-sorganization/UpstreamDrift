@@ -341,11 +341,73 @@ def _panel_digest(panel: PanelPayload) -> str:
     return _payload_digest(canonical)
 
 
+def _sealed_tuple_valid(value: Any, field: str) -> bool:
+    if value is None:
+        return True
+    if not isinstance(value, tuple):
+        return False
+    try:
+        _sealed_value({field: value}, field, where="panel")
+    except PanelPayloadError:
+        return False
+    return True
+
+
+def _panel_fields_valid(panel: PanelPayload) -> bool:
+    """Re-check the loader contract on *panel*'s fields (fail closed)."""
+    version = panel.schema_version
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version not in (1, 2)
+    ):
+        return False
+    if not isinstance(panel.digest, str) or not panel.digest:
+        return False
+    if not isinstance(panel.tiles, tuple):
+        return False
+    holders: list[Any] = [panel, *panel.tiles]
+    for holder in holders:
+        if not all(
+            _sealed_tuple_valid(getattr(holder, field), field)
+            for field in SEALED_FIELDS
+        ):
+            return False
+    for tile in panel.tiles:
+        if not isinstance(tile, TileRecord):
+            return False
+        if not isinstance(tile.tile_id, str) or not tile.tile_id:
+            return False
+        metric = tile.metric
+        if metric is not None:
+            if isinstance(metric, bool) or not isinstance(metric, (int, float)):
+                return False
+            try:
+                _finite_float(metric, where="tile metric")
+            except PanelPayloadError:
+                return False
+        if tile.generated_at_utc is not None and not isinstance(
+            tile.generated_at_utc, str
+        ):
+            return False
+    if version == 2:
+        stamps = [panel.generated_at_utc, *(t.generated_at_utc for t in panel.tiles)]
+        for stamp in stamps:
+            try:
+                _check_floor(
+                    _parse_utc(stamp, field="generated_at_utc"),
+                    field="generated_at_utc",
+                )
+            except PanelPayloadError:
+                return False
+    return True
+
+
 def verify_panel_seal(panel: PanelPayload) -> bool:
     """Recompute the seal from *panel*'s validated fields and compare."""
     if isinstance(panel, bool) or not isinstance(panel, PanelPayload):
         return False
-    if not panel.digest:
+    if not _panel_fields_valid(panel):
         return False
     return _panel_digest(panel) == panel.digest
 

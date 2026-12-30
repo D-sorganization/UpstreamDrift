@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
 from src.shared.python.motion_matching.panel_tile_metrics import (
     MAX_CLOCK_SKEW_S,
+    PanelPayload,
     PanelPayloadError,
+    _panel_digest,
     load_panel_batch,
     load_panel_payload,
     verify_panel_seal,
@@ -342,3 +345,27 @@ def test_v2_sealed_negative_entries_rejected(field: str, bad: object) -> None:
     p["tiles"][0][field] = bad
     with pytest.raises(PanelPayloadError):
         load_panel_payload(p, now=NOW)
+
+
+def _redigested(forged: PanelPayload) -> PanelPayload:
+    return replace(forged, digest=_panel_digest(forged))
+
+
+@pytest.mark.parametrize(
+    "make_forged",
+    [
+        lambda r: replace(r, tile_pixel_stds=(-1.0,)),
+        lambda r: replace(r, keyframe_indices=(True,)),
+        lambda r: replace(r, schema_version=3),
+        lambda r: replace(
+            r, tiles=(replace(r.tiles[0], metric=float("nan")), *r.tiles[1:])
+        ),
+        lambda r: replace(r, tiles=(replace(r.tiles[0], metric=10**400), *r.tiles[1:])),
+    ],
+)
+def test_verify_rejects_redigested_out_of_contract_record(
+    make_forged: Callable[[PanelPayload], PanelPayload],
+) -> None:
+    result = load_panel_payload(good_v2(**SEALED_FIELDS), now=NOW)
+    forged = _redigested(make_forged(result))
+    assert verify_panel_seal(forged) is False
