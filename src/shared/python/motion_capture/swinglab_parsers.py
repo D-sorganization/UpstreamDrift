@@ -218,15 +218,30 @@ def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajecto
     ok_l = all(s and s.isascii() and all(32 <= ord(c) != 127 for c in s) for s in lbls)
     _req(ok_l, "Bad C3D label", ParserError)
     arate = _flt(pf("ANALOG", "RATE", 0.0), False, CorruptBinaryError)
-    ns = round(arate / rate) if na > 0 else 0
-    ok_a = not na or (arate > 0.0 and ns >= 1 and abs(arate - ns * rate) <= 1e-6 * rate)
-    _req(ok_a, "Bad ANALOG:RATE ratio")
+    if na > 0:
+        ratio = arate / rate
+        _req(
+            math.isfinite(ratio) and 1.0 <= ratio <= MAX_FILE_BYTES,
+            "Bad ANALOG:RATE ratio",
+        )
+        ns = round(ratio)
+        _req(
+            ns >= 1 and abs(arate - ns * rate) <= 1e-6 * rate,
+            "Bad ANALOG:RATE ratio",
+        )
+    else:
+        ns = 0
     adv: tuple[str, str] | None = None
     if ("POINT", "X_SCREEN") in pm and ("POINT", "Y_SCREEN") in pm:
         xs, ys = ps("POINT", "X_SCREEN")[0].strip(), ps("POINT", "Y_SCREEN")[0].strip()
         adv = (xs, ys) if xs and ys else None
     f32, off, sdt = scale < 0.0, (d_start - 1) * 512, "<f4" if scale < 0.0 else "<i2"
-    dt_f = np.dtype([("pts", sdt, (nm, 4))] + ([("an", sdt, (ns, na))] if na else []))
+    try:
+        dt_f = np.dtype(
+            [("pts", sdt, (nm, 4))] + ([("an", sdt, (ns, na))] if na else [])
+        )
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise CorruptBinaryError("Invalid C3D frame layout") from exc
     _req(off + nt * dt_f.itemsize <= len(raw), "C3D data section truncated")
     buf = np.frombuffer(raw, dtype=dt_f, count=nt, offset=off)
     xyz = buf["pts"][:, :, :3].astype(np.float64)
@@ -242,9 +257,10 @@ def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajecto
     res = np.where(occ, -1.0, (w4i & 0xFF) * rsc).astype(np.float64)
     an: np.ndarray | None = None
     if na > 0:
-        an = np.ascontiguousarray(np.swapaxes(buf["an"].astype(np.float64), 1, 2))
-        _req(bool(np.all(np.isfinite(an))), "Non-finite C3D analog")
-        an.setflags(write=False)
+        an_arr = np.ascontiguousarray(np.swapaxes(buf["an"].astype(np.float64), 1, 2))
+        _req(bool(np.all(np.isfinite(an_arr))), "Non-finite C3D analog")
+        an_arr.setflags(write=False)
+        an = an_arr
     for arr in (pos, res, masks):
         arr.setflags(write=False)
     a_hz = arate if na else 0.0
@@ -283,7 +299,10 @@ def _map_rw3_trajectory(traj: RW3Trajectory) -> ParsedMocapTrajectory:
 def parse_rw3_text(text: str) -> ParsedMocapTrajectory:
     """Parse an RW3 sectioned text trajectory into SI meters via ``RW3Adapter``."""
     _req(isinstance(text, str), "RW3 input must be str", ParserError)
-    raw = text.encode("utf-8")
+    try:
+        raw = text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ParserError("RW3 input contains invalid Unicode") from exc
     _req(0 < len(raw) <= MAX_FILE_BYTES, "RW3 payload size out of bounds", ParserError)
     with tempfile.TemporaryDirectory() as tmp_dir:
         tmp_path = Path(tmp_dir) / "capture.rw3"

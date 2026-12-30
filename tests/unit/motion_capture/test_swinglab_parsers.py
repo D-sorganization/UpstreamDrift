@@ -230,3 +230,25 @@ def test_rw3_control_chars_nonfinite_and_raw_label_preservation() -> None:
     for tok in ("NaN", "1e400", "inf"):
         with pytest.raises(sp.ParserError):
             sp.parse_rw3_text(_make_rw3(pts, ("M1",)).replace("0.00000000", tok, 1))
+
+
+def test_untyped_corrupt_inputs_raise_parser_error() -> None:
+    with pytest.raises(sp.ParserError):
+        sp.parse_rw3_text("\ud800")
+
+    pts: np.ndarray = np.zeros((1, 1, 3), dtype=np.float64)
+    # Build a valid C3D then patch ANALOG:RATE to an extreme float (1e30) while POINT:RATE=1.0
+    blob = bytearray(_make_c3d(pts, ("M1",), rate=1.0, na=1, ns=1))
+    # Patch the ANALOG:RATE float32 payload (last occurrence of 1.0f in the param block)
+    marker = (
+        b"RATE"
+        + struct.pack("<h", 9)
+        + struct.pack("<bB", 4, 0)
+        + struct.pack("<f", 1.0)
+    )
+    idx = blob.rfind(marker)
+    assert idx != -1
+    payload_pos = idx + len(marker) - 4
+    blob[payload_pos : payload_pos + 4] = struct.pack("<f", 1e30)
+    with pytest.raises(sp.CorruptBinaryError):
+        sp.parse_c3d_bytes(bytes(blob))
