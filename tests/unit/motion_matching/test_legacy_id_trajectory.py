@@ -16,6 +16,7 @@ from src.engines.physics_engines.mujoco.python.full_body_model import (
     NativeMujocoFullBodyModel,
 )
 from src.shared.python.motion_matching.full_body_forward_dynamics import (
+    MIN_SINGULAR_VALUE,
     FullBodySimulator,
 )
 
@@ -23,14 +24,15 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[3]
 SPEC = ROOT / "docs/development/full_body_models/full_body_spec_v1.json"
-GOLDEN = ROOT / "tests/fixtures/motion_matching/legacy_id_trajectory.json"
+GOLDEN = ROOT / "tests/fixtures/motion_matching/legacy_id_trajectory.jsonl"
 
 
 def test_legacy_id_trajectory() -> None:
     """Pin the truncated SVD torques and the full KKT response independently."""
     pytest.importorskip("mujoco")
     sim = FullBodySimulator(NativeMujocoFullBodyModel(SPEC.read_bytes()))
-    reference = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    with GOLDEN.open(encoding="utf-8") as stream:
+        reference, *frames = map(json.loads, stream)
     assert reference["coordinates"] == list(sim.names)
     assert reference["actuated"] == sim.actuated.tolist()
     assert reference["solver"] == {
@@ -39,7 +41,7 @@ def test_legacy_id_trajectory() -> None:
         "id_regularization": "truncated_svd",
         "singular_value_cutoff": 0.01,
     }
-    frames = reference["frames"]
+    assert reference["solver"]["singular_value_cutoff"] == MIN_SINGULAR_VALUE
     assert len(frames) == 6
     for index, frame in enumerate(frames):
         assert frame["time_s"] == pytest.approx(index * 0.001)
