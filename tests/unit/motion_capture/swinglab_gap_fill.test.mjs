@@ -22,10 +22,13 @@ function track(path, missing, { frames = 60, item = 'Club' } = {}) {
 const arc = (speed, radius = 1.5) => (t) => [radius * Math.cos((speed / radius) * t), radius * Math.sin((speed / radius) * t), 1];
 
 test('a five-frame gap on a fast arc is filled close to the true path and tagged', () => {
-  // Keep the accuracy fixture on a monotone quadrant, away from the x reversal.
-  const path = (t) => arc(35)(t - 7 / RATE), gap = span(30, 34), out = fill.fillTrack(track(path, gap), RATE);
+  const gap = span(30, 34), path = arc(35), out = fill.fillTrack(track(path, gap), RATE);
+  // Every heading: a limit applied per axis is 200 times worse where one axis reverses.
+  for (const lead of span(0, 63)) for (const f of gap) {
+    const turned = (t) => path(t + lead / RATE), filled = fill.fillTrack(track(turned, gap), RATE);
+    assert.ok(distance(at(filled.positions, f), turned(f / RATE)) < 0.001, `start ${lead}, frame ${f}`);
+  }
   for (const f of gap) {
-    assert.ok(distance(at(out.positions, f), path(f / RATE)) < 0.006, `frame ${f}`);
     assert.equal(out.status[f], S.INTERPOLATED);
     assert.equal(out.valid[f], 0, 'an interpolated frame is never marked as measured');
     assert.ok(out.confidence[f] > 0 && out.confidence[f] < 1);
@@ -47,8 +50,6 @@ test('six frames, and gaps at either end, stay dropouts', () => {
 test('the cubic cannot overshoot when a track reverses inside the gap', () => {
   const p = fill.limitedHermite([0, 0, 0], [0.001, 0, 0], [1, 0, 0], [-1, 0, 0], 0.5);
   assert.ok(Math.hypot(...p) < 0.002);
-  assert.deepEqual(fill.limitSlope([9, 0, 0], [1, 0, 0]), [3, 0, 0]);
-  assert.deepEqual(fill.limitSlope([2, 0, 0], [1, 0, 0]), [2, 0, 0]);
 });
 
 test('a marker that comes back in the wrong place is rejected, not bridged', () => {
@@ -106,15 +107,14 @@ test('a lost club pose follows the true rotation and keeps its length', () => {
   assert.deepEqual([out.quality.inliers[10], out.quality.inliers[22], out.quality.confidence[10]], [6, 0, 1]);
   assert.ok(Number.isNaN(out.hosel[3 * 43]));
   pose.quaternions.set([1, 0, 0, 0], 4 * 19);
-  pose.quaternions.set(quatExp([Math.PI - 0.0005, 0, 0]), 4 * 25);
+  pose.quaternions.set(quatExp([0.95 * Math.PI, 0, 0]), 4 * 25);
   assert.equal(fill.fillClubPose(pose, calibration, RATE).quality.reasons[22], R.HALF_TURN);
 });
 
-test('each component stays monotone and slopes are fresh', () => {
-  const zero = [0, 0, 0], slope = [-2, 2, -0];
-  assert.deepEqual(fill.limitedHermite(zero, [1, 0, 0], slope, zero, 0.5), [0.5, 0, 0]);
-  assert.notEqual(fill.limitSlope(zero, zero), zero);
-  assert.deepEqual(fill.limitSlope(slope, zero), zero);
+test('slopes are limited as vectors, so the direction is kept and the axes do not matter', () => {
+  const zero = [0, 0, 0];
+  assert.deepEqual(fill.limitSlope([3, 4, 0], [0, 1, 0]).map((v) => +v.toFixed(12)), [1.8, 2.4, 0]);
+  assert.deepEqual(fill.limitSlope([2, 0, 0], [1, 0, 0]), [2, 0, 0]);
   assert.throws(() => fill.limitSlope([1, Infinity, 0], zero), RangeError);
   for (const u of [false, -1, 1.1]) assert.throws(() => fill.limitedHermite(zero, zero, zero, zero, u), u === false ? TypeError : RangeError);
 });
@@ -130,4 +130,10 @@ test('interior speed peaks and threshold impact are refused', () => {
   const path = (t) => [50 * t + (t * RATE > 30 ? 40 / RATE : 0), 0, 0];
   assert.equal(fill.fillTrack(track(path, [30]), RATE).reasons[30], R.TOO_FAST);
   assert.equal(fill.judgeSpeeds([20, 0, 0], [19, 0, 0], [17, 0, 0], 75), R.IMPACT);
+});
+
+test('a sideways or backward jump at an unchanged speed is refused, a turning path is not', () => {
+  const judge = (before, across, after) => fill.judgeSpeeds(before, across, after, 75);
+  for (const across of [[5, 6, 0], [-5, 0, 0]]) assert.equal(judge([5, 0, 0], across, [5, 0, 0]), R.SPEED_JUMP);
+  assert.equal(judge([30, 0, 0], [19.1, 19.1, 0], [0, 30, 0]), R.NONE, 'the chord of a quarter turn');
 });
