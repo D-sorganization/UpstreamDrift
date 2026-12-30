@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from src.shared.python.motion_pipeline import Marker, MarkerFrame, MarkerTrajectory
+from src.shared.python.motion_pipeline.ik.geometric_backend import forward_kinematics
 from src.shared.python.motion_pipeline.orchestrator import (
     AdapterOverride,
     MotionPipeline,
@@ -93,6 +94,9 @@ def test_augmented_sites_and_detector_names_stay_distinct(tmp_path: Path) -> Non
     assert set(OPENCAP_AUGMENTED_MARKERS) <= rig.joints.keys()
     assert set(rig.metadata["unmodelled_markers"]) == set(OPENCAP_DETECTOR_KEYPOINTS)
     parents = {name: j.parent for name, j in rig.joints.items()}
+    assert {name for name, parent in parents.items() if parent is None} == {
+        rig.root_joint
+    }
     for side, hip in (("L", "LHJC_study"), ("r", "RHJC_study")):
         assert parents[f"{side}_thigh1_study"] == hip
         knee = parents[f"{side}_sh1_study"]
@@ -101,6 +105,19 @@ def test_augmented_sites_and_detector_names_stay_distinct(tmp_path: Path) -> Non
         assert knee and parents[knee] == hip
         assert ankle and parents[ankle] == knee
         assert elbow and parents[elbow] == f"{side}_shoulder_study"
+
+
+def test_pelvis_turn_carries_the_opencap_shoulders() -> None:
+    rig = build_default_skeleton(_swing())
+    turn = [
+        math.pi / 2 if name == rig.root_joint and axis == "Y" else 0.0
+        for name, joint in rig.joints.items()
+        for axis in joint.axes
+    ]
+    positions = forward_kinematics(rig, turn)
+    assert positions["RHJC_study"] == pytest.approx((0.0, 1.0, -0.1))
+    assert positions["r_shoulder_study"] == pytest.approx((0.0, 1.5, -0.2))
+    assert positions["L_shoulder_study"] == pytest.approx((0.0, 1.5, 0.2))
 
 
 def test_inference_requires_a_pelvis_and_respects_explicit_schema() -> None:
