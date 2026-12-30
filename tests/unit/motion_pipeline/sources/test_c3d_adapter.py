@@ -296,3 +296,195 @@ def test_c3d_ezc3d_vectorized_matches_scalar_loop_with_occlusion(
     # The occluded marker (index 2) must be dropped from frame 3, matching
     # the scalar-loop reference's has_nan_coordinate skip.
     assert "M02" not in trajectory.frames[3].markers
+
+
+def test_c3d_ezc3d_load_resolves_coordinate_frame_and_flags_y_screen_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GEARS +Y-up markers with contradictory Y_SCREEN=+Z flag screen_mismatch."""
+    c3d_file = tmp_path / "gears_mismatch.c3d"
+    c3d_file.write_bytes(b"synthetic")
+    # shape (4, n_markers=3, n_frames=1): HeadTop, LAnkleOut, RAnkleOut in +Y-up / +Z-target
+    points = np.array(
+        [
+            [[0.0], [0.0], [0.0]],
+            [[1.7], [0.1], [0.1]],
+            [[0.0], [0.3], [-0.3]],
+            [[1.0], [1.0], [1.0]],
+        ],
+        dtype=np.float64,
+    )
+    fake_c3d = {
+        "parameters": {
+            "POINT": {
+                "LABELS": {"value": ["HeadTop", "LAnkleOut", "RAnkleOut"]},
+                "RATE": {"value": [240.0]},
+                "UNITS": {"value": ["m"]},
+                "X_SCREEN": {"value": ["+X"]},
+                "Y_SCREEN": {"value": ["+Z"]},
+            }
+        },
+        "data": {"points": points},
+    }
+
+    monkeypatch.setattr(_mod, "_HAS_RUST", False)
+    monkeypatch.setattr(_mod, "_HAS_EZC3D", True)
+    monkeypatch.setattr(_mod, "_HAS_C3D_BACKEND", True)
+    monkeypatch.setattr(_mod, "_ezc3d", SimpleNamespace(c3d=lambda _path: fake_c3d))
+
+    trajectory = C3DAdapter().load(c3d_file)
+
+    frame_meta = trajectory.metadata["coordinate_frame"]
+    assert frame_meta["up_axis"] == "+Y"
+    assert frame_meta["target_axis"] == "+Z"
+    assert frame_meta["source"] == "anatomy_inferred"
+    assert frame_meta["screen_mismatch"] is True
+    assert trajectory.metadata["screen_mismatch"] is True
+
+
+def test_c3d_rust_load_resolves_coordinate_frame_and_flags_y_screen_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Rust backend resolves anatomy frame, flags Y_SCREEN mismatch, and warns."""
+    c3d_file = tmp_path / "gears_rust_mismatch.c3d"
+    c3d_file.write_bytes(b"synthetic")
+    # shape (n_frames=1, n_markers*3=9): HeadTop, LAnkleOut, RAnkleOut in +Y-up / +Z-target
+    positions = np.array(
+        [[0.0, 1.7, 0.0, 0.0, 0.1, 0.3, 0.0, 0.1, -0.3]],
+        dtype=np.float32,
+    )
+    fake_rust = SimpleNamespace(
+        parse_c3d=lambda _path: {
+            "labels": ["HeadTop", "LAnkleOut", "RAnkleOut"],
+            "positions": positions,
+            "n_frames": 1,
+            "n_markers": 3,
+            "fps": 240.0,
+            "units": "m",
+            "x_screen": "+X",
+            "y_screen": "+Z",
+        }
+    )
+
+    monkeypatch.setattr(_mod, "_rust_io", fake_rust)
+    monkeypatch.setattr(_mod, "_HAS_RUST", True)
+    monkeypatch.setattr(_mod, "_HAS_EZC3D", False)
+    monkeypatch.setattr(_mod, "_HAS_C3D_BACKEND", True)
+
+    with caplog.at_level("WARNING"):
+        trajectory = C3DAdapter().load(c3d_file)
+
+    frame_meta = trajectory.metadata["coordinate_frame"]
+    assert frame_meta["up_axis"] == "+Y"
+    assert frame_meta["target_axis"] == "+Z"
+    assert frame_meta["source"] == "anatomy_inferred"
+    assert frame_meta["declared_x_screen"] == "+X"
+    assert frame_meta["declared_y_screen"] == "+Z"
+    assert frame_meta["screen_mismatch"] is True
+    assert trajectory.metadata["screen_mismatch"] is True
+    assert "Y_SCREEN=+Z" in caplog.text
+
+
+def test_c3d_rust_and_ezc3d_backends_produce_identical_frame_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rust and ezc3d backends produce identical coordinate_frame & screen_mismatch."""
+    c3d_file = tmp_path / "parity_frame.c3d"
+    c3d_file.write_bytes(b"synthetic")
+    labels = ["HeadTop", "LAnkleOut", "RAnkleOut"]
+    # +Y-up, +Z-target pose with contradictory Y_SCREEN=+Z
+    points = np.array(
+        [
+            [[0.0], [0.0], [0.0]],
+            [[1.7], [0.1], [0.1]],
+            [[0.0], [0.3], [-0.3]],
+            [[1.0], [1.0], [1.0]],
+        ],
+        dtype=np.float64,
+    )
+    positions = points[:3, :, 0].T.reshape(1, -1).astype(np.float32)
+
+    fake_c3d = {
+        "parameters": {
+            "POINT": {
+                "LABELS": {"value": labels},
+                "RATE": {"value": [240.0]},
+                "UNITS": {"value": ["m"]},
+                "X_SCREEN": {"value": ["+X"]},
+                "Y_SCREEN": {"value": ["+Z"]},
+            }
+        },
+        "data": {"points": points},
+    }
+    fake_rust = SimpleNamespace(
+        parse_c3d=lambda _path: {
+            "labels": labels,
+            "positions": positions,
+            "n_frames": 1,
+            "n_markers": 3,
+            "fps": 240.0,
+            "units": "m",
+            "x_screen": "+X",
+            "y_screen": "+Z",
+        }
+    )
+
+    monkeypatch.setattr(_mod, "_HAS_C3D_BACKEND", True)
+
+    monkeypatch.setattr(_mod, "_HAS_RUST", False)
+    monkeypatch.setattr(_mod, "_HAS_EZC3D", True)
+    monkeypatch.setattr(_mod, "_ezc3d", SimpleNamespace(c3d=lambda _path: fake_c3d))
+    ezc3d_traj = C3DAdapter().load(c3d_file)
+
+    monkeypatch.setattr(_mod, "_rust_io", fake_rust)
+    monkeypatch.setattr(_mod, "_HAS_RUST", True)
+    monkeypatch.setattr(_mod, "_HAS_EZC3D", False)
+    rust_traj = C3DAdapter().load(c3d_file)
+
+    assert (
+        rust_traj.metadata["coordinate_frame"]
+        == ezc3d_traj.metadata["coordinate_frame"]
+    )
+    assert (
+        rust_traj.metadata["screen_mismatch"] == ezc3d_traj.metadata["screen_mismatch"]
+    )
+
+
+def test_c3d_rust_load_without_screen_keys_records_unread_screen_mismatch_as_none(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Legacy Rust payloads lacking x_screen/y_screen must not report screen_mismatch=False."""
+    c3d_file = tmp_path / "legacy_rust.c3d"
+    c3d_file.write_bytes(b"synthetic")
+    positions = np.array(
+        [[0.0, 1.7, 0.0, 0.0, 0.1, 0.3, 0.0, 0.1, -0.3]],
+        dtype=np.float32,
+    )
+    fake_rust = SimpleNamespace(
+        parse_c3d=lambda _path: {
+            "labels": ["HeadTop", "LAnkleOut", "RAnkleOut"],
+            "positions": positions,
+            "n_frames": 1,
+            "n_markers": 3,
+            "fps": 240.0,
+            "units": "m",
+        }
+    )
+
+    monkeypatch.setattr(_mod, "_rust_io", fake_rust)
+    monkeypatch.setattr(_mod, "_HAS_RUST", True)
+    monkeypatch.setattr(_mod, "_HAS_EZC3D", False)
+    monkeypatch.setattr(_mod, "_HAS_C3D_BACKEND", True)
+
+    trajectory = C3DAdapter().load(c3d_file)
+
+    frame_meta = trajectory.metadata["coordinate_frame"]
+    assert frame_meta["up_axis"] == "+Y"
+    assert frame_meta["target_axis"] == "+Z"
+    assert frame_meta["source"] == "anatomy_inferred"
+    assert trajectory.metadata["screen_mismatch"] is None
