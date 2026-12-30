@@ -4,16 +4,22 @@
   "wave": 2,
   "era": "c. 1971-1973",
   "club_id": "classic_persimmon_steel",
-  "evidence_tier": "biomechanics-calibrated",
+  "evidence_tier": "authored-estimate",
   "timing_uncertainty_ms": 40.0,
   "sources": [
-    "Authored estimates: no swing was measured, fitted or calibrated for this golfer; evidence_tier is the closest schema value, not a calibration claim",
-    "Intended style, uncited: balanced smooth-tempo lateral-shift swing kinematics; reference_benchmarks restate these inputs and are not independent evidence"
+    "Authored estimates: no swing was measured, fitted or calibrated for this golfer",
+    "Intended style, uncited: balanced smooth-tempo lateral-shift swing kinematics"
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",
     "club_shaft_deflection_mm",
-    "muscle_activation_emg"
+    "muscle_activation_emg",
+    "stance_width_shoulder_ratio",
+    "tempo_ratio",
+    "x_factor_deg",
+    "lead_heel_lift_top_mm",
+    "pelvis_turn_top_deg",
+    "thorax_turn_top_deg"
   ],
   "address_hold_s": 0.04,
   "backswing_duration_s": 0.9,
@@ -42,30 +48,5 @@
   "finish_spine_extension_deg": 16.0,
   "finish_hand_height_offset_m": -0.01,
   "tee_height_m": 0.032,
-  "reference_benchmarks": {
-    "stance_width_shoulder_ratio": {
-      "target": 1.2,
-      "uncertainty": 0.08
-    },
-    "tempo_ratio": {
-      "target": 3.1,
-      "uncertainty": 0.2
-    },
-    "x_factor_deg": {
-      "target": 44.0,
-      "uncertainty": 5.0
-    },
-    "lead_heel_lift_top_mm": {
-      "target": 14.0,
-      "uncertainty": 10.0
-    },
-    "pelvis_turn_top_deg": {
-      "target": 46.0,
-      "uncertainty": 6.0
-    },
-    "thorax_turn_top_deg": {
-      "target": 90.0,
-      "uncertainty": 6.0
-    }
-  }
+  "reference_benchmarks": {}
 }

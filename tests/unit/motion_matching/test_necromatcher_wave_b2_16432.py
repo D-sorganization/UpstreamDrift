@@ -15,7 +15,7 @@ SWING_DIR = ROOT / "src/config/necromatcher_swings"
 APP_DIR = ROOT / "src/config/necromatcher_appearances"
 SLUGS = ("moe_norman", "george_knudson", "john_schlee")
 FORBIDDEN_TOKENS = ("footage", "historic", "photo", "reference", "screenshot")
-REQUIRED_BENCHMARKS = {
+DERIVED_METRICS = {
     "stance_width_shoulder_ratio",
     "tempo_ratio",
     "x_factor_deg",
@@ -89,7 +89,9 @@ def _load(slug: str) -> tuple[dict, dict]:
 
 
 def _is_finite_number(value: object) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value)
 
 
 @pytest.mark.parametrize("slug", SLUGS)
@@ -102,9 +104,6 @@ def test_wave_b2_fields_are_complete_and_typed(slug: str) -> None:
         assert isinstance(s[key], str) and s[key].strip(), key
     for key in LIST_SWING_KEYS:
         assert s[key] and all(isinstance(v, str) and v.strip() for v in s[key]), key
-    for name, bench in s["reference_benchmarks"].items():
-        assert set(bench) == {"target", "uncertainty"}, name
-        assert all(_is_finite_number(v) for v in bench.values()), name
     for key in set(a) - {"shirt_rgb", "trousers_rgb"}:
         assert isinstance(a[key], str) and a[key].strip(), key
     assert all(map(_is_finite_number, a["shirt_rgb"] + a["trousers_rgb"]))
@@ -131,30 +130,15 @@ def test_wave_b2_configs_valid_and_hygienic(slug: str) -> None:
     assert s["dt_s"] == pytest.approx(0.004)
     assert s["scapula_relax_offset_rad"] == pytest.approx(-0.03)
     assert 0.01 <= s["transition_pause_s"] <= 0.05
-    assert s["evidence_tier"] in {"video-fitted", "biomechanics-calibrated", "hybrid"}
+    # Unfitted records must not enter a calibrated- or fitted-only selection.
+    assert s["evidence_tier"] == "authored-estimate"
+    assert any("authored" in line.lower() for line in s["sources"])
     assert s["timing_uncertainty_ms"] > 0 and s["sources"] and s["unscored_observables"]
     assert 0.9 <= s["stance_width_shoulder_ratio"] <= 1.65
     assert s["backswing_duration_s"] > s["downswing_duration_s"] > 0
-    rb = s["reference_benchmarks"]
-    assert set(rb) == REQUIRED_BENCHMARKS
-    assert rb["stance_width_shoulder_ratio"]["target"] == pytest.approx(
-        s["stance_width_shoulder_ratio"]
-    )
-    assert rb["tempo_ratio"]["target"] == pytest.approx(
-        s["backswing_duration_s"] / s["downswing_duration_s"], abs=0.01
-    )
-    assert rb["x_factor_deg"]["target"] == pytest.approx(
-        s["thorax_turn_top_deg"] - s["pelvis_turn_top_deg"]
-    )
-    assert rb["lead_heel_lift_top_mm"]["target"] == pytest.approx(
-        s["lead_heel_lift_top_m"] * 1000.0
-    )
-    assert rb["pelvis_turn_top_deg"]["target"] == pytest.approx(
-        s["pelvis_turn_top_deg"]
-    )
-    assert rb["thorax_turn_top_deg"]["target"] == pytest.approx(
-        s["thorax_turn_top_deg"]
-    )
+    # Authored inputs cannot double as independent validation measurements.
+    assert s["reference_benchmarks"] == {}
+    assert set(s["unscored_observables"]) >= DERIVED_METRICS
     assert set(a) == REQUIRED_APP_KEYS
     for rgb_key in ("shirt_rgb", "trousers_rgb"):
         assert len(a[rgb_key]) == 3 and all(0.0 <= c <= 1.0 for c in a[rgb_key])
