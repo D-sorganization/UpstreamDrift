@@ -42,6 +42,7 @@ def _check(ok: object, code: str = INVALID) -> None:
 def validate_manifest_structure(
     payload: Any, *, max_depth: int = MAX_MANIFEST_DEPTH
 ) -> None:
+    """Validate that a manifest payload is acyclic, within depth limits, and bool-free."""
     stack = [(payload, 0, False)]
     ancestors: set[int] = set()
     while stack:
@@ -177,6 +178,7 @@ def render_preset10_stills_html(
     keypoint_stills: Sequence[VerifiedStillAsset],
     transition_stills: Sequence[VerifiedStillAsset],
 ) -> str:
+    """Render escaped, package-relative HTML figures for verified Preset 10 stills."""
     _groups(manifest_id, keypoint_stills, transition_stills)
 
     def text(value: str) -> str:
@@ -209,6 +211,7 @@ def _asset(root: Path, row: Any) -> VerifiedStillAsset:
 def load_preset10_report_section(
     manifest_path: Path, package_root: Path, *, expected_manifest_id: str
 ) -> Preset10ReportSection:
+    """Load, hash-verify, and render a Preset 10 stills section from a package manifest."""
     code = "INVALID_MANIFEST_ID"
     mid = _text(expected_manifest_id, code)
     _check(SHA256_RE.fullmatch(mid), code)

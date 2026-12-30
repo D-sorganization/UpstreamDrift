@@ -208,3 +208,9 @@ def test_validation_edge_cases(tmp_path: Path, entry: dict[str, Any]) -> None:
     ):
         with pytest.raises(a.Preset10ReportAdapterError, match=code):
             load(tmp_path, [dict(entry, **asset_updates)])
+
+
+def test_public_functions_have_docstrings() -> None:
+    for name, fn in inspect.getmembers(a, inspect.isfunction):
+        if not name.startswith("_") and fn.__module__ == a.__name__:
+            assert inspect.getdoc(fn), f"Public function {name} missing docstring"
