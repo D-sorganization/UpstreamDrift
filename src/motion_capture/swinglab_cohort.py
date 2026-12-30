@@ -3,8 +3,8 @@
 import argparse
 import csv
 import json
-from typing import TypedDict
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
 
@@ -12,6 +12,8 @@ from src.shared.python.motion_capture.swinglab_parsers import (
     parse_c3d_file,
     parse_rw3_file,
 )
+
+REPORTED_PREFIX = "Reported · "
 
 
 class Capture(TypedDict):
@@ -32,8 +34,15 @@ def _capture(root: Path, record: dict[str, str]) -> Capture:
     if not all(tags.values()) or not parser:
         raise ValueError("Each capture needs file, player, group and club")
     data = parser(path, allowed_root=root)
-    metrics = {f"Reported · {k}": float(v) for k, v in record.items() if v.strip()}
-    for i, label in enumerate(data.marker_labels):
+    labels = data.marker_labels
+    if len(set(labels)) != len(labels) or any(
+        s.startswith(REPORTED_PREFIX) for s in labels
+    ):
+        raise ValueError(
+            f"Ambiguous marker names: use unique labels without the {REPORTED_PREFIX!r} prefix"
+        )
+    metrics = {REPORTED_PREFIX + k: float(v) for k, v in record.items() if v.strip()}
+    for i, label in enumerate(labels):
         steps = np.diff(data.positions_m[:, i], axis=0)
         speed = np.linalg.norm(steps, axis=1) * data.sample_rate_hz
         valid = speed[np.isfinite(speed)]

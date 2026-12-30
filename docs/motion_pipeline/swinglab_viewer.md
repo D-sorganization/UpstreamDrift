@@ -125,7 +125,9 @@ checks do not verify the mounting or reference pose in a physical capture.
 ## Comparing Local Cohorts
 
 Put a UTF-8 CSV index beside the captures. Use pseudonymous player IDs and a
-consistent marker convention. Additional columns are optional numeric summaries
+consistent marker convention. Within each capture, marker names must be unique.
+The importer reserves the prefix `Reported · ` for CSV values so measured speeds
+cannot replace them. Additional columns are optional numeric summaries
 with units in the heading. Leave missing measurements blank.
 
 ```csv
