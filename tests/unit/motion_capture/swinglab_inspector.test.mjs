@@ -65,3 +65,10 @@ test('only measured, uniquely named axis channels can report a failed triad', ()
   assert.equal(viewer.sensorTriad(capture, a, 1), null);
   assert.deepEqual([...viewer.triadWarnings(capture, a)], [0, 0, 0]);
 });
+
+test('confirmed capture axes follow the frame rotation applied to the tracks', () => {
+  const yUpToZUp = [[1, 0, 0], [0, 0, -1], [0, 1, 0]];
+  const axes = viewer.rotateAxes(viewer.confirmAxes('+Y', '+X'), yUpToZUp);
+  assert.deepEqual(axes.target.map((v) => v + 0), [1, 0, 0]);
+  assert.deepEqual(axes.lateral.map((v) => v + 0), [0, 1, 0]);
+});

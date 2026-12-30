@@ -77,6 +77,12 @@ export function confirmAxes(up, target) {
   return { target: t, lateral };
 }
 
+/** Carry capture-axis vectors into the scene by the same rotation as the tracks. */
+export function rotateAxes(axes, matrix) {
+  const rotate = v => matrix.map(row => dot3(row, v));
+  return { target: rotate(axes.target), lateral: rotate(axes.lateral) };
+}
+
 /** Centered path in the confirmed plane and pelvic shift along target from frame zero. */
 export function signedMotion(tracks, f, axes) {
   if (!axes) return null;
