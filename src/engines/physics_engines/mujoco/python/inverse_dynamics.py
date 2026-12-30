@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from copy import copy
+from dataclasses import dataclass, field, fields
+from math import hypot
+from typing import Literal
 
 import numpy as np
 
@@ -25,24 +28,76 @@ NATIVE_CONSTRAINT_MODEL = (
 )
 
 
-@dataclass(frozen=True)
+class InverseDynamicsAuditError(ValueError):
+    """Invalid audit input or result."""
+
+
+class InverseDynamicsInputError(InverseDynamicsAuditError):
+    """Unsafe input structure."""
+
+
+class InverseDynamicsTypeError(InverseDynamicsInputError, TypeError):
+    """Non-numeric or boolean input."""
+
+
+class InverseDynamicsNonFiniteError(InverseDynamicsInputError):
+    """Non-finite or unrepresentable number."""
+
+
+class InverseDynamicsShapeError(InverseDynamicsInputError):
+    """Unexpected vector dimensions."""
+
+
+class InverseDynamicsStateError(InverseDynamicsInputError):
+    """Invalid plant state."""
+
+
+MAX_DEPTH = 8
+
+
+def _finite_vector(values: object, size: int | tuple[int, ...], name: str) -> Array:
+    stack: list[tuple[object, int]] = [(values, 0)]
+    seen_ids: set[int] = set()
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, (bool, np.bool_)):
+            raise InverseDynamicsTypeError(name)
+        if isinstance(item, np.ndarray):
+            if item.dtype.kind == "b":
+                raise InverseDynamicsTypeError(name)
+            if item.dtype.kind in "iuf":
+                continue
+        if isinstance(item, (Sequence, np.ndarray)) and not isinstance(
+            item, (str, bytes)
+        ):
+            if depth >= MAX_DEPTH or id(item) in seen_ids:
+                raise InverseDynamicsInputError(f"{name}: cyclic or too deep")
+            seen_ids.add(id(item))
+            children = item.flat if isinstance(item, np.ndarray) else item
+            stack.extend((child, depth + 1) for child in children)
+        elif not isinstance(item, (int, float, np.integer, np.floating)):
+            raise InverseDynamicsTypeError(name)
+    try:
+        vector = np.array(values, dtype=float)
+    except OverflowError as exc:
+        raise InverseDynamicsNonFiniteError(name) from exc
+    except (TypeError, ValueError) as exc:
+        raise InverseDynamicsShapeError(name) from exc
+    if vector.ndim != 1 or vector.size not in (
+        (size,) if isinstance(size, int) else size
+    ):
+        raise InverseDynamicsShapeError(f"{name} expected size {size}")
+    if not np.isfinite(vector).all():
+        raise InverseDynamicsNonFiniteError(name)
+    return vector
+
+
+@dataclass(frozen=True, slots=True)
 class InverseDynamicsAudit:
-    """``mj_inverse`` versus the hard-weld plant, in spec generalized coordinates.
+    """Spec-order force closure and realized minus requested joint acceleration.
 
-    Every entry is a generalized force in N (slide coordinates) or N*m (hinge
-    coordinates) unless stated otherwise. Arrays are read-only.
-
-    Attributes:
-        actuated_coordinates: names indexing ``actuator_delta``.
-        root_coordinates: names indexing ``root_wrench_residual``.
-        actuator_delta: ``tau`` minus the ``mj_inverse`` reconstruction.
-        root_wrench_residual: 6-DOF force the unactuated root would need.
-        weld_acceleration_residual: ``J a + drift`` (linear m/s^2, then
-            angular rad/s^2, world frame).
-        native_soft_constraint_force: MuJoCo ``qfrc_constraint`` (all ``nv``),
-            the soft/hard model difference already removed from the deltas.
-        plant_constraint_model: constraint model behind ``tau``.
-        native_constraint_model: constraint model behind ``mj_inverse``.
+    Root and weld vectors are linear then angular, in SI units. The composite
+    weld norm is diagnostic only. Each component group is gated separately.
     """
 
     actuated_coordinates: tuple[str, ...]
@@ -51,27 +106,95 @@ class InverseDynamicsAudit:
     root_wrench_residual: Array
     weld_acceleration_residual: Array
     native_soft_constraint_force: Array
+    acceleration_delta: Array
+    nv: int
     plant_constraint_model: str = PLANT_CONSTRAINT_MODEL
     native_constraint_model: str = NATIVE_CONSTRAINT_MODEL
 
+    actuator_atol_nm: float = 1e-6
+    root_force_atol_n: float = 1e-6
+    root_moment_atol_nm: float = 1e-6
+    weld_acc_atol: float = 2e-3
+    acceleration_atol: float = 1e-6
+    actuator_delta_linf: float = field(init=False)
+    actuator_delta_l2: float = field(init=False)
+    root_wrench_residual_linf: float = field(init=False)
+    root_wrench_residual_l2: float = field(init=False)
+    root_force_residual_l2: float = field(init=False)
+    root_moment_residual_l2: float = field(init=False)
+    weld_linear_acceleration_residual_norm: float = field(init=False)
+    weld_angular_acceleration_residual_norm: float = field(init=False)
+    weld_acceleration_residual_norm: float = field(init=False)
+
     def __post_init__(self) -> None:
-        expected = {
-            "actuator_delta": (len(self.actuated_coordinates),),
-            "root_wrench_residual": (len(self.root_coordinates),),
-            "weld_acceleration_residual": (6,),
-        }
-        for name in (*expected, "native_soft_constraint_force"):
-            values = np.array(getattr(self, name), dtype=float)
-            shape = expected.get(name, (values.size,))
-            if values.shape != shape or not np.isfinite(values).all():
-                raise ValueError(f"{name} must be finite with shape {shape}")
+        nu = len(self.actuated_coordinates)
+        if (
+            not isinstance(self.nv, int)
+            or not nu
+            or len(self.root_coordinates) != 6
+            or self.nv < nu + 6
+        ):
+            raise InverseDynamicsShapeError("Invalid coordinate counts")
+        for name, size in {
+            "actuator_delta": nu,
+            "acceleration_delta": nu,
+            "root_wrench_residual": 6,
+            "weld_acceleration_residual": 6,
+            "native_soft_constraint_force": self.nv,
+        }.items():
+            values = _finite_vector(getattr(self, name), size, name)
+            values[values == 0] = 0
             values.flags.writeable = False
             object.__setattr__(self, name, values)
+        a, r, w = (
+            self.actuator_delta,
+            self.root_wrench_residual,
+            self.weld_acceleration_residual,
+        )
+        for name, value in {
+            "actuator_delta_linf": float(np.max(abs(a))),
+            "actuator_delta_l2": hypot(*a),
+            "root_wrench_residual_linf": float(np.max(abs(r))),
+            "root_wrench_residual_l2": hypot(*r),
+            "root_force_residual_l2": hypot(*r[:3]),
+            "root_moment_residual_l2": hypot(*r[3:]),
+            "weld_linear_acceleration_residual_norm": hypot(*w[:3]),
+            "weld_angular_acceleration_residual_norm": hypot(*w[3:]),
+            "weld_acceleration_residual_norm": hypot(*w),
+        }.items():
+            if not np.isfinite(value):
+                raise InverseDynamicsNonFiniteError(name)
+            object.__setattr__(self, name, value)
+        for f in fields(self):
+            if "_atol" in f.name:
+                tol = float(_finite_vector([getattr(self, f.name)], 1, f.name)[0])
+                if tol < 0:
+                    raise InverseDynamicsInputError(f.name)
+                object.__setattr__(self, f.name, tol or 0.0)
 
     @property
-    def weld_acceleration_residual_norm(self) -> float:
-        """Euclidean norm of ``weld_acceleration_residual``."""
-        return float(np.linalg.norm(self.weld_acceleration_residual))
+    def passed(self) -> bool:
+        return all(
+            (
+                self.actuator_delta_linf <= self.actuator_atol_nm,
+                self.root_force_residual_l2 <= self.root_force_atol_n,
+                self.root_moment_residual_l2 <= self.root_moment_atol_nm,
+                self.weld_linear_acceleration_residual_norm <= self.weld_acc_atol,
+                self.weld_angular_acceleration_residual_norm <= self.weld_acc_atol,
+                float(np.max(abs(self.acceleration_delta))) <= self.acceleration_atol,
+            )
+        )
+
+    @property
+    def status(self) -> Literal["ok", "failed"]:
+        return "ok" if self.passed else "failed"
+
+    def to_dict(self) -> dict[str, object]:
+        result = {}
+        for f in fields(self):
+            value = getattr(self, f.name)
+            result[f.name] = value.tolist() if isinstance(value, np.ndarray) else value
+        return dict(result, passed=self.passed, status=self.status)
 
 
 def _wanted_actuated_accelerations(
@@ -98,18 +221,12 @@ def _invoke_mj_inverse(
     adapter = simulator.adapter
     if not hasattr(adapter, "_mj"):
         raise ValueError("mj_inverse backend requires a MuJoCo plant adapter")
-    acceleration_spec = np.asarray(acceleration, dtype=float)
-    if (
-        acceleration_spec.shape != (simulator.nv,)
-        or not np.isfinite(acceleration_spec).all()
-    ):
-        raise ValueError("Acceleration must be finite with model size")
-
+    acceleration_spec = _finite_vector(acceleration, simulator.nv, "Acceleration")
     mj, model, data = adapter._mj, adapter.model, adapter.data
     adapter.generalized_forces(simulator._map(q), simulator._map(v))
 
     qacc = np.zeros(model.nv, dtype=float)
-    qacc[simulator._dof] = acceleration_spec
+    qacc[simulator.dof_indices] = acceleration_spec
     qacc_saved = data.qacc.copy()
     try:
         data.qacc[:] = qacc
@@ -150,13 +267,6 @@ def inverse_dynamics_mj_inverse(
     return tau
 
 
-def _finite_vector(values: Array, size: int, name: str) -> Array:
-    vector = np.asarray(values, dtype=float)
-    if vector.shape != (size,) or not np.isfinite(vector).all():
-        raise ValueError(f"{name} must be finite with shape ({size},)")
-    return vector
-
-
 def audit_inverse_dynamics_mj_inverse(
     simulator: FullBodySimulator,
     q: Array,
@@ -165,64 +275,63 @@ def audit_inverse_dynamics_mj_inverse(
     *,
     tau: Array | None = None,
 ) -> InverseDynamicsAudit:
-    """Audit computed torques against native ``mj_inverse``.
-
-    The plant's hard-weld solve of the computed torques supplies the
-    acceleration and weld multiplier. ``mj_inverse`` at that acceleration, less
-    contact, neck-limit and weld forces, independently reconstructs the torques.
-
-    Args:
-        simulator: full-body simulator on a MuJoCo plant adapter.
-        q: coordinates, shape ``(nv,)``, m or rad.
-        v: rates, shape ``(nv,)``, m/s or rad/s.
-        joint_acceleration: actuated or full-size target, rad/s^2 (m/s^2).
-        tau: candidate torques, shape ``(nv,)`` with zero root entries, N*m.
-            Defaults to what :func:`inverse_dynamics_mj_inverse` returns.
-
-    Returns:
-        Separate actuator, root and weld residuals.
-
-    Raises:
-        ValueError: on wrong dimensions, non-finite values, a nonzero root
-            torque or a non-MuJoCo plant.
-    """
-    q = _finite_vector(q, simulator.nv, "q")
+    """Round-trip candidate torque in isolated MjData and check target tracking."""
+    simulator = copy(simulator)
+    adapter = simulator.adapter = copy(simulator.adapter)
+    if not hasattr(adapter, "solve_with_multipliers") or not hasattr(adapter, "_mj"):
+        raise InverseDynamicsStateError("Audit requires a MuJoCo weld solve")
+    model = adapter.model
+    q = _finite_vector(q, model.nq, "q")
+    joints = adapter._mj.mjtJoint
+    for kind, start in zip(model.jnt_type, model.jnt_qposadr, strict=True):
+        if kind in (joints.mjJNT_FREE, joints.mjJNT_BALL):
+            start += 3 if kind == joints.mjJNT_FREE else 0
+            if abs(hypot(*q[start : start + 4]) - 1) > 1e-3:
+                raise InverseDynamicsStateError("Non-unit q quaternion")
+    if model.nq != simulator.nv:
+        raise InverseDynamicsShapeError("Spec mapping requires scalar joints")
     v = _finite_vector(v, simulator.nv, "v")
-    if tau is not None:
-        tau = _finite_vector(tau, simulator.nv, "tau")
-        if np.any(tau[simulator.root] != 0.0):
-            raise ValueError("tau must be zero on the unactuated root")
-    adapter = simulator.adapter
-    if not hasattr(adapter, "solve_with_multipliers"):
-        raise ValueError("Audit requires a MuJoCo plant adapter with a weld solve")
-
-    reference = inverse_dynamics_mj_inverse(simulator, q, v, joint_acceleration)
+    actuated, root = simulator.actuated, simulator.root
+    target = _finite_vector(
+        joint_acceleration, (simulator.nv, actuated.size), "joint_acceleration"
+    )
+    wanted = _wanted_actuated_accelerations(simulator, target)
+    adapter.data = copy(adapter.data)
+    candidate = _finite_vector(
+        simulator.inverse_dynamics(q, v, wanted) if tau is None else tau,
+        simulator.nv,
+        "tau",
+    )
+    if np.any(candidate[root] != 0):
+        raise InverseDynamicsStateError("tau must be zero on the unactuated root")
     named_q, named_v, named_tau = (
         dict(zip(simulator.names, values.tolist(), strict=True))
-        for values in (q, v, reference)
+        for values in (q, v, candidate)
     )
     solved, multiplier = adapter.solve_with_multipliers(named_q, named_v, named_tau)
-    acceleration = np.array([solved[name] for name in simulator.names])
+    acceleration = _finite_vector(
+        [solved[name] for name in simulator.names], simulator.nv, "solved"
+    )
     native, constraint = _invoke_mj_inverse(simulator, q, v, acceleration)
 
     # State is still (q, v): contact, neck and weld terms belong to it.
     _, contact, _ = adapter.generalized_forces(named_q, named_v)
     jacobian, drift = adapter.evaluate_weld_closure()
     qacc = np.zeros_like(native)
-    qacc[simulator._dof] = acceleration
+    qacc[simulator.dof_indices] = acceleration
     applied = native + constraint - contact - jacobian.T @ multiplier
     applied -= adapter.neck_limit_torque()
-    reconstructed = applied[simulator._dof]
+    reconstructed = applied[simulator.dof_indices]
 
-    candidate = reference if tau is None else tau
-    actuated, root = simulator.actuated, simulator.root
     return InverseDynamicsAudit(
+        nv=simulator.nv,
+        acceleration_delta=acceleration[actuated] - wanted,
         actuated_coordinates=tuple(simulator.names[i] for i in actuated),
         root_coordinates=tuple(simulator.names[i] for i in root),
         actuator_delta=candidate[actuated] - reconstructed[actuated],
         root_wrench_residual=reconstructed[root],
         weld_acceleration_residual=jacobian @ qacc + drift,
-        native_soft_constraint_force=constraint[simulator._dof],
+        native_soft_constraint_force=constraint[simulator.dof_indices],
     )
 
 

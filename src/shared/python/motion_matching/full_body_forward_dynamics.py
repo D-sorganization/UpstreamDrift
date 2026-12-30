@@ -939,6 +939,13 @@ class FullBodySimulator:
             )
             self._dof = np.arange(self.nv)
 
+    @property
+    def dof_indices(self) -> np.ndarray:
+        """Read-only mapping from spec order to model DOFs."""
+        indices = self._dof.copy()
+        indices.flags.writeable = False
+        return indices
+
     def _map(self, values: Array) -> dict[str, float]:
         return dict(zip(self.names, values.tolist(), strict=True))
 

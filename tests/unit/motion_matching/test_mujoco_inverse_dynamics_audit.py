@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -13,6 +16,7 @@ from src.engines.physics_engines.mujoco.python.full_body_model import (
 )
 from src.engines.physics_engines.mujoco.python.inverse_dynamics import (
     InverseDynamicsAudit,
+    _finite_vector,
     audit_inverse_dynamics_mj_inverse,
     inverse_dynamics_mj_inverse,
 )
@@ -76,26 +80,77 @@ def test_seeded_offset_is_recovered(simulator, height) -> None:
     joint = simulator.actuated[3]
     seeded[joint] += OFFSET_N_M
     audit = audit_inverse_dynamics_mj_inverse(simulator, q, v, wanted, tau=seeded)
-    expected = np.zeros(simulator.actuated.size)
-    expected[3] = OFFSET_N_M
-    np.testing.assert_allclose(audit.actuator_delta, expected, atol=TOLERANCE_N_M)
+    realized = simulator.acceleration(q, v, seeded)[simulator.actuated]
+    np.testing.assert_allclose(audit.actuator_delta, 0, atol=TOLERANCE_N_M)
+    np.testing.assert_allclose(audit.acceleration_delta, realized - wanted)
+    assert audit.status == "failed"
 
 
-def test_legacy_function_does_not_detect_seeded_offset(simulator, monkeypatch) -> None:
-    """The unchanged legacy entry point returns an offset torque without complaint."""
+@pytest.mark.parametrize("dto", [False, True])
+@pytest.mark.parametrize("kind", ["bool", "object", "overflow", "cycle", "deep"])
+def test_invalid_vectors(simulator, dto, kind):
+    audit = audit_inverse_dynamics_mj_inverse(simulator, *_state(simulator, 2.0))
+    n = simulator.nv
+    bad: Any = [0.0] * n
+    error = "Type"
+    if kind == "bool":
+        bad[0] = True
+    elif kind == "object":
+        bad = np.array(bad, dtype=object)
+        bad[0] = np.bool_(True)
+    elif kind == "overflow":
+        bad[0], error = 10**400, "NonFinite"
+    else:
+        error = "Input"
+        if kind == "cycle":
+            bad[0] = bad
+        else:
+            for _ in range(32):
+                bad = [bad]
+    with pytest.raises(ValueError) as exc:
+        if dto:
+            replace(audit, native_soft_constraint_force=bad)
+        else:
+            _finite_vector(bad, n, "tau")
+    assert type(exc.value).__name__ == f"InverseDynamics{error}Error"
+
+
+def test_state_and_receipt(simulator):
     q, v, wanted = _state(simulator, 2.0)
-    clean = inverse_dynamics_mj_inverse(simulator, q, v, wanted)
-    joint = simulator.actuated[3]
-    original = simulator.inverse_dynamics
+    tau = simulator.inverse_dynamics(q, v, wanted)
+    target = simulator.acceleration(q, v, tau)
+    data = simulator.adapter.data
+    data.qpos[2] = 7
+    buffers = (data.qpos, data.qvel, data.qacc, data.ctrl, data.qfrc_applied)
+    saved = [x.copy() for x in buffers]
+    audit = audit_inverse_dynamics_mj_inverse(simulator, q, v, target, tau=tau)
+    for before, after in zip(saved, buffers, strict=True):
+        np.testing.assert_array_equal(before, after)
+    data.qpos[:] = q[simulator.dof_indices.argsort()]
+    assert audit.passed
+    receipt = replace(
+        audit, actuator_delta=-np.zeros_like(audit.actuator_delta)
+    ).to_dict()
+    assert receipt["actuator_delta_linf"] == 0
+    assert "-0.0" not in json.dumps(receipt["actuator_delta"], allow_nan=False)
+    json.dumps(receipt, allow_nan=False)
+    for size in (0, simulator.nv + 1):
+        with pytest.raises(ValueError):
+            replace(audit, native_soft_constraint_force=np.zeros(size))
 
-    def offset_inverse(*args):
-        tau = original(*args)
-        tau[joint] += OFFSET_N_M
-        return tau
 
-    monkeypatch.setattr(simulator, "inverse_dynamics", offset_inverse)
-    tampered = inverse_dynamics_mj_inverse(simulator, q, v, wanted)
-    assert tampered[joint] - clean[joint] == pytest.approx(OFFSET_N_M)
+@pytest.mark.parametrize("joint", ["free", "ball"])
+def test_nonunit_quaternion(simulator, monkeypatch, joint):
+    import mujoco
+
+    model = mujoco.MjModel.from_xml_string(
+        f'<mujoco><worldbody><body><joint type="{joint}"/><geom size="1"/></body></worldbody></mujoco>'
+    )
+    monkeypatch.setattr(simulator.adapter, "model", model)
+    with pytest.raises(ValueError, match="quaternion"):
+        audit_inverse_dynamics_mj_inverse(
+            simulator, np.zeros(model.nq), np.zeros(model.nv), np.zeros(1)
+        )
 
 
 def test_labels_and_coordinates(simulator) -> None:
