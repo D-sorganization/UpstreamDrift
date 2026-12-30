@@ -128,3 +128,20 @@ def test_single_frame_snapshot_survives_input_reuse() -> None:
     pelvis[:] = 0
     assert_allclose(report.project("ground")[0, 0], [1, 2, 0.25])
     assert_allclose(report.sway_gap_delta, [0])
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_accepted_axis_roundoff_does_not_scale_lengths_or_shift_planes(
+    side: int,
+) -> None:
+    report = _measure(
+        target=[1 + 4e-9, 0, 0],
+        toward_ball=[0, side * (1 - 4e-9), 0],
+        up=[0, 0, 1 + 4e-9],
+    )
+    for name, plane in report.planes.items():
+        residual = (report.project(name) - plane.point) @ plane.normal
+        assert_allclose(residual, 0, atol=1e-14)
+    assert_allclose(report.pelvis.thrust[-1], side * 0.3, atol=1e-14, rtol=0)
+    assert_allclose(report.sway_gap[-1], 0.3, atol=1e-14, rtol=0)
+    assert_allclose(report.chest.lift[-1], 0.2, atol=1e-14, rtol=0)
