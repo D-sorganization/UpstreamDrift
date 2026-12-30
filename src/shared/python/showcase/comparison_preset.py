@@ -20,14 +20,11 @@ from src.shared.python.swing_comparison.phase_sync import (
     comparison_rule,
 )
 
-COMPARISON_SCHEMA_VERSION: Final[str] = reg.COMPARISON_SCHEMA_VERSION
+_CANVAS: Final = ("preset_id", "output_relpath", "plate_id", "width", "height", "fps")
 PROVENANCE: Final[tuple[str, ...]] = ("measured", "fitted", "simulated", "assumed")
 ALIGNMENTS: Final[tuple[str, ...]] = ("phase_events",)
 _MIN_LENGTH_M, _MAX_LENGTH_M = 0.3, 3.0
-_SCALE_FIELD: Final[dict[str, str]] = {
-    "height": "height_m",
-    "club_length": "club_length_m",
-}
+_SCALES: Final[tuple[str, ...]] = ("height", "club_length")
 _VIEWS: Final[tuple[tuple[str, ...], ...]] = (("FO", "DTL"), ("FO",), ("DTL",))
 _SHA_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
 
@@ -92,7 +89,7 @@ class ComparisonPresetSpec:
         """Return the factor for the other swing's lengths; never for angles."""
         if self.length_normalization == "none":
             return 1.0
-        name = _SCALE_FIELD[self.length_normalization]
+        name = f"{self.length_normalization}_m"
         return float(getattr(self.reference, name) / getattr(self.other, name))
 
     def mismatch_label(self) -> str | None:
@@ -135,7 +132,7 @@ def _swing(raw: Any) -> MatchedSwingRef:
         item[name] = _label(item[name], name)
     sha = reg._str(item["bundle_sha256"], "bundle_sha256")
     reg._ok(_SHA_RE.fullmatch(sha) is not None, "bundle_sha256", "INVALID_BUNDLE")
-    for name in _SCALE_FIELD.values():
+    for name in ("height_m", "club_length_m"):
         item[name] = _length(item[name], name)
     reg._ok(type(item["loads_plausible"]) is bool, "loads_plausible", "INVALID_TYPE")
     raw_events = _keys(item["events"], PhaseEvents)
@@ -157,8 +154,8 @@ def _check_pair(a: MatchedSwingRef, b: MatchedSwingRef, normalization: str) -> N
     kinds = [{(c.name, c.kind) for c in s.channels} for s in (a, b)]
     reg._ok(kinds[0] == kinds[1], "channels differ", "CHANNEL_MISMATCH")
     if normalization != "none":
-        reg._ok(normalization in _SCALE_FIELD, normalization, "INVALID_NORMALIZATION")
-        known = [getattr(s, _SCALE_FIELD[normalization]) for s in (a, b)]
+        reg._ok(normalization in _SCALES, normalization, "INVALID_NORMALIZATION")
+        known = [getattr(s, f"{normalization}_m") for s in (a, b)]
         reg._ok(None not in known, normalization, "MISSING_SCALE_METADATA")
 
 
@@ -167,8 +164,10 @@ def parse_comparison_spec(payload: Mapping[str, Any]) -> ComparisonPresetSpec:
     reg._check_graph(payload)
     item = dict(_keys(payload, ComparisonPresetSpec, drop="manifest_id"))
     version = item["schema_version"]
-    reg._ok(version == COMPARISON_SCHEMA_VERSION, "schema_version", "INVALID_SCHEMA")
-    item |= reg.validate_canvas(item)
+    reg._ok(
+        version == reg.COMPARISON_SCHEMA_VERSION, "schema_version", "INVALID_SCHEMA"
+    )
+    item |= zip(_CANVAS, reg.validate_canvas(item), strict=True)
     reg._ok(item["alignment"] in ALIGNMENTS, "alignment", "INVALID_ALIGNMENT")
     reg._ok(isinstance(item["views"], (list, tuple)), "views", "INVALID_TYPE")
     item["views"] = tuple(item["views"])

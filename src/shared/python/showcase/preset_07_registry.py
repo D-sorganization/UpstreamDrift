@@ -194,8 +194,23 @@ def compute_manifest_id(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def validate_canvas(payload: Mapping[str, Any]) -> dict[str, Any]:
-    """Validate the identity, output and canvas fields every preset shares."""
+def parse_preset_spec(payload: Mapping[str, Any]) -> CanonicalPresetSpec:
+    """Validate preset mapping and bind its deterministic SHA-256 ``manifest_id``."""
+    _ok(isinstance(payload, Mapping), "payload type", "INVALID_TYPE")
+    _check_graph(payload)
+    _ok(frozenset(payload.keys()) == _TOP_KEYS, "schema keys", "INVALID_SCHEMA")
+    sv = _str(payload["schema_version"], "schema_version")
+    _ok(sv == SCHEMA_VERSION, "schema_version", "INVALID_SCHEMA")
+    pid, out, plate, w, h, fps = validate_canvas(payload)
+    idx = _int(payload["preset_index"], "preset_index")
+    _ok(idx >= 1, "preset_index", "INVALID_PRESET_INDEX")
+    leg = _validate_legend(payload["signed_load_legend"])
+    mid = compute_manifest_id(dict(payload) | {"fps": fps})
+    return CanonicalPresetSpec(sv, pid, idx, out, plate, w, h, fps, leg, mid)
+
+
+def validate_canvas(payload: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Return the validated ID, output, plate, width, height and fps."""
     pid = _str(payload["preset_id"], "preset_id")
     _ok(_ID_RE.fullmatch(pid) is not None, "preset_id", "INVALID_PRESET_ID")
     out = _validate_path(payload["output_relpath"])
@@ -206,35 +221,7 @@ def validate_canvas(payload: Mapping[str, Any]) -> dict[str, Any]:
     _ok(w0 <= w <= w1 and h0 <= h <= h1, "resolution", "INVALID_RESOLUTION")
     fps = _flt(payload["fps"], "fps", "INVALID_FPS")
     _ok(FPS_BOUNDS[0] <= fps <= FPS_BOUNDS[1], "fps bounds", "INVALID_FPS")
-    return {
-        "preset_id": pid,
-        "output_relpath": out,
-        "plate_id": plate,
-        "width": w,
-        "height": h,
-        "fps": fps,
-    }
-
-
-def parse_preset_spec(payload: Mapping[str, Any]) -> CanonicalPresetSpec:
-    """Validate preset mapping and bind its deterministic SHA-256 ``manifest_id``."""
-    _ok(isinstance(payload, Mapping), "payload type", "INVALID_TYPE")
-    _check_graph(payload)
-    _ok(frozenset(payload.keys()) == _TOP_KEYS, "schema keys", "INVALID_SCHEMA")
-    sv = _str(payload["schema_version"], "schema_version")
-    _ok(sv == SCHEMA_VERSION, "schema_version", "INVALID_SCHEMA")
-    canvas = validate_canvas(payload)
-    idx = _int(payload["preset_index"], "preset_index")
-    _ok(idx >= 1, "preset_index", "INVALID_PRESET_INDEX")
-    leg = _validate_legend(payload["signed_load_legend"])
-    mid = compute_manifest_id(dict(payload) | {"fps": canvas["fps"]})
-    return CanonicalPresetSpec(
-        schema_version=sv,
-        preset_index=idx,
-        signed_load_legend=leg,
-        manifest_id=mid,
-        **canvas,
-    )
+    return pid, out, plate, w, h, fps
 
 
 def resolve_preset_spec(payload: Mapping[str, Any]) -> AnyPresetSpec:

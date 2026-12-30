@@ -33,10 +33,12 @@ def build(
     root: Path,
     runner: sc.FleetRenderRunner = render,
     name: str = "showcase_manifest.json",
+    extra: tuple[sc.PresetEntry, ...] = (),
 ) -> sc.ShowcaseManifest:
     return sc.regenerate_showcase_package(
-        PRESETS[::-1],
+        [*PRESETS[::-1], *extra],
         canonical_ids=IDS,
+        comparison_ids=(p.preset_id for p in extra),
         output_dir=root / "pkg",
         root_dir=root,
         commit_sha="a" * 40,
@@ -110,3 +112,23 @@ def test_contracts() -> None:
         sc.validate_manifest_structure({"a": {"b": []}}, max_depth=1)
     with pytest.raises(sc.ShowcaseRegeneratorError):
         sc.validate_manifest_structure({}, max_depth=True)
+
+
+def test_comparison_package_keeps_the_nine(tmp_path: Path) -> None:
+    extra = sc.PresetEntry("compare", "compare.json", ("comparison",), ("FO", "DTL"))
+    manifest = build(tmp_path, extra=(extra,))
+    assert manifest == verify(tmp_path) == build(tmp_path, extra=(extra,))
+    assert set(manifest.preset_ids) == {*IDS, "compare"}
+    for bad, ids in ((PRESETS, "p"), ([*PRESETS[1:], extra], ["compare"])):
+        with pytest.raises(sc.PresetSetError):
+            sc.validate_preset_set(bad, canonical_ids=IDS, comparison_ids=ids)
+    path = tmp_path / "pkg/showcase_manifest.json"
+    body = json.loads(path.read_bytes())
+    del body["manifest_sha256"]
+    body["preset_ids"].remove(IDS[0])
+    body["assets"] = [a for a in body["assets"] if a["preset_id"] != IDS[0]]
+    encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+    body["manifest_sha256"] = hashlib.sha256(encoded).hexdigest()
+    path.write_text(json.dumps(body))
+    with pytest.raises(sc.PresetSetError):
+        verify(tmp_path)

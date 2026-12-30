@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 
 from src.shared.python.fleet_render import comparison_layout as layout
-from src.shared.python.fleet_render import showcase_regenerator as regen
 from src.shared.python.showcase import comparison_preset as cp
 from src.shared.python.showcase import preset_07_registry as reg
 
@@ -40,7 +39,7 @@ def _swing(swing_id: str, club: str, shift: float) -> dict[str, Any]:
 
 def _payload() -> dict[str, Any]:
     return {
-        "schema_version": cp.COMPARISON_SCHEMA_VERSION,
+        "schema_version": reg.COMPARISON_SCHEMA_VERSION,
         "preset_id": "compare_planes",
         "output_relpath": "comparisons/planes.mp4",
         "plate_id": "parkland_fairway",
@@ -129,15 +128,6 @@ def test_split_panels_match_and_do_not_overlap() -> None:
     assert (left.caption, right.caption) == captions
 
 
-def test_showcase_set_accepts_comparisons_but_keeps_the_nine() -> None:
-    ids = [f"p{i}" for i in range(9)]
-    nine = [regen.PresetEntry(i, f"{i}.json", ("r",), ("FO",)) for i in ids]
-    spec = cp.parse_comparison_spec(_payload())
-    extra = layout.comparison_entry(spec, "compare_planes.json")
-    entries = regen.validate_preset_set(
-        [*nine, extra], canonical_ids=ids, comparison_ids=["compare_planes"]
-    )
-    assert len(entries) == 10 and extra.views == ("FO", "DTL")
-    for bad in ([*nine, extra], [*nine[1:], extra]):
-        with pytest.raises(regen.PresetSetError):
-            regen.validate_preset_set(bad, canonical_ids=ids)
+def test_showcase_entry_keeps_face_on_first() -> None:
+    entry = layout.comparison_entry(cp.parse_comparison_spec(_payload()), "c.json")
+    assert (entry.preset_id, entry.views) == ("compare_planes", ("FO", "DTL"))
