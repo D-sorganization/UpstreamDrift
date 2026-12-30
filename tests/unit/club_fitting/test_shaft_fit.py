@@ -36,8 +36,16 @@ def _run(chain: cs.ShaftChain, angle: float = 0.0) -> ShaftRun:
     )  # fmt: skip
 
 
-@pytest.mark.parametrize("flex", ["X-Stiff", "Stiff", "Regular", "Senior"])
-def test_straight_at_each_rating(flex: str) -> None:
+@pytest.mark.parametrize(
+    ("flex", "key"),
+    [
+        ("X-Stiff", "x_stiff"),
+        ("Stiff", "stiff"),
+        ("Regular", "regular"),
+        ("Senior", "senior_soft"),
+    ],
+)
+def test_straight_at_each_rating(flex: str, key: str) -> None:
     chain = cs.build_shaft_chain(IRON_7, 2, flex=flex)
     row = extract_shaft_fit(chain, _run(chain), HEAD, 0.0, source="straight")
     assert row.rated_cpm == pytest.approx(60 * cs.flex_frequency_hz(flex))
@@ -51,15 +59,7 @@ def test_straight_at_each_rating(flex: str) -> None:
     saved = json.loads(row.model_dump_json())
     fit = sf.ShaftFitRecord.from_dict(saved["fit"])
     assert fit.record_id == "straight"
-    assert (
-        fit.flex_class
-        == {
-            "X-Stiff": "x_stiff",
-            "Stiff": "stiff",
-            "Regular": "regular",
-            "Senior": "senior_soft",
-        }[flex]
-    )
+    assert fit.flex_class == key
     assert fit == row.fit
     assert (
         fit.zone_summary

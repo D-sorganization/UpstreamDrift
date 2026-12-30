@@ -9,7 +9,9 @@ The immutable `shaft-impact-v1` snapshot round-trips through `model_dump_json()`
 and `ShaftImpact.model_validate_json()`. Its `fit` field uses the shared
 [`ShaftFitRecord`](../../src/shared/python/clubfitting/shaft_fit_record.py)
 codec. The replay ID is `fit.record_id`. The source digest covers the chain
-calibration record serialized as compact, sorted JSON in UTF-8.
+calibration record serialized as compact, sorted JSON in UTF-8. The fixture
+ID records the club, nominal frequency, head mass and simulation scale.
+The digest checks consistency. It cannot establish the source's authenticity.
 
 ## Stiffness and Calibration
 

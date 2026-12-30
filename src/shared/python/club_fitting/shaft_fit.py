@@ -27,13 +27,16 @@ from .shaft_shape import shaft_shape_from_run
 Pair = tuple[float, float]
 Triple = tuple[float, float, float]
 
-
 _FLEX: dict[str, sf.FlexClass] = {
     "X-Stiff": "x_stiff",
     "Stiff": "stiff",
     "Regular": "regular",
     "Senior": "senior_soft",
 }
+
+
+def _fixture(club: str, cpm: float, mass: float, scale: float) -> str:
+    return f"{club}:{float(cpm)}cpm:{float(mass)}kg:{float(scale)}x"
 
 
 def _tangent(points: tuple[Triple, ...]) -> Pair:
@@ -83,11 +86,15 @@ class ShaftImpact(BaseModel):
     @model_validator(mode="after")
     def consistent(self) -> Self:
         """Refuse incomplete profiles and summaries inconsistent with stations."""
+        fixture = _fixture(
+            self.club, self.rated_cpm, self.head_mass_kg, self.stiffness_scale
+        )
         if (
-            self.fit.provenance.fixture_id != self.club
+            not self.club
+            or self.fit.provenance.fixture_id != fixture
             or self.clamp_m != cs.CPM_CLAMP_M
         ):
-            raise ValueError("require source, club and the calibrated CPM fixture")
+            raise ValueError("calibration does not match the CPM fixture")
         if (self.twist_deg is not None) != self.torsion:
             raise ValueError("twist is available exactly when torsion is enabled")
         s, p = self.fit.ei_profile.stations_m, self.points_mm
@@ -181,7 +188,12 @@ def extract_shaft_fit(
             stations_m=s,
             ei_nm2=ei,
             provenance=sf.FixtureProvenance(
-                chain.club.name,
+                _fixture(
+                    chain.club.name,
+                    record["flex_cpm"],
+                    chain.club.head_mass_kg,
+                    chain.stiffness_scale,
+                ),
                 hashlib.sha256(calibration.encode()).hexdigest(),
                 "shaft-impact-v1",
             ),
