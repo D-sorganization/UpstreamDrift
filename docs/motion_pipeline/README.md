@@ -50,7 +50,7 @@ the response's `pipeline` field alongside the recording.
 ### How the Pipeline Infers a Skeleton
 
 A supplied rig takes precedence. Otherwise `metadata["source_schema"]` selects
-COCO_17, BODY_25, OpenPose_25, MediaPipe_33 or plug-in-gait. Untagged captures
+COCO_17, BODY_25, OpenPose_25, MediaPipe_33, plug-in-gait or OpenCap-LaiUhlrich2022. Untagged captures
 need LASI, RASI, LPSI and RPSI for Plug-in-Gait. Anonymous points require full
 frames for detector ordering. The model rejects malformed schema tags, boolean
 coordinates and non-numeric, boolean or out-of-range confidence. Zero omits a target.
@@ -73,6 +73,29 @@ Marker fit measures position error in the source units.
 Inspect marker paths for sudden jumps and check the frame times against the
 capture rate before retrying. Repeating the same upload can be slow and
 will not correct the input. An internal solver runtime fault returns HTTP 500.
+
+#### OpenCap Augmented TRC Files
+
+Use `source_format=opencap_session` to normalize legacy names. A standalone
+TRC needs a recognized augmented site regardless of filename. Auto-detection
+uses `LHJC_study` and `RHJC_study`. An explicit schema wins, followed by a
+complete Plug-in-Gait pelvis. Both readers reject duplicate labels and counts
+that disagree with the declared number of markers.
+
+Positions use metres in the capture frame. The thorax pivots at the fixed
+pelvis centre midway between the hips. Elbow, knee and ankle pivots average
+their medial and lateral sites. The shoulder anchors the upper arm. Neutral
+offsets subtract the parent position from the child position. A missing pivot
+uses the nearest observed ancestor. Inference needs both hips and all observed
+model sites in one frame or falls back to the generic rig. Detector points
+such as `RShoulder` stay separate from `r_shoulder_study` and outside the fit.
+
+With MuJoCo installed, run
+`python -m pytest tests/unit/motion_pipeline/scaling/test_opencap_rig.py`.
+The synthetic arm swing and knee bend require maximum visible site error below
+0.01 m. A 90-degree Y turn must carry both shoulders with the pelvis. The
+original two-root rig left them stationary. These checks measure tracking
+only and cannot establish anatomical joint angles or validate forces.
 
 ### Solving a Keypoint IK Seed
 
