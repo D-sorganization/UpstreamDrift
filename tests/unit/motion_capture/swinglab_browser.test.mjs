@@ -9,6 +9,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { buildSwingLabHtml, inlineModule } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
+import { contrastRatio } from './swinglab_contrast.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-'));
 const html = buildSwingLabHtml({ outputPath: 'viewer.html', baseDir: directory });
@@ -16,6 +17,15 @@ test.after(() => fs.rmSync(directory, { recursive: true }));
 
 function playwright() {
   try { return createRequire(import.meta.url)('playwright'); } catch { return null; }
+}
+
+/** Contrast the browser really computes for each control, so a cascade mistake cannot hide. */
+async function contrasts(page) {
+  const colors = await page.evaluate(() => ['#backdrop', '#joint', '#demo', '#play', '#gap', '#open', '#hover', '#error'].map((target) => {
+    const { color, backgroundColor } = getComputedStyle(document.querySelector(target));
+    return [target, color, backgroundColor, getComputedStyle(document.body).backgroundColor];
+  }));
+  return colors.map(([target, ...rest]) => [target, contrastRatio(...rest)]);
 }
 
 test('the bundle is one valid script with no import left and no HTML sink', () => {
@@ -31,6 +41,67 @@ test('the bundle is one valid script with no import left and no HTML sink', () =
   assert.throws(() => inlineModule("import fs from 'node:fs';\n", 'x.mjs'), /cannot be inlined/);
 });
 
+test('backdrop toggle switches modes, persists across reload, and renders at both viewports (#17980)', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const context = await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    const problems = [];
+    page.on('pageerror', (error) => problems.push(String(error)));
+    await page.goto(pathToFileURL(html).href);
+    const shots = {};
+    for (const mode of ['studio-dark', 'studio-light', 'parkland']) {
+      await page.locator('#backdrop').selectOption(mode);
+      assert.equal(await page.locator('body').getAttribute('data-backdrop'), mode);
+      assert.equal(await page.locator('#backdrop').inputValue(), mode);
+      assert.equal(await page.evaluate(() => localStorage.getItem('swinglab.backdrop.v1')), mode);
+      shots[mode] = await page.locator('#scene').screenshot();
+      assert.ok(shots[mode].length > 1000, `${mode} renders a non-blank scene`);
+      if (mode === 'studio-light') {
+        for (const [target, ratio] of await contrasts(page)) assert.ok(ratio >= 4.5, `${mode} ${target} contrast ${ratio.toFixed(2)}:1`);
+      }
+    }
+    assert.ok(!shots['studio-dark'].equals(shots['studio-light']) && !shots['studio-light'].equals(shots['parkland']), 'each mode renders differently');
+    await page.reload();
+    assert.equal(await page.locator('#backdrop').inputValue(), 'parkland', 'persisted mode is restored on reload');
+    const phone = await (await browser.newContext({ offline: true, viewport: { width: 390, height: 844 } })).newPage();
+    phone.on('pageerror', (error) => problems.push(String(error)));
+    await phone.goto(pathToFileURL(html).href);
+    await phone.locator('#backdrop').selectOption('parkland');
+    assert.ok((await phone.locator('#scene').screenshot()).length > 1000, 'parkland renders at phone size');
+    assert.deepEqual(problems, []);
+  } finally { await browser.close(); }
+});
+
+/** Lowest drawn pixel of `rgb` in the scene, as a fraction of its height. */
+async function lowestPixel(page, rgb) {
+  const shot = (await page.locator('#scene').screenshot()).toString('base64');
+  return page.evaluate(async ([data, [r, g, b]]) => {
+    const image = new Image(); image.src = `data:image/png;base64,${data}`; await image.decode();
+    const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+    const context = canvas.getContext('2d'); context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, image.width, image.height).data;
+    for (let i = pixels.length - 4; i >= 0; i -= 4) {
+      if (Math.abs(pixels[i] - r) + Math.abs(pixels[i + 1] - g) + Math.abs(pixels[i + 2] - b) < 12) return Math.floor(i / 4 / image.width) / image.height;
+    }
+    return -1;
+  }, [shot, rgb]);
+}
+
+test('parkland ground never hides a measured club below the lowest body sensor (#18114)', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await (await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } })).newPage();
+    await page.goto(pathToFileURL(html).href);
+    // The demo starts with the club head below the feet; each mode has its own marker color.
+    const dark = await lowestPixel(page, [0xe6, 0xee, 0xf0]);
+    await page.locator('#backdrop').selectOption('parkland');
+    const parkland = await lowestPixel(page, [0x24, 0x33, 0x3c]);
+    assert.ok(dark > 0.8, `the club head is the lowest marker in studio-dark (${dark})`);
+    assert.ok(Math.abs(parkland - dark) < 0.01, `lowest marker: parkland ${parkland}, studio-dark ${dark}`);
+  } finally { await browser.close(); }
+});
+
 test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
@@ -42,22 +113,74 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     await page.goto(pathToFileURL(html).href);
     const frame = page.locator('#frame'), status = page.locator('#status');
 
-    assert.equal(await page.locator('#rail').getAttribute('aria-label'), 'Frame status: 2 short gaps, 1 dropouts');
+    assert.equal(await page.locator('#rail').getAttribute('aria-label'), 'Frame status: 2 interpolated gaps, 1 dropout');
     for (const start of ['60', '126', '150', '60']) {
       await page.locator('#gap').click();
       assert.equal(await frame.inputValue(), start);
     }
-    assert.match(await status.textContent(), /^LHand · frame 60 · .*short gap, no measurement · frames 60–62 \(3\)$/, 'the joint with the gap is named');
+    assert.match(await status.textContent(), /^LHand · frame 60 · .*interpolated, not measured · .* m · frames 60–62 \(3\) · confidence 0\.83$/, 'the joint with the gap is named');
     await page.locator('#joint').selectOption('Club');
     await page.locator('#gap').click();
-    assert.match(await status.textContent(), /^Club · frame 126 · .*short gap, no measurement · frames 126–129 \(4\)$/);
+    assert.match(await status.textContent(), /^Club · frame 126 · .*interpolated, not measured · .* m · frames 126–129 \(4\) · confidence 0\.83$/);
+
+    // Read the canvas in the task that drew it; WebGL clears the buffer afterwards.
+    const estimatedPixels = (at) => page.evaluate((value) => {
+      const input = document.getElementById('frame'), source = document.getElementById('scene');
+      input.value = value; input.dispatchEvent(new Event('input'));
+      const copy = Object.assign(document.createElement('canvas'), { width: source.width, height: source.height }), ctx = copy.getContext('2d');
+      ctx.drawImage(source, 0, 0);
+      const { data } = ctx.getImageData(0, 0, copy.width, copy.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] > 240 && Math.abs(data[i + 1] - 176) < 12 && data[i + 2] < 60) count++;
+      return count;
+    }, at);
+    assert.equal(await estimatedPixels('120'), 0, 'measured joints are not amber');
+    for (const mode of ['studio-light', 'parkland', 'studio-dark']) {
+      await page.locator('#backdrop').selectOption(mode);
+      assert.ok(await estimatedPixels('128') > 20, `the interpolated club joint is amber on ${mode}`);
+    }
 
     const rail = await page.locator('#rail').boundingBox();
     await page.mouse.move(rail.x + rail.width * (155.5 / 240), rail.y + 5);
     assert.match(await page.locator('#hover').textContent(), /frame 155 .*dropout, no measurement · frames 150–162/);
 
+    await page.locator('#backdrop').selectOption('studio-light');
+    await page.locator('#delivery summary').click({ timeout: 2000 });
+    const face = page.locator('#face');
+    await face.getByText('Unavailable').waitFor({ timeout: 2000 });
+    await page.locator('#target').selectOption('+X');
+    await page.locator('#loftInput').fill('12');
+    await page.locator('#calibrate').click();
+    assert.match(await page.locator('#reference').innerText(), /Club/, 'cannot calibrate in a gap');
+    await frame.press('Home');
+    await page.locator('#calibrate').click();
+    assert.match(await face.innerText(), /^0\.0°\s*Derived$/);
+    const readings = await page.evaluate(() => {
+      const panel = getComputedStyle(document.querySelector('#delivery')).backgroundColor;
+      return ['#face span', '#face small', '#left small', '#lag small', '#delivery dt', '#editReference'].map((selector) => {
+        const { color, backgroundColor } = getComputedStyle(document.querySelector(selector));
+        return [selector, color, backgroundColor, panel];
+      });
+    });
+    for (const [selector, ...colors] of readings) {
+      const ratio = contrastRatio(...colors);
+      assert.ok(ratio >= 4.5, `${selector} contrast ${ratio.toFixed(2)}:1`);
+    }
+    await frame.press('PageUp');
+    assert.match(await page.locator('#path').innerText(), /Derived/);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const panel = await page.locator('#delivery').boundingBox();
+    const scene = await page.locator('#scene').boundingBox();
+    assert.ok(panel.y + panel.height <= scene.y && scene.height >= 260, 'calibration must leave the swing visible');
+    assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
+    await page.locator('#editReference').click({ timeout: 2000 });
+    await page.locator('#target').selectOption('-Y');
+    assert.match(await face.innerText(), /Unavailable/);
+    await page.locator('#calibrate').click();
     await page.locator('#file').setInputFiles({ name: '<img src=x>.rw3', mimeType: 'text/plain', buffer: Buffer.from('[Units]\ncms\n[Data]\n<b>A</b>|X\t<b>A</b>|Y\t<b>A</b>|Z\n1\t2\t3\n\t\t\n4\t5\t6\n') });
     await page.waitForFunction(() => document.getElementById('frame').max === '2');
+    assert.match(await face.innerText(), /Unavailable/);
+    assert.equal(await page.locator('#target').inputValue(), '');
     assert.match(await status.textContent(), /^<b>A<\/b> · frame 0 · no clock/);
     assert.equal(await page.locator('b, img').count(), 0);
 
