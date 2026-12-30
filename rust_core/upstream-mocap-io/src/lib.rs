@@ -50,6 +50,10 @@ pub struct MarkerData {
     pub analog: Option<C3dAnalogData>,
     /// Optional C3D FORCE_PLATFORM group metadata.
     pub force_platforms: Vec<C3dForcePlatform>,
+    /// Optional C3D `POINT:X_SCREEN` axis string (e.g. `"+X"`).
+    pub x_screen: Option<String>,
+    /// Optional C3D `POINT:Y_SCREEN` axis string (e.g. `"+Z"`).
+    pub y_screen: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

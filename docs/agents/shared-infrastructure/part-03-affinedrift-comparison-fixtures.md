@@ -144,3 +144,12 @@ inference and the separate CMU forearm-marker ablation. See the
 extracts a validated `ShaftFitRecord` for a prescribed grip replay. Use the
 [calculation reference](../../research/shaft_fit_record.md) for the CPM
 fixture, stiffness stations, signed offsets, twist and paired delivery angles.
+
+## Unified Mocap Coordinate Frames
+
+Use `src.shared.python.motion_pipeline.coordinate_frame` (#17949) for
+right-handed `CoordinateFrameSpec` resolution, anatomical `up_axis` /
+`target_axis` inference overriding missing or contradictory `POINT:Y_SCREEN`,
+verified SO(3) conversion to canonical `+Z` up and Three.js `+Y` up, truthful
+C3D `X_SCREEN`/`Y_SCREEN`/`UNITS` export metadata, and SwingLab
+`ViewerFrameState` gating.
