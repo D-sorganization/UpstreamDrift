@@ -152,3 +152,8 @@ C3D `X_SCREEN`/`Y_SCREEN`/`UNITS` export metadata, and SwingLab
 Use `src.shared.python.club_fitting.replay_sweep` for grid or Latin hypercube
 designs, fixed-motion caching and `ShaftFitRecord` exchange. See
 [Replay Sweep Assumptions](../../research/shaft_replay.md).
+
+## Showcase Package Regeneration
+
+`fleet_render.showcase_regenerator` stages nine presets through an injected runner,
+verifies SHA-256 digests, and replaces a dedicated single-writer package directory.
