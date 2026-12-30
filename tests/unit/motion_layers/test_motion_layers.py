@@ -35,16 +35,16 @@ PARENTS = {
     "trail_arm": "thorax",
 }
 MJCF = """<mujoco><worldbody><body name="pelvis">
-<joint name="px" type="slide" axis="1 0 0"/><joint name="pr" axis="0 0 1"/><geom size=".1"/>
+<joint name="px" type="slide" axis="1 0 0"/><joint name="pr" axis="0 0 1"/><geom name="hip" size=".1"/>
 <body name="thorax" pos="0 0 .4"><joint name="sx" axis="1 0 0"/><joint name="sz" axis="0 0 1"/>
 <geom size=".1"/>
 <body name="head" pos="0 0 .3"><joint name="nk" axis="0 1 0"/><geom size=".1"/></body>
 <body name="lead_arm" pos=".2 0 .1"><joint name="ls" axis="0 1 0"/><geom size=".05"/>
-<body name="club" pos=".5 0 0"><joint name="lw" axis="0 1 1"/><geom size=".02" pos=".4 0 0"/>
+<body name="club" pos=".5 0 0"><joint name="lw" axis="0 1 1"/><geom name="face" size=".02" pos=".4 0 0"/>
 <site name="a" pos=".1 0 0"/></body></body>
 <body name="trail_arm" pos="-.2 0 .1"><joint name="rs" axis="0 1 0"/><geom size=".05"/>
 <site name="b" pos=".8 0 0"/></body></body></body></worldbody>
-<equality>{eq}</equality></mujoco>"""
+<equality>{eq}</equality>{extra}</mujoco>"""
 GRIP = '<weld name="grip" site1="b" site2="a"/>'
 
 
@@ -96,7 +96,7 @@ def rig():  # noqa: ANN201 - optional engine types
     from src.engines.physics_engines.mujoco.python.motion_layer_rig import MujocoRig
 
     names = ("px", "pr", "sx", "sz", "nk", "ls", "lw", "rs")
-    rig = MujocoRig.from_xml(MJCF.format(eq=GRIP), names)
+    rig = MujocoRig.from_xml(MJCF.format(eq=GRIP, extra=""), names)
     t = np.linspace(0.0, 1.0, 41)
     q = np.stack([np.sin((i + 1) * t + 0.3 * i) for i in range(8)], axis=1)
     split = split_at(rig.tree(), "thorax", keep_proximal=("head",))
@@ -158,15 +158,38 @@ def test_retimed_rotations_are_continuous(rig) -> None:
     assert max(steps) < 0.05
 
 
-def test_the_adapter_reads_couplings_and_refuses_unknown_constraints() -> None:
+def test_the_adapter_reads_joint_couplings() -> None:
     pytest.importorskip("mujoco")
     from src.engines.physics_engines.mujoco.python.motion_layer_rig import MujocoRig
 
     couple = '<joint name="spine" joint1="sx" joint2="pr"/>'
-    rig = MujocoRig.from_xml(MJCF.format(eq=GRIP + couple), ("px",))
+    rig = MujocoRig.from_xml(MJCF.format(eq=GRIP + couple, extra=""), ("px",))
     assert Constraint("spine", "joint", ("thorax", "pelvis")) in rig.tree().constraints
     with pytest.raises(CutError, match="spine"):
         split_at(rig.tree(), "pelvis")
+
+
+def test_the_adapter_refuses_an_equality_it_cannot_place() -> None:
+    pytest.importorskip("mujoco")
+    from src.engines.physics_engines.mujoco.python.motion_layer_rig import MujocoRig
+
+    cord = '<tendon><fixed name="cord"><joint joint="px" coef="1"/></fixed></tendon>'
+    tied = '<tendon name="tied" tendon1="cord"/>'
+    rig = MujocoRig.from_xml(MJCF.format(eq=tied, extra=cord), ("px",))
+    with pytest.raises(CutError, match="tendon constraint 'tied'"):
+        rig.tree()
+
+
+def test_the_adapter_reads_contact_pairs_that_cross_the_cut() -> None:
+    pytest.importorskip("mujoco")
+    from src.engines.physics_engines.mujoco.python.motion_layer_rig import MujocoRig
+
+    pair = '<contact><pair name="brush" geom1="face" geom2="hip"/></contact>'
+    rig = MujocoRig.from_xml(MJCF.format(eq=GRIP, extra=pair), ("px",))
+    links = {(c.name, c.kind, frozenset(c.bodies)) for c in rig.tree().constraints}
+    assert ("brush", "contact", frozenset({"club", "pelvis"})) in links
+    with pytest.raises(CutError, match="brush"):
+        split_at(rig.tree(), "thorax", keep_proximal=("head",))
 
 
 def test_takes_hold_play_and_rewind_as_a_hard_cut() -> None:
@@ -185,9 +208,36 @@ def test_takes_hold_play_and_rewind_as_a_hard_cut() -> None:
     assert [frames[i].take for i in cuts] == [1, 2]
     assert frames[cuts[0] - 1].arm_time_s == pytest.approx(0.6)
     assert frames[cuts[0]].arm_time_s == 0.4
-    with pytest.raises(ValueError, match="backwards"):
-        Take("bad", (0.6, 0.4), (0.4, 0.4), play_s=1.0)
+    second = [f.pivot_time_s for f in frames if f.take == 1]
+    assert second[-4:] == [0.6] * 4  # the last played frame and a 0.1 s hold
+    assert second[-5] < 0.6
     assert "shoulder girdle" in PRESETS["arms"].help_text
+
+
+@pytest.mark.parametrize(
+    ("pivot", "arms"), [((0.6, 0.4), (0.4, 0.4)), ((0.4, 0.4), (0.6, 0.4))]
+)
+def test_neither_clock_can_run_backwards(
+    pivot: tuple[float, float], arms: tuple[float, float]
+) -> None:
+    with pytest.raises(ValueError, match="backwards"):
+        Take("bad", pivot, arms, play_s=1.0)
+
+
+def test_scheduled_clocks_reach_the_last_recorded_frame_exactly() -> None:
+    """``a + 1.0 * (b - a)`` can round past ``b``, e.g. from 0.12 to 1.99."""
+    times = np.arange(200) * 0.01
+    swing = SourceSwing(times, times[:, None], ("x",))
+    end = float(times[-1])
+    for start in map(float, times[:-1]):
+        take = preset_take("full", start, end, rate=1.0, hold_end_s=0.1)
+        frames = schedule([take], fps=30)
+        clock = [f.arm_time_s for f in frames]
+        assert clock == [f.pivot_time_s for f in frames]
+        assert clock[0] == start
+        assert clock[-4:] == [end] * 4
+        assert clock == sorted(clock)
+        assert swing.at(clock[-1])[0] == end
 
 
 def test_clearance_lines_never_claim_clear() -> None:
@@ -211,6 +261,7 @@ def test_replay_round_trip_is_flagged_and_rejected_by_dynamics(rig, tmp_path) ->
     manifest = MotionLayerReplay.load(path).manifest()
     assert manifest["schema"] == "motion-layers/v1"
     assert manifest["kinematic_replay"] is True
+    assert manifest["notice"] == "Kinematic replay - not a dynamic simulation"
     assert manifest["layers"]["distal"] == sorted(split.distal_bodies)
     with pytest.raises(ValueError, match="[Kk]inematic replay"):
         InputBundle.load(path)
@@ -222,3 +273,30 @@ def test_replay_round_trip_is_flagged_and_rejected_by_dynamics(rig, tmp_path) ->
             b'{"coordinate_order": ["x"]}', ("x",), 0.1, zeros[0], zeros[0], zeros,
             np.zeros((2, 1)), np.zeros((2, 1)), "mujoco", manifest,
         )  # fmt: skip
+
+
+def test_every_rendered_frame_is_stamped_with_the_notice(monkeypatch) -> None:
+    pytest.importorskip("mujoco")
+    from src.tools.native_viewer_export import motion_layers as viewer
+
+    caption = viewer._Caption("t", "n", "c", ("Body: not checked",), False, False)
+    image = np.zeros((40, 1200, 3), np.uint8)
+    stamped = caption.draw(image)
+    monkeypatch.setattr(viewer, "REPLAY_NOTICE", "")
+    changed = np.argwhere((stamped != caption.draw(image)).any(axis=2))
+    assert changed.size, "the footer does not show the replay notice"
+    assert changed[:, 0].min() >= 40 + viewer._BAR
+
+
+def test_a_floor_without_a_material_leaves_other_materials_alone() -> None:
+    mujoco = pytest.importorskip("mujoco")
+    from src.tools.native_viewer_export import motion_layers as viewer
+
+    model = mujoco.MjModel.from_xml_string(
+        """<mujoco><asset><material name="shirt" rgba=".1 .2 .3 1"/></asset><worldbody>
+        <geom name="visual_floor" type="plane" size="1 1 .1"/></worldbody></mujoco>"""
+    )
+    before = model.mat_rgba.copy(), model.mat_texrepeat.copy()
+    viewer._studio(model)
+    np.testing.assert_array_equal(model.mat_rgba, before[0])
+    np.testing.assert_array_equal(model.mat_texrepeat, before[1])

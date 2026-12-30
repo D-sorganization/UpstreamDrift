@@ -106,6 +106,12 @@ def preset_take(
     )
 
 
+def _clock(span: tuple[float, float], part: float) -> float:
+    """Time at ``part`` (0 to 1) of ``span``: exact at both ends, never outside."""
+    start, end = span
+    return end if part == 1.0 else min(end, start + part * (end - start))
+
+
 def schedule(takes: Sequence[Take], *, fps: float) -> tuple[ReplayFrame, ...]:
     """Video frames of ``takes`` in order. A jump between takes is never blended."""
     if not (takes and 0 < fps < math.inf):
@@ -117,7 +123,7 @@ def schedule(takes: Sequence[Take], *, fps: float) -> tuple[ReplayFrame, ...]:
         parts += [i / steps for i in range(steps + 1)]
         parts += [1.0] * round(take.hold_end_s * fps)
         for i, part in enumerate(parts):
-            pivot, arms = (a + part * (b - a) for a, b in (take.pivot, take.arms))
+            pivot, arms = _clock(take.pivot, part), _clock(take.arms, part)
             last = frames[-1] if frames and i == 0 else None
             cut = last is not None and (pivot, arms) != (
                 last.pivot_time_s,

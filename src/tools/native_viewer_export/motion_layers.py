@@ -155,8 +155,8 @@ def _studio(model: Any) -> None:
             tile[..., :3] = 255
             tile[:4], tile[:, :4] = 205, 205
     floor = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "visual_floor")
-    if floor >= 0:
-        material = model.geom_matid[floor]
+    material = model.geom_matid[floor] if floor >= 0 else -1
+    if material >= 0:
         model.mat_rgba[material] = (0.86, 0.88, 0.89, 1.0)
         model.mat_texrepeat[material] = (4, 4)
 
