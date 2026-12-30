@@ -207,6 +207,14 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     await page.selectOption('#coachKind', 'note');
     await page.fill('#coachText', 'Keep the left wrist flat');
     await page.click('#addCoach');
+    const cues = page.locator('#coachCues');
+    assert.equal(await cues.innerText(), label + '\nKeep the left wrist flat');
+    await page.locator('#coachList section').last().getByText('Frame only').click();
+    await page.click('#gap');
+    assert.equal(await cues.innerText(), 'Keep the left wrist flat');
+    await page.locator('#coachList section').first().getByText('F0 · pin').click();
+    assert.equal(await page.locator('#frame').inputValue(), '0');
+    assert.equal(await page.locator('#readCoach').isVisible(), false);
     const pending = page.waitForEvent('download');
     await page.click('#saveCoach');
     const bundle = fs.readFileSync(await (await pending).path());

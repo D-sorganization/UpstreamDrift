@@ -16,3 +16,27 @@ test('reject malformed, out-of-range and degenerate sessions before replacing th
   for (const bad of ['{', 'null', '[]', JSON.stringify(session).replace('[1,2,3]', '[1e999,2,3]')]) assert.throws(() => parseCoaching(bad, 5));
   assert.throws(() => parseCoaching(JSON.stringify(session), 6));
 });
+
+test('guides reuse shapes and dispose only after the final instance is removed', async () => {
+  const { createRequire } = await import('node:module');
+  const three = createRequire(import.meta.url)('../../../src/apps/putting_studio/vendor/three.min.js');
+  const { coachingLayer } = await import('../../../src/motion_capture/swinglab_viewer/coaching.mjs');
+  const scene = new three.Scene(), layer = coachingLayer(three, scene);
+  const line = { ...plane, kind: 'line', vector: [1, 0, 0], persistent: true };
+  const entries = [plane, { ...plane }, line, { ...plane, kind: 'pin', vector: null }];
+  entries.forEach(layer.add);
+  const [a, b, segment] = scene.children;
+  assert.equal(a.geometry, b.geometry);
+  assert.deepEqual(segment.position.toArray(), [1.5, 2, 3]);
+  layer.show(0);
+  assert.deepEqual(scene.children.map(c => c.visible), [false, false, true, false]);
+  layer.show(2);
+  assert.ok(scene.children.every(c => c.visible));
+  let freed = 0;
+  a.geometry.addEventListener('dispose', () => freed++);
+  layer.remove(plane);
+  assert.equal(freed, 0);
+  entries.slice(1).forEach(layer.remove);
+  assert.equal(freed, 1);
+  assert.equal(scene.children.length, 0);
+});
