@@ -27,6 +27,10 @@ network or private capture data. The choice persists in `localStorage`
 (`swinglab.backdrop.v1`) and is restored on the next open; an unreadable stored value
 falls back to Studio Dark.
 
+The fairway is painted behind the swing, so a club that passes below the lowest body
+sensor stays visible, as it does over the studio grid
+([before and after](18114/before-after.png)).
+
 ## Gaps Are Never Drawn as Measured
 
 A trace ends at a missing frame and a new one starts at the next measured frame. A
@@ -76,6 +80,47 @@ lines and amber joints, and hover text calls them interpolated.
 - **Limitation:** a shaft bends. When the head leaves the rigid shape by more than the
   tolerance, the frame has no pose (`NOT_RIGID`). The 10 mm values are engineering
   defaults, checked on synthetic data only and not calibrated against a recorded club.
+
+## Calibrating Club Delivery
+
+Open **Club delivery** and pause on a frame where the clubface is square to
+the target. Use a recording with +Z up, a rigid Club sensor at the clubhead
+and a known face loft at that frame. Select the horizontal target axis and
+lead side, enter the reference loft in degrees, then choose **Use current frame**.
+The synthetic demo can illustrate the controls, but has no physical calibration.
+**Edit** clears the reference, as does loading another recording.
+
+The readings follow the scrubber. They describe that frame, without identifying
+impact. Right of target is positive, as in Shot Pattern Analysis. All positions
+use the recording's declared units.
+
+- **Face angle and dynamic loft** are derived. With unit target T, up Z and
+  reference loft a, the square normal is T cos(a) + Z sin(a). Store it in
+  the reference Club basis and rotate it with the current Club basis.
+  Face angle is atan2(right, forward) of that normal. Loft is atan2(up,
+  horizontal length). A vertical normal has no face angle.
+- **Club path** uses the same azimuth for the centered Club displacement.
+  A horizontal displacement under 1e-8 m has no reliable heading.
+- **Lead arm lag** is inferred from the angle between UprArm to Hand and
+  Hand to Club on the selected side. A straight extension gives zero.
+  This assumes a shoulder proxy and a hand on the grip. It cannot measure
+  shaft flex or isolate a wrist joint.
+- **Wrist rates** describe changes in unsigned bend between the local X
+  directions of ForeArm and Hand on each side (for example, LForeArm and
+  LHand). Use sensors aligned along both segments. These are sensor rates,
+  not clinical flexion or deviation. Any sample outside 1° through 179°
+  suppresses the rate near the parallel or antiparallel singularity.
+
+Rates use the next minus previous bend times half the recorded sample rate
+in Hz. Path and rates need three consecutive samples and a real clock.
+Missing channels, gaps or degenerate vectors suppress the affected values.
+The X and Y direction cosines must be unit and perpendicular within 0.001.
+Normalize X, reconstruct Z from X cross Y, then Y from Z cross X.
+Duplicate columns prevent calibration. No smoothing or gap filling is applied.
+
+Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
+check known yaw, pitch, both wrist rates and missing data. These synthetic
+checks do not verify the mounting or reference pose in a physical capture.
 
 ## Driver Forward Kinematics
 
