@@ -19,6 +19,9 @@ from src.shared.python.motion_matching.multi_engine_torque_allocator import (
     MujocoForceAdapter,
 )
 from src.shared.python.motion_matching.passive_response import passive_response
+from src.shared.python.motion_matching.pipeline.constants import (
+    TRAIL_ARM_WELD_COORDINATES,
+)
 from src.shared.python.motion_matching.pipeline.weld_projection import WELD_TOL
 from src.shared.python.swing_comparison.variation import (
     MAX_TIME_S,
@@ -83,6 +86,16 @@ def first_contact(
 class _Chain(MujocoForceAdapter):
     """Use a single compiled model for inertia, the two-hand weld and face FK."""
 
+    def _close_derivatives(self, q: Array, v: Array, a: Array) -> None:
+        """Correct only trail-arm derivatives at fixed, already closed poses."""
+        arm = [self.coordinate_order.index(name) for name in TRAIL_ARM_WELD_COORDINATES]
+        for pose, rate, acc in zip(q, v, a, strict=True):
+            jac = self.compute_grip_jacobian(pose)
+            arm_jac = jac[:, arm]
+            rate[arm] -= np.linalg.lstsq(arm_jac, jac @ rate, rcond=None)[0]
+            drift = self.compute_closure_drift(pose, rate)
+            acc[arm] -= np.linalg.lstsq(arm_jac, jac @ acc + drift, rcond=None)[0]
+
     def solve(
         self, spec_bytes: bytes, preview: SwingVariationBundle, times: Array, dt: float
     ) -> tuple[Array, Array]:
@@ -104,6 +117,7 @@ class _Chain(MujocoForceAdapter):
         q[:, body] = [s.body_q for s in preview.samples]
         spline = CubicSpline(times, q, bc_type=((1, np.zeros(self.nv)), "natural"))
         v, a = spline(times, 1), spline(times, 2)
+        self._close_derivatives(q, v, a)
         with np.errstate(over="raise", invalid="raise"):
             passive_response(self, times, q, v, a, dt)
         if not all(np.isfinite(x).all() for x in (q, v, a)):
@@ -117,12 +131,17 @@ class _Chain(MujocoForceAdapter):
         ordered = q[:, [native.index(name) for name in order]]
         for i, row in enumerate(ordered):
             pose_error = kin.closure_error(row)
-            rate_error = self.compute_grip_jacobian(q[i]) @ v[i]
+            jac = self.compute_grip_jacobian(q[i])
+            rate_error = jac @ v[i]
+            acc_error = jac @ a[i] + self.compute_closure_drift(q[i], v[i])
             if not (
                 np.linalg.norm(pose_error) <= WELD_TOL
                 and np.linalg.norm(rate_error) <= WELD_TOL
+                and np.linalg.norm(acc_error) <= WELD_TOL
             ):
-                raise ValueError(f"Open grip or incompatible grip rate at sample {i}")
+                raise ValueError(
+                    f"Open grip or incompatible grip derivatives at sample {i}"
+                )
         return q[:, bend], face.model_face_centres(kin, ordered, spec)
 
 
