@@ -48,11 +48,20 @@ class ClubAssemblyError(ValueError):
 class ShaftProfileLike(Protocol):
     """Structural contract for raw butt-to-tip shaft profile inputs."""
 
-    raw_length_m: float
-    s_m: np.ndarray
-    ei_nm2: np.ndarray
-    gj_nm2: np.ndarray
-    rho_lin_kg_m: np.ndarray
+    @property
+    def raw_length_m(self) -> float: ...
+
+    @property
+    def s_m(self) -> np.ndarray: ...
+
+    @property
+    def ei_nm2(self) -> np.ndarray: ...
+
+    @property
+    def gj_nm2(self) -> np.ndarray: ...
+
+    @property
+    def rho_lin_kg_m(self) -> np.ndarray: ...
 
 
 @runtime_checkable
@@ -68,8 +77,12 @@ class HeadSpecLike(Protocol):
     """Structural contract for rigid clubhead mass, CG offset, and CG MOI."""
 
     mass_kg: float
-    moi_cg_kg_m2: float
-    cg_offset_along_shaft_m: float
+
+    @property
+    def moi_cg_kg_m2(self) -> float: ...
+
+    @property
+    def cg_offset_along_shaft_m(self) -> float: ...
 
 
 @runtime_checkable
@@ -83,14 +96,26 @@ class HoselSpecLike(Protocol):
 class ClubBuildLike(Protocol):
     """Structural contract for a complete parametric club build specification."""
 
-    build_id: str
-    shaft: ShaftProfileLike
-    grip: GripSpecLike
-    head: HeadSpecLike
-    hosel: HoselSpecLike
+    @property
+    def build_id(self) -> str: ...
+
+    @property
+    def shaft(self) -> ShaftProfileLike: ...
+
+    @property
+    def grip(self) -> GripSpecLike: ...
+
+    @property
+    def head(self) -> HeadSpecLike: ...
+
+    @property
+    def hosel(self) -> HoselSpecLike: ...
+
     butt_trim_m: float
     tip_trim_m: float
-    metadata: Mapping[str, Any]
+
+    @property
+    def metadata(self) -> Mapping[str, Any]: ...
 
 
 @dataclass(frozen=True, slots=True, eq=False)

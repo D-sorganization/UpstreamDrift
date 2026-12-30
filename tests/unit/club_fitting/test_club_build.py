@@ -29,7 +29,7 @@ def test_round_trip_and_fixture(kind: str) -> None:
     assert 0 < shaft.torque.clamp_span_m <= shaft.stations[-1].s_m
     assert shaft.torque.test_torque_nm > 0 and shaft.torque.twist_rad > 0
     assert shaft.modal_damping_ratios
-    assert build.head.hosel_depth_m > 0
+    assert build.head.insertion_depth_m > 0
     assert 0 < build.grip.centroid_m < build.grip.length_m
 
 
@@ -54,7 +54,7 @@ def test_round_trip_and_fixture(kind: str) -> None:
         ("grip.centroid_m", 0.4),
         ("head.cg_m", [0, 0]),
         ("head.hosel_axis", [0, 2, 0]),
-        ("head.hosel_depth_m", -1),
+        ("head.insertion_depth_m", -1),
         ("butt_trim_m", -0.1),
         ("tip_trim_m", 1.0),
     ],
@@ -140,7 +140,9 @@ def test_build_supplies_the_assembly_contract(kind: str) -> None:
     assert verify_assembled_club(build, result) == result
     length = build.shaft.stations[-1].s_m
     assert result.trimmed_length_m == length
-    assert result.shaft_mass_kg == pytest.approx(length * build.shaft.at(0).density_kg_m)
+    assert result.shaft_mass_kg == pytest.approx(
+        length * build.shaft.at(0).density_kg_m
+    )
     assert result.moi_head_butt_kg_m2 == pytest.approx(
         build.head.inertia_kg_m2[0][0] + build.head.mass_kg * length**2
     )
