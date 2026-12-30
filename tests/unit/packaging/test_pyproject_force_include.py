@@ -23,7 +23,14 @@ from src.shared.python.packaging.force_include_guard import (
     validate_pyproject_packaging,
 )
 
+pytestmark = pytest.mark.unit
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _wheel_config(entries: Any) -> dict[str, Any]:
+    targets = {"wheel": {"force-include": entries}}
+    return {"tool": {"hatch": {"build": {"targets": targets}}}}
 
 
 def _write_pyproject(root: Path, body: str) -> Path:
@@ -79,17 +86,7 @@ def test_dangling_force_include_entry_fails_closed(tmp_path: Path) -> None:
 def test_path_traversal_and_bad_separators_refused(
     tmp_path: Path, bad_source: str
 ) -> None:
-    payload: dict[str, Any] = {
-        "tool": {
-            "hatch": {
-                "build": {
-                    "targets": {
-                        "wheel": {"force-include": {bad_source: "pkg/manifest.json"}}
-                    }
-                }
-            }
-        }
-    }
+    payload = _wheel_config({bad_source: "pkg/manifest.json"})
     with pytest.raises(PathTraversalError):
         validate_pyproject_dict(payload, tmp_path)
 
@@ -142,11 +139,7 @@ def test_bool_empty_string_and_cyclic_dict_rejected(tmp_path: Path) -> None:
         {"schemas/a.json": True},
         {"schemas/a.json": 42},
     ):
-        cfg = {
-            "tool": {
-                "hatch": {"build": {"targets": {"wheel": {"force-include": bad_map}}}}
-            }
-        }
+        cfg = _wheel_config(bad_map)
         with pytest.raises(PackagingManifestError):
             validate_pyproject_dict(cfg, tmp_path)
 
