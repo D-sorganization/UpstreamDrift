@@ -71,6 +71,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Twelve-Sensor RW3 Inverse Kinematics](../motion_pipeline/rw3_ik.md)
    - Tool Contract
    - Grip Load Reports
+   - [Frozen Grip Wrench Manifest](../research/grip_wrench_manifest.md)
    - Swing Report Capture Manifest
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)

@@ -146,3 +146,9 @@ right-handed `CoordinateFrameSpec` resolution, anatomical `up_axis` /
 verified SO(3) conversion to canonical `+Z` up and Three.js `+Y` up, truthful
 C3D `X_SCREEN`/`Y_SCREEN`/`UNITS` export metadata, and SwingLab
 `ViewerFrameState` gating.
+
+## Frozen Grip Wrench Manifest
+
+Use [grip_wrench_manifest](../../../src/shared/python/biomechanics/grip_wrench_manifest.py)
+to validate the [Preset 10 hand allocations](../../research/grip_wrench_manifest.md)
+and record their solver, release moments and residuals for each frame or still.

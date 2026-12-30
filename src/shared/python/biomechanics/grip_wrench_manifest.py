@@ -29,6 +29,12 @@ class AllocatedWrench:
     right: HandWrench
     solver: str
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.net, SpatialWrench) or not all(
+            isinstance(hand, HandWrench) for hand in (self.left, self.right)
+        ):
+            raise ValueError("allocation requires a net load and both hands")
+
     def at_grip(self, origin: Vec3) -> SpatialWrench:
         """Transport the supplied net to the labeled world-space grip point."""
         if not isinstance(self.solver, str) or not self.solver.strip():
@@ -86,14 +92,21 @@ def _allocation_record(
         load.right,
         split_method="logged" if provenance == "measured actual" else "allocation",
     )
-    reconstructed = grip.net_wrench_at(net.point_m)
     free = grip.applied_free_torque_nm
-    if free is None or reconstructed.force_n is None or reconstructed.torque_nm is None:
+    if (
+        free is None
+        or grip.midpoint_m is None
+        or grip.net_force_n is None
+        or grip.contact_force_moment_nm is None
+    ):
         raise ValueError(f"{name} requires both hand forces and free torques")
-    residual = limits.check(name, net, reconstructed.force_n, reconstructed.torque_nm)
-    # Free couples are invariant under transport. The remaining moment depends on the grip point.
-    force_moment = tuple(
-        m - c for m, c in zip(reconstructed.torque_nm, free, strict=True)
+    # Transport the contact term directly so a large couple cannot erase it by subtraction.
+    contact = SpatialWrench(
+        "world", grip.midpoint_m, grip.net_force_n, grip.contact_force_moment_nm
+    )
+    force_moment = transform_wrench(contact, "world", net.point_m).torque_nm
+    residual = limits.check(
+        name, net, contact.force_n, _sum_vectors(force_moment, free)
     )
     release = about_axis(net.torque_nm, axis)
     if not math.isfinite(release):
@@ -105,7 +118,7 @@ def _allocation_record(
         "right": asdict(load.right),
         "force_n": net.force_n,
         "moment_nm": net.torque_nm,
-        "force_moment_nm": validate_vec3(force_moment, "force moment"),
+        "force_moment_nm": force_moment,
         "free_couple_nm": free,
         "release_moment_nm": release,
         "allocation_residual": residual,
