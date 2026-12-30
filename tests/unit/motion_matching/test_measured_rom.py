@@ -108,3 +108,11 @@ def test_rejects_bool_wrong_types_and_inf(trace):
         check(names, q, lambda *_: np.full((3, 3, 3), True))
     with pytest.raises(ValueError):
         check(names, q, lambda *_: np.full((3, 3, 3), np.inf))
+
+
+def test_never_discard_imaginary_measurements(trace):
+    names, q = trace
+    with pytest.raises(ValueError):
+        check(names, q + 1j)
+    with pytest.raises(ValueError):
+        check(names, q, lambda *args: shoulders(*args) + 1j)
