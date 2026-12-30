@@ -9,6 +9,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { buildSwingLabHtml, inlineModule } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
+import { contrastRatio } from './swinglab_contrast.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-'));
 const html = buildSwingLabHtml({ outputPath: 'viewer.html', baseDir: directory });
@@ -16,6 +17,16 @@ test.after(() => fs.rmSync(directory, { recursive: true }));
 
 function playwright() {
   try { return createRequire(import.meta.url)('playwright'); } catch { return null; }
+}
+
+/** Contrast the browser really computes for each control, so a cascade mistake cannot hide. */
+async function contrasts(page, targets = ['#backdrop', '#joint', '#demo', '#play', '#gap', '#open', '#hover', '#error']) {
+  const colors = await page.evaluate((selectors) => selectors.map((target) => {
+    const element = document.querySelector(target);
+    const { color, backgroundColor } = getComputedStyle(element);
+    return [target, color, backgroundColor, getComputedStyle(element.closest('footer') ?? document.body).backgroundColor];
+  }), targets);
+  return colors.map(([target, ...rest]) => [target, contrastRatio(...rest)]);
 }
 
 test('the bundle is one valid script with no import left and no HTML sink', () => {
@@ -29,6 +40,38 @@ test('the bundle is one valid script with no import left and no HTML sink', () =
   const module = "import {\n  a,\n} from './a.mjs';\nexport const b = a;\n";
   assert.equal(inlineModule(module.replaceAll('\n', '\r\n'), 'b.mjs'), inlineModule(module, 'b.mjs'), 'a Windows checkout builds the same bundle');
   assert.throws(() => inlineModule("import fs from 'node:fs';\n", 'x.mjs'), /cannot be inlined/);
+});
+
+test('backdrop toggle switches modes, persists across reload, and renders at both viewports (#17980)', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const context = await browser.newContext({ offline: true, viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    const problems = [];
+    page.on('pageerror', (error) => problems.push(String(error)));
+    await page.goto(pathToFileURL(html).href);
+    const shots = {};
+    for (const mode of ['studio-dark', 'studio-light', 'parkland']) {
+      await page.locator('#backdrop').selectOption(mode);
+      assert.equal(await page.locator('body').getAttribute('data-backdrop'), mode);
+      assert.equal(await page.locator('#backdrop').inputValue(), mode);
+      assert.equal(await page.evaluate(() => localStorage.getItem('swinglab.backdrop.v1')), mode);
+      shots[mode] = await page.locator('#scene').screenshot();
+      assert.ok(shots[mode].length > 1000, `${mode} renders a non-blank scene`);
+      if (mode === 'studio-light') {
+        for (const [target, ratio] of await contrasts(page)) assert.ok(ratio >= 4.5, `${mode} ${target} contrast ${ratio.toFixed(2)}:1`);
+      }
+    }
+    assert.ok(!shots['studio-dark'].equals(shots['studio-light']) && !shots['studio-light'].equals(shots['parkland']), 'each mode renders differently');
+    await page.reload();
+    assert.equal(await page.locator('#backdrop').inputValue(), 'parkland', 'persisted mode is restored on reload');
+    const phone = await (await browser.newContext({ offline: true, viewport: { width: 390, height: 844 } })).newPage();
+    phone.on('pageerror', (error) => problems.push(String(error)));
+    await phone.goto(pathToFileURL(html).href);
+    await phone.locator('#backdrop').selectOption('parkland');
+    assert.ok((await phone.locator('#scene').screenshot()).length > 1000, 'parkland renders at phone size');
+    assert.deepEqual(problems, []);
+  } finally { await browser.close(); }
 });
 
 test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
@@ -85,6 +128,14 @@ test('edit Top on both native clocks, reset and clear the ghost on reload', { sk
     assert.equal(await page.locator('#time').textContent(), '0.5000 s');
     assert.match(await page.locator('#ghostTime').textContent(), /40 · 0.4000 s/);
     assert.match(await page.locator('#primaryLabel').textContent(), /Edited/);
+    const labels = ['#events summary', '#primaryLabel', '#ghostLabel', '#ghostTime'];
+    for (const mode of ['studio-light', 'parkland', 'studio-dark']) {
+      await page.locator('#backdrop').selectOption(mode);
+      assert.match(await page.locator('#ghostTime').textContent(), /40 · 0.4000 s/);
+      for (const [target, ratio] of await contrasts(page, labels)) {
+        assert.ok(ratio >= 4.5, `${mode} ${target} contrast ${ratio.toFixed(2)}:1`);
+      }
+    }
     assert.equal(await page.locator('img').count(), 0);
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
     await page.locator('#frame').fill('120');
