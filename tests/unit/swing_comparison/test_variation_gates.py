@@ -5,6 +5,12 @@ from typing import Any
 import pytest
 
 from src.shared.python.swing_comparison import variation as v
+from src.shared.python.swing_comparison.variation_gates import (
+    PhysicsLimits,
+    Residuals,
+    check_realizability,
+    torque_scaling,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -12,21 +18,21 @@ pytestmark = pytest.mark.unit
 def swing(
     tempo: float = 1.0, torques: tuple[float, ...] = (2.0, -4.0, 3.0), **kw: Any
 ) -> v.SwingVariationBundle:
-    data: dict[str, Any] = dict(
-        schema_version="1.0",
-        bundle_id=f"run-{tempo}",
-        baseline_id="driver",
-        shaft_model="flexible",
-        shaft_model_id="shaft",
-        spec_hash="a" * 64,
-        source="solver",
-        validity=v.ValidityStatus.MODEL_DEPENDENT,
-        arc_length_scale=1.0,
-        achieved_chs_mph=100.0,
-        failure_reason=None,
-        top_index=1,
-        impact_index=2,
-        samples=tuple(
+    data: dict[str, Any] = {
+        "schema_version": "1.0",
+        "bundle_id": f"run-{tempo}",
+        "baseline_id": "driver",
+        "shaft_model": "flexible",
+        "shaft_model_id": "shaft",
+        "spec_hash": "a" * 64,
+        "source": "solver",
+        "validity": v.ValidityStatus.MODEL_DEPENDENT,
+        "arc_length_scale": 1.0,
+        "achieved_chs_mph": 100.0,
+        "failure_reason": None,
+        "top_index": 1,
+        "impact_index": 2,
+        "samples": tuple(
             v.SwingSample(
                 time_s=2 + phase / tempo,
                 phase=phase,
@@ -36,24 +42,26 @@ def swing(
             )
             for phase, torque in zip((0.0, 0.5, 1.0), torques, strict=True)
         ),
-    )
+    }
     return v.SwingVariationBundle(**(data | kw))
 
 
-def assess(bundle: v.SwingVariationBundle, **changes: Any) -> Any:
-    from src.shared.python.swing_comparison.variation_gates import (
-        PhysicsLimits,
-        Residuals,
-        check_realizability,
-    )
-
-    frame = dict(shaft_nm=0.1, grip_m=0.01, contact_n=1.0, force_n=2.0, moment_nm=3.0)
-    limits = dict(
-        residuals=Residuals(**frame),
-        body_lower=(0.0,),
-        body_upper=(1.0,),
-        strength_nm=(4.0, 1.0),
-    )
+def assess(
+    bundle: v.SwingVariationBundle, **changes: Any
+) -> tuple[tuple[int, str], ...]:
+    frame = {
+        "shaft_nm": 0.1,
+        "grip_m": 0.01,
+        "contact_n": 1.0,
+        "force_n": 2.0,
+        "moment_nm": 3.0,
+    }
+    limits: dict[str, Any] = {
+        "residuals": Residuals(**frame),
+        "body_lower": (0.0,),
+        "body_upper": (1.0,),
+        "strength_nm": (4.0, 1.0),
+    }
     middle = frame | changes.pop("residual", {})
     return check_realizability(
         bundle,
@@ -119,8 +127,6 @@ GRAVITY = ((1.0, 0.0), (-2.0, 0.0), (2.0, 0.0))
 
 
 def test_reference_uses_elapsed_tempo_and_signed_frame_gravity_before_peak() -> None:
-    from src.shared.python.swing_comparison.variation_gates import torque_scaling
-
     # At twice the tempo, [2, -4, 3] becomes [5, -10, 6], independent of CHS.
     report = torque_scaling(swing(), swing(2, (5.0, -11.0, 6.0)), GRAVITY)
     assert report[0].measured_ratio == 2.75
@@ -131,8 +137,6 @@ def test_reference_uses_elapsed_tempo_and_signed_frame_gravity_before_peak() -> 
 
 @pytest.mark.parametrize("arc", [0.88, 1.12])
 def test_morph_only_has_measured_ratios(arc: float) -> None:
-    from src.shared.python.swing_comparison.variation_gates import torque_scaling
-
     row = torque_scaling(swing(), swing(2, arc_length_scale=arc), GRAVITY)[0]
     assert row.measured_ratio == 1.0
     assert row.reference_ratio is row.deviation_nm is None
@@ -142,8 +146,6 @@ def test_morph_only_has_measured_ratios(arc: float) -> None:
     "change", [{"body_q": (0.4,)}, {"time_s": 2.2}, {"phase": 0.4}]
 )
 def test_unit_arc_alone_does_not_establish_same_path(change: dict[str, Any]) -> None:
-    from src.shared.python.swing_comparison.variation_gates import torque_scaling
-
     first, mid, last = swing(2).samples
     variant = swing(2, samples=(first, mid.model_copy(update=change), last))
     assert torque_scaling(swing(), variant, GRAVITY)[0].reference_ratio is None
@@ -151,27 +153,18 @@ def test_unit_arc_alone_does_not_establish_same_path(change: dict[str, Any]) -> 
 
 @pytest.mark.parametrize("key", ["baseline_id", "shaft_model_id", "source"])
 def test_incompatible_runs_are_not_comparable(key: str) -> None:
-    from src.shared.python.swing_comparison.variation_gates import torque_scaling
-
     with pytest.raises(ValueError):
-        torque_scaling(swing(), swing(2, **{key: "fixture"}), GRAVITY)
+        overrides: dict[str, Any] = {key: "fixture"}
+        torque_scaling(swing(), swing(2, **overrides), GRAVITY)
 
 
 @pytest.mark.parametrize("gravity", [(), ((0.0,),) * 3, ((float("inf"), 1.0),) * 3])
 def test_reject_incomplete_or_nonfinite_gravity(gravity: Any) -> None:
-    from src.shared.python.swing_comparison.variation_gates import torque_scaling
-
     with pytest.raises(ValueError):
         torque_scaling(swing(), swing(2), gravity)
 
 
 def test_missing_frame_cannot_pass_by_truncation() -> None:
-    from src.shared.python.swing_comparison.variation_gates import (
-        PhysicsLimits,
-        Residuals,
-        check_realizability,
-    )
-
     run = swing()
     row = Residuals(shaft_nm=0, grip_m=0, contact_n=0, force_n=0, moment_nm=0)
     limits = PhysicsLimits(
@@ -182,8 +175,6 @@ def test_missing_frame_cannot_pass_by_truncation() -> None:
 
 
 def test_missing_loads_do_not_produce_zero_peaks() -> None:
-    from src.shared.python.swing_comparison.variation_gates import torque_scaling
-
     run = swing(
         samples=tuple(s.model_copy(update={"loads": None}) for s in swing().samples)
     )
