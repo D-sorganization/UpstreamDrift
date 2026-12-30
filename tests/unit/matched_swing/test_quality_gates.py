@@ -29,7 +29,6 @@ def test_profiles() -> None:
 
 
 def test_independent_suppression() -> None:
-
     body = q.BodyIkGateInput(0.012, 0.028, 0.04, {"hip": 0.25}, {"hip": (-0.7, 0.7)})
     club = q.EstimatedClubGateInput(
         "dual_hand_nominal_7iron", "ESTIMATED", 4.2, 0.65, 39.4, 40.0
@@ -56,7 +55,9 @@ def test_independent_suppression() -> None:
     assert incomplete.body_ik.reasons == ("IK_ANGLE_MISSING:knee",)
     assert incomplete.outputs == q.SuppressedOutputs(None, 2, 3)
     report = run(
-        replace(body, marker_rms_m=0.031, joint_angles_rad={"hip": 0.95}),
+        replace(
+            body, marker_rms_m=0.031, marker_max_m=0.044, joint_angles_rad={"hip": 0.95}
+        ),
         f=replace(fd, energy_drift_ratio=0.09, contact_plausible=False),
     )
     assert report.outputs == q.SuppressedOutputs(None, 2, None)
@@ -100,11 +101,171 @@ def test_independent_suppression() -> None:
         q.validate_metadata_payload(cyc)
 
 
+def test_stage_input_type_guards() -> None:
+    """F-01: missing or wrong-type stage evidence raises a typed error."""
+    body = q.BodyIkGateInput(0.012, 0.028, 0.04, {"hip": 0.25}, {"hip": (-0.7, 0.7)})
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_body_ik_gate(None)  # type: ignore[arg-type]
+    assert err.value.code == "INVALID_STAGE_INPUT"
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_body_ik_gate(body, "ik_v1")  # type: ignore[arg-type]
+    assert err.value.code == "INVALID_STAGE_INPUT"
+    club = q.EstimatedClubGateInput(
+        "dual_hand_nominal_7iron", "ESTIMATED", 4.2, 0.65, 39.4, 40.0
+    )
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_estimated_club_gate(club, object())  # type: ignore[arg-type]
+    assert err.value.code == "INVALID_STAGE_INPUT"
+    fd = q.ForwardDynamicsGateInput(0.008, 0.012, 0.018, True, 0.0, 0.2, 12.0, 6.5)
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_fd_gate(None, "optical_p17_p24_v1")  # type: ignore[arg-type]
+    assert err.value.code == "INVALID_STAGE_INPUT"
+    with pytest.raises(q.QualityGateError):
+        q.evaluate_fd_gate(fd, 3)  # type: ignore[arg-type]
+
+
+def test_missing_optional_stage_is_unavailable_not_crash() -> None:
+    """F-01: absent stage evidence is an explicit unavailable decision."""
+    report = q.evaluate_all_quality_gates(
+        None,
+        None,
+        None,
+        modality_version="optical_p17_p24_v1",
+        body_output=1,
+        club_output=2,
+        fd_output=3,
+    )
+    assert not report.all_passed
+    assert report.body_ik.status == "unavailable"
+    assert report.estimated_club.status == "unavailable"
+    assert report.forward_dynamics.status == "unavailable"
+    assert report.outputs == q.SuppressedOutputs(None, None, None)
+
+
+def test_body_ik_rejects_max_below_rms() -> None:
+    """F-02: L_inf >= RMS for any marker set, so max < rms is impossible."""
+    bad = q.BodyIkGateInput(0.012, 0.004, 0.03, {"hip": 0.1}, {"hip": (-0.5, 0.5)})
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_body_ik_gate(bad)
+    assert err.value.code == "PHYSICAL_INVARIANT_VIOLATION"
+
+
+def test_decision_status_and_metric_checks() -> None:
+    """F-03: decisions carry a status and per-metric provenance."""
+    decision = q.evaluate_body_ik_gate(
+        q.BodyIkGateInput(0.031, 0.040, 0.04, {"hip": 0.25}, {"hip": (-0.7, 0.7)})
+    )
+    assert decision.status == "failed"
+    assert decision.passed is False
+    check = next(c for c in decision.checks if c.name == "marker_rms_m")
+    assert check.measured == pytest.approx(0.031)
+    assert check.threshold == pytest.approx(0.020)
+    assert check.unit == "m"
+    assert check.passed is False
+    ok = q.evaluate_body_ik_gate(
+        q.BodyIkGateInput(0.012, 0.028, 0.04, {"hip": 0.25}, {"hip": (-0.7, 0.7)})
+    )
+    assert ok.status == "passed"
+    assert ok.passed is True
+
+
+@pytest.mark.parametrize("bad_depth", [True, False, 0, -2, 1.5, "8"])
+def test_validate_metadata_payload_rejects_invalid_max_depth(bad_depth: Any) -> None:
+    """F-04: max_depth must be a strictly positive non-bool int."""
+    with pytest.raises(q.QualityGateError) as err:
+        q.validate_metadata_payload({"a": 1}, max_depth=bad_depth)
+    assert err.value.code == "INVALID_MAX_DEPTH"
+
+
+def test_validate_metadata_payload_inspects_set_containers() -> None:
+    """F-04: set/frozenset containers are traversed, not treated as leaves."""
+    with pytest.raises(q.QualityGateError):
+        q.validate_metadata_payload({"bad_set": {float("nan")}})
+    with pytest.raises(q.QualityGateError):
+        q.validate_metadata_payload({"a": [{1}]}, max_depth=2)
+
+
+def test_estimated_club_rejects_unvalidated_evidence() -> None:
+    """F-05: spline_model type, optional floats and speeds are all validated."""
+    club = q.EstimatedClubGateInput(
+        "dual_hand_nominal_7iron", "ESTIMATED", 4.2, 0.65, 39.4, 40.0
+    )
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_estimated_club_gate(replace(club, spline_model=123))  # type: ignore[arg-type]
+    assert err.value.code == "INVALID_SPLINE_MODEL"
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_estimated_club_gate(replace(club, club_path_deg=float("nan")))
+    assert err.value.code == "NON_FINITE_VALUE"
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_estimated_club_gate(replace(club, attack_angle_deg=True))  # type: ignore[arg-type]
+    assert err.value.code == "BOOL_NOT_NUMERIC"
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_estimated_club_gate(replace(club, estimated_club_speed_mps=0.0))
+    assert err.value.code == "INVALID_PHYSICAL_VALUE"
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_estimated_club_gate(
+            replace(club, launch_monitor_club_speed_mps=-1.0)
+        )
+    assert err.value.code in {"NEGATIVE_MAGNITUDE", "INVALID_PHYSICAL_VALUE"}
+
+
+def test_fd_grf_tolerance_is_versioned_threshold() -> None:
+    """F-06: the normal-GRF lower bound lives in the threshold profile."""
+    t = q.get_fd_thresholds("optical_p17_p24_v1")
+    assert t.min_normal_grf_n_tolerance == pytest.approx(-1e-6)
+    decision = q.evaluate_fd_gate(
+        q.ForwardDynamicsGateInput(0.008, 0.012, 0.018, True, -2e-6, 0.2, 12.0, 6.5),
+        "optical_p17_p24_v1",
+    )
+    assert decision.status == "failed"
+    assert "FD_CONTACT_IMPLAUSIBLE" in decision.reasons
+    check = next(c for c in decision.checks if c.name == "min_normal_grf_n")
+    assert check.threshold == pytest.approx(-1e-6)
+    assert check.passed is False
+
+
+def test_all_gates_accept_threshold_overrides() -> None:
+    """F-07: callers can override stage thresholds and keep version provenance."""
+    report = q.evaluate_all_quality_gates(
+        q.BodyIkGateInput(0.012, 0.028, 0.04, {"hip": 0.25}, {"hip": (-0.7, 0.7)}),
+        q.EstimatedClubGateInput(
+            "dual_hand_nominal_7iron", "ESTIMATED", 4.2, 0.65, 39.4, 40.0
+        ),
+        q.ForwardDynamicsGateInput(0.008, 0.012, 0.018, True, 0.0, 0.2, 12.0, 6.5),
+        modality_version="optical_p17_p24_v1",
+        body_output=1,
+        club_output=2,
+        fd_output=3,
+        body_ik_thresholds=q.BodyIkThresholds(max_marker_rms_m=0.001),
+        estimated_club_thresholds=q.EstimatedClubThresholds(max_speed_error_mps=0.001),
+    )
+    assert not report.body_ik.passed
+    assert not report.estimated_club.passed
+    assert report.forward_dynamics.passed
+    assert report.body_ik.threshold_version == "ik_v1"
+    assert report.estimated_club.threshold_version == "club_v1"
+
+
+def test_optional_float_fields_are_validated() -> None:
+    """F-08: float | None fields go through the numeric guard, not a type skip."""
+    club = q.EstimatedClubGateInput(
+        "dual_hand_nominal_7iron",
+        "ESTIMATED",
+        4.2,
+        0.65,
+        39.4,
+        40.0,
+        club_path_deg=True,  # type: ignore[arg-type]
+    )
+    with pytest.raises(q.QualityGateError) as err:
+        q.evaluate_estimated_club_gate(club)
+    assert err.value.code == "BOOL_NOT_NUMERIC"
+
+
 @pytest.mark.parametrize(
     "value", [True, np.bool_(True), np.nan, np.inf, -np.inf, 10**400]
 )
 def test_invalid_scalars(value: Any) -> None:
-
     with pytest.raises(q.QualityGateError) as err:
         q.evaluate_body_ik_gate(
             q.BodyIkGateInput(value, 0.02, 0.03, {"hip": 0.0}, {"hip": (-1.0, 1.0)})
