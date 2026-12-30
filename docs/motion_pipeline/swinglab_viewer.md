@@ -171,8 +171,8 @@ Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
 check known yaw, pitch, both wrist rates and missing data. These synthetic
 checks do not verify the mounting or reference pose in a physical capture.
 
-On a window up to 720 pixels wide, one panel opens at a time: this one or the
-biomechanics panel. It hides the camera, trace and playback
+On a window up to 720 pixels wide, one panel opens at a time: this one, the
+Validation Inspector or the biomechanics panel. It hides the camera, trace and playback
 options, and the swing is drawn in the space below it.
 
 ## Driver Forward Kinematics
