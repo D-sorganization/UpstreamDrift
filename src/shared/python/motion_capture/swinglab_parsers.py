@@ -297,7 +297,10 @@ def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajecto
     ok_h = 512 <= len(raw) <= MAX_FILE_BYTES and raw[0] >= 2 and raw[1] == 0x50
     _req(ok_h and (p_off := (raw[0] - 1) * 512) + 4 <= len(raw), "Bad C3D header")
     _req(raw[p_off + 3] == 84, "Unsupported C3D processor", UnsupportedProcessorError)
-    pm = _walk_params(raw, p_off)
+    blocks = raw[p_off + 2]
+    param_end = p_off + blocks * 512
+    _req(blocks > 0 and param_end <= len(raw), "Invalid parameter section")
+    pm = _walk_params(raw[:param_end], p_off)
 
     def pf(g: str, n: str, d: float | None = None, *, unsigned: bool = False) -> float:
         rec = pm.get((g, n))
@@ -337,6 +340,7 @@ def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajecto
         return int(v)
 
     d_start = pi("POINT", "DATA_START", 2, 65535, unsigned=True)
+    _req((d_start - 1) * 512 >= param_end, "C3D data overlaps parameters")
     nt = pi("POINT", "FRAMES", 0, MAX_FRAMES, unsigned=True)
     nm = pi("POINT", "USED", 1, MAX_POINTS)
     na, scale = pi("ANALOG", "USED", 0, MAX_ANALOG_CHANNELS, 0.0), pf("POINT", "SCALE")

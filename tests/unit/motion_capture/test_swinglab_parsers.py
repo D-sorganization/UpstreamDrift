@@ -393,12 +393,21 @@ def test_file_reads_enforce_bounded_fd_on_growth_and_symlink_swap(
             parser(target, allowed_root=root)
         monkeypatch.setattr(Path, "resolve", real_resolve)
 
+
+def test_file_rejects_symlink_swap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "sandbox"
+    root.mkdir()
+    real_resolve = Path.resolve
+    c3d_bytes = _make_c3d(np.zeros((1, 1, 3)), ("M1",))
     # Symlink swap after resolve() must raise PathBoundaryError (when symlinks allowed).
     outside = tmp_path / "outside_swap.c3d"
     outside.write_bytes(c3d_bytes)
     swap = root / "swap.c3d"
     swap.write_bytes(c3d_bytes)
     swapped = False
+    _require_symlinks(tmp_path, outside)
 
     def _swap(self: Path, strict: bool = False) -> Path:
         nonlocal swapped
@@ -412,7 +421,6 @@ def test_file_reads_enforce_bounded_fd_on_growth_and_symlink_swap(
                 swap.write_bytes(c3d_bytes)
         return resolved
 
-    monkeypatch.setattr(sp, "MAX_FILE_BYTES", 32 * 1024 * 1024)
     monkeypatch.setattr(Path, "resolve", _swap)
     try:
         sp.parse_c3d_file(swap, allowed_root=root)
@@ -438,6 +446,17 @@ def test_directory_path_does_not_leak_file_descriptors(tmp_path: Path) -> None:
         assert after == before
 
 
+def _require_symlinks(tmp_path: Path, target: Path) -> None:
+    probe = tmp_path / "link_probe"
+    try:
+        probe.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows symlink privilege unavailable")
+        raise
+    probe.unlink()
+
+
 def test_non_dir_fd_fallback_rejects_parent_directory_swap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -461,6 +480,7 @@ def test_non_dir_fd_fallback_rejects_parent_directory_swap(
     assert sp.parse_c3d_file(target, allowed_root=root).positions_m.shape == (1, 1, 3)
 
     # Swap parent directory with symlink to outside_dir right before os.open().
+    _require_symlinks(tmp_path, outside_dir)
     real_open = os.open
     moved = root / "sub_orig"
     swapped = False
@@ -499,6 +519,7 @@ def test_non_dir_fd_fallback_rejects_parent_swap_and_restore_before_resolve(
 
     monkeypatch.setattr(os, "supports_dir_fd", frozenset())
 
+    _require_symlinks(tmp_path, outside_dir)
     real_open = os.open
     real_resolve = Path.resolve
     expected = target.resolve(strict=True)
@@ -549,3 +570,11 @@ def test_file_reads_wrap_lone_surrogate_path_as_path_boundary_error(
     monkeypatch.setattr(Path, "resolve", _raise_surrogate)
     with pytest.raises(sp.PathBoundaryError):
         sp.parse_c3d_file(root / "ok.c3d", allowed_root=root)
+
+
+def test_reject_overlapping_data_section() -> None:
+    raw = bytearray(_make_c3d(np.ones((1, 1, 3)), ("A",)))
+    offset = raw.index(b"DATA_START") + len(b"DATA_START") + 4
+    struct.pack_into("<h", raw, offset, 2)
+    with pytest.raises(sp.CorruptBinaryError):
+        sp.parse_c3d_bytes(raw)
