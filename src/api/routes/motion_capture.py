@@ -21,10 +21,11 @@ from typing import Annotated, Any, overload
 
 import numpy as np
 import numpy.typing as npt
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.middleware.upload_limits import write_upload_file_to_path
+from src.api.services.grip_relative import GripRelativeRequest, compare_recording
 from src.motion_capture.markerless_output_contract import (
     WP2_COACHING,
     ModelScenarioClaim,
@@ -299,6 +300,7 @@ class ClubTempoResponse(BaseModel):
 
 
 def _estimator_skeleton(source_type: str) -> list[dict[str, Any]] | None:
+    """Resolve registered skeletons, leaving unsupported sources empty."""
     try:
         return list(get_estimator_info(source_type).skeleton)
     except ValueError:
@@ -536,6 +538,24 @@ async def control_playback(request: PlaybackRequest) -> PlaybackResponse:
     )
 
 
+@router.get("/frames/{recording_name}", response_model=list[SkeletonFrame])
+def recording_window(
+    recording_name: str,
+    start: Annotated[int, Query(ge=0)] = 0,
+    count: Annotated[int, Query(ge=1, le=120)] = 60,
+) -> list[SkeletonFrame]:
+    """Read a bounded window of actual frames, stopping at the recording end.
+
+    The start index is inclusive. Preserve original indices, timestamps and
+    confidence. Unlike the single-frame endpoint, never pad with rest poses.
+    """
+    recording = _recordings.get(recording_name)
+    if recording is None:
+        raise HTTPException(status_code=404, detail="Recording not found")
+    frames = recording.get("frames", [])
+    return [SkeletonFrame(**frame) for frame in frames[start : start + count]]
+
+
 @router.get("/frame/{recording_name}/{frame_index}", response_model=SkeletonFrame)
 @precondition(
     lambda recording_name, frame_index: (
@@ -610,6 +630,8 @@ def _register_c3d_recording(
     frame_rate: float,
     frames: list[dict[str, Any]],
     marker_names: list[str],
+    *,
+    declared_units: bool = False,
 ) -> str:
     """Register parsed C3D frames into the in-memory recordings cache."""
     _session_state["counter"] += 1
@@ -619,6 +641,7 @@ def _register_c3d_recording(
         "frame_rate": frame_rate,
         "frames": frames,
         "joint_names": marker_names,
+        "declared_units": declared_units,
     }
     if len(_recordings) > _MAX_CACHE_SIZE:
         _recordings.pop(next(iter(_recordings)))
@@ -678,7 +701,18 @@ async def upload_c3d(
     marker_names = [str(label) for label in trajectory.metadata["source_labels"]]
     frame_rate = float(trajectory.metadata["fps"])
     frames = _frames_from_trajectory(trajectory, marker_names)
-    recording_name = _register_c3d_recording(filename, frame_rate, frames, marker_names)
+    native_units = (
+        str(trajectory.metadata["units"])
+        if trajectory.metadata.get("units_declared")
+        else ""
+    )
+    recording_name = _register_c3d_recording(
+        filename,
+        frame_rate,
+        frames,
+        marker_names,
+        declared_units=bool(native_units.strip()),
+    )
 
     pipeline_response = None
     if run_pipeline:
@@ -690,11 +724,6 @@ async def upload_c3d(
             matching_model_urdf=matching_model_urdf,
         )
 
-    native_units = (
-        str(trajectory.metadata["units"])
-        if trajectory.metadata.get("units_declared")
-        else ""
-    )
     duration = len(frames) / frame_rate if frame_rate > 0 else 0.0
     return C3DUploadResponse(
         recording_name=recording_name,
@@ -706,6 +735,28 @@ async def upload_c3d(
         converted_units="m",
         pipeline=pipeline_response,
     )
+
+
+@router.post("/grip-relative")
+def grip_relative(request: GripRelativeRequest, response: Response) -> dict[str, Any]:
+    """Compare two measured marker triangles off the event loop."""
+    recording = _recordings.get(request.recording_name)
+    if recording is None:
+        raise HTTPException(status_code=404, detail="Recording unavailable")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return compare_recording(recording, request.reference)
+    except (
+        KeyError,
+        ValueError,
+        TypeError,
+        OverflowError,
+        np.linalg.LinAlgError,
+    ) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Need a C3D recording with declared units, both labelled clusters and an observed reference within 16384 frames.",
+        ) from exc
 
 
 @router.post("/keypoint-ik", response_model=KeypointIkResponse)

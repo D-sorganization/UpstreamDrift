@@ -22,6 +22,7 @@ from src.shared.python.motion_pipeline.contracts import (
     Marker,
     MarkerFrame,
     MarkerTrajectory,
+    RotationMatrix,
 )
 from src.shared.python.motion_pipeline.sources._unit_contracts import resolve_fps
 from src.shared.python.motion_pipeline.sources.base import (
@@ -30,6 +31,8 @@ from src.shared.python.motion_pipeline.sources.base import (
     SourceMetadata,
 )
 from src.shared.python.motion_pipeline.sources.registry import register_adapter
+
+PoseSamples = list[dict[str, RotationMatrix]]
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +47,7 @@ class _ParsedMVNX:
     fps: float
     segment_labels: tuple[str, ...]
     frames: tuple[MarkerFrame, ...]
-    has_orientations: bool
+    rotations: PoseSamples | None
 
 
 def _local_name(tag: str) -> str:
@@ -95,26 +98,41 @@ def _parse_ms_attr(raw: str, attr_name: str, frame_num: int, path: Path) -> floa
     return value_ms / 1000.0
 
 
-def _parse_timestamp_s(frame_el: Any, frame_num: int, fps: float, path: Path) -> float:
-    """Extract frame timestamp in seconds (preferring ``ms``, then ``time``)."""
-    for attr_name in ("ms", "time"):
-        raw = frame_el.attrib.get(attr_name)
-        if raw is not None and raw.strip():
-            return _parse_ms_attr(raw, attr_name, frame_num, path)
-    return frame_num / fps
+def _parse_timestamp_s(
+    frame_el: Any, frame_num: int, fps: float, path: Path
+) -> tuple[str, float]:
+    """Return the clock that timed the frame and its timestamp in seconds.
+
+    ``time`` counts milliseconds from the start. ``ms`` is the Unix time in
+    milliseconds, so it is only the fallback; both are validated. A frame with
+    neither is timed by its frame count. The clocks have different origins, so
+    the caller must hold one clock for the whole recording.
+    """
+    seconds = {
+        attr_name: _parse_ms_attr(raw, attr_name, frame_num, path)
+        for attr_name in ("time", "ms")
+        if (raw := frame_el.attrib.get(attr_name)) is not None and raw.strip()
+    }
+    if not seconds:
+        return "frame count", frame_num / fps
+    return next(iter(seconds.items()))
 
 
-def _validate_orientations(
-    orient_el: Any, n_segments: int, frame_num: int, path: Path
-) -> None:
+def _parse_orientations(
+    orient_el: Any, labels: tuple[str, ...], frame_num: int, path: Path
+) -> dict[str, RotationMatrix]:
     """Verify orientation quaternion length and unit norm."""
     quats = _parse_float_vector(orient_el.text, "orientation", path)
+    n_segments = len(labels)
     expected = n_segments * 4
     if len(quats) != expected:
         raise AdapterContractError(
             f"MVNX orientation count {len(quats)} != {expected} "
             f"at frame {frame_num} in {path}."
         )
+    from scipy.spatial.transform import Rotation
+
+    poses = {}
     for seg_i in range(n_segments):
         base = seg_i * 4
         qw, qx, qy, qz = quats[base : base + 4]
@@ -124,6 +142,8 @@ def _validate_orientations(
                 f"MVNX non-unit quaternion norm={norm:.6f} for segment {seg_i} "
                 f"at frame {frame_num} in {path}."
             )
+        poses[labels[seg_i]] = Rotation.from_quat([qx, qy, qz, qw]).as_matrix().tolist()
+    return poses
 
 
 def _parse_segments(subject: Any, path: Path) -> tuple[str, ...]:
@@ -151,13 +171,14 @@ def _parse_normal_frames(
     labels: tuple[str, ...],
     fps: float,
     path: Path,
-) -> tuple[tuple[MarkerFrame, ...], bool]:
+) -> tuple[tuple[MarkerFrame, ...], PoseSamples | None]:
     """Parse all ``type='normal'`` frames into validated :class:`MarkerFrame` items."""
     n_segments = len(labels)
     expected_pos = n_segments * 3
     parsed_frames: list[MarkerFrame] = []
     prev_ts: float | None = None
-    has_orientations = False
+    recording_clock: str | None = None
+    rotations: PoseSamples = []
 
     for frame_el in frames_el:
         if _local_name(frame_el.tag) != "frame":
@@ -173,7 +194,14 @@ def _parse_normal_frames(
                 f"Malformed MVNX frame index={raw_idx!r} in {path}."
             ) from exc
 
-        timestamp = _parse_timestamp_s(frame_el, len(parsed_frames), fps, path)
+        clock, timestamp = _parse_timestamp_s(frame_el, len(parsed_frames), fps, path)
+        if recording_clock is None:
+            recording_clock = clock
+        elif clock != recording_clock:
+            raise AdapterContractError(
+                f"MVNX clock changed from {recording_clock!r} to {clock!r} "
+                f"at frame {frame_idx} in {path}."
+            )
         if prev_ts is not None and timestamp < prev_ts:
             raise AdapterContractError(
                 f"Non-monotonic MVNX timestamp {timestamp} < {prev_ts} in {path}."
@@ -193,9 +221,11 @@ def _parse_normal_frames(
             )
 
         orient_el = _find_child(frame_el, "orientation")
-        if orient_el is not None:
-            has_orientations = True
-            _validate_orientations(orient_el, n_segments, frame_idx, path)
+        rotations.append(
+            {}
+            if orient_el is None
+            else _parse_orientations(orient_el, labels, frame_idx, path)
+        )
 
         markers = {
             name: Marker(
@@ -214,7 +244,7 @@ def _parse_normal_frames(
 
     if not parsed_frames:
         raise AdapterContractError(f"MVNX {path} contains no type='normal' frames.")
-    return tuple(parsed_frames), has_orientations
+    return tuple(parsed_frames), rotations if any(rotations) else None
 
 
 def _parse_mvnx_xml(path: Path) -> _ParsedMVNX:
@@ -244,13 +274,13 @@ def _parse_mvnx_xml(path: Path) -> _ParsedMVNX:
     frames_el = _find_child(subject, "frames")
     if frames_el is None:
         raise AdapterContractError(f"MVNX {path} missing required <frames> element.")
-    frames, has_orientations = _parse_normal_frames(frames_el, labels, fps, path)
+    frames, rotations = _parse_normal_frames(frames_el, labels, fps, path)
     return _ParsedMVNX(
         version=root.attrib.get("version"),
         fps=fps,
         segment_labels=labels,
         frames=frames,
-        has_orientations=has_orientations,
+        rotations=rotations,
     )
 
 
@@ -301,11 +331,12 @@ class MVNXAdapter(MocapSourceAdapter):
             "units": "m",
             "frequency_hz": parsed.fps,
             "mvnx_version": parsed.version,
-            "has_orientations": parsed.has_orientations,
+            "has_orientations": parsed.rotations is not None,
         }
         return MarkerTrajectory(
             id=f"mvnx-{p.stem}",
             frames=list(parsed.frames),
+            rotations=parsed.rotations,
             calibration=calibration,
             metadata=meta,
         )

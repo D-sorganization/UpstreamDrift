@@ -21,9 +21,9 @@ from src.shared.python.model_appearance.body_skin_mesh import (
     vertex_normals,
 )
 from src.shared.python.model_appearance.body_skin_placket import (
-    _front,
-    _slab,
-    _worn,
+    bound_to_shirt,
+    closed_slab,
+    shirt_front,
 )
 from src.shared.python.model_appearance.body_skin_trim import (
     Array,
@@ -94,7 +94,9 @@ def _tie_heights(shirt: Layer, distances: Array) -> Array:
     neck = shirt.vertices[shirt_openings(shirt.vertices, shirt.faces)["neck"]]
     below = np.arange(0.0, float(distances[-1]) + _STEP, _STEP)
     heights = neck[neck[:, 0].argmax(), 2] - below - 1e-6
-    depth = _front(shirt, np.column_stack([np.zeros_like(heights), heights]))
+    depth = shirt_front(
+        shirt, np.column_stack([np.zeros_like(heights), heights]), "tie"
+    )
     along = np.cumsum(np.hypot(np.diff(depth, prepend=depth[0]), _STEP))
     return np.asarray(np.interp(distances, along - _STEP, heights))
 
@@ -104,13 +106,13 @@ def _tie_panel(
 ) -> Trim:
     across = (widths[:, None] * np.linspace(-0.5, 0.5, _COLS)[None, :]).ravel()
     flat = np.column_stack([across, np.repeat(rows_z, _COLS)])
-    foot = np.column_stack([_front(shirt, flat), flat])
+    foot = np.column_stack([shirt_front(shirt, flat, "tie"), flat])
     faces: Faces = Delaunay(flat).simplices.astype(np.int64)
     normal = vertex_normals(foot, faces)
     if float(normal[:, 0].mean()) < 0.0:
         faces, normal = faces[:, ::-1], -normal
-    slab = _slab(foot + gap * normal, faces, normal, thick)
-    return Trim(*_worn(shirt, slab, np.vstack([foot, foot])))
+    slab = closed_slab(foot + gap * normal, faces, normal, thick)
+    return Trim(*bound_to_shirt(shirt, slab, np.vstack([foot, foot])))
 
 
 def shirt_tie(shirt: Layer, settings: TieSettings) -> dict[str, Trim]:
@@ -143,7 +145,7 @@ def _sock_band(
         raise ValueError("sock band clipped empty on the bare leg mesh")
     sheet, weights = pts[:, :3], pts[:, 3:]
     normal = vertex_normals(sheet, tri)
-    solid = _slab(sheet + gap * normal, tri, normal, thick)
+    solid = closed_slab(sheet + gap * normal, tri, normal, thick)
     return (
         Layer(solid.vertices, np.vstack([weights, weights]), solid.faces),
         np.vstack([sheet, sheet]),

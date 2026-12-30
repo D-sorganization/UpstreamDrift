@@ -31,8 +31,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
-
-from src.shared.python.estimation.mosaic.manifold_spline import so3_log
+from scipy.spatial.transform import Rotation
 
 F64 = NDArray[np.float64]
 
@@ -92,6 +91,7 @@ class ClubFrameResidual:
     mahalanobis: F64
     weights: F64
     robust_cost: float
+    cholesky: F64 | None = None
 
 
 def _array(raw: object, name: str, shape: tuple[int, ...]) -> F64:
@@ -117,13 +117,16 @@ def _rotations(raw: object, name: str, n: int, tol: float) -> F64:
 
 def _cholesky(cov: F64, settings: ClubFrameResidualSettings) -> F64:
     sym = np.swapaxes(cov, -1, -2)
-    scale = np.max(np.abs(cov))
-    if np.max(np.abs(cov - sym)) > settings.symmetry_rtol * scale:
+    scale = np.max(np.abs(cov), axis=(-2, -1), keepdims=True)
+    if np.any(np.abs(cov - sym) > settings.symmetry_rtol * scale):
         raise ValueError("covariance must be symmetric")
     try:
-        return np.asarray(np.linalg.cholesky(cov), dtype=np.float64)
+        factor = np.asarray(np.linalg.cholesky(cov), dtype=np.float64)
     except np.linalg.LinAlgError as error:
         raise ValueError("covariance must be positive definite") from error
+    if np.any(np.linalg.cond(cov) > 1e12):
+        raise ValueError("covariance condition number exceeds 1e12")
+    return factor
 
 
 def _covariance(raw: object, n: int, settings: ClubFrameResidualSettings) -> F64:
@@ -137,7 +140,7 @@ def _covariance(raw: object, n: int, settings: ClubFrameResidualSettings) -> F64
 def _whitened_norm(chol: F64, error: F64) -> F64:
     lower = np.broadcast_to(chol, (error.shape[0], _TWIST_DIM, _TWIST_DIM))
     white = np.linalg.solve(lower, error[:, :, None])[:, :, 0]
-    return np.linalg.norm(white, axis=1)
+    return np.hypot.reduce(white, axis=1)
 
 
 def club_frame_residual(
@@ -166,9 +169,10 @@ def club_frame_residual(
         TypeError: On non-array or non-numeric inputs or wrong settings type.
         ValueError: On wrong shapes, non-finite values, improper rotations, or
             a non-symmetric / non-positive-definite covariance.
+            Also raised for covariance condition numbers above 1e12.
 
     Postconditions:
-        ``mahalanobis >= 0``, ``0 < weights <= 1`` and ``robust_cost >= 0``.
+        ``mahalanobis >= 0``, ``0 <= weights <= 1`` and ``robust_cost >= 0``.
     """
     cfg = ClubFrameResidualSettings() if settings is None else settings
     if not isinstance(cfg, ClubFrameResidualSettings):
@@ -184,13 +188,15 @@ def club_frame_residual(
 
     e_t = np.einsum("kji,kj->ki", obs_r, mod_p - obs_p)
     rel = np.einsum("kji,kjl->kil", obs_r, mod_r)
-    e_r = np.stack([so3_log(rel[k]) for k in range(n)]).reshape(n, _VEC_DIM)
+    # Quaternion-based principal log preserves the signed axis just below pi.
+    e_r = Rotation.from_matrix(rel).as_rotvec()
     twist = np.hstack([e_t, e_r])
     dist = _whitened_norm(chol, twist)
 
     delta = cfg.huber_delta
     inlier = dist <= delta
-    cost = np.where(inlier, 0.5 * dist**2, delta * (dist - 0.5 * delta))
+    clipped = np.minimum(dist, delta)
+    cost = clipped * (dist - 0.5 * clipped)
     weights = np.where(inlier, 1.0, delta / np.where(inlier, 1.0, dist))
     return ClubFrameResidual(
         twist_error=twist,
@@ -199,6 +205,7 @@ def club_frame_residual(
         mahalanobis=dist,
         weights=weights,
         robust_cost=float(np.sum(cost)),
+        cholesky=chol,
     )
 
 
@@ -218,6 +225,7 @@ def covariance_from_held_out(
         TypeError: On a non-array input or wrong settings type.
         ValueError: On too few held-out rows, non-finite values, or a
             degenerate (not positive definite) covariance.
+            Also raised for covariance condition numbers above 1e12.
     """
     cfg = ClubFrameResidualSettings() if settings is None else settings
     if not isinstance(cfg, ClubFrameResidualSettings):
