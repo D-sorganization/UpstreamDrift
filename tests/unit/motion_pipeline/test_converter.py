@@ -4,7 +4,9 @@ import json
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -39,7 +41,7 @@ def _input(folder: Path, name: str) -> Path:
         return sinks.write_any(
             sources.load_any(_write_trc(folder)), folder / "in.c3d"
         ).path
-    return {
+    builders: dict[str, Callable[[Path], Path]] = {
         "bvh": _write_bvh,
         "trc": _write_trc,
         "opensim_sto_mot": _write_sto,
@@ -54,7 +56,8 @@ def _input(folder: Path, name: str) -> Path:
         "qtm_tsv": lambda p: qtm._write(p, "sample.tsv", qtm._QTM_WITH_TIME),
         "deeplabcut": lambda p: dlc._write_csv(p / "dlc.csv", dlc._golden_data()),
         "hmr2": lambda p: _write_golden_csv(p / "joints3d.csv"),
-    }[name](folder)
+    }
+    return builders[name](folder)
 
 
 @pytest.mark.parametrize("source", sources.list_formats())
@@ -128,8 +131,9 @@ def test_no_clobber_or_invented_pose(tmp_path: Path) -> None:
         convert(src, tmp_path / "fake.rw3", allow_lossy=True)
     with pytest.raises(FileExistsError):
         convert(src, src)
+    invalid: Any = "false"
     with pytest.raises(TypeError):
-        convert(src, tmp_path / "fake.csv", allow_lossy="false")
+        convert(src, tmp_path / "fake.csv", allow_lossy=invalid)
     assert src.read_bytes() == before
 
 
