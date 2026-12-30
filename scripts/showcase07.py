@@ -84,12 +84,16 @@ BONES = (
 
 def polarity(load: float) -> int:
     """A 10 N neutral band preserves the 13 N trail-arm reversal at transition."""
+    if isinstance(load, bool) or not isinstance(load, (int, float, np.number)):
+        raise TypeError("Numeric load required")
     if not np.isfinite(load):
         raise ValueError("Nonfinite load")
     return int(np.sign(load)) if abs(load) > 10 else 0
 
 
 def check_core(frame: np.ndarray, mask: np.ndarray, sign: int, label: str) -> float:
+    if isinstance(sign, bool) or sign not in COLORS:
+        raise ValueError(f"{label}: invalid polarity sign {sign!r}")
     pixels = frame[mask].astype(float)
     delta = np.abs(pixels - COLORS[sign])
     ratio = float(np.mean(delta.max(axis=1) <= 52)) if len(pixels) else 0.0
@@ -222,11 +226,75 @@ def verify(path: Path, expected: dict[int, Any], count: int) -> dict[str, float]
     return results
 
 
+def _decorate_canvas(r: Any) -> None:
+    canvas, _ = r._base_07_shading()
+    draw = r.ImageDraw.Draw(canvas)
+    draw.rectangle((36, 1028, 1310, 1060), fill=r.SURF)
+    draw.text(
+        (44, 1036),
+        "Solid: tension    /    Chevrons: compression    /    Shaft: projected bending    /    Loads through impact only",
+        font=r.font(16),
+        fill=r.MUT,
+    )
+    draw.rectangle((36, 930, 412, 1018), fill=r.SURF)
+    for x, sign in ((44, -1), (238, 1)):
+        draw.rounded_rectangle((x, 940, x + 156, 970), 5, fill=COLORS[sign])
+    for x in range(55, 197, 21):
+        draw.line([(x, 947), (x + 8, 955), (x, 963)], fill=(131, 228, 255), width=4)
+    draw.text((44, 980), "Neutral Band    |F| <= 10 N", font=r.font(16), fill=r.MUT)
+
+
+def _compose_post_impact(r: Any, root: Path, base: Any, i: int, q: Any) -> np.ndarray:
+    import cv2
+
+    natural = r.compose_07_shading(q, base[i])
+    fade = 1 - (q["tb"] - r.tl.TI) / 0.13
+    if fade <= 0:
+        return natural
+    paths = {p: root / p / f"{i:05d}.png" for p in r.POS}
+    return cv2.addWeighted(natural, 1 - fade, r.compose_07_shading(q, paths), fade, 0)
+
+
+def _paint_swing_panes(
+    r: Any,
+    im: np.ndarray,
+    pose: Any,
+    q: Any,
+    loads: dict[str, float],
+    grf_cop: tuple[Any, Any, float],
+    required: set[int],
+) -> dict[str, Any]:
+    import cv2
+
+    grf, cop, bw = grf_cop
+    frame_expected: dict[str, Any] = {}
+    for pane, (x, y) in r.POS.items():
+        w, h = r.tl.PANE[pane]
+        view = im[y : y + h, x : x + w]
+        points, _ = r.tl.px(q["cam"][pane], [cop, cop + grf * 0.0006], w, h)
+        a, b = np.rint(points).astype(int)
+        cv2.arrowedLine(view, a, b, (64, 239, 175), 4, cv2.LINE_AA, tipLength=0.15)
+        segments = project(r, pose, q, pane, loads)
+        frame_expected[pane] = (x, y, (h, w), segments, required)
+        paint(view, segments, *ribbons((h, w), segments))
+    text = f"Vertical GRF  {grf[2]:.0f} N  /  {100 * grf[2] / bw:.0f}% BW"
+    cv2.putText(
+        im,
+        text,
+        (920, 53),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.65,
+        (64, 239, 175),
+        2,
+        cv2.LINE_AA,
+    )
+    return frame_expected
+
+
 def compose(root: Path) -> None:
     import json
     from importlib.util import module_from_spec, spec_from_file_location
 
-    import cv2
     import mujoco
 
     spec = spec_from_file_location("render_sbs_videos", Path("render_sbs_videos.py"))
@@ -248,8 +316,7 @@ def compose(root: Path) -> None:
     timeline = r.tl.timeline()
     base = r.resolve_sbs_pane_paths(timeline)
     keys = r.tl.keyframes()
-    impact = keys["04_impact"]
-    transition = keys["02_top"]
+    impact, transition = keys["04_impact"], keys["02_top"]
     expected: dict[int, Any] = {}
 
     if not 0 < transition < impact or set(r.POS) != {"fo", "dtl"}:
@@ -260,64 +327,25 @@ def compose(root: Path) -> None:
         or np.ptp(bend[: r.tl.I], axis=0).max() < 1e-5
     ):
         raise ValueError("Rigid shaft data")
-    canvas, _ = r._base_07_shading()
-    draw = r.ImageDraw.Draw(canvas)
-    draw.rectangle((36, 1028, 1310, 1060), fill=r.SURF)
-    draw.text(
-        (44, 1036),
-        "Solid: tension    /    Chevrons: compression    /    Shaft: projected bending    /    Loads through impact only",
-        font=r.font(16),
-        fill=r.MUT,
-    )
-    draw.rectangle((36, 930, 412, 1018), fill=r.SURF)
-    for x, sign in ((44, -1), (238, 1)):
-        draw.rounded_rectangle((x, 940, x + 156, 970), 5, fill=COLORS[sign])
-    for x in range(55, 197, 21):
-        draw.line([(x, 947), (x + 8, 955), (x, 963)], fill=(131, 228, 255), width=4)
-    draw.text((44, 980), "Neutral Band    |F| <= 10 N", font=r.font(16), fill=r.MUT)
+    _decorate_canvas(r)
+    bw = summary["grf_cop"]["body_weight_n"]
 
     def frame(i: int, q: Any) -> np.ndarray:
         if i > impact:
-            natural = r.compose_07_shading(q, base[i])
-            fade = 1 - (q["tb"] - r.tl.TI) / 0.13
-            if fade <= 0:
-                return natural
-            paths = {p: root / p / f"{i:05d}.png" for p in r.POS}
-            return cv2.addWeighted(
-                natural, 1 - fade, r.compose_07_shading(q, paths), fade, 0
-            )
+            return _compose_post_impact(r, root, base, i, q)
         shell_paths = {p: root / p / f"{i:05d}.png" for p in r.POS}
         im = r.compose_07_shading(q, shell_paths).copy()
         u = min(q["u"], r.tl.I)
         pose.qpos[:] = r.sample_series(qs, q["u"])
         mujoco.mj_forward(model, pose)
         loads = dict(zip(names, r.sample_series(data["axial_loads_n"], u), strict=True))
-        expected[i] = {}
         grf = r.sample_series(data["grf_net_cw"], u)
         cop = r.sample_series(data["cop_net_cw"], u)
-        for pane, (x, y) in r.POS.items():
-            w, h = r.tl.PANE[pane]
-            view = im[y : y + h, x : x + w]
-            points, _ = r.tl.px(q["cam"][pane], [cop, cop + grf * 0.0006], w, h)
-            a, b = np.rint(points).astype(int)
-            cv2.arrowedLine(view, a, b, (64, 239, 175), 4, cv2.LINE_AA, tipLength=0.15)
-            segments = project(r, pose, q, pane, loads)
-            required = {3, 4, 5, 8, 9} if i in (transition, impact) else set()
-            if i == transition:
-                required.add(7)
-            expected[i][pane] = (x, y, (h, w), segments, required)
-            paint(view, segments, *ribbons((h, w), segments))
-        bw = summary["grf_cop"]["body_weight_n"]
-        text = f"Vertical GRF  {grf[2]:.0f} N  /  {100 * grf[2] / bw:.0f}% BW"
-        cv2.putText(
-            im,
-            text,
-            (920, 53),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.65,
-            (64, 239, 175),
-            2,
-            cv2.LINE_AA,
+        required = {3, 4, 5, 8, 9} if i in (transition, impact) else set()
+        if i == transition:
+            required.add(7)
+        expected[i] = _paint_swing_panes(
+            r, im, pose, q, loads, (grf, cop, bw), required
         )
         return im
 

@@ -31,6 +31,23 @@ def test_signed_deadband():
     assert [polarity(x) for x in (-30, -1, 0, 1, 30)] == [-1, 0, 0, 0, 1]
 
 
+@pytest.mark.parametrize(
+    "bad", [True, False, float("nan"), float("inf"), float("-inf"), "30", None]
+)
+def test_polarity_rejects_invalid_inputs(bad):
+    with pytest.raises((TypeError, ValueError)):
+        polarity(bad)
+
+
+@pytest.mark.parametrize("bad_sign", [True, False, 0, 2, "1"])
+def test_check_core_rejects_invalid_sign(bad_sign):
+    frame = np.full((100, 100, 3), (230, 97, 0), np.uint8)
+    mask = np.zeros(frame.shape[:2], bool)
+    mask[40:60, 40:60] = True
+    with pytest.raises((TypeError, ValueError)):
+        check_core(frame, mask, bad_sign, "elbow")
+
+
 def test_shader():
     from unittest.mock import MagicMock
 
