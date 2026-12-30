@@ -93,3 +93,23 @@ def test_passive_and_contact_neither_consume_nor_hide_active_capacity():
 def test_incomplete_or_misaligned_trace(changes):
     with pytest.raises(ValueError):
         verify(**changes)
+
+
+@pytest.mark.parametrize(
+    "channel", ["qpos", "qvel", "active_nm", "passive_nm", "grip_nm"]
+)
+@pytest.mark.parametrize(
+    "invalid", [np.zeros((2, 1), dtype=bool), np.full((2, 1), 1j), [["0"], ["0"]]]
+)
+def test_reject_coercion(channel, invalid):
+    with pytest.raises(ValueError):
+        verify(**{channel: invalid})
+
+
+def test_reject_coercion_in_calibration_and_query():
+    with pytest.raises(ValueError):
+        profile(angle_rad=["-1", "1"])
+    with pytest.raises(ValueError):
+        profile(positive_nm=np.array([[15, 10, 5], [12, 8, 4]]) + 1j)
+    with pytest.raises(ValueError):
+        profile().bounds(False, 0.0)
