@@ -25,3 +25,12 @@ The isolated semi-implicit Euler check uses a 1 kg solid sphere of radius
 0.1 m (inertia 0.004 kg m²), gravity off, dt 0.01 s and 0.1 N m effort.
 The first displacement from rest is 0.0025 rad. The two-joint test uses
 synthetic sensitivities to isolate redistribution and tracking slack.
+
+Match B to the simulator. For a constant torque on inertia I, semi-implicit
+Euler gives dt²/I and exact integration gives dt²/(2I). With B proportional
+to dt², scale the rate weight by (new dt / old dt)⁶ to preserve the relative
+tracking cost. Soft tracking does not enforce wrench conservation.
+Reject condition numbers above 10¹² or a scaled penalty below float64 epsilon.
+Clarabel needs no user-supplied starting point. HiGHS dual simplex diagnoses
+failed solves. The post-check allows 10⁻⁸ rad or N m absolute residual for
+roundoff, including measured states. The optimizer bounds are unchanged.

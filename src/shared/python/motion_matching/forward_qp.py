@@ -11,6 +11,41 @@ from src.shared.python.loop_nullspace.qp_core import QPConstraints, solve_qp
 from src.shared.python.loop_nullspace.solvers import SolveStatus
 
 Array = NDArray[np.float64]
+_PRIMAL_TOL = 1e-8
+_MAX_CONDITION = 1e12
+
+
+class ForwardQPContractError(ValueError):
+    """Prediction or simulator data violate the forward-step contract."""
+
+
+class ForwardQPTypeError(ForwardQPContractError, TypeError):
+    """An input would require unsafe coercion."""
+
+
+class ForwardQPSolverError(RuntimeError):
+    """The solver could not certify a result."""
+
+
+def _positive(value: float) -> float:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise ForwardQPTypeError("expected a real timestep or rate weight")
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ForwardQPContractError("scalar outside float64 range") from exc
+    if not np.isfinite(number) or number <= 0:
+        raise ForwardQPContractError(
+            "positive finite timestep and torque-rate cost required"
+        )
+    return number
+
+
+def _numeric(a: Array) -> None:
+    if not isinstance(a, np.ndarray) or a.dtype.kind not in "iuf":
+        raise ForwardQPTypeError("expected a real numeric ndarray")
 
 
 @dataclass(frozen=True)
@@ -31,6 +66,21 @@ class QPStep:
     torque: Array
 
     def validate(self) -> None:
+        if (
+            not isinstance(self.names, tuple)
+            or not all(isinstance(n, str) for n in self.names)
+            or not isinstance(self.phase, str)
+        ):
+            raise ForwardQPTypeError("expected joint names and phase strings")
+        for field in (
+            self.drift,
+            self.response,
+            self.task,
+            self.target,
+            self.rom,
+            self.torque,
+        ):
+            _numeric(field)
         n = len(self.names)
         if (
             not n
@@ -38,10 +88,10 @@ class QPStep:
             or any(not name.strip() for name in self.names)
             or not self.phase.strip()
         ):
-            raise ValueError("expected unique joints and a phase")
+            raise ForwardQPContractError("expected unique joints and a phase")
         m = self.target.size
         if not m or any(
-            a.dtype.kind not in "iuf" or a.shape != shape or not np.isfinite(a).all()
+            a.shape != shape or not np.isfinite(a).all()
             for a, shape in (
                 (self.drift, (n,)),
                 (self.response, (n, n)),
@@ -51,22 +101,27 @@ class QPStep:
                 (self.torque, (n, 2)),
             )
         ):
-            raise ValueError("expected finite aligned prediction, task and bounds")
+            raise ForwardQPContractError(
+                "expected finite aligned prediction, task and bounds"
+            )
         if any(np.any(b[:, 0] > b[:, 1]) for b in (self.rom, self.torque)):
-            raise ValueError("reversed hard limits")
+            raise ForwardQPContractError("reversed hard limits")
 
     def box(self) -> list[tuple[float, float]]:
         return [(float(lo), float(hi)) for lo, hi in self.torque]
 
     def infeasible(self, index: int) -> ValueError:
-        return ValueError(
+        return ForwardQPContractError(
             f"infeasible at joint {self.names[index]}, phase {self.phase}"
         )
 
     def check(self, values: Array, limits: Array) -> None:
         if values.shape != self.drift.shape or not np.isfinite(values).all():
-            raise ValueError("missing or nonfinite rollout data")
-        bad = np.flatnonzero((values < limits[:, 0]) | (values > limits[:, 1]))
+            raise ForwardQPContractError("missing or nonfinite rollout data")
+        bad = np.flatnonzero(
+            (values < limits[:, 0] - _PRIMAL_TOL)
+            | (values > limits[:, 1] + _PRIMAL_TOL)
+        )
         if bad.size:
             raise self.infeasible(int(bad[0]))
 
@@ -88,24 +143,35 @@ def _diagnose(step: QPStep, lo: Array, hi: Array) -> None:
             A_ub=np.vstack((matrix, -matrix)),
             b_ub=np.r_[hi[:end], -lo[:end]],
             bounds=step.box(),
+            method="highs-ds",
         )
         if result.status == 2:
             raise step.infeasible(end - 1)
         if not result.success:
-            raise RuntimeError("ROM feasibility could not be established")
+            raise ForwardQPSolverError("ROM feasibility could not be established")
 
 
 def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     # Eliminate the unrestricted tracking residual analytically.
-    a = step.task @ step.response
-    b = step.target - step.task @ step.drift
+    task = step.task.astype(float, copy=False)
+    a = task @ step.response
+    b = step.target - task @ step.drift
     h = a.T @ a + penalty * np.eye(len(previous))
     g = a.T @ b + penalty * previous
     scale = max(float(np.abs(h).max()), float(np.abs(g).max()))
     if not np.isfinite(scale) or scale <= 0:
-        raise ValueError("invalid QP scale")
+        raise ForwardQPContractError("invalid QP scale")
+    if (
+        not np.isfinite(g).all()
+        or penalty / scale < np.finfo(float).eps
+        or any(
+            np.linalg.cond(matrix) > _MAX_CONDITION
+            for matrix in (h, step.response.astype(float, copy=False))
+        )
+    ):
+        raise ForwardQPContractError("ill-conditioned objective or response")
     h, g = h / scale, g / scale
-    lo, hi = step.rom.T - step.drift
+    lo, hi = step.rom.T.astype(float, copy=False) - step.drift
 
     # Convex QP: minimise 0.5 u^T h u - g^T u as P=h, c=-g through the
     # shared conic core (NSX-24), with ROM rows as a two-sided row set.
@@ -121,7 +187,7 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
     )
     if result.status is not SolveStatus.OPTIMAL or result.x is None:
         _diagnose(step, lo, hi)
-        raise RuntimeError(f"QP failed at {step.phase}: {result.status.value}")
+        raise ForwardQPSolverError(f"QP failed at {step.phase}: {result.status.value}")
     u = np.asarray(result.x, dtype=float)
     step.check(u, step.torque)
     step.check(step.drift + step.response @ u, step.rom)
@@ -130,10 +196,8 @@ def _solve(step: QPStep, previous: Array, penalty: float) -> Array:
 
 def _snapshot(values: Array) -> Array:
     """Copy real simulator data before the next step can mutate its buffer."""
-    raw = np.asarray(values)
-    if raw.dtype.kind not in "iuf":
-        raise ValueError("expected real numeric joint data")
-    return raw.astype(float, copy=True)
+    _numeric(values)
+    return values.astype(float, copy=True)
 
 
 def retune_rollout(
@@ -150,16 +214,23 @@ def retune_rollout(
     moments and returns measured hinge positions. Discard the simulator if
     any exception occurs. Partial results are never returned.
     """
-    if not np.isfinite([dt_s, rate_weight]).all() or dt_s <= 0 or rate_weight <= 0:
-        raise ValueError("positive finite timestep and torque-rate cost required")
+    if not callable(advance):
+        raise ForwardQPTypeError("expected a callable simulator")
+    try:
+        iterator = iter(steps)
+    except TypeError as exc:
+        raise ForwardQPTypeError("expected iterable steps") from exc
+    dt_s, rate_weight = _positive(dt_s), _positive(rate_weight)
     penalty = rate_weight / dt_s / dt_s
     if not np.isfinite(penalty) or penalty <= 0:
-        raise ValueError("unrepresentable rate penalty")
+        raise ForwardQPContractError("unrepresentable rate penalty")
     previous = _snapshot(initial_nm)
     names = None
     controls = []
     measured = []
-    for step in steps:
+    for step in iterator:
+        if not isinstance(step, QPStep):
+            raise ForwardQPTypeError("expected QPStep")
         step.validate()
         if names is None:
             names = step.names
@@ -168,12 +239,15 @@ def retune_rollout(
             or previous.shape != step.drift.shape
             or not np.isfinite(previous).all()
         ):
-            raise ValueError("joint order or initial effort mismatch")
+            raise ForwardQPContractError("joint order or initial effort mismatch")
         previous = _solve(step, previous, penalty)
         actual = _snapshot(advance(previous.copy()))
         step.check(actual, step.rom)
         controls.append(previous)
         measured.append(actual)
     if not controls:
-        raise ValueError("expected a nonempty forward trajectory")
-    return QPRollout(np.stack(controls), np.stack(measured))
+        raise ForwardQPContractError("expected a nonempty forward trajectory")
+    result = QPRollout(np.stack(controls), np.stack(measured))
+    result.active_nm.flags.writeable = False
+    result.measured.flags.writeable = False
+    return result

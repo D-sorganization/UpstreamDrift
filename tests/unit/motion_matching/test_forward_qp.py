@@ -122,3 +122,87 @@ def test_reject_coercion_in_forward_step(invalid):
             rate_weight=0.01,
             advance=lambda _: pytest.fail("unsafe advance"),
         )
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"dt_s": True},
+        {"rate_weight": np.bool_(True)},
+        {"dt_s": 10**400},
+        {"rate_weight": "1"},
+        {"initial_nm": [True, 0]},
+        {"advance": 123},
+        {"advance": lambda _: [False, 1]},
+        {"steps": None},
+        {"steps": [None]},
+    ],
+)
+def test_rollout_contract(kw):
+    args = {
+        "steps": [step()],
+        "initial_nm": np.zeros(2),
+        "dt_s": 1.0,
+        "rate_weight": 0.01,
+        "advance": lambda u: u,
+    }
+    with pytest.raises(ValueError) as exc:
+        retune_rollout(**(args | kw))
+    assert type(exc.value).__name__.startswith("ForwardQP")
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"phase": None},
+        {"names": (1, "a")},
+        {"target": [1.0]},
+        {"drift": [0.0, 0.0]},
+        {"task": np.ones((1, 2), bool)},
+    ],
+)
+def test_step_contract(kw):
+    with pytest.raises(ValueError) as exc:
+        replace(step(), **kw).validate()
+    assert type(exc.value).__name__ == "ForwardQPTypeError"
+
+
+def test_roundoff_and_readonly():
+    problem = step()
+    problem.check(np.array([0.5 + 1e-12, 0]), problem.torque)
+    result = run(problem, forward=lambda _: np.array([1.0 + 1e-12, 0]))
+    for data in (result.active_nm, result.measured):
+        with pytest.raises(ValueError):
+            data[0, 0] = 0
+    with pytest.raises(ValueError):
+        problem.check(np.array([0.50000002, 0]), problem.torque)
+
+
+@pytest.mark.parametrize(
+    "kw", [{"response": np.diag([1.0, 1e-15])}, {"task": np.full((1, 2), 1e10)}]
+)
+def test_conditioning(kw):
+    with pytest.raises(ValueError, match="condition"):
+        run(replace(step(), **kw))
+
+
+def test_preload_and_active_rom():
+    problem = replace(
+        step(),
+        torque=np.array([[5.0, 15.0], [-4.0, 4.0]]),
+        rom=np.array([[6.0, 8.0], [-4.0, 4.0]]),
+    )
+    assert run(problem).active_nm[0, 0] == pytest.approx(6.0)
+
+
+def test_diagnostic_lp_method(monkeypatch):
+    from src.shared.python.motion_matching import forward_qp as qp
+
+    original = qp.linprog
+
+    def checked(*args, **kwargs):
+        assert kwargs["method"] == "highs-ds"
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(qp, "linprog", checked)
+    test_infeasible_before_advance()
