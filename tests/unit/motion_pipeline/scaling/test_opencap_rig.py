@@ -187,16 +187,17 @@ def test_session_directory_retains_subject_metadata(tmp_path: Path, fmt: str) ->
 
 
 @pytest.mark.parametrize("native", [False, True])
-@pytest.mark.parametrize("duplicate", ["RHJC_study", "RShoulder"])
-def test_auto_load_rejects_repeated_opencap_columns(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, duplicate: str, native: bool
+@pytest.mark.parametrize("fmt", ["opencap_session", "auto"])
+@pytest.mark.parametrize("label", ["RHJC_study", "RShoulder", ""])
+def test_rejects_ambiguous_opencap_columns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str, native: bool, fmt: str
 ) -> None:
-    names = ("LHJC_study", "RHJC_study", "RShoulder", duplicate)
+    names = ("LHJC_study", label, "RHJC_study", "RShoulder")
     path = write_trc(tmp_path / "trial.trc", names, n_frames=1)
     _mock_native_trc(monkeypatch, names if native else ())
 
-    with pytest.raises(ValueError, match=duplicate):
-        load_source(path, format_hint="auto")
+    with pytest.raises(ValueError, match=label or "NumMarkers"):
+        load_source(path, format_hint=fmt)
 
 
 def _mock_native_trc(monkeypatch: pytest.MonkeyPatch, names: tuple[str, ...]) -> None:
