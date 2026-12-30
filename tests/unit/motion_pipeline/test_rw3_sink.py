@@ -122,3 +122,42 @@ def test_bad_pose_rejected_before_write(tmp_path: Path, defect: str) -> None:
     with pytest.raises(ValueError):
         sinks.write_any(stream, dst, allow_lossy=True)
     assert not dst.exists()
+
+
+@pytest.mark.parametrize(
+    "bad_rate",
+    [True, False, float("nan"), float("inf"), float("-inf"), 0, -200.0, "200"],
+)
+def test_rejects_invalid_sample_rate_edge_cases(
+    tmp_path: Path, bad_rate: object
+) -> None:
+    """Reject bool, non-finite, non-positive, and wrong-type sample rates."""
+    from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
+
+    stream = RW3Adapter().load(_fixture(tmp_path))
+    data = stream.model_dump()
+    data["metadata"] = dict(data["metadata"], fps=bad_rate)
+    traj = MarkerTrajectory.model_validate(data)
+    dst = tmp_path / "bad_rate.rw3"
+    with pytest.raises(ValueError, match="sample rate"):
+        sinks.write_any(traj, dst, allow_lossy=True)
+    assert not dst.exists()
+
+
+@pytest.mark.parametrize(
+    "bad_length",
+    [True, False, float("nan"), float("inf"), float("-inf"), -0.1, "0.1"],
+)
+def test_rejects_invalid_triad_length_edge_cases(
+    tmp_path: Path, bad_length: object
+) -> None:
+    """Reject bool, non-finite, out-of-range, and wrong-type triad lengths."""
+    require_ezc3d()
+    from src.shared.python.motion_pipeline.transforms import decode_triads
+
+    path = tmp_path / "pose.c3d"
+    sinks.write_any(RW3Adapter().load(_fixture(tmp_path)), path, allow_lossy=True)
+    raw = C3DAdapter().load_tagged(path)
+    raw.metadata["ud_triad"]["LENGTH"] = [bad_length]
+    with pytest.raises(ValueError, match="triad length"):
+        decode_triads(raw)
