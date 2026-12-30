@@ -75,6 +75,7 @@ test('sequence orders interval midpoints, suppressing gaps, ties within a trace 
   const data = demo();
   const segments = ['Pelvis', 'UprBody', 'LUprArm', 'RUprArm', 'Club'];
   data.rows = data.rows.slice(0, 6);
+  data.declaredSamples = data.rows.length;
   data.sampleRate = 100;
   segments.forEach((item, i) => data.rows.forEach((_, f) => {
     const a = f > i ? 0.4 : 0;
@@ -84,6 +85,11 @@ test('sequence orders interval midpoints, suppressing gaps, ties within a trace 
   assert.equal(sequence.tag, 'CONSTRAINED');
   assert.deepEqual(sequence.value, segments.map((item, i) => ({ item, timeMs: i * 10 + 5 })));
   suppress(metrics.captureMetrics({ ...data, sampleRate: null })(0).sequence);
+  suppress(metrics.captureMetrics({ ...data, declaredSamples: 7 })(0).sequence);
+  // Two equal but opposite increments in one channel cannot select a unique peak.
+  axes(data, 5, 'Pelvis', [1, 0, 0], [0, 1, 0]);
+  suppress(metrics.captureMetrics(data)(0).sequence);
+  axes(data, 5, 'Pelvis', [Math.cos(0.4), Math.sin(0.4), 0], [-Math.sin(0.4), Math.cos(0.4), 0]);
   data.rows[1][data.itemMap.Club.X] = NaN;
   suppress(metrics.captureMetrics(data)(0).sequence);
   suppress(metrics.captureMetrics(demo())(0).sequence);
