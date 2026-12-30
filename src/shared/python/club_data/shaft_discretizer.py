@@ -39,31 +39,40 @@ class AssembledClubLike(Protocol):
     """
 
     @property
-    def build_id(self) -> str: ...
+    def build_id(self) -> str:
+        """Return the build identifier."""
 
     @property
-    def trimmed_length_m(self) -> float: ...
+    def trimmed_length_m(self) -> float:
+        """Return the trimmed shaft length in metres."""
 
     @property
-    def s_m(self) -> np.ndarray: ...
+    def s_m(self) -> np.ndarray:
+        """Return station positions in metres from the butt."""
 
     @property
-    def ei_nm2(self) -> np.ndarray: ...
+    def ei_nm2(self) -> np.ndarray:
+        """Return bending rigidity EI at each station in N m2."""
 
     @property
-    def gj_nm2(self) -> np.ndarray: ...
+    def gj_nm2(self) -> np.ndarray:
+        """Return torsional rigidity GJ at each station in N m2."""
 
     @property
-    def rho_lin_kg_m(self) -> np.ndarray: ...
+    def rho_lin_kg_m(self) -> np.ndarray:
+        """Return linear density at each station in kg/m."""
 
     @property
-    def shaft_mass_kg(self) -> float: ...
+    def shaft_mass_kg(self) -> float:
+        """Return the shaft mass in kilograms."""
 
     @property
-    def moi_butt_kg_m2(self) -> float: ...
+    def moi_butt_kg_m2(self) -> float:
+        """Return mass moment of inertia about the butt in kg m2."""
 
     @property
-    def moi_head_butt_kg_m2(self) -> float: ...
+    def moi_head_butt_kg_m2(self) -> float:
+        """Return the head contribution to butt inertia in kg m2."""
 
 
 @dataclass(frozen=True, slots=True)
