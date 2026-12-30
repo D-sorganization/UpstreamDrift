@@ -79,7 +79,9 @@ def test_projects_on_fixed_horizontal_ankle_line_from_address_to_impact():
     assert motion.time_s == pytest.approx([0.1, 0.2, 0.3, 0.4, 0.5])
     for path in (motion.side_mm, motion.rear_mm):
         np.testing.assert_allclose(
-            path, np.arange(5)[:, None] * [22, -17, 5], atol=1.0e-9
+            np.asarray(path, dtype=float),
+            np.arange(5)[:, None] * [22, -17, 5],
+            atol=1.0e-9,
         )
 
 
