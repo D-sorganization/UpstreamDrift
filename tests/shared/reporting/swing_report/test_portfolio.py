@@ -182,6 +182,14 @@ def test_video_bounds_and_padding(
         portfolio._video(video, "clip")
 
 
+def test_video_padding_is_limited_even_for_complete_quartets() -> None:
+    for payload in ("AA==", "AAA=", "AAAA"):
+        video = {"media": syn.VIDEO.replace("AAAA", payload), "impact_s": 0}
+        assert portfolio._video(video, "clip") == video
+    with pytest.raises(ValueError, match="media"):
+        portfolio._video({"media": syn.VIDEO + "====", "impact_s": 0}, "clip")
+
+
 def test_title_precedes_report_validation(doc: dict[str, Any]) -> None:
     doc.update(title="x" * 257, reports=[None])
     with pytest.raises(ValueError, match="title"):
