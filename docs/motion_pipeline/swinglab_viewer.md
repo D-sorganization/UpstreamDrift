@@ -1,7 +1,7 @@
 # SwingLab Viewer
 
 An offline WebGL page for recorded swings: one HTML file, no server, no network.
-Build it from the repository root, then open or share only the resulting file:
+With Python and NumPy installed, build it from the repository root, then open or share only the resulting file:
 
 ```bash
 node src/motion_capture/swinglab_viewer/build.mjs SwingLab_Viewer.html
@@ -14,7 +14,7 @@ and CSV export. Both read files with the same parser.
 
 - Open or drop an `.rw3` file with X, Y, Z channels and known units. A failed import
   keeps the previous swing on screen.
-- Drag to orbit and scroll to zoom. The vertical axis is assumed to be +Z.
+- Drag to orbit and scroll to zoom. Head and foot markers set Up automatically, with Y_SCREEN then +Z as fallbacks. Check Up and Target before confirming.
 - Camera presets are placed from the shoulder line over the first tenth of the
   recording. **DTL** looks from the trail side, taken from the club's direction at its
   fastest. **Impact** looks at the lowest club sample. Without both upper-arm sensors
@@ -31,6 +31,19 @@ and CSV export. Both read files with the same parser.
 | H             | Hide or show the full controls |
 
 - Hover a trace or the status rail to see the frame, time, position or gap.
+
+## Studio Figure
+
+Select **L/R tint** to distinguish the left limbs (steel blue) from the right
+limbs (clay). The neutral view uses a gray torso and charcoal limbs. The key
+light and its shadow region cover the full measured swing, including the club.
+
+The figure connects recorded centers. Limb widths, shoe shapes and the cap
+direction are visual guides. They do not measure anatomy or gaze. Head height
+is the largest simultaneous vertical head-to-foot separation divided by 7.5,
+clamped to 18–27 cm. Without a positive separation the viewer uses 22 cm.
+Missing endpoints hide the connecting limb. The rail remains the reference
+for measurement quality.
 
 ## Course Backdrops
 
@@ -105,6 +118,9 @@ lead side, enter the reference loft in degrees, then choose **Use current frame*
 The synthetic demo can illustrate the controls, but has no physical calibration.
 **Edit** clears the reference, as does loading another recording.
 
+The viewer refuses calibration unless the **Up** selector reads +Z, because the
+delivery math reads source coordinates.
+
 The readings follow the scrubber. They describe that frame, without identifying
 impact. Right of target is positive, as in Shot Pattern Analysis. All positions
 use the recording's declared units.
@@ -137,7 +153,8 @@ Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
 check known yaw, pitch, both wrist rates and missing data. These synthetic
 checks do not verify the mounting or reference pose in a physical capture.
 
-On a window up to 720 pixels wide, the open panel hides the camera, trace and playback
+On a window up to 720 pixels wide, one panel opens at a time: this one or the
+biomechanics panel. It hides the camera, trace and playback
 options, and the swing is drawn in the space below it.
 
 ## Driver Forward Kinematics
@@ -177,6 +194,57 @@ to compare all body and frame origins within 0.1 mm and rotation entries within
 1e-10 against MuJoCo at rest and in 12 seeded poses. These are geometric tests.
 The solver does not estimate missing channels, enforce grip closure or validate a
 physical swing. The measured-trace viewer continues to show gaps.
+
+## Biomechanics and Evidence
+
+Expand **Biomechanics and Evidence** and scrub the recording. The panel
+replaces unsupported values with a reason. It never fills a gap or uses
+the playback clock for timing.
+
+- **PRIOR_DRIVEN** angles assume a Z-up recording with +X toward the ball.
+  They assume each sensor points forward along local X and left along
+  local Y. These are estimates, since RW3 does not certify anatomical calibration.
+- **CONSTRAINED** quantities use observed geometry or rotation increments.
+  Sensor noise and sampling rate still affect them.
+- **UNOBSERVABLE** means the numeric value is absent. Duplicate channel
+  names suppress the entire panel.
+
+### Angle Conventions
+
+Each angle needs finite positions and two unit sensor axes orthogonal
+within 0.001. Normalize X and form the proximal axis from the normalized
+cross product of X and Y. The anterior, proximal and right axes follow
+the [capture conventions](../motion_capture/swing_capture_conventions.md).
+For the pelvic ZXY decomposition, tilt is positive anterior and obliquity
+positive right side down. X-Factor is the signed horizontal turn from
+pelvis to thorax about world +Z, without address subtraction.
+
+Arm angles follow the ISB thoracohumeral YXY profile in
+`biomechanics/joint_conventions.py`. Decompose the arm in the thorax
+frame on the negative middle branch. Report plane, positive elevation
+and internal rotation in degrees. Mirror a left arm across the sagittal
+plane before decomposing it, so both sides read 0° plane in abduction and
+90° in forward flexion. Negating the left angles instead is 180° wrong.
+Suppress the triple when the plane is indeterminate. Singular tilt and
+vertical lateral axes also suppress the affected readout.
+
+### Shaft and Sequence
+
+Shaft bend is the perpendicular distance in mm from `ShaftMid` to the
+chord from `ShaftGrip` to `ShaftTip`. The projection must lie strictly
+inside that chord. A single Club sensor cannot establish curvature.
+
+For pelvis, upper body, both upper arms and club, compute the rotation
+angle between adjacent frames from the trace of the relative rotation.
+At a fixed sample rate its maximum also maximizes angular speed. Sort
+the interval midpoints in ms from the first frame. Equal times indicate
+simultaneous peaks. This covers the entire recording, including follow-through.
+A missing track, inconsistent sample count, missing clock, half turn or
+nonunique maximum within 1e-7 radians suppresses the sequence.
+
+Run `node --test tests/unit/motion_capture/swinglab_metrics.test.mjs` for
+analytic rotations, known offsets, tied peaks and missing evidence.
+These synthetic checks do not validate a physical mounting.
 
 ## Coaching Guides and Notes
 

@@ -22,6 +22,7 @@ import numpy as np
 from src.shared.python.data_io.native_dll_guard import import_ezc3d
 from src.shared.python.motion_pipeline.contracts import (
     Calibration,
+    CoordinateFrameValidationError,
     Marker,
     MarkerFrame,
     MarkerTrajectory,
@@ -198,7 +199,9 @@ def _optional_screen_value(raw: object) -> str | None:
     """Normalize an optional C3D X_SCREEN / Y_SCREEN scalar string."""
     if raw is None:
         return None
-    text = str(raw).strip()
+    if not isinstance(raw, str):
+        raise CoordinateFrameValidationError("Invalid screen parameter")
+    text = raw.strip()
     return text or None
 
 
@@ -226,8 +229,16 @@ def _resolve_c3d_frame_metadata(
             frame_spec.declared_y_screen,
             frame_spec.up_axis,
         )
+    frame = frame_spec.to_dict()
+    if not screen_declared_readable:
+        logger.warning("Rust C3D wheel lacks screen keys; rebuild with #17951 support")
+        frame.update(
+            screen_mismatch=None,
+            screen_params_supported=False,
+            screen_params_unread=True,
+        )
     return {
-        "coordinate_frame": frame_spec.to_dict(),
+        "coordinate_frame": frame,
         "screen_mismatch": (
             frame_spec.screen_mismatch if screen_declared_readable else None
         ),
@@ -393,7 +404,9 @@ class C3DAdapter(MocapSourceAdapter):
         pts_tn3 = np.asarray(positions, dtype=np.float64)[:, : n_markers * 3].reshape(
             n_frames, n_markers, 3
         )
-        screen_declared_readable = ("x_screen" in r) or ("y_screen" in r)
+        if ("x_screen" in r) != ("y_screen" in r):
+            raise CoordinateFrameValidationError("Partial screen schema")
+        screen_declared_readable = "x_screen" in r
         frame_meta = _resolve_c3d_frame_metadata(
             pts_tn3,
             labels,
