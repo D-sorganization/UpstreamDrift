@@ -79,6 +79,8 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Tool Contract
    - Grip Load Reports
    - Swing Report Capture Manifest
+   - [Motion Capture Conversion](../motion_pipeline/formats.md#converting-motion-captures)
+     uses `motion_pipeline.converter.convert` for single files and `convert_batch` for folders.
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
    - [Tagged C3D Pose Decoding](../../src/shared/python/motion_pipeline/transforms/__init__.py)
      uses `decode_triads(C3DAdapter().load_tagged(path))` with ezc3d. UD v1 stores
