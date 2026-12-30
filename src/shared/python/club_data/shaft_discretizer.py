@@ -1,7 +1,9 @@
 """Conserving N-link shaft discretizer and N=4/N=12 convergence gate (#18002).
 
-Equal links conserving piecewise-linear mass/centroid/butt inertia exactly;
-Hencky-bar bending hinges, exact torsional compliance. Strict SI. Epic #17998.
+Equal links conserve piecewise-linear mass, centroid and butt inertia exactly.
+Hencky-bar hinge ``i`` sits at the start of link ``i`` and lumps the bending
+compliance within half a link of it, so static and modal errors fall as 1/N^2
+for tapered shafts too. Torsional compliance is exact. Strict SI. Epic #17998.
 """
 
 from __future__ import annotations
@@ -10,16 +12,12 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import combinations
-from typing import Final
+from typing import Final, Protocol
 
 import numpy as np
 
-from src.shared.python.club_data.assemble import AssembledClub
-
 MAX_LINKS: Final[int] = 64
 MAX_DEPTH: Final[int] = 16
-N_SCREENING: Final[int] = 4
-N_CONVERGED: Final[int] = 12
 CANTILEVER_BETA1: Final[float] = 1.87510407
 _MAX_ABS: Final[float] = 1e300
 _CONS_RTOL: Final[float] = 1e-9
@@ -31,6 +29,41 @@ class ShaftDiscretizationError(ValueError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+class AssembledClubLike(Protocol):
+    """Read-only slice of the WP2 ``AssembledClub`` (#18001) consumed here.
+
+    ``s_m`` rises from 0 (butt) to ``trimmed_length_m`` (tip); profiles are
+    piecewise linear on it. ``moi_butt_kg_m2`` covers shaft, head and any grip.
+    """
+
+    @property
+    def build_id(self) -> str: ...
+
+    @property
+    def trimmed_length_m(self) -> float: ...
+
+    @property
+    def s_m(self) -> np.ndarray: ...
+
+    @property
+    def ei_nm2(self) -> np.ndarray: ...
+
+    @property
+    def gj_nm2(self) -> np.ndarray: ...
+
+    @property
+    def rho_lin_kg_m(self) -> np.ndarray: ...
+
+    @property
+    def shaft_mass_kg(self) -> float: ...
+
+    @property
+    def moi_butt_kg_m2(self) -> float: ...
+
+    @property
+    def moi_head_butt_kg_m2(self) -> float: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,36 +107,44 @@ def _reject_bool(value: object, name: str) -> None:
         raise ShaftDiscretizationError("BOOL_AS_NUMERIC", f"{name} must not be bool")
 
 
-def _scalar(value: object, name: str) -> float:
+def _scalar(value: object, name: str, code: str = "NON_FINITE_PROPERTY") -> float:
     _reject_bool(value, name)
+    if not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ShaftDiscretizationError(code, f"{name} is not numeric")
     try:
-        result = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError) as exc:
-        raise ShaftDiscretizationError("NON_FINITE_PROPERTY", "not numeric") from exc
+        result = float(value)
+    except OverflowError as exc:
+        raise ShaftDiscretizationError(code, f"{name} overflows") from exc
     if not math.isfinite(result) or abs(result) > _MAX_ABS:
-        raise ShaftDiscretizationError("NON_FINITE_PROPERTY", f"{name} is not finite")
+        raise ShaftDiscretizationError(code, f"{name} is not finite")
     return result
 
 
 def _array(values: object, name: str) -> np.ndarray:
-    arr = np.asarray(values)
-    if arr.dtype.kind == "b":
-        raise ShaftDiscretizationError("BOOL_AS_NUMERIC", f"{name} must not be bool")
-    if arr.dtype == object or arr.dtype.kind not in "fiu":
-        raise ShaftDiscretizationError("NON_FINITE_PROPERTY", "not a numeric array")
-    result = arr.astype(np.float64)
-    if not np.all(np.isfinite(result)) or np.any(np.abs(result) > _MAX_ABS):
-        raise ShaftDiscretizationError("NON_FINITE_PROPERTY", "NaN/inf/overflow")
-    return result
+    items = values.tolist() if isinstance(values, np.ndarray) else values
+    if not isinstance(items, (list, tuple)):
+        raise ShaftDiscretizationError("NON_FINITE_PROPERTY", f"{name} is not 1D")
+    return np.array([_scalar(v, name) for v in items], dtype=np.float64)
 
 
-def _compliance(h: float, r_u: float, r_v: float) -> float:
-    """Exact integral of ds/R(s) for piecewise-linear rigidity R on a segment."""
-    delta = r_v - r_u
-    return h / delta * math.log(r_v / r_u) if abs(delta) > 1e-12 * r_u else h / r_u
+def _segments(
+    s: np.ndarray, values: np.ndarray, lo: float, hi: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the station breaks on [lo, hi] and ``values`` interpolated there."""
+    breaks = np.concatenate(([lo], s[(s > lo) & (s < hi)], [hi]))
+    return breaks, np.interp(breaks, s, values)
 
 
-def discretize_shaft(club: AssembledClub, n_links: int) -> DiscretizedShaft:
+def _compliance(s: np.ndarray, rigidity: np.ndarray, lo: float, hi: float) -> float:
+    """Exact integral of ds/R(s) over [lo, hi] for piecewise-linear rigidity R."""
+    breaks, r = _segments(s, rigidity, lo, hi)
+    x = np.diff(r) / r[:-1]
+    # log1p(x)/x stays accurate as x -> 0, where log(r1/r0)/(r1 - r0) cancels.
+    ratio = np.divide(np.log1p(x), x, out=np.ones_like(x), where=x != 0.0)
+    return float(np.sum(np.diff(breaks) / r[:-1] * ratio))
+
+
+def discretize_shaft(club: AssembledClubLike, n_links: int) -> DiscretizedShaft:
     """Return ``n_links`` exactly conserving links for ``club`` (DbC guards)."""
     _reject_bool(n_links, "n_links")
     if not isinstance(n_links, (int, np.integer)) or not (
@@ -128,73 +169,44 @@ def discretize_shaft(club: AssembledClub, n_links: int) -> DiscretizedShaft:
         or abs(float(s[-1]) - length) > 1e-9 * length
     ):
         raise ShaftDiscretizationError("DEGENERATE_STATION_GRID", "bad station grid")
-    if (
-        np.any(rho <= 0.0)
-        or np.any(ei <= 0.0)
-        or np.any(gj <= 0.0)
-        or shaft_mass <= 0.0
-        or moi_butt <= 0.0
-        or moi_head < 0.0
-    ):
+    smallest = min(rho.min(), ei.min(), gj.min(), shaft_mass, moi_butt)
+    if smallest <= 0.0 or moi_head < 0.0:
         raise ShaftDiscretizationError("NON_POSITIVE_PHYSICS", "non-positive physics")
 
     links: list[ShaftLink] = []
     for i in range(n):
         a, b = i * length / n, (i + 1) * length / n
-        breaks = np.concatenate(([a], s[(s > a) & (s < b)], [b]))
-        seg_rho = np.interp(breaks, s, rho)
-        seg_ei = np.interp(breaks, s, ei)
-        seg_gj = np.interp(breaks, s, gj)
+        breaks, seg_rho = _segments(s, rho, a, b)
         u, v, h = breaks[:-1], breaks[1:], np.diff(breaks)
         ru, rv = seg_rho[:-1], seg_rho[1:]
         mass = float(np.sum(h * (ru + rv) / 2.0))
         first = float(np.sum(h * (ru * (2.0 * u + v) + rv * (u + 2.0 * v)) / 6.0))
-        second = float(
-            np.sum(
-                h
-                * (
-                    ru * (3.0 * u**2 + 2.0 * u * v + v**2)
-                    + rv * (u**2 + 2.0 * u * v + 3.0 * v**2)
-                )
-                / 12.0
-            )
-        )
+        w_u, w_v = 3.0 * u**2 + 2.0 * u * v + v**2, u**2 + 2.0 * u * v + 3.0 * v**2
+        second = float(np.sum(h * (ru * w_u + rv * w_v) / 12.0))
         x_cg = first / mass
         i_cg = second - mass * x_cg**2
-        c_ei = sum(
-            _compliance(float(hk), float(seg_ei[k]), float(seg_ei[k + 1]))
-            for k, hk in enumerate(h)
-        )
-        c_gj = sum(
-            _compliance(float(hk), float(seg_gj[k]), float(seg_gj[k + 1]))
-            for k, hk in enumerate(h)
-        )
-        k_bend, k_tors = (2.0 / c_ei if i == 0 else 1.0 / c_ei), 1.0 / c_gj
+        half = 0.5 * length / n
+        k_bend = 1.0 / _compliance(s, ei, max(a - half, 0.0), a + half)
+        k_tors = 1.0 / _compliance(s, gj, a, b)
         if mass <= 0.0 or i_cg <= 0.0 or k_bend <= 0.0 or k_tors <= 0.0:
             raise ShaftDiscretizationError("NON_POSITIVE_PHYSICS", "bad link physics")
         links.append(ShaftLink(i, a, b, b - a, mass, x_cg, i_cg, k_bend, k_tors))
 
     total_mass = sum(lk.mass_kg for lk in links)
     shaft_moi = sum(lk.i_cg_kg_m2 + lk.mass_kg * lk.x_cg_m**2 for lk in links)
-    if not math.isclose(total_mass, shaft_mass, rel_tol=_CONS_RTOL, abs_tol=1e-15) or (
-        not math.isclose(
-            shaft_moi, moi_butt - moi_head, rel_tol=_CONS_RTOL, abs_tol=1e-15
-        )
+    # The residual butt inertia is the grip's, so it is bounded, not zero.
+    if (
+        not math.isclose(total_mass, shaft_mass, rel_tol=_CONS_RTOL)
+        or shaft_moi > (moi_butt - moi_head) + _CONS_RTOL * moi_butt
     ):
         raise ShaftDiscretizationError("CONSERVATION_MISMATCH", "mass/MOI mismatch")
     shaft_cg = sum(lk.mass_kg * lk.x_cg_m for lk in links) / total_mass
     return DiscretizedShaft(
-        club.build_id,
-        n,
-        float(length),
-        tuple(links),
-        float(total_mass),
-        float(shaft_cg),
-        float(shaft_moi),
+        club.build_id, n, length, tuple(links), total_mass, shaft_cg, shaft_moi
     )
 
 
-def _check_acyclic(payload: object, name: str) -> None:
+def _check_acyclic(payload: object) -> None:
     visited: set[int] = set()
     stack: list[tuple[object, int]] = [(payload, 0)]
     while stack:
@@ -218,15 +230,15 @@ def _scores(scores: Mapping[str, float], name: str) -> dict[str, float]:
     for key, value in scores.items():
         if not isinstance(key, str):
             raise ShaftDiscretizationError("INVALID_GATE_INPUT", "keys must be str")
-        _reject_bool(value, f"{name}[{key!r}]")
-        try:
-            numeric = float(value)
-        except (TypeError, ValueError) as exc:
-            raise ShaftDiscretizationError("INVALID_GATE_INPUT", "not numeric") from exc
-        if not math.isfinite(numeric) or abs(numeric) > _MAX_ABS:
-            raise ShaftDiscretizationError("INVALID_GATE_INPUT", "score not finite")
-        result[key] = numeric
+        result[key] = _scalar(value, f"{name}[{key!r}]", "INVALID_GATE_INPUT")
     return result
+
+
+def _relative_drift(value: float, reference: float) -> float:
+    """Return |value - reference| / |reference|; infinite drift from zero."""
+    if value == reference:
+        return 0.0
+    return abs(value - reference) / abs(reference) if reference else math.inf
 
 
 def evaluate_convergence_gate(
@@ -236,27 +248,23 @@ def evaluate_convergence_gate(
     max_rel_diff: float = 0.05,
 ) -> ConvergenceGateVerdict:
     """Flag rank flips and excess relative drift between N=4 and N=12 scores."""
-    _check_acyclic(n4_scores, "n4_scores")
-    _check_acyclic(n12_scores, "n12_scores")
-    _reject_bool(max_rel_diff, "max_rel_diff")
-    try:
-        threshold = float(max_rel_diff)
-    except (TypeError, ValueError) as exc:
-        raise ShaftDiscretizationError("INVALID_GATE_INPUT", "not numeric") from exc
-    if not math.isfinite(threshold) or threshold <= 0.0 or abs(threshold) > _MAX_ABS:
+    _check_acyclic(n4_scores)
+    _check_acyclic(n12_scores)
+    threshold = _scalar(max_rel_diff, "max_rel_diff", "INVALID_GATE_INPUT")
+    if threshold <= 0.0:
         raise ShaftDiscretizationError("INVALID_GATE_INPUT", "bad threshold")
     if not isinstance(n4_scores, Mapping) or not isinstance(n12_scores, Mapping):
         raise ShaftDiscretizationError("INVALID_GATE_INPUT", "scores must be mappings")
     if len(n4_scores) == 0 or set(n4_scores) != set(n12_scores):
         raise ShaftDiscretizationError("INVALID_GATE_INPUT", "score maps mismatch")
     s4, s12 = _scores(n4_scores, "n4_scores"), _scores(n12_scores, "n12_scores")
-    observed = max(abs(s12[k] - s4[k]) / max(abs(s12[k]), 1e-12) for k in s4)
+    observed = max(_relative_drift(s4[k], s12[k]) for k in s4)
     n4_ranking = tuple(sorted(s4, key=lambda k: (-s4[k], k)))
     n12_ranking = tuple(sorted(s12, key=lambda k: (-s12[k], k)))
     flipped = tuple(
         (a, b)
         for a, b in combinations(n4_ranking, 2)
-        if (s4[a] - s4[b]) * (s12[a] - s12[b]) < 0.0
+        if s4[a] > s4[b] and s12[a] < s12[b]
     )
     rank_flipped = bool(flipped)
     passed = (not rank_flipped) and (observed <= threshold)
@@ -267,13 +275,7 @@ def evaluate_convergence_gate(
         if not passed
         else "no rank flips, within threshold"
     )
+    rankings = (flipped, n4_ranking, n12_ranking)
     return ConvergenceGateVerdict(
-        passed,
-        threshold,
-        float(observed),
-        rank_flipped,
-        flipped,
-        n4_ranking,
-        n12_ranking,
-        reason,
+        passed, threshold, observed, rank_flipped, *rankings, reason
     )
