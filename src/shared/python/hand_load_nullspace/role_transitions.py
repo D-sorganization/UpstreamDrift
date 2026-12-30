@@ -124,6 +124,73 @@ def _validate_metadata(metadata: Mapping[str, Any] | None) -> None:
             stack.extend((v, parents | {id(obj)}) for v in children)
 
 
+def _validate_clock_and_frames(
+    timestamps_s: np.ndarray, frame: ClubGripFrame | Sequence[ClubGripFrame]
+) -> tuple[np.ndarray, Sequence[ClubGripFrame]]:
+    """Return the finite, strictly increasing clock and one grip frame per sample."""
+    t = _array(timestamps_s)
+    _require(t.ndim == 1, "SHAPE_MISMATCH")
+    dt = np.diff(t)
+    _require(
+        t.size >= 2 and (dt > 0).all() and np.isfinite(dt).all(),
+        "NON_MONOTONIC_TIMESTAMPS",
+    )
+    frames = [frame] * len(t) if isinstance(frame, ClubGripFrame) else frame
+    _require(
+        len(frames) == len(t) and all(isinstance(f, ClubGripFrame) for f in frames),
+        "SHAPE_MISMATCH",
+    )
+    return t, frames
+
+
+@dataclass(frozen=True, slots=True)
+class _ReleaseMoments:
+    """Release-axis ZTCF/ZVCF moments and dominance index on the sample clock."""
+
+    t: np.ndarray
+    z: np.ndarray
+    v: np.ndarray
+    dom: np.ndarray
+
+    def events(
+        self,
+        kind: TransitionKind,
+        s: np.ndarray,
+        noise_mask: np.ndarray,
+        hysteresis: float,
+        dwell_ms: float,
+        roles: tuple[str, str],
+        axis: str,
+    ) -> list[RoleTransitionEvent]:
+        """Return confirmed sign reversals of ``s`` labelled ``(negative, positive)``."""
+        _require(np.isfinite(s).all(), "NON_FINITE_VALUE")
+        t = self.t
+        found: list[RoleTransitionEvent] = []
+        for i, j, state in _detect_bipolar_transitions(
+            t, s, noise_mask, hysteresis, dwell_ms
+        ):
+            elapsed = float(t[j] - t[i]) * 1000
+            _require(np.isfinite(elapsed), "NON_FINITE_VALUE")
+            found.append(
+                RoleTransitionEvent(
+                    kind,
+                    i,
+                    float(t[i]),
+                    j,
+                    float(t[j]),
+                    elapsed,
+                    roles[int(state < 0)],
+                    roles[int(state > 0)],
+                    float(s[i]),
+                    axis,
+                    float(self.z[i]),
+                    float(self.v[i]),
+                    float(self.dom[i]),
+                )
+            )
+        return found
+
+
 @np.errstate(over="ignore", invalid="ignore")
 def detect_role_transitions(
     *,
@@ -165,23 +232,11 @@ def detect_role_transitions(
     _validate_metadata(metadata)
     values = _array([getattr(config, k) for k in config.__slots__])
     _require((values > 0).all() and config.dominance_hysteresis < 1, "INVALID_CONFIG")
-    t = _array(timestamps_s)
-    shape = "SHAPE_MISMATCH"
-    _require(t.ndim == 1, shape)
-    dt = np.diff(t)
-    _require(
-        t.size >= 2 and (dt > 0).all() and np.isfinite(dt).all(),
-        "NON_MONOTONIC_TIMESTAMPS",
-    )
-    frames = [frame] * len(t) if isinstance(frame, ClubGripFrame) else frame
-    _require(
-        len(frames) == len(t) and all(isinstance(f, ClubGripFrame) for f in frames),
-        shape,
-    )
+    t, frames = _validate_clock_and_frames(timestamps_s, frame)
 
     def project(data: np.ndarray, axis: str = "e_release") -> np.ndarray:
         a = _array(data)
-        _require(a.shape == (len(t), 3), shape)
+        _require(a.shape == (len(t), 3), "SHAPE_MISMATCH")
         return np.einsum("ij,ij->i", a, [getattr(f, axis) for f in frames])
 
     z, v = project(m_ztcf_nm), project(m_zvcf_nm)
@@ -190,62 +245,36 @@ def detect_role_transitions(
     noise = total < config.moment_noise_floor_nm
     dom = (abs(z) - abs(v)) / np.where(total > 0, total, 1.0)
     power = (z + v) * project(omega_club_rad_s)
-    events: list[RoleTransitionEvent] = []
-
-    def collect(
-        kind: TransitionKind,
-        s: np.ndarray,
-        h: float,
-        roles: tuple[str, str],
-        axis: str = "e_release",
-    ) -> None:
-        _require(np.isfinite(s).all(), "NON_FINITE_VALUE")
-        mask = (
-            noise
-            if kind == TransitionKind.DOMINANCE_CROSSOVER
-            else np.zeros_like(noise)
-        )
-        for i, j, state in _detect_bipolar_transitions(t, s, mask, h, config.dwell_ms):
-            elapsed = float(t[j] - t[i]) * 1000
-            _require(np.isfinite(elapsed), "NON_FINITE_VALUE")
-            events.append(
-                RoleTransitionEvent(
-                    kind,
-                    i,
-                    float(t[i]),
-                    j,
-                    float(t[j]),
-                    elapsed,
-                    roles[int(state < 0)],
-                    roles[int(state > 0)],
-                    float(s[i]),
-                    axis,
-                    float(z[i]),
-                    float(v[i]),
-                    float(dom[i]),
-                )
-            )
-
-    collect(
+    moments = _ReleaseMoments(t, z, v, dom)
+    events = moments.events(
         TransitionKind.DOMINANCE_CROSSOVER,
         dom,
+        noise,
         config.dominance_hysteresis,
+        config.dwell_ms,
         ("zvcf_dominant", "ztcf_dominant"),
+        "e_release",
     )
-    collect(
+    unmasked = np.zeros_like(noise)
+    events += moments.events(
         TransitionKind.RELEASE_POWER_REVERSAL,
         power,
+        unmasked,
         config.power_hysteresis_w,
+        config.dwell_ms,
         ("opposing", "assisting"),
+        "e_release",
     )
     for kind, axis in [
         (TransitionKind.AXIAL_FORCE_REVERSAL, "e_shaft"),
         (TransitionKind.TRANSVERSE_FORCE_REVERSAL, "e_plane_normal"),
     ]:
-        collect(
+        events += moments.events(
             kind,
             project(f_hand_n, axis),
+            unmasked,
             config.force_hysteresis_n,
+            config.dwell_ms,
             ("pull", "push"),
             axis,
         )
