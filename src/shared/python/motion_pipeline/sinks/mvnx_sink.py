@@ -5,11 +5,11 @@ from __future__ import annotations
 import math
 from html import escape as _xml_escape
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 
-from .base import MocapSinkAdapter, SinkWriteResult
+from .base import ConversionPlan, MocapSinkAdapter, SinkWriteResult
 from .trc_sink import _infer_fps
 
 
@@ -164,12 +164,22 @@ class MVNXSinkAdapter(MocapSinkAdapter):
     format_name: ClassVar[str] = "mvnx"
     file_extensions: ClassVar[tuple[str, ...]] = (".mvnx",)
 
-    def _serialize(
-        self, traj: MarkerTrajectory, dst: Path, dropped: list[str]
-    ) -> SinkWriteResult:
+    def plan(
+        self, payload: Any, source_path: Path | None, allow_lossy: bool
+    ) -> tuple[tuple[MarkerTrajectory, tuple[str, ...], float], ConversionPlan]:
+        """Check every frame before reporting that this stream can be exported."""
+        traj, plan = super().plan(payload, source_path, allow_lossy)
         labels = _collect_segment_labels(traj)
         _validate_timestamps(traj)
-        fps = _infer_fps(traj)
+        return (traj, labels, _infer_fps(traj)), plan
+
+    def _serialize(
+        self,
+        layout: tuple[MarkerTrajectory, tuple[str, ...], float],
+        dst: Path,
+        dropped: list[str],
+    ) -> SinkWriteResult:
+        traj, labels, fps = layout
         return self._write_text_result(
             dst,
             _format_mvnx_xml(traj, labels, fps),
