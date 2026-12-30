@@ -8,6 +8,8 @@ import pytest
 from src.shared.python import delivery as d
 from src.shared.python.delivery.private_delivery import ALLOWED_ARTIFACT_ROLES
 
+pytestmark = pytest.mark.unit
+
 Error = d.DeliveryContractError
 NOW = datetime(2026, 12, 29, tzinfo=UTC)
 KEY = bytes(range(32))
