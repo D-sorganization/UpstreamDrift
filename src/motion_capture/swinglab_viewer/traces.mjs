@@ -93,7 +93,8 @@ export function describeFrame(track, frame, sampleRate) {
   const time = Number.isFinite(sampleRate) && sampleRate > 0 ? `${(frame / sampleRate).toFixed(4)} s` : 'no clock';
   const parts = [track.item, `frame ${frame}`, time, STATUS_LABELS[track.status[frame]]];
   if (track.status[frame] <= FRAME_STATUS.INTERPOLATED) {
-    parts.push(`${Array.from(track.positions.subarray(3 * frame, 3 * frame + 3), (v) => v.toFixed(3)).join(', ')} m`);
+    const coords = track.sourcePositions ?? track.positions;
+    parts.push(`${Array.from(coords.subarray(3 * frame, 3 * frame + 3), (v) => v.toFixed(3)).join(', ')} m`);
   }
   if (track.valid[frame]) {
     parts.push(`trace ${track.segments.findIndex((segment) => frame <= segment.end) + 1} of ${track.segments.length}`);

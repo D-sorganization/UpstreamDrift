@@ -44,6 +44,11 @@ test('the bundle is one valid script with no import left and no HTML sink', () =
   assert.throws(() => inlineModule("import fs from 'node:fs';\n", 'x.mjs'), /cannot be inlined/);
 });
 
+test('every element id is unique, so the frame and delivery targets stay separate (#18018, #17919)', () => {
+  const ids = [...fs.readFileSync(html, 'utf8').replace(/<script[^]*?<\/script>/g, '').matchAll(/\sid="([^"]+)"/g)].map(([, id]) => id);
+  assert.deepEqual(ids.filter((id, i) => ids.indexOf(id) !== i), []);
+});
+
 test('backdrop toggle switches modes, persists across reload, and renders at both viewports (#17980)', { skip: playwright() ? false : 'Playwright is not installed' }, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
@@ -262,7 +267,7 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     await page.locator('#delivery summary').click({ timeout: 2000 });
     const face = page.locator('#face');
     await face.getByText('Unavailable').waitFor({ timeout: 2000 });
-    await page.locator('#target').selectOption('+X');
+    await page.locator('#deliveryTarget').selectOption('+X');
     await page.locator('#loftInput').fill('12');
     await page.locator('#calibrate').click();
     assert.match(await page.locator('#reference').innerText(), /Club/, 'cannot calibrate in a gap');
@@ -299,13 +304,24 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     await page.waitForFunction(() => document.getElementById('stage').clientHeight === 844, null, { timeout: 2000 });
     await page.locator('#delivery summary').click();
     await page.locator('#editReference').click({ timeout: 2000 });
-    await page.locator('#target').selectOption('-Y');
+    const phone = page.viewportSize();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    if (!(await page.locator('#up').isVisible())) await page.locator('#toggle').click();
+    await page.locator('#up').selectOption('+Y');
+    await page.locator('#deliveryTarget').selectOption('+X');
+    await page.locator('#loftInput').fill('12');
+    await page.locator('#calibrate').click();
+    assert.match(await page.locator('#reference').innerText(), /\+Z/, 'delivery math needs a +Z-up capture');
+    assert.match(await face.innerText(), /Unavailable/);
+    await page.locator('#up').selectOption('+Z');
+    await page.setViewportSize(phone);
+    await page.locator('#deliveryTarget').selectOption('-Y');
     assert.match(await face.innerText(), /Unavailable/);
     await page.locator('#calibrate').click();
     await page.locator('#file').setInputFiles({ name: '<img src=x>.rw3', mimeType: 'text/plain', buffer: Buffer.from('[Units]\ncms\n[Data]\n<b>A</b>|X\t<b>A</b>|Y\t<b>A</b>|Z\n1\t2\t3\n\t\t\n4\t5\t6\n') });
     await page.waitForFunction(() => document.getElementById('frame').max === '2');
     assert.match(await face.innerText(), /Unavailable/);
-    assert.equal(await page.locator('#target').inputValue(), '');
+    assert.equal(await page.locator('#deliveryTarget').inputValue(), '');
     assert.match(await status.textContent(), /^<b>A<\/b> · frame 0 · no clock/);
     assert.equal(await page.locator('b, img').count(), 0);
     assert.equal(await page.locator('#metrics [data-tag=UNOBSERVABLE]').count(), 7);

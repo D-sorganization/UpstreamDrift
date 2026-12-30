@@ -20,7 +20,7 @@ fieldset{margin:8px 0 0;padding:0;border:0}legend{padding:0;color:#a9bcc4;font-s
 #hover{position:absolute;z-index:1;max-width:320px;padding:6px 10px;border-radius:6px;background:#0a1217e6;pointer-events:none;font-size:13px}
 #error{margin:0;padding:0 14px;color:#ff9d8a;background:#14232cee}#bar{flex-wrap:nowrap}#track{flex:1;min-width:120px}
 #frame{display:block;width:100%;margin:0;height:20px;accent-color:#7fd6c2}#rail{display:block;width:calc(100% - 16px);height:12px;margin:0 8px;border-radius:3px;cursor:pointer}
-output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{flex-basis:100%;min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
+output,#status{font-family:ui-monospace,monospace;font-size:13px}#frameRow,#status{flex-basis:100%}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
 body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] :is(header,#tools,#bar,#drawer,#error){background:#eef3f4ee}body[data-backdrop="studio-light"] :is(small,legend){color:#4c626b}
 #views{align-self:stretch;min-height:0;display:flex;flex-direction:column;align-items:flex-start;gap:8px}#hud #views{pointer-events:none}#views>*{pointer-events:auto}
@@ -72,7 +72,7 @@ body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 <div id="settings">
 <p>Choose a square face frame with +Z up and the Club sensor at the head. Enter its known loft. Right of target is positive.</p>
 <div class="row">
-<label>Target<select id="target"><option value="">Select</option><option>+X</option><option value="-X">−X</option><option>+Y</option><option value="-Y">−Y</option></select></label>
+<label>Target<select id="deliveryTarget"><option value="">Select</option><option>+X</option><option value="-X">−X</option><option>+Y</option><option value="-Y">−Y</option></select></label>
 <label>Loft (°)<input id="loftInput" type="number" step="any" placeholder="°"></label>
 <label>Lead side<select id="lead"><option value="L">Left</option><option value="R">Right</option></select></label>
 </div>
@@ -96,7 +96,10 @@ body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 </details>
 </div>
 <details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details></div>
-<div id="tools" class="row"><label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
+<div id="tools" class="row"><div id="frameRow" class="row"><label>Up <select id="up"></select></label><label>Target <select id="target"></select></label>
+<button id="confirm">Confirm</button><small id="badge"></small>
+<span aria-live="polite">Validation Inspector · <span id="warnings"></span></span></div>
+<label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
 <button id="gap">Next gap</button><label>Rail <select id="joint"></select></label>
 <small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>
 <footer id="bar" class="row"><button id="play">Play</button><button id="back" aria-label="Previous frame">◀</button><button id="forward" aria-label="Next frame">▶</button>
