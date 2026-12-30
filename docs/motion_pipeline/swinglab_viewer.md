@@ -1,7 +1,7 @@
 # SwingLab Viewer
 
 An offline WebGL page for recorded swings: one HTML file, no server, no network.
-Build it from the repository root, then open or share only the resulting file:
+With Python and NumPy installed, build it from the repository root, then open or share only the resulting file:
 
 ```bash
 node src/motion_capture/swinglab_viewer/build.mjs SwingLab_Viewer.html
@@ -14,8 +14,36 @@ and CSV export. Both read files with the same parser.
 
 - Open or drop an `.rw3` file with X, Y, Z channels and known units. A failed import
   keeps the previous swing on screen.
-- Drag to orbit and scroll to zoom. The vertical axis is assumed to be +Z.
+- Drag to orbit and scroll to zoom. Head and foot markers set Up automatically, with Y_SCREEN then +Z as fallbacks. Check Up and Target before confirming.
+- Camera presets are placed from the shoulder line over the first tenth of the
+  recording. **DTL** looks from the trail side, taken from the club's direction at its
+  fastest. **Impact** looks at the lowest club sample. Without both upper-arm sensors
+  the facing is assumed, and the camera buttons say so.
+- **Traces** lists each joint. The eight hues stay at least 25 CIE76 units apart under
+  simulated protan, deutan and tritan vision, with a darker set on the light backdrops. More than six traces only show a warning.
+- Playback runs at 0.1× to 1×. **Hide controls** keeps over 85% of the window clear.
+
+| Key           | Action                         |
+| ------------- | ------------------------------ |
+| Space         | Play or pause                  |
+| Left or Right | Step one frame                 |
+| R             | Reset the camera               |
+| H             | Hide or show the full controls |
+
 - Hover a trace or the status rail to see the frame, time, position or gap.
+
+## Studio Figure
+
+Select **L/R tint** to distinguish the left limbs (steel blue) from the right
+limbs (clay). The neutral view uses a gray torso and charcoal limbs. The key
+light and its shadow region cover the full measured swing, including the club.
+
+The figure connects recorded centers. Limb widths, shoe shapes and the cap
+direction are visual guides. They do not measure anatomy or gaze. Head height
+is the largest simultaneous vertical head-to-foot separation divided by 7.5,
+clamped to 18–27 cm. Without a positive separation the viewer uses 22 cm.
+Missing endpoints hide the connecting limb. The rail remains the reference
+for measurement quality.
 
 ## Course Backdrops
 
@@ -26,6 +54,10 @@ plane and a green with flag at the horizon — built from synthetic canvas textu
 network or private capture data. The choice persists in `localStorage`
 (`swinglab.backdrop.v1`) and is restored on the next open; an unreadable stored value
 falls back to Studio Dark.
+
+The fairway is painted behind the swing, so a club that passes below the lowest body
+sensor stays visible, as it does over the studio grid
+([before and after](18114/before-after.png)).
 
 ## Gaps Are Never Drawn as Measured
 
@@ -76,3 +108,140 @@ lines and amber joints, and hover text calls them interpolated.
 - **Limitation:** a shaft bends. When the head leaves the rigid shape by more than the
   tolerance, the frame has no pose (`NOT_RIGID`). The 10 mm values are engineering
   defaults, checked on synthetic data only and not calibrated against a recorded club.
+
+## Calibrating Club Delivery
+
+Open **Club delivery** and pause on a frame where the clubface is square to
+the target. Use a recording with +Z up, a rigid Club sensor at the clubhead
+and a known face loft at that frame. Select the horizontal target axis and
+lead side, enter the reference loft in degrees, then choose **Use current frame**.
+The synthetic demo can illustrate the controls, but has no physical calibration.
+**Edit** clears the reference, as does loading another recording.
+
+The viewer refuses calibration unless the **Up** selector reads +Z, because the
+delivery math reads source coordinates.
+
+The readings follow the scrubber. They describe that frame, without identifying
+impact. Right of target is positive, as in Shot Pattern Analysis. All positions
+use the recording's declared units.
+
+- **Face angle and dynamic loft** are derived. With unit target T, up Z and
+  reference loft a, the square normal is T cos(a) + Z sin(a). Store it in
+  the reference Club basis and rotate it with the current Club basis.
+  Face angle is atan2(right, forward) of that normal. Loft is atan2(up,
+  horizontal length). A vertical normal has no face angle.
+- **Club path** uses the same azimuth for the centered Club displacement.
+  A horizontal displacement under 1e-8 m has no reliable heading.
+- **Lead arm lag** is inferred from the angle between UprArm to Hand and
+  Hand to Club on the selected side. A straight extension gives zero.
+  This assumes a shoulder proxy and a hand on the grip. It cannot measure
+  shaft flex or isolate a wrist joint.
+- **Wrist rates** describe changes in unsigned bend between the local X
+  directions of ForeArm and Hand on each side (for example, LForeArm and
+  LHand). Use sensors aligned along both segments. These are sensor rates,
+  not clinical flexion or deviation. Any sample outside 1° through 179°
+  suppresses the rate near the parallel or antiparallel singularity.
+
+Rates use the next minus previous bend times half the recorded sample rate
+in Hz. Path and rates need three consecutive samples and a real clock.
+Missing channels, gaps or degenerate vectors suppress the affected values.
+The X and Y direction cosines must be unit and perpendicular within 0.001.
+Normalize X, reconstruct Z from X cross Y, then Y from Z cross X.
+Duplicate columns prevent calibration. No smoothing or gap filling is applied.
+
+Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
+check known yaw, pitch, both wrist rates and missing data. These synthetic
+checks do not verify the mounting or reference pose in a physical capture.
+
+On a window up to 720 pixels wide, one panel opens at a time: this one or the
+biomechanics panel. It hides the camera, trace and playback
+options, and the swing is drawn in the space below it.
+
+## Driver Forward Kinematics
+
+Export the reference driver geometry from the repository root with MuJoCo installed.
+Choose a new filename. Keep the SHA-256 printed by the command with the consuming
+application so it can check the exact file before parsing it.
+
+```bash
+python3 -m src.engines.physics_engines.mujoco.python.swinglab_manifest driver.json
+```
+
+The offline bundle includes `loadKinematics` from `kinematics.mjs`. Code in the
+same module can evaluate one complete pose with the bundled Three.js and Web Crypto.
+
+```js
+const solve = await loadKinematics(manifestText, pinnedHash);
+const { bodies, frames } = solve(nativePositions);
+const clubheadMetres = frames.Clubhead.slice(12, 15);
+```
+
+The `swinglab-kinematics/1` manifest records the canonical source digest and the
+compiled `full_body_skinned_flex_v2` driver tree. Supply all 52 finite native
+coordinates by joint name. The three pelvis translations use metres and all
+remaining joints use radians. The loader rejects swapped units. Eight
+coordinates describe bending about two axes on each of four shaft links.
+The two femur offsets locate the hip centres relative to the pelvis.
+
+World is body zero. Each body inherits its parent's world transform, then applies
+its local translation and scalar-first quaternion. In compiled order, apply each
+coordinate minus its reference along the local axis or about the local anchor.
+Named frames such as Grip and Clubhead inherit their body's final transform.
+Outputs are column-major 4×4 matrices in the MuJoCo world frame.
+
+Run `python3 -m pytest tests/unit/motion_capture/test_swinglab_kinematics.py`
+to compare all body and frame origins within 0.1 mm and rotation entries within
+1e-10 against MuJoCo at rest and in 12 seeded poses. These are geometric tests.
+The solver does not estimate missing channels, enforce grip closure or validate a
+physical swing. The measured-trace viewer continues to show gaps.
+
+## Biomechanics and Evidence
+
+Expand **Biomechanics and Evidence** and scrub the recording. The panel
+replaces unsupported values with a reason. It never fills a gap or uses
+the playback clock for timing.
+
+- **PRIOR_DRIVEN** angles assume a Z-up recording with +X toward the ball.
+  They assume each sensor points forward along local X and left along
+  local Y. These are estimates, since RW3 does not certify anatomical calibration.
+- **CONSTRAINED** quantities use observed geometry or rotation increments.
+  Sensor noise and sampling rate still affect them.
+- **UNOBSERVABLE** means the numeric value is absent. Duplicate channel
+  names suppress the entire panel.
+
+### Angle Conventions
+
+Each angle needs finite positions and two unit sensor axes orthogonal
+within 0.001. Normalize X and form the proximal axis from the normalized
+cross product of X and Y. The anterior, proximal and right axes follow
+the [capture conventions](../motion_capture/swing_capture_conventions.md).
+For the pelvic ZXY decomposition, tilt is positive anterior and obliquity
+positive right side down. X-Factor is the signed horizontal turn from
+pelvis to thorax about world +Z, without address subtraction.
+
+Arm angles follow the ISB thoracohumeral YXY profile in
+`biomechanics/joint_conventions.py`. Decompose the arm in the thorax
+frame on the negative middle branch. Report plane, positive elevation
+and internal rotation in degrees. Mirror a left arm across the sagittal
+plane before decomposing it, so both sides read 0° plane in abduction and
+90° in forward flexion. Negating the left angles instead is 180° wrong.
+Suppress the triple when the plane is indeterminate. Singular tilt and
+vertical lateral axes also suppress the affected readout.
+
+### Shaft and Sequence
+
+Shaft bend is the perpendicular distance in mm from `ShaftMid` to the
+chord from `ShaftGrip` to `ShaftTip`. The projection must lie strictly
+inside that chord. A single Club sensor cannot establish curvature.
+
+For pelvis, upper body, both upper arms and club, compute the rotation
+angle between adjacent frames from the trace of the relative rotation.
+At a fixed sample rate its maximum also maximizes angular speed. Sort
+the interval midpoints in ms from the first frame. Equal times indicate
+simultaneous peaks. This covers the entire recording, including follow-through.
+A missing track, inconsistent sample count, missing clock, half turn or
+nonunique maximum within 1e-7 radians suppresses the sequence.
+
+Run `node --test tests/unit/motion_capture/swinglab_metrics.test.mjs` for
+analytic rotations, known offsets, tied peaks and missing evidence.
+These synthetic checks do not validate a physical mounting.

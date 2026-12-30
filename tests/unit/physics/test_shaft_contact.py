@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from src.shared.python.club_fitting.assembly import assemble
 from src.shared.python.club_fitting.club_build import synthetic_build
 from src.shared.python.physics.ball_launch_conditions import TrajectoryPoint
 from src.shared.python.physics.shaft_contact import HoselDelivery
@@ -22,7 +21,7 @@ ROT = Rotation.from_euler("y", -12, degrees=True).as_matrix()
 
 
 def delivery() -> HoselDelivery:
-    return HoselDelivery(assemble(synthetic_build("driver")), ROT, (0.035, 0, 0))
+    return HoselDelivery(synthetic_build("driver"), ROT, (0.035, 0, 0))
 
 
 def strike(toe: float, pose: HoselDelivery, loft: float = 0) -> PipelineResult:
@@ -67,13 +66,11 @@ def test_gear_and_launch() -> None:
 
 def test_hosel_and_cg() -> None:
     pose = delivery()
-    head = pose.club.build.head
+    head = pose.club.head
     tilted = head.model_copy(
         update={"hosel_axis": (0.0, 0.8, 0.6), "cg_m": (-0.005, 0.002, 0.0)}
     )
-    other = replace(
-        pose, club=assemble(pose.club.build.model_copy(update={"head": tilted}))
-    )
+    other = replace(pose, club=pose.club.model_copy(update={"head": tilted}))
     np.testing.assert_allclose(
         other.head_rotation @ tilted.hosel_axis, ROT[:, 1], atol=1e-12
     )
@@ -90,7 +87,7 @@ def test_hosel_and_cg() -> None:
 
 def test_cross_inertia_and_tip_translation() -> None:
     pose = delivery()
-    head = pose.club.build.head
+    head = pose.club.head
     tensor = np.array(head.inertia_kg_m2)
     tensor[1, 2] = tensor[2, 1] = 0.00008
     changed = head.model_copy(
@@ -99,9 +96,7 @@ def test_cross_inertia_and_tip_translation() -> None:
             "hosel_origin_m": (0.01, -0.03, 0.0),
         }
     )
-    other = replace(
-        pose, club=assemble(pose.club.build.model_copy(update={"head": changed}))
-    )
+    other = replace(pose, club=pose.club.model_copy(update={"head": changed}))
     np.testing.assert_allclose(other.tip_to_cg_m, -0.01 * ROT[:, 0], atol=1e-12)
     assert not np.allclose(
         strike(0.014, pose).impact_state.ball_angular_velocity,
@@ -112,3 +107,10 @@ def test_cross_inertia_and_tip_translation() -> None:
 def test_reject_face_behind_cg() -> None:
     with pytest.raises(ValueError):
         strike(0, replace(delivery(), face_center_m=(-0.01, 0.0, 0.0)))
+
+
+def test_reject_invalid_build() -> None:
+    pose = delivery()
+    head = pose.club.head.model_copy(update={"hosel_axis": (0.0, 2.0, 0.0)})
+    with pytest.raises(ValueError):
+        replace(pose, club=pose.club.model_copy(update={"head": head}))

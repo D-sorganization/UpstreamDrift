@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 from itertools import pairwise
 from typing import Annotated, Literal, Self
@@ -64,7 +65,8 @@ class ShaftSpec(ComponentSpec):
 
     @model_validator(mode="after")
     def check_profile(self) -> Self:
-        distances = self.distances_m
+        """Require stations from zero and a torque span on the shaft."""
+        distances = self.s_m
         if distances[0] != 0 or any(b <= a for a, b in pairwise(distances)):
             raise ValueError("Shaft stations must increase strictly from zero")
         if self.torque.clamp_span_m > distances[-1]:
@@ -72,12 +74,33 @@ class ShaftSpec(ComponentSpec):
         return self
 
     @property
-    def distances_m(self) -> tuple[float, ...]:
-        return tuple(point.s_m for point in self.stations)
+    def raw_length_m(self) -> float:
+        """Raw shaft length in metres."""
+        return self.stations[-1].s_m
+
+    @property
+    def s_m(self) -> np.ndarray:
+        """Butt-to-tip stations in metres."""
+        return np.array([p.s_m for p in self.stations])
+
+    @property
+    def ei_nm2(self) -> np.ndarray:
+        """Bending stiffness at each station in N*m^2."""
+        return np.array([p.ei_nm2 for p in self.stations])
+
+    @property
+    def gj_nm2(self) -> np.ndarray:
+        """Torsional stiffness at each station in N*m^2."""
+        return np.array([p.gj_nm2 for p in self.stations])
+
+    @property
+    def rho_lin_kg_m(self) -> np.ndarray:
+        """Linear density at each station in kg/m."""
+        return np.array([p.density_kg_m for p in self.stations])
 
     def at(self, s_m: float) -> Station:
         """Interpolate the three profiles without extrapolating beyond the blank."""
-        distances = self.distances_m
+        distances = self.s_m
         if (
             isinstance(s_m, bool)
             or not isinstance(s_m, (int, float))
@@ -85,14 +108,14 @@ class ShaftSpec(ComponentSpec):
         ):
             raise ValueError("Station outside the raw shaft")
 
-        def sample(values: list[float]) -> float:
+        def sample(values: np.ndarray) -> float:
             return float(np.interp(s_m, distances, values))
 
         return Station(
             s_m=s_m,
-            ei_nm2=sample([p.ei_nm2 for p in self.stations]),
-            gj_nm2=sample([p.gj_nm2 for p in self.stations]),
-            density_kg_m=sample([p.density_kg_m for p in self.stations]),
+            ei_nm2=sample(self.ei_nm2),
+            gj_nm2=sample(self.gj_nm2),
+            density_kg_m=sample(self.rho_lin_kg_m),
         )
 
 
@@ -103,6 +126,7 @@ class GripSpec(ComponentSpec):
 
     @model_validator(mode="after")
     def check_centroid(self) -> Self:
+        """Require the centroid to lie on the grip."""
         if self.centroid_m > self.length_m:
             raise ValueError("Grip centroid falls outside the grip")
         return self
@@ -114,10 +138,23 @@ class HeadSpec(ComponentSpec):
     inertia_kg_m2: tuple[Vector, Vector, Vector]
     hosel_origin_m: Vector
     hosel_axis: Vector
-    hosel_depth_m: PositiveFloat
+    insertion_depth_m: PositiveFloat
+
+    @property
+    def cg_offset_along_shaft_m(self) -> float:
+        """Head CG offset along the hosel axis in metres."""
+        return float(
+            np.dot(np.subtract(self.cg_m, self.hosel_origin_m), self.hosel_axis)
+        )
+
+    @property
+    def moi_cg_kg_m2(self) -> float:
+        """Head-frame x-x inertia about the CG in kg*m^2."""
+        return self.inertia_kg_m2[0][0]
 
     @model_validator(mode="after")
     def check_geometry(self) -> Self:
+        """Require a unit hosel axis and a physical inertia tensor."""
         if not math.isclose(math.hypot(*self.hosel_axis), 1.0):
             raise ValueError("Hosel axis must have unit length")
         tensor = np.asarray(self.inertia_kg_m2)
@@ -139,10 +176,26 @@ class ClubBuild(_Input):
     butt_trim_m: NonNegativeFloat = 0.0
     tip_trim_m: NonNegativeFloat = 0.0
 
+    @property
+    def build_id(self) -> str:
+        """SHA-256 of the serialized build inputs."""
+        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+
+    @property
+    def metadata(self) -> dict[str, str]:
+        """Label and delivery model of the build."""
+        return {"label": self.label, "delivery_model": self.delivery_model}
+
+    @property
+    def hosel(self) -> HeadSpec:
+        """Hosel geometry, carried by the head spec."""
+        return self.head
+
     @model_validator(mode="after")
     def check_fit(self) -> Self:
-        length = self.shaft.distances_m[-1] - self.butt_trim_m - self.tip_trim_m
-        if length <= self.grip.length_m + self.head.hosel_depth_m:
+        """Require exposed shaft between grip and hosel after cuts."""
+        length = self.shaft.raw_length_m - self.butt_trim_m - self.tip_trim_m
+        if length <= self.grip.length_m + self.head.insertion_depth_m:
             raise ValueError("Cuts must leave exposed shaft between grip and hosel")
         return self
 
@@ -184,6 +237,6 @@ def synthetic_build(kind: str) -> ClubBuild:
             inertia_kg_m2=((ix, 0, 0), (0, iy, 0), (0, 0, iz)),
             hosel_origin_m=(0, -0.03, 0),
             hosel_axis=(0, 1, 0),
-            hosel_depth_m=0.03,
+            insertion_depth_m=0.03,
         ),
     )

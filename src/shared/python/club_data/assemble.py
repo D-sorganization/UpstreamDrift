@@ -48,11 +48,25 @@ class ClubAssemblyError(ValueError):
 class ShaftProfileLike(Protocol):
     """Structural contract for raw butt-to-tip shaft profile inputs."""
 
-    raw_length_m: float
-    s_m: np.ndarray
-    ei_nm2: np.ndarray
-    gj_nm2: np.ndarray
-    rho_lin_kg_m: np.ndarray
+    @property
+    def raw_length_m(self) -> float:
+        """Raw shaft length in metres."""
+
+    @property
+    def s_m(self) -> np.ndarray:
+        """Butt-to-tip stations in metres."""
+
+    @property
+    def ei_nm2(self) -> np.ndarray:
+        """Bending stiffness at each station in N*m^2."""
+
+    @property
+    def gj_nm2(self) -> np.ndarray:
+        """Torsional stiffness at each station in N*m^2."""
+
+    @property
+    def rho_lin_kg_m(self) -> np.ndarray:
+        """Linear density at each station in kg/m."""
 
 
 @runtime_checkable
@@ -68,8 +82,14 @@ class HeadSpecLike(Protocol):
     """Structural contract for rigid clubhead mass, CG offset, and CG MOI."""
 
     mass_kg: float
-    moi_cg_kg_m2: float
-    cg_offset_along_shaft_m: float
+
+    @property
+    def moi_cg_kg_m2(self) -> float:
+        """Head moment of inertia about its CG in kg*m^2."""
+
+    @property
+    def cg_offset_along_shaft_m(self) -> float:
+        """Head CG offset along the shaft axis in metres."""
 
 
 @runtime_checkable
@@ -83,14 +103,32 @@ class HoselSpecLike(Protocol):
 class ClubBuildLike(Protocol):
     """Structural contract for a complete parametric club build specification."""
 
-    build_id: str
-    shaft: ShaftProfileLike
-    grip: GripSpecLike
-    head: HeadSpecLike
-    hosel: HoselSpecLike
+    @property
+    def build_id(self) -> str:
+        """Stable identifier of the build."""
+
+    @property
+    def shaft(self) -> ShaftProfileLike:
+        """Shaft profile inputs."""
+
+    @property
+    def grip(self) -> GripSpecLike:
+        """Grip mass and length inputs."""
+
+    @property
+    def head(self) -> HeadSpecLike:
+        """Head mass and inertia inputs."""
+
+    @property
+    def hosel(self) -> HoselSpecLike:
+        """Hosel insertion inputs."""
+
     butt_trim_m: float
     tip_trim_m: float
-    metadata: Mapping[str, Any]
+
+    @property
+    def metadata(self) -> Mapping[str, Any]:
+        """Acyclic descriptive metadata."""
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -311,6 +349,9 @@ def assemble(build: ClubBuildLike) -> AssembledClub:
 
     m_grip = _finite_float(_attr(grip, "mass_kg", "grip"), "grip.mass_kg")
     l_grip = _finite_float(_attr(grip, "length_m", "grip"), "grip.length_m")
+    centroid = _finite_float(getattr(grip, "centroid_m", l_grip / 2), "grip.centroid_m")
+    if centroid != l_grip / 2:
+        _fail("Assembly requires a uniform grip", "INVALID_PROFILE_VALUE")
     m_head = _finite_float(_attr(head, "mass_kg", "head"), "head.mass_kg")
     i_head_cg = _finite_float(_attr(head, "moi_cg_kg_m2", "head"), "head.moi_cg_kg_m2")
     dx_head = _finite_float(

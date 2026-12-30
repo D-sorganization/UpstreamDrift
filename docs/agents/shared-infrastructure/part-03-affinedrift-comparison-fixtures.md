@@ -157,6 +157,12 @@ verified SO(3) conversion to canonical `+Z` up and Three.js `+Y` up, truthful
 C3D `X_SCREEN`/`Y_SCREEN`/`UNITS` export metadata, and SwingLab
 `ViewerFrameState` gating.
 
+## Synthetic Club Builds
+
+Use [club_fitting.club_build](../../../src/shared/python/club_fitting/club_build.py)
+for versioned SI shaft, grip and head specifications, trim instructions and
+[synthetic driver and iron fixtures](../../research/club_build.md).
+
 ## Shaft Replay Sweeps
 
 Use `src.shared.python.club_fitting.replay_sweep` for grid or Latin hypercube
@@ -183,17 +189,7 @@ verifies SHA-256 digests, and replaces a dedicated single-writer package directo
 See [Single-Shot Forward Dynamics](../../development/full_body_models/SHOOTING_AUDIT.md)
 for the native same-input comparator and frozen thresholds (#18050).
 
-## Synthetic Club Builds
-
-Use [club_fitting.club_build](../../../src/shared/python/club_fitting/club_build.py)
-for versioned SI shaft, grip and head specifications, trim instructions and
-[synthetic driver and iron fixtures](../../research/club_build.md).
-
-Use [club_fitting.assembly](../../../src/shared/python/club_fitting/assembly.py)
-for [trimmed mass properties and swingweight](../../research/club_assembly.md).
-
-Use [club_fitting.shaft_links](../../../src/shared/python/club_fitting/shaft_links.py)
-for [conservative shaft discretization](../../research/shaft_links.md).
+## Parametric Hosel Delivery
 
 Use [physics.shaft_contact](../../../src/shared/python/physics/shaft_contact.py)
 for [parametric hosel delivery and contact](../../research/shaft_contact.md).

@@ -3,6 +3,8 @@
 Pass a [HoselDelivery](../../src/shared/python/physics/shaft_contact.py)
 to `SwingBallFlightPipeline.run` with a physical face normal and zero
 loft override. Conventional calls retain the selected impact model.
+The delivery takes a validated `ClubBuild` from
+[club_build](../../src/shared/python/club_fitting/club_build.py).
 The optional path takes world velocity at the seated shaft tip in m/s,
 world angular velocity in rad/s, a world shaft rotation and the native
 face centre in m. The schema does not specify face depth. Supply a
