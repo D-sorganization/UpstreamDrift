@@ -27,7 +27,10 @@ export function format(value, units, digits = units === 'ratio' ? 2 : 1) {
 }
 export const unitText = (units) => (units === 'ratio' ? '×' : units);
 /** A range, with enough digits that its two ends read differently. */
-export function range([low, high], units) {
+export function range(bounds, units) {
+  if (!Array.isArray(bounds) || bounds.length !== 2) return '—';
+  const [low, high] = bounds;
+  if (!isNumber(low) || !isNumber(high) || low > high) return '—';
   let digits = units === 'ratio' ? 2 : 1;
   while (digits < 4 && high - low > 0 && high - low < 2 * 10 ** -digits) digits++;
   return `${format(low, units, digits)} to ${format(high, units, digits)}`;

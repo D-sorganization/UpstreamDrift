@@ -398,3 +398,24 @@ def test_offline_policy_hashes_actual_styles_and_rejects_script_end_tags(
     monkeypatch.setattr(portfolio, "files", lambda package: tmp_path)
     with pytest.raises(ValueError, match="script"):
         render_portfolio(page)
+
+
+def test_rollback_preserves_replacement(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = tmp_path / "page", tmp_path / "data"
+    replacement = tmp_path / "other"
+    replacement.write_text("another writer")
+    create = capture_cli._create
+
+    def replace_then_interrupt(path: Path, content: str) -> os.stat_result:
+        if path == second:
+            replacement.replace(first)
+            raise KeyboardInterrupt
+        return create(path, content)
+
+    monkeypatch.setattr(capture_cli, "_create", replace_then_interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        capture_cli._write_outputs([(first, "html"), (second, "json")])
+    assert first.read_text() == "another writer"
+    assert not second.exists()

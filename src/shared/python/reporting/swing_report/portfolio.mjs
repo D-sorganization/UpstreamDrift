@@ -75,7 +75,7 @@ const ORDER = {
 
 /** Name a metric or curve key for a reader. */
 function nameOf(key) {
-  if (key in SHAFT) return SHAFT[key];
+  if (Object.hasOwn(SHAFT, key)) return SHAFT[key];
   for (const [id, convention] of Object.entries(CONVENTIONS)) {
     const prefix = id === 'axial_roll' ? 'axial_roll_' : `sequence_${id}_`;
     if (!key.startsWith(prefix)) continue;
@@ -100,16 +100,21 @@ function nameOf(key) {
 /** Every metric of a swing, including the shaft deflections. */
 function metricsOf({ manifest }) {
   return {
-    ...manifest.metrics,
-    shaft_lead_lag: manifest.shaft.lead_lag,
-    shaft_toe_up_droop: manifest.shaft.toe_up_droop,
+    ...manifest?.metrics,
+    shaft_lead_lag: manifest?.shaft?.lead_lag,
+    shaft_toe_up_droop: manifest?.shaft?.toe_up_droop,
   };
 }
 
+const SOURCES = { measured: '●', fitted: '◆', simulated: '△' };
+const hasValue = (channel) => channel !== null && typeof channel === 'object' && isNumber(channel.value);
+const knownOrder = (order) => typeof order?.check === 'string' && Object.hasOwn(ORDER, order.check);
+
 function sourceBadges(channel) {
-  const icon = { measured: '●', fitted: '◆', simulated: '△' }[channel.provenance];
+  const source = channel.provenance;
+  const known = typeof source === 'string' && Object.hasOwn(SOURCES, source);
   return [
-    badge('source', icon, words(channel.provenance)),
+    badge('source', known ? SOURCES[source] : '?', known ? words(source) : 'Unknown Source'),
     isNumber(channel.residual) &&
       badge('source', 'ε', `Residual ${channel.residual.toPrecision(2)} ${unitText(channel.units)}`),
   ];
@@ -117,12 +122,12 @@ function sourceBadges(channel) {
 
 function metricTable(caption, metrics) {
   const rows = Object.entries(metrics).map(([key, channel]) => {
-    if (!('value' in channel)) {
+    if (!hasValue(channel)) {
       return el(
         'tr',
         { class: 'sp-muted' },
         el('th', { scope: 'row' }, nameOf(key)),
-        el('td', { colspan: 3 }, `Not available: ${channel.detail}`),
+        el('td', { colspan: 3 }, `Not available: ${channel?.detail ?? 'Not reported'}`),
       );
     }
     return row([
@@ -139,24 +144,29 @@ const pick = (metrics, test) => Object.fromEntries(Object.entries(metrics).filte
 const starts = (prefix) => (key) => key.startsWith(prefix);
 
 function orderBadge(order) {
-  if (!order) return badge('source', '–', 'Peak Order Not Reported', 'The report was saved without a peak order.');
+  if (!knownOrder(order)) {
+    return badge('source', '–', 'Peak Order Not Reported', 'No recognized peak order was reported.');
+  }
   const [icon, text, title] = ORDER[order.check];
   return badge(`order-${order.check}`, icon, `Peak Order: ${text}`, title);
 }
 
 function orderList(order) {
-  if (!order) return note('No peak order was reported.');
+  if (!knownOrder(order)) return note('No peak order was reported.');
+  const conventions = Object.entries(order.order ?? {}).filter(
+    ([id, names]) => Object.hasOwn(CONVENTIONS, id) && Array.isArray(names),
+  );
   return [
     note(ORDER[order.check][2]),
     el(
       'ul',
       { class: 'sp-orders' },
-      Object.entries(order.order).map(([id, names]) =>
+      conventions.map(([id, names]) =>
         el(
           'li',
           null,
           el('b', null, `(${CONVENTIONS[id].letter}) ${CONVENTIONS[id].title}: `),
-          names.map((name) => SEGMENTS[name]).join(' → '),
+          names.map((name) => (Object.hasOwn(SEGMENTS, name) ? SEGMENTS[name] : 'Unknown')).join(' → '),
         ),
       ),
     ),
@@ -172,7 +182,7 @@ function kpiStrip(report) {
     KPIS.map(([key, label]) => {
       const channel = metrics[key];
       const details =
-        channel && 'value' in channel
+        hasValue(channel)
           ? [quantity(channel.value, channel.units), range(channel.bounds, channel.units), sourceBadges(channel)]
           : ['—', channel?.detail ?? 'Not reported'];
       const [value, ...rest] = details;

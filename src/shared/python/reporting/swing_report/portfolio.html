@@ -5,18 +5,10 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'sha256-@@policy@@'; style-src 'unsafe-inline'; media-src data:; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'sha256-@@policy@@'; style-src 'sha256-@@stylepolicy@@'; object-src 'none'; connect-src 'none'; media-src data:; base-uri 'none'; form-action 'none'"
     />
     <title>Swing Portfolio</title>
-    <style>
-      @@style@@
-      body {
-        margin: 0;
-      }
-      .sp {
-        min-height: 100vh;
-      }
-    </style>
+    <style>@@style@@</style>
   </head>
   <body>
     <div id="app"><noscript>This report needs JavaScript to draw its charts.</noscript></div>
