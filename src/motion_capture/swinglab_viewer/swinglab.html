@@ -22,7 +22,7 @@ fieldset{margin:8px 0 0;padding:0;border:0}legend{padding:0;color:#a9bcc4;font-s
 #frame{display:block;width:100%;margin:0;height:20px;accent-color:#7fd6c2}#rail{display:block;width:calc(100% - 16px);height:12px;margin:0 8px;border-radius:3px;cursor:pointer}
 output,#status{font-family:ui-monospace,monospace;font-size:13px}#frameRow,#status{flex-basis:100%}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
-body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] :is(header,#tools,#bar,#drawer,#error){background:#eef3f4ee}body[data-backdrop="studio-light"] :is(small,legend){color:#4c626b}
+body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] :is(header,#tools,#bar,#drawer,#error,#events){background:#eef3f4ee}body[data-backdrop="studio-light"] :is(small,legend){color:#4c626b}
 #views{align-self:stretch;min-height:0;display:flex;flex-direction:column;align-items:flex-start;gap:8px}#hud #views{pointer-events:none}#views>*{pointer-events:auto}
 #delivery{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
 #delivery[open]{width:314px}#delivery summary{color:#8be4d1;font-weight:650;padding:12px 14px;min-height:44px}
@@ -35,6 +35,15 @@ dd{display:flex;align-items:baseline;justify-content:space-between;gap:4px;margi
 dd span{margin-left:auto;font-weight:600}dd small{width:68px;text-align:right}#delivery dd[data-source=Derived] small{color:#83ddc8}#delivery dd[data-source=Inferred] small{color:#ffca80}
 #delivery #setup button{color:inherit}#delivery dd[data-source=Unavailable] small{color:#a9bcc4}
 #setup #editReference{width:auto;margin:0;background:#1d303b}
+#events{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
+#events[open]{width:314px}#events summary{color:#7fd6c2;padding:12px 14px;min-height:44px}#pinSetup{padding:0 14px 12px}
+#events .row{margin:0 0 6px;gap:6px}#events label{display:block}#events [hidden]{display:none}#events :is(button,select){min-height:44px}
+#events input[type=range]{width:100%;margin:0;height:28px;accent-color:#7fd6c2}#events output{display:block}#events small{display:block}
+#ghostLabel,#ghostTime{color:#ffb9e0}#events #ghostPin{accent-color:#ff93ca}
+body[data-backdrop="studio-light"] #events{color:#14232c}body[data-backdrop="studio-light"] #events summary{color:#075e53}
+body[data-backdrop="studio-light"] #events #primaryPin{accent-color:#075e53}
+body[data-backdrop="studio-light"] :is(#ghostLabel,#ghostTime){color:#94215b}
+body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #metrics{max-width:100%;min-height:44px;overflow:auto;padding:0 14px;border:1px solid #36505d;border-radius:12px;background:#14232c;color:#e6eef0;box-shadow:0 6px 18px #0003}#metrics[open]{width:314px}
 #metrics summary{padding:12px 0;min-height:44px;color:#93dfd1;font-weight:600}
 #measurements{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:8px 20px}
@@ -48,9 +57,9 @@ dd span{margin-left:auto;font-weight:600}dd small{width:68px;text-align:right}#d
 #metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
 }
 @media(max-width:720px){
- body:has(:is(#delivery,#metrics)[open]) :is(#cameras,#drawer,#tools){display:none}
- #side:has(:is(#delivery,#metrics)[open])>#views{flex:1}
- :is(#delivery,#metrics)[open]{width:auto;align-self:stretch;max-height:calc(100% - 322px)}
+ body:has(#views>details[open]) :is(#cameras,#drawer,#tools){display:none}
+ #side:has(#views>details[open])>#views{flex:1}
+ :is(#delivery,#events,#metrics)[open]{width:auto;align-self:stretch;max-height:calc(100% - 374px)}
  #delivery[open] summary{padding:10px 14px}#setup{padding-bottom:4px}#setup dl{margin-top:4px}dd{padding:2px 0}
 }
 body[data-backdrop="studio-light"] button,body[data-backdrop="studio-light"] select{background:#fff;color:#14232c}body[data-backdrop="studio-light"] button:hover:enabled{background:#d3e0e4;color:#14232c}body[data-backdrop="studio-light"] #open{background:#0c7a6b;color:#fff}
@@ -66,7 +75,7 @@ body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 <header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
 <p id="error" role="alert"></p>
 <div id="side"><div id="views"><nav id="cameras" class="row" aria-label="Camera"></nav>
-<details id="delivery">
+<details id="delivery" name="panel">
 <summary>Club delivery</summary>
 <div id="setup">
 <div id="settings">
@@ -89,7 +98,22 @@ body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 </dl>
 </div>
 </details>
-<details id="metrics">
+<details id="events" name="panel">
+<summary>Event pins &amp; ghost comparison</summary>
+<div id="pinSetup">
+<div class="row">
+<select id="eventIndex" aria-label="Swing event"></select>
+<button id="resetPins">Reset pins</button>
+<input id="ghostFile" type="file" accept=".rw3" hidden>
+<button id="addGhost">Open ghost RW3</button><button id="clearGhost" hidden>Remove ghost</button>
+</div>
+<label><output id="primaryLabel"></output><input id="primaryPin" aria-label="Primary event frame" type="range"></label>
+<label hidden id="ghostRow"><output id="ghostLabel"></output><input id="ghostPin" aria-label="Ghost event frame" type="range"></label>
+<small>Drag to set each event. Guides are evenly spaced between edits. Only playback is aligned.</small>
+<output id="ghostTime"></output>
+</div>
+</details>
+<details id="metrics" name="panel">
 <summary>Biomechanics and Evidence</summary>
 <div id="measurements"></div>
 <p>Prior-driven angles assume aligned sensors. Arm angles show plane, elevation and internal rotation. Peak times cover the full recording.</p>
