@@ -2,6 +2,7 @@
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
 import { createTraceView } from './trace_view.mjs';
+import { eventPins, ghostFrame } from './pins.mjs';
 
 const $ = (id) => document.getElementById(id);
 const TRACE_COLORS = Object.freeze({ Club: 0xffb454, LHand: 0x5fd08a, RHand: 0x58b7f0 });
@@ -10,6 +11,7 @@ const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true }
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
 const orbit = { yaw: 0.5, pitch: 0.15, distance: 4, target: new THREE.Vector3() };
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
+let ghost = null, ghostGeneration = 0;
 let swing = null, timer = 0, generation = 0;
 camera.up.set(0, 0, 1);
 scene.background = new THREE.Color(0x0f1a21);
@@ -25,12 +27,13 @@ function render() {
 }
 
 /** Joints and bones; an unmeasured end hides the joint and every bone that needs it. */
-function createSkeleton(tracks) {
+function createSkeleton(tracks, overlay = false) {
+  const tint = overlay ? { color: 0xff93ca, transparent: true, opacity: 0.72, depthWrite: false } : {};
   const byItem = new Map(tracks.map((track) => [track.item, track]));
   const bones = SKELETON_PAIRS.map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
-  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial({ color: 0xe6eef0 }), tracks.length);
+  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial({ color: 0xe6eef0, ...tint }), tracks.length);
   const position = new THREE.BufferAttribute(new Float32Array(6 * bones.length), 3);
-  const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: 0x8fa6b0 }));
+  const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: 0x8fa6b0, ...tint }));
   joints.frustumCulled = lines.frustumCulled = false;
   return {
     objects: [joints, lines],
@@ -56,6 +59,7 @@ function show(frame) {
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
   swing.skeleton.show(frame);
+  displayGhost(frame);
   for (const view of swing.traces) view.show(trailStart(), frame);
   render();
 }
@@ -98,16 +102,24 @@ function frameCamera(tracks) {
   orbit.distance = Math.max(1, box.getSize(point).length() * 1.1);
 }
 
-/** Replace the scene only after the whole capture has been read. */
-function load(parsed, source) {
+function captureTracks(parsed) {
   const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => buildTrack(parsed, item));
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
+  return tracks;
+}
+
+/** Replace the scene only after the whole capture has been read. */
+function load(parsed, source) {
+  const tracks = captureTracks(parsed);
   stop();
+  removeGhost();
   for (const child of [...scene.children]) scene.remove(child);
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.filter(({ item }) => item in TRACE_COLORS).map((track) => createTraceView(THREE, track, TRACE_COLORS[track.item]));
   swing = { tracks, traces, skeleton: createSkeleton(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
+  swing.pins = parsed.rows.length >= 10 ? eventPins(parsed.rows.length) : null;
+  updatePins();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   frameCamera(tracks);
   const grid = new THREE.GridHelper(4, 16, 0x36505d, 0x22343e);
@@ -137,6 +149,87 @@ async function openFile(file) {
     if (request === generation) load(parsed, 'Local file');
   } catch (error) { if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`; }
 }
+
+const pinNames = ['Address', 'Takeaway', 'Lead arm parallel', 'Top', 'Early downswing', 'Shaft parallel', 'Impact', 'Release', 'Follow-through', 'Finish'];
+$('eventIndex').replaceChildren(...pinNames.map((name, i) => new Option(`P${i + 1} · ${name}`, String(i))));
+$('eventIndex').value = '3';
+const selectedPin = () => Number($('eventIndex').value);
+const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixed(4)} s` : `${frame} · no clock`;
+
+function displayGhost(frame) {
+  if (!ghost) return;
+  const mapped = ghostFrame(swing.pins, ghost.pins, frame);
+  for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
+  if (mapped !== null) ghost.skeleton.show(mapped);
+  $('ghostTime').textContent = mapped === null ? 'Ghost outside P1–P10' : `Ghost · ${nativeStamp(mapped, ghost.rate)}`;
+}
+
+function updateSlider(id, capture) {
+  const i = selectedPin(), pins = capture.pins, frame = pins.frames[i];
+  const [min, max] = pins.bounds(i);
+  const slider = $(id + 'Pin');
+  slider.min = min; slider.max = max; slider.value = frame;
+  const kind = pins.edited(i) ? 'Edited' : 'Guide';
+  $(id + 'Label').textContent = `${id === 'ghost' ? 'Ghost' : 'Main'} · ${kind} · ${nativeStamp(frame, capture.rate)}`;
+}
+
+function updatePins() {
+  $('events').hidden = !swing.pins;
+  $('ghostRow').hidden = $('clearGhost').hidden = !ghost;
+  $('addGhost').textContent = ghost ? 'Replace ghost' : 'Open ghost RW3';
+  if (swing.pins) updateSlider('primary', swing);
+  if (ghost) updateSlider('ghost', ghost);
+}
+
+function focusEvent() {
+  updatePins();
+  seek(swing.pins.frames[selectedPin()]);
+}
+
+function removeGhost() {
+  ghostGeneration++;
+  if ($('error').textContent.startsWith('Cannot open ghost:')) $('error').textContent = '';
+  if (!ghost) return;
+  for (const object of ghost.skeleton.objects) {
+    scene.remove(object);
+    object.dispose?.();
+    object.geometry.dispose();
+    object.material.dispose();
+  }
+  ghost = null;
+  $('ghostTime').textContent = '';
+}
+
+async function openGhost(file) {
+  if (!file || !swing.pins) return;
+  const request = ++ghostGeneration;
+  try {
+    const text = await file.text();
+    if (request !== ghostGeneration) return;
+    const parsed = parseRW3(text, file.name);
+    const pins = eventPins(parsed.rows.length), tracks = captureTracks(parsed);
+    if (measuredBox(tracks).isEmpty()) throw new Error('No measured positions.');
+    const skeleton = createSkeleton(tracks, true);
+    removeGhost();
+    ghost = { skeleton, pins, rate: parsed.sampleRate };
+    scene.add(...skeleton.objects);
+    frameCamera([...swing.tracks, ...tracks]);
+    $('error').textContent = '';
+    focusEvent();
+  } catch (error) {
+    if (request === ghostGeneration) $('error').textContent = `Cannot open ghost: ${error.message}`;
+  }
+}
+
+$('events').ontoggle = resize;
+$('eventIndex').onchange = focusEvent;
+$('resetPins').onclick = () => { swing.pins.reset(); ghost?.pins.reset(); focusEvent(); };
+$('primaryPin').oninput = (e) => { swing.pins.set(selectedPin(), Number(e.target.value)); focusEvent(); };
+$('ghostPin').oninput = (e) => { ghost.pins.set(selectedPin(), Number(e.target.value)); focusEvent(); };
+$('addGhost').onclick = () => $('ghostFile').click();
+$('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
+$('clearGhost').onclick = () => { removeGhost(); updatePins(); frameCamera(swing.tracks); render(); };
+new ResizeObserver(resize).observe($('stage'));
 
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);

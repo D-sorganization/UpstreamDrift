@@ -30,3 +30,22 @@ joint without a measurement is hidden, with every bone that needs it.
 
 The rail shows the worst joint unless one is selected. **Next gap** jumps to the next
 break and wraps to the first.
+
+## Comparing Swings at the Same Event
+
+Open **Event pins & ghost comparison** on a recording of at least ten frames.
+Choose an event such as P4 (Top) or P7 (Impact) and drag its slider to the
+observed frame. **Guide** marks an evenly spaced starting point, with no event
+detection implied. **Edited** pins stay fixed while unedited guides redistribute
+between them. The slider reserves one frame per intervening event to keep P1
+through P10 in order. **Reset pins** restores both sets of guides.
+
+Choose **Open ghost RW3** for a pink overlay. Use recordings with the same
+spatial origin and axes. Set the same event on each slider, then scrub or play.
+Between consecutive pins the viewer maps the fraction of the main interval to
+the corresponding ghost interval and displays the nearest recorded frame.
+Outside the main P1–P10 interval the ghost is hidden. Missing joints stay hidden.
+
+Frame numbers start at zero. Each time uses that recording’s sample rate
+and shows **no clock** if unknown. Alignment changes only the displayed frame.
+Opening another main recording clears the edits and overlay.

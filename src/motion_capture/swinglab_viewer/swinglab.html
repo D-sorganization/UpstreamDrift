@@ -16,6 +16,12 @@ button:hover:enabled{background:#2a4452}button:disabled{opacity:.45;cursor:defau
 #frame{display:block;width:100%;margin:0;height:24px;accent-color:#7fd6c2}#rail{display:block;width:calc(100% - 16px);height:14px;margin:0 8px;border-radius:3px;cursor:pointer}
 output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
+#events{border-top:1px solid #38505d;margin-top:6px;padding-top:6px}
+summary{cursor:pointer;color:#7fd6c2;font-weight:600}
+#events .row{margin:6px 0}#events label{display:grid;grid-template-columns:clamp(285px,25vw,350px) 1fr;align-items:center}
+#events [hidden]{display:none}#events input[type=range]{min-width:0;width:100%;margin:0;height:28px;accent-color:#7fd6c2}
+#ghostLabel,#ghostTime{color:#ffb9e0}#events #ghostPin{accent-color:#ff93ca}
+@media(max-width:640px){#events label{grid-template-columns:1fr}#events button,#events select{min-height:44px}}
 </style>
 </head>
 <body>
@@ -27,6 +33,19 @@ output,#status{font-family:ui-monospace,monospace;font-size:13px}#status{min-hei
 <small><i class="key"></i>Tracked<i class="key short"></i>Short gap (≤ 5 frames)<i class="key lost"></i>Dropout</small></div>
 <div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div>
 <div id="status"></div>
+<details id="events">
+<summary>Event pins &amp; ghost comparison</summary>
+<div class="row">
+<select id="eventIndex" aria-label="Swing event"></select>
+<button id="resetPins">Reset pins</button>
+<input id="ghostFile" type="file" accept=".rw3" hidden>
+<button id="addGhost">Open ghost RW3</button><button id="clearGhost" hidden>Remove ghost</button>
+</div>
+<label><output id="primaryLabel"></output><input id="primaryPin" aria-label="Primary event frame" type="range"></label>
+<label hidden id="ghostRow"><output id="ghostLabel"></output><input id="ghostPin" aria-label="Ghost event frame" type="range"></label>
+<small>Drag to set each event. Guides are evenly spaced between edits. Only playback is aligned.</small>
+</details>
+<output id="ghostTime"></output>
 </footer>
 <!-- bundle -->
 </body>
