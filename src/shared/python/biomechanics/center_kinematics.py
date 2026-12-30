@@ -119,6 +119,8 @@ def compute_center_kinematics(
     with np.errstate(over="ignore", invalid="ignore"):
         if not np.allclose(axes @ axes.T, np.eye(3), atol=1e-8, rtol=0):
             raise ValueError("target, toward_ball and up must be orthonormal")
+    # The projection formula requires unit normals even within the input tolerance.
+    axes /= np.linalg.norm(axes, axis=1, keepdims=True)
     axes.setflags(write=False)
     ground = _vector(ground_point_m, "ground_point_m")
     pelvis = _coordinates(pelvis_m, "pelvis_m")

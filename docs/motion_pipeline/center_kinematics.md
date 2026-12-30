@@ -26,6 +26,9 @@ finished 3 cm ahead. The final sway gap is +3 cm and its change is +7 cm.
 The caller confirms the physical directions using the capture calibration.
 The rows of A are the target, ball and up unit vectors, in that order.
 Every entry of A Aᵀ must agree with the identity within 1e-8 absolute error.
+After that check, normalize each row to remove length roundoff without
+changing its direction. A scale error of 4e-9 in the up vector otherwise
+left ground projections up to 1.24e-8 m off the plane in the test fixture.
 A mirror stance can reverse the ball direction while leaving up unchanged.
 Deriving up by a cross product in that case would reverse the sign of lift.
 
