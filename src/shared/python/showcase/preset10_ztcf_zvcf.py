@@ -105,6 +105,20 @@ def build_preset10_spec(
     fps: int = 60,
     force_scale_n_per_m: float = 250.0,
 ) -> Preset10Spec:
+    """Build and validate the 4K six-panel Preset 10 render specification.
+
+    Args:
+        width: Output frame width in pixels; must equal ``WIDTH_4K``.
+        height: Output frame height in pixels; must equal ``HEIGHT_4K``.
+        fps: Positive integer frame rate in frames per second.
+        force_scale_n_per_m: Positive finite shared force-vector scale in N/m.
+
+    Returns:
+        Frozen ``Preset10Spec`` with six panels and shared visual encoding.
+
+    Raises:
+        Preset10ContractError: If numeric inputs are bools, non-finite, or out of spec.
+    """
     s = force_scale_n_per_m
     for x in (width, height, fps, s):
         _numeric(x)
@@ -145,6 +159,18 @@ def _validate_spec(spec: Preset10Spec) -> None:
 def register_preset10(
     registry: dict[str, Preset10Spec], spec: Preset10Spec | None = None
 ) -> Preset10Spec:
+    """Register Preset 10 idempotently into ``registry`` after validation.
+
+    Args:
+        registry: Mutable preset registry keyed by preset ID.
+        spec: Optional pre-built ``Preset10Spec``; defaults to ``build_preset10_spec()``.
+
+    Returns:
+        Registered ``Preset10Spec`` stored under ``PRESET_ID``.
+
+    Raises:
+        Preset10ContractError: If ``spec`` is invalid or conflicts with an existing entry.
+    """
     value = spec or build_preset10_spec()
     _validate_spec(value)
     _require(registry.get(PRESET_ID, value) == value, "DUPLICATE_PRESET")
@@ -158,6 +184,21 @@ def select_render_frames(
     *,
     total_frames: int,
 ) -> FrameSelection:
+    """Validate and canonically order keypoint and transition frames for rendering.
+
+    Args:
+        dataset: Dataset identifier; must be in ``SUPPORTED_DATASETS``.
+        keypoint_map: Non-empty mapping from safe keypoint label to frame index.
+        transition_events: Sequence of transition dicts carrying label/kind and frame index.
+        total_frames: Total frame count bounding valid indices ``[0, total_frames)``.
+
+    Returns:
+        Frozen ``FrameSelection`` with deterministically sorted frame pairs.
+
+    Raises:
+        Preset10ContractError: On unsupported dataset, invalid/out-of-range frame index,
+            or unsafe label.
+    """
     _require(dataset in SUPPORTED_DATASETS, "INVALID_DATASET")
     _numeric(total_frames)
     _require(isinstance(total_frames, int) and bool(keypoint_map), "FRAME_OUT_OF_RANGE")
@@ -184,6 +225,18 @@ def select_render_frames(
 
 
 def resolve_safe_output_path(output_root: Path, rel_path: str) -> Path:
+    """Resolve ``rel_path`` strictly beneath ``output_root``, blocking traversal or symlinks.
+
+    Args:
+        output_root: Root directory under which all render outputs must reside.
+        rel_path: Relative output path without anchors, drive prefixes, NULs, or ``..``.
+
+    Returns:
+        Resolved absolute ``Path`` strictly inside ``output_root.resolve()``.
+
+    Raises:
+        Preset10ContractError: If ``rel_path`` is unsafe or resolves outside ``output_root``.
+    """
     path = PureWindowsPath(rel_path)
     _require(
         bool(path.parts)
@@ -200,6 +253,14 @@ def resolve_safe_output_path(output_root: Path, rel_path: str) -> Path:
 
 
 def validate_config_payload(data: Any) -> None:
+    """Verify ``data`` is acyclic and does not exceed ``MAX_CONFIG_DEPTH``.
+
+    Args:
+        data: Arbitrary JSON-like configuration payload to inspect iteratively.
+
+    Raises:
+        Preset10ContractError: If a reference cycle or excessive nesting is detected.
+    """
     stack: list[tuple[Any, frozenset[int]]] = [(data, frozenset())]
     while stack:
         obj, parents = stack.pop()
@@ -219,6 +280,20 @@ def build_output_manifest(
     *,
     extra_config: dict[str, Any] | None = None,
 ) -> RenderArtifactManifest:
+    """Build a deterministic SHA-256 artifact manifest and verify all output paths.
+
+    Args:
+        spec: Validated ``Preset10Spec`` for the render.
+        selection: Validated ``FrameSelection`` for keypoints and transitions.
+        output_root: Root directory checked for safe relative artifact resolution.
+        extra_config: Optional acyclic configuration metadata included in the hash.
+
+    Returns:
+        Frozen ``RenderArtifactManifest`` with SHA-256 digest and canonical JSON.
+
+    Raises:
+        Preset10ContractError: If the spec, config payload, or any output path is invalid.
+    """
     _validate_spec(spec)
     validate_config_payload(extra_config)
 
@@ -258,6 +333,23 @@ def wire_regenerator(
     runner: Callable[[tuple[str, ...]], int] | None = None,
     extra_config: dict[str, Any] | None = None,
 ) -> RegeneratorPlan:
+    """Build a deterministic Blender command plan and optionally execute an injected runner.
+
+    Args:
+        spec: Validated ``Preset10Spec`` for Preset 10.
+        selection: Validated ``FrameSelection`` for the dataset.
+        output_root: Destination directory passed to the regenerator command.
+        dry_run: When ``True``, return the plan without invoking ``runner``.
+        runner: Callable executing the command tuple and returning an exit code.
+        extra_config: Optional acyclic configuration metadata hashed into the manifest.
+
+    Returns:
+        Frozen ``RegeneratorPlan`` containing the command tuple and artifact manifest.
+
+    Raises:
+        Preset10ContractError: If ``dry_run`` is not a ``bool``, inputs are invalid,
+            or ``runner`` is missing / returns a non-zero exit code when ``dry_run=False``.
+    """
     manifest = build_output_manifest(
         spec, selection, output_root, extra_config=extra_config
     )

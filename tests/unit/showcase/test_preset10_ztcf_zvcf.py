@@ -95,6 +95,16 @@ def test_validation() -> None:
         p.build_preset10_spec(fps=np.bool_(True))  # type: ignore[arg-type]
     with pytest.raises(Error, match="INVALID_DIMENSIONS"):
         p.build_preset10_spec(width=1920, height=1080)
+    with pytest.raises(Error, match="INVALID_FORCE_SCALE"):
+        p.build_preset10_spec(force_scale_n_per_m=float("nan"))
+    with pytest.raises(Error, match="INVALID_FORCE_SCALE"):
+        p.build_preset10_spec(force_scale_n_per_m=float("inf"))
+    with pytest.raises(Error, match="INVALID_FORCE_SCALE"):
+        p.build_preset10_spec(force_scale_n_per_m=-10.0)
+    with pytest.raises(Error, match="INVALID_FORCE_SCALE"):
+        p.build_preset10_spec(force_scale_n_per_m="250")  # type: ignore[arg-type]
+    with pytest.raises(Error, match="FRAME_OUT_OF_RANGE"):
+        p.select_render_frames("tour_average", {"address": 120}, (), total_frames=120)
     cyclic: dict[str, object] = {}
     cyclic["self"] = cyclic
     with pytest.raises(Error, match="CYCLIC_OR_DEEP_CONFIG"):
