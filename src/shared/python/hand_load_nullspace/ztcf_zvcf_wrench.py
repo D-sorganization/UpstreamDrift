@@ -227,9 +227,11 @@ def _encode(value: Any) -> Any:
 def _require_wrench(w: object) -> None:
     if not isinstance(w, Wrench6D):
         raise WrenchContractError("INVALID_WRENCH")
+    w.__post_init__()
 
 
 def _terms(origin: _Origin, *terms: Wrench6D) -> tuple[Wrench6D, ...]:
+    _Origin.__post_init__(origin)
     for w in terms:
         _require_wrench(w)
     if (
@@ -364,6 +366,7 @@ def verify_wrench_manifest(
         )
     unit = _vec(m.release_axis_unit)
     h = m.two_hand
+    h.__post_init__()
     total = _vec(np.add(h.moment_from_forces_nm, h.moment_from_couples_nm))
     scale = max(1.0, math.hypot(*total), math.hypot(*h.total_moment_nm))
     if (
