@@ -37,6 +37,21 @@ def test_equipment(name: str) -> None:
     )
 
 
+def test_ball_of_foot_markers_preserve_anatomical_inference() -> None:
+    """Non-cranial head filter must not drop foot markers like BallOfFoot."""
+    markers = np.array(
+        [
+            [0.0, 1.8, 0.0],
+            [0.2, 0.0, 0.0],
+            [-0.2, 0.0, 0.0],
+        ],
+        dtype=np.float64,
+    )
+    assert cf.infer_anatomical_axes(
+        markers, ["Head", "LeftBallOfFoot", "RightBallOfFoot"]
+    ) == ("+Y", "+X")
+
+
 @pytest.mark.parametrize(
     "frames", [True, np.bool_(True), 0, -5, 2.7, np.nan, np.inf, 10**400, "1"]
 )

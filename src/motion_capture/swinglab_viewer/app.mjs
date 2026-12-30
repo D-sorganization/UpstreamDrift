@@ -167,18 +167,23 @@ function frameCamera(tracks) {
 /* frame-start */
 const frameTable = /* frame-table */;
 const axes = ['+X','-X','+Y','-Y','+Z','-Z'];
+const nonCranialRe = /driver|iron|wood|wedge|putter|club|shaft|hosel|grip|ball|femoral|humeral|humerus|metatarsal|radial|fibula/i;
+const cleanMarkerToken = (item) => String(item).split(':').pop().trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
 function resolveFrame(tracks, meta, override) {
-  const center = (pattern) => {
+  const center = (match) => {
     const sum = [0,0,0];
     let count = 0;
-    for (const t of tracks) if (pattern.test(t.item)) {
-      const end = Math.min(30, Math.max(1, Math.floor(t.frames / 10)));
-      for (let i=0; i<end; i++) if (t.valid[i]) {
-        for (let j=0; j<3; j++) sum[j] += t.positions[3*i+j];
-        count++;
+    for (const t of tracks) {
+      const tok = cleanMarkerToken(t.item);
+      if (tok && match(tok)) {
+        const end = Math.min(30, Math.max(1, Math.floor(t.frames / 10)));
+        for (let i=0; i<end; i++) if (t.valid[i]) {
+          for (let j=0; j<3; j++) sum[j] += t.positions[3*i+j];
+          count++;
+        }
       }
     }
-    return sum.map(x => x/count);
+    return count ? sum.map(x => x/count) : [Number.NaN, Number.NaN, Number.NaN];
   };
   function direction(a,b,exclude) {
     const left = center(a), right = center(b);
@@ -191,14 +196,33 @@ function resolveFrame(tracks, meta, override) {
     });
     return axis;
   }
+  const isHead = (tok) => (/^(head(top|front|side|l|r)?|[lr][fb]hd|skull|vertex)$/.test(tok) || tok.includes('head')) && !nonCranialRe.test(tok);
+  const isLeftAnkle = (tok) => /^(lank|lhee|ltoe|lfoot|lmt1|lmt5)/.test(tok) || (tok.includes('left') && /(ankle|heel|foot|toe)/.test(tok));
+  const isRightAnkle = (tok) => /^(rank|rhee|rtoe|rfoot|rmt1|rmt5)/.test(tok) || (tok.includes('right') && /(ankle|heel|foot|toe)/.test(tok));
+  const isLeftLead = (tok) => /^(lsho|leftsho|lacr|luprarm)/.test(tok) || isLeftAnkle(tok);
+  const isRightTrail = (tok) => /^(rsho|rightsho|racr|ruprarm)/.test(tok) || isRightAnkle(tok);
   const screen = key => axes.find(a => a === String(meta[key]).trim().toUpperCase()) || '';
   const declared = screen('Y_SCREEN');
-  const inferred = direction(/^(Head(Top)?|LFHD|RFHD)$/i,/^[LR](Foot|Ank.*)$/i);
+  const inferred = direction(isHead, (tok) => isLeftAnkle(tok) || isRightAnkle(tok));
   const up = override?.up || frameTable[declared+":"+inferred];
-  const target = [override?.target, direction(/^L(Sho.*|Foot|Ank.*)$/i,/^R(Sho.*|Foot|Ank.*)$/i,up[1]), screen('X_SCREEN'), ...axes]
+  const target = [override?.target, direction(isLeftLead, isRightTrail, up[1]), screen('X_SCREEN'), ...axes]
     .find(a => a && a[1] !== up[1]);
   const state = frameTable[declared+":"+up+target];
   return {...state,up,target,warnings:declared || inferred ? state.warnings : []};
+}
+function applyFrameRotation(tracks, matrix) {
+  const [[r00, r01, r02], [r10, r11, r12], [r20, r21, r22]] = matrix;
+  for (const track of tracks) {
+    const source = track.sourcePositions ?? Float32Array.from(track.positions);
+    track.sourcePositions = source;
+    for (let i = 0; i < source.length; i += 3) {
+      const x = source[i], y = source[i + 1], z = source[i + 2];
+      track.positions[i] = r00 * x + r01 * y + r02 * z;
+      track.positions[i + 1] = r10 * x + r11 * y + r12 * z;
+      track.positions[i + 2] = r20 * x + r21 * y + r22 * z;
+    }
+  }
+  return tracks;
 }
 /* frame-end */
 
@@ -207,9 +231,7 @@ function load(parsed, source, override) {
   const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => buildTrack(parsed, item));
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
   const state = resolveFrame(tracks,parsed.meta,override);
-  const rotation = new THREE.Matrix3().set(...state.matrix.flat());
-  for (const track of tracks) for (let i=0; i<track.positions.length; i+=3)
-    point.fromArray(track.positions,i).applyMatrix3(rotation).toArray(track.positions,i);
+  applyFrameRotation(tracks, state.matrix);
   for (const key of ['up','target']) {
     const choices = axes.filter(a => key==='up' || a[1]!==state.up[1]);
     $(key).replaceChildren(...choices.map(a => new Option(a,a)));

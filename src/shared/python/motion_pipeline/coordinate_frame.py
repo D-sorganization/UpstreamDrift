@@ -373,9 +373,11 @@ def infer_anatomical_axes(
     r_sho_i: list[int] = []
     for i, raw in enumerate(marker_names):
         tok = _NON_ALNUM_RE.sub("", str(raw).rsplit(":", 1)[-1].strip().lower())
-        if not tok or any(word in tok for word in _NON_CRANIAL):
+        if not tok:
             continue
-        if tok in _HEAD_EXACT or "head" in tok:
+        if (tok in _HEAD_EXACT or "head" in tok) and not any(
+            word in tok for word in _NON_CRANIAL
+        ):
             head_i.append(i)
         if tok.startswith(_L_ANKLE) or (
             "left" in tok and any(k in tok for k in _ANKLE_WORDS)
