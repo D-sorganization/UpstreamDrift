@@ -38,10 +38,10 @@ def plant(spec: bytes) -> Any:
     p = FlexControl(spec, limit_nm=70)
     q = dict.fromkeys(p.coordinate_order, 0.0)
     # Load one forefoot by 3 mm. The other foot is airborne.
-    q["TranslationInputZ"] = (
-        max(z for _, z in p.contact_sphere_points(q).values()) - 0.003
-    )
-    p.data.qpos[:] = p._vector(q)
+    depth = p.contact_sphere_points(q)["forefoot_r"][1]
+    axis = "TranslationInputZ"
+    lift = depth - p.contact_sphere_points(q | {axis: 1.0})["forefoot_r"][1]
+    p.data.joint(axis).qpos[0] = (depth - 0.003) / lift
     return p
 
 
@@ -59,6 +59,7 @@ def test_explained_reference_is_exact_noop_with_sliding_support(plant: Any) -> N
     loaded = [s for s in samples.values() if np.any(s.normal_force_n)]
     assert len(loaded) == 1
     foot = loaded[0]
+    assert foot.penetration_m == pytest.approx(0.003)
     assert (
         0
         < np.linalg.norm(foot.friction_force_n)
@@ -156,5 +157,31 @@ def test_reject_invalid_inputs_or_external_assist(plant: Any, spec: bytes) -> No
     with pytest.raises(ValueError):
         plant.drive(np.nan)
     plant.data.qfrc_applied[0] = 1
+    with pytest.raises(ValueError):
+        plant.drive(0)
+
+
+@pytest.mark.parametrize("feedback", [False, True])
+def test_drive_replaces_stale_spatial_assist_with_physical_support(
+    plant: Any, feedback: bool
+) -> None:
+    p = plant
+    q, zero = state(p)
+    p.prepare(q, zero, zero)
+    p.data.xfrc_applied[:] = 5.0
+    p.drive(0, feedback=feedback)
+    loads = p.data.xfrc_applied.copy()
+    p.generalized_forces(q, zero)
+    assert np.count_nonzero(p.data.xfrc_applied[:, 2]) == 1
+    np.testing.assert_array_equal(loads, p.data.xfrc_applied)
+    p.data.joint("TranslationInputZ").qpos[0] += 0.1
+    p.drive(0, feedback=feedback)
+    assert not p.data.xfrc_applied.any()
+
+
+def test_drive_refuses_disabled_force_limits(plant: Any) -> None:
+    q, zero = state(plant)
+    plant.prepare(q, zero, zero)
+    plant.model.actuator_forcelimited[0] = False
     with pytest.raises(ValueError):
         plant.drive(0)
