@@ -129,3 +129,18 @@ def test_interpolate_nonuniform_density_at_both_ends() -> None:
 def test_invalid_station_query_is_a_contract_error(s: object) -> None:
     with pytest.raises(ValueError, match="Station"):
         synthetic_build("iron7").shaft.at(cast(float, s))
+
+
+@pytest.mark.parametrize("kind", ["driver", "iron7"])
+def test_build_supplies_the_assembly_contract(kind: str) -> None:
+    from src.shared.python.club_data.assemble import assemble, verify_assembled_club
+
+    build = synthetic_build(kind)
+    result = assemble(build)
+    assert verify_assembled_club(build, result) == result
+    length = build.shaft.stations[-1].s_m
+    assert result.trimmed_length_m == length
+    assert result.shaft_mass_kg == pytest.approx(length * build.shaft.at(0).density_kg_m)
+    assert result.moi_head_butt_kg_m2 == pytest.approx(
+        build.head.inertia_kg_m2[0][0] + build.head.mass_kg * length**2
+    )
