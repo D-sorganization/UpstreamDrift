@@ -1,6 +1,7 @@
 /** SwingLab viewer page. File text reaches the page only through textContent. */
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
+import { captureMetrics } from './metrics.mjs';
 import { fillTrack } from './gap_fill.mjs';
 import { CAMERA_PRESETS, addressView, cameraPreset } from './camera_presets.mjs';
 import { TRACE_PRESETS, createSelection, groupItems, jointLabel, presetItems } from './trace_drawer.mjs';
@@ -176,6 +177,29 @@ $('confirmAxes').onclick = () => {
   show(swing.frame);
 };
 $('inspector').ontoggle = () => { if (swing) show(swing.frame); };
+const metricNames = {
+  tilt: 'Pelvic Tilt', obliquity: 'Pelvic Obliquity', xFactor: 'X-Factor',
+  leftArm: 'Left Arm', rightArm: 'Right Arm', bend: 'Shaft Bend', sequence: 'Peak Sequence',
+};
+function metricText(key, { tag, value, reason }) {
+  if (tag === 'UNOBSERVABLE') return reason;
+  if (key === 'sequence') return value.map(p => p.item + ' ' + p.timeMs.toFixed(1) + ' ms').join(' · ');
+  if (key === 'bend') return value.toFixed(1) + ' mm';
+  return [value].flat().map(angle => angle.toFixed(1) + '°').join(' / ');
+}
+
+const metricCells = Object.entries(metricNames).map(([key, name]) => {
+  const cell = document.createElement('div'), label = document.createElement('strong');
+  const tag = document.createElement('small'), result = document.createElement('span');
+  label.textContent = name;
+  cell.append(label, tag, result);
+  $('measurements').append(cell);
+  return values => {
+    const metric = values[key];
+    tag.textContent = tag.dataset.tag = metric.tag;
+    result.textContent = metricText(key, metric);
+  };
+});
 
 function showDelivery() {
   if (!$('delivery').open) return;
@@ -223,6 +247,8 @@ function show(frame) {
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
   if ($('inspector').open || frame === 0) showInspector(frame);
+  const values = swing.metrics(frame);
+  for (const update of metricCells) update(values);
   showDelivery();
   swing.skeleton.show(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
@@ -256,10 +282,13 @@ function resize() {
 
 /** On a narrow window an open panel takes its own space, so the swing stays in view below it. */
 function fitStage() {
-  const open = ['delivery', 'inspector'].map($).find((panel) => panel.open);
+  const panelIds = ['delivery', 'inspector', 'metrics'];
+  const open = panelIds.some((id) => $(id).open);
   const apart = window.innerWidth <= 720 && open && !document.body.classList.contains('compact');
   const below = $('tools').offsetHeight ? $('tools') : $('bar');
-  const top = apart && open.getBoundingClientRect().bottom, end = window.innerHeight - below.getBoundingClientRect().top;
+  // A hidden panel measures zero, so this is the foot of the panels on screen.
+  const top = Math.max(...panelIds.map((id) => $(id).getBoundingClientRect().bottom));
+  const end = window.innerHeight - below.getBoundingClientRect().top;
   $('stage').style.inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
 }
 
@@ -289,7 +318,7 @@ function load(parsed, source) {
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
-  swing = { parsed, tracks, traces, skeleton: createSkeleton(tracks, parsed), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
+  swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, parsed), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
   $('upAxis').value = '+Z'; $('targetAxis').value = '+X';
   clearAxes(); captureSummary(parsed, tracks);
   $('target').value = $('loftInput').value = '';
@@ -435,7 +464,14 @@ document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0])
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'inspector', 'side', 'tools', 'bar']) panels.observe($(id));
+for (const id of ['delivery', 'inspector', 'metrics', 'side', 'tools', 'bar']) panels.observe($(id));
+// A narrow window has room for one open panel beside the swing.
+for (const id of ['delivery', 'inspector', 'metrics']) {
+  $(id).addEventListener('toggle', () => {
+    if (!$(id).open || window.innerWidth > 720) return;
+    for (const other of ['delivery', 'inspector', 'metrics']) if (other !== id) $(other).open = false;
+  });
+}
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
