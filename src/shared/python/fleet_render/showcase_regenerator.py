@@ -116,15 +116,21 @@ def _unique(values: Iterable[str]) -> tuple[str, ...]:
 
 
 def validate_preset_set(
-    presets: Iterable[PresetEntry], *, canonical_ids: Iterable[str]
+    presets: Iterable[PresetEntry],
+    *,
+    canonical_ids: Iterable[str],
+    comparison_ids: Iterable[str] = (),
 ) -> tuple[PresetEntry, ...]:
-    """Require each canonical preset exactly once and preserve run/view order."""
+    """Require each canonical and declared comparison preset exactly once."""
     ids = _unique(canonical_ids)
+    extra = tuple(comparison_ids)
+    expected = set(_unique((*ids, *extra)))
     entries = tuple(presets)
-    if len(ids) != CANONICAL_PRESET_COUNT or set(
-        _unique(p.preset_id for p in entries)
-    ) != set(ids):
-        raise PresetSetError("Expected the nine canonical presets")
+    if (
+        len(ids) != CANONICAL_PRESET_COUNT
+        or set(_unique(p.preset_id for p in entries)) != expected
+    ):
+        raise PresetSetError("Expected the nine canonical presets and comparisons")
     for p in entries:
         _relative(p.preset_relpath)
         _unique(p.runs)
@@ -205,6 +211,7 @@ def regenerate_showcase_package(
     presets: Iterable[PresetEntry],
     *,
     canonical_ids: Iterable[str],
+    comparison_ids: Iterable[str] = (),
     output_dir: Path,
     root_dir: Path,
     commit_sha: str,
@@ -216,7 +223,9 @@ def regenerate_showcase_package(
     Replacing an existing directory needs two renames. Readers may see a brief
     absence during refresh. Restore the previous package on a failed rename.
     """
-    entries = validate_preset_set(presets, canonical_ids=canonical_ids)
+    entries = validate_preset_set(
+        presets, canonical_ids=canonical_ids, comparison_ids=comparison_ids
+    )
     ids = tuple(p.preset_id for p in entries)
     out = _inside(root_dir.resolve(), output_dir)
     name = _relative(manifest_filename)
