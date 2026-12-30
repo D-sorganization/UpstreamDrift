@@ -63,3 +63,27 @@ export function table(caption, head, rows) {
 
 export const row = ([first, ...rest]) =>
   el('tr', null, el('th', { scope: 'row' }, first), rest.map((cell) => el('td', null, cell)));
+
+/** Buttons of which exactly one is pressed. */
+export function choice(label, options, selected, pick) {
+  const group = el('div', { class: 'sp-choice', role: 'group', 'aria-label': label });
+  for (const [value, text] of options) {
+    group.append(
+      el(
+        'button',
+        {
+          type: 'button',
+          'aria-pressed': String(value === selected),
+          onclick: (event) => {
+            for (const other of group.children) {
+              other.setAttribute('aria-pressed', String(other === event.currentTarget));
+            }
+            pick(value);
+          },
+        },
+        text,
+      ),
+    );
+  }
+  return group;
+}

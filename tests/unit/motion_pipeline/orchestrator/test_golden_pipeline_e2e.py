@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from src.shared.python.motion_pipeline.contracts import (
@@ -260,3 +261,53 @@ def test_undetected_keypoints_are_left_out_and_nothing_seen_is_refused() -> None
     assert list(keypoints_to_marker_trajectory(seen).frames[0].markers) == ["hip"]
     with pytest.raises(InvalidInputError, match="empty marker frames"):
         _pipeline().run(sequence(0.0))
+
+
+@pytest.mark.parametrize(
+    "detector", ["alphapose", "hrnet", "mediapipe", "openpose_keypoints"]
+)
+def test_detector_indices(detector: str) -> None:
+    source = load_any(GOLDEN_DIR / f"{detector}.json")
+    assert isinstance(source, KeypointSequence)
+    wrist_index = {"mediapipe": 15, "openpose_keypoints": 7}.get(detector, 9)
+    first = source.frames[0]
+    first.keypoints[0].confidence = 0.0
+    wrist = first.keypoints[wrist_index]
+    labels = keypoints_to_marker_trajectory(source).frames[0].markers
+    assert "nose" not in labels and wrist.name is None
+    assert labels["left_wrist"].x == wrist.x
+    rig = build_default_skeleton(source)
+    assert rig.joints["left_wrist"].parent == "left_elbow"
+    assert rig.metadata["body_model_schema"] == first.schema_name.lower()
+    assert rig.metadata["source_id"] == source.id
+
+    # Full sequences retain indices on explicit rigs, as do shortened captures.
+    root = first.schema_name.lower() + "_0"
+    joint = JointDef(name=root, parent=None, axes=["Z"])
+    custom = SkeletonRig(id="indexed", root_joint=root, joints={root: joint})
+    first.keypoints[0].confidence = 1
+    scaled = _pipeline()._run_scaling(source, custom)
+    assert scaled.success and root in scaled.data[0].frames[0].markers
+    source.frames[1].keypoints.pop(0)
+    converted = keypoints_to_marker_trajectory(source)
+    assert all("left_wrist" not in f.markers for f in converted.frames)
+    assert all(root in f.markers for f in converted.frames)
+    assert build_default_skeleton(source).root_joint == "root"
+
+
+@pytest.mark.parametrize("value", [True, np.bool_(False), np.inf, -np.inf, np.nan])
+def test_invalid_confidence(value: float) -> None:
+    source = load_any(GOLDEN_DIR / "hrnet.json")
+    assert isinstance(source, KeypointSequence)
+    source.frames[0].keypoints[0].confidence = value
+    with pytest.raises(ValueError, match="confidence"):
+        keypoints_to_marker_trajectory(source)
+    with pytest.raises(ValueError, match="confidence"):
+        Keypoint(x=0, y=0, confidence=value)
+
+
+@pytest.mark.parametrize("value", [True, np.bool_(False)])
+def test_boolean_coordinates(value: bool) -> None:
+    for model in (Keypoint, Marker):
+        with pytest.raises(ValueError, match="coordinate"):
+            model(name="wrist", x=value, y=0, z=0)
