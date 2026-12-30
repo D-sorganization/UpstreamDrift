@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseRW3 } from '../../../src/motion_capture/rw3_viewer/core.mjs';
-import * as metrics from '../../../src/motion_capture/swinglab_viewer/traces.mjs';
+import * as metrics from '../../../src/motion_capture/swinglab_viewer/axial.mjs';
 
 const events = { address: 1, top: 2, impact: 6, lead: 'L' };
 const near = (value, want) => assert.ok(Math.abs(value - want) < 1e-7, `${value} vs ${want}`);
