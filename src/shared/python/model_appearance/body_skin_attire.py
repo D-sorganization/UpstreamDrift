@@ -7,8 +7,9 @@ document's when the attire leaves it ``null`` or the spec asks for no attire
 (``subject.body_attire: "none"``), and always the document's when the
 document sets that garment's colour itself. An attire may also carry the
 sizes and colours of a collar and sleeve cuffs (``trim``) and of a belt with a
-buckle (``belt``), both built by ``body_skin_trim``, and of a buttoned placket
-(``placket``, ``body_skin_placket``); no attire has none.
+buckle (``belt``), both built by ``body_skin_trim``, of a buttoned placket
+(``placket``, ``body_skin_placket``) and of a chest crest (``crest``,
+``body_skin_crest``); no attire has none.
 Appearance only: no mass, no inertia, no contact. Headless.
 """
 
@@ -21,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
+from src.shared.python.model_appearance.body_skin_crest import CrestSettings
 from src.shared.python.model_appearance.body_skin_fit import ASSET_DIR
 from src.shared.python.model_appearance.body_skin_placket import PlacketSettings
 from src.shared.python.model_appearance.body_skin_trim import BeltSettings, TrimSettings
@@ -28,7 +30,7 @@ from src.shared.python.model_appearance.body_skin_trim import BeltSettings, Trim
 NO_ATTIRE = "none"  # ``subject.body_attire`` keeping the document's colours
 LAYERS = ("shirt", "trousers")  # the garment layers an attire colours
 RGBA = tuple[float, float, float, float]
-Made = TypeVar("Made", TrimSettings, BeltSettings, PlacketSettings)
+Made = TypeVar("Made", TrimSettings, BeltSettings, PlacketSettings, CrestSettings)
 
 
 def _rgba(value: Any, label: str) -> RGBA | None:
@@ -47,13 +49,20 @@ def _rgba(value: Any, label: str) -> RGBA | None:
 
 @dataclass(frozen=True)
 class Attire:
-    """Plain colour per garment layer (``None``: the document's), trim, belt, placket."""
+    """Plain colour per garment layer (``None``: the document's) and the pieces."""
 
     shirt_rgba: RGBA | None
     trousers_rgba: RGBA | None
     trim: TrimSettings | None = None
     belt: BeltSettings | None = None
     placket: PlacketSettings | None = None
+    crest: CrestSettings | None = None
+
+    def __post_init__(self) -> None:
+        """Raises ``ValueError`` for a crest that would lie over the placket."""
+        if self.crest is not None and self.placket is not None:
+            if self.crest.inner_edge_m <= 0.5 * self.placket.width_m:
+                raise ValueError("the crest needs left_m clear of the placket")
 
     def rgba(self, layer: str) -> RGBA | None:
         """The attire's colour of ``layer`` (one of ``LAYERS``)."""
@@ -90,6 +99,10 @@ class AttireSettings:
         """Placket worn with ``subject.body_attire`` ``name`` (``None``: default)."""
         return None if name == NO_ATTIRE else self.attire(name or self.default).placket
 
+    def worn_crest(self, name: str | None) -> CrestSettings | None:
+        """Crest worn with ``subject.body_attire`` ``name`` (``None``: the default)."""
+        return None if name == NO_ATTIRE else self.attire(name or self.default).crest
+
 
 def _made(kind: type[Made], raw: Mapping[str, Any] | None, label: str) -> Made | None:
     """``kind`` settings from JSON; ``ValueError`` or ``TypeError`` when invalid."""
@@ -113,6 +126,7 @@ def load_attire_settings(path: Path | None = None) -> AttireSettings:
                 _made(TrimSettings, entry["trim"], f"{name}.trim"),
                 _made(BeltSettings, entry["belt"], f"{name}.belt"),
                 _made(PlacketSettings, entry["placket"], f"{name}.placket"),
+                _made(CrestSettings, entry["crest"], f"{name}.crest"),
             )
             for name, entry in raw["attires"].items()
         }
