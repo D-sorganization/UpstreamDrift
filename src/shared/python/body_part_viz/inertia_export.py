@@ -99,7 +99,7 @@ def _placed(solid: Mapping[str, Any]) -> RigidInertia:
         for key in ("com_m", "inertia_com_kg_m2", "placement")
     }
     own = RigidInertia(
-        float(solid["mass_kg"]), values["com_m"], values["inertia_com_kg_m2"]
+        float(solid["mass_kg"]), values["com_m"].tolist(), values["inertia_com_kg_m2"]
     )
     return own.expressed_in(values["placement"])
 
