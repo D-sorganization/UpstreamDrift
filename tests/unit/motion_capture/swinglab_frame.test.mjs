@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync } from 'node:fs';
 import { buildSwingLabHtml } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
-import { describeFrame } from '../../../src/motion_capture/swinglab_viewer/traces.mjs';
+import { FRAME_STATUS, buildTrack, describeFrame } from '../../../src/motion_capture/swinglab_viewer/traces.mjs';
+import { fillTrack } from '../../../src/motion_capture/swinglab_viewer/gap_fill.mjs';
+import { parseRW3 } from '../../../src/motion_capture/rw3_viewer/core.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -42,4 +44,15 @@ test('render rotation preserves the original sample', () => {
   assert.ok(Math.abs(out.positions[1]-1.8)<1e-6);
   assert.notEqual(out.positions,src.positions);
   assert.match(describeFrame(out,0,120),/0\.200, -0\.300, 1\.800 m/);
+});
+
+test('an interpolated sample is rotated for the scene but read out in source axes', () => {
+  const rows = Array.from({length:20},(_,f)=>f===10 ? '\t\t' : `${f/100}\t-0.3\t1.8`);
+  const parsed = parseRW3(['[Units]','m','[Data]','Head|X\tHead|Y\tHead|Z',...rows].join('\n'));
+  const filled = fillTrack(buildTrack(parsed,'Head'),240);
+  const [out] = rotate([filled],resolve([filled],{}).matrix);
+  assert.equal(out.status[10],FRAME_STATUS.INTERPOLATED);
+  assert.equal(out.valid[10],0);
+  assert.ok(Math.abs(out.positions[31]-1.8)<1e-6);
+  assert.match(describeFrame(out,10,240),/interpolated, not measured · 0\.100, -0\.300, 1\.800 m · frames 10–10 \(1\) · confidence/);
 });
