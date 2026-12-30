@@ -40,16 +40,17 @@ function projectedTurn(pelvis, thorax) {
   return estimated(Math.atan2(x * v - y * u, x * u + y * v) * metricDegrees);
 }
 
-// Intrinsic YXY with negative middle angle, as in isb_thoracohumeral.
+// Intrinsic YXY with negative middle angle, as in isb_thoracohumeral. A left arm (side -1) is
+// mirrored across the sagittal plane first; negating its angles instead leaves them 180 degrees off.
 function armAngles(thorax, arm, side) {
   if (!thorax || !arm) return unavailable('Needs thorax and arm');
   const m = (i, j) => scalar(thorax[i], arm[j]);
   const sine = Math.hypot(m(0, 1), m(2, 1));
   if (sine < 1e-7) return unavailable('Indeterminate arm plane');
   return estimated([
-    side * Math.atan2(-m(0, 1), -m(2, 1)) * metricDegrees,
+    Math.atan2(-m(0, 1), -side * m(2, 1)) * metricDegrees,
     Math.atan2(sine, m(1, 1)) * metricDegrees,
-    side * Math.atan2(-m(1, 0), m(1, 2)) * metricDegrees,
+    Math.atan2(-m(1, 0), side * m(1, 2)) * metricDegrees,
   ]);
 }
 
@@ -77,8 +78,8 @@ function peakSequence({ rows, itemMap, sampleRate, declaredSamples }) {
         const trace = axes.reduce((sum, a, i) => sum + scalar(a, previous[i]), 0);
         const step = Math.acos(Math.max(-1, Math.min(1, (trace - 1) / 2)));
         if (Math.PI - step < 1e-7) return unavailable('Ambiguous half turn');
-        if (step > best + 1e-7) { best = step; index = f; }
-        else if (Math.abs(step - best) <= 1e-7) index = null;
+        if (step > best) { index = step - best > 1e-7 ? f : null; best = step; }
+        else if (best - step <= 1e-7) index = null;
       }
       previous = axes;
     }

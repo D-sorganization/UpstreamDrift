@@ -168,7 +168,9 @@ pelvis to thorax about world +Z, without address subtraction.
 Arm angles follow the ISB thoracohumeral YXY profile in
 `biomechanics/joint_conventions.py`. Decompose the arm in the thorax
 frame on the negative middle branch. Report plane, positive elevation
-and internal rotation in degrees. Reverse plane and rotation on the left.
+and internal rotation in degrees. Mirror a left arm across the sagittal
+plane before decomposing it, so both sides read 0° plane in abduction and
+90° in forward flexion. Negating the left angles instead is 180° wrong.
 Suppress the triple when the plane is indeterminate. Singular tilt and
 vertical lateral axes also suppress the affected readout.
 
