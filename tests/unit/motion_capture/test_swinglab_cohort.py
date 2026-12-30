@@ -45,3 +45,20 @@ def test_cohort_rejects_index_without_two_usable_metrics(tmp_path: Path) -> None
     index.write_text("file,player,group,club\ngap.c3d,A,Pro,Iron\n")
     with pytest.raises(ValueError, match="two metrics"):
         build_cohort(index)
+
+
+@pytest.mark.parametrize("capture", ["duplicate.c3d", "reserved.rw3"])
+def test_cohort_rejects_ambiguous_speed_metrics(tmp_path: Path, capture: str) -> None:
+    from src.motion_capture.swinglab_cohort import build_cohort
+
+    points = np.array([[[0, 0, 0], [0, 0, 0]], [[1, 0, 0], [3, 0, 0]]])
+    (tmp_path / "duplicate.c3d").write_bytes(_make_c3d(points, ("Club", "Club ")))
+    (tmp_path / "reserved.rw3").write_text(
+        _make_rw3(points, ("Club", "Reported · Club")), encoding="utf8"
+    )
+    index = tmp_path / "index.csv"
+    index.write_text(
+        f"file,player,group,club,Club peak speed (m/s)\n{capture},A,Pro,Iron,7\n"
+    )
+    with pytest.raises(ValueError, match="Ambiguous marker"):
+        build_cohort(index)
