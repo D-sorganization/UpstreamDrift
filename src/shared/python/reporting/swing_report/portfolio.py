@@ -74,8 +74,9 @@ def _video(value: Any, where: str) -> Document:
     if not prefix or prefix.end() == len(media):
         raise ValueError(f"{where}/media must be an embedded MP4 or WebM video")
     payload = media[prefix.end() :]
-    if len(payload) % 4:
-        raise ValueError(f"{where}/media has invalid Base64 length")
+    # Some Python versions accept extra padding after a complete quartet.
+    if len(payload) % 4 or payload.endswith("==="):
+        raise ValueError(f"{where}/media has invalid Base64 length or padding")
     try:
         base64.b64decode(payload, validate=True)
     except (ValueError, binascii.Error) as exc:
