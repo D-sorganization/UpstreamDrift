@@ -174,6 +174,7 @@ class InverseDynamicsAudit:
 
     @property
     def passed(self) -> bool:
+        """Whether every gated residual group is within its tolerance."""
         return all(
             (
                 self.actuator_delta_linf <= self.actuator_atol_nm,
@@ -187,9 +188,11 @@ class InverseDynamicsAudit:
 
     @property
     def status(self) -> Literal["ok", "failed"]:
+        """``"ok"`` when the audit passed, otherwise ``"failed"``."""
         return "ok" if self.passed else "failed"
 
     def to_dict(self) -> dict[str, object]:
+        """Return every field as plain values, with arrays as lists."""
         result = {}
         for f in fields(self):
             value = getattr(self, f.name)

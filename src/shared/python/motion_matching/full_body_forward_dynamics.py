@@ -73,6 +73,7 @@ class ContactAuditResult:
     per_sphere_contact_ratio: dict[str, float]
 
     def as_dict(self) -> dict[str, Any]:
+        """Return the contact summary as a plain dictionary."""
         return {
             "max_normal_force_n": self.max_normal_force_n,
             "max_friction_force_n": self.max_friction_force_n,
