@@ -67,3 +67,31 @@ test('scrub, jump to gaps and hover in an offline page', { skip: playwright() ? 
     assert.deepEqual(problems, []);
   } finally { await browser.close(); }
 });
+
+test('edit Top on both native clocks, reset and clear the ghost on reload', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(4000);
+    await page.goto(pathToFileURL(html).href);
+    await page.locator('#events summary').click();
+    const rows = Array.from({ length: 101 }, (_, i) => i + '\t0\t1').join('\n');
+    const text = '[Units]\ncm\n[Sample Rate]\n100\n[Data]\nClub|X\tClub|Y\tClub|Z\n' + rows;
+    await page.locator('#ghostFile').setInputFiles({ name: '<img>.rw3', mimeType: 'text/plain', buffer: Buffer.from(text) });
+    await page.locator('#ghostPin').waitFor();
+    await page.locator('#primaryPin').fill('120');
+    await page.locator('#ghostPin').fill('40');
+    assert.equal(await page.locator('#frame').inputValue(), '120');
+    assert.equal(await page.locator('#time').textContent(), '0.5000 s');
+    assert.match(await page.locator('#ghostTime').textContent(), /40 · 0.4000 s/);
+    assert.match(await page.locator('#primaryLabel').textContent(), /Edited/);
+    assert.equal(await page.locator('img').count(), 0);
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+    await page.locator('#resetPins').click();
+    assert.equal(await page.locator('#primaryPin').inputValue(), '80');
+    assert.equal(await page.locator('#ghostPin').inputValue(), '33');
+    await page.locator('#demo').click();
+    assert.equal(await page.locator('#ghostPin').isVisible(), false);
+    assert.equal(await page.locator('#ghostTime').textContent(), '');
+  } finally { await browser.close(); }
+});
