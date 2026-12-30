@@ -216,39 +216,70 @@ def render_preset10_stills_html(
     )
 
 
+def _scanline_bytes(header: bytes, width: int, height: int) -> int:
+    """Return the exact inflated size, including filter bytes and packed row padding."""
+    code = "INVALID_PNG_IMAGE"
+    _check(len(header) == 13, code)
+    w, h, depth, color, compression, filtering, interlace = struct.unpack(
+        ">IIBBBBB", header
+    )
+    _check((w, h) == (width, height), "INVALID_4K_DIMENSIONS")
+    _check(compression == filtering == 0 and interlace in (0, 1), code)
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+    _check(color in channels and depth in (1, 2, 4, 8, 16), code)
+    _check((color in (0, 3) or depth >= 8) and (color != 3 or depth <= 8), code)
+    bits = depth * channels[color]
+    # Each Adam7 pass starts at (x, y) and strides independently in each axis.
+    passes = (
+        (
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        )
+        if interlace
+        else ((0, 0, 1, 1),)
+    )
+    return sum(
+        len(range(y, height, dy)) * (1 + (len(range(x, width, dx)) * bits + 7) // 8)
+        for x, y, dx, dy in passes
+    )
+
+
 def _check_png(stream: BinaryIO, width: int, height: int) -> None:
-    """Check the PNG container through IEND without buffering whole 4K chunks."""
+    """Check CRCs and a complete zlib stream with bounded memory through IEND."""
     code = "INVALID_PNG_IMAGE"
     _check(stream.read(8) == PNG_SIGNATURE, code)
-    first = True
-    has_pixels = False
+    _check(stream.read(8) == PNG_IHDR_HEADER, code)
+    header = stream.read(13)
+    budget = _scanline_bytes(header, width, height)
+    _check(stream.read(4) == struct.pack(">I", zlib.crc32(b"IHDR" + header)), code)
+    pixels = zlib.decompressobj()
     while True:
-        header = stream.read(8)
-        _check(len(header) == 8, code)
-        size, kind = struct.unpack(">I4s", header)
-        if first:
-            _check(header == PNG_IHDR_HEADER, code)
-        else:
-            _check(kind != b"IHDR", code)
+        chunk = stream.read(8)
+        _check(len(chunk) == 8, code)
+        remaining, kind = struct.unpack(">I4s", chunk)
+        _check(kind != b"IHDR" and (kind != b"IEND" or remaining == 0), code)
         crc = zlib.crc32(kind)
-        remaining = size
         while remaining:
             block = stream.read(min(remaining, 65536))
             _check(block, code)
-            if first:
-                _check(len(block) == 13, code)
-                _check(
-                    struct.unpack(">II", block[:8]) == (width, height),
-                    "INVALID_4K_DIMENSIONS",
-                )
             crc = zlib.crc32(block, crc)
             remaining -= len(block)
+            if kind == b"IDAT":
+                while block:
+                    try:
+                        budget -= len(pixels.decompress(block, 65536))
+                    except zlib.error:
+                        _fail(code)
+                    _check(budget >= 0 and not pixels.unused_data, code)
+                    block = pixels.unconsumed_tail
         _check(stream.read(4) == struct.pack(">I", crc), code)
-        first = False
-        if kind == b"IDAT" and size:
-            has_pixels = True
         if kind == b"IEND":
-            _check(has_pixels and size == 0 and not stream.read(1), code)
+            _check(pixels.eof and budget == 0 and not stream.read(1), code)
             return
 
 

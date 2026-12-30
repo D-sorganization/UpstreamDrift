@@ -23,20 +23,26 @@ def digest(data: bytes) -> str:
 
 
 def make_png(
-    width: int = 3840, height: int = 2160, *, data: bytes | None = None
+    width: int = 3840,
+    height: int = 2160,
+    *,
+    data: bytes | None = None,
+    interlace: int = 0,
 ) -> bytes:
     """Create a complete 1-bit grayscale PNG with unfiltered scanlines."""
-    ihdr_data = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, 0)
+    ihdr_data = struct.pack(">IIBBBBB", width, height, 1, 0, 0, 0, interlace)
 
     def chunk(tag: bytes, payload: bytes) -> bytes:
         crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
         return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
 
-    pixels = bytes(height * (1 + (width + 7) // 8))
+    if data is None:
+        data = zlib.compress(bytes(height * (1 + (width + 7) // 8)))
     return (
         a.PNG_SIGNATURE
         + chunk(b"IHDR", ihdr_data)
-        + chunk(b"IDAT", zlib.compress(pixels) if data is None else data)
+        + chunk(b"IDAT", data[:1])
+        + chunk(b"IDAT", data[1:])
         + chunk(b"IEND", b"")
     )
 
@@ -449,3 +455,13 @@ def test_rejects_incomplete_pixel_stream_even_with_valid_crc(
     (tmp_path / "a.png").write_bytes(png)
     with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_PNG_IMAGE"):
         load(tmp_path, [dict(entry, sha256=digest(png))])
+
+
+def test_accepts_split_interlaced_png(tmp_path: Path, entry: dict[str, Any]) -> None:
+    # At 3840 pixels each Adam7 pass has whole bytes. Each row adds a filter byte.
+    rows = 3 * 270 + 2 * 540 + 2 * 1080
+    data = zlib.compress(bytes(3840 * 2160 // 8 + rows), level=0)
+    png = make_png(data=data, interlace=1)
+    (tmp_path / "a.png").write_bytes(png)
+    section = load(tmp_path, [dict(entry, sha256=digest(png))])
+    assert section.keypoint_stills[0].sha256 == digest(png)
