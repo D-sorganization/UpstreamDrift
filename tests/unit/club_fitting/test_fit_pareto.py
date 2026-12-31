@@ -111,3 +111,25 @@ def test_invalid_comparisons() -> None:
             {**rows, "b": row(3).model_copy(update={"delivery_model": "adaptive"})},
             SPEED,
         )
+
+
+def test_refined_equality_prevents_screening_winner() -> None:
+    coarse = {"a": row(11), "b": row(10)}
+    fine = {"a": row(10), "b": row(10)}
+    result = pareto_front(coarse, SPEED, n12=fine)
+    assert result.frontier == ("a", "b")
+    assert result.ties == (Tie("a", "b", "identical_score"),)
+
+
+@pytest.mark.parametrize("bad", [True, "5", None, float("nan"), float("inf"), 10**400])
+def test_invalid_center_in_refinement(bad: Any) -> None:
+    bad_row = row(3)
+    bad_row.metrics["speed"] = bad
+    with pytest.raises(ValueError):
+        pareto_front({"a": row(3)}, SPEED, n12={"a": bad_row})
+
+
+@pytest.mark.parametrize("bad", [["a"], 7, "bad"])
+def test_malformed_sweep_rejected_at_boundary(bad: Any) -> None:
+    with pytest.raises(ValueError):
+        pareto_front({"a": row(1)}, SPEED, n12=bad)
