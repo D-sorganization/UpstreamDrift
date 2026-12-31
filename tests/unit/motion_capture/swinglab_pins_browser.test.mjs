@@ -222,6 +222,17 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     assert.equal(await page.locator('#coachList section').count(), 3);
     await page.locator('#coach').evaluate(el => { el.scrollTop = el.scrollHeight; });
     assert.ok(await page.locator('#coach summary').evaluate(el => el.getBoundingClientRect().top >= el.parentElement.getBoundingClientRect().top), 'keep the panel toggle accessible');
+    await page.selectOption('#coachNormal', 'shaft');
+    assert.ok(await page.locator('#coachEnd').isVisible(), 'a shaft plane needs a second point');
+    await page.click('#addCoach');
+    assert.equal(await page.locator('#coachList section').count(), 4);
+    await page.selectOption('#coachKind', 'extension');
+    await page.click('#addCoach');
+    const planned = page.waitForEvent('download');
+    await page.click('#saveCoach');
+    const drawn = JSON.parse(fs.readFileSync(await (await planned).path(), 'utf8')).entries.slice(-2);
+    assert.deepEqual(drawn.map(e => e.kind), ['plane', 'line']);
+    assert.ok(Math.abs(drawn[0].vector[1] * drawn[1].vector[1] + drawn[0].vector[2] * drawn[1].vector[2]) < 1e-9);
     await page.click('#demo');
     assert.equal(await page.locator('#coachList input[type=text]').count(), 0);
     const open = async (x, name = 'swing.rw3') => {
