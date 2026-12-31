@@ -1623,6 +1623,7 @@
     "tests/unit/biomechanics/test_cop_covariance_ellipse.py": 0.76,
     "tests/unit/biomechanics/test_cop_grf_replay_harness.py": 0.46,
     "tests/unit/biomechanics/test_drift_control_transfer.py": 0.92,
+    "tests/unit/biomechanics/test_foot_inertia_partition.py": 1.07,
     "tests/unit/biomechanics/test_foot_membership.py": 1.12,
     "tests/unit/biomechanics/test_force_source_attribution.py": 0.12,
     "tests/unit/biomechanics/test_frames.py": 0.57,
