@@ -65,10 +65,7 @@ class TopographyData(_TopographyIOMixin):
         if smooth:
             heightmap = ndimage.gaussian_filter(heightmap, sigma=smooth_sigma)
 
-        self._heightmap = heightmap.astype(np.float64)
-
-        self._bounds.min_z = float(np.min(heightmap))
-        self._bounds.max_z = float(np.max(heightmap))
+        grid = heightmap.astype(np.float64)
 
         ny, nx = heightmap.shape
         x = np.linspace(self._bounds.min_x, self._bounds.max_x, nx)
@@ -76,12 +73,17 @@ class TopographyData(_TopographyIOMixin):
 
         self._interpolator = interpolate.RegularGridInterpolator(
             (y, x),
-            self._heightmap,
+            grid,
             method="cubic",
             bounds_error=False,
             fill_value=0.0,
         )
 
+        # Publish the new source only once interpolation has succeeded.
+        self._heightmap = grid
+        self._contour_points = []
+        self._bounds.min_z = float(np.min(grid))
+        self._bounds.max_z = float(np.max(grid))
         self._is_loaded = True
 
     def set_contour_points(self, points: list[ElevationPoint]) -> None:
@@ -94,21 +96,12 @@ class TopographyData(_TopographyIOMixin):
         """
         if points is None:
             raise ValueError("points must be provided")
-        self._contour_points = points
-
         if not points:
             return
 
         x = np.array([p.x for p in points])
         y = np.array([p.y for p in points])
         z = np.array([p.z for p in points])
-
-        self._bounds.min_x = float(np.min(x))
-        self._bounds.max_x = float(np.max(x))
-        self._bounds.min_y = float(np.min(y))
-        self._bounds.max_y = float(np.max(y))
-        self._bounds.min_z = float(np.min(z))
-        self._bounds.max_z = float(np.max(z))
 
         try:
             self._interpolator = interpolate.RBFInterpolator(
@@ -121,6 +114,16 @@ class TopographyData(_TopographyIOMixin):
             self._interpolator = interpolate.LinearNDInterpolator(
                 np.column_stack([x, y]), z, fill_value=0.0
             )
+
+        # Scattered samples are queried as (x, y), unlike a (row, column) grid.
+        self._heightmap = None
+        self._contour_points = points
+        self._bounds.min_x = float(np.min(x))
+        self._bounds.max_x = float(np.max(x))
+        self._bounds.min_y = float(np.min(y))
+        self._bounds.max_y = float(np.max(y))
+        self._bounds.min_z = float(np.min(z))
+        self._bounds.max_z = float(np.max(z))
 
         self._is_loaded = True
 

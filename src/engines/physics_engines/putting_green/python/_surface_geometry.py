@@ -38,17 +38,12 @@ class SurfaceGeometryMixin:
         """
         if points is None:
             raise ValueError("points must be provided")
-        self._contour_points = points
-        self._build_contour_interpolator()
-
-    def _build_contour_interpolator(self) -> None:
-        """Build interpolator from contour points."""
-        if not self._contour_points:
+        if not points:
             return
 
-        x = np.array([p.x for p in self._contour_points])
-        y = np.array([p.y for p in self._contour_points])
-        z = np.array([p.elevation for p in self._contour_points])
+        x = np.array([p.x for p in points])
+        y = np.array([p.y for p in points])
+        z = np.array([p.elevation for p in points])
 
         # Use RBF interpolation for smooth surface
         try:
@@ -63,6 +58,9 @@ class SurfaceGeometryMixin:
             self._heightmap_interpolator = interpolate.LinearNDInterpolator(
                 np.column_stack([x, y]), z, fill_value=0.0
             )
+
+        self._contour_points = points
+        self._heightmap = None
 
     def set_heightmap(
         self,
@@ -82,7 +80,7 @@ class SurfaceGeometryMixin:
         if smooth:
             heightmap = ndimage.gaussian_filter(heightmap, sigma=smooth_sigma)
 
-        self._heightmap = heightmap.astype(np.float64)
+        grid = heightmap.astype(np.float64)
 
         # Build interpolator
         ny, nx = heightmap.shape
@@ -91,11 +89,14 @@ class SurfaceGeometryMixin:
 
         self._heightmap_interpolator = interpolate.RegularGridInterpolator(
             (y, x),
-            self._heightmap,
+            grid,
             method="cubic",
             bounds_error=False,
             fill_value=0.0,
         )
+
+        self._heightmap = grid
+        self._contour_points = []
 
     def get_elevation_at(self, position: np.ndarray) -> float:
         """Get elevation at a position.
