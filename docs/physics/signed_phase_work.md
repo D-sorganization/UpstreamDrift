@@ -1,7 +1,7 @@
 # Signed Work Across a Two-Arm Chain
 
 Call `signed_phase_work.export_phase(time, q, qdot, controls, params)` in
-`scripts.research.proximal_distal_energy` once per phase. Include both
+`scripts.research` once per phase. Include both
 boundary samples. Use increasing seconds and the seven coordinates of
 `TwoArmParams` in SI units (planar x toward target, y up, radians).
 The caller selects phase boundaries. Each cumulative series starts at zero.

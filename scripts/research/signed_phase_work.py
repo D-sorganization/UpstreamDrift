@@ -7,63 +7,57 @@ from typing import Any
 import numpy as np
 
 from src.shared.python.biomechanics.drift_control_transfer import (
+    MIN_PHASE_NET_FRACTION,
     JointTransferTrajectory,
     PowerWorkDecomposition,
     compute_power_and_work,
+    phase_shares,
 )
 from src.shared.python.biomechanics.ztcf import compute_ztcf_accelerations
 
-from . import two_arm_closed_loop as arm
+from .proximal_distal_energy import two_arm_closed_loop as arm
 
 _POWER_W = 1e-6
 _ENERGY_J = 1e-5
 _FORCE_N = 1e-7
-_MIN_FRACTION = 0.2
 _HANDS = [2, 5]
 _COMPONENTS = ("total", "drift", "control")
-
-
-def phase_shares(
-    time: np.ndarray, drift: np.ndarray, control: np.ndarray
-) -> tuple[float, float] | None:
-    """Signed percentages from phase power in watts, or None under cancellation."""
-    time, drift, control = (np.asarray(a, dtype=float) for a in (time, drift, control))
-    if (
-        time.ndim != 1
-        or time.size < 2
-        or not np.all(np.diff(time) > 0)
-        or drift.shape != time.shape
-        or control.shape != time.shape
-        or not np.all(np.isfinite([time, drift, control]))
-    ):
-        raise ValueError("expected aligned finite power and increasing phase times")
-    d, c, gross = np.trapezoid(
-        np.stack((drift, control, np.abs(drift) + np.abs(control))), time
-    )
-    net = d + c
-    if not np.isfinite([gross, net]).all():
-        raise ValueError("non-finite phase work")
-    if net == 0 or abs(net) < _MIN_FRACTION * gross:
-        return None
-    return float(100 * (d / net)), float(100 * (c / net))
 
 
 def _drift_forces(q: np.ndarray, v: np.ndarray, params: arm.TwoArmParams) -> np.ndarray:
     """Eliminate accelerations independently of the coupled KKT solver."""
     mass = arm.mass_matrix(q, params)
+    coriolis = arm.coriolis_vector(q, v, params)
+    gravity = arm.gravity_vector(q, params)
     free = compute_ztcf_accelerations(
         mass_matrix=mass,
-        coriolis_vector=arm.coriolis_vector(q, v, params),
-        gravity_vector=arm.gravity_vector(q, params),
+        coriolis_vector=coriolis,
+        gravity_vector=gravity,
     )
     jac = arm.constraint_jacobian(q, params)
-    gamma = arm.constraint_acceleration_bias(q, v, params)
+    gamma = arm._constraint_acceleration_bias(q, v, params)
     response = np.linalg.solve(mass, jac.T)
     gram = jac @ response
     # Multipliers act on the arms. The club receives their opposite.
     contacts = np.linalg.solve(gram, jac @ free + gamma)
     acceleration = free - response @ contacts
-    return arm.joint_reactions(q, v, acceleration, contacts.reshape(2, 2), params)
+    # Feed the independently solved state into the published reaction recovery.
+    constraint = jac @ acceleration + gamma
+    balance = mass @ acceleration + jac.T @ contacts + coriolis + gravity
+    solution = arm.DynamicsSolution(
+        qddot=acceleration,
+        multipliers_n=-contacts,
+        contact_force_on_club_n=contacts.reshape(2, 2),
+        constraint_rank=int(np.linalg.matrix_rank(jac, tol=params.rank_tolerance)),
+        kkt_residual_norm=float(np.linalg.norm(np.concatenate((balance, constraint)))),
+        acceleration_constraint_residual_norm=float(np.linalg.norm(constraint)),
+    )
+    return np.vstack(
+        [
+            arm._arm_joint_forces(q, v, solution, params, side=side)
+            for side in ("right", "left")
+        ]
+    )
 
 
 def _check_wrench(
@@ -200,7 +194,7 @@ def export_phase(
         "split": "pointwise zero command at achieved state, control is the remainder",
         "grip_loop": "closed two-point grip, combined hand-to-club power",
         "shaft_spring": "rigid club, no spring energy",
-        "min_net_to_gross": _MIN_FRACTION,
+        "min_net_to_gross": MIN_PHASE_NET_FRACTION,
         "max_segment_error_j": energy_error,
         "max_power_error_w": power_error,
         "max_drift_force_error_n": force_error,

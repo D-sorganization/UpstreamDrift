@@ -18,6 +18,7 @@ import numpy.typing as npt
 FloatArray: TypeAlias = npt.NDArray[np.float64]
 BoolArray: TypeAlias = npt.NDArray[np.bool_]
 
+MIN_PHASE_NET_FRACTION = 0.2
 _DEFAULT_EPSILON = 1e-12
 _CLOSURE_RTOL = 1e-9
 _CLOSURE_ATOL = 1e-10
@@ -626,6 +627,36 @@ def summarize_phases(
     return tuple(summaries)
 
 
+def phase_shares(
+    time: np.ndarray, drift: np.ndarray, control: np.ndarray
+) -> tuple[float, float] | None:
+    """Return signed drift and control percentages for one complete phase.
+
+    Integrate both components in watts over increasing seconds. Withhold
+    percentages when net work is zero or below 20% of gross work. Integrate
+    magnitudes before cancellation, including reversals within a component.
+    """
+    time, drift, control = (np.asarray(a, dtype=float) for a in (time, drift, control))
+    if (
+        time.ndim != 1
+        or time.size < 2
+        or not np.all(np.diff(time) > 0)
+        or drift.shape != time.shape
+        or control.shape != time.shape
+        or not np.all(np.isfinite([time, drift, control]))
+    ):
+        raise ValueError("expected aligned finite power and increasing phase times")
+    d, c, gross = _cumulative_trapezoid(
+        np.column_stack((drift, control, np.abs(drift) + np.abs(control))), time
+    )[-1]
+    net = d + c
+    if not np.isfinite([gross, net]).all():
+        raise ValueError("non-finite phase work")
+    if net == 0 or abs(net) < MIN_PHASE_NET_FRACTION * gross:
+        return None
+    return float(100 * (d / net)), float(100 * (c / net))
+
+
 def attribution_shares(
     total: Any,
     drift: Any,
@@ -684,6 +715,7 @@ def attribution_shares(
 
 
 __all__ = [
+    "MIN_PHASE_NET_FRACTION",
     "AttributionShares",
     "ForcePathProjection",
     "ImpulseDecomposition",
@@ -699,6 +731,7 @@ __all__ = [
     "compute_path_frame",
     "compute_path_weighted_mean_force",
     "compute_power_and_work",
+    "phase_shares",
     "project_forces_onto_path",
     "summarize_phases",
 ]
