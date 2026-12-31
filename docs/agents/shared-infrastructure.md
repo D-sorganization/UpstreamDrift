@@ -92,6 +92,9 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      [RW3 Export](../../src/shared/python/motion_pipeline/sinks/rw3_sink.py)
      requires complete, evenly sampled poses. Pass the C3D source path to
      `write_any` to retain earlier calibration losses in the receipt.
+   - [Rigid Marker Cluster Reconstruction](../motion_pipeline/formats.md#rigid-marker-cluster-reconstruction)
+     uses [reconstruct_clusters](../../src/shared/python/motion_pipeline/transforms/cluster_poses.py)
+     for untagged captures with registered marker offsets in metres.
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
