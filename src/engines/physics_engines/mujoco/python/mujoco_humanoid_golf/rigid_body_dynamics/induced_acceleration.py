@@ -7,7 +7,11 @@ import typing
 import mujoco
 import numpy as np
 
+from src.engines.common.directional_authority import Authority, directional_authority
 from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+
+if typing.TYPE_CHECKING:
+    from ..point_response import PointResponse
 
 
 class InducedAccelerationResult(typing.TypedDict):
@@ -44,6 +48,32 @@ class MuJoCoInducedAccelerationAnalyzer:
         ``model.opt.gravity`` (Law of Demeter).
         """
         return np.asarray(self._model_opt.gravity)
+
+    def compute_point_authority(
+        self,
+        state: PointResponse,
+        *,
+        basis: np.ndarray,
+        joints: tuple[str, ...],
+        bounds: np.ndarray,
+        world_direction: np.ndarray,
+    ) -> Authority:
+        """Project torque axes onto a unit world direction at the shared point.
+
+        Each column of basis maps one N·m to generalized loads. Supply one
+        joint label and one [lower, upper] torque interval per column.
+        """
+        state.require_source(self.model, self.data)
+        return directional_authority(
+            jacobian=state.jacobian,
+            response=state.solve(basis),
+            direction=world_direction,
+            bounds=bounds,
+            joints=joints,
+            frame="world",
+            direction_frame="world",
+            units=("m", "N m"),
+        )
 
     def compute_components(
         self, tau_app: np.ndarray | None = None

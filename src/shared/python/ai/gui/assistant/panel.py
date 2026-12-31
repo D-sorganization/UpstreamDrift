@@ -30,6 +30,12 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from src.shared.python.ai.access_policy import ChatAccessMode, coerce_access_mode
+from src.shared.python.ai.gui._panel_stream import (
+    discover_project_root,
+    execute_registry_tool_call,
+    screen_provider_tool_call,
+)
 from src.shared.python.ai.gui.assistant.composer import build_input_area
 from src.shared.python.ai.gui.assistant.streaming import StreamWorker
 from src.shared.python.ai.gui.assistant.transcript import (
@@ -49,7 +55,12 @@ if TYPE_CHECKING:
     from src.shared.python.ai.adapters.base import BaseAgentAdapter
     from src.shared.python.ai.gui.settings_dialog import AISettings
 
-from src.shared.python.ai.types import ConversationContext, ExpertiseLevel
+from src.shared.python.ai.types import (
+    ConversationContext,
+    ExpertiseLevel,
+    ToolCall,
+    ToolResult,
+)
 
 logger = get_logger(__name__)
 
@@ -93,6 +104,9 @@ class AIAssistantPanel(QWidget):
 
         self._tools_registry = get_global_registry()
         self._rag_store = SimpleRAGStore()
+        self._access_mode = ChatAccessMode.NO_REPO_ACCESS
+        self._rag_enabled = True
+        self._project_root = discover_project_root(Path.cwd())
 
         self._session_manager = ChatSessionManager()
         self._session_manager.session_loaded.connect(self._on_session_loaded)
@@ -558,6 +572,7 @@ class AIAssistantPanel(QWidget):
             message,
             self._context,
             tool_declarations,
+            tool_executor=self._execute_tool_call,
         )
         self._current_worker.chunk_received.connect(self._on_stream_chunk)
         self._current_worker.finished.connect(self._on_stream_finished)
@@ -568,6 +583,37 @@ class AIAssistantPanel(QWidget):
         )
         self._is_first_chunk = True
         self._current_worker.start()
+
+    def _execute_tool_call(self, tool_call: ToolCall) -> ToolResult:
+        """Dispatch one provider tool call to the tools registry (#17529).
+
+        Enforces screening, access-mode, confirmation, and project-folder
+        confinement checks matching ``assistant_panel.py``. Unknown/disallowed
+        names, outside-project paths, and handler failures come back as failed
+        ToolResults (never raised, never silently dropped) so the worker loop
+        can feed them to the provider on the continuation pass.
+        """
+        arguments, refusal = screen_provider_tool_call(tool_call)
+        if refusal is not None:
+            return refusal
+        try:
+            state = self.__dict__
+            context = state.get("_context")
+            expertise = getattr(context, "user_expertise", None)
+            max_expertise = expertise.value if expertise is not None else 4
+            return execute_registry_tool_call(
+                self._tools_registry,
+                tool_call,
+                arguments,
+                access_mode=state.get("_access_mode", ChatAccessMode.NO_REPO_ACCESS),
+                project_root=state.get(
+                    "_project_root", discover_project_root(Path.cwd())
+                ),
+                rag_enabled=bool(state.get("_rag_enabled", True)),
+                max_expertise=max_expertise,
+            )
+        except Exception as exc:  # noqa: BLE001 - converted to failure result below
+            return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
 
     def _on_stream_chunk(self, content: str) -> None:
         """Handle incoming stream chunk."""
@@ -737,6 +783,8 @@ class AIAssistantPanel(QWidget):
         self.set_expertise_level(
             level_map.get(settings.expertise_level, ExpertiseLevel.BEGINNER)
         )
+        self._rag_enabled = bool(getattr(settings, "rag_enabled", True))
+        self._access_mode = coerce_access_mode(getattr(settings, "access_mode", None))
 
         adapter: BaseAgentAdapter | None = None
 

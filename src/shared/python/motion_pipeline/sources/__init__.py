@@ -77,6 +77,7 @@ from src.shared.python.motion_pipeline.sources.csv_adapter import CSVAdapter
 from src.shared.python.motion_pipeline.sources.c3d_adapter import C3DAdapter
 from src.shared.python.motion_pipeline.sources.rw3_adapter import (
     RW3Adapter,
+    RW3Trajectory,
     UnverifiedRW3SchemaError,
 )
 
@@ -102,6 +103,7 @@ __all__ = [
     "Pose2SimObservations",
     "QTMTSVAdapter",
     "RW3Adapter",
+    "RW3Trajectory",
     "SourceMetadata",
     "TRCAdapter",
     "UnsupportedFormatError",

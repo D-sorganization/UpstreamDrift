@@ -21,16 +21,32 @@ from __future__ import annotations
 import itertools
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     field_validator,
     model_validator,
     ValidationInfo,
+)
+
+from .coordinate_frame import (
+    CoordinateFrameSpec as CoordinateFrameSpec,
+    CoordinateFrameValidationError as CoordinateFrameValidationError,
+    resolve_coordinate_frame as resolve_coordinate_frame,
+)
+from .pose_contracts import (
+    Matrix as Matrix,
+    NeutralFrame,
+    RotationMatrix as RotationMatrix,
+    SensorFrame as SensorFrame,
+    check_confidence,
+    check_rotation,
+    reject_boolean,
 )
 
 # =============================================================================
@@ -109,16 +125,7 @@ class CameraExtrinsics(BaseModel):
     @classmethod
     def check_rotation_shape(cls, v: list[list[float]]) -> list[list[float]]:
         """Validate a 3x3 finite rotation matrix with orthonormal rows."""
-        if len(v) != 3 or any(len(row) != 3 for row in v):
-            raise ValueError("Rotation must be 3x3 matrix")
-        matrix = np.asarray(v, dtype=np.float64)
-        if not np.all(np.isfinite(matrix)):
-            raise ValueError("Rotation must be finite (no NaN/Inf)")
-        if not np.allclose(matrix.T @ matrix, np.eye(3), atol=1e-6):
-            raise ValueError("Rotation must be orthonormal (R.T @ R == I)")
-        if not np.isclose(np.linalg.det(matrix), 1.0, atol=1e-6):
-            raise ValueError("Rotation must be a proper rotation (det == +1)")
-        return v
+        return check_rotation(v)
 
     @field_validator("translation")
     @classmethod
@@ -142,7 +149,9 @@ class Calibration(BaseModel):
     unit_system: Literal["meters", "millimeters", "pixels"] = Field(
         default="meters", description="Unit system for 3D coordinates"
     )
-    source_fps: float = Field(..., description="Source capture frame rate (Hz)", gt=0)
+    source_fps: Annotated[float, BeforeValidator(reject_boolean)] = Field(
+        ..., description="Source capture frame rate (Hz)", gt=0
+    )
     world_up_axis: UpAxis = Field(
         default="+Y", description="World coordinate system up axis"
     )
@@ -184,6 +193,9 @@ class Keypoint(BaseModel):
         default=1.0, description="Confidence score [0, 1]", ge=0, le=1
     )
     name: str | None = Field(default=None, description="Keypoint name (e.g., 'nose')")
+
+    _score = field_validator("confidence", mode="before")(check_confidence)
+    _numeric = field_validator("x", "y", "z", mode="before")(reject_boolean)
 
     @field_validator("x", "y", "z")
     @classmethod
@@ -294,6 +306,8 @@ class Marker(BaseModel):
     )
     occluded: bool = Field(default=False, description="Marker is occluded")
 
+    _numeric = field_validator("x", "y", "z", mode="before")(reject_boolean)
+
     @field_validator("x", "y", "z", "residual")
     @classmethod
     def check_finite(cls, v: float | None) -> float | None:
@@ -349,6 +363,26 @@ class MarkerTrajectory(BaseModel):
     metadata: dict[str, Any] = Field(
         default_factory=dict, description="Additional metadata"
     )
+
+    rotations: list[dict[str, RotationMatrix]] | None = None
+    neutral_frame: NeutralFrame | None = None
+    sensor_frames: dict[str, SensorFrame | None] | None = None
+
+    @property
+    def marker_trajectory(self) -> MarkerTrajectory:
+        """Expose the native marker channel without a lossy projection."""
+        return self
+
+    @model_validator(mode="after")
+    def check_pose_alignment(self) -> MarkerTrajectory:
+        """Allow missing orientations, but never misalign origins and axes."""
+        if self.rotations is not None:
+            for frame, poses in zip(self.frames, self.rotations, strict=True):
+                if not poses.keys() <= frame.markers.keys():
+                    raise ValueError("Rotation without a matching segment origin")
+        if self.sensor_frames and set(self.sensor_frames).difference(self.marker_names):
+            raise ValueError("Unknown sensor segment")
+        return self
 
     @model_validator(mode="after")
     def check_monotonic_timestamps(self) -> MarkerTrajectory:
@@ -702,6 +736,11 @@ class JointTrajectory(StrictPhysicalModel):
         default_factory=dict, description="Additional metadata"
     )
 
+    @property
+    def joint_trajectory(self) -> JointTrajectory:
+        """Expose the native joint channel without a lossy projection."""
+        return self
+
     @model_validator(mode="after")
     def check_monotonic_timestamps(self) -> JointTrajectory:
         """Require frame timestamps to be non-decreasing."""
@@ -766,6 +805,11 @@ class MotionTrajectory(StrictPhysicalModel):
     metadata: dict[str, Any] = Field(
         default_factory=dict, description="Additional metadata"
     )
+
+    @property
+    def joint_trajectory(self) -> JointTrajectory:
+        """Expose the native joint channel without a lossy projection."""
+        return self.trajectory
 
     @model_validator(mode="after")
     def check_trajectory_skeleton_match(self) -> MotionTrajectory:
@@ -1105,13 +1149,6 @@ def load_model(json_path: str | Path, model_class: type) -> BaseModel:
         return deserialize_model(f.read(), model_class)
 
 
-# =============================================================================
-# Backward Compatibility Shims (Deprecated)
-# =============================================================================
-# These re-exports provide backward compatibility with existing code.
-# New code should import directly from this module.
-
-
 __all__ = [
     # Strict base
     "StrictPhysicalModel",
@@ -1119,6 +1156,9 @@ __all__ = [
     "Calibration",
     "CameraIntrinsics",
     "CameraExtrinsics",
+    "CoordinateFrameSpec",
+    "CoordinateFrameValidationError",
+    "resolve_coordinate_frame",
     # Keypoint types
     "Keypoint",
     "KeypointFrame",

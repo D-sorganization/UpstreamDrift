@@ -226,6 +226,7 @@ def test_bar_body_origin_matches_bundle(lift: str) -> None:
     )
 
     bundle_path = SAME_INPUT_LIFT_BUNDLES[lift]
+    assert bundle_path is not None
     window_targets = lift_targets(lift, bundle_path, stride=5)
 
     full_targets, build_full, full_ik, _, _, _, window_s, _ = (
@@ -366,6 +367,23 @@ def test_render_worker_pythonpath_excludes_parent_stdlib(
     assert env["UPSTREAMDRIFT_MSK_BASE_MODEL"] == "unused.osim"
 
 
+def test_xvfb_render_limits_software_raster_threads_in_child_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shared runner's GL defaults must not fan out across the machine."""
+    _install_render_worker(monkeypatch)
+    monkeypatch.setenv("LIBGL_ALWAYS_SOFTWARE", "0")
+    monkeypatch.setenv("LP_NUM_THREADS", "64")
+    with pytest.raises(RuntimeError, match="no result.json"):
+        render_opensim_lift_video(_squat_config(), out_path=tmp_path / "squat.mp4")
+    env = _FakeRenderWorker.instances[0].kwargs["env"]
+    assert (env["LIBGL_ALWAYS_SOFTWARE"], env["LP_NUM_THREADS"]) == ("1", "1")
+    assert (os.environ["LIBGL_ALWAYS_SOFTWARE"], os.environ["LP_NUM_THREADS"]) == (
+        "0",
+        "64",
+    )
+
+
 def test_render_passes_its_budget_to_the_worker_process(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -452,7 +470,7 @@ def test_ci_render_budget_is_ordered_inside_its_watchdog() -> None:
     """
     watchdogs = [
         mark
-        for mark in test_headless_lift_video_render_smoke.pytestmark
+        for mark in vars(test_headless_lift_video_render_smoke)["pytestmark"]
         if mark.name == "timeout"
     ]
     assert len(watchdogs) == 1
@@ -484,7 +502,11 @@ def test_worker_env_restores_interpreter_libdir_after_opensim_clobber(
         "Py_ENABLE_SHARED": 1,
         "INSTSONAME": "libpython3.12.so.1.0",
     }
-    kw = {"platform": "linux", "config": shared.get, "base_prefix": "pfx"}
+    kw: dict[str, Any] = {
+        "platform": "linux",
+        "config": shared.get,
+        "base_prefix": "pfx",
+    }
     libdir = lib.as_posix()
 
     env = with_interpreter_libdir({"LD_LIBRARY_PATH": "/usr/bin:/bin"}, **kw)
@@ -514,3 +536,102 @@ def test_worker_env_applies_interpreter_libdir(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(_subprocess, "with_interpreter_libdir", spy)
     assert _subprocess.worker_env()["SPY"] == "1"
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize("phase", ["stalled", "preparing", "capturing"])
+def test_stalled_visualizer_retries_once_inside_original_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    """Recover a stuck native handshake without restarting a slow motion solve."""
+    from src.engines.physics_engines.opensim.python import msk_lift_video as video
+
+    killed = []
+    clock = [100.0]
+    starting = phase == "stalled"
+    monkeypatch.setattr(video, "monotonic", lambda: clock[0], raising=False)
+    monkeypatch.setattr(
+        os, "killpg", lambda pid, sig: killed.append(pid), raising=False
+    )
+    _install_render_worker(monkeypatch)
+    attempts: list[float] = []
+
+    def communicate(worker: _FakeRenderWorker, timeout: float) -> tuple[str, str]:
+        if worker is _FakeRenderWorker.instances[-1] and (
+            not killed or len(_FakeRenderWorker.instances) == 2
+        ):
+            attempts.append(timeout)
+            if len(attempts) == 1 or (not starting and sum(attempts) < 240):
+                marker = Path(worker.args[-1]).with_suffix(".starting")
+                if starting:
+                    marker.write_text(str(clock[0]))
+                clock[0] += timeout
+                if phase == "capturing":
+                    # Initialization begins just before halfway and completes
+                    # before the next check. Frame capture uses the rest.
+                    if len(attempts) == 1:
+                        marker.write_text(str(clock[0] - 10))
+                    else:
+                        marker.unlink(missing_ok=True)
+                raise subprocess.TimeoutExpired(worker.args, timeout)
+        worker.returncode = 0
+        return "", ""
+
+    monkeypatch.setattr(_FakeRenderWorker, "communicate", communicate)
+    with pytest.raises(RuntimeError, match="no result.json"):
+        render_opensim_lift_video(_squat_config(timeout_s=240), tmp_path / "squat.mp4")
+    workers = _FakeRenderWorker.instances
+    assert attempts[0] == 120
+    if starting:
+        assert killed == [workers[0].pid] and len(workers) == 2
+        assert attempts == [120, 120]
+        assert workers[1].kwargs["env"]["GALLIUM_DRIVER"] == "softpipe"
+    else:
+        assert not killed and len(workers) == 1
+        assert sum(attempts) == 240
+
+
+@pytest.mark.parametrize("start_s", [105.0, 135.0])
+@pytest.mark.parametrize("retry_hangs", [False, True])
+def test_late_simbody_stall_shares_deadline_with_one_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start_s: float, retry_hangs: bool
+) -> None:
+    """A young or absent marker at halfway must not disable recovery (#18104)."""
+    from src.engines.physics_engines.opensim.python import msk_lift_video as video
+
+    clock = [0.0]
+    stopped: list[float] = []
+    retry_budgets: list[float] = []
+    _install_render_worker(monkeypatch)
+    monkeypatch.setattr(video, "monotonic", lambda: clock[0])
+
+    def stop(worker: _FakeRenderWorker) -> None:
+        stopped.append(clock[0])
+        worker.kill()
+
+    def communicate(worker: _FakeRenderWorker, timeout: float) -> tuple[str, str]:
+        if worker.kills:
+            return "", ""
+        if worker is not _FakeRenderWorker.instances[0]:
+            retry_budgets.append(timeout)
+            if not retry_hangs:
+                worker.returncode = 0
+                return "", ""
+        clock[0] += timeout
+        if clock[0] >= start_s:
+            Path(worker.args[-1]).with_suffix(".starting").write_text(str(start_s))
+        raise subprocess.TimeoutExpired(worker.args, timeout)
+
+    monkeypatch.setattr(video, "_stop_worker_group", stop)
+    monkeypatch.setattr(_FakeRenderWorker, "communicate", communicate)
+    cfg = _squat_config(timeout_s=240)
+    cmd = ["worker", str(tmp_path / "job.json")]
+    if retry_hangs:
+        with pytest.raises(RuntimeError, match="exceeded its 240 s budget"):
+            video._run_render_worker(cmd, {}, cfg)
+        assert clock[0] == 240
+    else:
+        video._run_render_worker(cmd, {}, cfg)
+    assert len(_FakeRenderWorker.instances) == 2
+    assert start_s + 30 <= stopped[0] <= start_s + 35
+    assert retry_budgets == [240 - stopped[0]]
+    assert len(stopped) == (2 if retry_hangs else 1)

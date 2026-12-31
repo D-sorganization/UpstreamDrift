@@ -5,7 +5,6 @@ import { title, type Clip } from '../traceSamples';
 import { distribution, importGolfer, reading, suffix, type Golfer } from './distribution';
 import { EventStrip } from './EventStrip';
 
-
 function Study({ player }: { player: Clip }) {
   const events = [...player.events.keys()];
   const keys = [...player.channels.keys()];

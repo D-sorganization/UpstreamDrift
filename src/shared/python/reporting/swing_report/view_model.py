@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .contract import PlotDescriptor, Quantity, SwingReport
 from .exporter import export_package
+from .plot_choices import ChoicePreview, PlotChoices
 from .policy import STATUS_WITHHELD
 from .selection import PlotSelection, select_plots
 
@@ -82,6 +83,7 @@ class ReportViewModel:
         self._report = report
         self._rows = tuple(_row(p, by_id.get(p.quantity_id)) for p in report.plots)
         self._enabled = tuple(r.plot_id for r in self._rows if r.enabled)
+        self._choices = PlotChoices(report.plots, self._enabled)
         self._mode = MODE_FULL
         self._custom: frozenset[str] = frozenset(
             p.plot_id
@@ -91,10 +93,12 @@ class ReportViewModel:
 
     @property
     def rows(self) -> tuple[PlotRow, ...]:
+        """Return plot descriptions in the original review order."""
         return self._rows
 
     @property
     def mode(self) -> str:
+        """Return the active Full or Custom selection mode."""
         return self._mode
 
     @property
@@ -103,7 +107,21 @@ class ReportViewModel:
         chosen = set(self._enabled) if self._mode == MODE_FULL else self._custom
         return tuple(pid for pid in self._enabled if pid in chosen)
 
+    @property
+    def plot_choice_keys(self) -> dict[str, str]:
+        """Expose only currently eligible file IDs to a web client."""
+        return self._choices.portable_keys
+
+    def save_choices(self, path: Path) -> None:
+        """Store just the current selection for later review."""
+        self._choices.save(path, self.selected_ids)
+
+    def review_choices(self, path: Path) -> ChoicePreview:
+        """Preview eligible plots without changing the active mode."""
+        return self._choices.review(path)
+
     def set_mode(self, mode: str) -> None:
+        """Choose Full or Custom while preserving the last custom selection."""
         if mode not in (MODE_FULL, MODE_CUSTOM):
             raise ValueError(f"unknown mode: {mode!r}")
         self._mode = mode
@@ -117,6 +135,7 @@ class ReportViewModel:
         self._custom = ids
 
     def can_export(self) -> bool:
+        """Return whether the selection contains an enabled plot."""
         return bool(self.selected_ids)
 
     def select(self) -> PlotSelection:
@@ -131,3 +150,9 @@ class ReportViewModel:
     def export(self, out_dir: Path | str) -> dict[str, str]:
         """Export the selection as a package; return ``path -> sha256``."""
         return export_package(self.select().report, out_dir)
+
+    def export_handout(self, path: Path | str) -> int:
+        """Print exactly the current rows without expanding the plot registry."""
+        from .lesson_pdf import export_lesson_pdf
+
+        return export_lesson_pdf(self._report, self.selected_ids, Path(path))

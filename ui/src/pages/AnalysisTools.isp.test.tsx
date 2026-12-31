@@ -18,8 +18,7 @@ vi.mock('@react-three/drei', () => ({
   OrbitControls: () => null,
   Line: () => <div data-testid="isp-line-mock" />,
 }));
-// plateImportForm.ts shadows PlateImportForm.tsx on case-insensitive
-// filesystems, so the page's ground-reaction child is not this test's subject.
+// The page's ground-reaction child is not this test's subject.
 vi.mock('@/components/analysis/GroundReactionCharts', () => ({
   GroundReactionCharts: () => <div data-testid="ground-reaction-charts" />,
 }));
