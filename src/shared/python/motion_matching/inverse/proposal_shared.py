@@ -7,6 +7,7 @@ parallel copies across motion_matching and neural_motion.
 
 from __future__ import annotations
 
+from numbers import Real
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -149,7 +150,7 @@ def parse_native_polish_outcome(
     warm: NDArray[np.floating],
     require_independent_replay: bool,
 ) -> tuple[NDArray[np.float64], float, bool, dict[str, Any]]:
-    """Parse polish mapping into controls, cost, replay flag, and raw dict."""
+    """Return finite controls, nonnegative cost, boolean evidence and raw result."""
     polished = coefficients_from_polish_mapping(polish_out)
     # coefficients_from_polish_mapping already required a mapping.
     mapping = polish_out if isinstance(polish_out, dict) else {}
@@ -157,13 +158,23 @@ def parse_native_polish_outcome(
     if polished.shape != warm_arr.shape or not bool(np.all(np.isfinite(polished))):
         raise ValueError("polished coefficients must be finite and match warm shape")
 
-    independent = bool(mapping.get("independent_replay", False))
+    evidence = mapping.get("independent_replay", False)
+    if not isinstance(evidence, (bool, np.bool_)):
+        raise ValueError("independent_replay must be a boolean")
+    independent = bool(evidence)
     if require_independent_replay and not independent:
         raise ValueError(
             "native refinement requires independent_replay=True; "
             "refusing to accept polish without replay evidence"
         )
-    cost = float(mapping.get("projection_cost", float("nan")))
+    raw_cost = mapping.get("projection_cost")
+    error = "projection_cost must be a finite non-negative float"
+    if isinstance(raw_cost, bool) or not isinstance(raw_cost, Real):
+        raise ValueError(error)
+    try:
+        cost = float(raw_cost)
+    except OverflowError as exc:
+        raise ValueError(error) from exc
     if not np.isfinite(cost) or cost < 0.0:
-        raise ValueError("projection_cost must be a finite non-negative float")
+        raise ValueError(error)
     return polished, cost, independent, mapping
