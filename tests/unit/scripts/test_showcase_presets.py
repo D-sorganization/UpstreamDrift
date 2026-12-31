@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import copy
+from typing import Any
 
 import pytest
 
@@ -11,16 +11,13 @@ from scripts.showcase_render import presets
 pytestmark = pytest.mark.unit
 
 
-def test_default_pointer_is_legacy_and_all_presets_exist() -> None:
+def test_default_is_the_unchanged_legacy_renderer_and_all_presets_exist() -> None:
     data = presets.load()
     assert data["default"] == "legacy"
     assert set(data["presets"]) == {"legacy", "studio", "dressed", "mannequin"}
-    assert presets.resolve(data).name == "legacy"
-
-
-def test_legacy_stays_the_unchanged_main_renderer() -> None:
-    legacy = presets.resolve(presets.load(), "legacy")
-    assert legacy.renderer == "legacy"
+    legacy = presets.resolve(data)
+    assert legacy == presets.resolve(data, "legacy")
+    assert legacy.name == legacy.renderer == "legacy"
     assert legacy.lighting is None
     assert not legacy.grid and not legacy.joint_axes
 
@@ -51,11 +48,37 @@ def test_mannequin_material_is_matte_without_subsurface() -> None:
     assert material["side_tint"] == pytest.approx(0.15)
 
 
-def test_unknown_preset_and_dangling_default_are_rejected() -> None:
-    data = presets.load()
+@pytest.mark.parametrize("name", ["nope", "", 1, ["legacy"]])
+def test_unknown_preset_is_rejected(name: Any) -> None:
     with pytest.raises(ValueError, match="unknown preset"):
-        presets.resolve(data, "nope")
-    broken = copy.deepcopy(data)
-    broken["default"] = "nope"
-    with pytest.raises(ValueError, match="default"):
-        presets.validate(broken)
+        presets.resolve(presets.load(), name)
+
+
+@pytest.mark.parametrize("bad", ["yes", 1, 0.0])
+@pytest.mark.parametrize("toggle", ["grid", "joint_axes"])
+def test_non_bool_toggle_is_rejected(toggle: str, bad: Any) -> None:
+    with pytest.raises(ValueError, match=toggle):
+        presets.resolve(presets.load(), **{toggle: bad})
+
+
+@pytest.mark.parametrize(
+    ("path", "bad"),
+    [
+        (("default",), "nope"),
+        (("lighting",), None),
+        (("materials",), []),
+        (("presets", "studio"), {}),
+        (("presets", "studio", "gird"), True),
+        (("presets", "studio", "grid"), 1),
+        (("presets", "studio", "renderer"), None),
+        (("presets", "studio", "lighting"), "nope"),
+        (("materials", "matte_grey", "grey"), float("nan")),
+    ],
+)
+def test_malformed_data_is_rejected(path: tuple[str, ...], bad: Any) -> None:
+    data = target = presets.load()
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = bad
+    with pytest.raises(ValueError):
+        presets.resolve(data)

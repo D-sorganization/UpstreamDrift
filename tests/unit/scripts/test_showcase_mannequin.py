@@ -2,45 +2,36 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 
 from scripts.showcase_render import mannequin
 
 pytestmark = pytest.mark.unit
+_AXES = [[1, 0, 0], [0, 0, 1], [0, -1, 0]]
+_CAMERA = {"eye": [0, -2, 0], "axes": _AXES, "f": [1000, 1000], "c": [500, 400]}
 
 
 def _tube(segments: int = 12, rings: int = 21) -> tuple[np.ndarray, np.ndarray]:
     """A bumpy open tube along +z, 1 m long, radius about 0.1 m."""
-    rng = np.random.default_rng(0)
+    radius = np.random.default_rng(0).normal(0.1, 0.008, (rings, segments))
     angle = np.linspace(0, 2 * np.pi, segments, endpoint=False)
-    verts = []
-    for z in np.linspace(0, 1, rings):
-        radius = 0.1 + rng.normal(0, 0.008, segments)
-        verts.append(
-            np.c_[radius * np.cos(angle), radius * np.sin(angle), np.full(segments, z)]
-        )
-    faces = [
-        (
-            r * segments + s,
-            r * segments + (s + 1) % segments,
-            (r + 1) * segments + (s + 1) % segments,
-            (r + 1) * segments + s,
-        )
-        for r in range(rings - 1)
-        for s in range(segments)
-    ]
-    return np.concatenate(verts), np.array(faces)
+    x, y = radius * np.cos(angle), radius * np.sin(angle)
+    z = np.repeat(np.linspace(0, 1, rings), segments)
+    low = np.arange(rings * segments).reshape(rings, segments)
+    side = np.roll(low, -1, axis=1)
+    faces = np.stack([low[:-1], side[:-1], side[1:], low[1:]], axis=-1)
+    return np.c_[x.ravel(), y.ravel(), z], faces.reshape(-1, 4)
 
 
 def test_smoothing_keeps_topology_and_stays_near_the_body() -> None:
     verts, faces = _tube()
     out = mannequin.smooth(verts, faces, iterations=10)
     assert out.shape == verts.shape
-    assert (
-        np.abs(np.linalg.norm(out[:, :2], axis=1) - 0.1).std()
-        < np.abs(np.linalg.norm(verts[:, :2], axis=1) - 0.1).std()
-    )
+    before, after = (np.linalg.norm(v[:, :2], axis=1).std() for v in (verts, out))
+    assert after < before
     assert np.linalg.norm(out - verts, axis=1).max() < 0.03
     assert np.ptp(out[:, 2]) == pytest.approx(np.ptp(verts[:, 2]), abs=0.02)
 
@@ -55,12 +46,6 @@ def test_build_preserves_weights_faces_and_leaves_input_untouched() -> None:
     assert np.array_equal(verts, original)
 
 
-def test_build_rejects_weights_of_another_mesh() -> None:
-    verts, faces = _tube()
-    with pytest.raises(ValueError, match="weights"):
-        mannequin.build(verts, faces, np.ones((len(verts) - 1, 2)))
-
-
 def test_colours_are_neutral_stepped_and_side_tinted() -> None:
     bones = ["upperarm01.L", "upperarm01.R", "spine01"]
     weights = np.eye(3)
@@ -73,20 +58,49 @@ def test_colours_are_neutral_stepped_and_side_tinted() -> None:
 
 def test_joint_ring_marks_only_the_band_around_the_joint() -> None:
     verts, _ = _tube(rings=101)
-    mask = mannequin.ring_mask(
-        verts, joint=(0, 0, 0.5), axis=(0, 0, 1), half_width=0.006, radius=0.2
-    )
+    mask = mannequin.ring_mask(verts, (0, 0, 0.5), (0, 0, 1), 0.006, radius=0.2)
     assert mask.any()
     assert np.abs(verts[mask, 2] - 0.5).max() <= 0.006
 
 
 def test_projection_matches_a_calibrated_pinhole() -> None:
-    camera = {
-        "eye": [0, -2, 0],
-        "axes": [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
-        "f": [1000, 1000],
-        "c": [500, 400],
-    }
-    pixels = mannequin.project(np.array([[0, 0, 0], [0.2, 0, 0.1]]), camera)
+    pixels = mannequin.project(np.array([[0, 0, 0], [0.2, 0, 0.1]]), _CAMERA)
     assert pixels[0] == pytest.approx([500, 400])
     assert pixels[1] == pytest.approx([600, 350])
+
+
+_TUBE = _tube()
+_RING = {"joint": [0] * 3, "axis": [0, 0, 1], "half_width": 1, "radius": 1}
+_MESH = {"vertices": _TUBE[0], "faces": _TUBE[1]}
+_CALLS: dict[str, tuple[Any, dict[str, Any]]] = {
+    "smooth": (mannequin.smooth, _MESH),
+    "build": (mannequin.build, {**_MESH, "weights": np.ones((len(_TUBE[0]), 2))}),
+    "colours": (mannequin.segment_colours, {"weights": np.eye(1), "bones": ["a"]}),
+    "ring": (mannequin.ring_mask, {"vertices": _TUBE[0], **_RING}),
+    "project": (mannequin.project, {"points": [[0, 0, 1]], "camera": _CAMERA}),
+}
+_BAD: dict[tuple[str, str], list[Any]] = {
+    ("smooth", "iterations"): [True, 1.5, -1],
+    ("smooth", "vertices"): [_TUBE[0] * np.nan, _TUBE[0][:, :2], "x"],
+    ("smooth", "faces"): [_TUBE[1] * 1.0, _TUBE[1] + 99999, _TUBE[1][:0]],
+    ("smooth", "strength"): [np.ones(3), np.full(len(_TUBE[0]), 1.5)],
+    ("build", "weights"): [np.ones((3, 2)), _TUBE[0] * np.nan],
+    ("colours", "weights"): [[[np.nan]], [[-1.0]], [[True]], [1.0]],
+    ("colours", "grey"): [True, np.nan, np.inf, -0.1, 1.1, "0.2"],
+    ("colours", "side_tint"): [True, np.nan, 2],
+    ("colours", "steps"): [{"a": np.nan}, {"a": True}, {"a": -2}],
+    ("ring", "axis"): [(0, 0, 0), (0, 0, np.nan), (0, 0, True), (0, 1)],
+    ("ring", "radius"): [True, np.inf, -1],
+    ("project", "points"): [[[0, 0, np.nan]], [0, 0, 1]],
+    ("project", "camera"): [{}, _CAMERA | {"f": [0, 1]}, _CAMERA | {"eye": [True] * 3}],
+}
+
+
+@pytest.mark.parametrize(
+    ("call", "key", "bad"), [(*k, bad) for k, values in _BAD.items() for bad in values]
+)
+def test_invalid_input_is_rejected(call: str, key: str, bad: Any) -> None:
+    function, good = _CALLS[call]
+    function(**good)
+    with pytest.raises(ValueError):
+        function(**good | {key: bad})

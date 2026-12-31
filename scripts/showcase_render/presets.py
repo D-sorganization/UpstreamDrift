@@ -8,6 +8,10 @@ from pathlib import Path
 from typing import Any
 
 PRESET_FILE = Path(__file__).with_name("presets.json")
+_KINDS = {"renderer": str, "body": str, "grid": bool, "joint_axes": bool}
+_POINTERS = {"lighting": "lighting", "material": "materials"}
+# A preset must name its renderer and body; the other fields may be left out.
+_DEFAULTS = {"lighting": None, "material": None, "grid": False, "joint_axes": False}
 
 
 @dataclass(frozen=True)
@@ -24,12 +28,21 @@ class Preset:
 
 
 def validate(data: dict[str, Any]) -> dict[str, Any]:
-    """Return ``data`` if every pointer in it resolves, else raise ``ValueError``."""
-    if data.get("default") not in data.get("presets", {}):
+    """Return ``data`` if well formed and finite, else raise ``ValueError``."""
+    tables = ("presets", "lighting", "materials")
+    if not all(isinstance(data.get(table), dict) for table in tables):
+        raise ValueError(f"preset data needs the tables {tables}")
+    json.dumps(data, allow_nan=False)  # ValueError for NaN or infinity
+    if data.get("default") not in [*data["presets"]]:
         raise ValueError(f"default preset {data.get('default')!r} does not exist")
-    for name, preset in data["presets"].items():
-        for key, table in (("lighting", "lighting"), ("material", "materials")):
-            if preset[key] is not None and preset[key] not in data[table]:
+    for name, given in data["presets"].items():
+        preset = _DEFAULTS | given if isinstance(given, dict) else {}
+        if {*preset} != {*_KINDS, *_POINTERS}:
+            raise ValueError(f"preset {name!r} has missing or unknown fields")
+        if not all(isinstance(preset[key], kind) for key, kind in _KINDS.items()):
+            raise ValueError(f"preset {name!r} has a value of the wrong type")
+        for key, table in _POINTERS.items():
+            if preset[key] not in [None, *data[table]]:
                 raise ValueError(f"preset {name!r} names unknown {key} {preset[key]!r}")
     return data
 
@@ -47,16 +60,14 @@ def resolve(
     joint_axes: bool | None = None,
 ) -> Preset:
     """Resolve ``name`` (or the default), with optional toggle overrides."""
-    name = name or data["default"]
-    if name not in data["presets"]:
+    validate(data)
+    toggles = {"grid": grid, "joint_axes": joint_axes}
+    if not all(isinstance(toggle, bool | None) for toggle in toggles.values()):
+        raise ValueError("grid and joint_axes must each be a bool or None")
+    name = data["default"] if name is None else name
+    if name not in [*data["presets"]]:
         raise ValueError(f"unknown preset {name!r}")
-    preset = data["presets"][name]
-    return Preset(
-        name=name,
-        renderer=preset["renderer"],
-        body=preset["body"],
-        lighting=data["lighting"].get(preset["lighting"]),
-        material=data["materials"].get(preset["material"]),
-        grid=preset["grid"] if grid is None else grid,
-        joint_axes=preset["joint_axes"] if joint_axes is None else joint_axes,
-    )
+    fields = _DEFAULTS | data["presets"][name]
+    fields |= {key: data[t].get(fields[key]) for key, t in _POINTERS.items()}
+    fields |= {key: value for key, value in toggles.items() if value is not None}
+    return Preset(name=name, **fields)
