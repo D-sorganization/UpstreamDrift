@@ -560,6 +560,9 @@ the expected answers for the Python and TypeScript versions.
   `build_body_model(markers, schema)` infers an articulated `SkeletonRig` from
   named markers (COCO-17, BODY_25, MediaPipe-33, Plug-in-Gait). The pelvis
   centre stays at its frame-0 position because rig joints are revolute only.
+- `src/shared/python/motion_capture/joint_center_capture.py` - reads a markerless
+  C3D export of estimated joint centres (points, cameras, events, channels and
+  source notes). Check `has_known_time_base` before reporting any speed.
 
 ### Launch Monitor Analytics
 
