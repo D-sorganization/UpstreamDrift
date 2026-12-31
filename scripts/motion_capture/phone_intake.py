@@ -7,6 +7,7 @@ See docs/motion_capture/phone_intake.md for the input and evidence contract.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -27,12 +28,21 @@ Job = dict[str, Any]
 WRISTS = ("left_wrist", "right_wrist")
 
 
-def _read(view: Job, root: Path, fps: float) -> tuple[list[Job], tuple[int, int]]:
-    import cv2
-
+def _recording_path(view: Job, root: Path) -> Path:
     path = (root / view["video"]).resolve(strict=True)
     if not path.is_file() or not path.is_relative_to(root.resolve()):
         raise ValueError("expected a local recording within the job folder")
+    return path
+
+
+def _sha256(path: Path) -> bytes:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").digest()
+
+
+def _read(view: Job, path: Path, fps: float) -> tuple[list[Job], tuple[int, int]]:
+    import cv2
+
     source = cv2.VideoCapture(str(path))
     detector = None
     rows: list[Job] = []
@@ -147,14 +157,21 @@ def run(job: Job, root: Path) -> Job:
             or job[key] <= 0
         ):
             raise ValueError(f"invalid {key}")
-    if len(views) == 2 and (root / views[0]["video"]).samefile(
-        root / views[1]["video"]
-    ):
-        raise ValueError("distinct recordings required")
+    paths = [_recording_path(view, root) for view in views]
+    if len(paths) == 2:
+        first, second = paths
+        if first.samefile(second) or (
+            first.stat().st_size == second.stat().st_size
+            and _sha256(first) == _sha256(second)
+        ):
+            raise ValueError("distinct recordings required")
     fps = job["fps"]
     folder = root / "result"
     folder.mkdir()
-    rows, sizes = zip(*[_read(view, root, fps) for view in views], strict=True)
+    rows, sizes = zip(
+        *[_read(view, path, fps) for view, path in zip(views, paths, strict=True)],
+        strict=True,
+    )
     (folder / "pixels.json").write_text(
         json.dumps(rows, allow_nan=False), encoding="utf8"
     )

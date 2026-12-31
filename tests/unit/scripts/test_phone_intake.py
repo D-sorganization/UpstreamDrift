@@ -1,6 +1,7 @@
 """Synthetic phone intake through real video decoding and C3D serialization."""
 
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -41,7 +42,8 @@ def job(root: Path) -> dict:
                     for side, xy in zip(("left", "right"), pixels, strict=True)
                 }
             )
-            writer.write(np.zeros((240, 320, 3), np.uint8))
+            shade = 0 if name == "face" else 128
+            writer.write(np.full((240, 320, 3), shade, np.uint8))
         writer.release()
         views.append(
             {
@@ -86,9 +88,16 @@ def test_mono(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "reason", ["consent", "synchronized", "confidence", "geometry", "clock"]
+    ("reason", "message"),
+    [
+        ("consent", "consent required"),
+        ("synchronized", "need one clip or a synchronized pair"),
+        ("confidence", "missing, low-score or out-of-frame pose"),
+        ("geometry", "unreliable geometry"),
+        ("clock", "recording clock differs from declared fps"),
+    ],
 )
-def test_reject(tmp_path: Path, reason: str) -> None:
+def test_reject(tmp_path: Path, reason: str, message: str) -> None:
     spec = job(tmp_path)
     if reason == "confidence":
         spec["views"][1]["tracks"][2]["left_wrist"][2] = 0
@@ -98,7 +107,7 @@ def test_reject(tmp_path: Path, reason: str) -> None:
         spec["fps"] = 60
     else:
         spec[reason] = False
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=message):
         run(spec, tmp_path)
     assert not (tmp_path / "result/capture.c3d").exists()
 
@@ -129,3 +138,11 @@ def test_duplicate_clip(tmp_path: Path) -> None:
     spec["views"][1]["video"] = spec["views"][0]["video"]
     with pytest.raises(ValueError, match="distinct recordings"):
         run(spec, tmp_path)
+
+
+def test_copied_clip(tmp_path: Path) -> None:
+    spec = job(tmp_path)
+    shutil.copyfile(tmp_path / "face.avi", tmp_path / "line.avi")
+    with pytest.raises(ValueError, match="distinct recordings required"):
+        run(spec, tmp_path)
+    assert not (tmp_path / "result").exists()
