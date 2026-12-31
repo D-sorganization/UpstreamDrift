@@ -6,6 +6,7 @@ const UNIT_SLACK = 1e-6;
 /** What `scene.py` admits for quaternions and skin weights, plus float32 rounding. */
 const SCENE_SLACK = 1.001e-3;
 const ensure = (ok, message) => { if (!ok) throw new RangeError(message); };
+const finite = (values) => values != null && Number.isFinite(values.length) && [...values].every(Number.isFinite);
 
 /** Row-major 3x3 rotation of the quaternion [w, x, y, z] at `o`. */
 export function rotation(q, o = 0) {
@@ -24,6 +25,7 @@ const transpose = (m) => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 
 /** Horizontal way the player faces: the target is on a right-handed player's left. */
 export function chest(target, handedness) {
+  ensure(target != null && target.length >= 2 && Number.isFinite(target[0]) && Number.isFinite(target[1]) && (target[0] !== 0 || target[1] !== 0), `chest: target must be a finite, non-zero direction, not [${target}]`);
   ensure(handedness === 'left' || handedness === 'right', `chest: handedness must be left or right, not ${handedness}`);
   const sign = handedness === 'left' ? -1 : 1;
   return [target[1] * sign, -target[0] * sign];
@@ -43,7 +45,9 @@ export function facing(d) {
 
 /** Surface of revolution about z from [radius, height] pairs; hard edges repeat a pair. */
 export function lathe(profile, sides = 20) {
-  ensure(profile.length > 0 && profile.length % 2 === 0, 'lathe: the profile must hold pairs of [radius, height] points');
+  ensure(Number.isInteger(sides) && sides >= 3, `lathe: sides must be a whole number of at least three, not ${sides}`);
+  ensure(profile != null && profile.length > 0 && profile.length % 2 === 0, 'lathe: the profile must hold pairs of [radius, height] points');
+  ensure([...profile].every((p) => p != null && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && p[0] >= 0), 'lathe: every profile point must be a finite [radius >= 0, height] pair');
   const position = [], normal = [], index = [];
   profile.forEach(([r, z], i) => {
     const [r0, z0] = profile[i % 2 ? i - 1 : i], [r1, z1] = profile[i % 2 ? i : i + 1];
@@ -62,6 +66,8 @@ export function lathe(profile, sides = 20) {
 }
 
 export function sphere(rings = 14, sides = 20) {
+  ensure(Number.isInteger(rings) && rings >= 2, `sphere: rings must be a whole number of at least two, not ${rings}`);
+  ensure(Number.isInteger(sides) && sides >= 3, `sphere: sides must be a whole number of at least three, not ${sides}`);
   const position = [], index = [];
   for (let i = 0; i <= rings; i++) {
     for (let s = 0; s <= sides; s++) {
@@ -81,6 +87,10 @@ export function sphere(rings = 14, sides = 20) {
 /** Outward unit normals of a triangle mesh, weighted by area. A vertex no face
  * uses keeps a zero normal; a used vertex without one is refused. */
 export function normals(position, index) {
+  ensure(position != null && position.length % 3 === 0 && finite(position), 'normals: position must hold finite x, y, z triples');
+  ensure(index != null && index.length % 3 === 0, 'normals: index must hold whole faces of three vertices');
+  const vertices = position.length / 3;
+  for (let f = 0; f < index.length; f++) ensure(Number.isInteger(index[f]) && index[f] >= 0 && index[f] < vertices, `normals: index ${index[f]} is not a vertex of this mesh`);
   const out = new Float32Array(position.length);
   for (let f = 0; f < index.length; f += 3) {
     const [a, b, c] = [index[f] * 3, index[f + 1] * 3, index[f + 2] * 3];
@@ -107,6 +117,9 @@ export function skinner({ vertices, body, weight, bindPos, bindQuat }) {
   ensure(Number.isInteger(per) && per > 0 && weight.length === body.length, 'skinner: body and weight must hold as many entries for every vertex');
   ensure(Number.isInteger(bodies) && bindQuat.length === bodies * 4, 'skinner: bindPos and bindQuat must describe the same bodies');
   ensure(body.every((b) => Number.isInteger(b) && b >= 0 && b < bodies), 'skinner: a body index is out of range');
+  ensure(finite(vertices), 'skinner: vertices must hold finite numbers');
+  ensure(finite(bindPos), 'skinner: bindPos must hold finite numbers');
+  ensure(finite(bindQuat), 'skinner: bindQuat must hold finite numbers');
   for (let i = 0; i < count; i++) {
     let sum = 0, low = 0;
     for (let k = i * per; k < (i + 1) * per; k++) { sum += weight[k]; low = Math.min(low, weight[k]); }
@@ -114,6 +127,11 @@ export function skinner({ vertices, body, weight, bindPos, bindQuat }) {
   }
   const back = Array.from({ length: bindPos.length / 3 }, (_, b) => transpose(rotation(bindQuat, b * 4)));
   return (pos, quat, frame, out) => {
+    ensure(Number.isInteger(frame) && frame >= 0, `skinner: frame must be a whole number of at least zero, not ${frame}`);
+    const needPos = (frame + 1) * bodies * 3, needQuat = (frame + 1) * bodies * 4;
+    ensure(pos != null && pos.length >= needPos && finite([...pos].slice(0, needPos)), 'skinner: pos must hold a finite position for every body of this frame');
+    ensure(quat != null && quat.length >= needQuat, 'skinner: quat must hold a rotation for every body of this frame');
+    ensure(out != null && typeof out === 'object' && (!ArrayBuffer.isView(out) || out.length >= vertices.length), 'skinner: out must be an array large enough for every vertex');
     const move = back.map((inverse, b) => {
       const m = multiply(rotation(quat, (frame * back.length + b) * 4), inverse);
       const o = (frame * back.length + b) * 3, s = turn(m, [0, 1, 2].map((k) => bindPos[b * 3 + k]));
