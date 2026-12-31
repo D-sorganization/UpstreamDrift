@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 import pytest
@@ -18,6 +19,7 @@ from src.engines.physics_engines.opensim.python.spine.golf_input import (
     GolfTrunkInput,
     back_joint_rotation,
     check_trunk_plausibility,
+    read_golf_coordinates,
     read_golf_humanoid_motion,
     resample,
 )
@@ -192,6 +194,43 @@ def test_slerp_resample_endpoints_and_no_wrap_artifacts():
         assert np.allclose(r @ r.T, np.eye(3), atol=1e-9)
     with pytest.raises(ValueError):
         resample(data, 0.0)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("events", [{"address": 0.0}, {}], ids=["address", "no-events"])
+@pytest.mark.parametrize("invalid", ["false", 1, 0, None])
+def test_trunk_screen_requires_boolean_override(
+    events: dict[str, float], invalid: object
+) -> None:
+    rotations = Rotation.from_euler("x", 30.2, degrees=True).as_matrix()[None]
+    with pytest.raises(TypeError, match="allow_implausible must be a bool"):
+        check_trunk_plausibility(
+            np.array([0.0]), rotations, events, allow_implausible=cast(bool, invalid)
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("invalid", ["false", 1, 0, None])
+def test_trunk_input_never_coerces_exploratory_status(invalid: object) -> None:
+    with pytest.raises(TypeError, match="allow_implausible must be a bool"):
+        GolfTrunkInput(
+            time_s=np.array([0.0]),
+            pelvis_to_thorax=np.eye(3)[None],
+            pelvis_pose_ground=np.eye(4)[None],
+            other_coordinates={},
+            events={},
+            source={},
+            allow_implausible=cast(bool, invalid),
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("reader", [read_golf_humanoid_motion, read_golf_coordinates])
+def test_motion_readers_reject_invalid_override_before_io(
+    reader, tmp_path: Path
+) -> None:
+    with pytest.raises(TypeError, match="allow_implausible must be a bool"):
+        reader(tmp_path / "missing.sto", MODEL, allow_implausible="false")
 
 
 @pytest.mark.unit

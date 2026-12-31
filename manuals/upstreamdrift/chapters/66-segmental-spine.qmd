@@ -354,6 +354,20 @@ OpenSim `spine`) does the following:
   where $R_{po}$ and $R_{to}$ are the joint's pelvis and torso offset-frame
   rotations.
 
+For each screened event present in the table, `check_trunk_plausibility`
+uses the sample nearest the event time. It compares the magnitude of the
+pelvis-to-torso rotation in degrees with the corresponding bound in
+`TRUNK_ROTATION_LIMITS_DEG`. The address bound stays at 30.0° (#13434).
+Missing events supply no screening evidence.
+
+The default reader rejects a failed check. Only the boolean
+`allow_implausible=True` permits exploratory use and records the override in
+the source metadata. The string `"false"` previously bypassed the screen at
+30.2° in a synthetic address case (#13427). The readers, screen and input
+record now reject non-boolean values even without events. Exploratory input
+cannot qualify a native study. Reproduce the synthetic checks with
+`python -m pytest -m unit tests/opensim/spine/test_golf_input.py`.
+
 `resample` interpolates rotations by Slerp.
 
 ### Segmental Drive and Calibration

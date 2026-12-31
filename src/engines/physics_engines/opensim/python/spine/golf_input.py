@@ -100,6 +100,12 @@ def back_joint_rotation(
     return Rotation.from_euler("ZXY", angles).as_matrix()
 
 
+def _require_boolean_override(allow_implausible: object) -> None:
+    """Only an explicit True can opt into exploratory input (#13427)."""
+    if not isinstance(allow_implausible, bool):
+        raise TypeError("allow_implausible must be a bool")
+
+
 @dataclass(frozen=True)
 class GolfTrunkInput:
     """Global trunk target and passthrough coordinates of one golf swing.
@@ -112,7 +118,8 @@ class GolfTrunkInput:
         other_coordinates: remaining model coordinates (arms, legs, ...) by name,
             each (n,), radians or metres, unchanged.
         events: event name -> time [s]; empty when the file carries none.
-        source: ``{"file": basename, "sha256": hex}`` only (no absolute paths).
+        source: file basename and SHA-256, plus the exploratory flag if set.
+        allow_implausible: explicit boolean recording exploratory use.
 
     Preconditions (``TypeError``/``ValueError``): consistent leading length,
     finite arrays, strictly increasing time, proper rotations. Postconditions:
@@ -128,6 +135,7 @@ class GolfTrunkInput:
     allow_implausible: bool = False
 
     def __post_init__(self) -> None:
+        _require_boolean_override(self.allow_implausible)
         time_s = _frozen(self.time_s)
         rots = _frozen(self.pelvis_to_thorax)
         poses = _frozen(self.pelvis_pose_ground)
@@ -161,7 +169,6 @@ class GolfTrunkInput:
         object.__setattr__(
             self, "source", {str(k): str(v) for k, v in self.source.items()}
         )
-        object.__setattr__(self, "allow_implausible", bool(self.allow_implausible))
 
 
 def _sha256(path: Path) -> str:
@@ -292,8 +299,10 @@ def check_trunk_plausibility(
     magnitude in degrees, and evaluates it with :func:`assess_trunk_rotation`.
 
     Raises:
+        TypeError: if ``allow_implausible`` is not a bool, even without events.
         ImplausibleInputError: if any check fails and ``allow_implausible`` is False.
     """
+    _require_boolean_override(allow_implausible)
     times = np.asarray(time_s, dtype=float)
     screened_limits = {e: float(lim) for e, lim in limits.items() if e in events}
     if not screened_limits:
@@ -330,6 +339,7 @@ def read_golf_coordinates(
     (``FileNotFoundError``/``ValueError``).  Postcondition: ``(time_s,
     {name: (n,)})`` with strictly increasing time and finite values.
     """
+    _require_boolean_override(allow_implausible)
     _model, time_s, values, _events = _open_motion(motion_path, model_path)
     if time_s.size < 2 or not np.all(np.diff(time_s) > 0.0):
         raise ValueError("motion time must be strictly increasing")
@@ -358,8 +368,10 @@ def read_golf_humanoid_motion(
     ``ImplausibleInputError`` is raised unless ``allow_implausible=True`` (#13434).
 
     Postconditions: ``pelvis_to_thorax`` is the torso frame in the pelvis frame
-    including offset frames; ``source`` has the basename and SHA-256 only.
+    including offset frames. The source records the basename, SHA-256 and
+    any explicit exploratory override.
     """
+    _require_boolean_override(allow_implausible)
     model, time_s, values, events = _open_motion(motion_path, model_path)
     missing = [n for n in _LUMBAR if n not in values]
     if missing:
