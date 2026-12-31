@@ -39,7 +39,10 @@ class ConfigurationManifold(Protocol):
 
 
 def _vec(value: ArrayLike, n: int, name: str) -> Array:
-    arr = np.asarray(value, dtype=np.float64)
+    try:
+        arr = np.asarray(value, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a real numeric vector") from exc
     if arr.shape != (n,):
         raise ValueError(f"{name} must have shape ({n},), got {arr.shape}")
     if not np.isfinite(arr).all():
@@ -51,7 +54,7 @@ class EuclideanManifold:
     """``R^n`` with ``retract(q, dq) = q + dq`` (``nq = nv = n``)."""
 
     def __init__(self, n: int) -> None:
-        if not isinstance(n, int | np.integer) or n < 1:
+        if isinstance(n, bool) or not isinstance(n, int | np.integer) or n < 1:
             raise ValueError(f"n must be a positive integer, got {n!r}")
         self._n = int(n)
 

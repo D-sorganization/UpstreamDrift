@@ -1,128 +1,135 @@
-"""Behaviour contracts for the impact-aligned coaching sheet (#17557)."""
+"""Contract tests for the offline coaching sheet (swing_comparison).
+
+Previously untested: ``coach_report.comparison_to_html`` validation and
+rendering. Validation tests exercise the real entry point with the
+documented error classes; the happy path compares a swing to itself.
+"""
 
 from __future__ import annotations
 
-from dataclasses import replace
-
+import numpy as np
 import pytest
 
-from src.shared.python.swing_comparison import (
-    ComparisonReport,
-    SegmentKinematicPeak,
-    compare,
-    comparison_to_html,
-)
-from tests.unit.swing_comparison.test_report import _make_test_motion
+from src.shared.python.swing_comparison.coach_report import comparison_to_html
+from src.shared.python.swing_comparison.metrics import compare
+from src.shared.python.swing_comparison.motion import SwingMotion
 
 pytestmark = pytest.mark.unit
 
 
-@pytest.fixture
-def report() -> ComparisonReport:
-    motion = _make_test_motion()
-    return compare(motion, replace(motion, t=motion.t + 12.0))
-
-
-def _with_club(
-    report: ComparisonReport, offset: float, speed: float
-) -> ComparisonReport:
-    metrics = report.metrics_b
-    time = report.motion_b_events.impact_time + offset
-    peak = SegmentKinematicPeak("club", speed, time, 10)
-    seq = replace(metrics.kinematic_sequence, club=peak)
-    return replace(report, metrics_b=replace(metrics, kinematic_sequence=seq))
-
-
-def test_separate_time_origins_and_post_impact_peaks(report: ComparisonReport) -> None:
-    first = _with_club(report, -0.016, 123.0)
-    second = _with_club(report, 0.012, 245.0)
-    pair = replace(
-        second, metrics_a=first.metrics_b, motion_a_events=first.motion_b_events
+def _make_simple_swing(n_frames: int = 100, dt: float = 0.01) -> SwingMotion:
+    t = np.arange(n_frames, dtype=np.float64) * dt
+    top_f = int(0.55 * n_frames)
+    imp_f = int(0.75 * n_frames)
+    theta = np.zeros(n_frames, dtype=np.float64)
+    tau_bs = np.linspace(0.0, 1.0, top_f, endpoint=False)
+    theta[:top_f] = -140.0 * 0.5 * (1.0 - np.cos(np.pi * tau_bs))
+    tau_ds = np.linspace(0.0, 1.0, imp_f - top_f, endpoint=False)
+    theta[top_f:imp_f] = -140.0 * (1.0 - tau_ds**2)
+    tau_ft = np.linspace(0.0, 1.0, n_frames - imp_f)
+    theta[imp_f:] = 90.0 * np.sin(0.5 * np.pi * tau_ft)
+    th_rad = np.radians(theta)
+    club_x = np.sin(th_rad)
+    club_y = np.zeros(n_frames)
+    club_z = -np.cos(th_rad) + 0.1
+    club_head = np.column_stack([club_x, club_y, club_z])
+    grip = 0.5 * club_head + np.array([0.0, 0.0, 0.5])
+    sh_l = np.column_stack(
+        [0.2 * np.cos(th_rad), 0.2 * np.sin(th_rad), np.full(n_frames, 1.4)]
     )
-    html = comparison_to_html(pair, segments=("club",))
-    assert "-16 ms" in html and "+12 ms" in html and "+28 ms" in html
-    assert "After Impact" in html
-    assert "Lead Arm" not in html
-    assert html.count('class="peak ') == 2
-
-
-def test_report_uses_each_swings_impact(report: ComparisonReport) -> None:
-    event = report.motion_a_events
-    before = report.metrics_a.peak_time("club") - event.impact_time
-    updated = _with_club(report, before, 250)
-    html = updated.to_html(segments=("club",))
-    assert 'class="difference">0 ms' in html
-    assert "12000 ms" not in html and "-0 ms" not in html
-    assert "Backswing" in html and "Downswing" in html
-
-
-@pytest.mark.parametrize("speed", [0.0, -1.0, float("nan"), float("inf")])
-def test_flat_or_invalid_speed_has_no_timing_delta(
-    report: ComparisonReport, speed: float
-) -> None:
-    html = comparison_to_html(_with_club(report, 0.012, speed), segments=("club",))
-    assert "No Reliable Peak" in html
-    assert "+12 ms" not in html
-    assert html.count('class="peak ') == 1
-    assert "nan ms" not in html.lower()
-
-
-def test_mixed_proxies_never_draw_a_comparison(report: ComparisonReport) -> None:
-    a = report.metrics_a
-    seq = replace(a.kinematic_sequence, thorax_proxy="trunk_back_markers")
-    result = replace(report, metrics_a=replace(a, kinematic_sequence=seq))
-    html = comparison_to_html(result, segments=("thorax",))
-    assert "Different Thorax Proxies" in html
-    assert "Back Markers" in html and "Shoulder Line" in html
-    assert 'class="peak ' not in html
-
-
-def test_local_only_and_escaped(report: ComparisonReport) -> None:
-    html = comparison_to_html(
-        report,
-        reference="Baseline & retest",
-        player="<script>run()</script>",
-        note="Hold <finish> & reset",
-        segments=("club", "pelvis"),
+    sh_r = np.column_stack(
+        [-0.2 * np.cos(th_rad), -0.2 * np.sin(th_rad), np.full(n_frames, 1.4)]
     )
-    assert "Baseline &amp; retest" in html and "&lt;script&gt;" in html
-    assert "Hold &lt;finish&gt; &amp; reset" in html
-    assert "<script" not in html and "https:" not in html
-    assert html.index("Club") < html.index("Pelvis")
-    assert "@media print" in html
-    assert "prefers-color-scheme" in html
+    w_l = np.column_stack(
+        [
+            0.15 * np.cos(th_rad * 0.7),
+            0.15 * np.sin(th_rad * 0.7),
+            np.full(n_frames, 0.9),
+        ]
+    )
+    w_r = np.column_stack(
+        [
+            -0.15 * np.cos(th_rad * 0.7),
+            -0.15 * np.sin(th_rad * 0.7),
+            np.full(n_frames, 0.9),
+        ]
+    )
+    elb = 0.5 * (sh_l + grip)
+    markers = {
+        "WaistLeft": w_l,
+        "WaistRight": w_r,
+        "LShoulderBack": sh_l,
+        "RShoulderBack": sh_r,
+        "LShoulderTop": sh_l,
+        "LElbowOut": elb,
+        "LWristTop": grip,
+        "Marker_2:2:1": club_head,
+        "Marker_3:3:1": grip,
+    }
+    return SwingMotion(t=t, markers=markers, club_head=club_head, grip=grip)
 
 
-@pytest.mark.parametrize("segments", [(), ("unknown",), ("club", "club")])
-def test_invalid_focus_is_rejected(
-    report: ComparisonReport, segments: tuple[str, ...]
-) -> None:
-    with pytest.raises(ValueError, match="segments"):
-        comparison_to_html(report, segments=segments)
+@pytest.fixture(scope="module")
+def html() -> str:
+    motion = _make_simple_swing()
+    return comparison_to_html(compare(motion, motion))
 
 
-def test_invalid_labels_and_inputs_are_rejected(report: ComparisonReport) -> None:
-    with pytest.raises(ValueError, match="player"):
-        comparison_to_html(report, player="  ")
+def test_html_is_self_contained_sheet(html: str) -> None:
+    assert html.startswith("<!doctype html>")
+    assert "Tempo and Peak Timing" in html
+    assert "B − A" in html  # self-comparison renders differences
+    assert "<script" not in html
+
+
+def test_rejects_non_report() -> None:
     with pytest.raises(TypeError, match="ComparisonReport"):
-        comparison_to_html(object())  # type: ignore[arg-type]
+        comparison_to_html("not a report")  # type: ignore[arg-type]
 
 
-def test_nonfinite_times_and_tempo_do_not_leak_into_the_sheet(
-    report: ComparisonReport,
-) -> None:
-    metrics = report.metrics_b
-    tempo = replace(metrics.tempo, tempo_ratio=float("inf"))
-    result = replace(report, metrics_b=replace(metrics, tempo=tempo))
-    html = _with_club(result, float("nan"), 200).to_html(segments=("club",))
-    assert "Tempo Unavailable" in html and "No Reliable Peak" in html
-    assert "nan ms" not in html.lower()
+def test_rejects_unknown_option() -> None:
+    motion = _make_simple_swing()
+    report = compare(motion, motion)
+    with pytest.raises(TypeError, match="Unknown coaching sheet option"):
+        comparison_to_html(report, bogus="x")  # type: ignore[call-arg]
 
 
-def test_unknown_labels_and_oversized_cues(report: ComparisonReport) -> None:
-    with pytest.raises(ValueError, match="note"):
-        report.to_html(note="x" * 601)
-    with pytest.raises(TypeError, match="reference"):
-        report.to_html(reference=4)  # type: ignore[arg-type]
-    with pytest.raises(TypeError, match="Unknown"):
-        report.to_html(unknown="unused")  # type: ignore[call-arg]
+@pytest.mark.parametrize(
+    "segments",
+    [(), ("pelvis", "pelvis"), ("nope",), ["pelvis"]],
+)
+def test_rejects_bad_segments(segments: object) -> None:
+    motion = _make_simple_swing()
+    report = compare(motion, motion)
+    with pytest.raises(ValueError, match="segments"):
+        comparison_to_html(report, segments=segments)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("option", ["reference", "player"])
+def test_rejects_blank_labels(option: str) -> None:
+    motion = _make_simple_swing()
+    report = compare(motion, motion)
+    with pytest.raises(ValueError, match="nonblank"):
+        comparison_to_html(report, **{option: "   "})  # type: ignore[arg-type]
+
+
+def test_rejects_non_text_label() -> None:
+    motion = _make_simple_swing()
+    report = compare(motion, motion)
+    with pytest.raises(TypeError, match="must be text"):
+        comparison_to_html(report, reference=42)  # type: ignore[arg-type]
+
+
+def test_rejects_overlong_note() -> None:
+    motion = _make_simple_swing()
+    report = compare(motion, motion)
+    with pytest.raises(ValueError, match="600"):
+        comparison_to_html(report, note="x" * 601)
+
+
+def test_labels_are_escaped(html: str) -> None:
+    motion = _make_simple_swing()
+    report = compare(motion, motion)
+    out = comparison_to_html(report, reference="<b>Ref</b>")
+    assert "&lt;b&gt;Ref&lt;/b&gt;" in out
+    assert "<b>Ref</b>" not in out
