@@ -13,12 +13,11 @@ import hashlib
 import hmac
 import json
 import math
-import os
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from itertools import pairwise
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
@@ -33,12 +32,25 @@ from src.shared.python.model_appearance.club_face import (
     top_of_backswing_index,
 )
 from src.shared.python.motion_matching.foot_progression import TAKEAWAY_DISPLACEMENT_M
+from src.shared.python.motion_matching.variant_output_path import (
+    CANONICAL_ANCHOR_RELPATH as CANONICAL_ANCHOR_RELPATH,
+)
+from src.shared.python.motion_matching.variant_output_path import (
+    AnchorOverwriteError as AnchorOverwriteError,
+)
+from src.shared.python.motion_matching.variant_output_path import (
+    CanonicalAnchorError,
+    output_base_id,
+    resolve_anchor_path,
+    seal_output_path,
+    validate_variant_output_path,
+)
+from src.shared.python.motion_matching.variant_output_path import (
+    require as _pre,
+)
 
 Array = NDArray[np.float64]
 
-CANONICAL_ANCHOR_RELPATH = Path(
-    "docs/development/full_body_models/evidence/trunk_visuals/driver_v2_bundle.npz"
-)
 CANONICAL_ANCHOR_SHA256 = (
     "eaf196ed10e4c8b14c92de3d9b22ae0391570e15b5485517f4b41580d8814159"
 )
@@ -62,7 +74,7 @@ CANONICAL_REPLAY_REL_TOL_V = 1e-8
 MAX_JSON_DEPTH = 32
 SWING_EVENT_NAMES = ("address", "takeaway", "lead_arm_parallel", "top", "impact")
 DEFAULT_REPLAY_CHECKPOINTS = (0, 148, 860, 1103, 1326)
-VARIANT_SCHEMA_VERSION = "canonical-anchor-variant/v1"
+VARIANT_SCHEMA_VERSION = "canonical-anchor-variant/v2"
 ALLOWED_CONTROLLER_MODES = (
     "limits_off_anchor",
     "rom_capped",
@@ -78,6 +90,7 @@ _EXPECTED_ARTIFACT_KEYS = frozenset(
         "anchor_bundle_sha256",
         "anchor_spec_sha256",
         "output_path",
+        "output_base",
         "tolerance_profile_id",
         "event_indices",
         "measured_deltas",
@@ -88,28 +101,6 @@ _EXPECTED_ARTIFACT_KEYS = frozenset(
 )
 _SLUG_RE = re.compile(r"^[a-zA-Z0-9._-]{3,64}$")
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-_DRIVE_PREFIX_RE = re.compile(r"^[A-Za-z]:")
-_DRIVE_ABS_RE = re.compile(r"^[A-Za-z]:[/\\]")
-_WINDOWS_RESERVED_RE = re.compile(
-    r"^(?:CON|PRN|AUX|NUL|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])$",
-    re.IGNORECASE,
-)
-_REPO_ROOT = Path(__file__).resolve().parents[4]
-
-
-class CanonicalAnchorError(ValueError):
-    """Fail-closed error for anchor, swing-event, or tolerance violations."""
-
-
-class AnchorOverwriteError(CanonicalAnchorError):
-    """Raised when a variant path targets or aliases the canonical anchor."""
-
-
-def _pre(
-    cond: bool, msg: str, err: type[CanonicalAnchorError] = CanonicalAnchorError
-) -> None:
-    if not bool(cond):
-        raise err(msg)
 
 
 def _req_int(name: str, val: Any, lo: int | None = None, hi: int | None = None) -> int:
@@ -251,15 +242,6 @@ def _validate_json_value(value: Any, *, max_depth: int = MAX_JSON_DEPTH) -> None
         )
 
 
-def _anchor_path(path: Path | str | None = None) -> Path:
-    if path is None:
-        return _REPO_ROOT / CANONICAL_ANCHOR_RELPATH
-    _pre(isinstance(path, (Path, str)), "anchor_path must be Path or str")
-    raw = str(path)
-    _pre(bool(raw.strip()) and "\x00" not in raw, "anchor_path invalid")
-    return Path(raw)
-
-
 def array_sha256(raw: Any) -> str:
     """Canonical little-endian float64 SHA-256 hex digest preserving IEEE-754 signbits."""
     raw_f8 = np.ascontiguousarray(_req_array("array", raw), dtype="<f8")
@@ -326,7 +308,7 @@ def verify_canonical_anchor_integrity(
     """Verify the frozen canonical MuJoCo bundle bytes, spec, and state digests."""
     from src.shared.python.motion_matching.same_input.bundle import InputBundle
 
-    path = _anchor_path(bundle_path)
+    path = resolve_anchor_path(bundle_path)
     _pre(path.is_file(), f"canonical anchor missing: {path}")
     b_sha = hashlib.sha256(path.read_bytes()).hexdigest()
     _pre(
@@ -592,7 +574,7 @@ def verify_canonical_anchor_replay(
     from src.shared.python.motion_matching.same_input.bundle import InputBundle
     from src.shared.python.motion_matching.same_input.plant import VectorPlant
 
-    path = _anchor_path(bundle_path)
+    path = resolve_anchor_path(bundle_path)
     integrity = verify_canonical_anchor_integrity(path)
     ckpts, steps, rq_tol, rv_tol = _validate_replay_inputs(
         checkpoints,
@@ -857,109 +839,6 @@ DEFAULT_BANDED_TOLERANCES = BandedToleranceProfile(
 )
 
 
-def _check_raw_output_path_syntax(raw: str) -> None:
-    """Reject NUL bytes, UNC/device prefixes, traversal, ADS, and reserved device names."""
-    _pre(bool(raw.strip()), "output_path required")
-    _pre("\x00" not in raw, "output_path must not contain NUL bytes")
-    _pre(
-        not raw.startswith(("\\\\", "//")),
-        "output_path must not use UNC or Windows device prefixes",
-    )
-    if _DRIVE_PREFIX_RE.match(raw):
-        _pre(
-            os.name == "nt" and bool(_DRIVE_ABS_RE.match(raw)),
-            "output_path drive prefix rejected",
-        )
-        rest = raw[2:]
-    else:
-        rest = raw
-    _pre(":" not in rest, "output_path must not contain colons or NTFS ADS")
-    posix_parts = PurePosixPath(rest.replace("\\", "/")).parts
-    _pre(".." not in posix_parts, "output_path must not contain '..' traversal")
-    for part in posix_parts:
-        if part in ("", "/"):
-            continue
-        stem = part.rstrip(" .").split(".", 1)[0]
-        _pre(
-            not _WINDOWS_RESERVED_RE.match(stem),
-            f"output_path contains reserved Windows device name: {part!r}",
-        )
-
-
-def _check_no_symlink_escape(candidate: Path, boundary: Path | None) -> None:
-    """Reject symlinks that escape the boundary or their containing parent."""
-    try:
-        resolved_candidate = candidate.resolve()
-        if boundary is not None:
-            resolved_boundary = boundary.resolve()
-            _pre(
-                resolved_candidate.is_relative_to(resolved_boundary)
-                and resolved_candidate != resolved_boundary,
-                f"output_path escapes allowed root: {resolved_boundary}",
-            )
-            return
-        probe = candidate
-        while True:
-            if probe.is_symlink():
-                target = probe.resolve()
-                parent_resolved = probe.parent.resolve()
-                _pre(
-                    target.is_relative_to(parent_resolved),
-                    f"output_path symlink escapes directory: {probe}",
-                )
-            if probe.parent == probe:
-                break
-            probe = probe.parent
-    except CanonicalAnchorError:
-        raise
-    except (OSError, ValueError) as exc:
-        raise CanonicalAnchorError(f"invalid output_path: {exc}") from exc
-
-
-def validate_variant_output_path(
-    output_path: Path | str,
-    anchor_path: Path | str | None = None,
-    *,
-    allowed_root: Path | str | None = None,
-) -> Path:
-    """Resolve and confine a variant output path, refusing anchor overlap or escapes."""
-    _pre(isinstance(output_path, (Path, str)), "output_path must be Path or str")
-    raw = str(output_path)
-    _check_raw_output_path_syntax(raw)
-    try:
-        raw_path = Path(raw)
-        anchor = _anchor_path(anchor_path).resolve()
-        boundary: Path | None = None
-        if allowed_root is not None:
-            _pre(
-                isinstance(allowed_root, (Path, str))
-                and "\x00" not in str(allowed_root),
-                "allowed_root invalid",
-            )
-            boundary = Path(allowed_root).resolve()
-            candidate = raw_path if raw_path.is_absolute() else boundary / raw_path
-        elif not raw_path.is_absolute():
-            boundary = _REPO_ROOT.resolve()
-            candidate = boundary / raw_path
-        else:
-            candidate = raw_path
-            repo_root = _REPO_ROOT.resolve()
-            if raw_path.is_relative_to(repo_root):
-                boundary = repo_root
-        out = candidate.resolve()
-    except CanonicalAnchorError:
-        raise
-    except (OSError, ValueError) as exc:
-        raise CanonicalAnchorError(f"invalid output_path: {exc}") from exc
-
-    if out == anchor or out.is_relative_to(anchor) or anchor.is_relative_to(out):
-        raise AnchorOverwriteError(
-            f"variant output path overlaps or aliases canonical anchor: {anchor}"
-        )
-    _check_no_symlink_escape(candidate, boundary)
-    return out
-
-
 def _artifact_digest(payload: Mapping[str, Any]) -> str:
     _pre(isinstance(payload, Mapping), "payload must be a mapping")
     body = {k: v for k, v in payload.items() if k != "artifact_sha256"}
@@ -982,6 +861,7 @@ class VariantArtifact:
     anchor_bundle_sha256: str
     anchor_spec_sha256: str
     output_path: str
+    output_base: str
     tolerance_profile_id: str
     event_indices: Mapping[str, int]
     measured_deltas: Mapping[str, float]
@@ -1007,6 +887,7 @@ class VariantArtifact:
             "anchor_bundle_sha256": self.anchor_bundle_sha256,
             "anchor_spec_sha256": self.anchor_spec_sha256,
             "output_path": self.output_path,
+            "output_base": self.output_base,
             "tolerance_profile_id": self.tolerance_profile_id,
             "event_indices": dict(self.event_indices),
             "measured_deltas": dict(self.measured_deltas),
@@ -1101,14 +982,6 @@ def evaluate_variant_against_anchor(
     ev_clean, deltas_clean, viols = _validate_and_score_variant_metrics(
         event_indices, measured_deltas, tolerance_profile
     )
-    base = (
-        _REPO_ROOT if context.allowed_root is None else Path(context.allowed_root)
-    ).resolve()
-    sealed_out = (
-        safe_out.relative_to(base).as_posix()
-        if safe_out.is_relative_to(base)
-        else str(safe_out)
-    )
     fields: dict[str, Any] = {
         "schema_version": VARIANT_SCHEMA_VERSION,
         "variant_id": variant_id,
@@ -1116,7 +989,8 @@ def evaluate_variant_against_anchor(
         "limits_enabled": limits_enabled,
         "anchor_bundle_sha256": CANONICAL_ANCHOR_SHA256,
         "anchor_spec_sha256": CANONICAL_SPEC_SHA256,
-        "output_path": sealed_out,
+        "output_path": seal_output_path(safe_out, context.allowed_root),
+        "output_base": output_base_id(context.allowed_root),
         "tolerance_profile_id": tolerance_profile.profile_id,
         "event_indices": ev_clean,
         "measured_deltas": deltas_clean,
@@ -1175,6 +1049,10 @@ def verify_variant_artifact_dict(
     _pre(
         hmac.compare_digest(sig, _artifact_digest(payload)),
         "artifact_sha256 verification failed",
+    )
+    _pre(
+        payload["output_base"] == output_base_id(allowed_root),
+        "output_base differs from the active allowed_root",
     )
     rebuilt = evaluate_variant_against_anchor(
         variant_id=payload["variant_id"],
