@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import math
+from numbers import Real
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import numpy as np
@@ -71,18 +73,42 @@ def validate_proposal(
     if delta is None:
         return False, "proposal delta is None"
 
-    arr = np.asarray(delta)
+    if np.ma.is_masked(delta):
+        return False, "proposal contains masked values"
+    try:
+        arr = np.asarray(delta)
+        # Numeric promotion can hide booleans in a mixed Python sequence.
+        if isinstance(delta, (list, tuple)) and any(
+            isinstance(x, (bool, np.bool_))
+            for x in np.asarray(delta, dtype=object).flat
+        ):
+            return False, "proposal contains boolean values"
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return False, "proposal is not a rectangular numeric array"
     if arr.shape != expected_shape:
         return (
             False,
             f"proposal shape mismatched: expected {expected_shape}, got {arr.shape}",
         )
 
+    if arr.dtype.kind not in "iuf":
+        return False, "proposal must contain real numbers"
     if not np.all(np.isfinite(arr)):
         return False, "proposal contains non-finite values (NaN or Inf)"
 
     if bounds is not None:
-        low, high = bounds
+        try:
+            low, high = bounds
+            if (
+                not all(
+                    isinstance(x, Real) and not isinstance(x, bool) and math.isfinite(x)
+                    for x in (low, high)
+                )
+                or low > high
+            ):
+                return False, "proposal bounds must be ordered finite real numbers"
+        except (TypeError, ValueError, OverflowError):
+            return False, "proposal bounds require two finite real numbers"
         if np.any(arr < low) or np.any(arr > high):
             return False, f"proposal exceeds bounds [{low}, {high}]"
 
