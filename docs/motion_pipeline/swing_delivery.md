@@ -1,7 +1,9 @@
 # Flexible-Head Delivery Convergence
 
 WP-16b of #17860 consumes a projected path through `converge_delivery` in
-`src/shared/python/swing_comparison/delivery.py`. Bind the WP-16a path, club,
+`src/shared/python/swing_comparison/delivery.py`. Set `DeliverySettings.spec`
+to a WP-11 request with a speed target. The diagnostic adapter maps the library
+key `7iron` to the WP-20 key `iron7`. Bind the WP-16a path, club,
 shaft calibration and initial conditions in the replay callback. Apply the
 absolute trim by closed-chain IK and integrate the coupled flexible shaft at
 each tempo and step. A missed geometric impact or failed projection must raise.

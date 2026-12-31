@@ -13,6 +13,8 @@ from src.shared.python.swing_comparison.delivery import (
     converge_delivery,
 )
 
+from src.shared.python.swing_comparison.swing_family import SwingFamilySpec
+
 pytestmark = pytest.mark.unit
 
 
@@ -48,9 +50,13 @@ def replay(trim: ImpactTrim, alpha: float, step: float) -> DeliveredHead:
 
 def settings(**overrides: object) -> DeliverySettings:
     args = {
-        "club": "driver",
+        "spec": SwingFamilySpec.model_validate(
+            {
+                "club": overrides.pop("club", "driver"),
+                "target_chs_mph": overrides.pop("target_chs_mph", 135.0),
+            }
+        ),
         "shaft_model_id": "synthetic",
-        "target_chs_mph": 135.0,
         "bracket": (0.7, 1.6),
         "step_s": 0.0002,
         "strike_tolerance_mm": 0.1,
@@ -180,7 +186,7 @@ def test_expensive_replay_runs_once_per_pose_tempo_and_step() -> None:
         return replay(trim, alpha, step)
 
     result = converge_delivery(
-        settings(club="iron7", target_chs_mph=110.0), counted, halving
+        settings(club="7iron", target_chs_mph=110.0), counted, halving
     )
     assert result.report.club == "iron7"
     assert result.head.head_speed_mph == pytest.approx(110.0, abs=0.1)
@@ -194,3 +200,8 @@ def test_coupled_integrator_failure_propagates_as_failed_delivery() -> None:
 
     with pytest.raises(DeliveryFailure, match="no convergence"):
         converge_delivery(settings(), unstable, halving)
+
+
+def test_baseline_request_has_no_speed_target() -> None:
+    with pytest.raises(ValueError, match="target_chs_mph"):
+        settings(spec=SwingFamilySpec(club="7iron"))

@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy.optimize import brentq
 
 from src.shared.python.core.error_utils import PhysicsSimulationError
+from src.shared.python.swing_comparison.swing_family import SwingFamilySpec
 
 Positive = Annotated[float, Field(gt=0)]
 Nonnegative = Annotated[float, Field(ge=0)]
@@ -36,9 +37,8 @@ class _Contract(BaseModel):
 class DeliverySettings(_Contract):
     """Club-calibrated geometry limits and a bracket on uniform retiming."""
 
-    club: Literal["driver", "iron7"]
+    spec: SwingFamilySpec
     shaft_model_id: ModelId
-    target_chs_mph: Positive = Field(le=135)
     bracket: tuple[Positive, Positive]
     step_s: Positive
     strike_tolerance_mm: Positive
@@ -50,6 +50,9 @@ class DeliverySettings(_Contract):
 
     @model_validator(mode="after")
     def check_search(self) -> Self:
+        SwingFamilySpec.model_validate(self.spec.model_dump())
+        if self.spec.target_chs_mph is None:
+            raise ValueError("Delivery closure requires target_chs_mph")
         if self.bracket[0] >= self.bracket[1] or self.step_s / 2 == 0:
             raise ValueError("Expected increasing bracket and refinable step")
         return self
@@ -121,6 +124,12 @@ def _correct(
 def _close_speed(
     cfg: DeliverySettings, trim: ImpactTrim, replay: Replay, halving: Halving
 ) -> tuple[float, DeliveredHead, HalvingReport]:
+    target = cfg.spec.target_chs_mph
+    if target is None:
+        raise ValueError("Missing speed target")
+    # WP-20 indexes club_models.CLUBS, where the iron key is spelled iron7.
+    club = "iron7" if cfg.spec.club == "7iron" else "driver"
+
     @cache
     def trial(alpha: float, step: float) -> DeliveredHead:
         head = DeliveredHead.model_validate(replay(trim, alpha, step))
@@ -129,7 +138,7 @@ def _close_speed(
         return head
 
     def residual(alpha: float) -> float:
-        return trial(alpha, cfg.step_s).head_speed_mph - cfg.target_chs_mph
+        return trial(alpha, cfg.step_s).head_speed_mph - target
 
     lo, hi = cfg.bracket
     if residual(lo) * residual(hi) > 0:
@@ -141,17 +150,17 @@ def _close_speed(
         results[step] = trial(alpha, step)
         return results[step]
 
-    report = halving(cfg.club, solve, cfg.step_s)
+    report = halving(club, solve, cfg.step_s)
     fine = cfg.step_s / 2
     if (
-        report.club != cfg.club
+        report.club != club
         or report.step_s != cfg.step_s
         or report.passed is not True
         or results.keys() != {cfg.step_s, fine}
     ):
         raise DeliveryFailure("Timestep halving failed or incomplete")
     for head in results.values():
-        if abs(head.head_speed_mph - cfg.target_chs_mph) > SPEED_TOLERANCE_MPH:
+        if abs(head.head_speed_mph - target) > SPEED_TOLERANCE_MPH:
             raise DeliveryFailure("Delivered speed outside tolerance")
     return alpha, results[fine], report
 
