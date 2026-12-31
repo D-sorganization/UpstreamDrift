@@ -106,4 +106,5 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Held-Out Swing Validation](../research/force_plate_contract/held_out.md) — Compare frozen predictions with paired plate and launch monitor exports.
    - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
    - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.
+   - [Shot Lab Clip Inputs](../../src/shared/python/physics/shot_clip.py) pair each preset’s attempts with its [export disclosures](../development/shot_lab_sampling.md#showcase-clip-inputs).
    - [Shot Sampling](../../src/shared/python/physics/shot_sampling.py) generates paired scenarios with assumed spreads. See [Shot Lab Sampling](../development/shot_lab_sampling.md).

@@ -22,3 +22,32 @@ Run `python -m pytest tests/unit/physics/test_shot_sampling.py`. Test
 prefix means at 1,000 and 10,000 against zero within four untruncated
 standard errors, paired source removal and exact replay. This checks the
 sampler, without claiming convergence of a measured shot distribution.
+
+## Showcase Clip Inputs
+
+Use [showcase_clips](../../src/shared/python/physics/shot_clip.py) once for
+a set of fade, draw, low and high clips. Neutral remains the reference
+for height comparisons. Each preset restarts the same
+seeded sampler with the selected handedness and both sources enabled.
+The random draws are paired. The resulting setup values can differ because
+the center and feasible interval depend on the preset.
+
+```python
+from src.shared.python.physics.shot_clip import showcase_clips
+from src.shared.python.physics.shot_sampling import Spreads
+
+clips = showcase_clips(spreads=Spreads(), seed=801, count=1000)
+fade = clips[0]
+```
+
+For each clip, use its `attempts` in order and display its `burn_in_lines`
+with the distribution. Preserve misses and ground contacts in the count.
+The labels include the assumed transfer fractions, all eight input standard
+deviations with units, seed and number of attempts. The export plan limits
+each preset to 10,000 attempts, the proposed export size in #18163. This
+bounds allocation while the app's video throughput remains unmeasured.
+
+Run `python3 -m pytest tests/unit/physics/test_shot_clip.py` to compare each
+clip with direct sampling for both hands, including zero spreads and misses.
+These tests cover export inputs. Frame composition, encoding and playback
+on Desktop and Web remain open under #18170.
