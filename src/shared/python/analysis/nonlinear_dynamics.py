@@ -25,13 +25,63 @@ def _lyapunov_nearest_neighbors(orbit: np.ndarray, window: int) -> np.ndarray:
     from scipy.spatial.distance import cdist
 
     count = int(orbit.shape[0])
-    dists_mat = cdist(orbit, orbit, metric="euclidean")
-    for index in range(count):
-        start = max(0, index - window)
-        end = min(count, index + window + 1)
-        dists_mat[index, start:end] = np.inf
-        dists_mat[index, index] = np.inf
-    return np.argmin(dists_mat, axis=1)
+    # Bound the distance scratch space to about 8 MiB (or one row).
+    block = max(1, 2**20 // count)
+    neighbors = np.full(count, -1, dtype=np.intp)
+    for start in range(0, count, block):
+        distances = cdist(orbit[start : start + block], orbit)
+        for index, row in enumerate(distances, start):
+            row[max(0, index - window) : index + window + 1] = np.inf
+            candidate = row.argmin()
+            if np.isfinite(row[candidate]):
+                neighbors[index] = candidate
+    return neighbors
+
+
+def _lyapunov_divergence(
+    data: np.ndarray, dt: float, tau: int, dim: int, window: int
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Follow fixed neighbor pairs and fit the supported mean log distances."""
+    if data is None:
+        raise ValueError("data must be provided")
+    require(tau >= 1, "tau must be >= 1", tau)
+    require(dim >= 1, "dim must be >= 1", dim)
+    require(window >= 1, "window must be >= 1", window)
+    signal = np.asarray(data, dtype=float)
+    if signal.ndim != 1:
+        raise ValueError("expected a one-dimensional signal")
+    empty = np.empty(0), np.empty(0), 0.0
+    span = (dim - 1) * tau + 1
+    count = len(signal) - span + 1
+    # Two supported lags need a separated pair with a successor on both sides.
+    if count <= window + 2 or not np.isfinite(signal).all() or not 0 < dt < np.inf:
+        return empty
+    steps = int(min(count, 0.5 / dt))
+    if steps < 2:
+        return empty
+
+    orbit = np.lib.stride_tricks.sliding_window_view(signal, span)[:, ::tau]
+    neighbors = _lyapunov_nearest_neighbors(orbit, window)
+    left = np.flatnonzero(neighbors >= 0)
+    right = neighbors[left]
+    times: list[float] = []
+    means: list[float] = []
+    for lag in range(steps):
+        valid = (left + lag < count) & (right + lag < count)
+        if not valid.any():
+            break
+        diff = orbit[left[valid] + lag] - orbit[right[valid] + lag]
+        distances = np.linalg.norm(diff, axis=1)
+        usable = distances[(distances > 1e-9) & np.isfinite(distances)]
+        if usable.size:
+            times.append(lag * dt)
+            means.append(float(np.log(usable).mean()))
+
+    if len(times) < 2:
+        return empty
+    slope = float(np.polyfit(times, means, 1)[0])
+    ensure(np.isfinite(slope), "LLE must be finite", slope)
+    return np.asarray(times), np.asarray(means), slope
 
 
 class NonlinearDynamicsMixin:
@@ -401,7 +451,7 @@ class NonlinearDynamicsMixin:
         ensure(np.isfinite(result), "correlation dimension must be finite", result)
         return result
 
-    def estimate_lyapunov_exponent(  # noqa: C901
+    def estimate_lyapunov_exponent(
         self,
         data: np.ndarray,
         tau: int = 1,
@@ -427,69 +477,22 @@ class NonlinearDynamicsMixin:
         Returns:
             Estimated LLE (nats/s)
         """
-        if data is None:
-            raise ValueError("data must be provided")
-        require(tau >= 1, "tau must be >= 1", tau)
-        require(dim >= 1, "dim must be >= 1", dim)
-        require(window >= 1, "window must be >= 1", window)
+        return _lyapunov_divergence(data, self.dt, tau, dim, window)[2]
 
-        N = len(data)
-        if window > N:
-            return 0.0
+    def compute_lyapunov_divergence(
+        self,
+        data: np.ndarray,
+        tau: int = 1,
+        dim: int = 3,
+        window: int = 50,
+    ) -> tuple[np.ndarray, np.ndarray, float]:
+        """Return lag seconds, mean log separation and fitted slope (nats/s).
 
-        M = N - (dim - 1) * tau
-        if M < 1:
-            return 0.0
-
-        orbit = np.zeros((M, dim))
-        for d in range(dim):
-            orbit[:, d] = data[d * tau : d * tau + M]
-
-        nearest_neighbors = _lyapunov_nearest_neighbors(orbit, window)
-
-        max_steps = min(M, int(1.0 / self.dt * 0.5)) if self.dt > 0 else 10
-
-        divergence = np.zeros(max_steps)
-        counts = np.zeros(max_steps)
-
-        for i in range(max_steps):
-            idx1_vec = np.arange(M) + i
-            idx2_vec = nearest_neighbors + i
-
-            valid_mask = (idx1_vec < M) & (idx2_vec < M)
-
-            if not np.any(valid_mask):
-                continue
-
-            p1 = orbit[idx1_vec[valid_mask]]
-            p2 = orbit[idx2_vec[valid_mask]]
-
-            diff = p1 - p2
-            # ⚡ Bolt: np.einsum is ~2.5x faster than np.sum(diff**2, axis=1)
-            diff_f = diff.astype(float, copy=False)
-            dists = np.sqrt(np.einsum("...i,...i->...", diff_f, diff_f))
-
-            valid_dists_mask = dists > 1e-9
-            valid_dists = dists[valid_dists_mask]
-
-            if len(valid_dists) > 0:
-                divergence[i] += np.log(
-                    valid_dists
-                ).sum()  # ⚡ Bolt: calling .sum() directly on array is faster than np.sum()
-                counts[i] += len(valid_dists)
-
-        counts[counts == 0] = 1.0
-        avg_log_dist = divergence / counts
-
-        t_axis = np.arange(max_steps) * self.dt
-
-        if len(t_axis) > 1:
-            slope, _ = np.polyfit(t_axis, avg_log_dist, 1)
-            result = float(slope)
-            ensure(np.isfinite(result), "LLE must be finite", result)
-            return result
-
-        return 0.0
+        Use uniformly sampled scalar data. Exclude neighbors within ``window``
+        samples and track pairs for up to half a second. Fewer than two
+        supported lags yield empty arrays and the scalar fallback of zero.
+        """
+        return _lyapunov_divergence(data, self.dt, tau, dim, window)
 
     def compute_permutation_entropy(
         self,
