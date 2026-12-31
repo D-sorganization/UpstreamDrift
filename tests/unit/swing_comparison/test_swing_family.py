@@ -147,6 +147,7 @@ def test_required_metadata(key: str) -> None:
         {"provenance_hash": "xyz"},
         {"achieved_retiming_alpha": None},
         {"achieved_retiming_alpha": 0},
+        {"achieved_retiming_alpha": 1e300},
         {"retiming_mode": "nonuniform"},
         {"schema_version": "2.0"},
         {"achieved_params": {"lag_delta_deg": True}},
