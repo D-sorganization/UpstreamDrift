@@ -182,3 +182,34 @@ def test_missing_loads_do_not_produce_zero_peaks() -> None:
         assess(run)
     with pytest.raises(ValueError):
         torque_scaling(swing(), run, GRAVITY)
+
+
+def test_identity_scaling_preserves_tiny_signed_torques() -> None:
+    base = swing(torques=(2e-8, -4e-8, 3e-8))
+    row = torque_scaling(base, base, ((2000.0, 0.0),) * 3)[0]
+    assert row.reference_ratio == 1.0
+    assert row.deviation_nm == 0.0
+
+
+def test_missing_solver_evidence_is_a_contract_error() -> None:
+    zero = Residuals(shaft_nm=0, grip_m=0, contact_n=0, force_n=0, moment_nm=0)
+    limits = PhysicsLimits(
+        residuals=zero, body_lower=(0.0,), body_upper=(1.0,), strength_nm=(5.0, 1.0)
+    )
+    invalid: Any = None
+    run = swing()
+    with pytest.raises(ValueError):
+        check_realizability(run, run.content_sha256(), invalid, limits)
+    with pytest.raises(ValueError):
+        torque_scaling(run, invalid)
+
+
+def test_impact_may_shift_when_only_the_passive_shaft_response_changes() -> None:
+    def replay(tempo: float, impact: int) -> v.SwingVariationBundle:
+        base = swing(tempo)
+        first, mid, last = base.samples
+        extra = mid.model_copy(update={"phase": 0.75, "time_s": 2 + 0.75 / tempo})
+        return swing(tempo, impact_index=impact, samples=(first, mid, extra, last))
+
+    row = torque_scaling(replay(1, 2), replay(2, 3), GRAVITY + ((2.0, 0.0),))[0]
+    assert row.reference_ratio == 5.5
