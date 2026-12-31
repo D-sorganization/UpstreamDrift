@@ -51,9 +51,10 @@ class ClubInertialPreset:
         mass = np.array([s["mass_kg"] for s in solids])
         height = np.array([-s["placement"][1][3] for s in solids])
         balance = float(mass @ height / mass.sum())
-        moi = sum(np.diag(s["inertia_com_kg_m2"]) for s in solids)
+        moi = np.sum([np.diag(s["inertia_com_kg_m2"]) for s in solids], axis=0)
         moi = moi + mass @ (height - balance) ** 2 * np.array([1.0, 0.0, 1.0])
-        return cls(club_id, float(mass.sum()), balance, tuple(map(float, moi)))
+        heel_toe, shaft, face_back = (float(value) for value in moi)
+        return cls(club_id, float(mass.sum()), balance, (heel_toe, shaft, face_back))
 
 
 CLUB_PRESETS: Mapping[str, ClubInertialPreset] = MappingProxyType(
