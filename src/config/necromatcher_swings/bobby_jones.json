@@ -4,11 +4,11 @@
   "wave": 0,
   "era": "c. 1926-1930",
   "club_id": "hickory_persimmon_1920s",
-  "evidence_tier": "hybrid",
+  "evidence_tier": "authored-estimate",
   "timing_uncertainty_ms": 45.0,
   "sources": [
     "Authored estimates for all swing values and timing uncertainty. No independent swing measurements are available.",
-    "Hybrid combines the hickory_persimmon_1920s equipment preset with an illustrative motion profile. The era describes styling only."
+    "The equipment preset is hickory_persimmon_1920s; the motion profile is illustrative. The era describes styling only."
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",

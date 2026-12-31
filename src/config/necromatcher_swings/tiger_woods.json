@@ -4,11 +4,11 @@
   "wave": 0,
   "era": "c. 2000",
   "club_id": "titleist_975d_x100",
-  "evidence_tier": "hybrid",
+  "evidence_tier": "authored-estimate",
   "timing_uncertainty_ms": 25.0,
   "sources": [
     "Authored estimates for all swing values and timing uncertainty. No independent swing measurements are available.",
-    "Hybrid combines the sourced club specification in src/config/tiger_2000_driver_spec.json (Titleist 975D 7.5 deg, Dynamic Gold X100, 43.5 in) with an illustrative motion profile. The era describes the club and styling only."
+    "Only the club specification is sourced, from src/config/tiger_2000_driver_spec.json (Titleist 975D 7.5 deg, Dynamic Gold X100, 43.5 in); the motion profile is illustrative. The era describes the club and styling only."
   ],
   "unscored_observables": [
     "ground_reaction_forces_N",

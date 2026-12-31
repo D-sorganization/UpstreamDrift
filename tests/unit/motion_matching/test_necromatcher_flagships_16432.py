@@ -6,9 +6,12 @@ import json
 import math
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+
+from src.shared.python.motion_matching import golfer_swing_schema as gss
 
 pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[3]
@@ -142,11 +145,25 @@ def test_flagship_swing_schema_is_exact_and_finite(slug: str) -> None:
 def test_flagship_swings_are_labelled_authored_estimates(slug: str) -> None:
     s, _ = _load(slug)
     assert "authored estimates" in s["sources"][0].lower()
-    # Never selectable as calibrated or video-fitted evidence.
-    assert s["evidence_tier"] == "hybrid"
+    # Never selectable as calibrated, hybrid or video-fitted evidence.
+    assert s["evidence_tier"] == "authored-estimate"
     # Inputs cannot also be independent validation measurements.
     assert s["reference_benchmarks"] == {}
     assert set(s["unscored_observables"]) >= UNSCORED_METRICS
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+def test_flagship_render_record_carries_the_authored_note(slug: str) -> None:
+    pytest.importorskip("cv2")
+    pytest.importorskip("mujoco")
+    from scripts import render_necromatcher_matched_swing as render
+
+    profile = gss.load_golfer_swing_profile(slug)
+    replay: Any = SimpleNamespace(
+        keyframes={"top": 1}, dt_s=profile.dt_s, trajectory_sha256="ab"
+    )
+    record = render.swing_record(profile, replay)
+    assert record.get("evidence_note") == gss.AUTHORED_ESTIMATE_NOTE
 
 
 @pytest.mark.parametrize("slug", SLUGS)
