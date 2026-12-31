@@ -25,7 +25,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
-from PIL import Image, ImageDraw  # noqa: E402
+from PIL import Image  # noqa: E402
 
 WIDTH_PX = 1280
 HEIGHT_PX = 640
@@ -103,8 +103,8 @@ def load_source(source_path: Path) -> SocialPreviewSpec:
 
 def _gradient() -> np.ndarray:
     """Vertical navy-to-deep-blue gradient matching the brand palette."""
-    top = np.array([26, 54, 93], dtype=float) / 255.0  # #1a365d
-    bottom = np.array([10, 25, 47], dtype=float) / 255.0
+    top = np.array([36, 80, 138], dtype=float) / 255.0  # #24508a
+    bottom = np.array([18, 41, 75], dtype=float) / 255.0  # #12294b
     strip = np.linspace(0.0, 1.0, HEIGHT_PX)[:, None, None]
     image = top[None, None, :] * (1.0 - strip) + bottom[None, None, :] * strip
     return np.repeat(image, WIDTH_PX, axis=1)
@@ -123,17 +123,10 @@ def _render_fig(spec: SocialPreviewSpec) -> plt.Figure:
         aspect="auto",
         zorder=0,
     )
-    # Brand swoosh: a blue-to-green gradient curve under the text block.
+    # Brand swing arc: a green curve under the text block.
     x = np.linspace(40, 760, 400)
     y = 120 + 36 * np.sin((x - 40) / 720.0 * np.pi)
-    for index in range(len(x) - 1):
-        blend = index / (len(x) - 1)
-        color = (
-            0x25 / 255 * (1 - blend) + 0x10 / 255 * blend,
-            0x63 / 255 * (1 - blend) + 0xB9 / 255 * blend,
-            0xEB / 255 * (1 - blend) + 0x81 / 255 * blend,
-        )
-        ax.plot(x[index : index + 2], y[index : index + 2], color=color, lw=5)
+    ax.plot(x, y, color="#2fbf71", lw=5, solid_capstyle="round")
     ax.text(
         64,
         470,
@@ -172,22 +165,17 @@ def _render_fig(spec: SocialPreviewSpec) -> plt.Figure:
         ha="left",
     )
     if LOGO_PATH.is_file():
-        inset = fig.add_axes((0.735, 0.30, 0.205, 0.41))
-        inset.imshow(_circular_logo())
+        inset = fig.add_axes((0.715, 0.27, 0.23, 0.46))
+        inset.imshow(_logo_pixels())
         inset.patch.set_alpha(0.0)
         inset.axis("off")
     return fig
 
 
-def _circular_logo() -> np.ndarray:
-    """Return the logo masked to a disc so its white corners vanish."""
+def _logo_pixels() -> np.ndarray:
+    """Return the logo as RGBA pixels; its corners are already transparent."""
     with Image.open(LOGO_PATH) as opened:
-        logo = opened.convert("RGBA")
-    mask = Image.new("L", logo.size, 0)
-    draw = ImageDraw.Draw(mask)
-    draw.ellipse([0, 0, logo.width - 1, logo.height - 1], fill=255)
-    logo.putalpha(mask)
-    return np.asarray(logo)
+        return np.asarray(opened.convert("RGBA"))
 
 
 def render(spec: SocialPreviewSpec, destination: Path) -> Path:

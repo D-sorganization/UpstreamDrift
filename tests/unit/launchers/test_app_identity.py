@@ -71,13 +71,13 @@ def test_canonical_icon_candidates_order() -> None:
     assert isinstance(CANONICAL_ICON_CANDIDATES, tuple)
     assert CANONICAL_ICON_CANDIDATES[0] == "golf_logo.ico"
     assert "golf_suite_unified.ico" in CANONICAL_ICON_CANDIDATES
-    assert "golf_robot_windows_optimized.ico" in CANONICAL_ICON_CANDIDATES
+    assert not [name for name in CANONICAL_ICON_CANDIDATES if "robot" in name]
 
 
 def test_resolve_canonical_icon_finds_first_existing(tmp_path: Path) -> None:
     """resolve_canonical_icon returns the first candidate present on disk."""
-    third_icon = tmp_path / "golf_robot_windows_optimized.ico"
-    third_icon.write_bytes(b"ico-data-3")
+    third_icon = tmp_path / "golf_logo.png"
+    third_icon.write_bytes(b"png-data-3")
 
     resolved = resolve_canonical_icon(assets_dir=tmp_path)
     assert resolved == third_icon

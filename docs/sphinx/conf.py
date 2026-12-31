@@ -24,6 +24,8 @@ exclude_patterns: list[str] = []
 # -- Options for HTML output -------------------------------------------------
 html_theme = "sphinx_rtd_theme"
 html_static_path = ["_static"]
+html_logo = "../../assets/branding/logo.png"
+html_favicon = "../../ui/public/favicon.ico"
 
 # -- Auto-documentation configuration -------------------------------------------
 autodoc_mock_imports = [

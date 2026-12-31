@@ -41,7 +41,6 @@ from src.shared.python.motion_pipeline.coordinate_frame import (
 )
 from src.shared.python.motion_pipeline.sources import c3d_adapter
 from src.shared.python.motion_pipeline.sources.c3d_adapter import C3DAdapter
-from tests.helpers.ezc3d_support import require_ezc3d
 
 pytestmark = pytest.mark.unit
 
@@ -64,6 +63,10 @@ def _real_c3d_bytes(
     declared_unit: str = "mm",
     frame_spec: CoordinateFrameSpec = CANONICAL_ZUP_FRAME,
 ) -> bytes:
+    # Spawn reimports this module to unpickle the child target. Defer test
+    # helper imports until use so a shadowing tests package is harmless (#17903).
+    from tests.helpers.ezc3d_support import require_ezc3d
+
     require_ezc3d()
     scale = 1e-3 if declared_unit == "mm" else 1.0
     pts_m = np.asarray(markers_xyz, dtype=np.float64) * scale
@@ -737,10 +740,10 @@ def test_link_swapped_in_while_staging_receives_no_client_bytes(
     real_mkstemp, real_fdopen = tempfile.mkstemp, os.fdopen
     payload = _make_payload()
 
-    def swap_then_mkstemp(**kwargs: str) -> tuple[int, str]:
+    def swap_then_mkstemp(*, dir: str, prefix: str, suffix: str) -> tuple[int, str]:
         tenant_dir.rmdir()
         tenant_dir.symlink_to(outside, target_is_directory=True)
-        return real_mkstemp(**kwargs)
+        return real_mkstemp(dir=dir, prefix=prefix, suffix=suffix)
 
     monkeypatch.setattr(qi.tempfile, "mkstemp", swap_then_mkstemp)
     # A read-only handle turns any attempted write into an untyped error.
@@ -830,6 +833,8 @@ def _legacy_parse_c3d(path: str) -> dict[str, object]:
 
     They read ``UNITS`` as empty and scale every file as if it were millimetres.
     """
+    from tests.helpers.ezc3d_support import require_ezc3d
+
     c3d = require_ezc3d().c3d(path)
     point = c3d["parameters"]["POINT"]
     xyz = c3d["data"]["points"][:3].transpose(2, 1, 0) * 1e-3
@@ -856,6 +861,21 @@ def _legacy_rust_child(c3d_path: Path, sender: Connection) -> None:
 def _rust_only_child(c3d_path: Path, sender: Connection) -> None:
     c3d_adapter._HAS_EZC3D = False
     _legacy_rust_child(c3d_path, sender)
+
+
+def test_spawned_parser_survives_shadowed_tests_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fresh interpreter can resolve a different top-level tests package."""
+    payload = _make_payload()
+    shadow = tmp_path / "tests"
+    shadow.mkdir()
+    (shadow / "__init__.py").touch()
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(qi, "_c3d_child", _legacy_rust_child)
+
+    receipt = validate_in_quarantine(payload, IntakeScope("a", tmp_path / "q", "v1"))
+    assert receipt.quarantined_path.read_bytes() == payload.raw_bytes
 
 
 @pytest.fixture(params=["stubbed_legacy_wheel", "installed_wheel"])
