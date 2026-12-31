@@ -477,7 +477,7 @@ async function assertClosedPanelsTappable(page, font) {
       onTop: title.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
     };
   }));
-  assert.equal(panels.length, 6);
+  assert.equal(panels.length, 7);
   for (const { id, content, shown, bottom, tools, onTop } of panels) {
     const at = `closed #${id} in ${font || 'the system font'}`;
     assert.ok(onTop, `${at} is covered at its centre`);
@@ -564,7 +564,9 @@ test('swing planes: a live ISP, two FSP windows and tagged club forces (#17936)'
       await page.locator('#showFsp').check(); await page.locator('#showIsp').check();
       const both = await drawn(page), before = await text('ispInclination');
       assert.notEqual(both, plain);
+      await page.evaluate(() => { window.readout = document.querySelector('[data-row=ispNormal] span').firstChild; });
       await seek(190);
+      assert.ok(await page.evaluate(() => window.readout === document.querySelector('[data-row=ispNormal] span').firstChild));
       assert.notEqual(await text('ispInclination'), before, 'the ISP follows the frame');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       if (width > 900) {

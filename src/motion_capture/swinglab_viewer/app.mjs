@@ -10,6 +10,7 @@ import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { eventPins, ghostFrame } from './pins.mjs';
 import { LANDMARK_NAMES, landmarkDeltas, renderViews, showDeltas, splitViewports, syntheticReferenceRW3 } from './compare.mjs';
+import { createPlanePanel } from './plane_view.mjs';
 import { createStudio } from './studio.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 import { createCoach } from './coach_view.mjs';
@@ -129,7 +130,7 @@ function drawViews() {
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
   views[0].hide = ghost.skeleton.objects;
-  views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
+  views[1].hide = [guides, planePanel.object, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   renderViews(renderer, h, views, (view) => {
     camera.position.copy(home);
     if (view === views[1]) camera.position.add(ghost.offset);
@@ -321,6 +322,7 @@ function show(frame) {
   const values = swing.metrics(frame);
   for (const update of metricCells) update(values);
   showDelivery();
+  planePanel.show(frame);
   swing.skeleton.show(frame);
   swing.studio.show(frame);
   displayGhost(frame);
@@ -384,6 +386,8 @@ function placeFloor(tracks) {
   floorGrid.position.copy(center); backdropGroup.position.copy(center);
   scene.add(floorGrid);
 }
+
+const planePanel = createPlanePanel(THREE, $, () => { if (swing) show(swing.frame); });
 
 /* frame-start */
 const frameTable = /* frame-table */;
@@ -487,7 +491,7 @@ function load(parsed, source, override, anchors = []) {
   $('confirm').onclick=()=>load(parsed,source,{...state,confirmed:true});
   $('badge').textContent=override?.confirmed ? state.badge : override ? 'Unconfirmed' : 'Auto-Inferred';
   $('warnings').textContent=state.warnings.join(' ');
-  if (override?.confirmed) return; // The same axes only update the badge and warnings.
+  if (override?.confirmed) { planePanel.confirm(); return; }
   stop();
   removeGhost();
   for (const child of [...scene.children]) scene.remove(child);
@@ -506,7 +510,8 @@ function load(parsed, source, override, anchors = []) {
   swing.pins = kept.pins ?? (parsed.rows.length >= 10 ? eventPins(parsed.rows.length) : null);
   if (kept.ghost) placeGhost(kept.ghost);
   updatePins();
-  scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
+  planePanel.load({ tracks, rate: swing.rate, pins: swing.pins, confirmed: Boolean(override?.confirmed) });
+  scene.add(planePanel.object, ...swing.skeleton.objects, ...traces.map((view) => view.object));
   placeFloor(tracks);
   swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
@@ -643,6 +648,7 @@ function updateDeltas() {
 
 function focusEvent() {
   updatePins();
+  planePanel.refit();
   seek(swing.pins.frames[selectedPin()]);
 }
 
@@ -769,7 +775,7 @@ $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo', 
 for (const id of [...eventFields, 'axialLead']) $(id).oninput = updateRotation;
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'drawer', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
+for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'planes', 'drawer', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);

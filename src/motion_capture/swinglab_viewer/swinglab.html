@@ -63,24 +63,30 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #rotation input,#rotation select{width:100%;min-width:0;min-height:44px;padding:6px;border-radius:6px;background:#0f1a21;border:1px solid #446070;color:#fff;font:16px system-ui}
 #readings{margin:10px 0 12px;overflow-wrap:anywhere}#readings strong{color:#7fd6c2}#readings small{color:#a9bcc4}#angle{margin-left:10px}
 #axial,#peaks{display:block;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums}#peaks{color:#bcd2df}
+#views:has(>#planes[open])>details:not([open]),#views:has(>details[open])>#planes:not([open]){display:none}
+#planes{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;padding:0 14px;border:1px solid #36505d;border-radius:12px;background:#14232c;box-shadow:0 6px 18px #0003}#planes[open]{width:314px}
+#planes summary{position:sticky;top:0;z-index:1;background:#14232c;padding:12px 0;min-height:44px;color:#93dfd1;font-weight:600}#planes .row{gap:4px 12px}#planes .row label{display:flex;align-items:center;gap:6px;min-height:44px}#planes select{min-height:44px;padding:6px 8px}
+#planes dl{margin:4px 0 8px}#planes dd{flex-wrap:wrap}#planes dd small{width:auto;color:#83ddc8;font-size:11px}#planes small{color:#a9bcc4}
+#ispPlot{position:relative}#ispPlot canvas{display:block;width:100%;height:96px}#ispCursor{position:absolute;inset:0 auto 0 0;width:1px;background:#fff}
 @media(max-width:580px){
 #measurements{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-size:12px}
 #measurements small{display:block;float:none;font-size:10px;line-height:1.4}
 #metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
 }
 @media(max-width:720px){
- body:has(:is(#delivery,#events,#metrics,#rotation,#coach)[open]) :is(#cameras,#drawer,#tools){display:none}
+ body:has(:is(#delivery,#events,#metrics,#planes,#rotation,#coach)[open]) :is(#cameras,#drawer,#tools){display:none}
  body:has(#inspector[open]) :is(#cameras,#drawer,#frameRow){display:none}
  /* With every panel closed, five titles fit above the tools; a wider font scrolls them. */
  #views:not(:has(>details[open])){overflow-y:auto}
  #views>details:not([open]){flex-shrink:0}
  #views>details:not([open])>summary{padding-block:4px;line-height:1.25;align-content:center}
+ #views>#planes:not([open]){position:absolute;right:14px;top:108px;max-width:40%}#planes:not([open]) summary span{display:none}
  #views>#coach:not([open]){position:absolute;right:14px;top:58px} /* Under Traces, where there is room. */
  #cameras{gap:4px}#cameras button{padding:6px;font-size:13px}
  /* One panel at a time: the closed ones give it their room, and the swing keeps 260px. */
  #views:has(>details[open])>details:not([open]){display:none}
  #side:has(#views>details[open])>#views{flex:1}
- :is(#delivery,#events,#metrics,#rotation)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
+ :is(#delivery,#events,#metrics,#planes,#rotation)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
  #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px}#checks p{margin:1px 0}
  #checks .row{gap:4px}#checks :is(select,button){padding:6px}
  #inspector summary{position:sticky;top:0;padding:10px 14px;background:#14232c}
@@ -205,6 +211,16 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <input type="text" maxlength="1000" aria-label="Edit label or note">
 <div class="row"><button></button><button>Delete</button></div>
 </section></div></div></details>
+<details id="planes" name="panel">
+<summary>Swing planes<span> and club force</span></summary>
+<div class="row"><label><input type="checkbox" id="showFsp">FSP disc</label><label><input type="checkbox" id="showIsp">Live ISP disc</label>
+<select id="fspWindow" aria-label="FSP window"><option value="execution">Execution P6–P8</option><option value="downswing">Downswing P4–P7</option></select>
+<select id="clubPreset" aria-label="Club preset"><option value="">Club</option></select></div>
+<dl id="planeRows"></dl>
+<div id="ispPlot"><canvas role="img" aria-label="Instantaneous swing plane inclination and normal over the recording"></canvas><i id="ispCursor"></i></div>
+<small id="ispLegend"></small>
+<p><small>Needs the Club sensor at the head and +Z up. Force is what the golfer applies, weight removed, at the mid-hands. Ball contact is ignored.</small></p>
+</details>
 </div>
 <details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details><div id="coachCues"></div></div>
 <div id="tools" class="row"><div id="frameRow" class="row"><label>Up <select id="up"></select></label><label>Target <select id="target"></select></label>

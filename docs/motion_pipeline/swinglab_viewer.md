@@ -319,6 +319,24 @@ wide, an open panel hides the other panels and the camera and trace options, and
 swing is drawn in the space below it. Close it to choose another panel. Only the
 Validation Inspector keeps the playback options, because it needs the joint picker.
 
+## Swing Planes and Club Force
+
+Open **Swing planes and club force**. It needs a recorded sample rate, a Club
+sensor at the clubhead, both hand sensors and +Z up.
+
+- **FSP disc** (blue) is the plane fitted between the shaft-horizontal frames
+  around impact (P6 to P8). **Downswing P4–P7** compares it with Top to Impact.
+  Pins you moved replace the detected frames; guides never do. The panel gives
+  inclination, measured and total frames, and perpendicular RMS distance.
+  Direction appears after **Confirm**.
+- **Live ISP disc** (yellow) follows the clubhead during playback. The curves show
+  its inclination and unit normal. They break where the path is too noisy.
+- **Club** selects typical inertia for a driver, 3-wood, 7-iron or wedge. Net
+  force, its parts relative to the ISP and the net couple are then shown as
+  **Derived (Club Preset)**. They are estimates, never measured forces.
+
+Equations, thresholds and limits: [plane analysis](swinglab_planes.md).
+
 ## Driver Forward Kinematics
 
 Export the reference driver geometry from the repository root with MuJoCo installed.

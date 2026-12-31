@@ -1,8 +1,8 @@
 /** Diagnostics in capture coordinates. No axis repair or gap filling (#17915). */
 import { SKELETON_PAIRS } from '../rw3_viewer/core.mjs';
+import { dot3 } from './planes.mjs';
 
 const edgeM = 0.1; // motion_pipeline.pose_contracts.TRIAD_LENGTH_M
-const dot3 = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
 const offset3 = (to, from) => to.map((value, i) => value - from[i]);
 
 /** Compare the raw Gram matrix to identity as in motion_pipeline.transforms._rotation. */

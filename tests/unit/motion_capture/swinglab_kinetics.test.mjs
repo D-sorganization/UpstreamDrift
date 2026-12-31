@@ -22,6 +22,9 @@ test('the execution zone runs between shaft-horizontal frames and edited pins ov
   assert.equal(downswing.frames[0], 120);
   close(angles[downswing.frames[1]], 0, 0.06);
   assert.equal(execution.source, 'Shaft horizontal');
+  assert.equal(swingWindows(club, grip, null, null).execution, null);
+  const gap = grip.with(160, null);
+  assert.deepEqual(swingWindows(club, gap, RATE, null).execution, execution);
   pins.set(7, 180);
   const edited = swingWindows(club, grip, RATE, pins).execution;
   assert.deepEqual([edited.frames[1], edited.source], [180, 'Includes pins']);
