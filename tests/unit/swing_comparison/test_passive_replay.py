@@ -2,11 +2,16 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
 
 from src.shared.python.core.physics_constants import GOLF_BALL_RADIUS_M
+from src.shared.python.swing_comparison.passive_replay import (
+    first_contact,
+    replay_flexible,
+)
 from src.shared.python.swing_comparison.variation import (
     SwingSample,
     SwingVariationBundle,
@@ -22,8 +27,6 @@ SEEDS = (
 
 
 def test_swept_face_detects_first_entry_and_uses_only_incoming_speed() -> None:
-    from src.shared.python.swing_comparison.passive_replay import first_contact
-
     # No recorded sample is inside the ball. A faster return must not win.
     t = np.arange(6) * 0.002
     path = np.zeros((6, 3))
@@ -36,8 +39,6 @@ def test_swept_face_detects_first_entry_and_uses_only_incoming_speed() -> None:
 
 @pytest.mark.parametrize("offset", [0.022, float("nan"), float("inf")])
 def test_misses_and_unobservable_contacts_fail_closed(offset: float) -> None:
-    from src.shared.python.swing_comparison.passive_replay import first_contact
-
     path = np.zeros((4, 3))
     path[:, 0] = [-0.04, -0.2, -0.1, 0.1]
     path[:, 1] = offset
@@ -46,8 +47,6 @@ def test_misses_and_unobservable_contacts_fail_closed(offset: float) -> None:
 
 
 def test_top_inside_ball_cannot_be_scored_as_a_new_strike() -> None:
-    from src.shared.python.swing_comparison.passive_replay import first_contact
-
     with pytest.raises(ValueError):
         first_contact(np.arange(4), np.zeros((4, 3)), 1, BALL)
 
@@ -99,8 +98,6 @@ def _spec() -> bytes:
 @pytest.mark.requires_mujoco
 def test_mujoco_replay_solves_sag_retimes_body_and_relocates_impact() -> None:
     pytest.importorskip("mujoco")
-    from src.shared.python.swing_comparison.passive_replay import replay_flexible
-
     preview = _preview()
     result = replay_flexible(
         preview,
@@ -128,8 +125,6 @@ def test_mujoco_replay_solves_sag_retimes_body_and_relocates_impact() -> None:
 @pytest.mark.parametrize("failure", ["grip", "rigid", "miss"])
 def test_no_solved_record_on_failed_replay(failure: str) -> None:
     pytest.importorskip("mujoco")
-    from src.shared.python.swing_comparison.passive_replay import replay_flexible
-
     preview = _preview()
     spec = _spec()
     if failure == "rigid":
@@ -149,8 +144,6 @@ def test_no_solved_record_on_failed_replay(failure: str) -> None:
 def test_invalid_or_unbounded_trials_refused_before_compiling(
     field: str, bad: float
 ) -> None:
-    from src.shared.python.swing_comparison.passive_replay import replay_flexible
-
     options = {"tempo_scale": 1.0, "timestep_s": 1e-4, field: bad}
     with pytest.raises(ValueError, match="tempo|timestep|budget|time"):
         replay_flexible(_preview(), b"invalid", ball_center_m=BALL, **options)
@@ -168,7 +161,6 @@ def test_articulated_closed_poses_get_weld_consistent_derivatives() -> None:
     from src.shared.python.motion_matching.pipeline.weld_projection import (
         weld_consistent_track,
     )
-    from src.shared.python.swing_comparison.passive_replay import replay_flexible
 
     preview, spec = _preview(), _spec()
     doc = json.loads(spec)
@@ -193,8 +185,6 @@ def test_articulated_closed_poses_get_weld_consistent_derivatives() -> None:
 
 
 def test_grazing_pass_has_no_incoming_normal_speed() -> None:
-    from src.shared.python.swing_comparison.passive_replay import first_contact
-
     path = np.zeros((4, 3))
     path[:, 0] = [-0.05, -0.2, -0.1, 0.1]
     path[:, 1] = GOLF_BALL_RADIUS_M
@@ -202,9 +192,27 @@ def test_grazing_pass_has_no_incoming_normal_speed() -> None:
         first_contact(np.arange(4), path, 1, BALL)
 
 
-def test_endpoint_entry_is_a_hit_even_when_the_next_segment_moves_away() -> None:
-    from src.shared.python.swing_comparison.passive_replay import first_contact
-
+@pytest.mark.parametrize("x", [0.0, 2.0])
+def test_endpoint_entry_is_a_hit_even_when_the_next_segment_moves_away(
+    x: float,
+) -> None:
     path = np.zeros((4, 3))
     path[:, 0] = [-0.05, -0.2, -GOLF_BALL_RADIUS_M, -0.25]
-    assert first_contact(np.arange(4), path, 1, BALL).time_s == pytest.approx(2)
+    path[:, 0] += x
+    assert first_contact(np.arange(4), path, 1, (x, 0.0, 0.0)).time_s == pytest.approx(
+        2
+    )
+
+
+@pytest.mark.parametrize("top", [True, 1.0, 1.5])
+def test_top_must_be_an_integer_sample(top: Any) -> None:
+    with pytest.raises(ValueError, match="top"):
+        first_contact(np.arange(4), np.eye(4, 3), top, BALL)
+
+
+def test_tangent_then_entry_uses_the_shared_sample() -> None:
+    r = GOLF_BALL_RADIUS_M
+    path = [[-0.2, 0.2, 0], [-r, 0.1, 0], [-r, 0, 0], [0, 0, 0]]
+    hit = first_contact(np.arange(4), np.asarray(path), 1, BALL)
+    assert hit.index == hit.time_s == 2
+    assert hit.speed_mps == pytest.approx(r)
