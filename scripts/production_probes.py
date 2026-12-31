@@ -12,14 +12,28 @@ A missing engine reads as ``unavailable``, never as ``pass``.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import math
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from itertools import chain, pairwise
 from types import FrameType
+from typing import TYPE_CHECKING
 
 from src.config.feature_map_loader import Feature, FeatureMap
+
+if TYPE_CHECKING:
+    from src.api.routes.putting_green import PuttSimulationResponse
+
+#: Non-default green speed exposes a handler that ignores the request.
+_STIMP_FT = 12.0
+#: Independent calibration definition from ADR-0045 and the putting reference.
+_RELEASE_MPS = 1.83
+#: 0.005 m/s stop truncation leaves at most 28 micrometres at Stimp 12.
+_ROLL_ATOL_M = 3e-5
 
 #: Bruno 2015 (doi 10.1115/1.4030408, section 2.1) thoracic/lumbar motion split.
 BRUNO_2015_RATIO = {
@@ -95,7 +109,79 @@ def probe_trunk_coupling() -> list[str]:
     return problems
 
 
+def _roll_problems(putt: PuttSimulationResponse) -> list[str]:
+    """Check a flat straight putt in +Y, with the hole outside the ball path."""
+    problems = []
+    if putt.roll_model != "usga-stimp-roll/1":
+        problems.append(f"unexpected roll_model: {putt.roll_model}")
+    modes = putt.modes
+    if not (len(modes) == len(putt.velocities) == len(putt.positions) >= 3):
+        return [*problems, "missing or misaligned trajectory samples"]
+    for point in chain(putt.velocities, putt.positions, [putt.final_position]):
+        if len(point) != 2 or not all(map(math.isfinite, point)):
+            return [*problems, "expected finite planar trajectory samples"]
+    if putt.holed or modes[-1] != "rest" or "roll" not in modes:
+        return [*problems, "expected a free roll to rest"]
+    speeds = [math.hypot(*v) for v in putt.velocities]
+    if not all(map(math.isfinite, speeds)) or speeds[-1] != 0.0:
+        return [*problems, "invalid speed or nonzero speed at rest"]
+    # Horizontal translational kinetic energy is proportional to speed squared.
+    # Compare speeds directly to avoid squaring a large finite input.
+    if any(b > a + 1e-12 * speeds[0] for a, b in pairwise(speeds)):
+        problems.append("horizontal kinetic energy increased on a flat green")
+    if putt.final_position != putt.positions[-1]:
+        problems.append("rest position differs from the last sample")
+
+    # The request specifies *putter* speed. Start after flight and skid. On a
+    # level green, constant deceleration gives d(v) / d(1.83) = (v / 1.83)^2.
+    first = modes.index("roll")
+    expected = _STIMP_FT * 0.3048 * (speeds[first] / _RELEASE_MPS) ** 2
+    actual = putt.final_position[1] - putt.positions[first][1]
+    if expected <= _ROLL_ATOL_M or not math.isclose(
+        actual, expected, abs_tol=_ROLL_ATOL_M, rel_tol=0.0
+    ):
+        problems.append(f"roll-out {actual:.8g} m, expected {expected:.8g} m")
+    return problems
+
+
+async def _simulate_flat_putt() -> list[str]:
+    """Exercise the public POST in-process on the dispatch trace's thread."""
+    import httpx
+    from fastapi import FastAPI
+
+    from src.api.routes.putting_green import PuttSimulationResponse, router
+
+    app = FastAPI()
+    app.include_router(router)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://probe"
+    ) as client:
+        response = await client.post(
+            "/tools/putting-green/simulate",
+            json={
+                "ball_x": 5.0,
+                "ball_y": 3.0,
+                "direction_x": 0.0,
+                "direction_y": 1.0,
+                "speed": 2.0,
+                "stimp_rating": _STIMP_FT,
+                "hole_x": 10.0,
+                "hole_y": 19.0,
+            },
+        )
+    if response.status_code != 200:
+        return [f"putting simulation returned HTTP {response.status_code}"]
+    return _roll_problems(PuttSimulationResponse.model_validate_json(response.content))
+
+
+def probe_putting_roll() -> list[str]:
+    """Report dispatch-independent model, energy and distance discrepancies."""
+    return asyncio.run(_simulate_flat_putt())
+
+
 PROBES: dict[str, Callable[[], list[str]]] = {
+    "putting-green-simulate": probe_putting_roll,
     "showpiece-golfer-model": probe_trunk_coupling,
 }
 

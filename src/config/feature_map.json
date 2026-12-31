@@ -118,7 +118,7 @@
         "Roll-out on a flat green matches the Stimpmeter definition.",
         "The ball gains no kinetic energy on a flat green."
       ],
-      "probe": null
+      "probe": "advisory"
     },
     {
       "id": "showpiece-golfer-model",

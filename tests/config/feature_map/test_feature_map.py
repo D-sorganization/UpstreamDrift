@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import tomllib
+from unittest.mock import Mock
 
 import pytest
 
@@ -115,8 +116,7 @@ def test_trunk_probe_catches_a_bypassed_exporter(monkeypatch) -> None:
 def roll_feature() -> loader.Feature:
     for dependency in ("fastapi", "httpx", "slowapi"):
         pytest.importorskip(dependency)
-    feature = loader.FeatureMap.load().feature(ROLL)
-    return feature
+    return loader.FeatureMap.load().feature(ROLL)
 
 
 def test_flat_green_roll_dispatch_and_physics(roll_feature: loader.Feature) -> None:
@@ -151,8 +151,21 @@ def test_roll_probe_catches_wrong_green_with_correct_dispatch(
     assert any("roll-out" in p for p in report.problems)
 
 
-def test_roll_probe_catches_spurious_energy_and_wrong_model(
-    roll_feature: loader.Feature, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("bad", "wrong_model"),
+    [
+        ([0.0, 0.8], True),
+        ([0.0], False),
+        ([0.0, float("nan")], False),
+        ([0.0, float("inf")], False),
+        ([0.0, 1e308], False),
+    ],
+)
+def test_roll_probe_reports_corrupt_output_without_aborting_the_command(
+    bad: list[float],
+    wrong_model: bool,
+    roll_feature: loader.Feature,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from src.api.routes import putting_green
 
@@ -160,33 +173,17 @@ def test_roll_probe_catches_spurious_energy_and_wrong_model(
 
     def corrupted(**kwargs: object) -> putting_green.PuttSimulationResponse:
         result = real.model_validate(kwargs)
-        result.roll_model = "retired"
-        result.velocities[-3] = [0.0, 0.8]
-        return result
-
-    monkeypatch.setattr(putting_green, "PuttSimulationResponse", corrupted)
-    report = probes.run_probe(roll_feature, probes.PROBES[ROLL])
-    assert report.status == "fail"
-    assert any("roll_model" in p for p in report.problems)
-    assert any("energy" in p for p in report.problems)
-
-
-@pytest.mark.parametrize(
-    "bad", [[0.0], [0.0, float("nan")], [0.0, float("inf")], [0.0, 1e308]]
-)
-def test_roll_probe_rejects_invalid_samples_without_aborting_the_command(
-    bad: list[float], roll_feature: loader.Feature, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from src.api.routes import putting_green
-
-    real = putting_green.PuttSimulationResponse
-
-    def damaged(**kwargs: object) -> putting_green.PuttSimulationResponse:
-        result = real.model_validate(kwargs)
+        if wrong_model:
+            result.roll_model = "retired"
         result.velocities[-3] = bad
         return result
 
-    monkeypatch.setattr(putting_green, "PuttSimulationResponse", damaged)
+    monkeypatch.setattr(
+        putting_green, "PuttSimulationResponse", Mock(wraps=real, side_effect=corrupted)
+    )
     report = probes.run_probe(roll_feature, probes.PROBES[ROLL])
     assert report.status == "fail"
     assert report.problems
+    if wrong_model:
+        assert any("roll_model" in p for p in report.problems)
+        assert any("energy" in p for p in report.problems)
