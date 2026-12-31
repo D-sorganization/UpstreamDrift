@@ -327,7 +327,7 @@ def test_drawn_solids_follow_and_reconcile_with_the_compiled_model() -> None:
     physics = MujocoBodyPoses(raw)
     view = build_inertia_view(raw, q, physics)
     solids = {s["name"]: s for b in spec["bodies"] for s in b["solids"]}
-    for i, row in enumerate(q):
+    for i, row in enumerate(q.tolist()):
         expected = spec_forward_kinematics(spec, dict(zip(order, row, strict=True)))
         for j, record in enumerate(view.document["solids"]):
             item = solids[record["solid"]]

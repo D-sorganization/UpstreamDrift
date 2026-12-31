@@ -62,6 +62,11 @@ _PARTS = (
 _QUALIFICATION = "de Leva-derived estimate, unvalidated"
 
 
+def _xyz(point: np.ndarray) -> tuple[float, float, float]:
+    x, y, z = point.tolist()
+    return x, y, z
+
+
 def _locations(v1: Mapping[str, Any]) -> TrunkJointLocations:
     cervicale, midhip = c7t1_landmark(v1), hjc_midpoint(v1)
     span = midhip - cervicale
@@ -87,8 +92,8 @@ def _locations(v1: Mapping[str, Any]) -> TrunkJointLocations:
     if not np.allclose(points["MIDH"], midhip, atol=1e-12, rtol=0):
         raise ValueError("de Leva part lengths do not close at MIDH")
     return TrunkJointLocations(
-        tuple(points["OMPH"]),
-        tuple(points["XYPH"]),
+        _xyz(points["OMPH"]),
+        _xyz(points["XYPH"]),
         "De Leva Table 4 male lengths scaled to the neutral CERV–MIDH span. "
         "OMPH and XYPH are regional pivot proxies, not measured vertebral centres.",
         {
