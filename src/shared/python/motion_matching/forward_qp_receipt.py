@@ -80,7 +80,7 @@ def _summary(spec: dict[str, Any], time: Array, q: Array) -> SwingSummary:
     gaps = np.empty(len(time))
     for i, row in enumerate(q):
         poses = spec_body_poses(
-            spec, dict(zip(spec["coordinate_order"], row, strict=True))
+            spec, dict(zip(spec["coordinate_order"], row.tolist(), strict=True))
         )
         pose = poses[head["body"]] @ head["placement"]
         club[i] = (pose @ centre)[:3]
