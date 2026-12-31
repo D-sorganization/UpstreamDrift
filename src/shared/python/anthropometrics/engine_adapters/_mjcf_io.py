@@ -477,6 +477,13 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
             nonnegative=nonnegative,
         )
 
+    def _hand_number(field: str) -> float | None:
+        # Only an absent hand field means "derive the default" (legacy
+        # sidecars). A present value, including null, must validate.
+        if field not in sidecar:
+            return None
+        return _sidecar_number(sidecar[field], field, sidecar_path, positive=True)
+
     try:
         return SubjectAnthropometrics(
             subject_id=_sidecar_str(sidecar["subject_id"], "subject_id", sidecar_path),
@@ -492,8 +499,8 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
             ),
             age_years=_optional_number("age_years", nonnegative=True),
             sex=_sidecar_str(sidecar.get("sex", "unspecified"), "sex", sidecar_path),
-            hand_length_m=_optional_number("hand_length_m", positive=True),
-            hand_breadth_m=_optional_number("hand_breadth_m", positive=True),
+            hand_length_m=_hand_number("hand_length_m"),
+            hand_breadth_m=_hand_number("hand_breadth_m"),
         )
     except TypeError as exc:
         raise ValueError(

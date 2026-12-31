@@ -298,3 +298,25 @@ def test_mjcf_incomplete_sidecar_top_level_raises_contextual_error(
     _save_sidecar(out, sidecar)
     with pytest.raises(ValueError, match="height_m"):
         read_mjcf_subject(out)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("field", ["hand_length_m", "hand_breadth_m"])
+def test_mjcf_null_hand_value_rejected(tmp_path: Path, field: str) -> None:
+    out = tmp_path / "rig.xml"
+    write_mjcf_subject(_subject(), out)
+    data = _load_sidecar(out)
+    data[field] = None
+    _save_sidecar(out, data)
+    with pytest.raises(ValueError, match=field):
+        read_mjcf_subject(out)
+
+
+@pytest.mark.unit
+def test_mjcf_null_age_years_still_accepted(tmp_path: Path) -> None:
+    out = tmp_path / "rig.xml"
+    write_mjcf_subject(_subject(), out)
+    data = _load_sidecar(out)
+    data["age_years"] = None
+    _save_sidecar(out, data)
+    assert read_mjcf_subject(out).age_years is None
