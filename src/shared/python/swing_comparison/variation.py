@@ -2,8 +2,8 @@
 
 Read JSON with SwingVariationBundle.model_validate_json. Coordinates use the
 baseline model's generalized coordinate order and SI units (m, rad, s, N.m).
-Clubhead speed is the one tagged exception: the wire field is achieved_chs_mph,
-and the SI value is exposed by the achieved_chs_mps property. A fixture is
+Clubhead speed uses tagged mph fields for the request and achieved result.
+The achieved_chs_mps property exposes the measured speed in SI. A fixture is
 synthetic and must be watermarked by consumers, regardless of validity.
 """
 
@@ -12,9 +12,10 @@ from __future__ import annotations
 import hashlib
 import json
 from enum import StrEnum
+from itertools import pairwise
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator, validate_call
 
 Identifier = Annotated[str, Field(pattern=r"\S")]
 
@@ -25,6 +26,9 @@ MAX_CHS_MPH = 268.0
 MAX_TIME_S = 60.0
 MPH_TO_MPS = 0.44704
 
+_ElapsedTime = Annotated[float, Field(ge=0, le=MAX_TIME_S)]
+_ArcScale = Annotated[float, Field(gt=0, le=MAX_ARC_LENGTH_SCALE)]
+_ClubheadSpeed = Annotated[float, Field(gt=0, le=MAX_CHS_MPH)]
 _Coordinate = Annotated[float, Field(ge=-MAX_ABS_COORDINATE, le=MAX_ABS_COORDINATE)]
 _Torque = Annotated[float, Field(ge=-MAX_ABS_TORQUE_NM, le=MAX_ABS_TORQUE_NM)]
 Vector = Annotated[tuple[_Coordinate, ...], Field(min_length=1)]
@@ -70,6 +74,64 @@ class _Record(BaseModel):
         return hashlib.sha256(self.to_canonical_json().encode("utf-8")).hexdigest()
 
 
+class SwingVariationSpec(_Record):
+    """Prescribe a speed target or a body tempo multiplier for a flexible shaft.
+
+    Omit both to keep baseline timing. The arc scale is relative to the
+    baseline grip-center backswing length. Use content_sha256() as spec_hash.
+    """
+
+    target_chs_mph: _ClubheadSpeed | None = None
+    tempo_scale: float | None = Field(default=None, gt=0)
+    arc_length_scale: _ArcScale = 1.0
+    shaft_model: Literal["flexible"] = "flexible"
+
+    @model_validator(mode="after")
+    def validate_speed_mode(self) -> Self:
+        """A target speed requires solving for tempo instead of prescribing it."""
+        if self.target_chs_mph is not None and self.tempo_scale is not None:
+            raise ValueError("target_chs_mph and tempo_scale are mutually exclusive")
+        return self
+
+
+def _check_event_order(top_index: int, impact_index: int, count: int) -> None:
+    if not 0 < top_index < impact_index < count:
+        raise ValueError("Expected address before top before impact within samples")
+
+
+@validate_call(config=ConfigDict(strict=True, allow_inf_nan=False))
+def normalized_phase(
+    times_s: tuple[_ElapsedTime, ...], *, top_index: int, impact_index: int
+) -> tuple[float, ...]:
+    """Map a strictly increasing address-to-finish time grid to v1 phase.
+
+    Interpolate elapsed time within each event interval. The v1 fixture
+    anchors top at 0.5 and impact at 0.8. If impact ends the record it
+    takes the final phase of 1. This alignment is for comparing paths,
+    not for differentiating trajectories across event boundaries.
+    """
+    last = len(times_s) - 1
+    _check_event_order(top_index, impact_index, len(times_s))
+    if any(a >= b for a, b in pairwise(times_s)):
+        raise ValueError("Elapsed times must increase strictly")
+
+    anchors = [(0, 0.0), (top_index, 0.5)]
+    if impact_index < last:
+        anchors.append((impact_index, 0.8))
+    anchors.append((last, 1.0))
+
+    phases = [0.0]
+    for (start, left), (end, right) in pairwise(anchors):
+        duration = times_s[end] - times_s[start]
+        for index in range(start + 1, end):
+            fraction = (times_s[index] - times_s[start]) / duration
+            phases.append(left + fraction * (right - left))
+        phases.append(right)
+    if any(a >= b for a, b in pairwise(phases)):
+        raise ValueError("Time samples collapse to indistinguishable phases")
+    return tuple(phases)
+
+
 class SwingLoads(_Record):
     """Net joint torques ordered by the baseline's actuated degrees of freedom."""
 
@@ -79,7 +141,7 @@ class SwingLoads(_Record):
 class SwingSample(_Record):
     """One frame on both the elapsed-time and normalized phase axes."""
 
-    time_s: float = Field(ge=0, le=MAX_TIME_S)
+    time_s: _ElapsedTime
     phase: float = Field(ge=0, le=1)
     body_q: Vector
     shaft_q: Vector | None
@@ -111,8 +173,8 @@ class SwingVariationBundle(_Record):
     spec_hash: str = Field(pattern=r"^[a-f0-9]{64}$")
     source: Literal["fixture", "solver", "measured"]
     validity: ValidityStatus
-    arc_length_scale: float = Field(gt=0, le=MAX_ARC_LENGTH_SCALE)
-    achieved_chs_mph: float | None = Field(gt=0, le=MAX_CHS_MPH)
+    arc_length_scale: _ArcScale
+    achieved_chs_mph: _ClubheadSpeed | None
     failure_reason: Identifier | None
     samples: tuple[SwingSample, ...]
     top_index: int | None
@@ -146,12 +208,9 @@ class SwingVariationBundle(_Record):
 
         if self.failure_reason is not None:
             raise ValueError("Only failed solves may report a failure reason")
-        if (
-            self.top_index is None
-            or self.impact_index is None
-            or not 0 < self.top_index < self.impact_index < len(self.samples)
-        ):
-            raise ValueError("Expected address before top before impact within samples")
+        if self.top_index is None or self.impact_index is None:
+            raise ValueError("A trajectory requires top and impact indices")
+        _check_event_order(self.top_index, self.impact_index, len(self.samples))
         self._validate_history()
         return self
 

@@ -6,7 +6,7 @@ PYTHONPATH=.:vendor/ud-tools/src python -m scripts.check_inertia_view_parity
 (use ``;`` between the paths on Windows)
 
 Poses are synthetic. No capture data or fit is read. The exit code is 1 when any
-drawn segment differs from the compiled MuJoCo model.
+drawn segment or the reconstructed mass matrix differs from the compiled model.
 """
 
 from __future__ import annotations

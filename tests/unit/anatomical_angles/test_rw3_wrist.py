@@ -46,7 +46,7 @@ def test_perturbation_envelope_and_wrap() -> None:
     nominal = decompose_wrist(IDENTITY, r.as_matrix()[None], "R", **LIMITS).samples[0]
     axes = rng.normal(size=(400, 3))
     hand = r * Rotation.from_rotvec(0.02 * axes / np.linalg.norm(axes, axis=1)[:, None])
-    ulna = Rotation.from_euler("Y", rng.uniform(-0.04, 0.04, 400))
+    ulna = Rotation.from_euler("Y", rng.uniform(-0.04, 0.04, (400, 1)))
     trial = (ulna.inv() * hand).as_euler("YZX")[:, [1, 2, 0]] * [1, -1, 1]
     delta = (trial - np.asarray(nominal.angles_rad, dtype=float) + np.pi) % (
         2 * np.pi
