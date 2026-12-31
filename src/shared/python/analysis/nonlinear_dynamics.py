@@ -10,7 +10,7 @@ entropy measures, fractal dimension, and local divergence rates.
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from scipy.spatial import cKDTree
@@ -18,6 +18,9 @@ from scipy.spatial.distance import pdist, squareform
 
 from src.shared.python.analysis.dataclasses import RQAMetrics
 from src.shared.python.core.contracts import ensure, require
+
+if TYPE_CHECKING:
+    from scipy.spatial.distance import _MetricName
 
 
 def _lyapunov_nearest_neighbors(orbit: np.ndarray, window: int) -> np.ndarray:
@@ -229,7 +232,7 @@ class NonlinearDynamicsMixin:
             sample_dists: list[Any] = []
             for i in sample_indices:
                 dists_i, _ = tree.query(normalized_state[i], k=min(10, N))
-                sample_dists.extend(dists_i[1:])
+                sample_dists.extend(cast(np.ndarray, dists_i)[1:])
             estimated_max = np.max(sample_dists) * 2
             threshold = threshold_ratio * estimated_max
 
@@ -251,15 +254,16 @@ class NonlinearDynamicsMixin:
                 np.ndarray[tuple[int, int], np.dtype[np.int_]], recurrence_matrix
             )
 
-        dists = pdist(normalized_state, metric=metric)
+        # SciPy validates the configured metric name at runtime.
+        dists = pdist(normalized_state, metric=cast("_MetricName", metric))
         dist_matrix = squareform(dists)
 
         if threshold_ratio is None:
             threshold_ratio = 0.1
         threshold = threshold_ratio * np.max(dist_matrix)
 
-        recurrence_matrix = (dist_matrix < threshold).astype(np.int_)
-        return cast(np.ndarray[tuple[int, int], np.dtype[np.int_]], recurrence_matrix)
+        dense_matrix = (dist_matrix < threshold).astype(np.int_)
+        return cast(np.ndarray[tuple[int, int], np.dtype[np.int_]], dense_matrix)
 
     def compute_cross_recurrence_matrix(
         self,
@@ -413,7 +417,7 @@ class NonlinearDynamicsMixin:
 
         from scipy.spatial.distance import pdist as _pdist
 
-        dists = _pdist(orbit, metric="euclidean")
+        dists: np.ndarray = _pdist(orbit, metric="euclidean")
 
         dists = dists[dists > 1e-9]
         if len(dists) == 0:
