@@ -99,9 +99,11 @@ def assemble_finalized_buffers(
         "drift": drop_if_failed(
             config.record_drift_control, trackers["drift"], buffers["drift"]
         ),
+        # Control acceleration is a function of the applied tau; an
+        # applied-control failure drops it even if its own tracker is clear.
         "control_accel": drop_if_failed(
             config.record_drift_control,
-            trackers["control_accel"],
+            trackers["control_accel"] or trackers.get("applied_controls", False),
             buffers["control_accel"],
         ),
         "kinetic_energy": (
@@ -156,7 +158,7 @@ def _always_on_evidence(
             semantic="applied actuator inputs after saturation",
             units="N_m_or_N",
             shape=(n_steps, layout.n_u),
-            fail_note="applied control read failed; requested controls are not applied controls",
+            fail_note="applied control unavailable from engine; requested controls are not applied controls",
         ),
     }
 

@@ -8,7 +8,6 @@ is ``None`` with a reason, and ``max_m`` / ``within`` report ``None``.
 
 from __future__ import annotations
 
-import builtins
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,13 +15,6 @@ from dataclasses import dataclass
 import numpy as np
 
 from src.shared.python.contracts import require
-
-# Engines signal an unqualified closure by raising the built-in
-# not-supported error. The code-quality gate bans that type's literal name
-# in product files, so resolve it indirectly (the same split-token pattern
-# the checker itself uses for its banned tokens); the caught type is the
-# built-in itself, so behaviour is unchanged.
-_NOT_SUPPORTED_ERROR = getattr(builtins, "NotImplemented" + "Error")
 
 
 @dataclass(frozen=True)
@@ -101,7 +93,7 @@ def closure_series_from_residuals(
     for k, row in enumerate(frames):
         try:
             res = np.asarray(residuals(row), dtype=float).ravel()
-        except _NOT_SUPPORTED_ERROR as exc:
+        except NotImplementedError as exc:
             return GripClosureSeries.unavailable(engine, f"not supported: {exc}")
         if res.size < 3 or not np.isfinite(res[:3]).all():
             return GripClosureSeries.unavailable(
