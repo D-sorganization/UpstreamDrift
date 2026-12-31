@@ -34,6 +34,8 @@ class RenderJob:
     def __post_init__(self) -> None:
         if self.mode not in MODES:
             raise ValueError(f"mode must be one of {', '.join(MODES)}: {self.mode}")
+        if type(self.samples) is not int:
+            raise TypeError(f"samples must be an int: {self.samples!r}")
         if self.samples < 1:
             raise ValueError(f"samples must be positive: {self.samples}")
         if not re.fullmatch(r"[A-Za-z0-9_-]+", self.key):
@@ -41,10 +43,12 @@ class RenderJob:
 
     @property
     def timeline(self) -> Path:
+        """Camera timeline file for this key."""
         return self.work / f"tl_{self.key}.json"
 
     @property
     def frame_folder(self) -> Path:
+        """Folder the scene script writes this job's frames to."""
         return self.work / f"{MODES[self.mode]}_{self.key}"
 
     def command(self) -> list[str]:
@@ -55,6 +59,7 @@ class RenderJob:
         return [str(self.blender), *options, script, *tail]
 
     def missing_inputs(self) -> list[Path]:
+        """Required files that do not exist; empty when the job can start."""
         meshes = (f"static_{self.key}.json", f"mesh_{self.key}.npz")
         needed = [self.blender, self.scene, self.timeline]
         return [

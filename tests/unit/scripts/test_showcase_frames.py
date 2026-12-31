@@ -91,6 +91,13 @@ def test_job_rejects_bad_arguments(tmp_path, change) -> None:
         RenderJob(**{**good, **change})
 
 
+@pytest.mark.parametrize("samples", [True, 2.5, float("nan"), "36"])
+def test_job_rejects_non_integer_samples(tmp_path, samples) -> None:
+    good = vars(_job(tmp_path))
+    with pytest.raises(TypeError, match="samples"):
+        RenderJob(**{**good, "samples": samples})
+
+
 @pytest.mark.parametrize(
     "timeline", ["{", "{}", '{"frames": [], "keys": []}', '{"frames":[1],"keys":[4]}']
 )
