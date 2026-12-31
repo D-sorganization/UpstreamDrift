@@ -87,6 +87,13 @@ def compare_variations(
     collection: dict[str, Any], bundle_ids: list[str]
 ) -> dict[str, Any]:
     """Select only supplied IDs. Never open paths or synthesize unavailable data."""
+    return _compare(collection, bundle_ids)[0]
+
+
+def _compare(
+    collection: dict[str, Any], bundle_ids: list[str]
+) -> tuple[dict[str, Any], list[SwingVariationBundle]]:
+    """Keep validated originals alongside the transport for native peaks and references."""
     if not 2 <= len(bundle_ids) <= _MAX_RUNS or len(set(bundle_ids)) != len(bundle_ids):
         raise ValueError("Select two to sixteen distinct runs")
     group = SwingVariationSet.model_validate_json(
@@ -110,7 +117,7 @@ def compare_variations(
         "phase": _GRID,
         "time_s": times,
         "runs": [_series(run, times) for run in runs],
-    }
+    }, runs
 
 
 def _plan(args: argparse.Namespace) -> list[dict[str, Any]]:
@@ -162,14 +169,32 @@ def main(argv: list[str] | None = None) -> None:
     compare = commands.add_parser("compare", help="Align selected runs in a v1 set")
     compare.add_argument("collection", type=Path)
     compare.add_argument("ids", nargs="+")
+    compare.add_argument(
+        "--html", type=Path, help="Write a new offline comparison sheet instead of JSON"
+    )
+    compare.add_argument(
+        "--references",
+        type=Path,
+        help="Optional same-path torque reference ratios for --html",
+    )
     args = parser.parse_args(argv)
     try:
         if args.command == "plan":
             output: Any = _plan(args)
         else:
-            output = compare_variations(
+            output, selected = _compare(
                 json.loads(args.collection.read_bytes()), args.ids
             )
+            if args.html:
+                from .variation_dashboard import render_sheet
+
+                ratios = args.references.read_bytes() if args.references else None
+                sheet = render_sheet(output, selected, ratios)
+                with args.html.open("x", encoding="utf-8") as dest:
+                    dest.write(sheet)
+                return
+            if args.references:
+                parser.error("--references requires --html")
         sys.stdout.write(json.dumps(output, allow_nan=False) + "\n")
     except (OSError, ValueError, RecursionError) as exc:
         parser.error(str(exc))

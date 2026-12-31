@@ -44,3 +44,34 @@ and no curves. An all-failed selection has an empty physical time grid.
 
 Run `python3 -m pytest tests/unit/api/test_swing_variations.py` to reproduce
 the fixture comparison, request limits and CLI parity checks.
+
+## Offline Comparison Sheet
+
+```sh
+vary compare swings.json base fast longer shorter --html sheet.html
+```
+
+Open the new file locally. The first selected ID sets the baseline.
+Compare pre-contact speed and absolute peak joint torques and shaft
+coordinates. The latter use the model's generalized coordinates in m or
+rad. Bundle v1 omits grip wrenches and ground reaction forces. A missing
+channel or baseline magnitude at or below 1e-9 gives an unavailable ratio.
+The fixture watermark applies to the whole selection.
+
+Switch between phase and elapsed time. Each chart uses shared limits across
+runs and both axes. The 101-point grids retain the original extrema, events
+and endpoints as extra vertices. Each line stops at its own last frame.
+Dashed event markers indicate the top and solid markers indicate impact.
+
+To display optional α² torque diagnostics, append `--references ratios.json`.
+For two actuators, a file could contain
+`{"baseline":"base","ratios":{"fast":[2.8,null]}}`. Supply the WP-7
+gravity-adjusted reference peak divided by the absolute baseline peak,
+in actuator order. Use null for an unavailable ratio. The sheet reports
+measured minus reference peak in N m. It accepts positive finite references
+only for matching sources, unit arcs, identical sampled body paths and
+event indices, and matching phases and normalized elapsed times.
+It never infers a reference from clubhead speed.
+
+Reproduce the synthetic cases with
+`python3 -m pytest tests/unit/swing_comparison/test_variation_dashboard.py`.
