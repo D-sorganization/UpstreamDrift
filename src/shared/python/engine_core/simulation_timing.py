@@ -7,6 +7,7 @@ handling, and truthful horizon calculation across REST and WebSocket simulations
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass
 from typing import Any
 
@@ -74,62 +75,18 @@ def engine_supports_variable_step(engine: Any) -> bool:
     return True
 
 
-def _build_divisible_plan(
-    duration: float, timestep: float, step_count: int
-) -> SimulationTimingPlan:
-    step_sizes = (timestep,) * step_count
-    return SimulationTimingPlan(
-        requested_duration=duration,
-        timestep=timestep,
-        step_count=step_count,
-        step_sizes=step_sizes,
-        integrated_duration=round(step_count * timestep, 9),
-        retained_samples=step_count + 1,
-        has_remainder_step=False,
-        remainder_dt=None,
-        is_divisible=True,
-    )
-
-
-def _build_multistep_plan(
-    duration: float, timestep: float, can_variable_step: bool
-) -> SimulationTimingPlan:
-    n_full = int(math.floor(duration / timestep))
-    rem = round(duration - (n_full * timestep), 12)
-
-    if math.isclose(rem, 0.0, abs_tol=1e-12) or math.isclose(
-        rem, timestep, abs_tol=1e-12
-    ):
-        step_count = n_full if math.isclose(rem, 0.0, abs_tol=1e-12) else n_full + 1
-        return _build_divisible_plan(duration, timestep, step_count)
-
-    if can_variable_step and rem > 0:
-        step_count = n_full + 1
-        step_sizes = (timestep,) * n_full + (rem,)
-        return SimulationTimingPlan(
-            requested_duration=duration,
-            timestep=timestep,
-            step_count=step_count,
-            step_sizes=step_sizes,
-            integrated_duration=round(duration, 9),
-            retained_samples=step_count + 1,
-            has_remainder_step=True,
-            remainder_dt=rem,
-            is_divisible=False,
-        )
-
-    step_count = n_full
-    return SimulationTimingPlan(
-        requested_duration=duration,
-        timestep=timestep,
-        step_count=step_count,
-        step_sizes=(timestep,) * step_count,
-        integrated_duration=round(n_full * timestep, 9),
-        retained_samples=step_count + 1,
-        has_remainder_step=False,
-        remainder_dt=None,
-        is_divisible=False,
-    )
+def _positive_seconds(value: float, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{name} must be finite and numeric")
+    try:
+        seconds = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be finite") from exc
+    if not math.isfinite(seconds):
+        raise ValueError(f"{name} must be finite, got {seconds!r}")
+    if seconds <= 0:
+        raise ValueError(f"{name} must be positive, got {seconds!r}")
+    return seconds
 
 
 def compute_simulation_timing(
@@ -156,27 +113,34 @@ def compute_simulation_timing(
     Raises:
         ValueError: If duration or timestep are non-positive or non-finite.
     """
-    if not isinstance(duration, (int, float)) or not math.isfinite(duration):
-        raise ValueError(f"Duration must be finite, got {duration!r}")
-    if duration <= 0:
-        raise ValueError(f"Duration must be positive, got {duration!r}")
-
-    if not isinstance(timestep, (int, float)) or not math.isfinite(timestep):
-        raise ValueError(f"Timestep must be finite, got {timestep!r}")
-    if timestep <= 0:
-        raise ValueError(f"Timestep must be positive, got {timestep!r}")
-
-    duration = float(duration)
-    timestep = float(timestep)
+    duration = _positive_seconds(duration, "Duration")
+    timestep = _positive_seconds(timestep, "Timestep")
     if timestep > duration:
         raise ValueError(f"Timestep ({timestep}) must not exceed duration ({duration})")
-    can_variable_step = allow_remainder_step and engine_supports_variable_step(engine)
 
     ratio = duration / timestep
-    rounded_steps = round(ratio)
-    if rounded_steps > 0 and math.isclose(
-        rounded_steps * timestep, duration, rel_tol=1e-9, abs_tol=1e-12
-    ):
-        return _build_divisible_plan(duration, timestep, rounded_steps)
+    if not math.isfinite(ratio) or ratio >= sys.maxsize:
+        raise ValueError("Step count exceeds the representable schedule length")
 
-    return _build_multistep_plan(duration, timestep, can_variable_step)
+    # Use a relative comparison so changing the clock scale cannot erase
+    # a genuine fractional step. Round only the candidate number of steps.
+    nearest = round(ratio)
+    divisible = math.isclose(nearest * timestep, duration, rel_tol=1e-9)
+    full_steps = nearest if divisible else math.floor(ratio)
+    step_sizes = (timestep,) * full_steps
+    remainder = None
+    if not divisible and allow_remainder_step and engine_supports_variable_step(engine):
+        remainder = duration - full_steps * timestep
+        step_sizes += (remainder,)
+
+    return SimulationTimingPlan(
+        requested_duration=duration,
+        timestep=timestep,
+        step_count=len(step_sizes),
+        step_sizes=step_sizes,
+        integrated_duration=math.fsum(step_sizes),
+        retained_samples=len(step_sizes) + 1,
+        has_remainder_step=remainder is not None,
+        remainder_dt=remainder,
+        is_divisible=divisible,
+    )
