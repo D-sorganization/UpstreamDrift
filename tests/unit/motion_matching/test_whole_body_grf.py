@@ -82,7 +82,7 @@ def _noisy_stance(seed):
     heights = RADIUS - DEPTH + rng.normal(0, 0.001, (48, 2))
     rates = np.gradient(heights, dt, axis=0)
     baseline, estimated = [], []
-    for z, v in zip(heights, rates, strict=True):
+    for z, v in zip(heights.tolist(), rates.tolist(), strict=True):
         samples = [
             sphere_ground_contact(
                 np.array([0, y, a]), np.array([0, 0, b]), RADIUS, GROUND, LAW
