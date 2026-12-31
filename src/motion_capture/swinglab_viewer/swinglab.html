@@ -23,6 +23,27 @@ fieldset{margin:8px 0 0;padding:0;border:0}legend{padding:0;color:#a9bcc4;font-s
 output,#status{font-family:ui-monospace,monospace;font-size:13px}#frameRow,#status{flex-basis:100%}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
 body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] :is(header,#tools,#bar,#drawer,#error,#events){background:#eef3f4ee}body[data-backdrop="studio-light"] :is(small,legend){color:#4c626b}
+#cohort{background:#11212b;color:#edf5f9;border:1px solid #38505d;border-radius:16px;width:min(850px,96vw);max-width:96vw;max-height:94dvh;padding:20px;color-scheme:dark}
+#explore{min-height:44px}
+#cohort #importCohort{background:#11675d;border-color:#28877b}
+#cohortError{color:#ffb195}#cohort p{margin:8px 0 0}
+#axes{margin:14px 0;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#axes label{min-width:0;color:#9fbcc9;font-weight:600;font-size:12px}
+#axes select{display:block;width:100%;margin-top:4px;font-size:14px;font-weight:400}
+#stats{display:grid;grid-template-columns:repeat(4,1fr);background:#1b313f;border-radius:10px;padding:10px 0;text-align:center;color:#a9c8d5;font-size:12px}
+#stats strong{display:block;color:#8be4d1;font:600 21px/1.35 system-ui;font-variant-numeric:tabular-nums}
+#scatter{display:block;width:100%;height:248px;cursor:crosshair}
+#point{display:block;min-height:24px;color:#b4d0df;overflow-wrap:anywhere}
+#cohort table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums;font-size:13px}
+#cohort :is(td,th){padding:7px 4px;border-bottom:1px solid #304653}
+#cohort tr>:first-child{text-align:left;max-width:180px;overflow-wrap:anywhere}
+#cohort caption{text-align:left;font-weight:600;padding-top:8px;overflow-wrap:anywhere}
+#cohortHelp{color:#b5cad5}#cohortInfo{color:#ffca80;font-size:13px}
+@media(max-width:600px){
+ #cohort{padding:12px}#cohort h2{width:75%}#closeCohort{order:-1;min-width:44px}
+ #axes{grid-template-columns:1fr;gap:6px}#scatter{height:198px}
+ #cohort table{font-size:11px}#cohort :is(td,th){padding:6px 2px}#stats strong{font-size:17px}
+}
 #views{align-self:stretch;min-height:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}#hud #views{pointer-events:none}#views>*{pointer-events:auto}
 #delivery{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
 #delivery[open]{width:314px}#delivery summary{color:#8be4d1;font-weight:650;padding:12px 14px;min-height:44px}
@@ -113,6 +134,22 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 </head>
 <body>
 <div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas></div>
+<dialog id="cohort" aria-labelledby="cohortTitle">
+<div class="row"><h2 id="cohortTitle">Cohort explorer</h2>
+<button id="importCohort">Open JSON</button><input id="cohortFile" type="file" accept=".json" multiple hidden>
+<button id="saveCohort" disabled>Export</button><button id="closeCohort" aria-label="Close explorer">✕</button></div>
+<p id="cohortHelp">Select one or more local SwingLab cohort files. To prepare RW3 and C3D captures, run <code>python -m src.motion_capture.swinglab_cohort index.csv cohort.json</code> with file, player, group and club columns.</p>
+<p id="cohortError" role="alert"></p>
+<div id="analysis" hidden>
+<div id="axes"><label>X axis<select id="xMetric"></select></label><label>Y axis<select id="yMetric"></select></label></div>
+<div id="stats"></div>
+<canvas id="scatter" role="img" aria-label="Scatter plot with linear trend. Select a point for its player and club."></canvas>
+<output id="point"></output>
+<p id="cohortInfo"></p>
+<div style="overflow:auto"><table><caption id="distribution"></caption>
+<thead><tr><th>Group</th><th>N</th><th>Mean</th><th>Median</th><th>IQR</th><th>SD</th></tr></thead><tbody id="groupRows"></tbody></table></div>
+<p><small id="provenance"></small></p>
+</div></dialog>
 <div id="hud">
 <header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
 <p id="error" role="alert"></p>
@@ -210,6 +247,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <div id="tools" class="row"><div id="frameRow" class="row"><label>Up <select id="up"></select></label><label>Target <select id="target"></select></label>
 <button id="confirm">Confirm</button><small id="badge"></small>
 <span aria-live="polite">Validation Inspector · <span id="warnings"></span></span></div>
+<button id="explore">Cohort</button>
 <label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
 <button id="gap">Next gap</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden><label>Rail <select id="joint"></select></label>
 <small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>
