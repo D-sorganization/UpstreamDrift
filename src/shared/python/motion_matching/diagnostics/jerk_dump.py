@@ -56,7 +56,9 @@ class Stage:
         require(n >= 4 and self.values.shape[0] == n, "need (N >= 4) matching samples")
         require(self.values.ndim in (2, 3), "values must be (N, C) or (N, C, 3)")
         require(self.values.shape[1] == len(self.channels), "one name per channel")
-        require(bool(np.all(np.diff(self.time_s) >= 0)), "time must not go backwards")
+        steps = np.diff(self.time_s)
+        advances = np.all(steps >= 0) and 0 < steps.sum() < np.inf
+        require(bool(advances), "time must be finite, advance and not go backwards")
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,7 @@ class StageDump:
     context: Mapping[str, np.ndarray] = field(default_factory=dict)
 
     def save(self, path: Path) -> None:
+        """Write every stage and context array to one compressed ``.npz``."""
         arrays: dict[str, Any] = {f"context/{k}": v for k, v in self.context.items()}
         for s in self.stages:
             arrays[f"{s.name}/time_s"] = s.time_s
@@ -140,8 +143,7 @@ def _clock_events(stage: Stage, limits: Thresholds) -> list[_Event]:
 
 def _is_swap(stage: Stage, event: _Event) -> bool:
     name = stage.channels[event.channel]
-    other = {"left_": "right_", "right_": "left_"}
-    for side, mirror in other.items():
+    for side, mirror in (("left_", "right_"), ("right_", "left_")):
         partner = name.replace(side, mirror, 1)
         if name.startswith(side) and partner in stage.channels:
             x = stage.values
@@ -217,9 +219,8 @@ def classify_jumps(
     jumps: list[Jump] = []
     names = {s.name: s.channels for s in dump.stages}
     for stage in dump.stages:
-        clock = _clock_events(stage, limits)
         found: list[Jump] = []
-        for event in clock + _value_events(stage, limits):
+        for event in _clock_events(stage, limits) + _value_events(stage, limits):
             when = float(stage.time_s[event.sample])
             channel = "time" if event.channel < 0 else stage.channels[event.channel]
             earlier = [
@@ -248,7 +249,10 @@ def load_manifest(path: Path) -> StageDump:
         with np.load(root / entry["file"], allow_pickle=False) as data:
             return np.asarray(data[entry[key]])
 
-    rate = float(manifest.get("rate_hz", 0.0))
+    timed = all("time_key" in e for e in manifest["stages"])
+    rate = manifest.get("rate_hz")
+    number = isinstance(rate, (int, float)) and not isinstance(rate, bool)
+    require(timed or (number and 0 < rate < np.inf), "rate_hz must be > 0", rate)
     stages = []
     for e in manifest["stages"]:
         x = array(e, "key")
@@ -260,6 +264,7 @@ def load_manifest(path: Path) -> StageDump:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Write ``stages.npz`` and ``jumps.json`` for one manifest; return 0."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--out", type=Path, required=True)
@@ -268,10 +273,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     jumps = classify_jumps(dump)
     args.out.mkdir(parents=True, exist_ok=True)
     dump.save(args.out / "stages.npz")
-    report = {
-        "stages": [s.name for s in dump.stages],
-        "jumps": [asdict(j) for j in jumps],
-    }
+    names = [s.name for s in dump.stages]
+    report = {"stages": names, "jumps": [asdict(j) for j in jumps]}
     (args.out / "jumps.json").write_text(json.dumps(report, indent=1), "utf-8")
     for (stage, cause), n in sorted(Counter((j.stage, j.cause) for j in jumps).items()):
         sys.stdout.write(f"{stage:12s} {cause:22s} {n}\n")

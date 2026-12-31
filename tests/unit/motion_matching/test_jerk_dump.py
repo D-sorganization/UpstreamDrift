@@ -167,14 +167,20 @@ def test_later_stage_is_recorded_not_reported_twice() -> None:
     assert jump.seen_in == ("smoothed_q", "export", "render")
 
 
-def test_contracts() -> None:
+def test_contracts(tmp_path) -> None:
     t = np.arange(10) / RATE
     with pytest.raises(PreconditionError):
         Stage("a", "coords", t, np.zeros((9, 1)), ("j",))
-    with pytest.raises(PreconditionError):
-        Stage("a", "coords", t[::-1], np.zeros((10, 1)), ("j",))
+    for bad in (t[::-1], 0 * t, np.append(t[:-1], np.inf), np.append(t[:-1], np.nan)):
+        with pytest.raises(PreconditionError):
+            Stage("a", "coords", bad, np.zeros((10, 1)), ("j",))
     with pytest.raises(PreconditionError):
         Stage("a", "nonsense", t, np.zeros((10, 1)), ("j",))
+    path = tmp_path / "manifest.json"
+    for rate in (None, True, "240", 0, -1.0, float("nan"), float("inf")):
+        path.write_text(json.dumps({"rate_hz": rate, "stages": [{"name": "a"}]}))
+        with pytest.raises(PreconditionError, match="rate_hz"):
+            load_manifest(path)
 
 
 def test_one_command_writes_dump_and_report(tmp_path) -> None:
@@ -189,11 +195,9 @@ def test_one_command_writes_dump_and_report(tmp_path) -> None:
         stage("points", "points", "P", channels=list(MARKERS)),
         stage("raw_q", "coords", "Q", channels_key="names"),
     ]
-    manifest = {"rate_hz": RATE, "stages": stages}
     path = tmp_path / "manifest.json"
-    path.write_text(json.dumps(manifest), encoding="utf-8")
+    path.write_text(json.dumps({"rate_hz": RATE, "stages": stages}), encoding="utf-8")
     assert len(load_manifest(path).stages) == 2
-
     assert main([str(path), "--out", str(tmp_path / "out")]) == 0
 
     report = json.loads((tmp_path / "out" / "jumps.json").read_text())
