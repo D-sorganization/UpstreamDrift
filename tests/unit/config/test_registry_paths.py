@@ -5,11 +5,16 @@ Three bugs:
    producing src/shared/shared/urdf (double-shared).
 2. src/shared/python/config/ModelRegistry defaults to "config/models.yaml" (relative),
    but the real manifest is at src/config/models.yaml.
-3. src/launchers/ModelRegistry defaults to "config/models.yaml"; when load() is called
-   with the repo root, it looks at root/"config/models.yaml" which doesn't exist.
+3. The launcher must use the canonical registry even outside the repository.
 """
 
 from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.unit
 
 
 class TestStandardModelManagerPaths:
@@ -81,34 +86,29 @@ class TestSharedModelRegistryDefaultPath:
 
 
 class TestLaunchersModelRegistryDefaultPath:
-    """src/launchers/ModelRegistry default config_path must resolve to src/config/models.yaml."""
+    """Check the launcher entry point after registry consolidation in #8976."""
 
     def test_launchers_default_resolves_to_src_config(self) -> None:
-        """launchers.ModelRegistry default must reference 'src/config/models.yaml', not 'config/models.yaml'."""
-        from src.launchers.model_registry import ModelRegistry
-
-        registry = ModelRegistry()
-        config_str = str(registry.config_path).replace("\\", "/")
-        # After the fix the path should contain src/config, not just config/models.yaml at root
-        assert "src/config/models.yaml" in config_str or not config_str.endswith(
-            "config/models.yaml"
-        ), (
-            f"launchers.ModelRegistry still defaults to bare 'config/models.yaml': {registry.config_path}"
-        )
-
-    def test_launchers_default_file_found_from_repo_root(self) -> None:
-        """load() with repo root must find the models.yaml without falling back to a warning."""
-
+        """The launcher must instantiate the canonical registry and manifest."""
         from src.launchers.base import REPO_ROOT
-        from src.launchers.model_registry import ModelRegistry
+        from src.launchers.launcher_constants import _lazy_load_model_registry
+        from src.shared.python.config.model_registry import ModelRegistry
 
-        registry = ModelRegistry()
-        full_path = REPO_ROOT / registry.config_path
-        # If config_path is already absolute, use it directly; otherwise join with repo root
-        resolved = (
-            registry.config_path if registry.config_path.is_absolute() else full_path
-        )
-        assert resolved.exists(), (
-            f"launchers.ModelRegistry config_path does not resolve to an existing file "
-            f"from repo root: {resolved}"
-        )
+        factory = _lazy_load_model_registry()
+        assert factory is ModelRegistry
+        assert factory().config_path == REPO_ROOT / "src" / "config" / "models.yaml"
+
+    def test_launchers_default_file_found_from_repo_root(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A launcher started elsewhere still loads the repository manifest."""
+        from src.launchers.base import REPO_ROOT
+        from src.launchers.launcher_constants import _lazy_load_model_registry
+
+        monkeypatch.chdir(tmp_path)
+        factory = _lazy_load_model_registry()
+        registry = factory()
+        manifest = REPO_ROOT / "src" / "config" / "models.yaml"
+        assert manifest.is_file()
+        assert registry.config_path.samefile(manifest)
+        assert registry.models

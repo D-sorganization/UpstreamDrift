@@ -11,13 +11,16 @@ It supports both Kinematic (J * J.T) and Dynamic (Mass-weighted) formulations.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import mujoco
 import numpy as np
 
 from src.shared.python.core.contracts import invariant
 from src.shared.python.logging_pkg.logging_config import get_logger
+
+if TYPE_CHECKING:
+    from .point_response import PointResponse
 
 logger = get_logger(__name__)
 
@@ -136,7 +139,18 @@ class ManipulabilityAnalyzer:
         jacp = np.zeros((3, self.model.nv))
         jacr = np.zeros((3, self.model.nv))
         mujoco.mj_jacBody(self.model, self.data, jacp, jacr, body_id)
-        J = jacp
+        return self._metrics(body_name, jacp, self.data.xpos[body_id].copy())
+
+    def compute_point_metrics(
+        self, state: PointResponse
+    ) -> ManipulabilityResult | None:
+        """Compute kinematic ellipsoids centered at the shared world point."""
+        state.require_source(self.model, self.data)
+        return self._metrics(state.body_name, state.jacobian, state.position)
+
+    def _metrics(
+        self, body_name: str, J: np.ndarray, pos: np.ndarray
+    ) -> ManipulabilityResult | None:
 
         M_v = J @ J.T
         try:
@@ -151,7 +165,6 @@ class ManipulabilityAnalyzer:
 
         cond_num = self._check_condition_number(radii_v, body_name)
         manip_index = np.prod(radii_v)
-        pos = self.data.xpos[body_id].copy()
 
         return ManipulabilityResult(
             body_name=body_name,

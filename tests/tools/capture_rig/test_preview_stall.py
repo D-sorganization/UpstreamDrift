@@ -272,32 +272,43 @@ def test_lingering_worker_past_join_timeout_is_retained_until_finished(
     app = QApplication(sys.argv[:1])
     preview_mod.WORKER_JOIN_MS = 20
 
-    entered = threading.Event()
     release = threading.Event()
 
     class UnresponsiveSource:
         identity = "1"
+        def __init__(self):
+            self.entered = threading.Event()
         def open(self, mode, controls=None):
             return CaptureMode(width=16, height=12, fps=10, fourcc="BGR3")
         def read(self):
-            entered.set()
-            release.wait(timeout=2.0)
+            self.entered.set()
+            # Must outlast stop(); bounded below the probe's 30 s timeout.
+            release.wait(timeout=20.0)
             return None
         def close(self):
             pass  # intentionally ignores close until test releases it
 
-    panel = preview_mod.PreviewPanel(
-        source_factory=lambda plan: {
-            c.view: UnresponsiveSource() for c in plan.cameras
-        }
-    )
+    sources = []
+
+    def factory(plan):
+        made = {c.view: UnresponsiveSource() for c in plan.cameras}
+        sources.extend(made.values())
+        return made
+
+    panel = preview_mod.PreviewPanel(source_factory=factory)
     panel.start(PlanSelection(plan=Path(sys.argv[1])))
 
+    # EVERY worker must be parked in read(): one still before its read loop
+    # would see the stop flag, exit inside the join timeout and not linger.
+    def all_parked():
+        return bool(panel._workers) and all(s.entered.is_set() for s in sources)
+
     deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline and not (entered.is_set() and panel._workers):
+    while time.monotonic() < deadline and not all_parked():
         app.processEvents()
         time.sleep(0.005)
-    assert entered.is_set() and panel._workers
+    assert all_parked()
+    assert len(panel._workers) == len(sources) == 2
     lingering = list(panel._workers.values())
 
     try:

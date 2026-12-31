@@ -2,11 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+
+import matplotlib
+import matplotlib.pyplot as plt
+import pytest
+
 from src.shared.python.plot_engine.matplotlib_renderer import MatplotlibRenderer
 from src.shared.python.plot_engine.plotly_converter import PlotlyConverter
 from src.shared.python.plot_engine.specs import PlotSpec, SeriesData
 
+pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
+
+@pytest.fixture
+def headless_figures(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Exercise the renderer independently of launcher imports and display state."""
+    monkeypatch.setitem(matplotlib.rcParams, "backend", "Agg")
+    initial = set(plt.get_fignums())
+    yield
+    for number in set(plt.get_fignums()) - initial:
+        plt.close(number)
+
+
+@pytest.mark.usefixtures("headless_figures")
 class TestMatplotlibRenderer:
     def test_plot_engine_renderers_construction(self) -> None:
         renderer = MatplotlibRenderer()

@@ -13,6 +13,7 @@ from .golf_simulator_run import execute_golden_golf_shot
 from .kinetic_match_capability import run_kinetic_match_capability
 from .native_export_jobs import export_status, submit_export
 from .payload_bounds import bound_payload, canonical_json, finite_json
+from .predict_inputs import check_document_limits, receipt_from_request
 from .store import SimulationRunStore
 from .worker import get_repo_sha
 
@@ -24,9 +25,11 @@ CapabilityId = Literal[
     "native_export_run",
     "native_export_status",
     "kinetic_match",
+    "predict_intervention",
 ]
 
 CapabilityExecutor = Callable[[dict[str, Any] | None], dict[str, Any]]
+EnvelopeFields = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 def _native_export_describe(request: dict[str, Any] | None) -> dict[str, Any]:
@@ -43,6 +46,11 @@ def _native_export_validate(request: dict[str, Any] | None) -> dict[str, Any]:
     return validate(request or {})
 
 
+def _predict_intervention(request: dict[str, Any] | None) -> dict[str, Any]:
+    """Prediction receipt (#17189); a blocked receipt is a successful run."""
+    return receipt_from_request(request or {})
+
+
 _EXECUTORS: dict[CapabilityId, CapabilityExecutor] = {
     "counterfactual_ztcf_golden": execute_golden_ztcf,
     "golf_simulator_golden_shot": execute_golden_golf_shot,
@@ -51,7 +59,56 @@ _EXECUTORS: dict[CapabilityId, CapabilityExecutor] = {
     "native_export_run": submit_export,
     "native_export_status": export_status,
     "kinetic_match": run_kinetic_match_capability,
+    "predict_intervention": _predict_intervention,
 }
+
+
+#: Bounds on the blockers repeated outside ``delivery``. A blocker can echo a
+#: name from the request, and the envelope has to stay small when the receipt
+#: itself is spilled to an artifact. The receipt always holds them whole.
+_SUMMARY_BLOCKERS = 16
+_SUMMARY_BLOCKER_CHARS = 512
+
+
+def _prediction_fields(receipt: dict[str, Any]) -> dict[str, Any]:
+    """Say outside ``delivery`` whether the receipt predicts or is blocked.
+
+    Returns:
+        ``{"prediction": {"status", "blockers", "blockers_truncated"}}``. The
+        blockers are at most ``_SUMMARY_BLOCKERS`` texts of at most
+        ``_SUMMARY_BLOCKER_CHARS`` characters; the flag is true when any text
+        or entry was cut.
+    """
+    blockers = [str(blocker) for blocker in receipt["blockers"]]
+    shown = [text[:_SUMMARY_BLOCKER_CHARS] for text in blockers[:_SUMMARY_BLOCKERS]]
+    summary = {
+        "status": receipt["status"],
+        "blockers": shown,
+        "blockers_truncated": shown != blockers,
+    }
+    return {"prediction": summary}
+
+
+#: Top-level fields a capability adds to its succeeded envelope, read from the
+#: whole result body so that they survive an artifact spill.
+_ENVELOPE_FIELDS: dict[CapabilityId, EnvelopeFields] = {
+    "predict_intervention": _prediction_fields,
+}
+
+
+def _refusal_before_hashing(
+    capability_id: str, request: dict[str, Any] | None
+) -> ValueError | None:
+    """Refuse a prediction request that could not even be hashed (#17189)."""
+    if capability_id != "predict_intervention":
+        return None
+    try:
+        if not isinstance(request, dict):
+            raise ValueError("request must be an object")
+        check_document_limits(request, "request")
+    except ValueError as exc:
+        return exc
+    return None
 
 
 def _iso_now() -> str:
@@ -95,8 +152,11 @@ def run_agent_capability(
         raise ValueError(f"Unknown capability_id '{capability_id}'") from exc
     assigned = run_id or f"agent_{uuid.uuid4().hex}"
     created = _iso_now()
-    digest = input_sha256(capability_id, request)
+    refusal = _refusal_before_hashing(capability_id, request)
+    digest = input_sha256(capability_id, None if refusal else request)
     try:
+        if refusal is not None:
+            raise refusal
         result_body = executor(request)
     except (RuntimeError, TypeError, ValueError) as exc:
         return {
@@ -112,6 +172,8 @@ def run_agent_capability(
             "error": _error_body(exc),
         }
 
+    summarise = _ENVELOPE_FIELDS.get(capability_id)
+    extra_fields = summarise(result_body) if summarise else {}
     delivery = bound_payload(
         result_body,
         store=store,
@@ -129,4 +191,5 @@ def run_agent_capability(
         "completed_at": _iso_now(),
         "provenance": {"repo_sha": get_repo_sha()},
         "delivery": delivery,
+        **extra_fields,
     }

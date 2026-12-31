@@ -19,6 +19,11 @@ from src.shared.python.model_appearance.hand_backends.qa import (
     open_space_gaps_m,
     skinning_residual_m,
 )
+from src.shared.python.model_appearance.hand_backends.skinned_settings import (
+    default_settings,
+    load_settings_mapping,
+    settings_from_mapping,
+)
 from tests.unit.model_appearance.hand_backends.test_skinned_human import _pair
 
 pytestmark = pytest.mark.unit
@@ -96,3 +101,22 @@ def test_the_trail_hand_is_more_closed_than_the_hand_first_measured() -> None:
     assert depth <= float(_Q["pair_penetration_tolerance_m"])
     for hand in pair.values():
         assert skinning_residual_m(hand) <= float(_Q["max_corrective_shift_m"])
+
+
+def test_proximal_close_fingers_setting_is_validated() -> None:
+    """``curl.proximal_close_fingers`` is a validated per-hand setting (#15278)."""
+    settings = default_settings()
+    assert settings.proximal_close_for("lead") == ()
+    assert settings.proximal_close_for("trail") == ("middle", "little")
+    with pytest.raises(ValueError, match="side"):
+        settings.proximal_close_for("middle")
+    raw = load_settings_mapping()
+    for bad, exc in (
+        ({"lead": []}, ValueError),
+        ({"lead": [], "trail": "middle"}, TypeError),
+        ({"lead": [], "trail": ["thumb"]}, ValueError),
+        (["middle"], ValueError),
+    ):
+        changed = {**raw, "curl": {**raw["curl"], "proximal_close_fingers": bad}}
+        with pytest.raises(exc):
+            settings_from_mapping(changed)
