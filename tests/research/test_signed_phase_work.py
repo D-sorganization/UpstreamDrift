@@ -15,6 +15,8 @@ from scripts.research.proximal_distal_energy.forward_two_arm import (
     constant_control,
     rollout_forward_two_arm,
 )
+from scripts.research.signed_phase_work import export_phase
+from src.shared.python.biomechanics.drift_control_transfer import phase_shares
 
 pytestmark = [pytest.mark.unit, pytest.mark.scientific]
 
@@ -46,8 +48,6 @@ def motion() -> tuple[ForwardTwoArmTrace, arm.TwoArmParams]:
 def test_signed_percentages(
     drift: list[float], control: list[float], expected: tuple[float, float] | None
 ) -> None:
-    from src.shared.python.biomechanics.drift_control_transfer import phase_shares
-
     shares = phase_shares(np.array([0.0, 1.0]), np.array(drift), np.array(control))
     if expected is None:
         assert shares is None
@@ -55,11 +55,9 @@ def test_signed_percentages(
         assert shares == pytest.approx(expected)
 
 
-def test_segment_closure_and_one_combined_grip(
+def test_exported_power_work_and_shares_at_every_interface(
     motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams],
 ) -> None:
-    from scripts.research.signed_phase_work import export_phase
-
     trace, params = motion
     report = export_phase(trace.time, trace.q, trace.qdot, trace.controls, params)
     json.dumps(report, allow_nan=False)
@@ -67,13 +65,34 @@ def test_segment_closure_and_one_combined_grip(
     assert "rigid" in report["shaft_spring"]
     assert report["max_segment_error_j"] < 1e-5
     assert report["max_power_error_w"] < 1e-6
-    assert set(report["interfaces"]) == {
-        "right_shoulder",
-        "left_shoulder",
-        "right_elbow",
-        "left_elbow",
-        "hands_club",
+    tr = arm.two_arm_joint_transfer_trajectory(
+        trace.time, trace.q, trace.qdot, trace.controls, params
+    )
+    groups = {
+        "right_shoulder": [0],
+        "right_elbow": [1],
+        "left_shoulder": [3],
+        "left_elbow": [4],
+        "hands_club": [2, 5],
     }
+    assert report["interfaces"].keys() == groups.keys()
+    for name, cols in groups.items():
+        exported = report["interfaces"][name]
+        end = {}
+        for part in ("total", "drift", "control"):
+            forces = getattr(tr, f"force_{part}")[:, cols]
+            couples = getattr(tr, f"couple_{part}")[:, cols]
+            force = (forces * tr.velocity[:, cols]).sum(axis=(1, 2))
+            couple = (couples * tr.angular_velocity[:, cols]).sum(axis=1)
+            power = force + couple
+            increments = np.diff(trace.time) * (power[:-1] + power[1:]) / 2
+            work = np.r_[0.0, increments.cumsum()]
+            assert exported[part]["force_power_w"] == pytest.approx(force)
+            assert exported[part]["couple_power_w"] == pytest.approx(couple)
+            assert exported[part]["work_j"] == pytest.approx(work)
+            end[part] = work[-1]
+        shares = 100 * np.array([end["drift"], end["control"]]) / end["total"]
+        assert exported["phase_end_drift_control_pct"] == pytest.approx(shares)
     club = report["interfaces"]["hands_club"]
     assert club["total"]["couple_power_w"] == pytest.approx(-trace.qdot[:, 6])
     assert club["drift"]["couple_power_w"] == pytest.approx(np.zeros(len(trace.time)))
@@ -87,11 +106,39 @@ def test_segment_closure_and_one_combined_grip(
     assert abs(club["drift"]["work_j"][-1]) > 1e-6
 
 
+def test_stationary_phase_withholds_shares(
+    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams],
+) -> None:
+    trace, params = motion
+    q = np.repeat(trace.q[:1], 2, axis=0)
+    report = export_phase(
+        trace.time[:2], q, np.zeros_like(q), trace.controls[:2], params
+    )
+    for item in report["interfaces"].values():
+        assert item["phase_end_drift_control_pct"] is None
+
+
+@pytest.mark.parametrize("shoulder", [0, 3])
+def test_arm_work_must_close_even_when_club_is_unchanged(
+    shoulder: int,
+    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    trace, params = motion
+    tr = arm.two_arm_joint_transfer_trajectory(
+        trace.time, trace.q, trace.qdot, trace.controls, params
+    )
+    torque = tr.couple_control.copy()
+    torque[:, shoulder] += 1
+    changed = replace(tr, couple_total=torque, couple_control=torque)
+    monkeypatch.setattr(arm, "two_arm_joint_transfer_trajectory", lambda *args: changed)
+    with pytest.raises(ValueError, match="segment energy"):
+        export_phase(trace.time, trace.q, trace.qdot, trace.controls, params)
+
+
 def test_wrong_drift_rejected_even_when_split_closes(
     motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts.research.signed_phase_work import export_phase
-
     trace, params = motion
     wrong = arm.TwoArmControl(right_shoulder_nm=1)
     monkeypatch.setattr(arm.TwoArmControl, "zero", staticmethod(lambda: wrong))
@@ -102,8 +149,6 @@ def test_wrong_drift_rejected_even_when_split_closes(
 def test_wrong_clock_fails_energy_check(
     motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams],
 ) -> None:
-    from scripts.research.signed_phase_work import export_phase
-
     trace, params = motion
     with pytest.raises(ValueError, match="segment energy"):
         export_phase(trace.time * 2, trace.q, trace.qdot, trace.controls, params)
@@ -112,8 +157,6 @@ def test_wrong_clock_fails_energy_check(
 def test_wrong_grip_power_rejected(
     motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts.research.signed_phase_work import export_phase
-
     trace, params = motion
     original = arm.contact_wrench
 
@@ -129,8 +172,6 @@ def test_wrong_grip_power_rejected(
 def test_corrupt_elbow_drift_cannot_hide_in_residual(
     motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from scripts.research.signed_phase_work import export_phase
-
     trace, params = motion
     tr = arm.two_arm_joint_transfer_trajectory(
         trace.time, trace.q, trace.qdot, trace.controls, params
@@ -143,15 +184,11 @@ def test_corrupt_elbow_drift_cannot_hide_in_residual(
 
 
 def test_reversed_unsigned_time_rejected() -> None:
-    from src.shared.python.biomechanics.drift_control_transfer import phase_shares
-
     with pytest.raises(ValueError, match="increasing"):
         phase_shares(np.array([2, 1], dtype=np.uint8), np.ones(2), np.zeros(2))
 
 
 def test_phase_shares_weight_nonuniform_intervals() -> None:
-    from src.shared.python.biomechanics.drift_control_transfer import phase_shares
-
     # 1 J in the first interval and 3 J in the second, despite equal peak power.
     shares = phase_shares(
         np.array([0.0, 1.0, 4.0]), np.array([2, 0, 0]), np.array([0, 0, 2])

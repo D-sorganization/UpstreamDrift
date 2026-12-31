@@ -46,6 +46,11 @@ Run `python -m pytest tests/research/test_signed_phase_work.py`.
 The synthetic 10 ms example uses publication defaults without fitting.
 Steps of 1, 0.5, 0.2 and 0.1 ms gave maximum segment errors of 1.72,
 0.79, 0.30 and 0.15 µJ. Doubling the clock fails energy closure.
+At a fixed 0.1 ms step, extending the same rollout to 25 ms gave
+2.24 µJ of error. At 50 ms it exceeded the 10 µJ limit. These durations
+depend on the motion and integrator. Check convergence with finer steps
+before using longer phases. A full downswing can fail even at 0.1 ms.
+
 A grip-only comparison missed a perturbed elbow reaction, which the
 full comparison detects. These checks establish numerical consistency
 for this planar model. No captured swing or participant calibration is used.
