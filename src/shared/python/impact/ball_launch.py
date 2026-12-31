@@ -65,15 +65,20 @@ def verified_ball_launch(
     separation, and the decomposition into speed / launch angle /
     azimuth / spin rate / spin axis is finite; ``launch_conditions``
     carries SI speeds and radian angles with spin rate in RPM (the
-    simulator's frozen unit contract).
+    simulator's frozen unit contract). An optional ledger must agree with
+    an independent audit of the current outgoing state.
     """
-    ledger = audit_impulse_balance(impact) if ledger is None else ledger
-    velocity = impact.ball_velocity_after_mps
-    spin = impact.ball_spin_after_radps
+    current = audit_impulse_balance(impact)
+    velocity = impact.ball_velocity_after_mps.copy()
+    spin = impact.ball_spin_after_radps.copy()
     speed = float(np.linalg.norm(velocity))
     spin_rate = float(np.linalg.norm(spin))
 
-    failures = list(ledger.failures)
+    failures = list(current.failures)
+    if ledger is not None and ledger != current:
+        failures.append("supplied ledger differs from the current impulse balance")
+    if not math.isfinite(spin_rate):
+        failures.append("nonfinite outgoing ball spin")
     if not math.isfinite(speed) or speed <= 0.0:
         failures.append(f"no outgoing ball speed (|v| = {speed:.3e} m/s)")
     if impact.separation_speed_mps <= 0.0:
@@ -94,10 +99,10 @@ def verified_ball_launch(
         )
     return VerifiedBallLaunch(
         time_s=impact.contact.time_s,
-        ball_centre_m=impact.contact.ball_centre_m,
+        ball_centre_m=impact.contact.ball_centre_m.copy(),
         velocity_mps=velocity,
         spin_radps=spin,
-        ledger=ledger,
+        ledger=current,
         verified=not failures,
         failures=tuple(failures),
         launch_conditions=launch_conditions,

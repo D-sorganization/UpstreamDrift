@@ -403,7 +403,7 @@ def audit_impulse_balance(
     failures = tuple(
         f"{name} failed by {value:.3e} {unit}"
         for name, value, unit in residuals
-        if value > tolerance
+        if not np.isfinite(value) or value > tolerance
     )
     return ImpulseBalanceLedger(
         linear_residual_n_s=residuals[0][1],

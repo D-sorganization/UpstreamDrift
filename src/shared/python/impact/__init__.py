@@ -74,10 +74,9 @@ def impact_event_from_samples(
         club_angular_velocity_radps=club_angular_velocity_radps,
         swing_span_s=swing_span_s,
     )
-    ledger = audit_impulse_balance(impact)
-    launch = verified_ball_launch(impact, ledger)
+    launch = verified_ball_launch(impact)
     return SweptImpactEvent(
-        contact=contact, impact=impact, ledger=ledger, launch=launch
+        contact=contact, impact=impact, ledger=launch.ledger, launch=launch
     )
 
 
