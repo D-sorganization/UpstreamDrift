@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET  # nosec B405 - construction only
 from typing import Any
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -95,12 +95,12 @@ def test_club_975d_export_compiles_with_stations_on_shaft_line() -> None:
 )
 def test_975d_stations_reject_an_unusable_shaft_placement(placement: list) -> None:
     """Public export rejects these earlier, so check the helper's own contract."""
-    element = ET.Element("body")
+    parent = Mock()
     with pytest.raises(ValueError, match="975D shaft placement"):
         full_body_mjcf._append_975d_stations(
-            element, "club", {}, {"placement": placement}, np.eye(4), ()
+            parent, "club", {}, {"placement": placement}, np.eye(4), ()
         )
-    assert len(element) == 0
+    assert parent.mock_calls == []
 
 
 @pytest.mark.parametrize("field", ["body_mass", "body_ipos", "body_inertia"])
