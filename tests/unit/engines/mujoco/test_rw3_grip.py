@@ -155,6 +155,12 @@ def test_independent_wrists_and_reprojection(
     np.testing.assert_array_equal(
         ik.fit_wrists(q, obs, 0, cov, slip_sigma_m=sigma), solved
     )
+    # Refit from a numerical near-zero (e.g., prior address fit).
+    warm = q.copy()
+    warm[target != q] = np.finfo(float).eps
+    np.testing.assert_allclose(
+        ik.fit_wrists(warm, obs, 0, cov, slip_sigma_m=sigma), solved, atol=1e-7
+    )
     np.testing.assert_array_equal(solved[target == q], q[target == q])
     for bad in (0.0, -1.0, np.nan, np.inf):
         with pytest.raises(ValueError):

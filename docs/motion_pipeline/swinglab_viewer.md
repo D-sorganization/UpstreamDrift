@@ -441,3 +441,20 @@ nonunique maximum within 1e-7 radians suppresses the sequence.
 Run `node --test tests/unit/motion_capture/swinglab_metrics.test.mjs` for
 analytic rotations, known offsets, tied peaks and missing evidence.
 These synthetic checks do not validate a physical mounting.
+
+## Coaching Guides and Notes
+
+Open **Coaching** under **Controls** on phones. Pick a joint or enter XYZ in metres.
+Choose a guide or note, optionally tag P1–P10 and select **Add at frame**.
+Click the frame to return. **All frames** keeps the guide visible across playback.
+**Extended line** continues one segment length beyond both points, for shaft or spine angles.
+A **Shaft** plane contains the anchor, the end point and the selected target direction.
+
+**Save JSON** before changing axes or files. **Load JSON** replaces up to 100 entries
+and requires matching file contents and axes. Keep notes and capture digests private.
+
+Convert Intel C3D positions to RW3 (+Z up, gaps and sample rate retained, no analog data).
+
+```bash
+python3 -m src.motion_capture.swinglab_coaching swing.c3d swing.rw3
+```

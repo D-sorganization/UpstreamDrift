@@ -8,7 +8,7 @@ status: active
 
 ## Purpose
 
-Show how the hands load the club: the force of each hand at its grip point, the net force at the grip midpoint and the equivalent couple about the midpoint, over time. The same plots are available in the desktop dock, in the web Analysis Tools page and the matched-swing results view, and as 3D glyphs in every viewer and exported video.
+Track the net force and equivalent couple at the grip midpoint over time. Individual hand forces depend on a load-sharing assumption. The same plots are available in the desktop dock, in the web Analysis Tools page and the matched-swing results view, and as 3D glyphs in every viewer and exported video.
 
 ## Inputs
 
@@ -29,6 +29,24 @@ Show how the hands load the club: the force of each hand at its grip point, the 
 | Split method                        | label | How the left/right split was obtained: `constraint_multiplier`, `efc_force`, `allocation`, `bushing` or `unavailable` |
 
 Glyph colours: net `#56B4E9`; the left hand is lighter and the right hand darker. The couple is a curved arrow about the midpoint whose axis is the couple direction; each hand's free torque is a separate arc at its grip point. Use the `grip_per_hand`, `grip_net`, `grip_couple` and `grip_mof` toggles to show or hide each class.
+
+## Interpreting Hand Loads
+
+Motion alone cannot identify the load carried by each hand. For example,
+adding equal and opposite forces along the line between the hands changes
+neither the net force nor the couple. Read these two net quantities first.
+
+The plot data labels split-dependent traces as model assumptions. A rigid
+solver (`efc_force` or `constraint_multiplier`), a compliant grip model
+(`bushing` or `contact`) or a chosen `loop_nullspace_family` member supplies
+the split. None establishes that the grip was instrumented.
+
+For plot data marked `logged`, `allocation`, `unavailable` or an unknown
+method, the hand forces, their moments and the decomposition of the couple
+are gaps. The net force and equivalent couple remain available when supplied.
+A log alone gives no evidence of instrumentation, and a generic allocation
+does not specify how the load was shared. The same rule applies when loading
+saved JSON. Per-sample methods take precedence over a series summary.
 
 ## Signed Grip Components on the Web
 
