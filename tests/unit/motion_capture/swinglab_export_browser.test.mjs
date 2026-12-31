@@ -65,6 +65,13 @@ function captionSpy() {
   };
 }
 
+/** Hold PNG encoding until the test releases it, as a slow encoder would. */
+function heldEncoder() {
+  window.encodes = [];
+  const toBlob = HTMLCanvasElement.prototype.toBlob;
+  HTMLCanvasElement.prototype.toBlob = function held(...args) { window.encodes.push(() => toBlob.apply(this, args)); };
+}
+
 /** EBML magic, a Cluster id and a payload that names the take. */
 const webm = (take) => [0x1a, 0x45, 0xdf, 0xa3, 0x1f, 0x43, 0xb6, 0x75, ...Array(24).fill(take)];
 
@@ -256,4 +263,22 @@ test('the report never presents an unedited guide pin as a measured event', SKIP
     const both = await reportWithCaptions(page, ['P4 · Top', 'P7 · Impact']);
     assert.equal(reportRow(both, 'FSP perpendicular RMS')[1], 'Derived');
   }, { init: [captionSpy] });
+});
+
+test('a PNG is named for the frame it shows, even when playback moves on while it encodes', SKIP, async () => {
+  await withViewer(async (page) => {
+    await page.locator('#frame').fill('10');
+    await page.evaluate(() => { window.captions.length = 0; });
+    await page.locator('#pngExport').click();
+    assert.match((await page.evaluate(() => window.captions)).join(), /· frame 10 ·/);
+    await page.locator('#frame').fill('100');
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.evaluate(() => window.encodes.splice(0).forEach((encode) => encode())),
+    ]);
+    assert.equal(download.suggestedFilename(), 'swing-frame-10.png');
+    await status(page, /Saved frame/);
+    assert.equal(await page.locator('#exportStatus').textContent(), 'Saved frame 10 PNG.');
+    assert.equal(await page.locator('#frame').inputValue(), '100', 'the export does not move the viewer');
+  }, { init: [captionSpy, heldEncoder] });
 });

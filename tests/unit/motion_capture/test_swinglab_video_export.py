@@ -16,17 +16,84 @@ pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 EVEN_PAD = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
 
 
-def _can_convert() -> bool:
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg or not shutil.which("ffprobe"):
-        return False
+def _find_ffmpeg() -> str | None:
+    """PATH's FFmpeg, else the build imageio-ffmpeg ships (the one CI installs)."""
+    binary = shutil.which("ffmpeg")
+    if not binary:
+        try:
+            import imageio_ffmpeg
+
+            binary = imageio_ffmpeg.get_ffmpeg_exe()
+        except (ImportError, RuntimeError):
+            return None
     listing = subprocess.run(
-        [ffmpeg, "-hide_banner", "-encoders"],
+        [binary, "-hide_banner", "-encoders"],
         capture_output=True,
         text=True,
         check=False,
     ).stdout
-    return "libx264" in listing and "libvpx-vp9" in listing
+    return binary if "libx264" in listing and "libvpx-vp9" in listing else None
+
+
+@pytest.fixture(scope="module")
+def ffmpeg() -> str:
+    binary = _find_ffmpeg()
+    if binary is None:
+        pytest.skip("needs FFmpeg with libx264 and libvpx-vp9")
+    return binary
+
+
+def _write_webm(ffmpeg: str, path: Path, size: str, times_ms: tuple[int, ...]) -> None:
+    """A VP9 WebM with one frame at each of ``times_ms``, like a browser recording."""
+    keep = "+".join(f"eq(n,{t})" for t in times_ms)
+    seconds = (times_ms[-1] + 1) / 1000
+    subprocess.run(
+        [ffmpeg, "-f", "lavfi", "-i", f"testsrc=size={size}:rate=1000:d={seconds}"]
+        + ["-vf", f"select='{keep}'", "-fps_mode", "vfr"]
+        + ["-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", str(path)],
+        capture_output=True,
+        check=True,
+    )
+    # A browser writes no DefaultDuration (frame-rate hint), so FFmpeg has to guess
+    # the rate from the timestamps. Blank the hint with a same-size EBML Void.
+    data = path.read_bytes()
+    hint = data.index(b"\x23\xe3\x83\x83")
+    path.write_bytes(data[:hint] + b"\xec\x85" + bytes(5) + data[hint + 7 :])
+
+
+def _video(ffmpeg: str, path: Path) -> tuple[str, list[float], float]:
+    """Frame size, decoded frame times and container duration in seconds.
+
+    Decodes, as a player does: a frame the MP4 edit list hides is not listed.
+    """
+    listing = subprocess.run(
+        [ffmpeg, "-hide_banner", "-i", str(path), "-map", "0:v:0"]
+        + ["-fps_mode", "passthrough", "-enc_time_base:v", "1/90000"]
+        + ["-f", "framecrc", "-"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    size, tick, times = "", 0.0, []
+    for line in listing.stdout.splitlines():
+        if line.startswith("#tb 0:"):
+            numerator, denominator = line.split(":")[1].split("/")
+            tick = int(numerator) / int(denominator)
+        elif line.startswith("#dimensions 0:"):
+            size = line.split(":")[1].strip()
+        elif not line.startswith("#"):
+            times.append(int(line.split(",")[2]) * tick)
+    hours, minutes, seconds = (
+        listing.stderr.split("Duration: ")[1].split(",")[0].split(":")
+    )
+    return size, sorted(times), int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+
+
+def test_build_args_chain_atempo_below_its_lower_limit() -> None:
+    args = build_ffmpeg_args(
+        Path("in.webm"), Path("out.mp4"), speed=0.25, ffmpeg="ffmpeg"
+    )
+    assert args[args.index("-af") + 1] == "atempo=0.500,atempo=0.500"
 
 
 def test_build_args_scale_speed_and_encode_h264(tmp_path: Path) -> None:
@@ -103,29 +170,45 @@ def test_build_args_pad_to_even_in_the_one_video_filter_chain(
     assert args[args.index("-vf") + 1].endswith(chain)
 
 
-@pytest.mark.skipif(
-    not _can_convert(), reason="needs ffmpeg with libx264 and libvpx-vp9, and ffprobe"
-)
+def _assert_covers_last_frame(duration: float, times: list[float]) -> None:
+    """The file reaches its last frame and ends within one frame interval of it.
+
+    FFmpeg reports the duration to 10 ms. A browser WebM stores no final frame
+    duration: FFmpeg estimates one (at most 100 ms here) or the helper repeats the
+    previous interval.
+    """
+    hold = max(0.1, times[-1] - times[-2])
+    assert times[-1] - 0.01 <= duration <= times[-1] + hold + 0.01
+
+
 @pytest.mark.parametrize("speed", [1.0, 0.5])
 def test_export_mp4_converts_an_odd_sized_recording(
-    tmp_path: Path, speed: float
+    tmp_path: Path, ffmpeg: str, speed: float
 ) -> None:
     source = tmp_path / "odd.webm"
-    subprocess.run(
-        ["ffmpeg", "-f", "lavfi", "-i", "testsrc=size=1281x801:rate=10:duration=0.5"]
-        + ["-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", str(source)],
-        capture_output=True,
-        check=True,
-    )
-    out = export_mp4(source, tmp_path / "odd.mp4", speed=speed)
-    probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", "v:0"]
-        + ["-show_entries", "stream=width,height:format=duration"]
-        + ["-of", "default=noprint_wrappers=1", str(out)],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    stream = dict(line.split("=", 1) for line in probe.split())
-    assert (stream["width"], stream["height"]) == ("1282", "802")
-    assert float(stream["duration"]) == pytest.approx(0.5 / speed, abs=0.15)
+    _write_webm(ffmpeg, source, "1281x801", (0, 100, 200, 300, 400))
+    out = export_mp4(source, tmp_path / "odd.mp4", speed=speed, ffmpeg=ffmpeg)
+    size, times, duration = _video(ffmpeg, out)
+    assert size == "1282x802"
+    assert times == pytest.approx([t / speed for t in (0, 0.1, 0.2, 0.3, 0.4)])
+    _assert_covers_last_frame(duration, times)
+
+
+# Irregular browser timestamps: near-coincident pairs, and the sparse cadence of
+# a software-rendered Chromium recording, where FFmpeg guesses a low frame rate.
+BUNCHED_MS = (0, 7, 14, 120, 131, 260, 330, 337, 500, 610, 740, 880, 900)
+SPARSE_MS = (0, 173, 296, 359, 420, 537, 648, 710, 772, 837)
+
+
+@pytest.mark.parametrize("times_ms", [BUNCHED_MS, SPARSE_MS], ids=["bunched", "sparse"])
+@pytest.mark.parametrize("speed", [1.0, 0.5, 0.25, 4.0])
+def test_export_mp4_keeps_each_variable_rate_frame_once_and_retimes_it(
+    tmp_path: Path, ffmpeg: str, speed: float, times_ms: tuple[int, ...]
+) -> None:
+    source = tmp_path / "vfr.webm"
+    _write_webm(ffmpeg, source, "390x270", times_ms)
+    out = export_mp4(source, tmp_path / "vfr.mp4", speed=speed, ffmpeg=ffmpeg)
+    _, times, duration = _video(ffmpeg, out)
+    assert len(times) == len(times_ms), "no frame is duplicated or dropped"
+    assert times == pytest.approx([t / 1000 / speed for t in times_ms], abs=0.001)
+    _assert_covers_last_frame(duration, times)

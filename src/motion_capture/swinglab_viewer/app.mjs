@@ -793,11 +793,13 @@ function snapshotCanvas(caption, maxWidth = null) {
 }
 $('pngExport').onclick = () => {
   if (!swing) return exportStatus('Open a capture first.');
+  // Encoding is asynchronous and playback may move on: name the frame that was drawn.
+  const { frame } = swing;
   render();
-  snapshotCanvas(frameCaption(swing.frame)).toBlob((blob) => {
+  snapshotCanvas(frameCaption(frame)).toBlob((blob) => {
     if (!blob) return exportStatus('PNG export failed.');
-    downloadBlob(blob, `swing-frame-${swing.frame}.png`);
-    exportStatus(`Saved frame ${swing.frame} PNG.`);
+    downloadBlob(blob, `swing-frame-${frame}.png`);
+    exportStatus(`Saved frame ${frame} PNG.`);
   }, 'image/png');
 };
 /** Short captures hold their last frame this long, so the encoder receives frames. */
