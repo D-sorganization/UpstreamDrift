@@ -29,6 +29,10 @@ from src.shared.python.motion_matching.bernstein_controls import (
     solve_bounded_bernstein_least_squares,
 )
 
+from src.shared.python.motion_matching.club_only.observation import (
+    require_strictly_increasing_timestamps,
+)
+
 logger = logging.getLogger(__name__)
 
 # Degree 6 Bernstein basis (7 control points per joint)
@@ -104,6 +108,31 @@ class FitTrajectoryResult:
     t0_evaluated_before_step: bool = True
 
 
+def rollout_elapsed_times(times: np.ndarray, substeps: int) -> np.ndarray:
+    """Return finite elapsed seconds for a strictly increasing planar rollout."""
+    if (
+        isinstance(substeps, bool)
+        or not isinstance(substeps, (int, np.integer))
+        or not 0 < substeps <= np.iinfo(np.intp).max
+    ):
+        raise ValueError("substeps must be a positive integer")
+    clock = np.asarray(times)
+    if clock.ndim != 1 or not clock.size or clock.dtype.kind not in "iuf":
+        raise ValueError("times must be a nonempty real vector")
+    if clock.size == 1:
+        if not np.isfinite(clock[0]):
+            raise ValueError("times must be finite")
+        return np.zeros(1)
+    with np.errstate(over="ignore", under="ignore"):
+        clock = require_strictly_increasing_timestamps(clock, field_name="times")
+        elapsed = clock - clock[0]
+        if not np.all(np.isfinite(elapsed)):
+            raise ValueError("time span must be finite")
+        if np.any(np.diff(elapsed) / substeps <= 0.0):
+            raise ValueError("time intervals must allow positive substeps")
+    return elapsed
+
+
 def integrate_double_pendulum_rollout(
     dynamics: DoublePendulumDynamics,
     q0: np.ndarray,
@@ -115,8 +144,10 @@ def integrate_double_pendulum_rollout(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Integrate double pendulum trajectory from q0, v0 across actual timestamps.
 
-    Critical invariant: evaluates state at t0 before any integration step is taken.
+    The first observation defines zero elapsed torque time. Its state is
+    recorded before the first step, including for a one-frame trajectory.
     """
+    times = rollout_elapsed_times(times, substeps)
     n_frames = len(times)
     q_traj: np.ndarray = np.zeros((n_frames, 2), dtype=np.float64)
     v_traj: np.ndarray = np.zeros((n_frames, 2), dtype=np.float64)
@@ -139,11 +170,9 @@ def integrate_double_pendulum_rollout(
 
     dynamics.forcing_functions = (force_tau1, force_tau2)
 
-    cur_time = float(times[0])
     for i in range(n_frames - 1):
+        cur_time = float(times[i])
         dt_frame = float(times[i + 1] - times[i])
-        if dt_frame <= 0.0:
-            dt_frame = 1e-4
 
         # Substep integration
         dt_sub = dt_frame / substeps

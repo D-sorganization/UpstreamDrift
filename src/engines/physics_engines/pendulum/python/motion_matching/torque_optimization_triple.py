@@ -22,6 +22,7 @@ from src.engines.physics_engines.pendulum.python.motion_matching.adapters_triple
     forward_kinematics_3dof,
 )
 from src.engines.physics_engines.pendulum.python.motion_matching.torque_optimization import (
+    rollout_elapsed_times,
     validate_fit_target_planar,
 )
 
@@ -151,8 +152,10 @@ def integrate_triple_pendulum_rollout(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Integrate triple pendulum trajectory from q0, v0 across actual timestamps.
 
-    Critical invariant: evaluates state at t0 before any integration step is taken.
+    The first observation defines zero elapsed torque time. Its state is
+    recorded before the first step, including for a one-frame trajectory.
     """
+    times = rollout_elapsed_times(times, substeps)
     n_frames = len(times)
     q_traj: np.ndarray = np.zeros((n_frames, 3), dtype=np.float64)
     v_traj: np.ndarray = np.zeros((n_frames, 3), dtype=np.float64)
@@ -168,11 +171,9 @@ def integrate_triple_pendulum_rollout(
     q_traj[0] = [state.theta1, state.theta2, state.theta3]
     v_traj[0] = [state.omega1, state.omega2, state.omega3]
 
-    cur_time = float(times[0])
     for i in range(n_frames - 1):
+        cur_time = float(times[i])
         dt_frame = float(times[i + 1] - times[i])
-        if dt_frame <= 0.0:
-            dt_frame = 1e-4
 
         dt_sub = dt_frame / substeps
         for _ in range(substeps):

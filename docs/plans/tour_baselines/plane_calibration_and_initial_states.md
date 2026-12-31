@@ -54,3 +54,29 @@ When the shoulder pivot translates externally, the work done on the mechanism is
 $$P_{\text{hub}}(t) = \mathbf{F}_{\text{hub}}(t) \cdot \mathbf{v}_{\text{hub}}(t)$$
 $$W_{\text{hub}} = \int_{0}^T P_{\text{hub}}(t) dt$$
 Externally driven hubs are never categorized as unforced or free baselines.
+
+### 2.5 Observation Time and Open-Loop Pendulum Replay
+
+The double and triple pendulum rollouts take initial joint angles in radians
+and velocities in radians per second in their planar joint frames. They record
+this state at the first observation before integrating. For timestamp $t_i$ in
+seconds, the degree-six Bernstein torque profile (N·m) uses elapsed time
+$s_i = t_i - t_0$ with normalized phase $s_i/T$ for profile duration $T$.
+This matches the double pendulum qualification export in
+`motion_matching/qualification.py`. No offset calibration is required.
+
+Each observed interval uses $n$ equal steps of $(s_{i+1}-s_i)/n$ with a
+positive integer $n$. The double pendulum evaluates torque at the RK4 stage
+times. The triple pendulum holds the start-of-step torque over each RK4
+substep. A single sample returns the initial state. Nonfinite clocks,
+repeated or reversed timestamps, and unrepresentable intervals fail before
+integration. Previously, a repeated timestamp advanced the model by 0.1 ms
+and shifted observation clocks could clamp the torque to an endpoint.
+
+The synthetic regression uses $[0,1/128,3/128]$ seconds, two substeps and
+linear torque ramps. Shifting all samples by either plus or minus one second
+must preserve the angle and velocity arrays exactly on this binary grid.
+This checks the open-loop clock independently of inverse kinematics and
+feedback tracking. It does not qualify a measured swing or integration accuracy.
+
+Run `python3 -m pytest tests/unit/engines/physics_engines/pendulum/test_rollout_clock.py`.
