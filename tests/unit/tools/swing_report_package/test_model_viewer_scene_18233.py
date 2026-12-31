@@ -90,6 +90,70 @@ def test_a_gap_in_a_load_is_kept() -> None:
     assert np.isnan(validate_scene(scene)["load_value"][2, 0]).all()
 
 
+def test_a_partial_gap_in_a_load_is_refused() -> None:
+    scene = synthetic_scene(5)
+    scene["load_value"][0, 0, 0] = np.nan
+    with pytest.raises(ValueError, match="load_value"):
+        validate_scene(scene)
+
+
+def test_a_npy_file_is_refused_as_value_error(tmp_path: Path) -> None:
+    np.save(tmp_path / "scene.npy", np.zeros(3))
+    with pytest.raises(ValueError, match="not a readable"):
+        load_scene(tmp_path / "scene.npy")
+
+
+def test_segment_shapes_without_segments_names_the_field() -> None:
+    scene = synthetic_scene(5)
+    core = {k: v for k, v in scene.items() if not k.startswith("segment_")}
+    with pytest.raises(ValueError, match="segment_mass_kg"):
+        segment_shapes(core)  # type: ignore[arg-type]
+
+
+def test_validated_text_is_a_copy() -> None:
+    scene = synthetic_scene(5)
+    names = np.array(scene["body_names"].tolist())
+    scene["body_names"] = names
+    checked = validate_scene(scene)
+    names[0] = "MUTATED"
+    assert checked["body_names"][0] != "MUTATED"
+
+
+def test_duplicate_events_links_and_skin_bodies_are_refused() -> None:
+    scene = synthetic_scene(5)
+    dup_events = dict(scene)
+    events = np.array(scene["event_names"].tolist())
+    events[1] = events[0]
+    dup_events["event_names"] = events
+    with pytest.raises(ValueError, match="event_names must not repeat"):
+        validate_scene(dup_events)
+    dup_links = dict(scene)
+    links = np.array(scene["skeleton_links"])
+    links[1] = links[0]
+    dup_links["skeleton_links"] = links
+    with pytest.raises(ValueError, match="skeleton_links must not repeat"):
+        validate_scene(dup_links)
+    dup_skin = dict(scene)
+    body = np.array(scene["skin_body"])
+    body[:, 1] = body[:, 0]
+    dup_skin["skin_body"] = body  # both entries weighted, weights still sum to one
+    dup_skin["skin_weight"] = np.tile(np.array([0.5, 0.5]), (len(body), 1))
+    with pytest.raises(ValueError, match="skin_body must not repeat"):
+        validate_scene(dup_skin)
+
+
+def test_a_non_string_field_name_is_refused() -> None:
+    scene: dict[Any, Any] = dict(synthetic_scene(5))
+    scene[7] = np.ones(1)
+    with pytest.raises(ValueError, match="field names"):
+        validate_scene(scene)
+
+
+def test_zero_samples_is_refused() -> None:
+    with pytest.raises(ValueError, match="samples"):
+        synthetic_scene(0)
+
+
 def test_skin_weights_must_sum_to_one() -> None:
     scene = synthetic_scene(5)
     with pytest.raises(ValueError, match="sum to one"):
@@ -177,8 +241,11 @@ def test_the_invented_golfer_keeps_every_bone_length() -> None:
 
 
 def test_the_load_units_are_stated() -> None:
+    # The on-screen labels live on the integration slice; here the contract
+    # docstring states the unit per load_kind and the data covers both kinds.
     text = " ".join((scene_contract.__doc__ or "").split())
     assert "newtons" in text and "newton-metres" in text
+    assert set(synthetic_scene(5)["load_kind"].tolist()) == {"force", "moment"}
 
 
 def test_the_invented_bones_are_never_stretched_to_reach() -> None:

@@ -78,7 +78,7 @@ _INDEX = {
 _UNIT_TOLERANCE = 1e-3
 #: Sizes that must not be zero when their fields are given.
 _NOT_EMPTY = frozenset("BPSVNFK")
-_UNIQUE = ("body_names", "point_names")
+_UNIQUE = ("body_names", "point_names", "event_names")
 
 
 def _require(condition: Any, message: str) -> None:
@@ -96,19 +96,29 @@ def _array(name: str, value: Any) -> np.ndarray:
 def _typed(name: str, array: np.ndarray, sizes: Mapping[str | int, int]) -> np.ndarray:
     if name in _TEXT:
         _require(array.dtype.kind == "U", f"{name} must hold text")
-        return array
+        return array.copy()
     if name in _INDEX:
         _require(array.dtype.kind in "iu", f"{name} must hold whole numbers")
         size = sizes[_INDEX[name]]
         _require(((array >= 0) & (array < size)).all(), f"{name} is out of range")
         return array.astype(np.int64)
     _require(array.dtype.kind in "fiu", f"{name} must hold real numbers")
-    bad = np.isinf(array) if name == "load_value" else ~np.isfinite(array)
-    _require(not bad.any(), f"{name} contains non-finite values")
+    if name == "load_value":
+        values = array.astype(np.float64)
+        gaps = np.isnan(values)
+        _require(
+            not np.isinf(values).any()
+            and ((gaps.all(axis=-1)) | (~gaps.any(axis=-1))).all(),
+            "load_value contains non-finite values or partial gaps",
+        )
+        return values
+    _require(not (~np.isfinite(array)).any(), f"{name} contains non-finite values")
     return array.astype(np.float64)
 
 
 def _fields(given: Mapping[str, Any]) -> dict[str, Shape]:
+    bad = [key for key in given if not isinstance(key, str)]
+    _require(not bad, f"scene field names must be text, got {bad!r}")
     fields = dict(CORE)
     for layer, names in LAYERS.items():
         present = [name for name in names if name in given]
@@ -129,8 +139,9 @@ def validate_scene(given: Mapping[str, Any]) -> Scene:
     Postcondition: declared shapes and types, increasing time, unit quaternions,
     skin weights that sum to one, a face with area at every skinned vertex that
     a face uses, and segments some real body could have. There is at least one
-    body and point, a given layer is not empty, and no body name, point name or
-    load repeats.
+    body and point, a given layer is not empty, and no body name, point name,
+    event name, skeleton link or load repeats. A NaN ``load_value`` is a gap
+    only as a whole vector; a partial NaN is refused.
 
     Raises:
         ValueError: Naming the field that breaks the contract.
@@ -157,6 +168,21 @@ def validate_scene(given: Mapping[str, Any]) -> Scene:
         (links[:, 0] != links[:, 1]).all(),
         "skeleton_links must join two different points",
     )
+    ordered = np.sort(links, axis=1)
+    _require(
+        len({tuple(row) for row in ordered.tolist()}) == len(ordered),
+        "skeleton_links must not repeat",
+    )
+    if "skin_body" in scene:
+        bodies, weights = scene["skin_body"], scene["skin_weight"]
+        repeated = any(
+            len({b for b, w in zip(row, wrow, strict=True) if w > 0})
+            < sum(1 for w in wrow if w > 0)
+            for row, wrow in zip(bodies.tolist(), weights.tolist(), strict=True)
+        )
+        _require(
+            not repeated, "skin_body must not repeat a weighted body within a vertex"
+        )
     time, target = scene["t"], scene["target_direction"]
     _require(time.size >= 2 and (np.diff(time) > 0).all(), "t must increase")
     events = scene["event_time_s"]
@@ -214,6 +240,13 @@ def segment_shapes(scene: Scene) -> tuple[np.ndarray, np.ndarray]:
     Raises:
         ValueError: Naming ``segment_mass_kg`` or ``segment_inertia_kg_m2``.
     """
+    _require(
+        "segment_mass_kg" in scene, "segment_mass_kg: the scene has no segments layer"
+    )
+    _require(
+        "segment_inertia_kg_m2" in scene,
+        "segment_inertia_kg_m2: the scene has no segments layer",
+    )
     masses = scene["segment_mass_kg"]
     _require((masses > 0).all(), "segment_mass_kg must be positive")
     semi_axes, axes = [], []
@@ -234,6 +267,13 @@ def load_scene(path: Path) -> Scene:
     try:
         with np.load(path, allow_pickle=False) as stored:
             given = {name: stored[name] for name in stored.files}
-    except (EOFError, OSError, ValueError, zipfile.BadZipFile, zlib.error) as error:
+    except (
+        EOFError,
+        OSError,
+        TypeError,
+        ValueError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ) as error:
         raise ValueError(f"{path.name} is not a readable .npz file") from error
     return validate_scene(given)

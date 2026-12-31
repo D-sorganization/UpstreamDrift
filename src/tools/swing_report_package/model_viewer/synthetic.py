@@ -155,7 +155,15 @@ def _loads(t: np.ndarray, p: dict[str, np.ndarray]) -> Scene:
 
 
 def synthetic_scene(samples: int = 141) -> Scene:
-    """A valid scene with every layer. Equal arguments give equal scenes."""
+    """A valid scene with every layer. Equal arguments give equal scenes.
+
+    Raises:
+        ValueError: If ``samples`` is not a whole number of at least two.
+    """
+    if isinstance(samples, bool) or not isinstance(samples, int) or samples < 2:
+        raise ValueError(
+            f"samples must be a whole number of at least two, got {samples!r}"
+        )
     t = np.linspace(0, EVENTS["Finish"], samples)
     p = _points(t)
     names = list(p)
@@ -181,8 +189,12 @@ def synthetic_scene(samples: int = 141) -> Scene:
         vertices.append(p[start][0] + local @ frame[0].T)
         faces += made
         own = np.clip(0.5 + local[:, 2] / (0.3 * length), 0, 1)
-        owner.append(np.tile([i, parents.get(start, i)], (len(local), 1)))
-        weight.append(np.stack([own, 1 - own], axis=1))
+        parent = parents.get(start, i)
+        owner.append(np.tile([i, parent], (len(local), 1)))
+        if parent == i:  # root bone: no parent to blend to, stay rigid
+            weight.append(np.tile([1.0, 0.0], (len(local), 1)))
+        else:
+            weight.append(np.stack([own, 1 - own], axis=1))
     quats = Rotation.from_matrix(np.stack(turned, 1).reshape(-1, 3, 3)).as_quat()
     body_quat = quats[:, [3, 0, 1, 2]].reshape(samples, len(BONES), 4)
     body_pos = np.stack(pos, axis=1)
