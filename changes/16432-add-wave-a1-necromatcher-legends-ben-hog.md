@@ -1,6 +1,8 @@
 ---
 issue: 16432
-summary: "Add Wave A1 necromatcher legends (Ben Hogan, Seve Ballesteros, Jack Nicklaus): swing profiles, appearance configs, and tests."
+summary: "Add Necromatcher appearance records for Ben Hogan, Seve Ballesteros and Jack Nicklaus (looks only; no motion inputs)"
 ---
 
-The swing inputs are authored estimates, including Nicklaus’s 72 mm lead heel lift. The era labels describe styling. No capture date or timing has been verified. Six derived metrics remain unscored until independent measurements are available. Appearance values follow the player catalogue.
+These records describe looks only. They add no motion profile, joint, frame, mass or inertia. A parity test holds the body spec, club and joint coordinates fixed and requires identical kinematics and dynamics with and without each record.
+
+The era labels describe styling. Head settings and catalogue-defined garment colours follow the player catalogue. `club_id` and `shoe_material` are labels here: parity does not fit the named club or draw the named shoe.
