@@ -10,6 +10,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Active joint strength surfaces](../development/strength_surface.md)
    - Simulation Backends (GPU-Ready, Backend-Agnostic)
    - [Forward torque QP](../development/forward_qp.md)
+   - [Measured QP Rollout Receipts](../development/forward_qp.md#measured-qp-rollout-receipts)
    - Shot Pattern Experiments
    - Tools Ground-Model Consumer Boundary
    - Data Processing Provider Boundary
