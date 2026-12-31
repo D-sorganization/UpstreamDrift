@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pathlib
+import shutil
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -294,23 +295,13 @@ class TestMain:
         assert legacy_setup.main() == 0
         main_env.shortcut.assert_not_called()
 
-    def test_uses_fallback_when_generation_fails(self, main_env) -> None:
-        _seed_source_image(main_env.tmp_path)
-        fallback = main_env.tmp_path / "src" / "launchers" / "assets" / "golf_logo.ico"
-        fallback.write_bytes(b"ico")
-        main_env.gen_icon.return_value = False
-        main_env.system.return_value = "Windows"
-        assert legacy_setup.main() == 0
-        passed_icon = main_env.shortcut.call_args.kwargs["icon_path"]
-        assert passed_icon == fallback
-
-    def test_uses_fallback_when_no_source_image(self, main_env) -> None:
+    def test_uses_secondary_shipped_icon(self, main_env) -> None:
         fallback = main_env.tmp_path / "src" / "launchers" / "assets" / "golf_logo.ico"
         fallback.parent.mkdir(parents=True)
         fallback.write_bytes(b"ico")
         main_env.system.return_value = "Windows"
         assert legacy_setup.main() == 0
-        # When source_icon is None and fallback exists, shortcut still receives it
+        main_env.gen_icon.assert_not_called()
         passed_icon = main_env.shortcut.call_args.kwargs["icon_path"]
         assert passed_icon == fallback
 
@@ -346,3 +337,51 @@ class TestMain:
         target = main_env.shortcut.call_args.kwargs["target_script"]
         # Absolute path returned as string when relative_to fails
         assert "launch_golf_suite.py" in target
+
+
+# ---------------------------------------------------------------------------
+# main() must never rewrite a committed icon (PR #18244 review)
+# ---------------------------------------------------------------------------
+
+REPO_ASSETS = pathlib.Path(__file__).resolve().parents[3] / "src/launchers/assets"
+
+
+def _run_setup_with_real_writer(root: pathlib.Path) -> pathlib.Path:
+    """Run ``main`` on Windows with the real icon writer; return the shortcut icon."""
+    with (
+        patch("installer.legacy_setup.git_sync_repository"),
+        patch("installer.legacy_setup.check_python_dependencies", return_value=True),
+        patch("installer.legacy_setup.get_repo_root", return_value=root),
+        patch("installer.legacy_setup.create_shortcut_windows") as shortcut,
+        patch("installer.legacy_setup.platform.system", return_value="Windows"),
+    ):
+        assert legacy_setup.main() == 0
+    return shortcut.call_args.kwargs["icon_path"]
+
+
+@pytest.mark.unit
+def test_setup_uses_shipped_icon_without_rewriting_it(tmp_path: pathlib.Path) -> None:
+    assets = tmp_path / "src" / "launchers" / "assets"
+    assets.mkdir(parents=True)
+    for name in ("golf_logo.png", "golf_suite_unified.ico"):
+        shutil.copyfile(REPO_ASSETS / name, assets / name)
+    shipped = assets / "golf_suite_unified.ico"
+    original = shipped.read_bytes()
+
+    assert _run_setup_with_real_writer(tmp_path) == shipped
+    assert shipped.read_bytes() == original
+
+
+@pytest.mark.unit
+def test_setup_generates_missing_icon_outside_tracked_assets(
+    tmp_path: pathlib.Path,
+) -> None:
+    assets = tmp_path / "src" / "launchers" / "assets"
+    assets.mkdir(parents=True)
+    shutil.copyfile(REPO_ASSETS / "golf_logo.png", assets / "golf_logo.png")
+
+    icon = _run_setup_with_real_writer(tmp_path)
+
+    assert icon == tmp_path / "build" / "icons" / "golf_suite_unified.ico"
+    assert icon.is_file()
+    assert sorted(path.name for path in assets.iterdir()) == ["golf_logo.png"]

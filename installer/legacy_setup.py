@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Golf Modeling Suite - Unified Setup Script.
 
-Syncs repository state, generates optimized icons, and creates desktop shortcuts.
+Syncs repository state, resolves the application icon, and creates desktop shortcuts.
 
 Refactored to address DRY and Orthogonality violations identified in the
 Pragmatic Programmer assessment (2026-01-23).
@@ -187,6 +187,30 @@ def _find_source_image(repo_root: pathlib.Path) -> pathlib.Path | None:
     return None
 
 
+def _resolve_shortcut_icon(repo_root: pathlib.Path) -> pathlib.Path:
+    """Return the icon the desktop shortcut should use.
+
+    The committed ICOs come from the SVG branding sources, so setup uses them
+    as they are and never rewrites them.
+
+    Postcondition: nothing under the tracked asset directory is written. The
+    returned path may not exist when there is neither a shipped icon nor a
+    usable source image.
+    """
+    asset_dir = repo_root / "src" / "launchers" / "assets"
+    for name in ("golf_suite_unified.ico", "golf_logo.ico"):
+        shipped = asset_dir / name
+        if shipped.exists():
+            logger.info(f"Using shipped icon: {shipped.name}")
+            return shipped
+
+    generated = repo_root / "build" / "icons" / "golf_suite_unified.ico"
+    source = _find_source_image(repo_root)
+    if source:
+        create_optimized_icon(source, generated)
+    return generated
+
+
 def main() -> int:
     """Main setup procedure.
 
@@ -203,23 +227,10 @@ def main() -> int:
 
     # 3. Resolve Paths
     repo_root = get_repo_root()
-    source_icon = _find_source_image(repo_root)
-    output_icon = repo_root / "src" / "launchers" / "assets" / "golf_suite_unified.ico"
     target_launch_script = repo_root / "launch_golf_suite.py"
-    fallback_icon = repo_root / "src" / "launchers" / "assets" / "golf_logo.ico"
 
-    # 4. Generate Icon
-    if source_icon:
-        if (
-            not create_optimized_icon(source_icon, output_icon)
-            and fallback_icon.exists()
-        ):
-            output_icon = fallback_icon
-            logger.info("Using fallback existing icon.")
-    elif not output_icon.exists() and fallback_icon.exists():
-        # Fallback to existing icon if generation impossible
-        output_icon = fallback_icon
-        logger.info("Using fallback existing icon.")
+    # 4. Resolve Icon
+    output_icon = _resolve_shortcut_icon(repo_root)
 
     # 5. Create Desktop Shortcut (Windows only)
     if platform.system() == "Windows":
