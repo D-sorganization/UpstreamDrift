@@ -23,6 +23,9 @@ and never changes shaft damping. Accept only simultaneous convergence.
 Saturation, an invalid solve or 16 unsuccessful iterations by default raise
 `DeliveryFailure`. Record `solver_failed` without a solution.
 
+Use `converge_at_tempo` with `GeometrySettings` for native timing or a prescribed
+tempo. It closes strike and face with the same checks and refuses a speed target.
+
 Run `python3 -m pytest tests/unit/swing_comparison/test_delivery.py`.
 The synthetic fixture exercises cross-coupling and saturation. Live delivery
 and realizability require the merged operators, diagnostics and admission gate.

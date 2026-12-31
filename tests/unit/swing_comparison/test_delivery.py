@@ -11,7 +11,9 @@ from src.shared.python.swing_comparison.delivery import (
     DeliveredHead,
     DeliveryFailure,
     DeliverySettings,
+    GeometrySettings,
     ImpactTrim,
+    converge_at_tempo,
     converge_delivery,
 )
 
@@ -233,3 +235,43 @@ def test_missing_impact_event_is_a_failed_delivery() -> None:
 
     with pytest.raises(DeliveryFailure, match="impact_index"):
         converge_delivery(settings(), miss, halving)
+
+
+def test_untargeted_swing_trims_geometry_at_its_own_tempo() -> None:
+    fields = settings().model_dump(include=set(GeometrySettings.model_fields))
+    cfg = GeometrySettings.model_validate(
+        fields | {"spec": SwingFamilySpec(club="driver", arc_length_scale=1.12)}
+    )
+    tempos: set[float] = set()
+
+    def record(trim: ImpactTrim, alpha: float, step: float) -> DeliveredHead:
+        tempos.add(alpha)
+        return replay(trim, alpha, step)
+
+    result = converge_at_tempo(cfg, 1.0, record, halving)
+    assert tempos == {1.0}
+    assert result.achieved_retiming_alpha == 1.0
+    assert abs(result.head.face_error_deg) <= cfg.face_tolerance_deg
+    assert result.report.passed
+
+    def unresolved(
+        club: str, solve: Callable[[float], DeliveredHead], step: float
+    ) -> Report:
+        solve(step), solve(step / 2)
+        return Report(club, step, ("speed",))
+
+    with pytest.raises(DeliveryFailure, match="halving"):
+        converge_at_tempo(cfg, 1.0, replay, unresolved)
+
+
+def test_fixed_tempo_never_replaces_a_speed_target() -> None:
+    cfg = settings()
+    with pytest.raises(ValueError, match="target"):
+        converge_at_tempo(cfg, 1.0, replay, halving)
+    fields = cfg.model_dump(include=set(GeometrySettings.model_fields))
+    free = GeometrySettings.model_validate(
+        fields | {"spec": SwingFamilySpec(club="driver")}
+    )
+    for bad in (0.0, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="tempo"):
+            converge_at_tempo(free, bad, replay, halving)

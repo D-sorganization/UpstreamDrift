@@ -19,6 +19,8 @@ Positive = Annotated[float, Field(gt=0)]
 Nonnegative = Annotated[float, Field(ge=0)]
 ModelId = Annotated[str, Field(pattern=r"\S")]
 SPEED_TOLERANCE_MPH = 0.1
+#: Search resolution in tempo, about 1e-4 mph. Speed is checked separately.
+TEMPO_RESOLUTION = 1e-6
 
 
 class DeliveryFailure(ValueError):
@@ -35,12 +37,11 @@ class _Contract(BaseModel):
     )
 
 
-class DeliverySettings(_Contract):
-    """Club-calibrated geometry limits and a bracket on uniform retiming."""
+class GeometrySettings(_Contract):
+    """Club-calibrated impact limits for closing strike and face."""
 
     spec: SwingFamilySpec
     shaft_model_id: ModelId
-    bracket: tuple[Positive, Positive]
     step_s: Positive
     strike_tolerance_mm: Positive
     face_tolerance_deg: Positive
@@ -50,12 +51,29 @@ class DeliverySettings(_Contract):
     max_iterations: int = Field(default=16, gt=0)
 
     @model_validator(mode="after")
-    def check_search(self) -> Self:
+    def check_request(self) -> Self:
         SwingFamilySpec.model_validate(self.spec.model_dump())
+        if self.step_s / 2 == 0:
+            raise ValueError("Expected a refinable step")
+        return self
+
+    @property
+    def diagnostic_club(self) -> str:
+        """WP-20 indexes club_models.CLUBS, where the iron key is iron7."""
+        return "iron7" if self.spec.club == "7iron" else "driver"
+
+
+class DeliverySettings(GeometrySettings):
+    """Add a bracket on uniform retiming to reach the requested speed."""
+
+    bracket: tuple[Positive, Positive]
+
+    @model_validator(mode="after")
+    def check_search(self) -> Self:
         if self.spec.target_chs_mph is None:
             raise ValueError("Delivery closure requires target_chs_mph")
-        if self.bracket[0] >= self.bracket[1] or self.step_s / 2 == 0:
-            raise ValueError("Expected increasing bracket and refinable step")
+        if self.bracket[0] >= self.bracket[1]:
+            raise ValueError("Expected an increasing bracket")
         return self
 
 
@@ -109,7 +127,7 @@ class Delivery:
 
 
 def _correct(
-    cfg: DeliverySettings, trim: ImpactTrim, head: DeliveredHead
+    cfg: GeometrySettings, trim: ImpactTrim, head: DeliveredHead
 ) -> ImpactTrim:
     dx, dy = head.strike_error_mm
     x = trim.x_mm - cfg.damping * dx
@@ -122,14 +140,12 @@ def _correct(
     return ImpactTrim(x_mm=x, y_mm=y, face_deg=max(-limit, min(limit, angle)))
 
 
-def _close_speed(
-    cfg: DeliverySettings, trim: ImpactTrim, replay: Replay, halving: Halving
-) -> tuple[float, DeliveredHead, HalvingReport]:
-    target = cfg.spec.target_chs_mph
-    if target is None:
-        raise ValueError("Missing speed target")
-    # WP-20 indexes club_models.CLUBS, where the iron key is spelled iron7.
-    club = "iron7" if cfg.spec.club == "7iron" else "driver"
+Trial = Callable[[float, float], DeliveredHead]
+Closed = tuple[float, DeliveredHead, HalvingReport]
+
+
+def _trials(cfg: GeometrySettings, trim: ImpactTrim, replay: Replay) -> Trial:
+    """Run each tempo and step once at this pose, always with the same shaft."""
 
     @cache
     def trial(alpha: float, step: float) -> DeliveredHead:
@@ -138,33 +154,52 @@ def _close_speed(
             raise DeliveryFailure("Shaft changed during delivery search")
         return head
 
-    def residual(alpha: float) -> float:
-        return trial(alpha, cfg.step_s).head_speed_mph - target
+    return trial
 
-    lo, hi = cfg.bracket
-    if residual(lo) * residual(hi) > 0:
-        raise DeliveryFailure("Target speed outside tempo bracket")
-    alpha = float(brentq(residual, lo, hi))
+
+def _refine(
+    cfg: GeometrySettings, trial: Trial, alpha: float, halving: Halving
+) -> tuple[dict[float, DeliveredHead], HalvingReport]:
+    """Require a complete, passing step-halving report at this tempo."""
     results: dict[float, DeliveredHead] = {}
 
     def solve(step: float) -> DeliveredHead:
         results[step] = trial(alpha, step)
         return results[step]
 
+    club = cfg.diagnostic_club
     report = halving(club, solve, cfg.step_s)
-    fine = cfg.step_s / 2
     if (
         report.club != club
         or report.step_s != cfg.step_s
         or not isinstance(report.passed, (bool, np.bool_))
         or not report.passed
-        or results.keys() != {cfg.step_s, fine}
+        or results.keys() != {cfg.step_s, cfg.step_s / 2}
     ):
-        raise DeliveryFailure("Timestep halving failed or incomplete")
+        raise DeliveryFailure(f"Timestep halving failed or incomplete: {report}")
+    return results, report
+
+
+def _close_speed(
+    cfg: DeliverySettings, trim: ImpactTrim, replay: Replay, halving: Halving
+) -> Closed:
+    target = cfg.spec.target_chs_mph
+    if target is None:
+        raise ValueError("Missing speed target")
+    trial = _trials(cfg, trim, replay)
+
+    def residual(alpha: float) -> float:
+        return trial(alpha, cfg.step_s).head_speed_mph - target
+
+    lo, hi = cfg.bracket
+    if residual(lo) * residual(hi) > 0:
+        raise DeliveryFailure("Target speed outside tempo bracket")
+    alpha = float(brentq(residual, lo, hi, xtol=TEMPO_RESOLUTION))
+    results, report = _refine(cfg, trial, alpha, halving)
     for head in results.values():
         if abs(head.head_speed_mph - target) > SPEED_TOLERANCE_MPH:
             raise DeliveryFailure("Delivered speed outside tolerance")
-    return alpha, results[fine], report
+    return alpha, results[cfg.step_s / 2], report
 
 
 def converge_delivery(
@@ -177,12 +212,43 @@ def converge_delivery(
     Pass WP-20 timestep_halving as halving. Numerical failures abort the loop.
     """
     cfg = DeliverySettings.model_validate(settings)
+    _check_callbacks(replay, halving)
+    return _converge(cfg, lambda trim: _close_speed(cfg, trim, replay, halving))
+
+
+def converge_at_tempo(
+    settings: GeometrySettings, alpha: float, replay: Replay, halving: Halving
+) -> Delivery:
+    """Close strike and face without a speed target, at one uniform tempo.
+
+    Use this for native timing (alpha 1) or a prescribed tempo_scale. The
+    callbacks and failures are those of converge_delivery.
+    """
+    cfg = GeometrySettings.model_validate(settings.model_dump(exclude={"bracket"}))
+    if cfg.spec.target_chs_mph is not None:
+        raise ValueError("A speed target requires converge_delivery")
+    if not math.isfinite(alpha) or alpha <= 0:
+        raise ValueError("Expected a positive finite tempo")
+    _check_callbacks(replay, halving)
+
+    def close(trim: ImpactTrim) -> Closed:
+        results, report = _refine(cfg, _trials(cfg, trim, replay), alpha, halving)
+        return alpha, results[cfg.step_s / 2], report
+
+    return _converge(cfg, close)
+
+
+def _check_callbacks(replay: Replay, halving: Halving) -> None:
     if not callable(replay) or not callable(halving):
         raise TypeError("Expected replay and timestep halving callbacks")
+
+
+def _converge(cfg: GeometrySettings, close: Callable[[ImpactTrim], Closed]) -> Delivery:
+    """Repeat the closure on trimmed poses until strike and face also agree."""
     trim = ImpactTrim()
     for iteration in range(1, cfg.max_iterations + 1):
         try:
-            alpha, head, report = _close_speed(cfg, trim, replay, halving)
+            alpha, head, report = close(trim)
         except (
             ArithmeticError,
             LookupError,
