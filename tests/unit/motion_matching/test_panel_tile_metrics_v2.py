@@ -502,3 +502,43 @@ def test_verify_enforces_loader_contract_on_redigested_record(
 ) -> None:
     result = load_panel_payload(good_v2(), now=NOW)
     assert verify_panel_seal(_redigested(make_forged(result))) is False
+
+
+def test_loader_rejects_non_string_tile_id_as_typed_error() -> None:
+    # A non-string v1 tile id must not run arbitrary __str__ code; the
+    # loader refuses it with the typed error instead of leaking RuntimeError.
+    class ExplodingStr:
+        def __str__(self) -> str:
+            raise RuntimeError("boom")
+
+    with pytest.raises(PanelPayloadError):
+        load_panel_payload(
+            {"schema_version": 1, "tiles": [{"id": ExplodingStr()}]}, now=NOW
+        )
+
+
+def test_loader_bypasses_exploding_leaf_conversions() -> None:
+    # Leaf subclasses whose conversion/comparison hooks raise must load as
+    # plain built-ins (via the base-class conversions) or fail typed.
+    class ExplodingFloat(float):
+        def __float__(self) -> float:
+            raise RuntimeError("boom")
+
+    class ExplodingInt(int):
+        def __int__(self) -> int:
+            raise RuntimeError("boom")
+
+    class ExplodingStrip(str):
+        def strip(self, *_args: object) -> str:  # type: ignore[override]
+            raise RuntimeError("boom")
+
+    payload = good_v2(keyframe_indices=[ExplodingInt(3)])
+    payload["tiles"][0]["metric"] = ExplodingFloat(1.0)
+    payload["tiles"][0]["tile_pixel_stds"] = [ExplodingFloat(2.0)]
+    payload["generated_at_utc"] = ExplodingStrip(payload["generated_at_utc"])
+    result = load_panel_payload(payload, now=NOW)
+    assert result.keyframe_indices == (3,)
+    assert type(result.keyframe_indices[0]) is int
+    assert result.tiles[0].metric == 1.0
+    assert result.tiles[0].tile_pixel_stds == (2.0,)
+    assert verify_panel_seal(result) is True

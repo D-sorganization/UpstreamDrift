@@ -63,7 +63,11 @@ def _finite_float(value: int | float, *, where: str) -> float:
     NaN/inf fail isfinite; both are contract violations, not crashes.
     """
     try:
-        number = float(value)
+        # Base-class conversions bypass forged subclass __float__/__int__.
+        if isinstance(value, float):
+            number = float.__float__(value)
+        else:
+            number = float(int.__int__(value))
     except OverflowError as exc:
         raise PanelPayloadError(f"{where} is out of float range") from exc
     if not math.isfinite(number):
@@ -74,7 +78,7 @@ def _finite_float(value: int | float, *, where: str) -> float:
 def _parse_utc(value: Any, *, field: str) -> datetime:
     if isinstance(value, bool) or not isinstance(value, str):
         raise PanelPayloadError(f"{field} must be an ISO-8601 UTC string")
-    text = value.strip()
+    text = str.strip(str.__str__(value))
     if text.endswith(("Z", "z")):
         text = f"{text[:-1]}+00:00"
     try:
@@ -96,7 +100,7 @@ def _coerce_now(now: Any) -> datetime:
         if now.tzinfo is None:
             raise PanelPayloadError("now must be timezone-aware UTC")
         try:
-            return now.astimezone(timezone.utc)
+            return datetime.astimezone(now, timezone.utc)
         except OverflowError as exc:
             raise PanelPayloadError("now is not a representable UTC instant") from exc
     return _parse_utc(now, field="now")
@@ -134,19 +138,33 @@ def _sealed_value(record: Mapping[str, Any], field: str, *, where: str) -> Any:
     if isinstance(value, (str, bytes, Mapping)) or not isinstance(value, (list, tuple)):
         raise PanelPayloadError(f"{where}.{field} must be a sequence")
     if field == "keyframe_labels":
+        labels: list[str] = []
         for item in value:
-            if not isinstance(item, str) or not item:
+            if not isinstance(item, str):
                 raise PanelPayloadError(
                     f"{where}.{field} entries must be non-empty strings"
                 )
-        return tuple(str.__str__(item) for item in value)
+            plain_label = str.__str__(item)
+            if not plain_label:
+                raise PanelPayloadError(
+                    f"{where}.{field} entries must be non-empty strings"
+                )
+            labels.append(plain_label)
+        return tuple(labels)
     if field == "keyframe_indices":
+        indices: list[int] = []
         for item in value:
-            if isinstance(item, bool) or not isinstance(item, int) or item < 0:
+            if isinstance(item, bool) or not isinstance(item, int):
                 raise PanelPayloadError(
                     f"{where}.{field} entries must be non-negative ints"
                 )
-        return tuple(int(item) for item in value)
+            plain_index = int.__int__(item)
+            if plain_index < 0:
+                raise PanelPayloadError(
+                    f"{where}.{field} entries must be non-negative ints"
+                )
+            indices.append(plain_index)
+        return tuple(indices)
     numbers: list[float] = []
     for item in value:
         if isinstance(item, bool) or not isinstance(item, (int, float)):
@@ -194,7 +212,7 @@ def _validate_tile_metrics_v2(payload: Mapping[str, Any], *, now: datetime) -> N
         if isinstance(tile, bool) or not isinstance(tile, Mapping):
             raise PanelPayloadError(f"tiles[{index}] must be a mapping")
         tile_id = tile.get("id")
-        if not isinstance(tile_id, str) or not tile_id:
+        if not isinstance(tile_id, str) or not str.__str__(tile_id):
             raise PanelPayloadError(f"tiles[{index}].id must be a non-empty string")
         if "metric" not in tile:
             raise PanelPayloadError(f"tiles[{index}].metric is required in schema v2")
@@ -228,13 +246,19 @@ def _plain_stamp(value: Any) -> str | None:
     return str.__str__(value) if isinstance(value, str) else None
 
 
-def _plain_tile_id(tile: Mapping[str, Any]) -> str:
-    """Return the tile id as a built-in str ("" when a v1 tile has none)."""
+def _plain_tile_id(tile: Mapping[str, Any], index: int) -> str:
+    """Return the tile id as a built-in str ("" when a v1 tile has none).
+
+    Non-string ids are refused rather than coerced through arbitrary
+    ``__str__`` code, so forged objects cannot leak foreign exceptions.
+    """
     raw = tile.get("id", "")
-    return str.__str__(raw if isinstance(raw, str) else str(raw))
+    if isinstance(raw, str):
+        return str.__str__(raw)
+    raise PanelPayloadError(f"tiles[{index}].id must be a string")
 
 
-def _tile_record(tile: Mapping[str, Any]) -> TileRecord:
+def _tile_record(tile: Mapping[str, Any], index: int) -> TileRecord:
     metric = tile.get("metric")
     metric_value = (
         None
@@ -243,7 +267,7 @@ def _tile_record(tile: Mapping[str, Any]) -> TileRecord:
     )
     sealed = _sealed_fields(tile, where="tile")
     return TileRecord(
-        tile_id=_plain_tile_id(tile),
+        tile_id=_plain_tile_id(tile, index),
         generated_at_utc=_plain_stamp(tile.get("generated_at_utc")),
         metric=metric_value,
         keyframe_labels=sealed["keyframe_labels"],
@@ -262,22 +286,21 @@ def load_panel_payload(payload: Any, *, now: Any) -> PanelPayload:
     if isinstance(payload, bool) or not isinstance(payload, Mapping):
         raise PanelPayloadError("payload must be a mapping")
     _check_acyclic(payload)
-    version = payload.get("schema_version")
-    if (
-        isinstance(version, bool)
-        or not isinstance(version, int)
-        or version not in (1, 2)
-    ):
+    version_raw = payload.get("schema_version")
+    if isinstance(version_raw, bool) or not isinstance(version_raw, int):
+        raise PanelPayloadError("schema_version must be int 1 or 2")
+    version = int.__int__(version_raw)
+    if version not in (1, 2):
         raise PanelPayloadError("schema_version must be int 1 or 2")
     moment = _coerce_now(now)
     tiles_raw = payload.get("tiles", ())
     if not isinstance(tiles_raw, (list, tuple)):
         raise PanelPayloadError("tiles must be a sequence")
     tiles: list[TileRecord] = []
-    for tile in tiles_raw:
+    for index, tile in enumerate(tiles_raw):
         if isinstance(tile, bool) or not isinstance(tile, Mapping):
             raise PanelPayloadError("each tile must be a mapping")
-        tiles.append(_tile_record(tile))
+        tiles.append(_tile_record(tile, index))
     if version == 2:
         _validate_tile_metrics_v2(payload, now=moment)
     generated = payload.get("generated_at_utc")
