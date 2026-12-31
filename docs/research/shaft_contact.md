@@ -38,3 +38,27 @@ has zero vertical-axis spin and greater speed. Check bore alignment,
 tip translation, non-diagonal inertia sensitivity and proper rotation.
 Flight is stubbed. The tests do not validate carry, measured club data,
 face curvature, contact compliance or golfer adaptation.
+
+## Sampled Head Pose
+
+For an assembled mount B, seated tip s, terminal rotation Q and world tip p,
+the head rotation is R = Q Bᵀ and the origin is p − R s. Use
+`HoselDelivery.from_run(run, build, center)` for each recorded flexible
+shaft trajectory. Both `head_export` adapters consume the resulting
+`delivery.pose`. The MuJoCo mocap position and scalar-first quaternion and
+Blender world matrix refer to the same native mesh in metres. The toe marker
+uses a synthetic 50 mm half-width unless specified.
+
+For toe and high distances t and h in metres and positive bulge and roll
+radii B and D, the quadratic surface recedes by (t²/B + h²/D)/2. Its outward
+normal is proportional to (1, −t/B, h/D) in the sampled face frame.
+An absent radius contributes zero curvature. Use the contact point relative
+to the transformed CG in the single rigid impulse. Spin loft in degrees is
+atan2(‖v × n‖, v · n) for the local unit normal n and club minus ball
+surface velocity v, including both angular velocities.
+
+Reproduce with the tests in [ADR-0067](../adr/0067-club-fitting-pose.md).
+The bend-only 0.2 ms and 0.01 ms steps diverged on the synthetic torsional chain. Its
+test uses 0.001 ms, verifies stability and checks all 326 samples in a 3.25 ms window. Curvature can reverse the sign of
+net spin relative to the flat-face gear contribution. These checks provide
+software verification for synthetic inputs only.
