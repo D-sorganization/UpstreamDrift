@@ -233,6 +233,15 @@ class SwingComparisonReport(BaseModel):
     notes: list[str]
 
 
+class ClubfittingViewRequest(BaseModel):
+    """Ranked ClubResponse v2 records and the metric to display."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    primary_metric: str = Field(min_length=1)
+    responses: list[dict[str, Any]] = Field(min_length=1)
+
+
 class SwingPortfolioRequest(BaseModel):
     """A portfolio with every report embedded; file names are refused (#17826)."""
 

@@ -25,6 +25,20 @@ content breaks its contract, `2` usage or unreadable input.
 
 The routes take documents only. They never open a file named in a request.
 
+## Read-Only Clubfitting View
+
+Send `primary_metric` and a nonempty `responses` array to
+`POST /api/v1/swing-report/clubfitting`. Each entry is a schema v2
+`ClubResponse`, as returned by `RankedFit.as_response()`. The view preserves
+the supplied ranks, delivery models and feasibility flags. It runs no sweep.
+
+The result includes `rows`, `has_overlapping_tie`, a limitation notice in
+`disclaimer` and an escaped `html_fragment`. Touching uncertainty bands count
+as overlaps at any rank. A supplied tie reason takes precedence, including
+an unresolved N=12 rank flip. A shared rank alone also displays as a tie.
+HTML uses six significant digits and labels unknown units explicitly.
+The JSON bands retain their input precision. Invalid records return HTTP 422.
+
 ## Inputs
 
 - **Swing report** (`kind: swing`): saved with `--out`. Holds the capture

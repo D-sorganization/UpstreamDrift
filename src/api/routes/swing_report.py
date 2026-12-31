@@ -15,6 +15,7 @@ These routes serve the capture reports of #17825 through the same service as the
 * ``POST /swing-report/capture`` validates one swing and returns its report.
 * ``POST /swing-report/compare`` returns the Impact-aligned comparison of two.
 * ``POST /swing-report/portfolio`` returns the page data of a portfolio (#17826).
+* ``POST /swing-report/clubfitting`` returns a read-only v2 fitting view (#18006).
 
 The swing report package needs ``jsonschema`` and ``matplotlib``; it is
 imported inside the handlers so route discovery never depends on them, and a
@@ -40,6 +41,7 @@ from fastapi.routing import APIRoute
 from src.api.models.swing_report import (
     MAX_HTTP_BODY_BYTES,
     MAX_JSON_DEPTH,
+    ClubfittingViewRequest,
     SwingCaptureReport,
     SwingCaptureReportRequest,
     SwingComparisonReport,
@@ -50,6 +52,10 @@ from src.api.models.swing_report import (
     SwingReportPlotRow,
     SwingReportViewRequest,
     SwingReportViewResponse,
+)
+from src.shared.python.clubfitting.readonly_report_view import (
+    ClubfittingViewError,
+    build_clubfitting_report_view,
 )
 from src.shared.python.reporting.curve_limits import json_depth_exceeded
 
@@ -272,6 +278,20 @@ def read_portfolio(request: SwingPortfolioRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return page
+
+
+@_capture_router.post("/swing-report/clubfitting")
+def read_clubfitting_view(request: ClubfittingViewRequest) -> dict[str, Any]:
+    """Return ranked rows and an escaped HTML fragment without running a sweep."""
+    try:
+        view = build_clubfitting_report_view(
+            request.responses, primary_metric=request.primary_metric
+        )
+    except ClubfittingViewError as exc:
+        raise HTTPException(
+            status_code=422, detail={"code": exc.code, "message": str(exc)}
+        ) from exc
+    return view.to_dict()
 
 
 router.include_router(_capture_router)

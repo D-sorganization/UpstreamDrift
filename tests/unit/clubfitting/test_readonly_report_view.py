@@ -164,3 +164,116 @@ def test_public_docstrings() -> None:
         and not ast.get_docstring(node)
     ]
     assert missing == []
+
+
+def candidate(
+    name: str, rank: int, speed: float, width: float = 1, **kw: Any
+) -> dict[str, Any]:
+    return record(name, rank=rank, metrics={KEY: report.MetricBand(speed, width)}, **kw)
+
+
+def test_overlap_below_first_place_and_inclusive_endpoints() -> None:
+    view = build(
+        candidate("C", 3, 60.5),
+        candidate("A", 1, 80),
+        candidate("D", 4, 58),
+        candidate("B", 2, 60),
+    )
+    assert view.has_overlapping_tie
+    assert [r.is_tied for r in view.rows] == [False, True, True, True]
+    assert view.html_fragment.count(report.TIE_BADGE_OVERLAP) == 3
+    assert [r["tie_reason"] for r in view.to_dict()["rows"]] == [
+        None,
+        "uncertainty_overlap",
+        "uncertainty_overlap",
+        "uncertainty_overlap",
+    ]
+
+
+def test_long_interval_reaches_past_nested_neighbors() -> None:
+    view = build(
+        candidate("A", 1, 90),
+        candidate("B", 2, 40, 20),
+        candidate("C", 3, 30),
+        candidate("D", 4, 55),
+        candidate("E", 5, 62),
+    )
+    assert [row.is_tied for row in view.rows] == [False, True, True, True, False]
+
+
+@pytest.mark.parametrize(
+    ("reason", "badge"),
+    [("n12_rank_flip", "N=12 Rank Flip"), ("identical_score", "Identical Score")],
+)
+def test_supplied_reason_survives_overlap_and_json(reason: str, badge: str) -> None:
+    view = build(
+        *(record(name, is_tied=True, tie_reason=reason) for name in ("A", "B"))
+    )
+    assert all(row["tie_reason"] == reason for row in view.to_dict()["rows"])
+    assert view.html_fragment.count(badge) == 2
+    assert all(badge in (row.tie_badge or "") for row in view.rows)
+
+
+def test_shared_rank_without_overlapping_bands() -> None:
+    view = build(candidate("A", 1, 90), candidate("B", 1, 60))
+    assert not view.has_overlapping_tie
+    assert all(r.is_tied for r in view.rows)
+    assert "Untied" not in view.html_fragment
+    assert view.html_fragment.count("Shared Rank") == 2
+
+
+def test_display_rounds_only_html_and_never_invents_units() -> None:
+    raw = candidate("A", 1, 72.123456789012, 0.1 + 0.2)
+    view = build(raw)
+    assert "72.1235 ± 0.3 m/s" in view.html_fragment
+    assert view.to_dict()["rows"][0]["primary_band"]["center"] == 72.123456789012
+    unknown = record(metrics={"speed": report.MetricBand(3, 1)})
+    snapshot = report.build_clubfitting_report_view([unknown], primary_metric="speed")
+    assert "Unit Unspecified" in snapshot.html_fragment
+
+
+def test_overflowing_interval_is_refused() -> None:
+    with pytest.raises(report.ClubfittingViewError) as exc:
+        build(candidate("A", 1, 1e308, 1e308))
+    assert exc.value.code == "NON_FINITE_METRIC"
+
+
+def test_clubfitting_handler_delegates_only_to_snapshot_builder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import Mock
+    from src.api.routes import swing_report as routes
+
+    builder = Mock()
+    builder.return_value.to_dict.return_value = {"rows": []}
+    monkeypatch.setattr(routes, "build_clubfitting_report_view", builder)
+    request = routes.ClubfittingViewRequest(responses=[record()], primary_metric=KEY)
+    assert routes.read_clubfitting_view(request) == {"rows": []}
+    builder.assert_called_once_with(request.responses, primary_metric=KEY)
+    builder.side_effect = report.ClubfittingViewError(
+        "Invalid nesting", code="PAYLOAD_DEPTH_OR_CYCLE"
+    )
+    with pytest.raises(routes.HTTPException) as exc:
+        routes.read_clubfitting_view(request)
+    assert exc.value.status_code == 422
+    detail: Any = exc.value.detail
+    assert detail == {"code": "PAYLOAD_DEPTH_OR_CYCLE", "message": "Invalid nesting"}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"primary_metric": True},
+        {"responses": []},
+        {"responses": [False]},
+        {"path": "local"},
+    ],
+)
+def test_request_requires_inline_records(changes: dict[str, Any]) -> None:
+    from pydantic import ValidationError
+
+    from src.api.models.swing_report import ClubfittingViewRequest
+
+    payload = {"primary_metric": KEY, "responses": [record()]} | changes
+    with pytest.raises(ValidationError):
+        ClubfittingViewRequest.model_validate(payload)

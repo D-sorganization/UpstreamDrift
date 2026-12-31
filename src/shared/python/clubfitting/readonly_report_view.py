@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, fields
 from html import escape
@@ -18,6 +19,22 @@ ALLOWED_TIE_REASONS: Final = frozenset(
     {"uncertainty_overlap", "n12_rank_flip", "identical_score"}
 )
 TIE_BADGE_OVERLAP: Final = "Tied (uncertainty overlap)"
+_TIE_BADGES: Final = {
+    "uncertainty_overlap": TIE_BADGE_OVERLAP,
+    "n12_rank_flip": "Tied (Unresolved N=12 Rank Flip)",
+    "identical_score": "Tied (Identical Score)",
+    "shared_rank": "Tied (Shared Rank)",
+}
+_METRIC_UNITS: Final = {
+    "mps": "m/s",
+    "mph": "mph",
+    "rpm": "rpm",
+    "deg": "deg",
+    "rad": "rad",
+    "m": "m",
+    "mm": "mm",
+    "s": "s",
+}
 NON_CLINICAL_DISCLAIMER: Final = (
     "Non-clinical biomechanical simulation output for equipment comparison only. "
     "This is not medical or clinical advice."
@@ -91,6 +108,8 @@ class MetricBand:
             object.__setattr__(self, key, _number(getattr(self, key)))
         if self.half_width < 0:
             raise ClubfittingViewError("Negative width", code="NEGATIVE_HALF_WIDTH")
+        if not math.isfinite(abs(self.center) + self.half_width):
+            raise ClubfittingViewError("Nonfinite interval", code="NON_FINITE_METRIC")
 
     @property
     def low(self) -> float:
@@ -180,16 +199,21 @@ class ReadOnlyFittingRow:
     is_tied: bool
     tie_badge: str | None
     metrics: Mapping[str, MetricBand]
+    tie_reason: Reason | Literal["shared_rank"] | None = None
 
     def render(self) -> str:
         """Render this row as an escaped offline HTML list item."""
         band = self.primary_band
         status = "Feasible" if self.torque_rom_feasible else "Infeasible"
         label = _escape(self.club_label)
+        name, _, suffix = self.primary_metric.rpartition("_")
+        unit = _METRIC_UNITS.get(suffix) if name else None
+        metric = name if unit else self.primary_metric
         return (
             f"<li>{self.rank}. {label} — {escape(self.delivery_badge)} — "
-            f"Torque/ROM: {status} — {_escape(self.primary_metric)} "
-            f"{band.center} ± {band.half_width} — {escape(self.tie_badge or 'Untied')}</li>"
+            f"Torque/ROM: {status} — {_escape(metric)} "
+            f"{band.center:.6g} ± {band.half_width:.6g} {unit or '(Unit Unspecified)'}"
+            f" — {escape(self.tie_badge or 'Untied')}</li>"
         )
 
 
@@ -219,6 +243,48 @@ def _snapshot(obj: Any) -> dict[str, Any]:
     return {f.name: getattr(obj, f.name) for f in fields(obj)}
 
 
+def _overlapping_rows(records: list[ClubResponse], key: str) -> set[int]:
+    """Find participants in inclusive overlaps in O(n log n) across all ranks."""
+    bands = [record.metrics[key] for record in records]
+    order = sorted(range(len(records)), key=lambda i: bands[i].low)
+    tied = {i for i, r in enumerate(records) if r.tie_reason == "uncertainty_overlap"}
+    # Among earlier intervals only the furthest end is needed. Every other
+    # interval still active here already intersected that one on arrival.
+    furthest = order[0]
+    for i in order[1:]:
+        if bands[furthest].overlaps(bands[i]):
+            tied.update((furthest, i))
+        if bands[i].high > bands[furthest].high:
+            furthest = i
+    return tied
+
+
+def _row(
+    record: ClubResponse, key: str, overlaps: bool, shared_rank: bool
+) -> ReadOnlyFittingRow:
+    reason: Reason | Literal["shared_rank"] | None = record.tie_reason
+    if reason is None:
+        if overlaps:
+            reason = "uncertainty_overlap"
+        elif shared_rank:
+            reason = "shared_rank"
+    badge = _TIE_BADGES[reason] if reason else ("Tied" if record.is_tied else None)
+    return ReadOnlyFittingRow(
+        record.record_id,
+        record.club_label,
+        record.delivery_model,
+        f"Delivery: {record.delivery_model.title()}",
+        record.torque_rom_feasible,
+        key,
+        record.metrics[key],
+        record.rank,
+        badge is not None,
+        badge,
+        record.metrics,
+        reason,
+    )
+
+
 def build_clubfitting_report_view(
     responses: Sequence[ClubResponse | Mapping[str, Any]], *, primary_metric: str
 ) -> ClubfittingReportView:
@@ -236,30 +302,11 @@ def build_clubfitting_report_view(
     if any(key not in r.metrics for r in records):
         raise ClubfittingViewError("Missing primary metric", code=_EMPTY)
     records.sort(key=lambda r: (r.rank, r.record_id))
-    tied = {i for i, r in enumerate(records) if r.tie_reason == "uncertainty_overlap"}
-    for i, top in enumerate(records):
-        if top.rank != records[0].rank:
-            break
-        for j, other in enumerate(records):
-            if i != j and top.metrics[key].overlaps(other.metrics[key]):
-                tied.update((i, j))
+    tied = _overlapping_rows(records, key)
+    counts = Counter(r.rank for r in records)
     rows = tuple(
-        ReadOnlyFittingRow(
-            r.record_id,
-            r.club_label,
-            r.delivery_model,
-            f"Delivery: {r.delivery_model.title()}",
-            r.torque_rom_feasible,
-            key,
-            r.metrics[key],
-            r.rank,
-            r.is_tied or i in tied,
-            TIE_BADGE_OVERLAP if i in tied else "Tied" if r.is_tied else None,
-            r.metrics,
-        )
-        for i, r in enumerate(records)
+        _row(r, key, i in tied, counts[r.rank] > 1) for i, r in enumerate(records)
     )
     items = "".join(row.render() for row in rows)
     html = f"<p>{NON_CLINICAL_DISCLAIMER}</p><ul>{items}</ul>"
-    overlap = any(records[i].rank == records[0].rank for i in tied)
-    return ClubfittingReportView(rows, overlap, NON_CLINICAL_DISCLAIMER, html)
+    return ClubfittingReportView(rows, bool(tied), NON_CLINICAL_DISCLAIMER, html)
