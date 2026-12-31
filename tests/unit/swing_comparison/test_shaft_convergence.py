@@ -6,6 +6,7 @@ import math
 from collections.abc import Callable
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
 from src.shared.python.core.error_utils import SimulationStepError
@@ -129,3 +130,93 @@ def test_unknown_club_is_refused(call: Callable) -> None:
 def test_invalid_outcomes_are_refused(change: dict) -> None:
     with pytest.raises((TypeError, ValueError)):
         replace(FINE, **change)
+
+
+@pytest.mark.parametrize(
+    "scalar", [float, int, np.int64, np.uint8, np.uint16, np.uint32, np.uint64]
+)
+@pytest.mark.parametrize(
+    "coarse_value,fine_value", [(1, 255), (255, 1)], ids=["below", "above"]
+)
+def test_equivalent_scalars_give_the_same_decision(
+    scalar: type, coarse_value: int, fine_value: int
+) -> None:
+    def outcome(value: int) -> SwingOutcome:
+        return SwingOutcome(
+            scalar(value), scalar(value), (scalar(value),), scalar(value)
+        )
+
+    solve = _solver(outcome(coarse_value), outcome(fine_value))
+    report = timestep_halving("driver", solve, STEP)
+    relative = abs(coarse_value - fine_value) / fine_value
+
+    assert report.failures == ("speed", "strain", "load")
+    assert report.speed_change_mph == 254.0
+    assert report.strain_change == relative
+    assert report.load_changes == (relative,)
+
+
+def test_outcomes_hold_python_floats() -> None:
+    outcome = SwingOutcome(
+        np.uint8(100), np.uint8(0), np.array([200, 0], np.uint8), np.float32(100)
+    )
+    scalars = (
+        outcome.head_speed_mph,
+        outcome.peak_strain,
+        *outcome.peak_joint_loads_nm,
+        outcome.max_frequency_hz,
+    )
+    assert isinstance(outcome.peak_joint_loads_nm, tuple)
+    assert [type(value) for value in scalars] == [float] * 5
+
+
+@pytest.mark.skipif(
+    np.finfo(np.longdouble).max <= np.finfo(float).max,
+    reason="long double is no wider than float here",
+)
+def test_scalar_too_large_for_a_float_is_refused() -> None:
+    with pytest.raises(ValueError, match="finite"):
+        replace(FINE, head_speed_mph=np.finfo(np.longdouble).max)
+
+
+@pytest.mark.parametrize(
+    "fine_change,coarse_change,failures",
+    [
+        ({"head_speed_mph": 130.0}, {"head_speed_mph": 130.05}, ()),
+        ({"head_speed_mph": 130.0}, {"head_speed_mph": 129.95}, ()),
+        ({"head_speed_mph": 130.0}, {"head_speed_mph": 130.050001}, ("speed",)),
+        ({"head_speed_mph": 130.0}, {"head_speed_mph": 129.949999}, ("speed",)),
+        ({}, {"peak_strain": 0.0102}, ()),
+        ({}, {"peak_strain": 0.0098}, ()),
+        ({}, {"peak_strain": 0.010200001}, ("strain",)),
+        ({}, {"peak_strain": 0.009799999}, ("strain",)),
+        (
+            {"peak_joint_loads_nm": (1.0, 1.0)},
+            {"peak_joint_loads_nm": (1.03, 0.97)},
+            (),
+        ),
+        (
+            {"peak_joint_loads_nm": (1.0, 1.0)},
+            {"peak_joint_loads_nm": (1.030001, 1.0)},
+            ("load",),
+        ),
+        (
+            {"peak_joint_loads_nm": (1.0, 1.0)},
+            {"peak_joint_loads_nm": (1.0, 0.969999)},
+            ("load",),
+        ),
+    ],
+)
+def test_limits_are_inclusive(
+    fine_change: dict, coarse_change: dict, failures: tuple[str, ...]
+) -> None:
+    fine = replace(FINE, **fine_change)
+    solve = _solver(replace(fine, **coarse_change), fine)
+    assert timestep_halving("driver", solve, STEP).failures == failures
+
+
+@pytest.mark.parametrize("step,passed", [(0.001, True), (0.001000001, False)])
+def test_step_limit_is_inclusive(step: float, passed: bool) -> None:
+    outcome = replace(FINE, max_frequency_hz=100 / 3)
+    report = timestep_halving("driver", lambda _: outcome, step)
+    assert report.passed is passed
