@@ -1,0 +1,227 @@
+{
+  "schema_version": 1,
+  "sections": {
+    "body": {
+      "title": "Body Motion",
+      "intro": "How the body turned and moved. These come from the fitted motion and need no force model."
+    },
+    "club": {
+      "title": "Club and Swing Path",
+      "intro": "Where the club travelled and how the face and shaft turned."
+    },
+    "forces": {
+      "title": "Forces and Impulse",
+      "intro": "What the hands, joints and ground did. These depend on the body and club masses in the model."
+    },
+    "energy": {
+      "title": "Energy and Power",
+      "intro": "Where energy was added and how it moved towards the club."
+    },
+    "split": {
+      "title": "Drift and Control",
+      "intro": "Each load split into the part the motion already carries and the part the player adds."
+    },
+    "compare": {
+      "title": "Comparison",
+      "intro": "This swing beside a reference."
+    }
+  },
+  "items": {
+    "sway": {
+      "section": "body",
+      "title": "Pelvis Sway",
+      "shows": "How far the centre of the pelvis moves sideways, towards or away from the target.",
+      "read": "Look at which way the pelvis is moving when the downswing starts, and where it is at impact.",
+      "caution": "Sway is measured from the address position, so a late or moving address shifts the whole line."
+    },
+    "x-factor": {
+      "section": "body",
+      "title": "X-Factor Stretch",
+      "shows": "How much further the shoulders are turned than the pelvis, and how that gap grows as the downswing begins.",
+      "read": "A gap that keeps growing just after the top means the pelvis led the shoulders.",
+      "caution": "The size depends on how the turn angles are defined. Compare only with values from the same definition."
+    },
+    "inertia": {
+      "section": "body",
+      "title": "Segment Inertia",
+      "shows": "How hard each body segment is to turn, from its mass and how that mass is spread.",
+      "read": "Long, heavy segments resist turning most. These values feed every force and energy result.",
+      "caution": "Taken from body-size tables scaled to the player, not measured on the player."
+    },
+    "swing-plane": {
+      "section": "club",
+      "title": "Swing Plane Forces",
+      "shows": "The net force that acts in the plane of the swing and across it.",
+      "read": "Force in the plane changes the path and speed of the club. Force across the plane tilts the path.",
+      "caution": "The plane is fitted to part of the clubhead path, so it changes with the part chosen."
+    },
+    "closure-rate": {
+      "section": "club",
+      "title": "Rate of Closure",
+      "shows": "How fast the clubface turns closed through impact.",
+      "read": "A higher peak means the face angle changes more for the same error in timing.",
+      "caution": "Very sensitive to how the clubhead was tracked near impact."
+    },
+    "screw-axes": {
+      "section": "club",
+      "title": "Screw Axes",
+      "shows": "The single line in space that the club is turning about and sliding along at each instant.",
+      "read": "Watch the line settle or wander through the downswing.",
+      "caution": "The line is poorly defined when the club turns slowly, so early samples can jump."
+    },
+    "instantaneous-centre": {
+      "section": "club",
+      "title": "Instantaneous Centre of Rotation",
+      "shows": "The point the club is turning about at each instant.",
+      "read": "A centre close to the hands means the club is mostly turning over them. A distant one means the club is mostly being carried.",
+      "caution": "It moves off towards infinity when the club barely turns. Gaps mark those instants."
+    },
+    "grip-impulse": {
+      "section": "forces",
+      "title": "Impulse Transfer at the Grip",
+      "shows": "The force of both hands on the club, and its running total over time, called impulse.",
+      "read": "The impulse at impact, with gravity, accounts for the momentum the club has gained.",
+      "caution": "Computed from a model of the body and club, not measured."
+    },
+    "intersegment-forces": {
+      "section": "forces",
+      "title": "Net Forces Between Segments",
+      "shows": "The net force each segment puts on the next one along the chain.",
+      "read": "Follow the peaks outwards from the trunk to the hands.",
+      "caution": "Net joint force, not the squeeze inside the joint, which muscles make much larger."
+    },
+    "grf-impulse": {
+      "section": "forces",
+      "title": "Ground Reaction and Centre of Pressure",
+      "shows": "The push of the ground on the feet, its running total, and where on the ground it acts.",
+      "read": "See when the pressure moves to the lead foot and when the vertical push peaks.",
+      "caution": "Estimated from the motion unless the data-quality section names a force plate."
+    },
+    "joint-power": {
+      "section": "energy",
+      "title": "Joint Power",
+      "shows": "The rate at which each joint adds energy to the body or takes it away.",
+      "read": "Above zero the joint adds energy. Below zero it absorbs energy.",
+      "caution": "Computed from a model of the body and club, not measured."
+    },
+    "energy-flow": {
+      "section": "energy",
+      "title": "Energy Flow",
+      "shows": "The rate at which energy passes from one segment to the next.",
+      "read": "A peak that moves from the trunk to the arms to the club shows energy arriving in order.",
+      "caution": "Energy passing through a joint is not the same as muscle effort at that joint."
+    },
+    "ztcf-zvcf": {
+      "section": "split",
+      "title": "Drift and Control Along the Hand Path",
+      "shows": "The hand force along its path, split in two. ZTCF is the part present with every joint torque set to zero. ZVCF is the rest.",
+      "read": "Where ZTCF carries most of the force, the swing is running on its own motion.",
+      "caution": "The split describes one instant. It does not predict what the swing would look like if the player had relaxed."
+    },
+    "drift-control": {
+      "section": "split",
+      "title": "Drift to Control Ratio",
+      "shows": "The size of the drift part divided by the control part.",
+      "read": "Above 1 drift is the larger. Below 1 control is the larger.",
+      "caution": "It shoots up when the control part passes near zero, so read it with the forces themselves."
+    },
+    "tour-average": {
+      "section": "compare",
+      "title": "Comparison With a Reference Average",
+      "shows": "This swing and an average of other swings, lined up at the same phases.",
+      "read": "Look for differences that last through a phase, not a brief gap at one sample.",
+      "caution": "The reference players, club and measuring system may differ from this swing. Different does not mean wrong."
+    },
+    "case_ztcf": {
+      "section": "split",
+      "title": "ZTCF Drift on the Model",
+      "shows": "The model with the drift part of the hand forces, the ground reaction and the load in each limb.",
+      "read": "Arrow length shows force size. Limb colour shows pull or push along the limb.",
+      "caution": "The split describes one instant. It does not predict what the swing would look like if the player had relaxed."
+    },
+    "case_zvcf": {
+      "section": "split",
+      "title": "ZVCF Control on the Model",
+      "shows": "The same view for the control part.",
+      "read": "Compare with the drift video at the same instant.",
+      "caution": "The split describes one instant. It does not predict what the swing would look like if the player had relaxed."
+    },
+    "case_total": {
+      "section": "split",
+      "title": "Total Loads on the Model",
+      "shows": "The same view for the complete load: drift and control together.",
+      "read": "This is the load the model needs to follow the recorded motion.",
+      "caution": "Computed from a model of the body and club, not measured."
+    },
+    "tip_to_tail": {
+      "section": "split",
+      "title": "Drift Plus Control, Tip to Tail",
+      "shows": "For each hand, the drift arrow with the control arrow starting at its tip. Together they end at the total.",
+      "read": "A control arrow that points back along the drift arrow is holding the club back.",
+      "caution": "The split describes one instant. It does not predict what the swing would look like if the player had relaxed."
+    },
+    "midhands_ztcf": {
+      "section": "split",
+      "title": "Drift at the Middle of the Hands",
+      "shows": "Both hands replaced by one force and one turning effect, midway between them. Drift part.",
+      "read": "The single-headed arrow is force. The double-headed arrow is turning effect.",
+      "caution": "The split describes one instant. It does not predict what the swing would look like if the player had relaxed."
+    },
+    "midhands_zvcf": {
+      "section": "split",
+      "title": "Control at the Middle of the Hands",
+      "shows": "The same single force and turning effect. Control part.",
+      "read": "Compare the turning effect with the drift video near impact.",
+      "caution": "The split describes one instant. It does not predict what the swing would look like if the player had relaxed."
+    },
+    "midhands_total": {
+      "section": "split",
+      "title": "Total at the Middle of the Hands",
+      "shows": "The same single force and turning effect for the complete load.",
+      "read": "The turning effect depends on the point chosen. Here it is midway between the hands.",
+      "caution": "Computed from a model of the body and club, not measured."
+    },
+    "case_grid": {
+      "section": "split",
+      "title": "Drift, Control and Total Side by Side",
+      "shows": "The three model videos in step.",
+      "read": "Pick an instant and compare the same hand across the three.",
+      "caution": "The split describes one instant. It does not predict what the swing would look like if the player had relaxed."
+    },
+    "midhands_grid": {
+      "section": "split",
+      "title": "Middle of the Hands: Drift, Control and Total",
+      "shows": "The three single-force videos in step.",
+      "read": "Pick an instant and compare the arrows across the three.",
+      "caution": "The split describes one instant. It does not predict what the swing would look like if the player had relaxed."
+    },
+    "phase_sheet": {
+      "section": "split",
+      "title": "Key Phases",
+      "shows": "Stills of drift, control and total at the main positions of the swing.",
+      "read": "Read across for one position and down for one kind of load.",
+      "caution": "Each still is the nearest recorded sample to the position."
+    },
+    "midhands_phase_sheet": {
+      "section": "split",
+      "title": "Key Phases at the Middle of the Hands",
+      "shows": "The same stills with one force and one turning effect.",
+      "read": "Read across for one position and down for one kind of load.",
+      "caution": "Each still is the nearest recorded sample to the position."
+    },
+    "report_charts": {
+      "section": "compare",
+      "title": "Results From Different Physics Engines",
+      "shows": "The same quantity worked out by different physics programs.",
+      "read": "Lines that lie on top of each other mean the programs agree.",
+      "caution": "Agreement between programs does not show that the shared model is right."
+    },
+    "swing_summary": {
+      "section": "compare",
+      "title": "Summary of the Swing Results",
+      "shows": "The main numbers from the physics programs.",
+      "read": "Use it to look up a number seen in a chart.",
+      "caution": "Computed from a model of the body and club, not measured."
+    }
+  }
+}
