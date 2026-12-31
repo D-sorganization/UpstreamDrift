@@ -16,7 +16,6 @@ Contracts enforced here (issues #18262, #18263, synthetic data only):
 from __future__ import annotations
 
 import json
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import defusedxml.ElementTree as DefusedET
@@ -83,6 +82,19 @@ def test_urdf_roundtrip_preserves_hand_and_segment_name(tmp_path: Path) -> None:
     _assert_roundtrip(read_urdf_subject(out))
 
 
+def _add_body(worldbody, name: str, fullinertia: str) -> None:
+    # Elements parsed via defusedxml are stdlib elements; makeelement
+    # builds fixtures without importing xml.etree (semgrep use-defused-xml).
+    body = worldbody.makeelement("body", {"name": name})
+    body.append(
+        worldbody.makeelement(
+            "inertial",
+            {"pos": "0 0 0", "mass": "3.0", "fullinertia": fullinertia},
+        )
+    )
+    worldbody.append(body)
+
+
 def _mutate_mjcf_xml(path: Path, mutate) -> None:
     tree = DefusedET.parse(str(path))
     mutate(tree.getroot())
@@ -105,13 +117,7 @@ def test_mjcf_unlisted_body_rejected(tmp_path: Path) -> None:
     write_mjcf_subject(_subject(), out)
 
     def add_extra(root) -> None:
-        worldbody = root.find("worldbody")
-        body = ET.SubElement(worldbody, "body", {"name": "extra"})
-        ET.SubElement(
-            body,
-            "inertial",
-            {"pos": "0 0 0", "mass": "3.0", "fullinertia": "0.01 0.01 0.002 0 0 0"},
-        )
+        _add_body(root.find("worldbody"), "extra", "0.01 0.01 0.002 0 0 0")
 
     _mutate_mjcf_xml(out, add_extra)
     with pytest.raises(ValueError, match="extra"):
@@ -124,13 +130,7 @@ def test_mjcf_duplicate_body_rejected(tmp_path: Path) -> None:
     write_mjcf_subject(_subject(), out)
 
     def duplicate(root) -> None:
-        worldbody = root.find("worldbody")
-        body = ET.SubElement(worldbody, "body", {"name": "slot"})
-        ET.SubElement(
-            body,
-            "inertial",
-            {"pos": "0 0 0", "mass": "3.0", "fullinertia": "0.005 0.005 0.001 0 0 0"},
-        )
+        _add_body(root.find("worldbody"), "slot", "0.005 0.005 0.001 0 0 0")
 
     _mutate_mjcf_xml(out, duplicate)
     with pytest.raises(ValueError, match="slot"):

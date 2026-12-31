@@ -127,10 +127,8 @@ def write_mjcf_subject(anthro: SubjectAnthropometrics, output_path: Path) -> Non
 # --------------------------------------------------------------------------- #
 # Reader.                                                                     #
 # --------------------------------------------------------------------------- #
-def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
-    """Reverse of :func:`write_mjcf_subject`."""
-    input_path = Path(input_path)
-    sidecar_path = _sidecar_path(input_path)
+def _load_sidecar(sidecar_path: Path) -> dict[str, Any]:
+    """Load and type-check the MJCF sidecar JSON object."""
     if not sidecar_path.exists():
         raise ValueError(
             f"MJCF subject sidecar JSON not found at {sidecar_path} (the "
@@ -145,17 +143,11 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
         ) from exc
     if not isinstance(sidecar, dict):
         raise ValueError(f"MJCF sidecar at {sidecar_path} must be a JSON object")
+    return sidecar
 
-    tree = DefusedET.parse(str(input_path))
-    root = tree.getroot()
-    if root.tag != "mujoco":
-        raise ValueError(
-            f"expected MJCF root <mujoco>, got <{root.tag}> in {input_path}"
-        )
-    worldbody = root.find("worldbody")
-    if worldbody is None:
-        raise ValueError(f"MJCF subject file is missing <worldbody> in {input_path}")
 
+def _inertial_by_name(worldbody: Any, input_path: Path) -> dict[str, dict[str, str]]:
+    """Index ``<inertial>`` attributes by ``<body>`` name, rejecting dupes."""
     inertial_by_name: dict[str, dict[str, str]] = {}
     for body in worldbody.findall("body"):
         seg_name = body.get("name")
@@ -169,13 +161,22 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
         if seg_name in inertial_by_name:
             raise ValueError(f"duplicate MJCF <body name={seg_name!r}> in {input_path}")
         inertial_by_name[seg_name] = inertial.attrib
+    return inertial_by_name
 
+
+def _checked_sidecar_names(
+    sidecar: dict[str, Any],
+    inertial_by_name: dict[str, dict[str, str]],
+    sidecar_path: Path,
+    input_path: Path,
+    model_name: str | None,
+) -> list[str]:
+    """Validate sidecar/XML identity and return the listed segment names."""
     _require_sidecar_fields(
         sidecar,
         ("subject_id", "height_m", "mass_kg", "source_method", "segments"),
         sidecar_path,
     )
-    model_name = root.get("model")
     if model_name is not None and model_name != sidecar["subject_id"]:
         raise ValueError(
             f"MJCF subject_id mismatch: sidecar subject_id "
@@ -184,7 +185,6 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
         )
     if not isinstance(sidecar["segments"], list):
         raise ValueError(f"MJCF sidecar 'segments' must be a list in {sidecar_path}")
-
     sidecar_names: list[str] = []
     for seg_meta in sidecar["segments"]:
         if not isinstance(seg_meta, dict) or "name" not in seg_meta:
@@ -209,67 +209,96 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
             f"MJCF <body> element(s) {unlisted!r} not listed in sidecar "
             f"{sidecar_path} for {input_path}"
         )
+    return sidecar_names
 
-    segments: list[tuple[str, SegmentProperties]] = []
-    for seg_meta in sidecar["segments"]:
-        seg_name = seg_meta["name"]
-        _require_sidecar_fields(
-            seg_meta,
-            (
-                "body_part_id",
-                "length_m",
-                "proximal_marker",
-                "distal_marker",
-                "source_method",
-                "source_subject_height_m",
-                "source_subject_mass_kg",
-            ),
-            sidecar_path,
-            segment=seg_name,
+
+def _segment_from_meta(
+    seg_meta: dict[str, Any],
+    inertial_by_name: dict[str, dict[str, str]],
+    sidecar_path: Path,
+    input_path: Path,
+) -> tuple[str, SegmentProperties]:
+    """Build one segment from its sidecar record and ``<inertial>`` attrs."""
+    seg_name = seg_meta["name"]
+    _require_sidecar_fields(
+        seg_meta,
+        (
+            "body_part_id",
+            "length_m",
+            "proximal_marker",
+            "distal_marker",
+            "source_method",
+            "source_subject_height_m",
+            "source_subject_mass_kg",
+        ),
+        sidecar_path,
+        segment=seg_name,
+    )
+    if seg_name not in inertial_by_name:
+        raise ValueError(
+            f"sidecar references segment {seg_name!r} not present in MJCF {input_path}"
         )
-        if seg_name not in inertial_by_name:
-            raise ValueError(
-                f"sidecar references segment {seg_name!r} not present "
-                f"in MJCF {input_path}"
-            )
-        attrs = inertial_by_name[seg_name]
-        pos_parts = attrs.get("pos", "0 0 0").split()
-        if len(pos_parts) != 3:
-            raise ValueError(
-                f"<inertial pos=...> must have 3 components for {seg_name!r}"
-            )
-        com = np.asarray([float(p) for p in pos_parts], dtype=float)
-        if "mass" not in attrs:
-            raise ValueError(f"<inertial> for {seg_name!r} missing required 'mass'")
-        if "fullinertia" not in attrs:
-            raise ValueError(
-                f"<inertial> for {seg_name!r} missing required 'fullinertia'"
-            )
-        fi_parts = attrs["fullinertia"].split()
-        if len(fi_parts) != 6:
-            raise ValueError(
-                f"<inertial fullinertia=...> for {seg_name!r} requires 6 "
-                f"components, got {attrs['fullinertia']!r}"
-            )
-        ixx, iyy, izz, ixy, ixz, iyz = (float(p) for p in fi_parts)
-        tensor = np.array(
-            [[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]],
-            dtype=float,
+    attrs = inertial_by_name[seg_name]
+    pos_parts = attrs.get("pos", "0 0 0").split()
+    if len(pos_parts) != 3:
+        raise ValueError(f"<inertial pos=...> must have 3 components for {seg_name!r}")
+    com = np.asarray([float(p) for p in pos_parts], dtype=float)
+    if "mass" not in attrs:
+        raise ValueError(f"<inertial> for {seg_name!r} missing required 'mass'")
+    if "fullinertia" not in attrs:
+        raise ValueError(f"<inertial> for {seg_name!r} missing required 'fullinertia'")
+    fi_parts = attrs["fullinertia"].split()
+    if len(fi_parts) != 6:
+        raise ValueError(
+            f"<inertial fullinertia=...> for {seg_name!r} requires 6 "
+            f"components, got {attrs['fullinertia']!r}"
         )
-        props = SegmentProperties(
-            name=str(seg_meta.get("segment_name") or seg_name),
-            body_part_id=seg_meta["body_part_id"],
-            length_m=float(seg_meta["length_m"]),
-            proximal_marker=seg_meta["proximal_marker"],
-            distal_marker=seg_meta["distal_marker"],
-            mass_kg=float(attrs["mass"]),
-            com_xyz_m=com,
-            inertia_tensor=tensor,
-            source_method=seg_meta["source_method"],
-            source_subject_height_m=float(seg_meta["source_subject_height_m"]),
-            source_subject_mass_kg=float(seg_meta["source_subject_mass_kg"]),
+    ixx, iyy, izz, ixy, ixz, iyz = (float(p) for p in fi_parts)
+    tensor = np.array(
+        [[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]],
+        dtype=float,
+    )
+    props = SegmentProperties(
+        name=str(seg_meta.get("segment_name") or seg_name),
+        body_part_id=seg_meta["body_part_id"],
+        length_m=float(seg_meta["length_m"]),
+        proximal_marker=seg_meta["proximal_marker"],
+        distal_marker=seg_meta["distal_marker"],
+        mass_kg=float(attrs["mass"]),
+        com_xyz_m=com,
+        inertia_tensor=tensor,
+        source_method=seg_meta["source_method"],
+        source_subject_height_m=float(seg_meta["source_subject_height_m"]),
+        source_subject_mass_kg=float(seg_meta["source_subject_mass_kg"]),
+    )
+    return seg_name, props
+
+
+def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
+    """Reverse of :func:`write_mjcf_subject`."""
+    input_path = Path(input_path)
+    sidecar_path = _sidecar_path(input_path)
+    sidecar = _load_sidecar(sidecar_path)
+
+    tree = DefusedET.parse(str(input_path))
+    root = tree.getroot()
+    if root.tag != "mujoco":
+        raise ValueError(
+            f"expected MJCF root <mujoco>, got <{root.tag}> in {input_path}"
         )
-        segments.append((seg_name, props))
+    worldbody = root.find("worldbody")
+    if worldbody is None:
+        raise ValueError(f"MJCF subject file is missing <worldbody> in {input_path}")
+
+    inertial_by_name = _inertial_by_name(worldbody, input_path)
+    _checked_sidecar_names(
+        sidecar, inertial_by_name, sidecar_path, input_path, root.get("model")
+    )
+
+    segments: list[tuple[str, SegmentProperties]] = [
+        _segment_from_meta(seg_meta, inertial_by_name, sidecar_path, input_path)
+        for seg_meta in sidecar["segments"]
+    ]
 
     if not segments:
         raise ValueError(f"MJCF subject file has no <body> elements in {input_path}")
