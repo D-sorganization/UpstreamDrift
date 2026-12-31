@@ -156,6 +156,40 @@ aggregate values and metric names. Keep names free of personal details.
   CV is SD divided by absolute mean, unavailable at zero and unstable near
   zero. Range is maximum minus minimum.
 
+## Checking a Capture
+
+Open **Validation Inspector** and select a joint on the rail. The default follows
+the joint with the worst gap status. The inspector counts missing XYZ positions
+across all joints and frames, and counts nonfinite cells across all columns.
+Playback can use a fallback rate. The inspector shows only the recorded rate.
+
+- **Max link drift** is the largest peak-to-peak change in distance between
+  connected body sensors with at least two joint observations. Club links are
+  excluded. Sensor placement and joint motion can both change this distance.
+- **Peak residual** uses nonnegative `Residual` samples in the file's length
+  units at observed positions. A missing channel reads **Unavailable**.
+- **Triad** shows the raw included angle and virtual edge lengths at the
+  current frame. Following the [motion pipeline](../../src/shared/python/motion_pipeline/pose_contracts.py),
+  multiply each RW3 direction column (Xx through Xz and Yx through Yz) by
+  100 mm before any correction. An orange joint marks a squared length ratio
+  outside 1 ± 0.0001 or an absolute dot product above 0.0001 in unit-edge
+  coordinates. A zero edge has no angle. Missing channels give no verdict.
+
+Choose perpendicular **Up** and **Target** directions from the recording setup
+and click **Confirm Axes**. The blue arrow shows the target in capture coordinates.
+The camera and floor keep their original orientation. Changing either direction
+or opening another capture clears confirmation.
+
+**Path** is the angle of the Club sensor's displacement from the previous to
+the next frame, projected onto the horizontal plane. Positive angles run from
+target toward up × target. Endpoints, gaps and zero horizontal motion have no
+path. **Sway** measures Pelvis displacement along the target from frame zero
+in millimetres. Both positions must be observed. These readings describe
+sensor motion and require no interpolation or anatomical calibration.
+
+Run `node --test tests/unit/motion_capture/swinglab_inspector.test.mjs` to
+check the synthetic geometry, missing samples and sign conventions.
+
 ## Comparing Swings at the Same Event
 
 Open **Event pins & ghost comparison** on a recording of at least ten frames.
@@ -222,9 +256,10 @@ Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
 check known yaw, pitch, both wrist rates and missing data. These synthetic
 checks do not verify the mounting or reference pose in a physical capture.
 
-The side panels open one at a time: this one, the event pins or the biomechanics
-panel. On a window up to 720 pixels wide, an open panel hides the camera, trace and
-playback options, and the swing is drawn in the space below it.
+The side panels open one at a time: this one, the Validation Inspector, the event pins
+or the biomechanics panel. On a window up to 720 pixels wide, an open panel hides the
+camera and trace options, and the swing is drawn in the space below it. Only the
+Validation Inspector keeps the playback options, because it needs the joint picker.
 
 ## Driver Forward Kinematics
 
