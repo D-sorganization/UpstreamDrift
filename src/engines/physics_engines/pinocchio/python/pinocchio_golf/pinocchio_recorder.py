@@ -16,6 +16,12 @@ from src.shared.python.biomechanics.biomechanics_data import BiomechanicalData
 logger = logging.getLogger(__name__)
 
 
+def _snapshot_components(
+    components: dict[str, np.ndarray] | None,
+) -> dict[str, np.ndarray]:
+    return {name: values.copy() for name, values in (components or {}).items()}
+
+
 class PinocchioRecorder:
     """Records time-series data from Pinocchio simulation.
 
@@ -59,7 +65,7 @@ class PinocchioRecorder:
         induced_accelerations: dict[str, np.ndarray] | None = None,
         counterfactuals: dict[str, np.ndarray] | None = None,
     ) -> None:
-        """Add a frame of data to the recording."""
+        """Snapshot one frame before the engine reuses its working arrays."""
         if self.is_recording:
             # Simple energy calculation if not provided (approximate)
             total_energy = kinetic_energy + potential_energy
@@ -76,11 +82,15 @@ class PinocchioRecorder:
                 kinetic_energy=kinetic_energy,
                 potential_energy=potential_energy,
                 total_energy=total_energy,
-                club_head_position=club_head_position,
-                club_head_velocity=club_head_velocity,
+                club_head_position=club_head_position.copy()
+                if club_head_position is not None
+                else None,
+                club_head_velocity=club_head_velocity.copy()
+                if club_head_velocity is not None
+                else None,
                 club_head_speed=club_head_speed,
-                induced_accelerations=induced_accelerations or {},
-                counterfactuals=counterfactuals or {},
+                induced_accelerations=_snapshot_components(induced_accelerations),
+                counterfactuals=_snapshot_components(counterfactuals),
             )
             self.frames.append(frame)
 
