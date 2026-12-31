@@ -11,12 +11,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from numbers import Real
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import numpy as np
 
+from src.shared.python.motion_matching.kinematic_fit_measurement import (
+    validate_marker_mask,
+)
 from src.shared.python.motion_matching.pipeline import dynamics as dyn
 from src.shared.python.motion_matching.pipeline.fd_phase import (
     fd_phase_report,
@@ -87,6 +91,30 @@ def resolve_phase_boundaries(
     )
 
 
+def _phase_samples(
+    times: Sequence[float] | np.ndarray,
+    errors: np.ndarray,
+    valid: np.ndarray,
+    boundaries: PhaseBoundaries,
+) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
+    """Normalize binary masks before indexing either overall or segment errors."""
+    t = np.asarray(times, dtype=float)
+    err = np.asarray(errors, dtype=float)
+    mask = validate_marker_mask(valid)
+    if err.ndim != 2 or err.shape != mask.shape or t.shape != err.shape[:1]:
+        raise ValueError("errors, valid and times must share shape (frames, markers)")
+    top, impact = boundaries.top_time_s, boundaries.impact_time_s
+    return (
+        err,
+        mask,
+        {
+            "address_to_top": t <= top,
+            "top_to_impact": (t > top) & (t <= impact),
+            "after_impact": t > impact,
+        },
+    )
+
+
 def three_phase_marker_rms(
     times: Sequence[float] | np.ndarray,
     errors: np.ndarray,
@@ -94,17 +122,8 @@ def three_phase_marker_rms(
     boundaries: PhaseBoundaries,
 ) -> dict[str, Any]:
     """Valid-marker RMS for address→top, top→impact and after impact."""
-    t = np.asarray(times, dtype=float)
-    err = np.asarray(errors, dtype=float)
-    mask = np.asarray(valid, dtype=bool)
-    if err.shape != mask.shape or err.shape[0] != t.shape[0]:
-        raise ValueError("errors, valid and times must share shape (frames, markers)")
+    err, mask, phases = _phase_samples(times, errors, valid, boundaries)
     top, impact = boundaries.top_time_s, boundaries.impact_time_s
-    phases = {
-        "address_to_top": t <= top,
-        "top_to_impact": (t > top) & (t <= impact),
-        "after_impact": t > impact,
-    }
 
     def rms(rows: np.ndarray) -> float | None:
         sample = err[rows][mask[rows]]
@@ -130,29 +149,40 @@ def phase_segment_rms(
     boundaries: PhaseBoundaries,
 ) -> dict[str, dict[str, float]]:
     """Per-segment RMS in each swing phase."""
-    t = np.asarray(times, dtype=float)
-    top, impact = boundaries.top_time_s, boundaries.impact_time_s
-    masks = {
-        "address_to_top": t <= top,
-        "top_to_impact": (t > top) & (t <= impact),
-        "after_impact": t > impact,
-    }
+    err, mask, phases = _phase_samples(times, errors, valid, boundaries)
     return {
-        phase: dyn.segment_rms(labels, errors[rows], valid[rows])
-        for phase, rows in masks.items()
+        phase: dyn.segment_rms(labels, err[rows], mask[rows])
+        for phase, rows in phases.items()
     }
+
+
+def _phase_rms_value(value: object) -> float:
+    """Return a nonnegative, finite RMS in metres."""
+    error = "phase RMS must be a finite nonnegative number"
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(error)
+    try:
+        rms = float(value)
+    except OverflowError as exc:
+        raise ValueError(error) from exc
+    if not np.isfinite(rms) or rms < 0.0:
+        raise ValueError(error)
+    return rms
 
 
 def assert_post_impact_acceptance(report: Mapping[str, Any]) -> None:
     """DbC gate: post-impact replay must not dominate address-to-impact RMS."""
-    phases = report.get("phases", {})
+    phases = report.get("phases")
+    if not isinstance(phases, Mapping):
+        raise ValueError("phase RMS unavailable; cannot evaluate acceptance")
     pre = phases.get("fd_rms_address_to_impact_m")
     post = phases.get("fd_rms_after_impact_m")
     if pre is None or post is None:
         raise ValueError("phase RMS unavailable; cannot evaluate acceptance")
+    pre, post = _phase_rms_value(pre), _phase_rms_value(post)
     if pre <= 0:
         raise ValueError("address-to-impact RMS must be positive")
-    ratio = float(post) / float(pre)
+    ratio = post / pre
     if ratio > POST_IMPACT_TO_ADDRESS_RATIO_MAX:
         raise AssertionError(
             f"post-impact RMS {post:.4f} m is {ratio:.1f}x address-to-impact "
