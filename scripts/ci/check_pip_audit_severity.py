@@ -80,6 +80,26 @@ class ContractError(ValueError):
 Advisory = tuple[str, str, str, tuple[str, ...], tuple[str, ...]]
 
 
+def _list_field(entry: dict[str, Any], key: str) -> list[Any]:
+    """Return ``entry[key]`` as a list; absent or null is empty.
+
+    Any other type raises :class:`ContractError`, so it cannot read as clean.
+    """
+    value = entry.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ContractError(f"field {key!r} must be a list")
+    return value
+
+
+def _require_vector(vector: object) -> str:
+    """Return the stripped CVSS vector, refusing non-strings and blank strings."""
+    if not isinstance(vector, str) or not vector.strip():
+        raise ContractError("CVSS vector must be a non-empty string")
+    return vector.strip()
+
+
 def load_advisories(path: Path) -> list[Advisory]:
     """Return ``(package, version, id, fix versions, aliases)`` per reported advisory.
 
@@ -99,13 +119,13 @@ def load_advisories(path: Path) -> list[Advisory]:
     for dependency in dependencies:
         if not isinstance(dependency, dict) or not dependency.get("name"):
             continue
-        for vuln in dependency.get("vulns") or []:
+        for vuln in _list_field(dependency, "vulns"):
             vuln_id = str(vuln.get("id", "")).strip() if isinstance(vuln, dict) else ""
             if vuln_id:
-                fixes = tuple(str(f) for f in (vuln.get("fix_versions") or []))
+                fixes = tuple(str(f) for f in _list_field(vuln, "fix_versions"))
                 aliases = tuple(
                     str(a).strip()
-                    for a in (vuln.get("aliases") or [])
+                    for a in _list_field(vuln, "aliases")
                     if str(a).strip()
                 )
                 row = (
@@ -119,13 +139,13 @@ def load_advisories(path: Path) -> list[Advisory]:
     return rows
 
 
-def cvss_v3_base_score(vector: str) -> float:
+def cvss_v3_base_score(vector: object) -> float:
     """Return the CVSS v3 base score encoded in ``vector``.
 
     Preconditions: ``vector`` is a CVSS 3.x string; anything else raises
     ``ValueError`` instead of guessing at a severity.
     """
-    version, _, remainder = vector.strip().partition("/")
+    version, _, remainder = _require_vector(vector).partition("/")
     if not version.upper().startswith("CVSS:3."):
         raise ValueError(f"unsupported CVSS vector version: {version!r}")
     metrics = dict(pair.split(":", 1) for pair in remainder.split("/") if ":" in pair)
@@ -162,14 +182,18 @@ def cvss_v3_base_score(vector: str) -> float:
     return math.ceil(min(total, 10.0) * 10) / 10
 
 
-def cvss_v4_base_score(vector: str) -> float:
+def cvss_v4_base_score(vector: object) -> float:
     """Validate the entire vector and score only its CVSS-B metrics."""
-    from cvss import CVSS4
-    from cvss.constants4 import METRICS_MANDATORY
-    from cvss.exceptions import CVSS4Error
+    stripped = _require_vector(vector)
+    try:
+        from cvss import CVSS4
+        from cvss.constants4 import METRICS_MANDATORY
+        from cvss.exceptions import CVSS4Error
+    except ImportError as exc:
+        raise ContractError("cvss package missing; install cvss==3.6") from exc
 
     try:
-        parsed = CVSS4(vector.strip())
+        parsed = CVSS4(stripped)
         # Threat and environmental modifiers must never lower the base floor.
         base = "/".join(f"{key}:{parsed.metrics[key]}" for key in METRICS_MANDATORY)
         return float(CVSS4(f"CVSS:4.0/{base}").scores()[0])
@@ -178,19 +202,26 @@ def cvss_v4_base_score(vector: str) -> float:
 
 
 def _severity_and_found(record: dict[str, Any]) -> tuple[str, bool]:
+    """Return the worst severity and whether any usable severity was found.
+
+    A wrong-typed severity list or entry, or a CVSS v3/v4 entry with a non-string or
+    blank score, raises :class:`ContractError`; the source label cannot replace it.
+    """
     ranked = "low"
     found = False
-    for entry in record.get("severity") or []:
-        if not isinstance(entry, dict) or not isinstance(entry.get("score"), str):
-            continue
+    for entry in _list_field(record, "severity"):
+        if not isinstance(entry, dict):
+            raise ContractError("OSV severity entry must be an object")
         try:
             if entry.get("type") == "CVSS_V4":
-                score = cvss_v4_base_score(entry["score"])
+                score = cvss_v4_base_score(entry.get("score"))
             elif entry.get("type") == "CVSS_V3":
-                score = cvss_v3_base_score(entry["score"])
+                score = cvss_v3_base_score(entry.get("score"))
             else:
                 continue
             candidate = severity_from_cvss(score)
+        except ContractError:
+            raise  # unreadable input or a missing scorer: the check itself failed
         except ValueError:
             continue
         found = True
