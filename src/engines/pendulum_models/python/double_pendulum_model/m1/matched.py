@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from time import perf_counter_ns
 
 import mujoco
 import numpy as np
@@ -22,7 +23,9 @@ from ..physics.double_pendulum import (
 )
 
 
-def _inertial(link: SegmentProperties | LowerSegmentProperties) -> str:
+def link_properties(
+    link: SegmentProperties | LowerSegmentProperties,
+) -> tuple[float, float, float]:
     """Only the central moment around +Z enters the planar equations."""
     masses: tuple[float, ...]
     if isinstance(link, LowerSegmentProperties):
@@ -42,13 +45,19 @@ def _inertial(link: SegmentProperties | LowerSegmentProperties) -> str:
     )
     if inertia <= 0:
         raise ValueError("Central inertia must be positive in kg m²")
+    return float(mass), float(com), float(inertia)
+
+
+def _inertial(link: SegmentProperties | LowerSegmentProperties) -> str:
+    mass, com, inertia = link_properties(link)
     return (
         f'<inertial mass="{mass}" pos="0 {-com} 0" '
         f'diaginertia="{inertia} {inertia} {inertia}"/>'
     )
 
 
-def _model(p: DoublePendulumParameters) -> mujoco.MjModel:
+def validate_parameters(p: DoublePendulumParameters) -> None:
+    """Require finite SI gravity, inclination and nonnegative damping."""
     if not isinstance(p, DoublePendulumParameters) or not p.constrained_to_plane:
         raise ValueError("Expected planar double pendulum parameters")
     gravity, shoulder, wrist, _ = require_strict_float64_vector(
@@ -57,6 +66,11 @@ def _model(p: DoublePendulumParameters) -> mujoco.MjModel:
     )
     if min(gravity, shoulder, wrist) < 0:
         raise ValueError("Expected nonnegative gravity (m/s²) and damping (N m s/rad)")
+
+
+def _model_xml(p: DoublePendulumParameters) -> str:
+    validate_parameters(p)
+    shoulder, wrist = p.damping_shoulder, p.damping_wrist
     # The carrier's unit mass and inertia affect only prescribed reaction rows.
     arm, club = p.upper_segment, p.lower_segment
     xml = f"""<mujoco>
@@ -79,14 +93,50 @@ def _model(p: DoublePendulumParameters) -> mujoco.MjModel:
         </body>
       </worldbody>
     </mujoco>"""
-    return mujoco.MjModel.from_xml_string(xml)
+    return xml
+
+
+def validate_inputs(
+    state: DoublePendulumState, hub: PlanarHub, torques: tuple[float, float]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return four finite planar state values and a pair of torques in N m."""
+    if not isinstance(hub, PlanarHub) or not isinstance(state, DoublePendulumState):
+        raise ValueError("Expected a PlanarHub and DoublePendulumState")
+    angles = require_strict_float64_vector(
+        (state.theta1, state.theta2, state.omega1, state.omega2),
+        "relative angles and rates",
+    )
+    if state.phi != 0 or state.omega_phi != 0:
+        raise ValueError("Expected planar motion")
+    tau = require_strict_float64_vector(torques, "shoulder and wrist torques", length=2)
+    return angles, tau
+
+
+def solve_free(free: np.ndarray, rhs: np.ndarray) -> tuple[float, float]:
+    """Solve the two finite free rows of a positive-definite joint inertia."""
+    if free.shape != (2, 2) or rhs.shape != (2,):
+        raise ValueError("Expected a two-joint system")
+    det = np.linalg.det(free)
+    if (
+        not math.isfinite(det)
+        or det <= MASS_MATRIX_SINGULAR_TOLERANCE
+        or free[0, 0] <= 0
+    ):
+        raise ValueError("Expected a positive definite joint inertia")
+    acc = np.linalg.solve(free, rhs)
+    if not np.isfinite(acc).all():
+        raise ValueError("Non-finite joint acceleration")
+    return float(acc[0]), float(acc[1])
 
 
 class MatchedModel:
     """Compile an SI parameter snapshot and reuse its buffers for serial calls."""
 
     def __init__(self, parameters: DoublePendulumParameters) -> None:
-        self._model = _model(parameters)
+        xml = _model_xml(parameters)
+        start = perf_counter_ns()
+        self._model = mujoco.MjModel.from_xml_string(xml)
+        self.compile_ns = perf_counter_ns() - start
         self._data = mujoco.MjData(self._model)
         self._mass = np.empty((5, 5))
 
@@ -97,17 +147,7 @@ class MatchedModel:
         torques: tuple[float, float],
     ) -> tuple[float, float]:
         """Return finite relative accelerations (rad/s²) for two torques (N m)."""
-        if not isinstance(hub, PlanarHub) or not isinstance(state, DoublePendulumState):
-            raise ValueError("Expected a PlanarHub and DoublePendulumState")
-        angles = require_strict_float64_vector(
-            (state.theta1, state.theta2, state.omega1, state.omega2),
-            "relative angles and rates",
-        )
-        if state.phi != 0 or state.omega_phi != 0:
-            raise ValueError("Expected planar motion")
-        tau = require_strict_float64_vector(
-            torques, "shoulder and wrist torques", length=2
-        )
+        angles, tau = validate_inputs(state, hub, torques)
         model, data = self._model, self._data
         data.qpos[:] = (*hub.position_m, hub.angle_rad, *angles[:2])
         data.qvel[:] = (*hub.velocity_m_s, hub.omega_rad_s, *angles[2:])
@@ -116,14 +156,4 @@ class MatchedModel:
         data.qacc[:] = (*hub.acceleration_m_s2, hub.alpha_rad_s2, 0, 0)
         mujoco.mj_inverse(model, data)
         free = full_mass_matrix(mujoco, model, data, self._mass)[3:, 3:]
-        det = np.linalg.det(free)
-        if (
-            not math.isfinite(det)
-            or det <= MASS_MATRIX_SINGULAR_TOLERANCE
-            or free[0, 0] <= 0
-        ):
-            raise ValueError("Expected a positive definite joint inertia")
-        acc = np.linalg.solve(free, tau - data.qfrc_inverse[3:])
-        if not np.isfinite(acc).all():
-            raise ValueError("Non-finite joint acceleration")
-        return float(acc[0]), float(acc[1])
+        return solve_free(free, tau - data.qfrc_inverse[3:])
