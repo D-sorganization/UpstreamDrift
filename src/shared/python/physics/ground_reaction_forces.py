@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from src.shared.python.biomechanics.conventions import real_array
 from src.shared.python.contracts import require
 from src.shared.python.logging_pkg.logging_config import get_logger
 
@@ -145,6 +146,16 @@ class GRFSummary:
     cop_range_ml: float
 
 
+def _integrate_vectors(samples: np.ndarray, timestamps: np.ndarray) -> np.ndarray:
+    """Integrate three components together on the supplied (possibly uneven) grid."""
+    if len(samples) < 2:
+        return np.zeros(3)
+    trapezoid = getattr(np, "trapezoid", getattr(np, "trapz", None))
+    if trapezoid is None:
+        raise ImportError("NumPy must provide trapezoid() or trapz()")
+    return np.asarray(trapezoid(samples, timestamps, axis=0))
+
+
 def compute_linear_impulse(
     forces: np.ndarray,
     timestamps: np.ndarray,
@@ -153,7 +164,8 @@ def compute_linear_impulse(
 
     J = ∫ F(t) dt
 
-    Uses trapezoidal integration for numerical stability.
+    Promote samples to float64 before trapezoidal integration. Adding two
+    200 N readings in uint8 would wrap to 144 N before averaging.
 
     Args:
         forces: Force vectors over time [N] (N, 3)
@@ -162,8 +174,8 @@ def compute_linear_impulse(
     Returns:
         Linear impulse vector [N·s] (3,)
     """
-    forces = np.asarray(forces)
-    timestamps = np.asarray(timestamps)
+    forces = real_array(forces, "forces").astype(np.float64, copy=False)
+    timestamps = real_array(timestamps, "timestamps").astype(np.float64, copy=False)
     require(
         forces.ndim == 2 and forces.shape[1] == 3,
         "forces must be an (N, 3) array",
@@ -176,20 +188,7 @@ def compute_linear_impulse(
         (len(forces), len(timestamps)),
     )
 
-    if len(forces) < 2:
-        return np.zeros(3)
-
-    # Trapezoidal integration for each component
-    impulse = np.zeros(3)
-    # Check for np.trapezoid (NumPy 2.0+) or fall back to np.trapz
-    trapz = getattr(np, "trapezoid", getattr(np, "trapz", None))
-    if trapz is None:
-        raise ImportError("NumPy must provide trapezoid() or trapz()")
-
-    for i in range(3):
-        impulse[i] = trapz(forces[:, i], timestamps)
-
-    return impulse
+    return _integrate_vectors(forces, timestamps)
 
 
 def compute_angular_impulse(
@@ -202,7 +201,9 @@ def compute_angular_impulse(
 
     L = ∫ (r × F) dt
 
-    where r is the vector from reference point to COP.
+    The moment arm r runs from the fixed or moving reference to COP in
+    the same Cartesian frame. Promote before subtraction and cross products
+    so a negative arm retains its sign even with unsigned recordings.
 
     Args:
         forces: Force vectors over time [N] (N, 3)
@@ -213,10 +214,12 @@ def compute_angular_impulse(
     Returns:
         Angular impulse vector [N·m·s] (3,)
     """
-    forces = np.asarray(forces)
-    cops = np.asarray(cops)
-    timestamps = np.asarray(timestamps)
-    reference_point = np.asarray(reference_point)
+    forces = real_array(forces, "forces").astype(np.float64, copy=False)
+    cops = real_array(cops, "cops").astype(np.float64, copy=False)
+    timestamps = real_array(timestamps, "timestamps").astype(np.float64, copy=False)
+    reference_point = real_array(reference_point, "reference_point").astype(
+        np.float64, copy=False
+    )
     require(
         forces.ndim == 2 and forces.shape[1] == 3,
         "forces must be an (N, 3) array",
@@ -239,26 +242,8 @@ def compute_angular_impulse(
         reference_point.shape,
     )
 
-    if len(forces) < 2:
-        return np.zeros(3)
-
-    # Compute moment arm at each time step
-    r = cops - reference_point
-
-    # Compute torque (moment) at each time step
-    torques = np.cross(r, forces)
-
-    # Trapezoidal integration for each component
-    angular_impulse = np.zeros(3)
-    # Check for np.trapezoid (NumPy 2.0+) or fall back to np.trapz
-    trapz = getattr(np, "trapezoid", getattr(np, "trapz", None))
-    if trapz is None:
-        raise ImportError("NumPy must provide trapezoid() or trapz()")
-
-    for i in range(3):
-        angular_impulse[i] = trapz(torques[:, i], timestamps)
-
-    return angular_impulse
+    torques = np.cross(cops - reference_point, forces)
+    return _integrate_vectors(torques, timestamps)
 
 
 def compute_cop_from_grf(
@@ -300,7 +285,7 @@ def compute_cop_trajectory_length(cops: np.ndarray) -> float:
         return 0.0
 
     # Difference between consecutive points
-    diffs = np.diff(cops, axis=0)
+    diffs = np.diff(real_array(cops, "cops").astype(np.float64, copy=False), axis=0)
 
     # Euclidean distance for each segment
     # ⚡ Bolt: Explicit np.einsum is ~35% faster and avoids allocations compared to np.sum(diff**2, axis=-1)
