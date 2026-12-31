@@ -37,7 +37,7 @@ function assertTrackShape(tracks) {
     throw new RangeError('Tracks must share the same frame count and backing buffers.');
   }
 }
-const unitVector = (v, minNorm, msg) => {
+const clubUnitVector = (v, minNorm, msg) => {
   const n = Math.hypot(...v);
   if (!(Number.isFinite(n) && n >= minNorm)) throw new RangeError(msg);
   return v.map((c) => c / n);
@@ -91,9 +91,9 @@ function toClubFrame(points, grip, hosel) {
   assertFinitePoints(points, 'points');
   assertEndIndices(grip, hosel, points.length);
   const relative = points.map((p) => p.map((v, k) => v - points[grip][k]));
-  const z = unitVector(relative[hosel], MIN_SHAFT_LENGTH_M, 'Grip and hosel markers coincide; club shaft axis is undefined.');
+  const z = clubUnitVector(relative[hosel], MIN_SHAFT_LENGTH_M, 'Grip and hosel markers coincide; club shaft axis is undefined.');
   const off = relative.map((p) => { const along = p[0] * z[0] + p[1] * z[1] + p[2] * z[2]; return p.map((v, k) => v - along * z[k]); });
-  const x = unitVector(off.reduce((best, p) => (Math.hypot(...p) > Math.hypot(...best) ? p : best)), MIN_OFF_LINE_M, 'Club markers are collinear; roll about the shaft is not observable.');
+  const x = clubUnitVector(off.reduce((best, p) => (Math.hypot(...p) > Math.hypot(...best) ? p : best)), MIN_OFF_LINE_M, 'Club markers are collinear; roll about the shaft is not observable.');
   const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
   return relative.map((p) => [x, y, z].map((axis) => p[0] * axis[0] + p[1] * axis[1] + p[2] * axis[2]));
 }

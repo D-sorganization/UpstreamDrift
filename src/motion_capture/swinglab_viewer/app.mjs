@@ -1,5 +1,6 @@
 /** SwingLab viewer page. File text reaches the page only through textContent. */
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
+import { C3D_MAX_BYTES, parseC3D } from './c3d.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
 import { captureMetrics } from './metrics.mjs';
 import { axialMetrics } from './axial.mjs';
@@ -98,7 +99,11 @@ function applyBackdrop(mode) {
   render();
 }
 
-const trailStart = () => Math.max(0, swing.frame - TRAIL_FRAMES);
+function trailStart() {
+  const {frame,replay} = swing;
+  const start = replay ? replay.starts[replay.frames[frame].take] : 0;
+  return Math.max(start, frame - TRAIL_FRAMES);
+}
 const railTrack = () => swing.tracks.find((track) => track.item === $('joint').value);
 
 function render() {
@@ -108,7 +113,7 @@ function render() {
   drawViews();
 }
 
-const splitOn = () => Boolean(ghost) && $('split').checked;
+const splitOn = () => !swing?.replay && Boolean(ghost) && $('split').checked;
 const viewNames = ['Player A', 'Reference'].map((name) => {
   const label = Object.assign(document.createElement('span'), { className: 'view-name', textContent: name, hidden: true });
   $('stage').append(label);
@@ -308,14 +313,17 @@ function updateRotation() {
 
 function show(frame) {
   swing.frame = frame;
-  showAngle();
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
-  $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
-  if ($('inspector').open || frame === 0) showInspector(frame);
-  const values = swing.metrics(frame);
-  for (const update of metricCells) update(values);
-  showDelivery();
+  $('status').textContent = frameDescription(railTrackAt(frame), frame);
+  if (swing.replay) layerControls.show(frame);
+  else {
+    showAngle();
+    if ($('inspector').open || frame === 0) showInspector(frame);
+    const values = swing.metrics(frame);
+    for (const update of metricCells) update(values);
+    showDelivery();
+  }
   swing.skeleton.show(frame);
   swing.studio.show(frame);
   displayGhost(frame);
@@ -356,6 +364,7 @@ function fitStage() {
   const end = window.innerHeight - below.getBoundingClientRect().top;
   // Side by side on a wide window, both views keep clear of the header, tools and open panels.
   let inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
+  if (swing?.replay) inset = `${Math.ceil($('layerBanner').getBoundingClientRect().bottom)}px 0 ${Math.ceil(end)}px`;
   if (window.innerWidth > 720 && splitOn() && !document.body.classList.contains('compact')) {
     const box = (element) => element.getBoundingClientRect(), panel = $('views').querySelector('details[open]');
     const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : 0];
@@ -467,6 +476,8 @@ function load(parsed, source, override, anchors = []) {
   const [x, y, z] = state.matrix;
   const rotation = [x, z.map((v) => -v), y];
   const tracks = applyFrameRotation(raw, rotation);
+  layerControls.leave();
+  layerControls.reset();
   // New axes for the same recording keep its pins and ghost; another recording clears them.
   const sameRecording = swing?.parsed === parsed;
   const kept = sameRecording ? { pins: swing.pins, ghost } : {};
@@ -580,10 +591,21 @@ function demoCapture() {
 async function openFile(file) {
   if (!file) return;
   const request = ++generation;
+  const failed = error => {
+    if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`;
+  };
+  if (file.name.toLowerCase().endsWith('.c3d')) {
+    try {
+      if (file.size > C3D_MAX_BYTES) throw new RangeError('C3D exceeds 32 MiB.');
+      const bytes = await file.arrayBuffer();
+      if (request === generation) load(parseC3D(bytes), 'Local file');
+    } catch (error) { failed(error); }
+    return;
+  }
   try {
     const parsed = parseRW3(await file.text(), file.name);
     if (request === generation) load(parsed, 'Local file');
-  } catch (error) { if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`; }
+  } catch (error) { failed(error); }
 }
 
 $('eventIndex').replaceChildren(...LANDMARK_NAMES.map((name, i) => new Option(`P${i + 1} · ${name}`, String(i))));
@@ -592,7 +614,7 @@ const selectedPin = () => Number($('eventIndex').value);
 const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixed(4)} s` : `${frame} · no clock`;
 
 function displayGhost(frame) {
-  if (!ghost) return;
+  if (!ghost || swing.replay) return;
   const mapped = ghostFrame(swing.pins, ghost.pins, frame);
   for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
   if (mapped !== null) ghost.skeleton.show(mapped);
@@ -691,7 +713,7 @@ function projectToStage(x, y, z, out) {
 function hoverAt(track, frame, x, y) {
   const box = $('hover'); box.hidden = !track;
   if (!track) return;
-  box.textContent = describeFrame(track, frame, swing.rate);
+  box.textContent = frameDescription(track, frame);
   box.style.left = `${Math.min(x + 14, Math.max(0, window.innerWidth - box.offsetWidth))}px`;
   box.style.top = `${Math.min(y + 14, window.innerHeight - box.offsetHeight)}px`;
 }
@@ -731,7 +753,9 @@ $('back').onclick = () => seek(swing.frame - 1);
 $('forward').onclick = () => seek(swing.frame + 1);
 $('toggle').onclick = () => setCompact(!document.body.classList.contains('compact'));
 $('cameras').append(...CAMERA_PRESETS.map((name) => button(name, () => aim(name))), button('Reset (R)', () => aim('Home')));
-$('presets').append(...TRACE_PRESETS.map((name) => button(name, () => pickTraces(presetItems(name, swing.tracks)))));
+$('presets').append(...TRACE_PRESETS.map((name) => button(name, () => {
+  pickTraces(swing.replay && name === 'Club+Hands' ? swing.replay.traceNames : presetItems(name, swing.tracks));
+})));
 document.onkeydown = (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, select')) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -759,4 +783,6 @@ $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
 if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
+const layerControls = setupLayerControls();
+panels.observe($('layerBanner'));
 $('demo').click();

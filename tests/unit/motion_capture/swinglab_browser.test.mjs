@@ -369,9 +369,9 @@ test('offline comparison keeps labels readable and treats metric names as text',
       await page.locator('#backdrop').selectOption(mode);
       await page.locator('#profile').setInputFiles({ name: 'trial.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(profile)) });
       await page.locator('dialog[open]').waitFor();
-      assert.match(await page.locator('dialog').textContent(), /<img src=x>/);
+      assert.match(await page.locator('#comparison[open]').textContent(), /<img src=x>/);
       assert.equal(await page.locator('dialog img').count(), 0);
-      const colors = await page.locator('dialog').evaluate(dialog => {
+      const colors = await page.locator('#comparison[open]').evaluate(dialog => {
         const background = getComputedStyle(dialog).backgroundColor;
         return ['h2', 'small', '#reading', '#estimate', 'li'].map(selector =>
           [selector, getComputedStyle(dialog.querySelector(selector)).color, background]);

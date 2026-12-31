@@ -97,13 +97,28 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 #bands{width:100%;height:190px;display:block}#phase{width:100%;accent-color:#7fd6c2}
 #ranking{padding-left:24px;margin-bottom:0}#ranking li{padding:5px;border-top:1px solid #38505d}
 #ranking li::marker,#estimate{color:#7fd6c2}dialog button,dialog select,#compare{min-height:44px}
+#layerDialog{width:min(460px,95vw)}#layerDialog label,#layerDialog select,#layerDialog small,#layerClock{display:block}
+#layerDialog select{width:100%;margin:3px 0 14px}#takeList{padding-left:22px}#takeList button{width:100%;text-align:left;margin:2px 0}
+#layerDialog small{margin-top:8px;color:#bfd1dc}#layerGate,#layerNotice{color:#83ddc8}#layerGate[data-failed=true],#layerError{color:#ffb590}
+#layerBanner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;padding:7px 14px;background:#14232cf5;color:#e6eef0;font-size:13px}
+#layerBanner label{color:#ffc3df}#layerBanner[hidden],.replaying :is(#views details,#frameRow,#layers,#compare),.replaying #side #coachCues{display:none}
+#layerClock{font-size:12px}#layerBanner button{padding:4px 8px}#layerBanner .row{gap:5px}
+@media(max-width:720px){
+ #tools{gap:4px}#tools :is(#gap,#layers,#compare){font-size:13px;padding:6px}
+ .replaying #cameras{display:none}.replaying #drawer:not([open]){width:auto;padding:4px 9px}
+ #layerBanner{padding:6px 9px;font-size:12px}#layerBanner button{padding:4px 6px}}
 </style>
 </head>
 <body>
 <div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas></div>
 <div id="hud">
-<header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
+<header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3,.c3d" hidden><button id="open" title="Open RW3 or C3D">Open file</button></header>
 <p id="error" role="alert"></p>
+<section id="layerBanner" hidden aria-label="Kinematic replay">
+<div><strong id="layerNotice"></strong> · <span id="layerMethod"></span><output id="layerClock"></output></div>
+<div class="row"><label><input id="sourceGhost" type="checkbox" checked> Source ghost</label>
+<button id="editTakes">Takes</button><button id="exportLayers">Export JSON</button><button id="exitLayers">Exit replay</button></div>
+</section>
 <div id="side"><div id="views"><nav id="cameras" class="row" aria-label="Camera"></nav>
 <details id="delivery" name="panel">
 <summary>Club delivery</summary>
@@ -174,12 +189,25 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <button id="confirm">Confirm</button><small id="badge"></small>
 <span aria-live="polite">Validation Inspector · <span id="warnings"></span></span></div>
 <label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
-<button id="gap">Next gap</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden><label>Rail <select id="joint"></select></label>
+<button id="gap">Next gap</button><button id="layers">Motion Layers</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden><label>Rail <select id="joint"></select></label>
 <small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>
 <footer id="bar" class="row"><button id="play">Play</button><button id="back" aria-label="Previous frame">◀</button><button id="forward" aria-label="Next frame">▶</button>
 <div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div><output id="time"></output><button id="toggle" aria-expanded="true" aria-controls="head tools side">Hide controls</button></footer>
 </div>
 <div id="hover" hidden></div>
+<dialog id="layerDialog" aria-labelledby="layerTitle">
+<div class="row"><h2 id="layerTitle">Motion Layers</h2><button id="closeLayers">Close</button></div>
+<p id="layerGate"></p>
+<p>Replay includes the shoulder girdle with the arms. Ground, ball, body and marker grip are not checked.</p>
+<label>Preset<select id="layerPreset"></select></label>
+<label>Freeze at<select id="freezeAt"></select></label>
+<div class="row"><button id="addTake">Add take</button><button id="undoTake">Undo last take</button></div>
+<ol id="takeList" aria-label="Replay takes"></ol>
+<input id="layerFile" type="file" accept=".json" hidden>
+<button id="importLayers">Load v1 clocks</button>
+<small>Use the matching capture and motion-layers/v1 JSON. The viewer applies the clocks to this recording. Joint coordinates stay in the file.</small>
+<p id="layerError" role="alert"></p>
+</dialog>
 <dialog id="comparison" aria-labelledby="comparisonTitle">
 <div class="row"><h2 id="comparisonTitle">Swing variability</h2><button id="closeProfile">Close</button></div>
 <p id="estimate"></p><select id="metric" aria-label="Comparison metric"></select>
