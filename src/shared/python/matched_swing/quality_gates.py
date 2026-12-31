@@ -8,7 +8,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from types import MappingProxyType
-from typing import Literal
+from typing import Final, Literal
 
 import numpy as np
 
@@ -130,14 +130,56 @@ class ForwardDynamicsThresholds:
     min_normal_grf_n_tolerance: float = -1e-6
 
 
-MODALITY_FD_THRESHOLDS = MappingProxyType(
-    {
-        "optical_p17_p24_v1": ForwardDynamicsThresholds(0.02, 0.03, 0.0349, 5, 25, 15),
-        "multimodal_p17_p24_v1": ForwardDynamicsThresholds(
-            0.03, 0.04, 0.0524, 8, 40, 25
-        ),
-    }
-)
+_MODALITY_FD_THRESHOLDS: dict[str, ForwardDynamicsThresholds] = {
+    "optical_p17_p24_v1": ForwardDynamicsThresholds(0.02, 0.03, 0.0349, 5, 25, 15),
+    "multimodal_p17_p24_v1": ForwardDynamicsThresholds(0.03, 0.04, 0.0524, 8, 40, 25),
+}
+MODALITY_FD_THRESHOLDS = MappingProxyType(_MODALITY_FD_THRESHOLDS)
+_IMMUTABLE_FD_VERSIONS: Final[frozenset[str]] = frozenset({"optical_p17_p24_v1", "multimodal_p17_p24_v1"})  # fmt: skip
+
+OPTIONAL_NUMERIC_FIELDS: Final[frozenset[str]] = frozenset({"club_path_deg", "attack_angle_deg"})  # fmt: skip
+REQUIRED_NUMERIC_FIELDS_BY_TYPE: Final[dict[type, tuple[str, ...]]] = {
+    BodyIkGateInput: ("marker_rms_m", "marker_max_m", "joint_rms_rad"),
+    EstimatedClubGateInput: (
+        "impact_timing_offset_ms",
+        "impact_timing_sensitivity_mps",
+        "estimated_club_speed_mps",
+        "launch_monitor_club_speed_mps",
+    ),  # fmt: skip
+    ForwardDynamicsGateInput: (
+        "energy_drift_ratio",
+        "momentum_error_ratio",
+        "replay_joint_rms_rad",
+        "min_normal_grf_n",
+        "max_friction_cone_excess_n",
+        "residual_force_rms_n",
+        "residual_moment_rms_nm",
+    ),  # fmt: skip
+}
+
+
+def register_calibrated_fd_profile(
+    version: str, thresholds: ForwardDynamicsThresholds
+) -> None:
+    """Register a calibrated FD profile; the v1 profiles are immutable."""
+    if not isinstance(version, str) or not version.strip():
+        raise QualityGateError(
+            "Invalid FD profile version", code="INVALID_MEASUREMENT_TYPE"
+        )
+    if version in _IMMUTABLE_FD_VERSIONS:
+        raise QualityGateError(
+            f"FD threshold version is immutable: {version}",
+            code="IMMUTABLE_THRESHOLD_VERSION",
+        )
+    if not isinstance(thresholds, ForwardDynamicsThresholds):
+        raise QualityGateError(
+            "Expected ForwardDynamicsThresholds", code="INVALID_MEASUREMENT_TYPE"
+        )
+    for field in fields(thresholds):
+        limit = _number(getattr(thresholds, field.name))
+        if field.name not in _SIGNED_THRESHOLD_FIELDS and limit <= 0:
+            raise QualityGateError(field.name, code="INVALID_DOMAIN")
+    _MODALITY_FD_THRESHOLDS[version] = thresholds
 
 
 def get_fd_thresholds(modality_version: str) -> ForwardDynamicsThresholds:
@@ -181,16 +223,24 @@ def validate_metadata_payload(meta: object, max_depth: int = 16) -> None:
 
 
 def _number(value: object) -> float:
+    if value is None:
+        raise QualityGateError(
+            "Missing required measurement", code="MISSING_REQUIRED_MEASUREMENT"
+        )
     if isinstance(value, (bool, np.bool_)):
-        raise QualityGateError("Boolean measurement", code="BOOL_NOT_NUMERIC")
+        raise QualityGateError("Boolean measurement", code="INVALID_MEASUREMENT_TYPE")
     if not isinstance(value, (int, float, np.integer, np.floating)):
-        raise QualityGateError("Expected numeric scalar", code="INVALID_TYPE")
+        raise QualityGateError(
+            "Expected numeric scalar", code="INVALID_MEASUREMENT_TYPE"
+        )
     try:
         result = float(value)
     except OverflowError as exc:
-        raise QualityGateError("Overflow", code="NON_FINITE_VALUE") from exc
+        raise QualityGateError(
+            "Non-finite measurement", code="NON_FINITE_MEASUREMENT"
+        ) from exc
     if not math.isfinite(result):
-        raise QualityGateError("Nonfinite measurement", code="NON_FINITE_VALUE")
+        raise QualityGateError("Non-finite measurement", code="NON_FINITE_MEASUREMENT")
     return result
 
 
@@ -250,14 +300,15 @@ def _metrics(
     for key, spec in specs.items():
         raw = getattr(inp, key)
         if raw is None:
-            if spec.optional:
+            if spec.optional or key in OPTIONAL_NUMERIC_FIELDS:
                 continue
             raise QualityGateError(
-                f"Missing required measurement {key}", code="INVALID_TYPE"
+                f"Missing required measurement: {key}",
+                code="MISSING_REQUIRED_MEASUREMENT",
             )
         x = _number(raw)
         if x < 0 and not spec.allow_negative:
-            raise QualityGateError(key, code="NEGATIVE_MAGNITUDE")
+            raise QualityGateError(key, code="INVALID_DOMAIN")
         result[key] = x
     return result
 
@@ -349,21 +400,29 @@ def evaluate_body_ik_gate(
         or not isinstance(inp.rom_limits_rad, Mapping)
     ):
         raise QualityGateError("Expected joint evidence", code="INVALID_JOINTS")
-    for joint, pair in inp.rom_limits_rad.items():
-        if (
-            not isinstance(pair, (list, tuple))
-            or len(pair) != 2
-            or _number(pair[0]) >= _number(pair[1])
-        ):
+    joint_angles = _snapshot_mapping(inp.joint_angles_rad)
+    rom_limits = _snapshot_mapping(inp.rom_limits_rad)
+    for joint, pair in rom_limits.items():
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            if pair is None:
+                raise QualityGateError(
+                    f"Missing required measurement: {joint}",
+                    code="MISSING_REQUIRED_MEASUREMENT",
+                )
             raise QualityGateError(joint, code="INVALID_TOLERANCE")
-        if joint not in inp.joint_angles_rad:
+        if _number(pair[0]) >= _number(pair[1]):
+            raise QualityGateError(joint, code="INVALID_TOLERANCE")
+        if joint not in joint_angles:
             checks[f"IK_ANGLE_MISSING:{joint}"] = True
-    for joint, value in inp.joint_angles_rad.items():
+    for joint, value in joint_angles.items():
         angle = m[f"angle:{joint}"] = _number(value)
-        if joint not in inp.rom_limits_rad:
+        if joint not in rom_limits:
             checks[f"IK_ROM_UNDECLARED:{joint}"] = True
         else:
-            lo, hi = inp.rom_limits_rad[joint]
+            raw_pair: object = rom_limits[joint]
+            if not isinstance(raw_pair, (list, tuple)) or len(raw_pair) != 2:
+                raise QualityGateError(joint, code="INVALID_TOLERANCE")
+            lo, hi = _number(raw_pair[0]), _number(raw_pair[1])
             checks[f"IK_ROM_VIOLATION:{joint}"] = not lo <= angle <= hi
     return _decision("body_ik", m, checks, "ik_v1", provenances)
 
@@ -381,8 +440,10 @@ def evaluate_estimated_club_gate(
         raise QualityGateError(
             "Expected EstimatedClubThresholds", code="INVALID_STAGE_INPUT"
         )
-    if not isinstance(inp.label, str):
-        raise QualityGateError("Expected string label", code="INVALID_CLUB_LABEL_TYPE")
+    if not isinstance(inp.label, str) or not inp.label.strip():
+        raise QualityGateError(
+            "Expected non-empty string label", code="INVALID_CLUB_LABEL_TYPE"
+        )
     if not isinstance(inp.spline_model, str) or not inp.spline_model.strip():
         raise QualityGateError(
             "Expected non-empty spline_model", code="INVALID_SPLINE_MODEL"
@@ -390,9 +451,7 @@ def evaluate_estimated_club_gate(
     m = _metrics(inp, thresholds, _ESTIMATED_CLUB_METRICS)
     speed, monitor = m["estimated_club_speed_mps"], m["launch_monitor_club_speed_mps"]
     if speed <= 0 or monitor <= 0:
-        raise QualityGateError(
-            "Club speeds must be positive", code="INVALID_PHYSICAL_VALUE"
-        )
+        raise QualityGateError("Club speeds must be positive", code="INVALID_DOMAIN")
     timing = _metric_check(
         "impact_timing_offset_ms",
         abs(m["impact_timing_offset_ms"]),
@@ -428,8 +487,19 @@ def evaluate_estimated_club_gate(
     )
 
 
+def _snapshot_mapping(value: Mapping[str, object]) -> dict[str, object]:
+    """Snapshot a mapping in one pass, failing closed on hostile mappings."""
+    try:
+        return dict(value)
+    except (KeyError, RuntimeError, TypeError, ValueError) as exc:
+        raise QualityGateError(
+            "Malformed mapping evidence", code="MALFORMED_MAPPING"
+        ) from exc
+
+
 def evaluate_fd_gate(
-    inp: ForwardDynamicsGateInput, modality_version: str
+    inp: ForwardDynamicsGateInput,
+    modality_version: str = "optical_p17_p24_v1",
 ) -> GateDecision:
     """Check replay, conservation, ground reaction and residual loads together."""
     if not isinstance(inp, ForwardDynamicsGateInput):
@@ -437,9 +507,15 @@ def evaluate_fd_gate(
             "Expected ForwardDynamicsGateInput", code="INVALID_STAGE_INPUT"
         )
     t = get_fd_thresholds(modality_version)
+    if inp.contact_plausible is None:
+        raise QualityGateError(
+            "Missing required measurement: contact_plausible",
+            code="MISSING_REQUIRED_MEASUREMENT",
+        )
     if not isinstance(inp.contact_plausible, (bool, np.bool_)):
         raise QualityGateError(
-            "Expected boolean contact_plausible", code="INVALID_CONTACT"
+            "Expected boolean contact_plausible",
+            code="INVALID_MEASUREMENT_TYPE",
         )
     m = _metrics(inp, t, _FD_METRICS)
     energy = _metric_check(

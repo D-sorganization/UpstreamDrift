@@ -23,20 +23,8 @@ def viewer_text(data: ParsedMocapTrajectory) -> str:
         "\t".join(str(float(v)) if math.isfinite(v) else "" for v in frame.flat)
         for frame in data.positions_m
     ]
-    return (
-        "\n".join(
-            [
-                "[Units]",
-                "m",
-                "[Sample Rate]",
-                str(data.sample_rate_hz),
-                "[Data]",
-                header,
-                *rows,
-            ]
-        )
-        + "\n"
-    )
+    preamble = f"[Units]\nm\n[Sample Rate]\n{data.sample_rate_hz}\n[Data]\n"
+    return preamble + "\n".join([header, *rows, ""])
 
 
 if __name__ == "__main__":

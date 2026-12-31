@@ -212,6 +212,27 @@ Opening another main recording clears the edits and overlay.
 Changing or confirming the **Up** and **Target** axes keeps them, and turns the
 ghost together with the main recording.
 
+## Comparing Two Players Side by Side
+
+Open the other recording with **Open ghost RW3**, or choose **Synthetic reference**
+for a generated stand-in (not tour or player data). Set the P1–P10 pins on both.
+**Side by side** draws Player A and the reference in two views (stacked on a tall
+screen) with one camera angle, each centred on its own golfer. Clear it to return
+to the overlay. Scrubbing keeps the two on the same P-to-P phase. In this mode a
+file dropped on the reference view replaces the reference.
+
+**Landmark deltas** lists Player A, the reference and A minus reference at P1–P10:
+
+- Club sensor speed (central difference, m/s).
+- X-Factor, which depends on aligned sensor mounting.
+- Lead and trail wrist bend (unsigned, needs forearm and hand orientations).
+- FSP inclination from horizontal, fitted from the P4 to the P7 pin and shown at
+  P7. It depends on those pins and on the confirmed Up axis.
+- ISP force components, unavailable until a force source exists (#17936).
+
+A dash means the recording does not support the value. Reference files are
+`.rw3` only; the browser viewer has no C3D reader yet.
+
 ## Calibrating Club Delivery
 
 Open **Club delivery** and pause on a frame where the clubface is square to
@@ -352,19 +373,14 @@ These synthetic checks do not validate a physical mounting.
 
 ## Coaching Guides and Notes
 
-Pause and open **Coaching** (on phones, tap **Controls** first). Choose a pin,
-line, plane or note and optionally mark P1–P10. Select a joint or enter XYZ
-in metres. **Ground** projects the point onto the grid.
+Open **Coaching** under **Controls** on phones. Pick a joint or enter XYZ in metres.
+Choose a guide or note, optionally tag P1–P10 and select **Add at frame**.
+Click the frame to return. **All frames** keeps the guide visible across playback.
 
-Select **Add at frame**. Click the frame number to return. Edit notes inline
-or select **All frames** to keep a guide or note visible throughout playback.
+**Save JSON** before changing axes or files. **Load JSON** replaces up to 100 entries
+and requires matching file contents and axes. Keep notes and capture digests private.
 
-**Save JSON** before changing axes, files or leaving. **Load JSON** replaces
-the session (100 entries maximum). Match the axes and original file contents.
-Keep coordinates, notes and the local SHA-256 capture digest private.
-
-Convert Intel C3D to RW3 with the command below. This preserves positions,
-gaps and sample rate, omits analog data and assumes +Z up.
+Convert Intel C3D positions to RW3 (+Z up, gaps and sample rate retained, no analog data).
 
 ```bash
 python3 -m src.motion_capture.swinglab_coaching swing.c3d swing.rw3
