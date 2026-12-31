@@ -128,6 +128,8 @@ def test_batch_preview_and_write(
     try:
         qtbot.waitUntil(entered.is_set)
         assert not widget.source_edit.isEnabled()
+        assert not widget.preview_button.isEnabled()
+        assert not widget.run_button.isEnabled()
         assert not widget.close()
         assert not widget.export_button.isEnabled()
         assert not widget.action_bar.cancel_button.isEnabled()
@@ -177,3 +179,14 @@ def test_retry_export(
     assert json.loads(target.read_text())["summary"]["ok"] == 1
     widget.batch_check.click()
     assert not widget.export_button.isEnabled()
+
+
+def test_cancelled_browse_leaves_field_and_report_intact(
+    widget: Panel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    widget.source_edit.setText("keep.trc")
+    widget.summary_label.setText("ok: 1")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: ("", ""))
+    widget._pick(widget.source_edit)
+    assert widget.source_edit.text() == "keep.trc"
+    assert widget.summary_label.text() == "ok: 1"
