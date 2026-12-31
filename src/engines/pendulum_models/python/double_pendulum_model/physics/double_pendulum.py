@@ -190,6 +190,11 @@ class SegmentProperties:
     inertia_about_com: float
 
     @property
+    def total_mass(self) -> float:
+        """Expose the same mass interface as the shaft and point-head composite."""
+        return self.mass_kg
+
+    @property
     def center_of_mass_distance(self) -> float:
         """Return distance from proximal joint to center of mass."""
         return self.length_m * self.center_of_mass_ratio
@@ -249,7 +254,7 @@ class DoublePendulumParameters:
     """Configuration for the double pendulum."""
 
     upper_segment: SegmentProperties
-    lower_segment: LowerSegmentProperties
+    lower_segment: LowerSegmentProperties | SegmentProperties
     plane_inclination_deg: float = DEFAULT_PLANE_INCLINATION_DEG
     damping_shoulder: float = DEFAULT_DAMPING_SHOULDER
     damping_wrist: float = DEFAULT_DAMPING_WRIST
@@ -384,11 +389,13 @@ class DoublePendulumDynamics:
     def _cache_parameters(self) -> None:
         """Cache constant physical properties to avoid re-computation."""
         p = self.parameters
-        self._component_masses = (
-            p.upper_segment.mass_kg,
-            p.lower_segment.shaft_mass_kg,
-            p.lower_segment.clubhead_mass_kg,
+        lower = p.lower_segment
+        lower_masses = (
+            (lower.shaft_mass_kg, lower.clubhead_mass_kg)
+            if isinstance(lower, LowerSegmentProperties)
+            else (lower.mass_kg,)
         )
+        self._component_masses = (p.upper_segment.mass_kg, *lower_masses)
         self._m1 = p.upper_segment.mass_kg
         self._m2 = p.lower_segment.total_mass
         self._l1 = p.upper_segment.length_m

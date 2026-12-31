@@ -1,0 +1,523 @@
+{
+  "extractor_revision": "sha256:7b7d8b0a475c42c391156cc1fa090d0379861ab5faeab5e81abdb9e32c8d652d",
+  "frames": {
+    "angles": "CCW from down, hub absolute, shoulder and wrist relative",
+    "plane": "right, up, normal about tip centroid",
+    "source": "MuJoCo world"
+  },
+  "inertia_status": "inertia unqualified",
+  "mapping": {
+    "club": [
+      "shaft",
+      "distal"
+    ],
+    "excluded_trail": [
+      "trail",
+      "trail_fore"
+    ],
+    "lead": [
+      "upper",
+      "fore"
+    ],
+    "sites": [
+      "hub",
+      "down",
+      "wrist",
+      "tip"
+    ]
+  },
+  "origin_world_m": [
+    0.2112552105,
+    0.003821129,
+    0.7113572612
+  ],
+  "out_of_plane_rms_m": 0.0447028727,
+  "parameters": {
+    "constrained_to_plane": true,
+    "damping_shoulder": 0.0,
+    "damping_wrist": 0.0,
+    "gravity_enabled": true,
+    "gravity_m_s2": 9.80665,
+    "lower_segment": {
+      "center_of_mass_ratio": 0.75,
+      "inertia_about_com": 0.0428743207,
+      "length_m": 0.9984991206,
+      "mass_kg": 0.4
+    },
+    "plane_inclination_deg": 3.1395316668,
+    "upper_segment": {
+      "center_of_mass_ratio": 0.4732142857,
+      "inertia_about_com": 0.1743433011,
+      "length_m": 0.6989493844,
+      "mass_kg": 4.0
+    }
+  },
+  "reference_qpos": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "samples": [
+    {
+      "acceleration_rad_s2": [
+        16.3555176751,
+        25.8141218301
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          0.0,
+          -0.2950766665
+        ],
+        "alpha_rad_s2": 1.5920173882,
+        "angle_rad": -0.1715145678,
+        "omega_rad_s": 0.6983344769,
+        "position_m": [
+          -0.2107504767,
+          0.8000883997
+        ],
+        "velocity_m_s": [
+          0.359487286,
+          0.1897286299
+        ]
+      },
+      "out_of_plane_m": 0.0429154716,
+      "state": {
+        "omega1": 1.7600027064,
+        "omega2": 1.4314515902,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": -1.0601087832,
+        "theta2": -0.6904454294
+      },
+      "time_s": 0.0
+    },
+    {
+      "acceleration_rad_s2": [
+        13.8259187639,
+        20.763688605
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -0.2856763942,
+          -0.5210668182
+        ],
+        "alpha_rad_s2": 1.4295853614,
+        "angle_rad": -0.1346723276,
+        "omega_rad_s": 0.7740062485,
+        "position_m": [
+          -0.192895702,
+          0.8091091976
+        ],
+        "velocity_m_s": [
+          0.3523214742,
+          0.1692180661
+        ]
+      },
+      "out_of_plane_m": 0.0290577612,
+      "state": {
+        "omega1": 2.5150670718,
+        "omega2": 2.6074278587,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": -0.9527039977,
+        "theta2": -0.5884137668
+      },
+      "time_s": 0.05
+    },
+    {
+      "acceleration_rad_s2": [
+        11.1890392692,
+        14.2066029777
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -0.559963772,
+          -0.7146409109
+        ],
+        "alpha_rad_s2": 1.2156309968,
+        "angle_rad": -0.0942667331,
+        "omega_rad_s": 0.8404409034,
+        "position_m": [
+          -0.1757527409,
+          0.8168341029
+        ],
+        "velocity_m_s": [
+          0.331109717,
+          0.1381633442
+        ]
+      },
+      "out_of_plane_m": -0.0062235427,
+      "state": {
+        "omega1": 3.1411945876,
+        "omega2": 3.4828378977,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": -0.8107494188,
+        "theta2": -0.4347844839
+      },
+      "time_s": 0.1
+    },
+    {
+      "acceleration_rad_s2": [
+        8.1690844803,
+        7.6139512987
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -0.8119271613,
+          -0.8637455406
+        ],
+        "alpha_rad_s2": 0.9078444425,
+        "angle_rad": -0.0508417903,
+        "omega_rad_s": 0.8939958637,
+        "position_m": [
+          -0.1600050291,
+          0.8227816995
+        ],
+        "velocity_m_s": [
+          0.2966976603,
+          0.0984966811
+        ]
+      },
+      "out_of_plane_m": -0.0444404969,
+      "state": {
+        "omega1": 3.6274709867,
+        "omega2": 4.0295094972,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": -0.6409042128,
+        "theta2": -0.2456077021
+      },
+      "time_s": 0.15
+    },
+    {
+      "acceleration_rad_s2": [
+        4.6892198641,
+        0.1981083983
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -1.0315215769,
+          -0.9590936562
+        ],
+        "alpha_rad_s2": 0.4800419981,
+        "angle_rad": -0.0051726265,
+        "omega_rad_s": 0.9292045214,
+        "position_m": [
+          -0.1462803781,
+          0.8265811666
+        ],
+        "velocity_m_s": [
+          0.2504572041,
+          0.052686604
+        ]
+      },
+      "out_of_plane_m": -0.0559906236,
+      "state": {
+        "omega1": 3.9498819931,
+        "omega2": 4.2290687557,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": -0.4507426422,
+        "theta2": -0.0375951806
+      },
+      "time_s": 0.2
+    },
+    {
+      "acceleration_rad_s2": [
+        1.406560492,
+        -7.4313059861
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -1.2099924824,
+          -0.9947426395
+        ],
+        "alpha_rad_s2": -0.0606107168,
+        "angle_rad": 0.0416728412,
+        "omega_rad_s": 0.9401037439,
+        "position_m": [
+          -0.1351259465,
+          0.8279953758
+        ],
+        "velocity_m_s": [
+          0.1942318096,
+          0.00358438
+        ]
+      },
+      "out_of_plane_m": -0.0274730621,
+      "state": {
+        "omega1": 4.0998145038,
+        "omega2": 4.045560964,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": -0.2488144027,
+        "theta2": 0.1708643665
+      },
+      "time_s": 0.25
+    },
+    {
+      "acceleration_rad_s2": [
+        -1.2409125635,
+        -14.3096672812
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -1.3402248059,
+          -0.9684643592
+        ],
+        "alpha_rad_s2": -0.6798048185,
+        "angle_rad": 0.088350289,
+        "omega_rad_s": 0.9218274279,
+        "position_m": [
+          -0.1269864263,
+          0.8269356704
+        ],
+        "velocity_m_s": [
+          0.1302630057,
+          -0.0457533821
+        ]
+      },
+      "out_of_plane_m": 0.0227907802,
+      "state": {
+        "omega1": 4.1018378707,
+        "omega2": 3.4995170611,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": -0.0432239262,
+        "theta2": 0.3609225575
+      },
+      "time_s": 0.3
+    },
+    {
+      "acceleration_rad_s2": [
+        -3.7807009028,
+        -20.2747176136
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -1.4170265958,
+          -0.8818841705
+        ],
+        "alpha_rad_s2": -1.3284164114,
+        "angle_rad": 0.1333219473,
+        "omega_rad_s": 0.8716250233,
+        "position_m": [
+          -0.1221863144,
+          0.8234674065
+        ],
+        "velocity_m_s": [
+          0.0611010269,
+          -0.0922549236
+        ]
+      },
+      "out_of_plane_m": 0.0605035946,
+      "state": {
+        "omega1": 3.9774498591,
+        "omega2": 2.6279463978,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": 0.1592854198,
+        "theta2": 0.5153610443
+      },
+      "time_s": 0.35
+    },
+    {
+      "acceleration_rad_s2": [
+        -6.6332573555,
+        -23.3778165397
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -1.4373360069,
+          -0.7403801968
+        ],
+        "alpha_rad_s2": -1.9427407369,
+        "angle_rad": 0.1749795224,
+        "omega_rad_s": 0.789547435,
+        "position_m": [
+          -0.1209169762,
+          0.8178059104
+        ],
+        "velocity_m_s": [
+          -0.010496857,
+          -0.1330244893
+        ]
+      },
+      "out_of_plane_m": 0.0643361508,
+      "state": {
+        "omega1": 3.717774441,
+        "omega2": 1.5210258829,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": 0.3522630848,
+        "theta2": 0.6197333617
+      },
+      "time_s": 0.4
+    },
+    {
+      "acceleration_rad_s2": [
+        -9.1449261931,
+        -23.2581097691
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -1.4003433673,
+          -0.5527491441
+        ],
+        "alpha_rad_s2": -2.4449947721,
+        "angle_rad": 0.2118036694,
+        "omega_rad_s": 0.6792228767,
+        "position_m": [
+          -0.1232290162,
+          0.8103031038
+        ],
+        "velocity_m_s": [
+          -0.0816762644,
+          -0.1655225513
+        ]
+      },
+      "out_of_plane_m": 0.0373560624,
+      "state": {
+        "omega1": 3.319729655,
+        "omega2": 0.3456150635,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": 0.5287271967,
+        "theta2": 0.6663654181
+      },
+      "time_s": 0.45
+    },
+    {
+      "acceleration_rad_s2": [
+        -10.5421879003,
+        -21.9139949754
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -1.3075234566,
+          -0.3306594172
+        ],
+        "alpha_rad_s2": -2.7670545689,
+        "angle_rad": 0.2425533899,
+        "omega_rad_s": 0.5480788345,
+        "position_m": [
+          -0.1290302606,
+          0.8014256257
+        ],
+        "velocity_m_s": [
+          -0.1495994969,
+          -0.1877238913
+        ]
+      },
+      "out_of_plane_m": -0.0035258953,
+      "state": {
+        "omega1": 2.8225714489,
+        "omega2": -0.785528708,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": 0.6825746981,
+        "theta2": 0.6550854007
+      },
+      "time_s": 0.5
+    },
+    {
+      "acceleration_rad_s2": [
+        -11.0712715318,
+        -19.9993043178
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -1.1625767119,
+          -0.0879255387
+        ],
+        "alpha_rad_s2": -2.8863040622,
+        "angle_rad": 0.2664283356,
+        "omega_rad_s": 0.4059299924,
+        "position_m": [
+          -0.1380894322,
+          0.7917258135
+        ],
+        "velocity_m_s": [
+          -0.2115586695,
+          -0.1982437035
+        ]
+      },
+      "out_of_plane_m": -0.0431474747,
+      "state": {
+        "omega1": 2.2803338243,
+        "omega2": -1.8373427818,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": 0.810254241,
+        "theta2": 0.5891191571
+      },
+      "time_s": 0.55
+    },
+    {
+      "acceleration_rad_s2": [
+        -11.5599426455,
+        -16.5172230159
+      ],
+      "hub": {
+        "acceleration_m_s2": [
+          -0.9712817023,
+          0.160351013
+        ],
+        "alpha_rad_s2": -2.8329807092,
+        "angle_rad": 0.2831237194,
+        "omega_rad_s": 0.2623377574,
+        "position_m": [
+          -0.1500453703,
+          0.7818073458
+        ],
+        "velocity_m_s": [
+          -0.2650836655,
+          -0.1964238727
+        ]
+      },
+      "out_of_plane_m": -0.0761587254,
+      "state": {
+        "omega1": 1.7158371449,
+        "omega2": -2.7590039726,
+        "omega_phi": 0.0,
+        "phi": 0.0,
+        "theta1": 0.9102587127,
+        "theta2": 0.4734874927
+      },
+      "time_s": 0.6
+    }
+  ],
+  "schema": "upstreamdrift/m1/1",
+  "source_model_sha256": "f53446033e77b3e0aef46c22beef90152248c104ad8f975e36dd14e56850a99f",
+  "trail_rule": "exclude trail mass and second grip",
+  "units": {
+    "base": "m kg s rad",
+    "damping": "N m s/rad",
+    "inertia": "kg m^2",
+    "plane_inclination_deg": "deg"
+  },
+  "world_to_plane": [
+    [
+      0.9985757945,
+      -0.0533515009,
+      0.0
+    ],
+    [
+      -0.0029219416,
+      -0.0546897476,
+      0.9984991206
+    ],
+    [
+      -0.0532714267,
+      -0.9970770526,
+      -0.0547677482
+    ]
+  ]
+}
