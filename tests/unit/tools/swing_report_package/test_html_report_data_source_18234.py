@@ -49,16 +49,19 @@ COVERAGE = [
 EVENTS = [{"id": "impact", "title": "Impact", "value": 0.5}]
 
 
+def _entry(path: Path) -> dict[str, str]:
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return {"path": path.name, "sha256": f"sha256:{digest}"}
+
+
 @pytest.fixture()
 def folder(tmp_path: Path) -> Path:
     tables = []
     for name, text in TABLES.items():
         (tmp_path / f"{name}.csv").write_text(text, "utf-8")
-        digest = f"sha256:{hashlib.sha256((tmp_path / f'{name}.csv').read_bytes()).hexdigest()}"
-        files = {"csv": {"path": f"{name}.csv", "sha256": digest}}
-        tables.append({"id": name, "files": files})
+        tables.append({"id": name, "files": {"csv": _entry(tmp_path / f"{name}.csv")}})
     (tmp_path / "events.json").write_text(json.dumps(EVENTS), "utf-8")
-    tables.append({"id": "events", "files": {"json": {"path": "events.json"}}})
+    tables.append({"id": "events", "files": {"json": _entry(tmp_path / "events.json")}})
     manifest = {
         "schema": "upstreamdrift.report_data",
         "schema_version": "1.0.0",
@@ -115,4 +118,23 @@ def test_changed_or_unknown_data_is_refused(folder: Path) -> None:
         document_from_report_data(folder)
     (folder / "manifest.json").write_text('{"schema": "other"}', "utf-8")
     with pytest.raises(ValueError, match="not report data"):
+        document_from_report_data(folder)
+
+
+@pytest.mark.parametrize("kind", ["csv", "json"])
+@pytest.mark.parametrize("name", ["../secret", "C:/secret", "..\\secret", "/secret"])
+def test_a_file_outside_the_folder_is_never_read(
+    folder: Path, name: str, kind: str
+) -> None:
+    manifest = json.loads((folder / "manifest.json").read_text("utf-8"))
+    file = next(t["files"][kind] for t in manifest["tables"] if kind in t["files"])
+    file["path"] = f"{name}.{kind}"
+    (folder / "manifest.json").write_text(json.dumps(manifest), "utf-8")
+    with pytest.raises(ValueError, match="not a file name of a data folder"):
+        document_from_report_data(folder)
+
+
+def test_a_changed_event_list_is_refused(folder: Path) -> None:
+    (folder / "events.json").write_text("[]", "utf-8")
+    with pytest.raises(ValueError, match="events.json was changed"):
         document_from_report_data(folder)

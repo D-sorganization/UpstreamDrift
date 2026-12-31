@@ -12,17 +12,33 @@ import csv
 import json
 import math
 from pathlib import Path
+import re
 
 from ..runner import content_hash
 from .content import SCHEMA, Document, validate_document
 from .explanations import load_explanations
 
 _BAND = ("tour_low_deg", "tour_high_deg")
+#: File names the contract allows: no folder part, so nothing outside is read.
+_FILE = re.compile(r"[a-z_]+\.(csv|json)")
 _Columns = dict[str, list[float | None]]
 
 
 def _words(name: str) -> str:
     return name.replace("_", " ").capitalize() if len(name) > 1 else name
+
+
+def _text(folder: Path, file: Document) -> str:
+    """The text of a file the manifest lists, once its name and hash are checked."""
+    name = file["path"]
+    if type(name) is not str or not _FILE.fullmatch(name):
+        raise ValueError(f"{name!r} is not a file name of a data folder")
+    path = (folder / name).resolve()
+    if not path.is_relative_to(folder.resolve()):
+        raise ValueError(f"{name} leads out of the data folder")
+    if content_hash(path) != file["sha256"]:
+        raise ValueError(f"{name} was changed after it was written")
+    return path.read_text("utf-8")
 
 
 def _read(folder: Path) -> tuple[Document, _Columns]:
@@ -36,11 +52,8 @@ def _read(folder: Path) -> tuple[Document, _Columns]:
         for table in manifest["tables"]:
             if table["id"] not in {c["table"] for c in manifest["channels"]}:
                 continue
-            path = folder / table["files"]["csv"]["path"]
-            if content_hash(path) != table["files"]["csv"]["sha256"]:
-                raise ValueError(f"{path.name} was changed after it was written")
-            with path.open(encoding="utf-8", newline="") as file:
-                head, *rows = csv.reader(file)
+            text = _text(folder, table["files"]["csv"])
+            head, *rows = csv.reader(text.splitlines())
             for name, cells in zip(head, zip(*rows, strict=True), strict=True):
                 values = [float(cell) if cell else math.nan for cell in cells]
                 made = [v if math.isfinite(v) else None for v in values]
@@ -49,6 +62,14 @@ def _read(folder: Path) -> tuple[Document, _Columns]:
         return manifest, columns
     except (KeyError, OSError, TypeError) as error:
         raise ValueError(f"{folder.name}: unreadable report data: {error}") from error
+
+
+def _records(folder: Path, manifest: Document, *names: str) -> list[list[Document]]:
+    files = {table["id"]: table["files"].get("json") for table in manifest["tables"]}
+    return [
+        json.loads(_text(folder, files[name])) if files.get(name) else []
+        for name in names
+    ]
 
 
 def _charts(channels: Sequence[Document], columns: _Columns) -> list[Document]:
@@ -148,15 +169,7 @@ def document_from_report_data(
         ValueError: If the folder is no intact report data of version 1.
     """
     manifest, columns = _read(folder)
-    tables = {
-        table["id"]: table["files"]["json"]["path"]
-        for table in manifest["tables"]
-        if "json" in table["files"]
-    }
-    events, metrics = (
-        json.loads((folder / tables[name]).read_text("utf-8")) if name in tables else []
-        for name in ("events", "metrics")
-    )
+    events, metrics = _records(folder, manifest, "events", "metrics")
     items = _items(manifest, columns)
     for name in load_explanations()["items"]:
         path = videos / f"{name}.mp4" if videos else None
