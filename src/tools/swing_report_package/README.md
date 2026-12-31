@@ -17,6 +17,63 @@ names — and renders nothing. A rerun into the same folder reuses a finished
 output only while its recorded settings and inputs hash still match; changed
 settings or a replaced bundle re-render.
 
+## Capture Jobs and Coverage
+
+From a checkout with the pinned Tools submodule, NumPy, SciPy, Pillow, matplotlib and an MP4 writer, run
+
+```bash
+PYTHONPATH=vendor/ud-tools/src python -m src.tools.swing_report_package --capture swing.c3d --job local.json --out package
+```
+
+Use a dedicated empty folder, then repeat the command to resume. Add `--include sway` for one item or use `--list` for names.
+Open `report.html` and click a chart to play its video. Read `manifest.json` for the current selection, status, reasons and SHA-256 hashes.
+Exit 1 means incomplete, 2 means invalid invocation or I/O error. Old unlisted files are outside the report. Keep the folder private.
+
+**Only use trusted job files.** The five values are Python argument lists executed locally from the current directory.
+This template names adapters you supply for your capture format and model. The package does not ship a markerless fitter.
+
+```json
+{
+  "ingest": ["local/decode.py"],
+  "fit": ["local/fit.py"],
+  "gates": ["local/evaluate.py"],
+  "dynamics": ["local/solve.py"],
+  "checks": ["local/qualify.py"]
+}
+```
+
+The command appends input and output paths for ingest, fit and dynamics. Each produces one NPZ for the next stage.
+Gates and checks receive only the fit and dynamics paths respectively and print JSON to stdout. Send diagnostics to stderr.
+Gates must return `{"verdict":"pass"}` after checking position, grip, delivery and held-out landmarks. Anything else withholds all views.
+Checks must return `{"inertia":"pass","force_balance":"pass"}` for kinetic views. Use qualified model inertia and independent balance evidence.
+Never use estimated foot forces as validation. The package trusts adapter verdicts and retains their JSON.
+Use a kinetic match for loads. A kinematic replay cannot supply efforts.
+
+Both NPZs need increasing seconds `t`. In `package_catalog.json`, `showcase` maps panel titles to finite time-major arrays
+(one column per component, XY pairs for COP and COM, XYZ for screw axes). Empty mappings use `scripts.kinetics_showcase.videos.VIDEOS`.
+Use the fit for kinematic rows below, dynamics for the rest. Supply precomputed series in the indicated units.
+Record the sway origin, target direction, handedness, reference cohort, phase alignment and settings in adapter evidence.
+Change job arguments when model weights, imported modules or other external dependencies change.
+Resume checks capture, job, direct script, catalog and artifact hashes. Use one writer per folder.
+
+### Coverage Matrix
+
+| Feature                                           | Implemented          | In Catalog | Validated                            |
+| ------------------------------------------------- | -------------------- | ---------- | ------------------------------------ |
+| Grip impulse                                      | Integral and chart   | Yes        | Synthetic momentum closure           |
+| Hand-path force, ZTCF and ZVCF                    | Projection and chart | Yes        | Synthetic additivity                 |
+| Intersegment forces                               | Magnitudes and chart | Yes        | Synthetic action and reaction        |
+| Joint power and energy flow                       | Supplied series      | Yes        | Synthetic rendering                  |
+| GRF impulse, COP and COM                          | Component traces     | Yes        | Synthetic rendering                  |
+| Drift/control ratio and swing plane force         | Supplied series      | Yes        | Synthetic rendering                  |
+| Instantaneous centre, closure rate and screw axes | Kinematic traces     | Yes        | Synthetic rendering                  |
+| Sway and X-factor stretch                         | Kinematic traces     | Yes        | Sportsbox convention unverified      |
+| Segment inertia                                   | Moment traces        | Yes        | No 3D view or physical qualification |
+| Tour average                                      | Kinematic comparison | Yes        | No reference cohort supplied         |
+| Side-by-side golfer and plots                     | Pending              | No         | No                                   |
+
+Synthetic rendering exercises chart videos and stills only. It does not establish capture fit or dynamics accuracy.
+
 ## Choosing and Customising
 
 The default package renders both views at 0.25x: the `case_ztcf`,

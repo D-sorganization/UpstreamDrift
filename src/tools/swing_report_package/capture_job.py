@@ -1,0 +1,246 @@
+"""Resumable showcase jobs. Only run trusted local adapter configurations."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from html import escape
+import json
+from pathlib import Path
+import subprocess
+import sys
+from typing import Any
+
+from .catalog import CATALOG_PATH
+from .runner import content_hash
+
+Row = dict[str, Any]
+STAGES = ("ingest", "fit", "gates", "dynamics", "checks")
+WIDTH = {"axis_direction": 3, "axis_point_m": 3, "cop_xy_m": 2, "com_xy_m": 2}
+KINEMATIC = {
+    "sway",
+    "x-factor",
+    "closure-rate",
+    "screw-axes",
+    "instantaneous-centre",
+    "tour-average",
+}
+
+
+def _save(path: Path, data: Row) -> None:
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _valid(root: Path, row: Row) -> bool:
+    files = row.get("hashes", {})
+    return bool(files) and all(
+        (root / name).is_file() and content_hash(root / name) == digest
+        for name, digest in files.items()
+    )
+
+
+def _stage(name: str, command: list[str], source: Path, target: Path) -> Row:
+    gate = name in ("gates", "checks")
+    target.unlink(missing_ok=True)
+    args = [sys.executable, *command, str(source)]
+    if not gate:
+        args.append(str(target))
+    with target.with_suffix(".log").open("wb") as log:
+        result = subprocess.run(
+            args, stdout=subprocess.PIPE if gate else log, stderr=log, check=True
+        )
+    if gate:
+        evidence = json.loads(result.stdout)
+        if not isinstance(evidence, dict):
+            raise ValueError("expected a JSON verdict")
+        _save(target, evidence)
+        for key in ("verdict",) if name == "gates" else ("inertia", "force_balance"):
+            if evidence.get(key) != "pass":
+                raise ValueError(f"{key}: {evidence.get(key, 'missing')}")
+    if not target.is_file() or not target.stat().st_size:
+        raise ValueError(f"missing or empty {target.name}")
+    return {"status": "ok", "hashes": {target.name: content_hash(target)}}
+
+
+def _panels(slug: str, spec: Row, source: Path) -> tuple:
+    import numpy as np
+
+    from scripts.kinetics_showcase.inputs import load_arrays
+    from scripts.kinetics_showcase.videos import VIDEOS, Panel
+
+    if slug in VIDEOS:
+        video = VIDEOS[slug]
+        data = load_arrays(source, video.fields)
+        for check in video.checks(data):
+            if not check.passes:
+                raise ValueError(check.describe())
+        return video.title, data["t"], video.panels(data)
+    t = load_arrays(source, ["t"])["t"]
+    panels = []
+    with np.load(source, allow_pickle=False) as arrays:
+        for label, fields in spec.items():
+            series = {}
+            for field in fields:
+                if field not in arrays:
+                    raise ValueError(f"missing {field}")
+                a = arrays[field]
+                if (
+                    a.ndim not in (1, 2)
+                    or len(a) != len(t)
+                    or (field in WIDTH and a.shape != (len(t), WIDTH[field]))
+                    or not a.size
+                    or a.dtype.kind not in "fiu"
+                    or not np.isfinite(a).all()
+                ):
+                    raise ValueError(f"invalid {field}")
+                for i, values in enumerate(a.reshape(len(t), -1).T):
+                    series[f"{field} [{i}]"] = values
+            panels.append(Panel(label, "", series))
+    return slug.replace("-", " ").title(), t, panels
+
+
+def _draw(root: Path, slug: str, spec: Row, source: Path) -> Row:
+    from PIL import Image
+
+    from scripts.kinetics_showcase.render import frames, render
+
+    try:
+        title, t, panels = _panels(slug, spec, source)
+    except ValueError as exc:
+        return {"status": "unavailable", "reason": str(exc)}
+    chart, movie = root / f"{slug}.png", root / f"{slug}.mp4"
+    Image.fromarray(next(frames(title, t, panels, t[-1:]))).save(chart)
+    movie.unlink(missing_ok=True)
+    if not render(title, t, panels, movie, 1.0) or not movie.stat().st_size:
+        raise ValueError("no frames written")
+    return {
+        "status": "rendered",
+        "chart": chart.name,
+        "video": movie.name,
+        "hashes": {p.name: content_hash(p) for p in (chart, movie)},
+    }
+
+
+def _report(root: Path, items: Row) -> Row:
+    report = root / "report.html"
+    lines = [
+        '<!doctype html><meta charset="utf-8"><title>Swing Report</title>',
+        "<h1>Swing Report</h1><p>Model estimates. Ground forces are not validation.</p>",
+    ]
+    for slug, row in items.items():
+        lines.append(f"<h2>{escape(slug.replace('-', ' ').title())}</h2>")
+        if row["status"] == "rendered":
+            lines.append(
+                f'<a href="{slug}.mp4"><img width="640" alt="Play Video" src="{slug}.png"></a>'
+            )
+        else:
+            lines.append(escape(row["status"] + ": " + row["reason"]))
+    report.write_text("\n".join(lines), encoding="utf-8")
+    return {"status": "ok", "hashes": {report.name: content_hash(report)}}
+
+
+def run_capture(
+    capture: Path, job: Path, root: Path, catalog: Mapping[str, Any], include: list[str]
+) -> int:
+    """Run a capture package. Return nonzero on any incomplete selection."""
+    config = json.loads(job.read_text(encoding="utf-8"))
+    if (
+        not isinstance(config, dict)
+        or set(config) != set(STAGES)
+        or any(
+            not isinstance(cmd, list)
+            or not cmd
+            or not all(isinstance(x, str) for x in cmd)
+            for cmd in config.values()
+        )
+    ):
+        raise ValueError(f"expected Python argument lists for {STAGES}")
+    if unknown := set(include).difference(catalog):
+        raise ValueError(f"unknown showcase items: {sorted(unknown)}")
+    identity = {
+        "input": content_hash(capture),
+        "settings": content_hash(job),
+        "catalog": content_hash(CATALOG_PATH),
+        "scripts": {
+            cmd[0]: content_hash(Path(cmd[0]))
+            for cmd in config.values()
+            if Path(cmd[0]).is_file()
+        },
+    }
+    if root.resolve() in (capture.resolve().parent, job.resolve().parent):
+        raise ValueError("inputs must be outside the output folder")
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "manifest.json"
+    prior = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    if any(root.iterdir()) and "capture_job" not in prior:
+        raise ValueError("use a dedicated capture output folder")
+    reuse = prior.get("capture_job") == identity
+    steps: Row = {}
+    items: Row = {}
+    state = {"capture_job": identity, "steps": steps, "items": items}
+    _save(path, state)
+    (root / "report.html").unlink(missing_ok=True)
+    source = capture.resolve()
+    fit_reuse = False
+    reason = ""
+    for name in STAGES:
+        target = root / (name + (".json" if name in ("gates", "checks") else ".npz"))
+        old = prior.get("steps", {}).get(name, {})
+        if reason:
+            steps[name] = {"status": "unavailable", "reason": reason}
+            continue
+        reuse = reuse and old.get("status") == "ok" and _valid(root, old)
+        try:
+            steps[name] = old if reuse else _stage(name, config[name], source, target)
+            if target.suffix == ".npz":
+                source = target.resolve()
+            if name == "gates":
+                fit_reuse = reuse
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            detail = (
+                f"exit {exc.returncode}, see {name}.log"
+                if isinstance(exc, subprocess.CalledProcessError)
+                else str(exc)
+            )
+            reason = f"{name}: {detail}"
+            steps[name] = {"status": "failed", "reason": reason}
+        _save(path, state)
+
+    for slug in dict.fromkeys(include or catalog):
+        old = prior.get("items", {}).get(slug, {})
+        kinetic = slug not in KINEMATIC
+        if reason and (kinetic or steps["gates"]["status"] != "ok"):
+            items[slug] = {"status": "unavailable", "reason": reason}
+        elif (
+            (reuse if kinetic else fit_reuse)
+            and old.get("status") == "rendered"
+            and _valid(root, old)
+        ):
+            items[slug] = old
+        else:
+            try:
+                items[slug] = _draw(
+                    root, slug, catalog[slug], source if kinetic else root / "fit.npz"
+                )
+            except (
+                ImportError,
+                OSError,
+                RuntimeError,
+                ValueError,
+                subprocess.SubprocessError,
+            ) as exc:
+                items[slug] = {
+                    "status": "failed",
+                    "reason": f"{type(exc).__name__}: {exc}",
+                }
+        _save(path, state)
+    try:
+        steps["report"] = _report(root, items)
+    except OSError as exc:
+        reason = str(exc)
+        steps["report"] = {"status": "failed", "reason": reason}
+    _save(path, state)
+    return int(
+        bool(reason) or any(row["status"] != "rendered" for row in items.values())
+    )
