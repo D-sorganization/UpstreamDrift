@@ -5,7 +5,7 @@ import test from 'node:test';
 import { parseRW3 } from '../../../src/motion_capture/rw3_viewer/core.mjs';
 import { eventPins, ghostFrame } from '../../../src/motion_capture/swinglab_viewer/pins.mjs';
 import {
-  COMPARE_METRICS, landmarkDeltas, renderViews, splitViewports, syntheticReferenceRW3,
+  COMPARE_METRICS, landmarkDeltas, renderViews, showDeltas, splitViewports, syntheticReferenceRW3,
 } from '../../../src/motion_capture/swinglab_viewer/compare.mjs';
 import { buildTrack } from '../../../src/motion_capture/swinglab_viewer/traces.mjs';
 
@@ -66,13 +66,18 @@ test('the synthetic reference differs in duration and rate from the demo and say
   assert.match(syntheticReferenceRW3(), /Synthetic/);
 });
 
+function recordingRenderer() {
+  const calls = [], record = (name) => (...args) => calls.push([name, ...args]);
+  const renderer = { setScissorTest: record('test'), setViewport: record('viewport'), setScissor: record('scissor') };
+  return { calls, renderer };
+}
+
 test('views split by aspect and one renderer is restored after drawing both', () => {
   const wide = splitViewports(1000, 500), tall = splitViewports(400, 700);
   assert.deepEqual(wide.map((v) => [v.x, v.y, v.w, v.h]), [[0, 0, 500, 500], [500, 0, 500, 500]]);
   assert.deepEqual(tall.map((v) => [v.x, v.y, v.w, v.h]), [[0, 0, 400, 350], [0, 350, 400, 350]]);
   assert.throws(() => splitViewports(0, 10), RangeError);
-  const calls = [], record = (name) => (...args) => calls.push([name, ...args]);
-  const renderer = { setScissorTest: record('test'), setViewport: record('viewport'), setScissor: record('scissor') };
+  const { calls, renderer } = recordingRenderer();
   const a = { visible: true }, b = { visible: false };
   const seen = [];
   renderViews(renderer, 700, [{ ...tall[0], hide: [a, b] }, { ...tall[1], hide: [] }], () => seen.push([a.visible, b.visible]));
@@ -80,4 +85,54 @@ test('views split by aspect and one renderer is restored after drawing both', ()
   assert.deepEqual([a.visible, b.visible], [true, false]);
   assert.deepEqual(calls.filter(([n]) => n === 'viewport')[0], ['viewport', 0, 350, 400, 350]);
   assert.deepEqual(calls.slice(-3), [['test', false], ['viewport', 0, 0, 400, 700], ['scissor', 0, 0, 400, 700]]);
+});
+
+test('the displayed sign follows A minus reference even at the half-tenth boundary', (t) => {
+  const element = () => ({
+    children: [],
+    append(...items) { this.children.push(...items); },
+    get firstChild() { return this.children[0]; },
+  });
+  const previous = globalThis.document;
+  t.after(() => {
+    if (previous) globalThis.document = previous;
+    else delete globalThis.document;
+  });
+  globalThis.document = { createElement: element };
+  const a = side(10, 120, 0, 0), b = side(10, 120, 0, 0);
+  const values = [-0.05, -0.049, 0.05, null, 0];
+  const rows = landmarkDeltas(a, b, [{
+    label: 'Speed', unit: 'm/s', read: (s) => (i) => s === a ? values[i] : 0,
+  }]);
+  const table = { replaceChildren(...items) { this.items = items; } };
+  showDeltas(table, rows);
+  const deltas = table.items.slice(1, 6).map((group) => group.children[1].children[3].textContent);
+  assert.deepEqual(deltas, ['−0.1', '+0.0', '+0.1', '—', '+0.0']);
+});
+
+test('pin inputs must be ordered integer indices for their own recording', () => {
+  const a = side(20, 100, 7, 2), b = side(12, 120, 2, 3);
+  for (const value of [true, '3', NaN, Infinity, -1, 3.5, b.pins[2], b.pins[4], 12]) {
+    const pins = [...b.pins];
+    pins[3] = value;
+    assert.throws(() => landmarkDeltas(a, { ...b, pins }), RangeError);
+  }
+  assert.throws(() => landmarkDeltas(a, { ...b, pins: a.pins }), RangeError);
+});
+
+test('an unrepresentable delta is unavailable even for two finite readings', () => {
+  const a = side(10, 120, 1, 1), b = side(10, 120, 2, 2);
+  const rows = landmarkDeltas(a, b, [{ read: (s) => () => s === a ? 1e308 : -1e308 }]);
+  assert.deepEqual(rows[0].cells[0], { a: 1e308, b: -1e308, delta: null });
+});
+
+test('a failed reference draw restores visibility, viewport and scissor', () => {
+  const { calls, renderer } = recordingRenderer();
+  const main = { visible: true }, hidden = { visible: false };
+  const views = splitViewports(1000, 500).map((rect, i) => ({ ...rect, hide: i ? [main, hidden] : [] }));
+  assert.throws(() => renderViews(renderer, 500, views, (view) => {
+    if (view === views[1]) throw new Error('render failed');
+  }), /render failed/);
+  assert.deepEqual([main.visible, hidden.visible], [true, false]);
+  assert.deepEqual(calls.slice(-3), [['test', false], ['viewport', 0, 0, 1000, 500], ['scissor', 0, 0, 1000, 500]]);
 });

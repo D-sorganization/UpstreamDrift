@@ -49,8 +49,15 @@ export const COMPARE_METRICS = Object.freeze([
 ]);
 
 function checkSide(side) {
-  if (!side?.parsed || !Array.isArray(side.tracks) || !Array.isArray(side.pins)) throw new TypeError('A side needs parsed, tracks and pins.');
+  if (!Array.isArray(side?.parsed?.rows) || !Array.isArray(side.tracks) || !Array.isArray(side.pins)) throw new TypeError('A side needs parsed rows, tracks and pins.');
   if (side.pins.length !== LANDMARK_NAMES.length) throw new RangeError('A side needs ten landmark frames.');
+  let previous = -1;
+  for (const frame of side.pins) {
+    if (!Number.isSafeInteger(frame) || frame <= previous || frame >= side.parsed.rows.length) {
+      throw new RangeError('Landmark frames must increase within the recording.');
+    }
+    previous = frame;
+  }
 }
 
 /** Rows of `{ key, label, unit, cells }`; each cell is `{ a, b, delta }` with delta = A − B, null when unobserved. */
@@ -61,7 +68,7 @@ export function landmarkDeltas(a, b, metrics = COMPARE_METRICS) {
     const readA = read(a), readB = read(b);
     const cells = a.pins.map((frame, i) => {
       const left = finite(readA(frame)), right = finite(readB(b.pins[i]));
-      return { a: left, b: right, delta: left === null || right === null ? null : left - right };
+      return { a: left, b: right, delta: left === null || right === null ? null : finite(left - right) };
     });
     return { key, label, unit, cells };
   });
@@ -74,7 +81,12 @@ export function showDeltas(table, rows) {
     tr.append(...texts.map((text) => Object.assign(document.createElement(tag), { textContent: text })));
     return tr;
   };
-  const text = (value, signed) => (value === null ? '—' : (signed ? (value < -0.05 ? '−' : '+') : '') + (signed ? Math.abs(value) : value).toFixed(1));
+  const text = (value, signed) => {
+    if (value === null) return '—';
+    if (!signed) return value.toFixed(1);
+    const magnitude = Math.abs(value).toFixed(1);
+    return (value < 0 && magnitude !== '0.0' ? '−' : '+') + magnitude;
+  };
   table.replaceChildren(line('th', ['Metric', 'A', 'Ref', 'A − Ref']), ...LANDMARK_NAMES.map((name, i) => {
     const group = document.createElement('tbody');
     const heading = line('th', [`P${i + 1} · ${name}`]);
@@ -104,14 +116,20 @@ export function splitViewports(width, height) {
 export function renderViews(renderer, height, views, draw) {
   const width = Math.max(...views.map(({ x, w }) => x + w));
   renderer.setScissorTest(true);
-  for (const view of views) {
-    const hidden = view.hide.filter((object) => object.visible);
-    for (const object of hidden) object.visible = false;
-    for (const set of [renderer.setViewport, renderer.setScissor]) set.call(renderer, view.x, height - view.y - view.h, view.w, view.h);
-    draw(view);
-    for (const object of hidden) object.visible = true;
+  try {
+    for (const view of views) {
+      const hidden = view.hide.filter((object) => object.visible);
+      try {
+        for (const object of hidden) object.visible = false;
+        for (const set of [renderer.setViewport, renderer.setScissor]) set.call(renderer, view.x, height - view.y - view.h, view.w, view.h);
+        draw(view);
+      } finally {
+        for (const object of hidden) object.visible = true;
+      }
+    }
+  } finally {
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, width, height);
+    renderer.setScissor(0, 0, width, height);
   }
-  renderer.setScissorTest(false);
-  renderer.setViewport(0, 0, width, height);
-  renderer.setScissor(0, 0, width, height);
 }
