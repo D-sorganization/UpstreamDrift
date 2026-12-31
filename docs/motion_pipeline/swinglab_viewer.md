@@ -1,7 +1,7 @@
 # SwingLab Viewer
 
 An offline WebGL page for recorded swings: one HTML file, no server, no network.
-Build it from the repository root, then open or share only the resulting file:
+With Python and NumPy installed, build it from the repository root, then open or share only the resulting file:
 
 ```bash
 node src/motion_capture/swinglab_viewer/build.mjs SwingLab_Viewer.html
@@ -14,7 +14,7 @@ and CSV export. Both read files with the same parser.
 
 - Open or drop an `.rw3` file with X, Y, Z channels and known units. A failed import
   keeps the previous swing on screen.
-- Drag to orbit and scroll to zoom. The vertical axis is assumed to be +Z.
+- Drag to orbit and scroll to zoom. Head and foot markers set Up automatically, with Y_SCREEN then +Z as fallbacks. Check Up and Target before confirming.
 - Camera presets are placed from the shoulder line over the first tenth of the
   recording. **DTL** looks from the trail side, taken from the club's direction at its
   fastest. **Impact** looks at the lowest club sample. Without both upper-arm sensors
@@ -31,6 +31,19 @@ and CSV export. Both read files with the same parser.
 | H             | Hide or show the full controls |
 
 - Hover a trace or the status rail to see the frame, time, position or gap.
+
+## Studio Figure
+
+Select **L/R tint** to distinguish the left limbs (steel blue) from the right
+limbs (clay). The neutral view uses a gray torso and charcoal limbs. The key
+light and its shadow region cover the full measured swing, including the club.
+
+The figure connects recorded centers. Limb widths, shoe shapes and the cap
+direction are visual guides. They do not measure anatomy or gaze. Head height
+is the largest simultaneous vertical head-to-foot separation divided by 7.5,
+clamped to 18–27 cm. Without a positive separation the viewer uses 22 cm.
+Missing endpoints hide the connecting limb. The rail remains the reference
+for measurement quality.
 
 ## Course Backdrops
 
@@ -96,6 +109,28 @@ lines and amber joints, and hover text calls them interpolated.
   tolerance, the frame has no pose (`NOT_RIGID`). The 10 mm values are engineering
   defaults, checked on synthetic data only and not calibrated against a recorded club.
 
+## Comparing Swings at the Same Event
+
+Open **Event pins & ghost comparison** on a recording of at least ten frames.
+Choose an event such as P4 (Top) or P7 (Impact) and drag its slider to the
+observed frame. **Guide** marks an evenly spaced starting point, with no event
+detection implied. **Edited** pins stay fixed while unedited guides redistribute
+between them. The slider reserves one frame per intervening event to keep P1
+through P10 in order. **Reset pins** restores both sets of guides.
+
+Choose **Open ghost RW3** for a pink overlay, drawn over the solid figure. Use recordings with the same
+spatial origin and axes. Set the same event on each slider, then scrub or play.
+Between consecutive pins the viewer maps the fraction of the main interval to
+the corresponding ghost interval and displays the nearest recorded frame.
+Outside the main P1–P10 interval the ghost is hidden. A ghost joint with a short, interpolated gap is amber,
+as on the main skeleton; longer dropouts stay hidden.
+
+Frame numbers start at zero. Each time uses that recording’s sample rate
+and shows **no clock** if unknown. Alignment changes only the displayed frame.
+Opening another main recording clears the edits and overlay.
+Changing or confirming the **Up** and **Target** axes keeps them, and turns the
+ghost together with the main recording.
+
 ## Calibrating Club Delivery
 
 Open **Club delivery** and pause on a frame where the clubface is square to
@@ -104,6 +139,9 @@ and a known face loft at that frame. Select the horizontal target axis and
 lead side, enter the reference loft in degrees, then choose **Use current frame**.
 The synthetic demo can illustrate the controls, but has no physical calibration.
 **Edit** clears the reference, as does loading another recording.
+
+The viewer refuses calibration unless the **Up** selector reads +Z, because the
+delivery math reads source coordinates.
 
 The readings follow the scrubber. They describe that frame, without identifying
 impact. Right of target is positive, as in Shot Pattern Analysis. All positions
@@ -137,9 +175,9 @@ Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
 check known yaw, pitch, both wrist rates and missing data. These synthetic
 checks do not verify the mounting or reference pose in a physical capture.
 
-On a window up to 720 pixels wide, one panel opens at a time: this one or the
-biomechanics panel. It hides the camera, trace and playback
-options, and the swing is drawn in the space below it.
+The side panels open one at a time: this one, the event pins or the biomechanics
+panel. On a window up to 720 pixels wide, an open panel hides the camera, trace and
+playback options, and the swing is drawn in the space below it.
 
 ## Driver Forward Kinematics
 

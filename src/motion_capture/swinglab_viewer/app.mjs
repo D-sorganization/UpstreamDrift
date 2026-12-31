@@ -7,6 +7,8 @@ import { CAMERA_PRESETS, addressView, cameraPreset } from './camera_presets.mjs'
 import { TRACE_PRESETS, createSelection, groupItems, jointLabel, presetItems } from './trace_drawer.mjs';
 import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
+import { eventPins, ghostFrame } from './pins.mjs';
+import { createStudio } from './studio.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -14,16 +16,17 @@ const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints
 const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true });
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
 const orbit = { yaw: 0.5, pitch: 0.15, distance: 4, target: new THREE.Vector3() };
-const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020);
+const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020), GHOST = new THREE.Color(0xff93ca);
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
+let ghost = null, ghostGeneration = 0;
 let swing = null, timer = 0, generation = 0;
 const selection = createSelection();
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 camera.up.set(0, 0, 1);
 scene.background = new THREE.Color(0x0f1a21);
 const backdropStorage = () => { try { return window.localStorage; } catch { return null; } };
 let backdropMode = loadBackdropMode(backdropStorage()), backdropGroup = null, backdropParts = {}, floorGrid = null;
-const sun = new THREE.DirectionalLight(0xffffff, 0.35), hemisphere = new THREE.HemisphereLight(0xcfe5ff, 0x3a4a3a, 0.55);
-sun.position.set(3, -2, 5);
 
 /** Procedural equirect sky (gradient + tree-line silhouette) and mowed fairway stripes; synthetic only. */
 function backdropTexture(kind, stripes) {
@@ -54,6 +57,7 @@ function buildBackdrop(spec) {
   const fairway = new THREE.Mesh(new THREE.PlaneGeometry(spec.fairway.lengthM, spec.fairway.widthM), new THREE.MeshLambertMaterial({ map: backdropTexture('fairway', spec.fairway.mowStripes) }));
   // A swung club may pass below the floor, so the ground is painted first and never hides measured data.
   fairway.material.depthWrite = false; fairway.renderOrder = -1;
+  fairway.receiveShadow = true;
   fairway.name = 'fairway'; parts.fairway = fairway; group.add(fairway);
   const greenGroup = new THREE.Group(); greenGroup.name = 'green';
   const green = new THREE.Mesh(new THREE.CircleGeometry(4, 24), new THREE.MeshLambertMaterial({ color: 0x8fd07a }));
@@ -75,12 +79,12 @@ function applyBackdrop(mode) {
   $('backdrop').value = spec.mode;
   scene.background = new THREE.Color(spec.sky);
   scene.fog = spec.fog ? new THREE.Fog(spec.fog.color, spec.fog.nearM, spec.fog.farM) : null;
-  sun.intensity = spec.lighting.sunIntensity; hemisphere.intensity = spec.lighting.hemisphereIntensity;
   if (floorGrid) floorGrid.visible = spec.grid.visible;
   if (backdropParts.skyDome) backdropParts.skyDome.visible = spec.skyDome.visible;
   if (backdropParts.fairway) backdropParts.fairway.visible = spec.fairway.visible;
   if (backdropParts.green) backdropParts.green.visible = spec.green.visible;
   if (swing) {
+    swing.studio.setBackdrop(spec);
     // Only measured joints follow the backdrop. A material tint would also darken the amber of estimated ones.
     MEASURED.setHex(spec.mode === 'studio-dark' ? 0xe6eef0 : 0x24333c);
     swing.skeleton.show(swing.frame);
@@ -102,15 +106,16 @@ function render() {
 
 const isPlaced = (track, frame) => track.status[frame] <= FRAME_STATUS.INTERPOLATED;
 
-/** Joints and bones; a joint without a position is hidden, with every bone that needs it. */
-function createSkeleton(tracks) {
+/** Joints and bones; a joint without a position is hidden, with every bone that needs it. A ghost is pink and drawn over the solid figure. */
+function createSkeleton(tracks, overlay = false) {
+  const tint = overlay ? { transparent: true, opacity: 0.72, depthTest: false, depthWrite: false } : {};
   const byItem = new Map(tracks.map((track) => [track.item, track]));
   const bones = SKELETON_PAIRS.map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
-  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial(), tracks.length);
+  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial(tint), tracks.length);
   // Allocated before the first render: r128 compiles instance colors in only when they exist.
   joints.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * tracks.length), 3);
   const position = new THREE.BufferAttribute(new Float32Array(6 * bones.length), 3);
-  const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: 0x8fa6b0 }));
+  const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: overlay ? 0xff93ca : 0x8fa6b0, ...tint }));
   joints.frustumCulled = lines.frustumCulled = false;
   return {
     objects: [joints, lines],
@@ -118,7 +123,7 @@ function createSkeleton(tracks) {
       let vertex = 0, drawn = 0;
       for (const track of tracks) {
         if (!isPlaced(track, frame)) continue;
-        joints.setColorAt(drawn, track.valid[frame] ? MEASURED : ESTIMATED);
+        joints.setColorAt(drawn, !track.valid[frame] ? ESTIMATED : overlay ? GHOST : MEASURED);
         joints.setMatrixAt(drawn++, matrix.setPosition(point.fromArray(track.positions, 3 * frame)));
       }
       for (const bone of bones) {
@@ -180,17 +185,18 @@ function clearDelivery() {
   showDelivery();
 }
 $('delivery').ontoggle = showDelivery;
-$('editReference').onclick = () => { clearDelivery(); $('target').focus(); };
-for (const key of ['target', 'loftInput', 'lead']) $(key).oninput = clearDelivery;
+$('editReference').onclick = () => { clearDelivery(); $('deliveryTarget').focus(); };
+for (const key of ['deliveryTarget', 'loftInput', 'lead']) $(key).oninput = clearDelivery;
 $('calibrate').onclick = () => {
   stop();
   try {
+    if (swing.up !== '+Z') throw new RangeError('Club delivery needs a +Z-up capture.');
     swing.calibration = calibrateDelivery(swing.capture, swing.frame, {
-      target: $('target').value, loft: $('loftInput').valueAsNumber, lead: $('lead').value,
+      target: $('deliveryTarget').value, loft: $('loftInput').valueAsNumber, lead: $('lead').value,
     });
     $('settings').hidden = true;
     $('editReference').hidden = false;
-    $('reference').textContent = 'Frame ' + swing.frame + ' · ' + $('target').value + ' · ' + $('loftInput').value + '° · ' + $('lead').value + ' lead';
+    $('reference').textContent = 'Frame ' + swing.frame + ' · ' + $('deliveryTarget').value + ' · ' + $('loftInput').value + '° · ' + $('lead').value + ' lead';
   } catch (error) {
     swing.calibration = null;
     $('reference').textContent = error.message;
@@ -207,6 +213,8 @@ function show(frame) {
   for (const update of metricCells) update(values);
   showDelivery();
   swing.skeleton.show(frame);
+  swing.studio.show(frame);
+  displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
   render();
 }
@@ -236,10 +244,10 @@ function resize() {
   render();
 }
 
-/** On a narrow window an open panel takes its own space, so the swing stays in view below it. */
+/** On a narrow window an open side panel takes its own space, so the swing stays in view below it. */
 function fitStage() {
-  const apart = window.innerWidth <= 720 && ($('delivery').open || $('metrics').open) && !document.body.classList.contains('compact');
-  const top = $('metrics').getBoundingClientRect().bottom, end = window.innerHeight - $('bar').getBoundingClientRect().top;
+  const apart = window.innerWidth <= 720 && $('views').querySelector('details[open]') && !document.body.classList.contains('compact');
+  const top = Math.max(...[...$('views').children].map((panel) => panel.getBoundingClientRect().bottom)), end = window.innerHeight - $('bar').getBoundingClientRect().top;
   $('stage').style.inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
 }
 
@@ -259,23 +267,129 @@ function placeFloor(tracks) {
   scene.add(floorGrid);
 }
 
-/** Replace the scene only after the whole capture has been read. */
-function load(parsed, source) {
+/* frame-start */
+const frameTable = /* frame-table */;
+const axes = ['+X','-X','+Y','-Y','+Z','-Z'];
+const nonCranialRe = /driver|iron|wood|wedge|putter|club|shaft|hosel|grip|ball|femoral|humeral|humerus|metatarsal|radial|fibula/i;
+const cleanMarkerToken = (item) => String(item).split(':').pop().trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+function resolveFrame(tracks, meta, override) {
+  const median = (vals) => {
+    vals.sort((a, b) => a - b);
+    const mid = vals.length >> 1;
+    return vals.length % 2 ? vals[mid] : 0.5 * (vals[mid - 1] + vals[mid]);
+  };
+  const xyz = [0,1,2];
+  const trackCenter = ({frames, valid, positions}) => {
+    for (const limit of [Math.max(1, Math.min(30, Math.floor(frames / 10))), frames]) {
+      const pts = [];
+      for (let i=0; i<limit; i++) if (valid[i]) {
+        const pt = positions.subarray ? positions.subarray(3*i,3*i+3) : positions.slice(3*i,3*i+3);
+        if (pt.every(Number.isFinite)) pts.push(pt);
+      }
+      if (pts.length) return xyz.map(j => median(pts.map(p=>p[j])));
+    }
+  };
+  const mean = pts => xyz.map(j => pts.reduce((sum,p)=>sum+p[j],0)/pts.length);
+  const center = match => mean(tracks.filter(t=>match(cleanMarkerToken(t.item))).map(trackCenter).filter(Boolean));
+  const delta = (a,b) => {
+    const l = center(a), r = center(b);
+    return xyz.map(i => l[i]-r[i]);
+  };
+  function direction(vec,exclude) {
+    const i = xyz.filter(j=>'XYZ'[j]!==exclude).sort((a,b)=>Math.abs(vec[b])-Math.abs(vec[a]))[0];
+    return Math.abs(vec[i])>1e-6 ? (vec[i]>0?'+':'-')+'XYZ'[i] : '';
+  }
+  const isHead = (tok) => (/^(head(top|front|side|l|r)?|[lr][fb]hd|skull|vertex)$/.test(tok) || tok.includes('head')) && !nonCranialRe.test(tok);
+  const isLeftAnkle = (tok) => /^(lank|lhee|ltoe|lfoot|lmt1|lmt5)/.test(tok) || (tok.includes('left') && /(ankle|heel|foot|toe)/.test(tok));
+  const isRightAnkle = (tok) => /^(rank|rhee|rtoe|rfoot|rmt1|rmt5)/.test(tok) || (tok.includes('right') && /(ankle|heel|foot|toe)/.test(tok));
+  const params = Object.fromEntries(Object.entries(meta).map(([k,v])=>[k.toUpperCase(),v]));
+  const hand = params.GOLFER_HANDEDNESS ?? 'right';
+  if (!['left','right'].includes(hand)) throw new RangeError('Invalid golfer_handedness');
+  const segments = [delta(t=>/^(lsho|leftsho|lacr|luprarm)/.test(t), t=>/^(rsho|rightsho|racr|ruprarm)/.test(t)),
+    delta(isLeftAnkle,isRightAnkle)].filter(v=>v.every(Number.isFinite));
+  const screen = key => {
+    const raw = params[key];
+    if (raw == null) return '';
+    if (typeof raw !== 'string' || !/^[+-]?[xyz]$/i.test(raw.trim())) throw new RangeError(key);
+    return raw.trim().toUpperCase().replace(/^[XYZ]$/, '+$&');
+  };
+  if (override != null && (!axes.includes(override.up) || !axes.includes(override.target) ||
+      override.up[1]===override.target[1])) throw new RangeError('Invalid Up/Target pair');
+  const declared = screen('Y_SCREEN'), horizontal = screen('X_SCREEN');
+  const inferred = direction(delta(isHead,t=>isLeftAnkle(t)||isRightAnkle(t)));
+  const up = override?.up || inferred || declared || '+Z';
+  const aim = inferred && direction(mean(segments).map(x=>hand==='left'?-x:x),up[1]);
+  const target = override?.target || aim || ((declared||inferred) && horizontal[1]!==up[1] && horizontal)
+    || (up[1]==='X'?'+Z':'+X');
+  const state = frameTable[declared+":"+up+target];
+  return {...state,up,target,warnings:!declared && inferred && !override?.confirmed ? frameTable[up] : state.warnings};
+}
+function applyFrameRotation(tracks, matrix) {
+  return tracks.map(track => {
+    const sourcePositions = track.sourcePositions ?? track.positions;
+    const positions = new Float32Array(sourcePositions.length);
+    for (let i=0; i<positions.length; i+=3) {
+      for (let j=0; j<3; j++) {
+        const [x,y,z] = matrix[j];
+        positions[i+j] = x*sourcePositions[i]+y*sourcePositions[i+1]+z*sourcePositions[i+2];
+      }
+    }
+    return {...track, sourcePositions, positions};
+  });
+}
+/* frame-end */
+
+function captureTracks(parsed) {
   const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => fillTrack(buildTrack(parsed, item), parsed.sampleRate));
   if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
+  return tracks;
+}
+
+/** Replace the scene only after the whole capture has been read. */
+function load(parsed, source, override) {
+  // Gaps are filled in source axes, then rotated: hover text keeps source coordinates for estimates too.
+  const raw = captureTracks(parsed);
+  const state = resolveFrame(raw,parsed.meta,override);
+  // The frame table is Three.js +Y up; this scene is +Z up, so (x, y, z) becomes (x, -z, y).
+  const [x, y, z] = state.matrix, matrix = [x, z.map((v) => -v), y];
+  const tracks = applyFrameRotation(raw, matrix);
+  // New axes for the same recording keep its pins and ghost; another recording clears them.
+  const kept = swing?.capture === parsed ? { pins: swing.pins, ghost } : {};
+  for (const key of ['up','target']) {
+    const choices = axes.filter(a => key==='up' || a[1]!==state.up[1]);
+    $(key).replaceChildren(...choices.map(a => new Option(a,a)));
+    $(key).value=state[key];
+    $(key).onchange=()=>{
+      const up=$('up').value, target=$('target').value;
+      load(parsed,source,{up,target:up[1]===target[1] ? (up[1]==='X'?'+Z':'+X') : target});
+    };
+  }
+  $('confirm').onclick=()=>load(parsed,source,{...state,confirmed:true});
+  $('badge').textContent=override?.confirmed ? state.badge : override ? 'Unconfirmed' : 'Auto-Inferred';
+  $('warnings').textContent=state.warnings.join(' ');
   stop();
+  removeGhost();
   for (const child of [...scene.children]) scene.remove(child);
-  scene.add(backdropGroup, sun, hemisphere);
+  scene.add(backdropGroup);
+  swing?.studio.dispose();
+  floorGrid?.geometry.dispose(); floorGrid?.material.dispose();
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
   swing = { metrics: captureMetrics(parsed), tracks, traces, skeleton: createSkeleton(tracks), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
   swing.capture = parsed;
-  $('target').value = $('loftInput').value = '';
+  swing.up = state.up; swing.matrix = matrix;
+  $('deliveryTarget').value = $('loftInput').value = '';
   $('lead').value = 'L';
   clearDelivery();
+  swing.pins = kept.pins ?? (parsed.rows.length >= 10 ? eventPins(parsed.rows.length) : null);
+  if (kept.ghost) placeGhost(kept.ghost);
+  updatePins();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
-  placeFloor(tracks); resize(); aim('Home');
+  placeFloor(tracks);
+  swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
+  swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
+  resize(); aim('Home');
   listJoints(); pickTraces(presetItems('Club+Hands', tracks));
   applyBackdrop(backdropMode);
   $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
@@ -351,6 +465,89 @@ async function openFile(file) {
   } catch (error) { if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`; }
 }
 
+const pinNames = ['Address', 'Takeaway', 'Lead arm parallel', 'Top', 'Early downswing', 'Shaft parallel', 'Impact', 'Release', 'Follow-through', 'Finish'];
+$('eventIndex').replaceChildren(...pinNames.map((name, i) => new Option(`P${i + 1} · ${name}`, String(i))));
+$('eventIndex').value = '3';
+const selectedPin = () => Number($('eventIndex').value);
+const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixed(4)} s` : `${frame} · no clock`;
+
+function displayGhost(frame) {
+  if (!ghost) return;
+  const mapped = ghostFrame(swing.pins, ghost.pins, frame);
+  for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
+  if (mapped !== null) ghost.skeleton.show(mapped);
+  $('ghostTime').textContent = mapped === null ? 'Ghost outside P1–P10' : `Ghost · ${nativeStamp(mapped, ghost.rate)}`;
+}
+
+function updateSlider(id, capture) {
+  const i = selectedPin(), pins = capture.pins, frame = pins.frames[i];
+  const [min, max] = pins.bounds(i);
+  const slider = $(id + 'Pin');
+  slider.min = min; slider.max = max; slider.value = frame;
+  const kind = pins.edited(i) ? 'Edited' : 'Guide';
+  $(id + 'Label').textContent = `${id === 'ghost' ? 'Ghost' : 'Main'} · ${kind} · ${nativeStamp(frame, capture.rate)}`;
+}
+
+function updatePins() {
+  $('events').hidden = !swing.pins;
+  if (!swing.pins) $('events').open = false;
+  $('ghostRow').hidden = $('clearGhost').hidden = !ghost;
+  $('addGhost').textContent = ghost ? 'Replace ghost' : 'Open ghost RW3';
+  if (swing.pins) updateSlider('primary', swing);
+  if (ghost) updateSlider('ghost', ghost);
+}
+
+function focusEvent() {
+  updatePins();
+  seek(swing.pins.frames[selectedPin()]);
+}
+
+function removeGhost() {
+  ghostGeneration++;
+  if ($('error').textContent.startsWith('Cannot open ghost:')) $('error').textContent = '';
+  if (!ghost) return;
+  for (const object of ghost.skeleton.objects) {
+    scene.remove(object);
+    object.dispose?.();
+    object.geometry.dispose();
+    object.material.dispose();
+  }
+  ghost = null;
+  $('ghostTime').textContent = '';
+}
+
+/** Show a ghost in the main recording's display axes; both files must share their source axes. */
+function placeGhost({ raw, pins, rate }) {
+  const skeleton = createSkeleton(applyFrameRotation(raw, swing.matrix), true);
+  removeGhost();
+  ghost = { raw, skeleton, pins, rate };
+  scene.add(...skeleton.objects);
+}
+
+async function openGhost(file) {
+  if (!file || !swing.pins) return;
+  const request = ++ghostGeneration;
+  try {
+    const text = await file.text();
+    if (request !== ghostGeneration) return;
+    const parsed = parseRW3(text, file.name);
+    const pins = eventPins(parsed.rows.length), raw = captureTracks(parsed);
+    if (measuredBox(raw).isEmpty()) throw new Error('No measured positions.');
+    placeGhost({ raw, pins, rate: parsed.sampleRate });
+    $('error').textContent = '';
+    focusEvent();
+  } catch (error) {
+    if (request === ghostGeneration) $('error').textContent = `Cannot open ghost: ${error.message}`;
+  }
+}
+
+$('eventIndex').onchange = focusEvent;
+$('resetPins').onclick = () => { swing.pins.reset(); ghost?.pins.reset(); focusEvent(); };
+$('primaryPin').oninput = (e) => { swing.pins.set(selectedPin(), Number(e.target.value)); focusEvent(); };
+$('ghostPin').oninput = (e) => { ghost.pins.set(selectedPin(), Number(e.target.value)); focusEvent(); };
+$('addGhost').onclick = () => $('ghostFile').click();
+$('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
+$('clearGhost').onclick = () => { removeGhost(); updatePins(); render(); };
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
   out.x = (point.x + 1) * 0.5 * $('stage').clientWidth; out.y = (1 - point.y) * 0.5 * $('stage').clientHeight;
@@ -394,6 +591,7 @@ $('play').onclick = () => {
   };
   $('play').textContent = 'Pause'; timer = requestAnimationFrame(tick);
 };
+$('sides').onchange = () => { swing.studio.tint($('sides').checked); render(); };
 $('back').onclick = () => seek(swing.frame - 1);
 $('forward').onclick = () => seek(swing.frame + 1);
 $('toggle').onclick = () => setCompact(!document.body.classList.contains('compact'));
@@ -414,11 +612,7 @@ document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0])
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'metrics', 'side', 'bar']) panels.observe($(id));
-// A narrow window has room for one open panel beside the swing.
-for (const [id, other] of [['metrics', 'delivery'], ['delivery', 'metrics']]) {
-  $(id).addEventListener('toggle', () => { if ($(id).open && window.innerWidth <= 720) $(other).open = false; });
-}
+for (const id of ['delivery', 'events', 'metrics', 'side', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
