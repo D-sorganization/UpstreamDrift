@@ -54,10 +54,12 @@ class SegmentParity:
 
     @property
     def mass_error_kg(self) -> float:
+        """Absolute drawn-minus-compiled mass difference in kg."""
         return abs(self.drawn_mass_kg - self.engine_mass_kg)
 
     @property
     def passed(self) -> bool:
+        """True if every solid is drawn and all errors are within tolerance."""
         return bool(
             not self.undrawn_solids
             and self.mass_error_kg <= MASS_TOLERANCE_KG
@@ -76,14 +78,17 @@ class ViewParity:
 
     @property
     def passed(self) -> bool:
+        """True if every segment passes."""
         return all(row.passed for row in self.segments)
 
     @property
     def drawn_mass_kg(self) -> float:
+        """Total mass of the drawn segments in kg."""
         return sum(row.drawn_mass_kg for row in self.segments)
 
     @property
     def engine_mass_kg(self) -> float:
+        """Total mass of the compiled segments in kg."""
         return sum(row.engine_mass_kg for row in self.segments)
 
 
