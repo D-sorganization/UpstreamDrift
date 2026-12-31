@@ -155,13 +155,18 @@ def _finite(a: np.ndarray, what: str) -> np.ndarray:
     return a
 
 
+def _is_name(value: Any) -> bool:
+    """A plain nonblank ``str``; a subclass can compare and print differently."""
+    return type(value) is str and bool(value.strip())
+
+
 def _check_cal(cal: Any) -> tuple[np.ndarray, np.ndarray]:
     if not isinstance(cal, ForcePlateCalibration) or not (
-        isinstance(cal.foot_role, str) and cal.foot_role in _ROLES
+        _is_name(cal.foot_role) and cal.foot_role in _ROLES
     ):
         raise GRFPayloadError("INVALID_CALIBRATION", "bad calibration")
-    if not isinstance(cal.plate_id, str) or not cal.plate_id.strip():
-        raise GRFPayloadError("INVALID_CALIBRATION", "empty plate_id")
+    if not _is_name(cal.plate_id):
+        raise GRFPayloadError("INVALID_CALIBRATION", "bad plate_id")
     rot = _arr(cal.r_plate_to_world, (3, 3), "INVALID_PLATE_ROTATION")
     with np.errstate(over="ignore", invalid="ignore"):
         ortho_err = float(np.max(np.abs(rot.T @ rot - np.eye(3))))
@@ -233,7 +238,7 @@ def _measured(
             raise GRFPayloadError("INVALID_MEASURED_PLATES", "bad plate")
         _walk(pl.metadata)
         _check_cal(pl.calibration)
-        pid, role = pl.calibration.plate_id, str(pl.calibration.foot_role)
+        pid, role = pl.calibration.plate_id, pl.calibration.foot_role
         if pid in assign or role in per_foot:
             raise GRFPayloadError("DUPLICATE_FOOT_OR_PLATE_ASSIGNMENT", "dup")
         ts = _arr(pl.timestamps_s, (None,), "NON_MONOTONIC_TIMESTAMPS")
@@ -271,7 +276,7 @@ def inject_grf_wrench(request: GRFInjectionRequest) -> GRFInjectionResult:
         raise GRFSourceConflictError("UNKNOWN_GRF_SOURCE", "bad src")
     src = GRFSource(rs)
     tags = ((request.frame_id, _FRAME_ID), (request.units, _UNITS))
-    if not all(isinstance(got, str) and got == want for got, want in tags):
+    if not all(type(got) is str and got == want for got, want in tags):
         raise GRFPayloadError("UNSUPPORTED_FRAME_OR_UNITS", "need z_up_rh/SI")
     t_q = float(_arr(request.query_time_s, ()))
     p_ref = _arr(request.p_ref_world_m, (3,))
@@ -331,6 +336,23 @@ def _source_invariants_hold(
     return not feet and (src is not GRFSource.NONE or not np.any(w))
 
 
+def _metadata_types_ok(meta: Any, feet: Any, sha: Any) -> bool:
+    """Require exact types, so no later comparison can yield an array."""
+    if not (isinstance(meta, Mapping) and isinstance(feet, Mapping)):
+        return False
+    assign, ids = meta.get("foot_assignments"), meta.get("plate_ids")
+    if not (isinstance(assign, Mapping) and type(ids) is tuple):
+        return False
+    texts = [meta.get(k) for k in ("grf_source", "frame_id", "units")]
+    texts += [meta.get("provenance_sha256"), sha]
+    names = (*ids, *assign, *assign.values(), *feet)
+    return (
+        all(type(text) is str for text in texts)
+        and all(_is_name(name) for name in names)
+        and type(meta.get("query_time_s")) is float
+    )
+
+
 def verify_grf_provenance(result: GRFInjectionResult) -> bool:
     """Return True only if schema, source invariants and digest all hold.
 
@@ -343,6 +365,9 @@ def verify_grf_provenance(result: GRFInjectionResult) -> bool:
         return False
     try:
         m, src = result.metadata, result.grf_source
+        feet_in, sha = result.per_foot_wrenches_6d, result.provenance_sha256
+        if not _metadata_types_ok(m, feet_in, sha):
+            return False
         assign = m["foot_assignments"]
         roles = sorted(assign.values())
         w = _arr(result.kkt_rhs_wrench_6d, (6,))

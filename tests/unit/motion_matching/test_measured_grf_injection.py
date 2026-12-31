@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from enum import Enum
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -433,3 +434,121 @@ def test_malformed_frame_or_units_raise_payload_error(
         hunt_crossley_wrench_6d=np.zeros(6),
         **{field_name: bad},
     )
+
+
+class _Role(str, Enum):
+    """Equals "lead" but prints as "_Role.LEAD"."""
+
+    LEAD = "lead"
+
+
+class _Tag(str, Enum):
+    PLATE = "plate_lead"
+    FRAME = "z_up_rh"
+    UNITS = "SI"
+
+
+@pytest.mark.parametrize("role", [_Role.LEAD, np.str_("lead")], ids=["enum", "np"])
+def test_non_plain_foot_role_is_rejected_for_a_single_plate(role: Any) -> None:
+    _mchk(GRFPayloadError, "INVALID_CALIBRATION", _plate(role=role))
+
+
+@pytest.mark.parametrize("enum_first", [False, True])
+def test_non_plain_role_cannot_sum_two_lead_plates(enum_first: bool) -> None:
+    plain, enum = _plate("a", "lead"), _plate("b", _Role.LEAD)
+    plates = (enum, plain) if enum_first else (plain, enum)
+    _mchk(GRFPayloadError, "INVALID_CALIBRATION", *plates)
+
+
+@pytest.mark.parametrize("pid", [_Tag.PLATE, np.str_("plate_lead")], ids=["enum", "np"])
+def test_non_plain_plate_id_is_rejected(pid: Any) -> None:
+    _mchk(GRFPayloadError, "INVALID_CALIBRATION", _plate(pid))
+
+
+@pytest.mark.parametrize(
+    "tags", [{"frame_id": _Tag.FRAME}, {"units": _Tag.UNITS}], ids=["frame", "units"]
+)
+def test_non_plain_frame_or_units_are_rejected(tags: dict[str, Any]) -> None:
+    code = "UNSUPPORTED_FRAME_OR_UNITS"
+    _chk(GRFPayloadError, code, hunt_crossley_wrench_6d=np.zeros(6), **tags)
+
+
+def _single() -> GRFInjectionResult:
+    req = GRFInjectionRequest(GRFSource.MEASURED, 0.5, measured_plates=(_plate(),))
+    res = inject_grf_wrench(req)
+    assert verify_grf_provenance(res) is True
+    return res
+
+
+@pytest.mark.parametrize(
+    "pid",
+    ["", "  ", None, 13, _Tag.PLATE, np.str_("plate_lead")],
+    ids=["empty", "blank", "none", "number", "enum", "np"],
+)
+def test_verifier_rejects_re_signed_invalid_plate_ids(pid: Any) -> None:
+    meta = {"plate_ids": (pid,), "foot_assignments": {pid: "lead"}}
+    assert verify_grf_provenance(_forge(_single(), meta=meta)) is False
+
+
+def _array_variants(value: Any) -> list[Any]:
+    """NumPy and masked stand-ins that compare equal, unequal or masked."""
+    return [
+        np.array([value]),
+        np.array([value, value]),
+        np.ma.array([value], mask=[False]),
+        np.ma.array([value], mask=[True]),
+    ]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "plate_ids",
+        "grf_source",
+        "frame_id",
+        "units",
+        "query_time_s",
+        "suppress_hunt_crossley",
+        "foot_assignments",
+        "provenance_sha256",
+    ],
+)
+def test_verifier_returns_plain_false_for_array_metadata(key: str) -> None:
+    res = _single()
+    original = res.metadata[key]
+    if key == "plate_ids":
+        original = original[0]
+    elif key == "foot_assignments":
+        original = "lead"
+    for bad in _array_variants(original):
+        for value in (bad, {"plate_lead": bad}, (bad,)):
+            meta = {**res.metadata, key: value}
+            assert verify_grf_provenance(replace(res, metadata=meta)) is False
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("plate_ids", ["plate_lead"]),
+        ("query_time_s", np.float64(0.5)),
+        ("query_time_s", np.array(0.5)),
+        ("grf_source", GRFSource.MEASURED),
+        ("frame_id", _Tag.FRAME),
+        ("units", np.str_("SI")),
+        ("foot_assignments", {"plate_lead": _Role.LEAD}),
+        ("foot_assignments", [("plate_lead", "lead")]),
+    ],
+)
+def test_verifier_requires_exact_metadata_types(key: str, value: Any) -> None:
+    res = _single()
+    meta = {**res.metadata, key: value}
+    assert verify_grf_provenance(replace(res, metadata=meta)) is False
+
+
+def test_verifier_rejects_non_plain_keys_and_containers() -> None:
+    res = _single()
+    feet = cast(Any, {_Role.LEAD: res.per_foot_wrenches_6d["lead"]})
+    assert verify_grf_provenance(replace(res, per_foot_wrenches_6d=feet)) is False
+    assert verify_grf_provenance(replace(res, metadata=cast(Any, None))) is False
+    sha = cast(Any, np.str_(res.provenance_sha256))
+    assert verify_grf_provenance(replace(res, provenance_sha256=sha)) is False
