@@ -36,7 +36,8 @@ function listAt(value: unknown, path: string): unknown[] {
   return value;
 }
 
-function parseJoints(value: unknown): KinematicsDocument["joints"] {
+/** Validate parent links without traversing or copying any position samples. */
+export function parseJoints(value: unknown): KinematicsDocument["joints"] {
   const parents = new Map<unknown, unknown>();
   listAt(value, "joints").forEach((item, index) => {
     const path = `joints[${index}]`;

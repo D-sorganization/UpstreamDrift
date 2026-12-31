@@ -284,16 +284,9 @@ class SignalRenderer(BaseRenderer):
 
         data_1d = velocities[:, joint_idx]
 
-        try:
-            time_div, divergence, slope = analyzer.compute_lyapunov_divergence(  # type: ignore[attr-defined]
-                data_1d,
-                tau=tau,
-                dim=dim,
-            )
-        except AttributeError:
-            ax = fig.add_subplot(111)
-            ax.text(0.5, 0.5, "Method not implemented", ha="center", va="center")
-            return
+        time_div, divergence, slope = analyzer.compute_lyapunov_divergence(
+            data_1d, tau=tau, dim=dim
+        )
 
         if len(time_div) == 0:
             ax = fig.add_subplot(111)
@@ -316,20 +309,19 @@ class SignalRenderer(BaseRenderer):
             label="Divergence",
         )
 
-        limit = len(time_div) // 2 if len(time_div) > 10 else len(time_div)
-        if limit > 1:
-            fit_slope, intercept = np.polyfit(time_div[:limit], divergence[:limit], 1)
-            fit_line = fit_slope * time_div + intercept
-            ax.plot(
-                time_div, fit_line, "r--", linewidth=2, label=f"MLE = {fit_slope:.3f}"
-            )
+        intercept = np.mean(divergence - slope * time_div)
+        ax.plot(
+            time_div,
+            slope * time_div + intercept,
+            "r--",
+            linewidth=2,
+            label=f"MLE = {slope:.3f} nats/s",
+        )
 
         name = self.data.get_joint_name(joint_idx)
-        ax.set_title(
-            f"Lyapunov Exponent Estimation: {name}", fontsize=14, fontweight="bold"
-        )
-        ax.set_xlabel("Time (s)", fontsize=12, fontweight="bold")
-        ax.set_ylabel("ln(Divergence)", fontsize=12, fontweight="bold")
+        ax.set_title(f"Lyapunov Estimate\n{name}", fontsize=14, fontweight="bold")
+        ax.set_xlabel("Time Lag (s)", fontsize=12, fontweight="bold")
+        ax.set_ylabel("Mean Log Separation", fontsize=12, fontweight="bold")
         ax.grid(True, alpha=0.3, linestyle="--")
         ax.legend()
         fig.tight_layout()

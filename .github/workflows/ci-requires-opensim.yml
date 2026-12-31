@@ -347,6 +347,37 @@ jobs:
           print(f"acceleration_error_max {err} < {limit}")
           PY
 
+      - name: Stage missing OpenSim capture clients
+        id: capture-tools
+        if: needs.classify-changes.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v xvfb-run
+          command -v xauth
+          packages=()
+          command -v xwd || packages+=(x11-apps)
+          command -v xwininfo || packages+=(x11-utils)
+          if (( ! ${#packages[@]} )); then exit 0; fi
+
+          # Use the image's signed package metadata. Never install into the
+          # shared runner or expose unrelated package binaries on PATH.
+          stage=$(mktemp -d "$RUNNER_TEMP/opensim-x11.XXXXXXXX")
+          cd "$stage"
+          if ! apt-get download "${packages[@]}"; then
+            # Minimal images may have no indexes. Refresh only in this job.
+            mkdir -p lists/partial
+            opts=(-o "Dir::State::lists=$stage/lists" -o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=)
+            apt-get "${opts[@]}" update
+            apt-get "${opts[@]}" download "${packages[@]}"
+          fi
+          for archive in ./*.deb; do dpkg-deb -x "$archive" unpacked; done
+          mkdir bin
+          for client in xwd xwininfo; do
+            command -v "$client" || install -m 755 "unpacked/usr/bin/$client" bin/
+          done
+          echo "$stage/bin" >> "$GITHUB_PATH"
+
       - name: Run requires_opensim tests
         if: needs.classify-changes.outputs.run == 'true'
         run: |
@@ -359,7 +390,7 @@ jobs:
             --timeout-method=thread \
             -rs \
             --tb=short \
-            -v \
+            -vv \
             --junitxml="$RUNNER_TEMP/opensim-results.xml"
           pytest_rc=$?
           set -e
@@ -379,15 +410,21 @@ jobs:
 
           tree = ET.parse(sys.argv[1])
           root = tree.getroot()
+          smoke = ("tests.unit.lifting.test_opensim_lift_video", "test_headless_lift_video_render_smoke")
+          rendered = False
           passed = 0
           for tc in root.iter("testcase"):
               if not any(child.tag in ("failure", "error", "skipped") for child in tc):
                   passed += 1
+                  if (tc.get("classname"), tc.get("name")) == smoke:
+                      rendered = True
 
           print(f"Passed requires_opensim tests: {passed}")
           if passed == 0:
               print("::error::Zero tests passed! All selected tests were skipped or none were run.", file=sys.stderr)
               sys.exit(1)
+          if not rendered:
+              sys.exit(f"::error::{smoke[1]} did not pass. Check the model and virtual display tools.")
           PY
 
       - name: Run slow OpenSim grip parity tests

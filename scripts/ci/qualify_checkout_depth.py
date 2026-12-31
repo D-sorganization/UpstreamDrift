@@ -21,7 +21,6 @@ DEFAULT_JUSTIFIED_DEEP_JOBS = frozenset(
         "seam-drift-gate",
         "release",
         "docs-governance-gates",
-        "publication-quality",
     }
 )
 

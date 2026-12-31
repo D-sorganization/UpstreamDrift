@@ -1,16 +1,9 @@
-"""Contract tests for the offline Forma -> trimesh 460 cc driver head (UD #16388).
-
-The pipeline is offline and brand-free: ``scripts/cad/driver_head_460cc.forma``
-is evaluated by the external GPL-3.0 ``forma`` binary, and this repository only
-consumes the resulting mesh.  All committed artefacts are binary, so the tests
-read them directly with numpy and the standard library.
-"""
+"""Canonical driver geometry, export, provenance and physics contracts (#16387)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-import re
 from pathlib import Path
 
 import numpy as np
@@ -18,97 +11,105 @@ import pytest
 from defusedxml import ElementTree as ET
 
 from scripts import build_driver_head_460cc as pipeline
+from tests.fixtures.club_head_meshes import (
+    BRAND_RE,
+    is_closed,
+    read_stl_triangles,
+    welded,
+)
 
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[3]
 ASSETS = ROOT / "assets" / "club_heads"
 STEM = "driver-head-460cc"
-FORMA = ROOT / "scripts" / "cad" / "driver_head_460cc.forma"
+SOURCE = ROOT / "scripts" / "cad" / "driver_head_460cc.py"
 MJCF = ASSETS / f"{STEM}.xml"
 GLB = ASSETS / f"{STEM}.glb"
 MATERIALS = ("body_satin", "crown_matte", "grooves_dark")
-BRAND_RE = re.compile(
-    r"callaway|taylormade|titleist|ping|cobra|mizuno|srixon|cleveland|wilson|"
-    r"pxg|honma|xxio|nike|adidas|yonex|bridgestone",
-    re.IGNORECASE,
-)
 
 
 def _stl(name: str) -> np.ndarray:
-    raw = (ASSETS / f"{name}.stl").read_bytes()
-    count = int(np.frombuffer(raw[80:84], dtype="<u4")[0])
-    record = np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")])
-    assert len(raw) == 84 + count * record.itemsize
-    return np.asarray(np.frombuffer(raw, record, count, 84)["v"], float)
+    return read_stl_triangles(ASSETS / f"{name}.stl")
 
 
-def _welded(tris: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    verts, inverse = np.unique(
-        tris.reshape(-1, 3).round(9), axis=0, return_inverse=True
+def test_clean_room_source_reproduces_committed_mesh() -> None:
+    for path in (SOURCE, Path(pipeline.__file__)):
+        source = path.read_text(encoding="utf-8")
+        assert "http" not in source.lower()
+        assert BRAND_RE.search(source) is None
+    shell, labels = pipeline.design.build_shell()
+    np.testing.assert_array_equal(shell.astype("<f4"), _stl(STEM))
+    for i, name in enumerate(MATERIALS):
+        np.testing.assert_array_equal(
+            shell[labels == i].astype("<f4"), _stl(f"{STEM}-{name}")
+        )
+
+
+def test_visual_mesh_is_watertight_genus_zero_and_within_budget() -> None:
+    tris = _stl(STEM)
+    verts, faces = welded(tris)
+    assert 8000 <= len(tris) <= 14000
+    assert is_closed(faces)
+    assert len(verts) - len(faces) // 2 == 2
+    assert 455 <= np.linalg.det(tris).sum() * 1e6 / 6 <= 460
+    assert np.all(
+        np.linalg.norm(
+            np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0]), axis=1
+        )
+        > 1e-12
     )
-    return verts, inverse.reshape(-1, 3)
+    pipeline.validate(tris)
 
 
-def _is_closed(faces: np.ndarray) -> bool:
-    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-    _, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
-    return bool(np.all(counts == 2))
+def test_bore_and_sweet_spot_are_in_the_shaft_frame() -> None:
+    vertices, _ = welded(_stl(STEM))
+    for z, radii in ((0.036, [0.0046, 0.0059]), (0.020, [0.0072])):
+        ring = vertices[np.isclose(vertices[:, 2], z, atol=1e-8), :2]
+        assert len(ring) >= 48
+        np.testing.assert_array_equal(
+            np.unique(np.linalg.norm(ring, axis=1).round(6)), radii
+        )
+    assert vertices[:, 0].max() > 0.0077 > 0.0072
+    assert np.linalg.norm(vertices - [0.0077, 0.036, -0.015], axis=1).min() < 1e-7
 
 
-def test_forma_source_is_reusable_offline_and_brand_free() -> None:
-    source = FORMA.read_text(encoding="utf-8")
-    assert "loft(" in source and "bisect(" in source and "cyl(" in source
-    assert "http" not in source.lower()
-    assert "texture" not in source.lower()
-    assert BRAND_RE.search(source) is None
-    script = pipeline.__file__
-    assert script is not None
-    text = Path(script).read_text(encoding="utf-8")
-    assert '"--unit"' in text and '"m"' in text and '"--no-fs"' in text
-    assert "import forma" not in text and "from forma" not in text
+def _address(points: np.ndarray) -> np.ndarray:
+    angle = np.deg2rad(32)
+    c, s = np.cos(angle), np.sin(angle)
+    return points @ np.array([[1, 0, 0], [0, c, s], [0, -s, c]]) * 1000
 
 
-def test_visual_mesh_is_watertight_and_within_triangle_budget() -> None:
-    tris = _stl(STEM)
-    verts, faces = _welded(tris)
-    assert 8000 <= len(tris) <= 15000
-    assert _is_closed(faces)
-    size = np.ptp(verts, axis=0)
-    # ~460 cc modern pro-line envelope in metres, hosel-to-face depth dominant.
-    assert 0.08 < size[0] < 0.13 and 0.08 < size[1] < 0.12
-    assert 0.06 < size[2] < 0.10
-
-
-def test_face_is_zero_offset_and_flush_with_hosel_tangent() -> None:
-    tris = _stl(STEM)
-    verts, _ = _welded(tris)
-    face_x = float(tris[:, :, 0].max())
-    assert face_x == pytest.approx(pipeline.FACE_X, abs=1e-6)
-    hosel = verts[verts[:, 2] > 0.020]
-    radius = float(np.hypot(hosel[:, 0], hosel[:, 1]).max())
-    assert radius == pytest.approx(pipeline.HOSEL_RADIUS, abs=1e-5)
-    assert np.all(np.abs(hosel[:, :2].mean(axis=0)) < 1e-4)  # bore centred on origin
-    offset = face_x - (0.0 + radius)
-    assert 0.0 <= offset <= 0.002  # flush or slightly proud, never rearward
-
-
-def test_peripheral_scorelines_are_geometric_and_three_tenths_deep() -> None:
-    tris = _stl(STEM)
-    verts, _ = _welded(tris)
-    dy = verts[:, 1] - pipeline.SWEET_SPOT[0]
-    dz = verts[:, 2] - pipeline.SWEET_SPOT[1]
-    rho = np.hypot(dy, dz)
-    in_tubes = (rho > 0.0115) & (rho < 0.0205)
-    near_face = (verts[:, 0] > pipeline.FACE_X - 1e-3) & (
-        verts[:, 0] < pipeline.FACE_X - 1e-5
+def test_horizontal_scorelines_follow_the_lofted_face() -> None:
+    origin = _address(np.array([0.0077, 0.036, -0.015]))
+    grooves = _address(_stl(f"{STEM}-grooves_dark").reshape(-1, 3)) - origin
+    x, y, z = grooves.T
+    assert np.all(abs(y) > 8)
+    for centre in (-15, -9, -3, 3, 9, 15):
+        row = abs(z - centre) < 0.33
+        assert y[row].min() < -20 and y[row].max() > 40
+    np.testing.assert_allclose(abs((z % 6) - 3), 0.32, atol=1e-4)
+    loft = np.deg2rad(10.5)
+    bulge = np.sqrt(275**2 - y**2) - 275
+    roll = np.sqrt(275**2 - (z + 275 * np.sin(loft)) ** 2) - 275 * np.cos(loft)
+    depths = bulge + roll - x
+    # Only the closed ends of the slots return to the uncut face.
+    ends = np.isclose((y + origin[1])[:, None], [14, 29.6, 47, 84.6], atol=1e-4).any(
+        axis=1
     )
-    wall = verts[in_tubes & near_face]
-    assert wall.size
-    depth = pipeline.FACE_X - float(wall[:, 0].min())
-    assert 0.0003 <= depth <= 0.0007
-    # Scorelines are cut geometry, not a texture/UV sheet.
-    assert "vt " not in FORMA.read_text(encoding="utf-8")
+    np.testing.assert_allclose(depths, np.where(ends, 0, 0.4), atol=1e-4)
+    face = _address(_stl(STEM).reshape(-1, 3)) - origin
+    strip = face[(abs(face[:, 1]) < 7) & (abs(face[:, 2]) < 16) & (face[:, 0] > -6)]
+    x, y, z = strip.T
+    assert len(strip) > 100
+    np.testing.assert_allclose(
+        x,
+        np.sqrt(275**2 - y**2)
+        - 275
+        + np.sqrt(275**2 - (z + 275 * np.sin(loft)) ** 2)
+        - 275 * np.cos(loft),
+        atol=1e-4,
+    )
 
 
 def test_material_shells_partition_the_visual_mesh() -> None:
@@ -116,32 +117,27 @@ def test_material_shells_partition_the_visual_mesh() -> None:
     parts = [_stl(f"{STEM}-{name}") for name in MATERIALS]
     assert sum(len(part) for part in parts) == len(full)
     assert all(len(part) for part in parts)
-    grooves = np.concatenate(parts[MATERIALS.index("grooves_dark")]).reshape(-1, 3, 3)
-    centres = grooves.mean(axis=1)
-    rho = np.hypot(
-        centres[:, 1] - pipeline.SWEET_SPOT[0], centres[:, 2] - pipeline.SWEET_SPOT[1]
-    )
-    assert float(rho.max()) < 0.026
-    assert float(centres[:, 0].max()) < pipeline.FACE_X - 1e-5
-    crown = np.concatenate([parts[MATERIALS.index("crown_matte")]]).reshape(-1, 3, 3)
-    assert float(crown.mean(axis=1)[:, 2].min()) > 0.0
+    crown = _address(parts[1].reshape(-1, 3))
+    assert crown[:, 2].max() > 30
+    assert crown[:, 0].min() < -108
+    assert crown[:, 0].max() > 0
 
 
 def test_collision_hull_is_convex_groove_free_and_under_64_vertices() -> None:
     tris = _stl(f"{STEM}-collision")
-    verts, faces = _welded(tris)
+    verts, faces = welded(tris)
     assert len(verts) <= 64
-    assert _is_closed(faces)
+    assert is_closed(faces)
     normals = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
     for tri, normal in zip(tris, normals, strict=True):
         assert float(np.max((verts - tri[0]) @ normal)) <= 1e-9
     full = _stl(STEM).reshape(-1, 3)
     assert np.allclose(verts.min(axis=0), full.min(axis=0), atol=1e-6)
     assert np.allclose(verts.max(axis=0), full.max(axis=0), atol=1e-6)
-    # The hull's face plates are flat: no scoreline dents survive on the face plane.
-    face = verts[verts[:, 0] > pipeline.FACE_X - 1e-4]
-    assert len(face) >= 3
-    assert np.allclose(face[:, 0], pipeline.FACE_X, atol=1e-6)
+    # Convex support points never include a recessed scoreline floor.
+    floor = _address(_stl(f"{STEM}-grooves_dark").reshape(-1, 3))
+    inside = ~np.isclose(floor[:, 1, None], [14, 29.6, 47, 84.6], atol=1e-4).any(axis=1)
+    assert np.linalg.norm(_address(verts)[:, None] - floor[inside], axis=2).min() > 0.2
 
 
 def _glb_json() -> dict:
@@ -153,6 +149,7 @@ def _glb_json() -> dict:
 
 def test_glb_has_three_neutral_pbr_materials_and_no_textures() -> None:
     doc = _glb_json()
+    assert BRAND_RE.search(json.dumps(doc)) is None
     assert doc.get("textures", []) == [] and doc.get("images", []) == []
     materials = doc.get("materials", [])
     assert {material["name"] for material in materials} == set(MATERIALS)
@@ -161,6 +158,24 @@ def test_glb_has_three_neutral_pbr_materials_and_no_textures() -> None:
         pbr = material.get("pbrMetallicRoughness", {})
         assert "baseColorTexture" not in pbr and "metallicRoughnessTexture" not in pbr
     assert "uri" not in doc["buffers"][0]
+    assert doc["nodes"] == [{"mesh": 0}]
+    raw = GLB.read_bytes()
+    start = 28 + int.from_bytes(raw[12:16], "little")
+
+    def read(index: int) -> np.ndarray:
+        accessor = doc["accessors"][index]
+        view = doc["bufferViews"][accessor["bufferView"]]
+        return np.frombuffer(
+            raw, "<f4", accessor["count"] * 3, start + view["byteOffset"]
+        ).reshape(-1, 3, 3)
+
+    for name, primitive in zip(MATERIALS, doc["meshes"][0]["primitives"], strict=True):
+        attrs = primitive["attributes"]
+        tris = _stl(f"{STEM}-{name}")
+        np.testing.assert_array_equal(read(attrs["POSITION"]), tris)
+        normals = read(attrs["NORMAL"])
+        np.testing.assert_allclose(np.linalg.norm(normals, axis=2), 1, atol=1e-6)
+        np.testing.assert_allclose(normals, pipeline.split_normals(tris, 30), atol=1e-6)
 
 
 def test_mjcf_locks_inertia_sites_and_visual_collision_classes() -> None:
@@ -217,7 +232,7 @@ def test_split_normal_obj_writer_emits_smooth_and_hard_normals(tmp_path: Path) -
     vertices = [line for line in lines if line.startswith("v ")]
     normals = [line for line in lines if line.startswith("vn ")]
     faces = [line for line in lines if line.startswith("f ")]
-    assert len(vertices) == len(_welded(tris)[0])
+    assert len(vertices) == len(welded(tris)[0])
     assert len(normals) > 0 and len(faces) == len(tris)
     assert all(line.count("//") == 3 for line in faces)
     for line in faces:
