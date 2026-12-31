@@ -90,6 +90,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Shaft Replay Sweeps and Pareto Ranking](../research/shaft_replay.md)
    - [Record-Backed Flex Comparison](../development/video09_shaft_overlay.md#record-backed-comparison)
    - [Impact-Aligned Flex Overlays](../development/fleet_flex_overlay.md)
+   - [Read-Only Flex Panel](../development/readonly_flex_panel.md)
    - [Tagged C3D Pose Decoding](../../src/shared/python/motion_pipeline/transforms/__init__.py)
      uses `decode_triads(C3DAdapter().load_tagged(path))` with ezc3d. UD v1 stores
      local X and Y columns as 100 mm offsets in Z-up coordinates. The normalized
