@@ -217,6 +217,7 @@ class TestFindSourceImage:
         chosen.write_bytes(b"data")
         assert legacy_setup._find_source_image(tmp_path) == chosen
 
+    @pytest.mark.unit
     def test_falls_back_to_branding_logo(self, tmp_path: pathlib.Path) -> None:
         fallback = tmp_path / "assets" / "branding" / "logo.png"
         fallback.parent.mkdir(parents=True)
@@ -295,9 +296,7 @@ class TestMain:
 
     def test_uses_fallback_when_generation_fails(self, main_env) -> None:
         _seed_source_image(main_env.tmp_path)
-        fallback = (
-            main_env.tmp_path / "src" / "launchers" / "assets" / "golf_logo.ico"
-        )
+        fallback = main_env.tmp_path / "src" / "launchers" / "assets" / "golf_logo.ico"
         fallback.write_bytes(b"ico")
         main_env.gen_icon.return_value = False
         main_env.system.return_value = "Windows"
@@ -306,9 +305,7 @@ class TestMain:
         assert passed_icon == fallback
 
     def test_uses_fallback_when_no_source_image(self, main_env) -> None:
-        fallback = (
-            main_env.tmp_path / "src" / "launchers" / "assets" / "golf_logo.ico"
-        )
+        fallback = main_env.tmp_path / "src" / "launchers" / "assets" / "golf_logo.ico"
         fallback.parent.mkdir(parents=True)
         fallback.write_bytes(b"ico")
         main_env.system.return_value = "Windows"

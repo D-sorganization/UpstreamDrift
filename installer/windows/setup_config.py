@@ -126,9 +126,7 @@ def build_executable_specs(
     profile: PackagingProfile,
 ) -> tuple[ExecutableSpec, ...]:
     """Build executable metadata for the selected packaging profile."""
-    icon_path = str(
-        project_root / "src" / "launchers" / "assets" / "golf_logo.ico"
-    )
+    icon_path = str(project_root / "src" / "launchers" / "assets" / "golf_logo.ico")
     executables = [
         ExecutableSpec(
             script=str(

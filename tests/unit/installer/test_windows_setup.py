@@ -39,11 +39,7 @@ def _fake_setup_configuration(
                 base="Win32GUI",
                 target_name="GolfModelingSuite.exe",
                 icon=str(
-                    project_root
-                    / "src"
-                    / "launchers"
-                    / "assets"
-                    / "golf_logo.ico"
+                    project_root / "src" / "launchers" / "assets" / "golf_logo.ico"
                 ),
                 shortcut_name="UpstreamDrift",
                 shortcut_dir="DesktopFolder",
@@ -53,11 +49,7 @@ def _fake_setup_configuration(
                 base="Console",
                 target_name="GolfAPI.exe",
                 icon=str(
-                    project_root
-                    / "src"
-                    / "launchers"
-                    / "assets"
-                    / "golf_logo.ico"
+                    project_root / "src" / "launchers" / "assets" / "golf_logo.ico"
                 ),
             ),
         ),
