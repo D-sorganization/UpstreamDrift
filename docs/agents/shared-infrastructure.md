@@ -110,6 +110,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Passive Shaft Replay](../motion_pipeline/passive_replay.md)
    - [Swing variation comparison view](../../src/shared/python/swing_comparison/variation_view.py) for the headless ratio table, phase/time overlays, validity badges and failed-solve placeholder over bundle v1.
    - [Flexible-Head Delivery](../motion_pipeline/swing_delivery.md) solves speed and impact geometry together after grip projection.
+   - [Flexible-shaft step convergence](../motion_pipeline/shaft_convergence.md) for timestep-halving admission of any shaft solver, the generalized-α integrator and a synthetic two-way coupled hub and shaft.
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Swing Family Requests and Library Records](../motion_pipeline/swing_family.md) for immutable requests, measured outcomes and admission metadata.
    - [Swing Operator Composition](../../src/shared/python/swing_comparison/operator_pipeline.py)
