@@ -26,3 +26,15 @@ export function contrastRatio(color, background, page) {
   const [low, high] = [luminance(over(parseColor(color), surface)), luminance(surface)].sort((a, b) => a - b);
   return (high + 0.05) / (low + 0.05);
 }
+
+/** Contrast the browser really computes for each control, so a cascade mistake cannot hide. */
+const CONTROLS = ['#backdrop', '#joint', '#demo', '#play', '#gap', '#open', '#hover', '#error', '#warning', '#cameras button', '#presets button', 'legend', '#joints label'];
+export async function contrasts(page, targets = CONTROLS) {
+  const colors = await page.evaluate((selectors) => selectors.map((target) => {
+    let surface = document.querySelector(target);
+    const { color } = getComputedStyle(surface), background = () => getComputedStyle(surface).backgroundColor;
+    while (background() === 'rgba(0, 0, 0, 0)') surface = surface.parentElement;
+    return [target, color, background(), getComputedStyle(document.body).backgroundColor];
+  }), targets);
+  return colors.map(([target, ...rest]) => [target, contrastRatio(...rest)]);
+}

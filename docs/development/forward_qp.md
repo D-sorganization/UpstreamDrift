@@ -34,4 +34,11 @@ Reject condition numbers above 10¹² or a scaled penalty below float64 epsilon.
 Clarabel needs no user-supplied starting point. HiGHS dual simplex diagnoses
 failed solves. The post-check allows a 10⁻⁸ relative residual for roundoff,
 scaled per joint by the largest absolute limit (rad or N m), including
-measured states. The optimizer bounds are unchanged.
+measured states. The optimizer bounds are unchanged. A joint with equal torque
+bounds receives exactly that effort, including zero. A solver result with a
+missing, extra or nonfinite entry is rejected before that substitution.
+
+A ROM of exactly [0, 0] is unsupported. Its relative tolerance is zero, so
+roundoff in a computed or simulated angle would reject feasible steps.
+`QPStep.validate` rejects it, naming the joint and phase, before the simulator
+advances. Torque locks at zero and nonzero ROM locks remain supported.
