@@ -97,8 +97,7 @@ def test_work_and_impulse_match_the_closed_form() -> None:
 def test_a_missing_channel_is_named_and_not_drawn(tmp_path: Path) -> None:
     data = made_up_swing()
     del data.channels["grip_F_ztcf"]
-    plots = _plots(data)
-    assert "grip_F_ztcf" in plots["work_impulse"].unavailable
+    assert "grip_F_ztcf" in _plots(data)["work_impulse"].unavailable
     _keep(data, "grip_F")
     index = json.loads(write_plots(data, tmp_path).read_text(encoding="utf-8"))
     entry = next(p for p in index["plots"] if p["id"] == "work_impulse")

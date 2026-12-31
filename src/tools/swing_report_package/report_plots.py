@@ -329,10 +329,9 @@ def write_plots(data: PlotData, folder: Path) -> Path:
             fig.savefig(folder / files[0], metadata={"Date": None})
             fig.savefig(folder / files[1], metadata={"Software": None})
         document = _document(plot, events) | {"x_label": x_label}
-        text = json.dumps(document, allow_nan=False)
-        (folder / files[2]).write_text(text, encoding="utf-8")
+        (folder / files[2]).write_text(json.dumps(document), encoding="utf-8")
         entry |= {"status": "done", "note": plot.note, "files": files}
     index = folder / "index.json"
-    text = json.dumps({"schema_version": 1, "plots": entries}, indent=2)
-    index.write_text(text, encoding="utf-8")
+    listing = {"schema_version": 1, "plots": entries}
+    index.write_text(json.dumps(listing, indent=2), encoding="utf-8")
     return index
