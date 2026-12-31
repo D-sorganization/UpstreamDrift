@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from src.engines.physics_engines.mujoco.python import escalation_ladder as ladder
 from tests.helpers.ezc3d_support import require_ezc3d
@@ -32,6 +33,7 @@ def _write_synthetic_c3d(
     path: Path,
     *,
     coord_value: float = 1000.0,
+    n_markers: int = 2,
     dropout_frames: tuple[int, ...] = (),
     unmarked_nan: bool = False,
     unmarked_all_nan: bool = False,
@@ -41,16 +43,20 @@ def _write_synthetic_c3d(
 ) -> Path:
     ezc3d = require_ezc3d()
     data = ezc3d.c3d()
-    n_frames, n_markers = 100, 2
+    n_frames = 100
     data["parameters"]["POINT"]["RATE"]["value"] = [100.0]
-    data["parameters"]["POINT"]["LABELS"]["value"] = ["m0", "m1"]
+    data["parameters"]["POINT"]["LABELS"]["value"] = [f"m{i}" for i in range(n_markers)]
     data["parameters"]["POINT"]["UNITS"]["value"] = ["mm"]
     data["parameters"]["ANALOG"]["RATE"]["value"] = [200.0]
     data["parameters"]["ANALOG"]["LABELS"]["value"] = ["analog0"]
 
-    points = np.full((4, n_markers, n_frames), coord_value, dtype=np.float64)
+    points: NDArray[np.float64] = np.full(
+        (4, n_markers, n_frames), coord_value, dtype=np.float64
+    )
     points[3] = 1.0
-    residuals = np.zeros((1, n_markers, n_frames), dtype=np.float64)
+    residuals: NDArray[np.float64] = np.zeros(
+        (1, n_markers, n_frames), dtype=np.float64
+    )
     for frame in dropout_frames:
         points[:3, 0, frame] = np.nan
         residuals[0, 0, frame] = -1.0
@@ -62,7 +68,7 @@ def _write_synthetic_c3d(
         points[0, 0, 10] = np.inf
     data["data"]["points"] = points
     data["data"]["meta_points"]["residuals"] = residuals
-    analogs = np.ones((1, 1, 2 * n_frames), dtype=np.float64)
+    analogs: NDArray[np.float64] = np.ones((1, 1, 2 * n_frames), dtype=np.float64)
     if bad_analog:
         analogs[0, 0, 10] = np.nan
     data["data"]["analogs"] = analogs
@@ -103,6 +109,24 @@ def test_wrong_types_raise_validation_error() -> None:
         ladder.verify_receipt(receipt, expected_gates=bad_gates)
     with pytest.raises(ladder.LadderValidationError):
         ladder.torque_metrics(bad_matrix, bad_matrix)
+
+
+@pytest.mark.parametrize("size", [1, 2])
+def test_array_rung_id_is_invalid(size: int) -> None:
+    """Even a one-element array must not stand in for a measured rung name."""
+    value: Any = np.repeat(ladder.RUNG_ORDER[0], size)
+    with pytest.raises(ladder.LadderValidationError):
+        replace(sample(), rung_id=value)
+
+
+@pytest.mark.parametrize("field", ["final_status", "schema_version", "winning_rung"])
+@pytest.mark.parametrize("size", [1, 2])
+def test_array_receipt_label_is_invalid(field: str, size: int) -> None:
+    """Reject nonscalar labels before comparing the recomputed receipt."""
+    receipt = ladder.score_ladder((sample(),))
+    changes: dict[str, Any] = {field: np.repeat(getattr(receipt, field), size)}
+    with pytest.raises(ladder.LadderValidationError):
+        ladder.verify_receipt(replace(receipt, **changes))
 
 
 def test_no_surrogate_or_header_only_acceptance(tmp_path: Path) -> None:
@@ -189,6 +213,31 @@ def test_c3d_dropout_limit_and_unit_scale(tmp_path: Path) -> None:
         ladder.validate_c3d_file(huge)
 
 
+@pytest.mark.parametrize("missing", [87, 100])
+def test_other_markers_cannot_hide_one_missing_track(
+    tmp_path: Path, missing: int
+) -> None:
+    """A single lost track contributes at most 1/44 to file-wide dropout."""
+    path = _write_synthetic_c3d(
+        tmp_path / "lost.c3d", n_markers=44, dropout_frames=tuple(range(missing))
+    )
+    with pytest.raises(ladder.CorruptC3DInputError):
+        ladder.validate_c3d_file(path)
+
+
+def test_marker_limit_is_inclusive_and_independent(tmp_path: Path) -> None:
+    """Check both boundaries without changing the aggregate limit."""
+    path = _write_synthetic_c3d(
+        tmp_path / "partial.c3d", n_markers=44, dropout_frames=tuple(range(86))
+    )
+    assert ladder.validate_c3d_file(path) == path
+    assert ladder.validate_c3d_file(path, max_marker_dropout_fraction=0.86) == path
+    with pytest.raises(ladder.CorruptC3DInputError):
+        ladder.validate_c3d_file(path, max_marker_dropout_fraction=0.85)
+    with pytest.raises(ladder.CorruptC3DInputError):
+        ladder.validate_c3d_file(path, max_dropout_fraction=0.01)
+
+
 @pytest.mark.parametrize(
     "bad_limit", [True, np.bool_(False), np.nan, np.inf, -0.01, 1.0, 1.5, "0.05"]
 )
@@ -196,6 +245,8 @@ def test_c3d_invalid_dropout_limit(tmp_path: Path, bad_limit: Any) -> None:
     path = _write_synthetic_c3d(tmp_path / "valid.c3d")
     with pytest.raises(ladder.LadderValidationError):
         ladder.validate_c3d_file(path, max_dropout_fraction=bad_limit)
+    with pytest.raises(ladder.LadderValidationError):
+        ladder.validate_c3d_file(path, max_marker_dropout_fraction=bad_limit)
 
 
 @pytest.mark.parametrize(

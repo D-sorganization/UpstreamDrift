@@ -33,3 +33,42 @@ absolute torque (N·m) or angular excursion (degrees) is at most its limit.
 Missing either gives null. The v2 reader recomputes both flags and rejects a
 row whose recorded flags disagree. These caller-supplied screens have no clinical
 calibration. They establish neither player safety nor physical acceptance.
+
+## Ranking Paired Shaft Sweeps
+
+Use `club_fitting.pareto.rank_fits(n4, n12, goals, half_widths)` on two
+maps from design ID to v2 sweep record. Set the link count in the solver,
+keeping the design parameters and replay inputs identical between sweeps.
+Use one motion, delivery model, strike and set of limits. The function
+checks paired parameters and input hashes. The caller must verify common
+motion across designs and the solver resolutions because the records do
+not expose either separately. Use synthetic IDs for synthetic designs.
+
+Declare each objective as `min` or `max`. Supply a nonnegative N=12
+half-width for each design and objective in the metric's own units, even
+for an exact value (zero). No uncertainty is inferred or calibrated here.
+For minimization, negate the center before comparison. Compare closed
+intervals from center minus half-width to center plus half-width.
+
+- Equal point values contribute no advantage. Otherwise any intersection,
+  including touching endpoints, withholds dominance for that pair.
+- A strict order reversal in any objective between N=4 and N=12 takes
+  precedence over overlap. The shared convergence gate supplies these pairs.
+  This ranking makes no claim about the gate's relative drift criterion.
+- For remaining pairs one design dominates if it is at least as good on
+  every objective and strictly better on one. Opposing advantages are a
+  trade-off. Identical point vectors tie.
+
+Rank one contains all undominated designs. Remove that front and repeat.
+IDs only order rows within a front. Ties are pairwise and can span fronts.
+For example, intervals [3, 5], [1, 3] and [-1, 1] overlap in adjacent pairs,
+but the first dominates the last when maximizing. The report projection
+keeps one reason per row in order of reversal, overlap, then identity.
+Use `RankedFit.ties` for the full list.
+
+Exclude failed engineering screens before ranking. Unknown feasibility
+stays unknown and prevents export to the Boolean-only report schema.
+Reproduce with `python -m pytest -q tests/unit/club_fitting/test_pareto.py`.
+The synthetic tests check the exact first front against exhaustive
+comparisons and exercise overlap, reversal and the report boundary. They
+provide no equipment or player validation.

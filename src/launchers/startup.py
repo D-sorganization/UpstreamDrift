@@ -178,7 +178,7 @@ class SplashScreen(QSplashScreen):
         self.logo_pixmap: QPixmap | None = None
         logo_candidates = [
             ASSETS_DIR / "golf_logo.png",
-            ASSETS_DIR / "golf_icon.png",
+            ASSETS_DIR / "golf_logo.ico",
         ]
         for logo_path in logo_candidates:
             if logo_path.exists():

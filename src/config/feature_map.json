@@ -88,6 +88,22 @@
       "probe": null
     },
     {
+      "id": "fleet-render-run",
+      "kind": "cli",
+      "surface": "fleet-render",
+      "entry": "src.shared.python.fleet_render.cli:main",
+      "path": [
+        "src.shared.python.fleet_render.cli:parse_target_spec",
+        "src.shared.python.fleet_render.cli:validate_render_config",
+        "src.shared.python.fleet_render.adapters:resolve_backend_adapter"
+      ],
+      "outcomes": [
+        "A single-line canonical JSON receipt is written to stdout.",
+        "Nonzero exits carry a fixed error_kind and next_action."
+      ],
+      "probe": null
+    },
+    {
       "id": "putting-green-simulate",
       "kind": "api",
       "surface": "POST /tools/putting-green/simulate",
