@@ -95,50 +95,53 @@ class InertiaView:
 
 _UNKNOWN = ("unknown", "untraced", "untraced")
 _FIXED_HAND_KG = 0.5491357853472616  # native_geometry_spec_9967.json
-_CLUB_PARTS = {
-    "Clubhead": "head_mass_kg",
-    "Rigid Shaft": "shaft_mass_kg",
-    "Grip": "grip_mass_kg",
-}
+_ClubBudget = dict[tuple[str, str], float]
 
 
-def _matches(mass: float, expected: object) -> bool:
+def _matches(mass: float, expected: float | None) -> bool:
     return (
-        isinstance(expected, (int, float))
-        and not isinstance(expected, bool)
+        expected is not None
         and expected > 0
         and abs(mass - expected) <= MASS_CHECK_TOLERANCE_KG
     )
 
 
-def _club_budget(club: Mapping[str, Any]) -> dict[str, float]:
-    """Require a consistent declaration before attributing individual parts."""
+def _club_budget(spec: Mapping[str, Any]) -> _ClubBudget:
+    """Match each component to its carrier, including midpoint shaft links."""
+    club = spec.get("club") or {}
+    keys = ("head", "shaft", "grip", "total")
+    masses = [club.get(f"{k}_mass_kg", math.nan) for k in keys]
     if not club.get("name") or not all(
-        type(club.get(key)) in (int, float) and 0 <= club[key] < math.inf
-        for key in _CLUB_PARTS.values()
+        type(m) in (int, float) and 0 <= m < math.inf for m in masses
     ):
         return {}
-    parts = {name: club[key] for name, key in _CLUB_PARTS.items()}
-    total = math.fsum(parts.values())
-    return parts if _matches(total, club.get("total_mass_kg")) else {}
-
-
-def _hand_source(
-    solid: str, mass: float, remaining: dict[str, float]
-) -> tuple[str, str, str]:
-    """Recognize one native or table-scaled hand and one standoff per side."""
-    leaf = solid.rsplit("/", 1)[-1]
-    if leaf not in remaining or "/Grip/" not in solid:
-        return _UNKNOWN
-    if _matches(mass, remaining[leaf]):
-        del remaining[leaf]
-        if leaf.endswith("Standoff"):
-            return "Joint or grip standoff", "placeholder", "placeholder"
-        return "Segment table, scaled", "table_derived", "hand"
-    if leaf.endswith("Hand") and _matches(mass, _FIXED_HAND_KG):
-        del remaining[leaf]
-        return "Original grip assembly", "legacy_fixed", "hand"
-    return _UNKNOWN
+    head, shaft, grip, total = masses
+    if not _matches(math.fsum((head, shaft, grip)), total):
+        return {}
+    names = (b["name"] for b in spec["bodies"])
+    root = next((b for b in names if b.endswith("/Club/Clubface Vector")), None)
+    if not root:
+        return {}
+    parts = {(root, f"{root}/Grip"): grip}
+    chain = club.get("shaft") or {}
+    if not isinstance(chain, Mapping):
+        return parts
+    if chain.get("model", "rigid") == "rigid":
+        parts[root, f"{root}/Rigid Shaft"] = shaft
+        parts[root, f"{root}/Clubhead"] = head
+    elif chain.get("model") == "chain" and chain.get("club_body") == root:
+        n = chain.get("n_links")
+        if type(n) is not int or not 1 <= n <= len(spec["bodies"]):
+            return parts
+        tip = f"{root}/Shaft Link {n - 1}"
+        if tip != chain.get("tip_link"):
+            return parts
+        parts[tip, f"{root}/Clubhead"] = head
+        parts[root, f"{root}/Shaft Root"] = shaft / (2 * n)
+        for i in range(n):
+            link = f"{root}/Shaft Link {i}"
+            parts[link, link] = shaft / (2 * n if link == tip else n)
+    return parts
 
 
 def _body_budget(
@@ -150,6 +153,10 @@ def _body_budget(
         parts = {f"{part}_{side}": None for part in _LEG_SEGMENTS for side in "lr"}
     if spec.get("schema_version") == "full-body-v1":
         parts["UpperTorsoBase/joint"] = 0.3
+    if spec.get("schema_version") in ("full-body-v1", "full-body-v2"):
+        for side in "LR":
+            parts[f"Grip/{side}Hand"] = targets.get("hand", 0.0) / 2
+            parts[f"Grip/{side}HandStandoff"] = 0.01
     if targets:
         arm = targets["upper_arm"] / 2
         clavicle = arm * CLAVICLE_UPPER_ARM_SHARE
@@ -173,32 +180,34 @@ def _source(
     body: str,
     solid: str,
     mass: float,
-    remaining: dict[str, float],
+    equipment: _ClubBudget,
     parts: dict[str, float | None],
 ) -> tuple[str, str, str]:
     """Consume each declared component at most once."""
-    leaf = solid.rsplit("/", 1)[-1]
-    if is_hand_solid(solid):
-        return _hand_source(solid, mass, remaining)
-    if "/Club/" in solid:
-        if (
-            solid == f"{body}/{leaf}"
-            and leaf in _CLUB_PARTS
-            and _matches(mass, remaining.get(leaf))
-        ):
-            del remaining[leaf]
-            source = f"club specification {spec['club']['name']}"
-            return source, "equipment", "equipment"
-        return _UNKNOWN
+    if _matches(mass, equipment.get((body, solid))):
+        del equipment[body, solid]
+        return f"club specification {spec['club']['name']}", "equipment", "equipment"
     if solid == body and body in parts and parts[body] is None:
         del parts[body]
         source = str(spec["lower_limb_provenance"])
         return source, "legacy_scaled", _LEG_SEGMENTS[body.rsplit("_", 1)[0]]
-    key = f"{body.rsplit('/', 1)[-1]}/{leaf}"
-    if solid != f"{body}/{leaf}" or not _matches(mass, parts.get(key)):
+    key = "/".join(solid.rsplit("/", 2)[-2:])
+    leaf = key.rsplit("/", 1)[-1]
+    lumbar = body == "trunk_lumbar" and spec.get("schema_version") == "full-body-v2"
+    if not is_hand_solid(solid) and solid != f"{body}/{leaf}":
+        if not lumbar or key != "COMRod/middle_trunk":
+            return _UNKNOWN
+    if key not in parts:
+        return _UNKNOWN
+    if not _matches(mass, parts[key]):
+        if leaf.endswith("Hand") and _matches(mass, _FIXED_HAND_KG):
+            del parts[key]
+            return "Original grip assembly", "legacy_fixed", "hand"
         return _UNKNOWN
     del parts[key]
-    if leaf == "joint":
+    if leaf.endswith("Hand"):
+        return "Segment table, scaled", "table_derived", "hand"
+    if leaf == "joint" or leaf.endswith("Standoff"):
         return "Joint or grip standoff", "placeholder", "placeholder"
     if leaf == "clavicle":
         return "Shoulder link from upper arm share", "table_derived", "shoulder_girdle"
@@ -358,11 +367,7 @@ def build_inertia_view(
     subject = _subject_mass(spec)
     targets = _targets(spec, subject)
     parts = _body_budget(spec, targets)
-    remaining = _club_budget(spec.get("club") or {})
-    if spec.get("schema_version") == "full-body-v1":
-        for side in ("L", "R"):
-            remaining[f"{side}Hand"] = targets.get("hand", 0.0) / 2
-            remaining[f"{side}HandStandoff"] = 0.01
+    equipment = _club_budget(spec)
     records, axes, bodies, massless = [], [], [], []
     for body in spec["bodies"]:
         placed = []
@@ -373,7 +378,7 @@ def build_inertia_view(
                 continue
             placed.append(_placed(solid))
             attribution = _source(
-                spec, body["name"], solid["name"], placed[-1].mass_kg, remaining, parts
+                spec, body["name"], solid["name"], placed[-1].mass_kg, equipment, parts
             )
             row, frame = _solid_record(
                 body["name"], solid["name"], placed[-1], attribution

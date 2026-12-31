@@ -1,45 +1,16 @@
 # Inertia View Mass Ledger
 
-The inertia export accounts for the exact spec identified by `spec_sha256`.
-The iron reference is `tests/fixtures/club_face/spec_iron7.json`. Its subject
-mass is assumed. The table-derived estimate remains unvalidated. No capture,
-pose, fit, replay or rendering is needed to account for the masses.
+Each positive-mass solid in the spec identified by `spec_sha256` contributes once to its body's `mass_by_source_kg`. Zero-mass references stay in `massless_solids`. Mass is frame independent. Unknown, duplicate and mismatched solids contribute to `untraced_mass_kg`. Matching to 1e-9 kg cannot distinguish sources of identical mass.
 
 ## Calculation and Provenance
 
-Each positive-mass solid contributes once in kg. Mass is frame independent.
-The solid table records `mass_source` and `mass_segment`. Each body's
-`mass_by_source_kg` sums those contributions within the body, even when
-the hands and club share a rigid body. Zero-mass references remain in
-`massless_solids`. Unrecognized sources contribute to `untraced_mass_kg`.
+- Multiply each table fraction by subject mass, doubling bilateral segments. Use three trunk parts and omit the aggregate. On full-body-v2 the middle trunk keeps its COMRod name on `trunk_lumbar`.
+- Each forearm solid gets half a forearm. Each shoulder link gets 20% of one upper arm. Deduct both links from the upper trunk only for `from_upper_trunk`. The v1 torso joint is a 0.3 kg placeholder.
+- Count each legacy leg link once, grouping talus, calcaneus and toes by foot. Individual leg masses lack independent references.
+- For v1 and v2, check each hand against its table share, then the fixed 0.5491357853472616 kg in `native_geometry_spec_9967.json`. The 80 kg lifting fixture uses 0.488 kg per hand. Each grip standoff adds 0.01 kg.
+- Require the head, shaft and grip declarations to sum to the club total. A rigid club carries all three. For a midpoint chain of N links, the root and tip each carry 1/(2N) of the shaft mass, interior links carry 1/N each and the tip also carries the head. Match each solid to its carrier and mass once.
 
-The subject's segment table supplies mass fractions. Multiply by subject
-mass and count each limb twice. Use the three trunk parts, omitting the
-aggregate trunk. Check each body component once. Each forearm solid gets half
-a forearm. Each shoulder link gets 20% of one upper arm. Subtract both
-links from the upper trunk only under `from_upper_trunk`. The torso
-joint is a 0.3 kg placeholder. Count each legacy leg link once and group
-the talus, calcaneus and toes by foot. The spec supplies no independent
-per-link leg masses, so their individual masses are unverified.
-
-The iron fixture uses fixed grip hands of 0.5491357853472616 kg each from
-`native_geometry_spec_9967.json`. For a full-body-v1 grip, check the mass
-against the single-hand table share first, then the fixed reference. The
-80 kg lifting fixture has two table-derived hands of 0.488 kg each.
-Each grip standoff accounts for 0.01 kg.
-
-Count the clubhead, rigid shaft and grip as equipment only when the declared
-component masses sum to the declared club total and the solid matches its
-component mass. Use the club partition tolerance of 1e-9 kg for mass matches.
-Each component and each hand or standoff can be counted once. Extra solids,
-duplicates and mismatched masses remain untraced. These checks infer the
-source from the specification and cannot distinguish identical mass values.
-
-For each segment, subtract its target from the sum of solid masses. Items
-outside the anatomical table have a zero target. Adding all signed differences
-and `table_minus_subject_kg` yields `excess_kg`. This keeps table rounding
-visible. A missing subject leaves the excess undefined. An incomplete table
-leaves the segment targets and differences undefined.
+Sum actual minus target across segments (zero target for extras) and add `table_minus_subject_kg` to obtain `excess_kg`. Without a subject the excess is undefined. Without a complete table, targets and differences are undefined.
 
 ## Iron Reference
 
@@ -55,13 +26,8 @@ leaves the segment targets and differences undefined.
 | Bare Iron | 0.428000 | 0 | +0.428000 |
 | Total | 79.473492 | 78.000000 | +1.473492 |
 
-Values are rounded for display. Require zero untraced mass and closure to
-1e-12 kg in the unrounded reference. The non-equipment difference is
-1.045492 kg. These results diagnose the existing model without changing its
-inertias or establishing the accuracy of its dynamics.
+The rounded values above use `tests/fixtures/club_face/spec_iron7.json`. Require zero untraced mass and closure within 1e-12 kg before rounding. The non-equipment difference is 1.045492 kg. The assumed subject and generic estimate remain unvalidated. This audit leaves dynamics unchanged.
 
 ## Reproduction
 
-Run `python -m pytest -q tests/unit/body_part_viz/test_inertia_view.py`.
-The ledger tests use synthetic poses. The optional compiled-model check
-also compares per-body mass, centre of mass and principal moments.
+Run `python3 -m pytest -q tests/unit/body_part_viz/test_inertia_view.py`. Synthetic poses suffice. The optional compiled-model check compares per-body mass, centre of mass and principal moments.

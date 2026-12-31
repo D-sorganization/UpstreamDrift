@@ -500,3 +500,31 @@ def test_missing_mass_fraction_is_invalid() -> None:
     del spec["anthropometry"]["segments"]["head"]["mass_fraction"]
     with pytest.raises(ValueError, match="mass_fraction"):
         _static_document(spec)
+
+
+def test_v2_lumbar_solid_retains_table_mass() -> None:
+    path = "docs/development/full_body_models/full_body_spec_anthro_driver_v2.json"
+    spec = json.loads((FIXTURE.parents[3] / path).read_bytes())
+    ledger = _static_document(spec)["mass_ledger"]
+    assert ledger["segments"]["middle_trunk"]["delta_kg"] == pytest.approx(0)
+    assert ledger["untraced_mass_kg"] == 0
+
+
+@pytest.mark.parametrize("club", ["driver", "iron7"])
+def test_chain_budget_counts_each_link_once(club: str) -> None:
+    from src.shared.python.motion_matching.execution.golfer_reference_specs import (
+        reference_spec,
+    )
+
+    spec = reference_spec(club)
+    assert _static_document(spec)["mass_ledger"]["untraced_mass_kg"] == 0
+    tip = spec["club"]["shaft"]["tip_link"]
+    solids = next(b["solids"] for b in spec["bodies"] if b["name"] == tip)
+    link = next(s for s in solids if s["name"] == tip)
+    solids.append(link.copy())
+    ledger = _static_document(spec)["mass_ledger"]
+    assert ledger["untraced_mass_kg"] == pytest.approx(link["mass_kg"])
+    solids.pop()
+    link["mass_kg"] *= 2
+    ledger = _static_document(spec)["mass_ledger"]
+    assert ledger["untraced_mass_kg"] == pytest.approx(link["mass_kg"])
