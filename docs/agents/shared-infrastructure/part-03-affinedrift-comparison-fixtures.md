@@ -112,6 +112,22 @@ resolution (`resolve_safe_path`), domain-separated dedup keys
 gating (`assert_public_build_eligible`, holding `CMU`, `GolfPose`, and private
 tenants out of public builds).
 
+## Matched-Swing Cohort Selection
+
+Use `matched_swing.cohort_selection.select_cohort` (#18024) for P17–P24.
+Supply the contiguous sample bounds and validated events in seconds, club speed
+in m/s, the complete launch scalar tuple, and the upstream wrist quality verdict.
+Rank one is closest to that participant’s eligible median club speed, breaking
+ties by lexical trial ID. Missing fits may be nominated. A failed body or C3D
+round-trip check excludes the trial and retains the receipt digests.
+
+Pass the full batch to `persist_cohort(scope, trials)` to atomically replace
+`cohorts/representative_v1.json` inside the MultiSenseGolf partition. The snapshot
+keeps all ranks and rejection reasons. Each screened, showcase-eligible manifest
+counts once toward 833 completed trials, each participant once toward eight body
+matches. Overlay coverage also requires an explicit club-overlay pass on the same
+trial. A nomination alone earns no coverage and grants no publication rights.
+
 ## Grip Load Reports
 
 Use `src.shared.python.reporting.swing_report.hub.hub_report(manifest, samples)`

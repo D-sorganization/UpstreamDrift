@@ -79,6 +79,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      - Run `python -O -m pytest --disable-socket tests/unit/motion_pipeline/test_map_hjc_calibration.py`. Seed 17967 requires error below 5 mm and squared Mahalanobis distance ≤16.27. Seed 777 requires below 6 mm with 15% outliers. Synthetic evidence only.
    - Tool Contract
    - Matched-Swing Partition Isolation
+   - [Matched-Swing Cohort Selection](shared-infrastructure/part-03-affinedrift-comparison-fixtures.md#matched-swing-cohort-selection)
    - Grip Load Reports
    - Swing Report Capture Manifest
    - [Motion Capture Conversion](../motion_pipeline/formats.md#converting-motion-captures)
