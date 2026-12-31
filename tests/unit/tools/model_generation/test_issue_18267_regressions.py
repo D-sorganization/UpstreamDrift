@@ -171,6 +171,36 @@ class TestUnifiedDiffHeaders:
         assert diff.unified_diff.startswith("--- original\n+++ modified\n")
         assert "@@ -1 +1 @@\n" in diff.unified_diff
 
+    def test_trailing_newline_removed_is_visible_in_diff(self) -> None:
+        editor = URDFTextEditor()
+        editor.load_string("<a/>\n")
+        diff = editor.get_diff_with_string("<a/>")
+        assert diff.has_changes
+        assert diff.unified_diff != ""
+        assert "\\ No newline at end of file\n" in diff.unified_diff
+        assert len(diff.hunks) == 1
+        assert diff.additions == 1
+        assert diff.deletions == 1
+
+    def test_trailing_newline_added_is_visible_in_diff(self) -> None:
+        editor = URDFTextEditor()
+        editor.load_string("<a/>")
+        diff = editor.get_diff_with_string("<a/>\n")
+        assert diff.has_changes
+        assert diff.unified_diff != ""
+        assert "\\ No newline at end of file\n" in diff.unified_diff
+        assert len(diff.hunks) == 1
+        assert diff.additions == 1
+        assert diff.deletions == 1
+
+    def test_identical_content_without_trailing_newline_has_no_diff(self) -> None:
+        editor = URDFTextEditor()
+        editor.load_string("<a/>")
+        diff = editor.get_diff_with_string("<a/>")
+        assert not diff.has_changes
+        assert diff.unified_diff == ""
+        assert diff.hunks == []
+
 
 class TestSideBySideContextLines:
     """Case 5: context_lines must trim unchanged rows around changes."""

@@ -80,22 +80,27 @@ class TextEditorDiffMixin:
             raise ValueError("original must be provided")
         from .text_editor import DiffHunk, DiffResult
 
-        def _terminated(text: str) -> list[str]:
-            lines = text.splitlines(keepends=True)
-            return [line if line.endswith("\n") else line + "\n" for line in lines]
+        original_lines = original.splitlines(keepends=True)
+        modified_lines = modified.splitlines(keepends=True)
 
-        original_lines = _terminated(original)
-        modified_lines = _terminated(modified)
-
-        diff_lines = list(
-            difflib.unified_diff(
-                original_lines,
-                modified_lines,
-                fromfile="original",
-                tofile="modified",
-                lineterm="\n",
-            )
-        )
+        diff_lines: list[str] = []
+        for line in difflib.unified_diff(
+            original_lines,
+            modified_lines,
+            fromfile="original",
+            tofile="modified",
+            lineterm="\n",
+        ):
+            # A final line without a trailing newline differs from the
+            # same line with one, but difflib emits it unterminated;
+            # terminate it and add the standard marker so a
+            # newline-only change stays visible instead of collapsing
+            # to an empty diff.
+            if line[:1] in (" ", "+", "-") and not line.endswith("\n"):
+                diff_lines.append(line + "\n")
+                diff_lines.append("\\ No newline at end of file\n")
+            else:
+                diff_lines.append(line)
         unified_diff = "".join(diff_lines)
 
         hunks = []
@@ -135,7 +140,7 @@ class TextEditorDiffMixin:
             elif line.startswith("-"):
                 current_hunk_lines.append(line)
                 deletions += 1
-            elif line.startswith(" ") or line == "\n":
+            elif line.startswith(("\\", " ")) or line == "\n":
                 current_hunk_lines.append(line)
 
         if current_hunk_lines:
