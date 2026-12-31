@@ -137,6 +137,22 @@ class BeltSettings:
         """Raises ``ValueError`` for a size that is not positive or cannot fit."""
         if self.belt_rgba is None or self.buckle_rgba is None:
             raise ValueError("the belt and its buckle need a colour each")
+        for name, colour in (
+            ("belt_rgba", self.belt_rgba),
+            ("buckle_rgba", self.buckle_rgba),
+        ):
+            try:
+                values = tuple(float(v) for v in colour)
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"belt {name} must be four numbers in [0, 1]"
+                ) from error
+            if len(values) != 4 or not all(
+                math.isfinite(v) and 0.0 <= v <= 1.0 for v in values
+            ):
+                raise ValueError(f"belt {name} must be four finite numbers in [0, 1]")
+            if values[3] != 1.0:
+                raise ValueError(f"belt {name} must be opaque (alpha 1)")
         check_sizes(self, "belt")
         if self.above_m >= self.height_m or self.thickness_m >= 2.0 * self.gap_m:
             raise ValueError("belt needs above_m < height_m, thickness_m < 2 gap_m")
