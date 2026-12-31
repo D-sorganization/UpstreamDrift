@@ -1,10 +1,10 @@
 /** SwingLab track analysis in SI units. Run on load or event edits, outside playback. */
-const planeDot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
-const cross3 = (a, b) => [
+export const dot3 = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+export const cross3 = (a, b) => [
   a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0],
 ];
-const norm3 = a => Math.hypot(...a);
-const minus3 = (a, b) => a.map((v, i) => v - b[i]);
+export const norm3 = a => Math.hypot(...a);
+export const minus3 = (a, b) => a.map((v, i) => v - b[i]);
 const xyz = [0, 1, 2];
 
 // One-sided Jacobi SVD of the centered N x 3 point matrix. Rotate its columns
@@ -37,12 +37,13 @@ function principalAxes(rows) {
   return null;
 }
 
-function functionalPlane(points, top, impact, rate) {
-  const window = points.slice(top, impact+1);
-  const samples = window.filter(Boolean).length;
+/** Least-squares plane of an inclusive window. By default any gap invalidates the fit. */
+export function functionalPlane(points, top, impact, rate, minCoverage = 1) {
+  const recorded = points.slice(top, impact+1), window = recorded.filter(Boolean);
+  const samples = window.length;
   const evidence = { samples, intervalS: [top/rate, impact/rate] };
   const missing = reason => ({ ...evidence, normal: null, rmsM: null, reason });
-  if (samples !== window.length) return missing('gap');
+  if (samples < 3 || samples < minCoverage*recorded.length) return missing('gap');
   const centerM = xyz.map(k => window.reduce((sum,p) => sum+p[k], 0)/samples);
   const rows = window.map(p => minus3(p,centerM));
   const axes = principalAxes(rows);
@@ -52,7 +53,7 @@ function functionalPlane(points, top, impact, rate) {
   const { normal, spread } = axes[0];
   let circulation = 0;
   for (let i = 1; i < rows.length; i++) {
-    circulation += planeDot(cross3(rows[i-1],rows[i]), normal);
+    circulation += dot3(cross3(rows[i-1],rows[i]), normal);
   }
   return { ...evidence, centerM, rmsM: spread/Math.sqrt(samples),
     normal: circulation < 0 ? normal.map(v => -v) : normal };
@@ -64,7 +65,8 @@ function functionalPlane(points, top, impact, rate) {
 // span the two residual degrees of freedom per axis (6 DOF total; 4 DOF normal to v).
 const BEND_TO_RESIDUAL_SNR = 6;
 
-function localFit(points, i, rate) {
+/** Velocity and acceleration of the centered quadratic; null at the ends and across gaps. */
+export function windowFit(points, i, rate) {
   if (i < 2 || i+2 >= points.length) return null;
   const window = points.slice(i-2,i+3);
   if (window.includes(null)) return null;
@@ -72,16 +74,23 @@ function localFit(points, i, rate) {
     (sum,w,j) => sum+w*(window[j][k]-window[2][k]),0));
   const velocityMps = derivative([-2,-1,0,1,2], rate/10);
   const accelerationMps2 = derivative([2,-1,-2,-1,2], rate*rate/7);
+  return { window, derivative, velocityMps, accelerationMps2 };
+}
+
+function localFit(points, i, rate) {
+  const fit = windowFit(points, i, rate);
+  if (!fit) return null;
+  const { window, derivative, velocityMps, accelerationMps2 } = fit;
   const p3 = derivative([-1,2,0,-2,1], 1);
   const p4 = derivative([1,-4,6,-4,1], 1);
   const axis = cross3(velocityMps, accelerationMps2);
   const speed = norm3(velocityMps), area = norm3(axis);
   const curvature = area / speed**3;
-  const ssrTotal = planeDot(p3, p3)/10 + planeDot(p4, p4)/70;
+  const ssrTotal = dot3(p3, p3)/10 + dot3(p4, p4)/70;
   let ssrPerp = ssrTotal;
   if (speed > 0) {
-    const t3 = planeDot(p3, velocityMps)/speed;
-    const t4 = planeDot(p4, velocityMps)/speed;
+    const t3 = dot3(p3, velocityMps)/speed;
+    const t4 = dot3(p4, velocityMps)/speed;
     ssrPerp = Math.max(0, ssrTotal - (t3*t3)/10 - (t4*t4)/70);
   }
   const residualM = Math.sqrt(ssrTotal/6);
@@ -92,13 +101,14 @@ function localFit(points, i, rate) {
     [1,2,3].every(j => {
       const before = minus3(window[j], window[j-1]);
       const after = minus3(window[j+1], window[j]);
-      return planeDot(cross3(before, after), axis) > 0;
+      return dot3(cross3(before, after), axis) > 0;
     });
   return { velocityMps, accelerationMps2, originM: points[i],
     residualM, bendM, perpResidualM, axis, area, geomStable };
 }
 
-function localPlanes(points, rate) {
+/** Osculating plane per frame; its normal is null where noise or a turn reversal hides it. */
+export function localPlanes(points, rate) {
   const fits = points.map((_, i) => localFit(points, i, rate));
   return fits.map((fit, i) => {
     if (!fit) return null;

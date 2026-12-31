@@ -2,17 +2,20 @@
 import { computeSpeedSeries, generateDemoRW3 } from '../rw3_viewer/core.mjs';
 import { captureMetrics } from './metrics.mjs';
 import { wristAngle } from './delivery.mjs';
-import { analyzePlanes } from './planes.mjs';
+import { functionalPlane, localPlanes } from './planes.mjs';
+import { CLUB_PRESETS, clubKinetics } from './kinetics.mjs';
+import { measuredPoints, midHands } from './plane_view.mjs';
 import { leadSide } from './trace_drawer.mjs';
 
 export const LANDMARK_NAMES = Object.freeze(['Address', 'Takeaway', 'Lead arm parallel', 'Top', 'Early downswing', 'Shaft parallel', 'Impact', 'Release', 'Follow-through', 'Finish']);
 const [TOP_PIN, IMPACT_PIN] = [3, 6];
 const trackOf = (side, item) => side.tracks.find((track) => track.item === item);
 
-function clubSpeed({ parsed }) {
+function clubSpeed({ parsed, tracks }) {
   try {
     const speeds = computeSpeedSeries(parsed, 'Club');
-    return (frame) => speeds[frame];
+    const club = tracks.find(track => track.item === 'Club');
+    return (frame) => club?.valid[frame] ? speeds[frame] : null;
   } catch { return () => null; } // No Club channels, clock or units.
 }
 function xFactor({ parsed }) {
@@ -30,13 +33,26 @@ function fspInclination(side) {
   let angle = null;
   const club = trackOf(side, 'Club'), top = side.pins[TOP_PIN], impact = side.pins[IMPACT_PIN];
   if (club && side.parsed.sampleRate && impact - top >= 2) {
-    const { normal } = analyzePlanes(club, { sampleRate: side.parsed.sampleRate, top, impact }).fsp;
+    const { normal } = functionalPlane(measuredPoints(club), top, impact, side.parsed.sampleRate);
     if (normal) angle = Math.acos(Math.min(1, Math.abs(normal[2]))) * 180 / Math.PI;
   }
   return (frame) => (frame === impact ? angle : null);
 }
-/** No in-plane force source yet (#17936). Replace `read` to supply one. */
-const noForce = () => () => null;
+const forceCache = new WeakMap();
+/** One estimate per side and preset. Only measured five-frame windows have a force. */
+function comparisonForces(side) {
+  const preset = Object.hasOwn(CLUB_PRESETS, side.preset) && CLUB_PRESETS[side.preset];
+  const track = trackOf(side, 'Club'), rate = side.parsed.sampleRate;
+  if (!preset || !track || !rate) return [];
+  const cached = forceCache.get(side.tracks);
+  if (cached?.preset === preset && cached.rate === rate) return cached.rows;
+  const grip = midHands(side.tracks);
+  if (!grip) return [];
+  const club = measuredPoints(track);
+  const rows = clubKinetics(club, grip, localPlanes(club, rate), rate, preset);
+  forceCache.set(side.tracks, { preset, rate, rows });
+  return rows;
+}
 
 /** `read(side)` returns `frame => number|null`. Sides hold `parsed`, display `tracks` (+Z up) and `pins`. */
 export const COMPARE_METRICS = Object.freeze([
@@ -45,12 +61,18 @@ export const COMPARE_METRICS = Object.freeze([
   { key: 'leadWrist', label: 'Lead wrist bend', unit: '°', read: wrist('lead') },
   { key: 'trailWrist', label: 'Trail wrist bend', unit: '°', read: wrist('trail') },
   { key: 'fsp', label: 'FSP inclination', unit: '°', read: fspInclination },
-  ...['x', 'y', 'z'].map((axis) => ({ key: `isp${axis.toUpperCase()}`, label: `ISP force ${axis}`, unit: 'N', read: noForce })),
+  ...['tangential', 'radial', 'normal'].map(axis => ({
+    key: 'isp-' + axis, label: 'ISP ' + axis, unit: 'N',
+    read: side => { const rows = comparisonForces(side); return frame => rows[frame]?.[axis]; },
+  })),
 ]);
 
 function checkSide(side) {
   if (!side?.parsed || !Array.isArray(side.tracks) || !Array.isArray(side.pins)) throw new TypeError('A side needs parsed, tracks and pins.');
-  if (side.pins.length !== LANDMARK_NAMES.length) throw new RangeError('A side needs ten landmark frames.');
+  if (side.pins.length !== LANDMARK_NAMES.length || side.pins.some((f, i) =>
+    !Number.isInteger(f) || f < 0 || f >= side.parsed.rows.length || (i && f <= side.pins[i-1]))) {
+    throw new RangeError('A side needs ten ordered landmark frames within the capture.');
+  }
 }
 
 /** Rows of `{ key, label, unit, cells }`; each cell is `{ a, b, delta }` with delta = A − B, null when unobserved. */

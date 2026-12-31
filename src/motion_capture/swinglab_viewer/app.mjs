@@ -10,6 +10,8 @@ import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { eventPins, ghostFrame } from './pins.mjs';
 import { LANDMARK_NAMES, landmarkDeltas, renderViews, showDeltas, splitViewports, syntheticReferenceRW3 } from './compare.mjs';
+import { readSwing } from './c3d.mjs';
+import { createPlanePanel } from './plane_view.mjs';
 import { createStudio } from './studio.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 import { createCoach } from './coach_view.mjs';
@@ -96,13 +98,14 @@ function applyBackdrop(mode) {
     swing.skeleton.objects[1].material.color.setHex(spec.mode === 'studio-dark' ? 0x8fa6b0 : 0x3c5563);
     showTraces();
   }
-  render();
 }
 
 const trailStart = () => Math.max(0, swing.frame - TRAIL_FRAMES);
 const railTrack = () => swing.tracks.find((track) => track.item === $('joint').value);
 
 function render() {
+  // Load sets the view, selection and backdrop synchronously. Draw only the finished rig.
+  if (!swing || swing.initializing) return;
   const { yaw, pitch, distance, target } = orbit, flat = distance * Math.cos(pitch);
   camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
   camera.lookAt(target);
@@ -129,13 +132,13 @@ function drawViews() {
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
   views[0].hide = ghost.skeleton.objects;
-  views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
+  views[1].hide = [guides, targetArrow, planePanel.object, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   renderViews(renderer, h, views, (view) => {
     camera.position.copy(home);
     if (view === views[1]) camera.position.add(ghost.offset);
     renderer.render(scene, camera);
   });
-  camera.position.copy(home);
+  camera.position.copy(home); camera.updateMatrixWorld();
 }
 
 const isPlaced = (track, frame) => track.status[frame] <= FRAME_STATUS.INTERPOLATED;
@@ -321,13 +324,19 @@ function show(frame) {
   const values = swing.metrics(frame);
   for (const update of metricCells) update(values);
   showDelivery();
+  planePanel.show(frame);
   swing.skeleton.show(frame);
   swing.studio.show(frame);
   displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
   render();
 }
-function stop() { cancelAnimationFrame(timer); timer = 0; $('play').textContent = 'Play'; }
+// Keep pause and scrub responsive on slower renderers. Still frames use full resolution.
+function stop() {
+  cancelAnimationFrame(timer); timer = 0; $('play').textContent = 'Play';
+  if (renderer.getPixelRatio() !== devicePixelRatio) resize();
+}
+
 function seek(frame) { stop(); if (swing) show(Math.min(swing.last, Math.max(0, Math.round(frame)))); }
 
 function drawRail() {
@@ -384,6 +393,8 @@ function placeFloor(tracks) {
   floorGrid.position.copy(center); backdropGroup.position.copy(center);
   scene.add(floorGrid);
 }
+
+const planePanel = createPlanePanel(THREE, $, () => { if (swing) show(swing.frame); });
 
 /* frame-start */
 const frameTable = /* frame-table */;
@@ -463,14 +474,15 @@ function captureTracks(parsed) {
   return tracks;
 }
 
+// Convert the frame table’s +Y up to the renderer’s +Z up.
+const sceneRotation = ([x, y, z]) => [x, z.map(v => -v), y];
+
 /** Replace the scene only after the whole capture has been read. */
 function load(parsed, source, override, anchors = []) {
   // Gaps are filled in source axes, then rotated: hover text keeps source coordinates for estimates too.
   const raw = captureTracks(parsed);
   const state = resolveFrame(raw,parsed.meta,override);
-  // The frame table is Three.js +Y up; this scene is +Z up, so (x, y, z) becomes (x, -z, y).
-  const [x, y, z] = state.matrix;
-  const rotation = [x, z.map((v) => -v), y];
+  const rotation = sceneRotation(state.matrix);
   const tracks = applyFrameRotation(raw, rotation);
   // New axes for the same recording keep its pins and ghost; another recording clears them.
   const sameRecording = swing?.parsed === parsed;
@@ -487,7 +499,7 @@ function load(parsed, source, override, anchors = []) {
   $('confirm').onclick=()=>load(parsed,source,{...state,confirmed:true});
   $('badge').textContent=override?.confirmed ? state.badge : override ? 'Unconfirmed' : 'Auto-Inferred';
   $('warnings').textContent=state.warnings.join(' ');
-  if (override?.confirmed) return; // The same axes only update the badge and warnings.
+  if (override?.confirmed) { planePanel.confirm(); return; } // Same axes: keep the scene, unlock signed directions.
   stop();
   removeGhost();
   for (const child of [...scene.children]) scene.remove(child);
@@ -495,9 +507,9 @@ function load(parsed, source, override, anchors = []) {
   swing?.studio.dispose();
   floorGrid?.geometry.dispose(); floorGrid?.material.dispose();
   swing?.traces.forEach((view) => view.dispose());
-  swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
+  disposeRig(swing);
   const traces = tracks.map((track) => createTraceView(THREE, track));
-  swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation };
+  swing = { initializing: true, metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation };
   $('upAxis').value = state.up; $('targetAxis').value = state.target;
   clearAxes(); captureSummary(parsed, tracks);
   $('deliveryTarget').value = $('loftInput').value = '';
@@ -506,11 +518,12 @@ function load(parsed, source, override, anchors = []) {
   swing.pins = kept.pins ?? (parsed.rows.length >= 10 ? eventPins(parsed.rows.length) : null);
   if (kept.ghost) placeGhost(kept.ghost);
   updatePins();
-  scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
+  planePanel.load({ tracks, rate: swing.rate, pins: swing.pins, confirmed: Boolean(override?.confirmed) });
+  scene.add(planePanel.object, ...swing.skeleton.objects, ...traces.map((view) => view.object));
   placeFloor(tracks);
   swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
-  resize(); aim('Home');
+  fitStage(); resize(); aim('Home');
   scene.add(guides);
   coach.reset(swing, floorGrid.position.z, parsed.captureId && `${parsed.captureId}:${state.up}:${state.target}`);
   listJoints(); pickTraces(presetItems('Club+Hands', tracks));
@@ -525,6 +538,7 @@ function load(parsed, source, override, anchors = []) {
   });
   if (!sameRecording) $('axialLead').value = anchors[3] ?? '';
   updateRotation();
+  swing.initializing = false;
   drawRail(); show(0);
 }
 
@@ -533,7 +547,8 @@ function aim(name) {
   const { target, ...angles } = cameraPreset(name, swing.view);
   Object.assign(orbit, angles);
   // A narrow window needs a longer view to keep the swing's width in frame.
-  orbit.distance *= Math.min(1.8, Math.max(1, 1 / camera.aspect));
+  const { w, h } = splitOn() ? stageViews()[0] : { w: $('stage').clientWidth, h: $('stage').clientHeight };
+  orbit.distance *= Math.min(1.8, Math.max(1, h / Math.max(1, w)));
   orbit.target.fromArray(target); render();
 }
 
@@ -592,7 +607,7 @@ async function openFile(file) {
   try {
     const bytes = await file.arrayBuffer();
     if (request !== generation) return;
-    const parsed = parseRW3(new TextDecoder().decode(bytes), file.name);
+    const parsed = await readSwing(file);
     if (globalThis.crypto?.subtle) {
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       parsed.captureId = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
@@ -606,9 +621,14 @@ $('eventIndex').value = '3';
 const selectedPin = () => Number($('eventIndex').value);
 const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixed(4)} s` : `${frame} · no clock`;
 
+// Map ten equally spaced phase stops through the same piecewise warp as playback.
+const phasePins = eventPins(901);
+$('comparePhase').oninput = e => seek(ghostFrame(phasePins, swing.pins, Number(e.target.value)));
+
 function displayGhost(frame) {
   if (!ghost) return;
   const mapped = ghostFrame(swing.pins, ghost.pins, frame);
+  $('comparePhase').value = ghostFrame(swing.pins, phasePins, frame) ?? (frame < swing.pins.frames[0] ? 0 : 900);
   for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
   if (mapped !== null) ghost.skeleton.show(mapped);
   $('ghostTime').textContent = mapped === null ? 'Ghost outside P1–P10' : `Ghost · ${nativeStamp(mapped, ghost.rate)}`;
@@ -627,22 +647,24 @@ function updatePins() {
   $('events').hidden = !swing.pins;
   if (!swing.pins) $('events').open = false;
   $('ghostRow').hidden = $('clearGhost').hidden = !ghost;
-  $('addGhost').textContent = ghost ? 'Replace ghost' : 'Open ghost RW3';
+  $('addGhost').textContent = ghost ? 'Replace ghost' : 'Open reference';
   if (swing.pins) updateSlider('primary', swing);
   if (ghost) updateSlider('ghost', ghost);
-  $('splitRow').hidden = $('deltaRow').hidden = !ghost;
+  $('phaseRow').hidden = $('splitRow').hidden = $('deltaRow').hidden = !ghost;
   updateDeltas();
 }
 
 /** Recomputed only while the table is open. */
 function updateDeltas() {
-  if (!ghost || !$('deltaOn').checked) return $('deltas').replaceChildren();
-  const side = ({ parsed, tracks, pins }) => ({ parsed, tracks, pins: pins.frames });
-  showDeltas($('deltas'), landmarkDeltas(side({ parsed: swing.parsed, tracks: swing.tracks, pins: swing.pins }), side(ghost)));
+  $('forceNote').hidden = !ghost || !$('deltaOn').checked;
+  if ($('forceNote').hidden) return $('deltas').replaceChildren();
+  const side = ({ parsed, tracks, pins }) => ({ parsed, tracks, pins: pins.frames, preset: $('clubPreset').value });
+  showDeltas($('deltas'), landmarkDeltas(side(swing), side(ghost)));
 }
 
 function focusEvent() {
   updatePins();
+  planePanel.refit();
   seek(swing.pins.frames[selectedPin()]);
 }
 
@@ -650,19 +672,26 @@ function removeGhost() {
   ghostGeneration++;
   if ($('error').textContent.startsWith('Cannot open ghost:')) $('error').textContent = '';
   if (!ghost) return;
-  for (const object of ghost.skeleton.objects) {
+  disposeRig(ghost);
+  ghost = null;
+  $('ghostTime').textContent = '';
+}
+
+function disposeRig(rig) {
+  if (!rig) return;
+  for (const object of rig.skeleton.objects) {
     scene.remove(object);
     object.dispose?.();
     object.geometry.dispose();
     object.material.dispose();
   }
-  ghost = null;
-  $('ghostTime').textContent = '';
 }
 
-/** Show a ghost in the main recording's display axes; both files must share their source axes. */
+/** Resolve C3D screen hints independently. RW3 pairs retain their shared manual frame. */
 function placeGhost({ raw, pins, rate, parsed }) {
-  const tracks = applyFrameRotation(raw, swing.rotation), skeleton = createSkeleton(tracks, { overlay: true });
+  const independent = parsed.format === 'c3d' || swing.parsed.format === 'c3d';
+  const rotation = independent ? sceneRotation(resolveFrame(raw, parsed.meta).matrix) : swing.rotation;
+  const tracks = applyFrameRotation(raw, rotation), skeleton = createSkeleton(tracks, { overlay: true });
   removeGhost();
   const offset = new THREE.Vector3(...addressView(tracks).center).sub(point.fromArray(swing.view.center));
   ghost = { raw, skeleton, pins, rate, parsed, tracks, offset };
@@ -673,14 +702,13 @@ async function openGhost(file) {
   if (!file || !swing.pins) return;
   const request = ++ghostGeneration;
   try {
-    const text = await file.text();
+    const parsed = await readSwing(file);
     if (request !== ghostGeneration) return;
-    const parsed = parseRW3(text, file.name);
     const pins = eventPins(parsed.rows.length), raw = captureTracks(parsed);
     if (measuredBox(raw).isEmpty()) throw new Error('No measured positions.');
     placeGhost({ raw, pins, rate: parsed.sampleRate, parsed });
     $('error').textContent = '';
-    focusEvent();
+    fitStage(); focusEvent();
   } catch (error) {
     if (request === ghostGeneration) $('error').textContent = `Cannot open ghost: ${error.message}`;
   }
@@ -696,6 +724,7 @@ $('clearGhost').onclick = () => { removeGhost(); updatePins(); fitStage(); resiz
 $('reference17937').onclick = () => openGhost(new File([syntheticReferenceRW3()], 'synthetic-reference.rw3'));
 $('split').onchange = () => { fitStage(); resize(); };
 $('deltaOn').onchange = updateDeltas;
+$('clubPreset').addEventListener('change', updateDeltas);
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
   // Hover reads Player A's view only.
@@ -735,9 +764,14 @@ $('play').onclick = () => {
   if (timer) return stop();
   let previous = performance.now(), cursor = swing.frame === swing.last ? 0 : swing.frame;
   const tick = (now) => {
-    cursor += Math.max(0, now - previous) * swing.playbackRate * Number($('rate').value) / 1000; previous = now;
+    const elapsed = Math.max(0, now - previous); previous = now;
+    const resizePlayback = elapsed > 100 && renderer.getPixelRatio() > 0.5;
+    if (resizePlayback) renderer.setPixelRatio(0.5);
+    // Treat longer stalls (including a suspended tab) as pauses, so resuming cannot skip the swing.
+    cursor += Math.min(elapsed, 100) * swing.playbackRate * Number($('rate').value) / 1000;
     if (cursor >= swing.last) return seek(swing.last);
-    show(Math.floor(cursor)); timer = requestAnimationFrame(tick);
+    if (resizePlayback || Math.floor(cursor) !== swing.frame) show(Math.floor(cursor));
+    timer = requestAnimationFrame(tick);
   };
   $('play').textContent = 'Pause'; timer = requestAnimationFrame(tick);
 };
@@ -769,7 +803,12 @@ $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo', 
 for (const id of [...eventFields, 'axialLead']) $(id).oninput = updateRotation;
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'drawer', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
+for (const panel of $('views').querySelectorAll('details')) {
+  panel.addEventListener('toggle', () => {
+    if (panel.open && window.innerWidth > 720) panel.scrollIntoView({ block: 'nearest' });
+  });
+}
+for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'planes', 'coach', 'drawer', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);

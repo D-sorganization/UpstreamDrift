@@ -12,7 +12,7 @@ and CSV export. Both read files with the same parser.
 
 ## Reading a Swing
 
-- Open or drop an `.rw3` file with X, Y, Z channels and known units. A failed import
+- Open or drop an `.rw3` or `.c3d` file with X, Y, Z channels and known units. A failed import
   keeps the previous swing on screen.
 - Drag to orbit and scroll to zoom. Head and foot markers set Up automatically, with Y_SCREEN then +Z as fallbacks. Check Up and Target before confirming.
 - Camera presets are placed from the shoulder line over the first tenth of the
@@ -235,8 +235,8 @@ detection implied. **Edited** pins stay fixed while unedited guides redistribute
 between them. The slider reserves one frame per intervening event to keep P1
 through P10 in order. **Reset pins** restores both sets of guides.
 
-Choose **Open ghost RW3** for a pink overlay, drawn over the solid figure. Use recordings with the same
-spatial origin and axes. Set the same event on each slider, then scrub or play.
+Choose **Open reference** for a pink overlay, drawn over the solid figure.
+Use recordings with the same spatial origin for an overlay. Set the same event on each slider, then scrub or play.
 Between consecutive pins the viewer maps the fraction of the main interval to
 the corresponding ghost interval and displays the nearest recorded frame.
 Outside the main P1–P10 interval the ghost is hidden. A ghost joint with a short, interpolated gap is amber,
@@ -245,17 +245,23 @@ as on the main skeleton; longer dropouts stay hidden.
 Frame numbers start at zero. Each time uses that recording’s sample rate
 and shows **no clock** if unknown. Alignment changes only the displayed frame.
 Opening another main recording clears the edits and overlay.
-Changing or confirming the **Up** and **Target** axes keeps them, and turns the
-ghost together with the main recording.
+Changing **Up** or **Target** keeps both sets of pins. RW3 pairs share manual
+axis choices. When either file is C3D, the reference uses its own inferred
+axes and screen hints. Check alignment before interpreting signed quantities.
 
 ## Comparing Two Players Side by Side
 
-Open the other recording with **Open ghost RW3**, or choose **Synthetic reference**
+Open the other recording with **Open reference**, or choose **Synthetic reference**
 for a generated stand-in (not tour or player data). Set the P1–P10 pins on both.
 **Side by side** draws Player A and the reference in two views (stacked on a tall
 screen) with one camera angle, each centred on its own golfer. Clear it to return
 to the overlay. Scrubbing keeps the two on the same P-to-P phase. In this mode a
-file dropped on the reference view replaces the reference.
+file dropped on the reference view replaces the reference. **Phase** gives each
+successive pair of landmarks an equal share of the slider. The regular frame
+slider still uses Player A’s native clock. After a render stall over 100 ms,
+playback limits the advance to 100 ms and temporarily lowers the rendering
+resolution. Pause or scrub to see the full-resolution frame. Both views stay
+on the same phase, even if a slow device takes longer to play the swing.
 
 **Landmark deltas** lists Player A, the reference and A minus reference at P1–P10:
 
@@ -264,10 +270,18 @@ file dropped on the reference view replaces the reference.
 - Lead and trail wrist bend (unsigned, needs forearm and hand orientations).
 - FSP inclination from horizontal, fitted from the P4 to the P7 pin and shown at
   P7. It depends on those pins and on the confirmed Up axis.
-- ISP force components, unavailable until a force source exists (#17936).
+- ISP tangential, radial and normal force components in N. Choose a club in
+  **Swing planes and club force** to apply the same mass and geometry preset
+  to both recordings. These estimates require a stable plane and measured
+  Club, LHand and RHand positions across the five-frame window. The Club point
+  must be at the head. Ball contact is excluded.
 
-A dash means the recording does not support the value. Reference files are
-`.rw3` only; the browser viewer has no C3D reader yet.
+A dash means the recording does not support the value. Both pickers accept
+Intel C3D files up to 32 MiB with integer or floating-point data in mm, cm or m.
+The viewer reads point positions and residuals, skips interleaved analog samples
+and treats negative residuals as missing. Point labels must be unique. Standard
+labels such as `Club` and `LHand` connect the skeleton. Other labels remain
+individual markers. Point data alone cannot establish sensor orientations.
 
 ## Calibrating Club Delivery
 
@@ -318,6 +332,24 @@ the biomechanics panel or the Spine-axis X-Factor panel. On a window up to 720 p
 wide, an open panel hides the other panels and the camera and trace options, and the
 swing is drawn in the space below it. Close it to choose another panel. Only the
 Validation Inspector keeps the playback options, because it needs the joint picker.
+
+## Swing Planes and Club Force
+
+Open **Swing planes and club force**. It needs a recorded sample rate, a Club
+sensor at the clubhead, both hand sensors and +Z up.
+
+- **FSP disc** (blue) is the plane fitted between the shaft-horizontal frames
+  around impact (P6 to P8). **Downswing P4–P7** compares it with Top to Impact.
+  Pins you moved replace the detected frames; guides never do. The panel gives
+  inclination, measured and total frames, and perpendicular RMS distance.
+  Direction appears after **Confirm**.
+- **Live ISP disc** (yellow) follows the clubhead during playback. The curves show
+  its inclination and unit normal. They break where the path is too noisy.
+- **Club** selects typical inertia for a driver, 3-wood, 7-iron or wedge. Net
+  force, its parts relative to the ISP and the net couple are then shown as
+  **Derived (Club Preset)**. They are estimates, never measured forces.
+
+Equations, thresholds and limits: [plane analysis](swinglab_planes.md).
 
 ## Driver Forward Kinematics
 

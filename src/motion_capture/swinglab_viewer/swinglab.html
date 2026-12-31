@@ -63,16 +63,24 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #rotation input,#rotation select{width:100%;min-width:0;min-height:44px;padding:6px;border-radius:6px;background:#0f1a21;border:1px solid #446070;color:#fff;font:16px system-ui}
 #readings{margin:10px 0 12px;overflow-wrap:anywhere}#readings strong{color:#7fd6c2}#readings small{color:#a9bcc4}#angle{margin-left:10px}
 #axial,#peaks{display:block;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums}#peaks{color:#bcd2df}
+#planes{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;padding:0 14px;border:1px solid #36505d;border-radius:12px;background:#14232c;box-shadow:0 6px 18px #0003}#planes[open]{width:314px}
+#planes summary{position:sticky;top:0;z-index:1;background:#14232c;padding:12px 0;min-height:44px;color:#93dfd1;font-weight:600}#planes .row{gap:4px 12px}#planes .row label{display:flex;align-items:center;gap:6px;min-height:44px}#planes select{min-height:44px;padding:6px 8px}
+#planes dl{margin:4px 0 8px}#planes dd{flex-wrap:wrap}#planes dd small{width:auto;color:#83ddc8;font-size:11px}#planes small{color:#a9bcc4}
+#ispPlot{position:relative}#ispPlot canvas{display:block;width:100%;height:96px}#ispCursor{position:absolute;inset:0 auto 0 0;width:1px;background:#fff}
 @media(max-width:580px){
 #measurements{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-size:12px}
 #measurements small{display:block;float:none;font-size:10px;line-height:1.4}
 #metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
 }
+@media(min-width:721px){
+ #views{overflow-y:auto}#views>details{flex-shrink:0;max-height:100%}
+}
 @media(max-width:720px){
- body:has(:is(#delivery,#events,#metrics,#rotation,#coach)[open]) :is(#cameras,#drawer,#tools){display:none}
+ body:not(:has(#views>details[open])) #tools{max-height:25vh;overflow-y:auto}
+ body:has(:is(#delivery,#events,#metrics,#rotation,#planes,#coach)[open]) :is(#cameras,#drawer,#tools){display:none}
  body:has(#inspector[open]) :is(#cameras,#drawer,#frameRow){display:none}
- /* With every panel closed, five titles fit above the tools; a wider font scrolls them. */
- #views:not(:has(>details[open])){overflow-y:auto}
+ /* With every panel closed the seven titles fit above the tools; a wider font scrolls them. */
+ #views:not(:has(>details[open])){gap:4px;overflow-y:auto}
  #views>details:not([open]){flex-shrink:0}
  #views>details:not([open])>summary{padding-block:4px;line-height:1.25;align-content:center}
  #views>#coach:not([open]){position:absolute;right:14px;top:58px} /* Under Traces, where there is room. */
@@ -80,8 +88,8 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
  /* One panel at a time: the closed ones give it their room, and the swing keeps 260px. */
  #views:has(>details[open])>details:not([open]){display:none}
  #side:has(#views>details[open])>#views{flex:1}
- :is(#delivery,#events,#metrics,#rotation)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
- #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px}#checks p{margin:1px 0}
+ :is(#delivery,#events,#metrics,#rotation,#planes,#coach)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
+ #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px;line-height:1.25}#checks p{margin:1px 0}
  #checks .row{gap:4px}#checks :is(select,button){padding:6px}
  #inspector summary{position:sticky;top:0;padding:10px 14px;background:#14232c}
  #delivery[open] summary{padding:10px 14px}#setup{padding-bottom:4px}#setup dl{margin-top:4px}dd{padding:2px 0}
@@ -114,7 +122,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <body>
 <div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas></div>
 <div id="hud">
-<header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
+<header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3,.c3d" hidden><button id="open">Open RW3 / C3D</button></header>
 <p id="error" role="alert"></p>
 <div id="side"><div id="views"><nav id="cameras" class="row" aria-label="Camera"></nav>
 <details id="delivery" name="panel">
@@ -153,15 +161,17 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <div class="row">
 <select id="eventIndex" aria-label="Swing event"></select>
 <button id="resetPins">Reset pins</button>
-<input id="ghostFile" type="file" accept=".rw3" hidden>
-<button id="addGhost">Open ghost RW3</button><button id="reference17937">Synthetic reference</button><button id="clearGhost" hidden>Remove ghost</button>
+<input id="ghostFile" type="file" accept=".rw3,.c3d" hidden>
+<button id="addGhost">Open reference</button><button id="reference17937">Synthetic reference</button><button id="clearGhost" hidden>Remove ghost</button>
 </div>
 <label id="splitRow" class="row" hidden><input type="checkbox" id="split">Side by side (off: overlay)</label>
 <label><output id="primaryLabel"></output><input id="primaryPin" aria-label="Primary event frame" type="range"></label>
 <label hidden id="ghostRow"><output id="ghostLabel"></output><input id="ghostPin" aria-label="Ghost event frame" type="range"></label>
 <small>Drag to set each event. Guides are evenly spaced between edits. Only playback is aligned.</small>
 <output id="ghostTime"></output>
-<label id="deltaRow" class="row" hidden><input type="checkbox" id="deltaOn">Landmark deltas</label><table id="deltas"></table>
+<label id="phaseRow" hidden>Phase · P1 to P10<input id="comparePhase" type="range" min="0" max="900" aria-label="Comparison phase"></label>
+<label id="deltaRow" class="row" hidden><input type="checkbox" id="deltaOn">Landmark deltas</label>
+<small id="forceNote" hidden>ISP force · Derived (Club Preset). Select a club in Swing planes for both swings.</small><table id="deltas"></table>
 </div>
 </details>
 <details id="metrics" name="panel">
@@ -179,6 +189,16 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 </div>
 <div id="readings"><strong>Spine-Axis X-Factor</strong><span id="angle"></span> <small>· Derived</small>
 <output id="axial"></output><div id="peaks"></div></div>
+</details>
+<details id="planes" name="panel">
+<summary>Swing planes and club force</summary>
+<div class="row"><label><input type="checkbox" id="showFsp">FSP disc</label><label><input type="checkbox" id="showIsp">Live ISP disc</label>
+<select id="fspWindow" aria-label="FSP window"><option value="execution">Execution P6–P8</option><option value="downswing">Downswing P4–P7</option></select>
+<select id="clubPreset" aria-label="Club preset"><option value="">Club</option></select></div>
+<dl id="planeRows"></dl>
+<div id="ispPlot"><canvas role="img" aria-label="Instantaneous swing plane inclination and normal over the recording"></canvas><i id="ispCursor"></i></div>
+<small id="ispLegend"></small>
+<p><small>Needs the Club sensor at the head and +Z up. Force is what the golfer applies, weight removed, at the mid-hands. Ball contact is ignored.</small></p>
 </details>
 <details id="coach" name="panel">
 <summary>Coaching</summary>

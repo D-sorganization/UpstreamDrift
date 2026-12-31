@@ -73,3 +73,49 @@ test('load the reference, compare side by side and remove it without leaks', { s
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   } finally { await browser.close(); }
 });
+
+test('offline mixed comparison, drop replacement, phase scrubbing and rig disposal', async () => {
+  const { c3dFixture } = await import('./swinglab_c3d_fixture.mjs');
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.addInitScript(countGpu);
+    await page.goto(pathToFileURL(html).href);
+    const capture = { name: 'test.C3D', mimeType: 'application/octet-stream', buffer: c3dFixture({ labels: ['Club', 'LHand', 'RHand', '<img>'] }) };
+    await page.click('#events summary');
+    await page.setInputFiles('#ghostFile', capture);
+    await page.locator('#ghostPin').waitFor();
+    await page.check('#split');
+    await page.check('#deltaOn');
+    await page.fill('#comparePhase', '600');
+    assert.equal(await page.inputValue('#frame'), '159');
+    assert.match(await page.textContent('#ghostTime'), /79 · 0.6583 s/);
+    const drop = async bytes => page.locator('#stage').evaluate((node, data) => {
+      const box = node.getBoundingClientRect(), files = new DataTransfer();
+      files.items.add(new File([new Uint8Array(data)], 'other.c3d'));
+      node.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: files,
+        clientX: box.x + box.width * 0.8, clientY: box.y + box.height * 0.8 }));
+    }, [...bytes]);
+    await drop(c3dFixture({ floating: true, rate: 250, frames: 250 }));
+    await page.waitForFunction(() => document.querySelector('#ghostPin').value === '83');
+    assert.equal(await page.inputValue('#primaryPin'), '80');
+    await drop([1, 2, 3]);
+    await page.locator('#error').filter({ hasText: 'Cannot open ghost' }).waitFor();
+    assert.equal(await page.inputValue('#ghostPin'), '83');
+    const cycle = async () => {
+      await page.setInputFiles('#file', capture);
+      await page.locator('#ghostPin').waitFor({ state: 'hidden' });
+      await page.setInputFiles('#ghostFile', capture);
+      await page.locator('#ghostPin').waitFor();
+      assert.equal(await page.locator('#deltas tbody').count(), 10);
+      assert.equal(await page.locator('img').count(), 0);
+      return page.evaluate(() => window.gpu.buffers);
+    };
+    const initial = await cycle();
+    assert.equal(await cycle(), initial);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
