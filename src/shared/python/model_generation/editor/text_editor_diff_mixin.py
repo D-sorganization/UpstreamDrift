@@ -80,14 +80,10 @@ class TextEditorDiffMixin:
             raise ValueError("original must be provided")
         from .text_editor import DiffHunk, DiffResult
 
-        def _terminated(text: str) -> list[str]:
-            lines = text.splitlines(keepends=True)
-            return [line if line.endswith("\n") else line + "\n" for line in lines]
+        original_lines = original.splitlines(keepends=True)
+        modified_lines = modified.splitlines(keepends=True)
 
-        original_lines = _terminated(original)
-        modified_lines = _terminated(modified)
-
-        diff_lines = list(
+        raw_diff_lines = list(
             difflib.unified_diff(
                 original_lines,
                 modified_lines,
@@ -96,6 +92,17 @@ class TextEditorDiffMixin:
                 lineterm="\n",
             )
         )
+        # A final line without a trailing newline would otherwise glue onto
+        # the next diff line (and a purely trailing-newline change would
+        # vanish entirely once lines are terminated). Terminate each diff
+        # line and emit the standard marker, so the difference stays visible.
+        diff_lines: list[str] = []
+        for line in raw_diff_lines:
+            if line.endswith("\n"):
+                diff_lines.append(line)
+            else:
+                diff_lines.append(line + "\n")
+                diff_lines.append("\\ No newline at end of file\n")
         unified_diff = "".join(diff_lines)
 
         hunks = []
@@ -135,7 +142,7 @@ class TextEditorDiffMixin:
             elif line.startswith("-"):
                 current_hunk_lines.append(line)
                 deletions += 1
-            elif line.startswith(" ") or line == "\n":
+            elif line.startswith((" ", "\\")) or line == "\n":
                 current_hunk_lines.append(line)
 
         if current_hunk_lines:

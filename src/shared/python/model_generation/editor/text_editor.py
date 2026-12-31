@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
-import xml.etree.ElementTree as ET  # nosec B405 — type annotations + ParseError only; parsing uses defusedxml
+import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - serialization/types only; parsing uses defusedxml
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime  # used by EditorVersion dataclass

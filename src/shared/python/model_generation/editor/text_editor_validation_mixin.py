@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - serialization/types only; parsing uses defusedxml
 from typing import TYPE_CHECKING
 
 import defusedxml.ElementTree as DefusedET

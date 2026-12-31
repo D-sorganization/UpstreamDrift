@@ -171,6 +171,20 @@ class TestUnifiedDiffHeaders:
         assert diff.unified_diff.startswith("--- original\n+++ modified\n")
         assert "@@ -1 +1 @@\n" in diff.unified_diff
 
+    def test_trailing_newline_only_difference_is_visible(self) -> None:
+        editor = URDFTextEditor()
+        editor.load_string("<a/>\n")
+        diff = editor.get_diff_with_string("<a/>")
+        assert diff.has_changes is True
+        assert diff.unified_diff != ""
+        assert len(diff.hunks) == 1
+        assert "\\ No newline at end of file" in diff.unified_diff
+        # Reverse direction keeps the marker on the original side.
+        editor.load_string("<a/>")
+        reverse = editor.get_diff_with_string("<a/>\n")
+        assert reverse.has_changes is True
+        assert "\\ No newline at end of file" in reverse.unified_diff
+
 
 class TestSideBySideContextLines:
     """Case 5: context_lines must trim unchanged rows around changes."""
