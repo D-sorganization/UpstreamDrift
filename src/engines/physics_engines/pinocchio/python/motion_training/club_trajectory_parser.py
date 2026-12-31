@@ -7,6 +7,7 @@ with position and orientation data for grip (mid-hands) and club face markers.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from numbers import Real
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,9 @@ try:
 except ImportError:
     OPENPYXL_AVAILABLE = False
 
+from src.shared.python.motion_matching.club_only.observation import (
+    require_strictly_increasing_timestamps,
+)
 from src.shared.python.motion_matching.loaders.event_labels import (
     axis_component,
     parse_event_marker_cells,
@@ -126,10 +130,26 @@ class ClubTrajectory:
         return self.events.club_head_speed
 
     def get_frame_at_time(self, t: float) -> ClubFrame:
-        """Interpolate to get frame at specific time."""
-        if t is None:
-            raise ValueError("t must be provided")
+        """Interpolate positions and use the nearest orientation and sample ID.
+
+        Ties use the earlier observation. Outside the recorded interval the
+        sample clamps to the nearest endpoint.
+        """
+        if isinstance(t, bool) or not isinstance(t, Real):
+            raise ValueError("query time must be a real number")
+        try:
+            t = float(t)
+        except OverflowError as exc:
+            raise ValueError("query time must be finite") from exc
+        if not np.isfinite(t):
+            raise ValueError("query time must be finite")
+        if not self.frames:
+            raise ValueError("cannot sample a trajectory without frames")
         times = self.times
+        if len(times) > 1:
+            times = require_strictly_increasing_timestamps(times)
+        elif not np.isfinite(times[0]):
+            raise ValueError("frame time must be finite")
         if t <= times[0]:
             return self.frames[0]
         if t >= times[-1]:
@@ -138,6 +158,8 @@ class ClubTrajectory:
         # Find bracketing frames
         idx = np.searchsorted(times, t)
         t0, t1 = times[idx - 1], times[idx]
+        if t == t1:
+            return self.frames[idx]
         alpha = (t - t0) / (t1 - t0)
 
         f0, f1 = self.frames[idx - 1], self.frames[idx]
@@ -146,18 +168,15 @@ class ClubTrajectory:
         grip_pos = (1 - alpha) * f0.grip_position + alpha * f1.grip_position
         face_pos = (1 - alpha) * f0.club_face_position + alpha * f1.club_face_position
 
-        # SLERP-like interpolation for rotations (simplified)
-        # Note: Using nearest-neighbor for rotation; SLERP would improve this
-        grip_rot = f0.grip_rotation
-        face_rot = f0.club_face_rotation
+        nearest = f0 if alpha <= 0.5 else f1
 
         return ClubFrame(
             time=t,
-            sample_index=int((idx - 1 + alpha) * 100),
+            sample_index=nearest.sample_index,
             grip_position=grip_pos,
-            grip_rotation=grip_rot,
+            grip_rotation=nearest.grip_rotation,
             club_face_position=face_pos,
-            club_face_rotation=face_rot,
+            club_face_rotation=nearest.club_face_rotation,
         )
 
     def get_event_frame(self, event: str) -> ClubFrame | None:
