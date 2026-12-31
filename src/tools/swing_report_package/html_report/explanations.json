@@ -3,7 +3,7 @@
   "sections": {
     "body": {
       "title": "Body Motion",
-      "intro": "How the body turned and moved. These come from the fitted motion and need no force model."
+      "intro": "How the body turned and moved. Most of these come from the fitted motion and need no force model. Segment inertia is the exception: it comes from body-size tables scaled to the player."
     },
     "club": {
       "title": "Club and Swing Path",
@@ -74,7 +74,7 @@
       "title": "Instantaneous Centre of Rotation",
       "shows": "The point the club is turning about at each instant.",
       "read": "A centre close to the hands means the club is mostly turning over them. A distant one means the club is mostly being carried.",
-      "caution": "It moves off towards infinity when the club barely turns. Gaps mark those instants."
+      "caution": "It moves off towards infinity when the club barely turns. If any instant cannot be used, the whole item is unavailable rather than shown with gaps."
     },
     "grip-impulse": {
       "section": "forces",
