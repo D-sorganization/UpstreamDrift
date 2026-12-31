@@ -20,8 +20,7 @@ import numpy as np
 import scipy.sparse as sp
 
 CEILING = 1e-6  # N, m, N·m, and relative dynamics residual
-_SOLVER_TOL = 1e-9
-_FZ_EPS_N = 1e-6  # below this normal force a foot has no CoP
+_SOLVER_TOL, _FZ_EPS_N = 1e-9, 1e-6  # below _FZ_EPS_N a foot has no CoP
 
 
 class SolverUnavailable(RuntimeError):
