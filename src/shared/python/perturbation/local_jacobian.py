@@ -27,6 +27,8 @@ import json
 import math
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from fractions import Fraction
+from numbers import Real
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -100,11 +102,22 @@ class LocalJacobianSettings:
             )
 
 
+def _finite_float(value: object, key: str) -> float:
+    """Convert a real value without admitting a boolean, infinity or lost nonzero."""
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise LocalJacobianError(f"{key} must be a real number")
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise LocalJacobianError(f"{key} exceeds the float range") from exc
+    if not math.isfinite(number) or (number == 0.0 and value != 0):
+        raise LocalJacobianError(f"{key} must be representable as a finite float")
+    return number
+
+
 def _require_real(value: object, key: str, *, positive: bool) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise LocalJacobianError(f"{key} must be a real number, got {value!r}")
-    number = float(value)
-    if not math.isfinite(number) or number < 0.0 or (positive and number == 0.0):
+    number = _finite_float(value, key)
+    if number < 0.0 or (positive and number == 0.0):
         bound = "> 0" if positive else ">= 0"
         raise LocalJacobianError(f"{key} must be finite and {bound}, got {value!r}")
     return number
@@ -125,7 +138,10 @@ def load_local_jacobian_settings(
         LocalJacobianError: on a file that is not a JSON object, a wrong schema
             or status, a missing key or a value outside its documented range.
     """
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise LocalJacobianError(f"invalid settings JSON in {Path(path).name}") from exc
     if not isinstance(raw, dict):
         raise LocalJacobianError(
             f"{Path(path).name} must hold a JSON object, got {type(raw).__name__}"
@@ -216,7 +232,11 @@ def _signed_pairs(
     plus: list[list[PerturbationRow]] = [[] for _ in order]
     minus: list[list[PerturbationRow]] = [[] for _ in order]
     for row in rows:
-        moved = [k for k, delta in enumerate(row.control_delta) if delta != 0.0]
+        moved = [
+            k
+            for k, delta in enumerate(row.control_delta)
+            if _finite_float(delta, order[k]) != 0.0
+        ]
         if row.kind != "perturbation" or len(moved) != 1:
             continue
         k = moved[0]
@@ -236,21 +256,39 @@ def _feature_vector(
     row: PerturbationRow,
     extract: Callable[[PerturbationRow], tuple[SampledInput, ...]],
     signature: tuple[tuple[str, str], ...],
-) -> np.ndarray:
+) -> tuple[Fraction, ...]:
     samples = extract(row)
     if tuple((s.name, s.unit) for s in samples) != signature:
         raise LocalJacobianError(f"row {row.row_id} has other feature names or units")
-    return np.array([s.value for s in samples], dtype=float)
+    return tuple(Fraction(_finite_float(s.value, s.name)) for s in samples)
 
 
-def _relative_gap(
-    s_plus: np.ndarray, s_minus: np.ndarray, settings: LocalJacobianSettings
-) -> np.ndarray:
-    gap = np.abs(s_plus - s_minus)
-    scale = np.maximum(
-        np.maximum(np.abs(s_plus), np.abs(s_minus)), settings.slope_floor
-    )
-    return np.divide(gap, scale, out=np.zeros_like(gap), where=gap > 0.0)
+def _column(
+    baseline: tuple[Fraction, ...],
+    plus: tuple[Fraction, ...],
+    minus: tuple[Fraction, ...],
+    steps: tuple[float, float],
+    coefficient: str,
+    slope_floor: float,
+) -> tuple[list[float], list[float]]:
+    """Compute the small signed stencil exactly before rounding each result.
+
+    Even a representable slope can have an overflowing feature difference
+    or an underflowing product of steps. Opposite-step weights preserve the
+    second-order unequal-step formula.
+    """
+    a = Fraction(float(steps[0]))
+    b = -Fraction(float(steps[1]))
+    floor = Fraction(slope_floor)
+    derivatives, gaps = [], []
+    for f0, fp, fm in zip(baseline, plus, minus, strict=True):
+        forward, backward = (fp - f0) / a, (f0 - fm) / b
+        slope = (b * forward + a * backward) / (a + b)
+        scale = max(abs(forward), abs(backward), floor)
+        gap = abs(forward - backward) / scale if scale else Fraction(0)
+        derivatives.append(_finite_float(slope, f"{coefficient} derivative"))
+        gaps.append(_finite_float(gap, f"{coefficient} asymmetry"))
+    return derivatives, gaps
 
 
 def _readonly(values: ArrayLike) -> np.ndarray:
@@ -276,7 +314,7 @@ def estimate_local_jacobian(
         ValueError: on an unknown ``feature_source``.
         LocalJacobianError: on a missing or duplicate baseline or signed pair,
             mixed anchor pins or coefficient orders, or mismatched or empty
-            features.
+            features, or an unrepresentable derivative or asymmetry.
     """
     checked = _checked_rows(rows)
     if not isinstance(feature_source, str) or feature_source not in FEATURE_SOURCES:
@@ -298,12 +336,18 @@ def estimate_local_jacobian(
     f0 = _feature_vector(baseline, extract, signature)
     columns, gaps, steps = [], [], []
     for k, (row_plus, row_minus) in enumerate(pairs):
-        a, b = row_plus.control_delta[k], -row_minus.control_delta[k]
-        d_plus = _feature_vector(row_plus, extract, signature) - f0
-        d_minus = _feature_vector(row_minus, extract, signature) - f0
-        columns.append((b**2 * d_plus - a**2 * d_minus) / (a * b * (a + b)))
-        gaps.append(_relative_gap(d_plus / a, -d_minus / b, cfg))
-        steps.append((a, -b))
+        signed = (row_plus.control_delta[k], row_minus.control_delta[k])
+        column, gap = _column(
+            f0,
+            _feature_vector(row_plus, extract, signature),
+            _feature_vector(row_minus, extract, signature),
+            signed,
+            order[k],
+            cfg.slope_floor,
+        )
+        columns.append(column)
+        gaps.append(gap)
+        steps.append(signed)
     relative = _readonly(np.column_stack(gaps))
     return LocalJacobian(
         anchor_id=baseline.anchor.anchor_id,

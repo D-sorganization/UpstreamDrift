@@ -58,6 +58,24 @@ extrapolating a curved response (panel rule: abstain outside validated support).
 Both are `provisional` until the first native-replay wave measures the curvature
 of a real anchor. Every estimate carries `bounds_status`.
 
+## Numerical Method and Range
+
+The implementation evaluates the equivalent formula
+`(b s+ + a s-) / (a + b)`. It converts the finite binary64 samples, signed
+steps and slope floor to exact fractions before subtraction, weighting and
+division. It rounds each final derivative and relative asymmetry to binary64
+once. A zero denominator in the asymmetry formula means both slopes and the
+floor are zero, so the gap is zero. A derivative or gap that overflows or loses
+a nonzero value to underflow raises `LocalJacobianError` with the coefficient
+name before the planner can read a support flag.
+
+The original cubic denominator vanished for an identity response at
+`h = 1e-120`, yielding NaN derivatives with both coefficients marked supported.
+At `h = 1e120` the products overflowed. The tests below reproduce both cases,
+unequal steps and opposite one-sided slopes of magnitude `1e308`. The exact
+arithmetic applies only to the small signed wave. It cannot restore differences
+already rounded away in the source samples or establish native replay fidelity.
+
 ## Acceptance Criteria (Tests)
 
 `tests/unit/perturbation/test_local_jacobian_16159.py`:
