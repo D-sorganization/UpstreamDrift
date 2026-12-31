@@ -61,11 +61,28 @@ def compute_ee_velocity_fd(ee_pos_arr: np.ndarray, t_arr: np.ndarray) -> np.ndar
         Array of shape ``(N, 3)`` with finite-difference velocities.
         The first element is always zero (no preceding sample).
     """
-    ee_vel_arr = np.zeros_like(ee_pos_arr)
-    for i in range(1, len(t_arr)):
-        dt_i = max(t_arr[i] - t_arr[i - 1], 1e-12)
-        ee_vel_arr[i] = (ee_pos_arr[i] - ee_pos_arr[i - 1]) / dt_i
+    positions = np.asarray(ee_pos_arr, dtype=np.float64)
+    times = np.asarray(t_arr, dtype=np.float64)
+    if times.ndim != 1 or positions.shape != (times.size, 3):
+        raise ValueError("Expected one 3D position per timestamp")
+    dt = np.diff(times)
+    if not np.isfinite(times).all() or not (dt > 0).all():
+        raise ValueError("Timestamps must be finite and strictly increasing")
+    ee_vel_arr = np.zeros_like(positions)
+    ee_vel_arr[1:] = np.diff(positions, axis=0) / dt[:, None]
     return ee_vel_arr
+
+
+def _scalar_metric(value: float | np.ndarray, name: str) -> float:
+    """Reduce vector metrics as before and exclude unusable trial results."""
+    if np.asarray(value).dtype.kind not in "iuf":
+        raise ValueError(f"{name} must be numeric")
+    scalar = (
+        float(np.linalg.norm(value)) if isinstance(value, np.ndarray) else float(value)
+    )
+    if not np.isfinite(scalar):
+        raise ValueError(f"{name} must be finite")
+    return scalar
 
 
 MANDATORY_METRICS: tuple[str, ...] = (
@@ -208,11 +225,12 @@ class PerturbationAnalyzerBase(ABC):
             try:
                 sim = self._simulate(perturbed)
                 metrics = self.extract_metrics(sim)
-                for metric_name in metric_lists:
-                    metric_value = metrics[metric_name]
-                    if isinstance(metric_value, np.ndarray):
-                        metric_value = float(np.linalg.norm(metric_value))
-                    metric_lists[metric_name].append(float(metric_value))
+                # Commit only complete trials so all means cover the same seeds.
+                trial = {
+                    name: _scalar_metric(metrics[name], name) for name in metric_lists
+                }
+                for name, value in trial.items():
+                    metric_lists[name].append(value)
             except Exception as exc:  # noqa: BLE001
                 failures.append(
                     self._build_trial_failure(
@@ -341,10 +359,7 @@ class PerturbationAnalyzerBase(ABC):
             try:
                 sim = self._simulate(perturbed)
                 metric_dict = self.extract_metrics(sim)
-                metric_value = metric_dict[metric]
-                if isinstance(metric_value, np.ndarray):
-                    metric_value = float(np.linalg.norm(metric_value))
-                values.append(float(metric_value))
+                values.append(_scalar_metric(metric_dict[metric], metric))
             except Exception as exc:  # noqa: BLE001
                 failures.append(
                     self._build_trial_failure(

@@ -8,6 +8,7 @@ from src.shared.python.perturbation.analyzer_base import (
     PartialResultsError,
     PartialResultsWarning,
     PerturbationAnalyzerBase,
+    compute_ee_velocity_fd,
 )
 from src.shared.python.perturbation.config import PerturbationConfig
 
@@ -123,3 +124,61 @@ class TestCompareProfilesPartialResults:
         assert report.failures[0].stage == "compare_profiles:A:end_effector_speed_final"
         assert report.metric_comparisons["end_effector_speed_final"]["failures_a"] == 1
         assert report.metric_comparisons["end_effector_speed_final"]["failures_b"] == 0
+
+
+class _IncompleteAnalyzer(_RecordingAnalyzer):
+    def __init__(self, bad_duration: float | None = None) -> None:
+        super().__init__()
+        self.bad_duration = bad_duration
+
+    def extract_metrics(self, sim_result: object) -> dict[str, float | np.ndarray]:
+        metrics = super().extract_metrics(sim_result)
+        if sim_result == 0.0:
+            metrics["end_effector_speed_final"] = 999.0
+            if self.bad_duration is None:
+                del metrics["motion_duration"]
+            else:
+                metrics["motion_duration"] = self.bad_duration
+        return metrics
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("duration", [None, np.nan, np.inf, True, 10**400])
+def test_incomplete_trial_cannot_bias_any_batch_mean(duration: float | None) -> None:
+    config = PerturbationConfig(
+        n_trials=3, noise_amplitude=0, seed=100, min_success_rate=1
+    )
+    with pytest.warns(PartialResultsWarning):
+        result = _IncompleteAnalyzer(duration).run_batch(config)
+    assert result.success_rate == pytest.approx(2 / 3)
+    assert [failure.seed for failure in result.failures] == [100]
+    assert result.metrics["end_effector_speed_final"].mean == pytest.approx(1.6)
+    assert result.metrics["motion_duration"].mean == pytest.approx(2.4)
+
+
+@pytest.mark.unit
+def test_incomplete_only_batch_has_no_metrics_or_robustness() -> None:
+    config = PerturbationConfig(n_trials=1, noise_amplitude=0, min_success_rate=1)
+    with pytest.warns(PartialResultsWarning):
+        result = _IncompleteAnalyzer().run_batch(config)
+    assert result.metrics == {}
+    assert result.success_rate == result.robustness_score == 0
+
+
+@pytest.mark.unit
+def test_end_effector_velocity_preserves_signed_fractional_motion() -> None:
+    positions = np.array([[0, 2, 0], [1, 1, 0], [2, 0, 2]], dtype=np.uint8)
+    velocities = compute_ee_velocity_fd(positions, np.array([0, 2, 6]))
+    np.testing.assert_array_equal(
+        velocities, [[0, 0, 0], [0.5, -0.5, 0], [0.25, -0.25, 0.5]]
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "times",
+    [np.array([0.0]), np.array([1, 1]), np.array([1, 0]), np.array([0, np.nan])],
+)
+def test_end_effector_clock_must_match_the_trajectory(times: np.ndarray) -> None:
+    with pytest.raises(ValueError):
+        compute_ee_velocity_fd(np.zeros((2, 3)), times)

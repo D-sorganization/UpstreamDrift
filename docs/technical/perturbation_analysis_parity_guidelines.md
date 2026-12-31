@@ -215,6 +215,18 @@ class PerturbationAnalyzer(Protocol):
 | `trajectory_max_deviation`    | Max deviation from nominal trajectory    | mixed (state units) |
 | `motion_duration`             | Time to complete motion (if variable)    | seconds             |
 
+The shared batch analyzer admits a trial only after validating every scalar
+metric used in the summary. A missing or nonfinite last metric previously
+left earlier observations in the means. All means now use the same successful
+seeds. A batch with no successes returns empty metrics and zero robustness
+unless the configured partial-results policy raises an error.
+
+For end-effector positions in metres, the shared finite-difference helper
+computes `(p[i] − p[i−1]) / (t[i] − t[i−1])` on a strictly increasing clock
+in seconds. The initial zero indicates no preceding sample. The estimate is
+the interval average in m/s. Reproduce the failed-trial and signed velocity
+checks with `python -m pytest tests/unit/perturbation/test_analyzer_base.py`.
+
 ### 4.3 Required Noise Models (All Engines Must Support)
 
 1. **White noise**: Independent Gaussian samples — models random actuator error
