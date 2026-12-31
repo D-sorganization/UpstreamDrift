@@ -29,6 +29,7 @@ class Spreads:
                 raise ValueError(name)
 
     def labels(self) -> dict[str, float]:
+        """Map display labels with units to assumed pre-truncation standard deviations."""
         return {
             "Assumed " + f.name.replace("_", " "): getattr(self, f.name)
             for f in fields(self)
