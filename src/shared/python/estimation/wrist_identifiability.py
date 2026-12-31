@@ -263,7 +263,7 @@ def hand_load_ambiguity(
                 cost, A_eq=grasp, b_eq=wrench, bounds=[(-c, c) for c in caps]
             )
             require(solved.success, "wrench exceeds the assumed hand capacity")
-            ends.append(float(solved.x[i]))  # equals sign * solved.fun
+            ends.append(float(np.asarray(solved.x)[i]))  # = sign * solved.fun
         half[name] = float((ends[1] - ends[0]) / 2.0)
     return LoadAmbiguity(12 - int(np.linalg.matrix_rank(grasp)), half)
 
