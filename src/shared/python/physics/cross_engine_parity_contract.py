@@ -79,9 +79,8 @@ def _scalar(n: str, v: object, pos: bool = False) -> float:
     _req(not isinstance(v, (bool, np.bool_)) and not callable(v), f"bool {n}")
     try:
         out = float(v)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        _req(False, f"bad {n}")
-        raise AssertionError from None
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise CrossEngineParityContractError(f"bad {n}") from exc
     _req(np.isfinite(out), f"nonfinite {n}")
     if pos:
         _req(out > 0.0, f"nonpositive {n}")
@@ -91,7 +90,7 @@ def _scalar(n: str, v: object, pos: bool = False) -> float:
 def _arr(n: str, v: object, nd: int) -> Arr:
     a = np.asarray(v)
     _req(a.dtype == np.float64, f"dtype {n}={a.dtype}")
-    _req(a.ndim == nd and bool(np.all(np.isfinite(a))), f"bad array {n}")
+    _req(a.ndim == nd and a.size > 0 and bool(np.all(np.isfinite(a))), f"bad array {n}")
     return a
 
 
@@ -102,6 +101,28 @@ def _pair(r: object, c: object, n: str, nd: int) -> tuple[Arr, Arr] | None:
     a, b = _arr(n + "r", r, nd), _arr(n + "c", c, nd)
     _req(a.shape == b.shape, f"shape {n}")
     return a, b
+
+
+def _relative_l2(ref: Arr, cand: Arr, floor: float = 0.0) -> Arr:
+    """Compute ||candidate − reference|| / max(||reference||, floor) per row.
+
+    The torque floor is in N m. Impulse rows in N s require nonzero
+    reference vectors. Scale each pair by the same power of two before
+    subtracting to avoid overflowing the difference or squaring tiny values.
+    """
+    ref, cand = np.atleast_2d(ref), np.atleast_2d(cand)
+    magnitude = np.maximum(np.max(np.abs(ref), axis=1), floor)
+    _req(bool(np.all(magnitude > 0.0)), "zero net impulse ref")
+    _, exponent = np.frexp(magnitude)
+    with np.errstate(over="ignore", under="ignore"):
+        baseline = np.ldexp(ref, -exponent[:, None])
+        delta = np.ldexp(cand, -exponent[:, None]) - baseline
+        divisor = np.maximum(
+            np.linalg.norm(baseline, axis=1), np.ldexp(floor, -exponent)
+        )
+        relative = np.hypot.reduce(delta, axis=1) / divisor
+    _req(bool(np.all(np.isfinite(relative))), "unrepresentable relative L2 error")
+    return relative
 
 
 #: Tolerance field -> (registered regime, registered bound, SI unit scale).
@@ -234,8 +255,7 @@ def evaluate_cross_engine_parity(
     id_rel, cop_rms = 0.0, 0.0
     if (p := _pair(g("tau_ref_nm"), g("tau_cand_nm"), "tau", 1)) is not None:
         checked.append("id_rel_l2_floored")
-        floor = max(float(np.linalg.norm(p[0])), t.torque_floor_nm)
-        id_rel = float(np.linalg.norm(p[1] - p[0])) / floor
+        id_rel = float(_relative_l2(*p, t.torque_floor_nm)[0])
         if id_rel > t.rel_l2:
             failed.append("id_rel_l2_floored")
     for name in ("grip_closure_m", "tip_deflection_m"):
@@ -256,11 +276,7 @@ def evaluate_cross_engine_parity(
     ) is not None:
         checked.append("net_impulse_rel")
         _req(p[0].shape[1] == 3, "bad impulse shape")
-        ref_norms = np.linalg.norm(p[0], axis=1)
-        _req(bool(np.all(ref_norms > 0.0)), "zero net impulse ref")
-        if float(np.max(np.linalg.norm(p[1] - p[0], axis=1) / ref_norms)) > (
-            t.net_impulse_rel
-        ):
+        if float(np.max(_relative_l2(*p))) > t.net_impulse_rel:
             failed.append("net_impulse_rel")
     mask = None
     if (p := _pair(g("fz_ref_n"), g("fz_cand_n"), "fz", 1)) is not None:

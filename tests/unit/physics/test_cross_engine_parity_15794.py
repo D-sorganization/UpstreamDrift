@@ -73,13 +73,23 @@ def test_tv03_grip_flex_shaft_and_cop_gates():
 def test_tv04_canonical_output_query_and_six_engine_contracts_are_reused():
     assert M.SimulationOutput is SimulationOutput
     assert M.DynamicsQuery is DynamicsQuery
+    force = Channel("available", "N", (0.0,))
+    moment = Channel("available", "N m", (0.0,))
     out = SimulationOutput(
         SCHEMA_VERSION,
         "z_up_rh",
         0.0,
         "total",
         "forward-replayed",
-        *(Channel("available", "N", (0.0,)) for _ in range(9)),
+        net_force_n=force,
+        midhands_moment_nm=moment,
+        f_l_n=force,
+        f_r_n=force,
+        m_l_nm=moment,
+        m_r_nm=moment,
+        ground_force_n=force,
+        ground_moment_nm=moment,
+        cop_m=Channel("available", "m", (0.0,)),
         contact_state="stance",
     )
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -154,3 +164,63 @@ def test_tv12_signed_error_magnitudes_are_compared():
     assert E("mujoco", "drake", _tol(), pos_err_m=_a([-5.0])).passed is False
     v = E("mujoco", "drake", _tol(), grip_closure_err_m=-1.0)
     assert v.passed is False and "grip_closure_m" in v.failed_metrics
+
+
+@pytest.mark.parametrize("scale", [1.0, 1e200, 1e308])
+def test_large_torque_disagreement_preserves_relative_error(scale: float) -> None:
+    reference = np.array([scale, -scale])
+    result = E("mujoco", "drake", _tol(), tau_ref_nm=reference, tau_cand_nm=-reference)
+    assert not result.passed
+    assert result.failed_metrics == ("id_rel_l2_floored",)
+    assert result.id_rel_l2_floored == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("scale", [1e-200, 1.0, 1e200, 1e308])
+def test_impulse_compares_each_row_at_its_own_scale(scale: float) -> None:
+    reference = np.array([[0, 0, 20.0], [scale, scale, 0]])
+    candidate = reference.copy()
+    candidate[1] *= 0.9
+    verdict = E(
+        "mujoco",
+        "drake",
+        _tol(),
+        net_impulse_ref_ns=reference,
+        net_impulse_cand_ns=candidate,
+    )
+    assert not verdict.passed
+    assert verdict.failed_metrics == ("net_impulse_rel",)
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        {"tau_ref_nm": np.empty(0), "tau_cand_nm": np.empty(0)},
+        {
+            "net_impulse_ref_ns": np.empty((0, 3)),
+            "net_impulse_cand_ns": np.empty((0, 3)),
+        },
+        {"pos_err_m": np.empty(0)},
+        {"cop_ref_m": np.empty((0, 2)), "cop_cand_m": np.empty((0, 2))},
+        {"grip_closure_err_m": 10**400},
+    ],
+)
+def test_malformed_metrics_raise_parity_contract_errors(
+    inputs: dict[str, object],
+) -> None:
+    with pytest.raises(M.CrossEngineParityContractError):
+        E("mujoco", "drake", _tol(), **inputs)
+
+
+def test_large_matching_vectors_and_tiny_torque_floor() -> None:
+    impulse = np.array([[1e308, 1e308, 1e308]])
+    verdict = E(
+        "mujoco",
+        "drake",
+        _tol(),
+        tau_ref_nm=_a([0.0]),
+        tau_cand_nm=_a([0.000005]),
+        net_impulse_ref_ns=impulse,
+        net_impulse_cand_ns=impulse.copy(),
+    )
+    assert verdict.passed
+    assert verdict.id_rel_l2_floored == pytest.approx(0.0005)
