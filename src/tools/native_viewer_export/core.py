@@ -33,6 +33,7 @@ from src.shared.python.golf_view_presets import (
     get_view_preset,
     tracked_lookats,
 )
+from src.shared.python.motion_matching.full_body_schema import TRUNK_MOTION_NOTICE
 from src.shared.python.motion_matching.same_input import InputBundle
 from src.shared.python.video_timing.frame_schedule import (
     DEFAULT_FPS,
@@ -970,6 +971,7 @@ def _export_clip(
     feed: OverlayFeed | None,
     writer_factory: WriterFactory,
     overlays: ClipOverlays | None = None,
+    trunk_motion: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Path], int, list[int]]:
     card = overlays.card if overlays is not None else None
     strip = overlays.strip if overlays is not None else None
@@ -990,6 +992,8 @@ def _export_clip(
     glyph_counts: list[int] = []
     viewer = VIEWER_NAMES.get(engine, engine)
     fixed = (*shot_setup.hud_lines(settings), replay_mode.hud_line_of(swing.bundle))
+    if trunk_motion is not None:
+        fixed += (TRUNK_MOTION_NOTICE,)
     key_entries = _key_entries(shown_feed, settings, flight)
     frames = 0
     try:
@@ -1057,7 +1061,9 @@ def _export_clip(
             writer.close()
     if frames != len(indices):
         raise RuntimeError(f"backend yielded {frames} frames, expected {len(indices)}")
-    write_frame_times(paths, [shown.time_s(k) for k in indices])
+    write_frame_times(
+        paths, [shown.time_s(k) for k in indices], trunk_motion=trunk_motion
+    )
     return paths, frames, glyph_counts
 
 
@@ -1153,12 +1159,13 @@ def export_swing(
     factors = overlays.factors if overlays is not None else factors
     overlays = ellipsoid_hud.with_panel(overlays, settings, feed, factors)
     card_record = model_card.model_card_of(swing, settings, ball_record)
+    motion = card_record.golfer_model.value.get("trunk_motion")
     overlays = model_card_panel.with_panel(overlays, settings, card_record)
     overlays = side_panel.with_panel(overlays, swing, settings, feed)
     for plan in plans:
         clip = flight_inset.for_clip(overlays, plan.window)
         clip_paths, frames, glyphs = _export_clip(
-            backend, swing, settings, plan, out_dir, feed, factory, clip
+            backend, swing, settings, plan, out_dir, feed, factory, clip, motion
         )
         # one sidecar per export run: only the base clip plan records it
         settings = settings.cleared_for_extra_clips()

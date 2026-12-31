@@ -13,6 +13,7 @@ import pytest
 
 from scripts import showcase_inertia_view as showcase
 from scripts.showcase_inertia_view import ellipsoid_matrix, parse_args, visible_layers
+from tests.fixtures.synthetic_render_build import ASSUMED_TRUNK_MOTION
 
 pytestmark = pytest.mark.unit
 
@@ -94,7 +95,7 @@ def _sha(path: Path) -> str:
 
 
 @pytest.fixture
-def exported(tmp_path: Path) -> Path:
+def exported(tmp_path: Path, request: pytest.FixtureRequest) -> Path:
     """A real forward-kinematics export from public iron geometry and synthetic q."""
     pytest.importorskip("mujoco")
     from src.engines.physics_engines.mujoco.python import inertia_view_export
@@ -102,6 +103,12 @@ def exported(tmp_path: Path) -> Path:
 
     fixture = Path(__file__).resolve().parents[1] / "fixtures/club_face/spec_iron7.json"
     spec = fixture.read_bytes() + b"\n"
+    if getattr(request, "param", None) == "regional":
+        from src.shared.python.motion_matching.de_leva_trunk import derive_de_leva_trunk
+
+        v2 = derive_de_leva_trunk(json.loads(spec))
+        v2["trunk_motion"]["notes"] = "unpublished"
+        spec = json.dumps(v2).encode()
     order = tuple(json.loads(spec)["coordinate_order"])
     q = np.zeros((3, len(order)))
     q[-1, 0] = 0.01
@@ -139,6 +146,7 @@ def test_model_build_follows_the_export_into_each_render(
     manifest = out / "render_manifest.json"
     record = json.loads(manifest.read_bytes())
     model = record["model"]
+    assert "trunk_motion" not in model
     assert model["spec_path"] == f"bundle:sha256:{_sha(source)}#spec"
     assert model["spec_sha256"] == digest
     assert model["engine"] == "mujoco"
@@ -165,6 +173,20 @@ def test_model_build_follows_the_export_into_each_render(
         assert _sha(frame) in receipt and _sha(manifest) in receipt
     with pytest.raises(ValueError, match="manifest"):
         showcase.main([*args, "--origin", "1", "0", "0", "--", "unpublished"])
+
+
+@pytest.mark.parametrize("exported", ["regional"], indirect=True)
+def test_render_pins_motion_and_stamps_assumed_power(
+    scene_args: list[str], exported: Path, tmp_path: Path
+) -> None:
+    showcase.main([*scene_args, "--inertia-view", "solid", "--view", str(exported)])
+    record = json.loads((tmp_path / "renders/render_manifest.json").read_bytes())
+    assert record["model"]["trunk_motion"] == ASSUMED_TRUNK_MOTION
+    settings = showcase.runpy.run_path(scene_args[1])["sc"].render
+    assert settings.use_stamp and settings.use_stamp_note
+    assert "joint power assumed" in settings.stamp_note_text
+    assert "Bruno 2015 prior" in settings.stamp_note_text
+    assert "unpublished" not in json.dumps(record)
 
 
 @pytest.mark.parametrize(

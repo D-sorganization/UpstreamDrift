@@ -21,6 +21,7 @@ from src.shared.python.motion_matching.club_shaft_chain import (
     checked_stiffness_scale,
     shaft_model,
 )
+from src.shared.python.motion_matching.full_body_schema import trunk_motion_record
 from src.tools.native_viewer_export.replay_mode import ReplayMode, replay_mode_of
 
 if TYPE_CHECKING:
@@ -136,6 +137,8 @@ def _fit_error(provenance: dict[str, Any]) -> CardField:
 def _golfer(bundle: Any, spec: dict[str, Any]) -> CardField:
     revision = (spec.get("spec_revision") or {}).get("configuration", UNKNOWN)
     value = {"spec_sha256": bundle.spec_sha256, "spec_revision": revision}
+    if (motion := trunk_motion_record(spec)) is not None:
+        value["trunk_motion"] = motion
     tag = load_card_settings()["golfer_model_tag"]
     return CardField(value, tag, f"bundle spec: {_source('golfer_model_tag')}")
 

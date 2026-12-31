@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from pathlib import Path
 
@@ -18,9 +19,12 @@ from src.tools.native_viewer_export.core import (
     ENGINES,
     BackendUnavailable,
     ExportSettings,
+    OverlayFeed,
+    SwingInput,
     load_receipt_rollout,
 )
 from src.tools.native_viewer_export.runner import ExportJob, run_export
+from tests.fixtures.synthetic_render_build import ASSUMED_TRUNK_MOTION
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
@@ -61,7 +65,8 @@ def _receipt(tmp_path: Path, bundle: InputBundle, name: str = "r") -> Path:
 
 class _Backend:
     def __init__(self, engine: str, reason: str | None = None) -> None:
-        self.engine, self.reason, self.swings = engine, reason, []
+        self.engine, self.reason = engine, reason
+        self.swings: list[tuple[SwingInput, ExportSettings, OverlayFeed | None]] = []
 
     def unavailable_reason(self) -> str | None:
         return self.reason
@@ -108,6 +113,71 @@ def test_receipt_schema_is_checked(tmp_path: Path) -> None:
     path.write_text(json.dumps({"schema": "other"}))
     with pytest.raises(ValueError, match="not a same-input receipt"):
         load_receipt_rollout(path, b)
+
+
+@pytest.mark.parametrize("hud", [True, False])
+def test_regional_motion_source_on_native_clips(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hud: bool
+) -> None:
+    from src.tools.native_viewer_export import core
+    from src.tools.native_viewer_export.frame_times import frame_times_path
+    from src.tools.native_viewer_export.render_provenance import (
+        BuildRecorder,
+        ModelBuild,
+    )
+
+    class Backend(_Backend, BuildRecorder):
+        pass
+
+    motion = ASSUMED_TRUNK_MOTION
+    spec = {
+        "coordinate_order": COORDS,
+        "trunk_motion": {**motion, "extra": "unpublished"},
+    }
+    bundle = replace(_bundle(), spec_bytes=json.dumps(spec).encode())
+    path = tmp_path / "motion.npz"
+    bundle.save(path)
+    backend = Backend("mujoco")
+    backend.record(
+        ModelBuild("mujoco", "test", bundle.spec_sha256, {"synthetic": True})
+    )
+    labels: list[str] = []
+
+    def collect(frame: np.ndarray, info: core.HudInfo) -> np.ndarray:
+        labels.extend(info.extra_lines)
+        return frame
+
+    monkeypatch.setattr(core, "draw_hud", collect)
+    job = ExportJob(path, tmp_path / "out", "iron", "Iron", ("mujoco",))
+    settings = ExportSettings(
+        width=64,
+        height=48,
+        views=("face_on",),
+        fps=60,
+        speeds=(1.0,),
+        multiview=False,
+        overlays=False,
+        hud=hud,
+        ball=False,
+        impact_time_s=0.05,
+    )
+    (result,) = run_export(job, settings, lambda _: backend, writer_factory=_Writer)
+    assert result.model_provenance and result.model_provenance["trunk_motion"] == motion
+    assert (
+        result.model_card
+        and result.model_card["golfer_model"]["value"]["trunk_motion"] == motion
+    )
+    assert (
+        any(
+            "joint power assumed" in line and "Bruno 2015 prior" in line
+            for line in labels
+        )
+        == hud
+    )
+    assert result.paths
+    for clip in result.paths.values():
+        times = json.loads(frame_times_path(clip).read_bytes())
+        assert times["trunk_motion"] == motion
 
 
 def test_run_export_skips_unavailable_and_renders_rest(tmp_path: Path) -> None:

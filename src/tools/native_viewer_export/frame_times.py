@@ -12,6 +12,9 @@ from collections.abc import Mapping, Sequence
 import json
 import math
 from pathlib import Path
+from typing import Any
+
+from src.shared.python.motion_matching.full_body_schema import trunk_motion_record
 
 __all__ = ["frame_at_time", "frame_times_path", "load_frame_times", "write_frame_times"]
 
@@ -24,7 +27,12 @@ def frame_times_path(clip: Path) -> Path:
     return clip.with_name(clip.stem + _SUFFIX)
 
 
-def write_frame_times(paths: Mapping[str, Path], times_s: Sequence[float]) -> None:
+def write_frame_times(
+    paths: Mapping[str, Path],
+    times_s: Sequence[float],
+    *,
+    trunk_motion: Mapping[str, Any] | None = None,
+) -> None:
     """Write ``times_s`` beside every clip of ``paths`` (one time per frame).
 
     Raises:
@@ -33,7 +41,10 @@ def write_frame_times(paths: Mapping[str, Path], times_s: Sequence[float]) -> No
     times = [float(t) for t in times_s]
     if not all(math.isfinite(t) for t in times):
         raise ValueError("frame times must be finite")
-    doc = json.dumps({"schema_version": 1, "time_s": times})
+    record: dict[str, Any] = {"schema_version": 1, "time_s": times}
+    if trunk_motion is not None:
+        record["trunk_motion"] = trunk_motion_record({"trunk_motion": trunk_motion})
+    doc = json.dumps(record)
     for clip in paths.values():
         frame_times_path(clip).write_text(doc, encoding="utf-8")
 
