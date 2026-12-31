@@ -131,3 +131,22 @@ def test_split_panels_match_and_do_not_overlap() -> None:
 def test_showcase_entry_keeps_face_on_first() -> None:
     entry = layout.comparison_entry(cp.parse_comparison_spec(_payload()), "c.json")
     assert (entry.preset_id, entry.views) == ("compare_planes", ("FO", "DTL"))
+
+
+@pytest.mark.parametrize("scale", ["height", "club_length", "none"])
+def test_only_length_channels_are_normalized(scale: str) -> None:
+    payload = _payload() | {"length_normalization": scale}
+    for key, length in (("reference", 1.0), ("other", 1.25)):
+        swing = payload[key]
+        swing["club_length_m"] = length
+        swing["channels"].append(
+            {"name": "reach", "kind": "length", "provenance": "measured"}
+        )
+    payload["other"]["height_m"] = 2.0
+    spec = cp.parse_comparison_spec(payload)
+    expected = {"height": 0.9, "club_length": 0.8, "none": 1.0}[scale]
+    assert spec.normalize_other_value("reach", 2.0) == pytest.approx(2 * expected)
+    assert spec.normalize_other_value("plane", -37.5) == -37.5
+    assert spec.normalize_other_value("torque", 12.0) == 12.0
+    with pytest.raises(reg.PresetRegistryError, match="undeclared"):
+        spec.normalize_other_value("undeclared", 1.0)
