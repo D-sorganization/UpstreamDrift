@@ -140,10 +140,8 @@ def _report(root: Path, items: Row) -> Row:
     return {"status": "ok", "hashes": {report.name: content_hash(report)}}
 
 
-def run_capture(
-    capture: Path, job: Path, root: Path, catalog: Mapping[str, Any], include: list[str]
-) -> int:
-    """Run a capture package. Return nonzero on any incomplete selection."""
+def _load_commands(job: Path) -> dict[str, list[str]]:
+    """Read and validate the Python arguments for every capture stage."""
     config = json.loads(job.read_text(encoding="utf-8"))
     if (
         not isinstance(config, dict)
@@ -156,6 +154,14 @@ def run_capture(
         )
     ):
         raise ValueError(f"expected Python argument lists for {STAGES}")
+    return config
+
+
+def run_capture(
+    capture: Path, job: Path, root: Path, catalog: Mapping[str, Any], include: list[str]
+) -> int:
+    """Run a capture package. Return nonzero on any incomplete selection."""
+    config = _load_commands(job)
     if unknown := set(include).difference(catalog):
         raise ValueError(f"unknown showcase items: {sorted(unknown)}")
     identity = {
