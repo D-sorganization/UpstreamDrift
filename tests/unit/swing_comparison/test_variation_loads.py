@@ -12,6 +12,8 @@ from src.shared.python.swing_comparison.variation import (
     ValidityStatus,
 )
 
+from src.shared.python.swing_comparison.variation_loads import with_inverse_dynamics
+
 pytestmark = [pytest.mark.unit, pytest.mark.requires_mujoco]
 SEEDS = (
     Path(__file__).resolve().parents[3]
@@ -76,8 +78,6 @@ def _motion(acceleration):
 
 
 def test_constrained_loads_balance_accelerating_golfer_and_bare_club(chain):
-    from src.shared.python.swing_comparison.variation_loads import with_inverse_dynamics
-
     from src.shared.python.swing_comparison.variation import AllocatedLoads
 
     source, blob, v, a, mass, adapter, q = chain
@@ -105,8 +105,6 @@ def test_constrained_loads_balance_accelerating_golfer_and_bare_club(chain):
 
 @pytest.mark.parametrize("invalid", ["badge", "model", "partial", "mixed"])
 def test_split_requires_attribution_on_every_frame(chain, invalid):
-    from src.shared.python.swing_comparison.variation_loads import with_inverse_dynamics
-
     data = json.loads(with_inverse_dynamics(*chain[:4]).to_canonical_json())
     loads = data["samples"][1]["loads"]
     if invalid == "badge":
@@ -121,8 +119,6 @@ def test_split_requires_attribution_on_every_frame(chain, invalid):
 
 @pytest.mark.parametrize("fault", ["airborne", "shaft", "grip"])
 def test_failed_frame_discards_all_loads_and_shaft_states(chain, fault):
-    from src.shared.python.swing_comparison.variation_loads import with_inverse_dynamics
-
     bundle, blob, v, a, _, adapter, _ = chain
     data = bundle.model_dump(mode="json")
     acc = a.copy()
@@ -143,10 +139,8 @@ def test_failed_frame_discards_all_loads_and_shaft_states(chain, fault):
     )
 
 
-@pytest.mark.parametrize("bad", ["preview", "shape", "nan"])
+@pytest.mark.parametrize("bad", ["preview", "shape", "nan", "bool", "complex", "list"])
 def test_malformed_inputs_are_contract_errors(chain, bad):
-    from src.shared.python.swing_comparison.variation_loads import with_inverse_dynamics
-
     bundle, blob, v, a = chain[:4]
     if bad == "preview":
         bundle = SwingVariationBundle.model_validate_json(
@@ -154,6 +148,12 @@ def test_malformed_inputs_are_contract_errors(chain, bad):
         )
     elif bad == "shape":
         v = v[:-1]
+    elif bad == "bool":
+        v = np.zeros_like(v, dtype=bool)
+    elif bad == "complex":
+        a = a + 1j
+    elif bad == "list":
+        v = v.tolist()
     else:
         v = v * np.nan
     with pytest.raises(ValueError):
@@ -162,17 +162,16 @@ def test_malformed_inputs_are_contract_errors(chain, bad):
 
 def test_forward_acceleration_outside_support_cannot_invent_root_force():
     motion = _motion(1.0)
-    from src.shared.python.swing_comparison.variation_loads import with_inverse_dynamics
 
     result = with_inverse_dynamics(*motion[:4])
     assert result.validity is ValidityStatus.SOLVER_FAILED
     assert result.failure_reason == "frame 0: force balance"
 
 
-@pytest.mark.parametrize("fault", ["measured", "overwrite", "foreign_contact"])
+@pytest.mark.parametrize(
+    "fault", ["measured", "overwrite", "foreign_contact", "wrong_side"]
+)
 def test_refuse_misattributed_or_overwritten_loads(chain, fault):
-    from src.shared.python.swing_comparison.variation_loads import with_inverse_dynamics
-
     bundle, blob, v, a = chain[:4]
     if fault == "measured":
         bundle = bundle.model_copy(update={"source": "measured"})
@@ -180,7 +179,14 @@ def test_refuse_misattributed_or_overwritten_loads(chain, fault):
         bundle = with_inverse_dynamics(bundle, blob, v, a)
     else:
         spec = json.loads(blob)
-        spec["contact"]["spheres"][0]["name"] = "elbow_l"
+        contacts = spec["contact"]["spheres"]
+        if fault == "wrong_side":
+            contacts[0]["name"], contacts[3]["name"] = (
+                contacts[3]["name"],
+                contacts[0]["name"],
+            )
+        else:
+            contacts[0]["name"] = "elbow_l"
         blob = json.dumps(spec).encode()
     with pytest.raises(ValueError, match="solver|foot"):
         with_inverse_dynamics(bundle, blob, v, a)
