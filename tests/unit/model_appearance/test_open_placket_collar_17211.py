@@ -37,6 +37,9 @@ def test_the_tipping_follows_the_open_collar_leaf() -> None:
     np.testing.assert_allclose(tip[:, 0] + tip[:, 3], leaf[:, 8] + leaf[:, 9])
     width = np.linalg.norm(tip[:, 1:3].mean(1) - tip[:, [0, 3]].mean(1), axis=1)
     np.testing.assert_allclose(width, SETTINGS.tip_m)
+    # Each narrow section of the stripe moves with its attachment to the leaf.
+    weights = TRIMS["collar_tip"].layer.weights.reshape(len(tip), 4, -1)
+    assert np.ptp(weights, axis=1).max() == 0
 
 
 def test_the_collar_is_one_watertight_manifold_with_capped_ends() -> None:

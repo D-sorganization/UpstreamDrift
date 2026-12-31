@@ -112,12 +112,12 @@ def _skin_weights(model: Any, name: str) -> np.ndarray:
 
 
 def test_the_polo_adds_plain_trim_skins_that_move_with_the_shirt() -> None:
-    xml = _xml(None)
+    xml, report = _export(None, False)
     model = mujoco.MjModel.from_xml_string(xml)
     names = [model.skin(i).name for i in range(model.nskin)]
     assert names[3:] == [f"body_skin_{name}" for name in TRIMS + BELT + PLACKET + CREST]
     shirt = _skin_weights(model, "body_skin_shirt")
-    sources = _export(None)[1]["visual_layer"]["body_skin"]["trim_sources"]
+    sources = report["visual_layer"]["body_skin"]["trim_sources"]
     for name in TRIMS:
         material = _materials(xml)[f"body_skin_{name}"]
         assert not {"texture", "texrepeat", "texuniform"} & set(material), name
@@ -125,10 +125,13 @@ def test_the_polo_adds_plain_trim_skins_that_move_with_the_shirt() -> None:
         if name.startswith("cuff_"):
             assert np.array_equal(weights, shirt[sources[name]]), name
     assert _rgba(xml, "collar") == _rgba(xml, "shirt")
-    assert _rgba(_xml(None, custom=True), "collar") == pytest.approx(RED, abs=1e-6)
     assert min(_rgba(xml, "collar_tip")[:3]) > 0.85
     for name in ("cuff_l", "cuff_r"):
         assert _rgba(xml, name) == pytest.approx((0.13, 0.31, 0.6, 1.0), abs=1e-6)
+
+
+def test_the_collar_tracks_the_custom_shirt_colour() -> None:
+    assert _rgba(_xml(None, custom=True), "collar") == pytest.approx(RED, abs=1e-6)
 
 
 def test_the_belt_is_plain_black_with_a_grey_buckle_on_the_trousers_bones() -> None:

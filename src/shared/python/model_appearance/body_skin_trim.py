@@ -450,6 +450,11 @@ def _open_collar(
     source = np.asarray(cKDTree(under.vertices).query(vertices)[1], dtype=np.int64)
     moved = _collar_weights(under.weights[source], groups)
     weights = _even_arc(moved.reshape(len(arc), 2 * len(line), -1))
+    if len(line) == 2 and settings.tip_m <= 2 * settings.thickness_m:
+        # A narrow tipping stripe folds over itself when its two edges
+        # follow different bones. Carry each section on its sewn edge.
+        anchor = weights[:, [0, -1]].mean(axis=1, keepdims=True)
+        weights = np.repeat(anchor, 4, axis=1)
     return Trim(Layer(vertices, weights.reshape(moved.shape), faces), source)
 
 

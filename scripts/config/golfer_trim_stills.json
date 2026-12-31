@@ -23,6 +23,7 @@
   "dropped_skins": {
     "before": [
       "body_skin_collar",
+      "body_skin_collar_tip",
       "body_skin_cuff_l",
       "body_skin_cuff_r",
       "body_skin_belt",
