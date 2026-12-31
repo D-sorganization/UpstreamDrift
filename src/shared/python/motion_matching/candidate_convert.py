@@ -28,6 +28,9 @@ from src.shared.python.motion_matching.candidate import (
     CandidateProfile,
     MatchedSwingCandidate,
 )
+from src.shared.python.motion_matching.kinematic_fit_measurement import (
+    validate_marker_mask,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -189,6 +192,34 @@ def convert_opensim_mot(
     )
 
 
+def _column_names(raw: object, field: str, count: int | None) -> tuple[str, ...]:
+    values = np.asarray(raw)
+    if values.ndim != 1 or values.dtype.kind not in "US":
+        raise ValueError(f"{field} must be a vector of names")
+    names = tuple(values.astype(str).tolist())
+    if (
+        (count is not None and len(names) != count)
+        or len(set(names)) != len(names)
+        or any(not name.strip() for name in names)
+    ):
+        raise ValueError(f"{field} needs one unique nonempty name per column")
+    return names
+
+
+def _ground_coordinates(
+    data: Any, q: np.ndarray, spec: Mapping[str, Any] | None
+) -> tuple[str, ...]:
+    """The writer's column order takes precedence over a model's default order."""
+    if q.ndim != 2:
+        raise ValueError("q must have shape (frames, coordinates)")
+    nq = q.shape[1]
+    if "coordinate_names" in data:
+        return _column_names(data["coordinate_names"], "coordinate_names", nq)
+    if spec and "coordinate_order" in spec:
+        return _column_names(spec["coordinate_order"][:nq], "coordinate_order", nq)
+    return tuple(f"q_{i}" for i in range(nq))
+
+
 @precondition(
     lambda npz_path, spec=None, engine="mujoco": Path(npz_path).is_file(),
     "IK NPZ file must exist",
@@ -206,20 +237,21 @@ def convert_ground_support_ik(
     with np.load(p, allow_pickle=False) as data:
         time_s = np.asarray(data["time_s"], dtype=np.float64)
         q = np.asarray(data["q"], dtype=np.float64)
-        valid = np.asarray(data["valid"], dtype=bool) if "valid" in data else None
-
-    nq = q.shape[1]
-    coord_names = (
-        tuple(spec["coordinate_order"][:nq])
-        if spec and "coordinate_order" in spec
-        else tuple(f"q_{i}" for i in range(nq))
-    )
+        coord_names = _ground_coordinates(data, q, spec)
+        valid = validate_marker_mask(data["valid"]) if "valid" in data else None
+        marker_names: tuple[str, ...] = ()
+        if "marker_labels" in data:
+            columns = valid.shape[1] if valid is not None and valid.ndim == 2 else None
+            marker_names = _column_names(
+                data["marker_labels"], "marker_labels", columns
+            )
 
     metadata = CandidateMetadata(
         schema_version=CANDIDATE_SCHEMA_VERSION,
         profile=CandidateProfile.KINEMATIC,
         engine=engine,
         model_name=str(spec.get("name", "gs_ik_model") if spec else "gs_ik_model"),
+        marker_names=marker_names,
         coordinate_names=coord_names,
         missing_fields=["v", "tau", "actuator_controls"],
         extra={"source_file": p.name},
@@ -253,16 +285,10 @@ def convert_ground_support_dynamics(
         q = np.asarray(data["q"], dtype=np.float64)
         v = np.asarray(data["v"], dtype=np.float64)
         tau = np.asarray(data["tau"], dtype=np.float64)
+        coord_names = _ground_coordinates(data, q, spec)
 
-    nq = q.shape[1]
     nv = v.shape[1]
     nu = tau.shape[1]
-
-    coord_names = (
-        tuple(spec["coordinate_order"][:nq])
-        if spec and "coordinate_order" in spec
-        else tuple(f"q_{i}" for i in range(nq))
-    )
     vel_names = tuple(f"v_{i}" for i in range(nv))
     act_names = tuple(f"tau_{i}" for i in range(nu))
 
