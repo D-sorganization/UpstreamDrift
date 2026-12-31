@@ -3,8 +3,27 @@
 The fleet-render CLI checks [registry.json](registry.json) before probing a backend.
 It passes the registered script path to the host adapter. An unknown, disabled or
 malformed preset yields an `input_schema` receipt and exit code 2. The registry
-does not execute scripts. The initial catalog is empty because showcase layout
-descriptors alone cannot establish script provenance or a successful QC run.
+does not execute scripts. Registration binds inputs to their expected hashes.
+Each output still needs its own measured QC evidence.
+
+## Package Preset 07
+
+The canonical `preset_07_tension_compression` uses the existing
+[Showcase 07 descriptor](../../../shared/python/showcase/presets/preset_07_tension_compression.json)
+and the Parkland Fairway plate. Its input manifest reference identifies the
+descriptor bytes. Its output filename is `07_Tension_and_Compression_Shading.mp4`.
+
+Record comparable timings using `record_sec_per_frame_benchmark` from
+`showcase.preset_07_registry`. Supply both seconds per frame values from
+the same measurement procedure and name the previous preset 06 in the package.
+Pass the resulting record to `fleet_render.showcase_regenerator.preset_07_entry`
+and include the returned entry among the nine canonical inputs to
+`regenerate_showcase_package`. For run `default` and view `FO_DTL`, the host receives
+the validated plan, script path and plate on the entry. It must return
+`staging_dir / entry.plan.output_relpath` containing the composite face-on and
+down-the-line file. Inspect `manifest.preset_07` for the benchmark and the hashes
+of the descriptor, script and plate. A synthetic timing fixture can verify this
+contract but cannot establish production throughput.
 
 ## Register a Preset
 
