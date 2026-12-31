@@ -74,6 +74,21 @@ def test_placket_and_buttons_keep_clear_of_the_collar() -> None:
         assert _apart(made.layer.vertices, TRIMS["collar"].layer).min() >= 0.0005
 
 
+def test_stitches_run_down_both_edges_and_leave_the_button_seats_flat() -> None:
+    """The front rises in two rows of discrete stitches over the plain backing."""
+    front, back = np.split(STRIP.vertices, 2)
+    relief = np.linalg.norm(front - back, axis=1) - SETTINGS.thickness_m
+    raised = front[relief > 0.0001]
+    assert 0.0001 < relief.max() < 0.0004
+    assert np.all(np.abs(raised[:, 1]) > SETTINGS.button_m / 2)
+    for side in (-1, 1):
+        line = raised[side * raised[:, 1] > 0]
+        assert np.ptp(line[:, 2]) > 0.8 * SETTINGS.length_m
+        assert np.ptp(line[:, 1]) < 0.001
+        pitch = np.linalg.norm(np.diff(line, axis=0), axis=1)
+        assert np.all((pitch > 0.002) & (pitch < 0.006))
+
+
 def test_two_flat_buttons_sit_on_the_placket_centre_line() -> None:
     centres = [BUTTONS.vertices[ids].mean(axis=0) for ids in DISCS]
     for ids, centre in zip(DISCS, centres, strict=True):
