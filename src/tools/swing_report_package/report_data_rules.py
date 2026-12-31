@@ -42,6 +42,7 @@ _PATH = re.compile(
 
 
 def require(condition: object, message: str) -> None:
+    """Raise ``ValueError(message)`` unless ``condition`` holds."""
     if not condition:
         raise ValueError(message)
 
@@ -53,6 +54,7 @@ def load_dictionary() -> dict[str, dict[str, str]]:
 
 
 def load_schema() -> dict[str, Any]:
+    """The JSON Schema of the report data manifest."""
     text = (HERE / "report_data.schema.json").read_text(encoding="utf-8")
     schema: dict[str, Any] = json.loads(text)
     return schema
@@ -103,6 +105,7 @@ def labels_of(name: str, components: str, columns: Sequence[str]) -> list[str]:
 
 
 def check_time(time_s: np.ndarray) -> None:
+    """``time_s`` is one finite, strictly increasing vector of two or more."""
     ok = time_s.ndim == 1 and time_s.size > 1 and np.isfinite(time_s).all()
     require(ok and (np.diff(time_s) > 0).all(), "time_s must strictly increase")
 
