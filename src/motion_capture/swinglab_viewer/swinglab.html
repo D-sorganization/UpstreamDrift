@@ -74,6 +74,8 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 }
 body[data-backdrop="studio-light"] button,body[data-backdrop="studio-light"] select{background:#fff;color:#14232c}body[data-backdrop="studio-light"] button:hover:enabled{background:#d3e0e4;color:#14232c}body[data-backdrop="studio-light"] #open{background:#0c7a6b;color:#fff}
 body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}body[data-backdrop="studio-light"] #error{color:#a3261b}body[data-backdrop="studio-light"] #warning{color:#7a4a00}
+.view-name{position:absolute;padding:2px 8px;border-radius:6px;background:#0a1217e6;color:#e6eef0;font-size:13px;pointer-events:none}.view-name[hidden],:is(#splitRow,#deltaRow)[hidden]{display:none}
+#deltas{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}#deltas :is(td,th){padding:2px;text-align:right}#deltas :is(td,th):first-child{text-align:left}
 body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 .compact header,.compact #tools,.compact #side>*{display:none}@media(max-width:700px){#bar{flex-wrap:wrap}#track{order:1;flex-basis:100%}#time{margin-left:auto}}
 @media(max-width:640px){header{gap:2px 8px;padding:4px 14px}header h1{order:-2}header label:has(#backdrop){order:-1}label:has(#backdrop) span{display:none}#backdrop{min-height:44px;padding:6px 5px}#summary{width:100%}header button{min-height:44px;padding:6px 9px}}
@@ -127,12 +129,14 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <select id="eventIndex" aria-label="Swing event"></select>
 <button id="resetPins">Reset pins</button>
 <input id="ghostFile" type="file" accept=".rw3" hidden>
-<button id="addGhost">Open ghost RW3</button><button id="clearGhost" hidden>Remove ghost</button>
+<button id="addGhost">Open ghost RW3</button><button id="reference17937">Synthetic reference</button><button id="clearGhost" hidden>Remove ghost</button>
 </div>
+<label id="splitRow" class="row" hidden><input type="checkbox" id="split">Side by side (off: overlay)</label>
 <label><output id="primaryLabel"></output><input id="primaryPin" aria-label="Primary event frame" type="range"></label>
 <label hidden id="ghostRow"><output id="ghostLabel"></output><input id="ghostPin" aria-label="Ghost event frame" type="range"></label>
 <small>Drag to set each event. Guides are evenly spaced between edits. Only playback is aligned.</small>
 <output id="ghostTime"></output>
+<label id="deltaRow" class="row" hidden><input type="checkbox" id="deltaOn">Landmark deltas</label><table id="deltas"></table>
 </div>
 </details>
 <details id="metrics" name="panel">
