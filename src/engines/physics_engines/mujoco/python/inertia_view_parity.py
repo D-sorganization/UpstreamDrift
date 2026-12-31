@@ -29,7 +29,9 @@ from src.shared.python.body_part_viz.inertia_export import (
     InertiaView,
     build_inertia_view,
 )
+from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
 
+MATRIX_TOLERANCE = 1e-9  # absolute, in each entry's SI units
 MASS_TOLERANCE_KG = 1e-9
 COM_TOLERANCE_M = 1e-9
 INERTIA_TOLERANCE_KG_M2 = 1e-9  # largest element of the tensor difference
@@ -69,17 +71,34 @@ class SegmentParity:
 
 
 @dataclass(frozen=True)
+class MatrixParity:
+    """Largest entrywise error across poses, with zero-based pose and DOF indices."""
+
+    max_error: float
+    sample: int
+    entry: tuple[int, int]
+    units: str
+    samples: int
+
+    @property
+    def passed(self) -> bool:
+        """Require every matrix entry to agree at every sampled pose."""
+        return self.max_error <= MATRIX_TOLERANCE
+
+
+@dataclass(frozen=True)
 class ViewParity:
     """Parity of one specification; armature is keyed by joint name."""
 
     spec_sha256: str
     segments: tuple[SegmentParity, ...]
     armature_kg_m2: dict[str, float]
+    matrix: MatrixParity
 
     @property
     def passed(self) -> bool:
-        """True if every segment passes."""
-        return all(row.passed for row in self.segments)
+        """True if every segment and the generalized mass matrix pass."""
+        return self.matrix.passed and all(row.passed for row in self.segments)
 
     @property
     def drawn_mass_kg(self) -> float:
@@ -145,6 +164,32 @@ def _drawn_segments(
     return {root: combine_inertias(x) for root, x in solids.items()}, undrawn
 
 
+def _matrix_parity(
+    model: Any, data: Any, drawn: dict[int, RigidInertia], sample: int, samples: int
+) -> MatrixParity:
+    """Project drawn kinetic energy into the engine's velocity coordinates."""
+    rebuilt = np.diag(model.dof_armature)
+    linear = np.empty((3, model.nv))
+    angular = np.empty_like(linear)
+    for root, local in drawn.items():
+        world = local.expressed_in(_frame(data.xpos[root], data.xmat[root]))
+        # Evaluate at the drawn COM, never the compiled body's inertial site.
+        mujoco.mj_jac(model, data, linear, angular, np.asarray(world.com_m), root)
+        rebuilt += world.mass_kg * (linear.T @ linear)
+        rebuilt += angular.T @ world.inertia_com_kg_m2 @ angular
+
+    error = np.abs(rebuilt - full_mass_matrix(mujoco, model, data))
+    error[~np.isfinite(error)] = np.inf
+    i, j = np.unravel_index(error.argmax(), error.shape)
+    # The full-body exporter uses scalar slide and hinge coordinates.
+    slides = sum(
+        int(model.jnt_type[model.dof_jntid[k]] == mujoco.mjtJoint.mjJNT_SLIDE)
+        for k in (i, j)
+    )
+    units = ("kg·m²", "kg·m", "kg")[slides]
+    return MatrixParity(float(error[i, j]), sample, (int(i), int(j)), units, samples)
+
+
 def check_inertia_view(
     spec_bytes: bytes,
     drawn_matrices: DrawnMatrices,
@@ -186,9 +231,13 @@ def check_inertia_view(
     inertia_error = dict.fromkeys(groups, 0.0)
     drawn_mass = dict.fromkeys(groups, 0.0)
     undrawn: dict[int, list[str]] = {}
+    comparisons = []
     for sample, row in enumerate(q):
         poses(row)
+        # Kinematics alone does not refresh the Jacobians or joint-space inertia.
+        mujoco.mj_fwdPosition(model, data)
         drawn, missed = _drawn_segments(view, drawn_matrices(view, sample), model, data)
+        comparisons.append(_matrix_parity(model, data, drawn, sample, samples))
         undrawn.update(missed)
         for root, engine in compiled.items():
             seen = drawn.get(root, _EMPTY)
@@ -218,7 +267,8 @@ def check_inertia_view(
         model.joint(int(model.dof_jntid[dof])).name: float(model.dof_armature[dof])
         for dof in np.flatnonzero(model.dof_armature)
     }
-    return ViewParity(hashlib.sha256(spec_bytes).hexdigest(), segments, armature)
+    worst = max(comparisons, key=lambda item: item.max_error)
+    return ViewParity(hashlib.sha256(spec_bytes).hexdigest(), segments, armature, worst)
 
 
 def markdown_table(result: ViewParity) -> str:
@@ -240,10 +290,16 @@ def markdown_table(result: ViewParity) -> str:
             f"| {row.inertia_error_kg_m2:.3g} | {note} |"
         )
     armature = ", ".join(f"{k} {v:g}" for k, v in result.armature_kg_m2.items())
+    matrix = result.matrix
+    verdict = "pass" if matrix.passed else "**FAIL**"
     lines += [
         "",
         f"Total mass: drawn {result.drawn_mass_kg:.6f} kg, compiled "
         f"{result.engine_mass_kg:.6f} kg.",
         f"Armature (joint-space, not body inertia): {armature or 'none'}.",
+        f"Generalized Mass Matrix: {verdict} over {matrix.samples} poses. "
+        f"Maximum absolute error {matrix.max_error:.6g} {matrix.units} at "
+        f"sample {matrix.sample}, entry {matrix.entry} (zero-based). "
+        f"Tolerance {MATRIX_TOLERANCE:g} in each entry's SI units.",
     ]
     return "\n".join(lines)

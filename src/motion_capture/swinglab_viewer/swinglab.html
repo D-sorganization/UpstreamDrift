@@ -23,7 +23,7 @@ fieldset{margin:8px 0 0;padding:0;border:0}legend{padding:0;color:#a9bcc4;font-s
 output,#status{font-family:ui-monospace,monospace;font-size:13px}#frameRow,#status{flex-basis:100%}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
 body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] :is(header,#tools,#bar,#drawer,#error,#events){background:#eef3f4ee}body[data-backdrop="studio-light"] :is(small,legend){color:#4c626b}
-#views{align-self:stretch;min-height:0;display:flex;flex-direction:column;align-items:flex-start;gap:8px}#hud #views{pointer-events:none}#views>*{pointer-events:auto}
+#views{align-self:stretch;min-height:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}#hud #views{pointer-events:none}#views>*{pointer-events:auto}
 #delivery{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
 #delivery[open]{width:314px}#delivery summary{color:#8be4d1;font-weight:650;padding:12px 14px;min-height:44px}
 #setup{padding:0 14px 12px}#setup .row{justify-content:space-between;gap:4px}
@@ -37,7 +37,7 @@ dd span{margin-left:auto;font-weight:600}dd small{width:68px;text-align:right}#d
 #setup #editReference{width:auto;margin:0;background:#1d303b}
 #inspector{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;overflow-wrap:anywhere;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
 #inspector[open]{width:314px}#inspector summary{color:#8fe4d4;font-weight:650;padding:12px 14px;min-height:44px}
-#checks{padding:0 14px 10px}#checks p{margin:3px 0}#checks [data-bad=true]{color:#ffad8e}#checks label{white-space:nowrap}
+#checks{padding:0 14px 10px;line-height:1.25}#checks p{margin:3px 0}#checks [data-bad=true]{color:#ffad8e}#checks label{white-space:nowrap}
 #checks select,#checks button{background:#203844;color:#fff;min-height:44px}
 #checks button:enabled:hover{background:#325868}
 #checks button:disabled{opacity:1;color:#b9c9d0}
@@ -57,17 +57,31 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #measurements span{display:block;font-variant-numeric:tabular-nums;color:#c1d3dd}
 #measurements [data-tag=PRIOR_DRIVEN]{color:#ffcb84}#measurements [data-tag=CONSTRAINED]{color:#93dfd1}
 #metrics p{margin:8px 0 12px;color:#b4c7d0;font-size:12px}
+#rotation{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;padding:0 14px;border:1px solid #36505d;border-radius:12px;background:#14232c;box-shadow:0 6px 18px #0003}#rotation[open]{width:314px}
+#rotation summary{padding:12px 0;min-height:44px;color:#93dfd1;font-weight:600}#rotation .row{gap:6px}
+#rotation label{display:grid;gap:3px;flex:1;min-width:0;font-size:12px;color:#bcd2df}
+#rotation input,#rotation select{width:100%;min-width:0;min-height:44px;padding:6px;border-radius:6px;background:#0f1a21;border:1px solid #446070;color:#fff;font:16px system-ui}
+#readings{margin:10px 0 12px;overflow-wrap:anywhere}#readings strong{color:#7fd6c2}#readings small{color:#a9bcc4}#angle{margin-left:10px}
+#axial,#peaks{display:block;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums}#peaks{color:#bcd2df}
 @media(max-width:580px){
 #measurements{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-size:12px}
 #measurements small{display:block;float:none;font-size:10px;line-height:1.4}
 #metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
 }
 @media(max-width:720px){
- body:has(:is(#delivery,#events,#metrics)[open]) :is(#cameras,#drawer,#tools,#inspector){display:none}
- body:has(#inspector[open]) :is(#cameras,#drawer,#delivery,#events,#metrics,#frameRow){display:none}
+ body:has(:is(#delivery,#events,#metrics,#rotation,#coach)[open]) :is(#cameras,#drawer,#tools){display:none}
+ body:has(#inspector[open]) :is(#cameras,#drawer,#frameRow){display:none}
+ /* With every panel closed, five titles fit above the tools; a wider font scrolls them. */
+ #views:not(:has(>details[open])){overflow-y:auto}
+ #views>details:not([open]){flex-shrink:0}
+ #views>details:not([open])>summary{padding-block:4px;line-height:1.25;align-content:center}
+ #views>#coach:not([open]){position:absolute;right:14px;top:58px} /* Under Traces, where there is room. */
+ #cameras{gap:4px}#cameras button{padding:6px;font-size:13px}
+ /* One panel at a time: the closed ones give it their room, and the swing keeps 260px. */
+ #views:has(>details[open])>details:not([open]){display:none}
  #side:has(#views>details[open])>#views{flex:1}
- :is(#delivery,#events,#metrics)[open]{width:auto;align-self:stretch;max-height:calc(100% - 374px)}
- #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px;line-height:1.25}#checks p{margin:1px 0}
+ :is(#delivery,#events,#metrics,#rotation)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
+ #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px}#checks p{margin:1px 0}
  #checks .row{gap:4px}#checks :is(select,button){padding:6px}
  #inspector summary{position:sticky;top:0;padding:10px 14px;background:#14232c}
  #delivery[open] summary{padding:10px 14px}#setup{padding-bottom:4px}#setup dl{margin-top:4px}dd{padding:2px 0}
@@ -79,6 +93,17 @@ body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}bod
 body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 .compact header,.compact #tools,.compact #side>*{display:none}@media(max-width:700px){#bar{flex-wrap:wrap}#track{order:1;flex-basis:100%}#time{margin-left:auto}}
 @media(max-width:640px){header{gap:2px 8px;padding:4px 14px}header h1{order:-2}header label:has(#backdrop){order:-1}label:has(#backdrop) span{display:none}#backdrop{min-height:44px;padding:6px 5px}#summary{width:100%}header button{min-height:44px;padding:6px 9px}}
+#side{position:relative}#coach{min-height:44px;max-width:100%;overflow:auto;scroll-padding-top:48px;color:#e6eef0;background:#14232cf7;border:1px solid #36505d;border-radius:12px;box-shadow:0 6px 18px #0003}
+#coach summary{position:sticky;top:0;z-index:1;min-height:44px;background:#14232c;padding:12px 14px;color:#8be4d1}#coach[open]{width:330px}#coachTools{padding:0 14px 12px}#coachTools [hidden]{display:none}
+#coach .row{justify-content:space-between;margin-bottom:8px;gap:4px}#coach label{font-size:13px;color:#c0d2da}
+#coach :where(select,input:not([type=checkbox])){display:block;font:14px system-ui;padding:6px 8px;border-radius:7px;border:1px solid #435e6b;background:#0f1a21;color:white;min-height:38px;max-width:100%}
+#coach label select{max-width:165px}#coach input[type=text],#coachPoint,#coachXYZ{width:100%;margin:6px 0}
+#coach section,#coachList{border-top:1px solid #36505d;padding-top:10px}
+#coach button{padding:6px 9px;font-size:13px}#coach #addCoach{background:#11675d;color:white;border-color:#28877b}
+#coachError{color:#ffafa5;font-size:13px;margin:6px 0}#coach input[type=checkbox]{accent-color:#8be4d1}
+@media(max-width:720px){#views>#coach[open]{width:100%;max-height:calc(100% - 264px);background:#14232c}#coach button,#coach select{min-height:44px}}
+#side #coachCues{display:block;position:absolute;width:max-content;bottom:10px;left:50%;transform:translateX(-50%);max-width:min(320px,85%);max-height:35%;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;color:white}
+#coachCues div{background:#14232cef;border-left:3px solid #8be4d1;margin-top:4px;padding:5px 10px;border-radius:3px}
 dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:14px;width:min(680px,95vw);padding:18px;overflow-wrap:anywhere}
 #comparison small{color:#a9bcc4}dialog::backdrop{background:#060c12bb}dialog h2{margin:0 auto 0 0;font-size:18px}dialog select{max-width:100%}
 #bands{width:100%;height:190px;display:block}#phase{width:100%;accent-color:#7fd6c2}
@@ -144,8 +169,44 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <div id="measurements"></div>
 <p>Prior-driven angles assume aligned sensors. Arm angles show plane, elevation and internal rotation. Peak times cover the full recording.</p>
 </details>
+<details id="rotation" name="panel">
+<summary>Spine-axis X-Factor</summary>
+<div class="row">
+<label>Address<input id="address" type="number" min="0" placeholder="Frame"></label>
+<label>Top<input id="top" type="number" min="0" placeholder="Frame"></label>
+<label>Impact<input id="impact" type="number" min="0" placeholder="Frame"></label>
+<label>Lead Arm<select id="axialLead"><option value="">Select</option><option value="L">Left</option><option value="R">Right</option></select></label>
 </div>
-<details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details></div>
+<div id="readings"><strong>Spine-Axis X-Factor</strong><span id="angle"></span> <small>· Derived</small>
+<output id="axial"></output><div id="peaks"></div></div>
+</details>
+<details id="coach" name="panel">
+<summary>Coaching</summary>
+<div id="coachTools"><div class="row">
+<label>Guide<select id="coachKind"><option value="pin">Pin</option><option value="line">Line</option><option value="extension">Extended line</option><option value="plane">Plane</option><option value="note">Note</option></select></label>
+<label>Landmark<select id="coachLandmark"><option value="">None</option><option>P1</option><option>P2</option><option>P3</option><option>P4</option><option>P5</option><option>P6</option><option>P7</option><option>P8</option><option>P9</option><option>P10</option></select></label>
+<label>Color<input id="coachColor" type="color" value="#ff7488"></label>
+</div>
+<div id="coachPoints">
+<div class="row"><label>Anchor<select id="coachStart"></select></label><label><input type="checkbox" id="coachStartFloor"> Ground</label></div>
+<input id="coachPoint" aria-label="Custom anchor in metres" placeholder="X Y Z (m), e.g. 1 0 0">
+<div id="secondPoint" class="row"><label>End<select id="coachEnd"></select></label><label><input type="checkbox" id="coachEndFloor"> Ground</label></div>
+<div id="normal"><label>Plane normal<select id="coachNormal"><option value="[0,0,1]">Horizontal · Z</option><option value="[1,0,0]">Vertical · X</option><option value="[0,1,0]">Vertical · Y</option><option value="shaft">Shaft · End + target</option><option value="custom">Custom</option></select></label>
+<input id="coachXYZ" aria-label="Custom normal X Y Z" placeholder="X Y Z, e.g. 0 1 1"></div>
+</div>
+<input type="text" id="coachText" maxlength="1000" placeholder="Label or coaching note" aria-label="Label or coaching note">
+<div class="row"><label><input type="checkbox" id="coachLock"> All frames</label><button id="addCoach">Add at frame</button></div>
+<p id="coachError" role="alert"></p>
+<div id="coachList"></div>
+<div class="row"><button id="saveCoach">Save JSON</button><button id="importCoach">Load JSON</button><button id="clearCoach">Clear</button></div>
+<input type="file" id="readCoach" accept=".json" hidden>
+<div id="coachRow" hidden><section>
+<div class="row"><button title="Go to frame"></button><button title="Change scope"></button><input type="color" aria-label="Guide color"></div>
+<input type="text" maxlength="1000" aria-label="Edit label or note">
+<div class="row"><button></button><button>Delete</button></div>
+</section></div></div></details>
+</div>
+<details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details><div id="coachCues"></div></div>
 <div id="tools" class="row"><div id="frameRow" class="row"><label>Up <select id="up"></select></label><label>Target <select id="target"></select></label>
 <button id="confirm">Confirm</button><small id="badge"></small>
 <span aria-live="polite">Validation Inspector · <span id="warnings"></span></span></div>

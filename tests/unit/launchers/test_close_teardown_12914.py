@@ -39,14 +39,19 @@ def test_cleanup_embedded_tools_calls_every_registered_tool_once() -> None:
 def test_main_widget_cleanup_releases_sim_widget_renderer() -> None:
     pytest.importorskip("PyQt6")
     pytest.importorskip("mujoco")
-    sys.path.insert(0, str(MUJOCO_PY))
-    from mujoco_humanoid_golf.gui.core.main_widget import MainWidget
+    original_path = sys.path.copy()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.syspath_prepend(str(MUJOCO_PY))
+        from mujoco_humanoid_golf.gui.core.main_widget import MainWidget
 
     sim = mock.Mock()
     fake = SimpleNamespace(_inner=SimpleNamespace(status_timer=None, sim_widget=sim))
     MainWidget.cleanup(fake)  # type: ignore[arg-type]
     sim.stop_simulation.assert_called_once_with()
     sim.release_resources.assert_called_once_with()
+    # Spawn inherits sys.path without pytest's cached tests package. MuJoCo's
+    # own tests package must not shadow tests.helpers in the next child.
+    assert sys.path == original_path
 
 
 _SCRIPT = textwrap.dedent(

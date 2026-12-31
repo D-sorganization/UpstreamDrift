@@ -87,10 +87,13 @@ def test_comparison(name: str) -> None:
 def test_samples_plot_the_sampled_flights(
     left: bool, setup: bool, residual: bool
 ) -> None:
-    flags = {"left": left, "setup": setup, "residual": residual}
-    figure = compare("fade", seed=7, count=12, **flags)
+    figure = compare(
+        "fade", seed=7, count=12, left=left, setup=setup, residual=residual
+    )
     for group, key in enumerate(("neutral", "fade")):
-        expected = _flights(key, seed=7, count=12, **flags)
+        expected = _flights(
+            key, seed=7, count=12, left=left, setup=setup, residual=residual
+        )
         assert len(expected) > 1
         np.testing.assert_allclose(
             _landing(figure, group), [(f.right_m, f.forward_m) for f in expected]
