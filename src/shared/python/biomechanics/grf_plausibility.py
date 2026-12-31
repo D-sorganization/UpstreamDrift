@@ -53,7 +53,7 @@ __all__ = [
 
 Array: TypeAlias = NDArray[np.float64]
 
-_G_M_S2 = 9.80665
+GRAVITY_M_S2 = 9.80665
 _LABEL_PLAUSIBLE = "GRF_PLAUSIBLE"
 _LABEL_UNVERIFIED = "GRF_UNVERIFIED"
 _LABEL_ASSUMED_TIMEBASE = "ASSUMED_TIMEBASE"
@@ -373,6 +373,101 @@ def _cop_report(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _GateMetrics:
+    """Derived series metrics feeding the physical gates."""
+
+    vertical_min_bw: float
+    vertical_max_bw: float
+    vertical_mean_bw: float
+    horizontal_peak_bw: float
+    friction_peak: float
+    oscillations: int
+    jerk_max: float
+
+
+def _compute_metrics(
+    force: Array,
+    com: Array,
+    cfg: GrfPlausibilityThresholds,
+    body_weight: float,
+    rate: float,
+) -> _GateMetrics:
+    """Compute vertical/horizontal/friction/oscillation/jerk metrics."""
+    vertical_bw = force[:, 2] / body_weight
+    horizontal_bw = np.hypot(force[:, 0], force[:, 1]) / body_weight
+    loaded = force[:, 2] >= cfg.contact_min_bw * body_weight
+    friction_peak = (
+        float(np.max(np.hypot(force[loaded, 0], force[loaded, 1]) / force[loaded, 2]))
+        if np.any(loaded)
+        else 0.0
+    )
+    oscillations = _oscillation_count(vertical_bw, cfg.oscillation_prominence_bw)
+    jerk_max = _root_jerk_max(com, 1.0 / rate)
+    vertical_min = float(np.min(vertical_bw))
+    vertical_max = float(np.max(vertical_bw))
+    horizontal_peak = float(np.max(horizontal_bw))
+    return _GateMetrics(
+        vertical_min_bw=vertical_min,
+        vertical_max_bw=vertical_max,
+        vertical_mean_bw=float(np.mean(vertical_bw)),
+        horizontal_peak_bw=horizontal_peak,
+        friction_peak=friction_peak,
+        oscillations=oscillations,
+        jerk_max=jerk_max,
+    )
+
+
+def _build_checks(
+    m: _GateMetrics, cfg: GrfPlausibilityThresholds
+) -> tuple[GrfPlausibilityCheck, ...]:
+    """Build the six physical gate outcomes from the metrics."""
+    return (
+        GrfPlausibilityCheck(
+            "vertical_nonnegative",
+            m.vertical_min_bw >= -cfg.vertical_negative_tolerance_bw,
+            m.vertical_min_bw,
+            -cfg.vertical_negative_tolerance_bw,
+            "vertical force / bodyweight minimum vs >= 0 physical limit",
+        ),
+        GrfPlausibilityCheck(
+            "vertical_max_bw",
+            m.vertical_max_bw <= cfg.vertical_max_bw,
+            m.vertical_max_bw,
+            cfg.vertical_max_bw,
+            "vertical force / bodyweight maximum",
+        ),
+        GrfPlausibilityCheck(
+            "horizontal_peak_bw",
+            m.horizontal_peak_bw <= cfg.horizontal_peak_bw_max,
+            m.horizontal_peak_bw,
+            cfg.horizontal_peak_bw_max,
+            "horizontal force magnitude / bodyweight peak",
+        ),
+        GrfPlausibilityCheck(
+            "friction_cone",
+            m.friction_peak <= cfg.friction_mu_max,
+            m.friction_peak,
+            cfg.friction_mu_max,
+            "peak |F_horizontal| / F_vertical on loaded frames",
+        ),
+        GrfPlausibilityCheck(
+            "oscillation_count",
+            m.oscillations <= cfg.oscillation_max_count,
+            float(m.oscillations),
+            float(cfg.oscillation_max_count),
+            "vertical-force reversals beyond the prominence band",
+        ),
+        GrfPlausibilityCheck(
+            "root_jerk",
+            m.jerk_max <= cfg.root_jerk_max_m_s3,
+            m.jerk_max,
+            cfg.root_jerk_max_m_s3,
+            "peak COM jerk magnitude [m/s^3]",
+        ),
+    )
+
+
 def evaluate_ground_reaction_plausibility(
     force_n: ArrayLike,
     com_m: ArrayLike,
@@ -403,7 +498,7 @@ def evaluate_ground_reaction_plausibility(
         )
     mass = _positive(body_mass_kg, "body_mass_kg")
     rate = _positive(sample_rate_hz, "sample_rate_hz")
-    body_weight = mass * _G_M_S2
+    body_weight = mass * GRAVITY_M_S2
 
     force = _series(force_n, "force_n", cols=3, min_rows=cfg.min_samples)
     com = _series(com_m, "com_m", cols=3, min_rows=cfg.min_samples)
@@ -412,64 +507,8 @@ def evaluate_ground_reaction_plausibility(
             f"com_m must have {force.shape[0]} rows, got {com.shape[0]}"
         )
 
-    vertical_bw = force[:, 2] / body_weight
-    horizontal_bw = np.hypot(force[:, 0], force[:, 1]) / body_weight
-    loaded = force[:, 2] >= cfg.contact_min_bw * body_weight
-    friction_peak = (
-        float(np.max(np.hypot(force[loaded, 0], force[loaded, 1]) / force[loaded, 2]))
-        if np.any(loaded)
-        else 0.0
-    )
-    oscillations = _oscillation_count(vertical_bw, cfg.oscillation_prominence_bw)
-    jerk_max = _root_jerk_max(com, 1.0 / rate)
-    vertical_min = float(np.min(vertical_bw))
-    vertical_max = float(np.max(vertical_bw))
-    horizontal_peak = float(np.max(horizontal_bw))
-
-    checks = (
-        GrfPlausibilityCheck(
-            "vertical_nonnegative",
-            vertical_min >= -cfg.vertical_negative_tolerance_bw,
-            vertical_min,
-            -cfg.vertical_negative_tolerance_bw,
-            "vertical force / bodyweight minimum vs >= 0 physical limit",
-        ),
-        GrfPlausibilityCheck(
-            "vertical_max_bw",
-            vertical_max <= cfg.vertical_max_bw,
-            vertical_max,
-            cfg.vertical_max_bw,
-            "vertical force / bodyweight maximum",
-        ),
-        GrfPlausibilityCheck(
-            "horizontal_peak_bw",
-            horizontal_peak <= cfg.horizontal_peak_bw_max,
-            horizontal_peak,
-            cfg.horizontal_peak_bw_max,
-            "horizontal force magnitude / bodyweight peak",
-        ),
-        GrfPlausibilityCheck(
-            "friction_cone",
-            friction_peak <= cfg.friction_mu_max,
-            friction_peak,
-            cfg.friction_mu_max,
-            "peak |F_horizontal| / F_vertical on loaded frames",
-        ),
-        GrfPlausibilityCheck(
-            "oscillation_count",
-            oscillations <= cfg.oscillation_max_count,
-            float(oscillations),
-            float(cfg.oscillation_max_count),
-            "vertical-force reversals beyond the prominence band",
-        ),
-        GrfPlausibilityCheck(
-            "root_jerk",
-            jerk_max <= cfg.root_jerk_max_m_s3,
-            jerk_max,
-            cfg.root_jerk_max_m_s3,
-            "peak COM jerk magnitude [m/s^3]",
-        ),
-    )
+    metrics = _compute_metrics(force, com, cfg, body_weight, rate)
+    checks = _build_checks(metrics, cfg)
     passed = all(c.passed for c in checks)
     primary = _LABEL_PLAUSIBLE if passed else _LABEL_UNVERIFIED
     labels = (primary,) + ((_LABEL_ASSUMED_TIMEBASE,) if timebase == "assumed" else ())
@@ -481,13 +520,13 @@ def evaluate_ground_reaction_plausibility(
         body_mass_kg=mass,
         sample_rate_hz=rate,
         timebase=timebase,
-        vertical_min_bw=vertical_min,
-        vertical_max_bw=vertical_max,
-        vertical_mean_bw=float(np.mean(vertical_bw)),
-        horizontal_peak_bw=horizontal_peak,
-        friction_required_peak=friction_peak,
-        oscillation_count=oscillations,
-        root_jerk_max_m_s3=jerk_max,
+        vertical_min_bw=metrics.vertical_min_bw,
+        vertical_max_bw=metrics.vertical_max_bw,
+        vertical_mean_bw=metrics.vertical_mean_bw,
+        horizontal_peak_bw=metrics.horizontal_peak_bw,
+        friction_required_peak=metrics.friction_peak,
+        oscillation_count=metrics.oscillations,
+        root_jerk_max_m_s3=metrics.jerk_max,
         cop=_cop_report(force, cop_xy, foot_hull_xy, cfg, body_weight),
         thresholds_version=cfg.schema_version,
         thresholds_status=cfg.status,
