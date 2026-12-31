@@ -299,7 +299,7 @@ def test_verifier_rejects_re_signed_invariant_violations() -> None:
     small = np.array([0.0, 0.0, 1e-11, 0.0, 0.0, 0.0])
     solo = {"foot_assignments": {"a": "lead"}, "plate_ids": ("a",)}
     dup = {"foot_assignments": {"a": "lead", "b": "lead"}, "plate_ids": ("a", "b")}
-    empty = {"foot_assignments": {}, "plate_ids": ()}
+    empty: dict[str, Any] = {"foot_assignments": {}, "plate_ids": ()}
     forgeries = {
         "measured_without_plates": _forge(res, per_foot_wrenches_6d={}, meta=empty),
         "none_with_wrench": _forge(none, kkt_rhs_wrench_6d=np.ones(6)),
@@ -333,3 +333,103 @@ def test_verifier_rejects_foreign_result_objects() -> None:
     lookalike = SimpleNamespace(**{name: getattr(res, name) for name in names})
     assert verify_grf_provenance(cast(GRFInjectionResult, lookalike)) is False
     assert verify_grf_provenance(cast(GRFInjectionResult, None)) is False
+
+
+def _masked(data: Any, *, dtype: Any = np.float64) -> np.ma.MaskedArray:
+    """Mask the last entry; the value hidden under the mask stays finite."""
+    out = np.ma.array(data, dtype=dtype)
+    out[np.unravel_index(out.size - 1, out.shape)] = np.ma.masked
+    return out
+
+
+_FZ = [[0.0, 0.0, 0.0], [0.0, 0.0, -9999.0]]
+_W6 = [0.0, 0.0, 800.0, 0.0, 0.0, -9999.0]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _masked(_W6),
+        _masked(_W6, dtype=object),
+        [*_W6[:5], _masked([-9999.0])[0]],
+        [*_W6[:5], np.ma.array(-9999.0, mask=True)],
+        [_masked(_W6)],
+        np.array([*_W6[:5], np.ma.masked], dtype=object),
+    ],
+    ids=["array", "object_array", "masked_item", "zero_d", "nested", "in_object"],
+)
+def test_masked_wrench_entries_are_rejected(bad: Any) -> None:
+    _chk(GRFPayloadError, "MASKED_NUMERIC_VALUE", hunt_crossley_wrench_6d=bad)
+
+
+@pytest.mark.parametrize("wrap", [False, True], ids=["array", "nested_rows"])
+def test_masked_plate_samples_never_become_forces(wrap: bool) -> None:
+    forces: Any = _masked(_FZ)
+    if wrap:
+        forces = [forces[0], forces[1]]
+    plate = _two_frame([0.0, 1.0], forces, np.zeros((2, 3)))
+    _mchk(GRFPayloadError, "MASKED_NUMERIC_VALUE", plate)
+
+
+def test_masked_array_without_masked_entries_is_accepted() -> None:
+    wrench = np.ma.array(np.arange(6.0), mask=False)
+    res = inject_grf_wrench(GRFInjectionRequest(hunt_crossley_wrench_6d=wrench))
+    np.testing.assert_array_equal(res.kkt_rhs_wrench_6d, np.arange(6.0))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        np.timedelta64(1, "ms"),
+        np.datetime64(1, "ms"),
+        np.complex128(0.5),
+        np.str_("0.5"),
+    ],
+    ids=["timedelta", "datetime", "complex", "str"],
+)
+def test_non_real_numpy_scalars_are_rejected(bad: Any) -> None:
+    code, hc = "INVALID_NUMERIC_VALUE", np.zeros(6)
+    _chk(GRFPayloadError, code, query_time_s=bad, hunt_crossley_wrench_6d=hc)
+    _chk(GRFPayloadError, code, hunt_crossley_wrench_6d=[bad, 0, 0, 0, 0, 0])
+
+
+@pytest.mark.parametrize(
+    "t", [np.float64(0.5), np.float32(0.5), np.int64(1), np.uint8(1)]
+)
+def test_real_numpy_scalar_query_times_are_accepted(t: Any) -> None:
+    res = inject_grf_wrench(
+        GRFInjectionRequest(GRFSource.MEASURED, t, measured_plates=(_plate(),))
+    )
+    assert res.metadata["query_time_s"] == float(t)
+    assert verify_grf_provenance(res) is True
+
+
+_BAD_STRINGS: list[Any] = [
+    [],
+    {},
+    None,
+    1,
+    b"SI",
+    np.array(["SI", "SI"]),
+    np.array(["lead"]),
+]
+
+
+@pytest.mark.parametrize("bad", _BAD_STRINGS)
+def test_malformed_foot_role_raises_payload_error(bad: Any) -> None:
+    _mchk(GRFPayloadError, "INVALID_CALIBRATION", _plate(role=bad))
+
+
+@pytest.mark.parametrize("field_name", ["frame_id", "units"])
+@pytest.mark.parametrize(
+    "bad", [*_BAD_STRINGS, np.array(["z_up_rh"]), np.array(["SI"])]
+)
+def test_malformed_frame_or_units_raise_payload_error(
+    field_name: str, bad: Any
+) -> None:
+    _chk(
+        GRFPayloadError,
+        "UNSUPPORTED_FRAME_OR_UNITS",
+        hunt_crossley_wrench_6d=np.zeros(6),
+        **{field_name: bad},
+    )

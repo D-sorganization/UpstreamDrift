@@ -93,12 +93,15 @@ def _ro(a: np.ndarray) -> np.ndarray:
 
 def _check_numeric_leaf(node: Any) -> None:
     """Reject any leaf NumPy would silently coerce to a real number."""
-    kind = node.dtype.kind if isinstance(node, np.ndarray) else None
-    if kind == "b" or isinstance(node, (bool, np.bool_)):
+    # NumPy scalars go by dtype: timedelta64 subclasses np.signedinteger.
+    kind = node.dtype.kind if isinstance(node, (np.ndarray, np.generic)) else None
+    if kind == "b" or isinstance(node, bool):
         raise GRFPayloadError("BOOL_NOT_NUMERIC", "bool not numeric")
-    real = isinstance(node, (int, float, np.integer, np.floating))
-    if not (real if kind is None else kind in "iuf"):
+    if not (isinstance(node, (int, float)) if kind is None else kind in "iuf"):
         raise GRFPayloadError("INVALID_NUMERIC_VALUE", "not a real number")
+    # np.asarray drops masks, which would turn hidden values into measurements.
+    if isinstance(node, np.ma.MaskedArray) and np.ma.is_masked(node):
+        raise GRFPayloadError("MASKED_NUMERIC_VALUE", "masked entry")
 
 
 def _walk(obj: Any, *, numeric: bool = False) -> None:
@@ -153,7 +156,9 @@ def _finite(a: np.ndarray, what: str) -> np.ndarray:
 
 
 def _check_cal(cal: Any) -> tuple[np.ndarray, np.ndarray]:
-    if not isinstance(cal, ForcePlateCalibration) or cal.foot_role not in _ROLES:
+    if not isinstance(cal, ForcePlateCalibration) or not (
+        isinstance(cal.foot_role, str) and cal.foot_role in _ROLES
+    ):
         raise GRFPayloadError("INVALID_CALIBRATION", "bad calibration")
     if not isinstance(cal.plate_id, str) or not cal.plate_id.strip():
         raise GRFPayloadError("INVALID_CALIBRATION", "empty plate_id")
@@ -265,7 +270,8 @@ def inject_grf_wrench(request: GRFInjectionRequest) -> GRFInjectionResult:
     if not isinstance(rs, str) or rs not in GRFSource._value2member_map_:
         raise GRFSourceConflictError("UNKNOWN_GRF_SOURCE", "bad src")
     src = GRFSource(rs)
-    if request.frame_id != _FRAME_ID or request.units != _UNITS:
+    tags = ((request.frame_id, _FRAME_ID), (request.units, _UNITS))
+    if not all(isinstance(got, str) and got == want for got, want in tags):
         raise GRFPayloadError("UNSUPPORTED_FRAME_OR_UNITS", "need z_up_rh/SI")
     t_q = float(_arr(request.query_time_s, ()))
     p_ref = _arr(request.p_ref_world_m, (3,))
