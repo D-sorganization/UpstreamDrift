@@ -44,6 +44,7 @@ from src.tools.matched_swing_browser.model import (
     MatchedSwingFilter,
 )
 from src.tools.matched_swing_browser.output_status import build_output_status_rows
+from src.tools.matched_swing_browser.playback import AnimationPlayback
 from src.tools.matched_swing_browser.review_layout import (
     AuditField,
     DetailScroll,
@@ -124,6 +125,11 @@ class MatchedSwingBrowserWidget(QWidget):
     def movie(self) -> QtGui.QMovie | None:
         """Return the GIF movie, if one is loaded."""
         return self._movie
+
+    @property
+    def playback(self) -> AnimationPlayback:
+        """Return the current image transport. Row changes invalidate old handles."""
+        return self._gif_lbl.playback
 
     @property
     def open_viewer_btn(self) -> QPushButton:

@@ -1,6 +1,7 @@
 """Responsive run details and proportional playback for the desktop browser."""
 
 from __future__ import annotations
+
 from html import escape
 
 from PyQt6.QtCore import QSize, Qt
@@ -14,6 +15,8 @@ from PyQt6.QtWidgets import (
     QSizePolicy,
     QWidget,
 )
+
+from src.tools.matched_swing_browser.playback import AnimationPlayback
 
 
 class AuditField(QLineEdit):
@@ -86,6 +89,7 @@ class PlaybackView(QLabel):
         self.setFixedHeight(320)
         self.setStyleSheet("background: #172321; color: #f3f7f4; border-radius: 5px;")
         self._source: QMovie | None = None
+        self.playback = AnimationPlayback()
 
     def sizeHint(self) -> QSize:
         """Use a stable viewport regardless of the incoming image resolution."""
@@ -99,16 +103,19 @@ class PlaybackView(QLabel):
         """Follow the host's live movie, including finite-loop restarts."""
         self.release()
         self._source = movie
+        self.playback = AnimationPlayback(movie, refresh=self._render)
         movie.frameChanged.connect(self._render)
         self._render()
 
     def release(self) -> None:
         """Detach the old source before another row can draw a frame."""
+        self.playback.release()
         if self._source is not None:
             self._source.frameChanged.disconnect(self._render)
             self._source = None
         self.clear()
         self.setAccessibleDescription("")
+        self.setToolTip("")
 
     def resizeEvent(self, event: QResizeEvent | None) -> None:
         """A paused resize uses the same decoded frame as live playback."""
@@ -137,10 +144,11 @@ class PlaybackView(QLabel):
         )
         fitted.setDevicePixelRatio(ratio)
         self.setPixmap(fitted)
-        self.setAccessibleDescription(
-            "Still image" if source.frameCount() == 1 else "Swing animation"
-        )
+        description = self.playback.description
+        self.setAccessibleDescription(description)
+        self.setToolTip(description)
 
     def _message(self, text: str) -> None:
         self.setText(text)
         self.setAccessibleDescription(text)
+        self.setToolTip(text)
