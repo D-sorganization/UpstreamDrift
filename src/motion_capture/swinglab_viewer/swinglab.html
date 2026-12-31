@@ -61,6 +61,10 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #rotation summary{padding:12px 0;min-height:44px;color:#93dfd1;font-weight:600}#rotation .row{gap:6px}
 #rotation label{display:grid;gap:3px;flex:1;min-width:0;font-size:12px;color:#bcd2df}
 #rotation input,#rotation select{width:100%;min-width:0;min-height:44px;padding:6px;border-radius:6px;background:#0f1a21;border:1px solid #446070;color:#fff;font:16px system-ui}
+#export{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}#export[open]{width:314px}
+#export summary{color:#93dfd1;font-weight:600;padding:12px 14px;min-height:44px}#exportSetup{padding:0 14px 12px}
+#exportSetup label{display:grid;gap:3px;font-size:12px;color:#bcd2df;margin:0 0 8px}#exportSetup :is(input,select,textarea){width:100%;min-width:0;min-height:44px;padding:6px;border-radius:6px;background:#0f1a21;border:1px solid #446070;color:#fff;font:14px system-ui}
+#exportSetup .row{gap:6px}#exportSetup button{margin:4px 0}#exportStatus{display:block;color:#bcd2df;overflow-wrap:anywhere}
 #readings{margin:10px 0 12px;overflow-wrap:anywhere}#readings strong{color:#7fd6c2}#readings small{color:#a9bcc4}#angle{margin-left:10px}
 #axial,#peaks{display:block;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums}#peaks{color:#bcd2df}
 @media(max-width:580px){
@@ -69,7 +73,7 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
 }
 @media(max-width:720px){
- body:has(:is(#delivery,#events,#metrics,#rotation)[open]) :is(#cameras,#drawer,#tools){display:none}
+ body:has(:is(#delivery,#events,#metrics,#rotation,#export)[open]) :is(#cameras,#drawer,#tools){display:none}
  body:has(#inspector[open]) :is(#cameras,#drawer,#frameRow){display:none}
  /* With every panel closed the five titles fit above the tools; a wider font scrolls them. */
  #views:not(:has(>details[open])){gap:4px;overflow-y:auto}
@@ -79,7 +83,7 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
  /* One panel at a time: the closed ones give it their room, and the swing keeps 260px. */
  #views:has(>details[open])>details:not([open]){display:none}
  #side:has(#views>details[open])>#views{flex:1}
- :is(#delivery,#events,#metrics,#rotation)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
+ :is(#delivery,#events,#metrics,#rotation,#export)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
  #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px;line-height:1.25}#checks p{margin:1px 0}
  #checks .row{gap:4px}#checks :is(select,button){padding:6px}
  #inspector summary{position:sticky;top:0;padding:10px 14px;background:#14232c}
@@ -167,6 +171,18 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 </div>
 <div id="readings"><strong>Spine-Axis X-Factor</strong><span id="angle"></span> <small>· Derived</small>
 <output id="axial"></output><div id="peaks"></div></div>
+</details>
+<details id="export" name="panel">
+<summary>Export &amp; player report</summary>
+<div id="exportSetup">
+<label>Player name<input id="reportPlayer" type="text" autocomplete="off"></label>
+<div class="row"><button id="pngExport">Save frame PNG</button><button id="reportExport">Download player report</button></div>
+<label>Video speed<select id="videoSpeed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
+<div class="row"><button id="videoExport">Record swing video</button><button id="videoCancel" hidden>Cancel video</button></div>
+<label>Coach note<textarea id="noteText" rows="2"></textarea></label>
+<button id="addNote">Add note at current frame</button>
+<output id="exportStatus" role="status"></output>
+</div>
 </details>
 </div>
 <details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details></div>

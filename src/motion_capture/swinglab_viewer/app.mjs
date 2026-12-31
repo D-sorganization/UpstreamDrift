@@ -11,6 +11,8 @@ import { createTraceView } from './trace_view.mjs';
 import { eventPins, ghostFrame } from './pins.mjs';
 import { LANDMARK_NAMES, landmarkDeltas, renderViews, showDeltas, splitViewports, syntheticReferenceRW3 } from './compare.mjs';
 import { createStudio } from './studio.mjs';
+import { analyzePlanes } from './planes.mjs';
+import { REPORT_SNAPSHOT_EVENTS, buildReportHtml, planVideoExport, snapshotCaption } from './export.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 
 import { confirmAxes, inspectCapture, rotateAxes, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
@@ -491,7 +493,7 @@ function load(parsed, source, override, anchors = []) {
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
-  swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation };
+  swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation, source };
   $('upAxis').value = state.up; $('targetAxis').value = state.target;
   clearAxes(); captureSummary(parsed, tracks);
   $('deliveryTarget').value = $('loftInput').value = '';
@@ -582,7 +584,7 @@ async function openFile(file) {
   const request = ++generation;
   try {
     const parsed = parseRW3(await file.text(), file.name);
-    if (request === generation) load(parsed, 'Local file');
+    if (request === generation) load(parsed, file.name);
   } catch (error) { if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`; }
 }
 
@@ -754,8 +756,161 @@ $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo', 
 for (const id of [...eventFields, 'axialLead']) $(id).oninput = updateRotation;
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'drawer', 'side', 'tools', 'bar']) panels.observe($(id));
+for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'export', 'drawer', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
+/* Export (#17943): PNG snapshot, browser video recording, player report. */
+const coachNotes = [];
+let videoTimer = 0, activeVideo = null;
+const exportStatus = (text) => { $('exportStatus').textContent = text; };
+function downloadBlob(blob, filename) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob); link.download = filename; link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 4000);
+}
+const frameCaption = (frame, eventLabel = null) =>
+  snapshotCaption({ filename: swing.source, frame, rate: swing.rate, eventLabel });
+/** Composite the WebGL frame plus a caption bar; called right after render() so the drawing buffer is valid. */
+function snapshotCanvas(caption, maxWidth = null) {
+  const sourceCanvas = renderer.domElement, canvas = document.createElement('canvas');
+  const scale = maxWidth ? Math.min(1, maxWidth / sourceCanvas.width) : 1;
+  canvas.width = Math.round(sourceCanvas.width * scale); canvas.height = Math.round(sourceCanvas.height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(sourceCanvas, 0, 0, canvas.width, canvas.height);
+  const bar = Math.max(28, Math.round(canvas.height * 0.055));
+  ctx.fillStyle = 'rgba(10, 18, 23, 0.85)'; ctx.fillRect(0, canvas.height - bar, canvas.width, bar);
+  ctx.fillStyle = '#e6eef0'; ctx.font = `${Math.round(bar * 0.45)}px system-ui, sans-serif`;
+  ctx.fillText(caption, 10, canvas.height - bar * 0.3);
+  return canvas;
+}
+$('pngExport').onclick = () => {
+  if (!swing) return exportStatus('Open a capture first.');
+  render();
+  snapshotCanvas(frameCaption(swing.frame)).toBlob((blob) => {
+    if (!blob) return exportStatus('PNG export failed.');
+    downloadBlob(blob, `swing-frame-${swing.frame}.png`);
+    exportStatus(`Saved frame ${swing.frame} PNG.`);
+  }, 'image/png');
+};
+function stopVideo(save) {
+  cancelAnimationFrame(videoTimer); videoTimer = 0;
+  const video = activeVideo; activeVideo = null;
+  $('videoCancel').hidden = true; $('videoExport').disabled = false;
+  if (!video) return;
+  video.stream.getTracks().forEach((track) => track.stop());
+  video.recorder.onstop = () => {
+    if (save) {
+      downloadBlob(new Blob(video.chunks, { type: video.plan.mimeType }), `swing-video${video.plan.extension}`);
+      exportStatus('Saved swing video.');
+    } else exportStatus('Video recording cancelled.');
+  };
+  video.recorder.stop();
+}
+$('videoCancel').onclick = () => stopVideo(false);
+$('videoExport').onclick = () => {
+  if (!swing || activeVideo) return;
+  const plan = planVideoExport({
+    speed: Number($('videoSpeed').value),
+    supported: (mime) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(mime),
+  });
+  if (!plan.mimeType) return exportStatus(plan.reason);
+  if (typeof renderer.domElement.captureStream !== 'function') return exportStatus('Video recording is not supported by this browser.');
+  stop();
+  const stream = renderer.domElement.captureStream(30);
+  const recorder = new MediaRecorder(stream, { mimeType: plan.mimeType, videoBitsPerSecond: 8_000_000 });
+  activeVideo = { plan, stream, recorder, chunks: [] };
+  recorder.ondataavailable = (e) => { if (e.data.size) activeVideo?.chunks.push(e.data); };
+  recorder.start(250);
+  $('videoCancel').hidden = false; $('videoExport').disabled = true;
+  let previous = performance.now(), cursor = 0;
+  show(0);
+  const tick = (now) => {
+    cursor += Math.max(0, now - previous) * swing.playbackRate * plan.speed / 1000; previous = now;
+    if (cursor >= swing.last) { show(swing.last); return stopVideo(true); }
+    show(Math.floor(cursor));
+    exportStatus(`Recording… frame ${Math.floor(cursor)} of ${swing.last}`);
+    videoTimer = requestAnimationFrame(tick);
+  };
+  videoTimer = requestAnimationFrame(tick);
+};
+$('addNote').onclick = () => {
+  const text = $('noteText').value.trim();
+  if (!swing || !text) return exportStatus('Write a note first.');
+  coachNotes.push({ frame: swing.frame, text });
+  $('noteText').value = '';
+  exportStatus(`Note saved at frame ${swing.frame}.`);
+};
+const badgeOf = (tag) => tag === 'CONSTRAINED' ? 'Constrained' : tag === 'PRIOR_DRIVEN' ? 'Prior-driven' : 'Unavailable';
+const metricRow = (label, metric, unit = '°') => metric.tag === 'UNOBSERVABLE'
+  ? { label, value: null, unit, badge: 'Unavailable' }
+  : { label, value: metric.value, unit, badge: badgeOf(metric.tag) };
+function reportSections(frame) {
+  const values = swing.metrics(frame);
+  const biomech = [
+    metricRow('Pelvic tilt', values.tilt), metricRow('Pelvic obliquity', values.obliquity),
+    metricRow('X-Factor (projected turn)', values.xFactor), metricRow('Shaft bend', values.bend, ' mm'),
+    ...['leftArm', 'rightArm'].flatMap((key) => metricRow(`${key === 'leftArm' ? 'Left' : 'Right'} arm`, values[key]).value === null
+      ? [metricRow(`${key === 'leftArm' ? 'Left' : 'Right'} arm`, values[key])]
+      : values[key].value.map((v, i) => ({ label: `${key === 'leftArm' ? 'Left' : 'Right'} arm ${['plane', 'elevation', 'internal rotation'][i]}`, value: v, unit: '°', badge: 'Prior-driven' }))),
+  ];
+  const motion = signedMotion(swing.tracks, frame, swing.axes);
+  const sportsBox = [{
+    label: 'Pelvis sway (address-zeroed)', unit: ' mm',
+    value: motion?.swayMm ?? null, badge: motion?.swayMm == null ? 'Unavailable' : 'Derived',
+  }];
+  const delivery = deliveryAt(swing.parsed, frame, swing.calibration);
+  const deliveryRows = Object.entries(delivery).map(([key, value]) => ({
+    label: { face: 'Face angle', loft: 'Dynamic loft', path: 'Club path', lag: 'Lead arm lag', left: 'L wrist rate', right: 'R wrist rate' }[key],
+    value, unit: key === 'left' || key === 'right' ? '°/s' : '°',
+    badge: value === null ? 'Unavailable' : key === 'lag' ? 'Inferred' : 'Derived',
+  }));
+  const sections = [
+    { title: 'Biomechanics', rows: biomech },
+    { title: 'SportsBox Linear (Sway/Thrust/Lift/Gap)', rows: sportsBox },
+    { title: 'Club Delivery', rows: deliveryRows },
+  ];
+  const club = swing.tracks.find((track) => track.item === 'Club');
+  if (swing.pins && club && swing.rate) {
+    try {
+      const planes = analyzePlanes(club, { sampleRate: swing.rate, top: swing.pins.frames[3], impact: swing.pins.frames[6] });
+      const isp = planes.frames[swing.pins.frames[6]];
+      sections.push({ title: 'Swing Planes (FSP/ISP)', rows: [
+        { label: 'FSP perpendicular RMS', value: planes.fsp.rmsM === null ? null : planes.fsp.rmsM * 1000, unit: ' mm', badge: planes.fsp.rmsM === null ? 'Unavailable' : 'Derived' },
+        { label: 'ISP determined at impact (1=yes)', value: isp?.normal ? 1 : 0, badge: 'Derived' },
+      ] });
+    } catch { sections.push({ title: 'Swing Planes (FSP/ISP)', rows: [{ label: 'FSP perpendicular RMS', value: null, unit: ' mm', badge: 'Unavailable' }] }); }
+  }
+  return sections;
+}
+$('reportExport').onclick = () => {
+  if (!swing) return exportStatus('Open a capture first.');
+  stop();
+  const original = swing.frame, pinIndexes = [0, 3, 5, 6];
+  const snapshots = swing.pins ? pinIndexes.map((pin, i) => {
+    const frame = swing.pins.frames[pin];
+    show(frame); render();
+    return { label: REPORT_SNAPSHOT_EVENTS[i], frame, imageDataUrl: snapshotCanvas(frameCaption(frame, REPORT_SNAPSHOT_EVENTS[i]), 640).toDataURL('image/png') };
+  }) : [];
+  const q = inspectCapture(swing.parsed, swing.tracks);
+  const report = {
+    player: $('reportPlayer').value.trim() || 'Unnamed player',
+    filename: swing.source,
+    generatedAt: new Date().toISOString().slice(0, 10),
+    validation: [
+      `${swing.rate ? `${swing.rate} Hz` : 'Rate unavailable'} · ${swing.parsed.units} · ${q.missing}/${q.total} missing positions · ${q.nonfinite} nonfinite cells`,
+      `Max link drift ${q.driftMm === null ? 'Unavailable' : `${q.driftMm.toFixed(2)} mm`} · Peak residual ${q.residualMm === null ? 'Unavailable' : `${q.residualMm.toFixed(2)} mm`}`,
+      swing.axes ? 'Up-axis and target frame confirmed by the operator.' : 'Up-axis and target frame not confirmed; signed metrics are Unavailable.',
+    ],
+    snapshots,
+    sections: reportSections(swing.pins ? swing.pins.frames[6] : original),
+    notes: coachNotes,
+  };
+  show(original);
+  try {
+    downloadBlob(new Blob([buildReportHtml(report)], { type: 'text/html' }), 'player-swing-report.html');
+    exportStatus('Saved player report HTML (print to PDF from the browser).');
+  } catch (error) { exportStatus(`Report failed: ${error.message}`); }
+};
+
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
 if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
