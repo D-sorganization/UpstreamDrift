@@ -28,15 +28,18 @@ def _only_opensim_label_events_start_classifier(condition: str) -> None:
     assert f"github.event.label.name == '{OPENSIM_LABEL}'" in condition
 
 
-def _load() -> dict[str, Any]:
+def _load() -> dict[str | bool, Any]:
     yaml = pytest.importorskip("yaml")
     data = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     assert isinstance(data, dict)
     return data
 
 
-def _triggers(data: dict[str, Any]) -> dict[str, Any]:
-    return data.get("on", data.get(True, {}))
+def _triggers(data: dict[str | bool, Any]) -> dict[str, Any]:
+    # PyYAML can read the workflow key "on" as boolean True.
+    triggers = data.get("on", data.get(True, {}))
+    assert isinstance(triggers, dict)
+    return triggers
 
 
 class TestOpenSimWorkflowTriggers:
@@ -377,5 +380,5 @@ def test_opensim_stages_missing_capture_tools(tmp_path: Path) -> None:
             "GITHUB_PATH": str(output),
         },
     )
-    for tool in ("xwd", "xwininfo"):
-        assert os.access(Path(output.read_text().strip()) / tool, os.X_OK)
+    for client in ("xwd", "xwininfo"):
+        assert os.access(Path(output.read_text().strip()) / client, os.X_OK)
