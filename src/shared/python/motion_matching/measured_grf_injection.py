@@ -6,7 +6,6 @@ import hashlib
 import hmac
 import json
 import logging
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
@@ -18,6 +17,7 @@ import numpy as np
 logger = logging.getLogger(__name__)
 _ROLES = frozenset({"lead", "trail"})
 _SO3_TOL, _MAX_DEPTH, _MAX_PLATES = 1e-9, 16, 2
+_FRAME_ID, _UNITS = "z_up_rh", "SI"
 
 
 class GRFInjectionError(ValueError):
@@ -71,8 +71,8 @@ class GRFInjectionRequest:
     measured_plates: tuple[MeasuredForcePlateStream, ...] = ()
     hunt_crossley_wrench_6d: np.ndarray | None = None
     estimated_wrench_6d: np.ndarray | None = None
-    frame_id: str = "z_up_rh"
-    units: str = "SI"
+    frame_id: str = _FRAME_ID
+    units: str = _UNITS
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +91,19 @@ def _ro(a: np.ndarray) -> np.ndarray:
     return out
 
 
-def _walk(obj: Any, *, no_bool: bool = False) -> None:
+def _check_numeric_leaf(node: Any) -> None:
+    """Reject any leaf NumPy would silently coerce to a real number."""
+    kind = node.dtype.kind if isinstance(node, np.ndarray) else None
+    if kind == "b" or isinstance(node, (bool, np.bool_)):
+        raise GRFPayloadError("BOOL_NOT_NUMERIC", "bool not numeric")
+    real = isinstance(node, (int, float, np.integer, np.floating))
+    if not (real if kind is None else kind in "iuf"):
+        raise GRFPayloadError("INVALID_NUMERIC_VALUE", "not a real number")
+
+
+def _walk(obj: Any, *, numeric: bool = False) -> None:
+    """Bound depth and reject cycles; with ``numeric``, also check every leaf."""
+    nested = (list, tuple) if numeric else (Mapping, list, tuple, set, frozenset)
     stack: list[tuple[Any, int, bool]] = [(obj, 0, False)]
     seen: set[int] = set()
     while stack:
@@ -101,9 +113,8 @@ def _walk(obj: Any, *, no_bool: bool = False) -> None:
             continue
         if d > _MAX_DEPTH:
             raise GRFPayloadError("CYCLIC_OR_DEEP_PAYLOAD", "depth>16")
-        if no_bool and isinstance(node, (bool, np.bool_)):
-            raise GRFPayloadError("BOOL_NOT_NUMERIC", "bool not numeric")
-        if isinstance(node, (Mapping, list, tuple, set, frozenset)):
+        is_object_array = isinstance(node, np.ndarray) and node.dtype == object
+        if isinstance(node, nested) or (numeric and is_object_array):
             if id(node) in seen:
                 raise GRFPayloadError("CYCLIC_OR_DEEP_PAYLOAD", "cycle")
             seen.add(id(node))
@@ -111,26 +122,17 @@ def _walk(obj: Any, *, no_bool: bool = False) -> None:
             kids = (
                 [x for kv in node.items() for x in kv]
                 if isinstance(node, Mapping)
-                else node
+                else (node.flat if is_object_array else node)
             )
             stack.extend((x, d + 1, False) for x in kids)
+        elif numeric:
+            _check_numeric_leaf(node)
 
 
 def _arr(
     val: Any, shape: tuple[int | None, ...], sc: str = "INVALID_ARRAY_SHAPE"
 ) -> np.ndarray:
-    if isinstance(val, (bool, np.bool_)):
-        raise GRFPayloadError("BOOL_NOT_NUMERIC", "bool array")
-    if isinstance(val, np.ndarray):
-        if val.dtype == np.bool_ or (
-            val.dtype == object
-            and any(isinstance(x, (bool, np.bool_)) for x in val.flat)
-        ):
-            raise GRFPayloadError("BOOL_NOT_NUMERIC", "bool ndarray")
-    elif isinstance(val, (list, tuple)):
-        _walk(val, no_bool=True)
-    elif shape or not isinstance(val, (int, float, np.integer, np.floating)):
-        raise GRFPayloadError("INVALID_NUMERIC_VALUE", "wrong type")
+    _walk(val, numeric=True)
     try:
         out = np.asarray(val, dtype=np.float64)
     except OverflowError as exc:
@@ -141,9 +143,13 @@ def _arr(
         e is not None and g != e for g, e in zip(out.shape, shape, strict=True)
     ):
         raise GRFPayloadError(sc, f"{out.shape}!={shape}")
-    if not bool(np.all(np.isfinite(out))):
-        raise GRFPayloadError("NON_FINITE_VALUE", "non-finite")
-    return np.array(out, dtype=np.float64, copy=True)
+    return np.array(_finite(out, "non-finite"), dtype=np.float64, copy=True)
+
+
+def _finite(a: np.ndarray, what: str) -> np.ndarray:
+    if not bool(np.all(np.isfinite(a))):
+        raise GRFPayloadError("NON_FINITE_VALUE", what)
+    return a
 
 
 def _check_cal(cal: Any) -> tuple[np.ndarray, np.ndarray]:
@@ -152,10 +158,11 @@ def _check_cal(cal: Any) -> tuple[np.ndarray, np.ndarray]:
     if not isinstance(cal.plate_id, str) or not cal.plate_id.strip():
         raise GRFPayloadError("INVALID_CALIBRATION", "empty plate_id")
     rot = _arr(cal.r_plate_to_world, (3, 3), "INVALID_PLATE_ROTATION")
-    if (
-        float(np.max(np.abs(rot.T @ rot - np.eye(3)))) > _SO3_TOL
-        or abs(float(np.linalg.det(rot)) - 1.0) > _SO3_TOL
-    ):
+    with np.errstate(over="ignore", invalid="ignore"):
+        ortho_err = float(np.max(np.abs(rot.T @ rot - np.eye(3))))
+        det_err = abs(float(np.linalg.det(rot)) - 1.0)
+    # Negated so an overflowed (NaN) error is rejected too.
+    if not (ortho_err <= _SO3_TOL and det_err <= _SO3_TOL):
         raise GRFPayloadError("INVALID_PLATE_ROTATION", "R not SO(3)")
     return rot, _arr(cal.t_plate_to_world_m, (3,))
 
@@ -169,15 +176,17 @@ def transform_plate_wrench_to_world(
 ) -> np.ndarray:
     """Transform local plate wrench and CoP to world KKT reference point."""
     rot, t_vec = _check_cal(calibration)
-    f_w = rot @ _arr(force_plate_n, (3,))
-    cop_w = rot @ _arr(cop_plate_m, (3,)) + t_vec
-    m_w = rot @ _arr(moment_plate_nm, (3,)) + np.cross(
-        cop_w - _arr(p_ref_world_m, (3,)), f_w
-    )
-    w = np.concatenate((f_w, m_w))
-    if not bool(np.all(np.isfinite(w))):
-        raise GRFPayloadError("NON_FINITE_VALUE", "non-finite wrench")
-    return _ro(w)
+    force, moment = _arr(force_plate_n, (3,)), _arr(moment_plate_nm, (3,))
+    cop, p_ref = _arr(cop_plate_m, (3,)), _arr(p_ref_world_m, (3,))
+    with np.errstate(over="ignore", invalid="ignore"):
+        f_w = rot @ force
+        m_w = rot @ moment + np.cross(rot @ cop + t_vec - p_ref, f_w)
+    return _ro(_finite(np.concatenate((f_w, m_w)), "wrench overflow"))
+
+
+def _canon(w: np.ndarray) -> list[float]:
+    """Wrench as plain floats, with -0.0 folded into 0.0."""
+    return [0.0 if float(v) == 0.0 else float(v) for v in w]
 
 
 def _digest(
@@ -187,11 +196,13 @@ def _digest(
     t_q: float,
     pairs: list[list[str]],
     w: np.ndarray,
+    per_foot: Mapping[str, np.ndarray],
 ) -> str:
     rec = {
         "frame_id": fid,
         "grf_source": src.value,
-        "kkt_rhs_wrench_6d": [0.0 if float(v) == 0.0 else float(v) for v in w],
+        "kkt_rhs_wrench_6d": _canon(w),
+        "per_foot_wrenches_6d": {k: _canon(v) for k, v in per_foot.items()},
         "plates": pairs,
         "query_time_s": 0.0 if t_q == 0.0 else t_q,
         "units": units,
@@ -210,7 +221,6 @@ def _measured(
         raise GRFPayloadError("DUPLICATE_FOOT_OR_PLATE_ASSIGNMENT", ">2 plates")
     per_foot: dict[str, np.ndarray] = {}
     assign: dict[str, str] = {}
-    tot = np.zeros(6, dtype=np.float64)
     for pl in plates:
         if not isinstance(pl, MeasuredForcePlateStream) or not isinstance(
             pl.metadata, Mapping
@@ -222,7 +232,9 @@ def _measured(
         if pid in assign or role in per_foot:
             raise GRFPayloadError("DUPLICATE_FOOT_OR_PLATE_ASSIGNMENT", "dup")
         ts = _arr(pl.timestamps_s, (None,), "NON_MONOTONIC_TIMESTAMPS")
-        if ts.size < 2 or not bool(np.all(np.diff(ts) > 0.0)):
+        with np.errstate(over="ignore"):
+            dt = _finite(np.diff(ts), "timestamp step overflow")
+        if ts.size < 2 or not bool(np.all(dt > 0.0)):
             raise GRFPayloadError("NON_MONOTONIC_TIMESTAMPS", "bad ts")
         n = int(ts.size)
         f, m, c = (
@@ -233,17 +245,15 @@ def _measured(
         if t_q < float(ts[0]) or t_q > float(ts[-1]):
             raise GRFExtrapolationError("OUT_OF_WINDOW_EXTRAPOLATION", "oob")
         i = min(max(int(np.searchsorted(ts, t_q, side="right")) - 1, 0), n - 2)
-        a = (t_q - float(ts[i])) / (float(ts[i + 1]) - float(ts[i]))
-        b = 1.0 - a
-        w = transform_plate_wrench_to_world(
-            b * f[i] + a * f[i + 1],
-            b * m[i] + a * m[i + 1],
-            b * c[i] + a * c[i + 1],
-            pl.calibration,
-            p_ref,
+        a = (t_q - float(ts[i])) / float(dt[i])
+        # Interpolate wrenches, not CoP and force: CoP x F is bilinear in time.
+        w0, w1 = (
+            transform_plate_wrench_to_world(f[k], m[k], c[k], pl.calibration, p_ref)
+            for k in (i, i + 1)
         )
-        per_foot[role], assign[pid] = w, role
-        tot += w
+        per_foot[role], assign[pid] = _ro((1.0 - a) * w0 + a * w1), role
+    with np.errstate(over="ignore"):
+        tot = _finite(sum(per_foot.values(), np.zeros(6)), "total wrench overflow")
     return _ro(tot), per_foot, assign
 
 
@@ -255,7 +265,7 @@ def inject_grf_wrench(request: GRFInjectionRequest) -> GRFInjectionResult:
     if not isinstance(rs, str) or rs not in GRFSource._value2member_map_:
         raise GRFSourceConflictError("UNKNOWN_GRF_SOURCE", "bad src")
     src = GRFSource(rs)
-    if request.frame_id != "z_up_rh" or request.units != "SI":
+    if request.frame_id != _FRAME_ID or request.units != _UNITS:
         raise GRFPayloadError("UNSUPPORTED_FRAME_OR_UNITS", "need z_up_rh/SI")
     t_q = float(_arr(request.query_time_s, ()))
     p_ref = _arr(request.p_ref_world_m, (3,))
@@ -287,7 +297,7 @@ def inject_grf_wrench(request: GRFInjectionRequest) -> GRFInjectionResult:
         w = _ro(_arr(raw, (6,)))
     sup = src is not GRFSource.HUNT_CROSSLEY
     pairs = [[pid, assign[pid]] for pid in sorted(assign)]
-    sha = _digest(src, request.frame_id, request.units, t_q, pairs, w)
+    sha = _digest(src, request.frame_id, request.units, t_q, pairs, w, per_foot)
     meta = MappingProxyType(
         {
             "grf_source": src.value,
@@ -304,23 +314,46 @@ def inject_grf_wrench(request: GRFInjectionRequest) -> GRFInjectionResult:
     return GRFInjectionResult(src, sup, w, MappingProxyType(per_foot), sha, meta)
 
 
+def _source_invariants_hold(
+    src: GRFSource, w: np.ndarray, feet: Mapping[str, np.ndarray]
+) -> bool:
+    """Per-foot wrenches exist only for MEASURED and sum exactly to the total."""
+    if src is GRFSource.MEASURED:
+        # At most two feet, so the float sum is order-independent and exact.
+        total = sum(feet.values(), np.zeros(6))
+        return bool(feet) and np.array_equal(total, w)
+    return not feet and (src is not GRFSource.NONE or not np.any(w))
+
+
 def verify_grf_provenance(result: GRFInjectionResult) -> bool:
-    """Recompute the verdict: digest, suppression flag and per-foot wrench sum."""
+    """Return True only if schema, source invariants and digest all hold.
+
+    The digest is unkeyed: it detects accidental or partial edits, not a
+    re-signed result whose contents are self-consistent.
+    """
+    if not isinstance(result, GRFInjectionResult) or not isinstance(
+        result.grf_source, GRFSource
+    ):
+        return False
     try:
-        m, src = result.metadata, GRFSource(result.grf_source)
+        m, src = result.metadata, result.grf_source
         assign = m["foot_assignments"]
+        roles = sorted(assign.values())
         w = _arr(result.kkt_rhs_wrench_6d, (6,))
-        feet = [_arr(v, (6,)) for v in result.per_foot_wrenches_6d.values()]
+        feet = {k: _arr(v, (6,)) for k, v in result.per_foot_wrenches_6d.items()}
         pairs = [[k, assign[k]] for k in sorted(assign)]
         t_q = float(_arr(m["query_time_s"], ()))
-        exp = _digest(src, m["frame_id"], m["units"], t_q, pairs, w)
+        exp = _digest(src, m["frame_id"], m["units"], t_q, pairs, w, feet)
         sup = src is not GRFSource.HUNT_CROSSLEY
         return (
             result.suppress_hunt_crossley is sup
             and m["suppress_hunt_crossley"] is sup
             and m["grf_source"] == src.value
-            and set(result.per_foot_wrenches_6d) == set(assign.values())
-            and (not feet or bool(np.allclose(sum(feet), w, rtol=1e-12, atol=1e-9)))
+            and (m["frame_id"], m["units"]) == (_FRAME_ID, _UNITS)
+            and m["plate_ids"] == tuple(p[0] for p in pairs)
+            and _ROLES.issuperset(roles)
+            and roles == sorted(feet)
+            and _source_invariants_hold(src, w, feet)
             and hmac.compare_digest(exp, result.provenance_sha256)
             and hmac.compare_digest(exp, m["provenance_sha256"])
         )
