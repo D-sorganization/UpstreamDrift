@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal, get_args
 
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter
 
 from .contract import ToolContract
 from .inputs import _is_json, input_digest
@@ -21,6 +21,20 @@ from .registry import ToolContractRegistry
 
 ToolRunStatus = Literal["completed", "failed"]
 _STATUSES = get_args(ToolRunStatus)
+_JSON_OBJECT = TypeAdapter(dict[str, JsonValue])
+
+
+def _snapshot(values: Mapping[str, JsonValue], label: str) -> dict[str, JsonValue]:
+    """Copy through the same JSON field type used by the HTTP response model."""
+    try:
+        data = _JSON_OBJECT.validate_python(dict(values), strict=True)
+        if not _is_json(data):
+            raise ValueError("non-finite or unencodable number")
+        # JSON escaping alone can hide invalid Unicode from the UTF-8 response.
+        _JSON_OBJECT.dump_json(data)
+        return data
+    except (ValueError, OverflowError, RecursionError) as exc:
+        raise ValueError(f"{label} must be strict JSON") from exc
 
 
 class UnknownToolRunnerError(LookupError):
@@ -48,11 +62,18 @@ class ToolRunner:
     invoke: Callable[[Mapping[str, JsonValue], ToolContract], Mapping[str, JsonValue]]
 
     def __post_init__(self) -> None:
-        if not self.runner_id.strip() or not callable(self.invoke):
+        if (
+            not isinstance(self.runner_id, str)
+            or not self.runner_id.strip()
+            or not callable(self.invoke)
+        ):
             raise ValueError(
                 f"runner {self.runner_id!r} needs a non-blank id and a callable invoke"
             )
-        kinds = tuple(self.result_kinds)
+        try:
+            kinds = tuple(self.result_kinds)
+        except TypeError as exc:
+            raise ValueError("Expected a sequence of result kinds") from exc
         if (
             isinstance(self.result_kinds, (str, bytes))
             or any(
@@ -64,6 +85,7 @@ class ToolRunner:
             raise ValueError(
                 f"result kinds must be non-blank and unique: {list(kinds)}"
             )
+        object.__setattr__(self, "result_kinds", kinds)
 
 
 @dataclass(frozen=True)
@@ -102,8 +124,8 @@ class ToolRunRecord:
             raise ValueError(
                 f"a completed run holds {list(self.result_kinds)}, not {odd}"
             )
-        if any(not _is_json(v) for v in self.results.values()):
-            raise ValueError("a completed run holds only strict JSON results")
+        snapshot = _snapshot(self.results, f"results for {self.result_kinds}")
+        object.__setattr__(self, "results", snapshot)
 
 
 def _mismatch(runner: ToolRunner, produced: Mapping[str, JsonValue]) -> str | None:
@@ -112,8 +134,6 @@ def _mismatch(runner: ToolRunner, produced: Mapping[str, JsonValue]) -> str | No
         return f"runner {runner.runner_id!r} returned no {missing}"
     if extra := sorted(map(repr, given - declared)):
         return f"runner {runner.runner_id!r} returned undeclared kinds {extra}"
-    if odd := sorted(map(repr, (k for k, v in produced.items() if not _is_json(v)))):
-        return f"runner {runner.runner_id!r} returned non-JSON results {odd}"
     return None
 
 
@@ -184,44 +204,44 @@ class ToolRunnerRegistry:
         if not isinstance(inputs, Mapping):
             raise TypeError(f"inputs must be a mapping, not {type(inputs).__name__}")
         created = created_at or datetime.now(UTC)
-        digest = input_digest(contract, inputs)
+        given = _snapshot(inputs, "runner inputs")
+        digest = input_digest(contract, given)
         started = datetime.now(UTC)
-        given = copy.deepcopy(dict(inputs))
-        reason, results = _attempt(runner, copy.deepcopy(given), contract)
-        return ToolRunRecord(
-            tool_id=tool_id,
-            runner_id=runner.runner_id,
-            inputs=given,
-            input_digest=digest,
-            result_kinds=tuple(runner.result_kinds),
-            status="failed" if reason else "completed",
-            results=results,
-            reason=reason,
-            created_at=created,
-            started_at=started,
-            finished_at=datetime.now(UTC),
-        )
+
+        def settle(
+            results: dict[str, JsonValue] | None, reason: str | None
+        ) -> ToolRunRecord:
+            return ToolRunRecord(
+                tool_id=tool_id,
+                runner_id=runner.runner_id,
+                inputs=given,
+                input_digest=digest,
+                result_kinds=runner.result_kinds,
+                status="failed" if reason else "completed",
+                results=results,
+                reason=reason,
+                created_at=created,
+                started_at=started,
+                finished_at=datetime.now(UTC),
+            )
+
+        # A lazy result can fail while being read, after invoke has returned.
+        try:
+            produced = runner.invoke(copy.deepcopy(given), contract)
+            if not isinstance(produced, Mapping):
+                named = type(produced).__name__
+                return settle(
+                    None, f"runner {runner.runner_id!r} returned {named}, not a mapping"
+                )
+            values = dict(produced)
+            if reason := _mismatch(runner, values):
+                return settle(None, reason)
+            return settle({k: values[k] for k in runner.result_kinds}, None)
+        except Exception as exc:
+            return settle(None, f"{type(exc).__name__}: {exc}")
 
     def _resolve(self, tool_id: str) -> tuple[ToolRunner, ToolContract]:
         found = self._runners.get(tool_id)
         if found is None:
             raise UnknownToolRunnerError(f"no runner registered for tool {tool_id!r}")
         return found
-
-
-def _attempt(
-    runner: ToolRunner,
-    inputs: dict[str, JsonValue],
-    contract: ToolContract,
-) -> tuple[str | None, dict[str, JsonValue] | None]:
-    """Return the reason and the results of one runner call; never both."""
-    try:
-        produced = runner.invoke(inputs, contract)
-    except Exception as exc:
-        return f"{type(exc).__name__}: {exc}", None
-    if not isinstance(produced, Mapping):
-        named = type(produced).__name__
-        return f"runner {runner.runner_id!r} returned {named}, not a mapping", None
-    if reason := _mismatch(runner, produced):
-        return reason, None
-    return None, {kind: copy.deepcopy(produced[kind]) for kind in runner.result_kinds}

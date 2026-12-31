@@ -175,10 +175,13 @@ def test_failed_runner_sets_failed_with_error_and_no_results(
 def test_cancel_active_and_reject_settled(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("jsonschema")
     gate, started = threading.Event(), threading.Event()
-    _patch_runner(
-        monkeypatch,
-        lambda _i, _c: (started.set(), gate.wait(5.0), {"study": {"done": True}})[2],
-    )
+
+    def wait_for_release(*_: Any) -> dict[str, Any]:
+        started.set()
+        gate.wait(5.0)
+        return {"study": {"done": True}}
+
+    _patch_runner(monkeypatch, wait_for_release)
     tm = TaskManager()
     client = _client(tm)
     run_id = client.post(_RUNS, json={"inputs": _INPUTS}).json()["run_id"]
@@ -215,3 +218,18 @@ def test_missing_jsonschema_returns_503(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setitem(sys.modules, "jsonschema", None)
     assert _client(tm).post(_RUNS, json={"inputs": _INPUTS}).status_code == 503
     assert tm.active_count() == 0
+
+
+def test_unservable_study_settles_as_failed_on_shared_manager(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytest.importorskip("jsonschema")
+    _patch_runner(monkeypatch, lambda *_: {"study": {"metrics": {1: "x"}}})
+    client = _client(TaskManager())
+    submission = client.post(_RUNS, json={"inputs": _INPUTS})
+    assert submission.status_code == 202
+    run = submission.json()
+    settled = _wait_terminal(client, f"{_RUNS}/{run['run_id']}")
+    assert settled["status"] == "failed" and settled["results"] is None
+    assert settled["input_digest"] == run["input_digest"]
+    assert "study" in settled["error"]
