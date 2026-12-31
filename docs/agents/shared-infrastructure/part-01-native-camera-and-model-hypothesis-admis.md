@@ -342,6 +342,11 @@ forward-dynamics matching. Design reference:
 
 ### Anthropometrics
 
+- `biomechanics.foot_inertia_partition.foot_inertias(spec, side)` returns
+  replacement talus, calcaneus and toe mass properties in each body frame.
+  See [Foot Inertia](../../development/full_body_models/FOOT_INERTIA.md)
+  for the neutral-frame assumptions and closure checks.
+
 `src/shared/python/anthropometrics/`
 
 - `SegmentProperties`, `SubjectAnthropometrics` — frozen, DbC-validated
