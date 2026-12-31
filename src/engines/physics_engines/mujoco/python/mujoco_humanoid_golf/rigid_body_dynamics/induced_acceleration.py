@@ -195,7 +195,8 @@ class MuJoCoInducedAccelerationAnalyzer:
         mujoco.mj_objectAcceleration(
             self.model,
             self.data,
-            mujoco.mjtObj.mjOBJ_BODY,
+            # Match mj_jacBody's frame origin even when the COM is offset.
+            mujoco.mjtObj.mjOBJ_XBODY,
             body_id,
             spatial,
             0,  # flg_local=0 -> world-aligned axes

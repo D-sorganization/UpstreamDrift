@@ -26,6 +26,16 @@ Any detected contact or active constraint row makes the response unsupported.
 
 ## Synthetic Verification
 
+At zero local offset, the induced acceleration analyzer pairs `mj_jacBody`
+with `mj_objectAcceleration` for `mjOBJ_XBODY`. Selecting `mjOBJ_BODY`
+instead measured the centre of mass, introducing an extra centripetal
+term of 4 m/s² for a mass offset by 1 m at 2 rad/s. Run
+`python3 -m pytest tests/unit/engines/mujoco/test_task_space_acceleration.py`.
+On a gravity-free hinge with radius $r$ from pivot to frame origin, the
+world radial and tangential components must be $-r\omega^2$ and
+$r\ddot q$ respectively, including zero at the pivot. This comparison
+uses instantaneous native joint acceleration with no fitted parameters.
+
 Run `python3 -m pytest -q tests/unit/engines/physics_engines/mujoco/mujoco_humanoid_golf/test_point_response.py`.
 A damped two-hinge chain has an offset site and nonzero velocity. Compare
 drift and loaded acceleration with native site acceleration corrected for
