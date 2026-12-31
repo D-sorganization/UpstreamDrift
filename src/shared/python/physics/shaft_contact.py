@@ -42,20 +42,22 @@ class HoselDelivery:
             raise ValueError("Expected a proper shaft rotation")
         r.setflags(write=False)
         object.__setattr__(self, "shaft_rotation", r)
+        head = self.club.head
         center = np.asarray(self.face_center_m)
         if (
             center.shape != (3,)
             or not np.isfinite(center).all()
-            or center[0] < self.club.head.cg_m[0]
+            or center[0] < head.cg_m[0]
         ):
             raise ValueError("Face centre must be on or forward of the CG")
-        if abs(self.club.head.hosel_axis[0]) >= 1 - 1e-10:
+        if abs(head.hosel_axis[0]) >= 1 - 1e-10:
             raise ValueError("Face normal cannot clock a parallel bore")
 
     @property
     def head_rotation(self) -> np.ndarray:
         """Clock native +x toward shaft +x while aligning bore to shaft +y."""
-        bore = np.asarray(self.club.head.hosel_axis)
+        head = self.club.head
+        bore = np.asarray(head.hosel_axis)
         bore = bore / np.linalg.norm(bore)
         up = np.cross([1.0, 0.0, 0.0], bore)
         up /= np.linalg.norm(up)
@@ -70,6 +72,14 @@ class HoselDelivery:
             head.hosel_axis
         )
         return self.head_rotation @ (np.asarray(head.cg_m) - seat)
+
+    def result_metadata(self) -> dict[str, str]:
+        """Provenance labels for a launch solved from this delivery."""
+        return {
+            "delivery_model": self.club.delivery_model,
+            "label": self.club.label,
+            "contact_law": "maximum_dissipation_newton",
+        }
 
     def solve(self, pre: PreImpactState, params: ImpactParameters) -> PostImpactState:
         """Input velocity is at the seated shaft tip, angular velocity in world axes."""

@@ -433,11 +433,7 @@ class SwingBallFlightPipeline:
         pre = self._build_pre_impact_state(impact_swing)
 
         # Step 2: Solve impact
-        post = (
-            self._solve_impact(pre)
-            if hosel is None
-            else hosel.solve(pre, self.impact_params)
-        )
+        post = self._solve_contact(pre, hosel)
 
         # Step 3: Derive launch conditions
         launch = self._deriver.derive(post)
@@ -460,11 +456,7 @@ class SwingBallFlightPipeline:
             pre_clamp_launch=pre_clamp_launch if spin_clamped else None,
         )
         if hosel is not None:
-            result.metadata.update(
-                delivery_model=hosel.club.delivery_model,
-                label=hosel.club.label,
-                contact_law="maximum_dissipation_newton",
-            )
+            result.metadata.update(hosel.result_metadata())
         result.divot = divot
         self._validate_result_sanity(result)
 
@@ -483,6 +475,14 @@ class SwingBallFlightPipeline:
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
+
+    def _solve_contact(
+        self, pre: PreImpactState, hosel: HoselDelivery | None
+    ) -> PostImpactState:
+        """Solve impact with the hosel delivery when given, else the model solver."""
+        if hosel is None:
+            return self._solve_impact(pre)
+        return hosel.solve(pre, self.impact_params)
 
     @staticmethod
     def _apply_divot(
