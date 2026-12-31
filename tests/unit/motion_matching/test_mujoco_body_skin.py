@@ -73,7 +73,7 @@ SETTINGS = export.load_export_settings()
 DOCUMENT = document_from_dict({"schema_version": "appearance-v1"})
 LAYERS = ("skin", "shirt", "trousers")
 # of the default attire (#17211)
-TRIMS = ("collar", "cuff_l", "cuff_r", "belt", "buckle")
+TRIMS: tuple[str, ...] = ("collar", "collar_tip", "cuff_l", "cuff_r", "belt", "buckle")
 TRIMS += ("placket", "buttons", "crest", "crest_mark")
 
 
@@ -733,7 +733,7 @@ def test_the_hands_meet_the_forearm_ends_without_a_step(
         first, count = model.skin_bonevertadr[bone], model.skin_bonevertnum[bone]
         whole = model.skin_bonevertweight[first : first + count] == 1.0
         ring = vertices[model.skin_bonevertid[first : first + count][whole]]
-        parts = [_hand_vertices(model, data, label, proper) for proper in (0, 1)]
+        parts = [_hand_vertices(model, data, label, proper) for proper in (False, True)]
         if side == "r":  # drawn on the club: carried to where the grip weld holds
             a, b = (data.site(f"native_closure_{k}") for k in "ab")
             turn = b.xmat.reshape(3, 3) @ a.xmat.reshape(3, 3).T

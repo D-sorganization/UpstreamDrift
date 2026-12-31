@@ -37,7 +37,7 @@ mujoco = pytest.importorskip("mujoco")
 pytestmark = pytest.mark.unit
 
 GARMENTS = {"shirt": "polo_white", "trousers": "trousers_charcoal"}
-TRIMS = ("collar", "cuff_l", "cuff_r")
+TRIMS = trim.TRIMS
 BELT = ("belt", "buckle")
 PLACKET = ("placket", "buttons")
 CREST = ("crest", "crest_mark")
@@ -122,12 +122,13 @@ def test_the_polo_adds_plain_trim_skins_that_move_with_the_shirt() -> None:
         material = _materials(xml)[f"body_skin_{name}"]
         assert not {"texture", "texrepeat", "texuniform"} & set(material), name
         weights = _skin_weights(model, f"body_skin_{name}")
-        if name != "collar":  # which keeps only the neck's and thorax's shares
+        if name.startswith("cuff_"):
             assert np.array_equal(weights, shirt[sources[name]]), name
     assert _rgba(xml, "collar") == _rgba(xml, "shirt")
     assert _rgba(_xml(None, custom=True), "collar") == pytest.approx(RED, abs=1e-6)
-    for name in TRIMS[1:]:
-        assert min(_rgba(xml, name)[:3]) > 0.85, name
+    assert min(_rgba(xml, "collar_tip")[:3]) > 0.85
+    for name in ("cuff_l", "cuff_r"):
+        assert _rgba(xml, name) == pytest.approx((0.13, 0.31, 0.6, 1.0), abs=1e-6)
 
 
 def test_the_belt_is_plain_black_with_a_grey_buckle_on_the_trousers_bones() -> None:

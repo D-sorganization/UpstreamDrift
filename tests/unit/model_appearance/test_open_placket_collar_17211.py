@@ -8,7 +8,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from tests.unit.model_appearance.test_body_skin_trim import (
-    SETTINGS,
+    SETTINGS as _settings,
     SHIRT,
     SKIN,
     TRIMS,
@@ -17,6 +17,9 @@ from tests.unit.model_appearance.test_body_skin_trim import (
 
 pytestmark = pytest.mark.unit
 
+if _settings is None:
+    raise AssertionError("the default polo needs a trim")
+SETTINGS = _settings
 COLLAR = TRIMS["collar"].layer
 NECK = SHIRT.vertices[trim.shirt_openings(SHIRT.vertices, SHIRT.faces)["neck"]]
 
@@ -27,11 +30,13 @@ def _off_front(points: np.ndarray) -> np.ndarray:
     return np.degrees(np.arctan2(spoke[:, 1], spoke[:, 0]))
 
 
-def test_the_collar_has_the_tailored_proportions_and_no_tipping() -> None:
-    sizes = (SETTINGS.opening_deg, SETTINGS.leaf_m, SETTINGS.front_leaf_m)
-    assert sizes == (28.0, 0.030, 0.026)
-    assert (SETTINGS.point_m, SETTINGS.tip_m) == (0.018, 0.0)
-    assert "collar_tip" not in TRIMS
+def test_the_tipping_follows_the_open_collar_leaf() -> None:
+    assert SETTINGS.opening_deg == 28.0
+    leaf = COLLAR.vertices.reshape(-1, 18, 3)
+    tip = TRIMS["collar_tip"].layer.vertices.reshape(-1, 4, 3)
+    np.testing.assert_allclose(tip[:, 0] + tip[:, 3], leaf[:, 8] + leaf[:, 9])
+    width = np.linalg.norm(tip[:, 1:3].mean(1) - tip[:, [0, 3]].mean(1), axis=1)
+    np.testing.assert_allclose(width, SETTINGS.tip_m)
 
 
 def test_the_collar_is_one_watertight_manifold_with_capped_ends() -> None:

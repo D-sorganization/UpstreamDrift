@@ -19,7 +19,7 @@ from tests.unit.motion_matching.test_mujoco_body_attire_17211 import _xml
 
 pytestmark = pytest.mark.unit
 BASE = {"skin", "shirt", "trousers"}
-TRIM = {"collar", "cuff_l", "cuff_r"}
+TRIM = {"collar", "collar_tip", "cuff_l", "cuff_r"}
 BELT = {"belt", "buckle"}
 FRONT = {"placket", "buttons"}
 

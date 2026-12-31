@@ -69,6 +69,10 @@ def test_the_attire_is_deep_navy_and_keeps_none_and_custom_colours() -> None:
         _polo(trousers_rgba=...),
         _polo(trim=...),
         _trim(stand_m="tall"),
+        _trim(stand_m=True),
+        _trim(clearance_m=float("inf")),
+        _trim(tip_m=0.026),
+        _trim(cuff_m=0.0),
         _trim(leaf_m=-0.01),
         _trim(tip_rgba=[1, 1, 2, 1]),
         _trim(cuff_rgba=None),  # only the collar may follow the shirt
@@ -103,12 +107,17 @@ def test_bad_settings_raise(tmp_path: Path, changes: dict[str, object]) -> None:
         attire.load_attire_settings(path)
 
 
-def test_the_polo_has_a_collar_in_the_shirts_colour_and_white_trim() -> None:
+def test_default_modern_polo_has_white_tipping_and_blue_cuffs() -> None:
     settings = attire.load_attire_settings()
     navy, trim = (0.05, 0.09, 0.22, 1.0), settings.worn_trim(None)
     assert trim is not None and trim.rgba("collar", navy) == navy
-    for name in ("collar_tip", "cuff_l", "cuff_r"):
-        assert min(trim.rgba(name, navy)[:3]) > 0.85, name
+    assert (trim.stand_m, trim.leaf_m, trim.front_leaf_m) == (0.010, 0.031, 0.026)
+    assert (trim.point_m, trim.tip_m, trim.cuff_m) == (0.016, 0.004, 0.016)
+    assert trim.clearance_m == 0.0035
+    assert min(trim.rgba("collar_tip", navy)[:3]) > 0.85
+    for name in ("cuff_l", "cuff_r"):
+        assert trim.rgba(name, navy) == (0.13, 0.31, 0.6, 1.0)
+    assert "#17975" in RAW["sources"]["tipped_polo.trim.collar"]
     assert settings.worn_trim(attire.NO_ATTIRE) is None
     with pytest.raises(ValueError, match="trim"):
         trim.rgba("belt", navy)
