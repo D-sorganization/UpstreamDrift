@@ -57,16 +57,29 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #measurements span{display:block;font-variant-numeric:tabular-nums;color:#c1d3dd}
 #measurements [data-tag=PRIOR_DRIVEN]{color:#ffcb84}#measurements [data-tag=CONSTRAINED]{color:#93dfd1}
 #metrics p{margin:8px 0 12px;color:#b4c7d0;font-size:12px}
+#rotation{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;padding:0 14px;border:1px solid #36505d;border-radius:12px;background:#14232c;box-shadow:0 6px 18px #0003}#rotation[open]{width:314px}
+#rotation summary{padding:12px 0;min-height:44px;color:#93dfd1;font-weight:600}#rotation .row{gap:6px}
+#rotation label{display:grid;gap:3px;flex:1;min-width:0;font-size:12px;color:#bcd2df}
+#rotation input,#rotation select{width:100%;min-width:0;min-height:44px;padding:6px;border-radius:6px;background:#0f1a21;border:1px solid #446070;color:#fff;font:16px system-ui}
+#readings{margin:10px 0 12px;overflow-wrap:anywhere}#readings strong{color:#7fd6c2}#readings small{color:#a9bcc4}#angle{margin-left:10px}
+#axial,#peaks{display:block;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums}#peaks{color:#bcd2df}
 @media(max-width:580px){
 #measurements{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-size:12px}
 #measurements small{display:block;float:none;font-size:10px;line-height:1.4}
 #metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
 }
 @media(max-width:720px){
- body:has(:is(#delivery,#events,#metrics)[open]) :is(#cameras,#drawer,#tools,#inspector){display:none}
- body:has(#inspector[open]) :is(#cameras,#drawer,#delivery,#events,#metrics,#frameRow){display:none}
+ body:has(:is(#delivery,#events,#metrics,#rotation)[open]) :is(#cameras,#drawer,#tools){display:none}
+ body:has(#inspector[open]) :is(#cameras,#drawer,#frameRow){display:none}
+ /* With every panel closed the five titles fit above the tools; a wider font scrolls them. */
+ #views:not(:has(>details[open])){gap:4px;overflow-y:auto}
+ #views>details:not([open]){flex-shrink:0}
+ #views>details:not([open])>summary{padding-block:4px;line-height:1.25;align-content:center}
+ #cameras{gap:4px}#cameras button{padding:6px;font-size:13px}
+ /* One panel at a time: the closed ones give it their room, and the swing keeps 260px. */
+ #views:has(>details[open])>details:not([open]){display:none}
  #side:has(#views>details[open])>#views{flex:1}
- :is(#delivery,#events,#metrics)[open]{width:auto;align-self:stretch;max-height:calc(100% - 374px)}
+ :is(#delivery,#events,#metrics,#rotation)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
  #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px;line-height:1.25}#checks p{margin:1px 0}
  #checks .row{gap:4px}#checks :is(select,button){padding:6px}
  #inspector summary{position:sticky;top:0;padding:10px 14px;background:#14232c}
@@ -143,6 +156,17 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <summary>Biomechanics and Evidence</summary>
 <div id="measurements"></div>
 <p>Prior-driven angles assume aligned sensors. Arm angles show plane, elevation and internal rotation. Peak times cover the full recording.</p>
+</details>
+<details id="rotation" name="panel">
+<summary>Spine-axis X-Factor</summary>
+<div class="row">
+<label>Address<input id="address" type="number" min="0" placeholder="Frame"></label>
+<label>Top<input id="top" type="number" min="0" placeholder="Frame"></label>
+<label>Impact<input id="impact" type="number" min="0" placeholder="Frame"></label>
+<label>Lead Arm<select id="axialLead"><option value="">Select</option><option value="L">Left</option><option value="R">Right</option></select></label>
+</div>
+<div id="readings"><strong>Spine-Axis X-Factor</strong><span id="angle"></span> <small>· Derived</small>
+<output id="axial"></output><div id="peaks"></div></div>
 </details>
 </div>
 <details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details></div>

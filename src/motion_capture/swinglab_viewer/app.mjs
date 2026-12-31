@@ -2,6 +2,7 @@
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
 import { captureMetrics } from './metrics.mjs';
+import { axialMetrics } from './axial.mjs';
 import { fillTrack } from './gap_fill.mjs';
 import { CAMERA_PRESETS, addressView, cameraPreset } from './camera_presets.mjs';
 import { TRACE_PRESETS, createSelection, groupItems, jointLabel, presetItems } from './trace_drawer.mjs';
@@ -277,8 +278,37 @@ $('calibrate').onclick = () => {
   showDelivery();
 };
 
+const eventFields = ['address', 'top', 'impact'];
+const angleText = (value) => (Number.isFinite(value) ? `${value.toFixed(1)}°` : 'Unavailable');
+
+function showAngle() {
+  $('angle').textContent = angleText(swing.axial?.separation[swing.frame]);
+}
+
+function updateRotation() {
+  const [address, top, impact] = eventFields.map((id) => $(id).valueAsNumber);
+  const lead = $('axialLead').value;
+  swing.axial = null;
+  $('peaks').textContent = '';
+  if (![address, top, impact].every(Number.isInteger) || !lead) {
+    $('axial').textContent = 'Set all three event frames and select the lead arm.';
+  } else if (address < 0 || address >= top || top >= impact || impact > swing.last) {
+    $('axial').textContent = `Use 0 ≤ Address < Top < Impact ≤ ${swing.last}.`;
+  } else {
+    const data = axialMetrics(swing.parsed, { address, top, impact, lead });
+    swing.axial = data;
+    const at = data.stretchFrame === null ? '' : ` at frame ${data.stretchFrame}`;
+    $('axial').textContent = `Top ${angleText(data.separation[top])} · Stretch ${angleText(data.stretch)}${at}`;
+    $('peaks').textContent = data.peaks ? `Axial peaks by frame · ${data.peaks.map((p) => (
+      p.frame === null ? `${p.segment} no axial peak` : `${p.segment} ${p.rate.toFixed(1)}°/s at ${p.frame}`
+    )).join(' · ')}` : 'Axial peaks unavailable. Check the clock and sensor orientations.';
+  }
+  showAngle();
+}
+
 function show(frame) {
   swing.frame = frame;
+  showAngle();
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
@@ -429,7 +459,7 @@ function captureTracks(parsed) {
 }
 
 /** Replace the scene only after the whole capture has been read. */
-function load(parsed, source, override) {
+function load(parsed, source, override, anchors = []) {
   // Gaps are filled in source axes, then rotated: hover text keeps source coordinates for estimates too.
   const raw = captureTracks(parsed);
   const state = resolveFrame(raw,parsed.meta,override);
@@ -438,7 +468,8 @@ function load(parsed, source, override) {
   const rotation = [x, z.map((v) => -v), y];
   const tracks = applyFrameRotation(raw, rotation);
   // New axes for the same recording keep its pins and ghost; another recording clears them.
-  const kept = swing?.parsed === parsed ? { pins: swing.pins, ghost } : {};
+  const sameRecording = swing?.parsed === parsed;
+  const kept = sameRecording ? { pins: swing.pins, ghost } : {};
   for (const key of ['up','target']) {
     const choices = axes.filter(a => key==='up' || a[1]!==state.up[1]);
     $(key).replaceChildren(...choices.map(a => new Option(a,a)));
@@ -480,6 +511,12 @@ function load(parsed, source, override) {
   $('frame').max = swing.last; $('error').textContent = '';
   for (const button of $('cameras').children) button.title = swing.view.assumed ? 'Facing assumed: no shoulder sensors' : '';
   $('summary').textContent = `${source} · ${swing.last + 1} frames · ${computeIntegrity(parsed).malformedRows} incomplete rows`;
+  eventFields.forEach((id, i) => {
+    $(id).max = swing.last;
+    if (!sameRecording) $(id).value = anchors[i] ?? '';
+  });
+  if (!sameRecording) $('axialLead').value = anchors[3] ?? '';
+  updateRotation();
   drawRail(); show(0);
 }
 
@@ -713,10 +750,11 @@ document.ondrop = (e) => {
   const onReference = view && e.clientX - box.left >= view.x && e.clientY - box.top >= view.y;
   (onReference ? openGhost : openFile)(e.dataTransfer.files[0]);
 };
-$('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
+$('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo', undefined, [0, 131, 172, 'L']); };
+for (const id of [...eventFields, 'axialLead']) $(id).oninput = updateRotation;
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'inspector', 'events', 'metrics', 'drawer', 'side', 'tools', 'bar']) panels.observe($(id));
+for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'drawer', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
