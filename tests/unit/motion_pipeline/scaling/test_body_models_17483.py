@@ -27,6 +27,7 @@ from src.shared.python.motion_pipeline.ik.geometric_backend import (
 )
 
 from src.shared.python.motion_pipeline.scaling import build_default_skeleton
+from src.shared.python.motion_pipeline.scaling.marker_maps import MARKER_SETS
 
 pytestmark = pytest.mark.unit
 
@@ -411,23 +412,115 @@ def test_asymmetric_limb_swing_fits_every_schema() -> None:
     assert _max_fit_error(_build(pip, "plug-in-gait"), pip) < _MAX_FIT_ERROR_M
 
 
-@pytest.mark.parametrize("schema", sorted(_POSES))
-def test_inferred_body_follows_swing_through_pipeline(schema: str) -> None:
+def _check_pipeline_fit(markers: MarkerTrajectory, schema: str) -> None:
     pytest.importorskip("mujoco")
     from src.shared.python.motion_pipeline import orchestrator as pipeline
 
-    markers = _swing(_POSES[schema])
-    if schema != "plug-in-gait":
-        markers.metadata["source_schema"] = schema
     config = pipeline.PipelineConfig(adapter=pipeline.AdapterOverride(format="auto"))
     result = pipeline.MotionPipeline(config).run(markers)
     assert result.success and result.matched_trajectory is not None
     assert result.metadata["marker_fit"]["ik_marker_max_error"] < _MAX_FIT_ERROR_M
     rig = result.matched_trajectory.skeleton
     assert rig.metadata["body_model_schema"] == schema.lower()
-    assert rig.metadata["marker_count"] == len(_POSES[schema])
+    assert rig.metadata["marker_count"] == len(markers.frames[0].markers)
+    assert rig.metadata["unmodelled_markers"] == []
     assert result.metadata["skeleton_inferred"]
     assert "not anatomical" in (result.message or "")
+
+
+@pytest.mark.parametrize("schema", sorted(_POSES))
+def test_inferred_body_follows_swing_through_pipeline(schema: str) -> None:
+    markers = _swing(_POSES[schema])
+    if schema != "plug-in-gait":
+        markers.metadata["source_schema"] = schema
+    _check_pipeline_fit(markers, schema)
+
+
+@pytest.mark.parametrize("tag", sorted(MARKER_SETS))
+def test_registered_names_and_aliases_model_every_marker(tag: str) -> None:
+    """Distinct nondegenerate sites exercise the full registered vocabulary."""
+    marker_set = MARKER_SETS[tag]
+    rng = np.random.default_rng(17483)
+    capture = _trajectory([{name: rng.random(3) for name in marker_set.markers}])
+    capture.metadata["marker_set_name"] = f" {tag.upper()} "
+    rig = build_default_skeleton(capture)
+    assert rig.metadata.get("body_model_schema") == marker_set.name.lower()
+    assert rig.metadata["unmodelled_markers"] == []
+    assert set(marker_set.markers) <= rig.joints.keys()
+    neutral = forward_kinematics(rig, [0.0] * rig.num_dofs)
+    for name, m in capture.frames[0].markers.items():
+        assert neutral[name] == pytest.approx((m.x, m.y, m.z), abs=1e-12)
+
+
+_LIMB_SWINGS = {
+    "vicon-full-body": (
+        {
+            "L.ASIS": (0.1, 1, 0.12),
+            "R.ASIS": (0.1, 1, -0.12),
+            "L.PSIS": (-0.1, 1, 0.12),
+            "R.PSIS": (-0.1, 1, -0.12),
+            "LUPA": (0, 1.4, 0.2),
+            "LELB": (0, 1.1, 0.2),
+            "LWRA": (0.1, 0.9, 0.2),
+            "LFIN": (0.2, 0.8, 0.2),
+        },
+        ("LELB",),
+        ("LWRA", "LFIN"),
+    ),
+    "ior": (
+        {
+            "L_ASIAS": (0.1, 1, 0.12),
+            "R_ASIAS": (0.1, 1, -0.12),
+            "L_AISPS": (-0.1, 1, 0.12),
+            "R_AISPS": (-0.1, 1, -0.12),
+            "L_THIGH2": (0, 0.8, 0.12),
+            "L_KNEE": (0, 0.55, 0.12),
+            "L_SHANK1": (0.02, 0.3, 0.12),
+            "L_ANKLE": (0, 0.1, 0.12),
+            "L_TOE": (0.15, 0.02, 0.12),
+        },
+        ("L_KNEE",),
+        ("L_SHANK1", "L_ANKLE", "L_TOE"),
+    ),
+    "theia": (
+        {
+            "Pelvis_Front": (0.1, 1, 0),
+            "Pelvis_Back": (-0.1, 1, 0),
+            "Pelvis_Left": (0, 1, 0.12),
+            "Pelvis_Right": (0, 1, -0.12),
+            "Right_Shoulder": (0, 1.4, -0.2),
+            "Right_Elbow_Lat": (0, 1.1, -0.23),
+            "Right_Elbow_Med": (0, 1.1, -0.17),
+            "Right_Wrist_Rad": (0, 0.85, -0.22),
+            "Right_Wrist_Uln": (0, 0.85, -0.18),
+            "Right_Hand": (0.02, 0.75, -0.2),
+        },
+        ("Right_Elbow_Lat", "Right_Elbow_Med"),
+        ("Right_Wrist_Rad", "Right_Wrist_Uln", "Right_Hand"),
+    ),
+}
+
+
+@pytest.mark.parametrize("schema", sorted(_LIMB_SWINGS))
+def test_untagged_limb_swing_through_pipeline(schema: str) -> None:
+    """Flex one elbow or knee by 1.2 rad while the pelvis stays fixed."""
+    pose, pivots, moving = _LIMB_SWINGS[schema]
+    centre = np.mean([pose[p] for p in pivots], axis=0)
+    frames = []
+    for angle in np.linspace(0, 1.2, 13):
+        points = {name: np.asarray(p) for name, p in pose.items()}
+        for name in moving:
+            points[name] = centre + _rotation("Z", angle) @ (points[name] - centre)
+        frames.append(points)
+    capture = _trajectory(frames)
+    _check_pipeline_fit(capture, schema)
+
+    capture.metadata["source_schema"] = "custom"
+    assert build_default_skeleton(capture).root_joint == "root"
+    del capture.metadata["source_schema"]
+    for frame in capture.frames:
+        del frame.markers[next(iter(pose))]
+    assert build_default_skeleton(capture).root_joint == "root"
 
 
 @pytest.fixture

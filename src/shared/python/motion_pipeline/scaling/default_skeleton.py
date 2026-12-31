@@ -14,8 +14,8 @@ from ..contracts import (
     SkeletonRig,
 )
 from ..pose_contracts import check_confidence
-from ..sources.opencap_markers import OPENCAP_MARKER_SET_NAME
 from .body_models import BODY_MODELS, PELVIS, BodyModel, build_body_model
+from .marker_maps import MARKER_SETS
 
 _DEFAULT_ROOT_NAME = "root"
 _FALLBACK_ROOT_NAME = "_pipeline_root"
@@ -117,12 +117,11 @@ def _articulated_rig(
     tags = ("source_schema", "marker_set_name", "source_marker_set", "schema")
     meta = trajectory.metadata
     # The generic TRC reader preserves canonical names without a schema tag.
-    candidates = ("plug-in-gait", OPENCAP_MARKER_SET_NAME.lower())
     default = next(
         (
             key
-            for key in candidates
-            if observed.issuperset(BODY_MODELS[key].centres[PELVIS])
+            for key, model in BODY_MODELS.items()
+            if key in MARKER_SETS and observed.issuperset(model.centres[PELVIS])
         ),
         "plug-in-gait",
     )
@@ -130,6 +129,8 @@ def _articulated_rig(
     if not isinstance(schema, str) or not schema.strip():
         raise ValueError("Invalid marker schema")
     schema = schema.strip().lower()
+    if schema in MARKER_SETS:
+        schema = MARKER_SETS[schema].name.lower()
     model = BODY_MODELS.get(schema)
     if model is None:
         return None

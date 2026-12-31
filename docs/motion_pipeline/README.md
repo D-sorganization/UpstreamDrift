@@ -50,9 +50,22 @@ the response's `pipeline` field alongside the recording.
 ### How the Pipeline Infers a Skeleton
 
 A supplied rig takes precedence. Otherwise `metadata["source_schema"]` selects
-COCO_17, BODY_25, OpenPose_25, MediaPipe_33, plug-in-gait or OpenCap-LaiUhlrich2022. Untagged captures
-need LASI, RASI, LPSI and RPSI for Plug-in-Gait. Anonymous points require full
-frames for detector ordering. The model rejects malformed schema tags, boolean
+COCO_17, BODY_25, OpenPose_25, MediaPipe_33 or a registered marker set.
+Marker tags accept the case-insensitive aliases in
+[`marker_maps.py`](../../src/shared/python/motion_pipeline/scaling/marker_maps.py).
+An explicit unknown tag keeps the generic rig. Untagged captures use the first
+complete pelvis in this order.
+
+| Marker Set             | Pelvis Sites                                         | Limb Pivots                                                                |
+| ---------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------- |
+| Plug-in-Gait           | LASI, RASI, LPSI, RPSI                               | Same-side pelvic midpoint and upper-arm site                               |
+| OpenCap-LaiUhlrich2022 | LHJC_study, RHJC_study                               | Reported hips and paired sites as described below                          |
+| Vicon-Full-Body        | L.ASIS, R.ASIS, L.PSIS, R.PSIS                       | Plug-in-Gait limb chains with Vicon pelvic midpoints                       |
+| IOR                    | L_ASIAS, R_ASIAS, L_AISPS, R_AISPS                   | Same-side pelvic midpoint, knee and ankle sites                            |
+| Theia                  | Pelvis_Front, Pelvis_Back, Pelvis_Left, Pelvis_Right | Hip_Prox and shoulder sites, paired elbow, wrist, knee and ankle midpoints |
+
+Anonymous points require full frames for detector ordering.
+The model rejects malformed schema tags, boolean
 coordinates and non-numeric, boolean or out-of-range confidence. Zero omits a target.
 
 The first complete, nondegenerate frame sets fixed offsets and pelvis. Unsupported
@@ -61,6 +74,20 @@ or incomplete captures retain the generic rig. Check `body_model_schema`,
 visible targets in source units. A moving pelvis can leave large residuals.
 The synthetic 1 cm fit test in `tests/unit/motion_pipeline/scaling/test_body_models_17483.py`
 requires MuJoCo and cannot validate anatomical angles or torques.
+
+The pelvis centre is the arithmetic mean of its sites. The neutral offset of
+each joint is its position minus its nearest located parent's position in
+the capture frame. Geometric IK uses damped least squares to rotate these
+fixed-length segments about local X, Y and Z axes. The reported maximum
+error is the largest Euclidean distance between a visible target and its
+fitted position. This measures kinematic fit only. A fit does not establish
+feedback tracking or open-loop dynamics.
+
+Run `python3 -m pytest tests/unit/motion_pipeline/scaling/test_body_models_17483.py`
+with MuJoCo installed. The synthetic 13-frame elbow and knee swings rotate
+1.2 rad in a Y-up frame at 60 Hz. The generic rig missed by 0.40 m for
+Vicon, 0.60 m for IOR and 0.33 m for Theia. Each articulated fit must include
+all fixture sites and keep the maximum error below 0.01 m.
 
 ### When Tracking Exceeds the Limit
 

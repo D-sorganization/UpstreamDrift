@@ -26,6 +26,7 @@ import numpy as np
 
 from ..contracts import JointDef, MarkerFrame, MarkerTrajectory, SkeletonRig
 from ..sources.opencap_markers import OPENCAP_MARKER_SET_NAME
+from .marker_maps import IOR, THEIA, VICON_FULL_BODY
 
 PELVIS = "_pelvis"
 _THORAX = "_thorax"
@@ -141,10 +142,104 @@ _PLUG_IN_GAIT_MODEL = BodyModel(
 )
 
 
+def _surface_model(
+    anterior: str, posterior: str, branches: dict[str, str]
+) -> BodyModel:
+    """Use the four pelvic sites and each side's midpoint as hip proxies."""
+    sites = tuple(f"{side}{label}" for side in "LR" for label in (anterior, posterior))
+    centres = {PELVIS: sites, _THORAX: sites}
+    parents = {_THORAX: PELVIS, **branches}
+    for side in "LR":
+        hip = f"{side}_hip_centre"
+        centres[hip] = (f"{side}{anterior}", f"{side}{posterior}")
+        parents[hip] = PELVIS
+        for site in centres[hip]:
+            parents[site] = PELVIS
+    return BodyModel(centres, parents)
+
+
+def _vicon_model() -> BodyModel:
+    """Reuse the shared Plug-in-Gait limb chains with Vicon head and pelvis sites."""
+    shared = _PLUG_IN_GAIT_MODEL.parents
+    branches = {
+        site: shared[site] for site in VICON_FULL_BODY.markers if site in shared
+    }
+    return _surface_model(".ASIS", ".PSIS", {**branches, "FHD": "C7", "BHD": "C7"})
+
+
+def _ior_model() -> BodyModel:
+    """Attach each thigh and shank cluster to its proximal pivot."""
+    branches = {
+        site: _THORAX
+        for site, segment in IOR.marker_to_segment.items()
+        if segment in {"neck", "torso"}
+    }
+    leg = {
+        "L_KNEE": "L_hip_centre",
+        "L_ANKLE": "L_KNEE",
+        "L_HEEL": "L_ANKLE",
+        "L_TOE": "L_ANKLE",
+    }
+    for index in range(1, 4):
+        leg[f"L_THIGH{index}"] = "L_hip_centre"
+        leg[f"L_SHANK{index}"] = "L_KNEE"
+    branches.update(_mirrored(leg, ("L", "R")))
+    return _surface_model("_ASIAS", "_AISPS", branches)
+
+
+def _add_paired_pivot(
+    centres: dict[str, tuple[str, ...]],
+    parents: dict[str, str],
+    pivot: str,
+    parent: str,
+    sites: tuple[str, str],
+) -> None:
+    """Attach both sites to their virtual midpoint in the kinematic chain."""
+    centres[pivot] = sites
+    parents[pivot] = parent
+    for site in sites:
+        parents[site] = pivot
+
+
+def _theia_model() -> BodyModel:
+    """Locate Theia elbow, wrist, knee and ankle pivots at paired-site means."""
+    sites = ("Pelvis_Front", "Pelvis_Back", "Pelvis_Left", "Pelvis_Right")
+    centres: dict[str, tuple[str, ...]] = {PELVIS: sites, _THORAX: sites}
+    parents = {
+        **dict.fromkeys(sites, PELVIS),
+        _THORAX: PELVIS,
+        "Spine_1": PELVIS,
+        "Spine_7": _THORAX,
+        "Sternum": _THORAX,
+        "Head_Top": "Spine_7",
+        "Head_Back": "Spine_7",
+    }
+    for side in ("Left", "Right"):
+        shoulder, hip = f"{side}_Shoulder", f"{side}_Hip_Prox"
+        parents[shoulder] = _THORAX
+        parents[hip] = PELVIS
+        elbow, wrist, knee, ankle = (
+            f"_{side}_{joint}" for joint in ("Elbow", "Wrist", "Knee", "Ankle")
+        )
+        for pivot, parent, a, b in (
+            (elbow, shoulder, "Elbow_Lat", "Elbow_Med"),
+            (wrist, elbow, "Wrist_Rad", "Wrist_Uln"),
+            (knee, hip, "Knee_Prox", "Knee_Dist"),
+            (ankle, knee, "Ankle_Prox", "Ankle_Dist"),
+        ):
+            _add_paired_pivot(
+                centres, parents, pivot, parent, (f"{side}_{a}", f"{side}_{b}")
+            )
+        parents[f"{side}_Hand"] = wrist
+        parents[f"{side}_Heel"] = ankle
+        parents[f"{side}_Toe"] = ankle
+    return BodyModel(centres, parents)
+
+
 def _opencap_model() -> BodyModel:
     """Use reported hip centres and paired sites for elbow, knee and ankle pivots."""
     hips = ("LHJC_study", "RHJC_study")
-    centres = {PELVIS: hips, _THORAX: hips}
+    centres: dict[str, tuple[str, ...]] = {PELVIS: hips, _THORAX: hips}
     parents = {_THORAX: PELVIS, "C7_study": _THORAX}
     for side, hip in zip(("L", "r"), hips, strict=True):
         shoulder = f"{side}_shoulder_study"
@@ -161,10 +256,13 @@ def _opencap_model() -> BodyModel:
             (knee, hip, "knee", "mknee"),
             (ankle, knee, "ankle", "mankle"),
         ):
-            centres[pivot] = (f"{side}_{lateral}_study", f"{side}_{medial}_study")
-            parents[pivot] = parent
-            for site in centres[pivot]:
-                parents[site] = pivot
+            _add_paired_pivot(
+                centres,
+                parents,
+                pivot,
+                parent,
+                (f"{side}_{lateral}_study", f"{side}_{medial}_study"),
+            )
         for site in ("lwrist", "mwrist"):
             parents[f"{side}_{site}_study"] = elbow
         for index in range(1, 4):
@@ -182,6 +280,9 @@ BODY_MODELS: dict[str, BodyModel] = {
     "mediapipe_33": _KEYPOINT_MODEL,
     "plug-in-gait": _PLUG_IN_GAIT_MODEL,
     OPENCAP_MARKER_SET_NAME.lower(): _opencap_model(),
+    VICON_FULL_BODY.name.lower(): _vicon_model(),
+    IOR.name.lower(): _ior_model(),
+    THEIA.name.lower(): _theia_model(),
 }
 
 
