@@ -47,7 +47,7 @@ def test_a_renamed_dispatch_target_is_reported(raw: dict) -> None:
 
 def test_the_map_and_the_probe_registry_name_the_same_probes() -> None:
     mapped = {f.feature_id for f in loader.FeatureMap.load().features if f.probe}
-    assert mapped == set(probes.PROBES) == {TRUNK}
+    assert mapped == set(probes.PROBES) == {TRUNK, ROLL}
 
 
 @pytest.mark.parametrize(
@@ -109,3 +109,84 @@ def test_trunk_probe_catches_a_bypassed_exporter(monkeypatch) -> None:
     )
     assert report.status == "fail"
     assert all("not dispatched" in p for p in report.problems)
+
+
+@pytest.fixture
+def roll_feature() -> loader.Feature:
+    for dependency in ("fastapi", "httpx", "slowapi"):
+        pytest.importorskip(dependency)
+    feature = loader.FeatureMap.load().feature(ROLL)
+    return feature
+
+
+def test_flat_green_roll_dispatch_and_physics(roll_feature: loader.Feature) -> None:
+    """The shipping route must run every mapped stage and meet its roll law."""
+    assert roll_feature.probe == "advisory"
+    result = probes.run_probe(roll_feature, probes.PROBES[ROLL])
+    assert result == probes.ProbeReport(ROLL, "pass", ())
+
+
+def test_roll_probe_catches_bypassed_friction_with_correct_numbers(
+    roll_feature: loader.Feature, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.shared.python.putting_dynamics import green_spec
+
+    values = {s: green_spec.stimp_to_rolling_mu(s) for s in range(6, 16)}
+    monkeypatch.setattr(green_spec, "stimp_to_rolling_mu", values.__getitem__)
+    report = probes.run_probe(roll_feature, probes.PROBES[ROLL])
+    assert report.status == "fail"
+    assert report.problems == (f"not dispatched: {roll_feature.path[0]}",)
+
+
+def test_roll_probe_catches_wrong_green_with_correct_dispatch(
+    roll_feature: loader.Feature, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.shared.python.putting_dynamics import green_spec
+
+    real = green_spec.stimp_to_rolling_mu
+    monkeypatch.setattr(green_spec, "stimp_to_rolling_mu", lambda stimp: real(10.0))
+    report = probes.run_probe(roll_feature, probes.PROBES[ROLL])
+    assert report.status == "fail"
+    assert not any("not dispatched" in p for p in report.problems)
+    assert any("roll-out" in p for p in report.problems)
+
+
+def test_roll_probe_catches_spurious_energy_and_wrong_model(
+    roll_feature: loader.Feature, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.api.routes import putting_green
+
+    real = putting_green.PuttSimulationResponse
+
+    def corrupted(**kwargs: object) -> putting_green.PuttSimulationResponse:
+        result = real.model_validate(kwargs)
+        result.roll_model = "retired"
+        result.velocities[-3] = [0.0, 0.8]
+        return result
+
+    monkeypatch.setattr(putting_green, "PuttSimulationResponse", corrupted)
+    report = probes.run_probe(roll_feature, probes.PROBES[ROLL])
+    assert report.status == "fail"
+    assert any("roll_model" in p for p in report.problems)
+    assert any("energy" in p for p in report.problems)
+
+
+@pytest.mark.parametrize(
+    "bad", [[0.0], [0.0, float("nan")], [0.0, float("inf")], [0.0, 1e308]]
+)
+def test_roll_probe_rejects_invalid_samples_without_aborting_the_command(
+    bad: list[float], roll_feature: loader.Feature, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.api.routes import putting_green
+
+    real = putting_green.PuttSimulationResponse
+
+    def damaged(**kwargs: object) -> putting_green.PuttSimulationResponse:
+        result = real.model_validate(kwargs)
+        result.velocities[-3] = bad
+        return result
+
+    monkeypatch.setattr(putting_green, "PuttSimulationResponse", damaged)
+    report = probes.run_probe(roll_feature, probes.PROBES[ROLL])
+    assert report.status == "fail"
+    assert report.problems
