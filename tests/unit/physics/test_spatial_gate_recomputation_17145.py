@@ -274,10 +274,11 @@ def test_ready_verdict_independent_of_sealed_value_and_deterministic() -> None:
 def test_forged_extent_parity_error_refused_despite_correct_digest() -> None:
     """Extent parity error above tolerance: recomputed refusal, digest correct.
 
-    The stored ready flag is set False (the value recomputation would
-    produce for a refused receipt is irrelevant -- validation raises
-    first), so the extent recomputation is the *only* discriminating
-    check: a verifier that read the sealed verdict would accept.
+    The stored ready flag is True -- the honest verdict for these audits
+    -- so the ready-flag comparison alone would pass. Only the extent
+    parity recomputation can refuse this record: a verifier that read
+    the sealed verdict, or that skipped the parity re-check, would
+    accept it.
     """
     honest = _honest_receipt()
     bad_extent = replace(honest.extent_audits[0], max_abs_err_m=1.0)
@@ -285,9 +286,14 @@ def test_forged_extent_parity_error_refused_despite_correct_digest() -> None:
         replace(
             honest,
             extent_audits=(bad_extent,),
-            epic_ready_to_close=False,
+            epic_ready_to_close=True,
             receipt_sha256="",
         )
+    )
+    _check(
+        forged.epic_ready_to_close is True,
+        "fixture: stored ready must be the honest True so only the "
+        "extent recomputation can refuse",
     )
     _check(
         forged.receipt_sha256 == _independent_digest(forged),
@@ -313,7 +319,9 @@ def test_forged_inertia_triangle_margin_refused_despite_correct_digest() -> None
     audit's principal moments (``l1 - (l3 - l2)``); the honest audit's
     stored margin must match it at relative tolerance, the forged one
     must not -- and the verifier must refuse the forged record even
-    though its digest is correct and its stored ready flag is False.
+    though its digest is correct and its stored ready flag is True, the
+    honest verdict, so the ready-flag comparison alone would pass and
+    only the margin recomputation can refuse it.
     """
     honest = _honest_receipt()
     audit = honest.inertia_audits[0]
@@ -333,9 +341,14 @@ def test_forged_inertia_triangle_margin_refused_despite_correct_digest() -> None
         replace(
             honest,
             inertia_audits=(bad_inertia,),
-            epic_ready_to_close=False,
+            epic_ready_to_close=True,
             receipt_sha256="",
         )
+    )
+    _check(
+        forged.epic_ready_to_close is True,
+        "fixture: stored ready must be the honest True so only the "
+        "margin recomputation can refuse",
     )
     _check(
         forged.receipt_sha256 == _independent_digest(forged),
@@ -350,6 +363,13 @@ def test_forged_inertia_triangle_margin_refused_despite_correct_digest() -> None
         ),
         "fixture: forged margin must disagree with independent recomputation",
     )
+    with pytest.raises(SpatialGateContractError, match="triangle margin"):
+        _validated_receipt_contents(
+            forged.inertia_audits,
+            forged.extent_audits,
+            forged.rotational_ke_samples_j,
+            forged.active_holds,
+        )
     _check(
         verify_spatial_receipt_digest(forged) is False,
         "inertia margin forgery verified (M-cache on inertia verdict)",
