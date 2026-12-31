@@ -129,7 +129,7 @@ def _record() -> tuple[bg.BaumgarteResult, tuple[np.ndarray, ...], dict[str, Any
     kwargs: dict[str, Any] = {
         "config": bg.BaumgarteConfig(enabled=True, alpha=30.0, beta=200.0),
         "dt_s": 0.002,
-        "phi_post": np.array([3.0, 4.0]),
+        "post_step": (np.array([3.0, 4.0]), Z),
     }
     return apply(*arrays, **kwargs), arrays, kwargs
 

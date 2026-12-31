@@ -175,9 +175,7 @@ class BaumgarteResult:
 
     def to_metadata(self) -> dict[str, object]:
         """Every field except the drift vector."""
-        data = asdict(self)
-        del data["drift_stabilized"]
-        return data
+        return {k: v for k, v in asdict(self).items() if k != "drift_stabilized"}
 
 
 def _array(value: ArrayLike, name: str, ndim: int = 1) -> Array:
@@ -253,13 +251,13 @@ def apply_baumgarte_stabilization(
     dt_s: float | None = None,
     jacobian: ArrayLike | None = None,
     q_vel: ArrayLike | None = None,
-    phi_post: ArrayLike | None = None,
-    phi_dot_post: ArrayLike | None = None,
+    post_step: tuple[ArrayLike, ArrayLike] | None = None,
 ) -> BaumgarteResult:
     """Return ``drift + alpha phi_dot + beta phi`` with diagnostics.
 
     Preconditions: finite real 1-D ``drift``, ``phi`` and ``phi_dot`` of equal
     length; ``dt_s > 0`` when given. ``jacobian``/``q_vel`` are shape-checked.
+    ``post_step`` is ``(phi, phi_dot)`` after the step, for its norms only.
 
     Postconditions: inputs are unchanged, ``drift_stabilized`` is a read-only
     copy, and it equals ``drift`` bit for bit when disabled or both gains are 0.
@@ -271,6 +269,7 @@ def apply_baumgarte_stabilization(
     rate = _sized(phi_dot, "phi_dot", base.size)
     _check_jacobian(jacobian, q_vel, base.size)
     step = None if dt_s is None else _positive(dt_s, "dt_s")
+    phi_post, rate_post = post_step if post_step is not None else (None, None)
     alpha, beta, omega_eff = config.gains()
     active = config.enabled and (alpha > 0.0 or beta > 0.0)
     out = _stabilize(base, error, rate, alpha, beta) if active else base
@@ -291,7 +290,7 @@ def apply_baumgarte_stabilization(
         phi_norm_pre=float(np.linalg.norm(error)),
         phi_dot_norm_pre=float(np.linalg.norm(rate)),
         phi_norm_post=_norm(phi_post, "phi_post", base.size),
-        phi_dot_norm_post=_norm(phi_dot_post, "phi_dot_post", base.size),
+        phi_dot_norm_post=_norm(rate_post, "phi_dot_post", base.size),
     )
 
 
