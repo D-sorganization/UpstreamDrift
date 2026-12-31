@@ -28,7 +28,7 @@ Design by Contract:
     Preconditions: one list of bindings per rung of ``result``; raised in the
     body as ``PreconditionError``, so they also hold under ``python -O``.
     Postconditions: the text has exactly one table row per rung and one
-    ``Max feasible:`` line (SHOW-C5, #14561).
+    ``Max feasible:`` line when used as a standalone search report (#14561).
 """
 
 from __future__ import annotations
@@ -38,7 +38,10 @@ from collections.abc import Mapping, Sequence
 from numbers import Real
 
 from src.shared.python.contracts import PreconditionError
-from src.shared.python.impact_optimization.kinematic_binding import KinematicBinding
+from src.shared.python.impact_optimization.kinematic_binding import (
+    KinematicBinding,
+    over_limit,
+)
 from src.shared.python.impact_optimization.physiological_envelope import is_assumed
 from src.shared.python.impact_optimization.speed_continuation import (
     ContinuationPoint,
@@ -70,7 +73,7 @@ def _status(
 ) -> str:
     # A breach is checked first: after D29 the demoted rung is also infeasible,
     # and "blocked" would hide which limit rejected it.
-    breaches = [h for h in hits if h.utilisation > 1.0]
+    breaches = [h for h in hits if over_limit((h,))]
     if breaches:
         names = ", ".join(f"{h.joint} {h.kind}" for h in breaches)
         if all(is_assumed(h.joint, h.kind, h.side, assumed) for h in breaches):
@@ -223,8 +226,13 @@ def render_continuation_report(
     fidelity_note: str = "",
     assumed_limits: frozenset[tuple[str, str]] = frozenset(),
     unchecked_rom: Sequence[str] = (),
+    *,
+    search_diagnostics: bool = False,
 ) -> str:
     """Markdown table of every rung with its bindings and limit provenance.
+
+    Set ``search_diagnostics`` when appending search details to a verified
+    report. Only the replay can set that report's feasible speed.
 
     ``assumed_limits`` is ``PhysiologicalEnvelope.assumed_limits()``: a rung whose
     breaches all sit on assumed ``(joint, kind)`` limits reads assumption-limited
@@ -248,7 +256,8 @@ def render_continuation_report(
         for p, hits in zip(result.points, kinematic_by_rung, strict=True)
     ]
     lines = [_HEADER, "|" + " --- |" * 10, *rows, ""]
-    lines.append(max_feasible_line(result, kinematic_by_rung))
+    if not search_diagnostics:
+        lines.append(max_feasible_line(result, kinematic_by_rung))
     warm = _warm_start_line(result)
     if warm is not None:
         lines.append(warm)

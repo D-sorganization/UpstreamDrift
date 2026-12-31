@@ -28,10 +28,11 @@ import dataclasses
 import json
 import math
 from dataclasses import dataclass
+from numbers import Real
 from pathlib import Path
 from typing import Any
 
-from src.shared.python.contracts import require
+from src.shared.python.contracts import PreconditionError, ensure, require
 from src.shared.python.impact_optimization.full_body_ladder import LadderRun
 from src.shared.python.impact_optimization.full_body_rollout import (
     RolloutWindow,
@@ -170,11 +171,32 @@ def _names(hits: tuple[KinematicBinding, ...]) -> list[str]:
     return [f"{h.joint} {h.kind}" for h in hits if over_limit((h,))]
 
 
+def _replay_speed(check: FullFidelityCheck) -> float | None:
+    """Only a failed replay can have an unobservable speed."""
+    raw = check.full_speed_mph
+    if isinstance(raw, bool) or not isinstance(raw, Real):
+        raise PreconditionError("replay speed must be a real number")
+    try:
+        speed = float(raw)
+    except OverflowError as exc:
+        raise PreconditionError("replay speed exceeds float range") from exc
+    if check.tolerances_met and (not math.isfinite(speed) or speed <= 0.0):
+        raise PreconditionError("accepted replay speed must be positive and finite")
+    return speed if math.isfinite(speed) else None
+
+
 def _row(
     point: ContinuationPoint,
     check: FullFidelityCheck,
     search_hits: tuple[KinematicBinding, ...],
 ) -> dict[str, Any]:
+    if (
+        check.speed_target_mph != point.speed_target_mph
+        or check.search_speed_mph != point.achieved_mph
+    ):
+        raise PreconditionError("full-fidelity check does not match its search rung")
+    if not isinstance(check.tolerances_met, bool):
+        raise PreconditionError("tolerances_met must be a boolean")
     hits = check.kinematic
     over = _names(hits)
     soft = _names(
@@ -186,7 +208,7 @@ def _row(
     return {
         "target_mph": point.speed_target_mph,
         "search_mph": check.search_speed_mph,
-        "full_mph": check.full_speed_mph,
+        "full_mph": _replay_speed(check),
         "deviation_from_fit": float(point.deviation_from_fit),
         "search_feasible": bool(point.feasible),
         "full_tolerances_met": check.tolerances_met,
@@ -204,8 +226,8 @@ def _row(
 
 
 def _num(value: float) -> float | None:
-    """JSON-safe float: NaN (unobservable) becomes ``None``."""
-    return None if math.isnan(value) else float(value)
+    """Return null for unobservable angles."""
+    return float(value) if math.isfinite(value) else None
 
 
 def _pareto(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -260,6 +282,8 @@ def _claim(top: dict[str, Any]) -> str:
             f"{names} (the search breaches it, the replay does not), pointing at "
             f"a fidelity gap between the two policies; not accepted; {_MISCAL}."
         )
+    if top["full_mph"] is None:
+        return f"{target} NOT reached {SCOPE}. The replay produced no finite speed."
     if top["search_feasible"] and not top["full_tolerances_met"]:
         return (
             f"{target} NOT reached {SCOPE}: the full-fidelity replay reads "
@@ -282,7 +306,14 @@ def summarise_ladder(
 ) -> dict[str, Any]:
     """JSON-ready verdict built from the full-fidelity checks."""
     points = run.result.points
-    require(len(checks) == len(points), "need one full-fidelity check per rung")
+    if (
+        not points
+        or len(checks) != len(points)
+        or len(run.kinematic_by_rung) != len(points)
+    ):
+        raise PreconditionError(
+            "need one full-fidelity check and binding list per search rung"
+        )
     rows = [
         _row(p, c, hits)
         for p, c, hits in zip(points, checks, run.kinematic_by_rung, strict=True)
@@ -292,6 +323,11 @@ def summarise_ladder(
         {k["joint"] for r in rows for k in r["kinematic"]}
         | {j for r in rows for j in r["torque_binding"]}
         | {n.rsplit(" ", 1)[0] for r in rows for n in r["search_breaches"]}
+    )
+    front = _pareto(rows)
+    ensure(
+        (front["max_feasible_mph"] is None) == (not accepted),
+        "only a ladder with accepted rungs can report a feasible replay speed",
     )
     base = run.baseline
     return {
@@ -306,10 +342,52 @@ def summarise_ladder(
         },
         "rungs": rows,
         "reached_full_mph": max(accepted, default=None),
-        "pareto_front": _pareto(rows),
+        "pareto_front": front,
         "claim_top_rung": _claim(rows[-1]),
         "limit_notes": {j: n for j, n in limit_notes.items() if j in bound},
     }
+
+
+def render_replay_report(summary: dict[str, Any]) -> str:
+    """Render the verdict and per-rung observations from the JSON summary."""
+
+    def mph(value: float | None) -> str:
+        return "No Accepted Rung" if value is None else f"{value:.1f} mph"
+
+    lines = [
+        "# Speed Continuation",
+        "",
+        summary["claim_top_rung"],
+        "",
+        "| Verified Result | Speed |",
+        "| --- | --- |",
+        f"| Highest Accepted Target | {mph(summary['reached_full_mph'])} |",
+        f"| Max Feasible Replay Speed | {mph(summary['pareto_front']['max_feasible_mph'])} |",
+        "",
+        "## Full-Fidelity Replay",
+        "",
+        "| Target mph | Replay mph | Face Error deg | Path Error deg | AoA Error deg "
+        "| Search Deviation rad | Binding Joints | Verdict |",
+        "|" + " --- |" * 8,
+    ]
+    for row in summary["rungs"]:
+        speed = row["full_mph"]
+        observed = "n/a" if speed is None else f"{speed:.1f}"
+        status = "Accepted" if row["accepted"] else "Rejected"
+        bindings = [f"{name} torque" for name in row["torque_binding"]]
+        for hit in row["kinematic"]:
+            name = f"{hit['joint']} {hit['kind']}"
+            if name in row["assumption_limited"]:
+                name += " (assumption-limited)"
+            elif name in row["probable_miscalibration"]:
+                name += " (probable miscalibration)"
+            bindings.append(name)
+        lines.append(
+            f"| {row['target_mph']:.0f} | {observed} | {_fmt(row['full_face_error_deg'])} "
+            f"| {_fmt(row['full_path_error_deg'])} | {_fmt(row['full_aoa_error_deg'])} "
+            f"| {row['deviation_from_fit']:.4f} | {', '.join(bindings) or '-'} | {status} |"
+        )
+    return "\n".join(lines)
 
 
 def write_summary(summary: dict[str, Any], path: Path) -> Path:

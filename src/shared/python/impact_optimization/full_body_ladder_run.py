@@ -159,7 +159,8 @@ def _report_text(
     order: tuple[str, ...],
     subject: Any,
     notes: dict[str, str],
-) -> str:  # pragma: no cover - part of the held real run (D24)
+    summary: dict[str, Any],
+) -> str:
     """Rung table plus every torque binding with its class (D29, D32, D34)."""
     from src.shared.python.impact_optimization.continuation_report import (
         render_continuation_report,
@@ -172,6 +173,9 @@ def _report_text(
         source_band_from_capacity,
     )
     from src.shared.python.loop_nullspace.capacity import capacity_for
+    from src.shared.python.impact_optimization.ladder_verification import (
+        render_replay_report,
+    )
 
     sub = envelope_subset(envelope, run.controlled)
     table = render_continuation_report(
@@ -179,15 +183,19 @@ def _report_text(
         run.kinematic_by_rung,
         notes,
         run.held,
-        fidelity_note="rungs searched with projection off, 4 substeps; verdict "
-        "from the default-policy replay",
+        search_diagnostics=True,
         assumed_limits=sub.assumed_limits(),
         unchecked_rom=sub.unbounded_rom_slots,
     )
     band = source_band_from_capacity(capacity_for(order, subject), sub)
     lines = binding_report(run.result, sub, notes, band)
     bullets = "".join(f"- {ln}\n" for ln in lines)
-    return f"{table}\nTorque bindings (class named on each line):\n{bullets}"
+    return (
+        f"{render_replay_report(summary)}\n\n## Search Diagnostics\n\n"
+        "The search used four substeps with projection off. "
+        "The default-policy replay determines acceptance.\n\n"
+        f"{table}\n### Search Torque Bindings\n\n{bullets}"
+    )
 
 
 def _impact_steps(
@@ -387,7 +395,7 @@ def _run(
     summary = {**summarise_ladder(run, checks, notes), "impact_sample": sample_receipt}
     out.mkdir(parents=True, exist_ok=True)
     write_summary(summary, out / "summary.json")
-    report = _report_text(run, envelope, order, subject, notes)
+    report = _report_text(run, envelope, order, subject, notes, summary)
     (out / "report.md").write_text(report, encoding="utf-8")
     logger.info("%s", summary["claim_top_rung"])
     return 0
