@@ -264,20 +264,53 @@ def fit_degree6_from_discrete_controls(
     )
 
 
+def _extremum_times(
+    poly: Degree6PolynomialCoefficients, duration_s: float
+) -> list[float]:
+    """Global times of the endpoints and stationary efforts and rates."""
+    times = [0.0, duration_s]
+    coefficients = np.asarray(poly.to_descending(), dtype=float)
+    for order in (1, 2):
+        roots = np.roots(np.polyder(coefficients, order))
+        for root in roots:
+            time_s = float(root.real) + poly.time_origin_s
+            if np.isreal(root) and 0.0 < time_s < duration_s:
+                times.append(time_s)
+    return times
+
+
 def check_effort_and_rate_bounds(
     profile: PolynomialTorqueProfile,
     max_effort: float = 1000.0,
     max_rate: float = 10000.0,
     num_samples: int = 100,
 ) -> tuple[bool, dict[str, dict[str, float]]]:
-    """Check whether profile satisfies physical torque and torque rate bounds."""
-    t_eval = np.linspace(0.0, profile.duration_s, num_samples)
+    """Check the grid and continuous extrema against inclusive physical limits."""
+    for label, limit in (("max_effort", max_effort), ("max_rate", max_rate)):
+        if (
+            np.asarray(limit).dtype.kind not in "iuf"
+            or not np.isfinite(limit)
+            or limit < 0
+        ):
+            raise ValueError(f"{label} must be finite and nonnegative")
+    if not np.isfinite(profile.duration_s) or profile.duration_s <= 0:
+        raise ValueError("duration_s must be positive and finite")
+    if (
+        isinstance(num_samples, bool)
+        or not isinstance(num_samples, (int, np.integer))
+        or num_samples < 1
+    ):
+        raise ValueError("num_samples must be a positive integer")
+    grid = np.linspace(0.0, profile.duration_s, num_samples)
     violations: dict[str, dict[str, float]] = {}
 
     for name in profile.actuator_names:
         poly = profile.profiles[name]
+        t_eval = np.union1d(grid, _extremum_times(poly, profile.duration_s))
         efforts = np.array([poly.evaluate(t) for t in t_eval])
         rates = np.array([poly.evaluate_rate(t) for t in t_eval])
+        if not np.isfinite(efforts).all() or not np.isfinite(rates).all():
+            raise ValueError(f"Nonfinite effort or rate for {name}")
 
         peak_effort = float(np.max(np.abs(efforts)))
         peak_rate = float(np.max(np.abs(rates)))

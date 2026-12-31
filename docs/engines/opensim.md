@@ -39,3 +39,22 @@ Launch the OpenSim-specific diagnostic GUI:
 ```bash
 python src/engines/physics_engines/opensim/python/opensim_gui.py
 ```
+
+## Continuous Effort and Rate Limits
+
+The OpenSim tour matching profile represents actuator effort as a polynomial
+of degree at most six in local time u = t − time_origin_s. For a rotational
+actuator, effort is in N m and its derivative is in N m/s. The bounds apply
+throughout the closed interval from t = 0 to the profile duration in seconds.
+
+`check_effort_and_rate_bounds` checks the uniform grid and both endpoints.
+It also solves for real roots of the first and second derivatives with
+NumPy, shifts the roots to global time and evaluates the profile at every
+interior candidate. An absolute peak equal to its limit passes. The roots
+are numerical estimates, so nearly repeated roots may lose precision.
+
+The previous 100-point grid missed the peak of 4t(1 − t) on [0, 1] and
+accepted a limit of 0.99995 N m. Reproduce the peak and rate checks with
+`python -m pytest tests/unit/engines/opensim/test_effort_extrema.py`.
+These synthetic checks cover polynomial bounds independently of native
+OpenSim controller execution.
