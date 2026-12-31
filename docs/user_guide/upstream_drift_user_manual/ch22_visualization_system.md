@@ -249,6 +249,28 @@ Advanced signal analysis visualisations:
 - Wavelet scalograms (continuous wavelet transform)
 - Lyapunov exponent estimation (orbital divergence)
 
+##### Reading the Lyapunov Plot
+
+The desktop and headless views use the same finite-record Rosenstein estimate.
+Use one uniformly sampled joint velocity trace in a consistent unit. The default
+plot embeds samples at offsets 0, 5 and 10. Each row follows its closest
+Euclidean neighbor more than 50 samples away in time. At lag $k$, keep both
+rows of the original pair in bounds and average $\ln(d)$ over their distances
+$d > 10^{-9}$ in the input units. A lag with no usable pairs is omitted.
+
+The horizontal axis is $k\,\Delta t$ in seconds, using the mean sample interval.
+The fit uses all supported lags among the first $\lfloor 0.5/\Delta t \rfloor$
+steps starting at zero. Its least-squares slope is in nats per second. Fewer
+than two usable lags give an empty plot and the scalar API returns zero.
+The number of pairs can change with lag. Noise, embedding choices and short
+recordings can distort the slope. A positive estimate alone cannot establish chaos.
+
+To reproduce the four-sample check, run
+`python -m pytest tests/unit/shared_python/test_lyapunov_divergence.py`.
+With samples 0, 1, 3, 7 at 100 Hz, dimension one and exclusion radius one,
+the two means are $\ln(18)/2$ and $\ln(6)$. The expected slope is
+$\ln(2)/0.02$ nats per second.
+
 #### CoordinationRenderer
 
 Inter-joint coordination analysis:

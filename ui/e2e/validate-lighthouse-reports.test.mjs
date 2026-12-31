@@ -100,3 +100,92 @@ test('ignores raw lhci collect output (lhr-*.json) that the manifest does not na
   await writeFile(path.join(directory, 'manifest.json'), JSON.stringify(names.map((jsonPath) => ({ url, jsonPath }))));
   assert.equal((await loadReports(directory, url)).reportCount, 3);
 });
+
+test('only the Lighthouse launch pins the audited origin despite an inherited PORT', async () => {
+  const { fixturePort } = await import('./fixture-startup.mjs');
+  const config = JSON.parse(await readFile(new URL('../lighthouserc.json', import.meta.url)));
+  const args = config.ci.collect.startServerCommand.split(' ').slice(2);
+  assert.equal(fixturePort(args, '0'), Number(new URL(url).port));
+  assert.equal(fixturePort(args, '9019'), 4173);
+  assert.equal(fixturePort([], '9019'), 9019);
+  assert.equal(fixturePort([], undefined), 4173);
+});
+
+test('readiness requires the expected dashboard through the loopback proxy', async (t) => {
+  const { createServer } = await import('node:http');
+  const { createBrowserProxy } = await import('./browser-egress-proxy.mjs');
+  const { verifyFixture } = await import('./fixture-startup.mjs');
+  const page = Buffer.from('<div id="root">Dashboard</div>');
+  let status = 200;
+  const server = createServer((_, response) => {
+    response.writeHead(status, { 'content-type': 'text/html; charset=utf-8' });
+    response.end(page);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const proxy = createBrowserProxy(origin);
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => proxy.close());
+  const port = proxy.address().port;
+  await verifyFixture(port, origin, page);
+  assert.equal(proxy.policyRequests().length, 1);
+  await assert.rejects(verifyFixture(port, origin, Buffer.from('different')), /unexpected/i);
+  status = 503;
+  await assert.rejects(verifyFixture(port, origin, page), /503/);
+  await assert.rejects(verifyFixture(port, 'http://127.0.0.1:1', page), /403/);
+  await new Promise((resolve) => server.close(resolve));
+  await assert.rejects(verifyFixture(port, origin, page), /502/);
+});
+
+test('Lighthouse reserves time to verify its own build after contention', async () => {
+  const { portWaitMs } = await import('./fixture-startup.mjs');
+  const config = JSON.parse(await readFile(new URL('../lighthouserc.json', import.meta.url)));
+  assert.ok(portWaitMs >= 60_000);
+  assert.ok(config.ci.collect.startServerReadyTimeout >= portWaitMs + 10_000);
+});
+
+async function contenders(t) {
+  const { createServer } = await import('node:http');
+  const { once } = await import('node:events');
+  const blocker = createServer();
+  const server = createServer();
+  const proxy = createServer();
+  t.after(() => {
+    for (const item of [blocker, server, proxy]) if (item.listening) item.close();
+  });
+  await once(blocker.listen(0, '127.0.0.1'), 'listening');
+  return { blocker, server, proxy, busy: blocker.address().port };
+}
+
+for (const resource of ['dashboard', 'proxy']) {
+  test('a busy ' + resource + ' is never borrowed from another collection', async (t) => {
+    const { bindFixture } = await import('./fixture-startup.mjs');
+    const { blocker, server, proxy, busy } = await contenders(t);
+    const first = resource === 'dashboard';
+    const target = first ? server : proxy;
+    let collided = false;
+    target.once('error', (error) => {
+      assert.equal(error.code, 'EADDRINUSE');
+      collided = true;
+      blocker.close();
+    });
+    await bindFixture(server, first ? busy : 0, proxy, first ? 0 : busy, 3000);
+    assert.ok(collided);
+    assert.equal(target.address().port, busy);
+    assert.ok(proxy.listening && server.listening);
+    assert.equal(target.listenerCount('error'), 0);
+  });
+}
+
+test('bound the wait and release the first listener when the proxy stays busy', async (t) => {
+  const { bindFixture } = await import('./fixture-startup.mjs');
+  const { blocker, server, proxy, busy } = await contenders(t);
+  await assert.rejects(bindFixture(server, 0, proxy, busy, 15), { code: 'EADDRINUSE' });
+  assert.equal(server.listening, false);
+  assert.equal(proxy.listening, false);
+  assert.ok(blocker.listening);
+  await assert.rejects(bindFixture(server, 0, proxy, -1, 3000), { code: 'ERR_SOCKET_BAD_PORT' });
+  assert.equal(server.listening, false);
+  await assert.rejects(bindFixture(server, busy, proxy, 0), { code: 'EADDRINUSE' });
+});

@@ -61,6 +61,8 @@ from src.shared.python.swing_comparison.report import (
     comparison_to_markdown,
 )
 
+from .coach_report import comparison_to_html
+
 __all__ = [
     "FRAME_CONVENTION",
     "LINE_NAMES",
@@ -95,6 +97,7 @@ __all__ = [
     "WristMetrics",
     "compare",
     "comparison_to_dict",
+    "comparison_to_html",
     "comparison_to_markdown",
     "compute_all_metrics",
     "compute_club_metrics",

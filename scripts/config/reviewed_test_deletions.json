@@ -195,6 +195,16 @@
       "path": "tests/unit/test_calc_backend_protocols.py",
       "issue": "#16497",
       "reason": "Protocol contract mirror for the UD calc_backend copy stripped by #16497 because Tools is canonical; the protocol tests ship with the canonical tree in Tools."
+    },
+    {
+      "path": "tests/unit/api/test_tailnet_access_boundary_17251.py",
+      "issue": "#17251",
+      "reason": "Tested only src/api/tailnet_boundary.py, an unused duplicate removed in the same change; the shipped access rules are tested in tests/unit/api/test_tailnet_access.py and test_tailnet_ingress.py."
+    },
+    {
+      "path": "tests/unit/api/test_tailnet_artifact_stream_auth_17251.py",
+      "issue": "#17251",
+      "reason": "Tested only src/api/tailnet_authorization.py, an unused duplicate removed in the same change; the shipped per-owner job, result and stream rules are tested in tests/unit/api/test_tailnet_jobs.py."
     }
   ]
 }

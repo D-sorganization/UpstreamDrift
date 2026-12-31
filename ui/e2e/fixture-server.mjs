@@ -1,11 +1,15 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import {
+  bindFixture, fixtureHost as host, fixtureOrigin, fixturePort, lighthouseFlag, portWaitMs, verifyFixture,
+} from './fixture-startup.mjs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBrowserProxy } from './browser-egress-proxy.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../dist');
-const host = '127.0.0.1';
-const port = Number(process.env.PORT ?? 4173);
+const args = process.argv.slice(2);
+const port = fixturePort(args, process.env.PORT);
 const proxyPort = 4174;
 const proxy = createBrowserProxy();
 const tile = (id, name, category, order, engine_type) => ({
@@ -69,4 +73,13 @@ const server = createServer((request, response) => {
   });
   createReadStream(resolvedFile).pipe(response);
 });
-server.listen(port, host, () => proxy.listen(proxyPort, host, () => process.stdout.write('fixture server ready\n')));
+const dashboard = args.includes(lighthouseFlag) ? await readFile(path.join(root, 'index.html')) : null;
+await bindFixture(server, port, proxy, proxyPort, dashboard ? portWaitMs : 0);
+try {
+  if (dashboard) await verifyFixture(proxyPort, fixtureOrigin, dashboard);
+  process.stdout.write('fixture server ready\n');
+} catch (error) {
+  proxy.close();
+  server.close();
+  throw error;
+}

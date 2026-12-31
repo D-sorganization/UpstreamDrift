@@ -155,3 +155,9 @@ describe('VideoForceOverlay', () => {
     expect(legend.textContent).toContain('100.0 N');
   });
 });
+
+it('does not place arrows using a different camera pixel grid', () => {
+  const { container, getByText } = render(<VideoForceOverlay glyphs={samplePayload} width={640} height={480}/>);
+  expect(container.querySelector('svg')).toBeNull();
+  expect(getByText(/resolution/i)).toBeTruthy();
+});

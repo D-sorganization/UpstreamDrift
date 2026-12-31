@@ -172,3 +172,20 @@ def test_settings_type_checked() -> None:
     r, p = _identity_poses()
     with pytest.raises(TypeError, match="settings"):
         club_frame_residual(r, p, r, p, np.eye(6), object())  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("angle", [-1e-12, 0, -math.pi + 3e-7, math.pi])
+def test_principal_log_preserves_signed_axis(angle: float) -> None:
+    r, p = _identity_poses()
+    model = np.tile(_rot_z(angle), (N, 1, 1))
+    result = club_frame_residual(r, p, model, p, np.eye(6))
+    np.testing.assert_allclose(result.twist_error[:, 5], angle, atol=1e-14, rtol=0)
+
+
+def test_large_variance_elsewhere_cannot_hide_asymmetry() -> None:
+    r, p = _identity_poses()
+    cov = np.stack([np.eye(6)] * N)
+    cov[0] *= 1e10
+    cov[1, 1, 2] = 0.2
+    with pytest.raises(ValueError, match="symmetric"):
+        club_frame_residual(r, p, r, p, cov)

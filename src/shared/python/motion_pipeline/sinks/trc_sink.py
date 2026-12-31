@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 
@@ -30,45 +30,13 @@ def _infer_fps(traj: MarkerTrajectory) -> float:
 class TRCSinkAdapter(MocapSinkAdapter):
     """Write a :class:`MarkerTrajectory` as an OpenSim TRC v4 file (units: meters)."""
 
+    unsupported_error = LossyConversionError
     format_name: ClassVar[str] = "trc"
     file_extensions: ClassVar[tuple[str, ...]] = (".trc",)
 
-    def write(
-        self,
-        payload: Any,
-        dst: Path,
-        *,
-        allow_lossy: bool = False,
+    def _serialize(
+        self, traj: MarkerTrajectory, dst: Path, dropped: list[str]
     ) -> SinkWriteResult:
-        """Write *payload* as a TRC v4 file, failing closed on lossy drops."""
-        dropped: list[str] = []
-        if isinstance(payload, MarkerTrajectory):
-            traj = payload
-        elif callable(getattr(payload, "to_marker_trajectory", None)):
-            if not allow_lossy:
-                raise LossyConversionError(
-                    "Projecting payload to TRC drops orientation/non-marker channels; "
-                    "pass allow_lossy=True to opt in"
-                )
-            projected = payload.to_marker_trajectory()
-            if not isinstance(projected, MarkerTrajectory):
-                raise TypeError(
-                    f"to_marker_trajectory() must return MarkerTrajectory, got {type(projected).__name__}"
-                )
-            traj = projected
-            dropped.append("projected_to_markers")
-        else:
-            raise LossyConversionError(
-                f"TRCSinkAdapter cannot losslessly serialize {type(payload).__name__}"
-            )
-
-        if traj.calibration is not None:
-            if not allow_lossy:
-                raise LossyConversionError(
-                    "TRC cannot store camera/sensor calibration; pass allow_lossy=True"
-                )
-            dropped.append("calibration")
-
         if not traj.frames:
             raise ValueError("MarkerTrajectory must contain at least one frame")
 
