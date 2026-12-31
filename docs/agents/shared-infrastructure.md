@@ -85,6 +85,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      uses `motion_pipeline.converter.convert` for single files and `convert_batch` for folders.
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
    - [Synthetic Club Builds](../research/club_build.md)
+   - [Shaft Replay Sweeps and Pareto Ranking](../research/shaft_replay.md)
    - [Tagged C3D Pose Decoding](../../src/shared/python/motion_pipeline/transforms/__init__.py)
      uses `decode_triads(C3DAdapter().load_tagged(path))` with ezc3d. UD v1 stores
      local X and Y columns as 100 mm offsets in Z-up coordinates. The normalized
