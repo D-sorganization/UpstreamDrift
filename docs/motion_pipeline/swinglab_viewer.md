@@ -407,3 +407,29 @@ nonunique maximum within 1e-7 radians suppresses the sequence.
 Run `node --test tests/unit/motion_capture/swinglab_metrics.test.mjs` for
 analytic rotations, known offsets, tied peaks and missing evidence.
 These synthetic checks do not validate a physical mounting.
+
+## Export the Fitted Avatar
+
+From the same checkout and Python environment as the kinematic manifest, run
+
+```bash
+python3 -m src.engines.physics_engines.mujoco.python.swinglab_skin avatar.glb
+```
+
+The exporter compiles the public reference driver with its default appearance.
+It creates a new file and stores the SHA-256 of the exact WP1 manifest bytes in
+`extras.manifest_hash`. Positions use metres. Body nodes carry world transforms
+under a single Z-up to Y-up rotation for standard glTF viewers. SwingLab uses
+the native transforms directly. Rigid visual meshes, including all five shaft
+sections, follow their parent bodies. Only normals use mesh quantization.
+
+For each skin vertex, keep the four largest MuJoCo weights and normalize their
+sum. Each joint maps the bind point by its world matrix times its inverse bind.
+Where weights were dropped, solve the reduced affine blend at q0 for the bind
+point that preserves the full blend's position there. Other poses can differ.
+
+Run `python3 -m pytest tests/unit/motion_capture/test_swinglab_skin.py` to
+compare every vertex against MuJoCo's scene update. Maximum allowed errors
+are 0.001 mm at q0 and 1 mm in the asymmetric pose, with RMS below 0.1 mm
+and rigid shaft coordinates within 0.001 mm. These synthetic checks assess
+surface geometry only. They do not validate dynamics or recorded motion.
