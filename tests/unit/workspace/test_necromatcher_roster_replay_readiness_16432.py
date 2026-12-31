@@ -515,7 +515,9 @@ def test_audit_p2_1_roster_validates_each_slot_exactly_once(
 def test_audit_p0_1_masked_array_cannot_seal_missing_grip_entries() -> None:
     slot = _make_slot(0)
     base = _make_replay_clip(nq=slot.expected_nq)
-    masked_grip = np.ma.masked_array(np.full(30, 0.004), mask=[True] + [False] * 29)
+    masked_grip: np.ma.MaskedArray = np.ma.masked_array(
+        np.full(30, 0.004), mask=[True] + [False] * 29
+    )
     clip = dataclasses.replace(base, lead_grip_error_m=masked_grip)
     with pytest.raises(RosterReplayReadinessError):
         evaluate_golfer_replay_compatibility(slot, clip)
@@ -1008,6 +1010,43 @@ def test_b4_rejects_lead_grip_over_limit() -> None:
         evaluate_golfer_replay_compatibility(
             _make_slot(0), _make_clip({"lead_grip_error_m": lead})
         )
+
+
+def test_negative_trail_grip_sample_is_refused() -> None:
+    clip = _make_replay_clip()
+    clip.trail_grip_error_m[19] = -0.001
+    with pytest.raises(ReplayCompatibilityError, match="trail_grip$"):
+        evaluate_golfer_replay_compatibility(_make_slot(0), clip)
+
+
+@pytest.mark.parametrize("indices", [(False, 8, 14, 19, 29), (0, 8, 14, 19.0, 29)])
+def test_phase_indices_require_plain_integers(indices: tuple[object, ...]) -> None:
+    # Both sequences are ordered. The fourth index is never used for slicing.
+    clip = _make_clip({"phase_indices": indices})
+    with pytest.raises(ReplayCompatibilityError, match="phase_indices$"):
+        evaluate_golfer_replay_compatibility(_make_slot(0), clip)
+
+
+@pytest.mark.parametrize("frame", [0, 14, 29], ids=["d0", "d1", "d2"])
+def test_phase_norm_overflow_is_refused(frame: int) -> None:
+    clip = _make_replay_clip()
+    # Only the squared distance overflows. The sample and limit span are finite.
+    clip.jnt_max_rad[0] = 2e200
+    clip.qpos[frame, 7] = 1e200
+    with pytest.raises(ReplayCompatibilityError, match="phase collapse$"):
+        evaluate_golfer_replay_compatibility(_make_slot(0), clip)
+
+
+@pytest.mark.parametrize("motion", ["translation", "rotation"])
+def test_root_motion_cannot_mask_a_collapsed_joint_phase(motion: str) -> None:
+    clip = _make_replay_clip()
+    clip.qpos[8, 7:] = clip.qpos[0, 7:]
+    if motion == "translation":
+        clip.qpos[8, 0] = 0.5
+    else:
+        clip.qpos[8, 3:7] = [0.0, 0.0, 0.0, 1.0]
+    with pytest.raises(ReplayCompatibilityError, match="phase collapse$"):
+        evaluate_golfer_replay_compatibility(_make_slot(0), clip)
 
 
 @pytest.mark.parametrize(
