@@ -1,8 +1,9 @@
 """Turn a report data folder (#18229) into a report document (#18234).
 
 The folder's manifest says which channels each showcase item needs and which are
-missing. This module arranges them in charts and works out nothing new. The folder
-holds no flags, so the document has none and says so.
+missing. This module arranges them in charts and works out nothing new. A folder that
+fails ``validate_report_data`` is refused, so a wrong unit never reaches a page. The
+folder holds no flags, so the document has none and says so.
 """
 
 from __future__ import annotations
@@ -14,13 +15,14 @@ import math
 from pathlib import Path
 import re
 
+from ..report_data import validate_report_data
 from ..runner import content_hash
 from .content import SCHEMA, Document, validate_document
 from .explanations import load_explanations
 
 _BAND = ("tour_low_deg", "tour_high_deg")
 #: File names the contract allows: no folder part, so nothing outside is read.
-_FILE = re.compile(r"[a-z_]+\.(csv|json)")
+_FILE = re.compile(r"[a-z_]+\.(csv|json|parquet)")
 _Columns = dict[str, list[float | None]]
 
 
@@ -28,26 +30,44 @@ def _words(name: str) -> str:
     return name.replace("_", " ").capitalize() if len(name) > 1 else name
 
 
-def _text(folder: Path, file: Document) -> str:
-    """The text of a file the manifest lists, once its name and hash are checked."""
+def _data_file(folder: Path, file: Document) -> Path:
+    """The path of a file the manifest lists, once its name is checked."""
     name = file["path"]
     if type(name) is not str or not _FILE.fullmatch(name):
         raise ValueError(f"{name!r} is not a file name of a data folder")
     path = (folder / name).resolve()
     if not path.is_relative_to(folder.resolve()):
         raise ValueError(f"{name} leads out of the data folder")
+    return path
+
+
+def _text(folder: Path, file: Document) -> str:
+    """The text of a file the manifest lists, once its name and hash are checked."""
+    path = _data_file(folder, file)
     if content_hash(path) != file["sha256"]:
-        raise ValueError(f"{name} was changed after it was written")
+        raise ValueError(f"{path.name} was changed after it was written")
     return path.read_text("utf-8")
+
+
+def _manifest(folder: Path) -> Document:
+    """The manifest of ``folder``, once the whole folder passes validation.
+
+    File names are checked first, so validation reads nothing outside the folder.
+    """
+    manifest = json.loads((folder / "manifest.json").read_text("utf-8"))
+    known = manifest["schema"] == "upstreamdrift.report_data"
+    if not known or not manifest["schema_version"].startswith("1."):
+        raise ValueError(f"{folder.name}: not report data of version 1")
+    for table in manifest["tables"]:
+        for file in table["files"].values():
+            _data_file(folder, file)
+    return validate_report_data(folder)
 
 
 def _read(folder: Path) -> tuple[Document, _Columns]:
     """The manifest, and every number column of its tables."""
     try:
-        manifest = json.loads((folder / "manifest.json").read_text("utf-8"))
-        known = manifest["schema"] == "upstreamdrift.report_data"
-        if not known or not manifest["schema_version"].startswith("1."):
-            raise ValueError(f"{folder.name}: not report data of version 1")
+        manifest = _manifest(folder)
         columns: _Columns = {}
         for table in manifest["tables"]:
             if table["id"] not in {c["table"] for c in manifest["channels"]}:
@@ -60,7 +80,7 @@ def _read(folder: Path) -> tuple[Document, _Columns]:
                 if columns.setdefault(name, made) != made:
                     raise ValueError(f"{name} differs between tables")
         return manifest, columns
-    except (KeyError, OSError, TypeError) as error:
+    except (AttributeError, ImportError, KeyError, OSError, TypeError) as error:
         raise ValueError(f"{folder.name}: unreadable report data: {error}") from error
 
 
@@ -166,7 +186,7 @@ def document_from_report_data(
     do not follow the charts.
 
     Raises:
-        ValueError: If the folder is no intact report data of version 1.
+        ValueError: If the folder is no valid report data of version 1.
     """
     manifest, columns = _read(folder)
     events, metrics = _records(folder, manifest, "events", "metrics")

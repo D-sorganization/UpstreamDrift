@@ -25,9 +25,10 @@ For a PDF, print the page from a browser. Videos are left out of the print.
 ## Input
 
 `content.py` defines the report document and refuses anything that does not fit.
-`report_data_source.py` makes one from a report data folder. That folder holds no
-flags, so such a report says that no flags were checked. To show flags, give a
-document that has them.
+`report_data_source.py` makes one from a report data folder. The folder must pass
+`validate_report_data` (#18229), or no page is written; this needs `jsonschema`
+and, for Parquet tables, `pyarrow`. The folder holds no flags, so such a report
+says that no flags were checked. To show flags, give a document that has them.
 
 An outlier must state its range and how many reference swings the range comes from.
 Fewer than 30 marks it provisional. That number is a display choice, not a

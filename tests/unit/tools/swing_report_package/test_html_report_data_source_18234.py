@@ -1,90 +1,76 @@
 """Report data folder to report document (#18234). Invented values only."""
 
-import hashlib
+from collections.abc import Callable
 import json
 from pathlib import Path
-from typing import Any
 
+import numpy as np
 import pytest
 
+from src.tools.swing_report_package.html_report.__main__ import main
 from src.tools.swing_report_package.html_report.report_data_source import (
     document_from_report_data,
 )
+from src.tools.swing_report_package.report_data import (
+    Channel,
+    ReportData,
+    Scalar,
+    write_report_data,
+)
+from src.tools.swing_report_package.report_data_fixture import synthetic_report_data
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
 
-def _channel(name: str, table: str, title: str, columns: str, **more: Any) -> dict:
-    return {
-        "id": name,
-        "table": table,
-        "title": title,
-        "units": "N",
-        "columns": columns.split(),
-        "source_class": "estimated",
-        "uncertainty": None,
-        "note": "Rigid club",
-    } | more
+def _channel(values: list, source_class: str = "estimated", *labels: str) -> Channel:
+    return Channel(np.array(values), source_class, labels, None, "Rigid club")
 
 
-TABLES = {
-    "club": "time_s,f,f_z,p__x,p__y\n0.0,1,2,3,4\n0.5,,2,3,4\n1.0,5,2,3,4\n",
-    "reference": "time_s,swing_deg__hip,tour_low_deg__hip,tour_high_deg__hip\n"
-    "0.0,1,0,2\n0.5,1,0,2\n1.0,1,0,2\n",
-}
-CHANNELS = [
-    _channel("f", "club", "Path Force: Total", "f"),
-    _channel("f_z", "club", "Path Force: ZTCF Drift", "f_z"),
-    _channel("p", "club", "Momentum", "p__x p__y", source_class="fitted"),
-    _channel("swing_deg", "reference", "Angle: This Swing", "swing_deg__hip"),
-    _channel("tour_low_deg", "reference", "Angle: Low", "tour_low_deg__hip"),
-    _channel("tour_high_deg", "reference", "Angle: High", "tour_high_deg__hip"),
-]
-COVERAGE = [
-    {"video": "ztcf-zvcf", "channels": ["f", "f_z"], "missing": []},
-    {"video": "grip-impulse", "channels": ["p", "q"], "missing": ["q"]},
-    {"video": "tour-average", "channels": ["swing_deg"], "missing": []},
-    {"video": "sway", "channels": ["sway_m"], "missing": ["sway_m"]},
-]
-EVENTS = [{"id": "impact", "title": "Impact", "value": 0.5}]
-
-
-def _entry(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    return {"path": path.name, "sha256": f"sha256:{digest}"}
+def _data() -> ReportData:
+    """Three made-up samples of a few dictionary channels, one of them with a gap."""
+    return ReportData(
+        time_s=np.array([0.0, 0.5, 1.0]),
+        channels={
+            "path_force_N": _channel([1.0, np.nan, 5.0]),
+            "path_force_ztcf_N": _channel([2.0, 2.0, 2.0]),
+            "cop_xy_m": _channel([[3.0, 4.0]] * 3, "fitted"),
+            "swing_deg": _channel([[1.0]] * 3, "estimated", "pelvis"),
+            "tour_low_deg": _channel([[0.0]] * 3, "estimated", "pelvis"),
+            "tour_high_deg": _channel([[2.0]] * 3, "estimated", "pelvis"),
+        },
+        target_direction=(1.0, 0.0, 0.0),
+        handedness="right",
+        synthetic=True,
+        events=[Scalar("impact", "Impact", 0.5, "s", "estimated")],
+    )
 
 
 @pytest.fixture()
 def folder(tmp_path: Path) -> Path:
-    tables = []
-    for name, text in TABLES.items():
-        (tmp_path / f"{name}.csv").write_text(text, "utf-8")
-        tables.append({"id": name, "files": {"csv": _entry(tmp_path / f"{name}.csv")}})
-    (tmp_path / "events.json").write_text(json.dumps(EVENTS), "utf-8")
-    tables.append({"id": "events", "files": {"json": _entry(tmp_path / "events.json")}})
-    manifest = {
-        "schema": "upstreamdrift.report_data",
-        "schema_version": "1.0.0",
-        "synthetic": True,
-        "tables": tables,
-        "channels": CHANNELS,
-        "coverage": COVERAGE,
-    }
-    (tmp_path / "manifest.json").write_text(json.dumps(manifest), "utf-8")
-    return tmp_path
+    """A folder as the report data writer (#18229) leaves it."""
+    out = tmp_path / "report_data"
+    return write_report_data(_data(), out, parquet=False).parent
+
+
+def _edit(folder: Path, change: Callable[[dict], None]) -> None:
+    path = folder / "manifest.json"
+    manifest = json.loads(path.read_text("utf-8"))
+    change(manifest)
+    path.write_text(json.dumps(manifest), "utf-8")
 
 
 def test_cases_share_a_chart_and_gaps_stay_gaps(folder: Path) -> None:
     (chart,) = document_from_report_data(folder)["items"]["ztcf-zvcf"]["charts"]
-    assert chart["title"] == "Path Force"
+    assert chart["title"] == "Force Along Hand Path"
     assert [line["name"] for line in chart["series"]] == ["Total", "ZTCF Drift"]
     assert chart["series"][0]["values"] == [1.0, None, 5.0]
 
 
 def test_axes_share_a_chart_and_missing_channels_are_named(folder: Path) -> None:
-    item = document_from_report_data(folder)["items"]["grip-impulse"]
+    item = document_from_report_data(folder)["items"]["grf-impulse"]
     assert [line["name"] for line in item["charts"][0]["series"]] == ["x", "y"]
-    assert item["note"] == "Not in the data folder: q."
+    missing = "external_F, grf_impulse_Ns, com_xy_m"
+    assert item["note"] == f"Not in the data folder: {missing}."
 
 
 def test_reference_band_and_unavailable_item(folder: Path) -> None:
@@ -113,7 +99,7 @@ def test_a_video_is_matched_by_name(folder: Path, tmp_path: Path) -> None:
 
 def test_changed_or_unknown_data_is_refused(folder: Path) -> None:
     with (folder / "club.csv").open("a", encoding="utf-8") as file:
-        file.write("1.5,1,1,1,1\n")
+        file.write("1.5,1,1\n")
     with pytest.raises(ValueError, match="was changed"):
         document_from_report_data(folder)
     (folder / "manifest.json").write_text('{"schema": "other"}', "utf-8")
@@ -138,3 +124,25 @@ def test_a_changed_event_list_is_refused(folder: Path) -> None:
     (folder / "events.json").write_text("[]", "utf-8")
     with pytest.raises(ValueError, match="events.json was changed"):
         document_from_report_data(folder)
+
+
+def _wrong_unit(manifest: dict) -> None:
+    manifest["channels"][0]["units"] = "kg"
+
+
+@pytest.mark.parametrize("extra", [[], ["--single-file"]])
+def test_the_command_writes_no_page_from_a_folder_with_a_wrong_unit(
+    folder: Path, tmp_path: Path, extra: list[str], capsys: pytest.CaptureFixture
+) -> None:
+    _edit(folder, _wrong_unit)
+    out = tmp_path / "page"
+    with pytest.raises(SystemExit) as stopped:
+        main([str(folder), "--out", str(out), *extra])
+    assert stopped.value.code == 2 and not out.exists()
+    assert "path_force_N differs from the dictionary" in capsys.readouterr().err
+
+
+def test_the_command_reads_a_complete_written_folder(tmp_path: Path) -> None:
+    data = write_report_data(synthetic_report_data(), tmp_path / "data").parent
+    assert main([str(data), "--out", str(tmp_path / "page")]) == 0
+    assert (tmp_path / "page" / "report.html").is_file()
