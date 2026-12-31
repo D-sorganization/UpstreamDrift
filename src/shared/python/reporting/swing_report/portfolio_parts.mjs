@@ -113,7 +113,7 @@ export function vector(tag, attrs) {
 }
 
 /** One elapsed-time cursor per swing, including when the convention changes. */
-export function timeline({ curves, manifest }) {
+export function timeline({ curves, manifest, playback }, renderPose) {
   const times = curves?.elapsed_ms;
   if (!Array.isArray(times) || times.length < 2 || times[0] < 0 || !times.every((t, i) => isNumber(t) && (!i || t > times[i - 1]))) {
     return null;
@@ -127,6 +127,7 @@ export function timeline({ curves, manifest }) {
   const readouts = [];
   let current = inside(impact) ? impact : start;
   const display = el('output');
+  const projection = el('div', { class: 'sp-projection' });
   const slider = el('input', {
     type: 'range', min: start, max: end, step: 'any', 'aria-label': 'Swing Time',
     oninput: (event) => seek(event.currentTarget.valueAsNumber),
@@ -142,6 +143,7 @@ export function timeline({ curves, manifest }) {
   function seek(t) {
     if (!inside(t)) return;
     current = t;
+    projection.replaceChildren(...flat([renderPose(playback, t)]));
     slider.value = String(t);
     display.textContent = quantity(t - impact, 'ms') + ' from impact';
     slider.setAttribute('aria-valuetext', display.textContent);
@@ -154,6 +156,7 @@ export function timeline({ curves, manifest }) {
   const controls = el('div', { class: 'sp-time' },
     el('div', { class: 'sp-choice' }, jumps), display, slider,
     note('Select a point or move the slider. Uncheck a line to see behind it. The dashed line marks impact. Values interpolate between samples and stop at gaps.'),
+    projection,
   );
 
   function plot(title, units, channels) {

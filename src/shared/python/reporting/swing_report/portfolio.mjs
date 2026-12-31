@@ -616,6 +616,11 @@ function hubView(page, link) {
   ];
 }
 
+function swingTimeline(report) {
+  const project = sharedProjection([report.playback]);
+  return timeline(report, (playback, t) => pose(playback, t, project));
+}
+
 const swingView = (page, { id, report }) => [
   el(
     'p',
@@ -624,7 +629,7 @@ const swingView = (page, { id, report }) => [
     badge('source', null, `${words(report.manifest.handedness)}-Handed`),
   ),
   card('Key Numbers', kpiStrip(report)),
-  tabs({ page, id, report, time: timeline(report) }),
+  tabs({ page, id, report, time: swingTimeline(report) }),
 ];
 
 /**

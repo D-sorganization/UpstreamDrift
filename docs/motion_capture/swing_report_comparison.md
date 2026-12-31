@@ -133,6 +133,8 @@ digits. An existing file is never replaced.
 Choose Address, Top, P6 or Impact, use the slider, or select a point on a chart.
 Every chart follows the same elapsed time. The dashed line marks Impact at zero
 milliseconds. The cursor keeps its time when you switch tabs or conventions.
+The front projection uses the nearest available recorded frame on the elapsed
+clock. Its timestamp is shown separately from the interpolated chart values.
 Convention Lab shows all four projections together. Clear a checkbox to see an
 overlapping line. The scale and numeric readings stay fixed when you hide a line.
 

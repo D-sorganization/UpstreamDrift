@@ -304,6 +304,8 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.sp .sp-projection { width: 100%; text-align: center; }
+.sp .sp-cursor { color: var(--sp-warning); stroke-width: 2px; }
 .sp .sp-guide { color: var(--sp-grid); }
 .sp .sp-impact { stroke-dasharray: 3 5; color: var(--sp-ink-2); }
 .sp .sp-line-0 { --trace: var(--sp-accent); }
