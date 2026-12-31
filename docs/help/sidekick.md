@@ -27,10 +27,15 @@ It is the desktop counterpart to the browser AI Assistant page.
   settings dialog.
 - Optionally a codebase index, built by `IndexingController` for RAG
   retrieval.
-- Optionally a `sidekick_action_service`: if the launcher host exposes an
-  attribute of that name, the embed adapter passes it to a panel that has a
-  `set_action_service` hook. The current `AIAssistantPanel` has none, so
-  the adapter logs a warning and the chat opens without host actions.
+- Optionally a `sidekick_action_service`: the embed adapter reads that
+  attribute from the host it is given and, when the host does not carry it,
+  falls back to the top-level launcher window, whose
+  `sidekick_action_service` property builds the gated service on demand. The
+  adapter then calls `AIAssistantPanel.set_action_service`, which declares the
+  service's registered actions to the provider as `sidekick-action-*` tools,
+  adds the derived action catalogue to the system prompt, and offers
+  `invoke_sidekick_action`, which runs an action through the service on the GUI
+  thread. The panel returns each action result to the provider.
 
 ## Outputs
 
@@ -65,7 +70,7 @@ conversation state cheaply and holds no scarce GPU resource.
 
 ## Background
 
-Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/core-theses-registry.html): *Core Theses Registry*.
+Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/core-theses-registry.html): _Core Theses Registry_.
 
 ## Limitations
 
@@ -82,11 +87,16 @@ Theory and notation for this surface are on [AffineDrift](https://affinedrift.co
 - It needs a configured provider and, for hosted models, network access
   and valid credentials. Without them the panel opens but cannot reply.
 - Maturity is **beta**.
-- The assistant cannot drive host actions yet: no chat surface calls the
-  launcher's `sidekick_action_service` (#17305).
+- The chat panel limits each turn to five provider passes, including
+  follow-up requests after tool calls (#17305). A provider cannot supply
+  user confirmation for a simulation action.
+- The advertised catalogue currently holds only `host.*` actions in the shipped
+  launcher: `UpstreamDriftLauncher` never constructs an `EmbeddedHostWidget`,
+  so `_ensure_sidekick_action_service()` passes `embedded_host=None` and the
+  `subtab.*` namespace is not registered.
 - That service is default-deny. It allows tab navigation, opening tiles
   and read-only queries; simulation configure and run also need
-  `_confirmed=True`, and report "not implemented" when the launcher has no
+  The chat has no way to ask you to confirm yet and drops that flag when the model sends it. Simulation actions are wired with `_confirmed=True`, and report "not implemented" when the launcher has no
   backing for them. Every call is appended to `sidekick_action_audit.jsonl`
   in the per-user launcher config directory.
 

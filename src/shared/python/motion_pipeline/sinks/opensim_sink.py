@@ -1,0 +1,166 @@
+"""OpenSim STO / MOT joint-trajectory sink adapter (#17412)."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+from typing import Any, ClassVar
+
+from src.shared.python.motion_pipeline.contracts import (
+    JointTrajectory,
+    MotionTrajectory,
+    SkeletonRig,
+)
+
+from .base import MocapSinkAdapter, SinkWriteResult
+
+_MOTION_CARRIED_FIELDS = frozenset({"skeleton", "trajectory"})
+_JOINT_CARRIED_FIELDS = frozenset({"skeleton", "frames"})
+
+
+def _lost_model_fields(
+    model: MotionTrajectory | JointTrajectory,
+    carried: frozenset[str],
+    *,
+    prefix: str = "",
+) -> list[str]:
+    """Return the declared fields of *model* that an STO/MOT reload cannot restore.
+
+    Derived from the model's own field declarations so a field added later
+    cannot be silently exempted. An absent field, or an empty container, holds
+    no information and is therefore not reported as dropped.
+    """
+    lost: list[str] = []
+    for name in type(model).model_fields:
+        if name in carried:
+            continue
+        value = getattr(model, name)
+        if value is None or (isinstance(value, (dict, list)) and not value):
+            continue
+        lost.append(f"{prefix}{name}")
+    return lost
+
+
+def _survives_reload(skeleton: SkeletonRig) -> bool:
+    """Return whether the STO/MOT reader rebuilds the same joints.
+
+    The table holds only column names, so the reader makes one X-axis joint per
+    column, chained in order, names the *first column* as root and derives each
+    joint's children from that same order, with no offsets, limits or labels.
+    """
+    if (skeleton.up_axis, skeleton.scale) != ("+Y", 1.0):
+        return False
+    names = list(skeleton.joints)
+    if skeleton.root_joint != names[0]:
+        return False
+    for idx, (name, joint) in enumerate(skeleton.joints.items()):
+        parent = names[idx - 1] if idx else None
+        children = [names[idx + 1]] if idx + 1 < len(names) else []
+        kept = (joint.name, joint.parent, joint.axes, joint.children) == (
+            name,
+            parent,
+            ["X"],
+            children,
+        )
+        extras = joint.limits or joint.semantic_label or any(joint.tpose_offset)
+        if not kept or extras:
+            return False
+    return True
+
+
+def _joint_losses(payload: Any, traj: JointTrajectory, dropped: list[str]) -> None:
+    """Record fields the joint format cannot restore."""
+    wrapped = traj is not payload and not dropped
+    if wrapped:
+        dropped.extend(_lost_model_fields(payload, _MOTION_CARRIED_FIELDS))
+        dropped.extend(
+            _lost_model_fields(traj, _JOINT_CARRIED_FIELDS, prefix="trajectory_")
+        )
+    else:
+        dropped.extend(_lost_model_fields(traj, _JOINT_CARRIED_FIELDS))
+
+    rig = payload.skeleton if wrapped else traj.skeleton
+    if rig != traj.skeleton or not _survives_reload(rig):
+        dropped.append("skeleton")
+    if any(frame.frame_index not in (None, i) for i, frame in enumerate(traj.frames)):
+        dropped.append("frame_index")
+    if any(frame.qdot is not None for frame in traj.frames):
+        dropped.append("qdot")
+    if any(frame.qddot is not None for frame in traj.frames):
+        dropped.append("qddot")
+
+
+def _column_names(traj: JointTrajectory) -> list[str]:
+    """Validate and return ordered whitespace-free joint column names."""
+    if not traj.frames:
+        raise ValueError("Cannot write an empty JointTrajectory to STO/MOT")
+    joints = traj.skeleton.joints
+    if not joints:
+        raise ValueError("SkeletonRig has no joints for STO/MOT column headers")
+    names: list[str] = []
+    for joint in joints.values():
+        if len(joint.axes) <= 1:
+            names.append(joint.name)
+        else:
+            names.extend(f"{joint.name}_{axis}" for axis in joint.axes)
+    for name in names:
+        if not name or any(ch.isspace() for ch in name):
+            raise ValueError(
+                f"Joint name {name!r} must be non-empty and contain no whitespace"
+            )
+    columns = ["time", *names]
+    repeated = sorted({name for name in columns if columns.count(name) > 1})
+    if repeated:
+        raise ValueError(f"STO/MOT column names must be unique, repeated: {repeated}")
+    width = len(names)
+    for idx, frame in enumerate(traj.frames):
+        if len(frame.q) != width:
+            raise ValueError(
+                f"Frame {idx} has {len(frame.q)} joint columns, expected {width}"
+            )
+        if not math.isfinite(frame.timestamp):
+            raise ValueError(f"Frame {idx} has non-finite timestamp {frame.timestamp}")
+        for col_idx, val in enumerate(frame.q):
+            if not math.isfinite(val):
+                raise ValueError(
+                    f"Frame {idx} column {names[col_idx]!r} has non-finite value {val}"
+                )
+    return names
+
+
+def _format_sto_mot(title: str, names: list[str], traj: JointTrajectory) -> str:
+    """Format an OpenSim v1 STO/MOT table in exact binary64 ``repr`` radians."""
+    lines = [
+        title,
+        "version=1",
+        f"nRows={len(traj.frames)}",
+        f"nColumns={len(names) + 1}",
+        "inDegrees=no",
+        "endheader",
+        "\t".join(["time", *names]),
+    ]
+    for frame in traj.frames:
+        row = [repr(float(frame.timestamp))]
+        row.extend(repr(float(val)) for val in frame.q)
+        lines.append("\t".join(row))
+    return "\n".join(lines) + "\n"
+
+
+class OpenSimSTOMOTSinkAdapter(MocapSinkAdapter):
+    """Write a ``JointTrajectory`` or ``MotionTrajectory`` to OpenSim ``.sto``/``.mot``."""
+
+    joint_losses = staticmethod(_joint_losses)
+    format_name: ClassVar[str] = "opensim_sto_mot"
+    file_extensions: ClassVar[tuple[str, ...]] = (".sto", ".mot")
+
+    def _serialize(
+        self, traj: JointTrajectory, dst: Path, dropped: list[str]
+    ) -> SinkWriteResult:
+        names = _column_names(traj)
+        content = _format_sto_mot(dst.stem, names, traj)
+        return self._write_text_result(
+            dst,
+            content,
+            frame_count=len(traj.frames),
+            dropped_fields=tuple(dropped),
+        )

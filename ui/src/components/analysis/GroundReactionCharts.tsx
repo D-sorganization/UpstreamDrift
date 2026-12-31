@@ -32,6 +32,9 @@ import {
   uncertaintyCaption,
 } from './groundReactionUncertainty';
 
+import { PressureInspector } from './PressureInspector';
+import type { PressureRow } from './pressureReplay';
+
 const W = 360;
 const H = 120;
 const PAD = { l: 40, r: 8, t: 8, b: 16 };
@@ -224,16 +227,16 @@ function sanitizedXY(
   return { x: xs, y: ys };
 }
 
-function copRow(data: GroundReactionResponse, trace: string, entry: Entry, dashed: boolean): Row {
+function copRow(data: GroundReactionResponse, trace: string, entry: Entry, dashed: boolean): PressureRow {
   const source = data.traces?.[trace];
   const { x, y } = sanitizedXY(
     (source?.x ?? []) as Array<number | null>,
     (source?.y ?? []) as Array<number | null>,
   );
-  return { label: entry.label, color: entry.color, x, y, dashed };
+  return { ...entry, x, y, dashed };
 }
 
-function copRows(data: GroundReactionResponse): Row[] {
+function copRows(data: GroundReactionResponse): PressureRow[] {
   const modelled = footKeys(data, true).map((e) => copRow(data, `${e.key}_cop_m`, e, false));
   const measured = footKeys(data, false)
     .filter((e) => data.traces?.[`measured_${e.key}_cop_m`])
@@ -488,12 +491,18 @@ export function GroundReactionCharts({
   /** When set, the measured plate trial is overlaid via the plate-overlay route. */
   overlay?: PlateOverlayRequest | null;
 }) {
-  const [data, setData] = useState<GroundReactionResponse | null>(null);
+  const [result, setResult] = useState<{
+    runId: string | null;
+    request: PlateOverlayRequest | null;
+    data: GroundReactionResponse;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [formOverlay, setFormOverlay] = useState<PlateOverlayRequest | null>(null);
   const [plateError, setPlateError] = useState<string | null>(null);
   const activeOverlay = overlay ?? formOverlay;
   const fromForm = overlay === null && formOverlay !== null;
+  // A run or plate change retires the old replay before the next request resolves.
+  const data = result?.runId === runId && result.request === activeOverlay ? result.data : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -505,8 +514,9 @@ export function GroundReactionCharts({
       : fetchGroundReaction({ runId }, controller.signal);
     request
       .then((d) => {
+        if (controller.signal.aborted) return;
         setError(null);
-        setData(d);
+        setResult({ runId, request: activeOverlay, data: d });
       })
       .catch((e: unknown) => {
         if (controller.signal.aborted) return;
@@ -517,7 +527,7 @@ export function GroundReactionCharts({
           setFormOverlay(null);
           return;
         }
-        setData(null);
+        setResult(null);
         setError(message);
       });
     return () => controller.abort();
@@ -609,6 +619,7 @@ export function GroundReactionCharts({
           <UncertaintyCaption data={data} banded={panels.banded}
             ringed={ringKind(panels.rings)}
           />
+          <PressureInspector data={data} rows={panels.cop} />
           {panels.time.slice(0, 3).map((p) => (
             <TimePanel key={p.id} {...p} t={panels.t} events={panels.events} />
           ))}

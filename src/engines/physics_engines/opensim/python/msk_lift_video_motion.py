@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from functools import cached_property
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -13,6 +15,11 @@ from src.engines.physics_engines.opensim.python.musculoskeletal_swing import (
 )
 from src.shared.python.lifting.bundle_targets import LiftTargets, lift_targets
 from src.shared.python.lifting.bundles import SAME_INPUT_LIFT_BUNDLES
+
+
+if TYPE_CHECKING:
+    from src.engines.physics_engines.opensim.python.msk_lift_ik_id import IKResult
+    from src.engines.physics_engines.opensim.python.msk_lift_model import LiftModelBuild
 
 
 def _retarget_lift_motion(lift: str, sol: Any) -> Any:
@@ -177,16 +184,26 @@ def _truncate_targets(targets: LiftTargets, max_frames: int | None) -> LiftTarge
     )
 
 
+@dataclass(frozen=True)
+class LiftActivationWindow:
+    """Keep the short-window solve separate from the model used for rendering."""
+
+    targets: LiftTargets
+    window_s: tuple[float, float]
+    build: LiftModelBuild
+    base_model: Path
+
+    @cached_property
+    def solution(self) -> tuple[np.ndarray, list[str]]:
+        """Solve once, only if the consumer needs muscle activations."""
+        return _solve_window_activations(self.targets, self.build, self.base_model)
+
+
 def _solve_window_activations(
-    lift: str,
-    path: Path,
-    stride: int,
-) -> tuple[LiftTargets, Any, Any, np.ndarray, list[str], dict[str, float]]:
+    window_targets: LiftTargets, build: LiftModelBuild, base_model: Path
+) -> tuple[np.ndarray, list[str]]:
     """Solve short-window static optimization for muscle activations."""
     from src.engines.physics_engines.opensim.python import msk_lift_ik_id as ikid
-    from src.engines.physics_engines.opensim.python.msk_lift_arm_reach import (
-        reaching_lift_build,
-    )
     from src.engines.physics_engines.opensim.python.msk_lift_muscles import (
         MuscleBasis,
         _make_muscles_rigid_tendon,
@@ -194,10 +211,6 @@ def _solve_window_activations(
         leg_coordinates,
     )
 
-    window_targets = lift_targets(lift, path, stride=stride)
-    base_model = resolve_base_model()
-    scales = ikid.bundle_segment_scales(window_targets, base_model)
-    build, reach = reaching_lift_build(lift, window_targets, base_model, scales)
     pelvis_short = ikid.pelvis_landmark_targets(build, window_targets, base_model)
     ik_short = ikid.run_inverse_kinematics(build, window_targets, pelvis_short)
     inverse_short = ikid.run_inverse_dynamics(build, window_targets, ik_short)
@@ -209,14 +222,50 @@ def _solve_window_activations(
     solve_short = _solve_lift_frames(
         basis, ik_short, inverse_short, leg_indices, window_targets.time_s
     )
-    return (
-        window_targets,
-        base_model,
-        scales,
-        solve_short.activations,
-        basis.muscle_names,
-        reach.coordinates,
+    return solve_short.activations, basis.muscle_names
+
+
+def prepare_lift_video_motion(
+    lift: str, stride: int, max_ik_frames: int | None
+) -> tuple[LiftTargets, LiftModelBuild, IKResult, LiftActivationWindow, np.ndarray]:
+    """Prepare the motion and arm pose even for clips outside the muscle window."""
+    from src.engines.physics_engines.opensim.python.msk_lift_arm_reach import (
+        reaching_lift_build,
     )
+    from src.engines.physics_engines.opensim.python import msk_lift_ik_id as ikid
+    from src.engines.physics_engines.opensim.python.msk_lift_model import (
+        build_lift_model,
+    )
+
+    path = SAME_INPUT_LIFT_BUNDLES.get(lift)
+    if path is None or not path.is_file():
+        raise ValueError(f"no same-input bundle found for lift {lift!r}")
+
+    window_targets = lift_targets(lift, path, stride=stride)
+    base_model = resolve_base_model()
+    scales = ikid.bundle_segment_scales(window_targets, base_model)
+    build, reach = reaching_lift_build(lift, window_targets, base_model, scales)
+
+    full_targets, window_s, bar_endpoints = solve_full_lift_motion_targets(
+        lift, path, stride=stride
+    )
+    full_targets = _truncate_targets(full_targets, max_ik_frames)
+
+    build_full = build_lift_model(
+        lift,
+        body_mass_kg=full_targets.body_mass_kg,
+        height_m=full_targets.height_m,
+        bar_mass_kg=full_targets.bar_mass_kg,
+        base_model_path=base_model,
+        segment_scales=scales,
+        arm_coordinates=reach.coordinates,
+        tibial_torsion=full_targets.tibial_torsion,
+    )
+    pelvis_full = ikid.pelvis_landmark_targets(build_full, full_targets, base_model)
+    full_ik = ikid.run_inverse_kinematics(build_full, full_targets, pelvis_full)
+
+    window = LiftActivationWindow(window_targets, window_s, build, base_model)
+    return full_targets, build_full, full_ik, window, bar_endpoints
 
 
 def solve_full_lift_motion_and_muscles(
@@ -237,52 +286,18 @@ def solve_full_lift_motion_and_muscles(
 
     Returns (full_targets, build, full_ik, window_targets, activations, muscle_names, window_s, bar_endpoints).
     """
-    from src.engines.physics_engines.opensim.python import msk_lift_ik_id as ikid
-    from src.engines.physics_engines.opensim.python.msk_lift_model import (
-        build_lift_model,
+    full_targets, build_full, full_ik, window, bar_endpoints = (
+        prepare_lift_video_motion(lift, stride, max_ik_frames)
     )
-
-    path = SAME_INPUT_LIFT_BUNDLES.get(lift)
-    if path is None or not path.is_file():
-        raise ValueError(f"no same-input bundle found for lift {lift!r}")
-
-    # 1. Short-window solve for activations & wrenches
-    (
-        window_targets,
-        base_model,
-        scales,
-        activations,
-        muscle_names,
-        arm_coords,
-    ) = _solve_window_activations(lift, path, stride)
-
-    # 2. Full-motion targets & IK
-    full_targets, window_s, bar_endpoints = solve_full_lift_motion_targets(
-        lift, path, stride=stride
-    )
-    full_targets = _truncate_targets(full_targets, max_ik_frames)
-
-    build_full = build_lift_model(
-        lift,
-        body_mass_kg=full_targets.body_mass_kg,
-        height_m=full_targets.height_m,
-        bar_mass_kg=full_targets.bar_mass_kg,
-        base_model_path=base_model,
-        segment_scales=scales,
-        arm_coordinates=arm_coords,
-        tibial_torsion=full_targets.tibial_torsion,
-    )
-    pelvis_full = ikid.pelvis_landmark_targets(build_full, full_targets, base_model)
-    full_ik = ikid.run_inverse_kinematics(build_full, full_targets, pelvis_full)
-
+    activations, muscle_names = window.solution
     return (
         full_targets,
         build_full,
         full_ik,
-        window_targets,
+        window.targets,
         activations,
         muscle_names,
-        window_s,
+        window.window_s,
         bar_endpoints,
     )
 

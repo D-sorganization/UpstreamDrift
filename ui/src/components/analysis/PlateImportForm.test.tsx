@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { PlateImportForm } from './PlateImportForm';
-import { fillPlateForm as fill, submitPlateForm } from './plateImportForm.fixture';
+import { fillPlateForm as fill, submitPlateForm } from './plateImportRequest.fixture';
 
 afterEach(cleanup);
 

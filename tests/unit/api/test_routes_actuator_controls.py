@@ -1,117 +1,141 @@
-"""Unit tests for the actuator controls API route."""
+"""The actuator controls route against the real manager and engine interface."""
 
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+import numpy as np
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from src.api.dependencies import get_engine_manager, get_logger
 from src.api.routes.actuator_controls import router
-from src.api.dependencies import get_engine_manager
+from src.api.routes.physics import clear_physics_caches
+from src.shared.python.engine_core.engine_manager import EngineManager
+from src.shared.python.engine_core.mock_engine import MockPhysicsEngine
+
+pytestmark = pytest.mark.unit
+
+PANEL = "/simulation/actuators"
 
 
-class MockEngine:
-    def __init__(self):
-        self.engine_type = "mock_engine"
-        self.joint_names = ["hip", "knee"]
+class _RefusingEngine(MockPhysicsEngine):
+    """An engine whose control vector is shorter than its joint list."""
 
-    def get_state(self):
-        return {"torques": [0.0, 0.0]}
-
-    def get_joint_limits(self):
-        return [(-1.0, 1.0), (-2.0, 2.0)]
-
-    def set_control(self, index, value):
-        pass
+    def set_control(self, torques: list[float] | np.ndarray) -> None:
+        raise ValueError(f"Control vector size mismatch: got {len(torques)}")
 
 
-class MockEngineManager:
-    def __init__(self):
-        self.engine = MockEngine()
-
-    def get_active_engine(self):
-        return self.engine
-
-
-@pytest.fixture
-def mock_engine_manager():
-    return MockEngineManager()
+@pytest.fixture(autouse=True)
+def fresh_control_interfaces() -> Iterator[None]:
+    clear_physics_caches()
+    yield
+    clear_physics_caches()
 
 
-@pytest.fixture
-def app(mock_engine_manager) -> FastAPI:
-    """Create a FastAPI app with the actuator controls router."""
-    test_app = FastAPI()
-    test_app.include_router(router)
-    test_app.dependency_overrides[get_engine_manager] = lambda: mock_engine_manager
-    return test_app
-
-
-@pytest.fixture
-def client(app: FastAPI) -> TestClient:
-    """Create a test client."""
+def _client(engine: Any) -> TestClient:
+    manager = EngineManager()
+    manager.active_physics_engine = engine
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_engine_manager] = lambda: manager
+    app.dependency_overrides[get_logger] = lambda: None
     return TestClient(app)
 
 
-def test_get_actuator_panel(client: TestClient) -> None:
-    """Test getting actuator panel."""
-    response = client.get("/simulation/actuators")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["n_actuators"] == 2
-    assert data["engine_name"] == "mock_engine"
-    assert len(data["actuators"]) == 2
-    assert data["actuators"][0]["name"] == "hip"
-    assert data["actuators"][0]["min_value"] == -1.0
+@pytest.fixture
+def engine() -> MockPhysicsEngine:
+    return MockPhysicsEngine(num_joints=3)
 
 
-def test_send_actuator_command(client: TestClient) -> None:
-    """Test sending actuator command."""
-    payload = {"actuator_index": 0, "value": 0.5, "control_type": "constant"}
-    response = client.post("/simulation/actuators", json=payload)
-    assert response.status_code == 200
-    data = response.json()
-    assert data["actuator_index"] == 0
-    assert data["applied_value"] == 0.5
-    assert data["clamped"] is False
+@pytest.fixture
+def client(engine: MockPhysicsEngine) -> TestClient:
+    return _client(engine)
 
 
-def test_send_actuator_command_clamped(client: TestClient) -> None:
-    """Test sending actuator command that requires clamping."""
-    payload = {
-        "actuator_index": 0,
-        "value": 2.0,  # Max is 1.0
-        "control_type": "constant",
-    }
-    response = client.post("/simulation/actuators", json=payload)
-    assert response.status_code == 200
-    data = response.json()
-    assert data["applied_value"] == 1.0
-    assert data["clamped"] is True
+def _command(index: int, value: float, **extra: Any) -> dict[str, Any]:
+    return {"actuator_index": index, "value": value, **extra}
 
 
-def test_send_actuator_command_out_of_range(client: TestClient) -> None:
-    """Test sending command to invalid index."""
-    payload = {"actuator_index": 5, "value": 0.0, "control_type": "constant"}
-    response = client.post("/simulation/actuators", json=payload)
-    assert response.status_code == 400
+def test_the_panel_lists_the_joints_of_the_loaded_engine(
+    client: TestClient, engine: MockPhysicsEngine
+) -> None:
+    panel = client.get(PANEL).json()
+    assert [a["name"] for a in panel["actuators"]] == engine.get_joint_names()
+    assert panel["n_actuators"] == 3
+    assert panel["engine_name"] == "MockPhysicsEngine"
+    assert panel["available_control_types"] == ["constant"]
 
 
-def test_send_actuator_batch(client: TestClient) -> None:
-    """Test sending batch actuator command."""
-    payload = {
-        "commands": [
-            {"actuator_index": 0, "value": 0.5, "control_type": "constant"},
-            {
-                "actuator_index": 1,
-                "value": -3.0,  # Min is -2.0
-                "control_type": "constant",
-            },
-        ]
-    }
-    response = client.post("/simulation/actuators/batch", json=payload)
-    assert response.status_code == 200
-    data = response.json()
-    assert len(data) == 2
-    assert data[0]["applied_value"] == 0.5
-    assert data[0]["clamped"] is False
-    assert data[1]["applied_value"] == -2.0
-    assert data[1]["clamped"] is True
+def test_the_panel_is_empty_without_an_engine() -> None:
+    panel = _client(None).get(PANEL).json()
+    assert (panel["n_actuators"], panel["actuators"]) == (0, [])
+    assert panel["engine_name"] == "none"
+
+
+def test_a_command_reaches_the_engine_and_keeps_the_other_joints(
+    client: TestClient, engine: MockPhysicsEngine
+) -> None:
+    assert client.post(PANEL, json=_command(0, 0.5)).status_code == 200
+    reply = client.post(PANEL, json=_command(1, 1.5))
+    assert reply.json()["status"] == "ok"
+    assert reply.json()["applied_value"] == 1.5
+    np.testing.assert_allclose(engine.get_applied_control(), [0.5, 1.5, 0.0])
+    values = [a["value"] for a in client.get(PANEL).json()["actuators"]]
+    assert values == [0.5, 1.5, 0.0]
+
+
+def test_a_command_beyond_the_limit_is_clamped(
+    client: TestClient, engine: MockPhysicsEngine
+) -> None:
+    limit = client.get(PANEL).json()["actuators"][0]["max_value"]
+    reply = client.post(PANEL, json=_command(0, limit + 1.0)).json()
+    assert (reply["applied_value"], reply["clamped"]) == (limit, True)
+    assert engine.get_applied_control()[0] == limit
+
+
+def test_a_command_without_an_engine_is_refused() -> None:
+    client = _client(None)
+    assert client.post(PANEL, json=_command(0, 0.5)).status_code == 400
+    batch = {"commands": [_command(0, 0.5)]}
+    assert client.post(f"{PANEL}/batch", json=batch).status_code == 400
+
+
+def test_an_unknown_joint_is_refused(client: TestClient) -> None:
+    assert client.post(PANEL, json=_command(3, 0.0)).status_code == 400
+
+
+@pytest.mark.parametrize("control_type", ["polynomial", "pd_gains", "trajectory"])
+def test_a_control_type_nothing_carries_out_is_refused(
+    client: TestClient, engine: MockPhysicsEngine, control_type: str
+) -> None:
+    client.post(PANEL, json=_command(0, 0.5))
+    reply = client.post(PANEL, json=_command(0, 2.0, control_type=control_type))
+    assert reply.status_code == 501
+    assert control_type in reply.json()["detail"]
+    np.testing.assert_allclose(engine.get_applied_control(), [0.5, 0.0, 0.0])
+
+
+def test_a_command_the_engine_refuses_is_not_recorded() -> None:
+    client = _client(_RefusingEngine(num_joints=2))
+    reply = client.post(PANEL, json=_command(0, 0.5))
+    assert reply.status_code == 400
+    assert "size mismatch" in reply.json()["detail"]
+    assert client.get(PANEL).json()["actuators"][0]["value"] == 0.0
+
+
+def test_a_batch_reports_each_command(
+    client: TestClient, engine: MockPhysicsEngine
+) -> None:
+    commands = [
+        _command(0, 0.5),
+        _command(9, 1.0),
+        _command(1, 2.0, control_type="trajectory"),
+        _command(2, -3.0),
+    ]
+    replies = client.post(f"{PANEL}/batch", json={"commands": commands}).json()
+    statuses = [reply["status"].split(":")[0] for reply in replies]
+    assert statuses == ["ok", "error", "error", "ok"]
+    np.testing.assert_allclose(engine.get_applied_control(), [0.5, 0.0, -3.0])

@@ -1,0 +1,222 @@
+/* Swing portfolio (#17826). Everything is scoped to .sp, so any page can host it. */
+.sp {
+  color-scheme: light dark;
+  --sp-page: light-dark(#f9f9f9, #0b0b0b);
+  --sp-surface: light-dark(#ffffff, #191919);
+  --sp-ink: light-dark(#191919, #efefef);
+  --sp-ink-2: light-dark(#666666, #9c9c9c);
+  --sp-grid: light-dark(#e7e7e7, #303030);
+  --sp-axis: light-dark(#c2c2c2, #474747);
+  --sp-border: light-dark(rgba(11, 11, 11, 0.1), rgba(255, 255, 255, 0.1));
+  --sp-accent: light-dark(#1b64be, #6aabf1);
+  --sp-warning: #fbb315;
+  --sp-good: #0aac23;
+  background: var(--sp-page);
+  color: var(--sp-ink);
+  font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+.sp * {
+  box-sizing: border-box;
+  margin: 0;
+}
+.sp main,
+.sp .sp-stack {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sp main {
+  margin: 0 auto;
+  max-width: 1240px;
+  outline: none;
+  padding: 20px 16px 48px;
+}
+.sp h1,
+.sp h2,
+.sp h3 {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.sp h1 {
+  font-size: 26px;
+}
+.sp h2 {
+  font-size: 19px;
+  margin-top: 10px;
+}
+.sp h3 {
+  font-size: 15px;
+}
+.sp .sp-card {
+  align-content: start;
+  background: var(--sp-surface);
+  border: 1px solid var(--sp-border);
+  border-radius: 10px;
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 14px;
+}
+.sp .sp-tiles {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+}
+.sp .sp-note,
+.sp .sp-small {
+  color: var(--sp-ink-2);
+  font-size: 13px;
+}
+.sp .sp-badge {
+  border: 1px solid var(--sp-axis);
+  border-radius: 999px;
+  color: var(--sp-ink);
+  display: inline-block;
+  font-size: 12px;
+  margin: 1px 4px 1px 0;
+  padding: 2px 9px;
+  white-space: nowrap;
+  width: fit-content;
+}
+.sp .sp-order-consistent {
+  border-color: var(--sp-good);
+}
+.sp .sp-order-differs,
+.sp .sp-order-unresolved {
+  border-color: var(--sp-warning);
+}
+.sp .sp-kpis {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+}
+.sp .sp-kpis dt {
+  color: var(--sp-ink-2);
+  font-size: 13px;
+}
+.sp .sp-kpis dd:not(.sp-small) {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.sp ul {
+  list-style: none;
+  padding: 0;
+}
+
+/* Links and controls */
+.sp a {
+  color: var(--sp-accent);
+}
+.sp .sp-tile {
+  color: var(--sp-ink);
+  text-decoration: none;
+}
+.sp .sp-tile:hover {
+  border-color: var(--sp-accent);
+}
+.sp a:focus-visible,
+.sp button:focus-visible,
+.sp [tabindex='0']:focus-visible {
+  outline: 2px solid var(--sp-accent);
+  outline-offset: 2px;
+}
+.sp button {
+  background: var(--sp-surface);
+  border: 1px solid var(--sp-axis);
+  border-radius: 8px;
+  color: var(--sp-ink);
+  cursor: pointer;
+  flex: none;
+  font: inherit;
+  font-size: 14px;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+}
+.sp button[aria-pressed='true'],
+.sp button[aria-selected='true'] {
+  border-color: var(--sp-accent);
+  box-shadow: inset 0 0 0 1px var(--sp-accent);
+  font-weight: 600;
+}
+.sp .sp-choice,
+.sp .sp-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Tables */
+.sp .sp-scroll {
+  overflow-x: auto;
+}
+.sp table {
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  width: 100%;
+}
+.sp caption {
+  color: var(--sp-ink-2);
+  font-size: 13px;
+  padding-bottom: 6px;
+  text-align: left;
+}
+.sp th,
+.sp td {
+  border-bottom: 1px solid var(--sp-grid);
+  color: var(--sp-ink);
+  font-weight: 400;
+  padding: 7px 10px 7px 0;
+  text-align: left;
+  vertical-align: top;
+}
+.sp thead th {
+  color: var(--sp-ink-2);
+}
+.sp td:not([colspan]) {
+  white-space: nowrap;
+}
+.sp tbody th {
+  min-width: 130px;
+}
+.sp .sp-muted th,
+.sp .sp-muted td {
+  color: var(--sp-ink-2);
+}
+
+.sp .sp-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.sp .sp-pair > div {
+  background: var(--sp-page);
+  border-radius: 8px;
+  padding: 10px;
+}
+.sp svg {
+  display: block;
+  width: 100%;
+  max-height: 210px;
+}
+.sp select {
+  color: var(--sp-ink);
+  background: var(--sp-surface);
+  font: inherit;
+  border: 1px solid var(--sp-border);
+  padding: 8px;
+  border-radius: 6px;
+  max-width: 100%;
+}
+.sp input[type='range'] {
+  width: 100%;
+  accent-color: var(--sp-accent);
+}
+.sp .sp-time-range {
+  display: flex;
+  justify-content: space-between;
+}

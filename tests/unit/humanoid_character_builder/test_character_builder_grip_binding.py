@@ -75,6 +75,7 @@ from src.tools.model_converter.urdf_exporter import (
     build_canonical_grip_binding_manifest,
     export_urdf,
 )
+from tests.unit.engines.real_engine import import_real_engine
 
 pytestmark = pytest.mark.unit
 
@@ -327,7 +328,7 @@ def test_neutral_preload_shared_geometry_within_half_mm() -> None:
 @pytest.mark.requires_pinocchio
 def test_neutral_preload_exported_urdf_pinocchio() -> None:
     """Neutral preload on the exported URDF (evaluated via Pinocchio FK) is within +-0.5 mm."""
-    pin = pytest.importorskip("pinocchio")
+    pin = import_real_engine("pinocchio")
     character = spec_export.compile_character("tour_average_male", {})
     bundle = export_model_bundle(character.json_text.encode("utf-8"))
     assert bundle.sidecar is not None
