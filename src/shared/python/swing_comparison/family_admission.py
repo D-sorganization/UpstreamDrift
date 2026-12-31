@@ -78,6 +78,11 @@ class Joint(_Record):
     negative_nm: Grid
 
 
+def _within(value: float, limit: float) -> bool:
+    """Inclusive limit, up to the float rounding WP-20 also allows."""
+    return value <= limit or math.isclose(value, limit, rel_tol=1e-12)
+
+
 class Halving(_Record):
     """Serialized WP-20 report. Reject a falsely empty failure list."""
 
@@ -92,10 +97,10 @@ class Halving(_Record):
     def passes(self) -> bool:
         return (
             not self.failures
-            and self.step_s <= self.step_limit_s
-            and self.speed_change_mph <= 0.05
-            and self.strain_change <= 0.02
-            and max(self.load_changes) <= 0.03
+            and _within(self.step_s, self.step_limit_s)
+            and _within(self.speed_change_mph, 0.05)
+            and _within(self.strain_change, 0.02)
+            and _within(max(self.load_changes), 0.03)
         )
 
 

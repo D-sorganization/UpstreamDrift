@@ -35,7 +35,7 @@ def test_arbitrary_axis_isometry_and_inverse(angle: float, x: float, y: float) -
     phases = grid()
     axis = np.array([x, y, 1.0])
     p = np.arange(18.0).reshape(6, 3) ** 2 / 50
-    r = Rotation.from_euler("x", phases.phase).as_matrix()
+    r = Rotation.from_euler("x", phases.phase[:, None]).as_matrix()
     q, s = apply_plane_tilt(phases, p, r, plane_tilt_deg=angle, target_line=axis)
     np.testing.assert_array_equal(q[[0, 4, 5]], p[[0, 4, 5]])
     np.testing.assert_array_equal(s[[0, 4, 5]], r[[0, 4, 5]])
