@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -309,3 +312,42 @@ def test_renderer_refuses_a_golfer_without_a_profile(
         render.main(["--out", str(out), "--golfer", "tiger_woods"])
     assert stop.value.code == 2 and not out.exists()
     assert "no fitted swing profile" in capsys.readouterr().err
+
+
+# An installed ``shared`` distribution that predates its ``sidekick`` package.
+_STALE_SHARED = """
+import sys
+__path__ = [{tools!r}]
+class NoSidekick:
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if name == "shared.python.sidekick":
+            raise ModuleNotFoundError(f"No module named {{name!r}}", name=name)
+sys.meta_path.insert(0, NoSidekick)
+"""
+
+
+@pytest.mark.parametrize("stale_install", [False, True])
+def test_renderer_starts_standalone_on_the_pinned_tools_tree(
+    tmp_path: Path, stale_install: bool
+) -> None:
+    """It died on ``shared.python.sidekick``; pytest's own paths hid that."""
+    pytest.importorskip("cv2")
+    pytest.importorskip("mujoco")
+    # Windows MuJoCo rejects the ``egl`` backend tests/conftest.py exports.
+    dropped = {"PYTHONPATH"} | ({"MUJOCO_GL"} if sys.platform == "win32" else set())
+    env = {k: v for k, v in os.environ.items() if k not in dropped}
+    if stale_install:
+        package = tmp_path / "site" / "shared" / "python"
+        package.mkdir(parents=True)
+        (package.parent / "__init__.py").touch()
+        tools = str(lsr.REPO / "vendor/ud-tools/src/shared/python")
+        (package / "__init__.py").write_text(_STALE_SHARED.format(tools=tools), "utf-8")
+        env["PYTHONPATH"] = str(tmp_path / "site")
+    script = lsr.REPO / "scripts" / "render_necromatcher_matched_swing.py"
+    done = subprocess.run(
+        [sys.executable, str(script), "--help"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=55, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    assert "--golfer" in done.stdout

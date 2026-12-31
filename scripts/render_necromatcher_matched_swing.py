@@ -25,6 +25,11 @@ import numpy as np
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
+TOOLS_SRC = REPO / "vendor" / "ud-tools" / "src"
+if str(TOOLS_SRC) not in sys.path:
+    # Ahead of site-packages: an installed ``shared`` package without sidekick
+    # would otherwise be used instead of the pinned Tools tree.
+    sys.path.insert(1, str(TOOLS_SRC))
 
 import cv2  # noqa: E402
 import mujoco  # noqa: E402

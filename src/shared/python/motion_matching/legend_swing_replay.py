@@ -4,9 +4,10 @@ A legend's swing is solved from that golfer's swing profile
 (``golfer_swing_schema``), whose ``evidence_tier`` and ``sources`` say what backs
 it; it is not a motion capture of the golfer. The solver bends the downswing so
 the club face strikes the declared ball: contact position, face angle and speed
-at impact are constructed, not measured, and a swing that misses is refused. ``SOURCE_SWING`` is the anonymous
-C3D_TA_Driver capture (500 Hz, tests/fixtures/club_face), never a legend's own
-swing, so no golfer without a profile falls back to it.
+at impact are constructed, not measured, and a swing that misses is refused.
+``SOURCE_SWING`` is the anonymous C3D_TA_Driver capture (500 Hz,
+tests/fixtures/club_face), never a legend's own swing, so no golfer without a
+profile falls back to it.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import numpy as np
 from src.shared.python.impact.swept_contact import (
     FaceSample,
     SweptContact,
+    Vector,
     sweep_face_ball_contact,
 )
 from src.shared.python.model_appearance.ball import BALL_RADIUS_M
@@ -53,8 +55,9 @@ MIN_POSE_SEPARATION_RAD: Final = 0.5
 MIN_CLUBHEAD_SEPARATION_M: Final = 0.25
 MAX_CLOSURE_MM: Final = 5.0
 MIN_FOOT_Z_M: Final = -0.03
-MAX_IMPACT_GAP_MM: Final = 5.0  # face to ball surface on the impact frame
+MAX_IMPACT_GAP_MM: Final = 5.0  # face to ball surface
 MAX_STRIKE_OFFSET_MM: Final = 10.0  # ball centre line to face centre
+FRAME_TIME_TOLERANCE_S: Final = 1e-9  # float rounding when matching frame times
 
 
 class BallMissError(ValueError):
@@ -62,21 +65,61 @@ class BallMissError(ValueError):
 
 
 @dataclass(frozen=True)
+class FaceStrike:
+    """The face relative to the ball in one pose."""
+
+    gap_mm: float  # signed along the face normal: negative inside or behind
+    offset_mm: float  # ball centre line to face centre
+    closing_speed_mps: float  # face speed along its own normal
+
+    @classmethod
+    def measure(
+        cls,
+        ball: np.ndarray,
+        centre: np.ndarray,
+        normal: np.ndarray,
+        velocity: np.ndarray,
+    ) -> FaceStrike:
+        """Read a face pose (SI, unit ``normal``) moving at ``velocity``."""
+        to_ball = ball - centre
+        ahead = float(to_ball @ normal)
+        return cls(
+            gap_mm=1000.0 * (ahead - BALL_RADIUS_M),
+            offset_mm=1000.0 * float(np.linalg.norm(to_ball - ahead * normal)),
+            closing_speed_mps=float(velocity @ normal),
+        )
+
+    def is_square_hit(self) -> bool:
+        """True for a near-centre front-face strike closing on the ball."""
+        return (
+            abs(self.gap_mm) <= MAX_IMPACT_GAP_MM
+            and self.offset_mm <= MAX_STRIKE_OFFSET_MM
+            and self.closing_speed_mps > 0.0
+        )
+
+
+@dataclass(frozen=True)
 class BallContact:
-    """The face/ball geometry of a swing, read on its impact frame."""
+    """First face/ball contact, and the frame that displays it.
+
+    Contact usually falls between frames, so ``swept`` (the pose at ``time_s``)
+    and ``displayed`` (the pose on ``frame``) differ, and both must be a strike.
+    """
 
     frame: int
     time_s: float
-    gap_mm: float  # signed: positive short of the ball, negative inside it
-    offset_mm: float
-    closing_speed_mps: float
+    swept: FaceStrike
+    displayed: FaceStrike
+
+    @property
+    def closing_speed_mps(self) -> float:
+        """Closing speed at the moment of contact."""
+        return self.swept.closing_speed_mps
 
     def check(self) -> dict[str, Any]:
-        """QC record; passes only for a near-centre strike closing on the ball."""
-        passed = abs(self.gap_mm) <= MAX_IMPACT_GAP_MM
-        passed &= self.offset_mm <= MAX_STRIKE_OFFSET_MM
-        passed &= self.closing_speed_mps > 0.0
-        return {"passed": bool(passed), **asdict(self)}
+        """QC record; passes only when both poses strike the ball."""
+        passed = self.swept.is_square_hit() and self.displayed.is_square_hit()
+        return {"passed": passed, **asdict(self)}
 
 
 def _first_contact(samples: Sequence[FaceSample], ball: np.ndarray) -> SweptContact:
@@ -92,15 +135,18 @@ def locate_ball_contact(
     face_centres_m: np.ndarray,
     face_normals: np.ndarray,
     *,
-    ball_m: Sequence[float],
+    ball_m: Vector,
     dt: float,
 ) -> BallContact:
     """First face/ball contact on a downswing face path, on the ``dt`` frame grid.
 
     ``times_s`` count from frame 0 and must include every frame time in their
-    range. Raises ``BallMissError`` when the face never touches the ball, or
-    when the frame nearest the contact fails :meth:`BallContact.check`.
+    range. Raises ``ValueError`` when ``dt`` is not positive or the frame
+    nearest the contact was not sampled, and ``BallMissError`` when the face
+    never touches the ball or :meth:`BallContact.check` fails.
     """
+    if not dt > 0.0:
+        raise ValueError(f"dt must be positive, got {dt}")
     ball = np.asarray(ball_m, dtype=float)
     samples = [
         FaceSample(float(t), c, n, MAX_STRIKE_OFFSET_MM / 1000.0)
@@ -109,15 +155,19 @@ def locate_ball_contact(
     first = _first_contact(samples, ball)
     frame = round(first.time_s / dt)
     k = int(np.argmin(np.abs(np.asarray(times_s) - frame * dt)))
-    normal = np.asarray(face_normals[k], dtype=float)
-    to_ball = ball - face_centres_m[k]
-    ahead = float(to_ball @ normal)
+    shown = samples[k]
+    if abs(shown.time_s - frame * dt) > FRAME_TIME_TOLERANCE_S:
+        raise ValueError(f"no sample at frame {frame} ({frame * dt:.6f} s)")
+    velocities = np.gradient(np.asarray(face_centres_m), times_s, axis=0)
     contact = BallContact(
         frame=frame,
         time_s=first.time_s,
-        gap_mm=1000.0 * (ahead - BALL_RADIUS_M),
-        offset_mm=1000.0 * float(np.linalg.norm(to_ball - ahead * normal)),
-        closing_speed_mps=float(first.face_velocity_mps @ first.face_normal_m),
+        swept=FaceStrike.measure(
+            ball, first.face_centre_m, first.face_normal_m, first.face_velocity_mps
+        ),
+        displayed=FaceStrike.measure(
+            ball, shown.face_centre_m, shown.face_normal_m, velocities[k]
+        ),
     )
     if not contact.check()["passed"]:
         raise BallMissError(f"the club does not strike the declared ball: {contact}")
@@ -129,7 +179,7 @@ def detect_swing_keyframes(
 ) -> dict[str, int]:
     """Five QC keyframes measured from the clubhead path, in swing order.
 
-    Address is the static first frame; ``impact`` is the measured ball-contact
+    Address is the static first frame; ``impact`` is the simulated ball-contact
     frame (:func:`locate_ball_contact`), never inferred from speed; top is
     the slowest frame of the raised half of the backswing; early downswing is
     the first frame after the top a quarter of the way down to impact height;
@@ -204,7 +254,7 @@ def evaluate_keyframe_qc(
 ) -> dict[str, Any]:
     """Automated half of the five-keyframe QC; a reviewer still inspects stills.
 
-    A swing with no measured contact, or one on another frame than the impact
+    A swing with no contact, or one on another frame than the impact
     keyframe, fails ``ball_contact``.
     """
     idx = [keyframes[k] for k in KEYFRAMES]
