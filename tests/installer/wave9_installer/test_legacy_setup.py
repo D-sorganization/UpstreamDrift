@@ -295,6 +295,7 @@ class TestMain:
         assert legacy_setup.main() == 0
         main_env.shortcut.assert_not_called()
 
+    @pytest.mark.unit
     def test_uses_secondary_shipped_icon(self, main_env) -> None:
         fallback = main_env.tmp_path / "src" / "launchers" / "assets" / "golf_logo.ico"
         fallback.parent.mkdir(parents=True)
