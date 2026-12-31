@@ -15,6 +15,29 @@ joints with torque sliders or pose sliders, watch the result in an embedded
 viewer, and record the run for plotting and export. It is the tile to start with
 if you do not have a reason to prefer another engine.
 
+## Parkland Fairway Quick Start
+
+1. Pick a built-in model under **Physics Models & Mechanisms**. Choose
+   **Dynamic (Torque Control)**, record a short run, then pause.
+2. In **Visualization**, turn on one force or torque overlay at a time.
+   Use **Plotting** to find the peak and its time. A pose replay alone
+   cannot tell you the applied torque.
+3. To compare swings, align them at impact. Keep the model and units fixed.
+   Check the timing of segment speeds separately from the timing of forces.
+
+The Parkland Fairway layout pairs face-on and down-the-line views with four
+plots on a dark 1920 × 1080 canvas. Read **Grip Force**, **Grip Couple**,
+**Ground Reaction Force** and **Free Moment** at the same instant. A missing
+channel means the value is unknown.
+
+For a baseline comparison, start with regular flex, a middle ball position
+and the original swing. Change one setting at a time. A flex label alone
+does not specify tip stiffness or predict loft, recoil or carry. The ball
+tracer changes the display only.
+
+The preset guide describes a layout for RW3 and C3D data. This tile does
+not offer a Parkland viewer or one-click export.
+
 ## Inputs
 
 | Input                       | Unit / type                                                 | Notes                                                                                                   |

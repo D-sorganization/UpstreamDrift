@@ -170,6 +170,17 @@ describe('HelpPanel', () => {
     });
   });
 
+  it('finds the Parkland guide from F1 search and explains the export limit', () => {
+    render(<HelpPanel isOpen={true} />);
+    fireEvent.change(screen.getByLabelText('Search help topics'), {
+      target: { value: 'Parkland Fairway' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Analysis and Plotting' }));
+    expect(screen.getByText('Parkland Fairway Quick Start')).toBeInTheDocument();
+    expect(screen.getByText(/Force Overlays/)).toBeInTheDocument();
+    expect(screen.getByText(/one-click export/)).toBeInTheDocument();
+  });
+
   it('search shows no results for gibberish', async () => {
     render(<HelpPanel isOpen={true} onClose={() => {}} />);
 

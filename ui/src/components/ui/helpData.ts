@@ -292,6 +292,17 @@ Select an engine based on your primary analysis goals.`,
     short: 'Analyze simulation results with plots and metrics',
     description: `UpstreamDrift provides comprehensive analysis tools for simulation data.
 
+**Parkland Fairway Quick Start**
+1. Open Simulation and run a built-in model. Turn on Force Overlays in the right panel.
+2. Select Applied Torques or Contact Forces. Compare one source at a time and keep the units and scale fixed.
+3. For two swings, align impact first. Compare the timing of peak segment speeds separately from peak forces.
+
+The Parkland Fairway layout pairs face-on and down-the-line views with four plots on a dark 1920 × 1080 canvas. Read Grip Force, Grip Couple, Ground Reaction Force and Free Moment at the same instant. A missing channel means the value is unknown.
+
+Start with regular flex, a middle ball position and the original swing. Change one setting at a time. A flex label alone does not specify tip stiffness or predict loft, recoil or carry. The ball tracer changes the display only.
+
+The preset guide describes a layout for RW3 and C3D data. This page does not offer a Parkland viewer or one-click export.
+
 **Energy Analysis**
 - Kinetic energy over time
 - Potential energy over time

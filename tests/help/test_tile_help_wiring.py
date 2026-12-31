@@ -52,6 +52,14 @@ def test_every_declared_help_page_exists(registry) -> None:
     assert not missing, f"tiles declare non-existent help pages: {missing}"
 
 
+def test_desktop_guide_is_reachable_from_mujoco_help() -> None:
+    page = tile_help.load_help_markdown("mujoco_unified")
+    assert "Parkland Fairway Quick Start" in page
+    assert "Dynamic (Torque Control)" in page
+    assert "Grip Force" in page and "Free Moment" in page
+    assert "one-click export" in page
+
+
 def test_every_non_hidden_tile_help_is_loadable(registry) -> None:
     """``load_help_markdown`` must return the page body, not a fallback."""
     unloadable: list[str] = []
