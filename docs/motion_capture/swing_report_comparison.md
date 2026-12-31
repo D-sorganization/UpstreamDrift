@@ -128,6 +128,21 @@ missing. The sequence opens on the swing plane, and one click reads it in anothe
 convention. The page blocks every script but its own, and embedded numbers keep seven
 digits. An existing file is never replaced.
 
+### Reading the Curves
+
+Choose Address, Top, P6 or Impact, use the slider, or select a point on a chart.
+Every chart follows the same elapsed time. The dashed line marks Impact at zero
+milliseconds. The cursor keeps its time when you switch tabs or conventions.
+Convention Lab shows all four projections together. Clear a checkbox to see an
+overlapping line. The scale and numeric readings stay fixed when you hide a line.
+
+Angular velocity is in degrees per second. Wrist and X-Factor angles are in degrees.
+The wrist labels follow the report, including positive ulnar deviation for uncocking.
+This is the opposite sign to the radial-positive RW3 decomposition.
+The cursor interpolates only between adjacent finite samples. A gap breaks the
+line. If the curves were downsampled separately, use the event table for the
+original measurements. Events outside the curve clock are disabled.
+
 ## 3D Playback
 
 A swing report carries `playback`: world lines in metres with Z up, to a tenth of a

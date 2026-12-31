@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { mountPortfolio } from '../../../../../src/shared/python/reporting/swing_report/portfolio.mjs';
 import page from './fixtures/portfolioPage.json';
 
@@ -141,17 +141,22 @@ describe('portfolio curve playhead', () => {
     open(/^Before/);
     expect(slider().value).toBe('1100');
     expect(slider()).toHaveAttribute('aria-valuetext', '0.0 ms from impact');
+    expect(screen.getByText('Nearest Frame · 1100.0 ms')).toBeVisible();
+    const impact = screen.getByRole('img', { name: 'Front Projection' }).innerHTML;
     fireEvent.click(button('Top'));
     expect(Number(slider().value)).toBeCloseTo(799.0946, 3);
+    expect(screen.getByText('Nearest Frame · 800.0 ms')).toBeVisible();
+    expect(screen.getByRole('img', { name: 'Front Projection' }).innerHTML).not.toBe(impact);
     fireEvent.click(button('(b) Global Z'));
     expect(screen.getByRole('img', { name: /Global Z/ })).toBeVisible();
     tab('Convention Lab');
-    expect(screen.getAllByRole('img')).toHaveLength(4);
+    expect(within(screen.getByRole('tabpanel')).getAllByRole('img')).toHaveLength(4);
     expect(Number(slider().value)).toBeCloseTo(799.0946, 3);
     tab('Wrists');
-    expect(screen.getAllByRole('img')).toHaveLength(3);
+    expect(within(screen.getByRole('tabpanel')).getAllByRole('img')).toHaveLength(3);
     fireEvent.click(button('P6'));
     expect(slider()).toHaveAttribute('aria-valuetext', '−45.8 ms from impact');
+    expect(screen.getByText('Nearest Frame · 1100.0 ms')).toBeVisible();
     expect(screen.getAllByText('Trail unavailable')).toHaveLength(3);
     fireEvent.input(slider(), { target: { value: '0' } });
     expect(screen.getByText('−25.0 deg')).toBeVisible();
