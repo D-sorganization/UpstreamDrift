@@ -33,3 +33,44 @@ absolute torque (N·m) or angular excursion (degrees) is at most its limit.
 Missing either gives null. The v2 reader recomputes both flags and rejects a
 row whose recorded flags disagree. These caller-supplied screens have no clinical
 calibration. They establish neither player safety nor physical acceptance.
+
+## Comparing Fits Under Uncertainty
+
+WP6 (#18005) compares eligible v2 records by design ID. Supply one motion,
+strike, delivery model and calibration per comparison. Screen torque and ROM
+before calling. Unknown feasibility remains unknown. Callers must verify motion
+provenance because the input hash covers both motion and design.
+
+```python
+from src.shared.python.club_fitting.fit_pareto import Objective, pareto_front
+
+result = pareto_front(
+    screening_rows,
+    {"speed_mps": Objective("max", "speed_error_mps"), "spread_m": Objective("min")},
+    n12=refined_rows,
+)
+```
+
+The two mappings contain the same IDs and design parameters. Supply the
+link count through the solver configuration. Omit the N=12 mapping for a
+screening result only. A named error metric supplies a nonnegative half-width
+in the objective's units. Without one the score is a point. No error model
+or confidence level is inferred.
+
+Compare every pair at each supplied resolution. Negate minimized scores so
+larger is better. A design dominates if it is at least as good on every axis
+and better on at least one at each resolution. Apply these exceptions first.
+
+1. A strict reversal on any axis in the WP3 convergence gate gives
+   `n12_rank_flip`. The comparison uses the gate's flipped pairs only.
+   Refinement alone does not certify convergence.
+2. Intersecting closed intervals [score − error, score + error] on any axis
+   with at least one positive half-width give `uncertainty_overlap`.
+3. Equal point vectors at either resolution give `identical_score`.
+
+The frontier lists all undominated IDs in lexical order. A trade-off keeps
+both candidates in their pair without declaring a tie. Ties describe individual
+pairs, even below the frontier. Overlap is nontransitive, so a third design
+can eliminate one member of a tied pair. A point-only comparison discarded
+a tied candidate in the synthetic boundary test. Reproduce with
+`python -m pytest tests/unit/club_fitting/test_fit_pareto.py`.

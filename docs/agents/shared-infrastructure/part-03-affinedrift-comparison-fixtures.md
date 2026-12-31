@@ -166,7 +166,9 @@ for versioned SI shaft, grip and head specifications, trim instructions and
 ## Shaft Replay Sweeps
 
 Use `src.shared.python.club_fitting.replay_sweep` for grid or Latin hypercube
-designs, fixed-motion caching and `ShaftFitRecord` exchange. See
+designs, fixed-motion caching and `ShaftFitRecord` exchange. Compare eligible
+records with `club_fitting.fit_pareto.pareto_front` to retain uncertainty ties
+and flag N=12 rank reversals. See
 [Replay Sweep Assumptions](../../research/shaft_replay.md).
 
 ## Matched-Swing Manifest
