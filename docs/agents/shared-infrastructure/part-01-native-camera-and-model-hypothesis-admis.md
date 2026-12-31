@@ -214,6 +214,13 @@ version, which refuses a recording whose mask promises a point that is missing.
   joins the existing capsule/ellipsoid primitives. `visual_skeleton` remains
   the shared native-definition visual provider. Derived surfaces are model
   proxies where authored visual solids are absent, not measured anatomy.
+- `inertia_geometry.inertia_ellipsoid` is the one tensor-to-ellipsoid
+  conversion. `inertia_export.build_inertia_view` turns spec bytes and physics
+  poses into a hashed solid table and poses; `mujoco/python/inertia_view_export.py`
+  runs it on a fit bundle and `scripts/showcase_inertia_view.py` renders it with
+  `--inertia-view off|solid|ghost` (default `off`). The shapes match mass, centre
+  of mass and inertia; they are not anatomy, and size shows inertia per unit
+  mass. Impossible tensors are flagged, never repaired.
 - See `docs/user_guide/body_part_viz/` for end-user workflow guides
   and `docs/api/body_part_viz.md` for the full API surface.
 

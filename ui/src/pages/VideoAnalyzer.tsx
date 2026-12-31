@@ -12,11 +12,9 @@ import { useLandmarks, type ImageDetections } from '@/components/video/landmarks
  *
  * See issue #1206
  */
-import { Button as PositionButton } from '@/components/ui/Button';
 import { PositionStudio } from '@/components/video/positions/PositionStudio';
 
 import { VideoGuides } from '@/components/video/guides/VideoGuides';
-import { VideoLens } from '@/components/video/lens/VideoLens';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { PoseTimeline } from '@/components/video/timeline/PoseTimeline';
 import { usePosePlayback, validPoseClock } from '@/components/video/timeline/playback';
@@ -31,12 +29,12 @@ import {
 import { ExposureReview } from '@/components/video/exposures/ExposureReview';
 import { useTimedForces } from '@/components/video/useTimedForces';
 
-import { TraceButton, TraceWorkspace } from '@/components/video/tracing/VideoTrace';
+import { ReviewTools, type Review } from '@/components/video/ReviewTools';
+import { TraceWorkspace } from '@/components/video/tracing/VideoTrace';
 
 import { TempoControl } from '@/components/video/tempo/TempoControl';
 import { useTempoStudy } from '@/components/video/tempo/useTempoStudy';
 import { useLesson } from '@/components/video/cues/useLesson';
-import { LessonControl } from '@/components/video/cues/LessonControl';
 
 /** Video analysis result from the API. See issue #1206 */
 export interface VideoAnalysisResult {
@@ -148,12 +146,11 @@ function VideoAnalyzer() {
   const [aligning, setAligning] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [videoUrl, chooseVideo] = useLocalVideo();
-  const [reviewing, setReviewing] = useState(false);
+  const [review, setReview] = useState<Review | null>(null);
   const [analysis, setAnalysis] = useState<VideoAnalysisResult | null>(null);
   const pending = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [tracing, setTracing] = useState(false);
   const [estimatorType, setEstimatorType] = useState('mediapipe');
   const lesson = useLesson(file);
   const [minConfidence, setMinConfidence] = useState(0.5);
@@ -168,7 +165,6 @@ function VideoAnalyzer() {
   const [clipReady, setClipReady] = useState(false);
   const [exposure, setExposure] = useState<{ end: number; duration: number } | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [positionsOpen, setPositionsOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Read the decoded pixel grid once for guides, pose and calibrated overlays.
@@ -215,7 +211,7 @@ function VideoAnalyzer() {
         setExposure(null);
         setVideoDimensions({ width: 0, height: 0 });
         setFile(selected);
-        setReviewing(false);
+        setReview(null);
         chooseVideo(selected);
         setAnalysis(null);
         pending.current?.abort();
@@ -312,13 +308,19 @@ function VideoAnalyzer() {
               Size: {(file.size / 1024 / 1024).toFixed(1)} MB
             </div>
           )}
-          {videoUrl && (
-            <TraceButton open={() => setTracing(true)} />
+          {videoUrl && file && (
+            <ReviewTools
+              source={videoUrl}
+              player={videoRef}
+              file={file}
+              notebook={lesson}
+              open={setReview}
+            />
           )}
         </div>
 
         {videoUrl && (
-          <div className="px-4 pt-3 space-y-2">
+          <div className="px-4 pt-3">
             <Button
               variant="secondary"
               className="w-full"
@@ -333,36 +335,14 @@ function VideoAnalyzer() {
             >
               Swing Exposures
             </Button>
-            <Button className="w-full" onClick={() => {
-              videoRef.current?.pause();
-              setReviewing(true);
-            }}>Compare Videos</Button>
           </div>
         )}
 
         {/* Analysis Settings */}
         <div className="p-4 border-b border-gray-700 space-y-3">
-          {videoUrl && (
-            <PositionButton size="sm" variant="secondary" aria-haspopup="dialog" className="w-full"
-              onClick={() => setPositionsOpen(true)}>
-              Compare positions
-            </PositionButton>
-          )}
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
             Settings
           </h3>
-          {videoUrl && file && (
-            <LessonControl
-              key={videoUrl}
-              notebook={lesson}
-              source={videoUrl}
-              file={file}
-              player={videoRef}
-              onApply={(time) => {
-                if (videoRef.current) videoRef.current.currentTime = time;
-              }}
-            />
-          )}
 
           <div>
             <label className="text-xs text-gray-400 block mb-1">
@@ -468,8 +448,6 @@ function VideoAnalyzer() {
           )}
         </div>
 
-        {videoUrl && <VideoLens source={videoUrl} player={videoRef} />}
-
         {/* Error */}
         {error && (
           <div className="mx-4 mb-4 text-xs text-red-400 bg-red-900/20 p-2 rounded">
@@ -542,12 +520,11 @@ function VideoAnalyzer() {
         )}
         {videoUrl && (
           <TraceWorkspace
-            // Prefixed: a sibling tool in this container is keyed by the same URL.
             key={'trace:' + videoUrl}
-            open={tracing}
+            open={review === 'trace'}
             source={videoUrl}
             player={videoRef}
-            close={() => setTracing(false)}
+            close={() => setReview(null)}
           />
         )}
     </div>
@@ -644,16 +621,6 @@ function VideoAnalyzer() {
       : undefined;
 
   return (
-    <>
-      {videoUrl && (
-        <PositionStudio
-          key={videoUrl}
-          open={positionsOpen}
-          source={videoUrl}
-          player={videoRef}
-          close={() => setPositionsOpen(false)}
-        />
-      )}
     <ToolShell
       workspaceId="capture_analyze"
       toolId="video_analyzer"
@@ -691,10 +658,18 @@ function VideoAnalyzer() {
         <ExposureReview source={videoUrl} {...exposure} onDismiss={() => setExposure(null)} />
       )}
       {aligning && <StillAlignment onDismiss={() => setAligning(false)} />}
-      {reviewing && videoUrl && (
-        <VideoReviewDialog primary={videoUrl} close={() => setReviewing(false)} />
+      {review === 'pair' && videoUrl && (
+        <VideoReviewDialog primary={videoUrl} close={() => setReview(null)} />
+      )}
+      {videoUrl && (
+        <PositionStudio
+          key={videoUrl}
+          open={review === 'positions'}
+          source={videoUrl}
+          player={videoRef}
+          close={() => setReview(null)}
+        />
       )}
     </ToolShell>
-    </>
   );
 }

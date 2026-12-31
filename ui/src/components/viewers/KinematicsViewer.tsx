@@ -13,6 +13,9 @@ import { appearance, DEFAULT_MARKERS, type Appearance } from "../visualization/m
 import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
 import { prepareArcs } from "./segmentArc";
 import { useFrameReview } from "./useFrameReview";
+import { useRibbon } from "./ribbon/useRibbon";
+import { RibbonTools } from "./ribbon/RibbonTools";
+import type { Ribbon } from "./ribbon/range";
 import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
 import { PathPlane } from "./pathPlane/Panel";
 import { DIRECTIONS, scenePoints } from "./playback";
@@ -67,18 +70,20 @@ type LessonView = View & {
   onToggleGrid: () => void;
 };
 
-function Scene({ data, frame, position, links, start, end, arcs, look, focus, loopStart, onToggleGrid }: LessonView & {
+function Scene({ data, frame, position, links, start, end, arcs, look, focus, loopStart, onToggleGrid, ribbon }: LessonView & {
   position: number;
   links: KinematicsDocument["joints"];
   start: number;
   end: number;
   arcs: boolean;
   look: Appearance;
+  ribbon?: Ribbon;
 }) {
   const sample = useMemo(() => arcs ? prepareArcs(data) : null, [data, arcs]);
   const estimate = sample?.(position);
   const points = estimate?.points ?? scenePoints(data.frames, position);
   const place = useMemo(() => fitToScene(data), [data]);
+  const sweep = useMemo(() => ribbon && { data, place, ...ribbon }, [data, place, ribbon]);
   const joints = links.map((joint, index) => ({
     ...joint,
     position: place(points[index]),
@@ -121,6 +126,7 @@ function Scene({ data, frame, position, links, start, end, arcs, look, focus, lo
               focusedMarkers={[focus.startMarker, focus.endMarker]}
               extraLinks={focus.extraLinks}
               trails={trails}
+              sweep={sweep}
             />
           </OrbitReady>
         </Suspense>
@@ -353,6 +359,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const editor = useMarkerLinks(data.joints);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
+  const tools = useRibbon(data, start, frame);
   const [saved, save] = useState({ data, style: DEFAULT_MARKERS, open: false });
   if (saved.data !== data) save({ data, style: DEFAULT_MARKERS, open: false });
   const style = saved.data === data ? saved.style : DEFAULT_MARKERS;
@@ -370,6 +377,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
     arcs: review.smooth && review.arcs && !reduced,
     focus,
     loopStart: start,
+    ribbon: tools.ribbon,
     onToggleGrid: () => onFocus(toggleGrid(focus)),
   };
   const rate = data.frame_rate_hz;
@@ -422,6 +430,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       </TimeRuler>
       <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
+      <RibbonTools {...tools} />
       <MarkerStyling
         data={data}
         style={style}

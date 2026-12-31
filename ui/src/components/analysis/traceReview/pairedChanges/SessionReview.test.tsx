@@ -61,3 +61,22 @@ it('keeps event controls chronological and shows the actual scale beside the plo
   await user.click(screen.getByRole('button', { name: 'Compare Paired Changes' }));
   expect(screen.queryByRole('checkbox')).toBeNull();
 });
+
+it('keeps the session across review layouts and drops it with the clips', async () => {
+  const user = userEvent.setup();
+  render(<TraceReview />);
+  await user.click(screen.getByText('Compare Two Swings'));
+  load('Reference Clip', 30);
+  load('Player Clip', 40);
+  await user.click(await screen.findByRole('button', { name: 'Compare Paired Changes' }));
+  load('Session Swings', 25, 15, 5);
+  await screen.findByText('3 of 3 complete pairs');
+  await user.click(screen.getByRole('button', { name: 'Choose Review Tools' }));
+  for (const layout of ['Timing', 'Measurement', 'Lesson', 'All Tools']) {
+    await user.click(screen.getByRole('button', { name: layout }));
+    expect(screen.getByText('3 of 3 complete pairs')).toBeVisible();
+  }
+  expect(screen.getByRole('button', { name: 'Reference Group' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Clear Clips' }));
+  expect(screen.queryByRole('region', { name: 'Paired Changes' })).toBeNull();
+});

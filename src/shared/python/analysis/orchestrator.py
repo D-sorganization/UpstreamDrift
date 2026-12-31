@@ -846,20 +846,9 @@ class AnalysisOrchestrator:
                 "Divergence",
                 message="Joint index out of bounds",
             )
-        try:
-            time_div, divergence, slope = analyzer.compute_lyapunov_divergence(
-                velocities,
-                tau=5,
-                dim=3,
-            )
-        except AttributeError:
-            return self._empty(
-                "lyapunov_exponent",
-                f"Lyapunov Exponent Estimation: {self._joint_name(joint_idx)}",
-                "Time Lag",
-                "Divergence",
-                message="Method not implemented",
-            )
+        time_div, divergence, slope = analyzer.compute_lyapunov_divergence(
+            velocities, tau=5, dim=3
+        )
         if len(time_div) == 0:
             return self._empty(
                 "lyapunov_exponent",
@@ -871,8 +860,8 @@ class AnalysisOrchestrator:
         return PlotData(
             plot_type="lyapunov_exponent",
             title=f"Lyapunov Exponent Estimation: {self._joint_name(joint_idx)}",
-            x_label="Time Lag",
-            y_label="Divergence",
+            x_label="Time Lag (s)",
+            y_label="Mean Log Separation",
             series=[
                 PlotSeries(
                     "Divergence",
