@@ -68,13 +68,14 @@ class TestRealInventory:
 
     def test_already_shown_modules_are_do_not_show(self) -> None:
         by_name = {e.name: e for e in ENTRIES}
-        for shown in (
-            "Kinematic sequence",
-            "Ball flight",
-            "Impact",
-            "Shaft",
-        ):
+        for shown in ("Kinematic sequence", "Ball flight", "Impact", "Shaft"):
             assert by_name[shown].verdict == "do-not-show", shown
+
+    def test_known_module_callers(self) -> None:
+        callers = {e.name: {Path(p).name for p in e.callers} for e in ENTRIES}
+        assert "waist_motion.py" in callers["Trunk tilt and side bend"]
+        assert "run_grf_drift_study.py" in callers["Contact reaction"]
+        assert "displacement_sheet.py" in callers["Displacement"]
 
     def test_rendered_document_matches_inventory(self) -> None:
         assert DOC.read_text(encoding="utf-8") == render_markdown(ENTRIES)

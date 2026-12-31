@@ -22,14 +22,14 @@ Showcase videos already published (see `README.md` and `scripts/build_readme_sho
 | | tests: `tests/unit/analysis/test_swing_metrics.py` | callers: src/shared/python/analysis/reporting.py, src/api/services/analysis_service.py | | | | | |
 | Wrist lever angle | `src/shared/python/swing_comparison/metrics.py` | Lead forearm to shaft angle through the swing | no | no | None listed | needs-validation-or-wiring | Only reached via compare(); map fit points to marker names. |
 | | tests: `tests/unit/swing_comparison/test_metrics.py` | callers: none found | | | | | |
-| Trunk tilt and side bend | `src/shared/python/biomechanics/posture_impact_metrics.py` | Forward tilt and lateral bend at swing events | no | no | Translations part duplicates sway gap | needs-validation-or-wiring | The posture part has no caller; tests only. |
-| | tests: `tests/unit/biomechanics/test_posture_impact_metrics.py` | callers: none found | | | | | |
+| Trunk tilt and side bend | `src/shared/python/biomechanics/posture_impact_metrics.py` | Forward tilt and lateral bend at swing events | no | no | Translations part duplicates sway gap | needs-validation-or-wiring | The waist analysis uses translations. Only tests exercise the posture calculation. |
+| | tests: `tests/unit/biomechanics/test_posture_impact_metrics.py` | callers: src/shared/python/motion_matching/waist_motion.py | | | | | |
 | Swing posture | `src/shared/python/biomechanics/swing_posture_metrics.py` | Four pelvis and trunk geometry metrics at events | no | no | Sway gap, pelvis/thorax centres | needs-validation-or-wiring | No caller; partly duplicate. |
 | | tests: `tests/unit/biomechanics/test_swing_posture_metrics.py` | callers: none found | | | | | |
 | Rotation timing | `src/shared/python/biomechanics/rotation_timing.py` | When fractions of angular travel occur around an event | no | no | Kinematic-sequence video (06) | needs-validation-or-wiring | Report helper only; no swing entry point. |
 | | tests: `tests/unit/biomechanics/test_rotation_timing.py` | callers: src/shared/python/biomechanics/rotation_timing_report.py | | | | | |
-| Contact reaction | `src/shared/python/physics/contact_reaction_decomposition.py` | Pointwise attribution of constraint reaction by source | no | no | Drift share, ZTCF/ZVCF | needs-validation-or-wiring | Package re-export and tests only; no engine adapter found. |
-| | tests: `tests/unit/test_contact_reaction_decomposition.py` | callers: none found | | | | | |
+| Contact reaction | `src/shared/python/physics/contact_reaction_decomposition.py` | Pointwise attribution of constraint reaction by source | no | no | Drift share, ZTCF/ZVCF | needs-validation-or-wiring | The drift study evaluates reaction predictions. No production caller was found for decompose_contact_reaction. |
+| | tests: `tests/unit/test_contact_reaction_decomposition.py` | callers: scripts/research/proximal_distal_energy/run_grf_drift_study.py | | | | | |
 | Shot dispersion | `src/tools/native_viewer_export/shot_dispersion.py` | Flight spread from random grip roll and ball position | no | no | Ball-flight video (02) | needs-validation-or-wiring | Spreads are labelled illustrative, not measured. |
 | | tests: `tests/unit/tools/native_viewer_export/test_shot_dispersion_15150.py` | callers: src/tools/native_viewer_export/cli.py | | | | | |
 | Kinematic sequence | `src/shared/python/biomechanics/kinematic_sequence.py` | Order and timing of segment peak speeds | no | no | Video 06 (showcase sequence) | do-not-show | Already a showcase video. The API engine-driven path needs get_segment_angular_velocities, which no engine under src/ defines (guarded by hasattr in analysis_service.py). |
@@ -60,8 +60,8 @@ Showcase videos already published (see `README.md` and `scripts/build_readme_sho
 | | tests: `tests/unit/test_swing_comparison.py` | callers: none found | | | | | |
 | Swing band | `src/shared/python/biomechanics/swing_band.py` | Spread of repeated attempts against a reference | no | no | None listed | do-not-show | Needs repeated swings; plot helper only. |
 | | tests: `tests/unit/biomechanics/test_swing_band.py` | callers: none found | | | | | |
-| Displacement | `src/shared/python/biomechanics/displacement.py` | Point displacement difference between two recordings | no | no | Sway gap | do-not-show | Needs two recordings; handout helper only. |
-| | tests: `tests/unit/biomechanics/test_displacement.py` | callers: none found | | | | | |
+| Displacement | `src/shared/python/biomechanics/displacement.py` | Point displacement difference between two recordings | no | no | Sway gap | do-not-show | The handout compares positions across two recordings. |
+| | tests: `tests/unit/biomechanics/test_displacement.py` | callers: src/shared/python/biomechanics/displacement_sheet.py | | | | | |
 
 ## Verified Defects and Corrections
 
