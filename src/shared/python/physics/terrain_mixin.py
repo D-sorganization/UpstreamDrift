@@ -15,10 +15,12 @@ Usage:
 from __future__ import annotations
 
 import math
+from numbers import Real
 from typing import Any, Protocol
 
 import numpy as np
 
+from src.shared.python.core.constants import GOLF_BALL_MASS_FLOAT
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.physics.terrain import Terrain, TerrainType
 from src.shared.python.physics.terrain_engine import (
@@ -28,6 +30,20 @@ from src.shared.python.physics.terrain_engine import (
 )
 
 logger = get_logger(__name__)
+
+
+def _ball_property(name: str, value: object) -> float:
+    """Require a finite, positive mass or radius before selecting a turf model."""
+    error = f"{name} must be a finite positive number"
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(error)
+    try:
+        scalar = float(value)
+    except OverflowError as exc:
+        raise ValueError(error) from exc
+    if not math.isfinite(scalar) or scalar <= 0:
+        raise ValueError(error)
+    return scalar
 
 
 class HasPosition(Protocol):
@@ -89,8 +105,9 @@ class TerrainMixin:
 
         # Create contact models
         self._contact_model = TerrainContactModel(terrain)
-        if use_compressible_turf:
-            self._turf_model = CompressibleTurfModel(terrain)
+        self._turf_model = (
+            CompressibleTurfModel(terrain) if use_compressible_turf else None
+        )
 
         logger.info(
             f"Terrain set: {terrain.name} (compressible={use_compressible_turf})"
@@ -436,7 +453,7 @@ class TerrainAwareSimulation:
         self,
         impact_position: np.ndarray,
         impact_velocity: np.ndarray,
-        ball_mass: float = 0.04593,
+        ball_mass: float = GOLF_BALL_MASS_FLOAT,
         ball_radius: float = 0.02135,
     ) -> dict[str, Any]:
         """Simulate ball landing on terrain.
@@ -450,10 +467,13 @@ class TerrainAwareSimulation:
             ball_radius: Ball radius (meters)
 
         Returns:
-            Dictionary with landing results
+            Landing results with absorbed and remaining energy in joules.
+            Their sum is the incoming kinetic energy for the specified mass.
         """
         if impact_position is None:
             raise ValueError("impact_position must be provided")
+        ball_mass = _ball_property("ball_mass", ball_mass)
+        ball_radius = _ball_property("ball_radius", ball_radius)
         x, y, z = impact_position
 
         # Get terrain properties
@@ -468,7 +488,9 @@ class TerrainAwareSimulation:
 
         # Compute energy absorption if using turf model
         if self.turf_model is not None:
-            energy = self.turf_model.compute_energy_absorption(x, y, impact_velocity)
+            energy = self.turf_model.compute_energy_absorption(
+                x, y, impact_velocity, mass=ball_mass, radius=ball_radius
+            )
             energy_absorbed = energy["absorbed_energy"]
             energy_remaining = energy["remaining_energy"]
         else:
@@ -483,7 +505,9 @@ class TerrainAwareSimulation:
 
         # Get lie quality
         if self.turf_model is not None:
-            lie = self.turf_model.compute_lie_quality(x, y, ball_radius)
+            lie = self.turf_model.compute_lie_quality(
+                x, y, ball_radius, ball_mass=ball_mass
+            )
         else:
             lie = {"lie_type": "normal", "playability_factor": 1.0}
 

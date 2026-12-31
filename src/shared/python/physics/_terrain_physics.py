@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from src.shared.python.core.constants import GRAVITY
+from src.shared.python.core.constants import GOLF_BALL_MASS_FLOAT, GRAVITY
 from src.shared.python.physics.terrain import Terrain
 
 
@@ -375,6 +375,8 @@ class CompressibleTurfModel:
         x: float,
         y: float,
         ball_radius: float = 0.02135,
+        *,
+        ball_mass: float = GOLF_BALL_MASS_FLOAT,
     ) -> dict[str, Any]:
         """Compute golf ball lie quality at a position.
 
@@ -385,6 +387,7 @@ class CompressibleTurfModel:
             x: X position (meters)
             y: Y position (meters)
             ball_radius: Golf ball radius (meters)
+            ball_mass: Mass in kilograms used for static compression
 
         Returns:
             Dictionary with lie_type, sitting_depth, grass_interference,
@@ -396,7 +399,7 @@ class CompressibleTurfModel:
         terrain_type = self.terrain.get_terrain_type(x, y)
 
         # Ball weight creates compression
-        ball_weight = 0.04593 * GRAVITY  # Golf ball weight in N
+        ball_weight = ball_mass * GRAVITY  # Golf ball weight in N
 
         # Effective sitting depth based on compression
         max_compression = material.get_max_compression_depth()
@@ -449,7 +452,7 @@ class CompressibleTurfModel:
         x: float,
         y: float,
         impact_velocity: np.ndarray,
-        mass: float = 0.04593,  # Golf ball mass
+        mass: float = GOLF_BALL_MASS_FLOAT,
         radius: float = 0.02135,
     ) -> dict[str, float]:
         """Compute energy absorbed by turf during impact.
