@@ -336,3 +336,71 @@ class TestMirrorReflectionConvention:
         builder.mirror("x")
         assert builder.joints[0].origin.rpy[2] == pytest.approx(math.pi / 2)
         assert builder.joints[0].axis == (1.0, 0.0, 0.0)
+
+
+MIRROR_INERTIA_URDF = """<robot name="r">
+<link name="base_link"/>
+<link name="left_arm"><inertial><origin xyz="0.05 0.30 -0.02"/><mass value="2"/>
+<inertia ixx="1" iyy="2" izz="3" ixy="0.1" ixz="0.2" iyz="0.3"/></inertial></link>
+<joint name="left_shoulder" type="revolute"><parent link="base_link"/><child link="left_arm"/>
+<origin xyz="0 0.2 0"/><axis xyz="0 0 1"/><limit lower="-1" upper="1" effort="1" velocity="1"/></joint>
+</robot>"""
+
+
+class TestMirrorSubtreeInertia:
+    """mirror_subtree must reflect COM and products of inertia (M I M)."""
+
+    @pytest.mark.parametrize(
+        ("axis", "expected_com", "expected_products"),
+        [
+            ("y", (0.05, -0.30, -0.02), (-0.1, 0.2, -0.3)),
+            ("x", (-0.05, 0.30, -0.02), (-0.1, -0.2, 0.3)),
+            ("z", (0.05, 0.30, 0.02), (0.1, -0.2, -0.3)),
+        ],
+    )
+    def test_mirror_subtree_reflects_inertia(
+        self,
+        axis: str,
+        expected_com: tuple[float, float, float],
+        expected_products: tuple[float, float, float],
+    ) -> None:
+        editor = FrankensteinEditor()
+        editor.load_model("m", MIRROR_INERTIA_URDF)
+        new_name = editor.mirror_subtree("m", "left_arm", axis)[0]
+        inertia = editor.get_model("m").get_link(new_name).inertia
+        assert inertia.center_of_mass == pytest.approx(expected_com)
+        assert (inertia.ixy, inertia.ixz, inertia.iyz) == pytest.approx(
+            expected_products
+        )
+        assert (inertia.ixx, inertia.iyy, inertia.izz) == pytest.approx((1.0, 2.0, 3.0))
+        assert inertia.mass == pytest.approx(2.0)
+
+
+class TestPartialPrismaticLimits:
+    """Partial limits must not be stored inverted; bad values rejected."""
+
+    @pytest.mark.parametrize(
+        "limits",
+        [
+            {"lower": 0.2},
+            {"upper": -0.2},
+            {"lower": 0.2, "upper": 0.1},
+            {"lower": float("nan"), "upper": 0.1},
+            {"lower": -0.1, "upper": float("inf")},
+            {"lower": True, "upper": 0.1},
+            {"lower": "0", "upper": 0.1},
+        ],
+    )
+    def test_inverted_or_invalid_prismatic_limits_rejected(
+        self, limits: dict[str, object]
+    ) -> None:
+        builder = _builder_with_base()
+        with pytest.raises(ValueError, match="limits"):
+            builder.add_segment(
+                {
+                    "name": "slide",
+                    "parent": "base",
+                    "joint": {"type": "prismatic", "limits": limits},
+                }
+            )
+        assert "slide" not in builder.get_link_names()

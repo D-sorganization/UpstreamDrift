@@ -25,6 +25,7 @@ from src.shared.python.model_generation.core.types import (  # noqa: E402
 )
 from src.shared.python.contracts import require  # noqa: E402
 from src.shared.python.model_generation.builders.manual_builder import (  # noqa: E402
+    mirror_inertia,
     mirror_rpy,
     mirror_vector,
 )
@@ -621,6 +622,9 @@ class ModificationMixin:
                     rpy=mirror_rpy(new_link.collision_origin.rpy, axis_idx),
                 )
 
+            if new_link.inertia:
+                new_link.inertia = mirror_inertia(new_link.inertia, axis_idx)
+
             model.links.append(new_link)
             created_links.append(new_link.name)
 
@@ -677,8 +681,9 @@ class ModificationMixin:
 
         Mirroring is a right-handed reflection (see
         ``ManualBuilder.mirror``): orientations transform as
-        ``M R M^-1``, revolute/continuous axes as axial vectors ``-M a``
-        and prismatic axes as polar vectors ``M a``.
+        ``M R M^-1``, revolute/continuous axes as axial vectors ``-M a``,
+        prismatic axes as polar vectors ``M a``, and link inertia as
+        ``M I M`` with the centre of mass reflected as a polar vector.
 
         Useful for creating symmetric limbs (left/right).
 

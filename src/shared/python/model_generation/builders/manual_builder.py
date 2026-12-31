@@ -101,6 +101,28 @@ def mirror_vector(
     return tuple(result)
 
 
+def mirror_inertia(inertia: Inertia, axis_idx: int) -> Inertia:
+    """Reflect an inertia through the plane normal to ``axis_idx``.
+
+    The centre of mass is a polar vector (``M v``) and the tensor
+    transforms as ``M I M``: diagonal terms are unchanged and a product
+    of inertia flips sign exactly when precisely one of its axes is the
+    mirror axis.
+    """
+    new_com = list(inertia.center_of_mass)
+    new_com[axis_idx] = -new_com[axis_idx]
+    return Inertia(
+        ixx=inertia.ixx,
+        iyy=inertia.iyy,
+        izz=inertia.izz,
+        ixy=-inertia.ixy if axis_idx != 2 else inertia.ixy,
+        ixz=-inertia.ixz if axis_idx != 1 else inertia.ixz,
+        iyz=-inertia.iyz if axis_idx != 0 else inertia.iyz,
+        mass=inertia.mass,
+        center_of_mass=tuple(new_com),  # type: ignore[arg-type]
+    )
+
+
 class ManualBuilder(BaseURDFBuilder):
     """
     Manual URDF builder with segment-by-segment construction.
@@ -380,19 +402,8 @@ class ManualBuilder(BaseURDFBuilder):
                 rpy=mirror_rpy(link.collision_origin.rpy, axis_idx),
             )
 
-            # Mirror COM
-            new_com = list(link.inertia.center_of_mass)
-            new_com[axis_idx] = -new_com[axis_idx]
-            link.inertia = Inertia(
-                ixx=link.inertia.ixx,
-                iyy=link.inertia.iyy,
-                izz=link.inertia.izz,
-                ixy=-link.inertia.ixy if axis_idx != 2 else link.inertia.ixy,
-                ixz=-link.inertia.ixz if axis_idx != 1 else link.inertia.ixz,
-                iyz=-link.inertia.iyz if axis_idx != 0 else link.inertia.iyz,
-                mass=link.inertia.mass,
-                center_of_mass=tuple(new_com),
-            )
+            # Mirror COM and inertia tensor
+            link.inertia = mirror_inertia(link.inertia, axis_idx)
 
         # Mirror joint origins and axes. Revolute/continuous axes are
         # axial vectors; prismatic axes are polar vectors.
@@ -608,12 +619,29 @@ class ManualBuilder(BaseURDFBuilder):
         limits_data = joint_data.get("limits", {})
         limits = None
         if limits_data:
+            for key in ("lower", "upper", "effort", "velocity"):
+                if key in limits_data:
+                    value = limits_data[key]
+                    if (
+                        isinstance(value, bool)
+                        or not isinstance(value, (int, float))
+                        or not math.isfinite(value)
+                    ):
+                        raise ValueError(
+                            f"joint limits {key!r} must be a finite number, "
+                            f"got {value!r}"
+                        )
             if joint_type is JointType.PRISMATIC:
                 lower = limits_data.get("lower", -0.1)
                 upper = limits_data.get("upper", 0.1)
             else:
                 lower = math.radians(limits_data.get("lower", -180))
                 upper = math.radians(limits_data.get("upper", 180))
+            if lower > upper:
+                raise ValueError(
+                    f"joint limits must satisfy lower <= upper, got "
+                    f"lower={lower!r}, upper={upper!r}"
+                )
             limits = JointLimits(
                 lower=lower,
                 upper=upper,
