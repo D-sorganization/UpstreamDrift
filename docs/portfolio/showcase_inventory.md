@@ -1,8 +1,8 @@
 # Showcase Inventory: Computed but Unshown Modules
 
-Canonical source: `scripts/showcase_inventory.py` (#18162). Regenerate with `python -m scripts.showcase_inventory --write-doc`.
+The [inventory source](../../scripts/config/showcase_inventory.json) tracks #18162. Regenerate with `python -m scripts.showcase_inventory --write-doc`.
 
-No candidate below has validated output for the showcased swing in this checkout: the reviewed source exports live outside it and nothing here was run against them. Candidates without validated output are not scheduled for production. "Ready to video" means wired code with tests and inputs a fit can supply, nothing more.
+0 of 27 candidates have validated output for the showcased swing (0 scheduled for production). Scheduling requires validated output. "Ready to video" means the code has tests and can use inputs from a fit.
 
 Showcase videos already published (see `README.md` and `scripts/build_readme_showcase_assets.py`): 01 impact and club, 02 ball flight, 05 ground reaction, 06 torques and kinematic sequence, 07 tension/compression, 09 four shaft flexes.
 

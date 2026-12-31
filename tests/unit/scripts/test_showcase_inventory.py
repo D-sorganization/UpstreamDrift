@@ -8,36 +8,41 @@ production; the rendered document matches the structured inventory.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from scripts.showcase_inventory import (
     ENTRIES,
     InventoryEntry,
+    _load_entries,
     render_markdown,
     validate_entries,
 )
+
+pytestmark = pytest.mark.unit
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DOC = REPO_ROOT / "docs" / "portfolio" / "showcase_inventory.md"
 
 
-def _entry(**overrides: object) -> InventoryEntry:
-    base: dict[str, object] = {
-        "name": "probe",
-        "module": "scripts/showcase_inventory.py",
-        "computes": "probe metric",
-        "tests": ("tests/unit/scripts/test_showcase_inventory.py",),
-        "callers": (),
-        "overlap": "none listed",
-        "verdict": "needs-validation-or-wiring",
-        "reason": "probe",
-        "validated_for_showcased_swing": False,
-        "scheduled_for_production": False,
-    }
-    base.update(overrides)
-    return InventoryEntry(**base)  # type: ignore[arg-type]
+def _entry(**overrides: Any) -> InventoryEntry:
+    base = replace(
+        ENTRIES[0], validated_for_showcased_swing=False, scheduled_for_production=False
+    )
+    return replace(base, **overrides)
+
+
+@pytest.mark.parametrize(
+    "data", ["[]", "[null]", '[{"tests": "path"}]', '[{"tests": [], "callers": 1}]']
+)
+def test_reject_malformed_records(tmp_path: Path, data: str) -> None:
+    source = tmp_path / "inventory.json"
+    source.write_text(data, encoding="utf-8")
+    with pytest.raises(ValueError):
+        _load_entries(source)
 
 
 class TestRealInventory:
@@ -72,25 +77,18 @@ class TestRealInventory:
             assert by_name[shown].verdict == "do-not-show", shown
 
     def test_rendered_document_matches_inventory(self) -> None:
-        assert DOC.read_text() == render_markdown(ENTRIES)
+        assert DOC.read_text(encoding="utf-8") == render_markdown(ENTRIES)
 
 
 class TestValidatorContracts:
-    def test_missing_module_is_reported(self) -> None:
-        errors = validate_entries(
-            (_entry(module="scripts/does_not_exist_probe.py"),), REPO_ROOT
+    @pytest.mark.parametrize("kind", ["module", "test", "caller"])
+    def test_missing_path_is_reported(self, kind: str) -> None:
+        path = "does_not_exist_probe.py"
+        entry = (
+            _entry(module=path) if kind == "module" else _entry(**{kind + "s": (path,)})
         )
-        assert any("module missing" in e for e in errors)
-
-    def test_missing_test_is_reported(self) -> None:
-        errors = validate_entries(
-            (_entry(tests=("tests/unit/scripts/nope_probe.py",)),), REPO_ROOT
-        )
-        assert any("test missing" in e for e in errors)
-
-    def test_missing_caller_is_reported(self) -> None:
-        errors = validate_entries((_entry(callers=("src/nope_probe.py",)),), REPO_ROOT)
-        assert any("caller missing" in e for e in errors)
+        errors = validate_entries((entry,), REPO_ROOT)
+        assert any(f"{kind} missing" in e for e in errors)
 
     def test_scheduling_unvalidated_candidate_is_rejected(self) -> None:
         errors = validate_entries((_entry(scheduled_for_production=True),), REPO_ROOT)
@@ -119,3 +117,18 @@ class TestValidatorContracts:
 def test_malformed_text_fields_are_rejected(bad: object) -> None:
     errors = validate_entries((_entry(reason=bad),), REPO_ROOT)
     assert errors
+
+
+def test_summary_counts_only_validated_and_scheduled_rows() -> None:
+    entries = (
+        _entry(
+            name="ready",
+            validated_for_showcased_swing=True,
+            scheduled_for_production=True,
+        ),
+        _entry(name="verified", validated_for_showcased_swing=True),
+        _entry(name="pending"),
+    )
+    assert validate_entries(entries, REPO_ROOT) == []
+    assert "2 of 3 candidates have validated output" in render_markdown(entries)
+    assert "1 scheduled for production" in render_markdown(entries)
