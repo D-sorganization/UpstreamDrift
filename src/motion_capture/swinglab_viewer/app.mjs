@@ -12,6 +12,7 @@ import { eventPins, ghostFrame } from './pins.mjs';
 import { LANDMARK_NAMES, landmarkDeltas, renderViews, showDeltas, splitViewports, syntheticReferenceRW3 } from './compare.mjs';
 import { createStudio } from './studio.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
+import { createCoach } from './coach_view.mjs';
 
 import { confirmAxes, inspectCapture, rotateAxes, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
 
@@ -128,7 +129,7 @@ function drawViews() {
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
   views[0].hide = ghost.skeleton.objects;
-  views[1].hide = [swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
+  views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   renderViews(renderer, h, views, (view) => {
     camera.position.copy(home);
     if (view === views[1]) camera.position.add(ghost.offset);
@@ -278,6 +279,9 @@ $('calibrate').onclick = () => {
   showDelivery();
 };
 
+const guides = new THREE.Group();
+const coach = createCoach(THREE, guides, seek, render);
+
 const eventFields = ['address', 'top', 'impact'];
 const angleText = (value) => (Number.isFinite(value) ? `${value.toFixed(1)}°` : 'Unavailable');
 
@@ -307,6 +311,7 @@ function updateRotation() {
 }
 
 function show(frame) {
+  coach.show(frame);
   swing.frame = frame;
   showAngle();
   $('frame').value = frame;
@@ -482,6 +487,7 @@ function load(parsed, source, override, anchors = []) {
   $('confirm').onclick=()=>load(parsed,source,{...state,confirmed:true});
   $('badge').textContent=override?.confirmed ? state.badge : override ? 'Unconfirmed' : 'Auto-Inferred';
   $('warnings').textContent=state.warnings.join(' ');
+  if (override?.confirmed) return; // The same axes only update the badge and warnings.
   stop();
   removeGhost();
   for (const child of [...scene.children]) scene.remove(child);
@@ -505,6 +511,8 @@ function load(parsed, source, override, anchors = []) {
   swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
   resize(); aim('Home');
+  scene.add(guides);
+  coach.reset(swing, floorGrid.position.z, parsed.captureId && `${parsed.captureId}:${state.up}:${state.target}`);
   listJoints(); pickTraces(presetItems('Club+Hands', tracks));
   applyBackdrop(backdropMode);
   $('joint').replaceChildren(...[ANY_JOINT, ...tracks.map(({ item }) => item)].map((name) => new Option(name, name)));
@@ -575,13 +583,20 @@ function demoCapture() {
   for (const [item, start, end] of [['Club', 126, 129], ['Club', 150, 162], ['LHand', 60, 62]]) {
     for (const axis of ['X', 'Y', 'Z']) for (let f = start; f <= end; f++) parsed.rows[f][parsed.itemMap[item][axis]] = Number.NaN;
   }
+  parsed.captureId = 'swinglab-demo-v1';
   return parsed;
 }
 async function openFile(file) {
   if (!file) return;
   const request = ++generation;
   try {
-    const parsed = parseRW3(await file.text(), file.name);
+    const bytes = await file.arrayBuffer();
+    if (request !== generation) return;
+    const parsed = parseRW3(new TextDecoder().decode(bytes), file.name);
+    if (globalThis.crypto?.subtle) {
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      parsed.captureId = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+    }
     if (request === generation) load(parsed, 'Local file');
   } catch (error) { if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`; }
 }
@@ -754,7 +769,7 @@ $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo', 
 for (const id of [...eventFields, 'axialLead']) $(id).oninput = updateRotation;
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'drawer', 'side', 'tools', 'bar']) panels.observe($(id));
+for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'drawer', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
