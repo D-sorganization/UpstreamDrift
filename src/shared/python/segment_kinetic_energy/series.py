@@ -10,6 +10,7 @@ from .contracts import (
     SegmentKineticEnergyFrame,
     SegmentKineticEnergyPeak,
     SegmentKineticEnergyProvider,
+    _finite_scalar,
 )
 
 __all__ = ["SegmentKineticEnergySeries"]
@@ -26,8 +27,11 @@ class SegmentKineticEnergySeries:
     def __post_init__(self) -> None:
         if len(self.times_s) != len(self.frames):
             raise ValueError("times_s and frames must have the same length")
-        if self.frames and self.frames[0].engine != self.engine:
-            raise ValueError("engine must match every frame")
+        for time_s, frame in zip(self.times_s, self.frames, strict=True):
+            if frame.engine != self.engine:
+                raise ValueError("engine must match every frame")
+            if _finite_scalar(time_s, "times_s") != frame.time_s:
+                raise ValueError("times_s must match every frame time")
 
     @classmethod
     def from_trajectory(
@@ -42,12 +46,13 @@ class SegmentKineticEnergySeries:
         n = len(times)
         if not (len(qpos_traj) == len(qvel_traj) == n):
             raise ValueError("trajectory arrays must align with times")
+        times_s = tuple(_finite_scalar(t, "times") for t in times)
         frames = tuple(
-            provider.frame_at(qpos_traj[i], qvel_traj[i], time_s=float(times[i]))
-            for i in range(n)
+            provider.frame_at(qpos_traj[i], qvel_traj[i], time_s=t)
+            for i, t in enumerate(times_s)
         )
         return cls(
-            times_s=tuple(float(t) for t in times),
+            times_s=times_s,
             engine=provider.ENGINE,
             frames=frames,
         )

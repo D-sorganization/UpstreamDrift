@@ -2,12 +2,33 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from numbers import Real
 from typing import ClassVar, Protocol, runtime_checkable
 
 MUJOCO_SYSTEM_KE_RTOL: float = 1e-9
 MUJOCO_SYSTEM_KE_ATOL: float = 1e-12
 PEAK_HIGHLIGHT_FRACTION: float = 0.98
+
+
+def _finite_scalar(value: object, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{label} must be a finite number")
+    try:
+        scalar = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{label} must be a finite number") from exc
+    if not math.isfinite(scalar):
+        raise ValueError(f"{label} must be a finite number")
+    return scalar
+
+
+def _energy(value: float, label: str) -> float:
+    energy = _finite_scalar(value, label)
+    if energy < -1e-15:
+        raise ValueError(f"{label} must be a non-negative number")
+    return energy
 
 
 @dataclass(frozen=True)
@@ -28,15 +49,10 @@ class SegmentKineticEnergySample:
             raise ValueError("body_index must be non-negative")
         if len(self.com_m) != 3:
             raise ValueError("com_m must have length 3")
-        for label, value in (
-            ("translational_j", self.translational_j),
-            ("rotational_j", self.rotational_j),
-            ("total_j", self.total_j),
-        ):
-            if not isinstance(value, (int, float)) or value < -1e-15:
-                raise ValueError(f"{label} must be a non-negative number")
-        total = self.translational_j + self.rotational_j
-        if abs(total - self.total_j) > max(1e-9, 1e-9 * max(total, self.total_j)):
+        trans = _energy(self.translational_j, "translational_j")
+        rot = _energy(self.rotational_j, "rotational_j")
+        total = _energy(self.total_j, "total_j")
+        if not math.isclose(trans + rot, total, rel_tol=1e-9, abs_tol=1e-9):
             raise ValueError("translational_j + rotational_j must equal total_j")
 
 
@@ -55,6 +71,9 @@ class SegmentKineticEnergyFrame:
             raise ValueError("unsupported schema_version")
         if not isinstance(self.engine, str) or not self.engine.strip():
             raise ValueError("engine must be a non-empty string")
+        _finite_scalar(self.time_s, "time_s")
+        if self.system_kinetic_j is not None:
+            _energy(self.system_kinetic_j, "system_kinetic_j")
 
 
 @dataclass(frozen=True)
