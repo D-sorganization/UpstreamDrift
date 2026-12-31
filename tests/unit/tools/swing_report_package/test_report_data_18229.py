@@ -37,8 +37,8 @@ def _with(name: str, channel: Channel):
 def test_fixture_covers_every_showcase_video(folder: Path) -> None:
     manifest = validate_report_data(folder)
     coverage = {row["video"]: row["missing"] for row in manifest["coverage"]}
-    assert set(getattr(load_catalog(), "showcase", {})) <= set(coverage)
-    assert len(coverage) == 15 and not any(coverage.values())
+    assert set(coverage) == set(load_catalog().showcase)
+    assert not any(coverage.values())
     columns = {c["id"]: c["columns"] for c in manifest["channels"]}
     assert columns["external_F"][1] == "external_F__lead_foot__y"
     assert columns["plane_force_N"][1] == "plane_force_N__normal"
@@ -59,7 +59,8 @@ def test_gaps_stay_empty_and_missing_channels_are_listed(tmp_path: Path) -> None
     values[3] = np.nan
     data = _with("closure_deg_s", Channel(values, "fitted"))
     channels = {k: v for k, v in data.channels.items() if k != "sway_m"}
-    write_report_data(replace(data, channels=channels), tmp_path / "out")
+    data = replace(data, channels=channels, missing={"sway_m": "Not tracked"})
+    write_report_data(data, tmp_path / "out")
     coverage = validate_report_data(tmp_path / "out")["coverage"]
     assert {r["video"]: r["missing"] for r in coverage}["sway"] == ["sway_m"]
     table = pd.read_csv(tmp_path / "out" / "kinematics.csv")

@@ -15,6 +15,7 @@ from src.tools.swing_report_package.report_data import (
     Channel,
     ReportData,
     Scalar,
+    load_dictionary,
     write_report_data,
 )
 from src.tools.swing_report_package.report_data_fixture import synthetic_report_data
@@ -28,16 +29,19 @@ def _channel(values: list, source_class: str = "estimated", *labels: str) -> Cha
 
 def _data() -> ReportData:
     """Three made-up samples of a few dictionary channels, one of them with a gap."""
+    channels = {
+        "path_force_N": _channel([1.0, np.nan, 5.0]),
+        "path_force_ztcf_N": _channel([2.0, 2.0, 2.0]),
+        "cop_xy_m": _channel([[3.0, 4.0]] * 3, "fitted"),
+        "swing_deg": _channel([[1.0]] * 3, "estimated", "pelvis"),
+        "tour_low_deg": _channel([[0.0]] * 3, "estimated", "pelvis"),
+        "tour_high_deg": _channel([[2.0]] * 3, "estimated", "pelvis"),
+    }
+    absent = set(load_dictionary()) - set(channels)
     return ReportData(
         time_s=np.array([0.0, 0.5, 1.0]),
-        channels={
-            "path_force_N": _channel([1.0, np.nan, 5.0]),
-            "path_force_ztcf_N": _channel([2.0, 2.0, 2.0]),
-            "cop_xy_m": _channel([[3.0, 4.0]] * 3, "fitted"),
-            "swing_deg": _channel([[1.0]] * 3, "estimated", "pelvis"),
-            "tour_low_deg": _channel([[0.0]] * 3, "estimated", "pelvis"),
-            "tour_high_deg": _channel([[2.0]] * 3, "estimated", "pelvis"),
-        },
+        channels=channels,
+        missing=dict.fromkeys(absent, "Not part of this made-up swing"),
         target_direction=(1.0, 0.0, 0.0),
         handedness="right",
         synthetic=True,
