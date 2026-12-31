@@ -54,7 +54,9 @@ Both NPZs need increasing seconds `t`. In `package_catalog.json`, `showcase` map
 Use the fit for kinematic rows below, dynamics for the rest. Supply precomputed series in the indicated units.
 Record the sway origin, target direction, handedness, reference cohort, phase alignment and settings in adapter evidence.
 Change job arguments when model weights, imported modules or other external dependencies change.
-Resume checks capture, job, direct script, catalog and artifact hashes. Use one writer per folder.
+Resume checks hashes for the capture, job, catalog, artifacts, every adapter argument naming an existing file
+and the module entry point for `-m` (including a package’s `__main__.py`). Each adapter has a one-hour timeout.
+Use one writer per folder.
 
 ### Coverage Matrix
 

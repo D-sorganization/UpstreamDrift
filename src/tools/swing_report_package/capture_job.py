@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import errno
 from html import escape
 import json
 from pathlib import Path
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from .catalog import CATALOG_PATH
 from .runner import content_hash
 
 Row = dict[str, Any]
+ADAPTER_TIMEOUT = 3600
 STAGES = ("ingest", "fit", "gates", "dynamics", "checks")
 WIDTH = {"axis_direction": 3, "axis_point_m": 3, "cop_xy_m": 2, "com_xy_m": 2}
 KINEMATIC = {
@@ -40,15 +43,72 @@ def _valid(root: Path, row: Row) -> bool:
     )
 
 
+def _module_file(command: list[str]) -> Path | None:
+    """Resolve -m in the child interpreter, stopping at a script or inline code."""
+    index = 0
+    while index < len(command):
+        arg = command[index]
+        if not arg.startswith("-") or arg in ("-", "--") or arg.startswith("-c"):
+            break
+        if not arg.startswith("-m"):
+            index += 2 if arg in ("-W", "-X", "--check-hash-based-pycs") else 1
+            continue
+        module = arg[2:] or next(iter(command[index + 1 :]), "")
+        if not module:
+            raise ValueError("missing adapter module name")
+        probe = (
+            "import importlib.util as u, sys; name = sys.argv[1]; "
+            "spec = u.find_spec(name); "
+            "print(u.find_spec(name + '.__main__').origin "
+            "if spec.submodule_search_locations is not None else spec.origin)"
+        )
+        try:
+            result = subprocess.run(
+                [sys.executable, *command[:index], "-c", probe, module],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=True,
+            )
+            return Path(result.stdout.strip())
+        except subprocess.SubprocessError as exc:
+            raise ValueError(f"cannot resolve adapter module {module}") from exc
+    return None
+
+
+def _adapter_hashes(config: Mapping[str, list[str]]) -> dict[str, str]:
+    """Hash file arguments and Python module entry points for every stage."""
+    files: set[Path] = set()
+    for command in config.values():
+        for arg in command:
+            path = Path(arg)
+            try:
+                if path.is_file():
+                    files.add(path)
+            except OSError as exc:
+                if exc.errno != errno.ENAMETOOLONG:  # Long inline -c programs
+                    raise
+        if module := _module_file(command):
+            files.add(module)
+    return {str(path): content_hash(path) for path in files}
+
+
 def _stage(name: str, command: list[str], source: Path, target: Path) -> Row:
     gate = name in ("gates", "checks")
     target.unlink(missing_ok=True)
     args = [sys.executable, *command, str(source)]
     if not gate:
         args.append(str(target))
-    with target.with_suffix(".log").open("wb") as log:
+    with TemporaryDirectory() as cache, target.with_suffix(".log").open("wb") as log:
+        if any(arg.startswith("-m") for arg in command):
+            # Equal-size edits within one timestamp tick can reuse stale bytecode.
+            args[1:1] = ["-X", f"pycache_prefix={cache}"]
         result = subprocess.run(
-            args, stdout=subprocess.PIPE if gate else log, stderr=log, check=True
+            args,
+            stdout=subprocess.PIPE if gate else log,
+            stderr=log,
+            check=True,
+            timeout=ADAPTER_TIMEOUT,
         )
     if gate:
         evidence = json.loads(result.stdout)
@@ -168,11 +228,7 @@ def run_capture(
         "input": content_hash(capture),
         "settings": content_hash(job),
         "catalog": content_hash(CATALOG_PATH),
-        "scripts": {
-            cmd[0]: content_hash(Path(cmd[0]))
-            for cmd in config.values()
-            if Path(cmd[0]).is_file()
-        },
+        "scripts": _adapter_hashes(config),
     }
     if root.resolve() in (capture.resolve().parent, job.resolve().parent):
         raise ValueError("inputs must be outside the output folder")
@@ -203,7 +259,7 @@ def run_capture(
                 source = target.resolve()
             if name == "gates":
                 fit_reuse = reuse
-        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
             detail = (
                 f"exit {exc.returncode}, see {name}.log"
                 if isinstance(exc, subprocess.CalledProcessError)
