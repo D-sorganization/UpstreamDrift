@@ -127,7 +127,7 @@ def build_executable_specs(
 ) -> tuple[ExecutableSpec, ...]:
     """Build executable metadata for the selected packaging profile."""
     icon_path = str(
-        project_root / "src" / "launchers" / "assets" / "golf_robot_icon.ico"
+        project_root / "src" / "launchers" / "assets" / "golf_logo.ico"
     )
     executables = [
         ExecutableSpec(
@@ -187,7 +187,7 @@ def build_setup_configuration(
         "add_to_path": True,
         "initial_target_dir": rf"[ProgramFilesFolder]\UpstreamDrift\{profile.profile_id}",
         "install_icon": str(
-            project_root / "src" / "launchers" / "assets" / "golf_robot_icon.ico"
+            project_root / "src" / "launchers" / "assets" / "golf_logo.ico"
         ),
         "summary_data": {
             "author": "UpstreamDrift Team",

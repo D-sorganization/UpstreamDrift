@@ -114,6 +114,8 @@ ProfilePhoto.jpg
 !src/launchers/assets/**/*.png
 !src/launchers/assets/**/*.jpg
 !ui/src-tauri/icons/**/*.png
+!ui/public/apple-touch-icon.png
+!assets/branding/logo.png
 !tests/fixtures/**/*.png
 !tests/visual/**/*.png
 # Byte-pinned Gemini Tasks appearance drops (MANIFEST.json pins the PNG SHA-256).

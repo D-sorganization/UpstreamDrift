@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.shared.python.ui.qt.utils import get_default_icon
 
 from .gui import MainWidget
 
@@ -107,13 +108,9 @@ class URDFGeneratorWindow(QMainWindow):
     # ---- menu construction --------------------------------------------
 
     def _setup_window_icon(self) -> None:
-        from PyQt6.QtGui import QIcon
-
-        icon_path = Path(__file__).parent / "assets" / "robot_arm_icon.png"
-        if icon_path.exists():
-            self.setWindowIcon(QIcon(str(icon_path)))
-        else:
-            logger.warning(f"Icon file not found: {icon_path}")
+        icon = get_default_icon()
+        if icon is not None:
+            self.setWindowIcon(icon)
 
     # ---- delegate methods for compatibility ---------------------------
 

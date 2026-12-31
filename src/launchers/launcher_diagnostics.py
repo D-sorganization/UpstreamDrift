@@ -635,7 +635,7 @@ class LauncherDiagnostics:
             "matlab_logo.png": "MATLAB tile",
             "c3d_icon.png": "Motion Capture tile",
             "urdf_icon.png": "Model Explorer tile",
-            "golf_robot_icon.png": "Application icon",
+            "golf_logo.png": "Application icon",
         }
 
         details: dict[str, Any] = {

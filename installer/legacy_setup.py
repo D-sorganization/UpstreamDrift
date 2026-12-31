@@ -177,12 +177,8 @@ def _find_source_image(repo_root: pathlib.Path) -> pathlib.Path | None:
     """Find the best available source image for icon generation."""
     asset_dir = repo_root / "src" / "launchers" / "assets"
     potential_sources = [
-        asset_dir / "golf_robot_cropped.png",
-        asset_dir / "golf_robot_icon.png",
-        asset_dir / "golf_icon.png",
-        asset_dir / "golf_robot_windows_optimized.png",
-        asset_dir / "golf_robot_ultra_sharp.png",
-        repo_root / "GolfingRobot.png",
+        asset_dir / "golf_logo.png",
+        repo_root / "assets" / "branding" / "logo.png",
     ]
     for src in potential_sources:
         if src.exists():
@@ -210,7 +206,7 @@ def main() -> int:
     source_icon = _find_source_image(repo_root)
     output_icon = repo_root / "src" / "launchers" / "assets" / "golf_suite_unified.ico"
     target_launch_script = repo_root / "launch_golf_suite.py"
-    fallback_icon = repo_root / "src" / "launchers" / "assets" / "golf_robot_icon.ico"
+    fallback_icon = repo_root / "src" / "launchers" / "assets" / "golf_logo.ico"
 
     # 4. Generate Icon
     if source_icon:

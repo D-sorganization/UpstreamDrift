@@ -39,6 +39,8 @@ Application icons are resolved deterministically using a prioritized candidate s
 The web UI at `ui/public/favicon.ico` and `ui/index.html` matches the desktop launcher icon so that local browser-based views or remote client sessions present the exact same brand identity:
 
 - HTML link tag: `<link rel="icon" type="image/x-icon" href="/favicon.ico" />`
+- Every icon is generated from `assets/branding/logo.svg`; see the
+  [branding guide](../../assets/branding/BRANDING_GUIDE.md).
 - Binary parity: Verified by unit tests (`tests/unit/launchers/test_app_identity.py`).
 
 ---
