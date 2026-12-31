@@ -155,12 +155,12 @@ def ends_on_ground(path: np.ndarray) -> bool:
     """Whether the last point of ``path`` is a landing, not a mid-air cut-off.
 
     Precondition: ``path`` is ``(n, 3)`` with ``n >= 1``, heights above ``z = 0``.
-    Postcondition: a height that is not a number is not a landing.
+    Postcondition: a landing has a finite position on or below the ground.
     """
     require(
         path.ndim == 2 and path.shape[1] == 3 and len(path) >= 1, "path invalid", path
     )
-    return bool(path[-1, 2] <= _GROUND_HEIGHT_TOL_M)
+    return bool(np.isfinite(path[-1]).all() and path[-1, 2] <= _GROUND_HEIGHT_TOL_M)
 
 
 def assess_trajectory_validity(
@@ -178,7 +178,28 @@ def assess_trajectory_validity(
     require(
         path.ndim == 2 and path.shape[1] == 3 and len(path) >= 2, "path invalid", path
     )
-    if float(np.min(np.diff(path[:, 0]))) < -_DOWN_RANGE_REVERSAL_TOL_M:
+    limit = np.asarray(max_landing_azimuth_deg)
+    if (
+        limit.ndim
+        or limit.dtype.kind not in "iuf"
+        or not np.isfinite(limit)
+        or limit < 0
+    ):
+        raise ValueError("max_landing_azimuth_deg must be finite and nonnegative")
+    if path.dtype.kind not in "iuf" or not np.isfinite(path).all():
+        return FlightValidityVerdict(
+            valid=False,
+            invalid_reason="invalid or nonfinite trajectory coordinates before landing",
+        )
+    # Any integer decrease exceeds the one-micrometre allowance.
+    # Compare directly to avoid unsigned wrap and loss of low bits in float64.
+    down_range = path[:, 0]
+    reverses = (
+        np.any(down_range[1:] < down_range[:-1])
+        if down_range.dtype.kind in "iu"
+        else np.any(np.diff(down_range) < -_DOWN_RANGE_REVERSAL_TOL_M)
+    )
+    if reverses:
         return FlightValidityVerdict(
             valid=False,
             invalid_reason=(
