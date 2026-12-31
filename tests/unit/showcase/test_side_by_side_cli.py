@@ -16,6 +16,7 @@ from src.shared.python.showcase.side_by_side_cli import (
     EXIT_PATH_ERROR,
     EXIT_USAGE,
     FreezeFrameError,
+    HudContractError,
     InputPathError,
     LayoutContractError,
     PacingContractError,
@@ -23,6 +24,7 @@ from src.shared.python.showcase.side_by_side_cli import (
     build_pacing_schedule,
     build_showcase_layout,
     detect_freeze_frames,
+    evaluate_hud_timeline,
     main,
     validate_cli_paths,
     validate_layout,
@@ -149,3 +151,47 @@ def test_out_of_range_fps_exits_with_contract_code(tmp_path: Path) -> None:
     argv = [str(_touch_valid_input(tmp_path)), str(tmp_path / "out.mp4"), "--fps=90"]
     assert main(argv, err_stream=err) == EXIT_CONTRACT_ERROR
     assert err.getvalue().startswith("[showcase-cli][code=pacing]")
+
+
+def test_hud_holds_last_finite_value_at_and_after_impact() -> None:
+    series: dict[str, list[float | None]] = {
+        "clubhead_speed_mps": [20.0, 35.0, 48.5, math.nan, None],
+        "grip_force_n": [120.0, 240.0, math.nan, math.inf, 90.0],
+    }
+    states = evaluate_hud_timeline(series, impact_frame=2)
+    assert [s.frame for s in states] == [0, 1, 2, 3, 4]
+    assert [s.status_label for s in states] == ["live"] * 2 + ["at impact"] * 3
+    assert states[1].values["clubhead_speed_mps"] == 35.0
+    for state in states[2:]:
+        assert dict(state.values) == {
+            "clubhead_speed_mps": 48.5,
+            "grip_force_n": 240.0,
+        }
+
+
+def test_hud_shows_missing_live_sample_as_none_and_is_read_only() -> None:
+    states = evaluate_hud_timeline({"v": [1.0, math.nan, 3.0]}, impact_frame=2)
+    assert states[1].values["v"] is None
+    with pytest.raises(TypeError):
+        states[2].values["v"] = 0.0  # type: ignore[index]
+
+
+@pytest.mark.parametrize(
+    ("series", "impact_frame"),
+    [
+        ({}, 0),
+        ([1.0], 0),
+        ({"v": []}, 0),
+        ({"v": [1.0, 2.0], "w": [1.0]}, 0),
+        ({"v": [1.0]}, -1),
+        ({"v": [1.0]}, 1),
+        ({"v": [1.0]}, True),
+        ({"v": [True]}, 0),
+        ({"v": ["1.0"]}, 0),
+        ({"v": "12"}, 0),
+        ({"v": [math.nan, 10.0]}, 0),
+    ],
+)
+def test_hud_rejects_bad_input(series: object, impact_frame: object) -> None:
+    with pytest.raises(HudContractError):
+        evaluate_hud_timeline(series, impact_frame)  # type: ignore[arg-type]
