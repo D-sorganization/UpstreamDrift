@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import Any
 
 import numpy as np
 import pytest
+
+from tests.fixtures.synthetic_render_build import synthetic_build
 
 from scripts import render_forces_showcase as rfs
 
@@ -146,7 +149,17 @@ def test_run_lays_out_directories_and_manifest(tmp_path: Path) -> None:
         job.out_dir.mkdir(parents=True, exist_ok=True)
         clip = job.out_dir / f"{job.swing}_mujoco_face_on_1x.mp4"
         clip.write_bytes(b"mp4")
-        return [ExportResult("mujoco", {"face_on_1x": clip}, 3, None, (), {"_1x": 3})]
+        return [
+            ExportResult(
+                "mujoco",
+                {"face_on_1x": clip},
+                3,
+                None,
+                (),
+                {"_1x": 3},
+                model_provenance=synthetic_build("mujoco", bundle),
+            )
+        ]
 
     out = tmp_path / "o"
     argv = ["--swing", f"driver={bundle}", "--out", str(out), "--engines", "mujoco"]
@@ -171,6 +184,7 @@ def test_run_lays_out_directories_and_manifest(tmp_path: Path) -> None:
     assert manifest["encoding"]["crf"] <= 18
     assert str(tmp_path) not in json.dumps(manifest["swings"])
     clip = manifest["clips"][0]
+    assert clip["model_provenance"] == synthetic_build("mujoco", bundle)
     assert clip["kind"] in rfs.CLIP_KINDS and clip["status"] == "rendered"
     assert clip["files"] == [f"{clip['kind']}/capture-A_driver_mujoco_face_on_1x.mp4"]
 
@@ -212,11 +226,11 @@ def test_manifest_records_the_strip_or_the_unavailable_reason(tmp_path: Path) ->
     record = {"kind": "grf", "samples": 600, "panels": []}
 
     def fake_runner(job, settings, **_kw):  # noqa: ANN001, ANN202
-        strip = {
+        strips: dict[str, dict[str, Any] | str] = {
             "grf": record,
             "club_forces": "grip strip unavailable: the grip overlay is not enabled",
-        }.get(job.out_dir.name)
-        return [ExportResult("mujoco", {}, 3, inset_strip=strip)]
+        }
+        return [ExportResult("mujoco", {}, 3, inset_strip=strips.get(job.out_dir.name))]
 
     argv = ["--swing", f"d={bundle}", "--out", str(tmp_path / "o")]
     plan = rfs.plan_from_args(rfs.build_parser().parse_args(argv))
@@ -284,7 +298,7 @@ def test_skipped_engine_is_recorded_not_zero(tmp_path: Path) -> None:
 
 
 def test_smoke_renders_a_tiny_clean_clip(tmp_path: Path) -> None:
-    pytest.importorskip("mujoco")
+    mujoco = pytest.importorskip("mujoco")
     os.environ.setdefault("MUJOCO_GL", "egl")
     bundle = _tiny_bundle(tmp_path / "b.npz")
     out = tmp_path / "o"
@@ -302,6 +316,14 @@ def test_smoke_renders_a_tiny_clean_clip(tmp_path: Path) -> None:
     if clip["status"] == "unavailable":
         pytest.skip(f"no usable GL context: {clip['reason']}")
     assert clip["status"] == "rendered"
+    pin = clip["model_provenance"]
+    assert pin["spec_sha256"] == hashlib.sha256(SPEC.read_bytes()).hexdigest()
+    digest = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    assert pin["spec_path"] == f"bundle:sha256:{digest}#spec"
+    assert pin["engine_version"] == mujoco.mj_versionString()
+    assert pin["build_settings"]["modern_grip"] is True
+    assert len(pin["build_settings"]["effective_spec_sha256"]) == 64
+    assert str(tmp_path) not in json.dumps(pin)
     files = [out / f for f in clip["files"]]
     assert files and all(f.is_file() and f.stat().st_size > 0 for f in files)
     assert all(f.parent.name == "clean" for f in files)

@@ -12,6 +12,7 @@ from importlib.util import find_spec
 import shutil
 import sys
 
+from src.tools.native_viewer_export.render_provenance import BuildRecorder
 from src.tools.native_viewer_export.backends._subprocess import (
     render_in_worker,
     worker_env,
@@ -27,7 +28,7 @@ WORKER_MODULE = "src.tools.native_viewer_export.backends.opensim_worker"
 XVFB_SCREEN = "1280x960x24"
 
 
-class OpenSimSimbodyBackend:
+class OpenSimSimbodyBackend(BuildRecorder):
     """OpenSim's simbody-visualizer captured under xvfb."""
 
     engine = "opensim"
@@ -66,4 +67,5 @@ class OpenSimSimbodyBackend:
             indices,
             overlay,
             worker_env({"NATIVE_VIEWER_XVFB": "1"}),
+            self,
         )

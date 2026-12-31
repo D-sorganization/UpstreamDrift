@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 
+from src.tools.native_viewer_export.render_provenance import ModelBuild
 from src.engines.physics_engines.opensim.python import club_visuals
 from src.shared.python.force_overlay.glyphs import GlyphSet
 from src.shared.python.model_appearance import library
@@ -469,6 +470,16 @@ def main(job_path: str) -> None:
     model, ground_h = build_model(
         osim, bundle.spec_bytes, appearance_for(job.appearance)
     )
+    ModelBuild(
+        "opensim",
+        osim.GetVersion(),
+        bundle.spec_sha256,
+        {
+            "builder": "export_full_body_osim",
+            "ball": job.ball is not None,
+            "up_axis": 2,
+        },
+    ).write(Path(job.out_dir))
     ball_coord = attach_ball(osim, model, job.ball) if job.ball else None
     state, viz = init_simbody_visualizer(osim, model, up_axis=2, ground_height=ground_h)
     coords = model.getCoordinateSet()

@@ -11,6 +11,7 @@ from collections.abc import Iterator, Sequence
 from importlib.util import find_spec
 import sys
 
+from src.tools.native_viewer_export.render_provenance import BuildRecorder
 from src.tools.native_viewer_export.backends._subprocess import (
     render_in_worker,
     worker_env,
@@ -25,7 +26,7 @@ from src.tools.native_viewer_export.core import (
 WORKER_MODULE = "src.tools.native_viewer_export.backends.mujoco_worker"
 
 
-class MuJoCoRendererBackend:
+class MuJoCoRendererBackend(BuildRecorder):
     """MuJoCo's offscreen renderer showing the body and club appearance layer."""
 
     engine = "mujoco"
@@ -47,5 +48,5 @@ class MuJoCoRendererBackend:
         overlay: OverlayFeed | None,
     ) -> Iterator[dict[str, Image8]]:
         yield from render_in_worker(
-            self.command(), swing, settings, indices, overlay, worker_env()
+            self.command(), swing, settings, indices, overlay, worker_env(), self
         )
