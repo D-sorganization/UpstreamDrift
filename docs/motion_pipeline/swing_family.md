@@ -38,3 +38,23 @@ or squared reference. Compare absolute measured loads in that case.
 
 Reproduce the synthetic JSON, immutability and rejection checks with
 `python3 -m pytest tests/unit/swing_comparison/test_swing_family.py`.
+
+## Plane Tilt and Phase Windows
+
+[WP-12](../../src/shared/python/swing_comparison/plane_tilt.py) takes a world
+point in metres and a right-handed local-to-world frame per sample. Supply a
+strict normalized grid from address 0 to finish 1 with explicit top and impact
+indices. Impact may be the final sample. A positive angle follows the right
+hand about the target direction (default −Y, Z up per ADR-0041).
+
+On each interval the quintic is S(u) = u³(10 − 15u + 6u²), clamped outside
+[0, 1]. The window w rises from zero at address to one at the top and falls
+to zero at impact. Both derivatives through order two vanish at every join.
+With unit target axis a, the impact point c and angle θ in radians, apply
+Q = exp([a]× θ w), p′ = c + Q(p − c), R′ = QR. Identity samples are copied.
+This preserves radius and axial position, leaving the impact pose untouched.
+Only IK targets change. A downstream projector must respect ADR-0059.
+
+Run `python3 -m pytest tests/unit/swing_comparison/test_plane_tilt.py` for
+synthetic inverse rotations, proper frames, rigid distances and the cubic
+decay of position and frame corrections near the anchors.
