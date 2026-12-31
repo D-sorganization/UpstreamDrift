@@ -200,3 +200,17 @@ def test_small_translated_triangle_preserves_observable_rotation() -> None:
     result = transforms.reconstruct_clusters(raw, {"Hand": triangle}, allow_lossy=True)
     assert result.rotations is not None
     np.testing.assert_allclose(result.rotations[0]["Hand"], _TURN, atol=1e-12)
+
+
+@pytest.mark.parametrize("thin_in_template", [False, True])
+def test_nearly_collinear_cluster_is_rejected(thin_in_template: bool) -> None:
+    """Sub-millimetre scatter about a line cannot fix the roll about that line."""
+    raw = _capture()
+    thin = {"a": (0, 0, 0), "b": (0.1, 0.0002, 0), "c": (0.2, 0, 0.0002)}
+    raw.frames = raw.frames[:1]
+    template = {"Hand": thin if thin_in_template else {k: _LOCAL[k] for k in thin}}
+    if not thin_in_template:
+        for name, (x, y, z) in thin.items():
+            raw.frames[0].markers[name] = Marker(name=name, x=x, y=y, z=z)
+    with pytest.raises(ValueError, match="Hand at frame 0: .*collinear"):
+        transforms.reconstruct_clusters(raw, template, allow_lossy=True)
