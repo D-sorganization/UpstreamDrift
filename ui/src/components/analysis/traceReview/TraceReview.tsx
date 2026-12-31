@@ -9,7 +9,7 @@ import { ClipPicker } from './ClipPicker';
 import { fmt, suffix } from './traceDisplay';
 import { SustainedPanel } from './SustainedPanel';
 import { graph, selectTime } from './tracePlot';
-import { align, compatible, sample, stepTime, type Clip, type Point } from './traceSamples';
+import { align, compatible, sample, stepTime, title, type Clip, type Point } from './traceSamples';
 import { ReferenceGroup } from './referenceGroup/ReferenceGroup';
 import { SessionReview } from './pairedChanges/SessionReview';
 import { EventSheet } from './eventSheet/EventSheet';
@@ -24,8 +24,6 @@ const time = (n: number) => `${Number(n.toFixed(2))} ms`;
 const field = 'flex min-w-0 flex-1 flex-col gap-1';
 import { Coordination, type Comparison } from './coordination/Coordination';
 import { PAIRING } from './coordination/model';
-const title = (key: string) =>
-  key.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 
 function reading(point: Point | null, unit: string) {
   if (!point) return 'Outside Clip';
@@ -302,9 +300,6 @@ function Compare({ a, b }: { a: Clip; b: Clip }) {
     </>
   );
 }
-
-import { ReferenceGroup } from './referenceGroup/ReferenceGroup';
-import { SessionReview } from './pairedChanges/SessionReview';
 
 export function TraceReview() {
   const [a, setA] = useState<Clip | null>(null);
