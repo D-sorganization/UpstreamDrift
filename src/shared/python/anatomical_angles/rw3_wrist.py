@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 from numpy.typing import NDArray
 
-from src.shared.python.biomechanics.conventions import finite_scalar, real_array
+from src.shared.python.biomechanics.conventions import finite_scalar
 from src.shared.python.biomechanics.joint_conventions import (
     RotationConvention,
     matrix_to_orientations,
@@ -21,6 +21,7 @@ from src.shared.python.biomechanics.joint_conventions import (
 )
 
 from .wrist import SIDE_SIGN, check_side
+from .wrist_rom import wrist_array
 
 if TYPE_CHECKING:
     from src.shared.python.motion_pipeline.sources.rw3_adapter import RW3Trajectory
@@ -56,19 +57,8 @@ class WristSeries:
         object.__setattr__(self, "flagged_fraction", fraction)
 
 
-def _array(value: object, name: str) -> Array:
-    if not isinstance(value, np.ndarray) and any(
-        isinstance(v, (bool, np.bool_)) for v in np.asarray(value, dtype=object).flat
-    ):
-        raise ValueError(f"Boolean in {name}")
-    a = np.asarray(real_array(value, name), dtype=float)
-    if not a.size or not np.isfinite(a).all():
-        raise ValueError(f"Expected finite nonempty {name}")
-    return a
-
-
 def _rotation(value: object, shape: tuple[int, ...]) -> Array:
-    a = _array(value, "rotation")
+    a = wrist_array(value, "rotation")
     if a.shape != shape:
         raise ValueError(f"Expected rotation shape {shape}")
     return orientations_to_matrix(a, "matrix")
@@ -105,6 +95,19 @@ def _sample(angles: Array, locked: bool, neutral: float, elbow: float) -> WristS
     )
 
 
+def radial_positive_angles(raw_yzx_rad: Array, side: str) -> Array:
+    """Map proximal-Y Wu angles to flexion, radial deviation and twist in radians.
+
+    For the left wrist, positive raw X is radial and positive Y is supination.
+    For the right, positive raw X is ulnar and positive Y is pronation.
+    """
+    signs = SIDE_SIGN[check_side(side)]
+    raw = wrist_array(raw_yzx_rad, "YZX angles")
+    if raw.ndim != 2 or raw.shape[1] != 3:
+        raise ValueError("Expected (frames, 3) YZX angles")
+    return np.asarray(raw[:, [1, 2, 0]] * signs * [1, -1, 1], dtype=float)
+
+
 def decompose_wrist(
     ulna_world: Array,
     hand_world: Array,
@@ -114,19 +117,18 @@ def decompose_wrist(
     epicondylar_rad: float,
 ) -> WristSeries:
     """Resolve paired (N,3,3) proper matrices with explicit angular error limits."""
-    signs = SIDE_SIGN[check_side(side)]
     neutral = finite_scalar(neutral_rad, "neutral_rad")
     elbow = finite_scalar(epicondylar_rad, "epicondylar_rad")
     if not (0 <= neutral < math.pi / 2 and 0 <= elbow < math.pi / 2):
         raise ValueError("Perturbations must be in [0, π/2) radians")
-    u = _array(ulna_world, "ulna")
+    u = wrist_array(ulna_world, "ulna")
     if u.ndim != 3:
         raise ValueError("Expected a series of rotations")
     relative = _rotation(u, (len(u), 3, 3)).swapaxes(1, 2) @ _rotation(
         hand_world, u.shape
     )
     result = matrix_to_orientations(relative, "euler", RotationConvention("YZX"))
-    angles = result.values[:, [1, 2, 0]] * signs * [1, -1, 1]
+    angles = radial_positive_angles(result.values, side)
     return WristSeries(
         tuple(
             _sample(a, bool(s), neutral, elbow)
@@ -144,7 +146,7 @@ def _movement(
     if mount is None:
         raise ValueError("Missing sensor mount")
     r0 = neutral[:3, :3] @ _rotation(mount.rotation, (3, 3))
-    p = _array(mount.position_m, "sensor origin")
+    p = wrist_array(mount.position_m, "sensor origin")
     if p.shape != (3,):
         raise ValueError("Expected sensor XYZ")
     origin = neutral[:3, 3] + neutral[:3, :3] @ p
@@ -156,7 +158,9 @@ def _movement(
     if any(m.occluded for m in xyz):
         raise ValueError("Cannot infer through occlusion")
     delta = _rotation(measured, (len(xyz), 3, 3)) @ r0.T
-    return delta, _array([(m.x, m.y, m.z) for m in xyz], "origins") - delta @ origin
+    return delta, wrist_array(
+        [(m.x, m.y, m.z) for m in xyz], "origins"
+    ) - delta @ origin
 
 
 def rw3_wrist(
@@ -186,13 +190,13 @@ def rw3_wrist(
         )
     ):
         raise ValueError("Expected unmodified RW3 sample clock")
-    neutral = _array(stream.neutral_frame, "neutral frame")
+    neutral = wrist_array(stream.neutral_frame, "neutral frame")
     if neutral.shape != (4, 4) or not np.array_equal(neutral[3], [0, 0, 0, 1]):
         raise ValueError("Expected a homogeneous neutral frame")
     _rotation(neutral[:3, :3], (3, 3))
 
     def pair(key: str) -> tuple[Array, Array]:
-        pts = _array([neutral_points_m.get(key + k) for k in "ab"], key)
+        pts = wrist_array([neutral_points_m.get(key + k) for k in "ab"], key)
         if pts.shape != (2, 3):
             raise ValueError(f"Expected {key}a/b world points in metres")
         return pts.mean(axis=0), sign * (pts[0] - pts[1])
@@ -217,7 +221,7 @@ def cmu_ablation_rad(
     shoulder: Array, elbow: Array, wra: Array, wrb: Array, frm: Array
 ) -> Array:
     """Signed axial model error after hiding FRM, registered on sample zero."""
-    points = [_array(a, "CMU marker") for a in (shoulder, elbow, wra, wrb, frm)]
+    points = [wrist_array(a, "CMU marker") for a in (shoulder, elbow, wra, wrb, frm)]
     shape = points[0].shape
     if len(shape) != 2 or shape[1] != 3 or any(p.shape != shape for p in points):
         raise ValueError("Expected aligned (N,3) markers")

@@ -220,10 +220,14 @@ version, which refuses a recording whose mask promises a point that is missing.
   runs it on a fit bundle and `scripts/showcase_inertia_view.py` renders it with
   `--inertia-view off|solid|ghost` (default `off`). The shapes match mass, centre
   of mass and inertia; they are not anatomy, and size shows inertia per unit
-  mass. Impossible tensors are flagged, never repaired.
+  mass. Impossible tensors are flagged, never repaired. See the
+  [Inertia View Mass Ledger](../../development/full_body_models/INERTIA_MASS_LEDGER.md)
+  for per-body sources and the subject mass comparison.
 - `mujoco/python/inertia_view_parity.py` compares the drawn ellipsoids, per weld
   group, with the compiled `mjModel` mass, COM and tensor; armature is listed
-  apart. Reproduce from public specs and synthetic poses with
+  apart. The [generalized mass matrix check](../../development/full_body_models/INERTIA_MATRIX_PARITY.md)
+  projects the drawn groups into joint space and includes armature once.
+  Reproduce from public specs and synthetic poses with
   `python -m scripts.check_inertia_view_parity` (set `PYTHONPATH` to `.` and
   `vendor/ud-tools/src`). The `club-975d` case currently fails (#18146).
 - See `docs/user_guide/body_part_viz/` for end-user workflow guides
@@ -341,6 +345,11 @@ forward-dynamics matching. Design reference:
   qualification yet.
 
 ### Anthropometrics
+
+- `biomechanics.foot_inertia_partition.foot_inertias(spec, side)` returns
+  replacement talus, calcaneus and toe mass properties in each body frame.
+  See [Foot Inertia](../../development/full_body_models/FOOT_INERTIA.md)
+  for the neutral-frame assumptions and closure checks.
 
 `src/shared/python/anthropometrics/`
 

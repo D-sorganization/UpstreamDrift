@@ -38,3 +38,16 @@ Run `python -m pytest tests/unit/physics/test_shot_lab.py` with the native
 wheel. Require unchanged zero-transfer delivery, right/left symmetry
 within 1e-7 m absolute or pytest relative tolerance, rigid aim rotation,
 and both non-contact classifications.
+
+## Illustrative Presets
+
+[Shot Presets](../../src/shared/python/physics/shot_presets.py) uses half
+transfer on open alignment and strong grip, with opposite signed inputs
+for draw and fade. In still air over flat ground a right-handed fade must
+start left and finish right of its initial ray (right > forward × tan start).
+Reflect for draw and reverse for left-handed shots. At fixed mass and speed
+vary delivered loft alone by three degrees either side of neutral. The
+preselected nominal apex margin is 3 m each way. No measured distance is
+implied. Retention divides the count retaining the intended ordering or
+curve by all attempts, with failures included in the denominator. It has
+no acceptance threshold. Run `python -m pytest tests/unit/physics/test_shot_presets.py`.
