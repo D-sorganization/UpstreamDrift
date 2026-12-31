@@ -8,6 +8,7 @@ production; the rendered document matches the structured inventory.
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -133,3 +134,40 @@ def test_summary_counts_only_validated_and_scheduled_rows() -> None:
     assert validate_entries(entries, REPO_ROOT) == []
     assert "2 of 3 candidates have validated output" in render_markdown(entries)
     assert "1 scheduled for production" in render_markdown(entries)
+
+
+def _row(name: str) -> InventoryEntry:
+    return next(e for e in ENTRIES if e.name == name)
+
+
+def test_pca_callers_are_exactly_the_files_that_call_it() -> None:
+    call = re.compile(
+        r"\.(compute_principal_component_analysis|compute_principal_movements"
+        r"|analyze_kinematic_sequence)\("
+    )
+    entry = _row("PCA")
+    calling = {
+        path.relative_to(REPO_ROOT).as_posix()
+        for top in ("src", "scripts")
+        for path in (REPO_ROOT / top).rglob("*.py")
+        if path != REPO_ROOT / entry.module
+        and call.search(path.read_text(encoding="utf-8", errors="replace"))
+    }
+    assert set(entry.callers) == calling
+
+
+@pytest.mark.parametrize("name", ["Swing metrics", "Coordination"])
+def test_no_video_is_credited_with_x_factor(name: str) -> None:
+    assert "x-factor" not in _row(name).overlap.lower()
+
+
+def test_interface_power_is_not_excluded_as_shown_joint_power() -> None:
+    entry = _row("Interface power")
+    assert entry.verdict == "needs-validation-or-wiring"
+    assert "No listed video shows joint power" in entry.reason
+
+
+def test_grip_wrench_overlap_names_its_plot_generators() -> None:
+    overlap = _row("Grip wrench").overlap
+    assert "grip-impulse" in overlap
+    assert "club_forces" in overlap
