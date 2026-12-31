@@ -18,6 +18,9 @@ test('require a confirmed scene, a finite floor and both measured address sample
     assert.equal(createCenterOverlay(THREE, tracks, {...settings, ...invalid}), null);
   }
   assert.equal(createCenterOverlay(THREE, tracks.slice(1), settings), null);
+  const overflow = tracks[0].positions.slice();
+  overflow[0] = Number.MAX_VALUE;
+  assert.equal(createCenterOverlay(THREE, [{...tracks[0], positions: overflow}, tracks[1]], settings), null);
 });
 
 test('anchor depth and height at address and pool measured ground geometry across seeks', () => {

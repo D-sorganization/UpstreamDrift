@@ -109,6 +109,30 @@ lines and amber joints, and hover text calls them interpolated.
   tolerance, the frame has no pose (`NOT_RIGID`). The 10 mm values are engineering
   defaults, checked on synthetic data only and not calibrated against a recorded club.
 
+## RW3 Address Planes and Ground Projections
+
+Choose Up and Target in the frame controls and select **Confirm**. Open
+**Spine-axis X-Factor** and set **Address** to a zero-based frame with
+measured Pelvis and UprBody positions. Top and Impact are optional for these
+overlays. The inspector has separate controls for signed path and sway.
+
+- **Address Planes** shows a vertical depth plane and a horizontal height
+  plane through each address center. Teal marks the pelvis and pink the chest.
+- **Ground Projections** shows a grid, a blue line parallel to the target
+  through the address pelvis, vertical drops and measured trails. The gold
+  segment joins both projected centers. Its length includes depth separation
+  and does not measure signed sway gap.
+
+After the frame rotation, +X points toward the target and +Z points up.
+Projection keeps X and Y in metres and replaces Z with the viewer floor,
+estimated from the lowest measured non-club track. This estimate can differ
+from the physical ground. Missing samples break the trail and hide the
+affected drop and connector. In split view the overlays follow the primary
+recording only.
+
+Verify with the synthetic demo and
+`node --test tests/unit/motion_capture/swinglab_centers.test.mjs`.
+
 ## Spine-Axis X-Factor and Axial Peaks
 
 Open the **Spine-axis X-Factor** panel. Scrub to identify the zero-based Address, Top and Impact frames in that order.
