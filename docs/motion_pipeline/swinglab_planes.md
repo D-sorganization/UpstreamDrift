@@ -52,7 +52,46 @@ and `bendM` must exceed `6` times that local noise floor. Otherwise derivatives,
 callers can explain why the plane was withheld. This single-track estimate has
 no shaft or hub measurement.
 
+## Execution-Zone Plane and Club Kinetics
+
+`src/motion_capture/swinglab_kinetics.py` works on NaN-marked `(N, 3)` paths in
+metres, with +Z up and +X toward the target. It fits only measured samples.
+
+- **Execution zone:** the frames around a downswing seed with the clubhead below
+  the grip. They run from shaft horizontal in the downswing (P6) to shaft
+  horizontal in the follow-through (P8), after Kwon et al. (2012).
+- **Functional plane:** the orthogonal least-squares fit above. At least two
+  thirds of the window must be measured. That share is an engineering default.
+  Inclination is measured from horizontal. Direction is the plane's level line
+  against the target, right positive, and is `None` until the frame is confirmed.
+- **Instantaneous plane:** the five-point fit and noise gates described above.
+- **Club presets:** the driver, 3-wood, 7-iron and sand wedge of the club
+  database. Mass, balance point and principal inertia combine the head, shaft
+  and grip solids of `club_models`. They are typical values, not the player's club.
+
+For preset mass m and balance point c, on the line from clubhead to mid-hands h
+with unit vector u, the wrench the golfer applies at the hands is
+
+- F = m (c″ + g ẑ), the net force with the weight removed
+- T = I (u × u″) − (h − c) × F, the net couple
+
+where I is the mean of the two transverse inertias. With clubhead velocity v and
+plane normal n, t = v / |v| and r = n × t. The tangential, radial and normal parts
+of F are its projections on t, r and n. The radial part is positive toward the
+center of curvature. The three parts sum to F.
+
+Every wrench carries the source `Derived (Club Preset)`. Limits:
+
+- Two points fix the shaft line only. Spin about the shaft, with an axial inertia
+  near 1% of the transverse one, is left out of the couple.
+- The clubhead path must be at the head center and the shaft is taken as rigid.
+- Ball contact is not modelled, and a five-point stencil smears the impact frames.
+- No recorded force has been compared. The checks are synthetic only.
+
 ## Reproduction
+
+Run `python3 -m pytest tests/unit/motion_capture/test_swinglab_kinetics.py` for the
+exact plane, helix, force reconstruction and rigid-club wrench checks.
 
 Run `node --test tests/unit/motion_capture/swinglab_planes.test.mjs`.
 Synthetic cases cover inclined paths, time scaling, perpendicular error, gaps,

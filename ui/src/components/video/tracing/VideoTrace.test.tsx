@@ -126,3 +126,29 @@ it('can isolate the active trace or suppress connecting lines without discarding
   fireEvent.click(screen.getByLabelText('Selected track only'));
   expect(trace()).toHaveLength(3);
 });
+
+it('returns the exact paused position and refuses an unsettled preview or replaced source', () => {
+  const { video, main, close } = launch();
+  main.src = 'blob:test';
+  Object.defineProperties(main, {
+    currentSrc: { value: 'blob:test' },
+    duration: { value: 2 },
+    readyState: { value: 2 },
+  });
+  video.currentTime = 0.32076;
+  fireEvent.seeked(video);
+  const apply = button('Use this position');
+  Object.defineProperty(video, 'seeking', { value: true });
+  fireEvent.click(apply);
+  expect(main.currentTime).toBe(0.14);
+  expect(close).not.toHaveBeenCalled();
+  Object.defineProperty(video, 'seeking', { value: false });
+  main.src = 'blob:changed';
+  fireEvent.click(apply);
+  expect(screen.getByRole('alert')).toBeVisible();
+  expect(close).not.toHaveBeenCalled();
+  main.src = 'blob:test';
+  fireEvent.click(apply);
+  expect(main.currentTime).toBe(0.32076);
+  expect(close).toHaveBeenCalledOnce();
+});

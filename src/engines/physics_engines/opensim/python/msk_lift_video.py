@@ -72,6 +72,7 @@ __all__ = [
 
 _SIGKILL: int = getattr(signal, "SIGKILL", 9)
 _WORKER_DRAIN_TIMEOUT_S: float = 5.0
+_STARTUP_RECHECK_S = 5.0
 
 
 def _worker_popen_kwargs(platform_name: str = os.name) -> dict[str, bool]:
@@ -222,19 +223,21 @@ def _attempt_render(
                 if cfg.timeout_s < 120
                 else max(0.0, deadline - monotonic())
             )
-            if probe:
+            wait = remaining / 2 if probe else remaining
+            while True:
                 try:
-                    stdout, stderr = proc.communicate(timeout=remaining / 2)
-                except subprocess.TimeoutExpired as first:
+                    stdout, stderr = proc.communicate(timeout=wait)
+                    break
+                except subprocess.TimeoutExpired as expired:
+                    if not probe or monotonic() >= deadline:
+                        raise
                     if _stalled_start(Path(cmd[-1])):
                         _stop_worker_group(proc)
-                        _worker_log_after_overrun(first, proc)
+                        _worker_log_after_overrun(expired, proc)
                         return False
-                    stdout, stderr = proc.communicate(
-                        timeout=max(0.0, deadline - monotonic())
-                    )
-            else:
-                stdout, stderr = proc.communicate(timeout=remaining)
+                    # Motion preparation can run past halfway. Keep looking
+                    # for a stalled handshake without extending the deadline.
+                    wait = min(_STARTUP_RECHECK_S, max(0.0, deadline - monotonic()))
         except subprocess.TimeoutExpired as exc:
             _stop_worker_group(proc)
             stdout, stderr = _worker_log_after_overrun(exc, proc)

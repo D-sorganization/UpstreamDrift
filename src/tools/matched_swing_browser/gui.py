@@ -76,7 +76,6 @@ class MatchedSwingBrowserWidget(QWidget):
         self._current_filtered_rows: list[LedgerRow] = []
         self._selected_row: LedgerRow | None = None
         self._movie: QtGui.QMovie | None = None
-        self._movie_loop_token = 0
 
         self._init_ui()
         self.reload_ledger()
@@ -610,23 +609,39 @@ class MatchedSwingBrowserWidget(QWidget):
         self._stop_movie()
         gif_path = self._model.resolve_artifact_path(row, "gif")
 
-        if gif_path and gif_path.is_file():
-            self._movie_loop_token += 1
-            token = self._movie_loop_token
-            movie = QtGui.QMovie(str(gif_path))
-            movie.setCacheMode(QtGui.QMovie.CacheMode.CacheAll)
-            self._movie = movie
-            self._gif_lbl.watch(movie)
-            movie.finished.connect(
-                lambda token=token, movie=movie: self._resume_finished_movie(
-                    token, movie
-                )
-            )
-            movie.start()
-            self._set_playback_controls_enabled(True)
-        else:
-            self._gif_lbl.setText("No visual playback artifact available")
-            self._set_playback_controls_enabled(False)
+        if not gif_path or not gif_path.is_file():
+            self._playback_unavailable()
+            return
+
+        movie = QtGui.QMovie(str(gif_path))
+        movie.setCacheMode(QtGui.QMovie.CacheMode.CacheAll)
+        if not movie.isValid():
+            self._playback_unavailable()
+            return
+
+        movie.setParent(self)
+        self._movie = movie
+        self._gif_lbl.watch(movie)
+        # A valid header can still fail during start(). Qt emits error and
+        # finished synchronously in that case. Detach before processing replay.
+        movie.error.connect(self._on_movie_error)
+        # PyQt6 stubs omit the optional connection type.
+        movie.finished.connect(  # type: ignore[call-arg]
+            self._resume_finished_movie, Qt.ConnectionType.QueuedConnection
+        )
+        self._set_playback_controls_enabled(True)
+        movie.start()
+
+    def _playback_unavailable(self) -> None:
+        self._gif_lbl.setText("No visual playback artifact available")
+        self._set_playback_controls_enabled(False)
+
+    @QtCore.pyqtSlot()
+    def _on_movie_error(self) -> None:
+        """Discard a failed decoder without disturbing a newer selection."""
+        if self.sender() is self._movie:
+            self._stop_movie()
+            self._playback_unavailable()
 
     def _update_action_buttons(self, row: LedgerRow) -> None:
         """Enable or disable viewer/report buttons based on artifact presence."""
@@ -675,13 +690,14 @@ class MatchedSwingBrowserWidget(QWidget):
         self._pause_btn.setEnabled(enabled)
         self._restart_btn.setEnabled(enabled)
 
-    def _resume_finished_movie(self, token: int, movie: QtGui.QMovie) -> None:
-        """Keep playback Running after a finite or single-frame GIF ends."""
-        if token != self._movie_loop_token or self._movie is not movie:
+    @QtCore.pyqtSlot()
+    def _resume_finished_movie(self) -> None:
+        """Replay only a normal finish from the still-selected movie."""
+        movie = self._movie
+        if movie is None or self.sender() is not movie:
             return
-        if movie.state() == QtGui.QMovie.MovieState.Paused:
-            return
-        movie.start()
+        if movie.state() == QtGui.QMovie.MovieState.NotRunning:
+            movie.start()
 
     def _on_play_gif(self) -> None:
         """Start or resume GIF playback."""
@@ -689,7 +705,8 @@ class MatchedSwingBrowserWidget(QWidget):
             return
         if self._movie.state() == QtGui.QMovie.MovieState.NotRunning:
             self._movie.start()
-        self._movie.setPaused(False)
+        else:
+            self._movie.setPaused(False)
 
     def _on_pause_gif(self) -> None:
         """Pause GIF playback."""
@@ -704,10 +721,10 @@ class MatchedSwingBrowserWidget(QWidget):
 
     def _stop_movie(self) -> None:
         """Stop playback and drop the movie."""
-        self._movie_loop_token += 1
         if self._movie:
             self._movie.stop()
             self._gif_lbl.release()
+            self._movie.deleteLater()
             self._movie = None
 
     def _clear_details(self) -> None:
@@ -729,8 +746,7 @@ class MatchedSwingBrowserWidget(QWidget):
         self._gates_text.clear()
         self._rejection_lbl.clear()
         self._stop_movie()
-        self._gif_lbl.setText("No visual playback artifact available")
-        self._set_playback_controls_enabled(False)
+        self._playback_unavailable()
         self._open_tmv_btn.setEnabled(False)
         self._open_native_btn.setEnabled(False)
         self._open_parity_btn.setEnabled(False)
