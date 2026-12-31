@@ -373,8 +373,90 @@ test.describe("mobile layout smoke (#14283)", () => {
     await expect(page.getByRole("row", { name: "RASI 0.100 1.000 0.000" })).toBeVisible();
     await button("Next Frame").click();
     await expect(page.getByRole("slider", { name: "Frame" })).toHaveValue("1");
+    await button("Position Sheet").click();
+    await button("Mark Position").click();
+    await button("Next Frame").click();
+    await button("Set Start").click();
+    await button("Go to Pose").click();
+    await expect(page.getByRole("slider", { name: "Frame", exact: true })).toHaveAttribute("min", "1");
+    await expect(page.getByRole("slider", { name: "Frame", exact: true })).toHaveValue("1");
+    await button("Position Sheet").click();
+    await page.getByRole("tab", { name: "Scene" }).click();
+    await page.getByRole("combobox", { name: "Camera", exact: true }).selectOption("XY");
+    await button("Pin Pose").click();
+    await button("Next Frame").click();
+    await button("Go to Pin").click();
+    await expect(page.getByRole("slider", { name: "Frame", exact: true })).toHaveValue("1");
+    await button("Compare Local Swing").click();
+    await page.getByLabel("Reference Clip").setInputFiles({
+      name: "comparison.json", mimeType: "application/json", buffer: Buffer.concat(chunks),
+    });
+    await expect(page.getByText("Frame 2 · Offset 0 ms")).toBeVisible();
+    await button("Inspect path plane").click();
+    await expect(button("Close path plane")).toBeVisible();
+    await button("Marker Speed").click();
+    await page.getByLabel("Speed Units").selectOption("metric");
+    await expect(page.getByText("No preceding interval")).toBeVisible();
+    await button("Marker Angle").click();
+    await button("Pin Angle").click();
+    const angle = page.getByRole("region", { name: "Recorded Marker Angle" });
+    await expect(angle.getByText("180.0°", { exact: true })).toBeVisible();
+    await button("Go to Fastest Interval").click();
+    const speed = page.getByRole("region", { name: "Recorded Marker Speed" });
+    await expect(speed.getByText(/^Frames .*m\/s$/)).toBeVisible();
+    const frame = page.getByRole("slider", { name: "Frame", exact: true });
+    const peak = await frame.inputValue();
+    expect(Number(peak)).toBeGreaterThan(1);
+    await button("Marker Links").click();
+    await page.getByLabel("Connect To").selectOption(result.joints[1].name);
+    await expect(frame).toHaveValue(peak);
+    await expect(angle.getByText("0.0° from frame 2")).toBeVisible();
+    await page.getByRole("tab", { name: "Paired Views" }).click();
+    await expect(page.getByRole("img", { name: "Face-On · RASI" }).locator("line")).toHaveCount(1);
+    await button("Position Sheet").click();
+    await expect(page.getByRole("button", { name: /^P1 .*Frame 2$/ }).locator("line")).toHaveCount(1);
+    await button("Go to Pose").click();
+    await expect(frame).toHaveValue("1");
+    await expect(page.getByText("No preceding interval")).toBeVisible();
     expect(posts).toEqual([]);
   });
+
+  for (const width of [390, 1280]) {
+    test(`a saved camera and the recorded frame survive the paired views at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 820 });
+      await page.route("**/api/tools/motion-capture/**", (route) => route.fulfill({ json: [] }));
+      await page.goto("/tools/motion-capture");
+      const phone = width === 390;
+      if (phone) await page.getByRole("button", { name: "Capture Controls" }).click();
+      await page.getByLabel("Review Local 3D Clip").filter({ visible: true }).setInputFiles({
+        name: "link.json", mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify({
+          schema_version: "kinematics-3d/1", frame_rate_hz: 2, up_axis: "z",
+          joints: [{ name: "Grip", parent: null }, { name: "Tip", parent: "Grip" }],
+          frames: [[[0, 0, 0], [1, 0, 0]], [[0, 0, 0], [0, 0, 1]]],
+        })),
+      });
+      const button = (name: string) => page.getByRole("button", { name, exact: true });
+      await expect(page.getByTestId("mocap-skeleton-3d").locator("canvas")).toBeVisible();
+      await button("Save A").click();
+      await button("Reset Camera").click();
+      await page.getByLabel("Speed", { exact: true }).selectOption("0.1");
+      await page.getByLabel("Smooth Motion").check();
+      await page.getByLabel("Segment Arcs").check();
+      await page.getByRole(phone ? "tab" : "button", { name: "Paired Views" }).click();
+      await expect(page.getByRole("region", { name: "Paired Projections" })).toBeVisible();
+      await button("Pin Frame").click();
+      await button("Play").click();
+      await expect(page.getByText(/Interpolated · Segment Arcs · Frame 1 → 2/)).toBeVisible();
+      await button("Pause").click();
+      await expect(page.getByRole("region", { name: "Paired Projections" }).locator("dd"))
+        .toHaveText(["0.000 m", "0.000 m", "0.000 m"]);
+      await page.getByRole(phone ? "tab" : "button", { name: phone ? "Scene" : "Paired Views" }).click();
+      await button("Recall A").click();
+      await expect(page.getByText("Restored camera A")).toBeVisible();
+      await expect(page.getByRole("slider", { name: "Frame", exact: true })).toHaveValue("0");
+    });
+  }
 
   for (const viewport of VIEWPORTS) {
     test.describe(`${viewport.name} ${viewport.width}x${viewport.height}`, () => {
