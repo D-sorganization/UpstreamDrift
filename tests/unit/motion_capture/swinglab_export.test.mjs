@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  REPORT_SNAPSHOT_EVENTS, buildReportHtml, escapeHtml, pickRecorderMime,
+  REPORT_SNAPSHOT_EVENTS, buildReportHtml, escapeHtml, hasEncodedFrames, pickRecorderMime,
   planVideoExport, snapshotCaption,
 } from '../../../src/motion_capture/swinglab_viewer/export.mjs';
 
@@ -121,6 +121,20 @@ test('video export planning validates speed (bool, NaN, unsupported values)', ()
   for (const ok of [0.25, 0.5, 1]) {
     assert.equal(planVideoExport({ speed: ok, supported: () => true }).speed, ok);
   }
+});
+
+test('recorded output counts only when a frame follows the container header', () => {
+  const bytes = (...parts) => Uint8Array.from(parts.flat());
+  const header = [0x1a, 0x45, 0xdf, 0xa3], cluster = [0x1f, 0x43, 0xb6, 0x75], payload = Array(16).fill(1);
+  assert.equal(hasEncodedFrames(bytes(header, cluster, payload), 'video/webm;codecs=vp9'), true);
+  assert.equal(hasEncodedFrames(bytes(), 'video/webm'), false);
+  assert.equal(hasEncodedFrames(bytes(header, payload), 'video/webm'), false);
+  assert.equal(hasEncodedFrames(bytes(header, cluster), 'video/webm'), false);
+  const mdat = [0, 0, 0, 24, 0x6d, 0x64, 0x61, 0x74];
+  assert.equal(hasEncodedFrames(bytes(mdat, payload), 'video/mp4'), true);
+  assert.equal(hasEncodedFrames(bytes(header, cluster, payload), 'video/mp4'), false);
+  assert.throws(() => hasEncodedFrames([1, 2], 'video/webm'), TypeError);
+  assert.throws(() => hasEncodedFrames(bytes(), ''), RangeError);
 });
 
 test('snapshot strip is P1, P4, P6, P7', () => {

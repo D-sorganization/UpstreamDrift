@@ -12,7 +12,7 @@ import { eventPins, ghostFrame } from './pins.mjs';
 import { LANDMARK_NAMES, landmarkDeltas, renderViews, showDeltas, splitViewports, syntheticReferenceRW3 } from './compare.mjs';
 import { createStudio } from './studio.mjs';
 import { analyzePlanes } from './planes.mjs';
-import { REPORT_SNAPSHOT_EVENTS, buildReportHtml, planVideoExport, snapshotCaption } from './export.mjs';
+import { REPORT_SNAPSHOT_EVENTS, buildReportHtml, hasEncodedFrames, planVideoExport, snapshotCaption } from './export.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 
 import { confirmAxes, inspectCapture, rotateAxes, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
@@ -26,6 +26,9 @@ const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
 let ghost = null, ghostGeneration = 0;
 let swing = null, timer = 0, generation = 0;
+// Export state (#17943): notes belong to the capture on screen; a take belongs to its recorder.
+const coachNotes = [];
+let videoTimer = 0, activeVideo = null;
 const selection = createSelection();
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -486,6 +489,7 @@ function load(parsed, source, override, anchors = []) {
   $('warnings').textContent=state.warnings.join(' ');
   stop();
   removeGhost();
+  if (!sameRecording) resetCaptureExport();
   for (const child of [...scene.children]) scene.remove(child);
   scene.add(backdropGroup, targetArrow);
   swing?.studio.dispose();
@@ -493,7 +497,7 @@ function load(parsed, source, override, anchors = []) {
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
-  swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation, source };
+  swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation, filename: source === 'Local file' ? parsed.fileName : source };
   $('upAxis').value = state.up; $('targetAxis').value = state.target;
   clearAxes(); captureSummary(parsed, tracks);
   $('deliveryTarget').value = $('loftInput').value = '';
@@ -520,6 +524,13 @@ function load(parsed, source, override, anchors = []) {
   if (!sameRecording) $('axialLead').value = anchors[3] ?? '';
   updateRotation();
   drawRail(); show(0);
+}
+
+/** Another capture is another player: drop the notes and player details, and cancel any take. */
+function resetCaptureExport() {
+  stopVideo(false);
+  coachNotes.length = 0;
+  $('reportPlayer').value = $('noteText').value = $('exportStatus').textContent = '';
 }
 
 /** Point the camera at a named preset. */
@@ -584,7 +595,7 @@ async function openFile(file) {
   const request = ++generation;
   try {
     const parsed = parseRW3(await file.text(), file.name);
-    if (request === generation) load(parsed, file.name);
+    if (request === generation) load(parsed, 'Local file');
   } catch (error) { if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`; }
 }
 
@@ -759,8 +770,6 @@ const panels = new ResizeObserver(fitStage);
 for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'export', 'drawer', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 /* Export (#17943): PNG snapshot, browser video recording, player report. */
-const coachNotes = [];
-let videoTimer = 0, activeVideo = null;
 const exportStatus = (text) => { $('exportStatus').textContent = text; };
 function downloadBlob(blob, filename) {
   const link = document.createElement('a');
@@ -768,7 +777,7 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(link.href), 4000);
 }
 const frameCaption = (frame, eventLabel = null) =>
-  snapshotCaption({ filename: swing.source, frame, rate: swing.rate, eventLabel });
+  snapshotCaption({ filename: swing.filename, frame, rate: swing.rate, eventLabel });
 /** Composite the WebGL frame plus a caption bar; called right after render() so the drawing buffer is valid. */
 function snapshotCanvas(caption, maxWidth = null) {
   const sourceCanvas = renderer.domElement, canvas = document.createElement('canvas');
@@ -791,19 +800,51 @@ $('pngExport').onclick = () => {
     exportStatus(`Saved frame ${swing.frame} PNG.`);
   }, 'image/png');
 };
+/** Short captures hold their last frame this long, so the encoder receives frames. */
+const MIN_RECORD_MS = 500;
+/** Ask the recorder to stop. Its final data and stop events arrive later, in finishVideo. */
 function stopVideo(save) {
+  const recording = activeVideo;
+  if (!recording || recording.save !== null) return;
+  recording.save = save;
   cancelAnimationFrame(videoTimer); videoTimer = 0;
-  const video = activeVideo; activeVideo = null;
-  $('videoCancel').hidden = true; $('videoExport').disabled = false;
-  if (!video) return;
-  video.stream.getTracks().forEach((track) => track.stop());
-  video.recorder.onstop = () => {
-    if (save) {
-      downloadBlob(new Blob(video.chunks, { type: video.plan.mimeType }), `swing-video${video.plan.extension}`);
-      exportStatus('Saved swing video.');
-    } else exportStatus('Video recording cancelled.');
-  };
-  video.recorder.stop();
+  $('videoCancel').hidden = true;
+  recording.recorder.stop();
+}
+/** Runs on the stop event; no other take can start until this one is saved or dropped. */
+async function finishVideo(recording) {
+  cancelAnimationFrame(videoTimer); videoTimer = 0;
+  $('videoCancel').hidden = true;
+  recording.stream.getTracks().forEach((track) => track.stop());
+  const { plan, chunks, save, error } = recording;
+  try {
+    if (error) throw error;
+    if (save === null) throw new Error('the recorder stopped before the swing finished.');
+    if (!save) return exportStatus('Video recording cancelled.');
+    const blob = new Blob(chunks, { type: plan.mimeType });
+    if (!hasEncodedFrames(new Uint8Array(await blob.arrayBuffer()), plan.mimeType)) throw new Error('no video frame was encoded.');
+    downloadBlob(blob, `swing-video${plan.extension}`);
+    exportStatus('Saved swing video.');
+  } catch (failure) {
+    exportStatus(`Video export failed: ${failure.message}`);
+  } finally { activeVideo = null; $('videoExport').disabled = false; }
+}
+/** A recorder whose events only ever touch its own take. */
+function startRecording(plan) {
+  const stream = renderer.domElement.captureStream(30);
+  const recording = { plan, stream, recorder: null, chunks: [], save: null, error: null };
+  try {
+    const recorder = new MediaRecorder(stream, { mimeType: plan.mimeType, videoBitsPerSecond: 8_000_000 });
+    recorder.ondataavailable = (e) => { if (e.data.size) recording.chunks.push(e.data); };
+    recorder.onerror = (e) => { recording.error = e.error ?? new Error('the recorder reported an error.'); };
+    recorder.onstop = () => finishVideo(recording);
+    recorder.start(250);
+    recording.recorder = recorder;
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop());
+    throw error;
+  }
+  return recording;
 }
 $('videoCancel').onclick = () => stopVideo(false);
 $('videoExport').onclick = () => {
@@ -815,18 +856,15 @@ $('videoExport').onclick = () => {
   if (!plan.mimeType) return exportStatus(plan.reason);
   if (typeof renderer.domElement.captureStream !== 'function') return exportStatus('Video recording is not supported by this browser.');
   stop();
-  const stream = renderer.domElement.captureStream(30);
-  const recorder = new MediaRecorder(stream, { mimeType: plan.mimeType, videoBitsPerSecond: 8_000_000 });
-  activeVideo = { plan, stream, recorder, chunks: [] };
-  recorder.ondataavailable = (e) => { if (e.data.size) activeVideo?.chunks.push(e.data); };
-  recorder.start(250);
+  try { activeVideo = startRecording(plan); } catch (error) { return exportStatus(`Video export failed: ${error.message}`); }
   $('videoCancel').hidden = false; $('videoExport').disabled = true;
-  let previous = performance.now(), cursor = 0;
+  const started = performance.now();
+  let previous = started, cursor = 0;
   show(0);
   const tick = (now) => {
-    cursor += Math.max(0, now - previous) * swing.playbackRate * plan.speed / 1000; previous = now;
-    if (cursor >= swing.last) { show(swing.last); return stopVideo(true); }
+    cursor = Math.min(swing.last, cursor + Math.max(0, now - previous) * swing.playbackRate * plan.speed / 1000); previous = now;
     show(Math.floor(cursor));
+    if (cursor >= swing.last && now - started >= MIN_RECORD_MS) return stopVideo(true);
     exportStatus(`Recording… frame ${Math.floor(cursor)} of ${swing.last}`);
     videoTimer = requestAnimationFrame(tick);
   };
@@ -893,7 +931,7 @@ $('reportExport').onclick = () => {
   const q = inspectCapture(swing.parsed, swing.tracks);
   const report = {
     player: $('reportPlayer').value.trim() || 'Unnamed player',
-    filename: swing.source,
+    filename: swing.filename,
     generatedAt: new Date().toISOString().slice(0, 10),
     validation: [
       `${swing.rate ? `${swing.rate} Hz` : 'Rate unavailable'} · ${swing.parsed.units} · ${q.missing}/${q.total} missing positions · ${q.nonfinite} nonfinite cells`,

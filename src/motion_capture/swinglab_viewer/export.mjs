@@ -63,6 +63,21 @@ export function planVideoExport({ speed, supported } = {}) {
   return { speed, mimeType, reason, extension: mimeType && mimeType.startsWith('video/mp4') ? '.mp4' : '.webm' };
 }
 
+/** WebM Cluster element id and MP4 media-data box name: a recorder writes one only for encoded frames. */
+const WEBM_CLUSTER = Object.freeze([0x1f, 0x43, 0xb6, 0x75]);
+const MP4_MDAT = Object.freeze([0x6d, 0x64, 0x61, 0x74]);
+
+/** True when a recorded file holds frame data, not only a container header or nothing at all. */
+export function hasEncodedFrames(bytes, mimeType) {
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('bytes must be a Uint8Array.');
+  const marker = requireText(mimeType, 'mimeType').startsWith('video/mp4') ? MP4_MDAT : WEBM_CLUSTER;
+  // A payload must follow the marker; a bare element or box header holds no frame.
+  for (let i = 0; i + marker.length + 8 < bytes.length; i++) {
+    if (marker.every((byte, j) => bytes[i + j] === byte)) return true;
+  }
+  return false;
+}
+
 function metricCell(row) {
   if (row.value === null) return 'Unavailable';
   if (typeof row.value !== 'number' || !Number.isFinite(row.value)) throw new RangeError('Metric values must be finite or null.');
