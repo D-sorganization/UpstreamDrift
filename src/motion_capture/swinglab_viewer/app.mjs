@@ -203,7 +203,11 @@ function clearAxes() {
 }
 for (const id of ['upAxis', 'targetAxis']) {
   $(id).replaceChildren(...signedAxes.map(axis => new Option(axis, axis)));
-  $(id).onchange = () => { clearAxes(); show(swing.frame); };
+  $(id).onchange = () => {
+    clearAxes();
+    if (!swing.calibration) clearDelivery();
+    show(swing.frame);
+  };
 }
 $('confirmAxes').onclick = () => {
   swing.axes = rotateAxes(confirmAxes($('upAxis').value, $('targetAxis').value), swing.rotation);
@@ -211,6 +215,7 @@ $('confirmAxes').onclick = () => {
   targetArrow.setDirection(point.fromArray(swing.axes.target));
   targetArrow.visible = true;
   $('confirmAxes').textContent = 'Axes Confirmed';
+  if (!swing.calibration || !deliveryVerticalAgrees()) clearDelivery();
   show(swing.frame);
 };
 $('inspector').ontoggle = () => { if (swing) show(swing.frame); };
@@ -252,11 +257,17 @@ function showDelivery() {
   }
 }
 
+// Delivery reads the source axes. The inspector can confirm a different
+// capture vertical without changing the display or reloading the recording.
+const DELIVERY_UP_MESSAGE = 'Club delivery needs a +Z-up capture. Check Up and the confirmed inspector axes.';
+function deliveryVerticalAgrees() {
+  return swing.up === '+Z' && (!swing.axes || $('upAxis').value === '+Z');
+}
 function clearDelivery() {
   swing.calibration = null;
   $('settings').hidden = false;
   $('editReference').hidden = true;
-  $('reference').textContent = 'No reference selected';
+  $('reference').textContent = deliveryVerticalAgrees() ? 'No reference selected' : DELIVERY_UP_MESSAGE;
   showDelivery();
 }
 $('delivery').ontoggle = showDelivery;
@@ -265,7 +276,7 @@ for (const key of ['deliveryTarget', 'loftInput', 'lead']) $(key).oninput = clea
 $('calibrate').onclick = () => {
   stop();
   try {
-    if (swing.up !== '+Z') throw new RangeError('Club delivery needs a +Z-up capture.');
+    if (!deliveryVerticalAgrees()) throw new RangeError(DELIVERY_UP_MESSAGE);
     swing.calibration = calibrateDelivery(swing.parsed, swing.frame, {
       target: $('deliveryTarget').value, loft: $('loftInput').valueAsNumber, lead: $('lead').value,
     });

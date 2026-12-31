@@ -278,8 +278,21 @@ lead side, enter the reference loft in degrees, then choose **Use current frame*
 The synthetic demo can illustrate the controls, but has no physical calibration.
 **Edit** clears the reference, as does loading another recording.
 
-The viewer refuses calibration unless the **Up** selector reads +Z, because the
-delivery math reads source coordinates.
+Delivery uses the recorded coordinates. **Up** must read +Z. Confirming a
+different vertical in **Validation Inspector** clears the reference and marks
+every delivery reading **Unavailable**. After correcting the axes, select a
+new square frame. The inspector and delivery target selectors stay independent.
+
+The horizontal component of the square unit normal must be at least 1e-8,
+the same threshold used to display face angle. At a reference loft of
+89.9999999°, the component is about 1.75e-9. Earlier versions accepted that
+reference and immediately showed an unavailable face angle. A vertical face
+later in a calibrated recording still has a readable loft.
+
+The reference retains the original Club XYZ position and both direction
+columns. The viewer checks those nine source values before each reading.
+A changed reference sample, duplicate columns or a copied calibration object
+leaves all six values unavailable. Samples at other frames can still change.
 
 The readings follow the scrubber. They describe that frame, without identifying
 impact. Right of target is positive, as in Shot Pattern Analysis. All positions

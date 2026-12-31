@@ -3,6 +3,8 @@ import { directionCosineZ } from '../rw3_viewer/core.mjs';
 
 const DELIVERY_TARGETS = new Map([['+X', [1, 0]], ['+Y', [0, 1]], ['-X', [-1, 0]], ['-Y', [0, -1]]]);
 const DELIVERY_DEGREES = 180 / Math.PI;
+const REFERENCE_CHANNELS = ['X', 'Y', 'Z', 'Xx', 'Xy', 'Xz', 'Yx', 'Yy', 'Yz'];
+const deliveryReferences = new WeakMap();
 const dDot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
 const dSub = (a, b) => a.map((x, i) => x - b[i]);
 function dUnit(v) {
@@ -41,10 +43,29 @@ export function calibrateDelivery(data, f, { target, loft, lead }) {
   const basis = deliveryBasis(data, f, 'Club');
   if (!basis) throw new RangeError('Choose a frame with a valid Club position and orientation.');
   const a = loft / DELIVERY_DEGREES, normal = [aim[0]*Math.cos(a), aim[1]*Math.cos(a), Math.sin(a)];
-  return { data, aim, lead, local: basis.map(axis => dDot(normal, axis)) };
+  if (deliveryAzimuth(normal, aim) === null)
+    throw new RangeError('Choose a loft with a measurable horizontal face direction.');
+  const local = basis.map(axis => dDot(normal, axis));
+  const calibration = Object.freeze({ data, aim: Object.freeze([...aim]), lead, local: Object.freeze(local) });
+  const samples = REFERENCE_CHANNELS.map(key => data.rows[f][data.itemMap.Club[key]]);
+  deliveryReferences.set(calibration, { frame: f, samples });
+  return calibration;
 }
 
-function deliveryAzimuth(vector, [tx, ty]) {
+/** A reference belongs to one capture and one unchanged sensor observation. */
+function currentDeliveryReference(data, calibration) {
+  const reference = deliveryReferences.get(calibration);
+  if (!reference || calibration.data !== data || data.duplicateColumns) return false;
+  const row = data.rows[reference.frame], columns = data.itemMap.Club;
+  if (!row || !columns) return false;
+  for (let i = 0; i < REFERENCE_CHANNELS.length; i++) {
+    if (row[columns[REFERENCE_CHANNELS[i]]] !== reference.samples[i]) return false;
+  }
+  return true;
+}
+
+function deliveryAzimuth(vector, aim) {
+  const [tx, ty] = aim;
   const [x, y] = vector;
   const horizontal = Math.hypot(x, y);
   if (!Number.isFinite(horizontal) || horizontal < 1e-8) return null;
@@ -84,7 +105,7 @@ function wristBendRate(data, f, side) {
 export function deliveryAt(data, f, calibration) {
   deliveryFrame(data, f);
   const out = { face: null, loft: null, path: null, lag: null, left: null, right: null };
-  if (calibration?.data !== data) return out;
+  if (!currentDeliveryReference(data, calibration)) return out;
   const { aim, lead, local } = calibration;
   const club = deliverySample(data, f, 'Club'), basis = deliveryBasis(data, f, 'Club');
   if (basis) {
