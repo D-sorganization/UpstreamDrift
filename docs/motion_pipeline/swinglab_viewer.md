@@ -319,6 +319,40 @@ wide, an open panel hides the other panels and the camera and trace options, and
 swing is drawn in the space below it. Close it to choose another panel. Only the
 Validation Inspector keeps the playback options, because it needs the joint picker.
 
+## Comparing Local Cohorts
+
+Save a UTF-8 CSV beside the captures. Use pseudonyms and consistent, unique
+marker names. Reserve `Reported · ` for imported summaries. Include units in
+optional numeric headings and leave missing values blank.
+
+```csv
+file,player,group,club,Peak grip force (N)
+one.rw3,P01,Low handicap,Driver,315
+two.c3d,P02,Pro,Driver,
+```
+
+Run `python -m src.motion_capture.swinglab_cohort index.csv cohort.json` with
+a new output name. The importer reads only under the index directory. Keep
+the v1 JSON private. It includes the player, group, club, format and metrics
+but omits paths and raw frames.
+
+On phones tap **Controls**. Select **Cohort → Open JSON** (16 MiB per batch selection).
+A successful import replaces the view. **Export** saves the combined data
+locally. Select any pair of metrics, then tap a point to identify the capture.
+
+- Derived marker speed is the Euclidean distance between successive measured
+  positions in metres times the sample rate in Hz. Peak and mean use valid
+  intervals only. Gaps are never bridged. Peaks are sensitive to tracking noise.
+  Reported values come from the CSV. Positions alone cannot establish forces.
+- Each complete capture contributes once, including repeats. The dashed line
+  fits Y on X by least squares with an intercept. R² is Pearson r squared.
+  Spearman ρ uses average tied ranks. Constant axes have undefined correlation.
+- The table summarizes paired Y values by group using sample SD and linearly
+  interpolated quartiles. Rings flag either coordinate outside the pooled
+  quartiles by more than 1.5 IQR (at least four pairs). Flags stay in the fit.
+  Counts below five trigger a caution. Mixing clubs, repeated players or small
+  groups can produce misleading associations. These are descriptive estimates.
+
 ## Driver Forward Kinematics
 
 Export the reference driver geometry from the repository root with MuJoCo installed.

@@ -5,6 +5,7 @@ import { captureMetrics } from './metrics.mjs';
 import { axialMetrics } from './axial.mjs';
 import { fillTrack } from './gap_fill.mjs';
 import { CAMERA_PRESETS, addressView, cameraPreset } from './camera_presets.mjs';
+import { setupCohort } from './cohort_view.mjs';
 import { TRACE_PRESETS, createSelection, groupItems, jointLabel, presetItems } from './trace_drawer.mjs';
 import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
@@ -733,6 +734,7 @@ $('toggle').onclick = () => setCompact(!document.body.classList.contains('compac
 $('cameras').append(...CAMERA_PRESETS.map((name) => button(name, () => aim(name))), button('Reset (R)', () => aim('Home')));
 $('presets').append(...TRACE_PRESETS.map((name) => button(name, () => pickTraces(presetItems(name, swing.tracks)))));
 document.onkeydown = (e) => {
+  if ($('cohort').open) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, select')) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const action = { ArrowLeft: 'back', ArrowRight: 'forward', ' ': 'play', h: 'toggle' }[key];
@@ -760,3 +762,4 @@ $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 applyBackdrop(backdropMode);
 if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
 $('demo').click();
+setupCohort($, stop);
