@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from functools import cache
 from typing import Annotated, Literal, Protocol, Self
 
+import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from scipy.optimize import brentq
 
@@ -155,7 +156,8 @@ def _close_speed(
     if (
         report.club != club
         or report.step_s != cfg.step_s
-        or report.passed is not True
+        or not isinstance(report.passed, (bool, np.bool_))
+        or not report.passed
         or results.keys() != {cfg.step_s, fine}
     ):
         raise DeliveryFailure("Timestep halving failed or incomplete")
@@ -183,6 +185,7 @@ def converge_delivery(
             alpha, head, report = _close_speed(cfg, trim, replay, halving)
         except (
             ArithmeticError,
+            LookupError,
             ValueError,
             RuntimeError,
             PhysicsSimulationError,

@@ -2,7 +2,9 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from src.shared.python.swing_comparison.delivery import (
@@ -205,3 +207,29 @@ def test_coupled_integrator_failure_propagates_as_failed_delivery() -> None:
 def test_baseline_request_has_no_speed_target() -> None:
     with pytest.raises(ValueError, match="target_chs_mph"):
         settings(spec=SwingFamilySpec(club="7iron"))
+
+
+@pytest.mark.parametrize(
+    "passed, accepted",
+    [(np.True_, True), (np.False_, False), ("no", False), (1, False)],
+)
+def test_halving_verdict_must_be_a_boolean(passed: object, accepted: bool) -> None:
+    def gate(
+        club: str, solve: Callable[[float], DeliveredHead], step: float
+    ) -> SimpleNamespace:
+        halving(club, solve, step)
+        return SimpleNamespace(club=club, step_s=step, passed=passed)
+
+    if accepted:
+        assert converge_delivery(settings(), replay, gate).iterations == 7
+    else:
+        with pytest.raises(DeliveryFailure, match="halving"):
+            converge_delivery(settings(), replay, gate)
+
+
+def test_missing_impact_event_is_a_failed_delivery() -> None:
+    def miss(trim: ImpactTrim, alpha: float, step: float) -> DeliveredHead:
+        raise KeyError("impact_index")
+
+    with pytest.raises(DeliveryFailure, match="impact_index"):
+        converge_delivery(settings(), miss, halving)
