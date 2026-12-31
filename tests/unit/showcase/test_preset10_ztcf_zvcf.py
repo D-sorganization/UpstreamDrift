@@ -2,6 +2,7 @@ import ast
 import inspect
 import json
 import struct
+import sys
 import zlib
 from pathlib import Path
 
@@ -35,6 +36,23 @@ def _make_script(tmp_path: Path) -> Path:
     return script
 
 
+def _outputs(cmd: tuple[str, ...]) -> tuple[Path, Path]:
+    return Path(cmd[cmd.index("--output-root") + 1]), Path(
+        cmd[cmd.index("--manifest-path") + 1]
+    )
+
+
+def _write_artifacts(cmd: tuple[str, ...], tag: bytes = b"ok") -> int:
+    root, manifest_file = _outputs(cmd)
+    doc = json.loads(manifest_file.read_bytes())
+    (root / doc["video_path"]).write_bytes(b"mp4-" + tag)
+    for rel in (*doc["keypoint_stills"], *doc["transition_stills"]):
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(_make_png() + tag)
+    return 0
+
+
 def test_registration() -> None:
     registry: dict[str, p.Preset10Spec] = {}
     spec = p.register_preset10(registry)
@@ -66,6 +84,7 @@ def test_manifest(tmp_path: Path, dataset: str) -> None:
     script = _make_script(tmp_path)
     out_dir = tmp_path / "out"
     plan = p.wire_regenerator(spec, a, out_dir, regenerator_script=script)
+    assert not out_dir.exists()
     m = plan.manifest
     assert m == p.build_output_manifest(spec, b, out_dir)
     assert len(m.manifest_id) == 64 and len(m.transition_stills) == 2
@@ -102,20 +121,23 @@ def test_paths(tmp_path: Path, bad: str) -> None:
         p.resolve_safe_output_path(tmp_path, bad)
 
 
-def test_escape(tmp_path: Path) -> None:
-    root = tmp_path / "render"
-    root.mkdir()
-    link = root / "stills"
-    outside = tmp_path / "outside"
-    outside.mkdir()
+def _link_directory(link: Path, outside: Path) -> None:
     try:
         link.symlink_to(outside, target_is_directory=True)
     except OSError as err:
-        if getattr(err, "winerror", None) != 1314:
+        if sys.platform != "win32" or err.winerror != 1314:
             raise
         import _winapi
 
         _winapi.CreateJunction(str(outside), str(link))
+
+
+def test_escape(tmp_path: Path) -> None:
+    root = tmp_path / "render"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _link_directory(root / "stills", outside)
     with pytest.raises(Error, match="SYMLINK_ESCAPE"):
         p.resolve_safe_output_path(root, "stills/frame.png")
 
@@ -169,124 +191,50 @@ def test_wire_regenerator_rejects_noop_missing_and_bool_runners(tmp_path: Path) 
             spec, selection, tmp_path / "bad_ext", regenerator_script=txt_file
         )
 
-    # Runner returning 0 without writing any artifacts must fail
-    out_empty = tmp_path / "out_empty"
-    seen_commands: list[tuple[str, ...]] = []
+    manifest = p.build_output_manifest(spec, selection, tmp_path)
+    out = tmp_path / "render"
 
     def noop_runner(cmd: tuple[str, ...]) -> int:
-        seen_commands.append(cmd)
-        manifest_file = Path(cmd[cmd.index("--manifest-path") + 1])
-        assert manifest_file.is_file()
-        assert (
-            json.loads(manifest_file.read_text(encoding="utf-8"))["preset_id"]
-            == p.PRESET_ID
-        )
+        assert "--python" in cmd and cmd.index("--python") < cmd.index("--")
+        _, manifest_file = _outputs(cmd)
+        assert manifest_file.read_text(encoding="utf-8") == manifest.canonical_json
         return 0
-
-    with pytest.raises(Error, match="REGENERATOR_FAILED"):
-        p.wire_regenerator(
-            spec,
-            selection,
-            out_empty,
-            regenerator_script=script,
-            dry_run=False,
-            runner=noop_runner,
-        )
-    assert seen_commands and "--python" in seen_commands[0]
-    assert seen_commands[0].index("--python") < seen_commands[0].index("--")
-
-    # Runner that writes all artifacts except one missing still must fail
-    out_missing = tmp_path / "out_missing"
 
     def partial_runner(cmd: tuple[str, ...]) -> int:
-        root = Path(cmd[cmd.index("--output-root") + 1])
-        doc = json.loads(
-            Path(cmd[cmd.index("--manifest-path") + 1]).read_text(encoding="utf-8")
-        )
-        (root / doc["video_path"]).write_bytes(b"mp4bytes")
-        stills = [*doc["keypoint_stills"], *doc["transition_stills"]]
-        for rel in stills[:-1]:
-            target = root / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(_make_png())
+        _write_artifacts(cmd)
+        root, _ = _outputs(cmd)
+        (root / manifest.transition_stills[-1]).unlink()
         return 0
-
-    with pytest.raises(Error, match="REGENERATOR_FAILED"):
-        p.wire_regenerator(
-            spec,
-            selection,
-            out_missing,
-            regenerator_script=script,
-            dry_run=False,
-            runner=partial_runner,
-        )
-
-    # Runner writing a 0-byte still must fail
-    out_zero = tmp_path / "out_zero"
 
     def zero_byte_runner(cmd: tuple[str, ...]) -> int:
-        partial_runner(cmd)
-        root = Path(cmd[cmd.index("--output-root") + 1])
-        doc = json.loads(
-            Path(cmd[cmd.index("--manifest-path") + 1]).read_text(encoding="utf-8")
-        )
-        last = root / doc["transition_stills"][-1]
-        last.parent.mkdir(parents=True, exist_ok=True)
-        last.write_bytes(b"")
+        _write_artifacts(cmd)
+        root, _ = _outputs(cmd)
+        (root / manifest.transition_stills[-1]).write_bytes(b"")
         return 0
-
-    with pytest.raises(Error, match="REGENERATOR_FAILED"):
-        p.wire_regenerator(
-            spec,
-            selection,
-            out_zero,
-            regenerator_script=script,
-            dry_run=False,
-            runner=zero_byte_runner,
-        )
-
-    # Runner returning False (bool == 0) must fail even if files exist
-    out_bool = tmp_path / "out_bool"
-
-    def write_all(cmd: tuple[str, ...]) -> None:
-        root = Path(cmd[cmd.index("--output-root") + 1])
-        doc = json.loads(
-            Path(cmd[cmd.index("--manifest-path") + 1]).read_text(encoding="utf-8")
-        )
-        (root / doc["video_path"]).write_bytes(b"mp4bytes")
-        for rel in (*doc["keypoint_stills"], *doc["transition_stills"]):
-            target = root / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(_make_png())
 
     def bool_runner(cmd: tuple[str, ...]) -> int:
-        write_all(cmd)
-        return False  # type: ignore[return-value]
+        _write_artifacts(cmd)
+        return False
 
-    with pytest.raises(Error, match="REGENERATOR_FAILED"):
-        p.wire_regenerator(
-            spec,
-            selection,
-            out_bool,
-            regenerator_script=script,
-            dry_run=False,
-            runner=bool_runner,
-        )
-
-    # Runner writing all artifacts non-empty and returning int 0 succeeds
-    out_ok = tmp_path / "out_ok"
-
-    def ok_runner(cmd: tuple[str, ...]) -> int:
-        write_all(cmd)
-        return 0
+    for runner in (None, noop_runner, partial_runner, zero_byte_runner, bool_runner):
+        with pytest.raises(Error, match="REGENERATOR_FAILED"):
+            p.wire_regenerator(
+                spec,
+                selection,
+                out,
+                regenerator_script=script,
+                dry_run=False,
+                runner=runner,
+            )
+        assert not out.exists()
 
     done = p.wire_regenerator(
         spec,
         selection,
-        out_ok,
+        out,
         regenerator_script=script,
         dry_run=False,
-        runner=ok_runner,
+        runner=_write_artifacts,
     )
     assert done.dry_run is False
     assert done.manifest_path is not None and done.manifest_path.is_file()
@@ -356,88 +304,173 @@ def test_build_report_package_manifest_matches_adapter_schema(tmp_path: Path) ->
         p.build_report_package_manifest(spec, selection, out, still_metadata)
 
 
-def test_wire_regenerator_rejects_stale_artifacts_on_noop_runner(
+def _snapshot(root: Path) -> dict[Path, bytes]:
+    return {f.relative_to(root): f.read_bytes() for f in root.rglob("*") if f.is_file()}
+
+
+def _prior_render(
+    tmp_path: Path,
+) -> tuple[p.Preset10Spec, p.FrameSelection, Path, Path]:
+    spec = p.build_preset10_spec()
+    selection = p.select_render_frames("tour_average", KEYS, EVENTS, total_frames=120)
+    script, out = _make_script(tmp_path), tmp_path / "populated"
+    p.wire_regenerator(
+        spec,
+        selection,
+        out,
+        regenerator_script=script,
+        dry_run=False,
+        runner=_write_artifacts,
+    )
+    return spec, selection, script, out
+
+
+def test_portable_rename_failure_restores_live_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.shared.python.shadow_tracker import artifacts
+
+    spec, selection, script, out = _prior_render(tmp_path)
+    original = _snapshot(tmp_path)
+    rename = Path.rename
+
+    def fail_publication(source: Path, target: Path) -> Path:
+        if source.parent == out.parent and target == out:
+            raise OSError("publication failed")
+        return rename(source, target)
+
+    monkeypatch.setattr(artifacts, "_rename_exchange", lambda src, dst: False)
+    monkeypatch.setattr(Path, "rename", fail_publication)
+    with pytest.raises(OSError, match="publication failed"):
+        p.wire_regenerator(
+            spec,
+            selection,
+            out,
+            regenerator_script=script,
+            dry_run=False,
+            runner=lambda cmd: _write_artifacts(cmd, b"new"),
+        )
+    assert _snapshot(tmp_path) == original
+    assert set(tmp_path.iterdir()) == {script, out}
+
+
+@pytest.mark.parametrize(
+    "failure", ["noop", "partial", "exit", "tamper", "exception", "symlink", "extra"]
+)
+def test_failed_rerun_preserves_complete_package(tmp_path: Path, failure: str) -> None:
+    spec, tour, script, out = _prior_render(tmp_path)
+    gears = p.select_render_frames("owner_gears", KEYS, EVENTS, total_frames=120)
+    original = _snapshot(tmp_path)
+
+    def fail(cmd: tuple[str, ...]) -> int:
+        stage, manifest = _outputs(cmd)
+        if failure == "noop":
+            return 0
+        if failure == "partial":
+            (stage / p.VIDEO_FILENAME).write_bytes(b"partial")
+            return 0
+        if failure == "exception":
+            raise OSError("runner interrupted")
+        if failure == "symlink":
+            (stage / p.VIDEO_FILENAME).write_bytes(b"new")
+            _link_directory(stage / "stills", out / "stills")
+            return 0
+        _write_artifacts(cmd, b"new")
+        if failure == "tamper":
+            manifest.write_bytes(b"{}")
+            return 0
+        if failure == "extra":
+            (stage / "unplanned").write_bytes(b"extra")
+            return 0
+        return 1
+
+    for selection in (tour, gears):
+        error = OSError if failure == "exception" else Error
+        reason = (
+            "runner interrupted" if failure == "exception" else "REGENERATOR_FAILED"
+        )
+        with pytest.raises(error, match=reason):
+            p.wire_regenerator(
+                spec,
+                selection,
+                out,
+                regenerator_script=script,
+                dry_run=False,
+                runner=fail,
+            )
+        assert _snapshot(tmp_path) == original
+        assert set(tmp_path.iterdir()) == {script, out}
+
+
+def test_refresh_isolated_until_publication_and_returns_live_paths(
     tmp_path: Path,
 ) -> None:
+    spec, _, script, out = _prior_render(tmp_path)
+    gears = p.select_render_frames("owner_gears", {"top": 42}, (), total_frames=120)
+    original = _snapshot(out)
+
+    def refresh(cmd: tuple[str, ...]) -> int:
+        stage, manifest = _outputs(cmd)
+        assert stage != out and stage.parent == out.parent
+        assert manifest == stage / p.MANIFEST_FILENAME
+        assert list(stage.iterdir()) == [manifest]
+        _write_artifacts(cmd, b"gears")
+        assert _snapshot(out) == original
+        return 0
+
+    done = p.wire_regenerator(
+        spec, gears, out, regenerator_script=script, dry_run=False, runner=refresh
+    )
+    assert done.manifest_path == out / p.MANIFEST_FILENAME
+    assert _outputs(done.command) == (out, done.manifest_path)
+    assert _snapshot(out) == {
+        Path(p.MANIFEST_FILENAME): done.manifest.canonical_json.encode(),
+        Path(p.VIDEO_FILENAME): b"mp4-gears",
+        Path(done.manifest.keypoint_stills[0]): _make_png() + b"gears",
+    }
+    assert set(tmp_path.iterdir()) == {script, out}
+
+
+def test_rejects_unmanaged_contents(tmp_path: Path) -> None:
+    spec, selection, script, out = _prior_render(tmp_path)
+    (out / "stills/notes.txt").write_bytes(b"keep")
+    original = _snapshot(tmp_path)
+    with pytest.raises(Error, match="UNMANAGED_OUTPUT"):
+        p.wire_regenerator(
+            spec,
+            selection,
+            out,
+            regenerator_script=script,
+            dry_run=False,
+            runner=_write_artifacts,
+        )
+    assert _snapshot(tmp_path) == original
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
+def test_nested_config_requires_finite_numbers(tmp_path: Path, value: float) -> None:
+    selection = p.select_render_frames("tour_average", KEYS, (), total_frames=120)
+    with pytest.raises(Error, match="NON_FINITE_CONFIG"):
+        p.build_output_manifest(
+            p.build_preset10_spec(),
+            selection,
+            tmp_path,
+            extra_config={"nested": [{"values": (0.0, value)}]},
+        )
+
+
+def test_duplicate_still_paths_use_casefold_per_kind_and_index(tmp_path: Path) -> None:
     spec = p.build_preset10_spec()
-    tour_sel = p.select_render_frames("tour_average", KEYS, EVENTS, total_frames=120)
-    gears_sel = p.select_render_frames("owner_gears", KEYS, EVENTS, total_frames=120)
-    script = _make_script(tmp_path)
-    out_dir = tmp_path / "populated_out"
-
-    def write_all_with_tag(tag: bytes):
-        def _runner(cmd: tuple[str, ...]) -> int:
-            root = Path(cmd[cmd.index("--output-root") + 1])
-            doc = json.loads(
-                Path(cmd[cmd.index("--manifest-path") + 1]).read_text(encoding="utf-8")
-            )
-            (root / doc["video_path"]).write_bytes(b"mp4-" + tag)
-            for rel in (*doc["keypoint_stills"], *doc["transition_stills"]):
-                target = root / rel
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(_make_png() + tag)
-            return 0
-
-        return _runner
-
-    # Populate output root with a prior valid tour_average render
-    p.wire_regenerator(
-        spec,
-        tour_sel,
-        out_dir,
-        regenerator_script=script,
-        dry_run=False,
-        runner=write_all_with_tag(b"tour"),
-    )
-
-    # Re-running with a no-op runner on the SAME dataset must fail (stale files cannot pass)
-    with pytest.raises(Error, match="REGENERATOR_FAILED"):
-        p.wire_regenerator(
-            spec,
-            tour_sel,
-            out_dir,
-            regenerator_script=script,
-            dry_run=False,
-            runner=lambda _cmd: 0,
-        )
-
-    # Re-populate with tour_average, then run a no-op runner for a DIFFERENT dataset (owner_gears)
-    p.wire_regenerator(
-        spec,
-        tour_sel,
-        out_dir,
-        regenerator_script=script,
-        dry_run=False,
-        runner=write_all_with_tag(b"tour"),
-    )
-    with pytest.raises(Error, match="REGENERATOR_FAILED"):
-        p.wire_regenerator(
-            spec,
-            gears_sel,
-            out_dir,
-            regenerator_script=script,
-            dry_run=False,
-            runner=lambda _cmd: 0,
-        )
-
-    # A real re-render for owner_gears over a previously populated root must succeed with fresh bytes
-    p.wire_regenerator(
-        spec,
-        tour_sel,
-        out_dir,
-        regenerator_script=script,
-        dry_run=False,
-        runner=write_all_with_tag(b"tour"),
-    )
-    refreshed = p.wire_regenerator(
-        spec,
-        gears_sel,
-        out_dir,
-        regenerator_script=script,
-        dry_run=False,
-        runner=write_all_with_tag(b"gears"),
-    )
-    assert (out_dir / refreshed.manifest.video_path).read_bytes() == b"mp4-gears"
+    valid = p.FrameSelection("tour_average", (("top", 1), ("TOP", 2)), (("Top", 1),))
+    p.build_output_manifest(spec, valid, tmp_path)
+    for invalid in (
+        p.FrameSelection("tour_average", (("top", 1), ("Top", 1)), ()),
+        p.FrameSelection(
+            "tour_average", (("top", 1),), (("Straße", 2), ("STRASSE", 2))
+        ),
+    ):
+        with pytest.raises(Error, match="DUPLICATE_STILL_PATH"):
+            p.build_output_manifest(spec, invalid, tmp_path)
 
 
 def test_duplicate_transition_events_deduplicated_and_hand_built_rejected(

@@ -1,0 +1,82 @@
+{
+  "panels": [
+    {
+      "panel_id": "combined_fo",
+      "column": "left_half",
+      "x_norm": 0.0,
+      "y_norm": 0.5,
+      "w_norm": 0.5,
+      "camera": "FO_full_club",
+      "channel": "combined",
+      "h_norm": 0.5
+    },
+    {
+      "panel_id": "combined_dtl",
+      "column": "left_half",
+      "x_norm": 0.0,
+      "y_norm": 0.0,
+      "w_norm": 0.5,
+      "camera": "DTL_full_club",
+      "channel": "combined",
+      "h_norm": 0.5
+    },
+    {
+      "panel_id": "ztcf_fo",
+      "column": "mid_quarter",
+      "x_norm": 0.5,
+      "y_norm": 0.5,
+      "w_norm": 0.25,
+      "camera": "FO_full_club",
+      "channel": "ztcf_only",
+      "h_norm": 0.5
+    },
+    {
+      "panel_id": "ztcf_grip",
+      "column": "mid_quarter",
+      "x_norm": 0.5,
+      "y_norm": 0.0,
+      "w_norm": 0.25,
+      "camera": "grip_closeup",
+      "channel": "ztcf_only",
+      "h_norm": 0.5
+    },
+    {
+      "panel_id": "zvcf_fo",
+      "column": "right_quarter",
+      "x_norm": 0.75,
+      "y_norm": 0.5,
+      "w_norm": 0.25,
+      "camera": "FO_full_club",
+      "channel": "zvcf_only",
+      "h_norm": 0.5
+    },
+    {
+      "panel_id": "zvcf_grip",
+      "column": "right_quarter",
+      "x_norm": 0.75,
+      "y_norm": 0.0,
+      "w_norm": 0.25,
+      "camera": "grip_closeup",
+      "channel": "zvcf_only",
+      "h_norm": 0.5
+    }
+  ],
+  "visual": {
+    "shared_force_scale_n_per_m": 250.0,
+    "ztcf_color": "blue",
+    "ztcf_style": "solid",
+    "zvcf_color": "vermilion",
+    "zvcf_style": "dashed",
+    "left_hand_marker": "circled_L",
+    "right_hand_marker": "diamond_R",
+    "anchor": "hand_contact_center"
+  },
+  "fps": 60,
+  "preset_id": "10_ZTCF_ZVCF_Hand_Forces",
+  "blender_version": "5.1.0",
+  "width": 3840,
+  "height": 2160,
+  "video_filename": "10_ZTCF_ZVCF_Hand_Forces.mp4",
+  "scene": "parkland_fairway",
+  "timeline_position": "bottom_shared"
+}

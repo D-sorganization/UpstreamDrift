@@ -4,20 +4,28 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import struct
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from itertools import chain
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import numpy as np
 
+from ._preset10_publish import (
+    MANIFEST_FILENAME,
+    PRESET_ID,
+    VIDEO_FILENAME,
+    Preset10ContractError,
+    _require,
+    staged_output,
+)
+
 SCHEMA_VERSION = "1.0"
-PRESET_ID = "10_ZTCF_ZVCF_Hand_Forces"
-VIDEO_FILENAME = PRESET_ID + ".mp4"
-MANIFEST_FILENAME = "preset10_manifest.json"
 REPORT_MANIFEST_FILENAME = "preset10_report_manifest.json"
 BLENDER_VERSION = "5.1.0"
 WIDTH_4K, HEIGHT_4K = 3840, 2160
@@ -26,17 +34,6 @@ PNG_IHDR_HEADER = b"\x00\x00\x00\rIHDR"
 MAX_CONFIG_DEPTH = 16
 SUPPORTED_DATASETS = ("tour_average", "owner_gears")
 Frames = tuple[tuple[str, int], ...]
-
-
-class Preset10ContractError(ValueError):
-    def __init__(self, message: str, *, code: str):
-        super().__init__(message)
-        self.code = code
-
-
-def _require(ok: bool, code: str) -> None:
-    if not ok:
-        raise Preset10ContractError(code, code=code)
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,14 +265,7 @@ def resolve_safe_output_path(output_root: Path, rel_path: str) -> Path:
 
 
 def validate_config_payload(data: Any) -> None:
-    """Verify ``data`` is acyclic and does not exceed ``MAX_CONFIG_DEPTH``.
-
-    Args:
-        data: Arbitrary JSON-like configuration payload to inspect iteratively.
-
-    Raises:
-        Preset10ContractError: If a reference cycle or excessive nesting is detected.
-    """
+    """Raise Preset10ContractError on cycles, excessive depth or non-finite floats."""
     stack: list[tuple[Any, frozenset[int]]] = [(data, frozenset())]
     while stack:
         obj, parents = stack.pop()
@@ -283,8 +273,10 @@ def validate_config_payload(data: Any) -> None:
             len(parents) <= MAX_CONFIG_DEPTH and id(obj) not in parents,
             "CYCLIC_OR_DEEP_CONFIG",
         )
-        if isinstance(obj, (dict, tuple, list)):
-            values = obj.values() if isinstance(obj, dict) else obj
+        if isinstance(obj, (float, np.floating)):
+            _require(math.isfinite(obj), "NON_FINITE_CONFIG")
+        elif isinstance(obj, (dict, tuple, list)):
+            values = chain(obj, obj.values()) if isinstance(obj, dict) else obj
             stack.extend((v, parents | {id(obj)}) for v in values)
 
 
@@ -299,11 +291,9 @@ def _validate_selection(selection: FrameSelection) -> None:
             isinstance(label, str) and bool(re.fullmatch(r"[\w-]+", label)),
             "UNSAFE_OUTPUT_PATH",
         )
-    _require(
-        len(set(selection.keypoint_frames)) == len(selection.keypoint_frames)
-        and len(set(selection.transition_frames)) == len(selection.transition_frames),
-        "DUPLICATE_STILL_PATH",
-    )
+    for frames in (selection.keypoint_frames, selection.transition_frames):
+        paths = {(label.casefold(), idx) for label, idx in frames}
+        _require(len(paths) == len(frames), "DUPLICATE_STILL_PATH")
 
 
 def _validate_regenerator_script(script: Path) -> Path:
@@ -492,24 +482,13 @@ def wire_regenerator(
     runner: Callable[[tuple[str, ...]], int] | None = None,
     extra_config: dict[str, Any] | None = None,
 ) -> RegeneratorPlan:
-    """Build a deterministic Blender command plan and optionally execute an injected runner.
+    """Plan a render or refresh a dedicated, single-writer Preset 10 directory.
 
-    Args:
-        spec: Validated ``Preset10Spec`` for Preset 10.
-        selection: Validated ``FrameSelection`` for the dataset.
-        output_root: Destination directory passed to the regenerator command.
-        regenerator_script: Path to the Blender Python entrypoint passed to ``--python``.
-        dry_run: When ``True``, return the plan without writing or invoking ``runner``.
-        runner: Callable executing the command tuple and returning an integer exit code.
-        extra_config: Optional acyclic configuration metadata hashed into the manifest.
-
-    Returns:
-        Frozen ``RegeneratorPlan`` containing the command tuple, artifact manifest, and manifest path.
-
-    Raises:
-        Preset10ContractError: If ``dry_run`` is not a ``bool``, inputs/script are invalid,
-            ``runner`` is missing or returns a non-zero / bool exit code, or any planned
-            artifact is missing or empty after execution when ``dry_run=False``.
+    Dry runs never write. For execution a synchronous runner receives temporary
+    sibling paths. It must return integer zero, keep the manifest intact and
+    produce exactly the planned nonempty files. A contract violation raises
+    Preset10ContractError and leaves the prior render in place. The returned
+    command and manifest path always point to the final destination.
     """
     _require(isinstance(dry_run, bool), "INVALID_DRY_RUN")
     script_path = _validate_regenerator_script(regenerator_script)
@@ -517,7 +496,8 @@ def wire_regenerator(
         spec, selection, output_root, extra_config=extra_config
     )
     manifest_path = resolve_safe_output_path(output_root, MANIFEST_FILENAME)
-    command = (
+    out = output_root.resolve()
+    prefix = (
         "blender",
         "--background",
         "--factory-startup",
@@ -532,34 +512,23 @@ def wire_regenerator(
         selection.dataset,
         "--manifest-id",
         manifest.manifest_id,
-        "--manifest-path",
-        str(manifest_path),
-        "--output-root",
-        str(output_root.resolve()),
     )
+
+    def command(root: Path) -> tuple[str, ...]:
+        return (
+            *prefix,
+            "--manifest-path",
+            str(root / MANIFEST_FILENAME),
+            "--output-root",
+            str(root),
+        )
+
     if not dry_run:
-        if runner is None:
+        if not callable(runner):
             raise Preset10ContractError("REGENERATOR_FAILED", code="REGENERATOR_FAILED")
-        planned_paths = [
-            resolve_safe_output_path(output_root, rel)
-            for rel in (
-                manifest.video_path,
-                *manifest.keypoint_stills,
-                *manifest.transition_stills,
-            )
-        ]
-        for artifact in planned_paths:
-            if artifact.is_file():
-                artifact.unlink()
-        manifest_path.parent.mkdir(parents=True, exist_ok=True)
-        manifest_path.write_text(manifest.canonical_json, encoding="utf-8")
-        rc = runner(command)
-        _require(not isinstance(rc, (bool, np.bool_)) and rc == 0, "REGENERATOR_FAILED")
-        for artifact in planned_paths:
-            _require(
-                artifact.is_file() and artifact.stat().st_size > 0,
-                "REGENERATOR_FAILED",
-            )
+        with staged_output(output_root, manifest) as stage:
+            rc = runner(command(stage))
+            _require(type(rc) is int and rc == 0, "REGENERATOR_FAILED")
     return RegeneratorPlan(
-        command, manifest, dry_run, BLENDER_VERSION, manifest_path=manifest_path
+        command(out), manifest, dry_run, BLENDER_VERSION, manifest_path=manifest_path
     )

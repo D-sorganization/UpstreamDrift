@@ -30,7 +30,9 @@ BENCH = p07.record_sec_per_frame_benchmark(
 @pytest.fixture
 def source(tmp_path: Path) -> Path:
     root = tmp_path / "source"
-    for name in (CATALOG, SCRIPT, DESCRIPTOR, SCENE):
+    catalog = json.loads((PROJECT_ROOT / CATALOG).read_bytes())
+    scripts = [row["script_path"] for row in catalog["presets"]]
+    for name in (CATALOG, *scripts, DESCRIPTOR, SCENE):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(PROJECT_ROOT / name, root / name)
     return root

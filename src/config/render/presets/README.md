@@ -25,6 +25,27 @@ down-the-line file. Inspect `manifest.preset_07` for the benchmark and the hashe
 of the descriptor, script and plate. A synthetic timing fixture can verify this
 contract but cannot establish production throughput.
 
+## Package Preset 10
+
+Use `fleet_render.preset10_registry.discover_preset10()` to resolve the
+[registered layout](preset_10.json) for `10_ZTCF_ZVCF_Hand_Forces`. It checks
+the planner, descriptor and Parkland Fairway geometry against the catalog.
+The planner describes the six panels. The host supplies the Blender 5.1.0
+execution script and synchronous runner.
+
+Use `showcase.preset10_ztcf_zvcf.select_render_frames` for the frame selection.
+Call `fleet_render.preset10_package.preset10_entry` with this selection,
+`regenerator_script` and `runner`. Add the result to the original nine entries
+and its ID to `canonical_ids` for `regenerate_showcase_package`. Pass those
+same ten IDs to `verify_showcase_manifest` as `expected_canonical_ids`.
+Keep comparison IDs separate.
+
+The runner must write the video and all requested 3840 × 2160 PNGs relative
+to the supplied staging manifest. The package records their paths and hashes
+along with the manifest under `preset10/`. A failed render leaves the previous
+package in place. Output hashes and PNG headers alone cannot certify visual
+quality or geometric accuracy.
+
 ## Register a Preset
 
 Run this command at the project root to generate the structural JSON Schema

@@ -25,6 +25,8 @@ SHAFT_FLEX_RUNS = ("L", "A", "R", "S", "rigid_twin")
 SHOWCASE_VIEWS = ("FO", "DTL")
 _ID_07 = p07.CANONICAL_PRESET_07_ID
 _DESCRIPTOR_07 = f"src/shared/python/showcase/presets/{_ID_07}.json"
+# The reserved package ID keeps legacy nine-preset callers independent of NumPy.
+_ID_10 = "10_ZTCF_ZVCF_Hand_Forces"
 
 
 class ShowcaseRegeneratorError(ValueError):
@@ -145,6 +147,13 @@ def _unique(values: Iterable[str], *, allow_empty: bool = False) -> tuple[str, .
     return items
 
 
+def _check_roster(canonical: Collection[str], extra: Collection[str]) -> None:
+    if len(set(canonical) - {_ID_10}) != CANONICAL_PRESET_COUNT or _ID_10 in extra:
+        raise PresetSetError(
+            "Expected nine base presets and optional canonical Preset 10"
+        )
+
+
 def validate_preset_set(
     presets: Iterable[PresetEntry],
     *,
@@ -153,15 +162,21 @@ def validate_preset_set(
 ) -> tuple[PresetEntry, ...]:
     """Require each canonical and declared comparison preset exactly once."""
     ids = _unique(canonical_ids)
-    expected = set(_unique((*ids, *_unique(comparison_ids, allow_empty=True))))
+    extra = _unique(comparison_ids, allow_empty=True)
+    _check_roster(ids, extra)
+    expected = set(_unique((*ids, *extra)))
     entries = tuple(presets)
     given = set(_unique(p.preset_id for p in entries))
-    if len(ids) != CANONICAL_PRESET_COUNT or given != expected:
-        raise PresetSetError("Expected the nine canonical presets and comparisons")
+    if given != expected:
+        raise PresetSetError("Expected all canonical presets and comparisons")
     for p in entries:
         _relative(p.preset_relpath)
         _unique(p.runs)
         _unique(p.views)
+        if p.preset_id == _ID_10:
+            from .preset10_package import checked_entry
+
+            checked_entry(p)
         if p.preset_id == _ID_07 or isinstance(p, Preset07Entry):
             if not isinstance(p, Preset07Entry) or p != preset_07_entry(
                 p.evidence.benchmark, project_root=p.project_root
@@ -197,6 +212,12 @@ def _encode(body: object) -> bytes:
 def _digest(path: Path) -> str:
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _asset(stage: Path, path: Path, key: tuple[str, str, str]) -> RenderedAsset:
+    path = _inside(stage, path)
+    rel = path.relative_to(stage).as_posix()
+    return RenderedAsset(*key, rel, _digest(path), path.stat().st_size)
 
 
 def preset_07_entry(
@@ -304,11 +325,14 @@ def verify_showcase_manifest(
     expected_canonical_ids: Iterable[str] | None = None,
     expected_comparison_ids: Iterable[str] | None = None,
     expected_preset_07: Preset07Entry | None = None,
+    expected_preset_10: PresetEntry | None = None,
+    allow_preset_10_upgrade: bool = False,
 ) -> ShowcaseManifest:
     """Check package integrity and each supplied set of trusted preset IDs.
 
     Omit a set to check only its internal consistency. Pass an empty comparison
     collection to require a canonical-only package. Order is immaterial.
+    During an upgrade only, allow the previous package to lack Preset 10.
     """
     out = _inside(root_dir.resolve(), output_dir)
     try:
@@ -322,15 +346,18 @@ def verify_showcase_manifest(
         ids = _unique(body["preset_ids"])
         assets = tuple(RenderedAsset(**row) for row in body["assets"])
         extra = set(_unique(body.get("comparison_ids", ()), allow_empty=True))
-        nine = set(ids) - extra if extra <= set(ids) else set()
-        if len(nine) != CANONICAL_PRESET_COUNT or set(ids) != {
-            _text(a.preset_id) for a in assets
-        }:
+        canonical = set(ids) - extra if extra <= set(ids) else set()
+        _check_roster(canonical, extra)
+        if set(ids) != {_text(a.preset_id) for a in assets}:
             raise PresetSetError("Asset coverage mismatch")
-        if expected_canonical_ids is not None and nine != set(
-            _unique(expected_canonical_ids)
-        ):
-            raise PresetSetError("Canonical preset IDs differ from the expected set")
+        if expected_canonical_ids is not None:
+            expected = set(_unique(expected_canonical_ids))
+            if allow_preset_10_upgrade and _ID_10 not in ids:
+                expected.discard(_ID_10)
+            if canonical != expected:
+                raise PresetSetError(
+                    "Canonical preset IDs differ from the expected set"
+                )
         if expected_comparison_ids is not None and extra != set(
             _unique(expected_comparison_ids, allow_empty=True)
         ):
@@ -351,8 +378,12 @@ def verify_showcase_manifest(
         evidence = None
         if _ID_07 in ids or "preset_07" in body or expected_preset_07 is not None:
             evidence = _verify_07(
-                body.get("preset_07"), nine, assets, expected_preset_07
+                body.get("preset_07"), canonical, assets, expected_preset_07
             )
+        if _ID_10 in ids or expected_preset_10 is not None:
+            from .preset10_package import verify_preset10
+
+            verify_preset10(out, assets, expected_preset_10)
         return ShowcaseManifest(
             SCHEMA_VERSION, _commit(body["commit_sha"]), ids, assets, digest, evidence
         )
@@ -385,18 +416,20 @@ def regenerate_showcase_package(
     )
     ids = tuple(p.preset_id for p in entries)
     seven = next((p for p in entries if isinstance(p, Preset07Entry)), None)
+    ten = next((p for p in entries if p.preset_id == _ID_10), None)
     out = _inside(root_dir.resolve(), output_dir)
     name = _relative(manifest_filename)
     _commit(commit_sha)
     if not callable(runner):
         raise ShowcaseRegeneratorError("Expected callable runner")
     if out.exists() and any(out.iterdir()):
-        # Comparisons may change on refresh, but the canonical library must match.
+        # Retain the exact base nine. Only an explicit upgrade may add Preset 10.
         old = verify_showcase_manifest(
             out / name,
             output_dir=out,
             root_dir=root_dir,
             expected_canonical_ids=canonical,
+            allow_preset_10_upgrade=ten is not None,
         )
         owned = {out / name, *(out / a.rel_path for a in old.assets)}
         if any(p not in owned and not p.is_dir() for p in out.rglob("*")):
@@ -404,15 +437,18 @@ def regenerate_showcase_package(
     out.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=out.parent, prefix=".staging-") as temp:
         stage = Path(temp)
-        assets = []
+        assets: list[RenderedAsset] = []
         for preset in entries:
+            if preset is ten:
+                from .preset10_package import render_preset10
+
+                assets.extend(render_preset10(preset, stage))
+                continue
             for run in preset.runs:
                 for view in preset.views:
-                    path = _inside(stage, runner(preset, run, view, stage))
-                    rel = path.relative_to(stage).as_posix()
+                    path = runner(preset, run, view, stage)
                     key = preset.preset_id, run, view
-                    asset = RenderedAsset(*key, rel, _digest(path), path.stat().st_size)
-                    assets.append(asset)
+                    assets.append(_asset(stage, path, key))
         body: dict[str, object] = {
             "schema_version": SCHEMA_VERSION,
             "commit_sha": commit_sha,
@@ -437,6 +473,7 @@ def regenerate_showcase_package(
             expected_canonical_ids=canonical,
             expected_comparison_ids=extra,
             expected_preset_07=seven,
+            expected_preset_10=ten,
         )
         backup = stage.with_name(stage.name + ".previous")
         if out.exists():

@@ -22,6 +22,31 @@
         "path": "src/shared/python/showcase/presets/preset_07_tension_compression.json",
         "sha256": "3a95d0278d6b51fc08672d7b9eeafe6a733265c3cfce700c13abe10e86d9c332"
       }
+    },
+    {
+      "preset_id": "10_ZTCF_ZVCF_Hand_Forces",
+      "family": "showcase-10",
+      "script_path": "src/shared/python/showcase/preset10_ztcf_zvcf.py",
+      "owner": "fleet-render",
+      "status": "canonical",
+      "quirks": [
+        "The host supplies the Blender 5.1.0 execution script and frame selection."
+      ],
+      "issue": 18101,
+      "successor": null,
+      "dependency_locks": {
+        "preset10_ztcf_zvcf.py": "546dfcbc842b081df57f6b50dabd889ae4b3adf7d78ff264df4f31b5fe3b71e3",
+        "preset10_publish.py": "c0864e1ea12b68812ce88acf68fa6cb8215d695a49693e007a4dab4bc4123512",
+        "parkland_fairway_scene.py": "181e1e9e33f550bf11cf0788313edf12d9c2b828cc30229d97bff4d88cb3bec7"
+      },
+      "asset_locks": {
+        "parkland_fairway": "bf9865f793e30dfe75fd426c493e64a817172fa7dfff346b5c4f6f273ab60e60"
+      },
+      "qc_profile": "showcase-10",
+      "receipt_ref": {
+        "path": "src/config/render/presets/preset_10.json",
+        "sha256": "b554d0518ca74100f0e03330bd363acdfcb06928648fcc05d18867f26d1cb5d5"
+      }
     }
   ]
 }
