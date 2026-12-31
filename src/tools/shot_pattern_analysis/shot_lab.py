@@ -1,5 +1,8 @@
 """Embeddable, headless Shot Lab distribution comparison."""
 
+from collections.abc import Sequence
+
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
 from src.shared.python.physics.shot_lab import Flight, Scenario, deliver, simulate
@@ -18,6 +21,50 @@ def _readout(label: str, s: Scenario, flight: Flight) -> str:
         f"Start {flight.start_deg:+.1f}°    Strike (toe, high) {d.toe_mm:+.1f}, {d.high_mm:+.1f} mm    "
         f"Launch {flight.launch_deg:.1f}°    Spin {flight.spin_rpm:.0f} rpm    "
         f"Transfer fraction (assumed) alignment {s.alignment_gain:g}, grip {s.grip_gain:g}"
+    )
+
+
+def _plot_group(
+    axes: Sequence[Axes],
+    valid: list[Flight],
+    s: Scenario,
+    nominal: Flight,
+    label: str,
+    color: str,
+) -> None:
+    """Plot sampled flights and nominal delivery for one preset."""
+    axes[0].scatter(
+        [f.right_m for f in valid],
+        [f.forward_m for f in valid],
+        label=label,
+        color=color,
+        alpha=0.55,
+    )
+    axes[1].plot(
+        sorted(f.apex_m for f in valid),
+        label=label,
+        color=color,
+        linewidth=2,
+        marker=".",
+    )
+    axes[2].scatter(
+        [f.launch_deg for f in valid],
+        [f.spin_rpm for f in valid],
+        label=label,
+        color=color,
+        alpha=0.55,
+    )
+    d = deliver(s)
+    axes[3].plot(
+        [d.path_deg, d.face_deg],
+        [d.attack_deg, s.loft_deg],
+        marker="o",
+        label=label,
+        color=color,
+        linewidth=2,
+    )
+    axes[3].scatter(
+        [nominal.start_deg], [nominal.launch_deg], marker="x", color=color, s=65
     )
 
 
@@ -69,39 +116,7 @@ def compare(
             key.title(), "#087964" if index else PUBLICATION_PATTERN_COLORS["Straight"]
         )
         label = key.title()
-        axes[0].scatter(
-            [f.right_m for f in valid],
-            [f.forward_m for f in valid],
-            label=label,
-            color=color,
-            alpha=0.55,
-        )
-        axes[1].plot(
-            sorted(f.apex_m for f in valid),
-            label=label,
-            color=color,
-            linewidth=2,
-            marker=".",
-        )
-        axes[2].scatter(
-            [f.launch_deg for f in valid],
-            [f.spin_rpm for f in valid],
-            label=label,
-            color=color,
-            alpha=0.55,
-        )
-        d = deliver(s)
-        axes[3].plot(
-            [d.path_deg, d.face_deg],
-            [d.attack_deg, s.loft_deg],
-            marker="o",
-            label=label,
-            color=color,
-            linewidth=2,
-        )
-        axes[3].scatter(
-            [nominal.start_deg], [nominal.launch_deg], marker="x", color=color, s=65
-        )
+        _plot_group(axes, valid, s, nominal, label, color)
         fig.text(
             0.055,
             0.159 - index * 0.029,
