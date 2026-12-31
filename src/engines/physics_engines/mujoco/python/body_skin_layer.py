@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - construction only; parsing is defused
 from collections.abc import Callable, Collection, Mapping
 from typing import Any
@@ -42,6 +43,7 @@ from src.shared.python.model_appearance import body_skin_crest as crest
 from src.shared.python.model_appearance import body_skin_dress as dress
 from src.shared.python.model_appearance import body_skin_export as export
 from src.shared.python.model_appearance import body_skin_fit as fit
+from src.shared.python.model_appearance import body_skin_period as period
 from src.shared.python.model_appearance import body_skin_placket as placket
 from src.shared.python.model_appearance import body_skin_pose as pose
 from src.shared.python.model_appearance import body_skin_trim as trim
@@ -243,6 +245,19 @@ def _shirt_pieces(
     }
 
 
+def _sock_ankles(elements: Mapping[str, ET.Element], material: str) -> None:
+    """Draw the ankle stubs in the socks' ``material``.
+
+    A stub (``foot.FootPart`` role ``ankle``) wears the trouser cloth, which the
+    leg shows there only under long trousers; it is as wide as the ankle, so
+    under a sock it would show through as a dark patch.
+    """
+    for body in elements.values():
+        for geom in body.findall("geom"):
+            if re.fullmatch(r"visual_vmesh_\d+_ankle\d+", geom.get("name", "")):
+                geom.set("material", material)
+
+
 def spec_turns(
     spec: Mapping[str, Any],
     roles: Mapping[str, str],
@@ -340,7 +355,8 @@ def attach_body_skin(
     ``elements`` are the exporter's MJCF bodies by spec name and
     ``material_for`` registers a library material and returns its MJCF name;
     with the skinned hands of ``club`` the forearms end in the hands' wrists.
-    Postcondition: only ``<deformable>`` and material assets are added.
+    Postcondition: only ``<deformable>`` and material assets are added; an attire
+    with socks also recolours the ankle stubs (:func:`_sock_ankles`).
     """
     settings, posing = export.load_export_settings(), pose.load_pose_settings()
     by_body = reference_frames(spec, settings.bind_pose)
@@ -357,7 +373,8 @@ def attach_body_skin(
     fitted = fit.match_wrists(skin, fitted, rings, fitting)
     hands = hand_binds(spec, club, roles, binds, turns, fitted.joints)
     weights = pose.smooth_shoulder_weights(skin, fitted, posing)
-    layers = dress.dress_skin(skin, fitted, weights, dress.load_dress_settings())
+    dressing = period.dress_for(spec)
+    layers = dress.dress_skin(skin, fitted, weights, dressing)
     shares = export.group_shares(skin.groups, posing, settings)
     deformable = ET.SubElement(root, "deformable")
     summary: dict[str, Any] = {"bodies": roles, "bones": {}, "vertices": {}}
@@ -375,6 +392,16 @@ def attach_body_skin(
     trims = _shirt_trims(root, spec, layers, materials, skin.groups)
     trims |= _waist_belt(root, spec, layers["trousers"], materials["trousers"])
     trims |= _shirt_pieces(root, spec, layers["shirt"], materials["shirt"])
+    trims |= period.attach_period_trims(
+        root,
+        spec,
+        layers,
+        materials,
+        _garment_cloth,
+        dress.bare_body(skin, fitted, weights, dressing),
+    )
+    if "socks" in trims:
+        _sock_ankles(elements, trims["socks"][1])
     summary["trim_sources"] = {
         n: ring.source.tolist() for n, (ring, _) in trims.items()
     }
