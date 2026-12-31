@@ -188,3 +188,8 @@ verifies SHA-256 digests, and replaces a dedicated single-writer package directo
 
 See [Single-Shot Forward Dynamics](../../development/full_body_models/SHOOTING_AUDIT.md)
 for the native same-input comparator and frozen thresholds (#18050).
+
+## Parametric Hosel Delivery
+
+Use [physics.shaft_contact](../../../src/shared/python/physics/shaft_contact.py)
+for [parametric hosel delivery and contact](../../research/shaft_contact.md).

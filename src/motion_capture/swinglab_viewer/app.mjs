@@ -12,12 +12,14 @@ import { createStudio } from './studio.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 import { createCoach } from './coach_view.mjs';
 
+import { confirmAxes, inspectCapture, rotateAxes, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
+
 const $ = (id) => document.getElementById(id);
 const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints';
 const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true });
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
 const orbit = { yaw: 0.5, pitch: 0.15, distance: 4, target: new THREE.Vector3() };
-const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020), GHOST = new THREE.Color(0xff93ca);
+const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020), WARNING = new THREE.Color(0xff5129), GHOST = new THREE.Color(0xff93ca);
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
 let ghost = null, ghostGeneration = 0;
 let swing = null, timer = 0, generation = 0;
@@ -107,8 +109,9 @@ function render() {
 
 const isPlaced = (track, frame) => track.status[frame] <= FRAME_STATUS.INTERPOLATED;
 
-/** Joints and bones; a joint without a position is hidden, with every bone that needs it. A ghost is pink and drawn over the solid figure. */
-function createSkeleton(tracks, overlay = false) {
+/** Joints and bones; a joint without a position is hidden, with every bone that needs it. A ghost is pink, drawn over the solid figure and has no triad warnings. */
+function createSkeleton(tracks, { parsed = null, overlay = false }) {
+  const warnings = new Map(parsed ? tracks.map((track) => [track, triadWarnings(parsed, track)]) : []);
   const tint = overlay ? { transparent: true, opacity: 0.72, depthTest: false, depthWrite: false } : {};
   const byItem = new Map(tracks.map((track) => [track.item, track]));
   const bones = SKELETON_PAIRS.map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
@@ -124,7 +127,7 @@ function createSkeleton(tracks, overlay = false) {
       let vertex = 0, drawn = 0;
       for (const track of tracks) {
         if (!isPlaced(track, frame)) continue;
-        joints.setColorAt(drawn, !track.valid[frame] ? ESTIMATED : overlay ? GHOST : MEASURED);
+        joints.setColorAt(drawn, warnings.get(track)?.[frame] ? WARNING : !track.valid[frame] ? ESTIMATED : overlay ? GHOST : MEASURED);
         joints.setMatrixAt(drawn++, matrix.setPosition(point.fromArray(track.positions, 3 * frame)));
       }
       for (const bone of bones) {
@@ -140,6 +143,46 @@ function createSkeleton(tracks, overlay = false) {
 /** The joint the rail speaks for at `frame`: the chosen one, else the one in the worst state. */
 const railTrackAt = (frame) => railTrack() ?? swing.tracks.reduce((worst, track) => (track.status[frame] > worst.status[frame] ? track : worst));
 
+const targetArrow = new THREE.ArrowHelper(new THREE.Vector3(1,0,0), new THREE.Vector3(), 0.8, 0x27b7e8);
+const reading = (n, unit, digits = 1) => Number.isFinite(n) ? n.toFixed(digits) + unit : 'Unavailable';
+
+function captureSummary(parsed, tracks) {
+  const q = inspectCapture(parsed, tracks);
+  const rate = parsed.sampleRate ? parsed.sampleRate + ' Hz' : 'Rate unavailable';
+  $('quality').textContent = `${rate} · ${parsed.units} · ${q.missing}/${q.total} missing positions (${(100*q.missing/q.total).toFixed(2)}%) · ${q.nonfinite} nonfinite cells`;
+  $('lengths').textContent = `Max link drift ${reading(q.driftMm, ' mm')} · Peak residual ${reading(q.residualMm, ' mm')}`;
+}
+
+function showInspector(frame) {
+  const track = railTrackAt(frame), raw = sensorTriad(swing.parsed, track, frame);
+  $('triad').dataset.bad = String(raw?.valid === false);
+  const edges = raw ? `X ${reading(raw.xMm, ' mm', 2)} · Y ${reading(raw.yMm, ' mm', 2)} · ${reading(raw.angle, '°', 2)} · ${raw.valid ? 'within tolerance' : 'outside tolerance'}` : 'Unavailable';
+  $('triad').textContent = `${track.item} triad · ${edges}`;
+  const motion = signedMotion(swing.tracks, frame, swing.axes);
+  $('signed').textContent = motion ? `Path ${reading(motion.pathDeg, '°')} · Sway ${reading(motion.swayMm, ' mm')} · Blue arrow points toward target`
+    : swing.parsed.duplicateColumns ? 'Unavailable · Duplicate channel names.'
+    : $('confirmAxes').disabled ? 'Unavailable · Choose perpendicular axes.' : 'Unavailable · Confirm both axes to see path, sway and target.';
+}
+
+function clearAxes() {
+  swing.axes = null;
+  targetArrow.visible = false;
+  $('confirmAxes').disabled = $('upAxis').value[1] === $('targetAxis').value[1] || swing.parsed.duplicateColumns;
+  $('confirmAxes').textContent = 'Confirm Axes';
+}
+for (const id of ['upAxis', 'targetAxis']) {
+  $(id).replaceChildren(...signedAxes.map(axis => new Option(axis, axis)));
+  $(id).onchange = () => { clearAxes(); show(swing.frame); };
+}
+$('confirmAxes').onclick = () => {
+  swing.axes = rotateAxes(confirmAxes($('upAxis').value, $('targetAxis').value), swing.rotation);
+  targetArrow.position.copy(orbit.target);
+  targetArrow.setDirection(point.fromArray(swing.axes.target));
+  targetArrow.visible = true;
+  $('confirmAxes').textContent = 'Axes Confirmed';
+  show(swing.frame);
+};
+$('inspector').ontoggle = () => { if (swing) show(swing.frame); };
 const metricNames = {
   tilt: 'Pelvic Tilt', obliquity: 'Pelvic Obliquity', xFactor: 'X-Factor',
   leftArm: 'Left Arm', rightArm: 'Right Arm', bend: 'Shaft Bend', sequence: 'Peak Sequence',
@@ -166,7 +209,7 @@ const metricCells = Object.entries(metricNames).map(([key, name]) => {
 
 function showDelivery() {
   if (!$('delivery').open) return;
-  const values = deliveryAt(swing.capture, swing.frame, swing.calibration);
+  const values = deliveryAt(swing.parsed, swing.frame, swing.calibration);
   for (const [key, value] of Object.entries(values)) {
     const cell = $(key);
     const unit = key === 'left' || key === 'right' ? '°/s' : '°';
@@ -192,7 +235,7 @@ $('calibrate').onclick = () => {
   stop();
   try {
     if (swing.up !== '+Z') throw new RangeError('Club delivery needs a +Z-up capture.');
-    swing.calibration = calibrateDelivery(swing.capture, swing.frame, {
+    swing.calibration = calibrateDelivery(swing.parsed, swing.frame, {
       target: $('deliveryTarget').value, loft: $('loftInput').valueAsNumber, lead: $('lead').value,
     });
     $('settings').hidden = true;
@@ -212,6 +255,7 @@ function show(frame) {
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = describeFrame(railTrackAt(frame), frame, swing.rate);
+  if ($('inspector').open || frame === 0) showInspector(frame);
   const values = swing.metrics(frame);
   for (const update of metricCells) update(values);
   showDelivery();
@@ -250,7 +294,10 @@ function resize() {
 /** On a narrow window an open side panel takes its own space, so the swing stays in view below it. */
 function fitStage() {
   const apart = window.innerWidth <= 720 && $('views').querySelector('details[open]') && !document.body.classList.contains('compact');
-  const top = Math.max(...[...$('views').children].map((panel) => panel.getBoundingClientRect().bottom)), end = window.innerHeight - $('bar').getBoundingClientRect().top;
+  const below = $('tools').offsetHeight ? $('tools') : $('bar');
+  // A hidden panel measures zero, so this is the foot of the panels on screen.
+  const top = Math.max(...[...$('views').children].map((panel) => panel.getBoundingClientRect().bottom));
+  const end = window.innerHeight - below.getBoundingClientRect().top;
   $('stage').style.inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
 }
 
@@ -354,10 +401,11 @@ function load(parsed, source, override) {
   const raw = captureTracks(parsed);
   const state = resolveFrame(raw,parsed.meta,override);
   // The frame table is Three.js +Y up; this scene is +Z up, so (x, y, z) becomes (x, -z, y).
-  const [x, y, z] = state.matrix, matrix = [x, z.map((v) => -v), y];
-  const tracks = applyFrameRotation(raw, matrix);
+  const [x, y, z] = state.matrix;
+  const rotation = [x, z.map((v) => -v), y];
+  const tracks = applyFrameRotation(raw, rotation);
   // New axes for the same recording keep its pins and ghost; another recording clears them.
-  const kept = swing?.capture === parsed ? { pins: swing.pins, ghost } : {};
+  const kept = swing?.parsed === parsed ? { pins: swing.pins, ghost } : {};
   for (const key of ['up','target']) {
     const choices = axes.filter(a => key==='up' || a[1]!==state.up[1]);
     $(key).replaceChildren(...choices.map(a => new Option(a,a)));
@@ -374,15 +422,15 @@ function load(parsed, source, override) {
   stop();
   removeGhost();
   for (const child of [...scene.children]) scene.remove(child);
-  scene.add(backdropGroup);
+  scene.add(backdropGroup, targetArrow);
   swing?.studio.dispose();
   floorGrid?.geometry.dispose(); floorGrid?.material.dispose();
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
-  swing = { metrics: captureMetrics(parsed), tracks, traces, skeleton: createSkeleton(tracks), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
-  swing.capture = parsed;
-  swing.up = state.up; swing.matrix = matrix;
+  swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation };
+  $('upAxis').value = state.up; $('targetAxis').value = state.target;
+  clearAxes(); captureSummary(parsed, tracks);
   $('deliveryTarget').value = $('loftInput').value = '';
   $('lead').value = 'L';
   clearDelivery();
@@ -530,7 +578,7 @@ function removeGhost() {
 
 /** Show a ghost in the main recording's display axes; both files must share their source axes. */
 function placeGhost({ raw, pins, rate }) {
-  const skeleton = createSkeleton(applyFrameRotation(raw, swing.matrix), true);
+  const skeleton = createSkeleton(applyFrameRotation(raw, swing.rotation), { overlay: true });
   removeGhost();
   ghost = { raw, skeleton, pins, rate };
   scene.add(...skeleton.objects);
@@ -624,7 +672,7 @@ document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0])
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'events', 'metrics', 'coach', 'side', 'bar']) panels.observe($(id));
+for (const id of ['delivery', 'inspector', 'events', 'metrics', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);

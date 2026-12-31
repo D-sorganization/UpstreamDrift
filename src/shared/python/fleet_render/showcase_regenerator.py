@@ -106,25 +106,28 @@ def _inside(base: Path, path: Path) -> Path:
     return target
 
 
-def _unique(values: Iterable[str]) -> tuple[str, ...]:
+def _unique(values: Iterable[str], *, allow_empty: bool = False) -> tuple[str, ...]:
     if isinstance(values, str) or not isinstance(values, Iterable):
         raise PresetSetError("Expected a collection")
     items = tuple(_text(v) for v in values)
-    if not items or len(items) != len(set(items)):
+    if not (items or allow_empty) or len(items) != len(set(items)):
         raise PresetSetError("Expected distinct, nonempty entries")
     return items
 
 
 def validate_preset_set(
-    presets: Iterable[PresetEntry], *, canonical_ids: Iterable[str]
+    presets: Iterable[PresetEntry],
+    *,
+    canonical_ids: Iterable[str],
+    comparison_ids: Iterable[str] = (),
 ) -> tuple[PresetEntry, ...]:
-    """Require each canonical preset exactly once and preserve run/view order."""
+    """Require each canonical and declared comparison preset exactly once."""
     ids = _unique(canonical_ids)
+    expected = set(_unique((*ids, *_unique(comparison_ids, allow_empty=True))))
     entries = tuple(presets)
-    if len(ids) != CANONICAL_PRESET_COUNT or set(
-        _unique(p.preset_id for p in entries)
-    ) != set(ids):
-        raise PresetSetError("Expected the nine canonical presets")
+    given = set(_unique(p.preset_id for p in entries))
+    if len(ids) != CANONICAL_PRESET_COUNT or given != expected:
+        raise PresetSetError("Expected the nine canonical presets and comparisons")
     for p in entries:
         _relative(p.preset_relpath)
         _unique(p.runs)
@@ -175,7 +178,9 @@ def verify_showcase_manifest(
             raise ManifestHashMismatchError("Manifest digest mismatch")
         ids = _unique(body["preset_ids"])
         assets = tuple(RenderedAsset(**row) for row in body["assets"])
-        if len(ids) != CANONICAL_PRESET_COUNT or set(ids) != {
+        extra = set(_unique(body.get("comparison_ids", ()), allow_empty=True))
+        nine = set(ids) - extra if extra <= set(ids) else set()
+        if len(nine) != CANONICAL_PRESET_COUNT or set(ids) != {
             _text(a.preset_id) for a in assets
         }:
             raise PresetSetError("Asset coverage mismatch")
@@ -205,6 +210,7 @@ def regenerate_showcase_package(
     presets: Iterable[PresetEntry],
     *,
     canonical_ids: Iterable[str],
+    comparison_ids: Iterable[str] = (),
     output_dir: Path,
     root_dir: Path,
     commit_sha: str,
@@ -216,7 +222,10 @@ def regenerate_showcase_package(
     Replacing an existing directory needs two renames. Readers may see a brief
     absence during refresh. Restore the previous package on a failed rename.
     """
-    entries = validate_preset_set(presets, canonical_ids=canonical_ids)
+    extra = _unique(comparison_ids, allow_empty=True)
+    entries = validate_preset_set(
+        presets, canonical_ids=canonical_ids, comparison_ids=extra
+    )
     ids = tuple(p.preset_id for p in entries)
     out = _inside(root_dir.resolve(), output_dir)
     name = _relative(manifest_filename)
@@ -246,6 +255,8 @@ def regenerate_showcase_package(
             "preset_ids": ids,
             "assets": [asdict(a) for a in assets],
         }
+        if extra:
+            body["comparison_ids"] = sorted(extra)
         body["manifest_sha256"] = hashlib.sha256(_encode(body)).hexdigest()
         target = _inside(stage, stage / name)
         target.parent.mkdir(parents=True, exist_ok=True)
