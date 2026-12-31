@@ -17,12 +17,25 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 if TYPE_CHECKING:
+    from typing import NotRequired, TypedDict
+
     from numpy.typing import NDArray
+
+    class _TrajectoryArchive(TypedDict):
+        q: NDArray[np.float64]
+        times: NDArray[np.float64]
+        left_errors: NDArray[np.float64]
+        right_errors: NDArray[np.float64]
+        convergence_rate: float
+        timestep: float
+        grip_positions: NotRequired[NDArray[np.float64]]
+        club_face_positions: NotRequired[NDArray[np.float64]]
+
 
 import logging
 
-from motion_training.club_trajectory_parser import ClubTrajectory
-from motion_training.dual_hand_ik_solver import TrajectoryIKResult
+from .club_trajectory_parser import ClubTrajectory
+from .dual_hand_ik_solver import TrajectoryIKResult
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +305,7 @@ class TrajectoryExporter:
             raise ValueError("output_path must be provided")
         output_path = output_path.with_suffix(".npz")
 
-        save_dict = {
+        save_dict: _TrajectoryArchive = {
             "q": self.q_traj,
             "times": self.times,
             "left_errors": np.array(self.ik_result.left_hand_errors),
@@ -348,7 +361,8 @@ class TrajectoryExporter:
             base_name: Base filename (without extension)
 
         Returns:
-            Dictionary mapping format to output path
+            A distinct path per successful format. MuJoCo keyframes use
+            ``.mujoco.json`` and the generic trajectory uses ``.json``.
         """
         if output_dir is None:
             raise ValueError("output_dir must be provided")
@@ -358,7 +372,10 @@ class TrajectoryExporter:
         results = {}
         for fmt in self.SUPPORTED_FORMATS:
             try:
-                path = self.export(output_dir / base_name, format=fmt)
+                # Each writer replaces the last suffix. Supply one explicitly
+                # so a dotted base name survives and JSON outputs cannot collide.
+                suffix = "mujoco.json" if fmt == "mujoco" else fmt
+                path = self.export(output_dir / f"{base_name}.{suffix}", format=fmt)
                 results[fmt] = path
             except (RuntimeError, ValueError, OSError) as e:
                 logger.error("Warning: Failed to export %s: %s", fmt, e)

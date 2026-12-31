@@ -35,7 +35,7 @@ except ImportError:
 
 import logging
 
-from motion_training.club_trajectory_parser import ClubFrame, ClubTrajectory
+from .club_trajectory_parser import ClubFrame, ClubTrajectory
 
 logger = logging.getLogger(__name__)
 
