@@ -3,7 +3,7 @@
 Implements Guideline C3 (ISA/twist extraction) for the planar 2-DOF double
 pendulum model that represents the golf swing (arm + club-shaft).
 
-The pendulum lies in the swing plane (XZ notation: x forward, y up, z lateral).
+The pendulum lies in the swing plane (x forward, y up, z lateral).
 For the planar kinematic chain the screw axes are always about the out-of-plane
 axis (z-axis in world coordinates), so angular velocities are [0, 0, ω].
 
@@ -98,10 +98,13 @@ class PendulumScrewKinematics:
             Position vector [x, y, z] [m].
         """
         p1 = self.compute_arm_tip_position(theta1)
-        angle12 = theta1 + theta2
+        return p1 + self._shaft_vector(theta1 + theta2)
+
+    def _shaft_vector(self, angle12: float) -> np.ndarray:
+        """Wrist-to-clubhead displacement at the absolute shaft angle."""
         x2 = self._l2 * math.sin(angle12)
         y2 = -self._l2 * math.cos(angle12)
-        return p1 + np.array([x2, y2, 0.0])
+        return np.array([x2, y2, 0.0])
 
     def compute_twist(
         self,
@@ -129,30 +132,21 @@ class PendulumScrewKinematics:
         theta1, theta2 = float(q[0]), float(q[1])
         omega1, omega2 = float(v[0]), float(v[1])
 
-        if body_name == self.BODY_ARM_TIP:
-            ref = self.compute_arm_tip_position(theta1)
-            omega_total = omega1
-        elif body_name == self.BODY_CLUBHEAD:
-            ref = self.compute_clubhead_position(theta1, theta2)
-            omega_total = omega1 + omega2
-        else:
+        if body_name not in (self.BODY_ARM_TIP, self.BODY_CLUBHEAD):
             raise ValueError(
                 f"Unknown body '{body_name}'. "
                 f"Choose '{self.BODY_ARM_TIP}' or '{self.BODY_CLUBHEAD}'."
             )
 
-        # Out-of-plane angular velocity (z-axis rotation in swing plane)
-        angular = np.array([0.0, 0.0, omega_total])
-
-        # Linear velocity at reference point: v = ω × r
-        # [0, 0, ω] × [x, y, 0] = [-ω*y, ω*x, 0]
-        linear = np.array(
-            [
-                -omega_total * ref[1],
-                omega_total * ref[0],
-                0.0,
-            ]
-        )
+        ref = self.compute_arm_tip_position(theta1)
+        angular = np.array([0.0, 0.0, omega1])
+        linear = np.cross(angular, ref)
+        if body_name == self.BODY_CLUBHEAD:
+            # The relative wrist rate rotates only the shaft about the wrist.
+            shaft = self._shaft_vector(theta1 + theta2)
+            angular[2] += omega2
+            linear += np.cross(angular, shaft)
+            ref += shaft
 
         return Twist(
             angular=angular,

@@ -170,3 +170,51 @@ class TestVisualizeScrewAxis:
         assert start.shape == (3,)
         assert end.shape == (3,)
         assert abs(np.linalg.norm(end - start) - 0.5) < 1e-9
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("q", "v"),
+    [
+        ((0.0, 0.0), (1.0, -1.0)),
+        ((0.7, -0.2), (0.0, 3.0)),
+        ((0.2, -0.6), (1.5, -2.1)),
+        ((-0.5, 0.7), (-0.25, 0.0)),
+    ],
+)
+def test_clubhead_twist_matches_position_derivative(
+    sk: PendulumScrewKinematics, q: tuple[float, float], v: tuple[float, float]
+) -> None:
+    angles, rates = np.array(q), np.array(v)
+    twist = sk.compute_twist(angles, rates, sk.BODY_CLUBHEAD)
+    h = 1e-6
+    plus = sk.compute_clubhead_position(*(angles + h * rates))
+    minus = sk.compute_clubhead_position(*(angles - h * rates))
+    np.testing.assert_allclose(
+        twist.linear, (plus - minus) / (2 * h), rtol=0, atol=5e-10
+    )
+
+
+@pytest.mark.unit
+def test_wrist_only_motion_rotates_the_club_about_the_wrist(
+    sk: PendulumScrewKinematics,
+) -> None:
+    q = np.array([0.4, -0.3])
+    results = sk.analyze_key_points(q, np.array([0.0, 2.0]))
+    arm, _ = results[sk.BODY_ARM_TIP]
+    _, axis = results[sk.BODY_CLUBHEAD]
+    assert not axis.is_singular
+    np.testing.assert_allclose(axis.axis_point, arm.reference_point, atol=1e-14)
+
+
+@pytest.mark.unit
+def test_counter_rotation_translates_the_club_with_the_wrist(
+    sk: PendulumScrewKinematics,
+) -> None:
+    results = sk.analyze_key_points(np.zeros(2), np.array([1.0, -1.0]))
+    arm, _ = results[sk.BODY_ARM_TIP]
+    club, axis = results[sk.BODY_CLUBHEAD]
+    assert axis.is_singular
+    np.testing.assert_array_equal(club.angular, np.zeros(3))
+    assert arm.linear[0] > 0
+    np.testing.assert_allclose(club.linear, arm.linear)
