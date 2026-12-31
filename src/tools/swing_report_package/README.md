@@ -66,6 +66,19 @@ two engines; one engine stays `unavailable` and writes no chart folder. The
 summary is still written from that report. A rerun skips either output while
 its settings and the results file's hash still match.
 
+## Advanced Plots
+
+`report_plots.write_plots(data, folder)` draws the kinematic
+sequence, energy and power flow, work and impulse, and forces along the hand path. Each plot
+is an SVG, a PNG and a JSON file with the same numbers for interactive charts,
+listed in `index.json`. `PlotData` takes the channels under their report data
+dictionary names, on one clock. Time runs from impact when that event is given.
+
+A plot with missing channels is `unavailable` and names them. At most six lines
+are drawn per panel; the rest are named under the plot. The line under each plot
+also states the source class of its data and marks made-up data. Work and
+impulse use the grip force at the midhands and leave out the grip couple.
+
 ## Outputs and Statuses
 
 Videos go to `<item>/<view>/`, grids and sheets to `<item>/<view>_0p25x/`.
