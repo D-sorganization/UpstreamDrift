@@ -92,6 +92,22 @@ def test_compose_dual_angle_and_qc_sheets() -> None:
     assert cu.shape[1:] == (1536, 3) and float(cu.std()) > 10.0
 
 
+def test_authored_estimate_is_never_shown_as_a_measured_tier(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pills: list[tuple[str, object]] = []
+    real = comp._pill
+
+    def spy(d, x, y, text, color, *rest):
+        pills.append((text, color))
+        real(d, x, y, text, color, *rest)
+
+    monkeypatch.setattr(comp, "_pill", spy)
+    hud = {"tier": "A", "evidence_tier": "authored-estimate"}
+    comp.compose_dual_angle_frame(_view(1), _view(2), hud)
+    assert pills[0] == ("AUTHORED-ESTIMATE", (54, 96, 144))
+
+
 def test_render_qc_reports_each_failure_independently() -> None:
     def only_reason(image: np.ndarray, grip: float) -> str:
         result = comp.check_render_qc(image, expected_grip_mm=grip)
