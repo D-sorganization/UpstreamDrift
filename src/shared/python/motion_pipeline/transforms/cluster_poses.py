@@ -18,6 +18,17 @@ _Cluster = Annotated[dict[_Label, _Point], Field(min_length=3)]
 _Templates = Annotated[dict[_Label, _Cluster], Field(min_length=1)]
 _TEMPLATES: TypeAdapter[_Templates] = TypeAdapter(_Templates)
 
+# Spread across the cluster's long axis relative to spread along it. Roll error
+# about that axis grows as marker noise divided by the cross-axis spread, so a
+# thinner cluster magnifies noise more than 20 times over its own length.
+MIN_CLUSTER_WIDTH_RATIO = 0.05
+
+
+def _is_nearly_collinear(centered: np.ndarray) -> bool:
+    """Report whether centered points lie too close to one line to fix roll."""
+    length, width, _ = np.linalg.svd(centered, compute_uv=False)
+    return bool(width <= MIN_CLUSTER_WIDTH_RATIO * length)
+
 
 def _fit(
     frame: MarkerFrame, segment: str, cluster: _Cluster
@@ -48,7 +59,7 @@ def _fit(
     scale = np.linalg.norm(p) * np.linalg.norm(b)
     scale += np.linalg.norm(a) * np.linalg.norm(q)
     tolerance = len(local) * np.finfo(float).eps * scale
-    if middle <= tolerance:
+    if middle <= tolerance or _is_nearly_collinear(a) or _is_nearly_collinear(b):
         raise ValueError("degenerate or collinear template correspondences")
     # A reflection correction needs a unique least-constrained axis.
     if middle - smallest <= tolerance and np.linalg.slogdet(covariance)[0] < 0:

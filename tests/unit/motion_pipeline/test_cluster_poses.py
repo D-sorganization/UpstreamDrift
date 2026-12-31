@@ -214,3 +214,29 @@ def test_nearly_collinear_cluster_is_rejected(thin_in_template: bool) -> None:
             raw.frames[0].markers[name] = Marker(name=name, x=x, y=y, z=z)
     with pytest.raises(ValueError, match="Hand at frame 0: .*collinear"):
         transforms.reconstruct_clusters(raw, template, allow_lossy=True)
+
+
+def test_seeded_noise_recovers_known_rigid_motion() -> None:
+    """Errors must stay near the 0.2 mm synthetic noise for general rotations."""
+    rng = np.random.default_rng(17899)
+    raw = _capture()
+    raw.frames, truth = [], []
+    for i in range(50):
+        q, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+        rotation = q * np.linalg.det(q)
+        origin = rng.uniform(-2, 2, 3)
+        markers = {}
+        for name, point in _LOCAL.items():
+            x, y, z = rotation @ point + origin + rng.normal(0, 0.0002, 3)
+            markers[name] = Marker(name=name, x=x, y=y, z=z)
+        raw.frames.append(MarkerFrame(timestamp=i / 100, markers=markers))
+        truth.append((rotation, origin))
+    result = transforms.reconstruct_clusters(raw, _TEMPLATE, allow_lossy=True)
+    assert result.rotations is not None
+    for i, (rotation, origin) in enumerate(truth):
+        fitted = np.array(result.rotations[i]["Hand"])
+        assert np.linalg.det(fitted) == pytest.approx(1)
+        np.testing.assert_allclose(fitted, rotation, atol=0.01)
+        m = result.frames[i].markers["Hand"]
+        np.testing.assert_allclose([m.x, m.y, m.z], origin, atol=0.002)
+        assert 0 < result.metadata["cluster_rms_m"][i]["Hand"] < 0.001

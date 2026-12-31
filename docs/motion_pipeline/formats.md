@@ -386,6 +386,12 @@ arrays A and B from P and Q, the threshold is
 N × machine epsilon × (‖P‖F ‖B‖F + ‖A‖F ‖Q‖F), using Frobenius norms.
 This accounts for rounding when subtracting a large origin from closely
 spaced markers. Scaling by the covariance alone admitted translated lines.
+
+Rounding checks alone admit clusters that marker noise makes unusable. Both
+centered clouds must therefore have a second singular value above 0.05 times
+the first (`MIN_CLUSTER_WIDTH_RATIO`). Roll error about the long axis scales
+with marker noise divided by the spread across that axis. The ratio is a
+conditioning limit chosen for this transform, not a validated accuracy bound.
 The first failed fit stops the transform and names the segment and frame.
 Writers retain `reconstructed` unless a field loss takes precedence.
 Additional field losses still require explicit consent at export.
