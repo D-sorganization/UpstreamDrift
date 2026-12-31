@@ -84,6 +84,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Motion Capture Conversion](../motion_pipeline/formats.md#converting-motion-captures)
      uses `motion_pipeline.converter.convert` for single files and `convert_batch` for folders.
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
+   - [Synthetic Club Builds](../research/club_build.md)
    - [Tagged C3D Pose Decoding](../../src/shared/python/motion_pipeline/transforms/__init__.py)
      uses `decode_triads(C3DAdapter().load_tagged(path))` with ezc3d. UD v1 stores
      local X and Y columns as 100 mm offsets in Z-up coordinates. The normalized
@@ -95,3 +96,5 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
    - [Swing variation bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance.
+   - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
+   - [Motion Layers](../../src/shared/python/motion_layers/__init__.py) — Kinematic isolation at the thorax: pivot and arm clocks, hard-cut takes and a flagged replay that dynamics code refuses. See [Motion Layers](../motion_pipeline/motion_layers.md).

@@ -22,6 +22,7 @@ from src.shared.python.body_part_viz.anatomical_visuals import (
     VisualSkinMode,
     resolve_anatomical_visual,
 )
+from src.shared.python.body_part_viz.inertia_geometry import inertia_ellipsoid
 
 logger = logging.getLogger(__name__)
 
@@ -93,16 +94,13 @@ def _build_solid_ellipsoid(
     mass = float(solid["mass_kg"])
     if mass <= 0:
         return
-    inertia = np.asarray(solid["inertia_com_kg_m2"], dtype=float)
-    covariance = (np.trace(inertia) / 2 * np.eye(3) - inertia) / mass
-    eigenvalues, basis = np.linalg.eigh(covariance)
-    if np.min(eigenvalues) < -1e-9:
+    equivalent = inertia_ellipsoid(mass, solid["inertia_com_kg_m2"])
+    if not equivalent.physical:
         raise ValueError(f"Nonphysical visual inertia for {solid['name']}")
-    if np.linalg.det(basis) < 0:
-        basis[:, 0] *= -1
-    radii = np.maximum(np.sqrt(5 * np.maximum(eigenvalues, 0)), 0.004)
+    # Interactive viewing keeps a 4 mm display minimum so thin solids stay visible.
+    radii = np.maximum(equivalent.semi_axes_m, 0.004)
     pose = body_pose * pin.SE3(np.asarray(solid["placement"], dtype=float))
-    pose = pose * pin.SE3(basis, np.asarray(solid["com_m"], dtype=float))
+    pose = pose * pin.SE3(equivalent.axes, np.asarray(solid["com_m"], dtype=float))
     shape = coal.Ellipsoid(*radii.tolist())
     obj = pin.GeometryObject(f"solid_{geometry.ngeoms}", joint, pose, shape)
     label = solid["name"].lower()

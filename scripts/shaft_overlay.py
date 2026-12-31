@@ -17,6 +17,24 @@ _MESHES = (
 )
 
 
+def rendered_mesh(
+    directory: Path, name: str, rotation: np.ndarray, origin: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return pose samples and one visual mesh's course-frame vertices per pose."""
+    geoms = json.loads((directory / "static_fitting.json").read_text(encoding="utf-8"))[
+        "geoms"
+    ]
+    names = [g["name"] for g in geoms]
+    j = names.index(f"visual_vmesh_{name}")  # ValueError if the mesh is absent
+    vertices = np.asarray(geoms[j]["verts"], dtype=float)
+    with np.load(directory / "mesh_fitting.npz") as mesh:
+        us, positions, rotations = mesh["us"], mesh["X"], mesh["R"]
+    world = positions[:, j, None, :] + vertices @ rotations[:, j].reshape(
+        -1, 3, 3
+    ).transpose(0, 2, 1)
+    return us, (world - origin) @ rotation.T
+
+
 def rendered_chains(
     directory: Path, rotation: np.ndarray, origin: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:

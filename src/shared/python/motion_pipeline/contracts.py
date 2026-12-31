@@ -36,6 +36,7 @@ from pydantic import (
 
 from .coordinate_frame import (
     CoordinateFrameSpec as CoordinateFrameSpec,
+    CoordinateFrameValidationError as CoordinateFrameValidationError,
     resolve_coordinate_frame as resolve_coordinate_frame,
 )
 from .pose_contracts import (
@@ -1148,13 +1149,6 @@ def load_model(json_path: str | Path, model_class: type) -> BaseModel:
         return deserialize_model(f.read(), model_class)
 
 
-# =============================================================================
-# Backward Compatibility Shims (Deprecated)
-# =============================================================================
-# These re-exports provide backward compatibility with existing code.
-# New code should import directly from this module.
-
-
 __all__ = [
     # Strict base
     "StrictPhysicalModel",
@@ -1163,6 +1157,7 @@ __all__ = [
     "CameraIntrinsics",
     "CameraExtrinsics",
     "CoordinateFrameSpec",
+    "CoordinateFrameValidationError",
     "resolve_coordinate_frame",
     # Keypoint types
     "Keypoint",

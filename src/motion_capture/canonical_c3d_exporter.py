@@ -35,6 +35,10 @@ from src.shared.python.data_io.native_dll_guard import import_ezc3d
 from src.shared.python.motion_pipeline.coordinate_frame import (
     CANONICAL_ZUP_FRAME,
     CoordinateFrameSpec,
+    CoordinateFrameConflictError,
+    CoordinateFrameValidationError,
+    validate_frame_metadata,
+    normalize_signed_axis,
 )
 
 __all__ = ["C3DExportOptions", "export_markers_to_c3d"]
@@ -45,6 +49,7 @@ logger = logging.getLogger(__name__)
 class C3DExportOptions(TypedDict, total=False):
     """Optional keyword arguments for :func:`export_markers_to_c3d`."""
 
+    up_axis: str
     source_frame: CoordinateFrameSpec | None
     export_frame: CoordinateFrameSpec | None
     triad_parameters: dict[str, list[str] | list[float]] | None
@@ -58,7 +63,7 @@ def _require_float32_range(coords: np.ndarray) -> None:
     if np.isinf(coords).any():
         raise ValueError("C3D coordinates must be finite or missing (NaN)")
     with np.errstate(over="ignore", invalid="ignore"):
-        narrowed = coords.astype(np.float32)
+        narrowed: np.ndarray = coords.astype(np.float32)
     if not np.isfinite(narrowed)[np.isfinite(coords)].all():
         raise ValueError(
             "C3D stores float32 coordinates; a marker value overflows float32"
@@ -103,19 +108,17 @@ def _validate_c3d_export_preconditions(
     if not isinstance(sample_rate, (int, float)) or sample_rate <= 0.0:
         raise ValueError(f"sample_rate must be a positive number, got {sample_rate!r}")
     if source_frame is not None and not isinstance(source_frame, CoordinateFrameSpec):
-        raise TypeError(
+        raise CoordinateFrameValidationError(
             f"source_frame must be a CoordinateFrameSpec, got {type(source_frame).__name__!r}"
         )
     if export_frame is not None and not isinstance(export_frame, CoordinateFrameSpec):
-        raise TypeError(
+        raise CoordinateFrameValidationError(
             f"export_frame must be a CoordinateFrameSpec, got {type(export_frame).__name__!r}"
         )
-    if source_frame is None and (
-        not isinstance(up_axis, str) or up_axis.lower() not in ("y", "z")
-    ):
-        raise ValueError(f"up_axis must be 'y' or 'z', got {up_axis!r}")
+    if up_axis not in ("y", "z"):
+        raise CoordinateFrameValidationError(f"Invalid up_axis {up_axis!r}")
     if not isinstance(units, str) or units.lower() not in ("m", "mm"):
-        raise ValueError(f"units must be 'm' or 'mm', got {units!r}")
+        raise CoordinateFrameValidationError(f"Invalid units {units!r}")
 
     dest = Path(output_path)
     if not dest.parent.exists():
@@ -174,7 +177,6 @@ def export_markers_to_c3d(
     sample_rate: float,
     output_path: str | Path,
     *,
-    up_axis: str = "z",
     units: str = "m",
     **options: Unpack[C3DExportOptions],
 ) -> Path:
@@ -188,6 +190,11 @@ def export_markers_to_c3d(
     source_frame = options.get("source_frame")
     export_frame = options.get("export_frame")
     triad_parameters = options.get("triad_parameters")
+    validate_frame_metadata(triad_parameters)
+    up_axis = options.get("up_axis", "z")
+    if not isinstance(up_axis, str):
+        raise CoordinateFrameValidationError("Invalid up_axis")
+    up_axis = up_axis.strip().lower().removeprefix("+")
     dest = _validate_c3d_export_preconditions(
         markers,
         marker_names,
@@ -201,6 +208,8 @@ def export_markers_to_c3d(
     norm_units = units.lower()
 
     if source_frame is not None:
+        if "up_axis" in options and source_frame.up_axis != "+" + up_axis.upper():
+            raise CoordinateFrameConflictError("up_axis conflicts with source_frame")
         src_spec = source_frame
         src_label = _axis_short_label(source_frame.up_axis)
     else:
@@ -212,6 +221,18 @@ def export_markers_to_c3d(
         src_label = up_axis.upper()
     dst_spec = export_frame if export_frame is not None else CANONICAL_ZUP_FRAME
 
+    screens = dst_spec.c3d_screen_parameters()
+    for key, values in (triad_parameters or {}).items():
+        axis = key.upper().removeprefix("POINT:")
+        if axis in ("X_SCREEN", "Y_SCREEN"):
+            match values:
+                case [str(token)]:
+                    if normalize_signed_axis(token) != screens[axis][0]:
+                        raise CoordinateFrameConflictError(
+                            f"{key} conflicts with export_frame"
+                        )
+                case _:
+                    raise CoordinateFrameValidationError(f"Invalid {key}")
     try:
         ezc3d = import_ezc3d()
     except ModuleNotFoundError as exc:
@@ -221,12 +242,14 @@ def export_markers_to_c3d(
             "(or: pip install 'ezc3d>=1.5.0')"
         ) from exc
 
-    coords = src_spec.transform_points(markers, target=dst_spec)
+    is_nan = np.isnan(markers).any(axis=-1)
+    coords = src_spec.transform_points(
+        np.where(is_nan[..., None], 0, markers), target=dst_spec
+    )
     if norm_units == "mm":
         coords = coords * 1000.0
     _require_float32_range(coords)
 
-    is_nan = np.isnan(markers).any(axis=-1)
     c = ezc3d.c3d()
     _populate_c3d_data(
         c, coords, is_nan, marker_names, sample_rate, norm_units, src_label, dst_spec

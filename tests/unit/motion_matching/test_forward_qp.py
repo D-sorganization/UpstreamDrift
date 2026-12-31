@@ -188,6 +188,13 @@ def test_conditioning(kw):
         run(replace(step(), **kw))
 
 
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint64, np.int8])
+def test_integer_response_matches_float_response(dtype):
+    expected = run(step()).active_nm
+    actual = run(replace(step(), response=np.eye(2, dtype=dtype))).active_nm
+    np.testing.assert_allclose(actual, expected, atol=1e-6)
+
+
 def test_primal_tolerance_scales_with_limit_magnitude():
     problem = step()
     large = np.array([[0.0, 1e6], [-4.0, 4.0]])
@@ -219,3 +226,77 @@ def test_diagnostic_lp_method(monkeypatch):
 
     monkeypatch.setattr(qp, "linprog", checked)
     test_infeasible_before_advance()
+
+
+@pytest.mark.parametrize("lock", [0.0, 0.3])
+def test_torque_lock_is_exact_and_feasible(lock):
+    problem = replace(step(), torque=np.array([[lock, lock], [-4.0, 4.0]]))
+    wrist, elbow = run(problem).active_nm[0]
+    assert wrist == lock
+    assert elbow == pytest.approx((3.0 - lock) / 1.01, abs=1e-6)
+
+
+def test_torque_lock_still_enforces_rom():
+    problem = replace(
+        step(),
+        torque=np.array([[0.0, 0.0], [-4.0, 4.0]]),
+        rom=np.array([[0.5, 1.0], [-4.0, 4.0]]),
+    )
+    with pytest.raises(ValueError, match="^infeasible at joint wrist, phase impact$"):
+        run(problem, forward=lambda _: pytest.fail("unsafe advance"))
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        [np.nan, 2.0],
+        [np.inf, 2.0],
+        [-np.inf, 2.0],
+        [0.0],
+        [0.0, 2.0, 0.0],
+        [[0.0, 2.0]],
+        [[0.0], [2.0]],
+        0.0,
+    ],
+)
+def test_torque_lock_does_not_mask_invalid_solver_result(monkeypatch, bad):
+    from src.shared.python.motion_matching import forward_qp as qp
+
+    original = qp.solve_qp
+
+    def corrupted(*args, **kwargs):
+        return replace(original(*args, **kwargs), x=np.array(bad))
+
+    monkeypatch.setattr(qp, "solve_qp", corrupted)
+    problem = replace(step(), torque=np.array([[0.0, 0.0], [-4.0, 4.0]]))
+    with pytest.raises(qp.ForwardQPContractError, match="^missing or nonfinite"):
+        run(problem, forward=lambda _: pytest.fail("unsafe advance"))
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.int64])
+def test_tolerance_at_signed_integer_minimum(dtype):
+    low = np.iinfo(dtype).min
+    limits = np.array([[low, low], [-4, 4]], dtype=dtype)
+    step().check(np.array([float(low), 0.0]), limits)
+    with pytest.raises(ValueError, match="^infeasible at joint wrist, phase impact$"):
+        step().check(np.array([low * (1.0 - 1e-6), 0.0]), limits)
+
+
+def test_zero_rom_lock_rejected_before_advance():
+    problem = replace(step(), rom=np.array([[-1.0, 1.0], [0.0, 0.0]]))
+    message = r"^unsupported ROM \[0, 0\] at joint elbow, phase impact$"
+    with pytest.raises(ValueError, match=message) as exc:
+        run(problem, forward=lambda _: pytest.fail("unsafe advance"))
+    assert type(exc.value).__name__ == "ForwardQPContractError"
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"torque": np.array([[0.0, 0.0], [-4.0, 4.0]])},
+        {"rom": np.array([[0.3, 0.3], [-4.0, 4.0]])},
+        {"rom": np.array([[-0.3, -0.3], [-4.0, 4.0]])},
+    ],
+)
+def test_supported_locks_still_validate(kw):
+    replace(step(), **kw).validate()
