@@ -63,3 +63,52 @@ The 0.2 convention is fixed before rendering. The display never clamps
 negative shares or values above 100 percent.
 
 Run `python3 -m pytest --timeout=60 tests/research/test_drift_phase_inputs.py tests/research/test_render_drift_transfer.py tests/research/test_signed_phase_work.py` to check the pipeline.
+
+## Reproduce the complete synthetic example
+
+To generate the inputs and a synchronized motion view in one command
+(#18155), use a new destination outside Git checkouts.
+
+```bash
+python3 -m scripts.research.showcase_drift_transfer --out "$PRIVATE_RUN"
+```
+
+This path runs the existing commanded, constrained planar model.
+The two shoulders are fixed. The moving links and grip span come from
+`two_arm_closed_loop.kinematics`. The gold line connects the two grip
+points. Neither a club length nor a ball contact is inferred from that
+line. Each motion panel has the same achieved sample time as its chart.
+Each phase plays in three seconds plus a one-second end hold, independent
+of the simulated duration. Time on screen is the simulation clock.
+
+The synthetic top is the initial rest state. The lead side is left.
+The horizontal mark uses the first descending sample at which hand
+height reaches or falls below shoulder height. The height difference
+in metres is saved with its time step, without interpolating a new pose.
+Both phase integrals include that sample as their common boundary.
+The impact reference is a scripted clock mark. There is no impact solve.
+The data stop 20 ms earlier.
+
+The actual commands drive the single achieved trajectory. At each
+achieved state the [signed work exporter](signed_phase_work.md) repeats
+the force solve with zero command, checks the combined grip wrench and
+segment energy balance, and forms the control residual. Only those
+pointwise drift and control estimates enter the plots. The private
+`render/` subdirectory contains the files described above. The root
+additionally contains the following records.
+
+- `achieved.npz` stores time, positions, rates and torque commands. Load
+  with `allow_pickle=False`.
+- `phases.json` contains both complete, signed phase exports and the
+  impact reference. Use its digest in `run.json` to regenerate the
+  chart-only version in a different external directory.
+- `run.json` records model parameters, column order, units in the column
+  names, event definitions, residual and file digests. The nested render
+  manifest maps each movie frame to its phase-local sample. To index
+  the achieved trace, add `horizontal_index` to phase 1 indices only
+  (phase numbers start at zero).
+
+This is a synthetic mechanism illustration. It cannot establish
+how much work a person transferred in a swing. The descriptive title
+is provisional pending owner selection. The publication restriction
+above still applies.
