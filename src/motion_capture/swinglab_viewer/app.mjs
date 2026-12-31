@@ -525,7 +525,11 @@ function load(parsed, source, override, anchors = []) {
   $('confirm').onclick=()=>load(parsed,source,{...state,confirmed:true});
   $('badge').textContent=override?.confirmed ? state.badge : override ? 'Unconfirmed' : 'Auto-Inferred';
   $('warnings').textContent=state.warnings.join(' ');
-  if (override?.confirmed) return; // The same axes only update the badge and warnings.
+  if (override?.confirmed) { // Same axes: no rebuild, only the badge, warnings and confirmation gate.
+    swing.frameConfirmed = !parsed.duplicateColumns;
+    resetCenters();
+    return;
+  }
   stop();
   removeGhost();
   for (const child of [...scene.children]) scene.remove(child);
@@ -537,7 +541,7 @@ function load(parsed, source, override, anchors = []) {
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
   swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation };
-  swing.frameConfirmed = override?.confirmed === true && !parsed.duplicateColumns;
+  swing.frameConfirmed = false; // Only the Confirm control sets this.
   $('upAxis').value = state.up; $('targetAxis').value = state.target;
   clearAxes(); captureSummary(parsed, tracks);
   $('deliveryTarget').value = $('loftInput').value = '';
