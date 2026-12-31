@@ -113,6 +113,36 @@ def test_unloaded_cop_is_unavailable() -> None:
     assert report.metrics.max_force_residual_n == 100
 
 
+def test_lifted_foot_has_no_friction_margin() -> None:
+    g = grid()
+    p = np.zeros((6, 3))
+    data = evidence(p)
+    data.left.force_n[:] = 0
+    metrics = evaluate_balance(g, p, evaluate=lambda _: data, min_loaded_n=10).metrics
+    assert metrics.min_friction_margin_n == 50
+    # A drag force without compression is a violation, not an absent contact.
+    data.left.force_n[2, 0] = 5
+    metrics = evaluate_balance(g, p, evaluate=lambda _: data, min_loaded_n=10).metrics
+    assert metrics.min_friction_margin_n == -5
+    data.left.force_n[:] = data.right.force_n[:] = 0
+    metrics = evaluate_balance(g, p, evaluate=lambda _: data, min_loaded_n=10).metrics
+    assert metrics.min_friction_margin_n is None
+
+
+def test_cop_is_taken_on_the_ground_below_a_raised_origin() -> None:
+    g = grid()
+    p = np.zeros((6, 3))
+    data = evidence(p)
+    data.left.origin_m[:, 2] = 0.5
+    data.left.force_n[:, 0] = 10
+    metrics = evaluate_balance(g, p, evaluate=lambda _: data, min_loaded_n=10).metrics
+    # The ground reaction acts 0.05 m toward -X, not below the origin.
+    assert metrics.min_left_cop_margin_m == pytest.approx(0.0625)
+    data.left.force_n[:, 0] = 20
+    metrics = evaluate_balance(g, p, evaluate=lambda _: data, min_loaded_n=10).metrics
+    assert metrics.min_left_cop_margin_m == pytest.approx(0.025)
+
+
 @pytest.mark.parametrize(
     "case", ["mass", "com", "friction", "hull", "normal", "demand", "threshold"]
 )

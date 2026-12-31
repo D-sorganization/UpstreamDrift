@@ -120,12 +120,14 @@ sum both ground forces and both moments Mᵢ + (oᵢ − c) × Fᵢ about c,
 then subtract the required ground wrench. Record separate peak residual
 norms for force (N) and moment (N·m).
 
-Each sole origin oᵢ lies on the ground. Wrenches and local polygon offsets
-use world axes. Report the minimum Coulomb margin μFz − hypot(Fx, Fy)
-in N over both feet. Above or at the supplied normal-load threshold,
-compute local CoP (−My/Fz, Mx/Fz) and its minimum signed inward distance
-to the convex support edges in metres. Keep negative margins. A foot with
-no loaded samples has no CoP margin. These diagnostics depend on the
+The ground plane is z = 0. Wrenches act about the sole origin oᵢ, which may
+rise above the ground by hᵢ. Local polygon offsets use world axes. Report the
+minimum Coulomb margin μFz − hypot(Fx, Fy) in N over every sample with a
+nonzero foot force. Above or at the supplied normal-load threshold, compute
+local CoP ((−My − hᵢFx)/Fz, (Mx − hᵢFy)/Fz) and its minimum signed inward
+distance to the convex support edges in metres. Keep negative margins. A
+foot with no loaded samples has no CoP margin. If neither foot carries any
+force, the friction margin is absent too. These diagnostics depend on the
 supplied contact split and do not certify admission.
 
 Run `python3 -m pytest tests/unit/swing_comparison/test_lateral_shift.py`

@@ -45,10 +45,11 @@ def apply_lateral_shift(
 
 @dataclass(frozen=True, slots=True)
 class FootContact:
-    """World-axis foot wrenches about a moving sole origin on horizontal ground.
+    """World-axis foot wrenches about a moving sole origin. Ground is z = 0.
 
     Supply one counterclockwise convex support polygon per frame, in world
     XY directions relative to that frame's origin. Forces act on the body.
+    The origin may rise off the ground plane.
     """
 
     origin_m: Array
@@ -80,7 +81,7 @@ class BalanceReport:
 
 def _foot(
     foot: FootContact, com: Array, threshold: float
-) -> tuple[Array, Array, float, float | None]:
+) -> tuple[Array, Array, float | None, float | None]:
     origin = finite_array(foot.origin_m, com.shape)
     force = finite_array(foot.force_n, com.shape)
     moment = finite_array(foot.moment_nm, com.shape)
@@ -89,6 +90,8 @@ def _foot(
     if mu < 0 or np.any(normal < 0):
         raise ValueError("Friction and normal load must be nonnegative")
     friction = mu * normal - np.hypot(force[:, 0], force[:, 1])
+    # Keep drag without compression. It is a violation, not an absent contact.
+    contact = np.any(force != 0, axis=1)
     hulls = np.asarray(foot.support_xy_m)
     if hulls.ndim != 3 or hulls.shape[1] < 3:
         raise ValueError("Expected one foot support polygon per frame")
@@ -96,8 +99,11 @@ def _foot(
     loaded = normal >= threshold
     margins = []
     if loaded.any():
+        # Transport to the ground point below the origin before solving the CoP.
+        height = origin * (0.0, 0.0, 1.0)
+        ground = moment + np.cross(height, force)
         cop, _ = compute_cop_and_free_moment(
-            np.column_stack((force[loaded], moment[loaded]))
+            np.column_stack((force[loaded], ground[loaded]))
         )
         spec = BalanceMarginSpec(0.0, threshold, False)
         loads = zip(normal[loaded], hulls[loaded], strict=True)
@@ -107,7 +113,7 @@ def _foot(
     return (
         force,
         moment + np.cross(origin - com, force),
-        float(friction.min()),
+        min(friction[contact].tolist(), default=None),
         min(margins, default=None),
     )
 
@@ -143,12 +149,13 @@ def evaluate_balance(
     right, rm, rf, rc = _foot(evidence.right, com, threshold)
     force = left + right - finite_array(evidence.required_force_n, com.shape)
     moment = lm + rm - finite_array(evidence.required_moment_nm, com.shape)
+    friction = min((x for x in (lf, rf) if x is not None), default=None)
     return BalanceReport(
         com,
         force,
         moment,
         AchievedParams(
-            min_friction_margin_n=min(lf, rf),
+            min_friction_margin_n=friction,
             min_left_cop_margin_m=lc,
             min_right_cop_margin_m=rc,
             max_force_residual_n=float(np.linalg.norm(force, axis=1).max()),
