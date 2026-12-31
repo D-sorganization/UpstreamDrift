@@ -103,6 +103,45 @@ test('lathe names a profile that is not made of pairs', () => {
   for (const profile of [[], [[0, 0], [1, 0], [1, 1]]]) assert.throws(() => lathe(profile), /pairs/);
 });
 
+test('chest refuses a target it cannot answer for', () => {
+  for (const target of [[NaN, 1], [1], [0, 0], [Infinity, 0], null])
+    assert.throws(() => chest(target, 'right'), /target/, `target ${target}`);
+});
+
+test('lathe refuses bad points and a bad side count', () => {
+  for (const profile of [[[NaN, 0], [1, 0]], [[-1, 0], [1, 0]], [[1, Infinity], [1, 1]], [0, 0], null])
+    assert.throws(() => lathe(profile), RangeError, `profile ${profile}`);
+  for (const sides of [0, -3, 2.5, NaN]) assert.throws(() => lathe([[0, 0], [1, 0]], sides), /sides/);
+});
+
+test('sphere refuses a ring or side count that makes no ball', () => {
+  for (const args of [[0, 20], [14, 0], [-1, 20], [14, -3], [2.5, 20], [14, 2.5], [NaN, 20]])
+    assert.throws(() => sphere(...args), RangeError, `sphere ${args}`);
+});
+
+test('skinning refuses non-finite bind data at construction', () => {
+  const good = { vertices: [0, 0, 0], body: [0], weight: [1], bindPos: [0, 0, 0], bindQuat: [1, 0, 0, 0] };
+  assert.throws(() => skinner({ ...good, vertices: [NaN, 0, 0] }), /vertices/);
+  assert.throws(() => skinner({ ...good, bindPos: [NaN, 0, 0] }), /bindPos/);
+  assert.throws(() => skinner({ ...good, bindQuat: [NaN, 0, 0, 0] }), /bindQuat|unit quaternion/);
+});
+
+test('the skinner closure refuses a short or non-finite pose', () => {
+  const pose = skinner({ vertices: [0, 0, 0, 1, 0, 0], body: [0, 0], weight: [1, 1], bindPos: [0, 0, 0], bindQuat: [1, 0, 0, 0] });
+  assert.throws(() => pose([0, 0], [1, 0, 0, 0], 0, []), /pos/);
+  assert.throws(() => pose([NaN, 0, 0], [1, 0, 0, 0], 0, []), /pos/);
+  assert.throws(() => pose([0, 0, 0], [1, 0, 0, 0], -1, []), /frame/);
+  assert.throws(() => pose([0, 0, 0], [1, 0, 0, 0], 0.5, []), /frame/);
+  assert.throws(() => pose([0, 0, 0], [1, 0], 0, []), /quat|unit quaternion/);
+  assert.throws(() => pose([0, 0, 0], [1, 0, 0, 0], 0, new Float32Array(3)), /out/);
+  assert.throws(() => pose([0, 0, 0], [1, 0, 0, 0], 0, null), /out/);
+});
+
+test('normals names the bad index, not an innocent vertex', () => {
+  assert.throws(() => normals([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 9]), /index 9|vertex 9/);
+  assert.throws(() => normals([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2, 0]), /index|triples|whole faces/);
+});
+
 test('normals refuses a used vertex that no face gives a direction', () => {
   assert.throws(() => normals([0, 0, 0, 1, 0, 0, 2, 0, 0], [0, 1, 2]), /no face with area/);
   near(Array.from(normals([0, 0, 0, 1, 0, 0, 0, 1, 0, 5, 5, 5], [0, 1, 2])), [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0]);
