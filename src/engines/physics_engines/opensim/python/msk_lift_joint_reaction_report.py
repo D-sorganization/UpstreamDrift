@@ -265,6 +265,14 @@ def format_joint_reaction_solution(
     }
 
 
+def _reaction_vector(values: float | np.ndarray, frames: int) -> np.ndarray:
+    """Require aligned force samples before subtracting the two models."""
+    curve = np.asarray(values)
+    if curve.shape != (frames,) or not np.all(np.isfinite(curve)):
+        raise ValueError("Each torso reaction needs one finite value per frame")
+    return curve
+
+
 def _eval_mo_planar_curves(
     targets: Any,
     torso_angles: np.ndarray,
@@ -327,12 +335,12 @@ def _eval_mo_planar_curves(
     adr_align = to_adr0055_ap_shear(shear_align)
 
     return (
-        comp_def,
-        shear_def,
-        adr_def,
-        comp_align,
-        shear_align,
-        adr_align,
+        _reaction_vector(comp_def, len(times)),
+        _reaction_vector(shear_def, len(times)),
+        _reaction_vector(adr_def, len(times)),
+        _reaction_vector(comp_align, len(times)),
+        _reaction_vector(shear_align, len(times)),
+        _reaction_vector(adr_align, len(times)),
         m_def,
         m_align,
     )
@@ -356,7 +364,7 @@ def _difference_explanation(
     return (
         f"{base} Rotated into the torso frame with matched m_above "
         f"({m_above:.2f} kg), the residual is {mean_dc:.2f} N compression "
-        f"(max |{max_dc:.2f}| N) and {mean_ds:.2f} N AP shear (max |{max_ds:.2f}| N) "
+        f"(max |{max_dc:.8g}| N) and {mean_ds:.2f} N AP shear (max |{max_ds:.8g}| N) "
         f"against the {tol_n:.1f} N tolerance. The residual is not yet decomposed "
         "into its sources (pelvis acceleration, 3D coupling, contact)."
     )
@@ -374,6 +382,8 @@ def crosscheck_movement_optimizer_l5s1(
 
     ``opensim_m_above_kg`` is the model mass above L5/S1 including the bar,
     summed from the OpenSim body set by the caller.
+    Both aligned channels must meet the tolerance at every frame. The
+    reported peak magnitudes retain the precision used for that decision.
     """
     require(
         opensim_m_above_kg > targets.bar_mass_kg,
@@ -402,14 +412,14 @@ def crosscheck_movement_optimizer_l5s1(
 
     if torso_reactions is not None:
         osim_c, osim_s = torso_reactions
-        dc = osim_c - comp_align
-        ds = osim_s - adr_align
+        dc = _reaction_vector(osim_c, len(comp_align)) - comp_align
+        ds = _reaction_vector(osim_s, len(adr_align)) - adr_align
         diff_comp_n = [round(float(v), 2) for v in dc]
         diff_shear_n = [round(float(v), 2) for v in ds]
         mean_dc = round(float(np.mean(dc)), 2)
-        max_dc = round(float(np.max(np.abs(dc))), 2)
+        max_dc = float(np.max(np.abs(dc)))
         mean_ds = round(float(np.mean(ds)), 2)
-        max_ds = round(float(np.max(np.abs(ds))), 2)
+        max_ds = float(np.max(np.abs(ds)))
         tol_passed = bool(max_dc <= tol_n and max_ds <= tol_n)
 
     return {
