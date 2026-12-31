@@ -131,6 +131,30 @@ two engines; one engine stays `unavailable` and writes no chart folder. The
 summary is still written from that report. A rerun skips either output while
 its settings and the results file's hash still match.
 
+## Metric Flags
+
+`metric_flags.check_metrics(metrics, club)` gives one finding per metric and
+`write_flags` saves them as JSON. The statuses are:
+
+- `implausible`: breaks a physical limit, so suspect the data or an assumption
+  first. Examples are a carry too long for the clubhead speed, a smash factor
+  above the collision limit, or a speed that looks like mph. An `assumption`
+  given with the metric is repeated in the finding.
+- `outside_reference` and `within_reference`: compared with a 95% prediction
+  interval for one new golfer, which widens for a small sample.
+- `average_only`: the source publishes no spread, so nothing is flagged.
+- `no_reference`: there is no population data for this metric and club.
+
+`reference_ranges.csv` holds the published values and `reference_sources.json`
+the citation, sample size, population, confidence and the date each source was
+opened. Loading refuses a row without a known source, citation and sample
+statement, a spread without the number of golfers, and a repeated metric and
+club. The only ranges with a spread are 5-iron swings by 10 or 11
+professional golfers from one laboratory. They describe elite players, not
+amateurs, and are never applied to another club. Driver, 7-iron and wedge rows
+are tour averages only. The physical limits carry engineering allowances (5% on
+smash factor, 10% on carry) that are named in the module.
+
 ## Outputs and Statuses
 
 Videos go to `<item>/<view>/`, grids and sheets to `<item>/<view>_0p25x/`.
