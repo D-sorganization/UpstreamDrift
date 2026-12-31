@@ -60,6 +60,8 @@ class HoselDelivery:
         cls, run: ShaftRun, club: ClubBuild, center: Vector
     ) -> tuple[HoselDelivery, ...]:
         """Pair each tip-site world position with its simultaneous flexible triad."""
+        if run.mounted_build_id is not None and run.mounted_build_id != club.build_id:
+            raise ValueError("Delivery build differs from the simulated head load")
         if (
             run.tip_world_m is None
             or not len(run.times_s)

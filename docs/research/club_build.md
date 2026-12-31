@@ -83,3 +83,24 @@ Run `python3 -m pytest tests/unit/club_data/test_address.py`. The synthetic
 half-turn sends Y to (1,2,−2)/3. This implies a square-fixture pitch of
 atan(1/4) and a soled yaw of atan(1/2). The level legacy +Y bore gives zero
 lie. These are bench conventions without a contact-pressure or turf model.
+
+## Terminal Mass and Momentum
+
+For the assembled shaft-to-head basis B and seated native tip s, the shaft
+frame stores r = Bᵀ(CG − s) in metres and J = Bᵀ I_CG B in kg·m². WP3 carries
+this rigid load separately from the distributed shaft. At tip linear velocity
+v and angular velocity ω, linear momentum is m(v + ω × r). Angular momentum
+about the tip equals Jω plus r crossed with linear momentum. The implementation
+checks the complete 6 by 6 spatial inertia against a change of basis, covering
+all tip velocities. The axial swingweight calculation remains a projection.
+
+Pass `build=` to `simulate_grip_driven_shaft` with a matching shaft length.
+This supplies the clamped model with the mounted head's mass, CG and tensor.
+The native emitter aggregates that load with the tip shaft piece once.
+The chain continues to provide the prescribed shaft springs and damping.
+A recorded build ID prevents exchanging a different load at contact.
+
+Run `python3 -m pytest tests/unit/club_data/test_mounted_head.py` for
+four- and twelve-link momentum and neutral model parity checks and the
+single-joint three-axis response. These synthetic checks cover mechanics
+without qualifying a measured shaft or adaptive delivery.
