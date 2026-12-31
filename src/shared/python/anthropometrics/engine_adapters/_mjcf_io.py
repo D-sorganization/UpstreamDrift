@@ -93,6 +93,7 @@ def write_mjcf_subject(anthro: SubjectAnthropometrics, output_path: Path) -> Non
         seg_meta_payload.append(
             {
                 "name": seg_name,
+                "segment_name": props.name,
                 "body_part_id": props.body_part_id,
                 "length_m": float(props.length_m),
                 "proximal_marker": props.proximal_marker,
@@ -114,6 +115,8 @@ def write_mjcf_subject(anthro: SubjectAnthropometrics, output_path: Path) -> Non
         "sex": anthro.sex,
         "source_method": anthro.source_method,
         "age_years": (None if anthro.age_years is None else float(anthro.age_years)),
+        "hand_length_m": float(anthro.hand_length_m),  # type: ignore[arg-type]
+        "hand_breadth_m": float(anthro.hand_breadth_m),  # type: ignore[arg-type]
         "segments": seg_meta_payload,
     }
     _sidecar_path(output_path).write_text(
@@ -134,7 +137,14 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
             "MyoSuite/MJCF reader requires the .meta.json companion written "
             "by the matching writer)"
         )
-    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    try:
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"MJCF sidecar JSON at {sidecar_path} is malformed: {exc}"
+        ) from exc
+    if not isinstance(sidecar, dict):
+        raise ValueError(f"MJCF sidecar at {sidecar_path} must be a JSON object")
 
     tree = DefusedET.parse(str(input_path))
     root = tree.getroot()
@@ -156,11 +166,67 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
             raise ValueError(
                 f"<body name={seg_name!r}> missing <inertial> in {input_path}"
             )
+        if seg_name in inertial_by_name:
+            raise ValueError(f"duplicate MJCF <body name={seg_name!r}> in {input_path}")
         inertial_by_name[seg_name] = inertial.attrib
+
+    _require_sidecar_fields(
+        sidecar,
+        ("subject_id", "height_m", "mass_kg", "source_method", "segments"),
+        sidecar_path,
+    )
+    model_name = root.get("model")
+    if model_name is not None and model_name != sidecar["subject_id"]:
+        raise ValueError(
+            f"MJCF subject_id mismatch: sidecar subject_id "
+            f"{sidecar['subject_id']!r} does not match XML model "
+            f"{model_name!r} in {input_path} (sidecar {sidecar_path})"
+        )
+    if not isinstance(sidecar["segments"], list):
+        raise ValueError(f"MJCF sidecar 'segments' must be a list in {sidecar_path}")
+
+    sidecar_names: list[str] = []
+    for seg_meta in sidecar["segments"]:
+        if not isinstance(seg_meta, dict) or "name" not in seg_meta:
+            raise ValueError(
+                f"MJCF sidecar segment record missing required field 'name' "
+                f"in {sidecar_path}"
+            )
+        if seg_meta["name"] in sidecar_names:
+            raise ValueError(
+                f"duplicate segment {seg_meta['name']!r} in MJCF sidecar {sidecar_path}"
+            )
+        sidecar_names.append(seg_meta["name"])
+    for seg_name in sidecar_names:
+        if seg_name not in inertial_by_name:
+            raise ValueError(
+                f"sidecar references segment {seg_name!r} not present "
+                f"in MJCF {input_path}"
+            )
+    unlisted = sorted(set(inertial_by_name) - set(sidecar_names))
+    if unlisted:
+        raise ValueError(
+            f"MJCF <body> element(s) {unlisted!r} not listed in sidecar "
+            f"{sidecar_path} for {input_path}"
+        )
 
     segments: list[tuple[str, SegmentProperties]] = []
     for seg_meta in sidecar["segments"]:
         seg_name = seg_meta["name"]
+        _require_sidecar_fields(
+            seg_meta,
+            (
+                "body_part_id",
+                "length_m",
+                "proximal_marker",
+                "distal_marker",
+                "source_method",
+                "source_subject_height_m",
+                "source_subject_mass_kg",
+            ),
+            sidecar_path,
+            segment=seg_name,
+        )
         if seg_name not in inertial_by_name:
             raise ValueError(
                 f"sidecar references segment {seg_name!r} not present "
@@ -191,7 +257,7 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
             dtype=float,
         )
         props = SegmentProperties(
-            name=seg_name,
+            name=str(seg_meta.get("segment_name") or seg_name),
             body_part_id=seg_meta["body_part_id"],
             length_m=float(seg_meta["length_m"]),
             proximal_marker=seg_meta["proximal_marker"],
@@ -218,4 +284,31 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
             None if sidecar.get("age_years") is None else float(sidecar["age_years"])
         ),
         sex=sidecar.get("sex", "unspecified"),
+        hand_length_m=(
+            None
+            if sidecar.get("hand_length_m") is None
+            else float(sidecar["hand_length_m"])
+        ),
+        hand_breadth_m=(
+            None
+            if sidecar.get("hand_breadth_m") is None
+            else float(sidecar["hand_breadth_m"])
+        ),
     )
+
+
+def _require_sidecar_fields(
+    record: dict[str, Any],
+    fields: tuple[str, ...],
+    sidecar_path: Path,
+    *,
+    segment: str | None = None,
+) -> None:
+    """Raise a contextual ``ValueError`` for the first missing field."""
+    for field in fields:
+        if field not in record:
+            where = f" segment {segment!r}" if segment is not None else ""
+            raise ValueError(
+                f"MJCF sidecar{where} record missing required field "
+                f"{field!r} in {sidecar_path}"
+            )

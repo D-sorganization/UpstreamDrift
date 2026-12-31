@@ -126,12 +126,15 @@ def write_urdf_subject(anthro: SubjectAnthropometrics, output_path: Path) -> Non
     }
     if anthro.age_years is not None:
         meta_attrs["age_years"] = _FLOAT_FMT(float(anthro.age_years))
+    meta_attrs["hand_length_m"] = _FLOAT_FMT(float(anthro.hand_length_m))  # type: ignore[arg-type]
+    meta_attrs["hand_breadth_m"] = _FLOAT_FMT(float(anthro.hand_breadth_m))  # type: ignore[arg-type]
     ET.SubElement(robot, f"{{{UD_NS}}}metadata", meta_attrs)
 
     prev_seg_name: str | None = None
     for seg_name, props in anthro.segments:
         link = ET.SubElement(robot, "link", {"name": seg_name})
         seg_attrs = {
+            "segment_name": props.name,
             "body_part_id": props.body_part_id,
             "length_m": _FLOAT_FMT(float(props.length_m)),
             "source_method": props.source_method,
@@ -189,6 +192,10 @@ def read_urdf_subject(input_path: Path) -> SubjectAnthropometrics:
     source_method = _required_attr(meta, "source_method", "<ud:metadata>")
     age_raw = meta.get("age_years")
     age_years = float(age_raw) if age_raw is not None else None
+    hand_length_raw = meta.get("hand_length_m")
+    hand_length_m = float(hand_length_raw) if hand_length_raw is not None else None
+    hand_breadth_raw = meta.get("hand_breadth_m")
+    hand_breadth_m = float(hand_breadth_raw) if hand_breadth_raw is not None else None
 
     segments: list[tuple[str, SegmentProperties]] = []
     for link in robot.findall("link"):
@@ -207,7 +214,7 @@ def read_urdf_subject(input_path: Path) -> SubjectAnthropometrics:
             )
         props = read_urdf_inertial(
             inertial,
-            name=seg_name,
+            name=seg_meta.get("segment_name") or seg_name,
             body_part_id=_required_attr(seg_meta, "body_part_id", "<ud:segment>"),
             length_m=float(_required_attr(seg_meta, "length_m", "<ud:segment>")),
             proximal_marker=seg_meta.get("proximal_marker"),
@@ -233,6 +240,8 @@ def read_urdf_subject(input_path: Path) -> SubjectAnthropometrics:
         source_method=source_method,
         age_years=age_years,
         sex=sex,
+        hand_length_m=hand_length_m,
+        hand_breadth_m=hand_breadth_m,
     )
 
 
