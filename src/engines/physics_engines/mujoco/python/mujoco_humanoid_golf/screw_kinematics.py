@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from src.shared.python.engine_core.mujoco_compat import require_strict_float64_vector
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.screw_theory import (
     ScrewAxis,
@@ -85,10 +86,10 @@ class ScrewKinematicsAnalyzer:
         - v is linear velocity at reference point (3D)
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
             qvel: Joint velocities [nv]
             body_id: Body ID to analyze
-            reference_point: Point for linear velocity [3] (default: body COM)
+            reference_point: World point in metres [3] (default: body COM)
 
         Returns:
             Twist with angular and linear velocities
@@ -104,27 +105,29 @@ class ScrewKinematicsAnalyzer:
         # Forward kinematics
         mujoco.mj_forward(self.model, self._data)
 
-        # Get Jacobians at body COM
+        body = self.model.body(body_id)
+        point = (
+            self._data.xipos[body_id].copy()
+            if reference_point is None
+            else require_strict_float64_vector(
+                reference_point, "reference_point", length=3
+            ).copy()
+        )
+
         jacp = np.zeros((3, self.model.nv))
         jacr = np.zeros((3, self.model.nv))
 
-        mujoco.mj_jacBodyCom(self.model, self._data, jacp, jacr, body_id)
+        mujoco.mj_jac(self.model, self._data, jacp, jacr, point, body_id)
 
         # Compute twist: [ω; v] = J * qvel
         angular = jacr @ qvel
         linear = jacp @ qvel
 
-        # Reference point (default: COM)
-        if reference_point is None:
-            reference_point = self._data.xpos[body_id].copy()
-
-        body = self.model.body(body_id)
-
         return Twist(
             angular=angular,
             linear=linear,
             body_name=body.name,
-            reference_point=reference_point,
+            reference_point=point,
         )
 
     def compute_screw_axis(
