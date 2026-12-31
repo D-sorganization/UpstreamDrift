@@ -43,6 +43,15 @@ test('closed shapes have outward faces that agree with their normals', () => {
     }
     assert.ok(volume > 2.9 && volume < 4.2, `volume ${volume}`);
     for (let i = 0; i < normal.length; i += 3) assert.ok(Math.abs(Math.hypot(...normal.slice(i, i + 3)) - 1) < 1e-6);
+    // Every face with area points the same way as the normals of its corners.
+    for (let f = 0; f < index.length; f += 3) {
+      const corners = [0, 1, 2].map((k) => index[f + k] * 3);
+      const [a, b, c] = corners.map((i) => flat.slice(i, i + 3));
+      const u = b.map((v, k) => v - a[k]), v = c.map((w, k) => w - a[k]);
+      const face = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      if (Math.hypot(...face) < 1e-9) continue;
+      for (const i of corners) assert.ok(face[0] * normal[i] + face[1] * normal[i + 1] + face[2] * normal[i + 2] > 0, `face ${f / 3} is turned away from its normal`);
+    }
   }
 });
 
@@ -61,4 +70,40 @@ test('skin stays put in the bind pose, follows its body and blends by weight', (
   // Second frame: the first body moves 1 m along x, the other holds still.
   const moved = pose([...bindPos, 1, 0, 1, 0, 0, 2], [...bindQuat, ...bindQuat], 1, []);
   near(moved, [1.1, 0.2, 1.5, 0.1, 0.2, 1.5, 0.6, 0.2, 1.5]);
+});
+
+test('chest refuses a handedness other than left or right', () => {
+  for (const handedness of ['both', 'LEFT', undefined]) assert.throws(() => chest([0, 1], handedness), /handedness/);
+});
+
+test('facing and rotation refuse what is not of unit length', () => {
+  for (const d of [[0, 0, 2], [0, 0, 0], [NaN, 0, 1]]) assert.throws(() => facing(d), /unit vector/);
+  for (const q of [[0, 0, 0, 2], [0, 0, 0, 0], [1, 0, 0]]) assert.throws(() => rotation(q), /unit quaternion/);
+});
+
+test('rotation normalises the rounding the scene contract admits', () => {
+  near(turn(rotation([0, 0, 0, 1.0009]), [1, 0, 0]), [-1, 0, 0], 1e-12);
+});
+
+test('skinner refuses arrays that do not describe one mesh', () => {
+  const good = { vertices: [0, 0, 0, 1, 0, 0], body: [0, 0], weight: [1, 1], bindPos: [0, 0, 0], bindQuat: [1, 0, 0, 0] };
+  skinner(good);
+  for (const [change, message] of [
+    [{ vertices: [0, 0, 0, 1] }, /triples/],
+    [{ body: [0, 0, 0], weight: [1, 0, 1] }, /every vertex/],
+    [{ weight: [1] }, /every vertex/],
+    [{ weight: [1, 0.5] }, /sum to one/],
+    [{ body: [0, 0, 0, 0], weight: [1.5, -0.5, 1, 0] }, /sum to one/],
+    [{ body: [0, 1] }, /out of range/],
+    [{ bindQuat: [1, 0, 0, 0, 1, 0, 0, 0] }, /same bodies/],
+  ]) assert.throws(() => skinner({ ...good, ...change }), message);
+});
+
+test('lathe names a profile that is not made of pairs', () => {
+  for (const profile of [[], [[0, 0], [1, 0], [1, 1]]]) assert.throws(() => lathe(profile), /pairs/);
+});
+
+test('normals refuses a used vertex that no face gives a direction', () => {
+  assert.throws(() => normals([0, 0, 0, 1, 0, 0, 2, 0, 0], [0, 1, 2]), /no face with area/);
+  near(Array.from(normals([0, 0, 0, 1, 0, 0, 0, 1, 0, 5, 5, 5], [0, 1, 2])), [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0]);
 });

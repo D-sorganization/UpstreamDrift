@@ -1,8 +1,17 @@
-/** Shapes and rigid-body arithmetic of the 3D model viewer (#18233). */
+/** Shapes and rigid-body arithmetic of the 3D model viewer (#18233).
+ * Each function refuses, with a RangeError, input it would answer wrongly. */
+
+/** How far a unit vector built here may be from length one. */
+const UNIT_SLACK = 1e-6;
+/** What `scene.py` admits for quaternions and skin weights, plus float32 rounding. */
+const SCENE_SLACK = 1.001e-3;
+const ensure = (ok, message) => { if (!ok) throw new RangeError(message); };
 
 /** Row-major 3x3 rotation of the quaternion [w, x, y, z] at `o`. */
 export function rotation(q, o = 0) {
-  const [w, x, y, z] = [q[o], q[o + 1], q[o + 2], q[o + 3]];
+  const length = Math.hypot(q[o], q[o + 1], q[o + 2], q[o + 3]);
+  ensure(Math.abs(length - 1) <= SCENE_SLACK, `rotation: no unit quaternion at offset ${o}`);
+  const [w, x, y, z] = [q[o] / length, q[o + 1] / length, q[o + 2] / length, q[o + 3] / length];
   return [
     1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y),
     2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
@@ -15,12 +24,14 @@ const transpose = (m) => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
 
 /** Horizontal way the player faces: the target is on a right-handed player's left. */
 export function chest(target, handedness) {
+  ensure(handedness === 'left' || handedness === 'right', `chest: handedness must be left or right, not ${handedness}`);
   const sign = handedness === 'left' ? -1 : 1;
   return [target[1] * sign, -target[0] * sign];
 }
 
 /** Rotation whose third column is the unit vector `d`. */
 export function facing(d) {
+  ensure(Math.abs(Math.hypot(...d) - 1) <= UNIT_SLACK, `facing: d must be a unit vector, not [${d}]`);
   const a = Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
   const cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
   let x = cross(a, d);
@@ -32,6 +43,7 @@ export function facing(d) {
 
 /** Surface of revolution about z from [radius, height] pairs; hard edges repeat a pair. */
 export function lathe(profile, sides = 20) {
+  ensure(profile.length > 0 && profile.length % 2 === 0, 'lathe: the profile must hold pairs of [radius, height] points');
   const position = [], normal = [], index = [];
   profile.forEach(([r, z], i) => {
     const [r0, z0] = profile[i % 2 ? i - 1 : i], [r1, z1] = profile[i % 2 ? i : i + 1];
@@ -57,14 +69,17 @@ export function sphere(rings = 14, sides = 20) {
       position.push(Math.sin(p) * Math.cos(a), Math.sin(p) * Math.sin(a), -Math.cos(p));
       if (i < rings && s < sides) {
         const k = i * (sides + 1) + s, j = k + sides + 1;
-        index.push(k, k + 1, j, j, k + 1, j + 1);
+        // A triangle with two corners on a pole has no area, so leave it out.
+        if (i > 0) index.push(k, k + 1, j);
+        if (i < rings - 1) index.push(j, k + 1, j + 1);
       }
     }
   }
   return { position, normal: position.slice(), index };
 }
 
-/** Outward unit normals of a triangle mesh, weighted by area. */
+/** Outward unit normals of a triangle mesh, weighted by area. A vertex no face
+ * uses keeps a zero normal; a used vertex without one is refused. */
 export function normals(position, index) {
   const out = new Float32Array(position.length);
   for (let f = 0; f < index.length; f += 3) {
@@ -73,6 +88,10 @@ export function normals(position, index) {
     const v = [0, 1, 2].map((k) => position[c + k] - position[a + k]);
     const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
     for (const i of [a, b, c]) for (let k = 0; k < 3; k++) out[i + k] += n[k];
+  }
+  for (let f = 0; f < index.length; f++) {
+    const i = index[f] * 3;
+    ensure(out[i] || out[i + 1] || out[i + 2], `normals: vertex ${index[f]} has no face with area`);
   }
   for (let i = 0; i < out.length; i += 3) {
     const n = Math.hypot(out[i], out[i + 1], out[i + 2]) || 1;
@@ -83,7 +102,16 @@ export function normals(position, index) {
 
 /** Linear blend skinning: each vertex follows its bodies away from the bind pose. */
 export function skinner({ vertices, body, weight, bindPos, bindQuat }) {
-  const per = body.length / (vertices.length / 3);
+  const count = vertices.length / 3, per = body.length / count, bodies = bindPos.length / 3;
+  ensure(Number.isInteger(count) && count > 0, 'skinner: vertices must hold x, y, z triples');
+  ensure(Number.isInteger(per) && per > 0 && weight.length === body.length, 'skinner: body and weight must hold as many entries for every vertex');
+  ensure(Number.isInteger(bodies) && bindQuat.length === bodies * 4, 'skinner: bindPos and bindQuat must describe the same bodies');
+  ensure(body.every((b) => Number.isInteger(b) && b >= 0 && b < bodies), 'skinner: a body index is out of range');
+  for (let i = 0; i < count; i++) {
+    let sum = 0, low = 0;
+    for (let k = i * per; k < (i + 1) * per; k++) { sum += weight[k]; low = Math.min(low, weight[k]); }
+    ensure(low >= 0 && Math.abs(sum - 1) <= SCENE_SLACK, `skinner: the weights of vertex ${i} must be positive and sum to one`);
+  }
   const back = Array.from({ length: bindPos.length / 3 }, (_, b) => transpose(rotation(bindQuat, b * 4)));
   return (pos, quat, frame, out) => {
     const move = back.map((inverse, b) => {
