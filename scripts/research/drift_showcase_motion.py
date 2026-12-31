@@ -68,7 +68,7 @@ def horizontal_index(trace: ForwardTwoArmTrace, params: arm.TwoArmParams) -> int
     ):
         raise ValueError("expected aligned finite states and increasing sample times")
     for index, q in enumerate(trace.q):
-        if lead_height_m(q, params) <= 0:
+        if lead_height_m(np.asarray(q), params) <= 0:
             if 0 < index < len(trace.time) - 1:
                 return index
             break
