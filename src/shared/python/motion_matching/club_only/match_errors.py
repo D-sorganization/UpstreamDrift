@@ -6,6 +6,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from src.shared.python.motion_matching.kinematic_fit_measurement import (
+    validate_marker_mask,
+)
+from src.shared.python.motion_pipeline import verify_proper_rotation
+
 __all__ = [
     "ClubMatchErrorReport",
     "separate_plane_and_3d_errors",
@@ -45,17 +50,16 @@ def separate_plane_and_3d_errors(
     pred = np.asarray(predicted_xyz_m, dtype=np.float64)
     meas = np.asarray(measured_xyz_m, dtype=np.float64)
     origin = np.asarray(plane_origin, dtype=np.float64).reshape(3)
-    basis = np.asarray(plane_basis, dtype=np.float64)
-    mask = np.asarray(observed_mask, dtype=bool)
+    try:
+        basis = verify_proper_rotation(plane_basis)
+    except ValueError as exc:
+        raise ValueError(f"plane_basis must be a proper rotation: {exc}") from exc
+    mask = validate_marker_mask(observed_mask)
 
     if pred.shape != meas.shape or pred.ndim != 2 or pred.shape[1] != 3:
         raise ValueError("predicted/measured must share shape (N, 3)")
-    if basis.shape != (3, 3):
-        raise ValueError("plane_basis must be shape (3, 3)")
     if mask.shape != (pred.shape[0],):
         raise ValueError("observed_mask length must match frame count")
-    if not np.all(np.isfinite(basis)):
-        raise ValueError("plane_basis must be finite")
 
     valid = mask & np.all(np.isfinite(pred), axis=1) & np.all(np.isfinite(meas), axis=1)
     n_valid = int(np.count_nonzero(valid))

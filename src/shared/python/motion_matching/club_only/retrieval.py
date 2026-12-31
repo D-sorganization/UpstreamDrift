@@ -17,6 +17,7 @@ from numpy.typing import NDArray
 from src.shared.python.contracts import postcondition, precondition
 from src.shared.python.motion_matching.club_only.observation import ClubObservation
 from src.shared.python.motion_matching.club_only.profiles import ClubOnlyProfile
+from src.shared.python.motion_pipeline import verify_proper_rotation
 
 __all__ = [
     "LibraryEntry",
@@ -37,17 +38,15 @@ class RigidPlacement:
     is_single_rigid: bool = True
 
     def __post_init__(self) -> None:
-        rotation = np.asarray(self.rotation, dtype=np.float64)
+        try:
+            rotation = verify_proper_rotation(self.rotation, atol=1.0e-5)
+        except ValueError as exc:
+            raise ValueError(f"rotation must be proper SO(3): {exc}") from exc
         translation = np.asarray(self.translation_m, dtype=np.float64)
-        if rotation.shape != (3, 3):
-            raise ValueError(f"rotation must be (3, 3), got {rotation.shape}")
         if translation.shape != (3,):
             raise ValueError(f"translation_m must be (3,), got {translation.shape}")
-        if not np.all(np.isfinite(rotation)) or not np.all(np.isfinite(translation)):
+        if not np.all(np.isfinite(translation)):
             raise ValueError("placement values must be finite")
-        det = float(np.linalg.det(rotation))
-        if abs(det - 1.0) > 1.0e-5:
-            raise ValueError(f"rotation must be proper SO(3) (det={det})")
         if not self.is_single_rigid:
             raise ValueError("retrieval placement must be a single rigid transform")
         object.__setattr__(self, "rotation", rotation)
