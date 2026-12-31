@@ -157,6 +157,18 @@ verified SO(3) conversion to canonical `+Z` up and Three.js `+Y` up, truthful
 C3D `X_SCREEN`/`Y_SCREEN`/`UNITS` export metadata, and SwingLab
 `ViewerFrameState` gating.
 
+## Synthetic Club Builds
+
+Use [club_fitting.club_build](../../../src/shared/python/club_fitting/club_build.py)
+for versioned SI shaft, grip and head specifications, trim instructions and
+[synthetic driver and iron fixtures](../../research/club_build.md).
+
+## Shaft Replay Sweeps
+
+Use `src.shared.python.club_fitting.replay_sweep` for grid or Latin hypercube
+designs, fixed-motion caching and `ShaftFitRecord` exchange. See
+[Replay Sweep Assumptions](../../research/shaft_replay.md).
+
 ## Matched-Swing Manifest
 
 Use `motion_datasets.matched_manifest.MatchedSwingManifest.model_validate_json`
@@ -171,3 +183,8 @@ requested output independently before use.
 
 `fleet_render.showcase_regenerator` stages nine presets through an injected runner,
 verifies SHA-256 digests, and replaces a dedicated single-writer package directory.
+
+## Zero-Feedback Shooting Audit
+
+See [Single-Shot Forward Dynamics](../../development/full_body_models/SHOOTING_AUDIT.md)
+for the native same-input comparator and frozen thresholds (#18050).

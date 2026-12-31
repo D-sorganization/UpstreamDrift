@@ -9,14 +9,14 @@ const unit = (v) => {
   return Number.isFinite(length) && length > 1e-8 ? v.map(x => x / length) : null;
 };
 
-function vectorAt(row, map, fields) {
+function axialVector(row, map, fields) {
   const v = fields.map(field => row[map?.[field]]);
   return v.every(Number.isFinite) ? v : null;
 }
 
 function basisAt(row, map) {
-  const x = vectorAt(row, map, ['Xx', 'Xy', 'Xz']);
-  const y = vectorAt(row, map, ['Yx', 'Yy', 'Yz']);
+  const x = axialVector(row, map, ['Xx', 'Xy', 'Xz']);
+  const y = axialVector(row, map, ['Yx', 'Yy', 'Yz']);
   if (!x || !y || Math.abs(Math.hypot(...x) - 1) > 0.001 ||
       Math.abs(Math.hypot(...y) - 1) > 0.001 || Math.abs(dot(x, y)) > 0.001) return null;
   const z = unit(cross(x, y)), first = unit(x);
@@ -25,7 +25,7 @@ function basisAt(row, map) {
 
 function spineAt(row, maps) {
   const xyz = ['X', 'Y', 'Z'];
-  const hip = vectorAt(row, maps.Pelvis, xyz), chest = vectorAt(row, maps.UprBody, xyz);
+  const hip = axialVector(row, maps.Pelvis, xyz), chest = axialVector(row, maps.UprBody, xyz);
   return hip && chest && unit(chest.map((x, i) => x - hip[i]));
 }
 
