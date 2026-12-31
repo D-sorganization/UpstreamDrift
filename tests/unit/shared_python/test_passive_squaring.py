@@ -14,6 +14,9 @@ from src.shared.python.biomechanics.shallowing.passive_squaring import (
 )
 
 
+pytestmark = pytest.mark.unit
+
+
 @pytest.fixture
 def horizontal_plane() -> Plane3D:
     return Plane3D(
