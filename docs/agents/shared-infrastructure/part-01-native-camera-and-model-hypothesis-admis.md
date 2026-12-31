@@ -220,7 +220,9 @@ version, which refuses a recording whose mask promises a point that is missing.
   runs it on a fit bundle and `scripts/showcase_inertia_view.py` renders it with
   `--inertia-view off|solid|ghost` (default `off`). The shapes match mass, centre
   of mass and inertia; they are not anatomy, and size shows inertia per unit
-  mass. Impossible tensors are flagged, never repaired.
+  mass. Impossible tensors are flagged, never repaired. See the
+  [Inertia View Mass Ledger](../../development/full_body_models/INERTIA_MASS_LEDGER.md)
+  for per-body sources and the subject mass comparison.
 - `mujoco/python/inertia_view_parity.py` compares the drawn ellipsoids, per weld
   group, with the compiled `mjModel` mass, COM and tensor; armature is listed
   apart. The [generalized mass matrix check](../../development/full_body_models/INERTIA_MATRIX_PARITY.md)
