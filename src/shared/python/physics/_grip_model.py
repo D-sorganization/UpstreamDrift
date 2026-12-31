@@ -166,6 +166,7 @@ class GripContactModel:
         }
 
     def check_slip_margin(self) -> dict[str, float]:
+        """Report friction reserve and flag observed slip or an exceeded cone."""
         if self.current_state is None or not self.current_state.contacts:
             return {"min_margin": 0.0, "mean_margin": 0.0, "any_slipping": True}
 
@@ -183,7 +184,8 @@ class GripContactModel:
         return {
             "min_margin": float(np.min(margins)),  # type: ignore[arg-type]
             "mean_margin": float(np.mean(margins)),
-            "any_slipping": any(m < 0 for m in margins),
+            "any_slipping": self.current_state.num_slipping > 0
+            or any(m < 0 for m in margins),
         }
 
     def get_pressure_distribution(self) -> np.ndarray:

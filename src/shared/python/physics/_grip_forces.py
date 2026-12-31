@@ -52,13 +52,16 @@ def compute_grip_torque(
     contacts: list[ContactPoint],
     grip_center: np.ndarray,
 ) -> np.ndarray:
+    """Return the total contact moment about the grip centre in N m."""
     if contacts is None:
         raise ValueError("contacts must be provided")
     total_torque = np.zeros(3)
 
     for c in contacts:
-        r = c.position - grip_center
-        f = c.normal_force * c.normal + c.tangent_force
+        # Subtract in floating point so unsigned sensor coordinates can
+        # represent a negative lever arm relative to the grip centre.
+        r = np.subtract(c.position, grip_center, dtype=float)
+        f = np.multiply(c.normal_force, c.normal, dtype=float) + c.tangent_force
         total_torque += np.cross(r, f)
 
     return total_torque
@@ -86,7 +89,7 @@ def compute_pressure_visualization(
     n_contacts = len(contacts)
     area_per_contact = contact_area / n_contacts if n_contacts > 0 else 1.0
 
-    positions = np.array([c.position for c in contacts])
+    positions = np.array([c.position for c in contacts], dtype=float)
     pressures = np.array(
         [
             c.normal_force / area_per_contact if area_per_contact > 0 else 0.0
