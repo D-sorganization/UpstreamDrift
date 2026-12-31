@@ -73,6 +73,7 @@ class ContactAuditResult:
     per_sphere_contact_ratio: dict[str, float]
 
     def as_dict(self) -> dict[str, Any]:
+        """Return the contact summary as a plain dictionary."""
         return {
             "max_normal_force_n": self.max_normal_force_n,
             "max_friction_force_n": self.max_friction_force_n,
@@ -938,6 +939,13 @@ class FullBodySimulator:
                 spec.get("gravity_m_s2", [0.0, 0.0, -float(GRAVITY_M_S2)]), dtype=float
             )
             self._dof = np.arange(self.nv)
+
+    @property
+    def dof_indices(self) -> np.ndarray:
+        """Read-only mapping from spec order to model DOFs."""
+        indices = self._dof.copy()
+        indices.flags.writeable = False
+        return indices
 
     def _map(self, values: Array) -> dict[str, float]:
         return dict(zip(self.names, values.tolist(), strict=True))

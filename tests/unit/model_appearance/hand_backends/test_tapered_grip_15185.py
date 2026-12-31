@@ -23,6 +23,7 @@ from src.shared.python.model_appearance.hand_backends.skinned_human import (
 from src.shared.python.model_appearance.hand_backends.tapered_grip import (
     TaperedGripProfile,
     build_tapered_grip_mesh,
+    hand_frame_anchor,
     tapered_grip_distance,
     tapered_grip_gradient,
     tapered_grip_radius,
@@ -272,3 +273,83 @@ def test_the_plain_taper_lets_the_lead_hand_into_the_butt_cap() -> None:
     tolerance = float(load_hand_visual_quality()["penetration_tolerance_m"])
     plain = dataclasses.replace(default_settings(), grip_profile=None)
     assert _cap_clearance("lead", plain) < -tolerance
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "butt_radius_m",
+        "tip_radius_m",
+        "length_m",
+        "butt_cap_height_m",
+        "butt_cap_flare_m",
+    ],
+)
+@pytest.mark.parametrize("bad", [True, False, "0.014", None])
+def test_profile_rejects_bool_and_wrong_type_dimensions(
+    field: str, bad: object
+) -> None:
+    """DbC: a bool or a wrong type is not a grip dimension (Refs #15185)."""
+    base = {
+        "butt_radius_m": 0.014,
+        "tip_radius_m": 0.010,
+        "length_m": 0.26,
+        "butt_cap_height_m": 0.012,
+        "butt_cap_flare_m": 0.003,
+    }
+    with pytest.raises(TypeError):
+        TaperedGripProfile(**{**base, field: bad})
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+def test_distance_and_gradient_reject_non_finite_points(bad: float) -> None:
+    """DbC: NaN/inf query points fail closed instead of propagating (#15185)."""
+    profile = _sample_profile()
+    points = np.array([[bad, 0.0, 0.0], [0.0, 0.0, bad]])
+    with pytest.raises(ValueError):
+        tapered_grip_distance(points, profile)
+    with pytest.raises(ValueError):
+        tapered_grip_gradient(points, profile)
+    with pytest.raises(ValueError):
+        tapered_grip_radius(np.array([bad]), profile)
+
+
+def test_distance_rejects_bool_points_and_wrong_type_profile() -> None:
+    """DbC: bool point arrays and a non-profile argument are refused (#15185)."""
+    profile = _sample_profile()
+    with pytest.raises((TypeError, ValueError)):
+        tapered_grip_distance(np.array([[True, False, True]], dtype=bool), profile)
+    with pytest.raises(TypeError):
+        tapered_grip_distance(np.array([[0.02, 0.0, 0.0]]), "not-a-profile")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        tapered_grip_distance(
+            np.array([[0.02, 0.0, 0.0]]), profile, radius_offset_m=True
+        )  # type: ignore[arg-type]
+
+
+def test_forged_profile_bypassing_post_init_is_refused() -> None:
+    """DbC: a profile forged via ``object.__new__`` with NaN fields fails closed."""
+    forged = object.__new__(TaperedGripProfile)
+    object.__setattr__(forged, "butt_radius_m", float("nan"))
+    object.__setattr__(forged, "tip_radius_m", 0.01)
+    object.__setattr__(forged, "length_m", 0.26)
+    object.__setattr__(forged, "butt_cap_height_m", 0.012)
+    object.__setattr__(forged, "butt_cap_flare_m", 0.003)
+    with pytest.raises(ValueError):
+        tapered_grip_distance(np.array([[0.02, 0.0, 0.0]]), forged)
+
+
+@pytest.mark.parametrize("bad", [True, "0.06", None])
+def test_hand_frame_anchor_rejects_bool_and_wrong_type_station(bad: object) -> None:
+    """DbC: the hand station must be a real number on the grip (#15185)."""
+    with pytest.raises(TypeError):
+        hand_frame_anchor(_sample_profile(), _RADIUS_M, bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("bad", [True, 24.5, "24", None])
+def test_build_mesh_rejects_non_int_segments(bad: object) -> None:
+    """DbC: segment counts must be ints, never bools or floats (#15185)."""
+    with pytest.raises(TypeError):
+        build_tapered_grip_mesh(_sample_profile(), radial_segments=bad)  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        build_tapered_grip_mesh(_sample_profile(), axial_segments=bad)  # type: ignore[arg-type]

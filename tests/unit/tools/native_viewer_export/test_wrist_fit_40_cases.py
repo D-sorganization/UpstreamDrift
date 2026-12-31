@@ -98,7 +98,15 @@ def _render_export(
 
     class _Measure:  # stands in for mujoco.Renderer: measures what it is given
         def __init__(self, model: Any, height: int, width: int) -> None:
-            self.model, self.scene = model, SimpleNamespace(ngeom=0, maxgeom=1000)
+            self.model, self.scene = (
+                model,
+                SimpleNamespace(
+                    ngeom=0,
+                    maxgeom=1000,
+                    skinvertadr=[0] * model.nskin,
+                    skinvertnum=[0] * model.nskin,
+                ),
+            )
 
         def update_scene(self, data: Any, camera: Any = None) -> None:
             spec, rests = driver["spec"], driver["rests"]

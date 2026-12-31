@@ -45,7 +45,7 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v5.4.0
         with:
           python-version: "3.12"
-      - run: python -m pip install --disable-pip-version-check mujoco numpy pytest pyyaml scipy simpleeval
+      - run: python -m pip install --disable-pip-version-check mujoco numpy pytest pyyaml scipy simpleeval pydantic pydantic-settings pandas defusedxml
 
       - name: Fast un-mocked core physics suite (numerics + pure-NumPy dynamics)
         run: |

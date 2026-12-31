@@ -16,6 +16,13 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .activation_dynamics import ActivationDynamics
     from .biomechanics_data import BiomechanicalData
+    from .center_kinematics import (
+        CenterFrame,
+        CenterKinematics,
+        CenterMotion,
+        ReferencePlane,
+        compute_center_kinematics,
+    )
     from .drift_control_transfer import (
         AttributionShares,
         ForcePathProjection,
@@ -86,6 +93,12 @@ _UNCONDITIONAL_EXPORTS: dict[str, str] = {
     "ActivationDynamics": ".activation_dynamics",
     # biomechanics_data
     "BiomechanicalData": ".biomechanics_data",
+    # center_kinematics
+    "CenterFrame": ".center_kinematics",
+    "CenterKinematics": ".center_kinematics",
+    "CenterMotion": ".center_kinematics",
+    "ReferencePlane": ".center_kinematics",
+    "compute_center_kinematics": ".center_kinematics",
     # drift_control_transfer
     "AttributionShares": ".drift_control_transfer",
     "ForcePathProjection": ".drift_control_transfer",

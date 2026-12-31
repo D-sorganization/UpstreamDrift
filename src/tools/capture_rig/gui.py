@@ -41,7 +41,6 @@ from typing import Any
 from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QResizeEvent, QShowEvent
 from PyQt6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -92,6 +91,8 @@ from .responsive import LayoutMode, apply_responsive_mode, resolve_layout_mode
 from .match_panel import MatchPanel, fit_model_args, reconstruct_args
 from .playback import PlaybackPanel as PlaybackPanel  # re-export (moved, #9816)
 from .preview import CameraState, PreviewPanel
+from .narrow_form import narrow_form
+from .wrap_button import WrapCheckBox
 from .process_runner import RigProcessRunner
 from .provenance_tab import ProvenanceTab, SourcedTable
 from .record_bar import Phase, RecordBar
@@ -158,7 +159,7 @@ class CapturePanel(QGroupBox):
         self.gain_edit.setPlaceholderText("camera default")
         self.auto_exposure_combo = QComboBox()
         self.auto_exposure_combo.addItems(AUTO_EXPOSURE_CHOICES)
-        self.dry_run_check = QCheckBox("dry run (write the bundle, record nothing)")
+        self.dry_run_check = WrapCheckBox("dry run (record nothing)")
         self.pending_import: list[tuple[str, Path]] = []
         form = QFormLayout(self)
         form.addRow(
@@ -173,6 +174,7 @@ class CapturePanel(QGroupBox):
         )
         advanced_labels.add_capture_rows(form, self)
         form.addRow(self.dry_run_check)
+        narrow_form(form)
 
     def _pick_plan(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Rig plan", "", "Plan (*.json)")
@@ -242,7 +244,7 @@ class ProcessPanel(QGroupBox):
                 )
         self.settings = EstimatorSettings()
         self.estimator_combo.currentIndexChanged.connect(self._on_estimator)
-        self.separate_set_check = QCheckBox("write to observations_<estimator>")
+        self.separate_set_check = WrapCheckBox("keep each estimator's joints")
         self.max_frames_spin = QSpinBox()
         self.max_frames_spin.setRange(0, 1_000_000)
         self.max_frames_spin.setSpecialValueText("all")
@@ -290,7 +292,7 @@ class ProcessPanel(QGroupBox):
             self.model_combo.setItemData(
                 self.model_combo.count() - 1, description, Qt.ItemDataRole.ToolTipRole
             )
-        self.fit_lengths_check = QCheckBox("learn the model's segment lengths")
+        self.fit_lengths_check = WrapCheckBox("learn segment lengths")
         self.body_mass_spin = QDoubleSpinBox()
         self.body_mass_spin.setRange(20.0, 250.0)
         self.body_mass_spin.setValue(80.0)
@@ -301,6 +303,7 @@ class ProcessPanel(QGroupBox):
         form.addRow("Compare with session", self.other_session_edit)
         form.addRow("Compare view", self.other_view_edit)
         form.addRow("Align on", self.align_combo)
+        narrow_form(form)
         self._on_estimator(self.estimator_combo.currentIndex())
 
     def _on_estimator(self, _index: int) -> None:

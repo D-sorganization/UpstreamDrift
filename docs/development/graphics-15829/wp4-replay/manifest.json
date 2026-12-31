@@ -1,0 +1,416 @@
+{
+  "issue": 15829,
+  "uiCommit": "724636161ced97668e856c7f67922ccf02cfe8a3",
+  "uiTree": "e413f43dacb12ddbd0fc8059437f2bf6e308832e",
+  "inputs": {
+    "bundle": {
+      "path": "docs/development/full_body_models/evidence/trunk_visuals/driver_v2_bundle.npz",
+      "sha256": "eaf196ed10e4c8b14c92de3d9b22ae0391570e15b5485517f4b41580d8814159",
+      "bytes": 2324654
+    },
+    "bundle_spec_sha256": "66ec06cb306edc45746cbdf8433fc4b13fcff591a3f6894a171b4bf0ed8c550b",
+    "recording": {
+      "sha256": "0a23ccb785df7ada168c5083ef8e72b864bcbc38c3cb22dc692d69447758d2a0",
+      "bytes": 813143,
+      "frames": 168
+    },
+    "glb": {
+      "sha256": "cd59f10a6fb4ec58c34bc620962e5b948007519bbbea4fa8a2708013778a218a",
+      "bytes": 3210764,
+      "skins": 3,
+      "max_source_influences": 6,
+      "kept_influences": 4
+    },
+    "mujoco": "4.2.0",
+    "events": {
+      "address": 0,
+      "top": 1103,
+      "down": 1240,
+      "impact": 1325,
+      "finish": 1650
+    },
+    "bindings": {
+      "body.pelvis": "b1",
+      "body.b2": "b2",
+      "body.b3": "b3",
+      "body.b4": "b4",
+      "body.b5": "b5",
+      "body.b6": "b6",
+      "body.b7": "b7",
+      "body.b8": "b8",
+      "club": "b9",
+      "body.b10": "b10",
+      "body.b11": "b11",
+      "body.b12": "b12",
+      "body.b13": "b13",
+      "body.b14": "b14",
+      "body.b15": "b15",
+      "body.b16": "b16",
+      "body.b17": "b17",
+      "body.b18": "b18",
+      "body.b19": "b19",
+      "body.b20": "b20",
+      "body.b21": "b21",
+      "body.b22": "b22",
+      "body.b23": "b23",
+      "body.b24": "b24"
+    },
+    "ball": "synthetic: the bundle has no ball"
+  },
+  "chromium": "159.0.8154.112",
+  "checks": {
+    "loaderRunsServedTheGlb": true,
+    "markerRunNeverFetchedTheGlb": true,
+    "loaderRunsDrawSkinnedMeshes": true,
+    "everyNodeWithinOneMicron": true,
+    "onlyUnboundTracksUseMarkers": true,
+    "allImagesDiffer": true,
+    "noPageErrors": true
+  },
+  "runs": [
+    {
+      "name": "rig-1280",
+      "loader": true,
+      "width": 1280,
+      "height": 720,
+      "camera": "follow",
+      "events": ["address", "top", "down", "impact", "finish"],
+      "served": [
+        {
+          "name": "recording.json",
+          "sha256": "0a23ccb785df7ada168c5083ef8e72b864bcbc38c3cb22dc692d69447758d2a0"
+        },
+        {
+          "name": "golfer.glb",
+          "sha256": "cd59f10a6fb4ec58c34bc620962e5b948007519bbbea4fa8a2708013778a218a"
+        }
+      ],
+      "pageErrors": [],
+      "shots": [
+        {
+          "file": "rig-1280-address.png",
+          "sha256": "065c0a0466c0c746907ed5fbadfdea940b604606949e1288ee998b196c533f5f",
+          "event": "address",
+          "skinnedMeshes": 3,
+          "markerMeshes": 1,
+          "environment": true,
+          "maxNodeErrorM": 4.611102534756203e-16,
+          "camera": {
+            "position": [
+              4.174232978971233, 2.9249939692655014, 2.961815092005914
+            ],
+            "quaternion": [
+              -0.20184808544201338, 0.3734384499083858, 0.0836082145291252,
+              0.9015601704804108
+            ],
+            "fovDeg": 50
+          },
+          "exposure": 1,
+          "toneMapping": 4,
+          "outputColorSpace": "srgb",
+          "pixelRatio": 1,
+          "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "telemetry": {
+            "calls": 44,
+            "triangles": 125457,
+            "avatarBytes": 3210764,
+            "low": false,
+            "targetFps": 60,
+            "withinBudget": false
+          },
+          "softwareFpsNotATarget": 15.961691939347054
+        },
+        {
+          "file": "rig-1280-top.png",
+          "sha256": "cce7f9f23cabe4e3ad3db5cdc1efad50734758fb569ff6021cc35ec58272045a",
+          "event": "top",
+          "skinnedMeshes": 3,
+          "markerMeshes": 1,
+          "environment": true,
+          "maxNodeErrorM": 3.554447978966673e-16,
+          "camera": {
+            "position": [
+              4.173292232806467, 2.9002419835873527, 2.9422820689279043
+            ],
+            "quaternion": [
+              -0.20184808544201338, 0.3734384499083858, 0.0836082145291252,
+              0.9015601704804108
+            ],
+            "fovDeg": 50
+          },
+          "exposure": 1,
+          "toneMapping": 4,
+          "outputColorSpace": "srgb",
+          "pixelRatio": 1,
+          "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "telemetry": {
+            "calls": 44,
+            "triangles": 125457,
+            "avatarBytes": 3210764,
+            "low": false,
+            "targetFps": 60,
+            "withinBudget": false
+          },
+          "softwareFpsNotATarget": 15.48736811538124
+        },
+        {
+          "file": "rig-1280-down.png",
+          "sha256": "5be74367ee555c90967565550e564154b495e8eb2af834db1a6a1d284ec51aa7",
+          "event": "down",
+          "skinnedMeshes": 3,
+          "markerMeshes": 1,
+          "environment": true,
+          "maxNodeErrorM": 4.996003610813204e-16,
+          "camera": {
+            "position": [
+              4.191782043056154, 2.8916606818284514, 2.9697866569374622
+            ],
+            "quaternion": [
+              -0.20184808544201335, 0.3734384499083858, 0.08360821452912519,
+              0.9015601704804108
+            ],
+            "fovDeg": 50
+          },
+          "exposure": 1,
+          "toneMapping": 4,
+          "outputColorSpace": "srgb",
+          "pixelRatio": 1,
+          "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "telemetry": {
+            "calls": 44,
+            "triangles": 125457,
+            "avatarBytes": 3210764,
+            "low": false,
+            "targetFps": 60,
+            "withinBudget": false
+          },
+          "softwareFpsNotATarget": 15.67551680219529
+        },
+        {
+          "file": "rig-1280-impact.png",
+          "sha256": "5152e83bd731b53bee677966515907d9e17461fd00188cf913509d258c8bebf8",
+          "event": "impact",
+          "skinnedMeshes": 3,
+          "markerMeshes": 1,
+          "environment": true,
+          "maxNodeErrorM": 3.2487068343022356e-16,
+          "camera": {
+            "position": [
+              4.187141693824083, 2.9204730835131283, 3.0119641442525573
+            ],
+            "quaternion": [
+              -0.20184808544201338, 0.3734384499083858, 0.0836082145291252,
+              0.9015601704804108
+            ],
+            "fovDeg": 50
+          },
+          "exposure": 1,
+          "toneMapping": 4,
+          "outputColorSpace": "srgb",
+          "pixelRatio": 1,
+          "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "telemetry": {
+            "calls": 44,
+            "triangles": 125457,
+            "avatarBytes": 3210764,
+            "low": false,
+            "targetFps": 60,
+            "withinBudget": false
+          },
+          "softwareFpsNotATarget": 16.984713757619723
+        },
+        {
+          "file": "rig-1280-finish.png",
+          "sha256": "35a1ac1cf7ff76b04ae3563da211130c102a7308ed32b8dd191baeda7e45db1b",
+          "event": "finish",
+          "skinnedMeshes": 3,
+          "markerMeshes": 1,
+          "environment": true,
+          "maxNodeErrorM": 5.389157964038493e-16,
+          "camera": {
+            "position": [
+              4.147772161892319, 2.947628145752776, 3.1787086659950585
+            ],
+            "quaternion": [
+              -0.20184808544201335, 0.3734384499083858, 0.08360821452912519,
+              0.9015601704804108
+            ],
+            "fovDeg": 50
+          },
+          "exposure": 1,
+          "toneMapping": 4,
+          "outputColorSpace": "srgb",
+          "pixelRatio": 1,
+          "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "telemetry": {
+            "calls": 44,
+            "triangles": 125457,
+            "avatarBytes": 3210764,
+            "low": false,
+            "targetFps": 60,
+            "withinBudget": false
+          },
+          "softwareFpsNotATarget": 16.57243127315191
+        }
+      ]
+    },
+    {
+      "name": "markers-1280",
+      "loader": false,
+      "width": 1280,
+      "height": 720,
+      "camera": "follow",
+      "events": ["impact"],
+      "served": [
+        {
+          "name": "recording.json",
+          "sha256": "0a23ccb785df7ada168c5083ef8e72b864bcbc38c3cb22dc692d69447758d2a0"
+        }
+      ],
+      "pageErrors": [],
+      "shots": [
+        {
+          "file": "markers-1280-impact.png",
+          "sha256": "139cbf992f64c0d67bb6208ddca8726181dfe9c5eb13977a323dd218c7704408",
+          "event": "impact",
+          "skinnedMeshes": 0,
+          "markerMeshes": 25,
+          "environment": true,
+          "maxNodeErrorM": null,
+          "camera": {
+            "position": [
+              4.187141693824083, 2.9204730835131283, 3.0119641442525573
+            ],
+            "quaternion": [
+              -0.20184808544201338, 0.3734384499083858, 0.0836082145291252,
+              0.9015601704804108
+            ],
+            "fovDeg": 50
+          },
+          "exposure": 1,
+          "toneMapping": 4,
+          "outputColorSpace": "srgb",
+          "pixelRatio": 1,
+          "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "telemetry": {
+            "calls": 27,
+            "triangles": 4726,
+            "avatarBytes": 0,
+            "low": false,
+            "targetFps": 60,
+            "withinBudget": false
+          },
+          "softwareFpsNotATarget": 38.90662410215392
+        }
+      ]
+    },
+    {
+      "name": "rig-follow-club-1280",
+      "loader": true,
+      "width": 1280,
+      "height": 720,
+      "camera": "follow_club",
+      "events": ["top"],
+      "served": [
+        {
+          "name": "recording.json",
+          "sha256": "0a23ccb785df7ada168c5083ef8e72b864bcbc38c3cb22dc692d69447758d2a0"
+        },
+        {
+          "name": "golfer.glb",
+          "sha256": "cd59f10a6fb4ec58c34bc620962e5b948007519bbbea4fa8a2708013778a218a"
+        }
+      ],
+      "pageErrors": [],
+      "shots": [
+        {
+          "file": "rig-follow-club-1280-top.png",
+          "sha256": "abd3c4db87e0835b2aa7281c3f63c4d20fd51edf8b365695cc626c23fb0412ac",
+          "event": "top",
+          "skinnedMeshes": 3,
+          "markerMeshes": 1,
+          "environment": true,
+          "maxNodeErrorM": 3.554447978966673e-16,
+          "camera": {
+            "position": [
+              4.11147834350498, 3.5885832913074482, 2.490588850798132
+            ],
+            "quaternion": [
+              -0.20184808544201338, 0.3734384499083858, 0.0836082145291252,
+              0.9015601704804108
+            ],
+            "fovDeg": 50
+          },
+          "exposure": 1,
+          "toneMapping": 4,
+          "outputColorSpace": "srgb",
+          "pixelRatio": 1,
+          "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "telemetry": {
+            "calls": 44,
+            "triangles": 125457,
+            "avatarBytes": 3210764,
+            "low": false,
+            "targetFps": 60,
+            "withinBudget": false
+          },
+          "softwareFpsNotATarget": 16.94577352472168
+        }
+      ]
+    },
+    {
+      "name": "rig-390",
+      "loader": true,
+      "width": 390,
+      "height": 844,
+      "camera": "follow",
+      "events": ["impact"],
+      "served": [
+        {
+          "name": "recording.json",
+          "sha256": "0a23ccb785df7ada168c5083ef8e72b864bcbc38c3cb22dc692d69447758d2a0"
+        },
+        {
+          "name": "golfer.glb",
+          "sha256": "cd59f10a6fb4ec58c34bc620962e5b948007519bbbea4fa8a2708013778a218a"
+        }
+      ],
+      "pageErrors": [],
+      "shots": [
+        {
+          "file": "rig-390-impact.png",
+          "sha256": "953b3cc6b34a9eea7e6e76fd602bdf4cccd004f05bfdd550c1ef2cef802c674f",
+          "event": "impact",
+          "skinnedMeshes": 3,
+          "markerMeshes": 1,
+          "environment": true,
+          "maxNodeErrorM": 3.2487068343022356e-16,
+          "camera": {
+            "position": [
+              4.187141693824083, 2.9204730835131283, 3.0119641442525573
+            ],
+            "quaternion": [
+              -0.20184808544201338, 0.3734384499083858, 0.0836082145291252,
+              0.9015601704804108
+            ],
+            "fovDeg": 50
+          },
+          "exposure": 1,
+          "toneMapping": 4,
+          "outputColorSpace": "srgb",
+          "pixelRatio": 1,
+          "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+          "telemetry": {
+            "calls": 44,
+            "triangles": 125457,
+            "avatarBytes": 3210764,
+            "low": true,
+            "targetFps": 30,
+            "withinBudget": false
+          },
+          "softwareFpsNotATarget": 20.254629629630998
+        }
+      ]
+    }
+  ]
+}

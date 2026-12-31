@@ -237,6 +237,11 @@ class FiveEngineParityReport:
         object.__setattr__(self, "metrics", MappingProxyType(dict(self.metrics)))
         object.__setattr__(self, "kappa", np.float64(kappa))
 
+    @property
+    def condition_factor(self) -> np.float64:
+        """Condition amplification Phi(kappa) = 1 + 0.05*log10(max(1, kappa))."""
+        return np.float64(1.0 + 0.05 * math.log10(max(1.0, float(self.kappa))))
+
 
 def evaluate_five_engine_parity(
     reference: EngineShaftTrace,
@@ -309,3 +314,58 @@ def evaluate_five_engine_parity(
         passed=True,
         verified_engines=VERIFIED_ENGINES,
     )
+
+
+def verify_five_engine_parity_report(
+    report: FiveEngineParityReport,
+    reference: EngineShaftTrace,
+    engines: Mapping[str, EngineShaftTrace],
+    config: Mapping[str, Any],
+) -> bool:
+    """Recompute a report's verdict from its traces; reject forged records.
+
+    The report dataclass only proves internal consistency, so a record with
+    fabricated below-gate metrics can be constructed directly. This verifier
+    closes that hole by re-scoring the traces.
+
+    Pre: report/reference are the contract dataclasses, config passes
+    :func:`validate_shaft_config_mapping` (its TypeError/ValueError cases
+    propagate unchanged). Post: True only when the recomputation from
+    ``reference``/``engines``/``config`` reproduces ``report`` exactly
+    (within epsilon-scaled comparison); otherwise ValueError ("forged: ...").
+    """
+    if not isinstance(report, FiveEngineParityReport):
+        raise TypeError(
+            f"report must be a FiveEngineParityReport, got {type(report).__name__}"
+        )
+    if not isinstance(reference, EngineShaftTrace):
+        raise TypeError(
+            f"reference must be an EngineShaftTrace, got {type(reference).__name__}"
+        )
+    sanitized = validate_shaft_config_mapping(config)
+    if float(report.kappa) != float(sanitized["kappa_eq"]):
+        raise ValueError(
+            f"forged: kappa {float(report.kappa):g} != config kappa_eq "
+            f"{float(sanitized['kappa_eq']):g} dimensionless kappa_2(K~)"
+        )
+    if report.passed is not True:
+        raise ValueError("forged: passed must be True for a verified report")
+    try:
+        recomputed = evaluate_five_engine_parity(reference, engines, config)
+    except ValueError as exc:
+        raise ValueError(
+            f"forged: traces do not reproduce a passing report ({exc})"
+        ) from exc
+    for eng in VERIFIED_ENGINES:
+        claimed = report.metrics[eng]
+        actual = recomputed.metrics[eng]
+        for name in _gates(float(recomputed.kappa)):
+            got = float(getattr(claimed, name))
+            want = float(getattr(actual, name))
+            tol = 32.0 * EPS_MACH * max(1.0, abs(want))
+            if not math.isclose(got, want, rel_tol=0.0, abs_tol=tol):
+                raise ValueError(
+                    f"forged: {eng}.{name} {got:.3e} != recomputed {want:.3e} "
+                    "dimensionless relative error"
+                )
+    return True

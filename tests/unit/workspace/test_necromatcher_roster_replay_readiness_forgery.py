@@ -8,6 +8,7 @@ import math
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from src.shared.python.workspace import (
@@ -348,3 +349,62 @@ def test_bad_instant_is_typed_error(bad: str) -> None:
     rejects(tamper(honest_receipt(), generated_at=bad), "generated_at")
     with pytest.raises(ReceiptVerificationError, match="now"):
         verify_readiness_receipt(honest_receipt(), now=bad, max_age_s=3600)
+
+
+# --- #17095 discriminating guards -------------------------------------------
+# The #16893-head fields named in #17095 (stature_m/total_mass_kg ranges,
+# physics_sha256_before/appearance_manifest_sha256, phase_indices) do not
+# exist on current main: PR #17142 landed a slim roster-receipt module under
+# the same filename. Each test below pins the current-main guard that carries
+# the same property, asserting on that guard's own message so a sibling
+# guard (digest mismatch, receipt hash) cannot mask a neutered guard.
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [True, math.nan, math.inf, -math.inf, 10**400, "0.0", None],
+)
+def test_roster_stature_and_mass_out_of_range_refused(bad: object) -> None:
+    """Numeric verdict metric: bool/NaN/inf/huge/wrong-type refused (#17095 row 1)."""
+    first, second = _verdicts()
+    forged = dataclasses.replace(first, max_grip_error_m=bad)  # type: ignore[arg-type]
+    with pytest.raises(ReceiptVerificationError, match="verdicts.max_grip_error_m"):
+        honest_receipt(verdicts=(forged, second))
+    rejects(reseal(verdicts=(forged, second)), "verdicts.max_grip_error_m")
+
+
+@pytest.mark.parametrize("field", ["roster_digest", "receipt_sha256"])
+@pytest.mark.parametrize("bad", ["z" * 64, "a1" * 31, "A1" * 32, "not-a-sha"])
+def test_roster_sha_grammar_refused(field: str, bad: str) -> None:
+    """SHA grammar (64 lowercase hex) refused on its own message (#17095 row 2)."""
+    if field == "roster_digest":
+        forged = reseal(roster_digest=bad)
+    else:
+        forged = tamper(honest_receipt(), receipt_sha256=bad)
+    rejects(forged, f"{field}: must be lowercase sha256 hex")
+
+
+@pytest.mark.parametrize(
+    "field,bad,match",
+    [
+        ("golfer_count", -1, "golfer_count: does not match"),
+        ("golfer_count", 0, "golfer_count: does not match"),
+        ("golfer_count", 1, "golfer_count: does not match"),
+        ("golfer_count", 3, "golfer_count: does not match"),
+        ("golfer_count", True, "golfer_count: must be int"),
+        ("golfer_count", np.int64(2), "golfer_count: must be int"),
+        ("wave_counts", {"wave_a": 2, "wave_b": 1}, "wave_counts"),
+        ("wave_counts", {"wave_a": 1}, "wave_counts"),
+        ("wave_counts", {"wave_a": 1, "wave_b": 1, "wave_c": 0}, "wave_counts"),
+    ],
+)
+def test_roster_phase_indices_must_be_strictly_increasing_in_bounds(
+    field: str, bad: object, match: str
+) -> None:
+    """Census count/bounds ordering refused, incl. np.int64 (#17095 row 3)."""
+    if isinstance(bad, np.integer):
+        # Resealing would crash in json before verify; tamper reaches the
+        # verifier's own int-type guard, which is the guard under test.
+        rejects(tamper(honest_receipt(), **{field: bad}), match)
+    else:
+        rejects(reseal(**{field: bad}), match)

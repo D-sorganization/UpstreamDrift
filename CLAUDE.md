@@ -96,6 +96,11 @@ Optional Rust extensions built via Maturin for performance-critical paths.
 - **Troubleshooting**: [`docs/motion_pipeline/troubleshooting.md`](docs/motion_pipeline/troubleshooting.md) — Common failure modes and fixes
 - **Architecture**: [`docs/adr/0007-motion-pipeline-architecture.md`](docs/adr/0007-motion-pipeline-architecture.md) — CIR design and module boundaries
 
+## Showcase Videos
+
+Read the [rendering guide](docs/rendering/README.md) before making any
+showcase video.
+
 ## Python and Tooling
 
 - **Python 3.11+** is the supported minimum from `pyproject.toml` and
@@ -171,6 +176,14 @@ regenerate the human-readable matrix:
 python3 -m scripts.generate_feature_parity_matrix
 ```
 
+[ADR-0066](docs/adr/0066-api-first-parity-reference.md) (2026-12-24, epic
+#17252) makes the versioned headless API the parity reference instead of
+PyQt6. This registry still gates CI as written until slice B1 of #17252
+replaces it. No new PyQt6 widgets; see the
+[freeze amendment](docs/governance/gui-freeze-amendment-2026-12-24.md) and the
+[tailnet freeze amendment](docs/project/ROADMAP.md#tailnet-access-and-the-gui-freeze)
+(epic #17251).
+
 ## Industrial Readiness Ledger (Epic #9539)
 
 `src/config/industrial_readiness.json` is the machine-readable execution index
@@ -214,6 +227,26 @@ exact Tools pin must be recorded, and `release_status` cannot read `ready`
 while `bunkershot3d.vandv.shipped_register()` is empty or any assessed
 credibility factor sits below its threshold. Validation levels are derived by
 `credibility_assessment()`, never hand-entered here.
+
+## Prediction Validation Ledger (Epic #17175)
+
+`src/config/prediction_validation_readiness.json` is the readiness ledger for the
+Measured Prediction Loop, in the same fail-closed schema as the industrial
+readiness ledger. It tracks the sixteen work packages (#17176–#17191) as
+`M1`–`M16`, plus a `prerequisites` block naming the audit findings on the
+prediction path. **PRs that land or reopen a child, or resolve or reopen a
+prerequisite finding, must update the entry.** CI enforces it via
+`tests/config/prediction_validation_readiness/`: every work package must be
+tracked, every dependency must resolve to a tracked child or the epic, every
+required finding must be listed once, a `resolved` finding needs a merge SHA and
+a regression test, and `release_status` cannot read `ready` while a finding, a
+child or a criterion is outstanding. A plant whose path crosses an open finding
+returns `blocked` with no numbers. After editing the JSON, regenerate
+`docs/operations/prediction-validation-readiness-index.md` with the same
+`generate_industrial_readiness_index` command as the industrial ledger.
+
+A passing ledger records software correctness only; it is not scientific or
+physical validation of any prediction.
 
 ## Error handling (issue #5911 / ADR-0016)
 

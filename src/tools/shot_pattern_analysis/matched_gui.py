@@ -5,12 +5,11 @@ from __future__ import annotations
 from dataclasses import asdict, replace
 import json
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from src.tools.async_action import AsyncActionBar, WorkerContext
-from .core import PATTERN_NAMES
 from .preview import scale_previews
 from .matched_config import (
     MatchedConfig,
@@ -27,176 +26,10 @@ def _execute_and_export(request: Any, output_dir: Path, **kwargs: Any) -> Path:
     return execute_and_export(request, output_dir, **kwargs)
 
 
-from .matched_formatting import (
-    format_sg_interval,
-    format_sg_value,
-    is_finite_real,
+from .matched_result_text import (
+    build_matched_result_text,
+    format_matched_course_scoring as format_matched_course_scoring,
 )
-
-_is_finite_real = is_finite_real
-_format_sg_value = format_sg_value
-
-
-def _format_scenario_context(
-    scoring: Mapping[str, Any], effective_club: str | None, target_x_m: float | None
-) -> str:
-    """Describe the saved course context without inventing missing distances."""
-    driver = effective_club == "driver"
-    hole_distance = scoring.get("hole_distance_m")
-    fairway_width = scoring.get("fairway_half_width_m")
-    green_radius = scoring.get("green_radius_m")
-    target_distance = (
-        scoring.get("target_x_m")
-        if scoring.get("target_x_m") is not None
-        else target_x_m
-    )
-
-    scenario = scoring.get("scenario")
-    if not scenario:
-        if driver or hole_distance is not None:
-            scenario = "Historical PGA tee shot on a flat hole with a fairway corridor"
-        else:
-            scenario = "Historical PGA approach to a centered circular green with rough outside"
-
-    context_details: list[str] = []
-    if driver or hole_distance is not None:
-        if _is_finite_real(hole_distance) and f"{hole_distance:g} m" not in scenario:
-            context_details.append(f"{hole_distance:g} m hole")
-        if (
-            _is_finite_real(fairway_width)
-            and f"{2 * fairway_width:g} m" not in scenario
-        ):
-            context_details.append(f"{2 * fairway_width:g} m fairway corridor")
-    else:
-        if (
-            _is_finite_real(target_distance)
-            and f"{target_distance:.1f} m" not in scenario
-        ):
-            context_details.append(f"{target_distance:.1f} m fairway start")
-        if _is_finite_real(green_radius) and f"{green_radius:g} m" not in scenario:
-            context_details.append(f"{green_radius:g} m green radius")
-
-    detail_str = f" ({', '.join(context_details)})" if context_details else ""
-    return f"Scenario: {scenario}{detail_str}."
-
-
-def _format_supported_population(scoring: Mapping[str, Any]) -> str:
-    """Retain the saved pairing denominator and conditioning statement."""
-    status = scoring.get("status")
-    paired_n = scoring.get("paired_n")
-    total_n = scoring.get("total_n")
-    if (
-        isinstance(paired_n, int)
-        and not isinstance(paired_n, bool)
-        and isinstance(total_n, int)
-        and not isinstance(total_n, bool)
-    ):
-        if status == "conditional_only" or paired_n < total_n:
-            pop_line = (
-                f"Common supported pairs: {paired_n}/{total_n} "
-                "(conditional on common supported indices only; full population unavailable due to unsupported terminal lies)."
-            )
-        else:
-            pop_line = f"Common supported pairs: {paired_n}/{total_n} (all samples)."
-    else:
-        pop_line = "Common supported pairs: unspecified population."
-    return pop_line
-
-
-def format_matched_course_scoring(
-    scoring: Mapping[str, Any] | None,
-    *,
-    club_id: str | None = None,
-    target_x_m: float | None = None,
-) -> str:
-    """Format saved course scoring results for compact display in the matched GUI.
-
-    Preconditions:
-      - scoring is None or a Mapping representing saved course_scoring
-      - club_id is None or a string indicating the club identifier
-      - target_x_m is None or a finite float indicating target downrange distance
-    Postcondition:
-      - Returns a non-empty human-readable string without fabricating empirical claims
-        or converting missing/null values to zeros.
-    """
-    if scoring is None:
-        return "Model-conditional strokes gained: Not available in saved results."
-
-    if not isinstance(scoring, Mapping):
-        return "Model-conditional strokes gained: Invalid scoring payload format."
-
-    effective_club = scoring.get("club_id") or club_id
-    status = scoring.get("status")
-
-    if status not in ("available", "conditional_only"):
-        reason = str(scoring.get("reason", "unspecified"))
-        if reason == "fewer_than_two_common_supported_shots":
-            paired_n = scoring.get("paired_n", 0)
-            total_n = scoring.get("total_n", 0)
-            return (
-                "Model-conditional strokes gained is unavailable: "
-                f"Insufficient common supported shots ({paired_n}/{total_n} common pairs; minimum 2 required)."
-            )
-        if effective_club == "custom" or "preset" in reason or "club_id" in reason:
-            return (
-                "Model-conditional strokes gained is unavailable for custom club: "
-                "No published baseline context (only Driver, 7-Iron, and Pitching Wedge illustrative presets are supported)."
-            )
-        return f"Model-conditional strokes gained is unavailable for this configuration: {reason}."
-
-    context_line = _format_scenario_context(scoring, effective_club, target_x_m)
-
-    pop_line = _format_supported_population(scoring)
-
-    # Pattern mean SG
-    patterns = scoring.get("patterns")
-    mean_parts: list[str] = []
-    if isinstance(patterns, Mapping):
-        for name in PATTERN_NAMES:
-            p_data = patterns.get(name)
-            val = (
-                p_data.get("mean_strokes_gained")
-                if isinstance(p_data, Mapping)
-                else None
-            )
-            mean_parts.append(f"{name}: {_format_sg_value(val)}")
-    mean_sg_line = "Mean Strokes Gained: " + (
-        "; ".join(mean_parts) if mean_parts else "unavailable"
-    )
-
-    # Paired differences vs Straight with actual provided 95% Monte Carlo interval
-    paired = scoring.get("paired_benefit_vs_straight")
-    paired_parts: list[str] = []
-    if isinstance(paired, Mapping):
-        for name in ("Draw", "Fade"):
-            entry = paired.get(name)
-            if isinstance(entry, Mapping):
-                est = entry.get("estimate")
-                low = entry.get("lower_95")
-                high = entry.get("upper_95")
-                if (
-                    _is_finite_real(est)
-                    and _is_finite_real(low)
-                    and _is_finite_real(high)
-                ):
-                    rendered = format_sg_interval(est, low, high, check_reversed=False)
-                    paired_parts.append(f"{name}: {rendered} strokes")
-                else:
-                    paired_parts.append(f"{name}: unavailable")
-            else:
-                paired_parts.append(f"{name}: unavailable")
-    paired_line = "Paired Difference vs. Straight (95% Monte Carlo Interval): " + (
-        "; ".join(paired_parts) if paired_parts else "unavailable"
-    )
-
-    # Caveats: conditional model, approximate baseline, carry-as-stop
-    caveat_line = (
-        "Caveats: Model-conditional historical PGA Tour benchmark (approximate baseline fit; not player-specific). "
-        "Flat hypothetical geometry; carry landing is final lie without roll, hazards, or obstruction. "
-        "Intervals describe Monte Carlo sampling only."
-    )
-
-    return f"{context_line}\n{pop_line}\n{mean_sg_line}.\n{paired_line}.\n{caveat_line}"
 
 
 class MatchedStudyWidget(QtWidgets.QWidget):
@@ -587,6 +420,7 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         return item
 
     def set_correlation(self, field_a: str, field_b: str, value: float) -> None:
+        """Set one symmetric off-diagonal noise correlation."""
         if field_a not in NOISE_FIELDS or field_b not in NOISE_FIELDS:
             raise ValueError("unknown noise field")
         if field_a == field_b or not -1 <= value <= 1:
@@ -599,6 +433,7 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         self._setting_correlation = False
 
     def correlation_value(self, field_a: str, field_b: str) -> float:
+        """Return the entered correlation between two noise fields."""
         return float(
             self._correlation_cell(
                 NOISE_FIELDS.index(field_a), NOISE_FIELDS.index(field_b)
@@ -606,6 +441,7 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         )
 
     def correlation_matrix(self) -> Any:
+        """Return the entered noise correlations as a 7x7 array."""
         import numpy as np
 
         matrix: list[list[float]] = []
@@ -615,11 +451,13 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         return np.asarray(matrix)
 
     def apply_approximate_face_path_correlation(self) -> None:
+        """Apply the face-path rho as a shaft-rotation/path correlation."""
         self.set_correlation(
             "shaft_rotation_deg", "path_deg", -self.face_path_rho.value()
         )
 
     def build_experiment(self) -> Any:
+        """Build the experiment configuration from the widget inputs."""
         from .matched_runner import ExperimentConfig
 
         deviations = tuple(
@@ -657,12 +495,14 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         return {"schema": MatchedStudyWidget.CONFIG_SCHEMA, **asdict(request)}
 
     def export_config(self, path: Path, request: Any | None = None) -> None:
+        """Write the matched-study configuration to a JSON file."""
         request = request or self.build_experiment()
         Path(path).write_text(
             json.dumps(self._request_json(request), indent=2) + "\n", encoding="utf-8"
         )
 
     def load_config(self, path: Path) -> None:
+        """Load a matched-study JSON configuration into the widgets."""
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
         if payload.get("schema") != self.CONFIG_SCHEMA:
             raise ValueError("unsupported matched-study config schema")
@@ -770,6 +610,7 @@ class MatchedStudyWidget(QtWidgets.QWidget):
                 raise ValueError("correlation cannot display exactly in GUI")
 
     def run_analysis(self) -> None:
+        """Validate the inputs and start the matched-study run."""
         self.scoring_label.setText(
             "Model-conditional strokes gained: no result for the requested study yet."
         )
@@ -816,66 +657,12 @@ class MatchedStudyWidget(QtWidgets.QWidget):
             return
         output_dir = Path(bundle["output_dir"])
         summary = json.loads((output_dir / "summary.json").read_text(encoding="utf-8"))
+        text = build_matched_result_text(summary, output_dir)
+        self.result_label.setText(text.result)
+        self.status_label.setText(text.status)
+        self.scoring_label.setText(text.scoring)
         if summary.get("status") == "unavailable":
-            self.result_label.setText(
-                "No matched density was generated because the nominal setup is unavailable. "
-                f"Reason: {summary.get('reason', 'unspecified')}. Results saved in {output_dir}"
-            )
-            self.status_label.setText(
-                "Study completed with unavailable nominal geometry; no endpoint figures were fabricated."
-            )
-            self.scoring_label.setText(
-                "Model-conditional strokes gained is unavailable because the nominal delivery could not be solved."
-            )
             return
-        config = summary["config"]
-        club = config["club"]
-        target_protocol = (
-            "matched within this lean setting"
-            if config["target_x_m"] is None
-            else "fixed user-selected target"
-        )
-        header = (
-            f"Target: {summary['target_x_m']:.1f} m ({target_protocol}). "
-            "Solved nominal deliveries (face/path; club speed; delivered loft; residual):"
-        )
-        parts = []
-        from .club_geometry import club_delivery
-
-        for name, stats in summary.get("summary", {}).items():
-            nominal = summary["nominals"][name]
-            delivered_loft = club_delivery(
-                club["loft_deg"],
-                club["lie_deg"],
-                club["shaft_lean_deg"],
-                nominal["face_deg"],
-                0.0,
-            ).loft_deg
-            empirical_rho = stats.get("realized_face_path_correlation")
-            rho_text = (
-                "unavailable" if empirical_rho is None else f"{empirical_rho:+.3f}"
-            )
-            parts.append(
-                f"{name}: {nominal['face_deg']:+.2f}°/{nominal['path_deg']:+.2f}°; "
-                f"{nominal['speed_mps'] / 0.44704:.1f} mph; {delivered_loft:.2f}° loft; "
-                f"{nominal['residual_m']:.3f} m residual; "
-                f"{stats.get('supported_n', 0)}/{stats.get('total_n', 0)} supported; "
-                f"empirical face/path ρ={rho_text}; "
-                f"unsupported={stats.get('unsupported_reasons', {})}"
-            )
-        self.result_label.setText(
-            header + "\n" + "\n".join(parts) + f"\nResults saved in {output_dir}"
-        )
-        scoring = summary.get("course_scoring")
-        scoring_text = format_matched_course_scoring(
-            scoring,
-            club_id=club.get("club_id"),
-            target_x_m=summary.get("target_x_m"),
-        )
-        self.scoring_label.setText(scoring_text)
-        self.status_label.setText(
-            "Matched study complete. Density is conditional on supported airborne shots where any attempts were unsupported."
-        )
         for filename, preview_label in (
             ("density.png", self.preview),
             ("overhead.png", self.overhead_preview),
@@ -935,10 +722,12 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         return self.action_bar.is_running
 
     def cleanup(self) -> bool:
+        """Mark the widget closed and shut down the action bar."""
         self._closed = True
         return self.action_bar.shutdown()
 
     def resizeEvent(self, event: QtGui.QResizeEvent | None) -> None:
+        """Rescale the preview images when the widget is resized."""
         super().resizeEvent(event)
         self._scale_previews()
 
@@ -946,6 +735,7 @@ class MatchedStudyWidget(QtWidgets.QWidget):
         scale_previews((self.preview, self.overhead_preview))
 
     def delete_when_idle(self) -> None:
+        """Delete the widget once the running action ends."""
         self.action_bar.finished.connect(self.deleteLater)
         self.action_bar.failed.connect(self.deleteLater)
         self.action_bar.cancelled.connect(self.deleteLater)

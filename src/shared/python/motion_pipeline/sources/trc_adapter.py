@@ -21,6 +21,8 @@ Layout::
 from __future__ import annotations
 
 import logging
+import re
+from itertools import islice
 from pathlib import Path
 
 from src.shared.python.motion_pipeline.contracts import (
@@ -55,6 +57,7 @@ except ImportError:  # pragma: no cover
     _HAS_RUST = False
 
 _MM_TO_M = 0.001
+_BLANK_CELL = re.compile(r"\t *\t")
 
 
 @register_adapter
@@ -66,6 +69,7 @@ class TRCAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Check the file extension and the TRC PathFileType header."""
         p = Path(path)
         if p.suffix.lower() not in cls.file_extensions:
             return False
@@ -76,7 +80,7 @@ class TRCAdapter(MocapSourceAdapter):
         except (OSError, UnicodeDecodeError):
             return False
 
-    def _parse_header(self, lines: list[str]) -> dict[str, object]:
+    def _parse_header(self, lines: list[str]) -> tuple[dict[str, str], list[str]]:
         # Line 0: PathFileType 4 (X/Y/Z) <filename>
         # Line 1: header keys
         # Line 2: header values
@@ -92,11 +96,19 @@ class TRCAdapter(MocapSourceAdapter):
         marker_tokens = lines[3].split("\t")
         # Strip leading "Frame#" and "Time" cells, then drop empty cells
         marker_names = [t.strip() for t in marker_tokens[2:] if t.strip()]
-        return {"header": header, "marker_names": marker_names}
+        count = header.get("NumMarkers")
+        if count and int(count) != len(marker_names):
+            raise AdapterContractError("TRC marker names disagree with NumMarkers")
+        seen: set[str] = set()
+        for name in marker_names:
+            if name in seen:
+                raise AdapterContractError(f"Duplicate TRC marker column: {name!r}")
+            seen.add(name)
+        return header, marker_names
 
     def _resolve_header_fps(
         self,
-        header: dict[object, object],
+        header: dict[str, str],
         path: Path,
         *,
         allow_default: bool,
@@ -122,10 +134,14 @@ class TRCAdapter(MocapSourceAdapter):
         )
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Read recording metadata without parsing coordinate rows."""
+        return self.metadata_with_markers(path)[0]
+
+    def metadata_with_markers(self, path: Path) -> tuple[SourceMetadata, list[str]]:
+        """Read the declared labels and recording metadata in one header pass."""
         p = Path(path)
-        lines = p.read_text(encoding="utf-8").splitlines()
-        info = self._parse_header(lines)
-        header: dict = info["header"]  # type: ignore[assignment]
+        with p.open(encoding="utf-8") as stream:
+            header, marker_names = self._parse_header(list(islice(stream, 5)))
         fps = self._resolve_header_fps(header, p, allow_default=True)
         try:
             num_frames = int(header.get("NumFrames", 0))
@@ -137,36 +153,32 @@ class TRCAdapter(MocapSourceAdapter):
             format_name="TRC",
             path=p,
         )
-        return SourceMetadata(
+        metadata = SourceMetadata(
             format_name=self.format_name,
             fps=fps,
             frame_count=num_frames,
             unit_system=unit_contract.metadata_unit_system,
             marker_set_name=None,
-            notes=f"markers={len(info['marker_names'])}",  # type: ignore[arg-type]
+            notes=f"markers={len(marker_names)}",
         )
+        return metadata, marker_names
 
     def load(
         self,
         path: Path,
         calibration: Calibration | None = None,
     ) -> MarkerTrajectory:
+        """Load marker positions in metres, omitting occluded observations."""
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(f"TRC file not found: {p}")
         if _HAS_RUST:
             try:
                 return self._load_via_rust(p, calibration)
-            except AdapterContractError:
-                pass
-            except Exception:  # noqa: BLE001 - fall back to Python parser on any Rust failure  # pragma: no cover - Rust parser disagreement
-                # Fall back to the canonical Python parser if anything goes
-                # wrong; the contract is byte-identical output, not "Rust wins".
-                pass
+            except Exception:  # noqa: BLE001 - Python is authoritative on any native failure
+                logger.debug("Retrying TRC with the Python reader", exc_info=True)
         lines = p.read_text(encoding="utf-8").splitlines()
-        info = self._parse_header(lines)
-        marker_names: list[str] = info["marker_names"]  # type: ignore[assignment]
-        header: dict = info["header"]  # type: ignore[assignment]
+        header, marker_names = self._parse_header(lines)
         units_str = str(header.get("Units", "mm")).strip().lower()
         self._resolve_header_fps(header, p, allow_default=False)
         scale = normalize_spatial_units(
@@ -181,7 +193,7 @@ class TRCAdapter(MocapSourceAdapter):
             stripped = raw.strip()
             if not stripped:
                 continue
-            tokens = stripped.split()
+            tokens = stripped.split("\t" if _BLANK_CELL.search(stripped) else None)
             if len(tokens) < 2:
                 continue
             try:
@@ -254,11 +266,17 @@ class TRCAdapter(MocapSourceAdapter):
             allow_default=False,
         )
 
-        # Re-read just the data lines to recover the per-row time + frame
-        # index columns from the file (the Rust API does not surface them).
+        # Check column identity before building keyed frames and recover the
+        # per-row time and frame index omitted by the Rust API.
         lines = p.read_text(encoding="utf-8").splitlines()
+        _, declared = self._parse_header(lines)
+        if labels != declared:
+            raise AdapterContractError("Native TRC labels disagree with the header")
         data_lines = [ln for ln in lines[5:] if ln.strip()]
 
+        # Native whitespace splitting shifts later sites over missing coordinates.
+        if any(_BLANK_CELL.search(line) for line in data_lines):
+            raise AdapterContractError("Blank TRC cells require the Python reader")
         marker_ctor = Marker.model_construct
         frame_ctor = MarkerFrame.model_construct
         frames: list[MarkerFrame] = []

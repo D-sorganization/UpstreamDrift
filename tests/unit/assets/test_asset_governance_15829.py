@@ -66,6 +66,8 @@ def _load_one(tmp_path: Path, **overrides: object):
 def test_shipped_manifest_is_valid_and_empty() -> None:
     fetch = _load()
     assert fetch.load_manifest(MANIFEST) == []
+    assert fetch.verify_tree(MANIFEST) == 0
+    fetch.verify_public(REPO / "ui" / "public")
     assert fetch.find_size_violations(REPO / "ui" / "assets") == []
 
 
@@ -156,3 +158,156 @@ def test_precommit_enforces_size_guard(tmp_path: Path) -> None:
     assert run() == 0
     (assets / "big.bin").write_bytes(b"x" * (512 * 1024 + 1))
     assert run() == 1
+
+
+def test_verify_checks_actual_tree_and_hash(tmp_path: Path) -> None:
+    fetch = _load()
+    manifest = _write_manifest(tmp_path, [_entry(path="test.bin", storage="git")])
+    cmd = ["verify", "--manifest", str(manifest)]
+    assert fetch.main(cmd) == 1
+    path = tmp_path / "test.bin"
+    path.write_bytes(PAYLOAD)
+    assert fetch.main(cmd) == 0
+    path.write_bytes(PAYLOAD[::-1])
+    assert fetch.main(cmd) == 1
+    path.write_bytes(PAYLOAD)
+    (tmp_path / "unlisted.hdr").write_bytes(b"tiny")
+    assert fetch.main(cmd) == 1
+
+
+@pytest.mark.parametrize("path", [r"..\evil.bin", "C:/evil.bin", ".", "a//b", "a/./b"])
+def test_portable_paths(tmp_path: Path, path: str) -> None:
+    with pytest.raises(ValueError, match="path"):
+        _load_one(tmp_path, path=path)
+
+
+def test_path_collision(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="path"):
+        _load().load_manifest(
+            _write_manifest(
+                tmp_path, [_entry(), _entry(id="alias", path="GOLFER-GLOVE.glb")]
+            )
+        )
+
+
+def test_manifest_checked_on_every_asset_commit() -> None:
+    config = yaml.safe_load(PRECOMMIT.read_text(encoding="utf-8"))
+    assert any(
+        "fetch.py verify" in hook.get("entry", "")
+        and "--public-root ui/public" in hook.get("entry", "")
+        and hook.get("always_run")
+        and not hook.get("pass_filenames", True)
+        for repo in config["repos"]
+        for hook in repo["hooks"]
+    )
+
+
+def test_public_tree_pins_legacy_and_rejects_new_heavy_files(tmp_path: Path) -> None:
+    fetch = _load()
+    pins = {"a.hdr": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())}
+    with pytest.raises(ValueError, match="missing legacy"):
+        fetch.verify_public(tmp_path, pins)
+    legacy = tmp_path / "a.hdr"
+    legacy.write_bytes(PAYLOAD)
+    fetch.verify_public(tmp_path, pins)
+    legacy.write_bytes(PAYLOAD[::-1])
+    with pytest.raises(ValueError, match="mismatch"):
+        fetch.verify_public(tmp_path, pins)
+    legacy.write_bytes(PAYLOAD)
+    for name, payload in (("b.glb", b"x"), ("big.bin", b"x" * (512 * 1024 + 1))):
+        extra = tmp_path / name
+        extra.write_bytes(payload)
+        with pytest.raises(ValueError, match="unregistered"):
+            fetch.verify_public(tmp_path, pins)
+        extra.unlink()
+
+
+@pytest.mark.parametrize(
+    "bad_pins",
+    [
+        {"a.hdr": (True, hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (float("nan"), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (float("inf"), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (-1, hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (0, hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (str(len(PAYLOAD)), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a.hdr": (len(PAYLOAD), "not-a-digest")},
+        {"a.hdr": (len(PAYLOAD), 123)},
+        {"a.hdr": len(PAYLOAD)},
+        {"../a.hdr": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"/a.hdr": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"a\\b.hdr": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())},
+        {"": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())},
+        {1: (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())},
+        "not-a-dict",
+        None,
+    ],
+)
+def test_public_tree_rejects_invalid_pin_specs(
+    tmp_path: Path, bad_pins: object
+) -> None:
+    fetch = _load()
+    (tmp_path / "a.hdr").write_bytes(PAYLOAD)
+    with pytest.raises(ValueError, match="invalid legacy pin"):
+        fetch.verify_public(tmp_path, bad_pins)  # type: ignore[arg-type]
+
+
+def _symlink(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as exc:  # pragma: no cover - platform without symlinks
+        pytest.skip(f"symlinks unavailable: {exc}")
+
+
+def test_load_manifest_rejects_symlinked_manifest(tmp_path: Path) -> None:
+    link = tmp_path / "linked.json"
+    _symlink(link, _write_manifest(tmp_path, []))
+    with pytest.raises(ValueError, match="symlinked manifest"):
+        _load().load_manifest(link)
+
+
+def test_verify_tree_rejects_symlinked_root(tmp_path: Path) -> None:
+    real, link = tmp_path / "real", tmp_path / "link"
+    real.mkdir()
+    _write_manifest(real, [])
+    _symlink(link, real)
+    with pytest.raises(ValueError, match="symlinked asset directory"):
+        _load().verify_tree(link / "manifest.json")
+
+
+@pytest.mark.parametrize("is_dir", [False, True])
+def test_verify_tree_rejects_symlinked_entry(tmp_path: Path, is_dir: bool) -> None:
+    root, target = tmp_path / "assets", tmp_path / "target"
+    root.mkdir()
+    entries: list[dict[str, object]] = []
+    if is_dir:
+        target.mkdir()
+    else:  # listed with matching bytes: only the symlink guard can reject it
+        target.write_bytes(PAYLOAD)
+        entries = [_entry(path="linked", storage="git")]
+    _symlink(root / "linked", target)
+    with pytest.raises(ValueError, match="symlinked asset"):
+        _load().verify_tree(_write_manifest(root, entries))
+
+
+def test_verify_public_rejects_symlinked_root(tmp_path: Path) -> None:
+    real, link = tmp_path / "real", tmp_path / "link"
+    real.mkdir()
+    _symlink(link, real)
+    with pytest.raises(ValueError, match="symlinked public directory"):
+        _load().verify_public(link, {})
+
+
+@pytest.mark.parametrize("is_dir", [False, True])
+def test_verify_public_rejects_symlinked_entry(tmp_path: Path, is_dir: bool) -> None:
+    root, target = tmp_path / "public", tmp_path / "target"
+    root.mkdir()
+    pins: dict[str, tuple[int, str]] = {}
+    if is_dir:
+        target.mkdir()
+    else:  # pinned with matching bytes: only the symlink guard can reject it
+        target.write_bytes(PAYLOAD)
+        pins = {"linked": (len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())}
+    _symlink(root / "linked", target)
+    with pytest.raises(ValueError, match="symlinked public asset"):
+        _load().verify_public(root, pins)

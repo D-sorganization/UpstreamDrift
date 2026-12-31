@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-@@digest@@'">
+<title>Club rotation</title>
+<style>
+:root {
+  --ink:#152e42; --soft:#506574; --paper:#fff; --mist:#f0f4f5;
+  --rule:#d9e2e5; --head:#006d64; --grip:#a63d14;
+  font:15px/1.45 system-ui,sans-serif; color:var(--ink); background:var(--mist);
+  font-variant-numeric:tabular-nums; accent-color:var(--head);
+}
+* {box-sizing:border-box}
+body {margin:0}
+main {max-width:1120px;margin:auto;padding:clamp(12px,3vw,36px)}
+h1,h2,p,figure {margin:0}
+h1 {font-size:clamp(24px,3.2vw,40px);letter-spacing:-.035em;line-height:1.16;overflow-wrap:anywhere}
+h2 {font-size:17px;letter-spacing:-.02em}
+header,.title,.actions,.legend,.transport {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header {margin-bottom:20px}
+.eyebrow {font-size:12px;font-weight:750;letter-spacing:.14em;color:var(--head);text-transform:uppercase;margin-bottom:5px}
+button,select {color:inherit;border:1px solid #acbec6;background:white;font:inherit;font-weight:600;font-size:14px;border-radius:8px;min-height:44px;min-width:44px;padding:6px 12px;cursor:pointer}
+button:enabled:hover,select:hover {border-color:var(--head);background:#ecfaf6}
+button:disabled {opacity:.56;cursor:default}
+button.primary {background:var(--ink);border-color:var(--ink);color:white}
+button.primary:enabled:hover {background:var(--head)}
+:focus-visible {outline:3px solid #3465c9;outline-offset:3px}
+.panel {background:var(--paper);border:1px solid var(--rule);border-radius:15px;padding:clamp(12px,2vw,24px);min-width:0}
+.sub,footer,figcaption {font-size:13px;color:var(--soft)}
+.workspace {display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,35%);gap:14px;margin-top:14px}
+.legend {justify-content:flex-start;font-size:14px;font-weight:650}
+.head {color:var(--head)}
+.grip {color:var(--grip)}
+.key::before {display:inline-block;content:"";width:23px;border-top:3px solid;vertical-align:middle;margin-right:6px}
+.grip.key::before {border-top-style:dashed}
+.title {margin-bottom:10px}
+.actions {gap:8px}
+label {display:flex;align-items:center;gap:7px;color:var(--soft);font-size:13px}
+#cursor {font-size:17px;font-weight:650;min-height:25px}
+#track {width:100%;min-width:0;margin:0;cursor:pointer;height:44px}
+#chart {display:block;width:100%;height:372px;cursor:crosshair;touch-action:pan-y}
+#vectors {display:block;width:100%;height:185px;margin:9px auto}
+#chart text,#vectors text {font:13px system-ui,sans-serif;fill:var(--soft)}
+#chart .heading {fill:var(--ink);font-weight:700}
+.grid {stroke:#e5ebef;stroke-width:1}
+.zero {stroke:#9baeb9;stroke-width:1}
+.selected {stroke:var(--ink);stroke-width:1.5}
+.pin {stroke:#5a7188;stroke-dasharray:4 4;stroke-width:1.5}
+th,td {padding:8px 1px;text-align:right;border-bottom:1px solid var(--rule)}
+th:first-child {text-align:left}
+table {width:100%;border-collapse:collapse;font-size:14px}
+td {font-weight:680}
+tbody th {font-weight:500}
+#evidence {margin-top:12px;min-height:38px}
+.caption {margin-top:10px}
+#pinned {display:block;margin-top:7px}
+footer {display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px}
+footer strong {display:block;color:var(--ink);margin-bottom:4px}
+@media(max-width:860px) {
+  .workspace {grid-template-columns:minmax(0,1fr)}
+  .detail {display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  #vectors {height:170px}
+}
+@media(max-width:570px) {
+  .detail,footer {display:block}
+  footer p+p {margin-top:12px}
+  #chart {height:390px}
+  #vectors {height:150px}
+  .transport {gap:6px}
+  .actions {justify-content:flex-start}
+  label {flex:1}
+  select {flex:1}
+  #cursor {width:100%;font-size:16px}
+}
+@media print {
+  @page {size:A4 portrait;margin:12mm}
+  :root,body,main {background:white;padding:0}
+  header {margin-bottom:12px}
+  .actions,button,input {display:none!important}
+  .workspace {grid-template-columns:minmax(0,1fr)}
+  .detail {display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .panel {padding:10px;border-radius:0;break-inside:avoid}
+  #chart {height:338px}
+  #vectors {height:146px}
+  footer {display:grid;font-size:12px}
+  .caption {margin-top:4px}
+  #evidence {min-height:0}
+}
+</style>
+</head>
+<body data-trial="@@trial@@">
+<main>
+<header>
+  <div><p class="eyebrow">Optical study · Two marker clusters</p><h1></h1></div>
+  <div class="actions"><button id="export">Export CSV</button><button id="print">Print view</button></div>
+</header>
+<section class="panel" aria-label="Sample controls">
+  <div class="transport">
+    <output id="cursor" for="track"></output>
+    <div class="actions">
+      <button id="previous" aria-label="Previous sample">−1</button>
+      <button id="next" aria-label="Next sample">+1</button>
+      <button id="pin" class="primary">Pin sample</button>
+      <button id="return">Return to pin</button>
+    </div>
+  </div>
+  <input type="range" id="track" aria-label="Sample" min="0" step="1">
+  <div class="transport">
+    <div class="sub" id="pinText"></div>
+    <div class="actions">
+      <label>Window<select id="window"><option value="40">40 ms</option><option value="120" selected>120 ms</option><option value="400">400 ms</option><option value="all">Full trial</option></select></label>
+      <label>Units<select id="units"><option value="rad">rad/s</option><option value="deg">deg/s</option></select></label>
+    </div>
+  </div>
+</section>
+<div class="workspace">
+  <figure class="panel">
+    <div class="title">
+      <h2>Rotation through time</h2>
+      <div class="legend"><span class="head key">Head</span><span class="grip key">Grip</span></div>
+    </div>
+    <svg id="chart" role="img" aria-label="Total, axial and transverse rates for both clusters"></svg>
+    <figcaption id="windowNote"></figcaption>
+  </figure>
+  <aside class="panel detail">
+    <div>
+      <h2>At the cursor</h2>
+      <table aria-label="Rates at cursor">
+        <thead><tr><th scope="col" id="unit"></th><th scope="col" class="head">Head</th><th scope="col" class="grip">Grip</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Total</th><td id="head-total"></td><td id="grip-total"></td></tr>
+          <tr><th scope="row">Around</th><td id="head-axial"></td><td id="grip-axial"></td></tr>
+          <tr><th scope="row">Across</th><td id="head-cross"></td><td id="grip-cross"></td></tr>
+        </tbody>
+      </table>
+      <p class="sub" id="evidence"></p>
+      <p class="sub" id="pinned"></p>
+    </div>
+    <figure>
+      <svg id="vectors" role="img" aria-label="Rate components with signed vertical and unsigned horizontal legs"></svg>
+      <figcaption>Up is positive around the line from grip to head by the right-hand rule. Across is unsigned. Each diagonal gives total speed.</figcaption>
+    </figure>
+  </aside>
+</div>
+<footer>
+  <p><strong>How to read the traces</strong>Both ends use a fixed scale throughout the recording. The grip markers sit on the proximal part of the club. The line joins the two marker centers at each sample. The diagram folds all perpendicular directions together.</p>
+  <p><strong>Measurement limits</strong><span id="method"></span> A gap means insufficient support. These measurements alone cannot identify impact, face closure or shaft torsion.</p>
+</footer>
+</main>
+<script>
+'use strict';
+const trial = JSON.parse(document.body.dataset.trial);
+const rows = trial.rows;
+// Fixed reference across the entire trial. A change at the head must never
+// make a constant grip vector appear to shrink when stepping the cursor.
+const trialPeak = rows.reduce((max, row) => Math.max(max, row[1] ?? 0, row[4] ?? 0), 0);
+const get = id => document.getElementById(id);
+const slider = get('track');
+const colors = ['#a63d14', '#006d64'];
+const ends = ['grip', 'head'];
+const parts = ['total', 'axial', 'cross'];
+const headings = ['Total speed', 'Around the line · signed', 'Across the line'];
+let cursor = trial.sample;
+let pin = cursor;
+let view;
+let printing = false;
+const paired = i => rows[i][1] !== null && rows[i][4] !== null;
+const last = rows.length - 1;
+const stamp = i => rows[i][0];
+const relative = i => (stamp(i) - stamp(pin)) * 1000;
+const unit = () => get('units').value;
+const factor = () => unit() === 'rad' ? 1 : 180 / Math.PI;
+const fixed = n => Math.abs(n) < .005 ? '0.00' : n.toFixed(2).replace('-', '−');
+const number = x => x === null ? '—' : fixed(x * factor());
+const delta = x => (x >= .005 ? '+' : '') + fixed(x);
+
+function bounds() {
+  const selected = get('window').value;
+  const duration = stamp(last) - stamp(0);
+  const span = selected === 'all' ? duration : Math.min(Number(selected)/1000, duration);
+  const low = Math.max(stamp(0), Math.min(stamp(cursor) - span/2, stamp(last) - span));
+  const high = low + span;
+  let first = cursor, end = cursor;
+  while (first > 0 && stamp(first - 1) >= low - 1e-10) first--;
+  while (end < last && stamp(end + 1) <= high + 1e-10) end++;
+  return {low, high, first, end, span};
+}
+
+function svg(parent, tag, attrs, label) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  if (label !== undefined) node.textContent = label;
+  parent.append(node);
+  return node;
+}
+
+function line(plot, x1, y1, x2, y2, attrs) {
+  svg(plot, 'line', {x1, y1, x2, y2, ...attrs});
+}
+
+function text(plot, x, y, label, align='start', style='') {
+  svg(plot, 'text', {x, y, 'text-anchor':align, class:style}, label);
+}
+
+function trace(plot, column, series, x, y) {
+  const stroke = colors[series];
+  let points = [];
+  const flush = () => {
+    if (points.length > 1) svg(plot, 'polyline', {
+      points:points.join(' '), fill:'none', stroke, 'stroke-width':2.3,
+      'stroke-linejoin':'round', 'stroke-dasharray':series ? 'none' : '6 4',
+    });
+    else if (points.length === 1) {
+      const [cx,cy] = points[0].split(',');
+      svg(plot, 'circle', {cx,cy,r:2.5,fill:stroke});
+    }
+    points = [];
+  };
+  for (let i=view.first; i<=view.end; i++) {
+    const rate = rows[i][column];
+    if (rate === null || (i>view.first && stamp(i) - stamp(i-1) > trial.stepLimit)) flush();
+    if (rate !== null) points.push(x(stamp(i))+','+y(rate));
+  }
+  flush();
+  const value = rows[cursor][column];
+  if (value !== null) svg(plot, 'circle', {
+    cx:x(stamp(cursor)), cy:y(value), r:4, fill:stroke, stroke:'white','stroke-width':1.4,
+  });
+}
+
+function drawChart() {
+  const chart = get('chart');
+  chart.replaceChildren();
+  // Chromium dispatches beforeprint before applying the final page width.
+  const width = printing ? 674 : chart.clientWidth;
+  const height = printing ? 338 : chart.clientHeight;
+  chart.setAttribute('viewBox', '0 0 '+width+' '+height);
+  const start = 49, right = width - 10;
+  const x = t => start + (t - view.low) * (right - start) / view.span;
+  const strip = (height - 28) / 3;
+  let supported = 0;
+  for (let i=view.first; i<=view.end; i++) {
+    supported += Number(paired(i));
+  }
+  const step = 10 ** Math.floor(Math.log10(trialPeak * factor() || 1));
+  const ceiling = Math.max(step, Math.ceil(trialPeak * factor() / step) * step);
+  const topLabel = ceiling < .1 ? ceiling.toExponential(0) : String(Number(ceiling.toPrecision(3)));
+  for (let j=0; j<3; j++) {
+    const top = j * strip + 27, bottom = (j+1) * strip - 10;
+    const zero = j===1 ? (top + bottom)/2 : bottom;
+    const y = v => zero - v * factor() * (zero - top) / ceiling;
+    text(chart,0,top-11,headings[j],'start','heading');
+    text(chart,right,top-11,unit()+'/s','end');
+    for (const [at, label] of [[top,topLabel], [zero,'0'], ...(j===1?[[bottom,'−'+topLabel]]:[])]) {
+      line(chart,start,at,right,at,{class:at===zero?'zero':'grid'});
+      text(chart,start-6,at+4,label,'end');
+    }
+    if (pin >= view.first && pin <= view.end && cursor !== pin) {
+      line(chart,x(stamp(pin)),top,x(stamp(pin)),bottom,{class:'pin'});
+    }
+    line(chart,x(stamp(cursor)),top,x(stamp(cursor)),bottom,{class:'selected'});
+    trace(chart,4+j,1,x,y);
+    trace(chart,1+j,0,x,y);
+  }
+  const ticks = width > 500 ? 4 : 2;
+  for (let j=0; j<=ticks; j++) {
+    const t = view.low + j * view.span / ticks;
+    text(chart,x(t),height-9,delta((t-stamp(pin))*1000),j===0?'start':j===ticks?'end':'middle');
+  }
+  get('windowNote').textContent = 'Milliseconds from pin · '+supported+' of '+
+    (view.end-view.first+1)+' paired samples · '+(pin<view.first||pin>view.end?
+      'Pin outside window':pin===cursor?'Cursor at pin':'Solid cursor, dashed pin');
+}
+
+function drawDiagram() {
+  const plot=get('vectors');
+  plot.replaceChildren();
+  const w=printing?310:plot.clientWidth;
+  const h=printing?146:plot.clientHeight;
+  const mid=h/2;
+  plot.setAttribute('viewBox','0 0 '+w+' '+h);
+  const row=rows[cursor];
+  const scale=(Math.min(h/2-24,w/2-28))/(trialPeak||1);
+  // Separate diagrams avoid implying that transverse directions are aligned.
+  for (const k of [1,0]) {
+    const origin=(1-k)*w/2+16;
+    const col=1+3*k;
+    const shade=colors[k];
+    text(plot,origin,14,k===1?'Head':'Grip');
+    line(plot,origin,23,origin,h-9,{class:'zero'});
+    line(plot,origin-4,mid,origin+w/2-26,mid,{class:'zero'});
+    if (row[col]===null) {
+      text(plot,origin+10,mid-6,'Gap');
+      continue;
+    }
+    const x=origin+scale*row[col+2], y=mid-scale*row[col+1];
+    const leg={stroke:shade,'stroke-width':1.7,'stroke-dasharray':'4 3'};
+    line(plot,origin,mid,x,mid,leg);
+    line(plot,x,mid,x,y,leg);
+    line(plot,origin,mid,x,y,{stroke:shade,'stroke-width':3});
+    svg(plot,'circle',{cx:x,cy:y,r:4,fill:shade});
+  }
+}
+
+function update() {
+  view=bounds();
+  slider.value=cursor;
+  get('previous').disabled=cursor===0;
+  get('next').disabled=cursor===last;
+  get('pin').disabled=!paired(cursor);
+  get('return').disabled=cursor===pin;
+  get('cursor').textContent='Sample '+cursor+' · '+delta(relative(cursor))+' ms';
+  slider.setAttribute('aria-valuetext',get('cursor').textContent);
+  get('pinText').textContent='Pin '+pin+' · '+fixed(stamp(pin)*1000)+' ms on source clock';
+  get('unit').textContent=unit()+'/s';
+  ends.forEach((side,k)=>parts.forEach((part,j)=>{
+    get(side+'-'+part).textContent=number(rows[cursor][1+3*k+j]);
+  }));
+  const both=paired(cursor);
+  get('evidence').textContent=both ?
+    'Head minus grip around the line  '+delta((rows[cursor][5]-rows[cursor][2])*factor())+' '+unit()+'/s' :
+    'No paired estimate here. Use the next or previous sample to inspect the gap.';
+  get('pinned').textContent='At pin · Head '+number(rows[pin][4])+' · Grip '+number(rows[pin][1])+' '+unit()+'/s total';
+  drawChart();
+  drawDiagram();
+}
+
+function choose(i) {
+  cursor=Math.min(last,Math.max(0,i));
+  update();
+}
+
+get('chart').addEventListener('click',e=>{
+  const rect=e.currentTarget.getBoundingClientRect();
+  const progress=Math.max(0,Math.min(1,(e.clientX-rect.left-49)/(rect.width-59)));
+  const at=view.low+progress*view.span;
+  let nearest=view.first;
+  for(let i=view.first+1;i<=view.end;i++) {
+    if(Math.abs(stamp(i)-at)<Math.abs(stamp(nearest)-at)) nearest=i;
+  }
+  choose(nearest);
+});
+
+get('export').onclick=()=>{
+  const columns=['sample','source_s','pin_sample','from_pin_ms'];
+  for (const end of ends) for (const name of ['total','around','across']) {
+    columns.push(end+'_'+name+'_'+unit()+'_s');
+  }
+  const lines=[columns.join(',')];
+  for (let i=view.first;i<=view.end;i++){
+    const values=rows[i].slice(1).map(v=>v===null?'':v*factor());
+    lines.push([i,stamp(i),pin,relative(i),...values].join(','));
+  }
+  const url=URL.createObjectURL(new Blob([lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='club-rotation-'+view.first+'-'+view.end+'.csv';
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+document.title=document.querySelector('h1').textContent=trial.title;
+get('method').textContent='Zero-based samples. Triangle fit reference '+trial.reference+
+  '. Centered estimates require adjacent observations within '+fixed(trial.stepLimit*1000)+' ms on each side.';
+slider.max=last;
+slider.oninput=()=>choose(Number(slider.value));
+get('previous').onclick=()=>choose(cursor-1);
+get('next').onclick=()=>choose(cursor+1);
+get('pin').onclick=()=>{if(paired(cursor)){pin=cursor;update()}};
+get('return').onclick=()=>choose(pin);
+get('units').onchange=get('window').onchange=update;
+get('print').onclick=()=>window.print();
+window.addEventListener('beforeprint',()=>{printing=true;update()});
+window.addEventListener('afterprint',()=>{printing=false;update()});
+new ResizeObserver(()=>{drawChart();drawDiagram()}).observe(document.querySelector('.workspace'));
+update();
+</script>
+</body>
+</html>

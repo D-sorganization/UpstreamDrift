@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from shared.python.shadow_tracker.contracts import FrameObservation
-from shared.python.shadow_tracker.footage_workflows import (
+from src.shared.python.shadow_tracker.contracts import FrameObservation
+from src.shared.python.shadow_tracker.footage_workflows import (
     DegradationConfig,
     DegradationHarness,
     DeduplicationSplitter,
@@ -20,7 +20,7 @@ from shared.python.shadow_tracker.footage_workflows import (
     validate_multiview_synchronization,
     validate_split_isolation,
 )
-from shared.python.shadow_tracker.source_records import RightsStatus, SourceAsset
+from src.shared.python.shadow_tracker.source_records import RightsStatus, SourceAsset
 
 pytestmark = pytest.mark.unit
 

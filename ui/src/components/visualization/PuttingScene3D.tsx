@@ -1,5 +1,6 @@
 /** R3F putting scene backed exclusively by the canonical Python trajectory. */
-import { useEffect, useMemo } from "react";
+import { Surface } from "@/avatar/Surface";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Line, OrbitControls } from "@react-three/drei";
 import { Canvas, useThree } from "@react-three/fiber";
 
@@ -14,6 +15,8 @@ import {
   sampleAtPlaybackTime,
 } from "@/pages/puttingPlayback";
 import { scenePose, type CameraPreset } from "@/utils/cameraPresets";
+
+const BladePutter = lazy(() => import("@/avatar/BladePutter").then(m => ({ default: m.BladePutter })));
 
 // Deliberately enlarged from the physical 21.35 mm radius so the spin marker
 // remains legible at a whole-putt camera scale. Physics positions remain SI.
@@ -117,6 +120,7 @@ function SurfaceMesh({
     ];
     return {
       positions,
+      uv: new Float32Array([0, 0, widthM, 0, widthM, heightM, 0, heightM]),
       normals: new Float32Array(Array.from({ length: 4 }, () => normal).flat()),
       indices: new Uint16Array([0, 2, 1, 0, 3, 2]),
     };
@@ -133,9 +137,10 @@ function SurfaceMesh({
           attach="attributes-normal"
           args={[geometry.normals, 3]}
         />
+        <bufferAttribute attach="attributes-uv" args={[geometry.uv, 2]} />
         <bufferAttribute attach="index" args={[geometry.indices, 1]} />
       </bufferGeometry>
-      <meshStandardMaterial color={color} roughness={0.92} />
+      <Surface kind="green" color={color} />
     </mesh>
   );
 }
@@ -147,6 +152,8 @@ export function PuttingScene3D({
   hoselForwardM,
   view = "orbit",
 }: Props) {
+  const [blade, setBlade] = useState(false);
+  const [bladeFailed, setBladeFailed] = useState(false);
   const sample = sampleAtPlaybackTime(result.samples, playbackTimeS);
   const physicsTimeS = Math.max(0, playbackTimeS - IMPACT_LEAD_IN_S);
   const rotation = ballRotationRad(sample, physicsTimeS);
@@ -181,12 +188,35 @@ export function PuttingScene3D({
     [result.samples],
   );
 
-  return (
+  const proxy = (
+    <group position={[0, 0.045, 0]}>
+      <mesh position={[0, 0, 0]}>
+        <boxGeometry args={[0.08, 0.065, 0.22]} />
+        <meshStandardMaterial
+          color={colors.putter}
+          metalness={0.6}
+          roughness={0.3}
+        />
+      </mesh>
+      <mesh
+        position={[hoselForwardM, 0.34, hoselToeM]}
+        rotation={[0, 0, -0.16]}
+      >
+        <cylinderGeometry args={[0.007, 0.007, 0.68, 12]} />
+        <meshStandardMaterial color={colors.shaft} metalness={0.7} />
+      </mesh>
+      <mesh position={[hoselForwardM, 0.075, hoselToeM]}>
+        <sphereGeometry args={[0.014, 16, 12]} />
+        <meshStandardMaterial color={colors.marker} />
+      </mesh>
+    </group>
+  );
+  const scene = (
     <div
       role="img"
       aria-label="3D putting simulation. Drag to orbit and scroll to zoom."
       tabIndex={0}
-      className="h-full w-full focus:outline focus:outline-2 focus:outline-offset-2"
+      className="relative h-full w-full focus:outline focus:outline-2 focus:outline-offset-2"
       data-testid="putting-scene-3d"
       style={{
         backgroundColor: "var(--sidekick-color-canvas)",
@@ -276,29 +306,31 @@ export function PuttingScene3D({
         </group>
 
         {playbackTimeS <= IMPACT_LEAD_IN_S + 0.45 && (
-          <group position={[putterX, 0.045, 0]}>
-            <mesh position={[0, 0, 0]}>
-              <boxGeometry args={[0.08, 0.065, 0.22]} />
-              <meshStandardMaterial
-                color={colors.putter}
-                metalness={0.6}
-                roughness={0.3}
-              />
-            </mesh>
-            <mesh
-              position={[hoselForwardM, 0.34, hoselToeM]}
-              rotation={[0, 0, -0.16]}
-            >
-              <cylinderGeometry args={[0.007, 0.007, 0.68, 12]} />
-              <meshStandardMaterial color={colors.shaft} metalness={0.7} />
-            </mesh>
-            <mesh position={[hoselForwardM, 0.075, hoselToeM]}>
-              <sphereGeometry args={[0.014, 16, 12]} />
-              <meshStandardMaterial color={colors.marker} />
-            </mesh>
+          <group position={[putterX, 0, 0]}>
+            {blade ? (
+              <Suspense fallback={proxy}>
+                <BladePutter onSettled={setBladeFailed}>{proxy}</BladePutter>
+              </Suspense>
+            ) : proxy}
           </group>
         )}
       </Canvas>
+    </div>
+  );
+  // Controls sit beside the role="img" element, whose children are presentational.
+  return (
+    <div className="relative h-full w-full">
+      {scene}
+      <button type="button" aria-pressed={blade} onClick={() => { setBladeFailed(false); setBlade(!blade); }}
+        className="absolute right-3 top-3 rounded-lg bg-gray-900/90 px-3 py-2 text-xs text-white">
+        Blade preview
+      </button>
+      {bladeFailed && (
+        <p role="status" className="absolute right-3 top-14 rounded-lg px-3 py-2 text-xs"
+          style={{ backgroundColor: "var(--sidekick-color-canvas)", color: "var(--sidekick-color-text)" }}>
+          Blade preview unavailable, showing proxy
+        </p>
+      )}
     </div>
   );
 }

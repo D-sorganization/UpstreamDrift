@@ -29,6 +29,8 @@ This directory contains utility and maintenance scripts for the UpstreamDrift pr
 
   - `run_wsl.sh` — Run tests in WSL environment (Windows)
 
+- **`kinetics_showcase/`** — Kinetics chart videos with closure checks (`python3 -m scripts.kinetics_showcase --list`)
+
 - **`analysis/`** — Data analysis and reporting (reserved for future use)
 
 ## Root-level Entry Points

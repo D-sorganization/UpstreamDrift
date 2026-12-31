@@ -57,7 +57,7 @@ from PyQt6.QtWidgets import (
 
 from . import chat_dock_widget as _connection_contract
 from ._qt import ai_dropdowns as _ai
-from ._qt.bubbles import ChatMessageBubble
+from ._qt.bubbles import ChatMessageBubble, render_tool_frame
 from ._qt.history_sidebar import HistorySidebar
 
 # Backwards-compatible re-exports: existing tests and downstream code may
@@ -272,6 +272,9 @@ class ChatDockWidget(StreamingMixin, TerminalModeMixin, MessagingMixin, QDockWid
         self._stop_state_timer.setInterval(10_000)  # 10 s without a chunk
         self._stop_state_timer.timeout.connect(self._on_stop_state_timeout)
         self._current_bubble: ChatMessageBubble | None = None
+        self._wire_session = self._wire_turn = ""
+        self._answered: set[str] = set()
+        self._approval_buttons: dict[str, tuple[Any, ...]] = {}
         self._terminal_session_id: str | None = None
         # Tools issue #2871: mid-thread provider/model/thinking state.
         self._message_history: list[dict[str, Any]] = []
@@ -393,6 +396,7 @@ class ChatDockWidget(StreamingMixin, TerminalModeMixin, MessagingMixin, QDockWid
 
     def _connect(self) -> None:
         """Establish WebSocket connection to the chat server."""
+        self._expire_approval()
         self._intentional_disconnect = False
         self._is_closing = False
         if self._socket is not None:
@@ -483,6 +487,9 @@ class ChatDockWidget(StreamingMixin, TerminalModeMixin, MessagingMixin, QDockWid
         self._memory_panel_window = panel
 
     def _on_disconnected(self) -> None:
+        if getattr(self, "_wire_session", ""):
+            self._expire_approval()
+            self._wire_session = ""
         if bool(getattr(self, "_intentional_disconnect", False)) or bool(
             getattr(self, "_is_closing", False)
         ):
@@ -514,7 +521,21 @@ class ChatDockWidget(StreamingMixin, TerminalModeMixin, MessagingMixin, QDockWid
         except (json.JSONDecodeError, TypeError):
             return
 
+        if not isinstance(data, dict):
+            return
         msg_type = data.get("type")
+        reset = msg_type in ("complete", "session_info", "session_created", "history")
+        if getattr(self, "_wire_session", "") and (
+            reset or (msg_type == "error" and not self._approval_buttons)
+        ):
+            self._expire_approval()
+            self._answered.clear()
+            self._wire_turn = ""
+        if msg_type in ("session_info", "session_created"):
+            self._wire_session = data.get("session_id", "")
+        if msg_type in ("tool_call", "tool_result", "approval"):
+            render_tool_frame(self, data)
+            return
 
         if msg_type == "session_info":
             sid = data.get("session_id", "")
@@ -531,6 +552,8 @@ class ChatDockWidget(StreamingMixin, TerminalModeMixin, MessagingMixin, QDockWid
 
         elif msg_type == "chunk":
             content = data.get("content", "")
+            if self._current_bubble is None and self._is_streaming and content:
+                self._current_bubble = self._add_bubble("assistant", "")
             if self._current_bubble and content:
                 # Buffer rather than render synchronously. The flush timer
                 # coalesces multiple bytes-per-frame chunks into a single
@@ -577,6 +600,12 @@ class ChatDockWidget(StreamingMixin, TerminalModeMixin, MessagingMixin, QDockWid
 
         elif msg_type == "history":
             self._populate_history(data.get("messages", []))
+            pending = data.get("pending_calls")
+            if isinstance(pending, list):
+                self._wire_turn = data.get("turn_id", "")
+                for frame in pending:
+                    if isinstance(frame, dict):
+                        render_tool_frame(self, frame)
 
         elif msg_type == "model_list":
             models = data.get("models", [])
@@ -799,6 +828,7 @@ class ChatDockWidget(StreamingMixin, TerminalModeMixin, MessagingMixin, QDockWid
             self._connect()
 
     def closeEvent(self, event: Any) -> None:
+        self._expire_approval()
         self._intentional_disconnect = True
         self._is_closing = True
         self._reconnect_timer.stop()

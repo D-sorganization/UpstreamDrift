@@ -21,6 +21,7 @@ from src.shared.python.motion_datasets.canonical import (
     LengthUnit,
     NativeFrameId,
     SwingEventsV1,
+    has_bool_or_string_element,
 )
 
 GOLFPOSE_SCHEMA_VERSION: Final = "golfpose_v1"
@@ -89,18 +90,10 @@ class GolfPoseFrameError(GolfPoseContractError):
 def _float_array(name: str, values: Any) -> np.ndarray:
     if isinstance(values, (bool, str, bytes)):
         raise GolfPoseFrameError(f"{name}: expected a numeric array, got {values!r}")
-    if isinstance(values, (list, tuple)):
-        try:
-            object_array = np.asarray(values, dtype=object)
-        except (TypeError, ValueError) as exc:
-            raise GolfPoseFrameError(f"{name}: not a numeric array: {exc}") from exc
-        if any(
-            isinstance(item, (bool, str, bytes))
-            for item in object_array.ravel().tolist()
-        ):
-            raise GolfPoseFrameError(
-                f"{name}: expected a numeric array, got bool/string element"
-            )
+    if has_bool_or_string_element(values):
+        raise GolfPoseFrameError(
+            f"{name}: expected a numeric array, got bool/string element"
+        )
     try:
         raw = np.asarray(values)
     except (TypeError, ValueError) as exc:

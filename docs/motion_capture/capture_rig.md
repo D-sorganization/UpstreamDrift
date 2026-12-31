@@ -364,6 +364,10 @@ startup the CLI deletes a stale stop file; the GUI deletes it itself before
 launching and passes `--keep-stop-file`, so a Stop pressed while the recorder
 is still loading is honoured.
 
+The Settings pane's forms put each label above its field, so they fit the pane at
+its starting width without scrolling sideways (#16848). Detector options read as
+words there; hover one for the name the command line uses.
+
 ### Hover Help
 
 Every control in both modes explains itself on hover (#16848): what it
