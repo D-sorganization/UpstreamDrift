@@ -263,7 +263,7 @@ def hand_load_ambiguity(
                 cost, A_eq=grasp, b_eq=wrench, bounds=[(-c, c) for c in caps]
             )
             require(solved.success, "wrench exceeds the assumed hand capacity")
-            ends.append(sign * solved.fun)
+            ends.append(float(solved.x[i]))  # equals sign * solved.fun
         half[name] = float((ends[1] - ends[0]) / 2.0)
     return LoadAmbiguity(12 - int(np.linalg.matrix_rank(grasp)), half)
 
@@ -285,7 +285,8 @@ class Report:
             f"{c.posterior_std_deg:.1f} | {c.rmse_deg:.1f} |"
             for c in self.channels
         ]
-        load = ", ".join(f"{k} {v:.0f}" for k, v in self.load.half_range.items())
+        half = self.load.half_range
+        load = ", ".join(f"{k} {v:.0f}" for k, v in half.items())
         head = (
             f"# Synthetic, {self.frames} frames, styloids: {self.styloids}\n"
             "Frames: forearm +Y proximal, intrinsic YZX, lead = left.\n"

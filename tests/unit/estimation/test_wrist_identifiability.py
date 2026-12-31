@@ -7,6 +7,8 @@ import pytest
 
 from src.shared.python.estimation import wrist_identifiability as wi
 
+pytestmark = pytest.mark.unit
+
 
 @pytest.fixture(scope="module")
 def markerless() -> wi.Report:
