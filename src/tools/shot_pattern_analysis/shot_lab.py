@@ -1,0 +1,140 @@
+"""Embeddable, headless Shot Lab distribution comparison."""
+
+from matplotlib.figure import Figure
+
+from src.shared.python.physics.shot_lab import Flight, Scenario, deliver, simulate
+from src.shared.python.physics.shot_presets import preset, retention
+from src.shared.python.physics.shot_sampling import Spreads, sample
+
+from .figure_style import PUBLICATION_PATTERN_COLORS
+
+_STAMP = "Simulated · distance unvalidated (#15443)"
+
+
+def _readout(label: str, s: Scenario, flight: Flight) -> str:
+    d = deliver(s)
+    return (
+        f"{label}    Face-to-Path {d.face_to_path_deg:+.1f}°    "
+        f"Start {flight.start_deg:+.1f}°    Strike (toe, high) {d.toe_mm:+.1f}, {d.high_mm:+.1f} mm    "
+        f"Launch {flight.launch_deg:.1f}°    Spin {flight.spin_rpm:.0f} rpm    "
+        f"Transfer fraction (assumed) alignment {s.alignment_gain:g}, grip {s.grip_gain:g}"
+    )
+
+
+def compare(
+    name: str,
+    *,
+    seed: int,
+    count: int,
+    spreads: Spreads = Spreads(),
+    left: bool = False,
+    setup: bool = True,
+    residual: bool = True,
+) -> Figure:
+    """Pair a shape with neutral using identical draws. Return an unsaved figure."""
+    if name not in ("fade", "draw", "low", "high"):
+        raise ValueError("choose a shape to compare with neutral")
+    fig = Figure(figsize=(15, 10), facecolor="white")
+    axes = fig.subplots(2, 2).ravel()
+    fig.subplots_adjust(
+        left=0.08, right=0.975, bottom=0.24, top=0.86, hspace=0.52, wspace=0.23
+    )
+    neutral = preset("neutral", left=left)
+    reference = simulate(neutral)
+    if reference is None:
+        raise ValueError("neutral requires contact")
+    fig.suptitle(
+        f"Shot Lab    /    Neutral vs {name.title()}",
+        x=0.055,
+        ha="left",
+        fontsize=21,
+        weight="bold",
+    )
+    fig.text(
+        0.055,
+        0.918,
+        f"Golfer does not adapt   ·   Assumed variability   ·   Seed {seed}   ·   {count} attempts per group   ·   Setup {'on' if setup else 'off'}   ·   Residual {'on' if residual else 'off'}",
+    )
+    for index, key in enumerate(("neutral", name)):
+        s = preset(key, left=left)
+        nominal = simulate(s)
+        if nominal is None:
+            raise ValueError("preset requires contact")
+        group = sample(
+            s, spreads, seed=seed, count=count, setup=setup, residual=residual
+        )
+        flights = [simulate(row) for row in group]
+        valid = [f for f in flights if f is not None]
+        color = PUBLICATION_PATTERN_COLORS.get(
+            key.title(), "#087964" if index else PUBLICATION_PATTERN_COLORS["Straight"]
+        )
+        label = key.title()
+        axes[0].scatter(
+            [f.right_m for f in valid],
+            [f.forward_m for f in valid],
+            label=label,
+            color=color,
+            alpha=0.55,
+        )
+        axes[1].plot(
+            sorted(f.apex_m for f in valid),
+            label=label,
+            color=color,
+            linewidth=2,
+            marker=".",
+        )
+        axes[2].scatter(
+            [f.launch_deg for f in valid],
+            [f.spin_rpm for f in valid],
+            label=label,
+            color=color,
+            alpha=0.55,
+        )
+        d = deliver(s)
+        axes[3].plot(
+            [d.path_deg, d.face_deg],
+            [d.attack_deg, s.loft_deg],
+            marker="o",
+            label=label,
+            color=color,
+            linewidth=2,
+        )
+        axes[3].scatter(
+            [nominal.start_deg], [nominal.launch_deg], marker="x", color=color, s=65
+        )
+        fig.text(
+            0.055,
+            0.159 - index * 0.029,
+            _readout(label, s, nominal),
+            fontsize=10,
+            color=color,
+        )
+        statuses = [deliver(row).status for row in group]
+        summary = f"{label}   Ground {statuses.count('ground')}   Miss {statuses.count('miss')}"
+        if index:
+            share = retention(name, flights, neutral=reference, left=left)
+            summary += f"   Retention {share:.1%}"
+        fig.text(0.055 + index * 0.4, 0.096, summary, weight="bold")
+    for ax, (title, x, y) in zip(
+        axes,
+        (
+            ("Landing", "Right (m)", "Forward (m)"),
+            ("Apex Profile", "Rank Among Flights (Ascending)", "Apex (m)"),
+            ("Launch and Spin", "Launch (°)", "Spin (rpm)"),
+            ("Nominal D-Plane · Path to Face · × Launch", "Right (°)", "Elevation (°)"),
+        ),
+        strict=True,
+    ):
+        ax.set_title(f"{title}\n{_STAMP}", fontsize=11)
+        ax.set(xlabel=x, ylabel=y)
+        ax.grid(alpha=0.18)
+        ax.legend(frameon=False)
+    labels = [f"{key} {value:g}" for key, value in spreads.labels().items()]
+    for i in range(2):
+        fig.text(
+            0.055,
+            0.058 - 0.025 * i,
+            "    ·    ".join(labels[i * 4 : i * 4 + 4]),
+            fontsize=10,
+        )
+    return fig
