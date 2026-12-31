@@ -113,7 +113,7 @@ def _labelled(data: PlotData, name: str, title: str, units: str) -> tuple[Panel,
     values = data.columns(name)[..., 0]
     labels = data.labels.get(name, (title,))
     peaks = np.nan_to_num(np.abs(values)).max(axis=0)
-    kept = sorted(np.argsort(-peaks, kind="stable")[: len(COLOURS)])
+    kept = sorted(np.argsort(-peaks, kind="stable")[: len(COLOURS)].tolist())
     x = data.from_impact()
     lines = [Line(labels[k], x, values[:, k], i) for i, k in enumerate(kept)]
     rest = [label for k, label in enumerate(labels) if k not in kept]
