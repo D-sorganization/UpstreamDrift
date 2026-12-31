@@ -42,12 +42,11 @@ class _Tempo(NamedTuple):
     """Stroke durations (s) and impact deceleration rates (1/s) of one swing.
 
     A higher rate peaks earlier. The values give a clear pelvis, thorax, lead
-    arm, club order that survives a 12 % arc change.
+    arm, club order that survives a 12 % arc change. No capture was used.
     """
 
     downswing_s: float
-    wrist_s: float
-    forearm_s: float
+    strokes_s: dict[str, float]
     deceleration: dict[str, float]
 
     @property
@@ -58,25 +57,25 @@ class _Tempo(NamedTuple):
     def end_s(self) -> float:
         return self.impact_s + 0.08
 
-    def stroke_s(self, name: str) -> float:
-        if name in ("LWInputX", "LWInputY"):
-            return self.wrist_s
-        return self.forearm_s if name == "LFInput" else self.downswing_s
-
 
 TEMPO: dict[Club, _Tempo] = {
-    "driver": _Tempo(0.25, 0.13, 0.14, {"HipInputZ": 40.0, "TorsoInput": 5.0}),
+    "driver": _Tempo(
+        0.25,
+        {"LWInputX": 0.13, "LWInputY": 0.13, "LFInput": 0.14},
+        {"HipInputZ": 40.0},
+    ),
     "7iron": _Tempo(
-        0.27,
-        0.10,
-        0.11,
+        0.26,
         {
-            "HipInputZ": 60.0,
-            "TorsoInput": 20.0,
-            "LWInputX": 6.0,
-            "LWInputY": 6.0,
-            "LFInput": 6.0,
+            "TorsoInput": 0.23,
+            "LSInputX": 0.21,
+            "LSInputY": 0.21,
+            "LSInputZ": 0.21,
+            "LWInputX": 0.09,
+            "LWInputY": 0.09,
+            "LFInput": 0.10,
         },
+        {"HipInputZ": 80.0, "TorsoInput": 2.0},
     ),
 }
 PEAK_RATE = 1.9  # peak over mean speed of a smooth quintic stroke
@@ -98,7 +97,7 @@ def _interpolate(
     address, top, follow = poses
     q = np.empty((times.size, len(names)))
     for k, name in enumerate(names):
-        stroke = tempo.stroke_s(name)
+        stroke = tempo.strokes_s.get(name, tempo.downswing_s)
         rate = PEAK_RATE * (address[k] - top[k]) / stroke
         hold = max(tempo.impact_s - stroke, TOP_S)
         curve = BPoly.from_derivatives(

@@ -148,6 +148,16 @@ def test_arc_is_calibrated_on_the_model(
     np.testing.assert_array_equal(path[:, rest], baseline.body_q[:, rest])
 
 
+def test_trail_arm_follows_a_large_trim_without_changing_branch(
+    solver: flexible_solver.FlexibleSwingSolver, baseline: FlexibleBaseline
+) -> None:
+    """Closing each sample alone jumped 4 deg in 1 ms and needed 27 kN of support."""
+    path, _ = solver.body_path(SwingFamilySpec(club="driver", arc_length_scale=1.12))
+    moved = solver.trimmed(path, ImpactTrim(x_mm=-34.0, y_mm=-29.0, face_deg=-2.6))
+    change = np.diff(moved - path, axis=0)
+    assert np.degrees(np.abs(change).max()) < 1.5
+
+
 def test_unconnected_operators_fail_instead_of_being_ignored(
     solver: flexible_solver.FlexibleSwingSolver, baseline: FlexibleBaseline
 ) -> None:

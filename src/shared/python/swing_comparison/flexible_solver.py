@@ -91,11 +91,26 @@ MAX_OFFSET_MM = 80.0
 MAX_ANGLE_DEG = 15.0
 TRIM_DAMPING = 0.9
 CONTACT_GAP_M = 1e-3
+MAX_CORRECTION_STEP_RAD = math.radians(1.5)
 SEQUENCE_FRAMES = ("Hip", "Spine", "LS", "Grip")
 #: Trunk turn above the pelvis scales the hand arc without moving the feet or
 #: opening the grip. Arm elevation would need its own closed-chain projection.
 ARC_COORDINATE = "TorsoInput"
-LEAD_ARM = ("LSInputX", "LSInputY", "LSInputZ", "LFInput", "LWInputX", "LWInputY")
+#: Joints that share an impact trim, all above the planted legs.
+TRIM_JOINTS = (
+    "SpineInputX",
+    "SpineInputY",
+    "TorsoInput",
+    "LScapInputX",
+    "LScapInputY",
+    "LSInputX",
+    "LSInputY",
+    "LSInputZ",
+    "LEInput",
+    "LFInput",
+    "LWInputX",
+    "LWInputY",
+)
 
 
 class UnsupportedRequest(ValueError):
@@ -298,7 +313,7 @@ class FlexibleSwingSolver:
         return path, result
 
     def trimmed(self, body_q: Array, trim: ImpactTrim) -> Array:
-        """Move the impact face by a lead-arm correction that grows from the top."""
+        """Move the impact face by a trunk and lead-arm correction that grows from the top."""
         if trim == ImpactTrim():
             return body_q
         kin, spec = self.chain.kinematics, self.chain.spec
@@ -309,7 +324,7 @@ class FlexibleSwingSolver:
 
         local = face_centre_in_frame(spec)
         side, up = self.reference.axes
-        columns = [self._column(name) for name in LEAD_ARM]
+        columns = [self._column(name) for name in TRIM_JOINTS]
         pose = body_q[self.baseline.impact].copy()
 
         def placed(row: Array) -> tuple[Rotation, Array]:
@@ -321,14 +336,16 @@ class FlexibleSwingSolver:
         turned = Rotation.from_rotvec([0, 0, math.radians(trim.face_deg)]) * start
 
         def error(row: Array) -> Array:
+            # Loft and lie may follow. Holding them too costs large joint changes.
             rotation, point = placed(row)
-            return np.concatenate((point - goal, (rotation * turned.inv()).as_rotvec()))
+            turn = (rotation * turned.inv()).as_rotvec()[2:]
+            return np.concatenate((point - goal, turn))
 
         for _ in range(20):
             residual = error(pose)
             if np.linalg.norm(residual) < 1e-9:
                 break
-            jac = np.empty((6, len(columns)))
+            jac = np.empty((4, len(columns)))
             for k, column in enumerate(columns):
                 probe = pose.copy()
                 probe[column] += 1e-6
@@ -339,7 +356,25 @@ class FlexibleSwingSolver:
         phase, top, hit = self.grid.phase, self.grid.top, self.grid.impact
         window = ramp(phase, phase[top], phase[hit])
         moved = body_q + np.outer(window, pose - body_q[hit])
-        return self.project(moved)
+        return self._follow(moved)
+
+    def _follow(self, body_q: Array) -> Array:
+        """Close the grip along the swing, seeding each sample from the last.
+
+        The trail arm has more joints than the weld constrains. Closing each
+        sample alone can pick another arm posture and jump between samples.
+        """
+        columns = [self._column(name) for name in TRAIL_ARM_WELD_COORDINATES]
+        closed = body_q.copy()
+        carried: Array = np.zeros(len(columns))
+        for k in range(self.baseline.top + 1, len(closed)):
+            closed[k, columns] += carried
+            closed[k] = self.project(closed[k : k + 1])[0]
+            correction = closed[k, columns] - body_q[k, columns]
+            if np.abs(correction - carried).max() > MAX_CORRECTION_STEP_RAD:
+                raise ValueError(f"The trail arm jumps at sample {k}")
+            carried = correction
+        return closed
 
     # -- dynamics -----------------------------------------------------------
 

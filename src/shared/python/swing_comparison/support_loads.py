@@ -22,6 +22,7 @@ from src.shared.python.loop_nullspace.qp_core import (
 from src.shared.python.motion_matching.multi_engine_torque_allocator import (
     MujocoForceAdapter,
 )
+from src.shared.python.motion_matching.pipeline.weld_projection import WELD_TOL
 
 Array = NDArray[np.float64]
 ROOT_DOF = 6
@@ -105,7 +106,8 @@ def frame_loads(
     demand = model.compute_inverse_dynamics(q, v, a)
     ground = model.compute_contact_jacobian(q)[np.repeat(touching, 3)]
     grip = model.compute_grip_jacobian(q)
-    if np.abs(grip[:, :ROOT_DOF]).max() > 1e-9:
+    # Both weld sites ride on the root, so only the closure gap remains here.
+    if np.abs(grip[:, :ROOT_DOF]).max() > WELD_TOL:
         raise ValueError("The grip weld must be internal to the body")
     force, root = foot_forces(ground[:, :ROOT_DOF], demand[:ROOT_DOF], mu)
     joints = list(model.actuated_indices)
