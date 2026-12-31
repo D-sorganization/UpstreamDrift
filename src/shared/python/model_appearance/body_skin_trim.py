@@ -331,7 +331,7 @@ def _tube(
         rungs = np.stack([near, near + 1, far - 1, far], -1)
         ends = [ids[0][rungs], ids[-1][rungs[:, ::-1]]]
         quads = np.concatenate([quads[:-1].reshape(-1, 4), *ends])
-    faces = quads.reshape(-1, 4)[:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3)
+    faces: Ints = quads.reshape(-1, 4)[:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3)
     vertices = outline.reshape(-1, 3)
     a, b, c = (vertices[faces[:, k]] for k in range(3))
     if np.einsum("ij,ij->i", a, np.cross(b, c)).sum() < 0.0:
