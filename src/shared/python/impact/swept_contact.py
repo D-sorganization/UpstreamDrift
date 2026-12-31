@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.optimize import minimize_scalar
 
 from src.shared.python.model_appearance.ball import BALL_RADIUS_M
 
@@ -165,28 +166,57 @@ def sweep_face_ball_contact(
     radius = float(ball_radius_m)
     if not np.isfinite(radius) or radius <= 0.0:
         raise ValueError("ball_radius_m must be positive and finite")
-    if not isinstance(substeps, int) or substeps < 1:
+    if isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1:
         raise ValueError("substeps must be a positive integer")
     ball_centre = _vector3(ball_centre_m, "ball_centre_m")
 
-    fractions = np.linspace(0.0, 1.0, substeps + 1)
+    def gap(fraction: float) -> float:
+        return _gap(before, after, fraction, ball_centre, radius)
+
+    displacement = after.face_centre_m - before.face_centre_m
+    offset = ball_centre - before.face_centre_m
+    travel_sq = float(displacement @ displacement)
+    closest_fraction = float(offset @ displacement) / travel_sq if travel_sq else 0.0
+    reach = before.face_radius_m + radius
+
     root: float | None = None
-    previous = _gap(before, after, float(fractions[0]), ball_centre, radius)
-    if previous <= 0.0:
+    if gap(0.0) <= 0.0:
         root = 0.0
     else:
-        for index in range(1, substeps + 1):
-            value = _gap(before, after, float(fractions[index]), ball_centre, radius)
-            if value <= 0.0:
-                low, high = float(fractions[index - 1]), float(fractions[index])
-                while high - low > 1e-9:
-                    mid = 0.5 * (low + high)
-                    if _gap(before, after, mid, ball_centre, radius) <= 0.0:
-                        high = mid
-                    else:
-                        low = mid
-                root = high
-                break
+        for index in range(substeps):
+            low, high = index / substeps, (index + 1) / substeps
+            # Discard only intervals whose entire centre segment stays
+            # outside the combined bounding spheres, regardless of tilt.
+            nearest = min(high, max(low, closest_fraction))
+            separation = offset - nearest * displacement
+            if float(separation @ separation) > reach * reach:
+                continue
+            if gap(high) > 0.0:
+                # Both entry and exit may lie between the same two probes.
+                # A positive gap at the closest centre is inconclusive for
+                # a tilted or rotating disc, so minimize the true disc gap.
+                if gap(nearest) <= 0.0:
+                    high = nearest
+                else:
+                    minimum = minimize_scalar(
+                        gap,
+                        bounds=(low, high),
+                        method="bounded",
+                        options={"xatol": 1e-12},
+                    )
+                    if not minimum.success:
+                        raise ValueError("Could not locate closest face approach")
+                    if minimum.fun > 0.0:
+                        continue
+                    high = float(minimum.x)
+            while high - low > 1e-9:
+                mid = 0.5 * (low + high)
+                if gap(mid) <= 0.0:
+                    high = mid
+                else:
+                    low = mid
+            root = high
+            break
     if root is None:
         return None
 

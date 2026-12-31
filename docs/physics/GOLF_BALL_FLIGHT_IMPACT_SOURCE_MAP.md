@@ -57,3 +57,29 @@ data are treated as model assumptions.
   https://support.trackmangolf.com/hc/en-us/articles/5089752464667-Shot-Analysis-Tour-Averages-On-PGA-LPGA-Tour
 - Existing project model documentation:
   `docs/physics/BALL_FLIGHT_MODEL_DOCUMENTATION.md`
+
+## Swept Disc Contact Between Motion Samples
+
+`impact.swept_contact.sweep_face_ball_contact` uses world coordinates in
+metres, a stationary ball and two face poses at most 1/60 s apart. The disc
+centre travels linearly. The normal is the normalized linear interpolation of
+the endpoint normals. The radius comes from the first face pose.
+
+The signed gap is the distance from the ball centre to the nearest point on
+the finite disc minus the ball radius. A sweep of 0.8 m in 0.016 s can cross
+the entire ball between two of the 16 default probes. For each subdivision,
+the centre segment must come within the sum of the two radii for a hit to
+be possible. When both end gaps are positive, the solver checks the closest
+centre approach, then uses bounded scalar minimization of the disc gap if
+necessary. A nonpositive gap brackets entry. Bisection resolves the first
+crossing to 1e-9 of the sample interval. Initial overlap returns time zero
+relative to the interval.
+
+For a fixed normal, the distance to a translating disc is convex in time.
+With a rotating normal, a bounded search assumes one local minimum in a
+subdivision. Rapid turns with multiple minima may need finer sampling.
+This test qualifies contact timing, with no measured force calibration.
+
+Run `python -m pytest tests/unit/impact/test_fast_swept_contact.py` to compare
+centre and rim entry times against sphere intersections and check that a
+clearance of 1e-7 m remains a miss.
