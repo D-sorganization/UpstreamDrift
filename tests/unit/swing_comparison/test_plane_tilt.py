@@ -107,3 +107,8 @@ def test_invalid_poses_and_axis_fail_even_at_neutral() -> None:
             apply_plane_tilt(phases, xyz, rot, plane_tilt_deg=0, target_line=axis)
     with pytest.raises(ValueError):
         SwingPhases(phases.phase, 4, 2)
+
+
+def test_close_early_knots_keep_their_distinct_phases() -> None:
+    phases = SwingPhases(np.array([0.0, 1e-20, 1.5e-20, 2e-20, 1.0]), 1, 3)
+    np.testing.assert_allclose(phases.window(), [0, 1, 0.5, 0, 0], atol=1e-14, rtol=0)
