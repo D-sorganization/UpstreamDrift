@@ -43,6 +43,7 @@ def test_build_args_require_mp4_output(tmp_path: Path, bad_suffix: str) -> None:
 
 def test_export_mp4_runs_ffmpeg_without_shell(tmp_path: Path) -> None:
     src, dst = tmp_path / "swing.webm", tmp_path / "swing.mp4"
+    src.write_bytes(b"fake-webm")
     calls: list[list[str]] = []
 
     def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -57,11 +58,14 @@ def test_export_mp4_runs_ffmpeg_without_shell(tmp_path: Path) -> None:
 
 
 def test_export_mp4_surfaces_ffmpeg_failure(tmp_path: Path) -> None:
+    src = tmp_path / "a.webm"
+    src.write_bytes(b"fake-webm")
+
     def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args, 1, stdout="", stderr="bad stream")
 
     with pytest.raises(RuntimeError, match="bad stream"):
-        export_mp4(tmp_path / "a.webm", tmp_path / "b.mp4", speed=1, run=fake_run)
+        export_mp4(src, tmp_path / "b.mp4", speed=1, run=fake_run)
 
 
 def test_export_mp4_rejects_missing_source_before_running(tmp_path: Path) -> None:
