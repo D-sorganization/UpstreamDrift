@@ -116,14 +116,14 @@ def evaluate_rom(angles_rad: Array) -> WristRom:
 
 
 def _peak_m(displacement: Array) -> float:
-    peak = float(np.hypot.reduce(displacement, axis=-1).max(axis=None))
+    peak = float(np.max(np.hypot.reduce(displacement, axis=-1)))
     if not np.isfinite(peak * 1000):
         raise ValueError("Displacement exceeds the reporting range")
     return peak
 
 
 def _peak_rad(rotation: Array) -> float:
-    peak = float(np.abs(rotation).max(axis=None))
+    peak = float(np.max(np.abs(rotation)))
     if peak > np.pi:
         raise ValueError("Expected principal rotation errors in radians")
     return peak
@@ -151,9 +151,9 @@ def audit_trajectory(
     return WristAudit(
         frames=n,
         max_axis_excess_deg=max(
-            float(r.axis_excess_deg.max(axis=None)) for r in (left, right)
+            float(np.max(r.axis_excess_deg)) for r in (left, right)
         ),
-        max_q=max(float(r.q.max(axis=None)) for r in (left, right)),
+        max_q=max(float(np.max(r.q)) for r in (left, right)),
         max_bushing_m=_peak_m(_samples(bushing_m, "bushing translation", (2, 3), n)),
         max_bushing_rad=_peak_rad(_samples(bushing_rad, "bushing rotation", (2,), n)),
         max_clubhead_mm=1000
