@@ -127,6 +127,8 @@ def test_batch_preview_and_write(
     widget.run_button.click()
     try:
         qtbot.waitUntil(entered.is_set)
+        assert not widget.preview_button.isEnabled()
+        assert not widget.run_button.isEnabled()
         assert not widget.source_edit.isEnabled()
         assert not widget.close()
         assert not widget.export_button.isEnabled()
@@ -148,6 +150,24 @@ def test_batch_preview_and_write(
     assert "failed" in widget.action_bar.status_label.text()
     assert widget.source_edit.isEnabled() and not widget.export_button.isEnabled()
     assert widget.results_table.rowCount() == 0 and widget.close()
+
+
+def test_pick_cancelled_keeps_field_and_report(
+    qtbot: Any, widget: Panel, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src, dst = tmp_path / "input.trc", tmp_path / "out.trc"
+    src.write_text(_TRC)
+    widget.source_edit.setText(str(src))
+    widget.destination_edit.setText(str(dst))
+    widget.run_button.click()
+    qtbot.waitUntil(lambda: not widget.action_bar.is_running)
+    assert widget.export_button.isEnabled()
+    summary = widget.summary_label.text()
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: ("", ""))
+    widget._pick(widget.source_edit)
+    assert widget.source_edit.text() == str(src)
+    assert widget.summary_label.text() == summary
+    assert widget.export_button.isEnabled()
 
 
 def test_retry_export(
