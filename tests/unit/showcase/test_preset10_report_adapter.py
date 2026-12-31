@@ -2,8 +2,10 @@
 
 import ast
 import hashlib
+import importlib.util
 import inspect
 import json
+import math
 import struct
 import zlib
 from pathlib import Path
@@ -20,15 +22,39 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def make_png(width: int = 3840, height: int = 2160) -> bytes:
-    """Create a minimal valid PNG header+IEND byte payload with exact dimensions."""
-    ihdr_data = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+def chunk(tag: bytes, payload: bytes) -> bytes:
+    return (
+        struct.pack(">I", len(payload))
+        + tag
+        + payload
+        + struct.pack(">I", zlib.crc32(tag + payload))
+    )
 
-    def chunk(tag: bytes, payload: bytes) -> bytes:
-        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
-        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
 
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr_data) + chunk(b"IEND", b"")
+def make_png(
+    width: int = 3840,
+    height: int = 2160,
+    *,
+    data: bytes | None = None,
+    interlace: int = 0,
+    color: int = 0,
+    before: bytes = b"",
+    between: bytes = b"",
+) -> bytes:
+    """Build a 1-bit PNG with controllable chunks and compressed data."""
+    ihdr_data = struct.pack(">IIBBBBB", width, height, 1, color, 0, 0, interlace)
+
+    if data is None:
+        data = zlib.compress(bytes(height * (1 + (width + 7) // 8)))
+    return (
+        a.PNG_SIGNATURE
+        + chunk(b"IHDR", ihdr_data)
+        + before
+        + chunk(b"IDAT", data[:1])
+        + between
+        + chunk(b"IDAT", data[1:])
+        + chunk(b"IEND", b"")
+    )
 
 
 @pytest.fixture
@@ -59,13 +85,18 @@ def entry(tmp_path: Path) -> dict[str, Any]:
 
 
 def load(
-    root: Path, k: list[Any], tr: tuple[Any, ...] = (), expected: str | None = None
+    root: Path,
+    k: list[Any],
+    tr: tuple[Any, ...] = (),
+    expected: str | None = None,
+    **options: Any,
 ) -> a.Preset10ReportSection:
     doc = {
         "schema_version": "1.0",
         "preset_id": a.PRESET_ID,
         "keypoint_stills": k,
         "transition_stills": tr,
+        **options,
     }
     mid = digest(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode())
     path = root / "manifest.json"
@@ -335,3 +366,156 @@ def test_consumes_preset10_writer_schema_manifest(
     assert len(section.transition_stills) == 1
     assert kp_entry["still_id"] in section.html_fragment
     assert tr_entry["still_id"] in section.html_fragment
+
+
+def test_writer_round_trip(tmp_path: Path, entry: dict[str, Any]) -> None:
+    module = "src.shared.python.showcase.preset10_ztcf_zvcf"
+    if importlib.util.find_spec(module) is None:
+        pytest.skip("Preset 10 manifest writer lands in #18049")
+    writer = importlib.import_module(module)
+    spec = writer.build_preset10_spec()
+    selection = writer.select_render_frames(
+        "tour_average",
+        {"impact": 48},
+        [{"label": "release", "frame_idx": 42}],
+        total_frames=60,
+    )
+    plan = writer.build_output_manifest(spec, selection, tmp_path)
+    (tmp_path / "stills").mkdir()
+    metadata = {}
+    for path, time in zip(
+        (*plan.keypoint_stills, *plan.transition_stills), (0.8, 0.7), strict=True
+    ):
+        (tmp_path / path).write_bytes(make_png())
+        metadata[path] = dict(
+            entry["metadata"],
+            rendered_sample_time_s=time,
+            interpolated_event_time_s=time,
+        )
+    package = writer.build_report_package_manifest(
+        spec,
+        selection,
+        tmp_path,
+        metadata,
+        extra_config={"motion_blur": True},
+    )
+    section = a.load_preset10_report_section(
+        package.manifest_path, tmp_path, expected_manifest_id=package.manifest_id
+    )
+    assert section.keypoint_stills[0].rel_path == plan.keypoint_stills[0]
+    assert section.transition_stills[0].rel_path == plan.transition_stills[0]
+
+
+def test_flags_confined_to_extra_config(tmp_path: Path, entry: dict[str, Any]) -> None:
+    flags = {"render": {"motion_blur": True, "layers": [False]}}
+    section = load(tmp_path, [entry], extra_config=flags)
+    flags["render"]["motion_blur"] = False
+    with pytest.raises(a.Preset10ReportAdapterError, match="MANIFEST_ID_MISMATCH"):
+        load(tmp_path, [entry], extra_config=flags, expected=section.manifest_id)
+    with pytest.raises(a.Preset10ReportAdapterError, match="BOOL_NOT_ALLOWED"):
+        load(tmp_path, [entry], extra_config=flags, keypoint_frames=[["impact", True]])
+    with pytest.raises(a.Preset10ReportAdapterError, match="MANIFEST_DEPTH_OR_CYCLE"):
+        load(tmp_path, [entry], extra_config=json.loads("[" * 17 + "true" + "]" * 17))
+
+
+@pytest.mark.parametrize("fault", ["header", "no_data", "crc", "cut", "trailing"])
+def test_rejects_damaged_png_with_matching_digest(
+    tmp_path: Path, entry: dict[str, Any], fault: str
+) -> None:
+    png = make_png()
+    damaged = {
+        "header": png[:24],
+        "no_data": png[:33] + png[-12:],
+        "crc": png[:-13] + bytes([png[-13] ^ 1]) + png[-12:],
+        "cut": png[:-1],
+        "trailing": png + b"x",
+    }[fault]
+    (tmp_path / "a.png").write_bytes(damaged)
+    with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_PNG_IMAGE"):
+        load(tmp_path, [dict(entry, sha256=digest(damaged))])
+
+
+@pytest.mark.parametrize(("fps", "limit"), [(30, 0.05), (60, 0.05), (120, 0.025)])
+def test_timing_boundary(
+    tmp_path: Path, entry: dict[str, Any], fps: int, limit: float
+) -> None:
+    meta = entry["metadata"]
+    meta.update(rendered_sample_time_s=0.0, interpolated_event_time_s=limit)
+    load(tmp_path, [entry], fps=fps)
+    meta["interpolated_event_time_s"] = math.nextafter(limit, math.inf)
+    with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_TIMING"):
+        load(tmp_path, [entry], fps=fps)
+
+
+@pytest.mark.parametrize("fps", [0, -1, 60.5, "60", None, True])
+def test_invalid_fps(tmp_path: Path, entry: dict[str, Any], fps: object) -> None:
+    with pytest.raises(
+        a.Preset10ReportAdapterError, match="INVALID_FPS|BOOL_NOT_ALLOWED"
+    ):
+        load(tmp_path, [entry], fps=fps)
+
+
+@pytest.mark.parametrize(
+    "data", [zlib.compress(b"pixels")[:-1], b"bad", zlib.compress(b"")]
+)
+def test_rejects_incomplete_pixel_stream_even_with_valid_crc(
+    tmp_path: Path, entry: dict[str, Any], data: bytes
+) -> None:
+    png = make_png(data=data)
+    (tmp_path / "a.png").write_bytes(png)
+    with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_PNG_IMAGE"):
+        load(tmp_path, [dict(entry, sha256=digest(png))])
+
+
+def test_accepts_split_interlaced_png(tmp_path: Path, entry: dict[str, Any]) -> None:
+    # At 3840 pixels each Adam7 pass has whole bytes. Each row adds a filter byte.
+    rows = 3 * 270 + 2 * 540 + 2 * 1080
+    data = zlib.compress(bytes(3840 * 2160 // 8 + rows), level=0)
+    png = make_png(data=data, interlace=1)
+    (tmp_path / "a.png").write_bytes(png)
+    section = load(tmp_path, [dict(entry, sha256=digest(png))])
+    assert section.keypoint_stills[0].sha256 == digest(png)
+
+
+@pytest.mark.parametrize("interlace", [0, 1])
+def test_checks_final_row_filter_across_inflate_blocks(
+    tmp_path: Path, entry: dict[str, Any], interlace: int
+) -> None:
+    rows = 4050 if interlace else 2160
+    # The last Adam7 pass and plain rows both span the full width.
+    raw = bytearray(3840 * 2160 // 8 + rows)
+    raw[-480:] = b"\xff" * 480
+    for marker in (4, 5):
+        raw[-481] = marker
+        png = make_png(data=zlib.compress(raw), interlace=interlace)
+        (tmp_path / "a.png").write_bytes(png)
+        asset = dict(entry, sha256=digest(png))
+        if marker == 4:
+            load(tmp_path, [asset])
+        else:
+            with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_PNG_IMAGE"):
+                load(tmp_path, [asset])
+
+
+def test_png_chunk_order_and_indexed_palette(
+    tmp_path: Path, entry: dict[str, Any]
+) -> None:
+    palette = chunk(b"PLTE", bytes(6))
+    text = chunk(b"tEXt", b"Key\x00Description")
+
+    def read(png: bytes) -> None:
+        (tmp_path / "a.png").write_bytes(png)
+        load(tmp_path, [dict(entry, sha256=digest(png))])
+
+    read(make_png(color=3, before=text + palette))
+    for png in (
+        make_png(color=3),
+        make_png(color=3, before=palette * 2),
+        make_png(color=3, before=chunk(b"PLTE", bytes(9))),
+        make_png(color=3, before=chunk(b"PLTE", bytes(4))),
+        make_png(before=palette),
+        make_png(before=chunk(b"WHAT", b"")),
+        make_png(between=text),
+    ):
+        with pytest.raises(a.Preset10ReportAdapterError, match="INVALID_PNG_IMAGE"):
+            read(png)

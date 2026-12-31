@@ -135,3 +135,85 @@ def test_comparison_package_keeps_the_nine(tmp_path: Path) -> None:
         path.write_text(json.dumps(forged))
         with pytest.raises(sc.PresetSetError):
             verify(tmp_path)
+
+
+@pytest.mark.parametrize("change", ["canonical", "comparison", "reclassify"])
+def test_manifest_must_match_trusted_ids(tmp_path: Path, change: str) -> None:
+    extra = sc.PresetEntry("compare", "pair.json", ("comparison",), ("FO",))
+    build(tmp_path, extra=(extra,))
+    path = tmp_path / "pkg/showcase_manifest.json"
+    body = json.loads(path.read_bytes())
+    del body["manifest_sha256"]
+    if change == "reclassify":
+        # Same union and count, but a canonical ID now claims the comparison role.
+        body["comparison_ids"] = [IDS[0]]
+    else:
+        old = IDS[0] if change == "canonical" else "compare"
+        for key in ("preset_ids", "comparison_ids"):
+            body[key] = ["unknown" if x == old else x for x in body[key]]
+        for asset in body["assets"]:
+            if asset["preset_id"] == old:
+                asset["preset_id"] = "unknown"
+    encoded = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+    body["manifest_sha256"] = hashlib.sha256(encoded).hexdigest()
+    path.write_text(json.dumps(body))
+    assert verify(tmp_path).manifest_sha256 == body["manifest_sha256"]
+    if change == "canonical":
+        runner = Mock(wraps=render)
+        with pytest.raises(sc.PresetSetError):
+            build(tmp_path, runner)
+        runner.assert_not_called()
+    with pytest.raises(sc.PresetSetError):
+        sc.verify_showcase_manifest(
+            path,
+            output_dir=path.parent,
+            root_dir=tmp_path,
+            expected_canonical_ids=IDS,
+            expected_comparison_ids=("compare",),
+        )
+
+
+def test_verify_exact_selection_and_refresh_comparisons(tmp_path: Path) -> None:
+    extra = sc.PresetEntry("compare", "pair.json", ("comparison",), ("FO",))
+    build(tmp_path)
+    package = build(tmp_path, extra=(extra,))
+    path = tmp_path / "pkg/showcase_manifest.json"
+    assert (
+        sc.verify_showcase_manifest(
+            path,
+            output_dir=path.parent,
+            root_dir=tmp_path,
+            expected_canonical_ids=reversed(IDS),
+            expected_comparison_ids=iter(["compare"]),
+        )
+        == package
+    )
+    for expected in ((), ("compare", "compare"), ("compare", "missing")):
+        with pytest.raises(sc.PresetSetError):
+            sc.verify_showcase_manifest(
+                path,
+                output_dir=path.parent,
+                root_dir=tmp_path,
+                expected_comparison_ids=expected,
+            )
+    assert build(tmp_path).preset_ids == IDS
+
+
+def test_stage_verification_receives_both_one_shot_selections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    check = Mock(wraps=sc.verify_showcase_manifest)
+    monkeypatch.setattr(sc, "verify_showcase_manifest", check)
+    extra = sc.PresetEntry("compare", "pair.json", ("comparison",), ("FO",))
+    sc.regenerate_showcase_package(
+        [*PRESETS, extra],
+        canonical_ids=iter(IDS),
+        comparison_ids=iter(["compare"]),
+        output_dir=tmp_path / "pkg",
+        root_dir=tmp_path,
+        commit_sha="a" * 40,
+        runner=render,
+    )
+    check.assert_called_once()
+    assert set(check.call_args.kwargs["expected_canonical_ids"]) == set(IDS)
+    assert set(check.call_args.kwargs["expected_comparison_ids"]) == {"compare"}

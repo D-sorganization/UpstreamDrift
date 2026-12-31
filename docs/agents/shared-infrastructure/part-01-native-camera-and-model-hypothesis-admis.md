@@ -517,6 +517,8 @@ forward-dynamics matching. Design reference:
     solids carrying the shirt's weights (#17211); geometry only until the
     export draws it.
   - `body_skin_crest` — `shirt_crest` binds the shield and mark to the left chest (#17211).
+  - `body_skin_period` — `shirt_tie` and `leg_socks` build the period attires' tie and
+    knee-high socks with cuffs; `dress_for` applies an attire's garment lengths (#16432).
   - `body_skin_pose` — shoulder and neck weight smoothing, `pose_skin`.
   - `body_skin_export` — body roles, bind pose and bones per layer.
   - `body_skin_mesh` — normals, areas, relaxation, level-set cut, and the
@@ -565,6 +567,9 @@ the expected answers for the Python and TypeScript versions.
   `build_body_model(markers, schema)` infers an articulated `SkeletonRig` from
   named markers (COCO-17, BODY_25, MediaPipe-33, Plug-in-Gait). The pelvis
   centre stays at its frame-0 position because rig joints are revolute only.
+- `src/shared/python/motion_capture/joint_center_capture.py` - reads a markerless
+  C3D export of estimated joint centres (points, cameras, events, channels and
+  source notes). Check `has_known_time_base` before reporting any speed.
 
 ### Launch Monitor Analytics
 
