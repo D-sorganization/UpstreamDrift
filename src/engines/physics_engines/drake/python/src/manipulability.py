@@ -13,6 +13,9 @@ import numpy as np
 # Import from centralized availability module (DRY compliance)
 from src.shared.python.engine_core.engine_availability import DRAKE_AVAILABLE
 from src.shared.python.logging_pkg.logging_config import get_logger
+from src.shared.python.spatial_algebra.manipulability import (
+    compute_manipulability_ellipsoid,
+)
 
 # Try to import Drake types for actual usage
 if DRAKE_AVAILABLE:
@@ -103,18 +106,6 @@ class DrakeManipulabilityAnalyzer:
             self.world_frame,
         )
 
-    def _decompose_mobility_matrix(
-        self, mobility_matrix: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray]:
-        if mobility_matrix is None:
-            raise ValueError("mobility_matrix must be provided")
-        eigvals_v, eigvecs_v = np.linalg.eigh(mobility_matrix)
-        idx = np.argsort(eigvals_v)[::-1]
-        eigvals_v = eigvals_v[idx]
-        eigvecs_v = eigvecs_v[:, idx]
-        radii_v = np.sqrt(np.maximum(eigvals_v, 1e-9))
-        return radii_v, eigvecs_v
-
     def _check_condition_number(self, name: str, cond: float) -> bool:
         if name is None:
             raise ValueError("name must be provided")
@@ -146,7 +137,7 @@ class DrakeManipulabilityAnalyzer:
             raise ValueError("context must be provided")
         isotropy = 1.0 / cond if cond > 0 else 0.0
         manip_index = np.prod(radii_v)
-        radii_f = 1.0 / np.maximum(radii_v, 1e-9)
+        radii_f = 1.0 / radii_v
 
         pose = self.plant.EvalBodyPoseInWorld(context, body)
         cartesian_pos = pose.translation()
@@ -186,11 +177,15 @@ class DrakeManipulabilityAnalyzer:
 
             body = self.plant.GetBodyByName(name)
             J_full = self._compute_translational_jacobian(context, body)
-            mobility_matrix = J_full @ J_full.T
-
             try:
-                radii_v, eigvecs_v = self._decompose_mobility_matrix(mobility_matrix)
-                cond = radii_v[0] / radii_v[-1] if radii_v[-1] > 1e-9 else float("inf")
+                # The shared SVD returns right singular vectors. For J.T these
+                # are Cartesian axes, without squaring the condition number.
+                radii_v, eigvecs_v = compute_manipulability_ellipsoid(J_full.T)
+                cond = (
+                    float(radii_v[0] / radii_v[-1])
+                    if radii_v.size == 3 and radii_v[-1] > 1e-9
+                    else float("inf")
+                )
 
                 if not self._check_condition_number(name, cond):
                     continue
