@@ -116,6 +116,7 @@ def test_full_never_falls_back_and_lightweight_needs_its_command(
     [
         "full: [a]\n    outputs: []",
         "full: [a]\n    outputs: [../a.png]",
+        "full: [a]\n    outputs: ['..\\evil.png']",
         "full: a\n    outputs: [a.png]",
     ],
 )
@@ -123,6 +124,15 @@ def test_bad_stage_is_rejected(tmp_path: Path, stage: str) -> None:
     path = tmp_path / "job.yaml"
     path.write_text(_manifest(stage), "utf-8")
     with pytest.raises(ValueError):
+        manifest.load(path)
+
+
+@pytest.mark.parametrize("version", ["true", "1.0", "2", "'1'"])
+def test_version_must_be_the_integer_one(tmp_path: Path, version: str) -> None:
+    path = tmp_path / "job.yaml"
+    text = _manifest("full: [a]\n    outputs: [a.png]")
+    path.write_text(text.replace("version: 1", f"version: {version}"), "utf-8")
+    with pytest.raises(ValueError, match="version"):
         manifest.load(path)
 
 

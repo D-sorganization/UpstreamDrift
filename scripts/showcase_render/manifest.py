@@ -86,7 +86,7 @@ def _stage(raw: dict[str, Any]) -> Stage:
     outputs = _strings(raw.get("outputs"), f"{name}.outputs")
     for output in outputs:
         path = PurePosixPath(output)
-        if path.is_absolute() or ".." in path.parts or ":" in output:
+        if path.is_absolute() or ".." in path.parts or set(output) & {"\\", ":"}:
             raise ValueError(f"output must stay inside the out folder: {output}")
     return Stage(name, argv, outputs)
 
@@ -95,8 +95,8 @@ def load(path: Path) -> Job:
     """Read and validate a manifest; ``ValueError`` says what is wrong."""
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if raw["version"] != 1:
-            raise ValueError(f"unknown manifest version {raw['version']}")
+        if type(raw["version"]) is not int or raw["version"] != 1:
+            raise ValueError(f"unknown manifest version {raw['version']!r}")
         folder = path.resolve().parent
         inputs = {
             key: (folder / item["path"], str(item["sha256"]))
