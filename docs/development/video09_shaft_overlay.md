@@ -56,3 +56,25 @@ no existing MP4 or QC file is overwritten.
 Check butt and head-plane errors below 1 μm. Inspect decoded frames
 0, 90, 109, 114 and 359 for grip registration, recoil, contact and landing.
 This checks visual registration only and does not validate the ODE.
+
+## Record-Backed Comparison
+
+The compositor patch consumes `shaft_fit_v2.json` in its working directory.
+Provide an ordered JSON array of WP5 record objects, one per stored
+`shaft_pts_cw` series in the same order. Make the checkout importable from the
+compositor Python environment. Each record's `metrics.flex` identifies the
+rating. The overlay resolves X-Stiff, Stiff, Regular and Senior by name before
+registering the Senior mesh. The rigid series stays separate. Duplicate or
+missing ratings, mixed setups and mismatched curve counts are errors.
+
+`FlexComparison.from_records(records)` snapshots any number of v2 rows.
+It accepts CPM in the parameters or the metrics and checks agreement.
+`write_comparison(view, out_dir)` uses the stored metrics with the recorded
+delivery, address and adjustment mode. Missing traces remain absent.
+No solver is invoked to fill them in.
+
+Run `python3 -m pytest tests/unit/club_fitting/test_record_comparison.py
+tests/scripts/test_shaft_overlay.py` for synthetic ordering, exact coordinate
+and public frame-114 registration checks. The external compositor and movie
+are unavailable here, so this verifies projected geometry and table values
+without claiming pixel parity.

@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from src.shared.python.club_fitting.record_comparison import FlexComparison
+
 
 _MESHES = (
     "0_grip",
@@ -111,3 +116,31 @@ def register_curves(rendered: np.ndarray, curves: np.ndarray) -> np.ndarray:
     if not np.allclose(result[3], rendered, atol=1e-9, rtol=0):
         raise ArithmeticError("Senior curve lost mesh registration")
     return result
+
+
+def load_video09_records(path: Path) -> FlexComparison:
+    """Load an ordered v2 JSON array paired with the saved curve series."""
+    from src.shared.python.club_fitting.record_comparison import FlexComparison
+    from src.shared.python.club_fitting.replay_sweep import ShaftFitRecord
+
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list) or not all(
+        isinstance(r, dict) and r.get("schema_version") == 2 for r in raw
+    ):
+        raise ValueError("Expected an array of v2 shaft fit records")
+    return FlexComparison.from_records([ShaftFitRecord.from_dict(r) for r in raw])
+
+
+def register_recorded_curves(
+    comparison: FlexComparison,
+    rendered: np.ndarray,
+    curves: np.ndarray,
+    rigid: np.ndarray,
+) -> np.ndarray:
+    """Match the existing Video 09 legend and Senior mesh to stored flex rows."""
+    order = comparison.indices(("X-Stiff", "Stiff", "Regular", "Senior"))
+    if curves.shape != (len(order), 6, 3) or rigid.shape != (6, 3):
+        raise ValueError(
+            "Expected one six-station curve per saved flex and a rigid twin"
+        )
+    return register_curves(rendered, np.stack([*(curves[i] for i in order), rigid]))
