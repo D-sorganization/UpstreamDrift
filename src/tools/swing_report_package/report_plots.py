@@ -160,9 +160,7 @@ def _energy(data: PlotData) -> Built:
 
 
 def _running(data: PlotData, values: Array) -> Array:
-    samples = np.asarray(values, dtype=float)
-    times = np.asarray(data.time_s, dtype=float)
-    return np.asarray(cumulative_trapezoid(samples, times, axis=0, initial=0.0))
+    return np.asarray(cumulative_trapezoid(values, data.time_s, axis=0, initial=0))
 
 
 def _work(data: PlotData) -> Built:
