@@ -247,6 +247,20 @@ def random_contact_states(
     return [(centers[i], velocities[i]) for i in range(count)]
 
 
+def _parity_sample(
+    name: str, adapter: ContactAdapter, center: Array, velocity: Array, radius: float
+) -> tuple[bool, Array, Array]:
+    """Keep per-adapter input and output buffers independent."""
+    sample = adapter(center.copy(), velocity.copy(), radius)
+    if not math.isfinite(sample.penetration_m) or sample.penetration_m < 0:
+        raise ValueError(f"{name} penetration_m must be finite and nonnegative")
+    return (
+        sample.penetration_m > 0,
+        _vector(sample.normal_force_n, f"{name} normal_force_n").copy(),
+        _vector(sample.friction_force_n, f"{name} friction_force_n").copy(),
+    )
+
+
 def contact_parity_report(
     adapters: Mapping[str, ContactAdapter],
     states: Sequence[tuple[Array, Array]],
@@ -269,29 +283,17 @@ def contact_parity_report(
     friction_diff = dict.fromkeys(names[1:], 0.0)
     penetrating = 0
     for center, velocity in states:
-        base = adapters[reference](center, velocity, radius)
-        penetrating += int(base.penetration_m > 0)
+        in_contact, base_normal, base_friction = _parity_sample(
+            reference, adapters[reference], center, velocity, radius
+        )
+        penetrating += int(in_contact)
         for name in names[1:]:
-            other = adapters[name](center, velocity, radius)
-            normal_diff[name] = max(
-                normal_diff[name],
-                float(
-                    math.sqrt(
-                        (other.normal_force_n - base.normal_force_n).dot(
-                            other.normal_force_n - base.normal_force_n
-                        )
-                    )
-                ),  # ⚡ Bolt: math.sqrt(dot) is faster than np.linalg.norm for small 1D arrays
+            _, normal, friction = _parity_sample(
+                name, adapters[name], center, velocity, radius
             )
+            normal_diff[name] = max(normal_diff[name], math.dist(normal, base_normal))
             friction_diff[name] = max(
-                friction_diff[name],
-                float(
-                    math.sqrt(
-                        (other.friction_force_n - base.friction_force_n).dot(
-                            other.friction_force_n - base.friction_force_n
-                        )
-                    )
-                ),  # ⚡ Bolt: math.sqrt(dot) is faster than np.linalg.norm for small 1D arrays
+                friction_diff[name], math.dist(friction, base_friction)
             )
     return {
         "conformance_version": CONFORMANCE_VERSION,
