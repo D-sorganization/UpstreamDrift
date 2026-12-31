@@ -23,3 +23,6 @@ The production build could not verify that copy in this environment. Both
 same TypeScript error and case collision were reproduced from untouched base
 `b279eb5`. The Tauri runtime was not run, so packaged-runtime acceptance remains
 unverified.
+
+That case collision is fixed by #18190: the helper is now
+`plateImportRequest.ts`. The offline-asset check above has not been rerun.
