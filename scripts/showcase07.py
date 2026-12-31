@@ -7,6 +7,14 @@ python showcase07.py install OUTPUT
 Install beside the private zero-loft SBS compositor after rendering into an absolute,
 persistent OUTPUT. Its 07 mode then always verifies before replacing 07.
 The source supplies axial forces in N, without anatomical section areas.
+Only a separate axial_stress_mpa series in the same sample and body order
+enables the MPa scale. No area or anatomical stress is inferred from force.
+Use a fresh output directory to regenerate the synchronized shell at impact.
+The bar shows the negative and positive extrema across ribbon bodies, with
+one symmetric full scale from the largest absolute sample through contact.
+GRF arrows use 0.0006 m/N in world coordinates in both views. The vertical
+readout divides by body weight in N. The 10 N ribbon deadband is independent
+of both scales. These are display rules, not validation of the source loads.
 Shaft stripes indicate projected bending polarity only, not tissue stress.
 """
 
@@ -36,8 +44,23 @@ def shell(n: Any) -> None:
     n.n("ShaderNodeOutputMaterial", {0: shader.outputs[0]})
 
 
+def _swing_frame(tl: Any, i: int, impact: int, q: Any) -> Any:
+    """Anchor both passes to the physical contact sample at the impact keyframe."""
+    if i == impact:
+        return {**q, "u": tl.I, "tb": tl.TI}
+    if i < impact:
+        u = q["u"]
+        if (
+            isinstance(u, bool)
+            or not isinstance(u, (int, float, np.integer, np.floating))
+            or not 0 <= u < tl.I
+        ):
+            raise ValueError("Expected a pre-impact sample")
+    return q
+
+
 def render(root: Path) -> None:
-    """Render the shell passes for both panes, skipping frames already on disk."""
+    """Render both panes, always refreshing the synchronized impact frame."""
     sys.argv[sys.argv.index("--") + 1 :] = ["shell", "24"]
     scene = runpy.run_path("bl_sbs_v7_shading.py")
     mat = scene["D"].materials.new("Envelope")
@@ -46,13 +69,16 @@ def render(root: Path) -> None:
     for obj, *_ in scene["SK"] + scene["GE"]:
         if not any(k in obj.name for k in ("shaft", "grip", "_10_head")):
             obj.data.materials[0] = mat
-    for i, q in enumerate(scene["TLN"]):
+    tl = scene["tl"]
+    impact = tl.keyframes()["04_impact"]
+    for i, sample in enumerate(scene["TLN"]):
+        q = _swing_frame(tl, i, impact, sample)
         if scene["fade_for"](q) <= 0:
             break
         for pane in ("fo", "dtl"):
             path = root / pane / f"{i:05d}.png"
             path.parent.mkdir(exist_ok=True, parents=True)
-            if not path.exists():
+            if i == impact or not path.exists():
                 scene["update_golfer_and_shading"](q["u"], scene["fade_for"](q))
                 scene["BO"].location = scene["tl"].ballat(q["tb"])
                 scene["set_camera"](q["cam"][pane])
@@ -231,6 +257,96 @@ def verify(path: Path, expected: dict[int, Any], count: int) -> dict[str, float]
     return results
 
 
+def _hud_series(
+    data: Any, names: list[str], contact: int, weight: float
+) -> tuple[np.ndarray, float, str, float]:
+    """Lock the range to the displayed bodies and samples through contact."""
+    if isinstance(weight, bool) or not isinstance(
+        weight, (int, float, np.integer, np.floating)
+    ):
+        raise TypeError("Numeric body weight required")
+    try:
+        bw = float(weight)
+    except OverflowError as exc:
+        raise ValueError("Unrepresentable body weight") from exc
+    if not np.isfinite(bw) or bw <= 0:
+        raise ValueError("Positive finite body weight required")
+    for key in ("grf_net_cw", "cop_net_cw"):
+        vectors = data[key]
+        if (
+            vectors.ndim != 2
+            or vectors.shape[1] != 3
+            or len(vectors) <= contact
+            or vectors.dtype.kind not in "iuf"
+            or not np.isfinite(vectors[: contact + 1]).all()
+        ):
+            raise ValueError(f"Invalid {key} samples through impact")
+    index = {name: i for i, name in enumerate(names)}
+    displayed = {bone[2] for bone in BONES}
+    if len(index) != len(names) or not displayed.issubset(index):
+        raise ValueError("Ambiguous or missing axial loads")
+    columns = [index[name] for name in sorted(displayed)]
+    forces = data["axial_loads_n"]
+    if (
+        forces.ndim != 2
+        or forces.shape[0] <= contact
+        or forces.shape[1] != len(names)
+        or forces.dtype.kind not in "iuf"
+        or not np.isfinite(forces[: contact + 1, columns]).all()
+    ):
+        raise ValueError("Misaligned axial loads")
+    series = forces[:, columns]
+    unit = "N"
+    if "axial_stress_mpa" in data:
+        stress = data["axial_stress_mpa"]
+        if stress.shape != forces.shape or stress.dtype.kind not in "iuf":
+            raise ValueError("Expected sample- and body-aligned numeric axial stress")
+        series = stress[:, columns]
+        if not np.array_equal(
+            np.sign(series[: contact + 1]), np.sign(forces[: contact + 1, columns])
+        ):
+            raise ValueError("Axial stress and force polarity disagree")
+        unit = "MPa"
+    shown = series[: contact + 1].astype(float)
+    if not np.isfinite(shown).all():
+        raise ValueError("Nonfinite stress or load")
+    peak = float(np.max(np.abs(shown)))
+    if not peak:
+        raise ValueError("Empty stress or load range")
+    return series.astype(float, copy=False), peak, unit, bw
+
+
+def _draw_scale(
+    im: np.ndarray, values: np.ndarray, peak: float, unit: str, impact: bool
+) -> None:
+    """Show compression and tension extrema on a shared symmetric axis."""
+    import cv2
+
+    ink = (232, 242, 255)
+    cv2.rectangle(im, (36, 930), (412, 1018), (18, 30, 45), -1)
+    cv2.rectangle(im, (52, 965), (396, 978), (52, 70, 87), -1)
+    for sign in (-1, 1):
+        extent = max(0.0, float(np.max(sign * values)) / peak)
+        if extent:
+            x = 224 + sign * round(172 * extent)
+            cv2.rectangle(im, (224, 965), (x, 978), COLORS[sign], -1)
+            if sign < 0:
+                for mark in range(218, x + 5, -16):
+                    cv2.line(im, (mark - 5, 965), (mark, 971), (131, 228, 255), 2)
+                    cv2.line(im, (mark, 971), (mark - 5, 978), (131, 228, 255), 2)
+    cv2.line(im, (224, 962), (224, 981), ink, 2)
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    right = f"+{peak:.4g} {unit}"
+    width = cv2.getTextSize(right, font, 0.55, 1)[0][0]
+    for x, label in [(52, f"-{peak:.4g} {unit}"), (219, "0"), (396 - width, right)]:
+        cv2.putText(im, label, (x, 954), font, 0.55, ink, 1, cv2.LINE_AA)
+    cv2.putText(
+        im, "Ribbon Deadband  |F| <= 10 N", (52, 1005), font, 0.55, ink, 1, cv2.LINE_AA
+    )
+    if impact:
+        cv2.putText(im, "Impact  0 ms", (1100, 1050), font, 0.65, ink, 2, cv2.LINE_AA)
+
+
 def _decorate_canvas(r: Any) -> None:
     canvas, _ = r._base_07_shading()
     draw = r.ImageDraw.Draw(canvas)
@@ -334,15 +450,18 @@ def compose(root: Path) -> None:
     ):
         raise ValueError("Rigid shaft data")
     _decorate_canvas(r)
-    bw = summary["grf_cop"]["body_weight_n"]
+    series, peak, unit, bw = _hud_series(
+        data, names, r.tl.I, summary["grf_cop"]["body_weight_n"]
+    )
 
     def frame(i: int, q: Any) -> np.ndarray:
         if i > impact:
             return _compose_post_impact(r, root, base, i, q)
+        q = _swing_frame(r.tl, i, impact, q)
         shell_paths = {p: root / p / f"{i:05d}.png" for p in r.POS}
         im = r.compose_07_shading(q, shell_paths).copy()
-        u = min(q["u"], r.tl.I)
-        pose.qpos[:] = r.sample_series(qs, q["u"])
+        u = q["u"]
+        pose.qpos[:] = r.sample_series(qs, u)
         mujoco.mj_forward(model, pose)
         loads = dict(zip(names, r.sample_series(data["axial_loads_n"], u), strict=True))
         grf = r.sample_series(data["grf_net_cw"], u)
@@ -353,6 +472,7 @@ def compose(root: Path) -> None:
         expected[i] = _paint_swing_panes(
             r, im, pose, q, loads, (grf, cop, bw), required
         )
+        _draw_scale(im, r.sample_series(series, u), peak, unit, i == impact)
         return im
 
     pending = root / "candidate.mp4"
