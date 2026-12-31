@@ -55,10 +55,17 @@ def _write_webm(ffmpeg: str, path: Path, size: str, times_ms: tuple[int, ...]) -
         check=True,
     )
     # A browser writes no DefaultDuration (frame-rate hint), so FFmpeg has to guess
-    # the rate from the timestamps. Blank the hint with a same-size EBML Void.
+    # the rate from the timestamps. Some builds (Debian 5.1) omit it for this input
+    # too; where present, blank it with a same-size EBML Void.
     data = path.read_bytes()
-    hint = data.index(b"\x23\xe3\x83\x83")
-    path.write_bytes(data[:hint] + b"\xec\x85" + bytes(5) + data[hint + 7 :])
+    header = data[: data.index(b"\x1f\x43\xb6\x75")]  # up to the first Cluster
+    hint = header.find(b"\x23\xe3\x83")
+    if hint < 0:
+        return
+    # A uint element's size is a one-byte EBML integer: high bit, then the length.
+    end = hint + 4 + (data[hint + 3] & 0x7F)
+    void = bytes([0xEC, 0x80 | (end - hint - 2)]) + bytes(end - hint - 2)
+    path.write_bytes(data[:hint] + void + data[end:])
 
 
 def _video(ffmpeg: str, path: Path) -> tuple[str, list[float], float]:

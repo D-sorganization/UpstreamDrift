@@ -19,9 +19,13 @@ EVEN_PAD = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
 # input frame once at its own (re-timed) time. The fine time base keeps re-timed
 # frames from colliding, and without B-frames the MP4 duration covers the last one.
 TIME_BASE = "1/90000"
-# Some FFmpeg builds (7.0 among them) leave the final packet without a duration, and
-# the MP4 edit list then hides that frame. Repeat the previous interval for it.
-LAST_FRAME_HOLD = r"setts=duration=if(DURATION\,DURATION\,if(N\,PTS-PREV_INPTS\,3000))"
+# Some FFmpeg builds leave packets without a duration: 7.0 the final one, and the
+# MP4 edit list then hides that frame; 5.1 all of them. Fill a missing duration
+# from the next timestamp; only the final packet repeats the previous interval.
+LAST_FRAME_HOLD = (
+    r"setts=duration=if(DURATION\,DURATION\,if(gt(NEXT_PTS\,PTS)\,NEXT_PTS-PTS"
+    r"\,if(N\,PTS-PREV_INPTS\,3000)))"
+)
 CADENCE_ARGS = (
     *("-fps_mode:v", "vfr", "-enc_time_base:v", TIME_BASE),
     *("-bf", "0", "-bsf:v", LAST_FRAME_HOLD),
