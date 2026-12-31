@@ -182,6 +182,22 @@ class StrategyEntry:
                 f"{self.id.value}: availability disagrees with its representations"
             )
 
+    @property
+    def availability_reason(self) -> str:
+        """Return the first reason for the catalogue status, empty if implemented.
+
+        At least one representation has the derived status. For example, S9
+        lacks a muscle evaluator even though it is unavailable on torque models.
+        """
+        if self.availability.implemented:
+            return ""
+        for rep in self.representations:
+            if rep.availability is self.availability and rep.reason.strip():
+                return rep.reason
+        raise ValueError(
+            f"{self.id.value}: missing reason for {self.availability.value}"
+        )
+
 
 def _derived_availability(reps: tuple[Representation, ...]) -> Availability:
     if any(r.availability.implemented for r in reps):

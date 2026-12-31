@@ -65,14 +65,6 @@ _DEFERRED_ARMS = ", ".join(
 )
 
 
-def _not_evaluated_reason(entry: StrategyEntry) -> str:
-    """Declared reason of ``entry`` (first representation, rigid before muscle)."""
-    for representation in entry.representations:
-        if representation.reason.strip():
-            return representation.reason
-    raise ValueError(f"{entry.id.value}: a not-evaluated entry needs a reason")
-
-
 def not_evaluated_strategies() -> list[dict[str, str]]:
     """Catalogue strategies with no evaluator, each with its declared reason.
 
@@ -84,7 +76,7 @@ def not_evaluated_strategies() -> list[dict[str, str]]:
         {
             "id": entry.id.value,
             "availability": entry.availability.value,
-            "reason": _not_evaluated_reason(entry),
+            "reason": entry.availability_reason,
         }
         for entry in _NOT_EVALUATED
     ]

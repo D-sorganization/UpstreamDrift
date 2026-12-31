@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -71,9 +72,22 @@ def test_implemented_and_not_evaluated_ids_come_from_the_catalogue() -> None:
 
 def test_export_rows_carry_structured_not_evaluated_strategies() -> None:
     for row in export_campaign_catalogue():
-        assert [r["id"] for r in row["not_evaluated"]] == [
-            r["id"] for r in not_evaluated_strategies()
-        ]
+        assert row["not_evaluated"] == not_evaluated_strategies()
+
+
+def test_campaign_reasons_match_the_reported_availability() -> None:
+    by_id = {row["id"]: row for row in not_evaluated_strategies()}
+    assert by_id["S9"]["availability"] == "not_implemented"
+    assert "NSX-94" in by_id["S9"]["reason"]
+    for entry in CATALOGUE.values():
+        if entry.availability.implemented:
+            continue
+        reasons = {
+            rep.reason
+            for rep in entry.representations
+            if rep.availability is entry.availability
+        }
+        assert by_id[entry.id.value]["reason"] in reasons
 
 
 def test_an_available_campaign_cannot_claim_an_unevaluated_arm() -> None:
@@ -90,18 +104,11 @@ def test_an_available_campaign_cannot_claim_an_unevaluated_arm() -> None:
 
 
 def test_duplicate_and_unknown_strategy_ids_are_rejected() -> None:
-    base = {
-        "description": "d",
-        "status": CampaignStatus.DEFERRED,
-        "comparison_modes": (ComparisonMode.MATCHED_CHS,),
-        "requires_holdout_seeds": False,
-        "requires_prior_variants": False,
-        "defer_reason": "r",
-    }
+    base = campaign_for("variability_full_catalogue_matched_chs")
     with pytest.raises(ValueError, match="duplicate"):
-        ComparisonCampaignSpec(id="dup", strategy_ids=("S1", "S1"), **base)
+        replace(base, strategy_ids=("S1", "S1"))
     with pytest.raises(ValueError, match="unknown strategy"):
-        ComparisonCampaignSpec(id="unk", strategy_ids=("S99",), **base)
+        replace(base, strategy_ids=("S99",))
 
 
 def test_committed_campaign_json_matches_python_export() -> None:

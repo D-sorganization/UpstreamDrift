@@ -292,6 +292,14 @@ Catalogue status.
 
 A not-implemented or unavailable arm returns its reason and no numbers; the
 campaign lists it under `not_attempted` and excludes it from the failure rate.
+When a campaign omits an implemented strategy, the ranked report says that
+the campaign supplied no arm for it. For a strategy without an evaluator,
+the campaign export and the omitted row use the first representation whose
+status matches the catalogue status. For example, S9 lacks the NSX-94
+muscle comparison. A rigid torque model cannot represent S9, but that does
+not explain the missing comparison on a muscle model. An arm supplied to
+the campaign keeps its own evaluation or exclusion reason.
+
 S10 stays unavailable although a chain shaft model now exists
 (`motion_matching/club_shaft_chain.py`, #12686): both catalogue representations
 carry a rigid club, and no flexural phase, matching rule or cost is defined for

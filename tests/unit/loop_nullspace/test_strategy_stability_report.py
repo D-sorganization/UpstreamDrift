@@ -100,6 +100,35 @@ def test_strategy_section_reports_reversals_and_holdout_status_for_all_twelve_st
     assert "not coaching advice" in body["non_claim"]
 
 
+@pytest.mark.parametrize("strategy", ["S3", "S5", "S7", "S8"])
+def test_omitted_implemented_strategies_are_not_model_failures(
+    ranking, strategy
+) -> None:
+    body = ranking_stability_dict(ranking, None)
+    row = next(r for r in body["catalogue"] if r["id"] == strategy)
+    assert row["availability"] == "implemented"
+    for cell in row["by_prior"].values():
+        assert cell == {
+            "outcome": "not_evaluated",
+            "label": None,
+            "rank": None,
+            "reason": "no arm for this strategy in the campaign",
+        }
+
+
+def test_omitted_strategies_without_evaluators_keep_their_catalogue_reason(
+    ranking,
+) -> None:
+    body = ranking_stability_dict(ranking, None)
+    rows = {r["id"]: r["by_prior"] for r in body["catalogue"]}
+    for prior in ranking.reports:
+        assert "NSX-94" in rows["S9"][prior]["reason"]
+        assert "joint-torque" not in rows["S9"][prior]["reason"]
+        assert "rigid club" in rows["S10"][prior]["reason"]
+        assert rows["S4"][prior]["label"] == "S4"
+        assert "effort-share" in rows["S4"][prior]["reason"]
+
+
 def test_a_held_out_reversal_marks_the_section_unstable(ranking) -> None:
     body = ranking_stability_dict(ranking, _holdout(StabilityStatus.REVERSED))
     assert body["holdout"]["status"] == "unstable"
@@ -224,7 +253,14 @@ def test_a_malformed_sd_interval_is_refused(name: str, interval, match: str) -> 
     with pytest.raises(ValueError, match=match):
         dataclasses.replace(pair, **{f"{name}_ci": interval})
     with pytest.raises(ValueError, match="without an estimate"):
-        dataclasses.replace(pair, **{name: None, f"{name}_ci": (-0.2, 0.0)})
+        if name == "paired_sd_diff":
+            dataclasses.replace(
+                pair, paired_sd_diff=None, paired_sd_diff_ci=(-0.2, 0.0)
+            )
+        else:
+            dataclasses.replace(
+                pair, holdout_sd_diff=None, holdout_sd_diff_ci=(-0.2, 0.0)
+            )
 
 
 @pytest.mark.parametrize(
@@ -265,6 +301,7 @@ def s8_ranking() -> PriorRanking:
     """S8's speed cases carry the strong prior's model into both priors."""
     strong, weak = sf.comparison(), sf.comparison(k=(0.02, 0.04))
     alloc = strong.allocation
+    assert alloc is not None
     specs = (
         ArmSpec(StrategyId.S1, "S1"),
         ArmSpec(StrategyId.S2, "S2 soft", impedance=sf.impedance(k=1.0, d=0.5)),

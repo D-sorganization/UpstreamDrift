@@ -89,11 +89,6 @@ def _budget_dict(report: ComparisonReport) -> dict[str, Any]:
     }
 
 
-def _entry_reason(entry: StrategyEntry) -> str:
-    reasons = [r.reason for r in entry.representations if r.reason]
-    return "; ".join(reasons) or _NO_ARM
-
-
 def _row_cell(row: RankedArm) -> dict[str, Any]:
     arm = row.arm
     if row.rank is not None:
@@ -117,7 +112,7 @@ def _strategy_cell(report: ComparisonReport, entry: StrategyEntry) -> dict[str, 
             "outcome": "not_evaluated",
             "label": None,
             "rank": None,
-            "reason": _entry_reason(entry),
+            "reason": entry.availability_reason or _NO_ARM,
         }
     cells = [_row_cell(r) for r in rows]
     order = {"ranked": 0, "excluded": 1, "not_evaluated": 2}

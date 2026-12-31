@@ -22,7 +22,7 @@
       {
         "id": "S9",
         "availability": "not_implemented",
-        "reason": "a joint-torque model has no biarticular muscles to couple"
+        "reason": "no biarticular comparison is built on the NSX-94 frame"
       },
       {
         "id": "S10",
@@ -64,7 +64,7 @@
       {
         "id": "S9",
         "availability": "not_implemented",
-        "reason": "a joint-torque model has no biarticular muscles to couple"
+        "reason": "no biarticular comparison is built on the NSX-94 frame"
       },
       {
         "id": "S10",
@@ -106,7 +106,7 @@
       {
         "id": "S9",
         "availability": "not_implemented",
-        "reason": "a joint-torque model has no biarticular muscles to couple"
+        "reason": "no biarticular comparison is built on the NSX-94 frame"
       },
       {
         "id": "S10",
