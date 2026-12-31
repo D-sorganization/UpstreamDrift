@@ -67,3 +67,23 @@ The adjacent JSON is synthetic. Compare against a direct block solve and
 Pinocchio torque differences at ±0.5 N·m. A 2 N preload lost normal support
 before testing friction, so the isolated friction check uses 4 N. MuJoCo
 parity covers only the matched free hinge. No swing calibration is implied.
+
+## Synthetic Swing Atlas
+
+Use [export_atlas](../../src/engines/common/swing_atlas.py) once per fixed
+pulse protocol. Supply verified hard-contact boxes or free motion and matching
+world-frame axes at each normalized phase. For each swing and trunk variant
+rank unit hinge Jacobian column lengths (perpendicular arm in m) in descending
+order with average ties. Keep the signed [pulse sensitivity](torque_pulse_sensitivity.md)
+and use paired valid axes for Spearman correlation with authority. Constant
+or insufficient samples yield null. A failed pair retains its exclusion reason.
+
+Supply the matched frozen velocity response per unit torque for the same pulse
+width and functional. The contour field is $|S_j/S_{frozen}|-1$ (null for
+zero denominator). Levels follow AffineDrift Stage 1 at `f1e7af2448`.
+Support uses the certified box and unit torque ball above. The inverse map
+uses the declared tolerance and penalty. Realized vectors are $g_j\tau_j$.
+No empirical verdict, tracking validation or swing calibration follows.
+
+Run `python3 -m pytest tests/unit/engines/test_swing_atlas.py` for exact
+unit-inertia recovery and byte-identical replay under reordered frames.
