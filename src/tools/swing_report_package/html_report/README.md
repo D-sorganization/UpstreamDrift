@@ -4,6 +4,15 @@ Writes one swing's results as a web page that needs no server and no network
 (#18234). The page holds charts, videos, a 3D model and a plain-language text for
 every showcase and package item.
 
+From a clean checkout, this one command builds the report on the synthetic
+swing (no data files or videos needed; open `demo/report.html`):
+
+```bash
+git submodule update --init vendor/ud-tools && python3 -m src.tools.swing_report_package.html_report --demo --out demo
+```
+
+It needs the project's core dependencies (`pip install -e .`). Other forms:
+
 ```bash
 # An invented swing, to see what the report looks like
 python3 -m src.tools.swing_report_package.html_report --demo --out demo
