@@ -30,7 +30,7 @@ def _fake_setup_configuration(
         },
         bdist_msi_options={
             "install_icon": str(
-                project_root / "src" / "launchers" / "assets" / "golf_robot_icon.ico"
+                project_root / "src" / "launchers" / "assets" / "golf_logo.ico"
             )
         },
         executables=(
@@ -39,11 +39,7 @@ def _fake_setup_configuration(
                 base="Win32GUI",
                 target_name="GolfModelingSuite.exe",
                 icon=str(
-                    project_root
-                    / "src"
-                    / "launchers"
-                    / "assets"
-                    / "golf_robot_icon.ico"
+                    project_root / "src" / "launchers" / "assets" / "golf_logo.ico"
                 ),
                 shortcut_name="UpstreamDrift",
                 shortcut_dir="DesktopFolder",
@@ -53,11 +49,7 @@ def _fake_setup_configuration(
                 base="Console",
                 target_name="GolfAPI.exe",
                 icon=str(
-                    project_root
-                    / "src"
-                    / "launchers"
-                    / "assets"
-                    / "golf_robot_icon.ico"
+                    project_root / "src" / "launchers" / "assets" / "golf_logo.ico"
                 ),
             ),
         ),
@@ -104,7 +96,7 @@ def test_setup_module_uses_real_src_layout(monkeypatch) -> None:
         "src/launchers/assets",
     ) in include_files
     assert config.bdist_msi_options["install_icon"] == str(
-        project_root / "src" / "launchers" / "assets" / "golf_robot_icon.ico"
+        project_root / "src" / "launchers" / "assets" / "golf_logo.ico"
     )
 
 
