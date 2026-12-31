@@ -30,7 +30,7 @@ import re
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, cast
 
 from src.shared.python.contracts import ContractViolationError, ensure, require
 
@@ -856,6 +856,45 @@ def _require_row_mappings(rows: list[Any], key: str) -> None:
     )
 
 
+def _audit_unverified_json_block(
+    key: str,
+    sid: str,
+    channel: str,
+    rows: list[Any],
+    owner_items: list[str],
+) -> str:
+    """Validate secondary citation requirements and return the matching action."""
+    _check(
+        channel in _ALLOWED_ACCESS_CHANNELS,
+        f"{key}: access_channel {channel!r} is not a documented value",
+        post=True,
+    )
+    if rows:
+        _check(
+            channel == "secondary",
+            f"{key}: unverified block carries rows without a secondary citation",
+            post=True,
+        )
+        _check(
+            not _contains_null(rows),
+            f"{key}: secondary rows must not contain nulls",
+            post=True,
+        )
+    else:
+        _check(
+            channel == "not_accessed",
+            f"{key}: unverified block with no rows must use access_channel 'not_accessed'",
+            post=True,
+        )
+    owner_match = _owner_action_match(owner_items, sid, key)
+    _check(
+        owner_match is not None,
+        f"{key}: missing Owner Action",
+        post=True,
+    )
+    return cast(str, owner_match)
+
+
 def _audit_one_json_block(
     data: dict[str, Any],
     dois: dict[str, str],
@@ -887,35 +926,7 @@ def _audit_one_json_block(
     numeric_row_count = len(rows)
     if not verified:
         owner_key = key
-        _check(
-            channel in _ALLOWED_ACCESS_CHANNELS,
-            f"{key}: access_channel {channel!r} is not a documented value",
-            post=True,
-        )
-        if rows:
-            _check(
-                channel == "secondary",
-                f"{key}: unverified block carries rows without a secondary citation",
-                post=True,
-            )
-        else:
-            _check(
-                channel == "not_accessed",
-                f"{key}: unverified block with no rows must use access_channel 'not_accessed'",
-                post=True,
-            )
-        if rows:
-            _check(
-                not _contains_null(rows),
-                f"{key}: secondary rows must not contain nulls",
-                post=True,
-            )
-        owner_match = _owner_action_match(owner_items, sid, key)
-        _check(
-            owner_match is not None,
-            f"{key}: missing Owner Action",
-            post=True,
-        )
+        owner_match = _audit_unverified_json_block(key, sid, channel, rows, owner_items)
     else:
         _check(
             _has_verified_locator(loc, channel),
