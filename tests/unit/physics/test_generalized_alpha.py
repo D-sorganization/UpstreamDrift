@@ -55,7 +55,7 @@ def test_unresolved_mode_is_damped_only_below_unit_spectral_radius() -> None:
 def test_nonlinear_spring_conserves_energy() -> None:
     run = integrate(Oscillator(5.0, cubic=40.0), [1.0], [0.0], 2.0, 0.0005, 1.0)
     energy = 0.5 * run.v**2 + 12.5 * run.q**2 + 10.0 * run.q**4
-    np.testing.assert_allclose(energy, energy[0], rtol=1e-5)
+    np.testing.assert_allclose(energy, 22.5, rtol=1e-5)
 
 
 @pytest.mark.parametrize("step", [0.0, -0.1, math.nan, math.inf, True, "0.1", 0.3])
@@ -81,6 +81,21 @@ def test_invalid_initial_states_are_refused(q0: list, v0: list) -> None:
         integrate(Oscillator(1.0), q0, v0, 1.0, 0.1)
 
 
+class _BreaksAfterStart(Oscillator):
+    def force(self, t: float, q: np.ndarray, v: np.ndarray) -> np.ndarray:
+        return super().force(t, q, v) * (math.nan if t > 0.1 else 1.0)
+
+
 def test_diverging_solve_names_the_step_instead_of_returning_data() -> None:
+    with pytest.raises(SimulationStepError, match="step 2"):
+        integrate(_BreaksAfterStart(1.0), [1.0], [0.0], 1.0, 0.1)
+
+
+class _WrongTangent(Oscillator):
+    def tangents(self, q: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        return np.zeros((1, 1)), np.array([[-0.9 * self.omega**2]])
+
+
+def test_stalled_iteration_is_an_error() -> None:
     with pytest.raises(SimulationStepError, match="step 1"):
-        integrate(Oscillator(1.0, cubic=math.inf), [1.0], [1.0], 1.0, 0.1)
+        integrate(_WrongTangent(100.0), [1.0], [0.0], 1.0, 0.1)
