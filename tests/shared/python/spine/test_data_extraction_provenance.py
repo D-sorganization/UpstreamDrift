@@ -1156,6 +1156,19 @@ def test_json_rows_in_self_reference_and_unbound_sibling_fail_closed(
     ):
         audit_repo_data_extraction(doc)
 
+    alias = tmp_path / "alias.md"
+    alias.hardlink_to(doc)
+    hard_link_ref = _json_block(rows=[], rows_in=alias.name)
+    doc.write_text(
+        JSON_DOC_TEMPLATE.replace("{blocks}", f"```json\n{hard_link_ref}\n```")
+        + "\n| item | value |\n| :--- | ---: |\n| x | 1.0 |\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ProvenanceValidationError, match="must not reference the audited document"
+    ):
+        audit_repo_data_extraction(doc)
+
     sibling = tmp_path / "lim_2012_extraction.md"
     sibling.write_text(
         "| phase | value |\n| :--- | :--- |\n| downswing | 6.1 |\n",
@@ -1852,17 +1865,18 @@ def test_json_pages_non_ascii_digits_fail_closed(pages: str, tmp_path: Path) -> 
 # --- honest labelling: unit default, Owner Action tier, evidence class -------
 
 
-def test_json_omitted_unit_is_labelled_as_an_assumed_ratio(tmp_path: Path) -> None:
-    with pytest.warns(
-        ProvenanceAssumptionWarning, match="omitted unit is an assumption"
-    ):
+def test_json_omitted_unit_stays_missing_and_blocks_verification(
+    tmp_path: Path,
+) -> None:
+    with pytest.warns(ProvenanceAssumptionWarning, match="unit remains missing"):
         report = audit_repo_data_extraction(
             _write_json_doc(tmp_path, _json_block(unit=None))
         )
     block = report.blocks[0]
-    assert block.units == ("ratio",)
+    assert block.units == ()
     assert block.units_assumed is True
     assert report.assumed_unit_keys == frozenset({block.citation_key})
+    assert is_spn0b_fully_verified(report) is False
 
     declared = _write_json_doc(tmp_path, _json_block(unit="MPa"))
     with warnings.catch_warnings():
@@ -1872,14 +1886,52 @@ def test_json_omitted_unit_is_labelled_as_an_assumed_ratio(tmp_path: Path) -> No
     assert report.assumed_unit_keys == frozenset()
 
 
+def test_abstract_evidence_does_not_complete_spn0b_verification() -> None:
+    abstract_blocks = tuple(
+        CitationBlockProvenance(
+            f"{source_id}:abstract",
+            doi,
+            "Abstract, Results",
+            ("BW",),
+            True,
+            1,
+            False,
+            access_channel="primary_abstract",
+        )
+        for source_id, doi in _MANDATORY_SOURCE_DOIS.items()
+    )
+    report = DataExtractionAuditReport(abstract_blocks, frozenset())
+    assert all(block.verified_from_primary for block in report.blocks)
+    assert is_spn0b_fully_verified(report) is False
+
+
+def test_fully_verified_requires_declared_units_for_every_source() -> None:
+    blocks = tuple(
+        CitationBlockProvenance(
+            f"{source_id}:table",
+            doi,
+            "Table 1, p. 1",
+            () if source_id == "lim2012" else ("N",),
+            True,
+            1,
+            True,
+            units_assumed=source_id == "lim2012",
+        )
+        for source_id, doi in _MANDATORY_SOURCE_DOIS.items()
+    )
+    report = DataExtractionAuditReport(blocks, frozenset())
+    assert report.assumed_unit_keys == frozenset({"lim2012:table"})
+    assert is_spn0b_fully_verified(report) is False
+
+
 def test_live_document_unit_omissions_are_reported_as_assumptions() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ProvenanceAssumptionWarning)
         report = audit_repo_data_extraction(LIVE_DOC)
     assumed = report.assumed_unit_keys
     all_keys = {b.citation_key for b in report.blocks}
-    # The Bruno supplemental-coupling block is verified and carries 20 rows
-    # under an assumed dimensionless unit, so the assumption must be visible.
+    # The Bruno supplemental-coupling block has 20 rows but no declared unit,
+    # so its omission must remain visible and prevent a complete verdict.
     assert "bruno2015:B2_per_joint_coupling_supplemental_table_2" in assumed
     # Pinned exactly: a subset check cannot catch a drifted count, and both the
     # .tex paragraph and the PR body quote the live numbers (8 of 13 blocks).
@@ -1896,9 +1948,7 @@ def test_live_document_unit_omissions_are_reported_as_assumptions() -> None:
             "sugaya1999:C1_crunch_factor_definition",
         }
     )
-    assert all(
-        b.units == ("ratio",) for b in report.blocks if b.citation_key in assumed
-    )
+    assert all(not b.units for b in report.blocks if b.citation_key in assumed)
     assert "wilke1999:W1_intradiscal_pressure_L4L5" not in assumed
 
 

@@ -7,10 +7,10 @@ document (or of a sibling file it delegates rows to), so none of it can
 confirm that a number was read correctly from the primary publication. The
 following three labels are part of the contract, not caveats:
 
-- An omitted ``unit`` is not a neutral omission: it is the dimensionless
-  ``ratio`` assumption, recorded per block as ``units_assumed``, listed in
+- An omitted ``unit`` remains missing: no dimensionless value is inferred.
+  The omission is recorded per block as ``units_assumed``, listed in
   ``DataExtractionAuditReport.assumed_unit_keys`` and warned about at the
-  point the default is applied.
+  point it is found.
 - An Owner Action link is tiered. ``exact_key`` (the backticked source or
   citation key) is the strong tier; ``author_year`` (author and year as whole
   words in prose) is a weaker tier and is never reported as an exact-key link.
@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import warnings
 from dataclasses import dataclass
@@ -164,10 +165,6 @@ _BULLET_RE = re.compile(r"^-\s+\*\*([a-z_]+):\*\*\s*(.+?)\s*$", re.MULTILINE)
 # strong Owner Action tier requires.
 _OWNER_KEY_RE = re.compile(r"`([A-Za-z0-9_:]+)`")
 
-#: Unit applied when a JSON block omits ``unit``. An omission is an
-#: assumption of dimensionlessness, never an unknown left open.
-DEFAULT_UNIT_ASSUMPTION = "ratio"
-
 #: Strong Owner Action tier: an item carries the backticked source or
 #: citation key verbatim.
 OWNER_ACTION_EXACT_KEY = "exact_key"
@@ -202,7 +199,7 @@ class CitationBlockProvenance:
     document's own text (a delegated ``rows_in`` sibling is also parsed text),
     so they describe what the document records, not whether the numbers were
     read correctly from the primary source. ``units_assumed`` is True when the
-    block omitted ``unit`` and the dimensionless ``ratio`` was assumed.
+    block omitted ``unit``; ``units`` then stays empty.
     ``owner_action_match`` names the tier of the Owner Action link for an
     unverified block and is None for a verified one.
     """
@@ -216,6 +213,7 @@ class CitationBlockProvenance:
     has_page_level_locator: bool
     units_assumed: bool = False
     owner_action_match: str | None = None
+    access_channel: str = "primary_pdf_text"
 
 
 @dataclass(frozen=True, slots=True)
@@ -494,11 +492,18 @@ def _rows_in_numeric_count(
         not rel.is_absolute() and target.is_relative_to(root),
         f"{key}: rows_in {name!r} escapes the document directory",
     )
-    _check(
-        doc_path is None or target != doc_path.resolve(),
-        f"{key}: rows_in {name!r} must not reference the audited document",
-    )
     _check(target.is_file(), f"{key}: rows_in {name!r} does not exist")
+    if doc_path is not None:
+        try:
+            same_document = os.path.samefile(target, doc_path)
+        except OSError as exc:
+            raise ProvenanceValidationError(
+                f"{key}: rows_in {name!r} identity cannot be verified"
+            ) from exc
+        _check(
+            not same_document,
+            f"{key}: rows_in {name!r} must not reference the audited document",
+        )
     try:
         body = target.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
@@ -762,24 +767,19 @@ def _check_optional_block_meta(
 def _block_units(data: dict[str, Any], key: str) -> tuple[tuple[str, ...], bool]:
     """Return the block's canonical units and whether the unit was assumed.
 
-    Postconditions: the second element is True only for the documented
-    default, in which case the units are ``(DEFAULT_UNIT_ASSUMPTION,)``.
+    Postconditions: the second element is True only when no unit was declared;
+    no unit is inferred in that case.
     """
     if "unit" not in data:
-        # An omitted unit is not a neutral omission and not an unknown left
-        # open: the quantity is assumed dimensionless (live mixed-unit blocks
-        # such as Bruno B1-B5 carry per-row quantities instead). The
-        # assumption is labelled here -- on the block as ``units_assumed``, in
-        # the report as ``assumed_unit_keys`` and in this warning. An explicit
-        # null unit or a typo'd key is a fabrication and fails closed below.
+        # Preserve omission as missing data. The marker and warning make it
+        # visible, and the readiness verdict rejects the undeclared unit.
         warnings.warn(
-            f"{key}: no 'unit' declared; assuming the dimensionless "
-            f"{DEFAULT_UNIT_ASSUMPTION!r}. An omitted unit is an assumption, "
-            "not a neutral omission.",
+            f"{key}: no 'unit' declared; unit remains missing and verification "
+            "is not ready.",
             ProvenanceAssumptionWarning,
             stacklevel=4,
         )
-        return (DEFAULT_UNIT_ASSUMPTION,), True
+        return (), True
     raw_unit = data.get("unit")
     _check(raw_unit is not None, f"{key}: unit must not be null")
     _check(isinstance(raw_unit, str), f"{key}: unit must be a string")
@@ -953,6 +953,7 @@ def _audit_one_json_block(
             _is_page_loc(loc),
             units_assumed=units_assumed,
             owner_action_match=owner_match,
+            access_channel=channel,
         ),
         owner_key,
     )
@@ -1050,13 +1051,16 @@ def _check_block_record(block: CitationBlockProvenance, seen_keys: set[str]) -> 
         and block.locator == block.locator.strip(),
         f"{ck}: locator must be a non-empty unpadded string",
     )
-    _check(
-        type(block.units) is tuple
-        and bool(block.units)
-        and all(type(u) is str and u in CANONICAL_SPINE_UNITS for u in block.units)
-        and len(set(block.units)) == len(block.units),
-        f"{ck}: units {block.units!r}",
+    valid_units = type(block.units) is tuple and (
+        (block.units_assumed is True and not block.units)
+        or (
+            block.units_assumed is False
+            and bool(block.units)
+            and all(type(u) is str and u in CANONICAL_SPINE_UNITS for u in block.units)
+            and len(set(block.units)) == len(block.units)
+        )
     )
+    _check(valid_units, f"{ck}: units {block.units!r}")
     _check(
         type(block.verified_from_primary) is bool,
         f"{ck}: verified_from_primary must be bool",
@@ -1076,8 +1080,9 @@ def _check_block_record(block: CitationBlockProvenance, seen_keys: set[str]) -> 
     )
     _check(type(block.units_assumed) is bool, f"{ck}: units_assumed must be bool")
     _check(
-        not block.units_assumed or block.units == (DEFAULT_UNIT_ASSUMPTION,),
-        f"{ck}: unit assumption claimed for a declared unit {block.units!r}",
+        type(block.access_channel) is str
+        and block.access_channel in _ALLOWED_ACCESS_CHANNELS,
+        f"{ck}: invalid access_channel {block.access_channel!r}",
     )
     _check(
         block.owner_action_match is None
@@ -1112,23 +1117,25 @@ def _check_block_record(block: CitationBlockProvenance, seen_keys: set[str]) -> 
 
 
 def _spn0b_verdict(report: DataExtractionAuditReport) -> bool:
-    """Recompute the SPN-0b verdict from the report's own block fields."""
+    """Recompute readiness from declared units and non-abstract evidence."""
     present_sources = {b.citation_key.split(":", 1)[0].lower() for b in report.blocks}
     return (
         present_sources >= _REQUIRED_SPN0B_SOURCES
         and all(b.verified_from_primary for b in report.blocks)
+        and all(not b.units_assumed for b in report.blocks)
+        and all(b.access_channel != "primary_abstract" for b in report.blocks)
         and report.owner_action_keys == frozenset()
     )
 
 
 def is_spn0b_fully_verified(report: DataExtractionAuditReport) -> bool:
-    """Return True iff the report is self-consistent and all blocks claim verification.
+    """Return True iff the report is self-consistent and ready for verification.
 
     Preconditions: ``report`` is a ``DataExtractionAuditReport``.
     Postconditions: the verdict is recomputed from the report's own fields
     (DOI shape, canonical units, locator/page-flag consistency, unit-assumption
-    and Owner Action tier labelling, exact field types, and the unverified-key
-    set), so a hand-forged record whose fields disagree with each other fails
+    and access-channel labelling, Owner Action tier labelling, exact field
+    types, and the unverified-key set), so a hand-forged record that disagrees fails
     closed instead of reading as verified. A delegated ``rows_in`` block records
     the sibling file's numeric row count, so a verified block always carries
     ``numeric_row_count >= 1``. Deleting a mandatory SPN-0b source makes the
