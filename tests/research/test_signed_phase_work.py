@@ -18,11 +18,16 @@ from scripts.research.proximal_distal_energy.forward_two_arm import (
 from scripts.research.signed_phase_work import export_phase
 from src.shared.python.biomechanics.drift_control_transfer import phase_shares
 
+Motion = tuple[ForwardTwoArmTrace, arm.TwoArmParams]
 pytestmark = [pytest.mark.unit, pytest.mark.scientific]
 
 
 @pytest.fixture
-def motion() -> tuple[ForwardTwoArmTrace, arm.TwoArmParams]:
+def motion() -> Motion:
+    return _rollout(0.01, 0.0002)
+
+
+def _rollout(duration: float, step: float) -> Motion:
     params = arm.TwoArmParams.publication_default()
     q = params.consistent_configuration(np.array([0.0, -0.50]), 0.16)
     return rollout_forward_two_arm(
@@ -30,7 +35,7 @@ def motion() -> tuple[ForwardTwoArmTrace, arm.TwoArmParams]:
         np.zeros(7),
         constant_control(arm.TwoArmControl(18, 6, -2.5, 16, 5, 1.5)),
         params,
-        ForwardTwoArmConfig(duration_s=0.01, step_s=0.0002),
+        ForwardTwoArmConfig(duration_s=duration, step_s=step),
     ), params
 
 
@@ -55,9 +60,7 @@ def test_signed_percentages(
         assert shares == pytest.approx(expected)
 
 
-def test_exported_power_work_and_shares_at_every_interface(
-    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams],
-) -> None:
+def test_exported_power_work_and_shares_at_every_interface(motion: Motion) -> None:
     trace, params = motion
     report = export_phase(trace.time, trace.q, trace.qdot, trace.controls, params)
     json.dumps(report, allow_nan=False)
@@ -106,9 +109,7 @@ def test_exported_power_work_and_shares_at_every_interface(
     assert abs(club["drift"]["work_j"][-1]) > 1e-6
 
 
-def test_stationary_phase_withholds_shares(
-    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams],
-) -> None:
+def test_stationary_phase_withholds_shares(motion: Motion) -> None:
     trace, params = motion
     q = np.repeat(trace.q[:1], 2, axis=0)
     report = export_phase(
@@ -120,9 +121,7 @@ def test_stationary_phase_withholds_shares(
 
 @pytest.mark.parametrize("shoulder", [0, 3])
 def test_arm_work_must_close_even_when_club_is_unchanged(
-    shoulder: int,
-    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams],
-    monkeypatch: pytest.MonkeyPatch,
+    shoulder: int, motion: Motion, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trace, params = motion
     tr = arm.two_arm_joint_transfer_trajectory(
@@ -137,7 +136,7 @@ def test_arm_work_must_close_even_when_club_is_unchanged(
 
 
 def test_wrong_drift_rejected_even_when_split_closes(
-    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams], monkeypatch: pytest.MonkeyPatch
+    motion: Motion, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trace, params = motion
     wrong = arm.TwoArmControl(right_shoulder_nm=1)
@@ -146,16 +145,14 @@ def test_wrong_drift_rejected_even_when_split_closes(
         export_phase(trace.time, trace.q, trace.qdot, trace.controls, params)
 
 
-def test_wrong_clock_fails_energy_check(
-    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams],
-) -> None:
+def test_wrong_clock_fails_energy_check(motion: Motion) -> None:
     trace, params = motion
     with pytest.raises(ValueError, match="segment energy"):
         export_phase(trace.time * 2, trace.q, trace.qdot, trace.controls, params)
 
 
 def test_wrong_grip_power_rejected(
-    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams], monkeypatch: pytest.MonkeyPatch
+    motion: Motion, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trace, params = motion
     original = arm.contact_wrench
@@ -170,7 +167,7 @@ def test_wrong_grip_power_rejected(
 
 
 def test_corrupt_elbow_drift_cannot_hide_in_residual(
-    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams], monkeypatch: pytest.MonkeyPatch
+    motion: Motion, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     trace, params = motion
     tr = arm.two_arm_joint_transfer_trajectory(
@@ -189,7 +186,6 @@ def test_reversed_unsigned_time_rejected() -> None:
 
 
 def test_phase_shares_weight_nonuniform_intervals() -> None:
-    # 1 J in the first interval and 3 J in the second, despite equal peak power.
     shares = phase_shares(
         np.array([0.0, 1.0, 4.0]), np.array([2, 0, 0]), np.array([0, 0, 2])
     )
@@ -203,12 +199,19 @@ def test_invalid_power(bad: object) -> None:
 
 
 @pytest.mark.parametrize("scale", [True, 1.5])
-def test_short_phase_rejects_invalid_torques(
-    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams], scale: float
-) -> None:
+def test_short_phase_rejects_invalid_torques(motion: Motion, scale: float) -> None:
     t, params = motion
-    wrong = arm.TwoArmControl(*(x * scale for x in vars(t.controls[0]).values()))
-    if scale is True:
-        wrong = replace(t.controls[0], right_shoulder_nm=True)
+    export_phase(t.time[:2], t.q[:2], t.qdot[:2], t.controls[:2], params)
+    command = t.controls[0]
+    wrong = (
+        replace(command, right_shoulder_nm=True)
+        if scale is True
+        else arm.TwoArmControl(*(x * scale for x in vars(command).values()))
+    )
     with pytest.raises(ValueError, match="real" if scale is True else "segment energy"):
         export_phase(t.time[:2], t.q[:2], t.qdot[:2], (wrong, wrong), params)
+
+
+def test_longer_phase_scales_with_segment_work() -> None:
+    t, p = _rollout(0.05, 0.0001)
+    export_phase(t.time, t.q, t.qdot, t.controls, p)

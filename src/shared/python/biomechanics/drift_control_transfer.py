@@ -627,23 +627,29 @@ def summarize_phases(
     return tuple(summaries)
 
 
+def phase_array(values: Any) -> np.ndarray:
+    """Reject coercible metadata, including booleans mixed with numeric samples."""
+    if not isinstance(values, np.ndarray):
+        for value in np.asarray(values, dtype=object).flat:
+            if np.asarray(value).dtype.kind not in "iuf":
+                raise ValueError("expected real phase samples")
+    array = np.asarray(values)
+    if array.dtype.kind not in "iuf" or not np.isfinite(array).all():
+        raise ValueError("expected finite real phase samples")
+    return array.astype(float, copy=False)
+
+
 def phase_shares(
     time: np.ndarray, drift: np.ndarray, control: np.ndarray
 ) -> tuple[float, float] | None:
-    """Return signed drift and control percentages for one complete phase.
-
-    Integrate both components in watts over increasing seconds. Withhold
-    percentages when net work is zero or below 20% of gross work. Integrate
-    magnitudes before cancellation, including reversals within a component.
-    """
-    time, drift, control = (np.asarray(a, dtype=float) for a in (time, drift, control))
+    """Integrate watts over seconds, withholding shares below 20% of gross work."""
+    time, drift, control = map(phase_array, (time, drift, control))
     if (
         time.ndim != 1
         or time.size < 2
         or not np.all(np.diff(time) > 0)
         or drift.shape != time.shape
         or control.shape != time.shape
-        or not np.all(np.isfinite([time, drift, control]))
     ):
         raise ValueError("expected aligned finite power and increasing phase times")
     d, c, gross = _cumulative_trapezoid(
@@ -731,6 +737,7 @@ __all__ = [
     "compute_path_frame",
     "compute_path_weighted_mean_force",
     "compute_power_and_work",
+    "phase_array",
     "phase_shares",
     "project_forces_onto_path",
     "summarize_phases",

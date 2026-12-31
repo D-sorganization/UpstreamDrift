@@ -11,15 +11,13 @@ from src.shared.python.biomechanics.drift_control_transfer import (
     JointTransferTrajectory,
     PowerWorkDecomposition,
     compute_power_and_work,
+    phase_array,
     phase_shares,
 )
 from src.shared.python.biomechanics.ztcf import compute_ztcf_accelerations
 
 from .proximal_distal_energy import two_arm_closed_loop as arm
 
-_POWER_W = 1e-6
-_ENERGY_J = 1e-5
-_FORCE_N = 1e-7
 _HANDS = [2, 5]
 _COMPONENTS = ("total", "drift", "control")
 
@@ -30,9 +28,7 @@ def _drift_forces(q: np.ndarray, v: np.ndarray, params: arm.TwoArmParams) -> np.
     coriolis = arm.coriolis_vector(q, v, params)
     gravity = arm.gravity_vector(q, params)
     free = compute_ztcf_accelerations(
-        mass_matrix=mass,
-        coriolis_vector=coriolis,
-        gravity_vector=gravity,
+        mass_matrix=mass, coriolis_vector=coriolis, gravity_vector=gravity
     )
     jac = arm.constraint_jacobian(q, params)
     gamma = arm._constraint_acceleration_bias(q, v, params)
@@ -41,7 +37,6 @@ def _drift_forces(q: np.ndarray, v: np.ndarray, params: arm.TwoArmParams) -> np.
     # Multipliers act on the arms. The club receives their opposite.
     contacts = np.linalg.solve(gram, jac @ free + gamma)
     acceleration = free - response @ contacts
-    # Feed the independently solved state into the published reaction recovery.
     constraint = jac @ acceleration + gamma
     balance = mass @ acceleration + jac.T @ contacts + coriolis + gravity
     solution = arm.DynamicsSolution(
@@ -71,26 +66,23 @@ def _check_wrench(
     for i, (state, speed) in enumerate(zip(q, v, strict=True)):
         independent = _drift_forces(state, speed, params)
         error = float(np.max(np.abs(independent - tr.force_drift[i])))
-        if not np.isfinite(error) or error > _FORCE_N:
+        limit = 1e-11 * max(1.0, np.abs(independent).max())
+        if not np.isfinite(error) or error > limit:
             raise ValueError("independent zero-command joint reactions disagree")
         force_error = max(force_error, error)
+        pos, vel = tr.position[i], tr.velocity[i]
         for component in _COMPONENTS:
             forces = getattr(tr, f"force_{component}")[i, _HANDS]
             wrench = arm.contact_wrench(
-                forces[0],
-                forces[1],
-                tr.position[i, 2],
-                tr.position[i, 5],
-                state[4:6],
-                tr.velocity[i, 2],
-                tr.velocity[i, 5],
+                forces[0], forces[1], pos[2], pos[5], state[4:6], vel[2], vel[5]
             )
             center_power = wrench.resultant_force_n @ speed[4:6] + (
                 wrench.moment_about_center_nm * speed[6]
             )
-            point_power = getattr(work, f"force_power_{component}")[i, _HANDS].sum()
-            difference = abs(float(center_power - point_power))
-            if not np.isfinite(difference) or difference > _POWER_W:
+            powers = getattr(work, f"force_power_{component}")[i, _HANDS]
+            difference = abs(float(center_power - powers.sum()))
+            limit = 5e-8 * max(0.1, np.abs(powers).sum())
+            if not np.isfinite(difference) or difference > limit:
                 raise ValueError("grip and club-center power disagree")
             power_error = max(power_error, difference)
     return force_error, power_error
@@ -116,7 +108,11 @@ def _energy_error(
     ) -> None:
         energy = mass * (params.gravity_m_s2 * y + (velocity**2).sum(axis=1) / 2)
         energy += inertia * omega**2 / 2
-        errors.append(float(np.max(np.abs(energy - energy[0] - received))))
+        error = float(np.max(np.abs(energy - energy[0] - received)))
+        limit = max(1e-10, 3e-4 * np.abs(np.diff(received)).sum())
+        if not np.isfinite(error) or error > limit:
+            raise ValueError("segment energy does not close within tolerance")
+        errors.append(error)
 
     incoming = work.total_work_total
     for start in (0, 3):
@@ -146,8 +142,6 @@ def _energy_error(
         v[:, 6],
         incoming[:, _HANDS].sum(axis=1),
     )
-    if not np.isfinite(errors).all() or max(errors) > _ENERGY_J:
-        raise ValueError("segment energy does not close within tolerance")
     return max(errors)
 
 
@@ -181,6 +175,8 @@ def export_phase(
     params: arm.TwoArmParams,
 ) -> dict[str, Any]:
     """Return a JSON-ready phase including both boundary samples, or reject it."""
+    time, q, qdot = map(phase_array, (time, q, qdot))
+    phase_array([list(vars(command).values()) for command in controls])
     tr = arm.two_arm_joint_transfer_trajectory(time, q, qdot, controls, params)
     work = compute_power_and_work(tr)
     force_error, power_error = _check_wrench(tr, work, q, qdot, params)
