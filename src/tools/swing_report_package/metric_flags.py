@@ -78,6 +78,15 @@ class Source:
     population: str
     confidence: str
 
+    def __post_init__(self) -> None:
+        for name in ("citation", "sample"):
+            if not str(getattr(self, name) or "").strip():
+                raise ValueError(f"a source needs a {name} statement")
+        if self.golfers is not None and (
+            type(self.golfers) is not int or self.golfers < 2
+        ):
+            raise ValueError("golfers must be a whole number of at least 2, or null")
+
 
 @dataclass(frozen=True)
 class Reference:
@@ -91,9 +100,19 @@ class Reference:
     source: Source
     definition: str
 
+    def __post_init__(self) -> None:
+        if not math.isfinite(self.mean):
+            raise ValueError(f"{self.metric}: mean must be finite")
+        if self.sd is None:
+            return
+        if not (math.isfinite(self.sd) and self.sd > 0.0):
+            raise ValueError(f"{self.metric}: sd must be finite and positive")
+        if self.source.golfers is None:
+            raise ValueError(f"{self.metric}: a spread needs the number of golfers")
+
     def interval(self) -> tuple[float, float] | None:
         """Prediction interval for one new golfer of the sampled population."""
-        if self.sd is None or not self.source.golfers:
+        if self.sd is None or self.source.golfers is None:
             return None
         from scipy.stats import t
 
@@ -119,17 +138,27 @@ class Finding:
 
 
 @lru_cache(maxsize=1)
-def load_reference() -> tuple[Reference, ...]:
-    """Every published value with its source."""
-    text = (_HERE / "reference_sources.json").read_text(encoding="utf-8")
+def load_reference(folder: Path = _HERE) -> tuple[Reference, ...]:
+    """Every published value in ``folder`` with its source.
+
+    Raises ``ValueError`` for a row without a known source, a spread without a
+    sample size, a repeated metric and club, or two units for one metric.
+    """
+    text = (folder / "reference_sources.json").read_text(encoding="utf-8")
     sources = {k: Source(**v) for k, v in json.loads(text)["sources"].items()}
-    lines = (_HERE / "reference_ranges.csv").read_text(encoding="utf-8").splitlines()
+    lines = (folder / "reference_ranges.csv").read_text(encoding="utf-8").splitlines()
     rows = []
     for row in csv.DictReader(lines):
         sd = float(row["sd"]) if row["sd"] else None
         fixed = {k: row[k] for k in ("metric", "club", "units", "definition")}
+        if row["source"] not in sources:
+            raise ValueError(f"{row['metric']}: unknown source {row['source']!r}")
         source = sources[row["source"]]
         rows.append(Reference(mean=float(row["mean"]), sd=sd, source=source, **fixed))
+    if len({(r.metric, r.club) for r in rows}) != len(rows):
+        raise ValueError("a metric and club is given twice in the reference")
+    if len({(r.metric, r.units) for r in rows}) != len({r.metric for r in rows}):
+        raise ValueError("a reference metric is given in two units")
     return tuple(rows)
 
 
@@ -163,7 +192,9 @@ def _physical_fault(metric: str, values: dict[str, float]) -> str:
         return f"is above {MAX_SPEED_M_S[metric]:g} m/s; check that it is not in mph"
     if metric == "smash_factor" and value > SMASH_LIMIT:
         return f"is above the collision limit {SMASH_LIMIT:.2f}"
-    if metric == "ball_speed" and club and value > club * SMASH_LIMIT:
+    if metric == "ball_speed" and club is not None and value > club * SMASH_LIMIT:
+        if club <= 0.0:
+            return "cannot happen without a positive clubhead speed"
         return f"needs a smash factor of {value / club:.2f}; limit {SMASH_LIMIT:.2f}"
     if metric == "total" and value < values.get("carry", -math.inf):
         return "is shorter than the carry"

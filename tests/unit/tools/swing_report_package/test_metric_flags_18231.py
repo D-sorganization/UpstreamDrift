@@ -116,3 +116,77 @@ def test_the_flag_file_says_what_was_not_checked(tmp_path: Path) -> None:
     assert document["counts"] == {"no_reference": 1}
     assert document["flags"][0]["metric"] == "hand_speed"
     assert "not a medical or coaching judgement" in document["note"]
+
+
+@pytest.mark.parametrize("club_speed", [0.0, -0.0])
+def test_a_ball_speed_without_clubhead_speed_is_implausible(club_speed) -> None:
+    club = MetricValue("clubhead_speed", club_speed, "m/s")
+    ball = MetricValue("ball_speed", 80.0, "m/s")
+    found = _check("driver", club, ball)["ball_speed"]
+    assert found.status is Status.IMPLAUSIBLE
+    assert "clubhead speed" in found.detail
+
+
+_ROW = "x_factor_peak,5-iron,deg,56,4,meister2011,"
+
+
+def _reference_copy(folder: Path, rows: list[str], **source: object) -> Path:
+    """Synthetic reference files: one header, ``rows`` and one edited source."""
+    header = "metric,club,units,mean,sd,source,definition"
+    (folder / "reference_ranges.csv").write_text(
+        "\n".join([header, *rows]), encoding="utf-8"
+    )
+    entry = {
+        "citation": "Made-up study",
+        "url": "https://example.invalid",
+        "opened": "2026-01-01",
+        "sample": "10 golfers",
+        "golfers": 10,
+        "population": "Synthetic",
+        "confidence": "low",
+    } | source
+    text = json.dumps({"sources": {"meister2011": entry}})
+    (folder / "reference_sources.json").write_text(text, encoding="utf-8")
+    return folder
+
+
+def test_a_complete_synthetic_reference_loads(tmp_path: Path) -> None:
+    rows = load_reference(_reference_copy(tmp_path, [_ROW + "made up"]))
+    assert rows[0].interval() is not None
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"citation": " "},
+        {"sample": ""},
+        {"golfers": None},
+        {"golfers": 1},
+        {"golfers": True},
+        {"golfers": 10.5},
+    ],
+)
+def test_a_spread_without_source_or_sample_size_is_refused(
+    tmp_path: Path, source: dict
+) -> None:
+    folder = _reference_copy(tmp_path, [_ROW + "made up"], **source)
+    with pytest.raises(ValueError, match="citation|sample|golfers"):
+        load_reference(folder)
+
+
+@pytest.mark.parametrize(
+    ("rows", "message"),
+    [
+        ([_ROW.replace("meister2011", "")], "source"),
+        ([_ROW.replace(",4,", ",nan,")], "sd"),
+        ([_ROW.replace(",4,", ",-4,")], "sd"),
+        ([_ROW.replace(",56,", ",inf,")], "mean"),
+        ([_ROW, _ROW], "twice"),
+        ([_ROW, _ROW.replace("5-iron,deg", "driver,rad")], "units"),
+    ],
+)
+def test_a_bad_reference_row_is_refused(
+    tmp_path: Path, rows: list[str], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        load_reference(_reference_copy(tmp_path, rows))

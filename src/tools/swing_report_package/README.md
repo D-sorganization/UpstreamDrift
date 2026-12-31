@@ -82,7 +82,9 @@ its settings and the results file's hash still match.
 
 `reference_ranges.csv` holds the published values and `reference_sources.json`
 the citation, sample size, population, confidence and the date each source was
-opened. The only ranges with a spread are 5-iron swings by 10 or 11
+opened. Loading refuses a row without a known source, citation and sample
+statement, a spread without the number of golfers, and a repeated metric and
+club. The only ranges with a spread are 5-iron swings by 10 or 11
 professional golfers from one laboratory. They describe elite players, not
 amateurs, and are never applied to another club. Driver, 7-iron and wedge rows
 are tour averages only. The physical limits carry engineering allowances (5% on
