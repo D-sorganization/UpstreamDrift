@@ -71,6 +71,11 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 @media(max-width:720px){
  body:has(:is(#delivery,#events,#metrics,#rotation)[open]) :is(#cameras,#drawer,#tools){display:none}
  body:has(#inspector[open]) :is(#cameras,#drawer,#frameRow){display:none}
+ /* With every panel closed the five titles fit above the tools; a wider font scrolls them. */
+ #views:not(:has(>details[open])){gap:4px;overflow-y:auto}
+ #views>details:not([open]){flex-shrink:0}
+ #views>details:not([open])>summary{padding-block:4px;line-height:1.25;align-content:center}
+ #cameras{gap:4px}#cameras button{padding:6px;font-size:13px}
  /* One panel at a time: the closed ones give it their room, and the swing keeps 260px. */
  #views:has(>details[open])>details:not([open]){display:none}
  #side:has(#views>details[open])>#views{flex:1}

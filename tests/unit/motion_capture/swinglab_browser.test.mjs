@@ -437,6 +437,42 @@ test('validation follows selection and resets target confirmation on each import
   } finally { await browser.close(); }
 });
 
+/** Every closed panel title is whole, above the tools, and on top at its own centre, without scrolling. */
+async function assertClosedPanelsTappable(page, font) {
+  await page.evaluate((family) => { document.body.style.fontFamily = family; }, font);
+  const panels = await page.locator('#views > details').evaluateAll((all) => all.map((panel) => {
+    const title = panel.querySelector('summary');
+    const box = title.getBoundingClientRect();
+    return {
+      id: panel.id, content: panel.scrollHeight, shown: panel.clientHeight, bottom: box.bottom,
+      tools: document.getElementById('tools').getBoundingClientRect().top,
+      onTop: title.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+    };
+  }));
+  assert.equal(panels.length, 5);
+  for (const { id, content, shown, bottom, tools, onTop } of panels) {
+    const at = `closed #${id} in ${font || 'the system font'}`;
+    assert.ok(onTop, `${at} is covered at its centre`);
+    assert.ok(bottom <= tools, `${at} runs under the tools (${bottom} > ${tools})`);
+    assert.ok(content <= shown, `${at} clips its title (${content} > ${shown})`);
+  }
+}
+
+/** Text too wide for the column overflows the panel list, which then scrolls each title into reach. */
+async function assertOversizedTitlesScrollIntoReach(page) {
+  await page.evaluate(() => { document.body.style.letterSpacing = '6px'; });
+  for (const title of await page.locator('#views > details > summary').all()) {
+    await title.scrollIntoViewIfNeeded();
+    const onTop = await title.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+    assert.ok(onTop, `oversized "${await title.textContent()}" cannot be scrolled into reach`);
+  }
+  assert.ok(await page.locator('#views').evaluate((list) => list.scrollHeight > list.clientHeight), 'the stress text must overflow the list');
+  await page.evaluate(() => { document.body.style.letterSpacing = ''; document.getElementById('views').scrollTop = 0; });
+}
+
 test('a phone panel shows all of its readings above a visible swing (#17918)', SKIP, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
@@ -444,6 +480,11 @@ test('a phone panel shows all of its readings above a visible swing (#17918)', S
     await page.goto(pathToFileURL(html).href);
     // A narrow window starts with the controls hidden.
     if (await page.locator('#toggle').textContent() === 'Controls') await page.click('#toggle');
+    // The system font decides the text width, so also measure a wide one.
+    const fonts = ['', '"DejaVu Sans", Verdana'];
+    for (const font of fonts) await assertClosedPanelsTappable(page, font);
+    await assertOversizedTitlesScrollIntoReach(page);
+    await page.evaluate(() => { document.body.style.fontFamily = ''; });
     for (const id of ['rotation', 'delivery', 'events']) {
       await page.locator(`#${id} summary`).click();
       if (id === 'delivery') {
@@ -451,8 +492,7 @@ test('a phone panel shows all of its readings above a visible swing (#17918)', S
         await page.locator('#loftInput').fill('12');
         await page.locator('#calibrate').click();
       }
-      // The system font decides the text width, so also measure a wide one.
-      for (const font of ['', '"DejaVu Sans", Verdana']) {
+      for (const font of fonts) {
         await page.evaluate((family) => { document.body.style.fontFamily = family; }, font);
         await page.waitForFunction((panel) => document.getElementById(panel).getBoundingClientRect().bottom <= document.getElementById('scene').getBoundingClientRect().top + 1, id, { timeout: 2000 });
         const size = await page.locator(`#${id}`).evaluate((panel) => ({
