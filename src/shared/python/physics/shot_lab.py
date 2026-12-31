@@ -54,6 +54,7 @@ class Scenario:
 
     @property
     def side(self) -> int:
+        """Return the mirror sign, −1 for left-handed shots and +1 for right."""
         return -1 if self.left else 1
 
 
@@ -70,6 +71,7 @@ class Delivery:
 
     @property
     def face_to_path_deg(self) -> float:
+        """Return face angle minus path angle in degrees, positive to the right."""
         return self.face_deg - self.path_deg
 
 
