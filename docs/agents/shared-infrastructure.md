@@ -100,6 +100,11 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Pelvis and Chest Motion](../motion_pipeline/center_kinematics.md)
    - [Bilateral Wrist and Bushing Limits](../motion_pipeline/rw3_wrist.md#bilateral-wrist-and-bushing-limits)
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
+   - [Approved Showcase Delivery](../../src/shared/python/delivery/showcase_delivery.py) (#18026)
+     takes a private partition, approved input paths, the canonical registry resolver,
+     trusted render and report callbacks, and an independent output approval lookup.
+     Every output must link to its producer’s inputs. `deliver_showcase` promotes a
+     new bundle under `deliveries/` and returns the grant separately to the caller.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
    - [Fleet Render](../../src/shared/python/fleet_render/cli.py) validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
    - [Swing variation bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance.
