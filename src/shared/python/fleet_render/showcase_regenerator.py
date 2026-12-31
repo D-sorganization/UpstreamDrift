@@ -164,9 +164,18 @@ def _digest(path: Path) -> str:
 
 
 def verify_showcase_manifest(
-    manifest_path: Path, *, output_dir: Path, root_dir: Path
+    manifest_path: Path,
+    *,
+    output_dir: Path,
+    root_dir: Path,
+    expected_canonical_ids: Iterable[str] | None = None,
+    expected_comparison_ids: Iterable[str] | None = None,
 ) -> ShowcaseManifest:
-    """Recompute the canonical body hash and check every file under the package."""
+    """Check package integrity and each supplied set of trusted preset IDs.
+
+    Omit a set to check only its internal consistency. Pass an empty comparison
+    collection to require a canonical-only package. Order is immaterial.
+    """
     out = _inside(root_dir.resolve(), output_dir)
     try:
         body = json.loads(_inside(out, manifest_path).read_bytes())
@@ -184,6 +193,14 @@ def verify_showcase_manifest(
             _text(a.preset_id) for a in assets
         }:
             raise PresetSetError("Asset coverage mismatch")
+        if expected_canonical_ids is not None and nine != set(
+            _unique(expected_canonical_ids)
+        ):
+            raise PresetSetError("Canonical preset IDs differ from the expected set")
+        if expected_comparison_ids is not None and extra != set(
+            _unique(expected_comparison_ids, allow_empty=True)
+        ):
+            raise PresetSetError("Comparison preset IDs differ from the expected set")
         _unique(a.rel_path for a in assets)
         for asset in assets:
             _text(asset.run_id)
@@ -222,9 +239,10 @@ def regenerate_showcase_package(
     Replacing an existing directory needs two renames. Readers may see a brief
     absence during refresh. Restore the previous package on a failed rename.
     """
+    canonical = _unique(canonical_ids)
     extra = _unique(comparison_ids, allow_empty=True)
     entries = validate_preset_set(
-        presets, canonical_ids=canonical_ids, comparison_ids=extra
+        presets, canonical_ids=canonical, comparison_ids=extra
     )
     ids = tuple(p.preset_id for p in entries)
     out = _inside(root_dir.resolve(), output_dir)
@@ -233,7 +251,13 @@ def regenerate_showcase_package(
     if not callable(runner):
         raise ShowcaseRegeneratorError("Expected callable runner")
     if out.exists() and any(out.iterdir()):
-        old = verify_showcase_manifest(out / name, output_dir=out, root_dir=root_dir)
+        # Comparisons may change on refresh, but the canonical library must match.
+        old = verify_showcase_manifest(
+            out / name,
+            output_dir=out,
+            root_dir=root_dir,
+            expected_canonical_ids=canonical,
+        )
         owned = {out / name, *(out / a.rel_path for a in old.assets)}
         if any(p not in owned and not p.is_dir() for p in out.rglob("*")):
             raise ShowcaseRegeneratorError("Unmanaged files in output directory")
@@ -264,7 +288,13 @@ def regenerate_showcase_package(
             stream.write(_encode(body))
             stream.flush()
             os.fsync(stream.fileno())
-        verified = verify_showcase_manifest(target, output_dir=stage, root_dir=root_dir)
+        verified = verify_showcase_manifest(
+            target,
+            output_dir=stage,
+            root_dir=root_dir,
+            expected_canonical_ids=canonical,
+            expected_comparison_ids=extra,
+        )
         backup = stage.with_name(stage.name + ".previous")
         if out.exists():
             os.replace(out, backup)
