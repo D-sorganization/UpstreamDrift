@@ -60,3 +60,26 @@ metric `_club_fitting_face_v1`. The new reader restores the complete setup. Unst
 must use the same immutable build supplied to their sweep. Run
 `python3 -m pytest tests/unit/club_fitting/test_sleeve_schema.py` for
 neutral byte parity, geometry, mode exclusion and migration checks.
+
+## Assembly and Address Fixtures
+
+`assemble(build).address` stores the tip position and shaft-to-head rotation.
+Its columns are the unit projection of native X perpendicular to the adjusted
+inward bore b, b itself and their cross product. The seated tip is the adjusted
+entrance plus insertion depth times b. Contact uses the same mount. Axial-only
+legacy parts have no address. Zero sleeve travel retains the original axial
+mass and inertia calculations.
+
+For square face, keep the heel line horizontal and level the shaft's X
+clocking mark u by pitching about Y through atan2(uz, ux). Cancel the resulting
+face azimuth by a rotation about world Z. For soled address the synthetic flat
+sole is the plane z = sole_z_m (default −25 mm). Translate it to ground and
+turn about Z through atan2(bx, by) so the horizontal shaft projection points
+along +Y. A vertical shaft cannot determine this turn. Neither fixture uses
+a fitted loft-to-yaw ratio. Lie is the acute inclination to ground. Loft and
+face angle are the elevation and azimuth of the mounted face normal in degrees.
+
+Run `python3 -m pytest tests/unit/club_data/test_address.py`. The synthetic
+half-turn sends Y to (1,2,−2)/3. This implies a square-fixture pitch of
+atan(1/4) and a soled yaw of atan(1/2). The level legacy +Y bore gives zero
+lie. These are bench conventions without a contact-pressure or turf model.

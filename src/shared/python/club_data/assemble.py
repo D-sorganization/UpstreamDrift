@@ -10,6 +10,8 @@ from typing import Any, NoReturn, Protocol, runtime_checkable
 
 import numpy as np
 
+from src.shared.python.club_data.address import Address, solve_address
+
 logger = logging.getLogger(__name__)
 
 SW_FULCRUM_M: float = 0.3556
@@ -149,13 +151,15 @@ class AssembledClub:
     swingweight_code: str
     moi_butt_kg_m2: float
     moi_head_butt_kg_m2: float
+    address: Address | None = None
 
     def __eq__(self, other: object) -> bool:
         """Compare scalar fields and read-only profile arrays element-wise."""
         if not isinstance(other, AssembledClub):
             return NotImplemented
         if (
-            self.build_id != other.build_id
+            self.address != other.address
+            or self.build_id != other.build_id
             or self.swingweight_code != other.swingweight_code
         ):
             return False
@@ -319,6 +323,20 @@ def assemble(build: ClubBuildLike) -> AssembledClub:
     shaft, grip = _attr(build, "shaft", "ClubBuild"), _attr(build, "grip", "ClubBuild")
     head, hosel = _attr(build, "head", "ClubBuild"), _attr(build, "hosel", "ClubBuild")
 
+    # Older axial-only builds have no face or bore fixture.
+    address = None
+    setup = getattr(build, "setup", None)
+    if setup is not None:
+        address = solve_address(
+            convention=setup.address_convention,
+            axis=hosel.hosel_axis,
+            origin_m=hosel.hosel_origin_m,
+            depth_m=hosel.insertion_depth_m,
+            sole_z_m=head.sole_z_m,
+            face_frame=setup.face_frame,
+        )
+        head = hosel
+
     raw_len = _finite_float(_attr(shaft, "raw_length_m", "shaft"), "raw_length_m")
     butt_trim = _finite_float(_attr(build, "butt_trim_m", "ClubBuild"), "butt_trim_m")
     tip_trim = _finite_float(_attr(build, "tip_trim_m", "ClubBuild"), "tip_trim_m")
@@ -396,6 +414,7 @@ def assemble(build: ClubBuildLike) -> AssembledClub:
     )
     return AssembledClub(
         build_id=build_id,
+        address=address,
         trimmed_length_m=trimmed_len,
         s_m=s_arr,
         ei_nm2=ei_arr,
@@ -436,7 +455,8 @@ def verify_assembled_club(
         _fail("candidate must be AssembledClub", "FORGED_OR_MISMATCHED_RECORD")
     expected = assemble(build)
     if (
-        candidate.build_id != expected.build_id
+        candidate.address != expected.address
+        or candidate.build_id != expected.build_id
         or candidate.swingweight_code != expected.swingweight_code
     ):
         _fail("identity or swingweight mismatch", "FORGED_OR_MISMATCHED_RECORD")

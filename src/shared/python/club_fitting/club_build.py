@@ -191,6 +191,7 @@ class FaceSetup(_Input):
 
 
 class HeadSpec(ComponentSpec):
+    sole_z_m: float = -0.025
     neutral_loft_deg: Loft = 0.0
     mass_kg: PositiveFloat
     cg_m: Vector

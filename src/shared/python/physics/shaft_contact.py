@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
+from src.shared.python.club_data.address import Address
+from src.shared.python.club_data.assemble import assemble
 from src.shared.python.club_fitting.club_build import ClubBuild
 from src.shared.python.core.physics_constants import (
     GOLF_BALL_MASS_KG,
@@ -30,9 +32,15 @@ class HoselDelivery:
     shaft_rotation: np.ndarray
     face_center_m: tuple[float, float, float]
 
+    address: Address = field(init=False)
+
     def __post_init__(self) -> None:
         """Revalidate the build and require a physical pose and face centre."""
         object.__setattr__(self, "club", ClubBuild.model_validate(self.club))
+        address = assemble(self.club).address
+        if address is None:
+            raise ValueError("Physical contact requires a mounted club")
+        object.__setattr__(self, "address", address)
         r = np.array(self.shaft_rotation, dtype=float, copy=True)
         if (
             r.shape != (3, 3)
@@ -42,7 +50,7 @@ class HoselDelivery:
             raise ValueError("Expected a proper shaft rotation")
         r.setflags(write=False)
         object.__setattr__(self, "shaft_rotation", r)
-        head = self.club.hosel
+        head = self.club.head
         center = np.asarray(self.face_center_m)
         if (
             center.shape != (3,)
@@ -50,24 +58,16 @@ class HoselDelivery:
             or center[0] < head.cg_m[0]
         ):
             raise ValueError("Face centre must be on or forward of the CG")
-        if abs(head.hosel_axis[0]) >= 1 - 1e-10:
-            raise ValueError("Face normal cannot clock a parallel bore")
 
     @property
     def head_rotation(self) -> np.ndarray:
-        """Clock native +x toward shaft +x while aligning bore to shaft +y."""
-        head = self.club.hosel
-        bore = np.asarray(head.hosel_axis)
-        bore = bore / np.linalg.norm(bore)
-        up = np.cross([1.0, 0.0, 0.0], bore)
-        up /= np.linalg.norm(up)
-        basis = np.column_stack((np.cross(bore, up), bore, up))
-        return self.shaft_rotation @ basis.T
+        """Rotate the assembled head from the measured shaft triad."""
+        return self.shaft_rotation @ np.asarray(self.address.shaft_to_head).T
 
     @property
     def face_rotation(self) -> np.ndarray:
         """World normal, heel and high directions at the face centre."""
-        return self.head_rotation @ self.club.setup.face_frame
+        return self.head_rotation @ np.asarray(self.address.face_frame)
 
     def face_vertices_m(self, width: float, height: float) -> np.ndarray:
         """World-oriented visual face corners relative to the native head origin."""
@@ -85,10 +85,8 @@ class HoselDelivery:
     @property
     def tip_to_cg_m(self) -> np.ndarray:
         """World vector from the seated shaft tip to the head CG, in metres."""
-        head = self.club.hosel
-        seat = np.asarray(head.hosel_origin_m) + head.insertion_depth_m * np.asarray(
-            head.hosel_axis
-        )
+        head = self.club.head
+        seat = np.asarray(self.address.tip_m)
         return self.head_rotation @ (np.asarray(head.cg_m) - seat)
 
     def result_metadata(self) -> dict[str, str]:
@@ -117,12 +115,12 @@ class HoselDelivery:
         )
         if offset.shape != (2,) or not np.isfinite(offset).all():
             raise ValueError("Expected finite toe and high offsets in metres")
-        head = self.club.hosel
+        head = self.club.head
         toe, high = offset
         lever = (
             np.asarray(self.face_center_m)
             - head.cg_m
-            + self.club.setup.face_frame @ np.array([0.0, -toe, high])
+            + np.asarray(self.address.face_frame) @ np.array([0.0, -toe, high])
         )
         omega = pre.clubhead_angular_velocity
         result = solve_rigid_contact(
