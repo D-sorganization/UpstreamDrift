@@ -27,15 +27,15 @@ class GRFInjectionError(ValueError):
 
 
 class GRFSourceConflictError(GRFInjectionError):
-    pass
+    """Unknown or mixed GRF sources."""
 
 
 class GRFExtrapolationError(GRFInjectionError):
-    pass
+    """Query outside the measured window."""
 
 
 class GRFPayloadError(GRFInjectionError):
-    pass
+    """Malformed input payload."""
 
 
 class GRFSource(str, Enum):
@@ -116,20 +116,6 @@ def _walk(obj: Any, *, no_bool: bool = False) -> None:
             stack.extend((x, d + 1, False) for x in kids)
 
 
-def _scalar(val: Any) -> float:
-    if isinstance(val, (bool, np.bool_)):
-        raise GRFPayloadError("BOOL_NOT_NUMERIC", "bool scalar")
-    if not isinstance(val, (int, float, np.integer, np.floating)):
-        raise GRFPayloadError("INVALID_NUMERIC_VALUE", "not scalar")
-    try:
-        out = float(val)
-    except OverflowError as exc:
-        raise GRFPayloadError("NON_FINITE_VALUE", "overflow") from exc
-    if not math.isfinite(out):
-        raise GRFPayloadError("NON_FINITE_VALUE", "non-finite")
-    return 0.0 if out == 0.0 else out
-
-
 def _arr(
     val: Any, shape: tuple[int | None, ...], sc: str = "INVALID_ARRAY_SHAPE"
 ) -> np.ndarray:
@@ -143,8 +129,8 @@ def _arr(
             raise GRFPayloadError("BOOL_NOT_NUMERIC", "bool ndarray")
     elif isinstance(val, (list, tuple)):
         _walk(val, no_bool=True)
-    else:
-        raise GRFPayloadError("INVALID_NUMERIC_VALUE", "not array")
+    elif shape or not isinstance(val, (int, float, np.integer, np.floating)):
+        raise GRFPayloadError("INVALID_NUMERIC_VALUE", "wrong type")
     try:
         out = np.asarray(val, dtype=np.float64)
     except OverflowError as exc:
@@ -266,19 +252,13 @@ def inject_grf_wrench(request: GRFInjectionRequest) -> GRFInjectionResult:
     if not isinstance(request, GRFInjectionRequest):
         raise GRFPayloadError("INVALID_REQUEST", "bad request")
     rs = request.grf_source
-    if isinstance(rs, GRFSource):
-        src = rs
-    elif (
-        isinstance(rs, str)
-        and not isinstance(rs, bool)
-        and rs in GRFSource._value2member_map_
-    ):
-        src = GRFSource(rs)
-    else:
+    if not isinstance(rs, str) or rs not in GRFSource._value2member_map_:
         raise GRFSourceConflictError("UNKNOWN_GRF_SOURCE", "bad src")
+    src = GRFSource(rs)
     if request.frame_id != "z_up_rh" or request.units != "SI":
         raise GRFPayloadError("UNSUPPORTED_FRAME_OR_UNITS", "need z_up_rh/SI")
-    t_q, p_ref = _scalar(request.query_time_s), _arr(request.p_ref_world_m, (3,))
+    t_q = float(_arr(request.query_time_s, ()))
+    p_ref = _arr(request.p_ref_world_m, (3,))
     mp = request.measured_plates
     if isinstance(mp, (str, bytes)) or not isinstance(mp, Sequence):
         raise GRFPayloadError("INVALID_MEASURED_PLATES", "not sequence")
@@ -292,18 +272,19 @@ def inject_grf_wrench(request: GRFInjectionRequest) -> GRFInjectionResult:
         raise GRFSourceConflictError("CONFLICTING_GRF_SOURCES", "mixed")
     per_foot: dict[str, np.ndarray] = {}
     assign: dict[str, str] = {}
-    if src is GRFSource.HUNT_CROSSLEY:
-        if request.hunt_crossley_wrench_6d is None:
-            raise GRFPayloadError("MISSING_HUNT_CROSSLEY_WRENCH", "missing hc")
-        w = _ro(_arr(request.hunt_crossley_wrench_6d, (6,)))
-    elif src is GRFSource.ESTIMATED:
-        if request.estimated_wrench_6d is None:
-            raise GRFPayloadError("MISSING_ESTIMATED_WRENCH", "missing est")
-        w = _ro(_arr(request.estimated_wrench_6d, (6,)))
-    elif src is GRFSource.NONE:
-        w = _ro(np.zeros(6, dtype=np.float64))
-    else:
+    if src is GRFSource.MEASURED:
         w, per_foot, assign = _measured(plates, t_q, p_ref)
+    elif src is GRFSource.NONE:
+        w = _ro(np.zeros(6))
+    else:
+        raw = (
+            request.hunt_crossley_wrench_6d
+            if src is GRFSource.HUNT_CROSSLEY
+            else request.estimated_wrench_6d
+        )
+        if raw is None:
+            raise GRFPayloadError(f"MISSING_{src.name}_WRENCH", "missing wrench")
+        w = _ro(_arr(raw, (6,)))
     sup = src is not GRFSource.HUNT_CROSSLEY
     pairs = [[pid, assign[pid]] for pid in sorted(assign)]
     sha = _digest(src, request.frame_id, request.units, t_q, pairs, w)
@@ -323,55 +304,25 @@ def inject_grf_wrench(request: GRFInjectionRequest) -> GRFInjectionResult:
     return GRFInjectionResult(src, sup, w, MappingProxyType(per_foot), sha, meta)
 
 
-def _feet_match_total(
-    per_foot: Any, assign: Mapping[str, str], total: np.ndarray
-) -> bool:
-    """Check that the per-foot wrenches cover the assigned feet and sum to total."""
-    if not isinstance(per_foot, Mapping) or set(per_foot) != set(assign.values()):
-        return False
-    if not per_foot:
-        return True
-    try:
-        feet = [_arr(v, (6,)) for v in per_foot.values()]
-    except GRFInjectionError:
-        return False
-    return bool(np.allclose(np.sum(feet, axis=0), total, rtol=1e-12, atol=1e-9))
-
-
 def verify_grf_provenance(result: GRFInjectionResult) -> bool:
-    """Recompute and verify the canonical SHA-256 provenance digest of a result."""
-    if not isinstance(result, GRFInjectionResult):
-        return False
-    src, m = result.grf_source, result.metadata
-    if not isinstance(src, GRFSource) or not isinstance(m, Mapping):
-        return False
-    sup = src is not GRFSource.HUNT_CROSSLEY
-    assign, fid, units = m.get("foot_assignments"), m.get("frame_id"), m.get("units")
-    if (
-        result.suppress_hunt_crossley is not sup
-        or m.get("grf_source") != src.value
-        or m.get("suppress_hunt_crossley") is not sup
-    ):
-        return False
-    if (
-        not isinstance(assign, Mapping)
-        or not isinstance(fid, str)
-        or not isinstance(units, str)
-    ):
-        return False
+    """Recompute the verdict: digest, suppression flag and per-foot wrench sum."""
     try:
-        t_q, w = _scalar(m.get("query_time_s")), _arr(result.kkt_rhs_wrench_6d, (6,))
-    except GRFInjectionError:
+        m, src = result.metadata, GRFSource(result.grf_source)
+        assign = m["foot_assignments"]
+        w = _arr(result.kkt_rhs_wrench_6d, (6,))
+        feet = [_arr(v, (6,)) for v in result.per_foot_wrenches_6d.values()]
+        pairs = [[k, assign[k]] for k in sorted(assign)]
+        t_q = float(_arr(m["query_time_s"], ()))
+        exp = _digest(src, m["frame_id"], m["units"], t_q, pairs, w)
+        sup = src is not GRFSource.HUNT_CROSSLEY
+        return (
+            result.suppress_hunt_crossley is sup
+            and m["suppress_hunt_crossley"] is sup
+            and m["grf_source"] == src.value
+            and set(result.per_foot_wrenches_6d) == set(assign.values())
+            and (not feet or bool(np.allclose(sum(feet), w, rtol=1e-12, atol=1e-9)))
+            and hmac.compare_digest(exp, result.provenance_sha256)
+            and hmac.compare_digest(exp, m["provenance_sha256"])
+        )
+    except (AttributeError, KeyError, TypeError, ValueError):
         return False
-    if not _feet_match_total(result.per_foot_wrenches_6d, assign, w):
-        return False
-    exp = _digest(
-        src, fid, units, t_q, [[str(k), str(assign[k])] for k in sorted(assign)], w
-    )
-    ms = m.get("provenance_sha256")
-    return (
-        isinstance(result.provenance_sha256, str)
-        and isinstance(ms, str)
-        and hmac.compare_digest(exp, result.provenance_sha256)
-        and hmac.compare_digest(exp, ms)
-    )

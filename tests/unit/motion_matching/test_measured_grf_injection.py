@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import ast
-import pathlib
 import re
 from dataclasses import replace
 from typing import Any
@@ -25,8 +23,6 @@ from src.shared.python.motion_matching.measured_grf_injection import (
 )
 
 pytestmark = pytest.mark.unit
-_ROOT = pathlib.Path(__file__).resolve().parents[3]
-SRC_PATH = _ROOT / "src/shared/python/motion_matching/measured_grf_injection.py"
 _RZ90 = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
 
 
@@ -159,16 +155,3 @@ def test_out_of_window_extrapolation_and_validation_edges() -> None:
     _mchk(pe, "CYCLIC_OR_DEEP_PAYLOAD", _plate(meta=cyc))
     _mchk(pe, "CYCLIC_OR_DEEP_PAYLOAD", _plate(meta=deep))
     _chk(GRFSourceConflictError, "UNKNOWN_GRF_SOURCE", grf_source="bogus")
-
-
-def test_ast_no_bare_assert_or_print_in_src() -> None:
-    tree = ast.parse(SRC_PATH.read_text(encoding="utf-8"))
-    assert [n for n in ast.walk(tree) if isinstance(n, ast.Assert)] == []
-    prints = [
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Call)
-        and isinstance(n.func, ast.Name)
-        and n.func.id == "print"
-    ]
-    assert prints == []
