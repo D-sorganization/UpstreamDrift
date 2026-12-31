@@ -20,7 +20,13 @@ from src.shared.python.swing_comparison.variation_view import (
 pytestmark = pytest.mark.unit
 
 
-def bundle(bundle_id: str, scale: float = 1.0, **changes: Any) -> SwingVariationBundle:
+def bundle(
+    bundle_id: str,
+    scale: float = 1.0,
+    *,
+    sample_fields: dict[str, Any] | None = None,
+    **changes: Any,
+) -> SwingVariationBundle:
     """Synthetic solved bundle; torques and shaft states grow with ``scale``."""
     samples = [
         {
@@ -29,6 +35,7 @@ def bundle(bundle_id: str, scale: float = 1.0, **changes: Any) -> SwingVariation
             "body_q": [0.0, 0.0],
             "shaft_q": [bend * scale],
             "loads": {"joint_torques_nm": [torque * scale**2, 0.0]},
+            **(sample_fields or {}),
         }
         for time, phase, bend, torque in (
             (0.0, 0.0, 0.0, 1.0),
@@ -156,3 +163,48 @@ def test_rejects_missing_baseline_and_incomparable_shaft() -> None:
         view_of(bundle("other"))
     with pytest.raises(ValueError, match="shaft"):
         view_of(bundle("base-run"), bundle("stiff", shaft_model_id="shaft-s"))
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"body_q": [0.0]},
+        {"shaft_q": [0.0, 0.1]},
+        {"loads": {"joint_torques_nm": [4.0]}},
+    ],
+)
+def test_failed_baseline_cannot_hide_incompatible_solved_channels(
+    fields: dict[str, Any],
+) -> None:
+    baseline = failed("base-run")
+    solved = bundle("solved")
+    other = bundle("other", sample_fields=fields)
+    for members in ((baseline, solved, other), (other, baseline, solved)):
+        with pytest.raises(ValueError, match="channel sizes"):
+            view_of(*members)
+
+
+def test_absent_loads_do_not_hide_incompatible_torque_widths() -> None:
+    baseline = bundle("base-run", sample_fields={"loads": None})
+    other = bundle("other", sample_fields={"loads": {"joint_torques_nm": [4.0]}})
+    with pytest.raises(ValueError, match="channel sizes"):
+        view_of(baseline, bundle("solved"), other)
+
+
+def test_preview_allows_compatible_solved_overlays_without_inventing_ratios() -> None:
+    preview = bundle(
+        "base-run",
+        validity="kinematic_preview_only",
+        achieved_chs_mph=None,
+        sample_fields={"loads": None, "shaft_q": None},
+    )
+    view = view_of(preview, bundle("a"), failed("broken"), bundle("b", 1.25))
+    assert [
+        s.bundle_id for s in view.overlay("time") if s.quantity == "shaft_q[0]"
+    ] == [
+        "a",
+        "b",
+    ]
+    assert cell(view, "peak_shaft_q[0]", "b").ratio_text == "n/a"
+    assert cell(view, "peak_joint_torque_nm[0]", "a").ratio_text == "n/a"
+    assert view.y_limits("joint_torque_nm[0]") == pytest.approx((-31.25, 15.625))

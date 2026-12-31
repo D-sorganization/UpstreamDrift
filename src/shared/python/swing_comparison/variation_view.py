@@ -160,19 +160,18 @@ def _cell(
 def _require_comparable(
     baseline: SwingVariationBundle, bundles: tuple[SwingVariationBundle, ...]
 ) -> None:
-    """Solved variants must share the baseline's shaft model and channel sizes."""
+    """Require one width per available channel, even if the baseline lacks it."""
+    widths: dict[int, int] = {}
     for bundle in bundles:
         if bundle.shaft_model_id != baseline.shaft_model_id:
             raise ValueError(f"Bundle {bundle.bundle_id} uses a different shaft")
-        if not (bundle.samples and baseline.samples):
+        if not bundle.samples:
             continue
-        pairs = zip(
-            bundle.samples[0].dimensions(),
-            baseline.samples[0].dimensions(),
-            strict=True,
-        )
-        if any(mine and theirs and mine != theirs for mine, theirs in pairs):
-            raise ValueError(f"Bundle {bundle.bundle_id} has other channel sizes")
+        # A bundle has constant dimensions throughout its history. Zero denotes
+        # an absent channel, so the first bundle supplying it sets its width.
+        for index, width in enumerate(bundle.samples[0].dimensions()):
+            if width and widths.setdefault(index, width) != width:
+                raise ValueError(f"Bundle {bundle.bundle_id} has other channel sizes")
 
 
 def _require_prediction(target: tuple[str, str], value: object) -> None:
@@ -195,8 +194,9 @@ def build_comparison_view(
 ) -> ComparisonView:
     """Build the comparison view of every bundle against one baseline bundle.
 
-    Preconditions: baseline_bundle_id names a member; all members share its
-    shaft model and channel sizes. predictions maps (bundle_id, quantity) to
+    The baseline must name a member. All members share one shaft model and
+    agree on the width of each channel they supply. Missing channels do not
+    establish a width. Predictions map (bundle_id, quantity) to
     a finite positive alpha-squared ratio, accepted only for existing cells
     of same-path variants (arc_length_scale equal to the baseline's).
     Postcondition: every row holds one cell per column, in column order.
