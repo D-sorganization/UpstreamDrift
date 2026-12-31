@@ -131,7 +131,6 @@ two engines; one engine stays `unavailable` and writes no chart folder. The
 summary is still written from that report. A rerun skips either output while
 its settings and the results file's hash still match.
 
-<<<<<<< HEAD
 ## Report Data
 
 `report_data.write_report_data` writes the numbers behind a report as one folder, and `validate_report_data` checks it (#18229). For a made-up example, write `report_data_fixture.synthetic_report_data()`.
@@ -149,7 +148,7 @@ its settings and the results file's hash still match.
 No file paths or names of people go into a folder. Input files are recorded by hash under one of the roles listed in the schema. Ids and labels are lower-case identifiers. Titles, units, notes, assumptions and reasons are refused if they look like they hold a path or a data file name. **A person's name written in that prose, or used as a label or id, cannot be detected: the producer must leave it out.** Settings are recorded by `settings_sha256` only, so keep the settings file to read what a derivation refers to.
 
 To get the same bytes from the same data, pass `generated_utc`; otherwise the manifest holds the time of writing. Checking a folder needs `jsonschema` (the `dev` extra) and, for Parquet, `pyarrow`. Real packages are private: keep them out of the repository. A new channel raises the minor schema version. A changed name, unit or sign raises the major version.
-=======
+
 ## Metric Flags
 
 `metric_flags.check_metrics(metrics, club)` gives one finding per metric and
@@ -173,7 +172,6 @@ professional golfers from one laboratory. They describe elite players, not
 amateurs, and are never applied to another club. Driver, 7-iron and wedge rows
 are tour averages only. The physical limits carry engineering allowances (5% on
 smash factor, 10% on carry) that are named in the module.
->>>>>>> origin/main
 
 ## Outputs and Statuses
 
