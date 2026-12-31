@@ -93,6 +93,9 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      [RW3 Export](../../src/shared/python/motion_pipeline/sinks/rw3_sink.py)
      requires complete, evenly sampled poses. Pass the C3D source path to
      `write_any` to retain earlier calibration losses in the receipt.
+   - [Rigid Marker Cluster Reconstruction](../motion_pipeline/formats.md#rigid-marker-cluster-reconstruction)
+     uses [reconstruct_clusters](../../src/shared/python/motion_pipeline/transforms/cluster_poses.py)
+     for untagged captures with registered marker offsets in metres.
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
    - [Pelvis and Chest Motion](../motion_pipeline/center_kinematics.md)
    - [Bilateral Wrist and Bushing Limits](../motion_pipeline/rw3_wrist.md#bilateral-wrist-and-bushing-limits)
