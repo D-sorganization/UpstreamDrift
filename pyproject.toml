@@ -401,6 +401,7 @@ ud-sim-mcp = "src.sim_run.mcp:main"
 ud-swing = "src.shared.python.motion_datasets.cli:main"
 # Swing capture report and Impact-aligned comparison (#17825).
 swing-report = "src.shared.python.reporting.swing_report.capture_cli:main"
+vary = "src.shared.python.swing_comparison.vary:main"
 
 [project.entry-points."upstream_drift.engines"]
 # Third-party engines register here via pyproject.toml:

@@ -201,3 +201,21 @@ def test_preserve_endpoint_after_decimal_roundoff(
     shaft = response.json()["runs"][1]["by_time"]["shaft_q"]
     assert shaft[20] == [1.0]
     assert shaft[21] is None
+
+
+def test_common_clock_must_retain_distinct_samples(
+    client: TestClient, request_data: dict[str, Any]
+) -> None:
+    for doc in request_data["collection"]["bundles"]:
+        for i, row in enumerate(doc["samples"]):
+            row["time_s"] = i * 5e-324
+    assert client.post(URL, json=request_data).status_code == 422
+
+
+def test_preset_count_obeys_the_sweep_limit(capsys: pytest.CaptureFixture[str]) -> None:
+    from src.shared.python.swing_comparison.vary import main
+
+    with pytest.raises(SystemExit) as error:
+        main(["plan", "--preset", *(["baseline"] * 1025)])
+    assert error.value.code == 2
+    assert not capsys.readouterr().out
