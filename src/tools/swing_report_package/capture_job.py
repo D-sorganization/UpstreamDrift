@@ -7,6 +7,7 @@ import errno
 from html import escape
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -44,41 +45,63 @@ def _valid(root: Path, row: Row) -> bool:
     )
 
 
-def _module_file(command: list[str]) -> Path | None:
-    """Resolve -m in the child interpreter, stopping at a script or inline code."""
-    index = 0
-    while index < len(command):
-        arg = command[index]
-        if not arg.startswith("-") or arg in ("-", "--") or arg.startswith("-c"):
-            break
-        if not arg.startswith("-m"):
-            index += 2 if arg in ("-W", "-X", "--check-hash-based-pycs") else 1
-            continue
-        module = arg[2:] or next(iter(command[index + 1 :]), "")
-        if not module:
-            raise ValueError("missing adapter module name")
-        probe = (
-            "import importlib.util as u, sys; name = sys.argv[1]; "
-            "spec = u.find_spec(name); "
-            "print(u.find_spec(name + '.__main__').origin "
-            "if spec.submodule_search_locations is not None else spec.origin)"
+def _module_file(options: list[str], module: str) -> Path:
+    """Resolve a module or package under the adapter's interpreter options."""
+    if not module:
+        raise ValueError("missing adapter module name")
+    probe = (
+        "import importlib.util as u, sys; name = sys.argv[1]; "
+        "spec = u.find_spec(name); "
+        "print(u.find_spec(name + '.__main__').origin "
+        "if spec.submodule_search_locations is not None else spec.origin)"
+    )
+    try:
+        result = subprocess.run(
+            [sys.executable, *options, "-c", probe, module],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
         )
-        try:
-            result = subprocess.run(
-                [sys.executable, *command[:index], "-c", probe, module],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=True,
-            )
-            return Path(result.stdout.strip())
-        except subprocess.SubprocessError as exc:
-            raise ValueError(f"cannot resolve adapter module {module}") from exc
-    return None
+    except subprocess.SubprocessError as exc:
+        raise ValueError(f"cannot resolve adapter module {module}") from exc
+    return Path(result.stdout.strip())
+
+
+def _program_file(command: list[str]) -> Path | None:
+    """Find Python's entry point. Inline code is covered by the job hash."""
+    options: list[str] = []
+    args = iter(command)
+    for arg in args:
+        if arg == "--":
+            arg = next(args, "")
+            break
+        if not arg.startswith("-") or arg == "-":
+            break
+        # The first value-taking short option consumes the rest of its bundle
+        # or the next argument. In particular, -X and -W values can contain m.
+        flag = None if arg.startswith("--") else re.search("[cmWX]", arg)
+        if flag and flag[0] == "c":
+            return None
+        if flag and flag[0] == "m":
+            if flag.start() > 1:
+                options.append(arg[: flag.start()])
+            return _module_file(options, arg[flag.end() :] or next(args, ""))
+        options.append(arg)
+        if arg == "--check-hash-based-pycs" or (flag and flag.end() == len(arg)):
+            options.append(next(args, ""))
+    else:
+        raise ValueError("missing adapter program")
+    path = Path(arg)
+    if path.is_dir():
+        path /= "__main__.py"
+    if not arg or arg == "-" or not path.is_file():
+        raise ValueError(f"cannot resolve adapter program {arg!r}")
+    return path
 
 
 def _adapter_hashes(config: Mapping[str, list[str]]) -> dict[str, str]:
-    """Hash file arguments and Python module entry points for every stage."""
+    """Hash file arguments and Python entry points for every stage."""
     files: set[Path] = set()
     for command in config.values():
         for arg in command:
@@ -89,23 +112,21 @@ def _adapter_hashes(config: Mapping[str, list[str]]) -> dict[str, str]:
             except OSError as exc:
                 if exc.errno != errno.ENAMETOOLONG:  # Long inline -c programs
                     raise
-        if module := _module_file(command):
-            files.add(module)
+        if program := _program_file(command):
+            files.add(program)
     return {str(path): content_hash(path) for path in files}
 
 
 def _stage(name: str, command: list[str], source: Path, target: Path) -> Row:
     gate = name in VERDICT_STAGES
     target.unlink(missing_ok=True)
-    args = [sys.executable, *command, str(source)]
+    args = [*command, str(source)]
     if not gate:
         args.append(str(target))
     with TemporaryDirectory() as cache, target.with_suffix(".log").open("wb") as log:
-        if gate or any(arg.startswith("-m") for arg in command):
-            # Equal-size edits within one timestamp tick can reuse stale bytecode.
-            args[1:1] = ["-X", f"pycache_prefix={cache}"]
+        # Even -B reads stale bytecode after an equal-size, same-timestamp edit.
         result = subprocess.run(
-            args,
+            [sys.executable, "-X", f"pycache_prefix={cache}", *args],
             stdout=subprocess.PIPE if gate else log,
             stderr=log,
             check=True,
@@ -172,15 +193,19 @@ def _panels(slug: str, spec: Row, source: Path) -> tuple:
     return slug.replace("-", " ").title(), t, panels
 
 
-def _draw(root: Path, slug: str, spec: Row, source: Path) -> Row:
-    from PIL import Image
-
-    from scripts.kinetics_showcase.render import frames, render
-
+def _draw(root: Path, slug: str, spec: Row, source: Path, cached: Row) -> Row:
+    """Validate current inputs and closure limits even for intact media."""
     try:
         title, t, panels = _panels(slug, spec, source)
     except ValueError as exc:
         return {"status": "unavailable", "reason": str(exc)}
+    if cached.get("status") == "rendered" and _valid(root, cached):
+        return cached
+
+    from PIL import Image
+
+    from scripts.kinetics_showcase.render import frames, render
+
     chart, movie = root / f"{slug}.png", root / f"{slug}.mp4"
     Image.fromarray(next(frames(title, t, panels, t[-1:]))).save(chart)
     movie.unlink(missing_ok=True)
@@ -287,16 +312,15 @@ def run_capture(
         kinetic = slug not in KINEMATIC
         if reason and (kinetic or steps["gates"]["status"] != "ok"):
             items[slug] = {"status": "unavailable", "reason": reason}
-        elif (
-            (reuse if kinetic else fit_reuse)
-            and old.get("status") == "rendered"
-            and _valid(root, old)
-        ):
-            items[slug] = old
         else:
+            can_reuse = reuse if kinetic else fit_reuse
             try:
                 items[slug] = _draw(
-                    root, slug, catalog[slug], source if kinetic else root / "fit.npz"
+                    root,
+                    slug,
+                    catalog[slug],
+                    source if kinetic else root / "fit.npz",
+                    old if can_reuse else {},
                 )
             except (
                 ImportError,

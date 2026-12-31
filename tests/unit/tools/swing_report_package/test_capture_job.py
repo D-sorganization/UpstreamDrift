@@ -1,8 +1,10 @@
 """Synthetic capture job with real subprocess boundaries."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
+import py_compile
 
 import numpy as np
 import pytest
@@ -109,6 +111,10 @@ PASSING = dict.fromkeys(("verdict", "inertia", "force_balance"), "pass")
 
 def _joint_power_job(stage: str, command: list[str]) -> list[str]:
     np.savez("source.npz", t=[0, 1], joint_power_W=[1, 2])
+    return _capture_args(stage, command, "joint-power")
+
+
+def _capture_args(stage: str, command: list[str], item: str) -> list[str]:
     passing = f"print('{json.dumps(PASSING)}')"
     config = dict.fromkeys(("ingest", "fit", "dynamics"), COPY)
     config.update(dict.fromkeys(("gates", "checks"), ["-c", passing]))
@@ -122,8 +128,129 @@ def _joint_power_job(stage: str, command: list[str]) -> list[str]:
         "--out",
         "out",
         "--include",
-        "joint-power",
+        item,
     ]
+
+
+@pytest.mark.parametrize("stage", ["ingest", "fit", "dynamics"])
+@pytest.mark.parametrize(
+    "command, entry",
+    [
+        (["-um", "local.stage"], "stage.py"),
+        (["-Bm", "local.stage"], "stage.py"),
+        (["-umlocal.stage"], "stage.py"),
+        (["local"], "__main__.py"),
+        (["-m", "local.stage"], "stage.py"),
+        (["-u", "local/stage.py"], "stage.py"),
+        (["-uW", "ignore", "-Xdev", "-Bm", "local"], "__main__.py"),
+        (["--check-hash-based-pycs", "default", "--", "local"], "__main__.py"),
+        (
+            [
+                "-c",
+                "import runpy,sys; runpy.run_path(sys.argv.pop(1))",
+                "local/stage.py",
+            ],
+            "stage.py",
+        ),
+    ],
+)
+def test_resume_rechecks_edited_producer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    writes: list[str],
+    stage: str,
+    command: list[str],
+    entry: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    program = Path("local") / entry
+    program.parent.mkdir()
+    program.with_name("__init__.py").touch()
+    code = (
+        "from pathlib import Path\n"
+        "with Path('runs').open('a') as log: log.write('x')\n"
+        "if 0: raise SystemExit(7)\n"
+        f"{COPY[1]}\n"
+    )
+    program.write_text(code)
+    args = _joint_power_job(stage, command)
+    assert main(args) == 0
+    assert main(args) == 0
+    assert Path("runs").read_text() == "x"
+    assert len(writes) == 1
+
+    # Leave a valid-looking stale .pyc, even for -B, which still reads caches.
+    py_compile.compile(
+        str(program),
+        doraise=True,
+        optimize=0,
+        invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+    )
+    timestamp = program.stat().st_mtime_ns
+    program.write_text(code.replace("if 0", "if 1"))
+    os.utime(program, ns=(timestamp, timestamp))
+    assert main(args) == 1
+    assert Path("runs").read_text() == "xx"
+    result = json.loads(Path("out/manifest.json").read_text())
+    digest = f"sha256:{hashlib.sha256(program.read_bytes()).hexdigest()}"
+    assert digest in result["capture_job"]["scripts"].values()
+    assert result["steps"][stage]["reason"] == f"{stage}: exit 7, see {stage}.log"
+    assert result["items"]["joint-power"]["status"] == "unavailable"
+    assert ".mp4" not in Path("out/report.html").read_text()
+
+
+@pytest.mark.parametrize(
+    "command, reason",
+    [
+        (["-Im", "local.stage"], "cannot resolve adapter module"),
+        (["-um"], "missing adapter module"),
+        (["local"], "adapter program"),
+    ],
+)
+def test_rejects_unresolved_producer_before_resume(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: list[str],
+    reason: str,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("local").mkdir()
+    Path("local/__init__.py").touch()
+    Path("local/stage.py").write_text(COPY[1])
+    args = _joint_power_job("ingest", command)
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2
+    assert reason in capsys.readouterr().err
+    assert not Path("out").exists()
+
+
+def test_resume_rechecks_closure_before_reusing_chart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writes: list[str]
+) -> None:
+    from scripts.kinetics_showcase import closure
+
+    monkeypatch.chdir(tmp_path)
+    np.savez(
+        "source.npz",
+        t=[0, 1],
+        club_mass=1.0,
+        club_p=[[0, 0, 0], [1, 0, 0]],
+        grip_F=np.tile([1.01, 0, 0] - closure.GRAVITY, (2, 1)),
+    )
+    args = _capture_args("dynamics", COPY, "grip-impulse")
+    assert main(args) == 0
+    assert main(args) == 0
+    assert len(writes) == 1
+    monkeypatch.setattr(closure, "BALANCE_LIMIT_PERCENT", 0.5)
+    assert main(args) == 1
+    result = json.loads(Path("out/manifest.json").read_text())
+    item = result["items"]["grip-impulse"]
+    assert item["status"] == "unavailable"
+    assert "1% of peak (limit 0.5%)" in item["reason"]
+    assert ".mp4" not in Path("out/report.html").read_text()
+    assert len(writes) == 1
 
 
 @pytest.mark.parametrize(
