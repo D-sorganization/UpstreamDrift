@@ -1,4 +1,4 @@
-import { coachingLayer, parseCoaching } from './coaching.mjs';
+import { coachingLayer, parseCoaching, shaftNormal, stretchLine } from './coaching.mjs';
 
 export function createCoach(three, scene, seekFrame, redraw) {
   const el = id => document.getElementById(id);
@@ -73,10 +73,11 @@ export function createCoach(three, scene, seekFrame, redraw) {
     paint();
     list.append(row);
   }
+  const needsEnd = () => ['line', 'extension'].includes(kind.value) || (kind.value === 'plane' && el('coachNormal').value === 'shaft');
   function options() {
     el('coachPoint').hidden = start.selectedIndex !== capture.tracks.length;
     el('coachPoints').hidden = kind.value === 'note';
-    el('secondPoint').hidden = kind.value !== 'line';
+    el('secondPoint').hidden = !needsEnd();
     el('normal').hidden = kind.value !== 'plane';
     el('coachXYZ').hidden = el('coachNormal').value !== 'custom';
   }
@@ -84,14 +85,16 @@ export function createCoach(three, scene, seekFrame, redraw) {
   el('addCoach').onclick = () => {
     seekFrame(capture.frame);
     try {
-      const at = kind.value === 'note' ? null : pointAt(start);
+      let at = kind.value === 'note' ? null : pointAt(start);
       let vector = null;
-      if (kind.value === 'line') vector = pointAt(end).map((x, i) => x - at[i]);
+      if (needsEnd()) vector = pointAt(end).map((x, i) => x - at[i]);
+      if (kind.value === 'extension') ({ at, vector } = stretchLine(at, vector));
       if (kind.value === 'plane') {
         const normal = el('coachNormal').value;
-        vector = normal === 'custom' ? el('coachXYZ').value.trim().split(/\s+/).map(Number) : JSON.parse(normal);
+        if (normal === 'shaft') vector = shaftNormal(vector);
+        else vector = normal === 'custom' ? el('coachXYZ').value.trim().split(/\s+/).map(Number) : JSON.parse(normal);
       }
-      const entry = { kind: kind.value, at, vector, text: text.value, frame: capture.frame, color: el('coachColor').value,
+      const entry = { kind: kind.value === 'extension' ? 'line' : kind.value, at, vector, text: text.value, frame: capture.frame, color: el('coachColor').value,
         landmark: el('coachLandmark').value, persistent: el('coachLock').checked, visible: true };
       if (!entry.text.trim() && !at) throw new Error('Enter a note first.');
       if (entries.length >= 100) throw new Error('Session full. Save or delete entries before adding more.');

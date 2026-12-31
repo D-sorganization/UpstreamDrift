@@ -24,6 +24,16 @@ export function parseCoaching(text, frames, captureId) {
   return doc;
 }
 
+/** Unit normal of the plane holding the shaft and the scene's +X target line. */
+export function shaftNormal(shaft) {
+  const [x, y, z] = shaft, across = Math.hypot(y, z);
+  if (!(across > 1e-6 * Math.hypot(x, y, z))) throw new RangeError('Choose two points that are not in line with the target.');
+  return [0, z / across, -y / across];
+}
+
+/** Lengthen a segment by its own length beyond both ends. */
+export const stretchLine = (at, vector) => ({ at: at.map((x, i) => x - vector[i]), vector: vector.map(x => 3 * x) });
+
 /** Share unit geometries across guides. Scrubbing only changes visibility. */
 export function coachingLayer(three, scene) {
   const shapes = new Map(), objects = new Map();

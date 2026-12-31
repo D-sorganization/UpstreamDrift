@@ -162,7 +162,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <details id="coach" name="panel">
 <summary>Coaching</summary>
 <div id="coachTools"><div class="row">
-<label>Guide<select id="coachKind"><option value="pin">Pin</option><option value="line">Line</option><option value="plane">Plane</option><option value="note">Note</option></select></label>
+<label>Guide<select id="coachKind"><option value="pin">Pin</option><option value="line">Line</option><option value="extension">Extended line</option><option value="plane">Plane</option><option value="note">Note</option></select></label>
 <label>Landmark<select id="coachLandmark"><option value="">None</option><option>P1</option><option>P2</option><option>P3</option><option>P4</option><option>P5</option><option>P6</option><option>P7</option><option>P8</option><option>P9</option><option>P10</option></select></label>
 <label>Color<input id="coachColor" type="color" value="#ff7488"></label>
 </div>
@@ -170,7 +170,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <div class="row"><label>Anchor<select id="coachStart"></select></label><label><input type="checkbox" id="coachStartFloor"> Ground</label></div>
 <input id="coachPoint" aria-label="Custom anchor in metres" placeholder="X Y Z (m), e.g. 1 0 0">
 <div id="secondPoint" class="row"><label>End<select id="coachEnd"></select></label><label><input type="checkbox" id="coachEndFloor"> Ground</label></div>
-<div id="normal"><label>Plane normal<select id="coachNormal"><option value="[0,0,1]">Horizontal · Z</option><option value="[1,0,0]">Vertical · X</option><option value="[0,1,0]">Vertical · Y</option><option value="custom">Custom</option></select></label>
+<div id="normal"><label>Plane normal<select id="coachNormal"><option value="[0,0,1]">Horizontal · Z</option><option value="[1,0,0]">Vertical · X</option><option value="[0,1,0]">Vertical · Y</option><option value="shaft">Shaft · End + target</option><option value="custom">Custom</option></select></label>
 <input id="coachXYZ" aria-label="Custom normal X Y Z" placeholder="X Y Z, e.g. 0 1 1"></div>
 </div>
 <input type="text" id="coachText" maxlength="1000" placeholder="Label or coaching note" aria-label="Label or coaching note">

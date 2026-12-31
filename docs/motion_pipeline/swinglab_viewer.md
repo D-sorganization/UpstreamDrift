@@ -376,6 +376,8 @@ These synthetic checks do not validate a physical mounting.
 Open **Coaching** under **Controls** on phones. Pick a joint or enter XYZ in metres.
 Choose a guide or note, optionally tag P1–P10 and select **Add at frame**.
 Click the frame to return. **All frames** keeps the guide visible across playback.
+**Extended line** continues one segment length beyond both points, for shaft or spine angles.
+A **Shaft** plane contains the anchor, the end point and the selected target direction.
 
 **Save JSON** before changing axes or files. **Load JSON** replaces up to 100 entries
 and requires matching file contents and axes. Keep notes and capture digests private.
