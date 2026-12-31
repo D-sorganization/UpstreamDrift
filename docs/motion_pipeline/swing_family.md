@@ -21,7 +21,9 @@ Units are mph, degrees, normalized phase, metres, newtons and newton-metres
 as indicated by field names. The producer supplies a SHA-256 provenance
 digest binding upstream inputs including the baseline and shaft configuration.
 The independent `content_sha256()` covers the entire canonical record.
-Use the request digest as the variation bundle's spec hash.
+Use the request digest as the variation bundle's spec hash. A WP-1 producer
+may use the digest of its own `SwingVariationSpec` instead, but only while
+tilt, lag, face and lateral shift stay neutral. `accepts_spec_hash` checks both.
 
 ## Status and Retiming
 

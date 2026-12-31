@@ -12,6 +12,7 @@ from .variation import (
     MAX_ARC_LENGTH_SCALE,
     MAX_CHS_MPH,
     Identifier,
+    SwingVariationSpec,
     _Record,
 )
 
@@ -41,6 +42,20 @@ class SwingFamilySpec(_Record):
         if self.target_chs_mph is not None and self.tempo_scale is not None:
             raise ValueError("target_chs_mph and tempo_scale are mutually exclusive")
         return self
+
+    def accepts_spec_hash(self, digest: str) -> bool:
+        """Check a bundle's spec hash against this request.
+
+        WP-1 producers hash a SwingVariationSpec. Accept that digest only if
+        this request changes nothing that spec cannot express. The club is
+        not covered by it, so bind the shaft and record IDs separately.
+        """
+        if digest == self.content_sha256():
+            return True
+        changes = self.model_dump(exclude_defaults=True, exclude={"club"})
+        if not changes.keys() <= SwingVariationSpec.model_fields.keys():
+            return False
+        return digest == SwingVariationSpec.model_validate(changes).content_sha256()
 
 
 class AchievedParams(_Record):

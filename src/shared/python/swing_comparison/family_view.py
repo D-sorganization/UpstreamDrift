@@ -55,7 +55,7 @@ class FamilyEntry(_Record):
         if (
             row.achieved_params is None
             or row.record_id != trace.bundle_id
-            or spec.content_sha256() != trace.spec_hash
+            or not spec.accepts_spec_hash(trace.spec_hash)
             or row.shaft_model_id != trace.shaft_model_id
             or spec.arc_length_scale != trace.arc_length_scale
             or row.achieved_params.achieved_chs_mph != trace.achieved_chs_mph

@@ -27,7 +27,7 @@ and pipeline version. Bind measured outcomes to the actual solve inputs
 in the provenance hash. Leave missing operators unrun. Only independent
 admission can promote a result. The default per-process limit is 300 seconds
 and can be changed with `--timeout-s`. Crashes, malformed results and
-timeouts fail only that case. Each outcome replaces the manifest atomically.
+timeouts fail only that case. The adapter's stderr reaches the terminal. Each outcome replaces the manifest atomically.
 
 `--register` stores the final records together in `swing-library.sqlite3`
 beside the run directory or in `--library PATH`. Identical inserts are

@@ -98,6 +98,15 @@ def test_manifest_first_timeout_and_registration(tmp_path: Path) -> None:
     assert stored == {r.record_id: r.to_canonical_json() for r in rows}
 
 
+def test_crash_diagnostics_reach_the_terminal(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    worker = tmp_path / "bad.py"
+    worker.write_text("raise ValueError('missed impact')")
+    assert ud_main(args(tmp_path, [case("a")]) + ["--solver", str(worker)]) == 1
+    assert "missed impact" in capfd.readouterr().err
+
+
 def test_immutable_registration_rolls_back_the_batch(tmp_path: Path) -> None:
     path = tmp_path / "library.db"
     options = ["--register", "--library", str(path)]

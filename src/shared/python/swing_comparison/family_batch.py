@@ -77,7 +77,6 @@ def _solve(
             [sys.executable, str(worker.resolve())],
             input=row.to_canonical_json().encode(),
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
             timeout=timeout_s,
             check=True,
         )

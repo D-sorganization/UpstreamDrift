@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from src.shared.python.swing_comparison.variation import SwingVariationSpec
 from src.shared.python.swing_comparison.swing_family import (
     SwingFamilySpec,
     SwingLibraryRecord,
@@ -187,3 +188,38 @@ def test_unrun_failure_and_admission_evidence() -> None:
     assert SwingLibraryRecord.model_validate(verified).validity_badge == "verified"
     with pytest.raises(ValidationError):
         SwingLibraryRecord.model_validate(verified | {"limiting_constraint": "grip"})
+
+
+@pytest.mark.parametrize(
+    "axes",
+    [{}, {"target_chs_mph": 125.0}, {"tempo_scale": 1.1, "arc_length_scale": 0.88}],
+)
+def test_variation_producers_can_bind_a_request_on_their_own_axes(
+    axes: dict[str, Any],
+) -> None:
+    """WP-1 replay code hashes its own spec, which has no club or distal axes."""
+    spec = SwingFamilySpec.model_validate({"club": "driver"} | axes)
+    digest = SwingVariationSpec.model_validate(axes).content_sha256()
+    assert spec.accepts_spec_hash(digest)
+    assert spec.accepts_spec_hash(spec.content_sha256())
+    assert not spec.accepts_spec_hash("0" * 64)
+    slower = SwingVariationSpec(target_chs_mph=95.0).content_sha256()
+    assert not spec.accepts_spec_hash(slower)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"plane_tilt_deg": 6.0},
+        {"lag_delta_deg": 12.0},
+        {"face_rotation_scale": 1.25},
+        {"lateral_shift_scale": 0.6},
+    ],
+)
+def test_variation_hash_cannot_hide_a_family_axis(extra: dict[str, float]) -> None:
+    spec = SwingFamilySpec.model_validate(
+        {"club": "driver", "target_chs_mph": 125.0} | extra
+    )
+    digest = SwingVariationSpec(target_chs_mph=125.0).content_sha256()
+    assert not spec.accepts_spec_hash(digest)
+    assert spec.accepts_spec_hash(spec.content_sha256())

@@ -130,7 +130,7 @@ def _bind(row: SwingLibraryRecord, run: SwingVariationBundle, proof: Evidence) -
         or row.record_id != run.bundle_id
         or row.shaft_model_id != run.shaft_model_id
         or spec.arc_length_scale != run.arc_length_scale
-        or spec.content_sha256() != run.spec_hash
+        or not spec.accepts_spec_hash(run.spec_hash)
         or run.source != "solver"
         or row.content_sha256() != proof.record_hash
         or run.content_sha256() != proof.bundle_hash

@@ -24,6 +24,8 @@ from src.shared.python.swing_comparison.family_view import (
 )
 from src.shared.python.swing_comparison.swing_family import SwingLibraryRecord
 
+from src.shared.python.swing_comparison.variation import SwingVariationSpec
+
 from .test_family_admission import inputs
 from .test_variation_view import bundle
 
@@ -130,7 +132,7 @@ def test_requests_reach_admission_and_comparison(
         trace = bundle(
             key,
             achieved.achieved_chs_mph / 100,
-            spec_hash=spec.content_sha256(),
+            spec_hash=SwingVariationSpec.model_validate(VARIANTS[key]).content_sha256(),
             arc_length_scale=spec.arc_length_scale,
             achieved_chs_mph=achieved.achieved_chs_mph,
         )

@@ -3,7 +3,8 @@
 Use `swing_comparison.family_view.compare_family(entries, selection)` after
 loading the WP-11 records. Each `FamilyEntry` pairs a record with an optional
 WP-1 bundle. Set the bundle ID to the record ID and the spec hash to the
-digest of the requested parameters. A missing trace, an unrun request or a
+digest of the requested parameters or, for speed and arc requests alone, to
+the WP-1 `SwingVariationSpec` digest. A missing trace, an unrun request or a
 failed solve has no curves. Preserve the returned fixture watermark.
 
 `Selection` pins a baseline by record ID even outside the selected club,
