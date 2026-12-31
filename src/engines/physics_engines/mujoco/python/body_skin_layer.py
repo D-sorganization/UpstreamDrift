@@ -177,6 +177,7 @@ def _shirt_trims(
     spec: Mapping[str, Any],
     layers: Mapping[str, dress.Layer],
     materials: Mapping[str, str],
+    groups: tuple[str, ...],
 ) -> dict[str, tuple[trim.Trim, str]]:
     """The attire's trim rings by name, each with the plain material it wears.
 
@@ -189,7 +190,7 @@ def _shirt_trims(
         return {}
     cloth = materials["shirt"]
     shirt_rgba = _material_rgba(root, cloth)
-    rings = trim.shirt_trims(layers["shirt"], layers["skin"], settings)
+    rings = trim.shirt_trims(layers["shirt"], layers["skin"], settings, groups)
     return {
         name: (ring, _garment_cloth(root, cloth, name, settings.rgba(name, shirt_rgba)))
         for name, ring in rings.items()
@@ -371,7 +372,7 @@ def attach_body_skin(
             _untextured(root, materials[name], rgba)
         else:
             materials[name] = _garment_cloth(root, materials[name], name, rgba)
-    trims = _shirt_trims(root, spec, layers, materials)
+    trims = _shirt_trims(root, spec, layers, materials, skin.groups)
     trims |= _waist_belt(root, spec, layers["trousers"], materials["trousers"])
     trims |= _shirt_pieces(root, spec, layers["shirt"], materials["shirt"])
     summary["trim_sources"] = {
