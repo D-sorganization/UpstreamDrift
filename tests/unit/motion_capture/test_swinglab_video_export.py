@@ -65,7 +65,7 @@ def test_export_mp4_surfaces_ffmpeg_failure(tmp_path: Path) -> None:
         return subprocess.CompletedProcess(args, 1, stdout="", stderr="bad stream")
 
     with pytest.raises(RuntimeError, match="bad stream"):
-        export_mp4(src, tmp_path / "b.mp4", speed=1, run=fake_run)
+        export_mp4(src, tmp_path / "b.mp4", speed=1, ffmpeg="ffmpeg", run=fake_run)
 
 
 def test_export_mp4_rejects_missing_source_before_running(tmp_path: Path) -> None:
