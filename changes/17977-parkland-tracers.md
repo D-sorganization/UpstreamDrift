@@ -1,5 +1,5 @@
 ---
 issue: 17977
-summary: "Add a parkland tee, selectable 3D flight tracers and fading grip force and couple glyphs to the showcase CLI."
-branch: "codex-cloud/17977-parkland-tracers"
+summary: "Add a parkland course, selectable 3D flight tracers and fading, to-scale grip force and couple glyphs drawn in front of the golfer to the showcase CLI."
+branch: "lm-c-a/17977-parkland-tracers"
 ---

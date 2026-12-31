@@ -258,13 +258,17 @@ def render_showcase(
                     r = layout.panels[cli.PANEL_KEYS[axis + 1]]
                     renderer.update_scene(data, camera=cameras[axis])
                     _player(renderer.scene, pose, attire)
-                    parkland.draw_grip(
-                        renderer.scene, pose[16], wrench, (t - impact) / rate
-                    )
                     parkland.draw_flight(renderer.scene, flight, style)
-                    frame[r.y : r.y + r.height, r.x : r.x + r.width] = (
-                        renderer.render()[:, :, ::-1]
+                    view = parkland.composite_grip(
+                        renderer,
+                        data,
+                        cameras[axis],
+                        renderer.render(),
+                        pose[16],
+                        wrench,
+                        (t - impact) / rate,
                     )
+                    frame[r.y : r.y + r.height, r.x : r.x + r.width] = view[:, :, ::-1]
                     _label(frame, title, r.x + 23, r.y + 41, 0.69, (63, 44, 28))
                 _label(frame, f"{tick.source_time_s:.3f} s", 24, 41, 0.7, _WHITE)
                 _label(frame, hud[a].status_label, 168, 41, 0.6, _MUTED)

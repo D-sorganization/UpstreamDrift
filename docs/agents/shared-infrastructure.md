@@ -118,8 +118,10 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      Loads are smoothed and plotted up to impact only. The readouts and plot cursors then hold, marked `at impact`,
      and the grip glyphs fade out from the last modelled wrench.
    - [Parkland renderer](../../src/shared/python/showcase/parkland.py) supplies `build_course`,
-     `frame_player`, `draw_flight` and `draw_grip` for MuJoCo in Z-up metres. Pass the observed
-     ball path through the current instant. The CLI accepts `--tracer broadcast_solid` (default),
+     `frame_player`, `draw_flight`, `draw_grip` and `composite_grip` for MuJoCo in Z-up metres. Pass the observed
+     ball path through the current instant. The video uses `composite_grip`, which draws the glyphs
+     in front of the golfer because the grip load acts inside the hands; `draw_grip` adds them to a
+     depth-tested scene. The showcase green and flag sit 150 m downrange, 9 m right of the target line. The CLI accepts `--tracer broadcast_solid` (default),
      `translucent_ribbon`, `dashed_telemetry` or `off`. The ball remains visible in every mode.
      Grip force uses 1 mm/N and the couple arc diameter uses 25 mm/(N·m), bounded at 20–600 mm.
      At contact, hold the final modelled wrench and fade both glyphs over 120 ms of capture time.

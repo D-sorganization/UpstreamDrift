@@ -243,3 +243,27 @@ def test_broken_opengl_import_is_a_render_diagnostic(
     assert main(args, err_stream=errors) == EXIT_CONTRACT_ERROR
     assert "[showcase-cli][code=render]" in errors.getvalue()
     assert "MUJOCO_GL" in errors.getvalue()
+
+
+def test_glyphs_hold_the_impact_load_and_age_after_contact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.shared.python.showcase import parkland
+    from src.shared.python.showcase.side_by_side_video import _read_fit
+
+    source, fit = _fit(tmp_path, "c3d")
+    held = _read_fit(source, fit)[3][-1]
+    calls: list[tuple[np.ndarray, float]] = []
+
+    def record(*args: Any) -> np.ndarray:
+        image, wrench, since = args[3], args[5], args[6]
+        calls.append((np.array(wrench), since))
+        return image
+
+    monkeypatch.setattr(parkland, "composite_grip", record)
+    assert main([str(source), str(tmp_path / "clip.mp4"), "--fit", str(fit)]) == 0
+
+    after = [(wrench, since) for wrench, since in calls if since > 0]
+    assert after and all(np.array_equal(wrench, held) for wrench, _ in after)
+    ages = [since for _, since in calls]
+    assert ages == sorted(ages) and ages[0] < 0 < ages[-1]

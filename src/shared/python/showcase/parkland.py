@@ -18,6 +18,11 @@ from src.shared.python.force_overlay.glyphs import (
     build_glyphs,
     clamped_tip_shift,
 )
+from src.shared.python.force_overlay.renderers.mujoco_glyph_layer import (
+    ARROW_RENDER_LENGTH_FRACTION,
+    composite_occluded_glyphs,
+    glyph_mask,
+)
 from src.shared.python.gui_capabilities import TracerStyle, parse_tracer_style
 from src.shared.python.playback.parkland_fairway_scene import (
     build_parkland_fairway_scene,
@@ -25,6 +30,11 @@ from src.shared.python.playback.parkland_fairway_scene import (
 
 _STYLE = ForceGlyphStyle(torque_scale_m_per_nm=0.025)
 _KIND = mj.mjtGeom
+_BALL_RADIUS_M = 0.02135
+_FADE_S = 0.12
+# Showcase pin relative to the tee: far down the hole, and right of the target
+# line so the golfer's head does not cover it in the down-the-line view.
+_PIN_M = (150.0, -9.0)
 
 
 def _finite(samples: np.ndarray, shape: tuple[int, ...]) -> None:
@@ -46,7 +56,8 @@ def build_course(width: int, height: int, tee_m: np.ndarray) -> mj.MjModel:
     _viewport(width, height)
     _finite(tee_m, (3,))
     tx, ty, tz = tee_m
-    rise = max(0.002, tz - 0.02135)
+    rise = max(0.002, tz - _BALL_RADIUS_M)
+    pin_x, pin_y = _PIN_M
     course = build_parkland_fairway_scene()
     _, end, _, half = course.fairway_bounds_m
     foliage = []
@@ -76,9 +87,9 @@ def build_course(width: int, height: int, tee_m: np.ndarray) -> mj.MjModel:
       <geom name="tee" type="cylinder" size=".009 {rise / 2}" pos="{tx} {ty} {rise / 2}" rgba=".95 .88 .71 1"/>
       <body pos="{tx} {ty} 0">
         {lanes}
-        <geom name="green" type="cylinder" pos="{end} 0 0" size="{course.config.green_radius_m} .011" rgba=".5 .74 .3 1"/>
-        <geom type="cylinder" pos="{end} 0 1.3" size=".023 1.3" rgba="1 1 1 1"/>
-        <geom name="flag" type="box" pos="{end} .44 2.31" size=".012 .44 .29" rgba=".95 .12 .05 1"/>
+        <geom name="green" type="cylinder" pos="{pin_x} {pin_y} 0" size="{course.config.green_radius_m} .011" rgba=".5 .74 .3 1"/>
+        <geom type="cylinder" pos="{pin_x} {pin_y} 1.6" size=".06 1.6" rgba="1 1 1 1"/>
+        <geom name="flag" type="box" pos="{pin_x} {pin_y - 0.7} 2.75" size=".012 .7 .45" rgba=".95 .12 .05 1"/>
       </body>
       {"".join(foliage)}
     </worldbody></mujoco>""")
@@ -115,7 +126,12 @@ def add_solid(
     color: tuple[float, ...],
     kind: int = mj.mjtGeom.mjGEOM_CAPSULE,
 ) -> None:
-    """Append a world-space connector or a sphere at coincident endpoints."""
+    """Append a world-space connector or a sphere at coincident endpoints.
+
+    Postcondition: the geom spans ``a`` to ``b`` on screen, arrows included.
+    """
+    _finite(a, (3,))
+    _finite(b, (3,))
     if not math.isfinite(radius) or radius <= 0:
         raise ValueError("Expected a positive finite radius")
     if scene.ngeom >= scene.maxgeom:
@@ -131,9 +147,27 @@ def add_solid(
     )
     if np.linalg.norm(b - a) > 1e-8:
         mj.mjv_connector(geom, kind, radius, a, b)
+        if kind == _KIND.mjGEOM_ARROW:
+            geom.size[2] /= ARROW_RENDER_LENGTH_FRACTION
     else:
         geom.type = mj.mjtGeom.mjGEOM_SPHERE
     scene.ngeom += 1
+
+
+def _bank_ribbon(geom: mj.MjvGeom, a: np.ndarray, b: np.ndarray, half: float) -> None:
+    """Turn the connector a-b into a flat strip banked 45 degrees about it.
+
+    A level or upright strip is edge-on to one of the two cameras.
+    """
+    length = float(np.linalg.norm(b - a))
+    along = (b - a) / length
+    side = np.cross(along, (0.0, 0.0, 1.0))
+    norm = np.linalg.norm(side)
+    side = side / norm if norm > 1e-9 else np.array([0.0, 1.0, 0.0])
+    width = (side + np.cross(side, along)) / math.sqrt(2.0)
+    geom.type = _KIND.mjGEOM_BOX
+    geom.size[:] = (half, 0.002, length / 2)
+    geom.mat[:] = np.column_stack((width, np.cross(along, width), along))
 
 
 def draw_flight(
@@ -159,23 +193,24 @@ def draw_flight(
             color = (1.0, 0.48, 0.12, 0.35 if ribbon else 1.0)
             add_solid(scene, a, b, radius, color, _KIND.mjGEOM_CYLINDER)
             if ribbon:
-                strip = scene.geoms[scene.ngeom - 1]
-                strip.type = _KIND.mjGEOM_BOX
-                strip.size[:2] = (radius * 3, 0.002)
+                _bank_ribbon(scene.geoms[scene.ngeom - 1], a, b, radius * 3)
     ball = path_m[-1].astype(float)
-    add_solid(scene, ball, ball, 0.02135, (1.0, 1.0, 1.0, 1.0))
+    add_solid(scene, ball, ball, _BALL_RADIUS_M, (1.0, 1.0, 1.0, 1.0))
 
 
-def draw_grip(
-    scene: mj.MjvScene, grip_m: np.ndarray, wrench: np.ndarray, since_impact_s: float
-) -> None:
-    """Draw XYZ force and equivalent grip couple in SI. Fade the last modelled load for 120 ms."""
-    _finite(grip_m, (3,))
-    _finite(wrench, (6,))
+def grip_opacity(since_impact_s: float) -> float:
+    """Return 1 up to contact, then fade linearly to 0 over 120 ms."""
     if not math.isfinite(since_impact_s):
         raise ValueError("Expected finite time relative to impact")
-    alpha = 1 - max(0.0, since_impact_s) / 0.12
-    if alpha <= 0:
+    return max(0.0, 1.0 - max(0.0, since_impact_s) / _FADE_S)
+
+
+def _add_grip(
+    scene: mj.MjvScene, grip_m: np.ndarray, wrench: np.ndarray, alpha: float
+) -> None:
+    _finite(grip_m, (3,))
+    _finite(wrench, (6,))
+    if not alpha:
         return
     load = OverlayWrench(
         WrenchKind.GRIP,
@@ -186,7 +221,7 @@ def draw_grip(
         tuple(wrench[3:]),
         source="showcase_fit",
     )
-    glyphs = build_glyphs(ForceTorqueFrame(since_impact_s, "showcase", (load,)), _STYLE)
+    glyphs = build_glyphs(ForceTorqueFrame(0.0, "showcase", (load,)), _STYLE)
     teal = (0.07, 0.95, 0.76, alpha)
     for arrow in glyphs.arrows:
         add_solid(
@@ -219,3 +254,42 @@ def draw_grip(
             amber,
             _KIND.mjGEOM_ARROW,
         )
+
+
+def draw_grip(
+    scene: mj.MjvScene, grip_m: np.ndarray, wrench: np.ndarray, since_impact_s: float
+) -> None:
+    """Add XYZ grip force and equivalent couple glyphs (SI) to ``scene``.
+
+    After contact the loads are no longer modelled, so the glyphs fade out.
+    """
+    _add_grip(scene, grip_m, wrench, grip_opacity(since_impact_s))
+
+
+def composite_grip(
+    renderer: mj.Renderer,
+    data: mj.MjData,
+    camera: mj.MjvCamera,
+    image: np.ndarray,
+    grip_m: np.ndarray,
+    wrench: np.ndarray,
+    since_impact_s: float,
+) -> np.ndarray:
+    """Return ``image`` with the grip glyphs drawn in front of the golfer.
+
+    The loads act inside the hands and the force usually points up the lead arm,
+    so depth testing against the body would hide them. They are rendered as a
+    separate 3D layer from the same camera and blended at the fade opacity.
+
+    ``image`` is this renderer's RGB view through ``camera``; it is not mutated.
+    """
+    if image.shape != (renderer.height, renderer.width, 3):
+        raise ValueError("Expected an RGB image of the renderer's size")
+    opacity = grip_opacity(since_impact_s)
+    renderer.update_scene(data, camera=camera)
+    renderer.scene.ngeom = 0
+    _add_grip(renderer.scene, grip_m, wrench, 1.0 if opacity else 0.0)
+    if not renderer.scene.ngeom:
+        return image
+    mask = glyph_mask(renderer)
+    return composite_occluded_glyphs(image, renderer.render(), mask, opacity)
