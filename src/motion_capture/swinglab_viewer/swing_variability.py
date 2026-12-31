@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -9,7 +10,14 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.motion_capture.swinglab_viewer.variability_curves import (
+    Derivation,
+    derive_curves,
+    marker_positions,
+)
+from src.shared.python.motion_pipeline import MarkerTrajectory
 from src.shared.python.motion_pipeline.sources import C3DAdapter, RW3Adapter
+from src.shared.python.motion_pipeline.transforms import decode_triads
 
 SPEED = "Club speed (m/s)"
 Array = NDArray[np.float64]
@@ -21,6 +29,7 @@ class Trial(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     source: Path | None = None
     player: str = Field(min_length=1)
+    derive: Derivation | None = None
     pins: list[int] = Field(min_length=10, max_length=10)
     curves: dict[str, list[float | None]] = Field(default_factory=dict)
 
@@ -39,15 +48,22 @@ def read_trial(path: Path) -> Trial:
     suffix = source.suffix.lower()
     if suffix not in {".rw3", ".c3d"} or SPEED in spec.curves:
         raise ValueError("Supply an RW3 or C3D capture and omit derived club speed")
-    adapter = RW3Adapter() if suffix == ".rw3" else C3DAdapter()
-    frames = adapter.load(source).frames
+    stream: MarkerTrajectory
+    if suffix == ".rw3":
+        stream = RW3Adapter().load(source)
+    elif spec.derive and find_spec("ezc3d"):
+        stream = C3DAdapter().load_tagged(source)
+        if "ud_triad" in stream.metadata:
+            stream = decode_triads(stream)
+    else:
+        stream = C3DAdapter().load(source)
+    frames = stream.frames
     if len(frames) < 10 or any(len(v) != len(frames) for v in spec.curves.values()):
         raise ValueError("Provide one value per frame and at least ten frames")
-    xyz = np.full((len(frames), 3), np.nan)
-    for i, frame in enumerate(frames):
-        point = frame.markers.get(spec.club)
-        if point is not None and not point.occluded:
-            xyz[i] = point.x, point.y, point.z
+    xyz = marker_positions(stream, spec.club)
+    derived = derive_curves(stream, xyz, spec.derive) if spec.derive else {}
+    if derived.keys() & spec.curves.keys():
+        raise ValueError("Supplied labels cannot replace derived metrics")
     velocity = np.gradient(xyz, [frame.timestamp for frame in frames], axis=0)
     speed = np.linalg.norm(velocity, axis=1)
     speed[~np.isfinite(xyz).all(axis=1)] = np.nan
@@ -57,7 +73,8 @@ def read_trial(path: Path) -> Trial:
         source=source.resolve(),
         player=spec.player,
         pins=spec.pins,
-        curves={**spec.curves, SPEED: speed.tolist()},
+        derive=spec.derive,
+        curves={**spec.curves, **derived, SPEED: speed.tolist()},
     )
 
 
@@ -86,6 +103,8 @@ def compare(trials: list[Trial]) -> dict[str, Any]:
     """Return JSON-safe sample statistics without player or file identifiers."""
     if len(trials) < 2 or not trials[0].player.strip() or not trials[0].curves:
         raise ValueError("Select at least two swings from one player")
+    if any(t.derive != trials[0].derive for t in trials):
+        raise ValueError("Use the same derivation conventions across captures")
     if any(
         t.player != trials[0].player or t.curves.keys() != trials[0].curves.keys()
         for t in trials

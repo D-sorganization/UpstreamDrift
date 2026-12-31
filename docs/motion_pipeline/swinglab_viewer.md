@@ -176,6 +176,54 @@ Choose **Open comparison** in the rebuilt viewer. Select a metric and drag
 the phase slider to inspect counts, mean and sample SD. The file contains
 aggregate values and metric names. Keep names free of personal details.
 
+### Deriving Curves From the Recording
+
+Club speed is available without extra settings. To compute more curves,
+add the same reviewed `derive` object to each annotation. Omit any setting
+whose assumptions you cannot confirm. For example, the following settings
+describe a right-handed swing recorded in a +Z-up frame with calibrated
+segment axes and a driver.
+
+```json
+{
+  "derive": {
+    "frame": "Z-up",
+    "isb_handedness": "right",
+    "club_preset": "driver"
+  }
+}
+```
+
+- **Frame** is required when deriving curves. Confirm +Z up in the stored
+  coordinates. A display rotation does not change the source file. With this
+  setting alone the profiler extracts signed vertical angular velocities in
+  deg/s from `Pelvis` and `UprBody`. The world rotation vector of each
+  successive pose change divided by elapsed seconds gives the interval rate.
+  Native rates use time-weighted central estimates and one-sided endpoints.
+  A half turn between frames has no unambiguous sign.
+- **ISB handedness** (`right` or `left`) asserts that the stored axes are
+  already calibrated to the ISB frames. Raw sensor frames require calibration
+  first. X-Factor projects the pelvis and thorax lateral axes onto the
+  horizontal plane, with backswing positive. For each side, `LForeArm`
+  or `RForeArm` must represent the radius and `LHand` or `RHand` the third
+  metacarpal. The first two intrinsic ZXY angles of the hand relative to
+  the radius give wrist FE and RUD in degrees. Flexion and ulnar deviation
+  are positive. Singular samples are unavailable.
+- **Club preset** (`driver`, `3_wood`, `7_iron` or `sand_wedge`) asserts that
+  the selected club marker tracks the head. The midpoint of `LHand` and
+  `RHand` supplies the grip. The [club model](swinglab_planes.md) estimates
+  net force in N from uniform samples. Signed components follow the velocity
+  tangent, inward radial axis and instantaneous plane normal. A missing or
+  coincident grip, incomplete five-frame window or unstable plane leaves gaps.
+  These estimates exclude ball contact.
+
+RW3 supplies segment orientations directly. A C3D needs the `UD_TRIAD`
+schema and ezc3d to recover orientations. Ordinary point files can contribute
+speed and preset forces. Missing observations reduce the count at each phase.
+Supplied curve labels must be distinct from derived labels. Reproduce the
+mixed-format checks with
+`python3 -m pytest tests/unit/motion_capture/test_variability_curves.py`.
+
 ### Calculation and Limits
 
 - Club speed is the norm of the marker velocity in m/s, using centered
