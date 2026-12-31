@@ -30,6 +30,21 @@ class Oscillator:
         return np.array([[self.damping]]), np.array([[stiffness]])
 
 
+class _SinglePrecisionInputs(Oscillator):
+    def mass(self, q: np.ndarray) -> np.ndarray:
+        return np.array([[3.0]], dtype=np.float32)
+
+    def force(self, t: float, q: np.ndarray, v: np.ndarray) -> np.ndarray:
+        return np.ones(1, dtype=np.float32)
+
+
+def test_acceleration_is_solved_in_trajectory_precision() -> None:
+    run = integrate(_SinglePrecisionInputs(0.0), [0.0], [0.0], 0.2, 0.1)
+    assert all(field.dtype == np.float64 for field in run)
+    np.testing.assert_array_equal(run.time_s, [0.0, 0.1, 0.2])
+    assert run.a[0, 0] == 1.0 / 3.0
+
+
 def _final_error(step: float, rho: float) -> float:
     omega, zeta = 10.0, 0.05
     run = integrate(Oscillator(omega, 2 * zeta * omega), [1.0], [0.0], 1.0, step, rho)

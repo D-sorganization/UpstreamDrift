@@ -136,14 +136,18 @@ def integrate(
             history[:, n] = q, v, a
     if not np.isfinite(history).all():
         raise SimulationStepError(count, "nonfinite state")
-    return Trajectory(np.arange(count + 1) * h, *history)
+    time_s = np.arange(count + 1, dtype=np.float64)
+    time_s *= h
+    return Trajectory(time_s, *history)
 
 
 def _solve(matrix: Array, rhs: Array, step: int) -> Array:
     try:
-        solution = np.linalg.solve(matrix, rhs)
+        solution = np.linalg.solve(
+            np.asarray(matrix, dtype=np.float64), np.asarray(rhs, dtype=np.float64)
+        )
     except np.linalg.LinAlgError as exc:
         raise SimulationStepError(step, "singular system") from exc
     if not np.isfinite(solution).all():
         raise SimulationStepError(step, "nonfinite acceleration")
-    return solution
+    return np.asarray(solution, dtype=np.float64)
