@@ -22,9 +22,10 @@ def indexed(convention: str) -> ClubBuild:
     data["address_convention"] = convention
     data["head"]["neutral_loft_deg"] = 30.0
     # Half-turn round the bisector sends Y to (1, 2, -2) / 3.
+    x, y, z = (float(v) for v in np.array([1, 5, -2]) / math.sqrt(30))
     data["adjustment"] = SleeveSetting(
         index=1,
-        rotation_axis=tuple(np.array([1, 5, -2]) / math.sqrt(30)),
+        rotation_axis=(x, y, z),
         positions_deg=(0, 180),
         pivot_m=(0.02, 0.01, -0.01),
     )
