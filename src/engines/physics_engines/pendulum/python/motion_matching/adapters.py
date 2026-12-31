@@ -9,10 +9,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING, Any, Callable
-
-if TYPE_CHECKING:
-    from src.shared.python.simulation_backends.model_params import GolfModelParams
+from typing import Any, Callable
 
 import numpy as np
 
@@ -30,6 +27,7 @@ from src.shared.python.pendulum_simulator.physics import (
     gravity_vector as tools_gravity,
     mass_matrix as tools_mass_matrix,
 )
+from src.shared.python.simulation_backends.model_params import GolfModelParams
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +42,10 @@ def params_analytical_to_tools(
     """Convert analytical DoublePendulumParameters or GolfModelParams to Tools PendulumParams."""
     if isinstance(params, GolfModelParams):
         p_analytical = params.to_double_pendulum_parameters()
-    else:
+    elif isinstance(params, DoublePendulumParameters):
         p_analytical = params
+    else:
+        raise TypeError("params must be GolfModelParams or DoublePendulumParameters")
 
     m1 = float(p_analytical.upper_segment.mass_kg)
     m2 = float(p_analytical.lower_segment.shaft_mass_kg)
