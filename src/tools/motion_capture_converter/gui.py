@@ -4,6 +4,7 @@ from typing import Any
 
 from PyQt6 import QtWidgets as W
 from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QAbstractItemView
 
 from src.shared.python.motion_pipeline import sinks
 from src.tools.async_action import AsyncActionBar, WorkerContext
@@ -63,9 +64,7 @@ class MotionCaptureConverterWidget(W.QWidget):
         headers = ("Source", "Destination", "Status", "Fidelity", "Details")
         self.results_table = W.QTableWidget(0, len(headers))
         self.results_table.setHorizontalHeaderLabels(headers)
-        self.results_table.setEditTriggers(
-            W.QAbstractItemView.EditTrigger.NoEditTriggers
-        )
+        self.results_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         root.addWidget(self.results_table)
         root.addWidget(self.summary_label)
         root.addWidget(self.export_button)
@@ -126,17 +125,18 @@ class MotionCaptureConverterWidget(W.QWidget):
             if revision == self._revision:
                 self._present(report, preview)
             else:
-                self.action_bar.status_label.setText("Inputs changed. Preview again.")
+                self.summary_label.setText("Inputs changed. Preview again.")
 
         name = "Dry-run preview" if preview else "Convert"
-        if self.action_bar.start(
+        bar = self.action_bar
+        if bar.start(
             name,
             work,
             on_finished=done,
             on_failed=lambda _: self.inputs.setEnabled(True),
         ):
             # A write cannot be interrupted between files. Cancelling would hide its report.
-            self.action_bar.cancel_button.setEnabled(preview)
+            bar.cancel_button.setEnabled(preview)
             self.inputs.setEnabled(preview)
 
     def _present(self, report: dict[str, Any], preview: bool) -> None:
