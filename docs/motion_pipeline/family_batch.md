@@ -21,6 +21,7 @@ atomically published `manifest.json`. Omitting a solver leaves them pending.
 Set `retiming_mode` per case if nonuniform. The default is uniform.
 
 Pass `--solver /path/to/adapter.py` only for a trusted local Python adapter.
+[Flexible-Shaft Solver Adapter](flexible_solver.md) describes the MuJoCo one.
 Each invocation reads one pending WP-11 record as JSON on stdin and writes
 one record to stdout. Preserve request, reference, shaft, timing mode, ID
 and pipeline version. Bind measured outcomes to the actual solve inputs
