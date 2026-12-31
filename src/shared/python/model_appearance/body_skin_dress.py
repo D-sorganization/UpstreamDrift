@@ -281,6 +281,14 @@ def _level_ankles(
     return replace(fitted, vertices=vertices)
 
 
+def bare_body(
+    skin: BodySkin, fitted: FittedSkin, weights: Array, settings: DressSettings
+) -> Layer:
+    """The whole undressed body with the level leg ends the garments are cut from."""
+    levelled = _level_ankles(skin, fitted, settings)
+    return Layer(levelled.vertices, weights, skin.faces)
+
+
 def _neck_line(skin: BodySkin, fitted: FittedSkin) -> tuple[Array, Array, Array]:
     """Where the skin crosses the neck joint's height: segment ends and heights.
 

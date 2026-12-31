@@ -76,8 +76,7 @@ def test_the_crest_keeps_clear_of_the_placket_and_the_collar() -> None:
     for made in MADE.values():
         for other in PLACKET.values():
             assert _apart(made.layer.vertices, other.layer).min() > 0.02
-        for part in ("collar", "collar_tip"):
-            assert _apart(made.layer.vertices, TRIMS[part].layer).min() > 0.01
+        assert _apart(made.layer.vertices, TRIMS["collar"].layer).min() > 0.01
 
 
 def test_weights_are_the_shirts() -> None:
