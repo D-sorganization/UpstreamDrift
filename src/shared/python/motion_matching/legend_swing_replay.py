@@ -1,14 +1,17 @@
-"""Engine-neutral helpers to replay a measured swing on a Necromatcher legend.
+"""Engine-neutral helpers and QC for a swing worn by a Necromatcher legend.
 
-The C3D_TA_Driver capture swing (500 Hz, tests/fixtures/club_face) worn by the
-legend's sized model: the anonymous capture swing, never that golfer's own swing.
+A legend's swing is solved from that golfer's swing profile
+(``golfer_swing_schema``), whose ``evidence_tier`` and ``sources`` say what backs
+it; it is not a motion capture of the golfer. ``SOURCE_SWING`` is the anonymous
+C3D_TA_Driver capture (500 Hz, tests/fixtures/club_face), never a legend's own
+swing, so no golfer without a profile falls back to it.
 """
 
 from __future__ import annotations
 
 from itertools import pairwise
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
@@ -19,6 +22,7 @@ KEYFRAMES: Final = ("address", "top", "early_downswing", "impact", "follow_throu
 SOURCE_SPEC: Final = "tests/fixtures/club_face/spec_driver.json"
 SOURCE_SWING: Final = "tests/fixtures/club_face/swing_q_driver.npz"
 SOURCE_DT_S: Final = 0.002
+SOURCE_STATURE_M: Final = 1.71  # subject.stature_m of SOURCE_SPEC
 CLUBHEAD_BODY: Final = (
     "solid_reference:GolfSwing3D_Kinetic/Club/Clubface Vector/Shaft Link 3"
 )
@@ -132,9 +136,13 @@ def evaluate_keyframe_qc(
     return {"passed": all(c["passed"] for c in checks.values()), "checks": checks}
 
 
+class UnfittedGolferError(ValueError):
+    """Raised when a golfer has no fitted swing profile (no silent fallback)."""
+
+
 @dataclass(frozen=True)
 class LegendSwingReplay:
-    """A retargeted swing: full qpos series plus per-keyframe measurements."""
+    """A legend's swing: full qpos series plus per-keyframe model readings."""
 
     golfer: str
     model_xml: str
@@ -145,6 +153,10 @@ class LegendSwingReplay:
     min_foot_z_m: dict[str, float]
     max_closure_mm_all_frames: float
     stature_scale: float
+    trajectory_sha256: str = ""
+    dt_s: float = SOURCE_DT_S
+    ball_position_m: tuple[float, float, float] | None = None
+    biomechanics: dict[str, Any] = field(default_factory=dict)
 
     def keyframe_qc(self) -> dict[str, Any]:
         """Automated five-keyframe QC of this replay."""
