@@ -80,6 +80,35 @@ def test_bad_gains_refused(raw: dict[str, Any]) -> None:
         ),
         ({"phi": np.array([True, False])}, bg.BaumgarteTypeError, "TYPE_ERROR"),
         ({"drift": np.array([np.nan, 0.0])}, bg.BaumgarteTypeError, "NONFINITE"),
+        ({"drift": [True, 1.0]}, bg.BaumgarteTypeError, "TYPE_ERROR"),
+        ({"phi": [1.0, np.bool_(False)]}, bg.BaumgarteTypeError, "TYPE_ERROR"),
+        (
+            {"jacobian": [[1.0, 0.0], (0.0, True)], "q_vel": Z},
+            bg.BaumgarteTypeError,
+            "TYPE_ERROR",
+        ),
+        (
+            {"jacobian": [np.array([True, False]), Z], "q_vel": Z},
+            bg.BaumgarteTypeError,
+            "TYPE_ERROR",
+        ),
+        ({"drift": [10**400, 1.0]}, bg.BaumgarteTypeError, "TYPE_ERROR"),
+        ({"drift": [[1.0, 2.0], [3.0]]}, bg.BaumgarteShapeError, "SHAPE_ERROR"),
+        (
+            {"jacobian": [[1.0, 2.0], [3.0]], "q_vel": Z},
+            bg.BaumgarteShapeError,
+            "SHAPE_ERROR",
+        ),
+        ({"post_step": 123}, bg.BaumgarteTypeError, "TYPE_ERROR"),
+        ({"post_step": {"phi": Z, "rate": Z}}, bg.BaumgarteTypeError, "TYPE_ERROR"),
+        ({"post_step": ()}, bg.BaumgarteShapeError, "SHAPE_ERROR"),
+        ({"post_step": (Z,)}, bg.BaumgarteShapeError, "SHAPE_ERROR"),
+        ({"post_step": (Z, Z, Z)}, bg.BaumgarteShapeError, "SHAPE_ERROR"),
+        ({"post_step": (Z, None)}, bg.BaumgarteShapeError, "SHAPE_ERROR"),
+        ({"post_step": (None, Z)}, bg.BaumgarteShapeError, "SHAPE_ERROR"),
+        ({"post_step": (None, None)}, bg.BaumgarteShapeError, "SHAPE_ERROR"),
+        ({"post_step": (Z, [0.0, True])}, bg.BaumgarteTypeError, "TYPE_ERROR"),
+        ({"post_step": (Z, np.zeros(3))}, bg.BaumgarteShapeError, "SHAPE_ERROR"),
         ({"dt_s": True}, bg.BaumgarteTypeError, "TYPE_ERROR"),
         ({"dt_s": 0.0}, bg.BaumgarteTimeStepError, "DT_ERROR"),
         ({"dt_s": -1e-3}, bg.BaumgarteTimeStepError, "DT_ERROR"),
@@ -124,6 +153,37 @@ def test_cfl_diagnostic(caplog: pytest.LogCaptureFixture) -> None:
     assert "cfl" in caplog.text.lower()
 
 
+def _error_growth(cfg: bg.BaumgarteConfig, dt: float, steps: int = 20) -> float:
+    """Final over initial state norm of the integrated error equation."""
+    e, ed = np.array([0.01, 0.0]), np.array([0.0, 0.1])
+    start = np.hypot(np.linalg.norm(e), np.linalg.norm(ed))
+    for _ in range(steps):
+        ed = ed - dt * apply(Z, e, ed, config=cfg, dt_s=dt).drift_stabilized
+        e = e + dt * ed
+    return float(np.hypot(np.linalg.norm(e), np.linalg.norm(ed)) / start)
+
+
+@pytest.mark.parametrize("beta", [0.0, 1e-12, 1.0])
+def test_cfl_flags_overdamped_explicit_gains(beta: float) -> None:
+    cfg = bg.BaumgarteConfig(enabled=True, alpha=250.0, beta=beta)
+    res = apply(Z, Z, Z, config=cfg, dt_s=0.01)
+    assert _error_growth(cfg, 0.01) > 100.0
+    assert res.stability_status == "cfl_exceeded"
+    assert res.omega_eff == pytest.approx(250.0, rel=1e-4)
+    assert res.cfl_product == pytest.approx(2.5, rel=1e-4)
+
+
+def test_omega_eff_is_dominant_mode_and_continuous_at_zero_beta() -> None:
+    def omega_eff(alpha: float, beta: float) -> float:
+        return bg.BaumgarteConfig(enabled=True, alpha=alpha, beta=beta).gains()[2]
+
+    assert omega_eff(250.0, 1e-12) == pytest.approx(omega_eff(250.0, 0.0), rel=1e-12)
+    for alpha, beta in ((5.0, 4.0), (50.0, 625.0), (30.0, 625.0), (0.0, 9.0)):
+        poles = np.roots([1.0, alpha, beta])
+        assert omega_eff(alpha, beta) == pytest.approx(np.abs(poles).max(), rel=1e-6)
+    assert omega_eff(1e200, 1.0) == pytest.approx(1e200)  # no overflow in alpha**2
+
+
 def _record() -> tuple[bg.BaumgarteResult, tuple[np.ndarray, ...], dict[str, Any]]:
     arrays = (np.array([1.0, -2.0]), np.array([0.01, 0.02]), np.array([0.1, -0.1]))
     kwargs: dict[str, Any] = {
@@ -159,3 +219,61 @@ def test_verifier_rejects_forged_record(forged: dict[str, Any]) -> None:
         bg.verify_baumgarte_result(
             dataclasses.replace(res, **forged), *arrays, **kwargs
         )
+
+
+def _verify_forged_drift(config: bg.BaumgarteConfig, forged: Any) -> None:
+    """Verify a genuine ``[1, 0]`` record after swapping in ``forged``."""
+    drift = np.array([1.0, 0.0])
+    res = apply(drift, Z, Z, config=config)
+    bg.verify_baumgarte_result(res, drift, Z, Z, config=config)
+    fake = dataclasses.replace(res, drift_stabilized=forged)
+    bg.verify_baumgarte_result(fake, drift, Z, Z, config=config)
+
+
+@pytest.mark.parametrize("config", [ON, bg.BaumgarteConfig()], ids=["on", "off"])
+@pytest.mark.parametrize(
+    "forged",
+    [
+        np.array([True, False]),
+        np.array([1.0 + 0.0j, 0.0j]),
+        np.array(["1.0", "0.0"]),
+        np.array([1.0, 0.0], dtype=object),
+        np.array([1.0, 0.0], dtype=np.float32),
+        np.array([[1.0, 0.0]]),
+        [1.0, 0.0],
+        [[1.0], [0.0, 2.0]],
+        None,
+    ],
+)
+def test_verifier_requires_float64_drift(
+    config: bg.BaumgarteConfig, forged: Any
+) -> None:
+    with pytest.raises(bg.BaumgarteRecordError, match="drift_stabilized"):
+        _verify_forged_drift(config, forged)
+
+
+@pytest.mark.parametrize("forged", [[1.0 + 1e-13, 0.0], [1.0, -0.0]])
+@pytest.mark.parametrize(
+    "config",
+    [bg.BaumgarteConfig(), bg.BaumgarteConfig(enabled=True)],
+    ids=["off", "zero-gains"],
+)
+def test_verifier_requires_bit_identity_when_disabled(
+    config: bg.BaumgarteConfig, forged: list[float]
+) -> None:
+    _verify_forged_drift(ON, np.array(forged))  # round-off is fine when active
+    with pytest.raises(bg.BaumgarteRecordError, match="drift_stabilized"):
+        _verify_forged_drift(config, np.array(forged))
+
+
+@pytest.mark.parametrize("result", [None, {"enabled": True}, "record"])
+def test_verifier_requires_a_result_record(result: Any) -> None:
+    _, arrays, kwargs = _record()
+    with pytest.raises(bg.BaumgarteRecordError, match="BaumgarteResult"):
+        bg.verify_baumgarte_result(result, *arrays, **kwargs)
+
+
+def test_bad_cfl_limit_reports_a_gain_error() -> None:
+    with pytest.raises(bg.BaumgarteGainError) as exc:
+        bg.BaumgarteConfig(cfl_limit=-1.0)
+    assert exc.value.code == "BAUMGARTE_GAIN_ERROR"

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -78,10 +78,12 @@ def _number(value: object, name: str, error: type[BaumgarteError]) -> float:
     return number
 
 
-def _positive(value: object, name: str) -> float:
-    number = _number(value, name, BaumgarteTimeStepError)
+def _positive(
+    value: object, name: str, error: type[BaumgarteError] = BaumgarteTimeStepError
+) -> float:
+    number = _number(value, name, error)
     if number <= 0.0:
-        raise BaumgarteTimeStepError(f"{name} must be > 0, got {number}")
+        raise error(f"{name} must be > 0, got {number}")
     return number
 
 
@@ -131,7 +133,8 @@ class BaumgarteConfig:
                 raise BaumgarteGainError("give either omega or alpha/beta, not both")
             if not math.isfinite(self.omega * self.omega):
                 raise BaumgarteGainError("omega**2 overflows a float")
-        object.__setattr__(self, "cfl_limit", _positive(self.cfl_limit, "cfl_limit"))
+        limit = _positive(self.cfl_limit, "cfl_limit", BaumgarteGainError)
+        object.__setattr__(self, "cfl_limit", limit)
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, object]) -> BaumgarteConfig:
@@ -150,11 +153,19 @@ class BaumgarteConfig:
         return cls(**fields)  # type: ignore[arg-type]  # validated on construction
 
     def gains(self) -> tuple[float, float, float]:
-        """``(alpha, beta, omega_eff)``."""
+        """``(alpha, beta, omega_eff)``.
+
+        ``omega_eff`` is the largest pole magnitude of ``s^2 + alpha s + beta``,
+        the fastest mode an explicit step has to resolve.
+        """
         if self.omega is not None:
             return 2.0 * self.omega, self.omega * self.omega, self.omega
-        omega_eff = math.sqrt(self.beta) if self.beta > 0.0 else 0.5 * self.alpha
-        return self.alpha, self.beta, omega_eff
+        half, root = 0.5 * self.alpha, math.sqrt(self.beta)
+        if half <= root:
+            return self.alpha, self.beta, root
+        # sqrt(half^2 - beta), factored so that a large alpha cannot overflow.
+        spread = math.sqrt(half - root) * math.sqrt(half + root)
+        return self.alpha, self.beta, half + spread
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,13 +189,31 @@ class BaumgarteResult:
         return {k: v for k, v in asdict(self).items() if k != "drift_stabilized"}
 
 
+def _has_bool(node: object) -> bool:
+    """Whether ``node`` is, or a nested sequence holds, a boolean."""
+    if isinstance(node, bool):
+        return True
+    dtype = getattr(node, "dtype", None)
+    if dtype is not None:
+        return getattr(dtype, "kind", None) == "b"
+    return isinstance(node, Sequence) and any(_has_bool(item) for item in node)
+
+
 def _array(value: ArrayLike, name: str, ndim: int = 1) -> Array:
     """A finite ``float64`` copy of ``value`` with ``ndim`` dimensions."""
-    raw = np.asarray(value)
+    try:
+        raw = np.asarray(value)
+    except ValueError as exc:
+        raise BaumgarteShapeError(f"{name} must be a regular array: {exc}") from exc
+    except (TypeError, OverflowError) as exc:
+        raise BaumgarteTypeError(f"{name} must be real numeric: {exc}") from exc
     if raw.dtype.kind not in "iuf":
         raise BaumgarteTypeError(f"{name} must be real numeric, got {raw.dtype}")
     if raw.ndim != ndim:
         raise BaumgarteShapeError(f"{name} must be {ndim}-D, got shape {raw.shape}")
+    # NumPy coerces [True, 1.0] to float64, so the dtype alone cannot show this.
+    if _has_bool(value):
+        raise BaumgarteTypeError(f"{name} must not contain booleans")
     array = np.array(raw, dtype=np.float64, order="C")
     if not np.isfinite(array).all():
         raise BaumgarteTypeError(f"{name} must be finite", "BAUMGARTE_NONFINITE")
@@ -198,8 +227,19 @@ def _sized(value: ArrayLike, name: str, size: int) -> Array:
     return array
 
 
-def _norm(value: ArrayLike | None, name: str, size: int) -> float | None:
-    return None if value is None else float(np.linalg.norm(_sized(value, name, size)))
+def _post_norms(post_step: object, size: int) -> tuple[float | None, float | None]:
+    """Norms of the optional ``(phi, phi_dot)`` pair after the step."""
+    if post_step is None:
+        return None, None
+    if not isinstance(post_step, Sequence):
+        raise BaumgarteTypeError("post_step must be a (phi, phi_dot) sequence")
+    if len(post_step) != 2 or any(item is None for item in post_step):
+        raise BaumgarteShapeError("post_step must hold exactly two arrays")
+    phi, rate = post_step
+    return (
+        float(np.linalg.norm(_sized(phi, "phi_post", size))),
+        float(np.linalg.norm(_sized(rate, "phi_dot_post", size))),
+    )
 
 
 def _check_jacobian(
@@ -269,7 +309,7 @@ def apply_baumgarte_stabilization(
     rate = _sized(phi_dot, "phi_dot", base.size)
     _check_jacobian(jacobian, q_vel, base.size)
     step = None if dt_s is None else _positive(dt_s, "dt_s")
-    phi_post, rate_post = post_step if post_step is not None else (None, None)
+    phi_norm_post, phi_dot_norm_post = _post_norms(post_step, base.size)
     alpha, beta, omega_eff = config.gains()
     active = config.enabled and (alpha > 0.0 or beta > 0.0)
     out = _stabilize(base, error, rate, alpha, beta) if active else base
@@ -289,8 +329,8 @@ def apply_baumgarte_stabilization(
         stability_status=status,
         phi_norm_pre=float(np.linalg.norm(error)),
         phi_dot_norm_pre=float(np.linalg.norm(rate)),
-        phi_norm_post=_norm(phi_post, "phi_post", base.size),
-        phi_dot_norm_post=_norm(rate_post, "phi_dot_post", base.size),
+        phi_norm_post=phi_norm_post,
+        phi_dot_norm_post=phi_dot_norm_post,
     )
 
 
@@ -300,6 +340,18 @@ def _matches(claimed: object, expected: object) -> bool:
             claimed, expected, rel_tol=_REL_TOL
         )
     return type(claimed) is type(expected) and claimed == expected
+
+
+def _drift_matches(actual: object, expected: BaumgarteResult) -> bool:
+    """Whether ``actual`` is the expected drift; exact bits when disabled."""
+    truth = expected.drift_stabilized
+    if not isinstance(actual, np.ndarray) or actual.dtype != np.float64:
+        return False
+    if actual.shape != truth.shape:
+        return False
+    if expected.stability_status == "disabled":
+        return actual.tobytes() == truth.tobytes()
+    return bool(np.allclose(np.asarray(actual), truth, rtol=_REL_TOL, atol=0.0))
 
 
 def verify_baumgarte_result(
@@ -314,8 +366,12 @@ def verify_baumgarte_result(
     ``inputs`` are the keyword arguments of the original apply call.
 
     Raises:
-        BaumgarteRecordError: If a recorded field or the drift differs.
+        BaumgarteRecordError: If ``result`` is not a ``BaumgarteResult``, a
+            recorded field differs, or the drift is not a matching ``float64``
+            array. A disabled record must match its input drift bit for bit.
     """
+    if not isinstance(result, BaumgarteResult):
+        raise BaumgarteRecordError("result must be a BaumgarteResult")
     expected = apply_baumgarte_stabilization(drift, phi, phi_dot, **inputs)
     claimed = result.to_metadata()
     wrong = [
@@ -323,10 +379,7 @@ def verify_baumgarte_result(
         for name, value in expected.to_metadata().items()
         if not _matches(claimed[name], value)
     ]
-    actual, truth = np.asarray(result.drift_stabilized), expected.drift_stabilized
-    if actual.shape != truth.shape or not np.allclose(
-        actual, truth, rtol=_REL_TOL, atol=0.0
-    ):
+    if not _drift_matches(result.drift_stabilized, expected):
         wrong.append("drift_stabilized")
     if wrong:
         raise BaumgarteRecordError(f"record disagrees on: {', '.join(wrong)}")
