@@ -24,6 +24,13 @@ Both audits require one clavicle on each shoulder link (`HubtoLS` and
 `/clavicle`. Equal left and right masses can hide a duplicate or swapped
 name, so the audits check ownership before summing masses or placing capsules.
 
+The audits also resolve the trunk frames from the schema's joint chain
+with `trunk_bodies`. The pelvis solid belongs to the pelvis frame. The
+upper trunk belongs to the thorax. The middle trunk belongs to the thorax
+in v1 and the lumbar body in v2. Its fully qualified name retains the
+thorax prefix in both versions so that the migrated solid keeps its
+original visual hint. Both the frame and the name must match.
+
 ## Frames and Units
 
 Lengths are in metres and volumes in cubic metres. Each primitive is stored in
@@ -34,6 +41,13 @@ $$T_{\text{child}} = T_{\text{parent}}\, T_{\text{parent-to-base}}\, T_{\text{ch
 
 Comparing centres without this step overstates the pelvis and middle-trunk
 overlap.
+
+In a synthetic 1.80 m, 84 kg case using `from_upper_trunk`, moving the
+middle solid to the pelvis without transforming its local coordinates
+left the anatomical total at 36.5064 kg. On the 4 mm grid the apparent
+volume counted more than once changed from 0.002514 to 0.006301 m³.
+Both audits now refuse that input before reporting a result, even if
+the solid and its hint are renamed together.
 
 ## Equations and Numerical Method
 
@@ -86,6 +100,7 @@ capsule and ellipsoid sizes are drawing conventions and do not qualify anatomy.
 ## Reproduction
 
 ```bash
+python3 -m pytest tests/unit/motion_matching/test_trunk_mass_audit_15279.py -q
 python3 -m pytest tests/unit/motion_matching/test_trunk_volume_audit_15279.py -q
 python3 -m pytest tests/unit/motion_matching/test_trunk_clavicle_identity_17346.py -q
 ```
