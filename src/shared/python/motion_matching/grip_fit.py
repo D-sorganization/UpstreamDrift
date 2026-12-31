@@ -54,8 +54,17 @@ _DEFAULT_NEUTRAL_EULER_BY_SIDE_DEG: dict[str, tuple[float, float, float]] = {
 #: Wrist chain after the pronation joint: ``Rz(pronation) @ base @ Rx(cock) @
 #: Rz(flexion)``. With the anthropometric wrist base (``base.T @ z == -y``) the
 #: chain is the intrinsic ``Y X Z`` Euler sequence with the first angle negated.
+#: On a mirrored arm (``arm_mirror``, #14746) the forearm and wrist joint frames
+#: both carry a half turn about x: the forearm turns by ``Rz(-pronation)`` and
+#: ``base.T @ z == +y``. The two sign changes cancel in ``base.T @ relative``,
+#: so the same sequence holds. ``wrist_base`` must come from a document whose
+#: forearm joint is mirrored together with the wrist, as ``arm_mirror`` does.
 WRIST_BASE_AXIS = np.array([0.0, -1.0, 0.0])
 _EULER: Literal["YXZ"] = "YXZ"
+#: Receipt keys of the ``FInput``, ``WInputX``, ``WInputY`` coordinates. They
+#: name the axis, not the positive sense: in the current mirrored models the
+#: coordinates grow with supination, radial deviation and extension on both
+#: sides (``coordinate_sign_map``, #18293).
 ANGLE_NAMES = ("pronation", "cock", "flexion")
 
 #: Relative tolerance for the SO(3) membership check on input rotations.
@@ -155,8 +164,9 @@ def _base(wrist_base: Array) -> Array:
         raise ValueError("wrist_base must be a 3x3 rotation")
     if not np.allclose(np.linalg.det(b), 1.0, atol=1e-9):
         raise ValueError("wrist_base must be a proper rotation (determinant +1)")
-    if not np.allclose(b.T @ np.array([0.0, 0.0, 1.0]), WRIST_BASE_AXIS, atol=1e-9):
-        raise ValueError("wrist_base must carry the forearm axis to -y")
+    axis = b.T @ np.array([0.0, 0.0, 1.0])
+    if not any(np.allclose(axis, s * WRIST_BASE_AXIS, atol=1e-9) for s in (1, -1)):
+        raise ValueError("wrist_base must carry the forearm axis to -y or +y")
     return b
 
 
@@ -239,7 +249,10 @@ def weighted_frames(
 
 def wrist_angles(relative: Array, wrist_base: Array) -> Array:
     """Exact (pronation, cock, flexion) in radians, shape (frames, 3), such
-    that ``Rz(p) @ wrist_base @ Rx(c) @ Rz(f)`` equals each relative rotation.
+    that ``Rz(p) @ wrist_base @ Rx(c) @ Rz(f)`` equals each relative rotation
+    (``Rz(-p)`` on a mirrored arm, see :data:`WRIST_BASE_AXIS`). The cock angle
+    is always within +/-90 degrees; the equal rotation ``(p + 180, 180 - c,
+    f + 180)`` is never returned.
     """
     m = _matrices(relative)
     b = _base(wrist_base)
