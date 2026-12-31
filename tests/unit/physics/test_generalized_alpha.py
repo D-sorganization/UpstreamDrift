@@ -8,9 +8,17 @@ import numpy as np
 import pytest
 
 from src.shared.python.core.error_utils import SimulationStepError
-from src.shared.python.physics.generalized_alpha import integrate
+from src.shared.python.physics.generalized_alpha import SecondOrderSystem, integrate
 
 pytestmark = pytest.mark.unit
+
+
+def test_incomplete_system_cannot_inherit_empty_equations() -> None:
+    class IncompleteSystem(SecondOrderSystem):
+        """An explicit implementation missing all three equations."""
+
+    with pytest.raises(TypeError, match="abstract"):
+        IncompleteSystem()  # type: ignore[abstract]
 
 
 class Oscillator:

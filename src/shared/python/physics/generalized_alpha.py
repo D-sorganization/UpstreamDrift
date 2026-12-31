@@ -8,6 +8,7 @@ mode, 0 removes unresolved modes in one step. All choices are second order.
 from __future__ import annotations
 
 import math
+from abc import abstractmethod
 from typing import NamedTuple, Protocol
 
 import numpy as np
@@ -26,17 +27,17 @@ ACCELERATION_TOLERANCE = 1e-10
 class SecondOrderSystem(Protocol):
     """Equations of motion with every noninertial term collected in ``force``."""
 
+    @abstractmethod
     def mass(self, q: Array) -> Array:
         """Symmetric positive-definite mass matrix."""
-        ...
 
+    @abstractmethod
     def force(self, t: float, q: Array, v: Array) -> Array:
         """Generalized force, including velocity-dependent inertial terms."""
-        ...
 
+    @abstractmethod
     def tangents(self, q: Array, v: Array) -> tuple[Array, Array]:
         """Damping ``-df/dv`` and stiffness ``-df/dq`` that steer the iteration."""
-        ...
 
 
 class Trajectory(NamedTuple):
