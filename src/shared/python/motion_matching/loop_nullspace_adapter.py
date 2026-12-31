@@ -183,7 +183,6 @@ def build_allocation_request_from_simulator(
 def _frame_set(
     request: TrajectoryAllocationRequest, k: int, low: np.ndarray, high: np.ndarray
 ) -> Any:
-    """The declared family of one frame: extrema rows, friction and couple cones."""
     from src.shared.python.loop_nullspace import decomposition as dec_mod
     from src.shared.python.loop_nullspace.feasible_rows import ConeBlock, FeasibleRow
     from src.shared.python.loop_nullspace.feasible_set import FeasibleSet
@@ -269,7 +268,6 @@ def _solve_with_loop_nullspace(
 def _verify(
     request: TrajectoryAllocationRequest, lead: np.ndarray, trail: np.ndarray
 ) -> float:
-    """Recompute closure and extrema from the arrays; never trust the solver."""
     net = request.net_club_wrenches
     _require_shape(lead, "lead_hand_wrenches", net.shape)
     _require_shape(trail, "trail_hand_wrenches", net.shape)
