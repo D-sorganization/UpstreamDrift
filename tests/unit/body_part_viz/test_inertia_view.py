@@ -321,11 +321,8 @@ def test_drawn_solids_follow_and_reconcile_with_the_compiled_model() -> None:
 
 def test_iron_mass_ledger_traces_every_body_and_the_subject_excess() -> None:
     """The club body mixes equipment, legacy hands and a standoff."""
-    raw = FIXTURE.read_bytes()
-    spec = json.loads(raw)
-    poses = {body["name"]: np.eye(4) for body in spec["bodies"]}
-    q = np.zeros((1, len(spec["coordinate_order"])))
-    document = build_inertia_view(raw, q, lambda _: poses).document
+    spec = json.loads(FIXTURE.read_bytes())
+    document = _static_document(spec)
     ledger = document["mass_ledger"]
     assert ledger["subject_mass_kg"] == 78.0
     assert ledger["untraced_mass_kg"] == 0.0
@@ -350,13 +347,10 @@ def test_iron_mass_ledger_traces_every_body_and_the_subject_excess() -> None:
             sum(s["mass_kg"] for s in body["solids"]), abs=1e-12
         )
         if body["name"].endswith("/Clubface Vector"):
-            assert by_source == pytest.approx(
-                {
-                    "equipment": 0.428,
-                    "legacy_fixed": 1.0982715706945232,
-                    "placeholder": 0.01,
-                }
-            )
+            assert by_source["equipment"] == pytest.approx(0.428)
+            assert by_source["legacy_fixed"] == pytest.approx(1.0982715706945232)
+            assert by_source["placeholder"] == pytest.approx(0.01)
+            assert len(by_source) == 3
     assert bodies["talus_l"]["mass_by_source_kg"] == pytest.approx(
         {"legacy_scaled": 0.105364827375659}
     )
@@ -390,11 +384,7 @@ def test_budget_keeps_missing_segments_and_table_rounding_visible() -> None:
         body for body in spec["bodies"] if not body["name"].startswith("tibia_")
     ]
     spec["anthropometry"]["segments"]["hand"]["mass_fraction"] += 0.00005
-    poses = {body["name"]: np.eye(4) for body in spec["bodies"]}
-    q = np.zeros((1, len(spec["coordinate_order"])))
-    ledger = build_inertia_view(json.dumps(spec).encode(), q, lambda _: poses).document[
-        "mass_ledger"
-    ]
+    ledger = _static_document(spec)["mass_ledger"]
     rows = ledger["segments"]
     assert rows["shank"]["mass_kg"] == 0
     assert rows["shank"]["delta_kg"] == pytest.approx(-6.7548)
@@ -459,3 +449,54 @@ def test_unexplained_grip_assembly_mass_is_untraced(
     club = next(b for b in doc["bodies"] if b["body"].endswith("/Clubface Vector"))
     assert club["mass_by_source_kg"].get("equipment", 0) == pytest.approx(equipment)
     assert sum(club["mass_by_source_kg"].values()) == pytest.approx(club["mass_kg"])
+
+
+@pytest.mark.parametrize(
+    "leaf",
+    [
+        "upper_trunk",
+        "head",
+        "clavicle",
+        "upper_arm",
+        "forearm_distal",
+        "joint",
+        "toes_l",
+    ],
+)
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_body_component_budget(leaf: str, duplicate: bool) -> None:
+    """One copy per link, with mass checks wherever the spec supplies a target."""
+    spec = json.loads(FIXTURE.read_bytes())
+    parts, part = next(
+        (b["solids"], s)
+        for b in spec["bodies"]
+        for s in b["solids"]
+        if s["name"].split("/")[-1] == leaf
+    )
+    if duplicate:
+        parts.append(part.copy())
+    else:
+        part["mass_kg"] = 20.0
+    unknown = part["mass_kg"] if duplicate or leaf != "toes_l" else 0
+    ledger = _static_document(spec)["mass_ledger"]
+    assert ledger["untraced_mass_kg"] == pytest.approx(unknown)
+
+
+def test_girdle_deducted_from_upper_trunk() -> None:
+    spec = json.loads(FIXTURE.read_bytes())
+    spec["subject"]["shoulder_girdle_mass"] = "from_upper_trunk"
+    trunk = next(
+        s
+        for b in spec["bodies"]
+        for s in b["solids"]
+        if s["name"].endswith("/upper_trunk")
+    )
+    trunk["mass_kg"] -= 0.84552
+    assert _static_document(spec)["mass_ledger"]["untraced_mass_kg"] == 0
+
+
+def test_missing_mass_fraction_is_invalid() -> None:
+    spec = json.loads(FIXTURE.read_bytes())
+    del spec["anthropometry"]["segments"]["head"]["mass_fraction"]
+    with pytest.raises(ValueError, match="mass_fraction"):
+        _static_document(spec)

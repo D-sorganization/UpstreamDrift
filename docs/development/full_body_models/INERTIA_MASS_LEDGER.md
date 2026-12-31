@@ -15,10 +15,12 @@ the hands and club share a rigid body. Zero-mass references remain in
 
 The subject's segment table supplies mass fractions. Multiply by subject
 mass and count each limb twice. Use the three trunk parts, omitting the
-aggregate trunk. Sum the two forearm parts on each side, and group the talus,
-calcaneus and toes by foot. The shoulder links are derived from the upper
-arm share and are additional to the trunk in this fixture. The two standoffs and torso
-joint are placeholders.
+aggregate trunk. Check each body component once. Each forearm solid gets half
+a forearm. Each shoulder link gets 20% of one upper arm. Subtract both
+links from the upper trunk only under `from_upper_trunk`. The torso
+joint is a 0.3 kg placeholder. Count each legacy leg link once and group
+the talus, calcaneus and toes by foot. The spec supplies no independent
+per-link leg masses, so their individual masses are unverified.
 
 The iron fixture uses fixed grip hands of 0.5491357853472616 kg each from
 `native_geometry_spec_9967.json`. For a full-body-v1 grip, check the mass

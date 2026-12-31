@@ -28,6 +28,10 @@ from src.shared.python.body_part_viz.inertia_geometry import (
     finite_real_array,
     inertia_ellipsoid,
 )
+from src.shared.python.motion_matching.anthropometric_geometry import (
+    CLAVICLE_UPPER_ARM_SHARE,
+    GIRDLE_MASS_FROM_UPPER_TRUNK,
+)
 
 NOTICE = "Inertia-equivalent shapes - geometry and dynamics unqualified"
 SIZE_NOTE = "Size shows inertia per unit mass, not mass"
@@ -115,9 +119,8 @@ def _club_budget(club: Mapping[str, Any]) -> dict[str, float]:
     ):
         return {}
     parts = {name: club[key] for name, key in _CLUB_PARTS.items()}
-    return (
-        parts if _matches(math.fsum(parts.values()), club.get("total_mass_kg")) else {}
-    )
+    total = math.fsum(parts.values())
+    return parts if _matches(total, club.get("total_mass_kg")) else {}
 
 
 def _hand_source(
@@ -138,14 +141,42 @@ def _hand_source(
     return _UNKNOWN
 
 
+def _body_budget(
+    spec: Mapping[str, Any], targets: dict[str, float]
+) -> dict[str, float | None]:
+    """One entry per component. Legacy leg links have no individual reference mass."""
+    parts: dict[str, float | None] = {}
+    if spec.get("lower_limb_provenance"):
+        parts = {f"{part}_{side}": None for part in _LEG_SEGMENTS for side in "lr"}
+    if spec.get("schema_version") == "full-body-v1":
+        parts["UpperTorsoBase/joint"] = 0.3
+    if targets:
+        arm = targets["upper_arm"] / 2
+        clavicle = arm * CLAVICLE_UPPER_ARM_SHARE
+        trunk = targets["upper_trunk"]
+        if spec["subject"].get("shoulder_girdle_mass") == GIRDLE_MASS_FROM_UPPER_TRUNK:
+            trunk -= 2 * clavicle
+        parts["LowerTorso/pelvis"] = targets["lower_trunk"]
+        parts["COMRod/middle_trunk"] = targets["middle_trunk"]
+        parts["COMRod/upper_trunk"] = trunk
+        parts["Head/head"] = targets["head"]
+        for side, suffix in (("L", ""), ("R", "1")):
+            parts[f"Hubto{side}S/clavicle"] = clavicle
+            parts[f"{side}UpperArm/upper_arm"] = arm
+            parts[f"Spherical Solid{suffix}/forearm_proximal"] = targets["forearm"] / 4
+            parts[f"{side}LowerForearm/forearm_distal"] = targets["forearm"] / 4
+    return parts
+
+
 def _source(
     spec: Mapping[str, Any],
     body: str,
     solid: str,
     mass: float,
     remaining: dict[str, float],
+    parts: dict[str, float | None],
 ) -> tuple[str, str, str]:
-    """Consume each declared grip assembly component at most once."""
+    """Consume each declared component at most once."""
     leaf = solid.rsplit("/", 1)[-1]
     if is_hand_solid(solid):
         return _hand_source(solid, mass, remaining)
@@ -156,41 +187,23 @@ def _source(
             and _matches(mass, remaining.get(leaf))
         ):
             del remaining[leaf]
-            return (
-                f"club specification {spec['club']['name']}",
-                "equipment",
-                "equipment",
-            )
+            source = f"club specification {spec['club']['name']}"
+            return source, "equipment", "equipment"
         return _UNKNOWN
-    part, _, side = body.rpartition("_")
-    if (
-        part in _LEG_SEGMENTS
-        and side in {"l", "r"}
-        and leaf == body
-        and spec.get("lower_limb_provenance")
-    ):
-        return str(spec["lower_limb_provenance"]), "legacy_scaled", _LEG_SEGMENTS[part]
-    segments = (spec.get("anthropometry") or {}).get("segments", {})
-    segment = _DE_LEVA_SOLIDS.get(leaf)
-    if spec.get("de_leva_table_sha256"):
-        if segment and segment in segments:
-            table = spec["anthropometry"].get("table", "Segment table")
-            return f"{table}, scaled", "table_derived", segment
-        if (
-            leaf == "clavicle"
-            and "upper_arm" in segments
-            and body.endswith(("/HubtoLS", "/HubtoRS"))
-        ):
-            return (
-                "Shoulder link from upper arm share",
-                "table_derived",
-                "shoulder_girdle",
-            )
-    if spec.get("schema_version") == "full-body-v1" and solid.endswith(
-        "/UpperTorsoBase/joint"
-    ):
+    if solid == body and body in parts and parts[body] is None:
+        del parts[body]
+        source = str(spec["lower_limb_provenance"])
+        return source, "legacy_scaled", _LEG_SEGMENTS[body.rsplit("_", 1)[0]]
+    key = f"{body.rsplit('/', 1)[-1]}/{leaf}"
+    if solid != f"{body}/{leaf}" or not _matches(mass, parts.get(key)):
+        return _UNKNOWN
+    del parts[key]
+    if leaf == "joint":
         return "Joint or grip standoff", "placeholder", "placeholder"
-    return _UNKNOWN
+    if leaf == "clavicle":
+        return "Shoulder link from upper arm share", "table_derived", "shoulder_girdle"
+    table = spec["anthropometry"].get("table", "Segment table")
+    return f"{table}, scaled", "table_derived", _DE_LEVA_SOLIDS[leaf]
 
 
 def _mass_totals(records: list[dict[str, Any]], field: str) -> dict[str, float]:
@@ -213,7 +226,9 @@ def _targets(spec: Mapping[str, Any], subject: float | None) -> dict[str, float]
         return {}
     targets = {}
     for name in sorted(required):
-        fraction = finite_real_array(segments[name]["mass_fraction"], "mass_fraction")
+        fraction = finite_real_array(
+            segments[name].get("mass_fraction"), "mass_fraction"
+        )
         if fraction.shape != () or not 0 < float(fraction) <= 1:
             raise ValueError("mass_fraction must be a scalar in (0, 1]")
         targets[name] = subject * float(fraction) * (2 if name in _BILATERAL else 1)
@@ -221,12 +236,10 @@ def _targets(spec: Mapping[str, Any], subject: float | None) -> dict[str, float]
 
 
 def _subject_mass(spec: Mapping[str, Any]) -> float | None:
-    subject = None
     metadata = spec.get("subject") or {}
-    if "mass_kg" in metadata:
-        subject = _mass(metadata)
-        if subject <= 0:
-            raise ValueError("subject mass_kg must be positive")
+    subject = _mass(metadata) if "mass_kg" in metadata else None
+    if subject is not None and subject <= 0:
+        raise ValueError("subject mass_kg must be positive")
     return subject
 
 
@@ -344,6 +357,7 @@ def build_inertia_view(
         raise ValueError("configurations and sample_ids must be paired")
     subject = _subject_mass(spec)
     targets = _targets(spec, subject)
+    parts = _body_budget(spec, targets)
     remaining = _club_budget(spec.get("club") or {})
     if spec.get("schema_version") == "full-body-v1":
         for side in ("L", "R"):
@@ -359,7 +373,7 @@ def build_inertia_view(
                 continue
             placed.append(_placed(solid))
             attribution = _source(
-                spec, body["name"], solid["name"], placed[-1].mass_kg, remaining
+                spec, body["name"], solid["name"], placed[-1].mass_kg, remaining, parts
             )
             row, frame = _solid_record(
                 body["name"], solid["name"], placed[-1], attribution
