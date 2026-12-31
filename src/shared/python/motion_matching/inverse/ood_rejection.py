@@ -35,6 +35,18 @@ def _check(cond: bool, message: str) -> None:
         raise ValueError(message)
 
 
+def _finite_real(value: object) -> bool:
+    """Check scalar values before NumPy can coerce booleans to numbers."""
+    if isinstance(value, bool) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
+
+
 @dataclass(frozen=True)
 class CorpusOodBounds:
     """Empirical corpus feature-range and Mahalanobis ellipsoid OOD bounds."""
@@ -51,10 +63,13 @@ class CorpusOodBounds:
     def __post_init__(self) -> None:
         """Validate OOD bound shapes, finiteness, and positivity (DbC)."""
         d = self.feature_dim
+        dims = (self.seq_len, self.trajectory_channels, d)
         _check(
-            self.seq_len > 0
-            and self.trajectory_channels > 0
-            and self.seq_len * self.trajectory_channels == d > 0,
+            all(
+                isinstance(n, (int, np.integer)) and not isinstance(n, bool) and n > 0
+                for n in dims
+            )
+            and int(self.seq_len) * int(self.trajectory_channels) == d,
             "bad dims",
         )
         vecs = (self.feature_min, self.feature_max, self.mean)
@@ -62,8 +77,20 @@ class CorpusOodBounds:
             all(len(v) == d for v in vecs) and len(self.precision_flat) == d * d,
             "bound len mismatch",
         )
+        for name in ("feature_min", "feature_max", "mean", "precision_flat"):
+            _check(
+                all(_finite_real(value) for value in getattr(self, name)),
+                f"{name} must contain finite real values",
+            )
         _check(
-            math.isfinite(self.max_mahalanobis) and self.max_mahalanobis > 0.0,
+            all(
+                lo <= hi
+                for lo, hi in zip(self.feature_min, self.feature_max, strict=True)
+            ),
+            "feature_min must not exceed feature_max",
+        )
+        _check(
+            _finite_real(self.max_mahalanobis) and self.max_mahalanobis > 0.0,
             "max_mahalanobis must be > 0",
         )
 
