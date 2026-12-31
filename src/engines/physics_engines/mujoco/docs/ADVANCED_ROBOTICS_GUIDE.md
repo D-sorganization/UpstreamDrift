@@ -322,6 +322,21 @@ tau = controller.compute_control(
 τ = M(q)q̈_d + C(q,q̇)q̇ + g(q)
 ```
 
+The desired acceleration is `Kp Δq + Kd (v_target − v)`. MuJoCo's
+`mj_differentiatePos` maps the current and target configurations (nq values)
+to an nv-dimensional displacement in metres and radians. This accounts for
+the four-component quaternion and three angular velocities of a ball joint.
+Each gain can independently be a diagonal vector or a full matrix. Selecting
+the multiplication rule for both from the stiffness shape caused damping
+on one axis to change the other axis.
+
+The controller assumes direct actuator ordering. In the gravity-free
+two-slide check, each mass is 1 kg. The gains [2, 3] per second squared
+and [4, 5] per second, applied to errors [1, 1] m and [1, 2] m/s, must
+produce [6, 13] N. The ball-joint check uses a sphere with inertia
+0.1 kg m² and both signs of the target quaternion. Run
+`python -m pytest tests/unit/engines/mujoco/test_joint_feedback.py`.
+
 #### Benefits
 
 ✅ **Linearizes** the nonlinear system

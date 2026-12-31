@@ -95,7 +95,7 @@ class AdvancedController(OperationalSpaceControlMixin):
         """Compute control torques based on current mode.
 
         Args:
-            target_position: Desired position [nv] or task space [m]
+            target_position: Desired joint configuration [nq] or task space [m]
             target_velocity: Desired velocity [nv] or task space [m]
             target_force: Desired force/torque [nv] or task space [m]
             feedforward_torque: Feedforward torque [nv]
@@ -134,6 +134,29 @@ class AdvancedController(OperationalSpaceControlMixin):
 
         return np.zeros(self.model.nu)
 
+    def _joint_feedback(
+        self, target_position: np.ndarray | None, target_velocity: np.ndarray | None
+    ) -> np.ndarray:
+        """Return joint PD feedback in the model's nv velocity coordinates."""
+        nv = self.model.nv
+        position_error = np.zeros(nv)
+        if target_position is not None:
+            position = np.asarray(target_position, dtype=float)
+            if position.shape != (self.model.nq,) or not np.isfinite(position).all():
+                raise ValueError("target_position must be a finite nq-vector")
+            mujoco.mj_differentiatePos(
+                self.model, position_error, 1.0, self.data.qpos, position
+            )
+        velocity = (
+            np.zeros(nv)
+            if target_velocity is None
+            else np.asarray(target_velocity, dtype=float)
+        )
+        if velocity.shape != (nv,) or not np.isfinite(velocity).all():
+            raise ValueError("target_velocity must be a finite nv-vector")
+        stiffness, damping, _ = self.impedance_params.as_matrices(nv)
+        return stiffness @ position_error + damping @ (velocity - self.data.qvel)
+
     def _compute_impedance_control(
         self,
         target_position: np.ndarray | None,
@@ -145,28 +168,13 @@ class AdvancedController(OperationalSpaceControlMixin):
         τ = K(q_d - q) + D(q̇_d - q̇) + g(q)
 
         Args:
-            target_position: Desired position [nv]
+            target_position: Desired joint configuration [nq]
             target_velocity: Desired velocity [nv]
 
         Returns:
             Control torques [nu]
         """
-        if target_position is None:
-            target_position = self.data.qpos.copy()
-        if target_velocity is None:
-            target_velocity = np.zeros(self.model.nv)
-
-        # Get impedance matrices
-        k_matrix, d_matrix, _m_matrix = self.impedance_params.as_matrices(self.model.nv)
-
-        # Position error
-        pos_error = target_position - self.data.qpos
-
-        # Velocity error
-        vel_error = target_velocity - self.data.qvel
-
-        # Impedance control law
-        tau = k_matrix @ pos_error + d_matrix @ vel_error
+        tau = self._joint_feedback(target_position, target_velocity)
 
         # Add gravity compensation
         if self.enable_gravity_compensation:
@@ -235,17 +243,13 @@ class AdvancedController(OperationalSpaceControlMixin):
         where S_p and S_f are selection matrices.
 
         Args:
-            target_position: Desired position [nv]
+            target_position: Desired joint configuration [nq]
             target_velocity: Desired velocity [nv]
             target_force: Desired force [nv]
 
         Returns:
             Control torques [nu]
         """
-        if target_position is None:
-            target_position = self.data.qpos.copy()
-        if target_velocity is None:
-            target_velocity = np.zeros(self.model.nv)
         if target_force is None:
             target_force = np.zeros(self.model.nv)
 
@@ -253,11 +257,7 @@ class AdvancedController(OperationalSpaceControlMixin):
         s_p = self.hybrid_mask.get_position_selection_matrix()
         s_f = self.hybrid_mask.get_force_selection_matrix()
 
-        # Position control component
-        k_matrix, d_matrix, _m_matrix = self.impedance_params.as_matrices(self.model.nv)
-        pos_error = target_position - self.data.qpos
-        vel_error = target_velocity - self.data.qvel
-        tau_position = k_matrix @ pos_error + d_matrix @ vel_error
+        tau_position = self._joint_feedback(target_position, target_velocity)
 
         # Force control component
         measured_force = self.data.qfrc_constraint.copy()
@@ -286,30 +286,13 @@ class AdvancedController(OperationalSpaceControlMixin):
         where q̈_d = q̈_ref + K_d(q̇_d - q̇) + K_p(q_d - q)
 
         Args:
-            target_position: Desired position [nv]
+            target_position: Desired joint configuration [nq]
             target_velocity: Desired velocity [nv]
 
         Returns:
             Control torques [nu]
         """
-        if target_position is None:
-            target_position = self.data.qpos.copy()
-        if target_velocity is None:
-            target_velocity = np.zeros(self.model.nv)
-
-        # Compute errors
-        pos_error = target_position - self.data.qpos
-        vel_error = target_velocity - self.data.qvel
-
-        # PD gains
-        k_p = self.impedance_params.stiffness
-        k_d = self.impedance_params.damping
-
-        # Desired acceleration (PD control)
-        if k_p.ndim == 1:
-            q_ddot_desired = k_p * pos_error + k_d * vel_error
-        else:
-            q_ddot_desired = k_p @ pos_error + k_d @ vel_error
+        q_ddot_desired = self._joint_feedback(target_position, target_velocity)
 
         # Compute inverse dynamics
         # τ = M q̈ + C q̇ + g
