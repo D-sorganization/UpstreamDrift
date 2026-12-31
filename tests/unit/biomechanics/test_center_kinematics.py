@@ -17,14 +17,17 @@ CHEST = np.array([[0.7, 2.3, 1.5], [0.8, 2.1, 1.6], [1.5, 2, 1.8]])
 
 
 def _measure(**overrides: Any) -> bm.CenterKinematics:
+    frame = bm.CenterFrame(
+        target=overrides.pop("target", [1, 0, 0]),
+        toward_ball=overrides.pop("toward_ball", [0, 1, 0]),
+        up=overrides.pop("up", [0, 0, 1]),
+        confirmed=overrides.pop("frame_confirmed", True),
+    )
     args: dict[str, Any] = {
         "pelvis_m": PELVIS,
         "chest_m": CHEST,
         "address_frame": 1,
-        "frame_confirmed": True,
-        "target": [1, 0, 0],
-        "toward_ball": [0, 1, 0],
-        "up": [0, 0, 1],
+        "frame": frame,
         "ground_point_m": [1, 2, 0.25],
     }
     return bm.compute_center_kinematics(**(args | overrides))
@@ -89,6 +92,7 @@ def test_arbitrary_world_rotation_and_translation_preserve_every_plane() -> None
 @pytest.mark.parametrize(
     "invalid",
     [
+        {"frame": None},
         {"frame_confirmed": False},
         {"frame_confirmed": 1},
         {"frame_confirmed": "yes"},
