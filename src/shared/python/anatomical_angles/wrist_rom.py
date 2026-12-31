@@ -45,10 +45,12 @@ class WristAudit:
 
     @property
     def max_bushing_mm(self) -> float:
+        """Peak bushing translation in millimetres."""
         return 1000 * self.max_bushing_m
 
     @property
     def max_bushing_deg(self) -> float:
+        """Peak bushing rotation in degrees."""
         return float(np.rad2deg(self.max_bushing_rad))
 
     @property
