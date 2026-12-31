@@ -285,6 +285,7 @@ class _UsageError(Exception):
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
+        """Raise instead of exiting."""
         raise _UsageError(message)
 
 
