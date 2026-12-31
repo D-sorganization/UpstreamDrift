@@ -427,6 +427,14 @@
       "status": "parity",
       "tiles": ["cross_engine_dashboard", "perturbation_analysis"]
     },
+    "simulation.shot_lab": {
+      "title": "Shot Lab",
+      "pyqt": "src/launchers/_shot_tracer_lab.py",
+      "api": "src/api/routes/shot_lab.py",
+      "web": "ui/src/pages/shotLab/ShotLab.tsx",
+      "status": "parity",
+      "notes": "Open Shot Lab beside Shot Tracer to compare seeded setup and residual variability with neutral. Both clients use the same controls, sampler and plots (#18169)."
+    },
     "simulation.shot_tracer": {
       "title": "Shot Tracer / ball-flight visualization",
       "pyqt": "src/launchers/_shot_tracer_gui.py",

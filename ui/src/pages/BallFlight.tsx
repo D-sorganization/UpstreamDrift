@@ -33,6 +33,7 @@ import { HelpfulField } from "@/components/ux/HelpfulField";
 import { getFieldMetadata } from "@/ux/fieldMetadata";
 import { BallFlightScene3D } from "@/components/visualization/BallFlightScene3D";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
+import { ShotLab, ShotViewSwitch } from "./shotLab/ShotLab";
 import {
   LAUNCH_FIELD_IDS,
   invalidLaunchFields,
@@ -187,6 +188,7 @@ function ProfileChart({
  * See issue #7456.
  */
 export function BallFlightPage() {
+  const [showLab, setShowLab] = useState(false);
   const [values, setValues] =
     useState<Record<LaunchFieldId, string>>(defaultLaunchValues);
   const [models, setModels] = useState<FlightModelInfo[]>([]);
@@ -668,12 +670,13 @@ export function BallFlightPage() {
 
   return (
     <WorkspaceShell
-      leftPanel={leftPanel}
-      rightPanel={rightPanel}
+      topBar={<ShotViewSwitch showLab={showLab} onChange={setShowLab} />}
+      leftPanel={showLab ? null : leftPanel}
+      rightPanel={showLab ? null : rightPanel}
       leftPanelLabel="Launch Conditions"
       rightPanelLabel="Metrics by Model"
     >
-      {mainContent}
+      {showLab ? <ShotLab /> : mainContent}
     </WorkspaceShell>
   );
 }

@@ -14,6 +14,31 @@ disagreement visible: it is a validation and comparison surface first, and a
 shot-visualisation utility second. It can also load a saved trajectory record
 and plot it beside the computed curves.
 
+## Shot Lab
+
+Open **Shot Lab** next to **Shot Tracer** on desktop or at `/ball-flight`
+on the web. Choose **Fade**, **Draw**, **Low** or **High** and run a
+preview. Compare the shape with neutral, then keep the seed fixed and
+turn off one source of variability. Each group gets the same random draws.
+Use 1 to 1,000 attempts per group. Previews require Matplotlib and the
+current native `upstream_physics` wheel.
+
+- Positive aim points right for both hands. Alignment, grip and strike
+  are hand-relative. Positive ball position moves toward the target.
+- **Custom** and **Neutral** start with zero transfer. Alignment and grip
+  have no effect at zero. Choose an illustrative shape to edit the assumed
+  fractions. Changing a value clears the old results.
+- The delivery controls expose the arc, strike, attack and dynamic loft.
+  The eight standard deviations are independent assumptions before truncation.
+  See [Shot Lab Geometry](../development/shot_lab_geometry.md) and
+  [Shot Sampling](../development/shot_lab_sampling.md).
+- Read the [plots](../development/shot_lab_plots.md) for direction and
+  ordering only. Ground strikes and misses stay in the attempt count and
+  have no flight. Fewer than 30 valid flights triggers a small-sample warning.
+
+Simulated. Assumed variability. Golfer does not adapt.
+Distance unvalidated (#15443).
+
 ## Inputs
 
 | Control        | Unit | Range accepted | Default |

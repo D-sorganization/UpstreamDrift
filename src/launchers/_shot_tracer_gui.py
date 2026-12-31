@@ -14,7 +14,7 @@ visualization utility for shot analysis.
 
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from PyQt6.QtCore import Qt
@@ -37,6 +37,7 @@ from PyQt6.QtWidgets import (
     QStatusBar,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -170,7 +171,13 @@ class MultiModelShotTracerWidget(QWidget):
         # Set initial sizes (35% controls, 65% visualization)
         splitter.setSizes([350, 650])
 
-        main_layout.addWidget(splitter)
+        from src.launchers._shot_tracer_lab import ShotLab
+
+        self.tabs = QTabWidget()
+        self.shot_lab = ShotLab(self)
+        self.tabs.addTab(splitter, "Shot Tracer")
+        self.tabs.addTab(self.shot_lab.page, "Shot Lab")
+        main_layout.addWidget(self.tabs)
 
     def _create_model_selection_group(self) -> QGroupBox:
         model_group = QGroupBox("Physics Models")
@@ -610,7 +617,7 @@ class MultiModelShotTracerWindow(QMainWindow):
         """Initialize the main window."""
         super().__init__()
         self.setWindowTitle("Golf Shot Tracer - Multi-Model Comparison")
-        self.setMinimumSize(1300, 900)
+        self.setMinimumSize(1280, 900)
 
         # Central widget
         self.central_widget = MultiModelShotTracerWidget(parent=self)
@@ -619,8 +626,14 @@ class MultiModelShotTracerWindow(QMainWindow):
         # Status bar
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
+        self.central_widget.tabs.currentChanged.connect(self._show_guidance)
+        self._show_guidance(0)
+
+    def _show_guidance(self, index: int) -> None:
         self.status_bar.showMessage(
-            "Models: Waterloo/Penner, MacDonald-Hanzely, Nathan | "
+            "Shot Lab · Compare simulated direction and ordering only."
+            if index == 1
+            else "Models: Waterloo/Penner, MacDonald-Hanzely, Nathan | "
             "Select models, enter parameters, and click 'Compare Models'"
         )
 
@@ -635,7 +648,7 @@ def main() -> None:
     _sync_public_overrides()
     configure_gui_logging()
 
-    app = QApplication.instance()
+    app = cast(QApplication | None, QApplication.instance())
     if app is None:
         app = QApplication(sys.argv)
         app.setStyle("Fusion")

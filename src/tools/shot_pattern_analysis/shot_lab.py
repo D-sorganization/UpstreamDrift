@@ -1,6 +1,9 @@
 """Embeddable, headless Shot Lab distribution comparison."""
 
+from base64 import b64encode
 from collections.abc import Sequence
+from io import BytesIO
+from threading import Lock
 
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
@@ -10,9 +13,20 @@ from src.shared.python.physics.shot_presets import preset, retention
 from src.shared.python.physics.shot_sampling import Spreads, sample
 
 from .figure_style import PUBLICATION_PATTERN_COLORS
+from .shot_lab_preview import LabGroup, LabPlot
 
+# Agg shares font state across threads. Serialize plotting, never sampling.
+_RENDER_LOCK = Lock()
 _STAMP = "Simulated · distance unvalidated (#15443)"
 _SMALL_SAMPLE = 30  # fewer valid flights than this is flagged on the sample plots
+
+
+_PANELS = (
+    ("Landing", "Right (m)", "Forward (m)"),
+    ("Apex Profile", "Rank Among Flights (Ascending)", "Apex (m)"),
+    ("Launch and Spin", "Launch (°)", "Spin (rpm)"),
+    ("Nominal D-Plane · Path to Face · × Launch", "Right (°)", "Elevation (°)"),
+)
 
 
 def _readout(label: str, s: Scenario, flight: Flight) -> str:
@@ -29,7 +43,7 @@ def _plot_group(
     axes: Sequence[Axes],
     valid: list[Flight],
     s: Scenario,
-    nominal: Flight,
+    nominal: Flight | None,
     label: str,
     color: str,
 ) -> None:
@@ -64,6 +78,8 @@ def _plot_group(
         color=color,
         linewidth=2,
     )
+    if nominal is None:
+        return
     axes[3].scatter(
         [nominal.start_deg], [nominal.launch_deg], marker="x", color=color, s=65
     )
@@ -155,12 +171,7 @@ def compare(
     note = _sample_note(counts, count)
     for ax, (title, x, y) in zip(
         axes,
-        (
-            ("Landing", "Right (m)", "Forward (m)"),
-            ("Apex Profile", "Rank Among Flights (Ascending)", "Apex (m)"),
-            ("Launch and Spin", "Launch (°)", "Spin (rpm)"),
-            ("Nominal D-Plane · Path to Face · × Launch", "Right (°)", "Elevation (°)"),
-        ),
+        _PANELS,
         strict=True,
     ):
         ax.set_title(f"{title}\n{_STAMP}", fontsize=11)
@@ -176,3 +187,46 @@ def compare(
             fontsize=10,
         )
     return fig
+
+
+def plot_panels(groups: Sequence[LabGroup]) -> list[LabPlot]:
+    """Render the comparison as responsive panels without rerunning the solver."""
+    if not groups:
+        raise ValueError("expected at least one Shot Lab group")
+    with _RENDER_LOCK:
+        return _render(groups)
+
+
+def _render(groups: Sequence[LabGroup]) -> list[LabPlot]:
+    figures = [Figure(figsize=(6, 4.05), layout="constrained") for _ in _PANELS]
+    axes = [figure.subplots() for figure in figures]
+    counts = {}
+    for index, group in enumerate(groups):
+        valid = [f for f in group.flights if f is not None]
+        counts[group.label] = len(valid)
+        if valid:
+            _plot_group(
+                axes,
+                valid,
+                group.scenario,
+                group.nominal,
+                group.label,
+                PUBLICATION_PATTERN_COLORS["Straight"]
+                if index == 0 and len(groups) == 2
+                else "#087964",
+            )
+    if not any(counts.values()):
+        return []
+    note = _sample_note(counts, len(groups[0].flights))
+    panels = []
+    for index, (ax, (title, x, y)) in enumerate(zip(axes, _PANELS, strict=True)):
+        ax.set(xlabel=x if index == 3 else f"{x}\n{note}", ylabel=y)
+        ax.set_title(f"{title}\n{_STAMP}", fontsize=11)
+        ax.legend(frameon=False)
+        ax.grid(alpha=0.18)
+        buffer = BytesIO()
+        figures[index].savefig(buffer, format="png", dpi=100)
+        panels.append(
+            LabPlot(title=title, png=b64encode(buffer.getvalue()).decode("ascii"))
+        )
+    return panels

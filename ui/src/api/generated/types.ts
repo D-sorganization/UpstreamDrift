@@ -1759,6 +1759,15 @@ export interface DatasetUnavailableStateV1 {
   retryable: boolean;
 }
 
+export interface Delivery {
+  face_deg: number;
+  path_deg: number;
+  attack_deg: number;
+  toe_mm: number;
+  high_mm: number;
+  status: string;
+}
+
 export interface DestinationInfo {
   destination_id: string;
   name: string;
@@ -2033,6 +2042,16 @@ export interface FlexibleAnalysisPayload {
   confidence_level: number;
   min_samples: number;
   allow_aggregate: boolean;
+}
+
+export interface Flight {
+  forward_m: number;
+  right_m: number;
+  apex_m: number;
+  start_deg: number;
+  launch_deg: number;
+  spin_rpm: number;
+  speed_mps: number;
 }
 
 /**
@@ -2584,6 +2603,60 @@ export interface KeypointIkResponse {
   /** m for 3-D input, px for 2-D input */
   residual_units: string;
   receipt_sha256: string;
+}
+
+export interface LabControls {
+  presets: Record<string, Record<string, number>>;
+  spreads: Record<string, number>;
+  fields: LabField[];
+  max_count: number;
+  seed: number;
+  count: number;
+}
+
+export interface LabField {
+  key: string;
+  label: string;
+  group: string;
+  minimum: number;
+  maximum: number;
+  step: number;
+}
+
+export interface LabGroup {
+  label: string;
+  scenario: Scenario;
+  delivery: Delivery;
+  nominal: Flight | null;
+  flights: (Flight | null)[];
+  summary: string;
+  readout: string;
+}
+
+export interface LabPlot {
+  title: string;
+  png: string;
+}
+
+export interface LabPreview {
+  request: LabRequest;
+  notes: string[];
+  groups: LabGroup[];
+  plots: LabPlot[];
+}
+
+/**
+ * A complete replay. Handedness is applied only by the shared geometry.
+ */
+export interface LabRequest {
+  preset: "custom" | "neutral" | "fade" | "draw" | "low" | "high";
+  values?: Record<string, number>;
+  spreads?: Spreads;
+  left: boolean;
+  seed: number;
+  count: number;
+  setup: boolean;
+  residual: boolean;
 }
 
 /**
@@ -3657,6 +3730,27 @@ export interface ScatterAnalysisResponse {
   make_percentage: number;
 }
 
+export interface Scenario {
+  left: boolean;
+  aim_deg: number;
+  open_deg: number;
+  strong_deg: number;
+  ball_mm: number;
+  alignment_gain: number;
+  grip_gain: number;
+  radius_mm: number;
+  plane_deg: number;
+  closure_deg_per_m: number;
+  speed_mps: number;
+  loft_deg: number;
+  attack_deg: number;
+  clearance_mm: number;
+  strike_toe_mm: number;
+  strike_high_mm: number;
+  residual_face_deg: number;
+  residual_path_deg: number;
+}
+
 /**
  * World pose series of one calibrated segment (rotations ``(N, 3, 3)``).
  */
@@ -3892,6 +3986,17 @@ export interface SpineStudyJobStatusV1 {
   status: "pending" | "running" | "completed" | "failed" | "cancelled";
   receipt_path?: string | null;
   error?: string | null;
+}
+
+export interface Spreads {
+  aim_deg: number;
+  open_deg: number;
+  strong_deg: number;
+  ball_mm: number;
+  residual_face_deg: number;
+  residual_path_deg: number;
+  strike_toe_mm: number;
+  strike_high_mm: number;
 }
 
 export interface StrokesGainedAnalysisResultV1 {
