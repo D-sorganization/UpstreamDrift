@@ -46,15 +46,8 @@ def test_export_report_writes_json_and_rejects_bad_reports(tmp_path: Path) -> No
     report = {"files": [{"source": "a.trc", "status": "ok"}], "summary": {"ok": 1}}
     path = tmp_path / "report.json"
     bad: Any
-    for bad in (
-        [],
-        "x",
-        1,
-        {},
-        {"files": "nope"},
-        {"files": [1]},
-        {**report, "x": float("nan")},
-    ):
+    invalid: tuple[object, ...] = ([], "x", 1, {}, {"files": "nope"}, {"files": [1]})
+    for bad in (*invalid, {**report, "x": float("nan")}):
         with pytest.raises(ValueError):
             core.export_report(bad, path)
         assert not path.exists()

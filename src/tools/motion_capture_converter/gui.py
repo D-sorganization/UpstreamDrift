@@ -4,6 +4,7 @@ from typing import Any
 
 from PyQt6 import QtWidgets as W
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QAbstractItemView
 
 from src.shared.python.motion_pipeline import sinks
@@ -70,12 +71,8 @@ class MotionCaptureConverterWidget(W.QWidget):
         root.addWidget(self.export_button)
         self.action_bar = AsyncActionBar()
         root.addWidget(self.action_bar)
-        for label_widget in (
-            self.badge_label,
-            self.dropped_label,
-            self.summary_label,
-            self.action_bar.status_label,
-        ):
+        self._labels = self.badge_label, self.dropped_label, self.summary_label
+        for label_widget in (*self._labels, self.action_bar.status_label):
             label_widget.setTextFormat(Qt.TextFormat.PlainText)
             label_widget.setWordWrap(True)
         self.action_bar.set_trigger_buttons(self.preview_button, self.run_button)
@@ -84,6 +81,11 @@ class MotionCaptureConverterWidget(W.QWidget):
         self.run_button.clicked.connect(lambda: self._start(False))
         self.export_button.clicked.connect(self._export)
         self._clear()
+
+    def closeEvent(self, event: QCloseEvent | None) -> None:
+        """Keep the worker alive until it has finished writing and stopped."""
+        if event is not None:
+            event.setAccepted(not self.action_bar.is_running)
 
     def _pick(self, field: W.QLineEdit) -> None:
         if self.batch_check.isChecked():
@@ -100,18 +102,16 @@ class MotionCaptureConverterWidget(W.QWidget):
         self._report = None
         self.export_button.setEnabled(False)
         self.results_table.setRowCount(0)
-        self.badge_label.clear()
-        self.dropped_label.clear()
-        self.summary_label.clear()
+        for label in self._labels:
+            label.clear()
 
     def _start(self, preview: bool) -> None:
         self._clear()
         revision = self._revision
         source = self.source_edit.text()
         destination = self.destination_edit.text()
-        target = (
-            self.target_combo.currentText() if self.batch_check.isChecked() else None
-        )
+        batch = self.batch_check.isChecked()
+        target = self.target_combo.currentText() if batch else None
         consent = self.allow_lossy_check.isChecked()
 
         def work(ctx: WorkerContext) -> dict[str, Any]:
@@ -120,22 +120,16 @@ class MotionCaptureConverterWidget(W.QWidget):
                 source, destination, target=target, allow_lossy=consent, dry_run=preview
             )
 
-        def done(report: dict[str, Any]) -> None:
+        def done(result: dict[str, Any] | str) -> None:
             self.inputs.setEnabled(True)
-            if revision == self._revision:
-                self._present(report, preview)
-            else:
-                self.summary_label.setText("Inputs changed. Preview again.")
+            if revision != self._revision:
+                bar.status_label.setText("Inputs changed. Preview again.")
+            elif isinstance(result, dict):
+                self._present(result, preview)
 
         name = "Dry-run preview" if preview else "Convert"
         bar = self.action_bar
-        if bar.start(
-            name,
-            work,
-            on_finished=done,
-            on_failed=lambda _: self.inputs.setEnabled(True),
-        ):
-            # A write cannot be interrupted between files. Cancelling would hide its report.
+        if bar.start(name, work, on_finished=done, on_failed=done):
             bar.cancel_button.setEnabled(preview)
             self.inputs.setEnabled(preview)
 
@@ -148,13 +142,9 @@ class MotionCaptureConverterWidget(W.QWidget):
             fields = row.get("dropped_fields", ())
             dropped.update(fields)
             badges.add(row.get("fidelity") or row["status"])
-            values = (
-                row["source"],
-                row["destination"],
-                row["status"],
-                row.get("fidelity", ""),
-                row.get("error") or ", ".join(fields),
-            )
+            values = [row[key] for key in ("source", "destination", "status")]
+            values.append(row.get("fidelity", ""))
+            values.append(row.get("error") or ", ".join(fields))
             for column, value in enumerate(values):
                 self.results_table.setItem(index, column, W.QTableWidgetItem(value))
         self.summary_label.setText(
