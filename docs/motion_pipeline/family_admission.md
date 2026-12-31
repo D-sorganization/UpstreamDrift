@@ -1,0 +1,29 @@
+# Swing Family Dynamics Admission
+
+Use `swing_comparison.family_admission.admit(record, bundle, evidence)` for
+a completed, unverified WP-11 attempt and a loaded WP-1 solver trajectory.
+The producer supplies both canonical digests, its allocation model, the WP-20
+halving report and the constrained solution on the original sample clock.
+The report must resolve the retained frequencies and meet the 0.05 mph,
+2% strain and 3% per-joint change limits. Requested speed allows 0.1 mph.
+
+Use right-handed Z-up SI coordinates with ground at z = 0. Both ground
+wrenches act on the body about the same world origin. Sum each pair and
+compare to the independent floating-base demand after other external loads.
+Each Euclidean residual must be at most 1e-6 N or 1e-6 N·m per WP-6.
+Inactive or zero-normal contacts require zero wrench. Loaded soles require
+positive compression and a circular Coulomb cone. For positive solver
+forces, project (−My/Fz, Mx/Fz) relative to the sole centre into its yaw
+frame and require both coordinates inside the supplied support rectangle.
+
+Supply all body-coordinate bounds in native order. Each actuator maps to
+one body coordinate. Use active torques with passive and grip terms
+accounted for separately. Compare to [measured strength surfaces](../development/strength_surface.md)
+at the solver angle and signed angular rate. Never extrapolate.
+
+Invalid or misaligned evidence raises. Infeasible attempts retain the first
+limiting constraint. Only a full pass yields a new verified record with the
+canonical evidence digest. Retain the inputs to reproduce the decision.
+The digest binds the data but cannot authenticate its producer.
+Run `python3 -m pytest tests/unit/swing_comparison/test_family_admission.py`
+for synthetic checks. Live kinetics and calibration remain unqualified.
