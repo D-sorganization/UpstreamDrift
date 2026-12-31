@@ -41,7 +41,8 @@ MAX_VIDEO_CHARACTERS = 64 * 2**20
 _ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _VIDEO = re.compile(r"data:video/(mp4|webm);base64,[A-Za-z0-9+/]+={0,2}")
 _IMPORT = re.compile(
-    r"^import \{[^}]*\} from '\./portfolio_parts\.mjs';$", re.MULTILINE
+    r"^import \{[^}]*\} from ['\"]\./portfolio_(?:parts|biomech)\.mjs['\"];$",
+    re.MULTILINE,
 )
 _EXPORT = re.compile(r"^export (?=function|const)", re.MULTILINE)
 _TOKEN = re.compile(r"@@([a-z]+)@@")
@@ -181,17 +182,21 @@ def render_portfolio(page: Document) -> str:
     script it carries.
     """
     source = files(__package__)
-    template, style, parts, views = (
+    template, style, parts, biomech, views = (
         source.joinpath(name).read_text("utf-8")
         for name in (
             "portfolio.html",
             "portfolio.css",
             "portfolio_parts.mjs",
+            "portfolio_biomech.mjs",
             "portfolio.mjs",
         )
     )
-    # One script: the modules in order, without the import that joins them.
-    renderer = _EXPORT.sub("", f"{parts}\n{_IMPORT.sub('', views)}")
+    # One script: the modules in order, without the imports that join them.
+    joined = "\n".join(
+        _IMPORT.sub("", _EXPORT.sub("", module)) for module in (parts, biomech, views)
+    )
+    renderer = _EXPORT.sub("", joined)
     script = (
         f"{renderer}\nmountPortfolio(document.getElementById('app'), "
         "JSON.parse(document.getElementById('page').textContent), { links: true });\n"

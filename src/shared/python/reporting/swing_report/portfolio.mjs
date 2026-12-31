@@ -23,6 +23,7 @@ import {
   vector,
   words,
 } from './portfolio_parts.mjs';
+import { forcesTorquesTab, gripStanceSensitivityTab, swingPlanesTab } from './portfolio_biomech.mjs';
 
 const SEGMENTS = {
   pelvis: 'Pelvis',
@@ -259,6 +260,9 @@ const TABS = {
   Wrists: wristTab,
   'X-Factor Stretch': xFactorTab,
   Shaft: shaftTab,
+  'Forces/Torques': forcesTorquesTab,
+  'Swing Planes': swingPlanesTab,
+  'Grip/Stance Sensitivity': gripStanceSensitivityTab,
   'All Metrics': ({ report }) => metricTable('All Metrics', metricsOf(report)),
 };
 
@@ -621,16 +625,19 @@ function swingTimeline(report) {
   return timeline(report, (playback, t) => pose(playback, t, project));
 }
 
-const swingView = (page, { id, report }) => [
-  el(
-    'p',
-    null,
-    orderBadge(report.sequence_order),
-    badge('source', null, `${words(report.manifest.handedness)}-Handed`),
-  ),
-  card('Key Numbers', kpiStrip(report)),
-  tabs({ page, id, report, time: swingTimeline(report) }),
-];
+const swingView = (page, entry) => {
+  const { id, report } = entry;
+  return [
+    el(
+      'p',
+      null,
+      orderBadge(report.sequence_order),
+      badge('source', null, `${words(report.manifest.handedness)}-Handed`),
+    ),
+    card('Key Numbers', kpiStrip(report)),
+    tabs({ page, id, entry, report, time: swingTimeline(report) }),
+  ];
+};
 
 /**
  * Draw `page` into `root`. With `links`, views live in the address, so a view can be
