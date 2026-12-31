@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Swing Report Data Manifest",
+  "type": "object",
+  "required": ["schema", "schema_version", "handedness", "tables", "channels"],
+  "properties": {
+    "schema": { "const": "upstreamdrift.report_data" },
+    "schema_version": { "type": "string", "pattern": "^1\\.[0-9]+\\.[0-9]+$" },
+    "synthetic": { "type": "boolean" },
+    "handedness": { "enum": ["right", "left"] },
+    "inputs": { "type": "array", "items": { "required": ["role", "sha256"] } },
+    "settings_sha256": { "$ref": "#/$defs/hash" },
+    "tables": { "type": "array", "items": { "$ref": "#/$defs/table" } },
+    "channels": { "type": "array", "items": { "$ref": "#/$defs/channel" } },
+    "coverage": { "type": "array" }
+  },
+  "$defs": {
+    "hash": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "file": {
+      "type": "object",
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "pattern": "^[a-z_]+\\.(csv|parquet|json)$" },
+        "sha256": { "$ref": "#/$defs/hash" }
+      }
+    },
+    "table": {
+      "type": "object",
+      "required": ["id", "rows", "columns", "files"],
+      "properties": {
+        "files": {
+          "type": "object",
+          "required": ["csv"],
+          "additionalProperties": { "$ref": "#/$defs/file" }
+        }
+      }
+    },
+    "channel": {
+      "type": "object",
+      "required": ["id", "columns", "source_class", "uncertainty", "note"],
+      "properties": {
+        "source_class": { "enum": ["measured", "fitted", "estimated"] },
+        "uncertainty": { "type": ["number", "null"], "minimum": 0 }
+      }
+    }
+  }
+}
