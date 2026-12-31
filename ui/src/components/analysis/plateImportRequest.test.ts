@@ -5,7 +5,7 @@ import {
   PLATE_FORM_FIELDS,
   initialPlateFormTexts,
   requestFromPlateForm,
-} from './plateImportForm';
+} from './plateImportRequest';
 
 const complete = (changes: Record<string, string> = {}): Record<string, string> => ({
   ...initialPlateFormTexts(),

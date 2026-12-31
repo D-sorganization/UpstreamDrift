@@ -148,3 +148,14 @@ def test_unknown_run_404_and_bad_input_400():
     c = _client({"r1": _run(_record())})
     r = c.get("/analysis/grip-wrench", params={"run_id": "r1", "impact_time_s": "nan"})
     assert r.status_code in (400, 422)
+
+
+def test_grip_report_distinguishes_modeled_split_from_net_only():
+    data = _record(n=2, analyses=[_pair(1), _pair(2, method="logged")])
+    body = _client({"active": _run(data)}).get("/analysis/grip-wrench").json()
+    assert body["traces"]["left_force_n"]["x"] == [10, None]
+    assert body["traces"]["couple_nm"]["y"] == pytest.approx([2, 4])
+    assert body["split_method_by_sample"] == ["efc_force", "logged"]
+    assert "Model" in body["labels"]["left_force_n"]
+    assert "Model" in body["labels"]["applied_free_torque_nm"]
+    assert "Model" not in body["labels"]["net_force_n"]
