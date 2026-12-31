@@ -123,11 +123,15 @@ class TestAppearanceWidget:
         del app
 
     def test_combos_populated(self, widget) -> None:
-        from src.shared.python.model_appearance.library import SKIN_TONES
+        from src.shared.python.model_appearance.library import CLUB_FINISHES, SKIN_TONES
 
         assert widget.appearance_combos["skin_tone"].count() == len(SKIN_TONES) == 8
         assert widget.appearance_combos["clothing"].count() >= 2
-        assert widget.appearance_combos["club_finish"].count() == 4
+        finishes = widget.appearance_combos["club_finish"]
+        assert (
+            tuple(finishes.itemText(i) for i in range(finishes.count()))
+            == CLUB_FINISHES
+        )
         assert widget.appearance_combos["headwear"].count() == 3
         assert widget.appearance_combos["ground_material"].count() == 2
 

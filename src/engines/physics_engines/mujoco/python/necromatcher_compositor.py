@@ -13,6 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from src.shared.python.core.process_safety import managed_popen
+from src.shared.python.motion_matching.golfer_swing_schema import AUTHORED_ESTIMATE
 from src.shared.python.video_codec.mp4_writer import find_ffmpeg
 
 _ENCODE_TIMEOUT_S = 600.0
@@ -83,6 +84,8 @@ def compose_dual_angle_frame(
     tier = str(hud.get("tier") or hud.get("evidence_tier") or "TIER --").upper()
     tc = (34, 139, 94) if ("1" in tier or tier == "A") else (180, 124, 28)
     tc = tc if ("1" in tier or "2" in tier or tier == "A") else (54, 96, 144)
+    if hud.get("evidence_tier") == AUTHORED_ESTIMATE:  # outranks any "tier"
+        tier, tc = AUTHORED_ESTIMATE.upper(), (54, 96, 144)
     tw = int(d.textbbox((0, 0), tier, font=fp)[2]) + 22
     _pill(d, CANVAS_W - tw - 18, 13, tier, tc, fp, 26)
     _pill(d, 14, HEADER_H + 12, "FACE-ON", (20, 30, 44), fp)
