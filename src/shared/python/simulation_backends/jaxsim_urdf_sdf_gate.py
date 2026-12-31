@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -74,10 +75,44 @@ def require_sdformat_tool(search_path: str | None = None) -> SdformatTool:
         return tool
     searched = search_path if search_path is not None else "PATH"
     msg = (
-        "Missing sdformat CLI. Install gz-tools/libsdformat on the Ubuntu "
+        "Missing sdformat CLI. Install gz-tools2/sdformat16-cli on the Ubuntu "
         f"runner so one of {SDFORMAT_TOOL_NAMES!r} is available on {searched}."
     )
     raise FileNotFoundError(msg)
+
+
+def prepare_urdf_for_sdformat(urdf_path: Path | str) -> str:
+    """Return URDF text that sdformat converts without losing links or joints.
+
+    Two constructs of the canonical (Drake-flavoured) URDF do not survive
+    sdformat's parser, so they are rewritten on a copy (#17354):
+
+    * a ``floating`` joint to an *undeclared* ``world`` link is legal in Drake
+      but rejected by urdfdom. It is dropped, because an SDF model root is
+      already a floating base. The joint's origin (an initial base pose, not
+      a model parameter) is therefore not carried into the SDF.
+    * ``fixed`` joints are lumped into their parent by default, which deletes
+      the child link and adds its inertia to the parent. Each one is marked
+      ``preserveFixedJoint``.
+
+    Postcondition: links and their inertials are unchanged.
+    """
+    root = ET.parse(urdf_path).getroot()
+    declared_links = {link.get("name") for link in root.findall("link")}
+    for joint in root.findall("joint"):
+        kind = joint.get("type")
+        if kind == "floating" and "world" not in declared_links:
+            if _required_attr(_required_child(joint, "parent"), "link") == "world":
+                root.remove(joint)
+        elif kind == "fixed":
+            extension = root.makeelement(
+                "gazebo", {"reference": _required_attr(joint, "name")}
+            )
+            preserve = root.makeelement("preserveFixedJoint", {})
+            preserve.text = "true"
+            extension.append(preserve)
+            root.append(extension)
+    return ET.tostring(root, encoding="unicode")
 
 
 def convert_urdf_to_sdf(
@@ -87,7 +122,11 @@ def convert_urdf_to_sdf(
     tool: SdformatTool | None = None,
     timeout_s: int = 60,
 ) -> Path:
-    """Convert ``urdf_path`` to SDF using sdformat's print command."""
+    """Convert ``urdf_path`` to SDF using sdformat's print command.
+
+    The CLI is given a :func:`prepare_urdf_for_sdformat` copy; ``urdf_path``
+    itself is never modified.
+    """
     urdf = Path(urdf_path)
     sdf = Path(sdf_path)
     if not urdf.is_file():
@@ -95,13 +134,16 @@ def convert_urdf_to_sdf(
         raise FileNotFoundError(msg)
 
     resolved_tool = tool or require_sdformat_tool()
-    result = subprocess.run(
-        resolved_tool.command_for(urdf),
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=timeout_s,
-    )
+    with tempfile.TemporaryDirectory(prefix="urdf-to-sdf-") as staging:
+        prepared = Path(staging) / urdf.name
+        prepared.write_text(prepare_urdf_for_sdformat(urdf), encoding="utf-8")
+        result = subprocess.run(
+            resolved_tool.command_for(prepared),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+        )
     if result.returncode != 0:
         stderr = result.stderr.strip()
         msg = (
@@ -290,6 +332,7 @@ __all__ = [
     "compare_inertials",
     "convert_urdf_to_sdf",
     "find_sdformat_tool",
+    "prepare_urdf_for_sdformat",
     "read_sdf_inertials",
     "read_urdf_inertials",
     "require_sdformat_tool",

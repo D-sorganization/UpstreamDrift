@@ -15,7 +15,9 @@ from ``xfail`` to ``pass`` the moment the optimiser appears.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -88,61 +90,56 @@ def test_synthesize_distinct_theta_distinct_sha(mm) -> None:
 # --------------------------------------------------------------------------- #
 
 
-def _identity_fit_swing(target, _kwargs):
-    """A perfect optimiser: returns ``theta_truth`` straight from provenance.
-
-    This stub demonstrates the harness wiring end-to-end without relying
-    on PIN-FIT-DRIVER. It is the *upper bound* of recovery quality --
-    any real optimiser should still land within tolerance.
-    """
-    # The TDD oracle stores theta_truth in the provenance hash, but that
-    # is one-way. We cheat by reading the tested theta out of a side
-    # channel: the test below calls the harness directly and sets up
-    # ``fit_swing_kwargs={'theta_truth': ...}`` for the stub to inspect.
-    theta = _kwargs["theta_truth"]
-    return theta, {"converged": True, "stub": True}
-
-
 def test_recovery_harness_runs_with_identity_stub(mm) -> None:
-    """Smoke: harness wires synthesize + fit + assert end-to-end.
-
-    Uses an identity optimiser (perfect recovery) so we exercise every
-    branch of the harness without depending on PIN-FIT-DRIVER.
-    """
+    """Each real synthetic target must reach the fitter with its own truth."""
     n_joints = mm.resolve_n_joints(mm.RecoveryHarnessOptions())
-    rng = np.random.default_rng(0)
-
-    truths: list[np.ndarray] = []
+    options = mm.RecoveryHarnessOptions(
+        num_samples=5,
+        n_joints=n_joints,
+        seed=0,
+        # The largest coefficient bound is 1000. Keep this wiring fixture
+        # at the 1e-3 input scale used by test_pinocchio_fit_swing. At 0.05
+        # all five integrations diverge before the identity fitter runs.
+        bounds_scale=1e-6,
+        tolerance=1e-9,
+    )
+    rng = np.random.default_rng(options.seed)
+    truths = [
+        mm.sample_random_theta(
+            n_joints, rng, bounds=options.bounds, scale=options.bounds_scale
+        )
+        for _ in range(options.num_samples)
+    ]
+    expected = [hashlib.sha256(theta.tobytes()).hexdigest() for theta in truths]
+    assert len(set(expected)) == 5
+    seen: list[str] = []
 
     def capturing_fit(target, _kwargs):
-        # Pop the next ground-truth theta from the queue.
-        return truths.pop(0), {"converged": True, "stub": True}
+        seen.append(target.source.sha256)
+        assert target.time[-1] == pytest.approx(0.3)
+        assert np.isfinite(target.clubhead).all()
+        assert np.any(np.ptp(target.clubhead, axis=0) > 0)
+        return truths[len(seen) - 1], {"converged": True, "stub": True}
 
-    # Pre-seed truths so the stub can return them in order.
-    bounds = mm.RecoveryHarnessOptions().bounds
-    scale = 0.05  # very small so the simulator stays well-posed
-    for _ in range(5):
-        truths.append(mm.sample_random_theta(n_joints, rng, bounds=bounds, scale=scale))
-    # The harness uses its own RNG seeded identically -> reproduces
-    # exactly the same theta sequence.
-    summary = mm.run_recovery_sweep(
-        options=mm.RecoveryHarnessOptions(
-            num_samples=5,
-            n_joints=n_joints,
-            seed=0,
-            bounds_scale=scale,
-            tolerance=1e-9,
-        ),
-        fit_swing=capturing_fit,
-    )
+    summary = mm.run_recovery_sweep(options=options, fit_swing=capturing_fit)
+    assert seen == expected, [trial.error for trial in summary.trials]
     assert summary.num_samples == 5
     assert summary.num_success == 5
     assert summary.success_rate == pytest.approx(1.0)
     assert summary.median_residual_inf <= 1e-9
-    # All trials carry timing info.
+    assert summary.max_residual_inf <= 1e-9
     for trial in summary.trials:
         assert trial.wallclock_s >= 0.0
         assert trial.error is None
+
+    # A converged fit for the wrong target must fail the coefficient gate.
+    wrong = mm.run_recovery_sweep(
+        options=replace(options, num_samples=1),
+        fit_swing=lambda target, kwargs: (truths[1], {"converged": True}),
+    )
+    assert wrong.trials[0].error is None
+    assert wrong.num_success == 0
+    assert wrong.trials[0].residual_inf > options.tolerance
 
 
 @pytest.mark.xfail(

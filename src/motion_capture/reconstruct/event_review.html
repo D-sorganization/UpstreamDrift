@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-@@digest@@'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Speed Event Review</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --bg: #edf2f4;
+        --card: white;
+        --ink: #132b3b;
+        --muted: #486073;
+        --line: #ccd8df;
+        --accent: #066962;
+        --warm: #9b460c;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        max-width: 1200px;
+        margin: auto;
+        padding: 28px 20px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(26px, 3vw, 36px);
+        letter-spacing: -0.04em;
+        font-weight: 650;
+      }
+      h2 {
+        font-size: 18px;
+        letter-spacing: -0.015em;
+      }
+      p {
+        color: var(--muted);
+      }
+      .eyebrow {
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        color: var(--accent);
+      }
+      .flex {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+        accent-color: var(--accent);
+      }
+      button,
+      select {
+        min-height: 44px;
+        border: 1px solid var(--line);
+        background: white;
+        padding: 7px 11px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 570;
+      }
+      select {
+        max-width: 100%;
+        width: 13em;
+      }
+      label {
+        min-width: 0;
+        font-weight: 550;
+      }
+      .toggle {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 44px;
+        cursor: pointer;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--accent);
+      }
+      :focus-visible {
+        outline: 3px solid #975201;
+        outline-offset: 2px;
+      }
+      #export {
+        background: var(--ink);
+        color: #fff;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.57fr) minmax(352px, 1fr);
+        gap: 16px;
+        margin: 18px 0;
+      }
+      section {
+        min-width: 0;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 20px;
+      }
+      .settings {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        margin: 18px 0;
+      }
+      .settings > div {
+        border-left: 2px solid var(--line);
+        padding-left: 10px;
+      }
+      small {
+        font-size: 13px;
+        color: var(--muted);
+        display: block;
+      }
+      strong {
+        display: block;
+        font-weight: 630;
+        font-size: clamp(16px, 1.8vw, 26px);
+        line-height: 1.4;
+        color: var(--accent);
+      }
+      #notes {
+        border-radius: 10px;
+        background: #e4f4ef;
+        padding: 11px 14px;
+        font-size: 14px;
+        color: #12554c;
+      }
+      #notes.flag {
+        background: #fff1e5;
+        color: #7a380f;
+      }
+      svg {
+        display: block;
+        width: 100%;
+        height: 240px;
+        touch-action: pan-y;
+        cursor: crosshair;
+      }
+      #measure {
+        appearance: auto;
+        width: 100%;
+        height: 44px;
+        margin: 0;
+      }
+      #readout {
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      .legend {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+        margin: 10px 0;
+      }
+      .legend button {
+        font-size: 14px;
+        padding: 6px;
+      }
+      .legend button b {
+        font-size: 17px;
+        display: block;
+      }
+      #address {
+        border-top: 3px solid #1465ae;
+      }
+      #top {
+        border-top: 3px solid #a84902;
+      }
+      #peak {
+        border-top: 3px solid #674bb0;
+      }
+      #grid {
+        display: grid;
+        grid-template-columns: 37px repeat(5, minmax(0, 1fr));
+        gap: 6px;
+        margin: 8px 0 15px;
+        align-items: center;
+      }
+      #grid span {
+        text-align: center;
+        font-size: 13px;
+        color: var(--muted);
+        font-weight: 620;
+      }
+      #grid button {
+        padding: 0;
+        font-size: 14px;
+        border-radius: 6px;
+        border: 1px solid #0001;
+      }
+      #grid [aria-pressed='true'] {
+        outline: 2px solid #102538;
+        outline-offset: 1px;
+        font-weight: 720;
+      }
+      #grid button:focus-visible {
+        box-shadow: inset 0 0 0 3px #ec970d;
+      }
+      #grid .missing {
+        background: #eef0f3;
+        color: #5d6772;
+      }
+      #grid button:hover {
+        border-color: #152637;
+      }
+      #summary {
+        margin-top: 10px;
+        color: var(--accent);
+        font-weight: 600;
+      }
+      footer {
+        font-size: 14px;
+        padding: 0 3px;
+      }
+      footer p + p {
+        margin-top: 6px;
+      }
+      #trialName {
+        overflow-wrap: anywhere;
+      }
+
+      #team {
+        margin-bottom: 18px;
+      }
+      #team button {
+        overflow-wrap: anywhere;
+        text-align: left;
+      }
+      #team button[aria-pressed='true'] {
+        background: #def2ef;
+        color: #055752;
+        border-color: #348979;
+      }
+      #team .line {
+        display: grid;
+        align-items: center;
+        grid-template-columns: minmax(92px, 1fr) 3fr 180px 78px;
+        gap: 15px;
+        margin-top: 10px;
+      }
+      .line b,
+      .durations {
+        text-align: right;
+      }
+      .track {
+        display: flex;
+        height: 17px;
+        justify-content: flex-end;
+        overflow: hidden;
+        border-radius: 3px;
+        background: #eef2f4;
+      }
+      .track i {
+        background: #2870ad;
+      }
+      .track i + i {
+        background: #d47b29;
+      }
+      @media (max-width: 670px) {
+        #team .line {
+          grid-template-columns: 1fr 1fr;
+          gap: 4px;
+          border-top: 1px solid var(--line);
+          padding-top: 10px;
+        }
+        .track,
+        .durations {
+          grid-column: 1/-1;
+        }
+        .line b {
+          grid-column: 2;
+          grid-row: 1;
+        }
+      }
+      @media (max-width: 900px) {
+        .layout {
+          grid-template-columns: 1fr;
+        }
+        main {
+          padding: 16px;
+        }
+        section {
+          padding: 16px;
+        }
+        svg {
+          height: 190px;
+        }
+      }
+      @media (max-width: 480px) {
+        main {
+          padding: 12px 7px;
+        }
+        .layout {
+          gap: 12px;
+          margin: 12px 0;
+        }
+        section {
+          padding: 11px;
+        }
+        #grid {
+          gap: 4px;
+          grid-template-columns: 30px repeat(5, minmax(0, 1fr));
+        }
+        #grid button,
+        #grid span {
+          font-size: 12px;
+        }
+        #grid [aria-pressed='true'] {
+          outline-offset: 0;
+        }
+        .settings strong {
+          font-size: clamp(14px, 4.4vw, 19px);
+          overflow-wrap: anywhere;
+        }
+        .settings {
+          gap: 4px;
+        }
+        .settings > div {
+          padding-left: 5px;
+        }
+        .settings small {
+          font-size: 12px;
+        }
+        button,
+        select {
+          padding: 6px;
+        }
+        #trial {
+          width: 9em;
+        }
+        svg {
+          height: 175px;
+        }
+      }
+      @page {
+        size: A4 landscape;
+        margin: 9mm;
+      }
+      @media print {
+        body {
+          background: white;
+          font-size: 12px;
+          print-color-adjust: exact;
+        }
+        main {
+          padding: 0;
+          max-width: none;
+        }
+        .actions,
+        #measure,
+        .toggle,
+        #reset {
+          display: none;
+        }
+        .layout {
+          grid-template-columns: 1.5fr 1fr;
+          gap: 12px;
+          margin: 8px 0;
+        }
+        section {
+          padding: 12px;
+        }
+        #team {
+          break-before: page;
+        }
+        #team .line {
+          break-inside: avoid;
+        }
+        .settings {
+          margin: 8px 0;
+        }
+        svg {
+          height: 180px;
+        }
+        #grid button {
+          min-height: 30px;
+        }
+        #grid {
+          gap: 5px;
+          margin-bottom: 8px;
+        }
+        .legend {
+          margin: 6px 0;
+        }
+        footer,
+        #notes,
+        #readout {
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body data-trials="@@trials@@">
+    <main>
+      <header class="flex">
+        <div>
+          <div class="eyebrow">Motion capture · Signal timing</div>
+          <h1>Speed event review</h1>
+        </div>
+        <div class="flex actions">
+          <label
+            >Trial
+            <select id="trial"></select
+          ></label>
+          <button id="export">Export CSV</button>
+          <button id="print">Print</button>
+        </div>
+      </header>
+      <div class="layout">
+        <section aria-label="Selected observation">
+          <div class="flex">
+            <h2 id="trialName"></h2>
+            <label class="toggle"><input type="checkbox" id="detail" /> Zoom to bottom 10%</label>
+          </div>
+          <p id="source"></p>
+          <small>Peak speed is a signal event. Contact and reversal require independent evidence.</small>
+          <div class="settings" aria-live="polite">
+            <div><small>Start to low</small><strong id="back"></strong></div>
+            <div><small>Low to peak</small><strong id="down"></strong></div>
+            <div><small>Time ratio</small><strong id="ratio"></strong></div>
+          </div>
+          <div id="notes" role="status"></div>
+          <svg
+            id="plot"
+            role="img"
+            aria-label="Speed as a percentage of peak with selected start, pre-peak low, peak and quiet threshold"
+          ></svg>
+          <div class="flex">
+            <small id="first"></small><small>Time from peak</small><small id="last"></small>
+          </div>
+          <input id="measure" type="range" min="0" step="1" aria-label="Sample" />
+          <div id="readout"></div>
+          <div class="legend">
+            <button id="address">Start<b></b></button>
+            <button id="top">Low<b></b></button>
+            <button id="peak">Peak<b></b></button>
+          </div>
+          <small
+            >The shaded block is the required quiet interval. The dashed line is its speed limit. Select a
+            candidate or move the slider to inspect a sample.</small
+          >
+        </section>
+        <section aria-label="Candidate settings">
+          <div class="flex">
+            <h2>Quiet settings</h2>
+            <button id="reset">Detector defaults</button>
+          </div>
+          <p id="selected"></p>
+          <div id="summary"></div>
+          <small id="range"></small>
+          <div
+            id="grid"
+            role="group"
+            aria-label="Ratios by percent of peak and quiet time in milliseconds"
+          ></div>
+          <small
+            >Rows show percent of peak. Columns show minimum quiet time in ms. Darker cells have larger
+            ratios on a shared scale. A dash flags a withheld ratio. Use the arrow keys to explore.</small
+          >
+        </section>
+      </div>
+      <section id="team" aria-label="All trials">
+        <div class="flex">
+          <h2>All trials</h2>
+          <b id="common"></b>
+        </div>
+        <p id="scale"></p>
+        <div id="bars"></div>
+      </section>
+      <footer>
+        <p>
+          <b>Read as a signal study.</b> Start is the last sample of a quiet run before peak speed. Low is
+          the minimum after start in the final half second before peak. A speed minimum cannot prove
+          reversal. Peak speed cannot verify contact.
+        </p>
+        <p>
+          Times use the source clock and zero-based sample indices. The study changes two detector
+          settings on one recording. The range describes sensitivity to those choices. Compare only like
+          signals, clocks and recording methods.
+        </p>
+      </footer>
+    </main>
+    <script>
+      'use strict';
+      const byId = (id) => document.getElementById(id);
+      const trials = JSON.parse(document.body.dataset.trials);
+      const marks = { address: '#1465ae', top: '#a84902', peak: '#674bb0' };
+      const reason = {
+        no_quiet: 'No qualifying quiet run. Start falls back to the first sample.',
+        peak_edge: 'The peak touches the edge of the recording.',
+        peak_tie: 'Multiple samples tie for peak speed.',
+        top_tie: 'Several samples tie for the minimum. The first tied sample is shown.',
+        search_edge: 'The low touches the start of its search window.',
+        short_phase: 'One interval can disappear when both endpoints move by a single sample.',
+      };
+      const choose = byId('trial');
+      const ruler = byId('measure');
+      const graph = byId('plot');
+      const grid = byId('grid');
+      let trial, selection, sample, maxSpeed, buttons;
+      const defaultIndex = trials[0].settings.findIndex((s) => s.percent === 5 && s.quiet_ms === 150);
+      let current = defaultIndex;
+      const supportedRows = trials.flatMap((t) => t.settings.filter((row) => row.ratio !== null));
+      const smallest = Math.min(...supportedRows.map((row) => row.ratio));
+      const largest = Math.max(...supportedRows.map((row) => row.ratio));
+      const span = Math.max(
+        0,
+        ...trials.flatMap((t) =>
+          t.settings.map((row) =>
+            row.ratio === null ? 0 : ((row.frames.peak - row.frames.address) * 1000) / t.fps,
+          ),
+        ),
+      );
+
+      function compare() {
+        const team = byId('team');
+        team.hidden = trials.length < 2;
+        if (team.hidden) return;
+        setText('common', settingName(selection));
+        setText(
+          'scale',
+          span
+            ? 'Each bar ends at its own peak. Blue shows start to low. Orange shows low to peak. Fixed width = ' +
+                n(span, 1) +
+                ' ms.'
+            : 'No supported intervals across the selected trials.',
+        );
+        const bars = byId('bars');
+        bars.replaceChildren();
+        trials.forEach((record, i) => {
+          const row = record.settings[current];
+          const line = document.createElement('div');
+          line.className = 'line';
+          const button = document.createElement('button');
+          button.textContent = record.label;
+          button.setAttribute('aria-pressed', String(trial === record));
+          button.onclick = () => {
+            choose.value = String(i);
+            load();
+            byId('bars').querySelectorAll('button')[i].focus();
+          };
+          const track = document.createElement('div');
+          track.className = 'track';
+          track.setAttribute('aria-hidden', 'true');
+          const durations = document.createElement('small');
+          durations.className = 'durations';
+          const result = document.createElement('b');
+          if (row.ratio === null) {
+            result.textContent = 'Withheld';
+            durations.textContent = 'Check the event candidates';
+          } else {
+            const { address, top, peak } = row.frames;
+            const phases = [top - address, peak - top].map((frames) => (frames * 1000) / record.fps);
+            phases.forEach((ms) => {
+              const part = document.createElement('i');
+              part.style.width = (100 * ms) / span + '%';
+              track.append(part);
+            });
+            durations.textContent = phases.map((ms) => n(ms, 1) + ' ms').join(' + ');
+            result.textContent = ratio(row.ratio);
+          }
+          line.append(button, track, durations, result);
+          bars.append(line);
+        });
+      }
+      const n = (v, places = 2) => v.toFixed(places);
+      const at = (i) => trial.start_s + i / trial.fps;
+      const offset = (i) => ((i - selection.frames.peak) * 1000) / trial.fps;
+      const percent = (i) => (trial.speed[i] / maxSpeed) * 100;
+      const setText = (id, text) => {
+        byId(id).textContent = text;
+      };
+      const settingName = (r) => r.percent + '% for ' + r.quiet_ms + ' ms';
+      const ratio = (value) => (value === null ? '—' : n(value));
+
+      function node(type, attrs) {
+        const el = document.createElementNS('http://www.w3.org/2000/svg', type);
+        for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, String(value));
+        graph.append(el);
+        return el;
+      }
+      function geometry() {
+        const cap = byId('detail').checked ? 10 : 100;
+        const width = graph.clientWidth || 500;
+        const height = graph.clientHeight || 200;
+        const x = (i) => 36 + (i * (width - 44)) / (trial.speed.length - 1);
+        const y = (value) => height - 14 - (Math.min(cap, value) / cap) * (height - 34);
+        return { width, height, cap, x, y };
+      }
+      function inspect(i) {
+        sample = Math.max(0, Math.min(trial.speed.length - 1, i));
+        ruler.value = String(sample);
+        const time = n(at(sample), 4) + ' s';
+        const reading =
+          trial.unit === '1'
+            ? n(percent(sample), 2) + '% of peak'
+            : n(trial.speed[sample], 3) + ' ' + trial.unit;
+        const label =
+          '#' + sample + ' · ' + time + ' · ' + n(offset(sample), 1) + ' ms from peak · ' + reading;
+        setText('readout', label);
+        ruler.setAttribute('aria-valuetext', label);
+        const { x, y, cap } = geometry();
+        byId('cursor').setAttribute('d', 'M' + x(sample) + ' ' + y(cap) + 'V' + y(0));
+        const dot = byId('marker');
+        dot.setAttribute('cx', x(sample));
+        dot.setAttribute('cy', y(percent(sample)));
+        dot.setAttribute('visibility', percent(sample) > cap ? 'hidden' : 'visible');
+      }
+
+      function draw() {
+        const { width, height, cap, x, y } = geometry();
+        graph.replaceChildren();
+        graph.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+        const { frames, quiet_ms, percent: limit, reasons } = selection;
+        for (const value of [0, cap / 2, cap]) {
+          node('path', { d: 'M36 ' + y(value) + 'H' + x(trial.speed.length - 1), stroke: '#d9e3e7' });
+          node('text', {
+            x: 31,
+            y: y(value) + 4,
+            fill: '#486073',
+            'font-size': 12,
+            'text-anchor': 'end',
+          }).textContent = value + '%';
+        }
+        if (!reasons.includes('no_quiet')) {
+          const start = frames.address - selection.required + 1;
+          node('rect', {
+            x: x(start),
+            y: y(cap),
+            height: y(0) - y(cap),
+            width: Math.max(1, x(frames.address) - x(start)),
+            fill: '#d2ebe7',
+          });
+        }
+        node('path', {
+          d: 'M36 ' + y(limit) + 'H' + x(trial.speed.length - 1),
+          stroke: '#875f38',
+          'stroke-dasharray': '5 4',
+          'stroke-width': 1.7,
+        });
+        for (const [event, color] of Object.entries(marks)) {
+          const pos = x(frames[event]);
+          node('path', { d: 'M' + pos + ' ' + y(cap) + 'V' + y(0), stroke: color, 'stroke-width': 1.8 });
+        }
+        // Clip the trace at the viewport instead of drawing false plateaus.
+        const points = trial.speed
+          .map((_, i) => n(x(i)) + ',' + n(y(0) - ((height - 34) * percent(i)) / cap))
+          .join(' ');
+        const clip = node('clipPath', { id: 'graph-limits' });
+        clip.append(node('rect', { x: 35, y: 18, width: width - 38, height: height - 30 }));
+        node('polyline', {
+          points,
+          'clip-path': 'url(#graph-limits)',
+          fill: 'none',
+          stroke: '#086c67',
+          'stroke-width': 2,
+          'stroke-linejoin': 'round',
+        });
+        node('path', { id: 'cursor', stroke: '#132b3b', 'stroke-dasharray': '3 3', 'stroke-width': 1.5 });
+        node('circle', { id: 'marker', r: 5, stroke: 'white', 'stroke-width': 1.6, fill: '#132b3b' });
+        inspect(sample);
+      }
+
+      function select(index, focus = false) {
+        current = index;
+        selection = trial.settings[index];
+        compare();
+        buttons.forEach((el, i) => el.setAttribute('aria-pressed', String(i === index)));
+        if (focus) buttons[index].focus();
+        const { frames, reasons } = selection;
+        setText('selected', settingName(selection) + ' · ' + selection.required + ' samples');
+        const interval = (count) => (reasons.length ? '—' : n((count * 1000) / trial.fps, 1) + ' ms');
+        setText('back', interval(frames.top - frames.address));
+        setText('down', interval(frames.peak - frames.top));
+        setText('ratio', ratio(selection.ratio));
+        byId('notes').classList.toggle('flag', !!reasons.length);
+        setText(
+          'notes',
+          reasons.length
+            ? 'Split withheld. ' + reasons.map((key) => reason[key]).join(' ')
+            : 'Both intervals survive a one-sample shift at each end. Check the marked events against the recording.',
+        );
+        for (const key of Object.keys(marks)) {
+          const button = byId(key);
+          button.querySelector('b').textContent = '#' + frames[key];
+          button.onclick = () => inspect(frames[key]);
+        }
+        setText('first', n(offset(0) / 1000) + ' s');
+        setText('last', n(offset(trial.speed.length - 1) / 1000) + ' s');
+        sample = frames.top;
+        draw();
+      }
+      function caption(text) {
+        const element = document.createElement('span');
+        element.textContent = text;
+        grid.append(element);
+      }
+      function navigate(event, index) {
+        const col = index % 5;
+        const next = {
+          ArrowLeft: col ? index - 1 : index,
+          ArrowRight: col < 4 ? index + 1 : index,
+          ArrowUp: Math.max(col, index - 5),
+          ArrowDown: Math.min(35 + col, index + 5),
+        }[event.key];
+        if (!Number.isInteger(next)) return;
+        event.preventDefault();
+        select(next, true);
+      }
+      function load() {
+        trial = trials[Number(choose.value)];
+        maxSpeed = Math.max(...trial.speed);
+        ruler.max = String(trial.speed.length - 1);
+        setText('trialName', trial.label);
+        setText(
+          'source',
+          trial.fps +
+            ' Hz · ' +
+            trial.speed.length +
+            ' samples · ' +
+            (trial.unit === '1' ? 'Relative speed' : trial.unit),
+        );
+        const supported = trial.settings.filter((row) => row.ratio !== null);
+        const values = supported.map((row) => row.ratio);
+        const starts = supported.map((r) => r.frames.address);
+        const low = Math.min(...values),
+          high = Math.max(...values);
+        setText(
+          'summary',
+          supported.length + ' of ' + trial.settings.length + ' settings retain a split',
+        );
+        setText(
+          'range',
+          values.length
+            ? 'Ratio ' +
+                n(low) +
+                '–' +
+                n(high) +
+                ' · start spread ' +
+                n(((Math.max(...starts) - Math.min(...starts)) * 1000) / trial.fps, 1) +
+                ' ms'
+            : 'Check coverage and timing before comparing.',
+        );
+        grid.replaceChildren();
+        caption('ms');
+        for (const row of trial.settings.slice(0, 5)) caption(row.quiet_ms);
+        buttons = trial.settings.map((row, i) => {
+          if (i % 5 === 0) caption(row.percent + '%');
+          const button = document.createElement('button');
+          button.textContent = ratio(row.ratio);
+          button.setAttribute('aria-label', settingName(row));
+          button.setAttribute('aria-description', row.ratio === null ? 'Withheld' : ratio(row.ratio));
+          button.title =
+            settingName(row) +
+            ' · ' +
+            (row.ratio === null ? row.reasons.map((r) => reason[r]).join(' ') : ratio(row.ratio));
+          if (row.ratio === null) button.className = 'missing';
+          else {
+            const value = largest === smallest ? 0.5 : (row.ratio - smallest) / (largest - smallest);
+            button.style.backgroundColor =
+              'hsl(175 41% ' + (value > 0.67 ? 33 - (value - 0.67) * 40 : 94 - value * 51) + '%)';
+            button.style.color = value > 0.67 ? 'white' : '#102538';
+          }
+          button.onclick = () => select(i);
+          button.onkeydown = (event) => navigate(event, i);
+          grid.append(button);
+          return button;
+        });
+        select(current);
+      }
+      function download() {
+        const rows = [
+          'trial_index_1based,start_clock_s,fps,unit,percent,quiet_ms,required_samples,start_index,low_index,peak_index,start_s,low_s,peak_s,ratio_to_peak,reasons',
+        ];
+        trials.forEach((record, i) => {
+          const clock = (k) => record.start_s + k / record.fps;
+          for (const row of record.settings) {
+            const { address, top, peak } = row.frames;
+            rows.push(
+              [
+                i + 1,
+                record.start_s,
+                record.fps,
+                record.unit,
+                row.percent,
+                row.quiet_ms,
+                row.required,
+                address,
+                top,
+                peak,
+                clock(address),
+                clock(top),
+                clock(peak),
+                row.ratio,
+                row.reasons.join('|'),
+              ].join(','),
+            );
+          }
+        });
+        const url = URL.createObjectURL(new Blob([rows.join('\r\n') + '\r\n'], { type: 'text/csv' }));
+        const file = document.createElement('a');
+        file.href = url;
+        file.download = 'event-settings.csv';
+        file.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+
+      trials.forEach((record, i) => choose.add(new Option(record.label, String(i))));
+      choose.onchange = load;
+      ruler.oninput = () => inspect(Number(ruler.value));
+      graph.onclick = (e) => {
+        const { x } = geometry();
+        const position = e.clientX - graph.getBoundingClientRect().left;
+        inspect(Math.round((position - x(0)) / (x(1) - x(0))));
+      };
+      byId('detail').onchange = draw;
+      byId('reset').onclick = () => select(defaultIndex);
+      byId('export').onclick = download;
+      byId('print').onclick = () => window.print();
+      window.addEventListener('beforeprint', draw);
+      window.addEventListener('afterprint', draw);
+      new ResizeObserver(draw).observe(graph);
+      load();
+    </script>
+  </body>
+</html>

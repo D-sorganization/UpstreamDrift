@@ -30,6 +30,11 @@ from src.tools.model_explorer.pose_results import (
     is_pose_results,
     load_pose_frame_source,
 )
+from src.tools.model_explorer.shaft_summary import (
+    OpenSwingShaftSummary,
+    format_shaft_label,
+    summarize_open_swing_shaft,
+)
 
 __all__ = ["ResultsSession", "detect_engine_from_archive"]
 
@@ -166,6 +171,8 @@ class ResultsSession:
         self._behind_anchor: tuple[float, float, float] | None = None
         #: Shot card summary from :meth:`prepare_scene` (``None``: not built)
         self._shot_summary: Any | None = None
+        #: Cached open-swing shaft summary for a joint-space run
+        self._shaft_summary: OpenSwingShaftSummary | None = None
 
     @classmethod
     def load(cls, path: str | Path, engine: str | None = None) -> ResultsSession:
@@ -208,10 +215,12 @@ class ResultsSession:
 
     @property
     def frame_count(self) -> int:
+        """Total number of frames in the loaded results source."""
         return self._source.frame_count
 
     @property
     def current_frame(self) -> int:
+        """Index of the active playback frame."""
         return self._current_frame
 
     @property
@@ -221,6 +230,7 @@ class ResultsSession:
 
     @property
     def current_time_s(self) -> float:
+        """Timestamp in seconds for the active playback frame."""
         return float(self._source.time_s[self._current_frame])
 
     def scrub(self, index: int) -> None:
@@ -263,6 +273,35 @@ class ResultsSession:
     def shot_summary(self) -> Any | None:
         """The Shot card summary :meth:`prepare_scene` evaluated, or ``None``."""
         return self._shot_summary
+
+    @property
+    def shaft_summary(self) -> OpenSwingShaftSummary | None:
+        """Open swing's shaft summary (model, flex, stiffness scale), or ``None``.
+
+        Returns ``None`` for a marker archive, which has no model
+        specification. For a joint-space run, delegates once to
+        :func:`summarize_open_swing_shaft` and caches the immutable result;
+        malformed ``stiffness_scale`` values fail closed with
+        :class:`PreconditionError`.
+        """
+        pose = self.pose_source
+        if pose is None:
+            return None
+        if self._shaft_summary is None:
+            self._shaft_summary = summarize_open_swing_shaft(pose.spec)
+        return self._shaft_summary
+
+    @property
+    def shaft_label(self) -> str | None:
+        """Formatted open-swing shaft summary for Model Explorer display, or ``None``.
+
+        Delegates to :func:`format_shaft_label` using the shipped settings when
+        :attr:`shaft_summary` is available; returns ``None`` for marker archives.
+        """
+        summary = self.shaft_summary
+        if summary is None:
+            return None
+        return format_shaft_label(summary)
 
     def scene_is_cached(self) -> bool:
         """True when :meth:`prepare_scene` will read the scene cache, not build.

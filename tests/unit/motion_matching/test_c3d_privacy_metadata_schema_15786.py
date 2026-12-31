@@ -978,8 +978,7 @@ def test_named_partition_rejects_masses_it_did_not_produce() -> None:
 
 def test_named_partition_accepts_masses_derived_from_its_fractions() -> None:
     mass = 82.5
-    first = tuple(fraction * mass for fraction in mod.SEGMENT_MASS_FRACTIONS_16[:-1])
-    masses = first + (mass - math.fsum(first),)
+    masses = tuple(fraction * mass for fraction in mod.SEGMENT_MASS_FRACTIONS_16)
     record = mod.NormalizedAnthropometryV1(
         baseline_id="capture-A",
         height_m=1.82,
@@ -1110,7 +1109,6 @@ def test_validated_segment_storage_stays_immutable() -> None:
     mass = 82.5
     fractions = mod.SEGMENT_MASS_FRACTIONS_16
     segments = [fraction * mass for fraction in fractions]
-    segments[15] = mass - sum(segments[:15])
     record = mod.NormalizedAnthropometryV1(
         baseline_id="capture-A",
         height_m=1.82,

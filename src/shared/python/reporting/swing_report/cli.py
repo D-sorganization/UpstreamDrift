@@ -2,7 +2,11 @@
 
     python -m src.shared.python.reporting.swing_report export \\
         (--report REPORT.json | --results RESULTS.json) --out DIR [--timestamp-utc TS]
+    python -m src.shared.python.reporting.swing_report handout \\
+        --report REPORT.json --plot PLOT_ID [--plot PLOT_ID ...] --out NEW.pdf
     python -m src.shared.python.reporting.swing_report verify DIR
+    python -m src.shared.python.reporting.swing_report capture --manifest CAPTURE.json \\
+        --net-wrench SAMPLES.json --out NEW.html
 
 Exit codes: 0 success, 1 contract/package violation, 2 usage or unreadable input.
 """
@@ -24,6 +28,7 @@ from .builder import build_swing_report
 from .contract import Capture, SwingReport
 from .exporter import export_package, load_package
 from .validator import validate_swing_report
+from .view_model import MODE_CUSTOM, ReportViewModel
 
 logger = logging.getLogger(__name__)
 
@@ -104,9 +109,42 @@ def _run_export(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _run_handout(args: argparse.Namespace) -> int:
+    model = ReportViewModel(report_from_document(args.report))
+    model.set_mode(MODE_CUSTOM)
+    model.set_custom_selection(args.plot)
+    try:
+        pages = model.export_handout(args.out)
+    except OSError as exc:
+        raise InputError(f"cannot create handout: {exc}") from exc
+    noun = "page" if pages == 1 else "pages"
+    _emit(
+        sys.stdout,
+        f"Saved {pages} {noun}. Review the plotted measurements before sharing.",
+    )
+    return EXIT_OK
+
+
 def _run_verify(args: argparse.Namespace) -> int:
     report = load_package(args.package)
     _emit(sys.stdout, f"OK: {args.package} verified ({report.report_id})")
+    return EXIT_OK
+
+
+def _run_capture(args: argparse.Namespace) -> int:
+    from .hub import hub_report
+    from .manifest import validate_manifest
+
+    report = hub_report(
+        validate_manifest(_read_json(args.manifest)), _read_json(args.net_wrench)
+    )
+    try:
+        template = Path(__file__).with_name("hub.html").read_text(encoding="utf-8")
+        html = template.replace("__DATA__", json.dumps(report, allow_nan=False))
+        with args.out.open("x", encoding="utf-8") as stream:
+            stream.write(html)
+    except OSError as exc:
+        raise InputError(f"cannot create capture report: {exc}") from exc
     return EXIT_OK
 
 
@@ -120,9 +158,23 @@ def _parser() -> argparse.ArgumentParser:
     export.add_argument("--out", type=Path, required=True, help="new package dir")
     export.add_argument("--timestamp-utc", help="fixed timestamp for --results")
     export.set_defaults(run=_run_export)
+    handout = sub.add_parser("handout", help="print selected time series to a new PDF")
+    handout.add_argument(
+        "--report", type=Path, required=True, help="contract document (JSON)"
+    )
+    handout.add_argument(
+        "--plot", action="append", required=True, help="enabled plot ID, repeatable"
+    )
+    handout.add_argument("--out", type=Path, required=True, help="new .pdf file")
+    handout.set_defaults(run=_run_handout)
     verify = sub.add_parser("verify", help="verify and re-validate a package")
     verify.add_argument("package", type=Path)
     verify.set_defaults(run=_run_verify)
+    capture = sub.add_parser("capture", help="offline grip analysis for one capture")
+    capture.add_argument("--manifest", type=Path, required=True)
+    capture.add_argument("--net-wrench", type=Path, required=True)
+    capture.add_argument("--out", type=Path, required=True)
+    capture.set_defaults(run=_run_capture)
     return parser
 
 

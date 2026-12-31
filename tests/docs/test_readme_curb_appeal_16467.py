@@ -1,13 +1,4 @@
-"""README curb-appeal contract for issue #16467 (Phase 1).
-
-Acceptance criteria:
-- Latest-release badge in the existing badge row (above the fold).
-- Single hero GIF above the fold from committed showcase evidence.
-- Forces and torques 60/40 split-pane GIF in the Biomechanics section.
-- Multi-backend (MuJoCo/Drake/Pinocchio) GIF in the Engine Support
-  (architecture) section.
-- Every local image the README embeds exists on disk.
-"""
+"""Public showcase and README image requirements."""
 
 from __future__ import annotations
 
@@ -51,27 +42,41 @@ def test_release_badge_in_badge_row() -> None:
     assert "include_prereleases" in badge_row
 
 
-def test_single_hero_gif_above_the_fold() -> None:
+def test_only_reviewed_showcase_previews() -> None:
+    from PIL import Image
+
     text = _text()
-    above_fold = text.split("## Contents", 1)[0]
-    gifs = [s for s in _local_images(above_fold) if s.endswith(".gif")]
-    assert len(gifs) == 1, gifs
-    assert (ROOT / gifs[0]).is_file()
+    images = _local_images(text)
+    assert images == ["assets/branding/logo.png"] + [
+        f"assets/readme/showcase/{name}.webp"
+        for name in (
+            "swing",
+            "ground-reaction",
+            "sequence",
+            "axial-loads",
+            "impact",
+            "shaft-flex",
+        )
+    ]
+    assert images[1] in text.split("## Contents")[0]
+    biomechanics = _section(text, "### Biomechanics", "## Installation")
+    assert all(image in biomechanics for image in images[2:5])
+    for path in images[1:]:
+        preview = ROOT / path
+        assert preview.stat().st_size < 2_500_000
+        with Image.open(preview) as preview_file:
+            assert preview_file.format == "WEBP" and preview_file.is_animated
+            duration = 0
+            for i in range(preview_file.n_frames):
+                preview_file.seek(i)
+                preview_file.load()
+                duration += preview_file.info["duration"]
+            assert 5000 <= duration <= 8000
 
 
-def test_forces_torques_split_pane_gif_in_biomechanics() -> None:
-    section = _section(_text(), "### Biomechanics", "## Installation")
-    assert "60/40" in section
-    gifs = [s for s in _local_images(section) if s.endswith(".gif")]
-    assert gifs == ["assets/readme/forces_torques_split_pane.gif"]
-    assert (ROOT / gifs[0]).is_file()
-
-
-def test_multi_backend_gif_in_engine_support() -> None:
+def test_engine_support_describes_backends_without_replay() -> None:
     section = _section(_text(), "## Engine Support", "## Theory")
-    gifs = [s for s in _local_images(section) if s.endswith(".gif")]
-    assert len(gifs) == 1, gifs
-    assert (ROOT / gifs[0]).is_file()
+    assert not _local_images(section)
     for backend in ("MuJoCo", "Drake", "Pinocchio"):
         assert backend in section
 
@@ -81,17 +86,9 @@ def test_every_local_readme_image_exists() -> None:
     assert not missing
 
 
-def test_split_pane_composer_is_sixty_forty() -> None:
-    from PIL import Image
+def test_reject_unreviewed_source(tmp_path: Path) -> None:
+    from scripts.build_readme_showcase_assets import build
 
-    from scripts.build_readme_showcase_assets import compose_split_pane
-
-    left = Image.new("RGB", (60, 40), (255, 0, 0))
-    right = Image.new("RGB", (40, 40), (0, 0, 255))
-    out = compose_split_pane([left], right, (100, 40))
-    assert out.size == (100, 40)
-    assert out.getpixel((0, 0)) == (255, 0, 0)
-    assert out.getpixel((99, 0)) == (0, 0, 255)
-    # 60/40 boundary: pixel 59 is left pane, pixel 60 is right pane.
-    assert out.getpixel((59, 20)) == (255, 0, 0)
-    assert out.getpixel((60, 20)) == (0, 0, 255)
+    (tmp_path / "01_Impact_and_Club_Parameters.mp4").write_bytes(b"replacement")
+    with pytest.raises(ValueError, match="Unreviewed"):
+        build(tmp_path)
