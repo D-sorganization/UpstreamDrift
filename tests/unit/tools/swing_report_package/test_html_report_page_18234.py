@@ -110,10 +110,17 @@ def test_report_works_offline(chrome: Any, tmp_path: Path, width: int) -> None:
     page.set_default_timeout(8000)
     problems: list[str] = []
     page.on("pageerror", lambda e: problems.append(str(e)))
-    page.on("console", lambda m: m.type == "error" and problems.append(m.text))
-    page.on(
-        "request", lambda r: r.url.startswith(("http", "ws")) and problems.append(r.url)
-    )
+
+    def keep_error(message: Any) -> None:
+        if message.type == "error":
+            problems.append(message.text)
+
+    def keep_network_request(request: Any) -> None:
+        if request.url.startswith(("http", "ws")):
+            problems.append(request.url)
+
+    page.on("console", keep_error)
+    page.on("request", keep_network_request)
     page.goto(path.as_uri())
     page.wait_for_selector(".sr-chart svg")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

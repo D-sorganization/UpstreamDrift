@@ -1,6 +1,7 @@
 """Scene contract of the 3D model viewer, with an invented golfer only (#18233)."""
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -18,7 +19,8 @@ pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
 def test_a_scene_survives_the_file(tmp_path: Path) -> None:
     scene = synthetic_scene(15)
-    np.savez_compressed(tmp_path / "scene.npz", **scene)
+    arrays: dict[str, Any] = dict(scene)
+    np.savez_compressed(tmp_path / "scene.npz", **arrays)
     loaded = load_scene(tmp_path / "scene.npz")
     assert set(loaded) == set(scene)
     for name, array in scene.items():
