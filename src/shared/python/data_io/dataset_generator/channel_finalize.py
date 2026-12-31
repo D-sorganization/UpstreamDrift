@@ -113,14 +113,13 @@ def assemble_finalized_buffers(
     }
 
 
-def build_channel_evidence(
-    config: GeneratorConfig,
+def _always_on_evidence(
     trackers: dict[str, bool],
     finalized: dict[str, Any],
     layout: ModelDoFLayout,
     n_steps: int,
 ) -> dict[str, ChannelEvidence]:
-    """Build per-channel availability evidence for the finalized buffers."""
+    """Build evidence for the always-requested core channels."""
     return {
         "positions": evidence_for(
             name="positions",
@@ -159,6 +158,19 @@ def build_channel_evidence(
             shape=(n_steps, layout.n_u),
             fail_note="applied control read failed; requested controls are not applied controls",
         ),
+    }
+
+
+def build_channel_evidence(
+    config: GeneratorConfig,
+    trackers: dict[str, bool],
+    finalized: dict[str, Any],
+    layout: ModelDoFLayout,
+    n_steps: int,
+) -> dict[str, ChannelEvidence]:
+    """Build per-channel availability evidence for the finalized buffers."""
+    return {
+        **_always_on_evidence(trackers, finalized, layout, n_steps),
         "interval_accelerations": evidence_for(
             name="interval_accelerations",
             requested=True,
@@ -223,6 +235,7 @@ def build_channel_evidence(
 def drop_if_failed(
     requested: bool, failed: bool, buffer: np.ndarray | None
 ) -> np.ndarray | None:
+    """Return ``buffer`` only when requested and not failed, else ``None``."""
     if not requested:
         return None
     if failed:
@@ -241,6 +254,7 @@ def evidence_for(
     shape: tuple[int, ...],
     fail_note: str = "channel unavailable",
 ) -> ChannelEvidence:
+    """Label one channel AVAILABLE only with finite values of the declared shape."""
     if not requested:
         return ChannelEvidence(
             name=name,
