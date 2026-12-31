@@ -236,7 +236,7 @@ def reduce_bundle(bundle: InputBundle) -> Reduction:
         or bundle.dt_s <= 0
         or not np.isfinite(bundle.dt_s)
         or bundle.reference_q.shape != (bundle.steps + 1, len(bundle.coordinate_order))
-        or bundle.reference_q.dtype.kind not in "fiu"
+        or np.result_type(bundle.reference_q).kind not in "fiu"
         or not np.isfinite(bundle.reference_q).all()
     ):
         raise ValueError(
