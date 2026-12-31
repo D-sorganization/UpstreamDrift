@@ -39,6 +39,27 @@ current native `upstream_physics` wheel.
 Simulated. Assumed variability. Golfer does not adapt.
 Distance unvalidated (#15443).
 
+### Export a Feature Video
+
+After a preview, choose **Export Video**. Desktop asks where to save the
+MP4. Web starts a download. The selected group needs at least one valid
+flight. A new edit clears the previous preview and its export action.
+
+For a showcase, preview and export each of Fade, Draw, Low and High.
+Keep the seed, both noise switches, spreads and sample count fixed to
+compare them. The 8-second clips show the landings in attempt order over
+6 seconds and hold the final distribution for 2 seconds. The apex curves
+and summary describe the entire run from the first frame. Ground strikes
+and misses advance the attempt counter without adding a point.
+
+Install the `shot-lab-video` extra alongside the native physics wheel
+on the machine running the solver. The desktop exporter uses the preview
+in memory. The web exporter posts its validated settings to
+`/api/v1/tools/shot-lab/video` for seeded replay. Both use the same
+1920 × 1080, 24 fps silent H.264 renderer. All disclosures, transfer
+fractions, standard deviations, switch states, seed and sample count are
+part of the picture.
+
 ## Inputs
 
 | Control        | Unit | Range accepted | Default |

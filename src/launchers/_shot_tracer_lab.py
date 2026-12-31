@@ -3,15 +3,28 @@
 from __future__ import annotations
 
 from base64 import b64decode
+from collections.abc import Callable
+from functools import partial
 from itertools import groupby
 from operator import attrgetter
+from pathlib import Path
 
-from PyQt6.QtCore import QObject, QRunnable, Qt, QThreadPool, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import (
+    QIODevice,
+    QObject,
+    QRunnable,
+    QSaveFile,
+    Qt,
+    QThreadPool,
+    pyqtSignal,
+    pyqtSlot,
+)
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QGridLayout,
     QGroupBox,
@@ -40,19 +53,33 @@ class _Signals(QObject):
 
 
 class _Compute(QRunnable):
-    def __init__(self, request: LabRequest) -> None:
+    def __init__(self, work: Callable[[], LabPreview | str]) -> None:
         super().__init__()
-        self.request = request
+        self.work = work
         self.signals = _Signals()
 
     def run(self) -> None:
         """Send one result or actionable error back to the GUI thread."""
         try:
-            result = preview(self.request)
-        except (ValueError, RuntimeError, ImportError, ArithmeticError) as exc:
+            result = self.work()
+        except (ValueError, RuntimeError, ImportError, ArithmeticError, OSError) as exc:
             self.signals.ready.emit(None, str(exc))
         else:
             self.signals.ready.emit(result, "")
+
+
+def _save_video(result: LabPreview, path: str) -> str:
+    from src.tools.shot_pattern_analysis import shot_lab_video
+
+    movie = shot_lab_video.encode(result)
+    if not movie:
+        raise ValueError("The encoder returned an empty video.")
+    output = QSaveFile(path)
+    if not output.open(QIODevice.OpenModeFlag.WriteOnly):
+        raise OSError(output.errorString())
+    if output.write(movie) != len(movie) or not output.commit():
+        raise OSError(output.errorString())
+    return path
 
 
 def _scroll(body: QWidget) -> QScrollArea:
@@ -95,7 +122,12 @@ class ShotLab(QObject):
         results = QVBoxLayout(output)
         self.run = QPushButton("Preview Shots")
         self.run.clicked.connect(self._start)
-        results.addWidget(self.run)
+        self.export = QPushButton("Export Video")
+        self.export.clicked.connect(self._export)
+        actions = QHBoxLayout()
+        actions.addWidget(self.run)
+        actions.addWidget(self.export)
+        results.addLayout(actions)
         results.addWidget(self.status)
         results.addLayout(self.plots)
         results.addStretch()
@@ -181,6 +213,7 @@ class ShotLab(QObject):
 
     def _invalidate(self) -> None:
         self.result = None
+        self.export.setEnabled(False)
         while self.plots.count():
             item = self.plots.takeAt(0)
             if item is not None and (widget := item.widget()) is not None:
@@ -200,27 +233,73 @@ class ShotLab(QObject):
 
     def _start(self) -> None:
         self._invalidate()
-        task = _Compute(self.request())
+        task = _Compute(partial(preview, self.request()))
         task.signals.ready.connect(self._show_result)
-        self.run.setEnabled(False)
-        self.form.setEnabled(False)
-        self.status.setText("Simulating paired shots…")
+        self._dispatch(task, "Simulating paired shots…")
+
+    def _export(self) -> None:
+        result = self.result
+        if result is None or not self.export.isEnabled():
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self.page,
+            "Export Video",
+            f"shot-lab-{result.request.preset}.mp4",
+            "MP4 Video (*.mp4)",
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".mp4"):
+            path += ".mp4"
+            if Path(path).exists():
+                self._status("Select the existing .mp4 file to confirm replacement.")
+                return
+        task = _Compute(partial(_save_video, result, path))
+        task.signals.ready.connect(self._video_done)
+        self._dispatch(task, "Exporting video…")
+
+    def _busy(self, busy: bool) -> None:
+        self.run.setEnabled(not busy)
+        self.form.setEnabled(not busy)
+        self.export.setEnabled(
+            not busy
+            and self.result is not None
+            and bool(self.result.groups)
+            and any(f is not None for f in self.result.groups[-1].flights)
+        )
+
+    def _status(self, message: str = "") -> None:
+        lines = [message, ""] if message else []
+        if self.result is not None:
+            lines.extend([*self.result.notes, ""])
+            lines.extend(
+                f"{g.label} · {g.summary}\n{g.readout}" for g in self.result.groups
+            )
+        self.status.setText("\n".join(lines).strip())
+
+    def _dispatch(self, task: _Compute, message: str) -> None:
+        self._busy(True)
+        self._status(message)
         pool = QThreadPool.globalInstance()
         if pool is None:
-            self._show_result(None, "Preview workers unavailable")
+            task.signals.ready.emit(None, "Background workers unavailable.")
             return
         pool.start(task)
 
     @pyqtSlot(object, str)
+    def _video_done(self, path: str | None, message: str) -> None:
+        self._busy(False)
+        self._status(f"Saved video to {path}" if path else f"Export failed. {message}")
+        self.finished.emit()
+
+    @pyqtSlot(object, str)
     def _show_result(self, result: LabPreview | None, message: str) -> None:
         self.result = result
-        self.run.setEnabled(True)
-        self.form.setEnabled(True)
+        self._busy(False)
         if result is None:
             self.status.setText(f"Preview unavailable. {message}")
         else:
-            rows = [f"{g.label} · {g.summary}\n{g.readout}" for g in result.groups]
-            self.status.setText("\n".join([*result.notes, "", *rows]))
+            self._status()
             for i, plot in enumerate(result.plots):
                 image = QPixmap()
                 image.loadFromData(b64decode(plot.png))

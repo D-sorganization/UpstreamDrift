@@ -5,10 +5,13 @@ import {
   resetTauriSupervisedPortForTests,
 } from "@/api/backend";
 import { launcherFetch } from "@/api/launcherFetch";
+import type { LabRequest } from "@/api/generated/types";
+import { saveBlob } from "@/utils/saveBlob";
 import { BallFlightPage } from "../BallFlight";
 
 // Keep the real apiFetch and Tauri URL resolution. Replace only the transport.
 vi.mock("@/api/launcherFetch", () => ({ launcherFetch: vi.fn() }));
+vi.mock("@/utils/saveBlob", () => ({ saveBlob: vi.fn() }));
 vi.mock("@/components/visualization/BallFlightScene3D", () => ({
   BallFlightScene3D: () => null,
 }));
@@ -39,11 +42,23 @@ const controls = {
   seed: 42,
 };
 const disclaimer = "Simulated · Assumed variability · Golfer does not adapt · distance unvalidated (#15443)";
+const committed: LabRequest = {
+  preset: "fade",
+  values: { ...fade, aim_deg: 2.5, grip_gain: 0.3 },
+  spreads: {
+    aim_deg: 0.75, open_deg: 1, strong_deg: 2, ball_mm: 10,
+    residual_face_deg: 0.5, residual_path_deg: 0.5, strike_toe_mm: 4, strike_high_mm: 3,
+  },
+  left: true, setup: false, residual: true, count: 15, seed: 321,
+};
 const preview = {
+  request: committed,
   notes: [disclaimer, "Small sample"],
-  groups: [{ label: "Fade", summary: "Ground 2 · Miss 1", readout: "Launch 11°" }],
+  groups: [{ label: "Fade", summary: "Ground 2 · Miss 1", readout: "Launch 11°", flights: [null, { launch_deg: 11 }] }],
   plots: [{ title: "Landing", png: "YWJj" }],
 };
+const video = () => new Response("mp4", { headers: { "Content-Type": "video/mp4" } });
+const exportButton = () => screen.getByRole("button", { name: "Export Video" });
 const transport = vi.mocked(launcherFetch);
 const change = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -55,11 +70,13 @@ function openLab() {
 }
 
 beforeEach(() => {
+  vi.mocked(saveBlob).mockClear();
   transport.mockReset().mockImplementation(async (input) => {
     const path = String(input);
     if (path.endsWith("/ball-flight/models")) return Response.json({ models: [] });
     if (path.endsWith(endpoint + "/controls")) return Response.json(controls);
     if (path.endsWith(endpoint + "/preview")) return Response.json(preview);
+    if (path.endsWith(endpoint + "/video")) return video();
     throw new Error("Unexpected request " + path);
   });
 });
@@ -73,6 +90,7 @@ describe("Shot Lab", () => {
   it("opens beside the tracer with server defaults and clear assumptions", async () => {
     openLab();
     expect(await screen.findByLabelText("Preset")).toHaveValue("custom");
+    expect(screen.queryByRole("button", { name: "Export Video" })).toBeNull();
     for (const text of ["Simulated", "Golfer does not adapt", "Assumed variability", "distance unvalidated (#15443)"]) {
       expect(screen.getByText(text)).toBeInTheDocument();
     }
@@ -128,6 +146,16 @@ describe("Shot Lab", () => {
       expect(screen.getByRole("img", { name: "Landing" })).toHaveAttribute(
         "src", "data:image/png;base64,YWJj",
       );
+      fireEvent.click(exportButton());
+      expect(await screen.findByText("Video download started.")).toBeInTheDocument();
+      const [videoUrl, videoOptions] = transport.mock.calls[3];
+      expect(videoUrl).toBe(origin + endpoint + "/video");
+      expect(videoOptions?.method).toBe("POST");
+      expect(videoOptions?.headers).toMatchObject({ "Content-Type": "application/json" });
+      expect(JSON.parse(String(videoOptions?.body))).toEqual(committed);
+      expect(saveBlob).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "video/mp4", size: 3 }), "shot-lab-fade.mp4",
+      );
       fireEvent.click(screen.getByLabelText("Residual variability"));
       expect(screen.queryByText("Launch 11°")).toBeNull();
       expect(screen.queryByRole("img", { name: "Landing" })).toBeNull();
@@ -164,6 +192,7 @@ describe("Shot Lab", () => {
     fireEvent.click(run());
     expect(await screen.findByText("All misses")).toBeInTheDocument();
     expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Export Video" })).toBeNull();
   });
 
   it("shows a preview failure and permits a retry", async () => {
@@ -175,5 +204,66 @@ describe("Shot Lab", () => {
     fireEvent.click(run());
     expect(await screen.findByText("Launch 11°")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("Shot Lab video", () => {
+  async function showPreview() {
+    openLab();
+    await screen.findByLabelText("Preset");
+    change("Preset", "fade");
+    fireEvent.click(run());
+    await screen.findByText("Launch 11°");
+  }
+
+  it.each(["edit", "unmount"])("cancels a single in-flight export on %s", async (action) => {
+    await showPreview();
+    let complete!: (response: Response) => void;
+    transport.mockReturnValueOnce(new Promise((resolve) => { complete = resolve; }));
+    const button = exportButton();
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent("Exporting");
+    fireEvent.click(button);
+    expect(transport).toHaveBeenCalledTimes(4);
+    const signal = transport.mock.calls[3][1]?.signal;
+    if (action === "edit") change("Seed", "19");
+    else fireEvent.click(screen.getByRole("button", { name: "Shot Tracer" }));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => complete(video()));
+    expect(saveBlob).not.toHaveBeenCalled();
+  });
+
+  it("keeps the preview and permits retry after an export error or invalid response", async () => {
+    await showPreview();
+    transport.mockResolvedValueOnce(Response.json({ detail: "Encoder unavailable" }, { status: 503 }));
+    fireEvent.click(exportButton());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Encoder unavailable");
+    expect(screen.getByText("Launch 11°")).toBeInTheDocument();
+    for (const invalid of [new Response("HTML"), new Response("", { headers: { "Content-Type": "video/mp4" } })]) {
+      transport.mockResolvedValueOnce(invalid);
+      fireEvent.click(exportButton());
+      expect(await screen.findByRole("alert")).toHaveTextContent("MP4");
+      expect(saveBlob).not.toHaveBeenCalled();
+    }
+    fireEvent.click(exportButton());
+    expect(await screen.findByText("Video download started.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(saveBlob).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not offer an export when only the neutral baseline has flights", async () => {
+    openLab();
+    await screen.findByLabelText("Preset");
+    transport.mockResolvedValueOnce(Response.json({
+      ...preview,
+      groups: [
+        { ...preview.groups[0], label: "Neutral" },
+        { ...preview.groups[0], summary: "No valid flight", flights: [null] },
+      ],
+    }));
+    fireEvent.click(run());
+    await screen.findByText("No valid flight");
+    expect(screen.queryByRole("button", { name: "Export Video" })).toBeNull();
   });
 });

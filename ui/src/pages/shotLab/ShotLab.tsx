@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { ChartScatter, Spline } from "lucide-react";
-import { apiFetch, describeApiError } from "@/api/fetch";
-import type { LabControls, LabPreview } from "@/api/generated/types";
+import { ChartScatter, Download, Spline } from "lucide-react";
+import { apiFetch, apiFetchBlob, describeApiError } from "@/api/fetch";
+import type { LabControls, LabPreview, LabRequest } from "@/api/generated/types";
+import { saveBlob } from "@/utils/saveBlob";
 import { ScenarioForm, type PreviewRequest } from "./ScenarioForm";
 
 const endpoint = "/api/v1/tools/shot-lab";
@@ -58,10 +59,73 @@ function QuickStart() {
   );
 }
 
+/** This component unmounts when the preview is cleared, including on any edit. */
+function VideoExport({ request }: { request: LabRequest }) {
+  const active = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [downloaded, setDownloaded] = useState(false);
+
+  useEffect(() => () => active.current?.abort(), []);
+
+  async function exportVideo() {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setError("");
+    setDownloaded(false);
+    try {
+      const blob = await apiFetchBlob(endpoint + "/video", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(request),
+        signal: controller.signal,
+        timeoutMs: 180_000,
+      });
+      if (controller.signal.aborted) return;
+      if (!blob.size || blob.type.split(";")[0] !== "video/mp4") {
+        throw new TypeError("Shot Lab did not return an MP4 video.");
+      }
+      saveBlob(blob, "shot-lab-" + request.preset + ".mp4");
+      setDownloaded(true);
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setError(describeApiError(err, "Shot Lab", "Video export failed."));
+      }
+    } finally {
+      active.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-sm">
+      <button
+        type="button"
+        onClick={exportVideo}
+        disabled={busy}
+        className="focus-ring flex min-h-11 items-center gap-2 rounded-md border border-emerald-400 px-4 font-semibold text-emerald-300 hover:bg-emerald-950 disabled:opacity-60"
+      >
+        <Download size={16} aria-hidden="true" />
+        {busy ? "Exporting…" : "Export Video"}
+      </button>
+      {error && <p role="alert" className="text-red-300">{error}</p>}
+      {downloaded && <p role="status">Video download started.</p>}
+    </div>
+  );
+}
+
 function Results({ preview }: { preview: LabPreview }) {
+  // A neutral comparison can have valid flights even when the selection missed.
+  const selected = preview.groups[preview.groups.length - 1];
+  const canExport = preview.plots.length > 0 && selected?.flights.some(Boolean);
   return (
     <div className="space-y-4">
-      <h2 className="sr-only">Preview Results</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="heading-section">Preview Results</h2>
+        {canExport && <VideoExport request={preview.request} />}
+      </div>
       {preview.notes.map((note, index) => {
         // On phones the header scrolls away, so retain its warning with the plots.
         const inHeader = index === 0 && note === headerNotes.join(" · ");

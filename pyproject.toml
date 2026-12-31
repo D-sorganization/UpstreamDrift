@@ -127,6 +127,8 @@ realtime = ["websockets>=12.0,<18.0"]
 sim-mcp = ["mcp>=1.2,<2"]
 # Pandoc is an external CLI; this extra supplies the Python PDF renderer.
 shot-pattern-report = ["reportlab>=4,<6", "pypdf>=6,<7", "matplotlib>=3.10.8,<4"]
+# Pillow draws the labeled Shot Lab distributions. ImageIO streams them to H.264.
+shot-lab-video = ["matplotlib>=3.10.8,<4", "Pillow>=10.4", "imageio[ffmpeg]>=2.31.0"]
 # Optional JIT for the profiled incremental contact loop; Python reference remains available.
 shot-pattern-acceleration = ["numba>=0.68,<0.69"]
 # Default extras policy:

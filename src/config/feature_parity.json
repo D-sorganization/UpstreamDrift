@@ -433,7 +433,7 @@
       "api": "src/api/routes/shot_lab.py",
       "web": "ui/src/pages/shotLab/ShotLab.tsx",
       "status": "parity",
-      "notes": "Open Shot Lab beside Shot Tracer to compare seeded setup and residual variability with neutral. Both clients use the same controls, sampler and plots (#18169)."
+      "notes": "Open Shot Lab beside Shot Tracer to compare seeded setup and residual variability with neutral. Both clients use the same controls, sampler and plots (#18169) and export the committed distribution as a labeled MP4 (#18170)."
     },
     "simulation.shot_tracer": {
       "title": "Shot Tracer / ball-flight visualization",
