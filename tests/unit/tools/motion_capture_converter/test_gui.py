@@ -1,108 +1,159 @@
-"""Offscreen widget tests for the Motion Capture Converter panel (#17901).
-
-Skipped cleanly when PyQt6/pytest-qt cannot load.  Injected fakes stand in
-for the WP-5 converter API, pinning only thin-shell behaviour: fidelity
-badge, blocked-to-lossy toggle flow, batch table, and receipt export.
-"""
-
-from __future__ import annotations
+"""Offscreen converter tests with synthetic inputs."""
 
 import json
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 import pytest
 
+from src.shared.python.motion_pipeline import converter, sinks
+from tests.unit.motion_pipeline.sources.test_trc_adapter import _TRC
+
 try:
-    import PyQt6.QtCore  # noqa: F401
     import pytestqt  # noqa: F401
-except (ImportError, OSError) as exc:  # pragma: no cover - environment
-    pytest.skip(f"PyQt6/pytest-qt not loadable: {exc}", allow_module_level=True)
+    from PyQt6.QtWidgets import QFileDialog
+except (ImportError, OSError) as exc:
+    pytest.skip(str(exc), allow_module_level=True)
 
-from PyQt6.QtWidgets import QFileDialog  # noqa: E402
-
-from src.tools.motion_capture_converter import core  # noqa: E402
-from src.tools.motion_capture_converter.gui import (  # noqa: E402
-    MotionCaptureConverterWidget,
-)
+from src.tools.motion_capture_converter.gui import MotionCaptureConverterWidget
 
 pytestmark = pytest.mark.unit
 
 
-def _preview(source: str, destination: str, *, allow_lossy: bool) -> core.PreviewResult:
-    if not allow_lossy:
-        return core.PreviewResult(None, (), True, "requires --allow-lossy")
-    return core.PreviewResult("lossy", ("extra",), False, None)
-
-
-def _batch(source: str, destination: str, **kwargs: Any) -> core.BatchResult:
-    rows = (
-        core.PanelRow("a.trc", "out/a.csv", "ok", "lossy", None),
-        core.PanelRow("b.trc", "out/b.csv", "blocked", None, "nope"),
-        core.PanelRow("c.trc", "out/c.csv", "failed", None, "boom"),
-    )
-    summary = {"ok": 1, "blocked": 1, "failed": 1}
-    return core.BatchResult(rows, summary, {"files": [], "summary": summary})
-
-
 @pytest.fixture
-def panel(qtbot: Any) -> MotionCaptureConverterWidget:
-    widget = MotionCaptureConverterWidget(preview_fn=_preview, batch_fn=_batch)
-    qtbot.addWidget(widget)
-    widget.source_edit.setText("in.trc")
-    widget.destination_edit.setText("out.csv")
-    return widget
-
-
-def _wait_until(qtbot: Any, predicate: Any) -> None:
-    qtbot.waitUntil(predicate, timeout=5000)
+def widget(qtbot: Any) -> MotionCaptureConverterWidget:
+    panel = MotionCaptureConverterWidget()
+    qtbot.addWidget(panel)
+    panel.source_edit.setText("in.trc")
+    panel.destination_edit.setText("out.csv")
+    return panel
 
 
 def test_preview_badge_blocked_then_lossy_after_toggle(
-    qtbot: Any, panel: MotionCaptureConverterWidget
+    qtbot: Any, widget: MotionCaptureConverterWidget, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    panel.preview_button.click()
-    _wait_until(
-        qtbot,
-        lambda: (
-            panel.badge_label.text() == "blocked" and not panel.action_bar.is_running
-        ),
-    )
-    assert panel.badge_label.text() == "blocked"
-    panel.allow_lossy_check.setChecked(True)
-    panel.preview_button.click()
-    _wait_until(
-        qtbot,
-        lambda: panel.badge_label.text() == "lossy" and not panel.action_bar.is_running,
-    )
-    assert panel.badge_label.text() == "lossy"
-    assert "extra" in panel.dropped_label.text()
+    def preview(*args: Any, **kw: Any) -> Any:
+        assert kw["dry_run"] and kw["to"] is None
+        result = {"source": "a", "destination": "b", "status": "blocked"}
+        if kw["allow_lossy"]:
+            result.update(status="ok", fidelity="lossy")
+            return {"files": [{**result, "dropped_fields": ["extra"]}], "summary": {}}
+        return {"files": [result], "summary": {}}
+
+    monkeypatch.setattr(converter, "convert_batch", preview)
+    assert not widget.target_combo.isEnabled()
+    widget.preview_button.click()
+    qtbot.waitUntil(lambda: not widget.action_bar.is_running)
+    assert widget.badge_label.text() == "blocked"
+    widget.allow_lossy_check.setChecked(True)
+    assert not widget.badge_label.text()
+    widget.preview_button.click()
+    qtbot.waitUntil(lambda: not widget.action_bar.is_running)
+    assert widget.badge_label.text() == "lossy"
+    assert "extra" in widget.dropped_label.text()
+    widget.preview_button.click()
+    widget.source_edit.setText("changed.trc")
+    qtbot.waitUntil(lambda: not widget.action_bar.is_running)
+    assert not widget.dropped_label.text() and not widget.badge_label.text()
 
 
-def test_batch_run_renders_table_and_receipt_export(
+def test_batch_run_renders_table_and_enables_export(
+    qtbot: Any, widget: MotionCaptureConverterWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counts = {"ok": 1, "blocked": 1, "failed": 1}
+    rows = [{"source": "a", "destination": "b", "status": s} for s in counts]
+    monkeypatch.setattr(
+        converter, "convert_batch", lambda *a, **k: {"files": rows, "summary": counts}
+    )
+    assert not widget.export_button.isEnabled()
+    widget.run_button.click()
+    qtbot.waitUntil(lambda: not widget.action_bar.is_running)
+    table = widget.results_table
+    assert table.rowCount() == 3
+    for i, status in enumerate(counts):
+        cell = table.item(i, 2)
+        assert cell and cell.text() == status
+    assert "ok: 1" in widget.summary_label.text()
+    assert widget.export_button.isEnabled()
+
+
+def test_batch_preview_and_write(
     qtbot: Any,
-    panel: MotionCaptureConverterWidget,
+    widget: MotionCaptureConverterWidget,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert panel.receipt_button.isEnabled() is False
-    panel.run_button.click()
-    _wait_until(
-        qtbot,
-        lambda: panel.results_table.rowCount() == 3 and not panel.action_bar.is_running,
+    src, dst = tmp_path / "in", tmp_path / "out"
+    src.mkdir()
+    dst.mkdir()
+    for name in ("a.trc", "b.trc"):
+        (src / name).write_text(_TRC)
+    widget.source_edit.setText(str(src / "a.trc"))
+    widget.destination_edit.setText(str(tmp_path / "old.trc"))
+    widget.run_button.click()
+    qtbot.waitUntil(lambda: not widget.action_bar.is_running)
+    assert widget.export_button.isEnabled()
+    widget.batch_check.setChecked(True)
+    widget.target_combo.setCurrentText("trc")
+    widget.source_edit.setText(str(src))
+    widget.destination_edit.setText(str(dst))
+    widget.preview_button.click()
+    qtbot.waitUntil(lambda: not widget.action_bar.is_running)
+    assert widget.results_table.rowCount() == 2 and not list(dst.iterdir())
+    assert widget.badge_label.text() == "exact"
+    assert not widget.export_button.isEnabled()
+    entered, resume = Event(), Event()
+    write = sinks.write_any
+
+    def pause(*args: Any, **kwargs: Any) -> Any:
+        entered.set()
+        assert resume.wait(5)
+        return write(*args, **kwargs)
+
+    monkeypatch.setattr(sinks, "write_any", pause)
+    widget.run_button.click()
+    try:
+        qtbot.waitUntil(entered.is_set)
+        assert not widget.export_button.isEnabled()
+        assert not widget.action_bar.cancel_button.isEnabled()
+        widget.action_bar.cancel_button.click()
+    finally:
+        resume.set()
+        qtbot.waitUntil(lambda: not widget.action_bar.is_running)
+    target = tmp_path / "batch.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(target), ""))
+    widget.export_button.click()
+    files = json.loads(target.read_text())["files"]
+    assert {Path(f["destination"]) for f in files} == set(dst.glob("*.trc"))
+    assert len(files) == len(list(dst.glob("*.trc.receipt.json"))) == 2
+
+
+def test_retry_export(
+    qtbot: Any,
+    widget: MotionCaptureConverterWidget,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    src, dst = tmp_path / "input.trc", tmp_path / "out.trc"
+    src.write_text(_TRC)
+    widget.source_edit.setText(str(src))
+    widget.destination_edit.setText(str(dst))
+    widget.run_button.click()
+    qtbot.waitUntil(lambda: not widget.action_bar.is_running)
+    target = tmp_path / "out.trc.receipt.json"
+    receipt = target.read_bytes()
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a: (str(target), ""))
+    widget.export_button.click()
+    assert target.read_bytes() == receipt
+    assert "Choose a new report" in widget.summary_label.text()
+    assert (
+        converter.convert(dst, tmp_path / "next.trc", dry_run=True).fidelity == "exact"
     )
-    assert panel.results_table.rowCount() == 3
-    statuses = [panel.results_table.item(r, 2).text() for r in range(3)]  # type: ignore[union-attr]
-    assert statuses == ["ok", "blocked", "failed"]
-    assert "ok: 1" in panel.summary_label.text()
-    assert panel.receipt_button.isEnabled() is True
-    target = tmp_path / "receipt.json"
-    monkeypatch.setattr(
-        QFileDialog, "getSaveFileName", staticmethod(lambda *a: (str(target), ""))
-    )
-    panel.receipt_button.click()
-    assert json.loads(target.read_text(encoding="utf-8"))["summary"] == {
-        "ok": 1,
-        "blocked": 1,
-        "failed": 1,
-    }
+    target = tmp_path / "missing" / "report.json"
+    widget.export_button.click()
+    assert widget.export_button.isEnabled()
+    assert "Choose a new report" in widget.summary_label.text()
+    target = tmp_path / "report.json"
+    widget.export_button.click()
+    assert json.loads(target.read_text())["summary"]["ok"] == 1

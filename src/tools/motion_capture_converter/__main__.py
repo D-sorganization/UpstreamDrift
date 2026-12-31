@@ -1,7 +1,5 @@
 """Standalone entry point for the Motion Capture Converter panel (#17901)."""
 
-from __future__ import annotations
-
 import sys
 
 

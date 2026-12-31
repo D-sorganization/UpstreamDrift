@@ -1,217 +1,179 @@
-"""Thin Motion Capture Converter panel (WP-8, #17901): pure presentation
-over ``core``.  No format logic lives here."""
+"""Standalone Motion Capture Converter panel (#17901)."""
 
-from __future__ import annotations
-
-from collections.abc import Callable
 from typing import Any
 
-from PyQt6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
-    QFileDialog,
-    QHBoxLayout,
-    QHeaderView,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6 import QtWidgets as W
+from PyQt6.QtCore import Qt
 
+from src.shared.python.motion_pipeline import sinks
 from src.tools.async_action import AsyncActionBar, WorkerContext
 from src.tools.motion_capture_converter import core
 
-PreviewFn = Callable[..., core.PreviewResult]
-BatchFn = Callable[..., core.BatchResult]
-_HEADERS = ("Source", "Destination", "Status", "Fidelity")
 
-
-def _row(*widgets: QWidget) -> QHBoxLayout:
-    layout = QHBoxLayout()
+def _row(*widgets: W.QWidget) -> W.QHBoxLayout:
+    layout = W.QHBoxLayout()
     for widget in widgets:
         layout.addWidget(widget)
     return layout
 
 
-class MotionCaptureConverterWidget(QWidget):
-    """Converter shell delegating preview and batch runs to ``core``."""
+class MotionCaptureConverterWidget(W.QWidget):
+    """Show a preview or a conversion report for the current inputs."""
 
-    def __init__(
-        self,
-        parent: QWidget | None = None,
-        *,
-        preview_fn: PreviewFn | None = None,
-        batch_fn: BatchFn | None = None,
-    ) -> None:
+    def __init__(self, parent: W.QWidget | None = None) -> None:
         super().__init__(parent)
-        self._preview_fn = preview_fn or core.make_preview
-        self._batch_fn = batch_fn or core.run_conversion
-        self._last_report: dict[str, Any] | None = None
-        self._build_ui()
-
-    source_edit: QLineEdit
-    destination_edit: QLineEdit
-
-    def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
-        root.addLayout(self._picker_row("Source", True))
-        root.addLayout(self._picker_row("Destination", False))
-        self.target_combo = QComboBox()
-        self.target_combo.addItems(core.target_formats())
-        self.batch_check = QCheckBox("Batch folder")
-        self.allow_lossy_check = QCheckBox("Allow lossy")
-        row = _row(
-            QLabel("Target"),
-            self.target_combo,
-            self.batch_check,
-            self.allow_lossy_check,
+        self._report: dict[str, Any] | None = None
+        self._revision = 0
+        root = W.QVBoxLayout(self)
+        self.inputs = W.QWidget()
+        form = W.QVBoxLayout(self.inputs)
+        root.addWidget(self.inputs)
+        self.source_edit = W.QLineEdit()
+        self.destination_edit = W.QLineEdit()
+        self.destination_edit.setPlaceholderText(
+            "File extension sets single-file format"
         )
-        root.addLayout(row)
-        self.preview_button = QPushButton("Dry-run preview")
-        self.badge_label = QLabel("No preview")
-        self.dropped_label = QLabel("")
-        root.addLayout(_row(self.preview_button, self.badge_label, self.dropped_label))
-        self.run_button = QPushButton("Convert")
-        self.receipt_button = QPushButton("Export receipt")
-        self.receipt_button.setEnabled(False)
-        root.addLayout(_row(self.run_button, self.receipt_button))
-        self.results_table = QTableWidget(0, len(_HEADERS))
-        self.results_table.setHorizontalHeaderLabels(_HEADERS)
-        header = self.results_table.horizontalHeader()
-        if header is not None:
-            header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        for label, edit in (
+            ("Source", self.source_edit),
+            ("Destination", self.destination_edit),
+        ):
+            browse = W.QPushButton("Browse…")
+            browse.clicked.connect(lambda _, field=edit: self._pick(field))
+            edit.textChanged.connect(self._clear)
+            form.addLayout(_row(W.QLabel(label), edit, browse))
+        self.target_combo = W.QComboBox()
+        self.target_combo.addItems(sinks.list_sinks())
+        self.target_combo.setEnabled(False)
+        self.target_combo.currentTextChanged.connect(self._clear)
+        self.batch_check = W.QCheckBox("Batch folder")
+        self.batch_check.toggled.connect(self.target_combo.setEnabled)
+        self.batch_check.toggled.connect(self._clear)
+        self.allow_lossy_check = W.QCheckBox("Allow lossy")
+        self.allow_lossy_check.toggled.connect(self._clear)
+        form.addLayout(_row(self.batch_check, self.allow_lossy_check))
+        form.addLayout(_row(W.QLabel("Folder target"), self.target_combo))
+        self.preview_button = W.QPushButton("Dry-run preview")
+        self.run_button = W.QPushButton("Convert")
+        self.export_button = W.QPushButton("Export batch report")
+        root.addLayout(_row(self.preview_button, self.run_button))
+        self.badge_label = W.QLabel()
+        self.dropped_label = W.QLabel()
+        self.summary_label = W.QLabel()
+        root.addLayout(_row(self.badge_label, self.dropped_label))
+        headers = ("Source", "Destination", "Status", "Fidelity", "Details")
+        self.results_table = W.QTableWidget(0, len(headers))
+        self.results_table.setHorizontalHeaderLabels(headers)
+        self.results_table.setEditTriggers(
+            W.QAbstractItemView.EditTrigger.NoEditTriggers
+        )
         root.addWidget(self.results_table)
-        self.summary_label = QLabel("")
         root.addWidget(self.summary_label)
+        root.addWidget(self.export_button)
         self.action_bar = AsyncActionBar()
-        self.action_bar.set_trigger_buttons(self.preview_button, self.run_button)
-        self.action_bar.set_cancel_tooltip(
-            "Request cancellation; takes effect at the converter's next checkpoint."
-        )
         root.addWidget(self.action_bar)
-        self.preview_button.clicked.connect(self.run_preview)
-        self.run_button.clicked.connect(self.convert_now)
-        self.receipt_button.clicked.connect(self.export_receipt_dialog)
+        for label_widget in (
+            self.badge_label,
+            self.dropped_label,
+            self.summary_label,
+            self.action_bar.status_label,
+        ):
+            label_widget.setTextFormat(Qt.TextFormat.PlainText)
+            label_widget.setWordWrap(True)
+        self.action_bar.set_trigger_buttons(self.preview_button, self.run_button)
+        self.action_bar.set_cancel_tooltip("Only previews can be cancelled.")
+        self.preview_button.clicked.connect(lambda: self._start(True))
+        self.run_button.clicked.connect(lambda: self._start(False))
+        self.export_button.clicked.connect(self._export)
+        self._clear()
 
-    def _picker_row(self, label: str, is_source: bool) -> QHBoxLayout:
-        edit = QLineEdit()
-        if is_source:
-            self.source_edit = edit
-        else:
-            self.destination_edit = edit
-        browse = QPushButton("Browse…")
-        browse.clicked.connect(lambda: self._pick(edit, is_source))
-        return _row(QLabel(label), edit, browse)
-
-    def _pick(self, edit: QLineEdit, is_source: bool) -> None:
+    def _pick(self, field: W.QLineEdit) -> None:
         if self.batch_check.isChecked():
-            path = QFileDialog.getExistingDirectory(self, "Folder")
-        elif is_source:
-            path, _ = QFileDialog.getOpenFileName(self, "Source capture")
+            path = W.QFileDialog.getExistingDirectory(self, "Folder")
+        elif field is self.source_edit:
+            path, _ = W.QFileDialog.getOpenFileName(self, "Source capture")
         else:
-            path, _ = QFileDialog.getSaveFileName(self, "Destination capture")
+            path, _ = W.QFileDialog.getSaveFileName(self, "Destination capture")
         if path:
-            edit.setText(path)
+            field.setText(path)
 
-    def _target(self) -> str | None:
-        return self.target_combo.currentText() if self.batch_check.isChecked() else None
+    def _clear(self) -> None:
+        self._revision += 1
+        self._report = None
+        self.export_button.setEnabled(False)
+        self.results_table.setRowCount(0)
+        self.badge_label.clear()
+        self.dropped_label.clear()
+        self.summary_label.clear()
 
-    def run_preview(self) -> None:
-        """Start a dry-run preview on the background worker."""
+    def _start(self, preview: bool) -> None:
+        self._clear()
+        revision = self._revision
         source = self.source_edit.text()
         destination = self.destination_edit.text()
-        allow_lossy = self.allow_lossy_check.isChecked()
-
-        def work(ctx: WorkerContext) -> Any:
-            ctx.raise_if_cancelled()
-            try:
-                return (
-                    "ok",
-                    self._preview_fn(source, destination, allow_lossy=allow_lossy),
-                )
-            except core.PanelValidationError as exc:
-                return ("invalid", str(exc))
-
-        self.action_bar.start(
-            "Dry-run preview", work, on_finished=self._present_preview
+        target = (
+            self.target_combo.currentText() if self.batch_check.isChecked() else None
         )
+        consent = self.allow_lossy_check.isChecked()
 
-    def _present_preview(self, outcome: Any) -> None:
-        kind, payload = outcome
-        if kind == "invalid":
-            self.badge_label.setText("invalid")
-            self.summary_label.setText(str(payload))
-            return
-        preview: core.PreviewResult = payload
-        self.badge_label.setText(
-            "blocked" if preview.blocked else preview.fidelity or ""
-        )
-        dropped = ", ".join(preview.dropped_fields)
-        self.dropped_label.setText(f"Dropped: {dropped}" if dropped else "")
-        self.summary_label.setText(preview.error or "")
-
-    def convert_now(self) -> None:
-        """Start the conversion (or folder batch) on the background worker."""
-        source = self.source_edit.text()
-        destination = self.destination_edit.text()
-        target = self._target()
-        allow_lossy = self.allow_lossy_check.isChecked()
-
-        def work(ctx: WorkerContext) -> Any:
+        def work(ctx: WorkerContext) -> dict[str, Any]:
             ctx.raise_if_cancelled()
-            try:
-                return (
-                    "ok",
-                    self._batch_fn(
-                        source,
-                        destination,
-                        target=target,
-                        allow_lossy=allow_lossy,
-                        dry_run=False,
-                    ),
-                )
-            except core.PanelValidationError as exc:
-                return ("invalid", str(exc))
+            return core.run_conversion(
+                source, destination, target=target, allow_lossy=consent, dry_run=preview
+            )
 
-        self.action_bar.start("Convert", work, on_finished=self._present_batch)
+        def done(report: dict[str, Any]) -> None:
+            self.inputs.setEnabled(True)
+            if revision == self._revision:
+                self._present(report, preview)
+            else:
+                self.action_bar.status_label.setText("Inputs changed. Preview again.")
 
-    def _present_batch(self, outcome: Any) -> None:
-        kind, payload = outcome
-        if kind == "invalid":
-            self.summary_label.setText(str(payload))
-            return
-        result: core.BatchResult = payload
-        self._last_report = result.report
-        self.receipt_button.setEnabled(True)
+        name = "Dry-run preview" if preview else "Convert"
+        if self.action_bar.start(
+            name,
+            work,
+            on_finished=done,
+            on_failed=lambda _: self.inputs.setEnabled(True),
+        ):
+            # A write cannot be interrupted between files. Cancelling would hide its report.
+            self.action_bar.cancel_button.setEnabled(preview)
+            self.inputs.setEnabled(preview)
 
-        self.results_table.setRowCount(len(result.rows))
-        for index, row in enumerate(result.rows):
-            values = (row.source, row.destination, row.status, row.fidelity or "")
+    def _present(self, report: dict[str, Any], preview: bool) -> None:
+        rows = report["files"]
+        self.results_table.setRowCount(len(rows))
+        dropped: set[str] = set()
+        badges: set[str] = set()
+        for index, row in enumerate(rows):
+            fields = row.get("dropped_fields", ())
+            dropped.update(fields)
+            badges.add(row.get("fidelity") or row["status"])
+            values = (
+                row["source"],
+                row["destination"],
+                row["status"],
+                row.get("fidelity", ""),
+                row.get("error") or ", ".join(fields),
+            )
             for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if row.error and column == 2:
-                    item.setToolTip(row.error)
-                self.results_table.setItem(index, column, item)
-        s = result.summary
+                self.results_table.setItem(index, column, W.QTableWidgetItem(value))
         self.summary_label.setText(
-            f"ok: {s.get('ok', 0)}  blocked: {s.get('blocked', 0)}"
-            f"  failed: {s.get('failed', 0)}"
+            "  ".join(f"{k}: {v}" for k, v in report["summary"].items())
         )
+        if preview:
+            self.badge_label.setText(", ".join(sorted(badges)))
+            if dropped:
+                self.dropped_label.setText("Dropped: " + ", ".join(sorted(dropped)))
+        else:
+            self._report = report
+            self.export_button.setEnabled(True)
 
-    def export_receipt_dialog(self) -> None:
-        """Ask for a receipt path and write the last conversion report there."""
-        if self._last_report is None:
-            self.summary_label.setText("Nothing to export — run a conversion first.")
-            return
-        path, _ = QFileDialog.getSaveFileName(self, "Receipt JSON")
-        if not path:
-            return
-        try:
-            core.export_receipt(self._last_report, path)
-        except core.PanelValidationError as exc:
-            self.summary_label.setText(str(exc))
-            return
-        self.summary_label.setText(f"Receipt written: {path}")
+    def _export(self) -> None:
+        path, _ = W.QFileDialog.getSaveFileName(self, "New batch report JSON")
+        if path and self._report is not None:
+            try:
+                core.export_report(self._report, path)
+            except (OSError, ValueError, TypeError) as exc:
+                self.summary_label.setText(f"Choose a new report file. {exc}")
+            else:
+                self.summary_label.setText(f"Batch report written to {path}")
