@@ -44,7 +44,8 @@ def test_template_digest_is_stable_and_shape_sensitive() -> None:
     digest = template_digest(SFACE_ALIGNMENT_TEMPLATE)
     assert digest == template_digest(np.array(SFACE_ALIGNMENT_TEMPLATE))
     assert len(digest) == 64
-    assert digest != template_digest(np.asarray(SFACE_ALIGNMENT_TEMPLATE).ravel())
+    with pytest.raises(ValueError, match=r"\(N, 2\)"):
+        template_digest(np.asarray(SFACE_ALIGNMENT_TEMPLATE).ravel())
     shifted = np.asarray(SFACE_ALIGNMENT_TEMPLATE) + 1e-9
     assert digest != template_digest(shifted)
 

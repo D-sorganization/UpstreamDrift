@@ -125,13 +125,25 @@ def apply_segment_scaling(
 
 
 def _require_scale_factors(scale_factors: Mapping[str, float]) -> None:
-    """Precondition: at least one factor, each a positive finite float."""
-    require(len(scale_factors) > 0, "At least one scale factor must be provided")
+    """Precondition: at least one factor, each a positive finite float.
+
+    Raises ``ValueError`` directly rather than through :func:`require`, because
+    ``python -O`` sets DBC_LEVEL off and would turn this input gate into a silent
+    no-op on the way to writing a corrupt model (#16957 P2-2).
+    """
+    if len(scale_factors) < 1:
+        raise ValueError("At least one scale factor must be provided")
     for seg, s in scale_factors.items():
-        require(
-            math.isfinite(s) and s > 0.0,
-            f"Scale factor for {seg} must be a positive finite float; got {s}",
-        )
+        try:
+            factor = float(s)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(
+                f"Scale factor for {seg} must be a positive finite float; got {s!r}"
+            ) from None
+        if isinstance(s, bool) or not math.isfinite(factor) or factor <= 0.0:
+            raise ValueError(
+                f"Scale factor for {seg} must be a positive finite float; got {s}"
+            )
 
 
 def _load_model_tree(model_source: Path | str | ET.ElementTree) -> ET.ElementTree:

@@ -337,6 +337,50 @@ def test_pressed_skin_is_put_back_on_the_surface_after_folds_relax() -> None:
     np.testing.assert_array_equal(still, press_flat(*args, _down_normals(faces)))
 
 
+_SIDE_M = 1.5e-4
+
+
+def _floor_beside_a_skin_vertex(points: np.ndarray) -> np.ndarray:
+    """The floor as a sampled skin reads it beside its nearest vertex (#17112).
+
+    A sampled skin's distance is never less in size than the sideways offset
+    from its nearest vertex and takes its sign from the height above that
+    vertex's tangent plane, so it jumps by twice the offset across the plane.
+    Skin laid on the plane has a round-off height of either sign; here it reads
+    as inside, the sign one handedness of the pair computed.
+    """
+    height = np.asarray(points, dtype=np.float64)[:, 2]
+    size = np.maximum(np.abs(height), _SIDE_M)
+    return np.where(height > 1e-9, size, -size)
+
+
+def test_skin_the_relaxation_left_alone_is_not_lifted_a_second_time() -> None:
+    """#17112: laid skin sits on the jump of a sampled skin's distance, where
+    round-off picks the sign. Lifting it again moved one trail palm vertex of
+    the left-handed pair 0.15 mm and not its right-handed mirror. Skin the
+    relaxation did not move is press_flat's, whatever the distance reads."""
+    vertices, faces = _bowl(0.002)
+    press = PressSettings(max_depth_m=0.003, bulge_gain=0.0, bulge_rings=0)
+    relax = FoldRelaxSettings(iterations=1, rings=1, step=0.5)
+    args = (vertices, faces, _floor_beside_a_skin_vertex, press)
+    flat = press_flat(*args, _down_normals(faces))
+    pressed = vertices[:, 2] < 0.0
+    assert pressed.any() and not pressed.all()
+    np.testing.assert_allclose(flat[pressed, 2], 0.0, atol=1e-9)
+    assert (_floor_beside_a_skin_vertex(flat[pressed]) < 0.0).all(), (
+        "the case must lay skin where the distance still reads inside"
+    )
+    still = press_and_relax(*args, _down_normals(faces), lambda v: [], relax)
+    np.testing.assert_array_equal(still, flat)
+    # Skin the relaxation does move is still left on or outside the surface.
+    rim = [f for f, face in enumerate(faces) if 0 < np.isin(face, pressed).sum() < 3]
+    out = press_and_relax(*args, _down_normals(faces), lambda v: rim[:1], relax)
+    moved = (relax_folds(flat, faces, lambda v: rim[:1], relax) != flat).any(axis=1)
+    assert moved.any() and not moved.all()
+    np.testing.assert_array_equal(out[~moved], flat[~moved])
+    assert (out[moved, 2] >= -1e-9).all()
+
+
 def test_press_without_bulge_is_lift_out_and_bad_settings_raise() -> None:
     vertices, faces = _bowl(0.002)
     flat = PressSettings(max_depth_m=0.003, bulge_gain=0.0, bulge_rings=2)

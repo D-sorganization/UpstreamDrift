@@ -1,0 +1,35 @@
+"""Job service: (1) default-accept on a non-MatchingWorkOutcome return, (2) uncaught exception leaves RUNNING manifest."""
+import json, tempfile
+from pathlib import Path
+from src.shared.python.motion_matching.jobs.contracts import HashBundle, JobStage, MatchingJobSpec
+from src.shared.python.motion_matching.jobs.service import MatchingJobService
+
+root = Path(tempfile.mkdtemp(dir="<audit-workdir>/UD-H"))
+h = HashBundle("d", "m", "r", "c", "s")
+svc = MatchingJobService()
+stage = list(JobStage)[0]
+
+# (1) work that returns None, with qualification blockers on the spec
+spec = MatchingJobSpec(run_id="r1", engine="mujoco", stage=stage, run_root=root / "r1", hashes=h,
+                       blockers=("unqualified_plant", "no_reference_data"))
+res = svc.start(spec, work=lambda progress, cancelled: None).join(timeout=30)
+man = json.loads(next((root / "r1").glob("*manifest*.json")).read_text())
+print("(1) returns None  -> status:", res.status.value, "| acceptance:", res.acceptance.value, "| blockers:", res.blockers)
+print("    manifest on disk:", {k: man[k] for k in ("status", "acceptance", "blockers") if k in man})
+try:
+    svc.advertise_as_accepted(res.to_manifest(h)); print("    advertise_as_accepted(): no error -> advertised as accepted")
+except Exception as e:
+    print("    advertise_as_accepted() raised", type(e).__name__, e)
+
+# (2) work that raises an exception outside _JOB_WORK_ERRORS
+def boom(progress, cancelled):
+    return [1, 2, 3][7]          # IndexError
+spec2 = MatchingJobSpec(run_id="r2", engine="mujoco", stage=stage, run_root=root / "r2", hashes=h, blockers=())
+try:
+    svc.start(spec2, work=boom).join(timeout=30); print("(2) no exception?!")
+except Exception as e:
+    print("(2) join() raised", type(e).__name__, "-", e)
+man2 = json.loads(next((root / "r2").glob("*manifest*.json")).read_text())
+print("    manifest on disk:", {k: man2[k] for k in ("status", "acceptance") if k in man2},
+      "| diagnostics.json exists:", (root / "r2" / "diagnostics.json").exists())
+svc.close()

@@ -1,0 +1,60 @@
+"""F1: (a) the reported wrench averages force and torque over different windows;
+(b) the CFL step is built from the wave speed and the *body* speed only -- how fast
+does the sand actually move?  Same case as test_solver.py::TestRunTrace."""
+import ud_boot  # noqa: F401
+import math
+import numpy as np
+from bunkershot3d.sand import playing_condition
+from bunkershot3d.sand.presets import PlayingCondition
+from bunkershot3d.solvers import IntrusionState, RefusalPolicy, SurfaceElements
+from bunkershot3d.solvers.mpm.constitutive import SandContinuum
+from bunkershot3d.solvers.mpm.solver import PlaneStrainMPMSolver, _torque_window
+from bunkershot3d.solvers.mpm import step as step_mod
+
+vmax_hist = []
+orig = step_mod.advance_step
+def wrapped(*a, **k):
+    out = orig(*a, **k)
+    for obj in list(a) + list(k.values()):
+        if hasattr(obj, "velocity_m_s") and hasattr(obj, "n_particles"):
+            vmax_hist.append(float(np.linalg.norm(obj.velocity_m_s, axis=1).max()))
+            break
+    return out
+step_mod.advance_step = wrapped
+import bunkershot3d.solvers.mpm.solver as solver_mod
+if hasattr(solver_mod, "advance_step"):
+    solver_mod.advance_step = wrapped
+
+def sole_state(speed=12.0, attack_deg=20.0):
+    corners = np.array([[-0.020, 0.0, -0.008], [0.020, 0.0, -0.008], [0.020, 0.0, 0.008],
+                        [-0.020, 0.0, 0.008], [0.024, 0.0, -0.004]])
+    normals = np.tile([0.0, 0.0, -1.0], (corners.shape[0], 1))
+    a = math.radians(attack_deg)
+    return IntrusionState(SurfaceElements(corners, normals, np.full(5, 4.0e-4)),
+                          (speed * math.cos(a), 0.0, -speed * math.sin(a)), free_surface_height_m=0.0)
+
+material = SandContinuum.from_sand_state(playing_condition(PlayingCondition.FIRM))
+solver = PlaneStrainMPMSolver(material=material, cell_size_m=0.004, effective_width_m=0.030,
+                              bed_depth_m=0.06, refusal_policy=RefusalPolicy.REPORT, max_steps=4000)
+run = solver.run(sole_state())
+t = run.time_history_s()
+dt = t[1] - t[0]
+window = min(solver.averaging_window_s, run.duration_s)
+sel = t >= (t[-1] - window)
+torque = np.array([s.contact_torque_n for s in run.steps])
+force = np.array([s.contact_force_n_per_m for s in run.steps])
+nt = _torque_window(run)
+print(f"steps={len(run.steps)} dt={dt:.3e}s duration={run.duration_s*1e3:.3f} ms  averaging_window_s={solver.averaging_window_s:.1e}")
+print(f"force window : last {sel.sum()} steps = {sel.sum()*dt*1e6:.0f} us")
+print(f"torque window: last {nt} steps = {nt*dt*1e6:.0f} us   (len(steps)//10)")
+print(f"torque averaged over the torque window (reported) = {torque[-nt:].mean():10.3f} N")
+print(f"torque averaged over the force  window            = {torque[sel].mean():10.3f} N   -> reported/consistent = {torque[-nt:].mean()/torque[sel].mean():.3f}")
+print(f"force  averaged over the force  window (reported) = {force[sel].mean(axis=0)}")
+print(f"force  averaged over the torque window            = {force[-nt:].mean(axis=0)}")
+arm_rep = torque[-nt:].mean() / np.linalg.norm(force[sel].mean(axis=0))
+arm_con = torque[sel].mean() / np.linalg.norm(force[sel].mean(axis=0))
+print(f"implied moment arm |M|/|F|: reported pair {arm_rep*1e3:.2f} mm vs same-window pair {arm_con*1e3:.2f} mm")
+if vmax_hist:
+    v = np.array(vmax_hist)
+    print(f"\nbody speed 12.0 m/s; max particle speed over the march = {v.max():.2f} m/s ({v.max()/12.0:.2f} x body)")
+    print(f"particle Courant max|v| dt/dx = {v.max()*dt/0.004:.4f}  (body Courant = {12.0*dt/0.004:.4f})")

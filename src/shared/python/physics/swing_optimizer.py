@@ -17,6 +17,7 @@ import numpy as np
 from scipy.optimize import minimize
 
 from src.shared.python.contracts import ensure, require
+from src.shared.python.core.physics_constants import DRIVER_MOI_KG_M2
 from src.shared.python.physics.ball_launch_conditions import LaunchConditions
 from src.shared.python.physics.swing_ball_flight_pipeline import (
     PipelineResult,
@@ -66,7 +67,7 @@ class ClubPreset:
     face_to_path_bounds_deg: tuple[float, float]
     initial_guess: tuple[float, float, float, float]
     clubhead_mass: float = 0.200
-    clubhead_moi: float = 5e-3
+    clubhead_moi: float = float(DRIVER_MOI_KG_M2)
 
     def __post_init__(self) -> None:
         _require_ordered_bounds(self.speed_bounds_mps, "speed_bounds_mps")
@@ -108,12 +109,22 @@ class ClubPreset:
             face_to_path_bounds_deg=(-10.0, 10.0),
             initial_guess=(44.0, 10.5, 2.0, 0.0),
             clubhead_mass=0.200,
-            clubhead_moi=5e-3,
+            clubhead_moi=float(DRIVER_MOI_KG_M2),
         )
 
     @classmethod
     def iron_7(cls) -> ClubPreset:
-        """Return conservative 7-iron bounds."""
+        """Return conservative 7-iron bounds.
+
+        Head mass and inertia come from the club catalogue; the inertia is
+        scaled from catalogue geometry (provisional), not a measured value.
+        """
+        # Deferred: impact_parameters imports this package.
+        from src.shared.python.impact_parameters.club_impact import club_impact_for
+
+        head = club_impact_for("iron7")
+        if head is None:
+            raise ValueError("club catalogue has no iron7 impact properties")
         return cls(
             name="7i",
             speed_bounds_mps=(22.0, 45.0),
@@ -121,8 +132,8 @@ class ClubPreset:
             attack_angle_bounds_deg=(-8.0, 4.0),
             face_to_path_bounds_deg=(-10.0, 10.0),
             initial_guess=(34.0, 32.0, -4.0, 0.0),
-            clubhead_mass=0.268,
-            clubhead_moi=4e-3,
+            clubhead_mass=head.head_mass_kg,
+            clubhead_moi=head.head_moi_kg_m2,
         )
 
 
@@ -186,7 +197,6 @@ class SwingOptimizationResult:
 class _ForwardPipeline(Protocol):
     def run(self, swing: SwingState) -> PipelineResult:
         """Run a swing through the forward pipeline."""
-        ...
 
 
 class _OptimizationTimeout(RuntimeError):
@@ -200,6 +210,11 @@ class _Evaluation:
     result: PipelineResult
     objective: float
     errors: tuple[float, float | None, float | None]
+
+    @property
+    def rank(self) -> tuple[bool, float]:
+        """Sort key: any valid flight beats an invalid one, then lower objective."""
+        return (not self.result.flight_valid, self.objective)
 
 
 class SwingOptimizer:
@@ -219,7 +234,9 @@ class SwingOptimizer:
         The solver is bounded by both ``max_iterations`` and ``timeout_s``.
         Non-achievable targets return the best bounded attempt with
         ``diagnostics.unreachable=True`` rather than an apparently successful
-        garbage swing.
+        garbage swing. A flight outside the flight model's validity (for example
+        one still in the air at the time limit) never counts as converged and is
+        returned only when no evaluated swing gave a valid flight.
         """
         require(isinstance(target, FlightTarget), "target must be a FlightTarget")
         require(isinstance(club, ClubPreset), "club must be a ClubPreset")
@@ -343,6 +360,7 @@ class _OptimizationContext:
         self.evaluations = 0
 
     def objective(self, values: np.ndarray) -> float:
+        """Return the scalar objective, raising if the runtime budget is spent."""
         self._raise_if_timed_out()
         return self.evaluate(values).objective
 
@@ -352,6 +370,7 @@ class _OptimizationContext:
         *,
         check_timeout: bool = True,
     ) -> _Evaluation:
+        """Return the cached or freshly simulated evaluation for ``values``."""
         key = _cache_key(values)
         cached = self.cache.get(key)
         if cached is not None:
@@ -377,7 +396,7 @@ class _OptimizationContext:
         )
         self.cache[key] = evaluation
         self.evaluations += 1
-        if self.best is None or evaluation.objective < self.best.objective:
+        if self.best is None or evaluation.rank < self.best.rank:
             self.best = evaluation
         return evaluation
 
@@ -483,12 +502,18 @@ def _build_optimization_result(
 
     target_error = _target_error_m(best.errors)
     tolerance = _target_tolerance_m(context.target, context.controls)
-    converged = (not timed_out) and target_error <= tolerance
+    flight_valid = best.result.flight_valid
+    converged = (not timed_out) and flight_valid and target_error <= tolerance
     unreachable = (not timed_out) and not converged
     if timed_out:
         message = (
             f"Swing optimization timed out after {context.controls.timeout_s:.3f}s; "
             f"best target error is {target_error:.3f} m."
+        )
+    elif not flight_valid:
+        message = (
+            "No valid flight found within club bounds; best attempt: "
+            f"{best.result.flight_invalid_reason}."
         )
     elif unreachable:
         message = (

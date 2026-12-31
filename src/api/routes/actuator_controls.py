@@ -1,8 +1,11 @@
 """Per-actuator control routes.
 
-Provides endpoints for querying actuator state and sending
-per-actuator commands with multiple control types (constant,
-polynomial, PD gains, trajectory).
+Provides endpoints for querying actuator state and holding a constant torque on
+single joints of the loaded engine. Commands go through the control interface
+that ``/simulation/control/actuators`` uses, so both see the same torques.
+
+The other control types of ``ActuatorCommandRequest`` (polynomial, PD gains,
+trajectory) are refused: nothing evaluates them while a simulation runs.
 
 See issue #1198
 
@@ -12,14 +15,11 @@ No module-level mutable state.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from src.shared.python.core.contracts import precondition
-from src.shared.python.logging_pkg.logging_config import (
-    get_logger as _get_module_logger,
-)
 
 from ..dependencies import get_engine_manager, get_logger
 from ..models.requests import (
@@ -31,116 +31,101 @@ from ..models.responses import (
     ActuatorInfo,
     ActuatorPanelResponse,
 )
+from .physics import _get_control_interface
 
 if TYPE_CHECKING:
+    from src.shared.python.control_interface import ControlInterface
     from src.shared.python.engine_core.engine_manager import EngineManager
-
-_logger = _get_module_logger(__name__)
 
 router = APIRouter()
 
+#: The control types this route carries out.
+SUPPORTED_CONTROL_TYPES = ("constant",)
+
 
 def _get_actuator_info(engine_manager: EngineManager) -> list[ActuatorInfo]:
-    """Extract actuator information from the active engine.
-
-    Args:
-        engine_manager: Active engine manager.
-
-    Returns:
-        List of actuator descriptors.
-    """
-    actuators: list[ActuatorInfo] = []
-    manager_any = cast(Any, engine_manager)
-
-    try:
-        engine = manager_any.get_active_engine()
-    except (AttributeError, RuntimeError):
-        return _demo_actuators()
-
-    if engine is None:
-        return _demo_actuators()
-
-    # Try to query engine for joint/actuator info
-    joint_names: list[str] = []
-    if hasattr(engine, "joint_names"):
-        joint_names = list(engine.joint_names)
-    elif hasattr(engine, "get_joint_names"):
-        joint_names = list(engine.get_joint_names())
-
-    n_joints = len(joint_names) if joint_names else 0
-
-    # Get current state
-    try:
-        state = engine.get_state() if hasattr(engine, "get_state") else {}
-    except (ValueError, RuntimeError, AttributeError):
-        state = {}
-
-    torques = state.get("torques", [0.0] * n_joints)
-
-    # Get limits if available
-    for i in range(n_joints):
-        name = joint_names[i] if i < len(joint_names) else f"joint_{i}"
-        current_torque = torques[i] if i < len(torques) else 0.0
-
-        # Try to get limits from engine
-        min_val = -100.0
-        max_val = 100.0
-        if hasattr(engine, "get_joint_limits"):
-            try:
-                limits = engine.get_joint_limits()
-                if i < len(limits):
-                    min_val, max_val = limits[i]
-            except (ValueError, RuntimeError, AttributeError) as exc:
-                _logger.warning(
-                    "Could not retrieve joint limits for joint %d (%s): %s",
-                    i,
-                    name,
-                    exc,
-                )
-
-        actuators.append(
-            ActuatorInfo(
-                index=i,
-                name=name,
-                control_type="constant",
-                value=current_torque,
-                min_value=min_val,
-                max_value=max_val,
-                units="N*m",
-                joint_type="revolute",
-            )
-        )
-
-    return actuators or _demo_actuators()
-
-
-def _demo_actuators() -> list[ActuatorInfo]:
-    """Return demo actuator data when no engine is active.
-
-    Returns:
-        List of demo actuator descriptors.
-    """
-    demo_joints = [
-        ("hip_rotation", -3.14, 3.14, "revolute"),
-        ("shoulder_flexion", -2.0, 2.0, "revolute"),
-        ("shoulder_rotation", -1.5, 1.5, "revolute"),
-        ("elbow_flexion", 0.0, 2.5, "revolute"),
-        ("wrist_flexion", -1.0, 1.0, "revolute"),
-        ("wrist_deviation", -0.5, 0.5, "revolute"),
-    ]
+    """Describe the joints of the loaded engine, or nothing when none is loaded."""
+    control = _get_control_interface(engine_manager)
+    if control is None:
+        return []
     return [
         ActuatorInfo(
-            index=i,
-            name=name,
+            index=joint["index"],
+            name=joint["name"],
             control_type="constant",
-            value=0.0,
-            min_value=min_v,
-            max_value=max_v,
+            value=joint["current_torque"],
+            min_value=-joint["torque_limit"],
+            max_value=joint["torque_limit"],
             units="N*m",
-            joint_type=jtype,
+            joint_type="revolute",
         )
-        for i, (name, min_v, max_v, jtype) in enumerate(demo_joints)
+        for joint in control.get_state()["joints"]
     ]
+
+
+def _require_control(engine_manager: EngineManager) -> ControlInterface:
+    """Return the control interface of the loaded engine.
+
+    Raises:
+        HTTPException: 400 when no engine is loaded.
+    """
+    control: ControlInterface | None = _get_control_interface(engine_manager)
+    if control is None:
+        raise HTTPException(
+            status_code=400,
+            detail="No physics engine loaded. Load an engine first.",
+        )
+    # Engines may already have controls before this route creates its interface.
+    # Preserve that vector instead of overwriting other joints with cached zeros.
+    read_control = getattr(control.engine, "get_applied_control", None)
+    if callable(read_control):
+        control.set_torques(read_control())
+    return control
+
+
+def _apply_command(
+    control: ControlInterface, command: ActuatorCommandRequest
+) -> ActuatorCommandResponse:
+    """Hold a constant torque on one joint and leave the others as they are.
+
+    Raises:
+        HTTPException: 501 for a control type that nothing carries out; 400 for
+            an unknown joint, or when the engine refuses the command. The
+            recorded torques are then unchanged.
+    """
+    if command.control_type not in SUPPORTED_CONTROL_TYPES:
+        raise HTTPException(
+            status_code=501,
+            detail=f"Control type '{command.control_type}' is not supported here; "
+            f"use one of {list(SUPPORTED_CONTROL_TYPES)}",
+        )
+    index = command.actuator_index
+    if index >= control.n_joints:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Actuator index {index} out of range (0..{control.n_joints - 1})",
+        )
+
+    previous = control.current_torques
+    try:
+        control.set_joint_torque(index, command.value)
+        torques = control.current_torques
+        control.engine.set_control(torques)
+    except (ValueError, RuntimeError) as exc:
+        control.set_torques(previous)
+        raise HTTPException(
+            status_code=400, detail=f"The engine refused the command: {exc}"
+        ) from exc
+    control.set_strategy("direct_torque")
+
+    applied = float(torques[index])
+    return ActuatorCommandResponse(
+        actuator_index=index,
+        applied_value=applied,
+        control_type=command.control_type,
+        status="ok",
+        clamped=applied != command.value,
+    )
 
 
 @router.get(
@@ -154,7 +139,8 @@ async def get_actuator_panel(
     """Get the current actuator panel state.
 
     Returns per-actuator descriptors with current values, limits,
-    and available control types for the frontend slider panel.
+    and available control types for the frontend slider panel. The list is
+    empty when no engine is loaded.
 
     Args:
         engine_manager: Injected engine manager.
@@ -165,27 +151,12 @@ async def get_actuator_panel(
     """
     try:
         actuators = _get_actuator_info(engine_manager)
-
-        engine_name = "none"
-        try:
-            active = cast(Any, engine_manager).get_active_engine()
-            if active and hasattr(active, "engine_type"):
-                engine_name = str(active.engine_type)
-            elif active:
-                engine_name = type(active).__name__
-        except (RuntimeError, ValueError, AttributeError) as exc:
-            _logger.warning("Could not determine active engine name: %s", exc)
-
+        engine = engine_manager.get_active_physics_engine()
         return ActuatorPanelResponse(
             n_actuators=len(actuators),
             actuators=actuators,
-            available_control_types=[
-                "constant",
-                "polynomial",
-                "pd_gains",
-                "trajectory",
-            ],
-            engine_name=engine_name,
+            available_control_types=list(SUPPORTED_CONTROL_TYPES),
+            engine_name="none" if engine is None else type(engine).__name__,
         )
     except (RuntimeError, TypeError, AttributeError) as exc:
         if logger:
@@ -203,15 +174,14 @@ async def get_actuator_panel(
     lambda command, engine_manager=None, logger=None: command.actuator_index >= 0,
     "Actuator index must be non-negative",
 )
-async def send_actuator_command(  # noqa: C901
+async def send_actuator_command(
     command: ActuatorCommandRequest,
     engine_manager: Any = Depends(get_engine_manager),
     logger: Any = Depends(get_logger),
 ) -> ActuatorCommandResponse:
     """Send a command to a single actuator.
 
-    Applies the specified value using the given control type.
-    Values are clamped to actuator limits.
+    Holds the specified torque on the joint. Values are clamped to its limits.
 
     Args:
         command: Actuator command.
@@ -221,57 +191,7 @@ async def send_actuator_command(  # noqa: C901
     Returns:
         Command acknowledgment with applied value.
     """
-    try:
-        actuators = _get_actuator_info(engine_manager)
-
-        if command.actuator_index >= len(actuators):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Actuator index {command.actuator_index} out of range "
-                f"(0..{len(actuators) - 1})",
-            )
-
-        actuator = actuators[command.actuator_index]
-        clamped = False
-        applied_value = command.value
-
-        # Clamp to limits
-        if applied_value < actuator.min_value:
-            applied_value = actuator.min_value
-            clamped = True
-        elif applied_value > actuator.max_value:
-            applied_value = actuator.max_value
-            clamped = True
-
-        # Apply to engine if available
-        try:
-            engine = engine_manager.get_active_engine()
-            if engine and hasattr(engine, "set_control"):
-                engine.set_control(command.actuator_index, applied_value)
-            elif engine and hasattr(engine, "apply_torque"):
-                engine.apply_torque(command.actuator_index, applied_value)
-        except (ValueError, RuntimeError, AttributeError) as engine_err:
-            if logger:
-                logger.warning(
-                    "Could not apply actuator command to engine: %s",
-                    engine_err,
-                )
-
-        return ActuatorCommandResponse(
-            actuator_index=command.actuator_index,
-            applied_value=applied_value,
-            control_type=command.control_type,
-            status="ok",
-            clamped=clamped,
-        )
-    except HTTPException:
-        raise
-    except (ValueError, RuntimeError, AttributeError) as exc:
-        if logger:
-            logger.exception("Error sending actuator command")
-        raise HTTPException(
-            status_code=500, detail=f"Actuator command error: {str(exc)}"
-        ) from exc
+    return _apply_command(_require_control(engine_manager), command)
 
 
 @router.post(
@@ -289,7 +209,8 @@ async def send_actuator_batch(
 ) -> list[ActuatorCommandResponse]:
     """Send commands to multiple actuators simultaneously.
 
-    Applies all commands in order and returns per-actuator results.
+    Applies all commands in order and returns per-actuator results. A command
+    that was not applied has a status that starts with ``error:``.
 
     Args:
         batch: Batch of actuator commands.
@@ -301,52 +222,19 @@ async def send_actuator_batch(
     """
     if not (batch is not None):
         raise ValueError("batch must be provided")
+    control = _require_control(engine_manager)
     results: list[ActuatorCommandResponse] = []
-    actuators = _get_actuator_info(engine_manager)
-
-    for cmd in batch.commands:
-        if cmd.actuator_index >= len(actuators):
+    for command in batch.commands:
+        try:
+            results.append(_apply_command(control, command))
+        except HTTPException as exc:
             results.append(
                 ActuatorCommandResponse(
-                    actuator_index=cmd.actuator_index,
+                    actuator_index=command.actuator_index,
                     applied_value=0.0,
-                    control_type=cmd.control_type,
-                    status=f"error: index {cmd.actuator_index} out of range",
+                    control_type=command.control_type,
+                    status=f"error: {exc.detail}",
                     clamped=False,
                 )
             )
-            continue
-
-        actuator = actuators[cmd.actuator_index]
-        clamped = False
-        applied_value = cmd.value
-
-        if applied_value < actuator.min_value:
-            applied_value = actuator.min_value
-            clamped = True
-        elif applied_value > actuator.max_value:
-            applied_value = actuator.max_value
-            clamped = True
-
-        try:
-            engine = engine_manager.get_active_engine()
-            if engine and hasattr(engine, "set_control"):
-                engine.set_control(cmd.actuator_index, applied_value)
-        except (ValueError, RuntimeError, AttributeError) as exc:
-            _logger.warning(
-                "Batch actuator command failed for index %d: %s",
-                cmd.actuator_index,
-                exc,
-            )
-
-        results.append(
-            ActuatorCommandResponse(
-                actuator_index=cmd.actuator_index,
-                applied_value=applied_value,
-                control_type=cmd.control_type,
-                status="ok",
-                clamped=clamped,
-            )
-        )
-
     return results

@@ -51,6 +51,8 @@ _HEX = re.compile(r"#[0-9a-fA-F]{6}\b")
 CHIP_KINDS: tuple[str, ...] = ("neutral", "ok", "warning", "record")
 STEP_KINDS: tuple[str, ...] = ("done", "current", "ready", "blocked", "skipped")
 HEADER_OBJECT_NAME = "captureRigHeader"
+MIN_TEXT_CONTRAST = 4.5  # WCAG AA for body text
+_MIX_STEPS = 20
 
 
 def color_of(style: str) -> str:
@@ -94,6 +96,42 @@ def contrast_text(background: str, colors: Palette) -> str:
     return colors["text"] if same_side else colors["bg"]
 
 
+def _luminance(color: str) -> float:
+    """WCAG relative luminance of a ``#rrggbb`` colour, from 0 to 1."""
+    channels = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    red, green, blue = (
+        c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels
+    )
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def contrast_ratio(first: str, second: str) -> float:
+    """WCAG contrast of two ``#rrggbb`` colours, from 1 (same) to 21."""
+    light, dark = sorted((_luminance(first), _luminance(second)), reverse=True)
+    return (light + 0.05) / (dark + 0.05)
+
+
+def _mix(color: str, target: str, share: float) -> str:
+    """``color`` moved ``share`` (0 to 1) of the way towards ``target``."""
+    pairs = ((int(color[i : i + 2], 16), int(target[i : i + 2], 16)) for i in (1, 3, 5))
+    return "#" + "".join(f"{round(a + (b - a) * share):02x}" for a, b in pairs)
+
+
+def readable(color: str, background: str, colors: Palette) -> str:
+    """``color`` as text on ``background``, shifted only as far as it must be.
+
+    A signal colour chosen for a dark theme can vanish on a light one, so it
+    moves towards the palette's text colour until it reaches
+    :data:`MIN_TEXT_CONTRAST`. Postcondition: a colour that already reads is
+    returned unchanged; the worst case is the palette's own text colour.
+    """
+    for step in range(_MIX_STEPS):
+        shade = _mix(color, colors["text"], step / _MIX_STEPS)
+        if contrast_ratio(shade, background) >= MIN_TEXT_CONTRAST:
+            return shade
+    return colors["text"]
+
+
 # -- stylesheet strings --------------------------------------------------------------
 def tile_style(colors: Palette | None = None) -> str:
     """Preview tile: a recessed panel that shows the frame's letterbox."""
@@ -133,6 +171,8 @@ def chip_style(kind: str, colors: Palette | None = None) -> str:
         "warning": signals.warning,
         "record": signals.record,
     }[kind]
+    if kind != "neutral":
+        foreground = readable(foreground, c["group_bg"], c)
     weight = "bold" if kind == "record" else "normal"
     return (
         f"QLabel {{ color: {foreground}; background: {c['group_bg']}; "
@@ -151,7 +191,7 @@ def step_row_style(kind: str, colors: Palette | None = None) -> str:
     require(kind in STEP_KINDS, "unknown step kind", kind)
     c = colors if colors is not None else get_current_colors()
     foreground = {
-        "done": signal_colors(c).ok,
+        "done": readable(signal_colors(c).ok, c["bg"], c),
         "current": c["accent"],
         "ready": c["text"],
         "blocked": c["text_secondary"],
@@ -177,11 +217,13 @@ def readout_style(recording: bool, countdown: bool) -> str:
 
 
 def record_button_style(recording: bool) -> str:
+    """The transport button: Stop while recording, Record otherwise."""
     return Styles.BTN_STOP if recording else Styles.BTN_RUN
 
 
 # -- theme plumbing ------------------------------------------------------------------
 def theme_manager() -> ThemeManager:
+    """The application's one theme manager."""
     return ThemeManager.instance()
 
 

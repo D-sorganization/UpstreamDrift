@@ -1,0 +1,40 @@
+import _golfer_env  # noqa
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.simulation_backends.constrained_ztcf_zvcf import AffineOperators, decompose_affine_constrained
+from src.shared.python.simulation_backends.zvcf_v2 import ZvcfContractError
+
+def trial(rng, n, m, lo, hi, vscale):
+    Q, _ = np.linalg.qr(rng.normal(size=(n, n)))
+    M = Q @ np.diag(np.exp(rng.uniform(np.log(lo), np.log(hi), n))) @ Q.T; M = 0.5*(M + M.T)
+    J = rng.normal(size=(m, n))
+    # velocity exactly consistent with the closure to rounding (null-space projection)
+    v = rng.normal(size=n)*vscale; v = v - np.linalg.pinv(J) @ (J @ v); v = v - np.linalg.pinv(J) @ (J @ v)
+    try:
+        decompose_affine_constrained(q=rng.normal(size=n), v=v, tau=rng.normal(size=n)*10,
+            operators=AffineOperators(M, np.eye(n), J), bias_and_passive_forces=rng.normal(size=n)*20,
+            static_bias_forces=rng.normal(size=n)*20, jdot_v=rng.normal(size=m)*vscale**2)
+        return None
+    except ZvcfContractError as e:
+        return str(e)
+for label, (lo, hi, vs) in {"inertias 0.5..5 kg m^2, v~1 rad/s": (0.5, 5, 1), "inertias 1e-3..10 kg m^2 (club/hand + torso), v~10 rad/s": (1e-3, 10, 10),
+                            "inertias 1e-4..50, v~30 rad/s": (1e-4, 50, 30)}.items():
+    rng = np.random.default_rng(0); fails = {}
+    for _ in range(200):
+        r = trial(rng, 8, 2, lo, hi, vs)
+        if r: fails[r] = fails.get(r, 0) + 1
+    print(f"{label}: {sum(fails.values())}/200 well-posed SPD problems rejected  {fails}")
+print("--- unconstrained tree (decompose_affine_unconstrained), n = 8")
+from src.shared.python.simulation_backends.ztcf_zvcf import decompose_affine_unconstrained
+for label, (lo, hi) in {"inertias 0.5..5": (0.5, 5), "inertias 1e-3..10": (1e-3, 10), "inertias 1e-4..50": (1e-4, 50)}.items():
+    rng = np.random.default_rng(0); fails = {}
+    for _ in range(200):
+        n = 8
+        Q, _ = np.linalg.qr(rng.normal(size=(n, n)))
+        M = Q @ np.diag(np.exp(rng.uniform(np.log(lo), np.log(hi), n))) @ Q.T; M = 0.5*(M + M.T)
+        try:
+            decompose_affine_unconstrained(q=rng.normal(size=n), v=rng.normal(size=n)*10, tau=rng.normal(size=n)*10, mass_matrix=M,
+                actuation_matrix=np.eye(n), bias_and_passive_forces=rng.normal(size=n)*20, static_bias_forces=rng.normal(size=n)*20)
+        except ZvcfContractError as e:
+            fails[str(e)] = fails.get(str(e), 0) + 1
+    print(f"{label}: {sum(fails.values())}/200 rejected {fails}")

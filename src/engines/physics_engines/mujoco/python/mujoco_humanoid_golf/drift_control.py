@@ -14,6 +14,9 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.zvcf_same_branch import (  # noqa: E501
+    actuator_zvcf,
+)
 from src.shared.python.engine_core.mujoco_compat import (
     actuation_disabled,
     full_mass_matrix,
@@ -35,16 +38,19 @@ class DriftControlResult:
     Attributes:
         drift_acceleration: Acceleration due to passive dynamics [nv]
                            (Coriolis + gravity + passive constraints)
-        control_acceleration: Acceleration due to actuation [nv]
+        control_acceleration: Acceleration due to actuation, ADR-0062 ``zvcf/2``,
+            constraint response included [nv]
         full_acceleration: Total acceleration (should equal drift + control) [nv]
         residual: |data.qacc oracle - (drift + control)| for validation [scalar];
             drift and control are computed independently of the oracle, so a
             seeded component bug cannot be absorbed into a tautological 0.0
         drift_velocity_component: Coriolis/centrifugal contribution [nv]
         drift_gravity_component: Gravity contribution [nv]
-        drift_constraint_component: Passive constraint contribution [nv]
-        control_actuation_component: Direct actuation contribution [nv]
-        control_constraint_component: Control-mediated constraint [nv]
+        drift_constraint_component: Passive constraint contribution (not
+            computed, always None)
+        control_actuation_component: Direct actuation ``M(q)^-1 tau`` [nv]
+        control_constraint_component: Constraint response to the actuation;
+            zero to round-off when no constraint is active [nv]
     """
 
     drift_acceleration: np.ndarray
@@ -57,7 +63,7 @@ class DriftControlResult:
     drift_gravity_component: np.ndarray
     drift_constraint_component: np.ndarray | None
     control_actuation_component: np.ndarray
-    control_constraint_component: np.ndarray | None
+    control_constraint_component: np.ndarray
 
     # Spec §4 oracle names (#16527): aliases of the canonical fields above.
     @property
@@ -135,10 +141,9 @@ class DriftControlDecomposer:
         self._data_full.ctrl[: len(ctrl)] = ctrl
 
         # Fixed MuJoCo oracle: forward dynamics at the observed state.
-        # ``data.qacc`` includes passive and constraint forces that the
-        # mass-matrix components below omit, so the superposition residual
-        # is a genuine check on contact-free fixtures rather than 0.0 by
-        # construction (drift + control is never defined as full - drift).
+        # Drift and control come from separate solves, so the superposition
+        # residual is a genuine check rather than 0.0 by construction
+        # (control is never defined as full - drift).
         mujoco.mj_forward(self.model, self._data_full)
         return self._data_full.qacc.copy()
 
@@ -148,20 +153,19 @@ class DriftControlDecomposer:
         qvel: np.ndarray,
         ctrl: np.ndarray,
     ) -> np.ndarray:
-        """Control component ``M(q)^-1 qfrc_actuator`` at the observed state.
+        """Control component ``zvcf/2`` for the torque at the observed state.
 
         Computed independently of the full and drift accelerations so a
         bug here surfaces in the qacc-oracle superposition residual.
         """
         if qpos is None:
             raise ValueError("qpos must be provided")
-        self._data_control.qpos[:] = qpos
-        self._data_control.qvel[:] = qvel
-        self._data_control.ctrl[: len(ctrl)] = ctrl
+        return actuator_zvcf(self.model, self._data_control, qpos, qvel, ctrl)
 
-        mujoco.mj_forward(self.model, self._data_control)
-        mass = full_mass_matrix(mujoco, self.model, self._data_control)
-        return np.linalg.solve(mass, self._data_control.qfrc_actuator.copy())
+    def _direct_actuation_acceleration(self) -> np.ndarray:
+        """``M(q)^-1 qfrc_actuator`` at the state of the last full solve."""
+        mass = full_mass_matrix(mujoco, self.model, self._data_full)
+        return np.linalg.solve(mass, self._data_full.qfrc_actuator)
 
     def _compute_drift_acceleration(
         self, qpos: np.ndarray, qvel: np.ndarray
@@ -202,6 +206,15 @@ class DriftControlDecomposer:
             raise ValueError("qacc_full must be provided")
         qacc_reconstructed = qacc_drift + qacc_control
         residual = float(np.linalg.norm(qacc_full - qacc_reconstructed))
+        if not (
+            np.all(np.isfinite(qacc_full))
+            and np.all(np.isfinite(qacc_drift))
+            and np.all(np.isfinite(qacc_control))
+            and np.isfinite(residual)
+        ):
+            raise ValueError(
+                "Drift-control superposition produced non-finite acceleration or residual."
+            )
 
         if residual > 1e-5:
             logger.warning(
@@ -224,8 +237,9 @@ class DriftControlDecomposer:
         1. Full acceleration with both drift and control
         2. Drift-only acceleration (zero actuator torque, which a servo-backed
            ctrl=0 does not give - see #16729)
-        3. Control-only acceleration ``M(q)^-1 qfrc_actuator`` at the same state
-        4. Validates superposition against the ``data.qacc`` oracle
+        3. Control-only acceleration, ADR-0062 ``zvcf/2`` at the same state
+        4. Validates superposition against the ``data.qacc`` oracle; a residual
+           above 1e-5 is logged as a warning and returned in ``residual``
 
         Args:
             qpos: Joint positions [nv]
@@ -236,7 +250,9 @@ class DriftControlDecomposer:
             DriftControlResult with full decomposition
 
         Raises:
-            ValueError: If superposition fails (residual > 1e-5)
+            UnsupportedCounterfactualError: If ``zvcf/2`` cannot be certified,
+                e.g. the torque changes the contact branch (see
+                :mod:`zvcf_same_branch`). No fallback value is returned.
         """
         # DbC-16527-01/02 pre-coercion hygiene, before any array assignment.
         qpos = require_strict_float64_vector(qpos, "qpos", length=self.model.nq)
@@ -249,15 +265,13 @@ class DriftControlDecomposer:
         )  # noqa: E501
 
         qacc_control = self._compute_control_acceleration(qpos, qvel, ctrl)
-        qacc_control_actuation = qacc_control.copy()
-        qacc_control_constraint = None
-
-        qacc_drift_constraint = None
-        if self.model.neq > 0:
-            logger.debug(
-                f"Model has {self.model.neq} equality constraints. "
-                "Constraint decomposition not yet implemented."
-            )
+        qacc_control_actuation = self._direct_actuation_acceleration()
+        control_constraint = qacc_control - qacc_control_actuation
+        if not (
+            np.all(np.isfinite(qacc_control_actuation))
+            and np.all(np.isfinite(control_constraint))
+        ):
+            raise ValueError("Non-finite control decomposition component.")
 
         residual = self._validate_superposition(qacc_full, qacc_drift, qacc_control)
 
@@ -268,9 +282,9 @@ class DriftControlDecomposer:
             residual=residual,
             drift_velocity_component=qacc_drift_velocity,
             drift_gravity_component=qacc_drift_gravity,
-            drift_constraint_component=qacc_drift_constraint,
+            drift_constraint_component=None,
             control_actuation_component=qacc_control_actuation,
-            control_constraint_component=qacc_control_constraint,
+            control_constraint_component=control_constraint,
         )
 
     def analyze_trajectory(

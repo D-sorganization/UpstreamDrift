@@ -1,7 +1,7 @@
 /**
  * Web plate declarations form for the ground reaction overlay (OF-07b, #13122).
  *
- * Presentation over `plateImportForm`: one row per field, grouped by section,
+ * Presentation over `plateImportRequest`: one row per field, grouped by section,
  * like the PyQt6 Plate Trial Declarations dialog. A field the form refuses is
  * named under it; `serverError` shows the plate-overlay route's refusal.
  */
@@ -13,7 +13,7 @@ import {
   requestFromPlateForm,
   type PlateFormField,
   type PlateFormSection,
-} from './plateImportForm';
+} from './plateImportRequest';
 
 const SECTION_TITLES: Record<PlateFormSection, string> = {
   Trial: 'Plate Trial',

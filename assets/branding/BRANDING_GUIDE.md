@@ -1,137 +1,65 @@
 # UpstreamDrift Branding Guide
 
-## Logo Assets
+## The Logo
 
-This directory contains the official UpstreamDrift branding assets.
+A white golfer at the top of the backswing over a green swing arc, on a navy
+tile. It is original vector artwork made for this repository. There is one logo;
+do not add a second one.
 
-### Primary Logo
+| File             | Role                                                       |
+| ---------------- | ---------------------------------------------------------- |
+| `logo.svg`       | Master. Edit this one                                      |
+| `logo-small.svg` | The same mark, heavier and without the ball, for 16–24 px  |
+| `logo.png`       | 512 px render for the README and documentation (generated) |
 
-- **File**: `logo.png` - Primary logo for README and documentation
-- **Description**: Golfer silhouette with stylized "UD" design in navy blue with blue-to-green gradient swoosh
-
-### Icon Sizes
-
-Generate icons at these sizes for different use cases:
-
-| Size    | Use Case           | Filename       |
-| ------- | ------------------ | -------------- |
-| 16x16   | Favicon (small)    | `icon-16.png`  |
-| 32x32   | Favicon (standard) | `icon-32.png`  |
-| 48x48   | Desktop taskbar    | `icon-48.png`  |
-| 64x64   | Desktop shortcuts  | `icon-64.png`  |
-| 128x128 | Application icon   | `icon-128.png` |
-| 256x256 | High-DPI displays  | `icon-256.png` |
-| 512x512 | App stores, splash | `icon-512.png` |
-
-### ICO File (Windows)
-
-For Windows applications, create a multi-resolution ICO file:
+## Regenerating the Icons
 
 ```bash
-# Using ImageMagick to create ICO with multiple sizes
-convert icon-16.png icon-32.png icon-48.png icon-64.png icon-128.png icon-256.png icon.ico
+python3 assets/branding/generate_logo_assets.py          # write every asset
+python3 assets/branding/generate_logo_assets.py --check  # exit 1 if any is stale
+python3 assets/branding/generate_social_preview.py       # social preview card
 ```
 
-### Favicon Generation
+The first command needs PyQt6. Commit the SVG sources and the generated files
+together; `tests/unit/assets/test_logo_assets.py` fails when they disagree.
 
-```bash
-# Create favicon.ico for web use
-convert logo.png -resize 32x32 favicon.ico
+| Surface                      | Files                                                           |
+| ---------------------------- | --------------------------------------------------------------- |
+| README, Sphinx               | `assets/branding/logo.png`                                      |
+| PyQt launcher, title, splash | `src/launchers/assets/golf_logo.png`, `golf_logo.ico`           |
+| Windows installer, shortcuts | `src/launchers/assets/golf_logo.ico`                            |
+| Legacy setup shortcut        | `src/launchers/assets/golf_suite_unified.ico`                   |
+| Tauri desktop app            | `ui/src-tauri/icons/` (PNG, ICO, ICNS, Store sizes)             |
+| Web favicon and touch icon   | `ui/public/favicon.ico`, `app-icon.svg`, `apple-touch-icon.png` |
+| Web launcher tiles           | `assets/logos/golf_logo.svg`                                    |
 
-# Create multiple PNG sizes for modern browsers
-convert logo.png -resize 16x16 favicon-16x16.png
-convert logo.png -resize 32x32 favicon-32x32.png
-convert logo.png -resize 180x180 apple-touch-icon.png
-convert logo.png -resize 192x192 android-chrome-192x192.png
-convert logo.png -resize 512x512 android-chrome-512x512.png
-```
+The full list with sizes is `ASSETS` in `generate_logo_assets.py`. Individual
+tools and physics engines keep their own tile icons in `assets/logos/`.
 
 ## Color Palette
 
-| Color          | Hex       | Use                   |
-| -------------- | --------- | --------------------- |
-| Navy Blue      | `#1a365d` | Primary brand color   |
-| Gradient Start | `#2563eb` | Swoosh gradient start |
-| Gradient End   | `#10b981` | Swoosh gradient end   |
-| White          | `#ffffff` | Text, backgrounds     |
+| Color | Hex       | Use                    |
+| ----- | --------- | ---------------------- |
+| Navy  | `#12294b` | Logo tile, backgrounds |
+| Green | `#2fbf71` | Swing arc, accents     |
+| White | `#ffffff` | Golfer, text on navy   |
 
 ## Usage Guidelines
 
-### Do
+- Keep the navy tile; the white golfer disappears on a light background without it.
+- Leave clear space of at least one eighth of the logo's width on each side.
+- Do not stretch, recolor, or add effects, and do not show it below 16 px.
 
-- Use the logo on a white or light background
-- Maintain minimum clear space around the logo
-- Use official color palette for brand materials
+## Application Code
 
-### Don't
-
-- Distort or stretch the logo
-- Change the logo colors
-- Place the logo on busy backgrounds
-- Use the logo at sizes smaller than 16x16px
-
-## Integration Points
-
-### PyQt6 Application
-
-```python
-from PyQt6.QtGui import QIcon
-from pathlib import Path
-
-ASSETS_DIR = Path(__file__).parent / "assets" / "branding"
-
-def get_app_icon():
-    return QIcon(str(ASSETS_DIR / "icon-256.png"))
-
-# In main window
-app.setWindowIcon(get_app_icon())
-```
-
-### Splash Screen
-
-```python
-from PyQt6.QtWidgets import QSplashScreen
-from PyQt6.QtGui import QPixmap
-
-splash_pix = QPixmap(str(ASSETS_DIR / "icon-512.png"))
-splash = QSplashScreen(splash_pix)
-splash.show()
-```
-
-### Desktop Entry (Linux)
-
-```ini
-[Desktop Entry]
-Name=UpstreamDrift
-Icon=/path/to/UpstreamDrift/assets/branding/icon-256.png
-Exec=python /path/to/UpstreamDrift/launch_golf_suite.py
-Type=Application
-Categories=Science;Education;
-```
-
-### Windows Shortcut
-
-The `icon.ico` file should be used for Windows shortcuts and executables.
+Resolve the icon with `src.launchers.app_identity.resolve_canonical_icon()`, or
+`get_default_icon()` from `src.shared.python.ui.qt.utils` in a standalone PyQt6
+tool. Do not hard-code a new icon file.
 
 ## Social Preview Image
 
 The GitHub social preview (`social-preview-upstreamdrift.png`, exact
 1280x640, under 1 MB) is generated deterministically from the
-checked-in LaTeX/mathtext source `social_preview_source.tex`:
-
-```bash
-python assets/branding/generate_social_preview.py
-```
-
-Edit the `.tex` source, regenerate, and commit both. Upload the
+checked-in LaTeX/mathtext source `social_preview_source.tex` and `logo.png`.
+Edit the `.tex` source, regenerate, and commit both. An owner uploads the
 generated PNG under Repository Settings → Social preview.
-
-## File Checklist
-
-Required files in this directory:
-
-- [ ] `logo.png` - Primary logo (provided by user)
-- [ ] `icon-16.png` through `icon-512.png` - Generated icon sizes
-- [ ] `icon.ico` - Windows multi-resolution icon
-- [ ] `favicon.ico` - Web favicon
-- [ ] `BRANDING_GUIDE.md` - This file

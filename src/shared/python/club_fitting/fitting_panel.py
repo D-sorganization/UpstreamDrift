@@ -20,7 +20,11 @@ import math
 from pathlib import Path
 from typing import Any
 
-from src.shared.python.club_fitting.flex_sweep import DISCLOSURES, FlexRow
+from src.shared.python.club_fitting.flex_sweep import (
+    DISCLOSURES,
+    FlexRow,
+    ei_disclosure,
+)
 
 __all__ = [
     "ANSWER_MODE",
@@ -37,10 +41,6 @@ SETTINGS_PATH = (
 ANSWER_MODE = "open_loop_same_motion"
 SOURCES = ("row", "shot")
 _ROW_FIELDS = frozenset(f.name for f in fields(FlexRow))
-_EI_NOTE = (
-    "EI profile provenance is '{provenance}': the chain stiffness is calibrated "
-    "from the flex frequency rating, not measured on a bend bench."
-)
 
 
 @dataclass(frozen=True)
@@ -178,6 +178,6 @@ def build_fitting_panel(
         "ei_profile_provenance": provenance,
         "disclosures": {
             **DISCLOSURES,
-            "ei_profile": _EI_NOTE.format(provenance=provenance),
+            "ei_profile": ei_disclosure(provenance),
         },
     }

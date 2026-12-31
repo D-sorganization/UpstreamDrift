@@ -29,10 +29,14 @@ from src.shared.python.grip_spec.shaft_roll import (
 from src.shared.python.grip_spec.types import GripSpec
 from src.shared.python.model_appearance.hand_backends.joint_angles import FINGERS
 from src.shared.python.model_appearance.hand_backends.posing import (
+    JoinedObstacle,
+    MovedObstacle,
     ObstacleDistance,
     capsule_union_distance,
     cylinder_distance,
+    inset_distance,
     skin_distance,
+    tapered_grip_obstacle,
 )
 from src.shared.python.model_appearance.hand_backends.qa import (
     hand_to_finger_gaps_m,
@@ -94,10 +98,20 @@ class _LeadObstacle:
     ) -> None:
         self.spec, self.settings = spec, settings
         self.radius_m, self.taper = grip_radius_m, settings.grip_taper
-        self.lead = _solve_right_hand(spec, "lead", grip_radius_m, settings, None)
+        self.profile = settings.grip_profile
+        self.below_butt_m = spec.lead_below_butt_m
+        self.lead = _solve_right_hand(
+            spec, "lead", grip_radius_m, settings, None, below_butt_m=self.below_butt_m
+        )
         #: The lead hand as it is shown, in the club frame.
         self.lead_result = _result(
-            self.lead, spec, "lead", grip_radius_m, settings, 0.0
+            self.lead,
+            spec,
+            "lead",
+            grip_radius_m,
+            settings,
+            0.0,
+            below_butt_m=self.below_butt_m,
         )
         shown = self.lead_result.mesh
         #: The lead hand's skin vertices, in the club frame.
@@ -147,7 +161,7 @@ class _LeadObstacle:
             turn, shift = club_from_trail[:3, :3].T, club_from_trail[:3, 3]
             margin = self.settings.pair_skin_margin_m
             skin = self._skin if thumb else self._finger_skin
-            return lambda points: skin(points @ turn + shift) - margin
+            return MovedObstacle(skin, turn, shift, margin)
         move = np.linalg.inv(club_from_trail) @ self._club_from_lead
         starts, ends, radii = self._capsules
         keep = slice(None) if thumb else slice(0, -len(_THUMB_BONES))
@@ -163,9 +177,18 @@ class _LeadObstacle:
     ) -> ObstacleDistance:
         """Grip plus lead hand (see :meth:`hand`) for a trail hand ``spacing_m``
         away. ``inset_m`` shrinks the grip, not the lead hand, by a squeeze."""
-        grip = cylinder_distance(self.radius_at_m(spacing_m) - inset_m, self.taper)
-        lead = self.hand(spacing_m, palm=palm)
-        return lambda points: np.minimum(grip(points), lead(points))
+        if self.profile is None:
+            grip = cylinder_distance(self.radius_at_m(spacing_m) - inset_m, self.taper)
+        else:
+            grip = inset_distance(
+                tapered_grip_obstacle(
+                    self.profile,
+                    self.radius_at_m(spacing_m),
+                    self.below_butt_m + spacing_m,
+                ),
+                inset_m,
+            )
+        return JoinedObstacle(grip, self.hand(spacing_m, palm=palm))
 
     def radius_at_m(self, spacing_m: float) -> float:
         """The grip's radius where a hand ``spacing_m`` toward the head sits."""
@@ -390,7 +413,13 @@ def _solved_pair(
             scene.thumb_points(spacing_m),
         )
         return _solve_right_hand(
-            grip_spec, "trail", scene.radius_at_m(spacing_m), settings, None, around
+            grip_spec,
+            "trail",
+            scene.radius_at_m(spacing_m),
+            settings,
+            None,
+            around,
+            below_butt_m=scene.below_butt_m + spacing_m,
         )
 
     def closed_up(trail: _SolvedHand, spacing_m: float) -> HandVisualResult:
@@ -412,7 +441,15 @@ def _solved_pair(
 
     def shown(trail: _SolvedHand, spacing_m: float) -> HandVisualResult:
         radius_m = scene.radius_at_m(spacing_m)
-        return _result(trail, grip_spec, "trail", radius_m, settings, spacing_m)
+        return _result(
+            trail,
+            grip_spec,
+            "trail",
+            radius_m,
+            settings,
+            spacing_m,
+            below_butt_m=scene.below_butt_m + spacing_m,
+        )
 
     spacing = grip_spec.hand_spacing_m
     trail = posed(spacing)

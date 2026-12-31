@@ -1,0 +1,20 @@
+"""UD-D check: proposed fix for Drake drift = use CalcForceElementsContribution (gravity + springs + joint damping)."""
+import warnings, numpy as np
+warnings.simplefilter("ignore")
+from pathlib import Path
+from pydrake.multibody.tree import MultibodyForces
+from src.engines.physics_engines.drake.python.drake_physics_engine import DrakePhysicsEngine
+np.set_printoptions(precision=6, suppress=True)
+urdf = Path(__file__).with_name("dp_damped.urdf").read_text()
+q = np.array([0.7, -0.4]); v = np.array([2.0, -3.0])
+de = DrakePhysicsEngine(time_step=0.0); de.load_from_string(urdf, "urdf"); de.set_state(q, v)
+p, ctx = de.plant, de.plant_context
+forces = MultibodyForces(p); p.CalcForceElementsContribution(ctx, forces)
+M = p.CalcMassMatrixViaInverseDynamics(ctx)
+a_fix = -np.linalg.solve(M, p.CalcInverseDynamics(ctx, np.zeros(2), forces))
+p.get_actuation_input_port().FixValue(ctx, np.zeros(p.num_actuators()))
+a_plant = p.EvalTimeDerivatives(ctx).CopyToVector()[p.num_positions():]
+print("current adapter drift        ", de.compute_drift_acceleration())
+print("fix (all force elements)     ", a_fix)
+print("plant EvalTimeDerivatives u=0", a_plant)
+print("max |fix - plant|            ", np.abs(a_fix - a_plant).max())

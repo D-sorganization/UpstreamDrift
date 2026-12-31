@@ -3,35 +3,47 @@
 F2 compares the canonical Stiff chain against an explicit, logged
 ``ballpark_rigid`` fallback (signed SI deltas ``chain - rigid``, ``z_up_rh``).
 F5 passes an open-loop flex sweep only with exactly 0.0 m grip deviation,
-``default_not_measured`` EI and all three modeling-limit disclosures. Checks
+``default_not_measured`` EI and every required modeling-limit disclosure. Checks
 raise ``ValueError`` directly: ``contracts.require`` is off under ``python -O``.
+
+The club-fitting CLI runs F5 on every sweep before it writes a result
+(:func:`verify_flex_sweep`). F2 has no production caller yet: the closed-loop
+rigid and chain bundles it compares are private and local.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import logging
 import math
 
 import numpy as np
 
-from src.shared.python.club_fitting.flex_sweep import EI_PROVENANCE_DEFAULT
+from src.shared.python.club_fitting.flex_sweep import (
+    DISCLOSURES,
+    EI_PROVENANCE_DEFAULT,
+    FlexRow,
+    ei_disclosure,
+)
+from src.shared.python.motion_matching.club_shaft_chain import BALLPARK_RIGID
 
 LOGGER_NAME = "upstream_drift.same_input.shaft_comparison_gate"
 LOGGER = logging.getLogger(LOGGER_NAME)
 
 CANONICAL_FRAME = "z_up_rh"
 CHAIN_MODE = "chain"
-RIGID_MODE = "ballpark_rigid"
+RIGID_MODE = BALLPARK_RIGID
 CANONICAL_FLEX = "Stiff"
-REQUIRED_DISCLOSURE_FLAGS: frozenset[str] = frozenset(
-    {
-        "prescribed_hands_no_adaptation",
-        "rigid_fit_absorbed_bend",
-        "default_not_measured_ei",
-    }
-)
+EI_FLAG = "default_not_measured_ei"
+#: Gate flag -> the ``flex_sweep.DISCLOSURES`` key whose text states that limit.
+#: The EI limit depends on the row's provenance: ``flex_sweep.ei_disclosure``.
+FLAG_DISCLOSURE_KEYS: dict[str, str] = {
+    "prescribed_hands_no_adaptation": "open_loop_same_motion_assumption",
+    "rigid_fit_absorbed_bend": "capture_absorbed_bend_caveat",
+    "start_rate_from_static_bend": "start_state_lead_in_sensitivity",
+}
+REQUIRED_DISCLOSURE_FLAGS: frozenset[str] = frozenset({*FLAG_DISCLOSURE_KEYS, EI_FLAG})
 
 # (field, unit, bound) per delivery metric; bound is ">" or ">=" against 0.0,
 # or "" (finite only). Order fixes the order of the comparison deltas.
@@ -219,7 +231,7 @@ def _check_disclosures(flags: frozenset[str], texts: Mapping[str, str]) -> None:
 def verify_flex_sweep_disclosure_envelope(
     envelope: SweepDisclosureEnvelope,
 ) -> DisclosureGateVerdict:
-    """F5 gate: all three disclosures and exactly zero grip deviation.
+    """F5 gate: every required disclosure and exactly zero grip deviation.
 
     Preconditions: non-empty ``club_id``; ``z_up_rh``; integer
     ``point_count >= 1``; ``default_not_measured`` EI; finite
@@ -256,3 +268,41 @@ def verify_flex_sweep_disclosure_envelope(
         point_count=count,
         coordinate_frame=CANONICAL_FRAME,
     )
+
+
+def verify_flex_sweep(
+    rows: Sequence[FlexRow],
+    club_id: str,
+    disclosures: Mapping[str, str] = DISCLOSURES,
+) -> DisclosureGateVerdict:
+    """F5 gate on the rows of :func:`flex_sweep.run_flex_sweep`.
+
+    ``disclosures`` are the texts published beside the rows. Every row is
+    checked, so one bad row refuses the sweep. Raises ``ValueError`` for no
+    rows, a row whose grip deviation is unrecorded or not exactly 0.0 m, a row
+    whose EI is not ``default_not_measured``, or a missing disclosure.
+    """
+    _check(len(rows) >= 1, "point_count must be an integer >= 1, got 0")
+    texts = {
+        flag: disclosures[key]
+        for flag, key in FLAG_DISCLOSURE_KEYS.items()
+        if key in disclosures
+    }
+    verdicts = [
+        verify_flex_sweep_disclosure_envelope(
+            SweepDisclosureEnvelope(
+                club_id=club_id,
+                ei_profile_provenance=row.ei_profile_provenance,
+                # None (not recorded) is refused by the envelope check
+                max_grip_deviation_m=row.max_grip_deviation_m,  # type: ignore[arg-type]
+                disclosure_flags=frozenset({*texts, EI_FLAG}),
+                disclosure_texts={
+                    **texts,
+                    EI_FLAG: ei_disclosure(row.ei_profile_provenance),
+                },
+                point_count=len(rows),
+            )
+        )
+        for row in rows
+    ]
+    return verdicts[0]

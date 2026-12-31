@@ -1,0 +1,14 @@
+"""UD-N: what the 'PGA Tour Average' sg_optimizer baseline implies (mean radial miss), per club."""
+import yaml, numpy as np
+bag = yaml.safe_load(open("data/sg_optimizer/baselines/pga_tour.yaml"))
+rng = np.random.default_rng(1)
+print("club      carry_yd  sigma_long  sigma_lat  rho   mean radial miss [ft]  % of carry   tagged?")
+raw = open("data/sg_optimizer/baselines/pga_tour.yaml").read().splitlines()
+for club, c in bag["clubs"].items():
+    cov = np.array([[c["sigma_long"]**2, c["rho"]*c["sigma_long"]*c["sigma_lat"]], [c["rho"]*c["sigma_long"]*c["sigma_lat"], c["sigma_lat"]**2]])
+    pts = rng.multivariate_normal([0, 0], cov, 200000)
+    r = np.hypot(pts[:, 0], pts[:, 1]).mean()
+    print(f"{club:8s}  {c['carry_mean']:6.0f}    {c['sigma_long']:5.1f}       {c['sigma_lat']:5.1f}     {c['rho']:.2f}   {3*r:6.1f}                 {100*r/c['carry_mean']:.1f}%")
+n_tag = sum(("ESTIMATE" in l or "INTERPOLATED" in l) for l in raw)
+print("lines tagged ESTIMATE/INTERPOLATED:", n_tag, "of", len(raw))
+print("sigma lines tagged:", sum(("sigma" in l and ("ESTIMATE" in l or "INTERPOLATED" in l)) for l in raw), "of", sum("sigma" in l for l in raw))

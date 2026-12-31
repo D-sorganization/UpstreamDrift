@@ -86,7 +86,7 @@ def connection_status(
             f"Connections need attention: {exc}. Rescan or edit the selected devices.",
         )
     return True, (
-        "All views match detected cameras. Preview and Plan Check must still verify "
+        "All views match detected cameras. Preview and Check Camera Assignments must still verify "
         "the recording setup; stream modes and lens calibration are not verified by this scan."
     )
 

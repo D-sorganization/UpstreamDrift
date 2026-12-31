@@ -66,6 +66,9 @@ MAGIC_NUMBERS = [
     (re.compile(r"(?<![0-9])6\.67[0-9]?(?![0-9])"), "Define gravitational constant"),
 ]
 
+# A model-XML body mass (kg) such as mass="9.800" is data, not gravity.
+_XML_MASS_ATTRIBUTE = re.compile(r'\bmass="[0-9]+(?:\.[0-9]+)?"')
+
 
 def is_legitimate_pass_context(lines: list[str], line_num: int) -> bool:  # noqa: C901
     """Check if a pass statement is in a legitimate context."""
@@ -195,6 +198,7 @@ def check_magic_numbers(lines: list[str], filepath: Path) -> list[tuple[int, str
         return issues
     for line_num, line in enumerate(lines, 1):
         line_content = line[: line.index("#")] if "#" in line else line
+        line_content = _XML_MASS_ATTRIBUTE.sub("", line_content)
         for pattern, message in MAGIC_NUMBERS:
             if pattern.search(line_content):
                 issues.append((line_num, message, line.strip()))

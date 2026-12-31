@@ -1,0 +1,30 @@
+"""The repository's own three GCI studies: what summary() prints, and what the Oberkampf-Roy safeguard would give."""
+import ud_boot  # noqa: F401
+import time
+from bunkershot3d.sand import playing_condition
+from bunkershot3d.sand.presets import PlayingCondition
+from bunkershot3d.solvers.mpm.constitutive import SandContinuum
+from bunkershot3d.solvers.mpm.order_of_accuracy import column_temporal_convergence
+from bunkershot3d.solvers.mpm.verification import column_grid_convergence
+
+material = SandContinuum.from_sand_state(playing_condition(PlayingCondition.FIRM))
+
+def safeguarded(g, pf):
+    if abs(g.apparent_order - pf) / pf <= 0.1:
+        p, fs = pf, 1.25
+    else:
+        p, fs = min(max(0.5, g.apparent_order), pf), 3.0
+    return p, fs, fs * g.approximate_relative_error / (g.refinement_ratio**p - 1.0)
+
+for transits in (1.0, 4.0):
+    t = time.time()
+    s = column_temporal_convergence(material, transits=transits)
+    g = s.gci
+    print(f"temporal, {transits:g} transit(s) [{time.time()-t:.0f}s]:", g.summary())
+    print("   e_a21=%.4e  u_h=%.4g  safeguard(p_f=1) -> p=%.3g Fs=%.3g GCI=%.3f%%" % (
+        g.approximate_relative_error, g.standard_numerical_uncertainty, *safeguarded(g, 1.0)[:2], 100 * safeguarded(g, 1.0)[2]))
+t = time.time()
+_, order, g = column_grid_convergence(material)
+print(f"column grid [{time.time()-t:.0f}s]:", g.summary(), "| fitted order", round(order.order, 3))
+for pf in (1.0, 2.0):
+    print("   safeguard(p_f=%g) -> p=%.3g Fs=%.3g GCI=%.3f%%" % (pf, *safeguarded(g, pf)[:2], 100 * safeguarded(g, pf)[2]))

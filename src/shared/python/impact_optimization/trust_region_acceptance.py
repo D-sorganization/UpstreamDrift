@@ -22,6 +22,12 @@ from scipy.optimize import least_squares
 
 from src.shared.python.contracts import ensure, require
 from src.shared.python.impact_optimization.impact_target import ImpactTarget
+from src.shared.python.impact_optimization.kinematic_binding import (
+    KinematicBinding,
+    binding_label,
+    kinematic_binding,
+    over_limit,
+)
 from src.shared.python.impact_optimization.physiological_envelope import (
     BINDING_UTILISATION_THRESHOLD,
     PhysiologicalEnvelope,
@@ -216,6 +222,29 @@ class TrustRegionTargetReport:
         object.__setattr__(self, "seed_controls", _freeze(self.seed_controls))
 
 
+def box_bound_bindings(
+    values: np.ndarray, lower: np.ndarray, upper: np.ndarray, tol: float
+) -> tuple[tuple[str, int], ...]:
+    """SHOW-C3 box-binding definition: ``(side, i)`` within ``tol`` of a finite bound.
+
+    The single classifier shared by :func:`_collect_bindings` and the
+    target-deviation ledger (#14559 DRY).  Lower is reported before upper for each
+    coordinate, in index order; infinite bounds never bind.
+    """
+    hits: list[tuple[str, int]] = []
+    for i, v in enumerate(values):
+        if np.isfinite(lower[i]) and v <= lower[i] + tol:
+            hits.append(("lower", i))
+        if np.isfinite(upper[i]) and v >= upper[i] - tol:
+            hits.append(("upper", i))
+    return tuple(hits)
+
+
+def trust_region_binding(l2_dev: float, radius: float, tol: float) -> bool:
+    """SHOW-C3 trust-region binding definition: ``l2_dev >= radius - tol``."""
+    return bool(l2_dev >= radius - tol)
+
+
 def _collect_bindings(
     x_fin: np.ndarray,
     out: RolloutOutcome,
@@ -226,12 +255,9 @@ def _collect_bindings(
     """Identify active trust-region, control, and envelope constraints."""
     c_lb, c_ub, e_lb, e_ub = bnds
     tol = cfg.bound_tol
-    hits = ["trust_region_radius"] if l2_dev >= cfg.trust_radius - tol else []
-    for i, v in enumerate(x_fin):
-        if np.isfinite(c_lb[i]) and v <= c_lb[i] + tol:
-            hits.append(f"control[{i}]:lower")
-        if np.isfinite(c_ub[i]) and v >= c_ub[i] - tol:
-            hits.append(f"control[{i}]:upper")
+    tr_hit = trust_region_binding(l2_dev, cfg.trust_radius, tol)
+    hits = ["trust_region_radius"] if tr_hit else []
+    hits += [f"control[{i}]:{s}" for s, i in box_bound_bindings(x_fin, c_lb, c_ub, tol)]
     max_util = 0.0
     if cfg.envelope is not None:
         env = cfg.envelope
@@ -413,8 +439,13 @@ class MatchedSwingAcceptanceReport:
 
     ``deviation_from_fit`` is the trust-region deviation of the solved trajectory
     from the matched swing's own trajectory (not a control-vector norm), and
-    ``binding_constraints`` names ``trust_region_radius`` plus every
-    ``envelope:<joint>`` at its torque capacity.
+    ``binding_constraints`` names ``trust_region_radius``, every
+    ``envelope:<joint>`` at its torque capacity, and every ``ROM:<joint>:<side>``
+    or ``velocity:<joint>`` the solved swing reaches (acceptance line 2, #14559).
+    A ROM or velocity breach is reported, never gated: ``tolerances_met`` scores
+    acceptance line 1 only, because voiding a verdict on a kinematic breach is a
+    tolerance ruling the owner has not made for this gate (D29 covers ladder
+    rungs, not this verdict).  ``over_kinematic_limit`` states it in the receipt.
     """
 
     #: Every rung/verdict wording is limited to the joints the search controlled.
@@ -437,11 +468,33 @@ class MatchedSwingAcceptanceReport:
     #: L-BFGS-B flag), not the verdict: ``tolerances_met`` is what the acceptance
     #: line scores (#14559).
     solver_success: bool
+    #: ROM/rate limits the solved swing reaches, each with its peak and limit
+    #: behind it (#14559 acceptance line 2).
+    kinematic_bindings: tuple[KinematicBinding, ...] = ()
+    #: Labels among ``kinematic_bindings`` whose limit is an assumed population
+    #: prior rather than a cited value, so it never reads as miscalibration (D32).
+    assumed_kinematic_bindings: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Freeze the control arrays so an audited verdict cannot be rewritten."""
         object.__setattr__(self, "optimized_controls", _freeze(self.optimized_controls))
         object.__setattr__(self, "seed_controls", _freeze(self.seed_controls))
+        labels = {binding_label(h) for h in self.kinematic_bindings}
+        require(
+            labels <= set(self.binding_constraints),
+            "a kinematic binding is missing from binding_constraints",
+            sorted(labels - set(self.binding_constraints)),
+        )
+        require(
+            set(self.assumed_kinematic_bindings) <= labels,
+            "assumed_kinematic_bindings must label a collected binding",
+            sorted(set(self.assumed_kinematic_bindings) - labels),
+        )
+
+    @property
+    def over_kinematic_limit(self) -> bool:
+        """True when the accepted swing exceeds a ROM or velocity limit (D29)."""
+        return over_limit(self.kinematic_bindings)
 
     def to_summary(self) -> dict[str, Any]:
         """JSON verdict for the real-run report (arrays stay out of it)."""
@@ -459,16 +512,47 @@ class MatchedSwingAcceptanceReport:
             "trust_radius": float(self.trust_radius),
             "max_envelope_utilisation": float(self.max_envelope_utilisation),
             "binding_constraints": list(self.binding_constraints),
+            "over_kinematic_limit": bool(self.over_kinematic_limit),
+            "assumed_kinematic_bindings": list(self.assumed_kinematic_bindings),
+            "kinematic_bindings": [
+                {
+                    "joint": h.joint,
+                    "kind": h.kind,
+                    "side": h.side,
+                    "peak": float(h.peak),
+                    "limit": float(h.limit),
+                    "utilisation": float(h.utilisation),
+                }
+                for h in self.kinematic_bindings
+            ],
         }
 
 
-def _matched_bindings(sol: Any, spec: MatchedSwingAcceptanceSpec) -> tuple[str, ...]:
-    """Trust-region and torque-envelope constraints the solution sits on."""
+def _matched_bindings(
+    sol: Any,
+    spec: MatchedSwingAcceptanceSpec,
+    kin: tuple[KinematicBinding, ...],
+) -> tuple[str, ...]:
+    """Trust-region, torque-envelope and kinematic limits the solution sits on."""
     hits = []
     if sol.deviation_from_fit >= spec.trust_radius - spec.binding_tol:
         hits.append("trust_region_radius")
     hits.extend(f"envelope:{name}" for name in sol.binding_joints)
+    hits.extend(binding_label(h) for h in kin)
     return tuple(dict.fromkeys(hits))
+
+
+def _kinematic_evidence(
+    envelope: PhysiologicalEnvelope, times: np.ndarray, trajectory: np.ndarray
+) -> tuple[tuple[KinematicBinding, ...], tuple[str, ...]]:
+    """ROM/rate bindings of the solved swing and which rest on an assumed prior."""
+    hits = kinematic_binding(trajectory, times, envelope, degrees=False)
+    assumed = tuple(
+        binding_label(h)
+        for h in hits
+        if envelope.limit_is_assumed(h.joint, h.kind, h.side)
+    )  # fmt: skip
+    return hits, assumed
 
 
 def optimize_impact_targets_on_matched_swing(
@@ -480,7 +564,12 @@ def optimize_impact_targets_on_matched_swing(
     """Score SHOW-C3 acceptance (#14559) on the matched model itself.
 
     The search is the production one (:func:`solve_impact_trajectory`), so a
-    reduced-plant regression and a matched-model run cannot drift apart.
+    reduced-plant regression and a matched-model run cannot drift apart.  The
+    verdict reports its deviation from the fit and every limit the solved swing
+    reaches -- torque capacity, trust radius, range of motion and joint rate --
+    because acceptance line 2 is about what bound the answer, not only about the
+    answer.  A kinematic breach is named in the receipt and does not by itself
+    flip ``tolerances_met``, which scores acceptance line 1 (see the report).
     """
     require(callable(rollout), "rollout must be callable")
     envelope = spec.envelope
@@ -496,6 +585,15 @@ def optimize_impact_targets_on_matched_swing(
         "envelope must cover exactly the controlled joints",
         (len(envelope.names), base.shape[1]),
     )
+    times = np.asarray(times_s, dtype=float)
+    require(
+        times.ndim == 1 and times.size >= 2,
+        "the ROM/velocity binding check needs at least two samples",
+        times.shape,
+    )
+    # The search clips to the envelope; a fit outside it would be scored from a
+    # different swing than the one the trust region is centred on.
+    envelope.require_inside(base)
     seed = rollout(base)
     require(
         seed.impact.face_deg is not None and seed.impact.path_deg is not None,
@@ -506,11 +604,12 @@ def optimize_impact_targets_on_matched_swing(
     target = replace(spec.target, speed_mph=tgt_speed)
     trust = TrustRegion(seed.trajectory, np.ones(base.shape[1]), spec.trust_radius)
     sol = solve_impact_trajectory(
-        rollout, base, times_s, target, envelope, trust, spec.optimiser_config()
+        rollout, base, times, target, envelope, trust, spec.optimiser_config()
     )
     fe, pe, ae = impact_errors_deg(sol.outcome.impact, spec.target)
     se = sol.achieved_speed_mph - tgt_speed
     ensure(math.isfinite(se), "achieved speed must be finite", se)
+    kin, assumed = _kinematic_evidence(envelope, times, sol.outcome.trajectory)
     return MatchedSwingAcceptanceReport(
         optimized_controls=sol.knots,
         seed_controls=np.zeros_like(sol.knots),
@@ -526,7 +625,9 @@ def optimize_impact_targets_on_matched_swing(
             within_tolerance(sol.outcome.impact, spec.target, spec.tolerance)
             and abs(se) <= spec.speed_tol_mph
         ),
-        binding_constraints=_matched_bindings(sol, spec),
+        binding_constraints=_matched_bindings(sol, spec, kin),
         max_envelope_utilisation=float(sol.max_utilisation),
         solver_success=bool(sol.solver_success),
+        kinematic_bindings=kin,
+        assumed_kinematic_bindings=assumed,
     )

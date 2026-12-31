@@ -116,10 +116,15 @@ jobs:
           workspaces: |
             .
 
+      # build_hooks.py refuses `pip install -e .` in CI unless the pinned Tools
+      # package roots exist, and the checkout above skips submodules (#16701).
+      - name: Fetch pinned Tools packages
+        uses: ./.github/actions/fetch-pinned-tools
+
       - name: Install Python deps
         run: |
           python -m venv .venv
-          echo "$PWD/.venv/bin" >> $GITHUB_PATH
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           export PATH="$PWD/.venv/bin:$PATH"
           python -m ensurepip --upgrade || true
           python -m pip install --upgrade pip
@@ -155,23 +160,29 @@ jobs:
       - name: Summarize soak result
         if: always()
         run: |
-          echo "## Realtime WS 24h Soak Report" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "* Duration: \`$SOAK_DURATION_SEC\` sec" >> "$GITHUB_STEP_SUMMARY"
-          echo "* Publish rate: \`$SOAK_PUBLISH_HZ\` Hz" >> "$GITHUB_STEP_SUMMARY"
-          echo "* Subscribers: \`$SOAK_SUBSCRIBERS\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "## Realtime WS 24h Soak Report"
+            echo ""
+            echo "* Duration: \`$SOAK_DURATION_SEC\` sec"
+            echo "* Publish rate: \`$SOAK_PUBLISH_HZ\` Hz"
+            echo "* Subscribers: \`$SOAK_SUBSCRIBERS\`"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
           if [ -f "$SOAK_ARTIFACT_DIR/realtime_soak_summary.json" ]; then
-            echo "### Summary" >> "$GITHUB_STEP_SUMMARY"
-            echo '```json' >> "$GITHUB_STEP_SUMMARY"
-            cat "$SOAK_ARTIFACT_DIR/realtime_soak_summary.json" >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "### Summary"
+              echo '```json'
+              cat "$SOAK_ARTIFACT_DIR/realtime_soak_summary.json"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ -f "$SOAK_ARTIFACT_DIR/soak_output.log" ]; then
-            echo "### Tail of test output" >> "$GITHUB_STEP_SUMMARY"
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
-            tail -60 "$SOAK_ARTIFACT_DIR/soak_output.log" >> "$GITHUB_STEP_SUMMARY" || true
-            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            {
+              echo "### Tail of test output"
+              echo '```'
+              tail -60 "$SOAK_ARTIFACT_DIR/soak_output.log" || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload soak artifacts

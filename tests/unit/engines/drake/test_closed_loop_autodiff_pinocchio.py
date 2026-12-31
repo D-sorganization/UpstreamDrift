@@ -32,6 +32,7 @@ from src.shared.python.loop_nullspace.derivative_capability import DerivativeMet
 from src.shared.python.loop_nullspace.constrained_dynamics import (
     constrained_acceleration,
 )
+from tests.unit.engines.real_engine import import_real_engine
 from tests.integration.cross_engine.loop_nullspace_conformance_support import (
     CHECK_NAME,
     TRACK_N_METRICS,
@@ -59,8 +60,8 @@ FLOOR = 1e-9
 
 @pytest.fixture(scope="module")
 def adapters():
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("pydrake")
+    import_real_engine("pinocchio")
+    import_real_engine("pydrake")
     from src.engines.physics_engines.drake.python.force_adapter import (
         DrakeForceAdapter,
     )

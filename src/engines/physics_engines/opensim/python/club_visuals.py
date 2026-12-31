@@ -29,6 +29,7 @@ from src.shared.python.model_appearance.club_assembly import (
     assembly_meshes,
     club_part_material,
 )
+from src.shared.python.model_appearance.club_chain_meshes import chain_layout
 from src.shared.python.model_appearance.grip_hands import grip_hand_meshes
 from src.shared.python.model_appearance.hand_spec import ResolvedHandSpec
 from src.shared.python.model_appearance.club_head_mesh import load_club_head
@@ -42,6 +43,17 @@ PARTS = ("shaft", "grip", "head")
 HAND_PARTS = ("lead_hand", "trail_hand")
 DEFAULT_FINISH = "satin_steel"
 SCHEMA = "opensim-club-visuals-v1"
+
+
+def exported_parts(spec: Mapping[str, Any]) -> tuple[str, ...]:
+    """Club parts the exported model carries on its club body.
+
+    A rigid club has all of :data:`PARTS`. With a chain shaft only the grip is
+    rigid with the club body: the shaft pieces and the head ride the link
+    bodies (``club_chain_meshes``) and are added by the render worker, so a
+    chain ``.osim`` opened on its own shows no shaft or head mesh (#12691).
+    """
+    return PARTS if chain_layout(spec) is None else ("grip",)
 
 
 def asset_filename(alias: str, part: str) -> str:
@@ -202,6 +214,7 @@ def attach_club_meshes(
     alias: str,
     mesh_dir_ref: str,
     finish: str = DEFAULT_FINISH,
+    parts: tuple[str, ...] = PARTS,
 ) -> int:
     """Replace ``body``'s ``attached_geometry`` club meshes; returns the count."""
     geom = body.find("attached_geometry")
@@ -209,7 +222,7 @@ def attach_club_meshes(
         geom = ET.SubElement(body, "attached_geometry")
     for old in [m for m in geom if str(m.get("name", "")).startswith("club_")]:
         geom.remove(old)
-    new = club_mesh_elements(alias, mesh_dir_ref, finish)
+    new = club_mesh_elements(alias, mesh_dir_ref, finish, parts=parts)
     geom.extend(new)
     return len(new)
 

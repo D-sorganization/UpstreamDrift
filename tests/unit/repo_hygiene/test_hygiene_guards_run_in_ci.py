@@ -64,13 +64,7 @@ _PROJECT_ROOT_TOKEN = re.compile(r"^\./?(\[[^\]]*\])?$")
 # reason. This is a debt ledger, not a waiver: the guard below also fails when
 # an entry stops describing a real offender, so an exemption cannot outlive its
 # excuse.
-_PROJECT_INSTALL_EXEMPTIONS: dict[tuple[str, str], str] = {
-    # The soak lane only runs when vars.SOAK_RUNNER_AVAILABLE is 'true', and no
-    # org runner carries the d-sorg-fleet-soak label yet (#12286), so its
-    # install gap is latent rather than live. Drop this entry the moment that
-    # runner is provisioned — then the same build_hooks.py refusal bites it.
-    ("realtime-soak.yml", "soak"): "lane cannot be scheduled yet (#12286)",
-}
+_PROJECT_INSTALL_EXEMPTIONS: dict[tuple[str, str], str] = {}
 
 # Commands that wrap another command; the real command name follows them.
 _COMMAND_WRAPPERS = frozenset(

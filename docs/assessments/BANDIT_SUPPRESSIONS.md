@@ -52,17 +52,20 @@ This document tracks all Bandit security findings that have been reviewed and su
 
 ### B104: Binding to All Interfaces
 
-**Location:** `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/meshcat_adapter.py:48`
+**Location:** removed in #16991 (`meshcat_adapter.py`; formerly line 69)
 
 **Code:**
 
 ```python
-if os.environ.get("MESHCAT_HOST") == "0.0.0.0":
+if os.environ.get("MESHCAT_HOST") == "0.0.0.0":  # nosec B104
 ```
 
 **Justification:** This is checking an environment variable value, not binding a socket. False positive.
 
-**Action:** No change needed - false positive.
+**Action:** Resolved - the branch only built an unused `http://127.0.0.1:<port>/static/`
+string and logged it; `open_browser()` always used the visualizer's own URL. The
+fabricated URL and its suppression are gone, so the adapter now owns exactly one
+URL (`self.url` from `self.vis.url()`).
 
 ---
 

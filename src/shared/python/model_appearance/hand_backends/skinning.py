@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from numpy.typing import NDArray
 
+from src.shared.python.contracts import ensure, require
 from src.shared.python.model_appearance.hand_backends.joint_angles import FINGERS
 from src.shared.python.rendering.geometry import area_weighted_vertex_normals
 
@@ -235,3 +236,38 @@ def asset_hand_breadth_m(asset: SkinnedHandAsset, band_m: float) -> float:
     if len(band) == 0:
         raise ValueError("no skin found across the knuckles")
     return float(np.ptp(verts[band, 0]))
+
+
+def blend_wrist(asset: SkinnedHandAsset, half_width: float) -> SkinnedHandAsset:
+    """Redistribute only the forearm and carpal share along distal rest Y.
+
+    Precondition: ``half_width`` positive and finite. Postcondition: every
+    vertex keeps its weight total and only the forearm and wrist move.
+    """
+    require(
+        bool(np.isfinite(half_width)) and half_width > 0,
+        "wrist blend half width must be positive and finite",
+        half_width,
+    )
+    arm, wrist = (asset.bone_index(name) for name in ("forearm", "wrist"))
+    y = asset.rest_vertices[:, 1] - asset.bone_heads[wrist, 1]
+    t = np.clip((half_width - y) / (2 * half_width), 0, 1)
+    share = t * t * (3 - 2 * t)
+    indices = asset.joint_indices
+    mask = (indices == arm) | (indices == wrist)
+    weights = asset.joint_weights
+    total = np.where(mask, weights, 0).sum(axis=1)
+    # The original influence slots need not contain both bones.
+    pairs = np.broadcast_to([arm, wrist], (len(y), 2))
+    blended = replace(
+        asset,
+        joint_indices=np.column_stack((indices, pairs)),
+        joint_weights=np.column_stack(
+            (np.where(mask, 0, weights), total * share, total * (1 - share))
+        ),
+    )
+    ensure(
+        bool(np.allclose(blended.joint_weights.sum(axis=1), weights.sum(axis=1))),
+        "wrist blend must conserve each vertex's weight total",
+    )
+    return blended

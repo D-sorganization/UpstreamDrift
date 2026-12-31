@@ -23,10 +23,11 @@ Reference:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import numpy as np
-from scipy.optimize import newton
+from scipy.optimize import brentq, newton
 
 from src.shared.python.core.contracts import ensure, require
 from src.shared.python.logging_pkg.logging_config import get_logger
@@ -47,6 +48,7 @@ logger = get_logger(__name__)
 MAX_ITERATIONS = 100  # Maximum Newton-Raphson iterations
 TOLERANCE = 1e-9  # Convergence tolerance [m]
 INITIAL_GUESS_RATIO = 0.9  # l_CE / l_opt initial guess
+BRACKET_FLOOR_RATIO = 1e-6  # shortest bracketed l_CE / l_opt
 
 
 class EquilibriumSolver:
@@ -118,6 +120,39 @@ class EquilibriumSolver:
 
         return float(residual)
 
+    def _newton_or_bracketed_root(
+        self, residual_func: Callable[[float], float], l_MT: float, guess: float
+    ) -> float:
+        """Return the Newton root, or the bracketed root when Newton misses it.
+
+        With a slack tendon the residual is nearly flat, so Newton can overshoot
+        or stall.  The root is still bracketed: at the tendon-slack fiber length
+        the residual is the non-negative fiber force, and a sufficiently short
+        fiber stretches the tendon until the residual is negative.
+
+        Raises:
+            RuntimeError: If Newton fails and no bracket exists.
+        """
+        params = self.muscle.params
+        newton_error: RuntimeError | None = None
+        root = float("nan")
+        try:
+            root = float(
+                newton(residual_func, x0=guess, maxiter=MAX_ITERATIONS, tol=TOLERANCE)
+            )
+        except RuntimeError as exc:
+            newton_error = exc
+        if root > 0 and abs(residual_func(root)) <= TOLERANCE * params.F_max:
+            return root
+
+        shortest = BRACKET_FLOOR_RATIO * params.l_opt
+        slack = (l_MT - params.l_slack) / float(np.cos(params.pennation_angle))
+        if slack > shortest and residual_func(shortest) < 0.0 <= residual_func(slack):
+            return float(brentq(residual_func, shortest, slack, xtol=1e-15))
+        if newton_error is not None:
+            raise newton_error
+        return root
+
     def solve_fiber_length(
         self,
         l_MT: float,
@@ -127,7 +162,8 @@ class EquilibriumSolver:
     ) -> float:
         """Solve for fiber length at equilibrium.
 
-        Uses Newton-Raphson to find l_CE such that F_fiber = F_tendon.
+        Uses Newton-Raphson to find l_CE such that F_fiber = F_tendon, falling
+        back to a bracketed solve when Newton does not reach the root (#13888).
 
         Design by Contract:
             Preconditions:
@@ -170,12 +206,8 @@ class EquilibriumSolver:
             return self._equilibrium_residual(l_CE, l_MT, activation, v_CE)
 
         try:
-            # Newton-Raphson solver from scipy
-            l_CE_solution = newton(
-                residual_func,
-                x0=initial_guess,
-                maxiter=MAX_ITERATIONS,
-                tol=TOLERANCE,
+            l_CE_solution = self._newton_or_bracketed_root(
+                residual_func, l_MT, initial_guess
             )
 
             # Validate solution

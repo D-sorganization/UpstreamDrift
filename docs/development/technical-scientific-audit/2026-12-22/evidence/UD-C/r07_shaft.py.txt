@@ -1,0 +1,13 @@
+import warnings, logging; warnings.simplefilter("ignore"); logging.disable(logging.CRITICAL)
+import numpy as np
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.physics_engine import MuJoCoPhysicsEngine
+XML = """<mujoco><option gravity="0 0 -9.81"/><worldbody><body name="upper" pos="0 0 2"><joint type="hinge" axis="0 1 0"/>
+<geom type="capsule" fromto="0 0 0 0 0 -1" size="0.02" mass="1"/></body></worldbody>
+<actuator><motor joint="upper_j" gear="1"/></actuator></mujoco>""".replace('<joint type', '<joint name="upper_j" type')
+e = MuJoCoPhysicsEngine(); e.load_from_string(XML, "xml")
+n = 11
+ok = e.set_shaft_properties(1.1, np.full(n, 60.0), np.full(n, 0.06))
+e.set_state(np.array([1.2]), np.array([8.0])); e.set_control(np.array([40.0]))
+for _ in range(200): e.step()
+s = e.get_shaft_state()
+print("set_shaft_properties ->", ok, "| after 200 driven steps: max|deflection| =", float(np.abs(s["deflection"]).max()), " modal_amplitudes =", s["modal_amplitudes"])

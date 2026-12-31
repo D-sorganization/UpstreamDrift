@@ -1,0 +1,40 @@
+"""UD-I: peak hand speed from analytics.swing_series under realistic joint noise."""
+import numpy as np
+from src.motion_capture.reconstruct import analytics as A
+from src.motion_capture.reconstruct.skeleton import JOINT_NAMES
+
+def swing(fps, T=2.0):
+    t = np.arange(int(T * fps)) / fps
+    # hand path on an arc radius 0.8 m; angular speed is a smooth bump peaking at 15 rad/s (12 m/s)
+    w = 15.0 * np.exp(-0.5 * ((t - 1.3) / 0.10) ** 2)
+    th = np.cumsum(w) / fps
+    hand = np.stack([0.8 * np.cos(th), 1.0 + 0.8 * np.sin(th), 0 * t], axis=1)
+    true_speed = 0.8 * w
+    return t, hand, true_speed
+
+def joints_from_hand(hand, rng, sigma):
+    T = hand.shape[0]
+    j = np.zeros((T, len(JOINT_NAMES), 3))
+    base = np.linspace(0.1, 1.5, len(JOINT_NAMES))[:, None] * np.array([0.1, 1.0, 0.2])
+    j[:] = base
+    for name in ("left_wrist", "right_wrist"):
+        j[:, JOINT_NAMES.index(name)] = hand
+    j[:, JOINT_NAMES.index("left_hip")] = [0, 1, -0.15]
+    j[:, JOINT_NAMES.index("right_hip")] = [0, 1, 0.15]
+    j[:, JOINT_NAMES.index("left_shoulder")] = [0, 1.4, -0.2]
+    j[:, JOINT_NAMES.index("right_shoulder")] = [0, 1.4, 0.2]
+    return j + rng.normal(0, sigma, j.shape)
+
+for fps in (120.0, 240.0):
+    t, hand, true_speed = swing(fps)
+    print(f"fps={fps:.0f}: true peak hand speed = {true_speed.max():.2f} m/s")
+    for sigma in (0.0, 0.002, 0.005, 0.010, 0.020):
+        peaks, uncs = [], []
+        for seed in range(20):
+            rng = np.random.default_rng(seed)
+            s = A.swing_series(joints_from_hand(hand, rng, sigma), fps)
+            k = int(np.argmax(s.hand_speed_mps))
+            peaks.append(s.hand_speed_mps[k]); uncs.append(s.hand_speed_uncertainty_mps[k])
+        peaks = np.array(peaks)
+        print(f"  joint noise sigma={sigma*1e3:4.0f} mm -> reported peak mean={peaks.mean():6.2f} "
+              f"(bias {peaks.mean()-true_speed.max():+5.2f}, sd {peaks.std():.2f}) m/s; reported uncertainty={np.mean(uncs):.2f} m/s")

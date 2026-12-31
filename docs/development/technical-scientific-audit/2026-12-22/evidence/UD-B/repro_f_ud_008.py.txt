@@ -1,0 +1,11 @@
+import _golfer_env  # noqa
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.simulation_backends import ztcf_zvcf as z
+for last in (0.3, 0.0):
+    q = np.array([0, 0, 1, 1, 0, 0, 0, last], float)       # canonical-v2: [xyz, qw qx qy qz, joint]
+    try:
+        z._require_compatible_configuration_shape(q=q, tangent=np.zeros(7), tangent_name="v")
+        print(f"last joint = {last}: accepted")
+    except Exception as e:
+        print(f"last joint = {last}: {type(e).__name__}: {str(e)[:110]}")

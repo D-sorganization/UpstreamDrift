@@ -1,0 +1,20 @@
+"""Run the clean-host journey with a capture file that is not a capture, then reopen its output."""
+import dataclasses, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from src.shared.python.motion_matching.native_release_gate import CleanHostJourneyOptions, run_clean_host_journey, _generate_synthetic_baseline
+from src.shared.python.tour_baselines import import_baseline_package
+import numpy as np
+d = Path(tempfile.mkdtemp())
+bad = d / "not_a_capture.c3d"
+bad.write_text("this is a shopping list, not a capture\n" * 3)
+for model in ("driven_double_pendulum", "full_body_simscape", "full_body_myosuite"):
+    r = run_clean_host_journey(CleanHostJourneyOptions(model_id=model, capture="driver", storage_dir=d / "s", export_path=d / f"{model}.npz", custom_capture_path=bad, compute_budget_max_s=1e-9))
+    p = import_baseline_package(d / f"{model}.npz")
+    print(model, "success:", r["success"], "agreed:", r["metrics_agreement"]["agreed"], "| backend", p.identity.backend.value, "| promotion", p.statuses.product_promotion.value,
+          "| qualification", p.statuses.scientific_qualification.value, "| is_synthetic", p.is_synthetic, "| rmse", p.metrics.whole_marker_rmse_m, "| max|q|,|tau|", np.abs(p.trajectories["q"]).max(), np.abs(p.trajectories["tau"]).max())
+print("files written to storage_dir:", list((d / "s").iterdir()))
+try:
+    dataclasses.replace(_generate_synthetic_baseline("driven_double_pendulum", "driver"), is_synthetic=True)
+except ValueError as e:
+    print("with is_synthetic=True:", e)

@@ -1,0 +1,55 @@
+import math
+import numpy as np
+from src.shared.python.putting_dynamics import (SurfaceSpec, measure_stimp_ft, stimpmeter_rollout_ft, stimp_to_rolling_mu, simulate_ball, BallState)
+from src.shared.python.putting_dynamics.surfaces import HeightField, FrictionField
+from src.shared.python.putting_dynamics.friction import FrictionParams, STIMP_RELEASE_SPEED_MPS
+from src.shared.python.core.physics_constants import GRAVITY_M_S2, GOLF_BALL_RADIUS_M
+
+def planar(grade, stimp):
+    return SurfaceSpec(height=HeightField.planar(grade, 0.0), friction_field=FrictionField.uniform(), friction=FrictionParams(mu_roll0=stimp_to_rolling_mu(stimp)))
+
+print("== Virtual stimpmeter on a sloped green (true stimp 10.0)")
+for grade in (0.0, 1.0, 2.0, 3.0):
+    s = planar(grade, 10.0)
+    down = stimpmeter_rollout_ft(s, heading_rad=0.0)
+    up = stimpmeter_rollout_ft(s, heading_rad=math.pi)
+    arith = measure_stimp_ft(s)
+    brede = 2*up*down/(up+down)
+    mu = stimp_to_rolling_mu(10.0); k = 5/7*grade/100
+    analytic = 10.0/(1-(k/mu)**2)
+    print(f"grade {grade:.0f}%: down {down:.3f} up {up:.3f} measure_stimp_ft {arith:.3f} (analytic arith {analytic:.3f}) Brede {brede:.3f}")
+
+print("== SharedPuttingEngine drift acceleration vs trajectory")
+from src.engines.physics_engines.putting_green.python.shared_engine import SharedPuttingEngine
+from src.shared.python.putting_dynamics.solver import DT_S
+for grade in (0.0, 2.0):
+    eng = SharedPuttingEngine(planar(grade, 10.0))
+    eng.set_state(np.array([0.0, 0.0]), np.array([2.0, 0.0]))
+    a_drift0 = eng.compute_drift_acceleration()
+    res = eng._result
+    # actual accel of trajectory at t ~0 and during roll
+    s = res.samples
+    def acc(i): return (s[i+1].speed_mps - s[i].speed_mps)/(s[i+1].t_s - s[i].t_s)
+    # find first ROLL sample
+    iroll = next(i for i,x in enumerate(s) if x.mode.value=='roll')
+    print(f"grade {grade}%: engine drift a_x at t=0: {a_drift0[0]:.4f}; trajectory dv/dt at t=0: {acc(1):.4f} (mode {s[1].mode.value}); roll starts at t={s[iroll].t_s:.3f}s speed {s[iroll].speed_mps:.4f}")
+    # advance into the roll phase
+    while eng.get_time() < s[iroll].t_s + 0.2:
+        eng.step()
+    q, v = eng.get_state()
+    a_drift = eng.compute_drift_acceleration()
+    # trajectory accel near this time
+    import bisect
+    idx = bisect.bisect_right([x.t_s for x in s], eng.get_time())
+    print(f"   in roll at t={eng.get_time():.3f}: engine drift a_x {a_drift[0]:.4f}; trajectory dv/dt {acc(idx):.4f}; slope term engine {eng.compute_gravity_forces()[0]/eng.ball_mass:.4f} vs solver (5/7)g*s {5/7*GRAVITY_M_S2*grade/100:.4f}")
+
+print("== checkpoint/restore mid-roll changes the future")
+eng = SharedPuttingEngine(planar(0.0, 10.0))
+eng.set_state(np.array([0.0, 0.0]), np.array([2.0, 0.0]))
+rest_a = eng._result.rest_x_m
+for _ in range(500): eng.step()   # 1.0 s
+q, v = eng.get_state()
+print("state at 1.0 s:", q, v)
+eng.set_state(q, v)   # what restore_checkpoint does
+rest_b = eng._result.rest_x_m
+print(f"rest x without restore {rest_a:.4f} m; after re-setting the same (q,v) at t=1s: {rest_b:.4f} m; diff {rest_a-rest_b:.4f} m")

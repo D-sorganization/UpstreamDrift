@@ -32,8 +32,8 @@ def load_address_posture_settings(path: Path | None = None) -> dict[str, Any]:
     """Load and check the posture settings.
 
     Preconditions: the file holds ``targets_deg`` with finite targets,
-    ``bands_deg`` with a non-negative half-width for each target, and a
-    non-negative ``posture_weight``. Raises ``ValueError`` otherwise.
+    ``bands_deg`` with a non-negative half-width for each target, and
+    non-negative ``posture_weight`` and ``max_foot_shift_m``. Raises ``ValueError`` otherwise.
     """
     data = json.loads((path or DEFAULT_SETTINGS_PATH).read_text(encoding="utf-8"))
     targets = {k: _finite(v, f"target {k}") for k, v in data["targets_deg"].items()}
@@ -43,11 +43,15 @@ def load_address_posture_settings(path: Path | None = None) -> dict[str, Any]:
     weight = _finite(data["posture_weight"], "posture_weight")
     if weight < 0.0:
         raise ValueError("posture_weight must be non-negative")
+    foot_shift = _finite(data["max_foot_shift_m"], "max_foot_shift_m")
+    if foot_shift < 0.0:
+        raise ValueError("max_foot_shift_m must be non-negative")
     return {
         "provenance": dict(data["provenance"]),
         "targets_deg": targets,
         "bands_deg": bands,
         "posture_weight": weight,
+        "max_foot_shift_m": foot_shift,
     }
 
 

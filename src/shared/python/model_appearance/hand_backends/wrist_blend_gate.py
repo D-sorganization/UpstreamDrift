@@ -174,6 +174,19 @@ def _require_ring(
     return arr / norms[:, None]
 
 
+def _require_rest_lengths(value: object, edges: int) -> float | NDArray:
+    """One positive rest length, or one for each of ``edges`` edges."""
+    if not isinstance(value, np.ndarray):
+        return _require_positive("rest_edge_length_m", value)
+    if value.dtype.kind not in "iuf":
+        raise TypeError(f"rest_edge_length_m must be real, got {value.dtype}")
+    if value.shape != (edges,):
+        raise ValueError(f"rest_edge_length_m must be ({edges},), got {value.shape}")
+    if not (np.isfinite(value).all() and (value > 0.0).all()):
+        raise ValueError("rest_edge_length_m must be positive and finite")
+    return value
+
+
 def _radii(ring: NDArray, axis: NDArray) -> NDArray:
     """Distance of each vertex from the cuff axis through the ring centroid."""
     rel = ring - ring.mean(axis=0)
@@ -186,7 +199,7 @@ def measure_cuff_surface_step(
     distal_ring_m: NDArray[np.float64],
     proximal_normals: NDArray[np.float64],
     distal_normals: NDArray[np.float64],
-    rest_edge_length_m: float,
+    rest_edge_length_m: float | NDArray[np.float64],
     wrist_bend_deg: float,
 ) -> CuffStepMetric:
     """Measure the seam between paired forearm (proximal) and hand (distal) rings.
@@ -194,11 +207,12 @@ def measure_cuff_surface_step(
     Vertex ``i`` of each ring is joined by a longitudinal edge. The cuff axis
     runs from the proximal to the distal centroid. Returns the largest radial
     step, the largest turn between paired normals and the stretch band of the
-    longitudinal edges against ``rest_edge_length_m``. Inputs are not modified.
+    longitudinal edges against ``rest_edge_length_m``: one length for all of
+    them, or an array of each edge's own. Inputs are not modified.
     """
     bend = _require_positive("wrist_bend_deg", wrist_bend_deg, allow_zero=True)
-    rest = _require_positive("rest_edge_length_m", rest_edge_length_m)
     prox = _require_ring("proximal_ring_m", proximal_ring_m, None)
+    rest = _require_rest_lengths(rest_edge_length_m, len(prox))
     dist = _require_ring("distal_ring_m", distal_ring_m, prox.shape)
     n_prox = _require_ring("proximal_normals", proximal_normals, prox.shape, unit=True)
     n_dist = _require_ring("distal_normals", distal_normals, prox.shape, unit=True)

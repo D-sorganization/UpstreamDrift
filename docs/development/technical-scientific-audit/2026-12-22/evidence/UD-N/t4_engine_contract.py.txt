@@ -1,0 +1,32 @@
+"""UD-N: SharedPuttingEngine vs PhysicsEngine contract.
+
+Contract (src/shared/python/engine_core/_dynamics_interface.py):
+  bias  b = C(q,v) v + g(q)            (lines 40-41)
+  tau   = M qacc + C v + g             (line 88)
+  a_drift = M^-1 (-C v - g)            (line 152)
+=> b == -M a_drift ; ID(a_drift) == 0 ; ID(qacc) == M qacc + b ; g(q) == +m*G*grad(h) for a ball on a height field.
+"""
+import numpy as np
+from src.engines.physics_engines.putting_green.python.shared_engine import SharedPuttingEngine
+from src.shared.python.putting_dynamics.surfaces import SurfaceSpec, HeightField, FrictionField
+from src.shared.python.putting_dynamics.friction import FrictionParams, stimp_to_rolling_mu
+
+surface = SurfaceSpec(height=HeightField.planar(2.0, 0.0), friction_field=FrictionField.uniform(),
+                      friction=FrictionParams(mu_roll0=stimp_to_rolling_mu(10.0)))
+eng = SharedPuttingEngine(surface)
+eng.set_state(np.array([0.0, 0.0]), np.array([1.5, 0.0]))
+M = eng.compute_mass_matrix()
+a_drift = eng.compute_drift_acceleration()
+b = eng.compute_bias_forces()
+g = eng.compute_gravity_forces()
+print("M diag [kg]:", np.diag(M))
+print("a_drift [m/s^2]:", a_drift)
+print("bias returned       :", b)
+print("bias per contract   :", -M @ a_drift, " (= -M a_drift)")
+grad = surface.height.gradient(0.0, 0.0)
+print("height gradient dh/dx, dh/dy:", grad)
+print("gravity returned    :", g, " (contract g(q) = dV/dq = +m g grad(h) =", eng.ball_mass*9.80665*np.array(grad), ")")
+print("ID(a_drift) returned:", eng.compute_inverse_dynamics(a_drift), " (contract: 0 -- no applied force needed to coast)")
+print("ID(0) returned      :", eng.compute_inverse_dynamics(np.zeros(2)), " (contract: b = force needed to hold v constant =", -M @ a_drift, ")")
+caps = eng.get_capabilities()
+print("capabilities:", {k: str(v) for k, v in vars(caps).items()} if hasattr(caps, "__dict__") else caps)

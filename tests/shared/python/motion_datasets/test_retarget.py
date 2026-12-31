@@ -169,6 +169,42 @@ def test_zero_confidence_keypoint_is_ignored(model, truth) -> None:
     assert _rmse(result.site_positions_m[:, kept], truth[:, kept]) < 1e-4
 
 
+def test_keypoint_weights_are_read_in_site_map_order(model, truth) -> None:
+    """Equal column counts, permuted order: the weight stays on its keypoint."""
+    names = tuple(reversed(SITE_MAP))
+    permuted = {name: SITE_MAP[name] for name in names}
+    keypoint = tuple(SITE_MAP)[SITES.index("sternum")]
+    corrupted = truth.copy()
+    corrupted[:, SITES.index("sternum")] += 0.5
+    weights = np.ones((FRAMES, len(names)))
+    weights[:, names.index(keypoint)] = 0.0
+    result = retarget_two_stage(
+        model, _swing(corrupted / TRUE_SCALE), permuted, keypoint_weights=weights
+    )
+    assert result.keypoint_names == names
+    np.testing.assert_array_equal(result.weights, weights)
+    assert result.overall_rmse_m < 1e-4
+
+
+def test_trajectory_order_keypoint_weights_are_rejected(model, truth) -> None:
+    """Weights sized for the trajectory, not ``site_map``, are never remapped."""
+    subset = dict(list(SITE_MAP.items())[:-1])
+    weights = np.ones((FRAMES, len(SITE_MAP)))
+    with pytest.raises(PreconditionError, match="site_map order"):
+        retarget_two_stage(
+            model, _swing(truth / TRUE_SCALE), subset, keypoint_weights=weights
+        )
+
+
+def test_mixed_bool_keypoint_weights_are_rejected(model, truth) -> None:
+    weights = np.ones((FRAMES, len(SITE_MAP))).tolist()
+    weights[0][0] = True
+    with pytest.raises(PreconditionError, match="must be numeric"):
+        retarget_two_stage(
+            model, _swing(truth / TRUE_SCALE), SITE_MAP, keypoint_weights=weights
+        )
+
+
 def test_uncoupled_trunk_is_explicit_opt_out(truth) -> None:
     no_trunk = mujoco.MjModel.from_xml_string(NO_TRUNK_MJCF)
     options = RetargetOptions(trunk_coupling=None)

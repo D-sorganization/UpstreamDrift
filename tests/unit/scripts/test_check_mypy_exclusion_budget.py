@@ -470,6 +470,13 @@ def test_real_budget_defines_production_coverage_gates() -> None:
         # Since #10965 every required gate is CI-enforced by
         # check_coverage_gates.py, so ratchet_on must be a future
         # re-attestation date.
+        #
+        # Known expiry behaviour, recorded in #16990 review and deliberately
+        # not worked around here: the comparison is strict, so the six gates
+        # renewed to 2027-03-31 by #16986 start failing on that date itself,
+        # and the schedule cap drops 21 -> 11 the next day (2027-04-01). The
+        # re-attestation therefore has to happen strictly before 2027-03-31
+        # with at least seven exclusions deleted from live debt.
         assert date.fromisoformat(gate["ratchet_on"]) > today
 
 

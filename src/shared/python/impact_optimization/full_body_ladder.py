@@ -142,13 +142,19 @@ def run_full_body_ladder(
     ladder: LadderSpec | None = None,
     base_target: ImpactTarget | None = None,
 ) -> LadderRun:
-    """Run the speed ladder over ``joints`` after the baseline-physical check."""
+    """Run the speed ladder over ``joints`` after the two baseline checks.
+
+    The baseline impact must be physical and the baseline efforts must fit the
+    envelope: every rung is searched from an envelope-clipped torque, so a fit
+    outside it is refused by name rather than replaced by its clipped copy.
+    """
     require(math.isfinite(trust_radius) and trust_radius > 0.0, "bad trust_radius")
     rollout = make_full_body_rollout(window, joints)
     base_tau = window.baseline_torque(joints)
     base = rollout(base_tau)
     require_physical_baseline(base.impact, band)
     env = envelope_subset(envelope, joints)
+    env.require_inside(base_tau)
     trust = TrustRegion(base.trajectory, np.ones(len(joints)), trust_radius)
     raw = run_speed_continuation(
         rollout, base_tau, window.times_s, env, trust, config, base_target, ladder

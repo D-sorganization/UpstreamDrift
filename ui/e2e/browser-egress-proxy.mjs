@@ -1,6 +1,7 @@
 import { createServer, request as forwardRequest } from 'node:http';
+import { fixtureOrigin } from './fixture-startup.mjs';
 
-export function createBrowserProxy(allowedOrigin = 'http://127.0.0.1:4173') {
+export function createBrowserProxy(allowedOrigin = fixtureOrigin) {
   const requests = [];
   const block = (response) => { response.writeHead(403, { 'x-browser-network-policy': 'blocked' }); response.end(); };
   const proxy = createServer((request, response) => {

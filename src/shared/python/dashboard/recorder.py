@@ -84,6 +84,7 @@ class GenericPhysicsRecorder(
         self._reset_buffers()
 
     def set_analysis_config(self, config: dict[str, Any]) -> None:
+        """Merge analysis settings and reallocate buffers when already allocated."""
         if config is None:
             raise ValueError("config must be provided")
         self.analysis_config.update(config)
@@ -129,7 +130,11 @@ class GenericPhysicsRecorder(
             logger.debug("Allocated ZTCF buffer dynamically.")
 
         # Allocate ZVCF if missing
-        if self.analysis_config["zvcf"] and self.data["zvcf_accel"] is None:
+        if (
+            self.analysis_config["zvcf"]
+            and self.data["zvcf_accel"] is None
+            and self.zvcf_refusal is None
+        ):
             self.data["zvcf_accel"] = np.zeros((self.max_samples, nv))
             logger.debug("Allocated ZVCF buffer dynamically.")
 
@@ -166,6 +171,7 @@ class GenericPhysicsRecorder(
         self.current_idx = 0
         self.current_capacity = self.initial_capacity
         self._buffers_initialized = False
+        self.zvcf_refusal = None
         self.data = {
             # Scalars (pre-allocated with initial capacity)
             "times": np.zeros(self.current_capacity),
@@ -247,14 +253,17 @@ class GenericPhysicsRecorder(
         return str(uuid.uuid4())
 
     def start(self) -> None:
+        """Begin recording samples into the allocated buffers."""
         self.is_recording = True
         logger.info("Recording started.")
 
     def stop(self) -> None:
+        """Stop recording; recorded samples stay available until reset."""
         self.is_recording = False
         logger.info("Recording stopped. Recorded %d frames.", self.current_idx)
 
     def reset(self) -> None:
+        """Clear recorded data and biomechanics state under a fresh run id."""
         self._reset_buffers()
         self.run_id = self._generate_run_id()
         if self._biomechanics_recorder is not None:

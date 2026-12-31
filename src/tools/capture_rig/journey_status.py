@@ -76,7 +76,7 @@ def _variant_row(variant: VariantMedia) -> QTreeWidgetItem:
         child = QTreeWidgetItem(
             [
                 name,
-                "Available — Review Provenance" if path.is_file() else "Not Available",
+                "Available — Review Audit Trail" if path.is_file() else "Not Available",
                 str(path),
             ]
         )

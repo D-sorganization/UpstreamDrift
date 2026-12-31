@@ -162,8 +162,9 @@ def test_summarise_receipt_default_mujoco() -> None:
     doc = _sample_receipt(backend="mujoco")
     summary = summarise_receipt(doc)
     assert summary["backend"] == "mujoco"
-    assert summary["is_qualified"] is True
-    assert summary["all_frames_converged"] is True
+    # No constrained-IK block: the receipt makes no qualification claim (UD-H-02).
+    assert summary["is_qualified"] is None
+    assert summary["all_frames_converged"] is None
     assert summary["full_capture_ik_rms_mm"] == 25.0
 
 

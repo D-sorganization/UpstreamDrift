@@ -9,6 +9,7 @@ quantifies what honouring the limits would cost in orientation error.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,6 +41,11 @@ HINGE_PAIRS = (
     ("REInput", "elbow_flexion_r", -1.0),
 )
 LENGTH_OUT_TOL = 0.02
+# Trunk axial coordinates per spec schema: one pivot in v1, two regions in v2.
+TRUNK_AXIAL_COORDINATES = (
+    ("TorsoInput",),
+    ("lumbar_axial_rotation", "thoracic_axial_rotation"),
+)
 
 
 @dataclass(frozen=True)
@@ -52,12 +58,32 @@ class KeyFrames:
     finish: int
 
     def as_dict(self) -> dict[str, int]:
+        """Return the event indices as a plain ``name -> frame`` mapping."""
         return {
             "address": self.address,
             "top": self.top,
             "impact": self.impact,
             "finish": self.finish,
         }
+
+
+def trunk_turn(coordinate_order: Sequence[str], q: Array) -> Array:
+    """Trunk axial turn per frame (rad), for locating the top of the backswing.
+
+    The v2 value is the sum of its regional axial angles.  That equals the v1
+    ``TorsoInput`` only for a purely axial motion, so use it to find events and
+    never as a coordinate migration (see ``full_body_migration``).
+
+    Raises:
+        ValueError: if the order carries no complete set of trunk axial coordinates.
+    """
+    order = tuple(coordinate_order)
+    for names in TRUNK_AXIAL_COORDINATES:
+        if set(names) <= set(order):
+            return np.asarray(q[:, [order.index(n) for n in names]].sum(axis=1))
+    raise ValueError(
+        f"spec has no complete trunk axial coordinates: {TRUNK_AXIAL_COORDINATES}"
+    )
 
 
 def key_frames(mapper: MyoMapper, q: Array, dt_s: float) -> KeyFrames:
@@ -67,11 +93,11 @@ def key_frames(mapper: MyoMapper, q: Array, dt_s: float) -> KeyFrames:
     musculoskeletal pipeline.
 
     Raises:
-        ValueError: if ``q`` is not ``(frames, 44)`` with at least 10 frames.
+        ValueError: if ``q`` is not ``(frames, n_coord)`` with at least 10 frames,
+            or the spec has no complete trunk axial coordinates.
     """
     require(q.ndim == 2 and q.shape[0] >= 10, "q must be (frames >= 10, nv)")
-    order = mapper.spec.coordinate_order
-    torso = q[:, order.index("TorsoInput")]
+    torso = trunk_turn(mapper.spec.coordinate_order, q)
     n = q.shape[0]
     top = int(np.argmax(np.abs(torso[: int(0.6 * n)] - torso[0])))
     body = [

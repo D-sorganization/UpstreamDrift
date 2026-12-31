@@ -1,0 +1,29 @@
+"""F-UD-008 reproduction + F-UD-021 import-cost measurement."""
+import sys, logging, time
+logging.disable(logging.CRITICAL)
+before = set(sys.modules)
+t0 = time.perf_counter()
+from src.shared.python.simulation_backends.ztcf_zvcf import ztcf_acceleration
+dt = time.perf_counter() - t0
+new = set(sys.modules) - before
+print(f"[F-UD-021] importing ztcf_zvcf loaded {len(new)} new modules in {dt:.2f}s; "
+      f"bunkershot3d: {any(m.startswith('src.bunkershot3d') or m.startswith('bunkershot3d') for m in new)}, "
+      f"structlog: {'structlog' in new}, simpleeval: {'simpleeval' in new}, "
+      f"pendulum: {any('pendulum' in m for m in new)}")
+import numpy as np
+
+class FreeFlyerStub:
+    """nq = 8 (xyz + unit quaternion + 1 joint), nv = 7."""
+    def mass_matrix(self, q):
+        return np.eye(7)
+    def bias_forces(self, q, v):
+        return np.zeros(7)
+
+v = np.zeros(7)
+for last_joint in (0.3, 0.0):
+    q = np.array([0, 0, 1, 1, 0, 0, 0, last_joint], dtype=float)   # canonical-v2 [x,y,z,qw,qx,qy,qz,joint]
+    try:
+        a = ztcf_acceleration(FreeFlyerStub(), q, v)
+        print(f"[F-UD-008] last joint = {last_joint}: OK, qddot shape {a.shape}")
+    except Exception as e:
+        print(f"[F-UD-008] last joint = {last_joint}: {type(e).__name__}: {str(e)[:150]}")

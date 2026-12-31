@@ -13,9 +13,8 @@ position).
 
 Irreducible differences (see ``docs/research/loop_nullspace/contracts.md``):
 
-* ``Jdot v``: Pinocchio is analytic (constraint ``gamma``); MuJoCo has no
-  analytic derivative of the weld Jacobian, so the declared method is a central
-  finite difference (second order, step 1e-6).
+* ``Jdot v``: both are exact, by different routes. Pinocchio returns the
+  constraint ``gamma``; MuJoCo the relative site acceleration at ``qacc = 0``.
 * Different floating-point kernels (CRBA versus composite rigid body, RNEA
   versus ``mj_rne``) and two compilers' handling of the same inertias.
 """

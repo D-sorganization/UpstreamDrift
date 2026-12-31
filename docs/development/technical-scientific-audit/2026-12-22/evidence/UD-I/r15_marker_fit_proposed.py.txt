@@ -1,0 +1,45 @@
+"""UD-I: prototype of the leave-one-out outlier rule proposed in the fix spec for UD-I-08 (not repo code)."""
+import numpy as np
+
+def kabsch(src, dst):
+    sc, dc = src.mean(0), dst.mean(0)
+    U, _, Vt = np.linalg.svd((src - sc).T @ (dst - dc))
+    R = Vt.T @ U.T
+    if np.linalg.det(R) < 0:
+        Vt[-1] *= -1; R = Vt.T @ U.T
+    return R, dc - R @ sc
+
+def rms_of(offsets, obs, idx):
+    R, t = kabsch(offsets[idx], obs[idx])
+    res = np.linalg.norm(obs[idx] - (offsets[idx] @ R.T + t), axis=1)
+    return float(np.sqrt(np.mean(res ** 2))), R
+
+def fit(offsets, obs, improvement_ratio=3.0, floor_m=1e-6, min_markers=4):
+    idx = list(range(len(obs)))
+    rms, R = rms_of(offsets, obs, idx)
+    while len(idx) > min_markers and rms > floor_m:
+        trials = [(rms_of(offsets, obs, idx[:k] + idx[k + 1:])[0], k) for k in range(len(idx))]
+        best_rms, k = min(trials)
+        if best_rms * improvement_ratio > rms:      # removal does not explain the misfit
+            break
+        idx.pop(k)
+        rms, R = rms_of(offsets, obs, idx)
+    return R, idx, rms
+
+rng = np.random.default_rng(1)
+offsets = np.array([[0.10, 0.00, 0.00], [-0.10, 0.02, 0.00], [0.00, 0.12, 0.03],
+                    [0.02, -0.11, 0.05], [0.05, 0.04, -0.09], [-0.06, 0.03, 0.10]])
+a = np.radians(35.0); Rt = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]]); tt = np.array([0.4, -0.2, 1.1])
+clean = offsets @ Rt.T + tt
+c = clean.mean(0)
+cases = {"exact": clean, "1 mm noise": clean + rng.normal(0, 0.001, clean.shape),
+         "uniform 5 mm": clean + 0.005 * (clean - c) / np.linalg.norm(clean - c, axis=1, keepdims=True)}
+bad = clean + rng.normal(0, 0.001, clean.shape); bad[2] += [0.08, 0, 0]; cases["gross 80 mm"] = bad
+for name, obs in cases.items():
+    R, idx, rms = fit(offsets, obs)
+    err = np.degrees(np.arccos(np.clip((np.trace(R.T @ Rt) - 1) / 2, -1, 1)))
+    out = sorted(set(range(6)) - set(idx))
+    print(f"{name:13s}: used {len(idx)}/6 outliers={out} rms={rms:.2e} m rot_err={err:.3f} deg")
+# false-rejection rate under pure 1 mm noise, 500 trials
+rej = sum(len(fit(offsets, clean + np.random.default_rng(s).normal(0, 0.001, clean.shape))[1]) < 6 for s in range(500))
+print("pure-noise trials with any rejection:", rej, "/ 500")

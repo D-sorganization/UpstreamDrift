@@ -1,0 +1,50 @@
+"""Direct momentum closure: sand momentum change versus the contact ledger.
+
+Mirrors tests/bunkershot3d/solvers/mpm/test_multibody_contact.py::
+TestMultiBodyMarch::test_the_ledger_closes_against_the_sands_momentum_change
+(free walls, same bed, same identity) but with one body at club-like speed
+for enough steps that the push-out backstop fires.  Nothing is patched.
+"""
+import ud_boot  # noqa: F401
+import numpy as np
+from bunkershot3d.sand import playing_condition
+from bunkershot3d.sand.presets import PlayingCondition
+from bunkershot3d.solvers.mpm.body import RigidSection
+from bunkershot3d.solvers.mpm.constitutive import SandContinuum
+from bunkershot3d.solvers.mpm.grid import PlaneStrainGrid
+from bunkershot3d.solvers.mpm.solver import PlaneStrainMPMSolver
+from bunkershot3d.solvers.mpm.state import DomainWalls, WallCondition, settled_bed
+
+material = SandContinuum.from_sand_state(playing_condition(PlayingCondition.FIRM))
+free = DomainWalls(lower_x=WallCondition.FREE, upper_x=WallCondition.FREE,
+                   lower_z=WallCondition.FREE, upper_z=WallCondition.FREE)
+
+def march(velocity, n_steps, step_s):
+    solver = PlaneStrainMPMSolver(material=material, cell_size_m=0.004,
+                                  effective_width_m=0.03, bed_depth_m=0.02, walls=free)
+    bounds = (-0.06, 0.06)
+    grid = PlaneStrainGrid.covering((bounds[0] - 0.01, -0.05), (bounds[1] + 0.01, 0.06),
+                                    solver.cell_size_m)
+    particles = settled_bed(solver.material, x_bounds_m=bounds, free_surface_height_m=0.0,
+                            depth_m=solver.bed_depth_m, cell_size_m=solver.cell_size_m,
+                            particles_per_cell_axis=solver.particles_per_cell_axis,
+                            gravity_m_s2=solver.gravity_m_s2)
+    club = RigidSection([[-0.05, 0.0], [-0.03, 0.0], [-0.03, 0.016], [-0.05, 0.016]],
+                        velocity_m_s=velocity, friction=0.3)
+    total_mass = particles.total_mass_kg
+    start = particles.linear_momentum_kg_m_s().copy()
+    run = solver.march_bodies(particles, (club,), grid, n_steps=n_steps, time_step_s=step_s,
+                              free_surface_height_m=0.0, bed_x_bounds_m=bounds)
+    contact = sum(step.total_impulse_on_sand_n_s() for step in run.steps)
+    gravity = np.array([0.0, -total_mass * solver.gravity_m_s2 * step_s * run.n_steps])
+    change = run.steps[-1].linear_momentum_kg_m_s - start
+    residual = change - (contact + gravity)
+    print(f"v={velocity}  steps={run.n_steps}  dt={step_s:g}s  max pushed out per step={run.max_pushed_out()}")
+    print(f"   sand momentum change      = {change}")
+    print(f"   ledger + gravity impulse  = {contact + gravity}")
+    print(f"   residual (unaccounted)    = {residual}   |residual|/|ledger| = "
+          f"{np.linalg.norm(residual) / np.linalg.norm(contact):.3e}")
+
+march((2.0, -1.0), 4, 2.0e-6)       # the repository test's regime: push-out never fires
+march((2.0, -1.0), 400, 2.0e-6)     # same speed, longer
+march((10.0, -5.0), 400, 2.0e-6)    # club-like speed

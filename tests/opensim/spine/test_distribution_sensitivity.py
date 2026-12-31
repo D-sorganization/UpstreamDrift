@@ -14,11 +14,17 @@ from __future__ import annotations
 import csv
 import json
 from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from scripts.research.spn14a_os9_kinematic_sensitivity import (
+    load_os9_targets,
+    perturbed_bruno_law,
+    series_angles,
+)
 from src.engines.physics_engines.opensim.python.spine.distribution_sensitivity import (
     KINEMATICS,
     LOADS,
@@ -280,6 +286,191 @@ def test_report_model_path_resolves_the_asset_environment(tmp_path) -> None:
     )
     env = {"UD_SPINE_BRUNO_SOURCE": str(tmp_path / "m.osim")}
     assert ds._report_model_path(base, env) == tmp_path / "m.osim"
+
+
+# ------------------------------------------- delta_pp input contract (#17221)
+# Derived admissible interval (SPN-14a spec D1-D4): bruno2015_regional lumbar
+# shares are FE 51%, LB 27%, AR 17% (thoracic = 100 - lumbar).  A shift keeps
+# every regional share in [0, 100] iff delta_pp in [-17, 49] percentage points
+# (lower: AR lumbar 17-17=0; upper: FE lumbar 51+49=100).  Bounds inclusive.
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad", [True, False])
+def test_delta_pp_bool_rejected(bad: bool) -> None:
+    with pytest.raises(TypeError, match="delta_pp"):
+        perturbed_bruno_law(bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "5.0",
+        None,
+        Decimal("5.0"),
+        5.0 + 0j,
+        np.array([5.0]),
+        np.array([5.0, 6.0]),
+        [[[[5.0]]]],
+    ],
+)
+def test_delta_pp_wrong_type_rejected(bad: object) -> None:
+    with pytest.raises(TypeError, match="delta_pp"):
+        perturbed_bruno_law(bad)  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "bad", [float("nan"), float("inf"), float("-inf"), 10**400, np.float64("inf")]
+)
+def test_delta_pp_nonfinite_rejected_at_helper_boundary(bad: object) -> None:
+    with pytest.raises(ValueError) as excinfo:
+        perturbed_bruno_law(bad)  # type: ignore[arg-type]
+    message = str(excinfo.value)
+    assert "delta_pp" in message
+    assert "matrix" not in message  # not LinearCouplingLaw's deep refusal
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad", [200.0, -200.0, 50.0, -18.0, 49.1, -17.1])
+def test_delta_pp_out_of_range_rejected(bad: float) -> None:
+    with pytest.raises(ValueError, match="delta_pp"):
+        perturbed_bruno_law(bad)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bound", [-17.0, 49.0])
+def test_delta_pp_at_bounds_accepted(bound: float) -> None:
+    law = perturbed_bruno_law(bound)
+    for level, matrix in law.matrices.items():
+        denom = 5 if level.region.value == "lumbar" else 12
+        shares = np.diag(matrix) * 100.0 * denom
+        assert np.all(shares >= 0.0), (level, shares)
+        assert np.all(shares <= 100.0), (level, shares)
+
+
+@pytest.mark.unit
+def test_valid_delta_pp_shift_unchanged() -> None:
+    law = perturbed_bruno_law(5.0)
+    lumbar = np.diag(law.matrices[SpinalLevel.L5_S1])
+    assert list(lumbar) == [0.11200000000000002, 0.064, 0.044]
+    thoracic = np.diag(law.matrices[SpinalLevel.T12_L1])
+    assert list(thoracic) == [
+        0.03666666666666667,
+        0.05666666666666667,
+        0.065,
+    ]
+    for equivalent in (5, np.float64(5.0), np.int64(5)):
+        other = perturbed_bruno_law(equivalent)  # type: ignore[arg-type]
+        for level in law.matrices:
+            assert np.array_equal(
+                np.diag(law.matrices[level]), np.diag(other.matrices[level])
+            )
+    neg_zero = perturbed_bruno_law(-0.0)
+    zero = perturbed_bruno_law(0.0)
+    for level in zero.matrices:
+        assert np.array_equal(
+            np.diag(zero.matrices[level]), np.diag(neg_zero.matrices[level])
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad", [True, float("nan"), 200.0])
+def test_runner_entry_rejects_bad_delta_pp(bad: object) -> None:
+    from scripts.research.spn14a_os9_kinematic_sensitivity import solve
+
+    with pytest.raises((TypeError, ValueError), match="delta_pp"):
+        solve(("bruno2015_regional", bad, 17))  # type: ignore[arg-type]
+
+
+def _load_os9_extrema_targets() -> tuple[np.ndarray, np.ndarray]:
+    """Load the 6 deterministic extrema frames from the tracked OS-9 IK file."""
+    time_s, trunk, targets = load_os9_targets()
+    idx = sorted({0, len(time_s) - 1, *trunk.argmin(axis=0), *trunk.argmax(axis=0)})
+    return time_s[idx], targets[idx]
+
+
+@pytest.mark.unit
+def test_os9_thoracolumbar_kinematic_sensitivity_and_thresholds() -> None:
+    """Lock 17-level OS-9 kinematic spreads, SO(3) shift and Fujii residual."""
+    from src.engines.physics_engines.opensim.python.spine.distribution_sensitivity import (
+        DEFAULT_ROBUST_THRESHOLD,
+    )
+    from src.shared.python.spine.coupling import restrict_to_levels
+    from src.shared.python.spine.coupling_data import coupling_law
+    from src.shared.python.spine.distribution import distribute_series_detailed
+
+    time_s, targets = _load_os9_extrema_targets()
+    assert len(time_s) == 6
+
+    res_bruno = distribute_series_detailed(
+        targets, time_s, coupling_law("bruno2015_regional")
+    )
+    res_unif = distribute_series_detailed(
+        targets, time_s, coupling_law("uniform_reference")
+    )
+    assert float(res_bruno.residual_rad.max()) < 1e-11
+    assert float(res_unif.residual_rad.max()) < 1e-11
+
+    levels_17 = res_bruno.series.poses[0].levels
+    bruno_ang = series_angles(res_bruno.series)
+    unif_ang = series_angles(res_unif.series)
+    shipped = kinematic_spreads(
+        levels_17,
+        {"bruno2015_regional": bruno_ang, "uniform_reference": unif_ang},
+        DEFAULT_ROBUST_THRESHOLD,
+    )
+    robust_shipped = [s for s in shipped if s.classification == "robust"]
+    sensitive_shipped = [s for s in shipped if s.classification == "sensitive"]
+    assert len(robust_shipped) == 17
+    assert len(sensitive_shipped) == 34
+    assert {s.quantity for s in robust_shipped} == {"lateral_bending"}
+    assert {s.quantity for s in sensitive_shipped} == {
+        "flexion_extension",
+        "axial_rotation",
+    }
+    by_key = {(s.level, s.quantity): s for s in shipped}
+    assert by_key[("L5_S1", "flexion_extension")].relative_spread > 0.40
+    assert by_key[("L5_S1", "axial_rotation")].relative_spread > 0.40
+    assert by_key[("L5_S1", "lateral_bending")].relative_spread < 0.10
+    assert by_key[("T12_L1", "lateral_bending")].relative_spread < 0.10
+
+    phi_bruno = np.array([r.phi for r in res_bruno.results])
+    phi_unif = np.array([r.phi for r in res_unif.results])
+    assert float(np.max(np.abs(phi_bruno - phi_unif)[:, 1])) > 0.09
+
+    expected_robust = {-1.0: 51, -2.0: 46, -3.0: 41, 2.0: 46, 5.0: 29, 10.0: 0}
+    for delta_pp, n_expected in expected_robust.items():
+        res_pert = distribute_series_detailed(
+            targets, time_s, perturbed_bruno_law(delta_pp)
+        )
+        assert float(res_pert.residual_rad.max()) < 1e-11
+        spreads = kinematic_spreads(
+            levels_17,
+            {"base": bruno_ang, "pert": series_angles(res_pert.series)},
+            DEFAULT_ROBUST_THRESHOLD,
+        )
+        n_robust = sum(1 for s in spreads if s.classification == "robust")
+        assert n_robust == n_expected, (
+            f"delta_pp={delta_pp}: {n_robust} != {n_expected}"
+        )
+        p_key = {(s.level, s.quantity): s for s in spreads}
+        if delta_pp == 2.0:
+            assert p_key[("L5_S1", "axial_rotation")].classification == "sensitive"
+            assert p_key[("L5_S1", "lateral_bending")].classification == "robust"
+        elif delta_pp == -3.0:
+            assert p_key[("L5_S1", "lateral_bending")].classification == "sensitive"
+        elif delta_pp == 5.0:
+            assert p_key[("T12_L1", "flexion_extension")].classification == "sensitive"
+            assert p_key[("L5_S1", "flexion_extension")].classification == "robust"
+
+    levels_6 = tuple(
+        lv for lv in SpinalLevel if lv.ordinal <= SpinalLevel.T12_L1.ordinal
+    )
+    fujii_6 = restrict_to_levels(coupling_law("fujii2007_lumbar"), levels_6)
+    res_fujii = distribute_series_detailed(targets, time_s, fujii_6)
+    assert float(res_fujii.residual_rad.max()) > 0.7
 
 
 # ------------------------------------------------------------ native pipeline

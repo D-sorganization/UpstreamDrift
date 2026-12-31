@@ -124,7 +124,7 @@ def test_provenance_records_regularisation_and_drift_method(adapter, state) -> N
     snap = snapshot_from_adapter(adapter, q, v, v, input_provenance=PROVENANCE)
     version = snap.model_provenance.version
     assert "kkt_regularization=0" in version
-    assert "drift=central_finite_difference" in version
+    assert "drift=analytic_site_acceleration" in version
     assert snap.model_provenance.name == "myosuite"
 
 
