@@ -6,6 +6,9 @@ import numpy as np
 
 from ..contracts import MarkerFrame, MarkerTrajectory, RotationMatrix
 from ..pose_contracts import TRIAD_LENGTH_M, triad_parameters
+from .cluster_poses import reconstruct_clusters
+
+__all__ = ["decode_triads", "reconstruct_clusters"]
 
 
 def _origins(tag: Any) -> list[str]:

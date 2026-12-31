@@ -109,6 +109,30 @@ lines and amber joints, and hover text calls them interpolated.
   tolerance, the frame has no pose (`NOT_RIGID`). The 10 mm values are engineering
   defaults, checked on synthetic data only and not calibrated against a recorded club.
 
+## RW3 Address Planes and Ground Projections
+
+Choose Up and Target in the frame controls and select **Confirm**. Open
+**Spine-axis X-Factor** and set **Address** to a zero-based frame with
+measured Pelvis and UprBody positions. Top and Impact are optional for these
+overlays. The inspector has separate controls for signed path and sway.
+
+- **Address Planes** shows a vertical depth plane and a horizontal height
+  plane through each address center. Teal marks the pelvis and pink the chest.
+- **Ground Projections** shows a grid, a blue line parallel to the target
+  through the address pelvis, vertical drops and measured trails. The gold
+  segment joins both projected centers. Its length includes depth separation
+  and does not measure signed sway gap.
+
+After the frame rotation, +X points toward the target and +Z points up.
+Projection keeps X and Y in metres and replaces Z with the viewer floor,
+estimated from the lowest measured non-club track. This estimate can differ
+from the physical ground. Missing samples break the trail and hide the
+affected drop and connector. In split view the overlays follow the primary
+recording only.
+
+Verify with the synthetic demo and
+`node --test tests/unit/motion_capture/swinglab_centers.test.mjs`.
+
 ## Spine-Axis X-Factor and Axial Peaks
 
 Open the **Spine-axis X-Factor** panel. Scrub to identify the zero-based Address, Top and Impact frames in that order.
@@ -319,6 +343,40 @@ wide, an open panel hides the other panels and the camera and trace options, and
 swing is drawn in the space below it. Close it to choose another panel. Only the
 Validation Inspector keeps the playback options, because it needs the joint picker.
 
+## Comparing Local Cohorts
+
+Save a UTF-8 CSV beside the captures. Use pseudonyms and consistent, unique
+marker names. Reserve `Reported · ` for imported summaries. Include units in
+optional numeric headings and leave missing values blank.
+
+```csv
+file,player,group,club,Peak grip force (N)
+one.rw3,P01,Low handicap,Driver,315
+two.c3d,P02,Pro,Driver,
+```
+
+Run `python -m src.motion_capture.swinglab_cohort index.csv cohort.json` with
+a new output name. The importer reads only under the index directory. Keep
+the v1 JSON private. It includes the player, group, club, format and metrics
+but omits paths and raw frames.
+
+On phones tap **Controls**. Select **Cohort → Open JSON** (16 MiB per batch selection).
+A successful import replaces the view. **Export** saves the combined data
+locally. Select any pair of metrics, then tap a point to identify the capture.
+
+- Derived marker speed is the Euclidean distance between successive measured
+  positions in metres times the sample rate in Hz. Peak and mean use valid
+  intervals only. Gaps are never bridged. Peaks are sensitive to tracking noise.
+  Reported values come from the CSV. Positions alone cannot establish forces.
+- Each complete capture contributes once, including repeats. The dashed line
+  fits Y on X by least squares with an intercept. R² is Pearson r squared.
+  Spearman ρ uses average tied ranks. Constant axes have undefined correlation.
+- The table summarizes paired Y values by group using sample SD and linearly
+  interpolated quartiles. Rings flag either coordinate outside the pooled
+  quartiles by more than 1.5 IQR (at least four pairs). Flags stay in the fit.
+  Counts below five trigger a caution. Mixing clubs, repeated players or small
+  groups can produce misleading associations. These are descriptive estimates.
+
 ## Driver Forward Kinematics
 
 Export the reference driver geometry from the repository root with MuJoCo installed.
@@ -407,3 +465,20 @@ nonunique maximum within 1e-7 radians suppresses the sequence.
 Run `node --test tests/unit/motion_capture/swinglab_metrics.test.mjs` for
 analytic rotations, known offsets, tied peaks and missing evidence.
 These synthetic checks do not validate a physical mounting.
+
+## Coaching Guides and Notes
+
+Open **Coaching** under **Controls** on phones. Pick a joint or enter XYZ in metres.
+Choose a guide or note, optionally tag P1–P10 and select **Add at frame**.
+Click the frame to return. **All frames** keeps the guide visible across playback.
+**Extended line** continues one segment length beyond both points, for shaft or spine angles.
+A **Shaft** plane contains the anchor, the end point and the selected target direction.
+
+**Save JSON** before changing axes or files. **Load JSON** replaces up to 100 entries
+and requires matching file contents and axes. Keep notes and capture digests private.
+
+Convert Intel C3D positions to RW3 (+Z up, gaps and sample rate retained, no analog data).
+
+```bash
+python3 -m src.motion_capture.swinglab_coaching swing.c3d swing.rw3
+```
