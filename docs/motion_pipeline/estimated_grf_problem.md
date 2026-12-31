@@ -10,5 +10,4 @@ each contact wrench `[fx, fy, fz, tx, ty, tz]` acts at the patch center.
   `|ty| <= Lx fz`, `|tx| <= Ly fz`, `|tz| <= mu_tor fz`, `fz >= 0`.
 - Feasibility (`tol = 1e-9`, relative to `m g0`, `m g0 L_ref` and `g0`).
 
-Limitations: forces are model estimates on flat rectangular patches. This shows
-software correctness, not scientific qualification.
+Limitations: forces are model estimates on flat rectangular patches. Not scientifically qualified.
