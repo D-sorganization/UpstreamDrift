@@ -1,6 +1,7 @@
 """Same-player landmark statistics and mixed optical inputs (#17939)."""
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -15,9 +16,11 @@ from src.motion_capture.swinglab_viewer.swing_variability import (
 pytestmark = pytest.mark.unit
 
 
-def swing(values: list[float | None], step: int = 1, player: str = "A") -> Trial:
+def swing(values: Sequence[float | None], step: int = 1, player: str = "A") -> Trial:
     return Trial(
-        player=player, pins=list(range(0, 10 * step, step)), curves={"angle": values}
+        player=player,
+        pins=list(range(0, 10 * step, step)),
+        curves={"angle": list(values)},
     )
 
 
@@ -120,3 +123,58 @@ def test_duplicate_files_and_unreadable_metric_names_are_refused() -> None:
     a.curves[" "] = [0.0] * 10
     with pytest.raises(ValueError, match="metric"):
         compare([a, a])
+
+
+@pytest.mark.parametrize("factor", [1e-200, 1e200])
+def test_unit_scale_cannot_erase_or_inflate_hotspots(factor: float) -> None:
+    profile = compare([swing([factor] * 10), swing([2 * factor] * 10)])
+    row = profile["hotspots"][0]
+    assert row["sd"] / factor == pytest.approx(np.sqrt(0.5))
+    assert row["score"] == pytest.approx(1 / np.sqrt(5))
+    assert row["cv"] == pytest.approx(np.sqrt(2) / 3)
+    assert json.dumps(profile, allow_nan=False)
+
+
+@pytest.mark.parametrize("factor", [1e-200, 1e200])
+def test_pooled_noise_tracks_the_metric_scale_with_gaps(factor: float) -> None:
+    alternating = swing([(-1) ** i * factor for i in range(10)])
+    missing = swing([None] * 10)
+    profile = compare([alternating, missing])
+    metric = profile["metrics"]["angle"]
+    assert metric["noise"] / factor == pytest.approx(48 / 35)
+    assert metric["mean"] == [None] * 91
+    assert not profile["hotspots"]
+    assert json.dumps(profile, allow_nan=False)
+
+
+def test_trial_order_cannot_break_landmark_ties() -> None:
+    a, b, c = [swing([x] * 10) for x in (0.1, 0.2, -0.3)]
+    forward = compare([a, b, c])
+    assert forward == compare([c, b, a])
+    assert [row["pin"] for row in forward["hotspots"]] == list(range(1, 11))
+
+
+def test_unrepresentable_range_is_rejected_before_export() -> None:
+    with pytest.raises(ValueError, match="representable"):
+        compare([swing([1e308] * 10), swing([-1e308] * 10)])
+
+
+def test_nonfinite_native_residual_is_not_treated_as_a_missing_window() -> None:
+    trial = swing([(-1) ** i * 1.5e308 for i in range(10)])
+    with pytest.raises(ValueError, match="representable"):
+        compare([trial, trial])
+
+
+def test_representable_interpolation_does_not_create_gaps() -> None:
+    # Adjacent opposite signs have an unrepresentable difference, but
+    # interpolation is a convex combination. Missing values stay missing.
+    trial = swing([1e308, -1e308, None, None, *([0.0] * 6)])
+    curve = compare([trial, trial])["metrics"]["angle"]
+    assert curve["count"][:11] == [2] * 11
+    assert curve["mean"][5] == 0
+    assert curve["mean"][11:40] == [None] * 29
+
+
+def test_unrepresentable_cv_is_refused() -> None:
+    with pytest.raises(ValueError, match="representable"):
+        compare([swing([x] * 10) for x in (1e100, -1e100, 1e-300)])

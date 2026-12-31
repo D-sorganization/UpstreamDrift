@@ -2,14 +2,18 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
+import statistics
 from typing import Any
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.shared.python.motion_pipeline.sources import C3DAdapter, RW3Adapter
+from src.shared.python.opensim_parity.gate_common import row_norm_rms
 
 SPEED = "Club speed (m/s)"
 Array = NDArray[np.float64]
@@ -74,16 +78,45 @@ def _align(trial: Trial, key: str) -> tuple[Array, Array]:
             "Use increasing in-range P1–P10 indices and finite values or gaps"
         )
     samples = np.interp(np.arange(91), np.arange(10) * 10, pins)
-    aligned = np.interp(samples, np.arange(len(raw)), raw)
+    # A difference between opposite extremes can overflow even when the
+    # interpolated value fits. Exact frames have only one contributor.
+    left = np.floor(samples).astype(int)
+    right = np.ceil(samples).astype(int)
+    fraction = samples - left
+    aligned = (1 - fraction) * raw[left] + fraction * raw[right]
     # Native five-point quadratic Savitzky–Golay residual, interior only.
-    residual = np.convolve(
-        raw[pins[0] : pins[-1] + 1], np.array([3, -12, 18, -12, 3]) / 35, "valid"
-    )
-    return aligned, residual[np.isfinite(residual)]
+    windows = sliding_window_view(raw[pins[0] : pins[-1] + 1], 5)
+    complete = windows[np.isfinite(windows).all(axis=1)]
+    residual = complete @ (np.array([3, -12, 18, -12, 3]) / 35)
+    if not np.isfinite(residual).all() or np.isinf(aligned).any():
+        raise ValueError("Swing sample is not representable")
+    return aligned, residual
+
+
+def _pooled_rms(samples: Array) -> float:
+    """Reduce one scalar per row in a fixed order, with max-absolute scaling."""
+    return row_norm_rms(np.sort(samples)[:, None])
+
+
+def _finite(value: float) -> float:
+    if not math.isfinite(value):
+        raise ValueError("Swing statistic is not representable")
+    return value
 
 
 def compare(trials: list[Trial]) -> dict[str, Any]:
-    """Return JSON-safe sample statistics without player or file identifiers."""
+    """Return finite statistics or gaps without player or file identifiers.
+
+    Raise ValueError if a computed result cannot be represented as a float.
+    """
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            return _compare(trials)
+    except (OverflowError, FloatingPointError) as exc:
+        raise ValueError("Swing statistic is not representable") from exc
+
+
+def _compare(trials: list[Trial]) -> dict[str, Any]:
     if len(trials) < 2 or not trials[0].player.strip() or not trials[0].curves:
         raise ValueError("Select at least two swings from one player")
     if any(
@@ -105,7 +138,7 @@ def compare(trials: list[Trial]) -> dict[str, Any]:
         aligned, residuals = zip(*(_align(t, key) for t in trials), strict=True)
         matrix = np.stack(aligned)
         valid = matrix[np.isfinite(matrix)]
-        scale = np.sqrt(np.mean(valid**2)) if valid.size else 0
+        scale = _pooled_rms(valid)
         noise = np.concatenate(residuals)
         means: list[float | None] = []
         deviations: list[float | None] = []
@@ -115,7 +148,11 @@ def compare(trials: list[Trial]) -> dict[str, Any]:
                 means.append(None)
                 deviations.append(None)
                 continue
-            mean, sd = float(values.mean()), float(values.std(ddof=1))
+            # Exact accumulation keeps cancellation and ties independent of
+            # the order in which the player selected the recordings.
+            observations = values.tolist()
+            mean = statistics.mean(observations)
+            sd = statistics.stdev(observations)
             means.append(mean)
             deviations.append(sd)
             if index % 10 == 0:
@@ -124,16 +161,16 @@ def compare(trials: list[Trial]) -> dict[str, Any]:
                         "metric": key,
                         "pin": index // 10 + 1,
                         "sd": sd,
-                        "range": float(np.ptp(values)),
-                        "cv": sd / abs(mean) if mean else None,
-                        "score": sd / scale if scale else 0,
+                        "range": _finite(max(observations) - min(observations)),
+                        "cv": _finite(sd / abs(mean)) if mean else None,
+                        "score": _finite(sd / scale) if scale else 0,
                     }
                 )
         metrics[key] = {
             "mean": means,
             "count": np.isfinite(matrix).sum(axis=0).tolist(),
             "sd": deviations,
-            "noise": float(np.sqrt(np.mean(noise**2))) if noise.size else None,
+            "noise": _pooled_rms(noise) if noise.size else None,
         }
     ranked.sort(key=lambda row: (-row["score"], row["pin"], row["metric"]))
     return {"trials": len(trials), "metrics": metrics, "hotspots": ranked}

@@ -192,6 +192,20 @@ aggregate values and metric names. Keep names free of personal details.
   CV is SD divided by absolute mean, unavailable at zero and unstable near
   zero. Range is maximum minus minimum.
 
+### Numerical Checks
+
+The profiler interpolates with weighted endpoints and omits native residual
+windows that cross a gap. Sample statistics use Python's `statistics` module.
+Pooled RMS uses a fixed sample order and divides by the largest absolute
+sample before squaring. Direct squaring returned zero or infinity in
+synthetic trials scaled by 1e−200 or 1e200. At both scales the score for
+two constant trials of relative values 1 and 2 must be 1/√5. Reordering
+captures must preserve the profile. A nonrepresentable result raises
+`ValueError` before writing the file.
+
+Run `python3 -m pytest tests/unit/motion_capture/test_swing_variability.py`
+to repeat the synthetic scale, gap, ordering and mixed-format checks.
+
 ## Checking a Capture
 
 Open **Validation Inspector** and select a joint on the rail. The default follows
