@@ -64,6 +64,24 @@ $M(q)\ddot{q} + C(q,\dot{q})\dot{q} + G(q) = \tau + \tau_{ext}$
 3.  **Implement Drake Control Acceleration:** Update `drake/induced_acceleration.py` to actually use `tau_app`. Calculate `acc_t = np.linalg.solve(M, tau_app)`.
 4.  **Standardize Tests:** The current `test_induced_acceleration.py` is weak (skips if modules missing, doesn't verify values deeply). Add the robust logic verification from the audit script to the permanent test suite.
 
-## Conclusion
+## Original Conclusion
 
 The Pinocchio implementation is the most robust and efficient. The MuJoCo implementation is currently broken due to API changes and a logic error regarding kinematic updates. The Drake implementation is incomplete (ignores control inputs).
+
+## MuJoCo Solver Correction
+
+`InverseDynamicsSolver.compute_induced_accelerations` now evaluates the bias
+$b(q,v)$ at zero and requested velocity after updating the pose in private
+data. It factors $M(q)$ once and solves for three generalized accelerations
+with right-hand sides $-b(q,0)$, $b(q,0)-b(q,v)$ and the actuator force
+from the transmission. Their sum applies at that state only. The model
+defines joint axes and SI units (rad/s² for hinges and m/s² for slides).
+Activation starts at zero. Passive forces, applied loads and constraint
+reactions are excluded, so this sum need not match constrained simulation.
+
+Synthetic checks require a 2 kg vertical slide with motor gain 1, gear 2
+and input 3 to produce −9.81 + 3 = −6.81 m/s². At three poses of a
+contact-free double pendulum the gravity and total terms must match native
+zero-velocity and moving forward dynamics respectively. These checks expose
+the stale-pose and binding failures recorded above without fitted parameters.
+Run `python3 -m pytest tests/unit/engines/mujoco/test_induced_solver_components.py`.

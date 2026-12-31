@@ -6,7 +6,6 @@ import numpy as np
 from src.shared.python.logging_pkg.logging_config import get_logger
 
 from ._id_models import (
-    InducedAccelerationResult,
     InverseDynamicsResult,
 )
 from ._id_solver_mixin import _InverseDynamicsSolverMixin, _validate_state
@@ -142,54 +141,6 @@ class InverseDynamicsSolver(_InverseDynamicsSolverMixin):
             success=True,
             is_feasible=True,
             # Fill validation metrics if available
-        )
-
-    def _compute_gravity_force(self) -> np.ndarray:
-        qvel_backup = self._perturb_data.qvel.copy()
-        self._perturb_data.qvel[:] = 0
-        self._perturb_data.cvel[:] = 0
-        g_force = np.zeros(self.model.nv)
-        mujoco.mj_rne(self.model, self._perturb_data, 0, g_force)
-        self._perturb_data.qvel[:] = qvel_backup
-        return g_force
-
-    def _compute_coriolis_force(self, g_force: np.ndarray) -> np.ndarray:
-        if not (g_force is not None):
-            raise ValueError("g_force must be provided")
-        mujoco.mj_forward(self.model, self._perturb_data)
-        bias_force = self._perturb_data.qfrc_bias.copy()
-        return bias_force - g_force
-
-    def _compute_control_force(self, ctrl: np.ndarray) -> np.ndarray:
-        if not (ctrl is not None):
-            raise ValueError("ctrl must be provided")
-        self._perturb_data.ctrl[:] = 0
-        if len(ctrl) == self.model.nu:
-            self._perturb_data.ctrl[:] = ctrl
-        mujoco.mj_fwdActuation(self.model, self._perturb_data)
-        return self._perturb_data.qfrc_actuation.copy()
-
-    def _solve_component_accelerations(
-        self,
-        g_force: np.ndarray,
-        c_force: np.ndarray,
-        tau_force: np.ndarray,
-    ) -> InducedAccelerationResult:
-        # Acc_G = M^-1 * (-G), Acc_C = M^-1 * (-C), Acc_Tau = M^-1 * (tau)
-        if not (g_force is not None):
-            raise ValueError("g_force must be provided")
-        a_g = (-g_force).copy()
-        mujoco.mj_solveM(self.model, self._perturb_data, a_g)
-
-        a_c = (-c_force).copy()
-        mujoco.mj_solveM(self.model, self._perturb_data, a_c)
-
-        a_t = tau_force.copy()
-        mujoco.mj_solveM(self.model, self._perturb_data, a_t)
-
-        total = a_g + a_c + a_t
-        return InducedAccelerationResult(
-            gravity=a_g, velocity=a_c, control=a_t, total=total
         )
 
 

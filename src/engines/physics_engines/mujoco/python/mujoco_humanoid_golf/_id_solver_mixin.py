@@ -134,10 +134,6 @@ class _InverseDynamicsSolverMixin:
     _jacr_flat: np.ndarray | None
     has_constraints: bool
     compute_required_torques: Any
-    _compute_gravity_force: Any
-    _compute_coriolis_force: Any
-    _compute_control_force: Any
-    _solve_component_accelerations: Any
 
     def compute_torques_with_posture(
         self,
@@ -233,29 +229,44 @@ class _InverseDynamicsSolverMixin:
         Using M(q)q_ddot = tau - C(q,q_dot)q_dot - G(q)
         q_ddot = M^-1 * (tau - C - G)
 
-        FIXED (Assessment A Finding A-001 - CRITICAL):
-        Now uses self._perturb_data for thread safety instead of modifying
-        shared self.data state. This prevents race conditions during parallel
-        analysis where visualization thread reads from self.data.
+        This fixed-state decomposition uses private data with zero activation.
+        It excludes passive forces, external loads and constraint reactions.
 
         Args:
-            qpos: Joint positions [nv]
-            qvel: Joint velocities [nv]
-            ctrl: Applied control torques [nu] (or nv if full actuation)
+            qpos: Joint positions [nq].
+            qvel: Joint velocities [nv].
+            ctrl: Actuator inputs [nu], mapped through the model transmission.
 
         Returns:
             InducedAccelerationResult with component accelerations.
         """
-        if not (qpos is not None):
-            raise ValueError("qpos must be provided")
-        self._perturb_data.qpos[:] = qpos
-        self._perturb_data.qvel[:] = qvel
+        model, work = self.model, self._perturb_data
+        position = _validate_real_vector("qpos", qpos, model.nq, "nq")
+        _validate_unit_quaternions(model, position)
+        velocity = _validate_real_vector("qvel", qvel, model.nv, "nv")
+        controls = _validate_real_vector("ctrl", ctrl, model.nu, "nu")
 
-        g_force = self._compute_gravity_force()
-        c_force = self._compute_coriolis_force(g_force)
-        tau_force = self._compute_control_force(ctrl)
+        work.qpos[:] = position
+        work.qvel[:] = 0
+        work.ctrl[:] = controls
+        work.act[:] = 0
+        # Refresh the pose and factor M once for all three right-hand sides.
+        mujoco.mj_fwdPosition(model, work)
+        mujoco.mj_fwdVelocity(model, work)
+        gravity = work.qfrc_bias.copy()
+        work.qvel[:] = velocity
+        mujoco.mj_fwdVelocity(model, work)
+        mujoco.mj_fwdActuation(model, work)
 
-        return self._solve_component_accelerations(g_force, c_force, tau_force)
+        rhs = np.stack((-gravity, gravity - work.qfrc_bias, work.qfrc_actuator))
+        accelerations = np.empty_like(rhs)
+        mujoco.mj_solveM(model, work, accelerations, rhs)
+        return InducedAccelerationResult(
+            gravity=accelerations[0],
+            velocity=accelerations[1],
+            control=accelerations[2],
+            total=accelerations.sum(axis=0),
+        )
 
     @precondition(
         lambda self, times, positions, velocities, accelerations: len(times) > 0,
