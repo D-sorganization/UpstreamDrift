@@ -169,6 +169,56 @@ def write_urdf_subject(anthro: SubjectAnthropometrics, output_path: Path) -> Non
 # --------------------------------------------------------------------------- #
 # Reader.                                                                     #
 # --------------------------------------------------------------------------- #
+def _read_urdf_segment(
+    link: ET.Element, input_path: Path
+) -> tuple[str, SegmentProperties]:
+    """Build one ``(link name, SegmentProperties)`` pair from a ``<link>``."""
+    seg_name = _required_attr(link, "name", "<link>")
+    seg_meta = link.find(f"{{{UD_NS}}}segment")
+    if seg_meta is None:
+        raise ValueError(
+            f"<link name={seg_name!r}> is missing required <ud:segment> "
+            f"sidecar in {input_path}"
+        )
+    inertial = link.find("inertial")
+    if inertial is None:
+        raise ValueError(
+            f"<link name={seg_name!r}> is missing required <inertial> in {input_path}"
+        )
+    try:
+        props = read_urdf_inertial(
+            inertial,
+            name=_segment_name_attr(seg_meta, seg_name, input_path),
+            body_part_id=_required_attr(seg_meta, "body_part_id", "<ud:segment>"),
+            length_m=_attr_number(
+                seg_meta, "length_m", "<ud:segment>", input_path, positive=True
+            ),
+            proximal_marker=seg_meta.get("proximal_marker"),
+            distal_marker=seg_meta.get("distal_marker"),
+            source_method=_required_attr(seg_meta, "source_method", "<ud:segment>"),
+            source_subject_height_m=_attr_number(
+                seg_meta,
+                "source_subject_height_m",
+                "<ud:segment>",
+                input_path,
+                positive=True,
+            ),
+            source_subject_mass_kg=_attr_number(
+                seg_meta,
+                "source_subject_mass_kg",
+                "<ud:segment>",
+                input_path,
+                positive=True,
+            ),
+        )
+    except TypeError as exc:
+        raise ValueError(
+            f"<link name={seg_name!r}> in {input_path} has an invalid "
+            f"<ud:segment>/<inertial> value: {exc}"
+        ) from exc
+    return seg_name, props
+
+
 def read_urdf_subject(input_path: Path) -> SubjectAnthropometrics:
     """Reverse of :func:`write_urdf_subject`.
 
@@ -204,53 +254,9 @@ def read_urdf_subject(input_path: Path) -> SubjectAnthropometrics:
         meta, "hand_breadth_m", "<ud:metadata>", input_path, positive=True
     )
 
-    segments: list[tuple[str, SegmentProperties]] = []
-    for link in robot.findall("link"):
-        seg_name = _required_attr(link, "name", "<link>")
-        seg_meta = link.find(f"{{{UD_NS}}}segment")
-        if seg_meta is None:
-            raise ValueError(
-                f"<link name={seg_name!r}> is missing required <ud:segment> "
-                f"sidecar in {input_path}"
-            )
-        inertial = link.find("inertial")
-        if inertial is None:
-            raise ValueError(
-                f"<link name={seg_name!r}> is missing required <inertial> "
-                f"in {input_path}"
-            )
-        try:
-            props = read_urdf_inertial(
-                inertial,
-                name=_segment_name_attr(seg_meta, seg_name, input_path),
-                body_part_id=_required_attr(seg_meta, "body_part_id", "<ud:segment>"),
-                length_m=_attr_number(
-                    seg_meta, "length_m", "<ud:segment>", input_path, positive=True
-                ),
-                proximal_marker=seg_meta.get("proximal_marker"),
-                distal_marker=seg_meta.get("distal_marker"),
-                source_method=_required_attr(seg_meta, "source_method", "<ud:segment>"),
-                source_subject_height_m=_attr_number(
-                    seg_meta,
-                    "source_subject_height_m",
-                    "<ud:segment>",
-                    input_path,
-                    positive=True,
-                ),
-                source_subject_mass_kg=_attr_number(
-                    seg_meta,
-                    "source_subject_mass_kg",
-                    "<ud:segment>",
-                    input_path,
-                    positive=True,
-                ),
-            )
-        except TypeError as exc:
-            raise ValueError(
-                f"<link name={seg_name!r}> in {input_path} has an invalid "
-                f"<ud:segment>/<inertial> value: {exc}"
-            ) from exc
-        segments.append((seg_name, props))
+    segments: list[tuple[str, SegmentProperties]] = [
+        _read_urdf_segment(link, input_path) for link in robot.findall("link")
+    ]
 
     if not segments:
         raise ValueError(f"URDF subject file has no <link> elements in {input_path}")

@@ -323,6 +323,37 @@ def _checked_sidecar_names(
     return sidecar_names
 
 
+def _inertial_dynamics(
+    attrs: dict[str, str], seg_name: str, input_path: Path
+) -> tuple[float, np.ndarray, np.ndarray]:
+    """Parse mass, centre of mass, and inertia tensor from ``<inertial>`` attrs."""
+    pos_parts = attrs.get("pos", "0 0 0").split()
+    if len(pos_parts) != 3:
+        raise ValueError(f"<inertial pos=...> must have 3 components for {seg_name!r}")
+    com = np.asarray(
+        [_xml_number(p, "pos", seg_name, input_path) for p in pos_parts], dtype=float
+    )
+    if "mass" not in attrs:
+        raise ValueError(f"<inertial> for {seg_name!r} missing required 'mass'")
+    if "fullinertia" not in attrs:
+        raise ValueError(f"<inertial> for {seg_name!r} missing required 'fullinertia'")
+    fi_parts = attrs["fullinertia"].split()
+    if len(fi_parts) != 6:
+        raise ValueError(
+            f"<inertial fullinertia=...> for {seg_name!r} requires 6 "
+            f"components, got {attrs['fullinertia']!r}"
+        )
+    ixx, iyy, izz, ixy, ixz, iyz = (
+        _xml_number(p, "fullinertia", seg_name, input_path) for p in fi_parts
+    )
+    tensor = np.array(
+        [[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]],
+        dtype=float,
+    )
+    mass_kg = _xml_number(attrs["mass"], "mass", seg_name, input_path)
+    return mass_kg, com, tensor
+
+
 def _segment_from_meta(
     seg_meta: dict[str, Any],
     inertial_by_name: dict[str, dict[str, str]],
@@ -358,29 +389,8 @@ def _segment_from_meta(
             seg_meta["segment_name"], "segment_name", sidecar_path, seg_name
         )
     )
-    attrs = inertial_by_name[seg_name]
-    pos_parts = attrs.get("pos", "0 0 0").split()
-    if len(pos_parts) != 3:
-        raise ValueError(f"<inertial pos=...> must have 3 components for {seg_name!r}")
-    com = np.asarray(
-        [_xml_number(p, "pos", seg_name, input_path) for p in pos_parts], dtype=float
-    )
-    if "mass" not in attrs:
-        raise ValueError(f"<inertial> for {seg_name!r} missing required 'mass'")
-    if "fullinertia" not in attrs:
-        raise ValueError(f"<inertial> for {seg_name!r} missing required 'fullinertia'")
-    fi_parts = attrs["fullinertia"].split()
-    if len(fi_parts) != 6:
-        raise ValueError(
-            f"<inertial fullinertia=...> for {seg_name!r} requires 6 "
-            f"components, got {attrs['fullinertia']!r}"
-        )
-    ixx, iyy, izz, ixy, ixz, iyz = (
-        _xml_number(p, "fullinertia", seg_name, input_path) for p in fi_parts
-    )
-    tensor = np.array(
-        [[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]],
-        dtype=float,
+    mass_kg, com, tensor = _inertial_dynamics(
+        inertial_by_name[seg_name], seg_name, input_path
     )
     try:
         props = SegmentProperties(
@@ -400,7 +410,7 @@ def _segment_from_meta(
             distal_marker=_sidecar_optional_str(
                 seg_meta["distal_marker"], "distal_marker", sidecar_path, seg_name
             ),
-            mass_kg=_xml_number(attrs["mass"], "mass", seg_name, input_path),
+            mass_kg=mass_kg,
             com_xyz_m=com,
             inertia_tensor=tensor,
             source_method=_sidecar_str(
