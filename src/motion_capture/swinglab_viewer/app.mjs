@@ -9,6 +9,7 @@ import { TRACE_PRESETS, createSelection, groupItems, jointLabel, presetItems } f
 import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { eventPins, ghostFrame } from './pins.mjs';
+import { LANDMARK_NAMES, landmarkDeltas, renderViews, showDeltas, splitViewports, syntheticReferenceRW3 } from './compare.mjs';
 import { createStudio } from './studio.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 
@@ -104,7 +105,36 @@ function render() {
   const { yaw, pitch, distance, target } = orbit, flat = distance * Math.cos(pitch);
   camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
   camera.lookAt(target);
-  renderer.render(scene, camera);
+  drawViews();
+}
+
+const splitOn = () => Boolean(ghost) && $('split').checked;
+const viewNames = ['Player A', 'Reference'].map((name) => {
+  const label = Object.assign(document.createElement('span'), { className: 'view-name', textContent: name, hidden: true });
+  $('stage').append(label);
+  return label;
+});
+const stageViews = () => splitViewports($('stage').clientWidth || 1, $('stage').clientHeight || 1);
+
+/** One view, or Player A beside the reference, each framed on its own golfer. */
+function drawViews() {
+  const split = splitOn(), { clientWidth: w, clientHeight: h } = $('stage');
+  const views = split ? stageViews() : [{ x: 0, y: 0, w, h }];
+  viewNames.forEach((label, i) => {
+    label.hidden = !split;
+    if (split) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
+  });
+  camera.aspect = Math.max(1, views[0].w) / Math.max(1, views[0].h); camera.updateProjectionMatrix();
+  if (!split) return renderer.render(scene, camera);
+  const home = camera.position.clone();
+  views[0].hide = ghost.skeleton.objects;
+  views[1].hide = [swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
+  renderViews(renderer, h, views, (view) => {
+    camera.position.copy(home);
+    if (view === views[1]) camera.position.add(ghost.offset);
+    renderer.render(scene, camera);
+  });
+  camera.position.copy(home);
 }
 
 const isPlaced = (track, frame) => track.status[frame] <= FRAME_STATUS.INTERPOLATED;
@@ -313,7 +343,6 @@ function drawRail() {
 function resize() {
   const { clientWidth: w, clientHeight: h } = $('stage');
   renderer.setPixelRatio(devicePixelRatio); renderer.setSize(w, h, false);
-  camera.aspect = Math.max(1, w) / Math.max(1, h); camera.updateProjectionMatrix();
   if (swing) drawRail();
   render();
 }
@@ -325,7 +354,14 @@ function fitStage() {
   // A hidden panel measures zero, so this is the foot of the panels on screen.
   const top = Math.max(...[...$('views').children].map((panel) => panel.getBoundingClientRect().bottom));
   const end = window.innerHeight - below.getBoundingClientRect().top;
-  $('stage').style.inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
+  // Side by side on a wide window, both views keep clear of the header, tools and open panels.
+  let inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
+  if (window.innerWidth > 720 && splitOn() && !document.body.classList.contains('compact')) {
+    const box = (element) => element.getBoundingClientRect(), panel = $('views').querySelector('details[open]');
+    const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : 0];
+    inset = sides.map((px) => `${Math.ceil(px)}px`).join(' ');
+  }
+  $('stage').style.inset = inset;
 }
 
 /** Bounds of every measured sample; empty when nothing was measured. */
@@ -550,8 +586,7 @@ async function openFile(file) {
   } catch (error) { if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`; }
 }
 
-const pinNames = ['Address', 'Takeaway', 'Lead arm parallel', 'Top', 'Early downswing', 'Shaft parallel', 'Impact', 'Release', 'Follow-through', 'Finish'];
-$('eventIndex').replaceChildren(...pinNames.map((name, i) => new Option(`P${i + 1} · ${name}`, String(i))));
+$('eventIndex').replaceChildren(...LANDMARK_NAMES.map((name, i) => new Option(`P${i + 1} · ${name}`, String(i))));
 $('eventIndex').value = '3';
 const selectedPin = () => Number($('eventIndex').value);
 const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixed(4)} s` : `${frame} · no clock`;
@@ -580,6 +615,15 @@ function updatePins() {
   $('addGhost').textContent = ghost ? 'Replace ghost' : 'Open ghost RW3';
   if (swing.pins) updateSlider('primary', swing);
   if (ghost) updateSlider('ghost', ghost);
+  $('splitRow').hidden = $('deltaRow').hidden = !ghost;
+  updateDeltas();
+}
+
+/** Recomputed only while the table is open. */
+function updateDeltas() {
+  if (!ghost || !$('deltaOn').checked) return $('deltas').replaceChildren();
+  const side = ({ parsed, tracks, pins }) => ({ parsed, tracks, pins: pins.frames });
+  showDeltas($('deltas'), landmarkDeltas(side({ parsed: swing.parsed, tracks: swing.tracks, pins: swing.pins }), side(ghost)));
 }
 
 function focusEvent() {
@@ -602,10 +646,11 @@ function removeGhost() {
 }
 
 /** Show a ghost in the main recording's display axes; both files must share their source axes. */
-function placeGhost({ raw, pins, rate }) {
-  const skeleton = createSkeleton(applyFrameRotation(raw, swing.rotation), { overlay: true });
+function placeGhost({ raw, pins, rate, parsed }) {
+  const tracks = applyFrameRotation(raw, swing.rotation), skeleton = createSkeleton(tracks, { overlay: true });
   removeGhost();
-  ghost = { raw, skeleton, pins, rate };
+  const offset = new THREE.Vector3(...addressView(tracks).center).sub(point.fromArray(swing.view.center));
+  ghost = { raw, skeleton, pins, rate, parsed, tracks, offset };
   scene.add(...skeleton.objects);
 }
 
@@ -618,7 +663,7 @@ async function openGhost(file) {
     const parsed = parseRW3(text, file.name);
     const pins = eventPins(parsed.rows.length), raw = captureTracks(parsed);
     if (measuredBox(raw).isEmpty()) throw new Error('No measured positions.');
-    placeGhost({ raw, pins, rate: parsed.sampleRate });
+    placeGhost({ raw, pins, rate: parsed.sampleRate, parsed });
     $('error').textContent = '';
     focusEvent();
   } catch (error) {
@@ -632,10 +677,15 @@ $('primaryPin').oninput = (e) => { swing.pins.set(selectedPin(), Number(e.target
 $('ghostPin').oninput = (e) => { ghost.pins.set(selectedPin(), Number(e.target.value)); focusEvent(); };
 $('addGhost').onclick = () => $('ghostFile').click();
 $('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
-$('clearGhost').onclick = () => { removeGhost(); updatePins(); render(); };
+$('clearGhost').onclick = () => { removeGhost(); updatePins(); fitStage(); resize(); };
+$('reference17937').onclick = () => openGhost(new File([syntheticReferenceRW3()], 'synthetic-reference.rw3'));
+$('split').onchange = () => { fitStage(); resize(); };
+$('deltaOn').onchange = updateDeltas;
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
-  out.x = (point.x + 1) * 0.5 * $('stage').clientWidth; out.y = (1 - point.y) * 0.5 * $('stage').clientHeight;
+  // Hover reads Player A's view only.
+  const { w, h } = splitOn() ? stageViews()[0] : { w: $('stage').clientWidth, h: $('stage').clientHeight };
+  out.x = (point.x + 1) * 0.5 * w; out.y = (1 - point.y) * 0.5 * h;
   return Math.abs(point.z) < 1;
 }
 function hoverAt(track, frame, x, y) {
@@ -693,12 +743,18 @@ document.onkeydown = (e) => {
 $('open').onclick = () => $('file').click();
 $('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; };
 document.ondragover = (e) => e.preventDefault();
-document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0]); };
+// A file dropped on the reference view replaces the reference.
+document.ondrop = (e) => {
+  e.preventDefault();
+  const box = $('stage').getBoundingClientRect(), view = splitOn() && stageViews()[1];
+  const onReference = view && e.clientX - box.left >= view.x && e.clientY - box.top >= view.y;
+  (onReference ? openGhost : openFile)(e.dataTransfer.files[0]);
+};
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo', undefined, [0, 131, 172, 'L']); };
 for (const id of [...eventFields, 'axialLead']) $(id).oninput = updateRotation;
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'side', 'tools', 'bar']) panels.observe($(id));
+for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'drawer', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);

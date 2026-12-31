@@ -248,6 +248,27 @@ Opening another main recording clears the edits and overlay.
 Changing or confirming the **Up** and **Target** axes keeps them, and turns the
 ghost together with the main recording.
 
+## Comparing Two Players Side by Side
+
+Open the other recording with **Open ghost RW3**, or choose **Synthetic reference**
+for a generated stand-in (not tour or player data). Set the P1–P10 pins on both.
+**Side by side** draws Player A and the reference in two views (stacked on a tall
+screen) with one camera angle, each centred on its own golfer. Clear it to return
+to the overlay. Scrubbing keeps the two on the same P-to-P phase. In this mode a
+file dropped on the reference view replaces the reference.
+
+**Landmark deltas** lists Player A, the reference and A minus reference at P1–P10:
+
+- Club sensor speed (central difference, m/s).
+- X-Factor, which depends on aligned sensor mounting.
+- Lead and trail wrist bend (unsigned, needs forearm and hand orientations).
+- FSP inclination from horizontal, fitted from the P4 to the P7 pin and shown at
+  P7. It depends on those pins and on the confirmed Up axis.
+- ISP force components, unavailable until a force source exists (#17936).
+
+A dash means the recording does not support the value. Reference files are
+`.rw3` only; the browser viewer has no C3D reader yet.
+
 ## Calibrating Club Delivery
 
 Open **Club delivery** and pause on a frame where the clubface is square to

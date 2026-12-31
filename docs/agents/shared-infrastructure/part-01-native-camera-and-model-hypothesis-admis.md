@@ -221,6 +221,11 @@ version, which refuses a recording whose mask promises a point that is missing.
   `--inertia-view off|solid|ghost` (default `off`). The shapes match mass, centre
   of mass and inertia; they are not anatomy, and size shows inertia per unit
   mass. Impossible tensors are flagged, never repaired.
+- `mujoco/python/inertia_view_parity.py` compares the drawn ellipsoids, per weld
+  group, with the compiled `mjModel` mass, COM and tensor; armature is listed
+  apart. Reproduce from public specs and synthetic poses with
+  `python -m scripts.check_inertia_view_parity` (set `PYTHONPATH` to `.` and
+  `vendor/ud-tools/src`). The `club-975d` case currently fails (#18146).
 - See `docs/user_guide/body_part_viz/` for end-user workflow guides
   and `docs/api/body_part_viz.md` for the full API surface.
 
