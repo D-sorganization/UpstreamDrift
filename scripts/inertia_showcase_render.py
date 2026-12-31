@@ -179,7 +179,7 @@ def render(
     try:
         with mj.Renderer(model, SIZE, SIZE) as renderer:
             for i, q in enumerate(bundle.reference_q):
-                world = pose(q)
+                world = pose(np.asarray(q))
                 for j, (name, rest_inverse) in enumerate(frames):
                     transform = world[name] @ rest_inverse
                     data.mocap_pos[j] = transform[:3, 3]
