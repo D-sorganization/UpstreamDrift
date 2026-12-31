@@ -73,7 +73,7 @@ SETTINGS = export.load_export_settings()
 DOCUMENT = document_from_dict({"schema_version": "appearance-v1"})
 LAYERS = ("skin", "shirt", "trousers")
 # of the default attire (#17211)
-TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r", "belt", "buckle")
+TRIMS = ("collar", "cuff_l", "cuff_r", "belt", "buckle")
 TRIMS += ("placket", "buttons", "crest", "crest_mark")
 
 

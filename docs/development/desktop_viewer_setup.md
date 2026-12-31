@@ -30,15 +30,21 @@ Per Windows Shell design (Windows 7/10/11), programmatic taskbar pinning via COM
 
 Application icons are resolved deterministically using a prioritized candidate search:
 
-1. `src/launchers/assets/golf_robot_cropped.ico` (multi-resolution Windows ICO containing 16x16, 32x32, 48x48, 64x64, 128x128, 256x256).
-2. `src/launchers/assets/golf_robot_cropped.png` (high-resolution source PNG).
-3. `ui/public/favicon.ico` (web UI favicon, synchronized with desktop icon).
+1. `src/launchers/assets/golf_logo.ico` (multi-resolution Windows ICO).
+2. `src/launchers/assets/golf_suite_unified.ico` (the same mark, used by desktop shortcuts).
+3. `src/launchers/assets/golf_logo.png` (high-resolution PNG).
+
+The web UI serves its own copy:
+
+- `ui/public/favicon.ico` (web UI favicon, synchronized with desktop icon).
 
 ### Favicon Synchronization
 
 The web UI at `ui/public/favicon.ico` and `ui/index.html` matches the desktop launcher icon so that local browser-based views or remote client sessions present the exact same brand identity:
 
 - HTML link tag: `<link rel="icon" type="image/x-icon" href="/favicon.ico" />`
+- Every icon is generated from `assets/branding/logo.svg`; see the
+  [branding guide](../../assets/branding/BRANDING_GUIDE.md).
 - Binary parity: Verified by unit tests (`tests/unit/launchers/test_app_identity.py`).
 
 ---

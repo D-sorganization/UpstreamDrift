@@ -477,7 +477,7 @@ async function assertClosedPanelsTappable(page, font) {
       onTop: title.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
     };
   }));
-  assert.equal(panels.length, 6);
+  assert.equal(panels.length, 7);
   for (const { id, content, shown, bottom, tools, onTop } of panels) {
     const at = `closed #${id} in ${font || 'the system font'}`;
     assert.ok(onTop, `${at} is covered at its centre`);
