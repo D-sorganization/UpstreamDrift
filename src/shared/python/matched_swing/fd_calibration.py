@@ -1,12 +1,15 @@
-"""P17-P24 FD threshold calibration (WP4, #18103).
+"""P17-P24 FD threshold calibration API (#18103).
 
 Fits ``*_p17_p24_v2`` profiles from grouped train samples, scores disjoint
 hold-out samples, enforces physical ceilings, keeps v1 profiles immutable.
 Thresholds use ``tau = round(max(q99, 1.05 * q95), 6)``.
+
+No v2 profile ships here: calibration against the WP4 batch (#18024) is still
+outstanding, so the spec-supplied v1 profiles remain the only defaults.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from types import MappingProxyType
 from typing import Final, Literal
 
@@ -72,7 +75,24 @@ def _err(message: str, code: str) -> QualityGateError:
     return QualityGateError(message, code=code)
 
 
+def _validate_ceilings(ceilings: object) -> FdPhysicalCeilings:
+    """Return finite float caps; NaN or inf would disable every comparison."""
+    if not isinstance(ceilings, FdPhysicalCeilings):
+        raise _err("Expected FdPhysicalCeilings", "INVALID_MEASUREMENT_TYPE")
+    limits: dict[str, float] = {}
+    for name in (field.name for field in fields(FdPhysicalCeilings)):
+        try:
+            limit = qg._number(getattr(ceilings, name))
+        except QualityGateError as exc:
+            raise _err(f"Invalid physical ceiling {name}: {exc}", exc.code) from exc
+        if limit <= 0 and name != "min_normal_grf_floor_n":
+            raise _err(f"Physical ceiling must be positive: {name}", "INVALID_DOMAIN")
+        limits[name] = limit
+    return FdPhysicalCeilings(**limits)
+
+
 def _validate_sample(sample: object, modality: str) -> FdCalibrationSample:
+    """Return the sample with stripped IDs so padding cannot hide leakage."""
     if not isinstance(sample, FdCalibrationSample):
         raise _err("Expected FdCalibrationSample", "INVALID_MEASUREMENT_TYPE")
     for name in ("subject_id", "swing_id"):
@@ -91,7 +111,11 @@ def _validate_sample(sample: object, modality: str) -> FdCalibrationSample:
         )
     if not isinstance(contact, (bool, np.bool_)) or not bool(contact):
         raise _err("Calibration samples require contact_plausible", "INVALID_DOMAIN")
-    return sample
+    return replace(
+        sample,
+        subject_id=sample.subject_id.strip(),
+        swing_id=sample.swing_id.strip(),
+    )
 
 
 def _series(
@@ -152,12 +176,11 @@ def calibrate_fd_thresholds(
 
     Raises:
         QualityGateError: On leakage, ceiling breach, missing/invalid
-            measurements, or undersized/mismatched cohorts.
+            measurements or ceilings, or undersized/mismatched cohorts.
     """
     if modality not in ("optical", "multimodal"):
         raise _err("Unknown calibration modality", "UNKNOWN_MODALITY_VERSION")
-    if not isinstance(ceilings, FdPhysicalCeilings):
-        raise _err("Expected FdPhysicalCeilings", "INVALID_MEASUREMENT_TYPE")
+    limits = _validate_ceilings(ceilings)
     train = [_validate_sample(s, modality) for s in train_samples]
     holdout = [_validate_sample(s, modality) for s in holdout_samples]
     counts_ok = all(isinstance(v, int) and not isinstance(v, bool) and v >= 1 for v in (min_train_samples, min_holdout_samples))  # fmt: skip
@@ -172,7 +195,7 @@ def calibrate_fd_thresholds(
     v1 = qg.get_fd_thresholds(f"{modality}_p17_p24_v1")
     series = _series(train, v1)
     _series(holdout, v1)  # validate hold-out measurements fail-closed
-    thresholds, p95, p99 = _thresholds(series, ceilings)
+    thresholds, p95, p99 = _thresholds(series, limits)
     version = f"{modality}_p17_p24_v2"
     register_calibrated_fd_profile(version, thresholds)
     passed = sum(qg.evaluate_fd_gate(s.fd_input, version).passed for s in holdout)

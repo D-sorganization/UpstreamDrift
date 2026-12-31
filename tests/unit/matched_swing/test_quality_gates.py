@@ -1,7 +1,7 @@
 """Independent suppression and numerical boundary tests for WP5."""
 
 from collections.abc import Iterator, Mapping
-from dataclasses import replace
+from dataclasses import fields, replace
 import math
 from typing import Any
 
@@ -497,6 +497,16 @@ def test_zero_speed_denominator_hostile_mapping_and_cyclic_metadata() -> None:
         q.validate_metadata_payload(cyclic)
 
 
+@pytest.fixture
+def _restore_fd_profiles() -> Iterator[None]:
+    """Drop any profile a test registers in the process-global registry."""
+    before = dict(q.MODALITY_FD_THRESHOLDS)
+    yield
+    q._MODALITY_FD_THRESHOLDS.clear()
+    q._MODALITY_FD_THRESHOLDS.update(before)
+
+
+@pytest.mark.usefixtures("_restore_fd_profiles")
 def test_fd_v2_calibration_enforces_subject_holdout_split_and_preserves_v1() -> None:
     v1_opt_before = q.MODALITY_FD_THRESHOLDS["optical_p17_p24_v1"]
     v1_mm_before = q.MODALITY_FD_THRESHOLDS["multimodal_p17_p24_v1"]
@@ -542,3 +552,98 @@ def test_fd_v2_calibration_enforces_subject_holdout_split_and_preserves_v1() -> 
         )
     assert forged_exc.value.code == "IMMUTABLE_THRESHOLD_VERSION"
     assert q.MODALITY_FD_THRESHOLDS["optical_p17_p24_v1"] == v1_opt_before
+
+
+def _cohort18103(
+    subject: str, swing: str, count: int, **fd_overrides: Any
+) -> list[fdc.FdCalibrationSample]:
+    fd_input = replace(_valid_fd18103(), **fd_overrides)
+    return [
+        fdc.FdCalibrationSample(f"{subject}{i}", f"{swing}{i}", "optical", fd_input)
+        for i in range(count)
+    ]
+
+
+def _calibration_error18103(
+    train: list[fdc.FdCalibrationSample],
+    holdout: list[fdc.FdCalibrationSample],
+    ceilings: fdc.FdPhysicalCeilings,
+) -> q.QualityGateError:
+    """Return the refusal, proving that no v2 profile was registered."""
+    with pytest.raises(q.QualityGateError) as err:
+        fdc.calibrate_fd_thresholds(
+            train, holdout, modality="optical", ceilings=ceilings
+        )
+    assert "optical_p17_p24_v2" not in q.MODALITY_FD_THRESHOLDS
+    return err.value
+
+
+@pytest.mark.usefixtures("_restore_fd_profiles")
+@pytest.mark.parametrize("field", [f.name for f in fields(fdc.FdPhysicalCeilings)])
+@pytest.mark.parametrize(
+    ("bad", "code"),
+    [
+        (None, "MISSING_REQUIRED_MEASUREMENT"),
+        (True, "INVALID_MEASUREMENT_TYPE"),
+        (np.bool_(True), "INVALID_MEASUREMENT_TYPE"),
+        ("0.05", "INVALID_MEASUREMENT_TYPE"),
+        (math.nan, "NON_FINITE_MEASUREMENT"),
+        (math.inf, "NON_FINITE_MEASUREMENT"),
+        (-math.inf, "NON_FINITE_MEASUREMENT"),
+        pytest.param(10**400, "NON_FINITE_MEASUREMENT", id="overflow"),
+    ],
+)
+def test_malformed_physical_ceiling_is_refused(field: str, bad: Any, code: str) -> None:
+    ceilings = replace(fdc.FdPhysicalCeilings(), **{field: bad})
+    error = _calibration_error18103(
+        _cohort18103("P", "t", 8), _cohort18103("H", "h", 4), ceilings
+    )
+    assert error.code == code
+    assert field in str(error)
+
+
+@pytest.mark.usefixtures("_restore_fd_profiles")
+@pytest.mark.parametrize("bad", [0.0, -1.0])
+@pytest.mark.parametrize(
+    "field",
+    [f.name for f in fields(fdc.FdPhysicalCeilings) if f.name.startswith("max_")],
+)
+def test_non_positive_upper_ceiling_is_refused(field: str, bad: float) -> None:
+    ceilings = replace(fdc.FdPhysicalCeilings(), **{field: bad})
+    error = _calibration_error18103(
+        _cohort18103("P", "t", 8), _cohort18103("H", "h", 4), ceilings
+    )
+    assert error.code == "INVALID_DOMAIN"
+    assert field in str(error)
+
+
+@pytest.mark.usefixtures("_restore_fd_profiles")
+def test_nan_ceilings_cannot_admit_breaching_data() -> None:
+    """The reviewed bypass: NaN caps let 99% energy drift register a profile."""
+    breach = {"energy_drift_ratio": 0.99, "min_normal_grf_n": -50.0}
+    train = _cohort18103("P", "t", 8, **breach)
+    holdout = _cohort18103("H", "h", 4, **breach)
+    nan_caps = fdc.FdPhysicalCeilings(
+        max_energy_drift_ratio=math.nan, min_normal_grf_floor_n=math.nan
+    )
+    error = _calibration_error18103(train, holdout, nan_caps)
+    assert error.code == "NON_FINITE_MEASUREMENT"
+    error = _calibration_error18103(train, holdout, fdc.FdPhysicalCeilings())
+    assert error.code == "CALIBRATION_CEILING_BREACH"
+
+
+@pytest.mark.usefixtures("_restore_fd_profiles")
+@pytest.mark.parametrize("field", ["subject_id", "swing_id"])
+@pytest.mark.parametrize("padded_side", ["train", "holdout"])
+def test_padded_ids_cannot_hide_cohort_leakage(field: str, padded_side: str) -> None:
+    train = _cohort18103("P", "t", 8)
+    holdout = _cohort18103("H", "h", 4)
+    shared: dict[str, Any] = {
+        "train": "SAME",
+        "holdout": "SAME",
+        padded_side: " SAME\t\n",
+    }
+    train[0] = replace(train[0], **{field: shared["train"]})
+    holdout[0] = replace(holdout[0], **{field: shared["holdout"]})
+    error = _calibration_error18103(train, holdout, fdc.FdPhysicalCeilings())
+    assert error.code == "COHORT_LEAKAGE"
