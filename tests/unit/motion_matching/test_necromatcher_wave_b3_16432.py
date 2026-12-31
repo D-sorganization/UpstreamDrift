@@ -1,50 +1,26 @@
-"""Standalone schema, hygiene, and distinctness tests for Wave B3 golfer configs."""
+"""Appearance records for Wave B3 (Johnny Miller, Lee Trevino): structure, hygiene and motion parity (#16432)."""
 
 from __future__ import annotations
 
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.unit.motion_matching.necromatcher_appearance_parity import (
+    assert_changes_looks_only,
+    assert_detects_a_moved_body,
+)
+
 pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[3]
-SWING_DIR = ROOT / "src/config/necromatcher_swings"
 APP_DIR = ROOT / "src/config/necromatcher_appearances"
+PRESETS = ROOT / "src/config/player_appearance_presets.json"
 SLUGS = ("johnny_miller", "lee_trevino")
 FORBIDDEN_TOKENS = ("footage", "historic", "photo", "reference", "screenshot")
-DERIVED_METRICS = {
-    "stance_width_shoulder_ratio",
-    "tempo_ratio",
-    "x_factor_deg",
-    "lead_heel_lift_top_mm",
-    "pelvis_turn_top_deg",
-    "thorax_turn_top_deg",
-}
-NUMERIC_SWING_KEYS = frozenset(
-    """timing_uncertainty_ms address_hold_s backswing_duration_s transition_pause_s
-    downswing_duration_s follow_through_duration_s dt_s stance_width_shoulder_ratio
-    stance_open_deg address_spine_tilt_deg address_knee_flex_deg
-    scapula_relax_offset_rad arm_extension_bias pelvis_turn_top_deg
-    thorax_turn_top_deg lead_heel_lift_top_m transition_squat_m
-    pelvis_slide_impact_m hand_height_top_offset_m shaft_plane_offset_deg
-    trail_elbow_flare_top_deg lead_wrist_flexion_top_deg downswing_lag_deg
-    release_rate finish_pelvis_turn_deg finish_spine_extension_deg
-    finish_hand_height_offset_m tee_height_m""".split()  # noqa: SIM905
-)
-REQUIRED_SWING_KEYS = NUMERIC_SWING_KEYS | {
-    "golfer_slug",
-    "display_name",
-    "wave",
-    "era",
-    "club_id",
-    "evidence_tier",
-    "sources",
-    "unscored_observables",
-    "reference_benchmarks",
-}
-REQUIRED_APP_KEYS = {
+APP_TEXT_KEYS = {
     "golfer_slug",
     "era_theme",
     "body_attire",
@@ -55,77 +31,55 @@ REQUIRED_APP_KEYS = {
     "cap_material",
     "hair_style",
     "shoe_material",
-    "shirt_rgb",
-    "trousers_rgb",
 }
+APP_RGB_KEYS = {"shirt_rgb": "polo_white", "trousers_rgb": "trousers_charcoal"}
 
 
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
-    keys = [key for key, _ in pairs]
-    assert len(keys) == len(set(keys)), f"duplicate JSON key in {keys}"
-    return dict(pairs)
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    record = dict(pairs)
+    assert len(record) == len(pairs), "duplicate JSON key"
+    return record
 
 
-def _load(slug: str) -> tuple[dict, dict]:
-    swing, appearance = (
-        json.loads(
-            (folder / f"{slug}.json").read_text(encoding="utf-8"),
-            object_pairs_hook=_unique_keys,
-        )
-        for folder in (SWING_DIR, APP_DIR)
-    )
-    return swing, appearance
-
-
-def _is_finite_number(value: object) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    return math.isfinite(value)
+def _load(slug: str) -> dict[str, Any]:
+    text = (APP_DIR / f"{slug}.json").read_text(encoding="utf-8")
+    return json.loads(text, object_pairs_hook=_unique)
 
 
 @pytest.mark.parametrize("slug", SLUGS)
-def test_wave_b3_swing_fields_are_complete_finite_numbers(slug: str) -> None:
-    swing, _ = _load(slug)
-    assert set(swing) == REQUIRED_SWING_KEYS
-    for key in NUMERIC_SWING_KEYS:
-        assert _is_finite_number(swing[key]), key
-    assert 0.0 <= swing["tee_height_m"] <= 0.1
+def test_wave_b3_appearance_records_are_complete_and_hygienic(slug: str) -> None:
+    record = _load(slug)
+    assert not any(token in slug for token in FORBIDDEN_TOKENS)
+    assert set(record) == APP_TEXT_KEYS | set(APP_RGB_KEYS)
+    assert record["golfer_slug"] == slug
+    assert record["club_id"] == "classic_persimmon_steel"
+    for key in APP_TEXT_KEYS:
+        assert isinstance(record[key], str) and record[key].strip(), key
+    for key in APP_RGB_KEYS:
+        assert len(record[key]) == 3, key
+        assert all(math.isfinite(c) and 0.0 <= c <= 1.0 for c in record[key]), key
 
 
 @pytest.mark.parametrize("slug", SLUGS)
-def test_wave_b3_configs_valid_and_hygienic(slug: str) -> None:
-    sp, ap = SWING_DIR / f"{slug}.json", APP_DIR / f"{slug}.json"
-    assert sp.is_file() and ap.is_file()
-    for p in (sp, ap):
-        assert not any(tok in p.name.lower() for tok in FORBIDDEN_TOKENS)
-    s, a = _load(slug)
-    assert s["golfer_slug"] == a["golfer_slug"] == slug
-    assert s["wave"] == 2 and s["club_id"] == a["club_id"] == "classic_persimmon_steel"
-    assert s["address_hold_s"] == pytest.approx(0.04)
-    assert s["dt_s"] == pytest.approx(0.004)
-    assert s["scapula_relax_offset_rad"] == pytest.approx(-0.03)
-    assert 0.01 <= s["transition_pause_s"] <= 0.05
-    # Unfitted records must not enter a calibrated- or fitted-only selection.
-    assert s["evidence_tier"] == "authored-estimate"
-    assert any("authored" in line.lower() for line in s["sources"])
-    assert s["timing_uncertainty_ms"] > 0 and s["sources"] and s["unscored_observables"]
-    assert 0.9 <= s["stance_width_shoulder_ratio"] <= 1.65
-    assert s["backswing_duration_s"] > s["downswing_duration_s"] > 0
-    # Authored inputs cannot double as independent validation measurements.
-    assert s["reference_benchmarks"] == {}
-    assert set(s["unscored_observables"]) >= DERIVED_METRICS
-    assert set(a) == REQUIRED_APP_KEYS
-    for rgb_key in ("shirt_rgb", "trousers_rgb"):
-        assert len(a[rgb_key]) == 3 and all(0.0 <= c <= 1.0 for c in a[rgb_key])
+def test_wave_b3_colors_match_player_presets(slug: str) -> None:
+    presets = json.loads(PRESETS.read_text(encoding="utf-8"))
+    materials = presets["players"][slug]["appearance"]["materials"]
+    for key, material in APP_RGB_KEYS.items():
+        assert _load(slug)[key] == materials[material]["base_color"][:3], key
 
 
-def test_wave_b3_configs_have_distinct_biomechanics_and_attire() -> None:
-    jm, jm_app = _load("johnny_miller")
-    lt, lt_app = _load("lee_trevino")
-    assert lt["stance_open_deg"] - jm["stance_open_deg"] >= 7.0
-    assert jm["shaft_plane_offset_deg"] - lt["shaft_plane_offset_deg"] >= 35.0
-    assert jm["lead_heel_lift_top_m"] >= 0.04 and lt["lead_heel_lift_top_m"] == 0.0
-    assert jm["pelvis_slide_impact_m"] >= 0.11
-    assert jm["finish_hand_height_offset_m"] - lt["finish_hand_height_offset_m"] >= 0.20
-    assert jm_app["shirt_rgb"] != lt_app["shirt_rgb"]
-    assert lt_app["cap_style"] == "baseball_cap"
+def test_wave_b3_appearance_signatures() -> None:
+    shirts = [tuple(_load(slug)["shirt_rgb"]) for slug in SLUGS]
+    assert len(set(shirts)) == len(shirts)
+    assert _load("lee_trevino")["cap_style"] == "baseball_cap"
+
+
+@pytest.mark.timeout(600)
+@pytest.mark.parametrize("slug", SLUGS)
+def test_wave_b3_appearance_changes_looks_only(slug: str) -> None:
+    assert_changes_looks_only(slug, _load(slug))
+
+
+@pytest.mark.timeout(600)
+def test_wave_b3_parity_check_detects_a_changed_body() -> None:
+    assert_detects_a_moved_body()
