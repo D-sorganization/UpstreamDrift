@@ -324,7 +324,7 @@ class PhysicsValidator:
         Jacobian computed via central differences.
 
         Args:
-            qpos: Joint positions [nv]
+            qpos: Joint positions [nq]
             body_id: Body ID to check Jacobian for
             epsilon: Perturbation size for finite differences
 
@@ -334,6 +334,22 @@ class PhysicsValidator:
         # Set state
         if qpos is None:
             raise ValueError("qpos must be provided")
+        if qpos.shape != (self.model.nq,) or not np.isfinite(qpos).all():
+            raise ValueError(f"qpos must be a finite vector of length {self.model.nq}")
+        if (
+            isinstance(body_id, bool)
+            or not isinstance(body_id, (int, np.integer))
+            or not 0 <= body_id < self.model.nbody
+        ):
+            raise ValueError("body_id must index a model body")
+        if isinstance(epsilon, (bool, np.bool_)):
+            raise ValueError("epsilon must be a positive finite step")
+        try:
+            epsilon = float(epsilon)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("epsilon must be a positive finite step") from exc
+        if not math.isfinite(epsilon) or epsilon <= 0:
+            raise ValueError("epsilon must be a positive finite step")
         self._scratch_data.qpos[:] = qpos
         self._scratch_data.qvel[:] = 0
         self._mujoco.mj_forward(self.model, self._scratch_data)
@@ -348,23 +364,23 @@ class PhysicsValidator:
         # Compute numerical Jacobian via central differences
         jacp_numerical = np.zeros((3, self.model.nv))
 
+        # The columns of mj_jacBody correspond to velocities. A ball joint
+        # has three tangent directions but four quaternion components.
+        direction = np.zeros(self.model.nv)
+
+        def displaced_position(step: float) -> np.ndarray:
+            scratch = self._scratch_data
+            scratch.qpos[:] = qpos
+            self._mujoco.mj_integratePos(self.model, scratch.qpos, direction, step)
+            self._mujoco.mj_forward(self.model, scratch)
+            return scratch.xpos[body_id].copy()
+
         for i in range(self.model.nv):
-            # Forward perturbation
-            qpos_plus = qpos.copy()
-            qpos_plus[i] += epsilon
-            self._scratch_data.qpos[:] = qpos_plus
-            self._mujoco.mj_forward(self.model, self._scratch_data)
-            pos_plus = self._scratch_data.xpos[body_id].copy()
-
-            # Backward perturbation
-            qpos_minus = qpos.copy()
-            qpos_minus[i] -= epsilon
-            self._scratch_data.qpos[:] = qpos_minus
-            self._mujoco.mj_forward(self.model, self._scratch_data)
-            pos_minus = self._scratch_data.xpos[body_id].copy()
-
-            # Central difference
-            jacp_numerical[:, i] = (pos_plus - pos_minus) / (2 * epsilon)
+            direction[i] = 1.0
+            jacp_numerical[:, i] = (
+                displaced_position(epsilon) - displaced_position(-epsilon)
+            ) / (2 * epsilon)
+            direction[i] = 0.0
 
         # Compute error
         diff = (jacp_analytical - jacp_numerical).ravel()
