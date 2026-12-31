@@ -48,10 +48,6 @@ LEGACY_SHORTCUT_FILENAME: str = "Golf Modeling Suite.lnk"
 CANONICAL_ICON_CANDIDATES: tuple[str, ...] = (
     "golf_logo.ico",
     "golf_suite_unified.ico",
-    "golf_robot_windows_optimized.ico",
-    "golf_robot_ultra_sharp.ico",
-    "golf_robot_icon.ico",
-    "golf_icon.ico",
     "golf_logo.png",
 )
 
