@@ -89,7 +89,7 @@ def _list_field(entry: dict[str, Any], key: str) -> list[Any]:
     if value is None:
         return []
     if not isinstance(value, list):
-        raise ContractError(f"pip-audit report field {key!r} must be a list")
+        raise ContractError(f"field {key!r} must be a list")
     return value
 
 
@@ -139,7 +139,7 @@ def load_advisories(path: Path) -> list[Advisory]:
     return rows
 
 
-def cvss_v3_base_score(vector: str) -> float:
+def cvss_v3_base_score(vector: object) -> float:
     """Return the CVSS v3 base score encoded in ``vector``.
 
     Preconditions: ``vector`` is a CVSS 3.x string; anything else raises
@@ -182,7 +182,7 @@ def cvss_v3_base_score(vector: str) -> float:
     return math.ceil(min(total, 10.0) * 10) / 10
 
 
-def cvss_v4_base_score(vector: str) -> float:
+def cvss_v4_base_score(vector: object) -> float:
     """Validate the entire vector and score only its CVSS-B metrics."""
     stripped = _require_vector(vector)
     try:
@@ -202,23 +202,26 @@ def cvss_v4_base_score(vector: str) -> float:
 
 
 def _severity_and_found(record: dict[str, Any]) -> tuple[str, bool]:
+    """Return the worst severity and whether any usable severity was found.
+
+    A wrong-typed severity list or entry, or a CVSS v3/v4 entry with a non-string or
+    blank score, raises :class:`ContractError`; the source label cannot replace it.
+    """
     ranked = "low"
     found = False
-    for entry in record.get("severity") or []:
-        if not isinstance(entry, dict) or not isinstance(entry.get("score"), str):
-            continue
-        if not entry["score"].strip():
-            continue
+    for entry in _list_field(record, "severity"):
+        if not isinstance(entry, dict):
+            raise ContractError("OSV severity entry must be an object")
         try:
             if entry.get("type") == "CVSS_V4":
-                score = cvss_v4_base_score(entry["score"])
+                score = cvss_v4_base_score(entry.get("score"))
             elif entry.get("type") == "CVSS_V3":
-                score = cvss_v3_base_score(entry["score"])
+                score = cvss_v3_base_score(entry.get("score"))
             else:
                 continue
             candidate = severity_from_cvss(score)
         except ContractError:
-            raise  # a missing scorer is a toolchain failure, not a bad vector
+            raise  # unreadable input or a missing scorer: the check itself failed
         except ValueError:
             continue
         found = True

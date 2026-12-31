@@ -81,3 +81,67 @@ def test_wrong_typed_report_fields_exit_2(tmp_path: Path, vulns: Any) -> None:
 @pytest.mark.parametrize("vulns", [None, []])
 def test_absent_vulns_stay_clean(tmp_path: Path, vulns: Any) -> None:
     assert _run(tmp_path, _report(tmp_path, vulns)) == 0
+
+
+def _run_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: dict[str, Any]
+) -> int:
+    monkeypatch.setattr(gate, "fetch_advisory", lambda *_a, **_k: record)
+    return _run(tmp_path, _report(tmp_path, [{"id": "PYSEC-2026-4322"}]))
+
+
+@pytest.mark.parametrize("label", ["LOW", "HIGH"])
+@pytest.mark.parametrize(
+    "severity",
+    [
+        False,
+        True,
+        0,
+        5,
+        "",
+        "HIGH",
+        {},
+        {"type": "CVSS_V4", "score": V4_VECTOR},
+        ["HIGH"],
+        [None],
+    ],
+)
+def test_wrong_typed_osv_severity_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, severity: Any, label: str
+) -> None:
+    """A source label must not stand in for a severity list the gate cannot read."""
+    record = {"severity": severity, "database_specific": {"severity": label}}
+
+    assert _run_record(tmp_path, monkeypatch, record) == 2
+    with pytest.raises(gate.ContractError):
+        gate.severity_from_osv_record(record)
+
+
+@pytest.mark.parametrize("label", ["LOW", "HIGH"])
+@pytest.mark.parametrize("kind", ["CVSS_V3", "CVSS_V4"])
+@pytest.mark.parametrize("score", ["", "   ", None, True, False, 0, 9.8, [], {}])
+def test_unreadable_cvss_score_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, score: Any, kind: str, label: str
+) -> None:
+    record = {
+        "severity": [{"type": kind, "score": score}],
+        "database_specific": {"severity": label},
+    }
+
+    assert _run_record(tmp_path, monkeypatch, record) == 2
+
+
+@pytest.mark.parametrize(
+    "severity", [None, [], [{"type": "CVSS_V2", "score": None}], [{"type": "Ubuntu"}]]
+)
+@pytest.mark.parametrize(("label", "expected"), [("LOW", 0), ("HIGH", 1)])
+def test_absent_or_unknown_severity_types_defer_to_the_label(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    severity: Any,
+    label: str,
+    expected: int,
+) -> None:
+    record = {"severity": severity, "database_specific": {"severity": label}}
+
+    assert _run_record(tmp_path, monkeypatch, record) == expected
