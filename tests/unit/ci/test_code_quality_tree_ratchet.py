@@ -18,8 +18,8 @@ asserts on, see ``is_product_python``) and the byte-locked ``vendor/`` Tools
 tree (which the checker itself exempts via ``_is_pinned_tools_child_copy``)
 are not UpstreamDrift product code and are excluded.
 
-Every test here drives a stub checker through a fixture baseline; none scans
-the real tree, so the suite stays unit-lane cheap.
+The audit tests use stub findings. A regression check runs the real checker
+on two previously stale scripts without scanning the full tree.
 """
 
 from __future__ import annotations
@@ -419,6 +419,19 @@ def test_checked_in_baseline_matches_the_runner_defaults() -> None:
     for path, _message in loaded:
         assert path.endswith(".py")
         assert runner.in_audit_scope(path), f"{path} must not be baselined"
+
+
+def test_resolved_script_findings_stay_out_of_scheduled_baseline() -> None:
+    """The first two scripts in the #17354 report retired eight findings."""
+    runner = _load_runner("qc_ratchet_resolved")
+    paths = [
+        "scripts/check_document_title_case.py",
+        "scripts/run_agent_api_conformance.py",
+    ]
+    assert runner.run_checker(paths) == 0
+    baseline = runner.load_baseline(BASELINE)
+    stale = {key: count for key, count in baseline.items() if key[0] in paths}
+    assert not stale
 
 
 def test_step_still_delegates_and_comment_declares_the_ratchet() -> None:
