@@ -155,6 +155,11 @@ def run_benchmark(estimator: Estimator = baseline) -> dict[str, dict[str, float]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Run the benchmark CLI, print the JSON report and return 0.
+
+    ``--out`` writes the report to a file; ``--freeze`` also rewrites the
+    frozen baseline.
+    """
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--out", type=Path)
     parser.add_argument("--freeze", action="store_true", help="rewrite the baseline")

@@ -87,3 +87,8 @@ def test_cli_writes_the_report(tmp_path) -> None:
 def test_estimator_must_return_finite_points_of_the_same_shape() -> None:
     with pytest.raises(PreconditionError):
         bench.score(lambda p, r, i: p[:-1], bench.cases()[0])
+
+
+def test_public_cli_entry_point_is_documented() -> None:
+    """The code-quality gate requires public functions to carry a docstring."""
+    assert (bench.main.__doc__ or "").strip()
