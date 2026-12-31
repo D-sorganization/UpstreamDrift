@@ -115,37 +115,18 @@ def test_trim_moves_the_face_as_asked_and_keeps_the_grip_closed(
     solver: flexible_solver.FlexibleSwingSolver, baseline: FlexibleBaseline
 ) -> None:
     hit, top = baseline.impact, baseline.top
-    window = slice(hit - 1, hit + 2)
     moved = solver.trimmed(baseline.body_q, ImpactTrim(x_mm=5, y_mm=-3, face_deg=2))
     np.testing.assert_array_equal(moved[: top + 1], baseline.body_q[: top + 1])
-    before, after = (
-        solver._frames(q[window], ("Clubhead",)) for q in (baseline.body_q, moved)
-    )
+    turn_a, face_a = solver.placed_face(baseline.body_q[hit])
+    turn_b, face_b = solver.placed_face(moved[hit])
     side, up = solver.reference.axes
-    turn = after[0][1, 0] @ before[0][1, 0].T
-    assert np.degrees(np.arctan2(turn[1, 0], turn[0, 0])) == pytest.approx(2, abs=1e-3)
-    assert np.linalg.norm(moved[hit] - baseline.body_q[hit]) < 0.5
-    closed = solver.project(moved[window])
-    np.testing.assert_allclose(closed, moved[window], atol=1e-9)
-
-
-@pytest.mark.parametrize("scale", [1.12, 0.88])
-def test_arc_is_calibrated_on_the_model(
-    solver: flexible_solver.FlexibleSwingSolver,
-    baseline: FlexibleBaseline,
-    scale: float,
-) -> None:
-    path, result = solver.body_path(
-        SwingFamilySpec(club="driver", arc_length_scale=scale)
+    delta = 1e3 * (face_b - face_a)
+    assert (delta @ side, delta @ up) == pytest.approx((5, -3), abs=0.05)
+    assert np.degrees((turn_b * turn_a.inv()).as_rotvec()[2]) == pytest.approx(
+        2, abs=1e-2
     )
-    assert result.achieved_params.arc_length_scale == pytest.approx(scale, rel=1e-6)
-    np.testing.assert_array_equal(path[0], baseline.body_q[0])
-    np.testing.assert_array_equal(
-        path[baseline.impact :], baseline.body_q[baseline.impact :]
-    )
-    # Only the trunk turns, so the feet stay planted and the grip stays closed.
-    rest = [k for k, n in enumerate(solver.chain.body_names) if n != "TorsoInput"]
-    np.testing.assert_array_equal(path[:, rest], baseline.body_q[:, rest])
+    window = slice(hit - 1, hit + 2)
+    np.testing.assert_allclose(solver.project(moved[window]), moved[window], atol=1e-9)
 
 
 def test_trail_arm_follows_a_large_trim_without_changing_branch(

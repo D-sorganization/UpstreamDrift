@@ -36,11 +36,13 @@ trial's speed, strike, face and strain. Completed cases also get
 3. **Target.** The ball sits on the baseline's own solved face path. Its direction
    and face azimuth at impact are what each variant must reproduce.
 4. **Delivery.** Strike error is the face-centre offset where the path crosses the
-   impact plane. Trunk and lead-arm IK applies the trim over a C² window from the top.
-   It controls face-centre position and azimuth. Loft and lie may change slightly.
+   impact plane. Trunk and lead-arm IK applies the trim over a C² window from the
+   top. Strike and face azimuth follow the trim, while loft and lie are held softly.
    The trail arm then closes the grip, each sample seeded from the last. A jump of
-   more than 1.5° between samples is a failure. 125 mph cases also solve for α. Other cases keep
-   α = 1. Limits are 1 mm and 0.25°, with at most 80 mm and 15° of trim.
+   more than 1.5° between samples is a failure. 125 mph cases also solve for α.
+   Other cases keep α = 1. Accepted errors are 1 mm and 0.25°. The commanded trim may
+   reach 120 mm and 15°. It exceeds the error it fixes, because the shaft bends back
+   against part of it.
 5. **Contact.** Trial speed is taken where the face first reaches a ball shifted by
    the strike error, so that a miss can still be corrected. The accepted swing must
    hit the ball at its real position.

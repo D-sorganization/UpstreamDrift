@@ -21,6 +21,7 @@ from scipy.linalg import eigh
 from scipy.spatial.transform import Rotation
 
 from src.shared.python.core.physics_constants import GOLF_BALL_RADIUS_M
+from src.shared.python.motion_matching import club_face_target as face
 from src.shared.python.motion_matching.pipeline.constants import (
     TRAIL_ARM_WELD_COORDINATES,
 )
@@ -87,9 +88,15 @@ ARC_BRACKET = (-0.6, 0.6)
 STEP_FRACTION = 0.9
 STRIKE_TOLERANCE_MM = 1.0
 FACE_TOLERANCE_DEG = 0.25
-MAX_OFFSET_MM = 80.0
+#: Search bound on the commanded correction, not an admission limit. The shaft
+#: bends back against part of it, so commands exceed the strike error they fix.
+MAX_OFFSET_MM = 120.0
 MAX_ANGLE_DEG = 15.0
 TRIM_DAMPING = 0.9
+#: Trim least squares: strike and azimuth rows, then joint change, each relative
+#: to one radian of loft or lie change.
+TRIM_STIFFNESS = 1e3
+TRIM_JOINT_WEIGHT = 0.1
 CONTACT_GAP_M = 1e-3
 MAX_CORRECTION_STEP_RAD = math.radians(1.5)
 SEQUENCE_FRAMES = ("Hip", "Spine", "LS", "Grip")
@@ -312,50 +319,58 @@ class FlexibleSwingSolver:
         )
         return path, result
 
+    def placed_face(self, body_q: Array) -> tuple[Rotation, Array]:
+        """World head rotation and face centre of one pose with a straight shaft."""
+        kin, frame = self.chain.kinematics, face.FACE_FRAME
+        rotation, origin = kin.body_poses(self._pose(body_q), [frame])[frame]
+        centre = origin + rotation @ face.face_centre_in_frame(self.chain.spec)
+        return Rotation.from_matrix(rotation), centre
+
     def trimmed(self, body_q: Array, trim: ImpactTrim) -> Array:
-        """Move the impact face by a trunk and lead-arm correction that grows from the top."""
+        """Move the impact face by a trunk and lead-arm correction.
+
+        The correction grows from the top. Strike and azimuth follow the trim.
+        Loft and lie are held softly against joint motion: letting them drift
+        turns the bent tip away from the target, and holding them exactly pulls
+        the trail arm to the end of its reach.
+        """
         if trim == ImpactTrim():
             return body_q
-        kin, spec = self.chain.kinematics, self.chain.spec
-        from src.shared.python.motion_matching.club_face_target import (
-            FACE_FRAME,
-            face_centre_in_frame,
-        )
-
-        local = face_centre_in_frame(spec)
         side, up = self.reference.axes
         columns = [self._column(name) for name in TRIM_JOINTS]
-        pose = body_q[self.baseline.impact].copy()
-
-        def placed(row: Array) -> tuple[Rotation, Array]:
-            rotation, origin = kin.body_poses(self._pose(row), [FACE_FRAME])[FACE_FRAME]
-            return Rotation.from_matrix(rotation), origin + rotation @ local
-
-        start, face = placed(pose)
-        goal = face + (trim.x_mm * side + trim.y_mm * up) / 1e3
+        native = body_q[self.baseline.impact]
+        pose = native.copy()
+        start, centre = self.placed_face(pose)
+        goal = centre + (trim.x_mm * side + trim.y_mm * up) / 1e3
         turned = Rotation.from_rotvec([0, 0, math.radians(trim.face_deg)]) * start
+        weights = np.array([1.0, 1.0, TRIM_STIFFNESS])
 
         def error(row: Array) -> Array:
-            # Loft and lie may follow. Holding them too costs large joint changes.
-            rotation, point = placed(row)
-            turn = (rotation * turned.inv()).as_rotvec()[2:]
-            return np.concatenate((point - goal, turn))
+            rotation, point = self.placed_face(row)
+            return np.concatenate(
+                (
+                    TRIM_STIFFNESS * (point - goal),
+                    weights * (rotation * turned.inv()).as_rotvec(),
+                    TRIM_JOINT_WEIGHT * (row - native)[columns],
+                )
+            )
 
-        for _ in range(20):
+        for _ in range(30):
             residual = error(pose)
-            if np.linalg.norm(residual) < 1e-9:
-                break
-            jac = np.empty((4, len(columns)))
+            jac = np.empty((residual.size, len(columns)))
             for k, column in enumerate(columns):
                 probe = pose.copy()
                 probe[column] += 1e-6
                 jac[:, k] = (error(probe) - residual) / 1e-6
-            pose[columns] -= np.linalg.lstsq(jac, residual, rcond=1e-6)[0]
+            step = np.linalg.lstsq(jac, residual, rcond=None)[0]
+            pose[columns] -= step
+            if np.abs(step).max() < 1e-8:
+                break
         else:
             raise ValueError("Impact trim IK did not converge")
         phase, top, hit = self.grid.phase, self.grid.top, self.grid.impact
         window = ramp(phase, phase[top], phase[hit])
-        moved = body_q + np.outer(window, pose - body_q[hit])
+        moved = body_q + np.outer(window, pose - native)
         return self._follow(moved)
 
     def _follow(self, body_q: Array) -> Array:
