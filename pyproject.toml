@@ -468,6 +468,7 @@ allow-direct-references = true
 # docs/, tests/, and vendor/ are NOT listed here and are therefore excluded.
 include = [
     "src/**/*",
+    "render/presets/registry.json",
     "ui/dist/**/*",  # Bundled web UI (built by build_hooks.py); sdist only —
                      # the wheel gets ui/dist via build_hooks.py force_include
                      # because `packages = ["src"]` makes this list inert (#8018).
@@ -501,6 +502,8 @@ packages = [
 ]
 
 [tool.hatch.build.targets.wheel.force-include]
+# The fleet-render CLI resolves its registry relative to the root containing src/.
+"render/presets/registry.json" = "render/presets/registry.json"
 # NOTE: src/shared/python/sidekick -> sidekick is force-included per file by
 # build_hooks.py. A whole-directory entry here bypasses the `exclude` patterns
 # above (hatchling never applies them to forced files) and shipped the entire
