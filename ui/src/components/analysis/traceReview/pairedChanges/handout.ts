@@ -6,6 +6,7 @@ import { handoutStyle } from './handoutStyle';
 
 export type Options = { data: Check; selected: number; all: boolean; cue: string };
 export const maxCueLength = 180;
+const handoutTitle = 'Swing Session';
 
 function add<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K, text = '') {
   const node = parent.ownerDocument.createElement(tag);
@@ -15,7 +16,7 @@ function add<K extends keyof HTMLElementTagNameMap>(parent: HTMLElement, tag: K,
 }
 
 function prepare() {
-  const doc = document.implementation.createHTMLDocument('Swing session');
+  const doc = document.implementation.createHTMLDocument(handoutTitle);
   doc.documentElement.lang = 'en';
   add(doc.head, 'meta').setAttribute('charset', 'utf-8');
   const policy = add(doc.head, 'meta');
@@ -32,25 +33,25 @@ function prepare() {
 function header(parent: HTMLElement, { data, cue, all, selected }: Options) {
   const { study, unit, label, from, to } = data;
   const bar = add(parent, 'header');
-  add(bar, 'small', 'UpstreamDrift · Swing session');
+  add(bar, 'small', 'UpstreamDrift · ' + handoutTitle);
   add(bar, 'h1', title(from) + ' → ' + title(to));
-  add(bar, 'p', label + ' · ' + (all ? 'All swings' : 'Focus on swing ' + (selected + 1)));
+  add(bar, 'p', label + ' · ' + (all ? 'All Swings' : 'Focus on Swing ' + (selected + 1)));
   if (cue.trim()) {
     const note = add(bar, 'aside');
-    add(note, 'h2', 'Coach cue');
+    add(note, 'h2', 'Coach Cue');
     add(note, 'p', cue.trim());
   }
   const facts = add(bar, 'section');
   const summary = study.summary;
   if (summary) {
-    add(add(facts, 'p', 'Session median'), 'strong', signed(summary.median, unit));
+    add(add(facts, 'p', 'Session Median'), 'strong', signed(summary.median, unit));
     add(
-      add(facts, 'p', 'Middle half'),
+      add(facts, 'p', 'Middle Half'),
       'strong',
       signed(summary.low, unit) + ' to ' + signed(summary.high, unit),
     );
   } else add(facts, 'p', 'Three complete swings are required for a session median.');
-  add(facts, 'p', study.count + ' of ' + study.rows.length + ' complete swings');
+  add(facts, 'p', study.count + ' of ' + study.rows.length + ' Complete Swings');
   add(
     bar,
     'p',
@@ -118,7 +119,7 @@ function draw(
         reading(pair.end, unit) +
         ' · ' +
         reading(pair.duration, 'ms') +
-        ' · Sample indices ' +
+        ' · Sample Indices ' +
         pair.first +
         ' → ' +
         pair.last,
@@ -132,7 +133,7 @@ function draw(
   add(
     card,
     'p',
-    range + row.valid + '/' + total + ' timing pairs' + (row.reason ? ' · ' + row.reason : ''),
+    range + row.valid + '/' + total + ' Timing Pairs' + (row.reason ? ' · ' + row.reason : ''),
   );
 }
 
@@ -150,12 +151,12 @@ export function sessionHandout(options: Options) {
   header(doc.body, options);
   const scale = bounds(data);
   const shift = data.radius;
-  add(doc.body, 'h2', `Shift each event by up to ${shift} ${shift === 1 ? 'sample' : 'samples'}`);
+  add(doc.body, 'h2', `Shift Each Event by up to ${shift} ${shift === 1 ? 'Sample' : 'Samples'}`);
   if (scale)
     add(
       doc.body,
       'p',
-      'Shared scale ' +
+      'Shared Scale ' +
         signed(scale.min, data.unit) +
         ' to ' +
         signed(scale.max, data.unit) +
