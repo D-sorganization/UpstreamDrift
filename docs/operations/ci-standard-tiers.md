@@ -120,14 +120,16 @@ Review that record together with replacement coverage or the retirement reason;
 missing records, malformed records and unrelated deletions fail closed. No blanket
 label exempts unlisted files.
 
-Three-shard assignment packs every file recorded in
+Six-shard assignment packs every file recorded in
 `scripts/config/unit_gate_shard_balance.json` longest-first (#16255). That
-receipt stores the full per-file JUnit sums from the cited merge-group run,
-plus the source commit, job IDs and the four-worker xdist width. Those sums
+receipt stores the full per-file JUnit sums from the cited 3-shard merge-group
+run, plus the source commit, job IDs and the four-worker xdist width. Those sums
 are not wall-clock. Files whose sums later moved by at least 24 seconds were
 refreshed from merge-group run 47579142562 so shard 3 does not keep that
-stale heavy share. After that pack, an unpackaged test file that shares its
-filename with another moves to a shard that does not already hold the
+stale heavy share, and the matrix was raised from 3 to 6 legs (`shard_count: 6`)
+so each leg runs half as many modules and avoids ~30-minute merge-group runs
+and xdist worker crashes. After that pack, an unpackaged test file that shares
+its filename with another moves to a shard that does not already hold the
 filename, so pytest prepend mode does not raise ImportPathMismatchError.
 Files absent from the table, and any shard count other
 than `shard_count`, stay on CRC32. The unit-gate leg timeout is 45 minutes,

@@ -385,6 +385,7 @@ class TestWebSocket:
         assert websocket.sent[0] == {
             "type": "session_info",
             "session_id": "test-session-123",
+            "resumed": False,
         }
         assert websocket.sent[-1] == {"type": "error", "detail": "Connection error"}
         assert any(
@@ -435,6 +436,7 @@ class TestWebSocket:
         assert websocket.sent[0] == {
             "type": "session_info",
             "session_id": sensitive_session_id,
+            "resumed": True,
         }
         assert any(
             record.message

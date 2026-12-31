@@ -70,6 +70,7 @@ REDIRECTED_ROOTS: dict[str, Path | None] = {
     "file_watcher": None,
     "logging_pkg": None,
     "notes": None,
+    "plane_tilts": None,
     "plot_engine": None,
     "plot_theme": None,
     "programmatic_pid": None,
@@ -220,10 +221,22 @@ class _BoundLoader(Loader):
         self.module = module
 
     def create_module(self, spec: ModuleSpec) -> types.ModuleType:
+        """Return the already-imported canonical module instead of creating a new one.
+
+        PEP 451 loader hook: returning the existing module object ensures the
+        legacy ``src.shared.python.<root>`` import binds to the identical
+        ``sys.modules`` instance as the canonical ``shared.python.<root>`` entry.
+        """
         del spec
         return self.module
 
     def exec_module(self, module: types.ModuleType) -> None:
+        """Skip re-executing the canonical module bound by :meth:`create_module`.
+
+        PEP 451 loader hook: the canonical module was already imported and
+        initialized before this loader was constructed, so re-running its body
+        would duplicate top-level side effects.
+        """
         del module
 
 
@@ -286,6 +299,15 @@ class SeamRedirectFinder(MetaPathFinder):
         path: Sequence[str] | None = None,
         target: types.ModuleType | None = None,
     ) -> ModuleSpec | None:
+        """Resolve a redirected legacy import to a spec backed by the canonical module.
+
+        PEP 451 meta-path finder hook: intercepts spellings in
+        :data:`REDIRECTED_ROOTS` and :data:`TOP_LEVEL_REDIRECTS`, ensures the
+        pinned Tools tree is on ``sys.path``, imports the canonical module, and
+        returns a :class:`ModuleSpec` whose loader (:class:`_BoundLoader`)
+        aliases that exact module object while preserving package search paths.
+        Returns ``None`` for unrelated module names or missing submodules.
+        """
         del path, target
         resolved = self._canonical(fullname)
         if resolved is None:

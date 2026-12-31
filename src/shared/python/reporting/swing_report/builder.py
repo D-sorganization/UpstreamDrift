@@ -36,6 +36,7 @@ from .contract import (
     SwingReport,
     Uncertainty,
 )
+from .plots import builder_plot_spec
 from .policy import (
     ADVERTISED,
     NOT_VALIDATED_LABEL,
@@ -54,7 +55,6 @@ SCOPES = ("full", "custom")
 EVIDENCE_REF = "DV-10382"
 UNKNOWN_HASH = "0" * 64  # sentinel for a run whose model hash is unavailable
 MIN_ENGINES_FOR_SPREAD = 2
-_PLOT_KIND = {"kinematic_sequence": "sequence_timeline"}
 # Import name differs from distribution name for some engines.
 _DISTRIBUTIONS = {"pinocchio": ("pin",), "drake": ("drake",)}
 
@@ -212,19 +212,15 @@ def _withheld(qid: str, healthy: list[EngineResult]) -> Quantity:
     )
 
 
-def _title(qid: str) -> str:
-    return qid.replace("_", " ").title()
-
-
 def _plot_for(quantity: Quantity, run_engines: tuple[str, ...]) -> PlotDescriptor:
     qid = quantity.quantity_id
-    kind = _PLOT_KIND.get(qid, "time_series")
+    spec = builder_plot_spec(qid)
     if quantity.status == STATUS_WITHHELD:
         return PlotDescriptor(
-            plot_id=f"{qid}_plot",
-            title=_title(qid),
+            plot_id=spec.plot_id,
+            title=spec.title,
             quantity_id=qid,
-            kind=kind,
+            kind=spec.kind,
             engines=run_engines,
             render="unavailable",
             unavailable_reason=quantity.reason or "not validated",
@@ -233,10 +229,10 @@ def _plot_for(quantity: Quantity, run_engines: tuple[str, ...]) -> PlotDescripto
         )
     first = quantity.series[0]
     return PlotDescriptor(
-        plot_id=f"{qid}_plot",
-        title=_title(qid),
+        plot_id=spec.plot_id,
+        title=spec.title,
         quantity_id=qid,
-        kind=kind,
+        kind=spec.kind,
         engines=tuple(s.engine for s in quantity.series),
         render="values",
         units=first.units,

@@ -118,7 +118,10 @@ def test_the_hands_hold_the_tapered_grip_by_default_and_the_butt_cap_switches() 
     raw = dict(load_settings_mapping())
     settings = settings_from_mapping(raw)
     assert settings.grip_taper == load_golf_grip().taper
-    assert settings.grip_profile is None  # the butt cap is off by default
+    # The cap stays off the default for a pose reason, not a measure one:
+    # the pair ratchets (#15278) need a retune first. The capped solve and
+    # its measures are proven in test_qa_butt_cap_contact_15185.py.
+    assert settings.grip_profile is None
     raw["grip"] = {**raw["grip"], "butt_cap": True}
     assert (
         settings_from_mapping(raw).grip_profile == load_golf_grip().to_tapered_profile()

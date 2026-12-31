@@ -192,10 +192,14 @@ def test_windows_backslash_prefixes_are_stripped_and_never_leak() -> None:
     out = sanitize_and_normalize_c3d_metadata(
         **_raw_fixture(marker_labels=raw_labels, required_markers=expected)
     )
-    assert out.marker_labels == expected
+    if out.marker_labels != expected:
+        raise AssertionError(
+            f"vendor prefixes not stripped cleanly: {out.marker_labels}"
+        )
     payload = out.to_canonical_json()
     for leaked in ("\\", "Synthetic Golfer", "capture-host", "private-share"):
-        assert leaked not in payload
+        if leaked in payload:
+            raise AssertionError(f"canonical JSON leaked {leaked!r}: {payload}")
 
 
 def test_marker_labels_with_backslash_home_or_user_prefixes_are_rejected() -> None:
@@ -222,7 +226,10 @@ def test_normalized_anthropometry_rejects_negative_segments() -> None:
     segments = list(base.segment_masses_kg)
     segments[0] = -1.0
     segments[1] = base.segment_masses_kg[0] + base.segment_masses_kg[1] + 1.0
-    assert abs(sum(segments) - base.mass_kg) <= 1e-9
+    if not abs(sum(segments) - base.mass_kg) <= 1e-9:
+        raise AssertionError(
+            "the probe must keep the mass closure to isolate positivity"
+        )
     with pytest.raises(NumericBoundsError):
         _anthropometry(segment_masses_kg=tuple(segments))
 
@@ -971,8 +978,7 @@ def test_named_partition_rejects_masses_it_did_not_produce() -> None:
 
 def test_named_partition_accepts_masses_derived_from_its_fractions() -> None:
     mass = 82.5
-    first = tuple(fraction * mass for fraction in mod.SEGMENT_MASS_FRACTIONS_16[:-1])
-    masses = first + (mass - math.fsum(first),)
+    masses = tuple(fraction * mass for fraction in mod.SEGMENT_MASS_FRACTIONS_16)
     record = mod.NormalizedAnthropometryV1(
         baseline_id="capture-A",
         height_m=1.82,
@@ -1103,7 +1109,6 @@ def test_validated_segment_storage_stays_immutable() -> None:
     mass = 82.5
     fractions = mod.SEGMENT_MASS_FRACTIONS_16
     segments = [fraction * mass for fraction in fractions]
-    segments[15] = mass - sum(segments[:15])
     record = mod.NormalizedAnthropometryV1(
         baseline_id="capture-A",
         height_m=1.82,

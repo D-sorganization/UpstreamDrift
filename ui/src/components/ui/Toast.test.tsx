@@ -45,6 +45,14 @@ describe('ToastProvider', () => {
     vi.useRealTimers();
   });
 
+  it('names the notification group without duplicating live announcements', () => {
+    const api = setup();
+    emit(api, 'Review saved', 'success');
+    const group = screen.getByRole('group', { name: 'Notifications' });
+    expect(group).not.toHaveAttribute('aria-live');
+    expect(group).toContainElement(screen.getByRole('status'));
+  });
+
   it('caps the visible stack at 5, dropping the oldest', () => {
     const getApi = setup();
     for (let i = 0; i < 10; i++) {

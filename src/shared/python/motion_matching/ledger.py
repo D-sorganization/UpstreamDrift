@@ -50,7 +50,10 @@ DEFAULT_ROOTS: tuple[Path, ...] = (
 #: (e.g. a MATLAB unit-test run of an appearance file). They carry no swing
 #: metrics or verdicts, so indexing them would only add unclassified rows.
 NON_SWING_RECEIPT_SCHEMAS: frozenset[str] = frozenset(
-    {"simscape-appearance-receipt/v1"}
+    {
+        "simscape-appearance-receipt/v1",
+        "simscape-appearance-render-receipt/v1",
+    }
 )
 
 

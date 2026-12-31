@@ -18,6 +18,8 @@ import pytest
 
 from src.shared.python.motion_matching.marker_arm_sizing import ArmMarkerSettings
 from src.shared.python.motion_matching.marker_elbow_flexion import (
+    ModelElbowTrace,
+    compare_elbow_flexion,
     elbow_flexion_at_events,
     elbow_flexion_receipt_rows,
     elbow_flexion_series,
@@ -200,3 +202,111 @@ def test_receipt_rows_preconditions() -> None:
         elbow_flexion_receipt_rows(marker, {"address": 0.1})
     with pytest.raises(ValueError, match="address"):
         elbow_flexion_receipt_rows(marker, {"address": 4.0, "impact": 0.1})
+
+
+def _swing_inputs():
+    """Different lead and trail angles make a side swap observable."""
+    truth = np.array([0.4, 0.5, 0.7, 0.9])
+    settings = _no_wrist_offset()
+    points, valid = _capture({"R": truth, "L": truth + 0.6}, settings)
+    times = np.array([-0.1, 0.0, 0.12, 0.3])
+    return {
+        "time_s": times,
+        "points_m": points,
+        "valid": valid,
+        "labels": LABELS,
+        "before": ModelElbowTrace("R", times.copy(), truth + [0.3, 1.0, -0.4, 0.0]),
+        "after": ModelElbowTrace("R", times.copy(), truth + [-0.1, 0.0, 0.2, 0.0]),
+        "settings": settings,
+    }
+
+
+def test_whole_swing_pairs_both_runs_on_the_same_observed_frames() -> None:
+    inputs = _swing_inputs()
+    inputs["valid"][1, LABELS.index("RElbowOut")] = False
+    inputs["valid"][2, LABELS.index("LWristTop")] = False
+    report = compare_elbow_flexion(**inputs)
+
+    assert report.side == "R"
+    assert report.frames_used == 3
+    assert [row.time_s for row in report.frames] == pytest.approx(inputs["time_s"])
+    first, gap, third, last = report.frames
+    assert first.marker_rad == pytest.approx(0.4)
+    assert first.before_error_rad == pytest.approx(0.3)
+    assert first.after_error_rad == pytest.approx(-0.1)
+    assert gap.marker_rad is gap.before_error_rad is gap.after_error_rad is None
+    assert (gap.before_rad, gap.after_rad) == pytest.approx((1.5, 0.5))
+    assert third.before_error_rad == pytest.approx(-0.4)
+    assert last.marker_rad == pytest.approx(0.9)
+    assert report.before_rms_rad == pytest.approx(math.sqrt(0.25 / 3))
+    assert report.after_rms_rad == pytest.approx(math.sqrt(0.05 / 3))
+
+
+@pytest.mark.parametrize("run", ["before", "after"])
+def test_whole_swing_refuses_a_time_shift_or_side_swap(run: str) -> None:
+    inputs = _swing_inputs()
+    trace = inputs[run]
+    inputs[run] = ModelElbowTrace("R", trace.time_s + 0.001, trace.angle_rad)
+    with pytest.raises(ValueError, match="time"):
+        compare_elbow_flexion(**inputs)
+    inputs[run] = ModelElbowTrace("L", trace.time_s, trace.angle_rad)
+    with pytest.raises(ValueError, match="side"):
+        compare_elbow_flexion(**inputs)
+
+
+@pytest.mark.parametrize("bad", [math.inf, math.nan, -0.01, math.pi + 0.01])
+def test_whole_swing_rejects_bad_model_angles_even_in_a_marker_gap(bad: float) -> None:
+    inputs = _swing_inputs()
+    inputs["valid"][0, :] = False
+    inputs["after"].angle_rad[0] = bad
+    with pytest.raises(ValueError, match="after"):
+        compare_elbow_flexion(**inputs)
+
+
+@pytest.mark.parametrize("bad", [0.0, -0.2, math.nan, math.inf])
+def test_whole_swing_requires_finite_increasing_time(bad: float) -> None:
+    inputs = _swing_inputs()
+    for times in (inputs["time_s"], inputs["before"].time_s, inputs["after"].time_s):
+        times[2] = bad
+    with pytest.raises(ValueError, match="time"):
+        compare_elbow_flexion(**inputs)
+
+
+def test_whole_swing_refuses_missing_observations_and_unpaired_samples() -> None:
+    inputs = _swing_inputs()
+    inputs["valid"][:, LABELS.index("RShoulderTop")] = False
+    with pytest.raises(ValueError, match="no valid"):
+        compare_elbow_flexion(**inputs)
+    inputs = _swing_inputs()
+    inputs["before"] = ModelElbowTrace("R", inputs["time_s"], np.zeros((4, 1)))
+    with pytest.raises(ValueError, match="before"):
+        compare_elbow_flexion(**inputs)
+    inputs = _swing_inputs()
+    inputs["points_m"] = inputs["points_m"][:-1]
+    inputs["valid"] = inputs["valid"][:-1]
+    with pytest.raises(ValueError, match="frame"):
+        compare_elbow_flexion(**inputs)
+
+
+def test_whole_swing_never_silently_drops_a_corrupt_observation() -> None:
+    inputs = _swing_inputs()
+    inputs["points_m"][1, LABELS.index("RElbowOut"), 0] = math.nan
+    with pytest.raises(ValueError, match="finite"):
+        compare_elbow_flexion(**inputs)
+    inputs["valid"][1, LABELS.index("RElbowOut")] = False
+    assert compare_elbow_flexion(**inputs).frames_used == 3
+
+
+def test_whole_swing_refuses_ambiguous_labels_and_non_boolean_masks() -> None:
+    inputs = _swing_inputs()
+    with pytest.raises(ValueError, match="unique"):
+        compare_elbow_flexion(**{**inputs, "labels": (*LABELS[:-1], LABELS[0])})
+    with pytest.raises(ValueError, match="boolean"):
+        compare_elbow_flexion(**{**inputs, "valid": inputs["valid"].astype(int)})
+
+
+def test_whole_swing_refuses_boolean_model_angles() -> None:
+    inputs = _swing_inputs()
+    inputs["after"] = ModelElbowTrace("R", inputs["time_s"], np.ones(4, dtype=bool))
+    with pytest.raises(ValueError, match="after"):
+        compare_elbow_flexion(**inputs)

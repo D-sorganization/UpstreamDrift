@@ -51,6 +51,10 @@ env:
   PIP_RETRIES: "10"
   PIP_DEFAULT_TIMEOUT: "60"
 
+# Checkout policy (#17831): a hosted checkout can hang until the job limit, so
+# every checkout has a short step timeout and one fail-closed retry. The first
+# attempt tolerates failure only so the retry can run; keep both `with:` equal.
+# Contract: tests/ci/test_ci_checkout_retry_17831.py.
 jobs:
   local-only-workflows:
     name: Enforce local-only workflow routing
@@ -66,6 +70,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 2
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install workflow parser dependency
         shell: bash
         run: |
@@ -101,6 +112,13 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Run GitHub Actions pinning guard
         shell: bash
         run: python3 scripts/check_github_actions_pinned.py
@@ -131,6 +149,13 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Run workflow inventory guard
         shell: bash
         run: python3 scripts/check_workflow_inventory.py
@@ -160,6 +185,13 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Run URDF layering guard
         shell: bash
         run: python3 scripts/ci/check_urdf_layering.py
@@ -241,8 +273,17 @@ jobs:
         run: git config --global core.longpaths true
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           # Shallow fetch prevents checkout hang on all-ref fetch (#14419).
+          fetch-depth: 1
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
           fetch-depth: 1
 
       - name: Detect non-docs changes
@@ -396,6 +437,17 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          # Full history: Code Quality Check and the deleted-test guard diff from
+          # the merge base, which a shallow clone cannot resolve.
+          fetch-depth: 0
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
       # Canary for #17003: this is the only workflow that seeds, and the only
@@ -524,6 +576,23 @@ jobs:
 
       - name: Generated Capability Atlas Freshness
         run: python3 -m scripts.generate_capability_atlas --check
+
+      # FC-032 (#17397): a pull request may not relax a parity tolerance
+      # ceiling relative to the branch it targets. The comparison is
+      # fail-closed - an unreadable baseline ref fails this step instead of
+      # skipping the drift check. Runs after the dependency install above so
+      # PyYAML is present.
+      - name: Parity Tolerance Ceiling vs Base Branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+            python3 scripts/validate_parity_capability_matrix.py \
+              --base-ref "origin/${{ github.base_ref }}"
+          else
+            python3 scripts/validate_parity_capability_matrix.py
+          fi
 
       - name: Pin Type Toolchain
         run: |
@@ -704,7 +773,7 @@ jobs:
           python -m ensurepip --upgrade || true
           "$audit_python" -m pip install --upgrade pip
           python -m ensurepip --upgrade || true
-          "$audit_python" -m pip install "pip-audit==2.10.0"
+          "$audit_python" -m pip install "pip-audit==2.10.0" "cvss==3.6"
 
           set +e
           # OSV, not the default PyPI/ESMS source: on requirements.lock the PyPI
@@ -734,9 +803,13 @@ jobs:
             --waiver-file scripts/config/pip_audit_waivers.json
           run_with_heartbeat "pip-audit waiver-enforced scan" "$audit_python" -m pip_audit --timeout 60 --vulnerability-service osv -r requirements-dev.lock "${pip_audit_waiver_flags[@]}"
 
-      # Code Quality Check (Issue #781 / #15765). The checker status is the
-      # gate. Review events check changed Python files; schedule and manual
-      # runs audit the tree and do not mask a non-zero status.
+      # Code Quality Check (Issue #781 / #15765). Review events check changed
+      # Python files with the checker status as the gate; schedule and manual
+      # runs audit the tree against the checked-in baseline ratchet
+      # (scripts/config/code_quality_baseline.json), which compares instead of
+      # masking: new findings, stale entries, or an unexplained checker status
+      # all stay red, and the audit scope excludes the test corpus and the
+      # byte-locked vendor tree like the runner's own product doctrine (#17077).
       - name: Code Quality Check
         shell: bash
         env:
@@ -807,6 +880,17 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          # Full history: the push scan diffs from `event.before`, any number of
+          # commits back, and the merge_group scan diffs from HEAD~1.
+          fetch-depth: 0
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
       - name: Isolate Python tool cache (prevent shared-cache races)
@@ -1071,7 +1155,18 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 4
 
+        with:
+          # Full history: the changed-file budgets diff `base...HEAD`, which needs
+          # the merge base with the default branch.
+          fetch-depth: 0
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
       - name: Fetch pinned Tools packages
@@ -1272,6 +1367,13 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install Unit Gate Python
         # The legs build their venv on 3.11 and pyo3 is not abi3 here, so this
         # interpreter decides the wheel tag the legs must accept.
@@ -1347,17 +1449,19 @@ jobs:
   # test modules hashed to its shard (scripts/ci/pytest_unit_gate_shard.py), so
   # every module runs in exactly one leg. The job key is unchanged, so
   # `needs.unit-test-gate.result` in quality-gate fails if any leg fails.
-  # Three legs since 2026-11-20: with two, leg 2 was cancelled at the 35 minute
-  # limit at 93 % of its tests (30 min of pytest after 6 min of setup) on five
-  # consecutive pull-request and merge-queue runs, so nothing could merge.
+  # Six legs since 2026-12-25: with three, merge_group runs still ran ~30 min
+  # per leg (~19.6k tests) and xdist worker crashes ejected good PRs (e.g.
+  # PR #17347 gw1). Splitting to 6 legs halves per-leg load while keeping the
+  # job key unchanged so `needs.unit-test-gate.result` in quality-gate still
+  # aggregates every leg under the ruleset-required `quality-gate` check.
   unit-test-gate:
-    name: unit-test-gate (${{ matrix.shard }}/3)
+    name: unit-test-gate (${{ matrix.shard }}/6)
     needs: [pick-runner, changed-paths, unit-gate-rust-wheel]
     if: needs.changed-paths.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: >-
       ${{ github.event.pull_request &&
       github.event.pull_request.head.repo.full_name != github.repository &&
@@ -1382,6 +1486,13 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Fetch default branch for ownership guards
         # The child-copy guard needs origin/<default> even for a PR stacked on
         # a feature branch. Fetch into that remote-tracking ref explicitly;
@@ -1500,7 +1611,7 @@ jobs:
             xvfb-run --auto-servernum python -m pytest
             -p no:xvfb
             -p scripts.ci.pytest_unit_gate_shard
-            --unit-gate-shard=${{ matrix.shard }}/3
+            --unit-gate-shard=${{ matrix.shard }}/6
             --junitxml="$RUNNER_TEMP/unit-gate-${{ matrix.shard }}.xml"
             -m "unit and not slow and not live_simulation and not requires_gl and not requires_drake and not requires_opensim and not requires_mujoco and not requires_pinocchio and not requires_myosuite and not requires_jaxsim and not requires_nimble and not requires_rerun and not requires_casadi and not requires_crocoddyl and not requires_network and not requires_gpu and not requires_mocap_fixtures"
             -n 4
@@ -1553,8 +1664,18 @@ jobs:
             rm -rf .git
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
         with:
-          fetch-depth: 0
+          # Depth 1: the release checks read only the HEAD tree and its SHA.
+          fetch-depth: 1
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
       - name: Isolate Python tool cache
         if: runner.os != 'Windows'
         shell: bash
@@ -1605,6 +1726,17 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          # Full history: the title-case check diffs from the event base SHA,
+          # which can be any number of commits behind HEAD.
+          fetch-depth: 0
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
 
@@ -1628,6 +1760,16 @@ jobs:
       # Depth 1: the companion check reads only `git rev-parse HEAD`, and a
       # full-history clone alone exhausted this job's 15 minutes (PR 16170).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -1685,6 +1827,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          persist-credentials: false
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Fetch pinned Tools packages
@@ -1743,6 +1894,13 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       # verify_installation's alias-root smoke resolves the shared Tools
       # packages through vendor/ud-tools, so the pinned submodule must be
       # materialised before the lane runs.
@@ -1821,6 +1979,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: "3.11"
@@ -2174,6 +2339,13 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Isolate Python tool cache (prevent shared-cache races)
         if: runner.os != 'Windows'
         shell: bash
@@ -2259,6 +2431,13 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Isolate Python tool cache (prevent shared-cache races)
         if: runner.os != 'Windows'
         shell: bash
@@ -2353,6 +2532,17 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          # Full history: core-test selection and the deleted-test guard diff from
+          # the merge base, or from `event.before` on push.
+          fetch-depth: 0
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
       - name: Fetch pinned Tools packages
@@ -2981,6 +3171,13 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Isolate Python tool cache (prevent shared-cache races)
         if: runner.os != 'Windows'
         shell: bash
@@ -3060,6 +3257,13 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Isolate Python tool cache (prevent shared-cache races)
         if: runner.os != 'Windows'
         shell: bash
@@ -3157,9 +3361,26 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Fetch pinned Tools packages
         uses: ./.github/actions/fetch-pinned-tools
       - name: Checkout Tools Hub
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout-tools-hub
+        continue-on-error: true
+        timeout-minutes: 3
+        with:
+          repository: ${{ vars.TOOLS_REPOSITORY || format('{0}/Tools', github.repository_owner) }}
+          path: _tools_dep
+      - name: Retry Checkout Tools Hub
+        if: steps.checkout-tools-hub.outcome != 'success'
+        timeout-minutes: 3
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ vars.TOOLS_REPOSITORY || format('{0}/Tools', github.repository_owner) }}
@@ -3288,6 +3509,13 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Fetch pinned Tools packages
         id: tools
         uses: ./.github/actions/fetch-pinned-tools
@@ -3372,6 +3600,13 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Check for frontend changes
         id: frontend-changes
         working-directory: .
@@ -3447,6 +3682,13 @@ jobs:
         working-directory: ./ui
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -3532,6 +3774,13 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Isolate Python tool cache (prevent shared-cache races)
         if: runner.os != 'Windows'
         shell: bash
@@ -3575,6 +3824,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Detect UI Changes Against the Event Base
         id: ui-lock
         shell: bash
@@ -3651,6 +3907,13 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
       - name: Set Up Rust Toolchain
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8
@@ -3757,6 +4020,17 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          # Full history: the Rust change filter diffs from the merge base, or
+          # from `event.before` on push.
+          fetch-depth: 0
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
 
@@ -4054,9 +4328,18 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
         with:
           # Full-history fetch (`fetch-depth: 0`) timed out the 15m job budget on
           # hosted runners while mirroring every ref (PR #12386 / run 38271302991).
+          fetch-depth: 1
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
           fetch-depth: 1
 
       - name: Check for Rust changes
@@ -4209,6 +4492,17 @@ jobs:
             fi
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          # Full history: the parity change filter diffs from the merge base, or
+          # from `event.before` on push.
+          fetch-depth: 0
+      - name: Retry Checkout
+        if: steps.checkout.outcome != 'success'
+        timeout-minutes: 4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
 

@@ -109,6 +109,9 @@ class MockWebSocket {
   }
 }
 
+// The DOM canvas stub has no GPU. Material maps have dedicated Three tests.
+vi.mock('@/avatar/Surface', () => ({ Surface: () => null }));
+
 // Mock react-three-fiber since we can't render WebGL in tests
 vi.mock('@react-three/fiber', () => ({
   Canvas: ({ children }: { children: React.ReactNode }) => (

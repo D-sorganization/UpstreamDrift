@@ -291,3 +291,11 @@ describe("LaunchMonitorAnalyticsPage", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+it("opens a coaching window from the current CSV without submitting analysis", async () => {
+  runFlexibleAnalysisV2Mock.mockReset();
+  await loadCsv();
+  fireEvent.click(screen.getByText("Coaching Window"));
+  expect(await screen.findByText(/Original · 4 pairs · 0 skipped/)).toBeVisible();
+  expect(runFlexibleAnalysisV2Mock).not.toHaveBeenCalled();
+});

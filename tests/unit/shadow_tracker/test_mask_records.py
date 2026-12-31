@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
-from shared.python.shadow_tracker.mask_records import MaskFrame
-from shared.python.shadow_tracker.source_records import FrameIdentity
+from src.shared.python.shadow_tracker.mask_records import MaskFrame
+from src.shared.python.shadow_tracker.source_records import FrameIdentity
 
 pytestmark = pytest.mark.unit
 
