@@ -86,12 +86,11 @@ class Line:
 
 @dataclass(frozen=True)
 class Panel:
-    """One set of axes; ``band`` is (x, low, high), ``x_label`` is empty for time."""
+    """One set of axes; ``x_label`` is empty for time."""
 
     title: str
     units: str
     lines: list[Line]
-    band: tuple[Array, Array, Array] | None = None
     x_label: str = ""
 
 
@@ -255,10 +254,7 @@ def _document(plot: Plot, events: dict[str, float]) -> dict:
             }
             for k in panel.lines
         ]
-        band = panel.band and dict(
-            zip(("x", "low", "high"), map(_numbers, panel.band), strict=True)
-        )
-        panels.append(vars(panel) | {"lines": lines, "band": band})
+        panels.append(vars(panel) | {"lines": lines})
     return {
         "schema_version": 1,
         "id": plot.plot_id,
@@ -270,8 +266,6 @@ def _document(plot: Plot, events: dict[str, float]) -> dict:
 
 
 def _draw_panel(ax, panel: Panel, events: dict[str, float], x_label: str) -> None:
-    if panel.band is not None:
-        ax.fill_between(*panel.band, color=COLOURS[1], alpha=0.15, linewidth=0)
     for line in panel.lines:
         colour = COLOURS[line.colour % len(COLOURS)]
         ax.plot(line.x, line.y, color=colour, linewidth=2, label=line.label)

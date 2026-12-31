@@ -54,6 +54,12 @@ def made_up_swing(samples: int = 241) -> PlotData:
     return PlotData(t, channels, labels, events, classes, synthetic=True)
 
 
+def _keep(data: PlotData, *prefixes: str) -> None:
+    """Drop the other channels, so that a test draws few figures."""
+    for name in [name for name in data.channels if not name.startswith(prefixes)]:
+        del data.channels[name]
+
+
 def _plots(data: PlotData) -> dict:
     return {plot.plot_id: plot for plot in build_plots(data)}
 
@@ -93,6 +99,7 @@ def test_a_missing_channel_is_named_and_not_drawn(tmp_path: Path) -> None:
     del data.channels["grip_F_ztcf"]
     plots = _plots(data)
     assert "grip_F_ztcf" in plots["work_impulse"].unavailable
+    _keep(data, "grip_F")
     index = json.loads(write_plots(data, tmp_path).read_text(encoding="utf-8"))
     entry = next(p for p in index["plots"] if p["id"] == "work_impulse")
     assert entry["status"] == "unavailable" and entry["files"] == []
@@ -111,10 +118,11 @@ def test_only_the_largest_lines_are_drawn_and_the_rest_are_named() -> None:
 
 def test_files_are_repeatable_and_the_data_matches_the_picture(tmp_path: Path) -> None:
     data = made_up_swing()
+    _keep(data, "path_force")
     for name in ("a", "b"):
         write_plots(data, tmp_path / name)
     names = sorted(p.name for p in (tmp_path / "a").iterdir())
-    assert len(names) == 4 * 3 + 1
+    assert len(names) == 1 * 3 + 1
     for name in names:
         first, second = ((tmp_path / k / name).read_bytes() for k in ("a", "b"))
         assert first == second, name
