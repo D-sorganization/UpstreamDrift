@@ -13,6 +13,7 @@ from src.shared.python.body_part_viz.inertia_geometry import (
     finite_real_array,
     inertia_ellipsoid,
 )
+from src.shared.python.motion_matching.full_body_spec import canonical_sha256
 from src.shared.python.opensim_parity.osim_xml_wellformedness_gate import (
     R_UD_FROM_OSIM,
     OsimBodySummaryV1,
@@ -52,14 +53,15 @@ def _compare(source: OsimBodySummaryV1, solid: dict[str, Any]) -> dict[str, Any]
 
 
 def audit_talus(spec_path: Path = MODELS / "full_body_spec_v2.json") -> dict[str, Any]:
-    """Report exact field differences and separately check both receipt hashes.
+    """Compare talus fields, whole-spec content and file bytes independently.
 
     Require one source body and one target body with a single solid per side.
     Sizes always describe the packaged source, even if the target differs.
     """
     source = inspect_osim_xml_model(_ROOT / _OSIM)
     raw = spec_path.read_bytes()
-    targets = json.loads(raw)["bodies"]
+    spec = json.loads(raw)
+    targets = spec["bodies"]
     rows = {}
     for name in ("talus_l", "talus_r"):
         bodies = [body for body in source.bodies if body.name == name]
@@ -74,12 +76,16 @@ def audit_talus(spec_path: Path = MODELS / "full_body_spec_v2.json") -> dict[str
     inputs = {key.replace("\\", "/"): value for key, value in receipt["inputs"].items()}
     recorded = {"osim": inputs[_OSIM.as_posix()], "spec": receipt["spec_file_sha256"]}
     current = {"osim": source.file_sha256, "spec": hashlib.sha256(raw).hexdigest()}
+    content = canonical_sha256(spec)
     return {
         "bodies": rows,
         "matches_packaged_values": all(not row["differences"] for row in rows.values()),
         "current_sha256": current,
         "receipt_sha256": recorded,
         "matches_receipt_bytes": current == recorded,
+        "spec_content_sha256": content,
+        "receipt_spec_content_sha256": receipt["spec_sha256"],
+        "matches_receipt_spec_content": content == receipt["spec_sha256"],
     }
 
 

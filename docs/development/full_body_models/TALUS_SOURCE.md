@@ -19,8 +19,8 @@ No fit, forward simulation or physical validation was performed here.
 Run from the repository root with the project dependencies available.
 
 ```sh
-python -m scripts.audit_talus_source
-python -m pytest -q tests/unit/scripts/test_audit_talus_source.py
+python3 -m scripts.audit_talus_source
+python3 -m pytest -q tests/unit/scripts/test_audit_talus_source.py
 ```
 
 The command reads the packaged OpenSim `golf_humanoid.osim`, this directory's
@@ -47,12 +47,62 @@ $\sqrt{I_i/m}$ and the full equivalent diameter on that axis is
 $2\sqrt{5(I_j+I_k-I_i)/(2m)}$. No visual minimum or scaling is applied.
 Both sides reproduce the packaged source fields exactly.
 
-## Provenance Limits
+## Receipt Provenance
 
-The current model and spec file hashes both differ from the historical
-receipt. The command prints both sets of hashes and reports byte identity
-separately from field equality. Its exit status covers the field comparison
-only. The historical builder's joint reader also failed on a hand weld
-without two inline offset frames. The XML inspector reads body properties
-independently of that joint layout. This audit establishes agreement of
-the current files, leaving the original build provenance unresolved.
+The audit reports three independent checks. Only the first sets the exit
+status (0 for agreement, 1 for a field difference).
+
+- `matches_packaged_values` compares the two talus solids with the current
+  packaged model.
+- `matches_receipt_spec_content` compares the entire parsed spec with the
+  receipt's `spec_sha256` using the builder's canonical JSON digest. It
+  passes, including after reformatting.
+- `matches_receipt_bytes` requires both current files to match their original
+  byte hashes. It fails. The spec's layout and line endings have changed,
+  and the packaged OpenSim file was edited after the receipt.
+
+At revision `307c7f62ca`, the packaged OpenSim file matches the receipt
+byte for byte. The upper-body geometry and pelvis-offset receipt also
+match. The builder script matches after converting LF to CRLF. Serializing
+the current spec with sorted keys, two-space indentation, a final newline
+and CRLF reproduces `spec_file_sha256`.
+
+The joint reader loads 23 bodies from that original model and the parent
+of `07d7ef9428`. Starting at `07d7ef9428`, the `hand_l_to_club` weld lacks
+the two inline offset frames the reader expects, causing an `IndexError`.
+The XML inspector reads bodies independently. Both talus masses, centers
+and inertia components are unchanged across these revisions.
+
+One input remains unresolved. The committed `returned81_candidate.json`
+has the recorded internal `source_sha256`, but neither LF nor CRLF
+reproduces its recorded file hash. This limits full build reproduction.
+
+### Reproduce the File Comparisons
+
+From a checkout containing the receipt revision, run the following in
+the repository root. Each row names the matching serialization, if any.
+
+```sh
+python3 - <<'PYTHON'
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+
+models = Path("docs/development/full_body_models")
+receipt = json.loads((models / "build_receipt_v2.json").read_bytes())
+
+def check(name, raw, expected):
+    lf = raw.replace(b"\r\n", b"\n")
+    variants = {"LF": lf, "CRLF": lf.replace(b"\n", b"\r\n")}
+    print(name, [k for k, v in variants.items() if hashlib.sha256(v).hexdigest() == expected])
+
+for name, expected in receipt["inputs"].items():
+    path = name.replace("\\", "/")
+    check(path, subprocess.check_output(["git", "show", f"307c7f62ca:{path}"]), expected)
+
+spec = json.loads((models / "full_body_spec_v2.json").read_bytes())
+text = json.dumps(spec, indent=2, sort_keys=True) + "\n"
+check("spec", text.encode(), receipt["spec_file_sha256"])
+PYTHON
+```
