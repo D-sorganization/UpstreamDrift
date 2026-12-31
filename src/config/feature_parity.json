@@ -425,9 +425,9 @@
       "api": null,
       "web": null,
       "status": "gap",
-      "issue": 17901,
+      "issue": 17893,
       "tiles": [],
-      "notes": "Standalone PyQt6 panel (python -m src.tools.motion_capture_converter, #17901) that delegates preview and conversion to the existing converter core, with per-file status, fidelity and receipts. No API route or web page exists yet, and launcher registration is deferred (src/config/registry_exclusions.yaml); web parity is tracked as a gap by #17901."
+      "notes": "Standalone PyQt6 panel (python -m src.tools.motion_capture_converter, #17901) that delegates preview and conversion to the existing converter core, with per-file status, fidelity and receipts. No API route or web page exists yet, and launcher registration is deferred (src/config/registry_exclusions.yaml); the remaining API/web parity gap is tracked by epic #17893, not by the panel issue #17901 that the delivering PR closes."
     },
     "analysis.cross_engine_robustness": {
       "title": "Cross-engine robustness dashboard (perturbation/CV)",
