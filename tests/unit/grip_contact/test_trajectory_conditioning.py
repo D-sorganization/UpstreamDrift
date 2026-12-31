@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from src.shared.python.grip_contact import (
     condition_trajectory,
     detect_ik_outliers,
@@ -80,3 +79,78 @@ def test_first_discontinuity_ignores_wraps_and_finds_persistent_steps() -> None:
         pytest.approx(T[200])
     )
     assert first_discontinuity_time(T, q, NAMES) is None
+
+
+def test_repair_uses_sample_times_for_every_column_after_unwrapping() -> None:
+    """An affine signal is recovered exactly even with uneven sample spacing."""
+    time = np.array([0.0, 1.0, 2.0, 5.0, 8.0]) / 8
+    clean = np.column_stack((16 * time, time / 8, -time / 4))
+    raw = clean.copy()
+    raw[1:, 1] += 2 * np.pi
+    raw[2] += [32.0, 1.0, -1.0]
+    original = raw.copy()
+
+    repaired, report = condition_trajectory(time, raw, NAMES, half_window=1)
+
+    np.testing.assert_array_equal(raw, original)
+    np.testing.assert_allclose(repaired, clean, rtol=0, atol=1e-12)
+    assert report.repaired_frames == 1
+    assert report.frame_times_s == [time[2]]
+    assert report.unwrapped_coordinates == [NAMES[1]]
+
+
+def test_only_angular_changes_strictly_above_threshold_count() -> None:
+    """One large translation and one angular jump cannot trigger a two-angle hit."""
+    q = np.zeros((5, 3))
+    q[1] = [10.0, 1.0, 0.5]
+    q[3] = [0.0, -1.0, 0.75]
+    time = np.array([0.0, 0.1, 0.2, 0.4, 0.8])
+    mask = detect_ik_outliers(q, NAMES, threshold_rad=0.5, half_window=1)
+    np.testing.assert_array_equal(mask, [False, False, False, True, False])
+    assert first_discontinuity_time(time, q, NAMES, min_coordinates=2) == time[3]
+
+
+@pytest.mark.parametrize("invalid", [np.nan, np.inf, -np.inf])
+def test_nonfinite_coordinates_are_rejected_before_repair(invalid: float) -> None:
+    """A nonfinite translation is invalid even though only angles flag a frame."""
+    q = np.zeros((4, 3))
+    q[1, 0] = invalid
+    with pytest.raises(ValueError, match="finite"):
+        condition_trajectory(np.arange(4), q, NAMES)
+
+
+@pytest.mark.parametrize(
+    ("threshold", "count", "window"), [(0.0, 2, 1), (0.5, 0, 1), (0.5, 2, 0)]
+)
+def test_detector_requires_positive_settings(
+    threshold: float, count: int, window: int
+) -> None:
+    """Each detector setting must be positive independently."""
+    with pytest.raises(ValueError, match="positive"):
+        detect_ik_outliers(
+            np.zeros((4, 3)),
+            NAMES,
+            threshold_rad=threshold,
+            min_coordinates=count,
+            half_window=window,
+        )
+
+
+def test_discontinuity_requires_a_timestamp_per_frame() -> None:
+    """A shorter clock cannot label the rows of the trajectory."""
+    with pytest.raises(ValueError, match="time_s"):
+        first_discontinuity_time(np.arange(3), np.zeros((4, 3)), NAMES)
+
+
+def test_duplicate_timestamp_is_invalid_even_with_enough_frames() -> None:
+    """The sample count alone cannot certify an increasing clock."""
+    with pytest.raises(ValueError, match="strictly increasing"):
+        condition_trajectory(np.array([0.0, 1.0, 1.0, 2.0]), np.zeros((4, 3)), NAMES)
+
+
+def test_repair_requires_four_good_frames_after_detection() -> None:
+    """A valid four-frame clock leaves only three samples after one rejection."""
+    q = np.zeros((4, 3))
+    q[1, 1:] = [1.0, -1.0]
+    with pytest.raises(ValueError, match="valid frames"):
+        condition_trajectory(np.arange(4), q, NAMES, half_window=1)

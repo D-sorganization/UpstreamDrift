@@ -13,7 +13,6 @@ from typing import Any
 
 import numpy as np
 import pytest
-
 from src.shared.python.grip_spec import (
     LEAD_CURL_STAGES,
     GripSpec,
@@ -22,8 +21,8 @@ from src.shared.python.grip_spec import (
     lead_finger_order,
 )
 from src.shared.python.grip_spec.defaults import (
-    LEGACY_CLUB_CROSS_ANGLE_DEG,
     LEAD_FINGERS_STAGE,
+    LEGACY_CLUB_CROSS_ANGLE_DEG,
 )
 from src.shared.python.grip_spec.landmarks import LEAD_PALM_DIAGONAL
 from src.shared.python.grip_spec.types import HandSize
@@ -171,3 +170,32 @@ def test_the_builders_require_a_grip_spec(bad: Any) -> None:
     for builder in (lead_diagonal_seat, lead_curl_stages, lead_finger_order):
         with pytest.raises(TypeError):
             builder(bad)
+
+
+def test_interleaved_foreign_stages_do_not_consume_lead_ordinals() -> None:
+    """Only explicitly named fingers survive, in their authored order."""
+    tokens = ("trail_pinky", "ring", "extra", "little", "extra", "lead_thumb_press")
+    spec = replace(GripSpec.neutral(), curl_order=tokens)
+    plan = lead_curl_stages(spec)
+    assert [(s.name, s.channel, s.ordinal) for s in plan] == [
+        ("ring", "fingers", 0),
+        ("little", "fingers", 1),
+        ("lead_thumb_press", "thumb", 2),
+    ]
+    assert lead_finger_order(spec) == ("ring", "little")
+
+
+@pytest.mark.parametrize(
+    ("tokens", "error"),
+    [
+        (("ring", "trail_pinky", "ring"), "twice"),
+        (("ring", "lead_thumb_press", "little"), "before"),
+    ],
+)
+def test_finger_order_refuses_invalid_individual_stages(
+    tokens: tuple[str, ...], error: str
+) -> None:
+    """A thumb after just the first finger is still too early."""
+    spec = replace(GripSpec.neutral(), curl_order=tokens)
+    with pytest.raises(ValueError, match=error):
+        lead_finger_order(spec)
