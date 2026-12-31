@@ -18,7 +18,8 @@ import { createCoach } from './coach_view.mjs';
 
 import { confirmAxes, inspectCapture, rotateAxes, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
 
-import { avatarDriver, decodeAvatar } from './avatar.mjs';
+import { fittedTrajectory, residualOverlay } from './sidecar.mjs';
+import { avatarDriver, decodeAvatar, FIT_WARNING_MM } from './avatar.mjs';
 
 const $ = (id) => document.getElementById(id);
 const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints';
@@ -59,21 +60,74 @@ async function openAvatar(file) {
   }
 }
 
+let fitRequest = 0;
+function setTrajectory(trajectory) {
+  swing.trajectory = trajectory;
+  resetFitControls(trajectory);
+  show(swing.frame);
+}
+
+function resetFitControls(trajectory) {
+  $('clearFit').disabled = $('compareFit').disabled = !trajectory;
+  $('fitProvenance').textContent = trajectory?.format ?? 'MEASURED';
+  $('fitSource').textContent = trajectory?.calibration ?? '';
+  $('error').textContent = '';
+}
+
+async function openSidecar(file) {
+  if (!file) return;
+  const request = ++fitRequest, capture = swing;
+  try {
+    if (file.size > 32000000) throw new Error('Sidecar exceeds 32 MB');
+    if (capture.parsed.duplicateColumns) throw new Error('Ambiguous recording columns');
+    const [driver, raw] = await Promise.all([driverForViewer(), file.text()]);
+    if (request !== fitRequest || capture !== swing) return;
+    setTrajectory(fittedTrajectory(JSON.parse(raw), driver, capture));
+  } catch (error) {
+    if (request === fitRequest && capture === swing) $('error').textContent = `Cannot open sidecar. ${error.message}`;
+  }
+}
+
+function displayFit(frame) {
+  const trajectory = swing.trajectory, fit = trajectory?.at(frame);
+  const overlay = swing.residuals;
+  overlay.object.visible = Boolean(trajectory && $('compareFit').checked);
+  const distances = $('fitDistances');
+  if (overlay.object.visible) {
+    const labels = overlay.show(frame, fit);
+    for (let i = 0; i < labels.length; i++) {
+      if (!distances.children[i]) distances.append(document.createElement('span'));
+      distances.children[i].textContent = labels[i];
+    }
+    while (distances.children.length > labels.length) distances.lastChild.remove();
+  } else if (distances.firstChild) distances.replaceChildren();
+  $('fitReading').textContent = !trajectory ? '' : fit ?
+    `${fit.mask} · Unweighted ${fit.residualMm.toFixed(2)} mm` : 'Gap · No fitted sample';
+  displayFigure(trajectory ? fit : { world: avatar?.reference, residualMm: null });
+}
+
 function displayFigure(fit) {
   const mode = $('avatarMode').value, badge = $('fitBadge');
   const active = avatar && mode === 'avatar';
   swing.studio.figure.visible = mode === 'studio';
   for (const part of swing.skeleton.objects) part.visible = !active;
   fittedGroup.visible = Boolean(active && fit);
-  badge.hidden = !active;
+  badge.hidden = !active && !swing.trajectory;
   if (active) {
-    // The reference has its pelvis at the origin. Never shift a fitted world pose.
-    if (fit?.residualMm === null) fittedGroup.position.copy(swing.referenceOrigin);
-    else fittedGroup.position.set(0, 0, 0);
-    const dim = fit && avatar.show(fit.world, fit.residualMm);
-    badge.dataset.dim = String(Boolean(dim));
-    badge.textContent = !fit ? 'Fitted · Gap' : fit.residualMm === null ? 'Fitted · Reference pose' :
-      dim ? 'Fitted · Residual above 25 mm' : 'Fitted';
+    // Only the reference pose uses a display offset.
+    if (swing.trajectory) fittedGroup.position.set(0, 0, 0);
+    else fittedGroup.position.copy(swing.referenceOrigin);
+    if (fit) avatar.show(fit.world, fit.residualMm);
+  }
+  if (swing.trajectory) {
+    const kind = swing.trajectory.format === 'FITTED_PREVIEW' ? 'Preview' : 'Canonical';
+    const prefix = fit?.mask === 'interpolated' ? 'Interpolated · ' : '';
+    const state = fit ? prefix + fit.residualMm.toFixed(2) + ' mm' : 'Gap';
+    badge.dataset.dim = String(Boolean(fit && fit.residualMm > FIT_WARNING_MM));
+    badge.textContent = 'Fitted · ' + kind + ' · ' + state;
+  } else if (active) {
+    badge.dataset.dim = 'false';
+    badge.textContent = 'Fitted · Reference pose';
   }
 }
 
@@ -176,7 +230,7 @@ function drawViews() {
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
   views[0].hide = ghost.skeleton.objects;
-  views[1].hide = [fittedGroup, guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
+  views[1].hide = [swing.residuals.object, fittedGroup, guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   if (swing.centers) views[1].hide.push(swing.centers.object);
   renderViews(renderer, h, views, (view) => {
     camera.position.copy(home);
@@ -407,7 +461,7 @@ function show(frame) {
   swing.skeleton.show(frame);
   swing.studio.show(frame);
   if (swing.centers?.ground.visible) swing.centers.show(trailStart(), frame);
-  displayFigure(swing.fitAt ? swing.fitAt(frame) : { world: avatar?.reference, residualMm: null });
+  displayFit(frame);
   displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
   render();
@@ -582,6 +636,8 @@ function load(parsed, source, override, anchors = []) {
   for (const child of [...scene.children]) scene.remove(child);
   scene.add(backdropGroup, targetArrow, fittedGroup);
   swing?.centers?.dispose();
+  fitRequest++;
+  swing?.residuals.dispose();
   swing?.studio.dispose();
   floorGrid?.geometry.dispose(); floorGrid?.material.dispose();
   swing?.traces.forEach((view) => view.dispose());
@@ -598,6 +654,9 @@ function load(parsed, source, override, anchors = []) {
   if (kept.ghost) placeGhost(kept.ghost);
   updatePins();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
+  swing.residuals = residualOverlay(tracks);
+  scene.add(swing.residuals.object);
+  resetFitControls(null);
   placeFloor(tracks);
   const pelvis = tracks.find(track => track.item === 'Pelvis');
   const first = pelvis?.valid.indexOf(1) ?? -1;
@@ -854,6 +913,10 @@ document.onkeydown = (e) => {
 };
 $('open').onclick = () => $('file').click();
 $('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; };
+$('loadFit').onclick = () => $('fitFile').click();
+$('fitFile').onchange = e => { openSidecar(e.target.files[0]); e.target.value = ''; };
+$('clearFit').onclick = () => { fitRequest++; setTrajectory(null); };
+$('compareFit').onchange = () => show(swing.frame);
 $('openAvatar').onclick = () => $('avatarFile').click();
 $('avatarFile').onchange = (e) => { openAvatar(e.target.files[0]); e.target.value = ''; };
 $('avatarMode').onchange = () => show(swing.frame);
@@ -862,6 +925,7 @@ document.ondragover = (e) => e.preventDefault();
 document.ondrop = (e) => {
   e.preventDefault();
   const file = e.dataTransfer.files[0];
+  if (file?.name.toLowerCase().endsWith('.json')) return openSidecar(file);
   if (file?.name.toLowerCase().endsWith('.glb')) return openAvatar(file);
   const box = $('stage').getBoundingClientRect(), view = splitOn() && stageViews()[1];
   const onReference = view && e.clientX - box.left >= view.x && e.clientY - box.top >= view.y;

@@ -528,3 +528,31 @@ the exact manifest, matches the GLB pin and body order, and uses WP1 world
 transforms to animate the body nodes. Other assets are rejected without
 replacing the current one. The digest identifies compatible geometry. It
 does not authenticate the author of a local file.
+
+### Compare Fitted and Measured Frames
+
+With the intended RW3 loaded, choose **Avatar and Fit → Open sidecar** or
+drop a JSON file (up to 32 MB). The indicator changes from **MEASURED** to
+**FITTED_CANONICAL** or **FITTED_PREVIEW**. Clear the fit to return to the
+recording. Loading another capture or changing the display axes clears it too.
+
+Use the WP3 v1.0 schema from `motion_pipeline/ik/fitted_canonical_exporter.py`.
+The model pin and all 52 columns must match the embedded manifest in order.
+The three translation columns of `q_rad` are metres. Use the recording's
+display world (+Z up) and seconds relative to frame zero. At the recording's
+sample rate each time must round to a distinct frame within WP3's six-decimal
+precision. A model hash and a clock cannot identify a trial. Check the
+calibration ID and recording before interpreting the overlay.
+
+- The frame readout is the sidecar's **unweighted residual in mm**.
+- Cyan points are original, valid measurements. Orange points are FK
+  landmarks. Each connector length is 1,000 times the Euclidean distance
+  in metres. Pelvis, upper body, head and club use Hip, Hub, Head and
+  Clubhead. Arms and hands use shoulder and wrist frames. Shins and feet
+  use tibia and calcaneus origins. These display comparisons omit sensor
+  mounting offsets and can differ from the reported solver residual.
+- Missing timestamps and masked frames hide the fitted geometry. Interpolated
+  poses are labelled. Filled RW3 samples never enter a measured pair.
+
+Run `node --test tests/unit/motion_capture/swinglab_sidecar.test.mjs` for
+clock, schema, gap, provenance and distance checks.

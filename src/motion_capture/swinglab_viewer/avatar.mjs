@@ -1,6 +1,8 @@
 /** Offline reader for the constrained SwingLab export. No external resources. */
 import { loadKinematics } from './kinematics.mjs';
 
+export const FIT_WARNING_MM = 25;
+
 export async function avatarDriver(raw, hash) {
   const solve = await loadKinematics(raw, hash);
   const manifest = JSON.parse(raw);
@@ -128,7 +130,7 @@ export function decodeAvatar(buffer, driver) {
         bone.matrix.fromArray(bodies[bone.name]);
         bone.matrixWorldNeedsUpdate = true;
       }
-      const dim = residualMm !== null && residualMm > 25;
+      const dim = residualMm !== null && residualMm > FIT_WARNING_MM;
       for (const [material, color] of colors) material.color.copy(color).multiplyScalar(dim ? 0.3 : 1);
       return dim;
     },

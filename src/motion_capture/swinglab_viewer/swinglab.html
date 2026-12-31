@@ -143,6 +143,10 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 #fitting :is(button,select){min-height:44px}#fitting .row{margin-bottom:10px}
 #fitBadge{align-self:center;background:#143a3e;color:#adffde;padding:4px 12px;border-radius:0 0 8px 8px}
 #fitBadge[data-dim=true]{color:#ffe0a4;background:#4b3219}
+#provenance{color:#adffde;font:600 13px ui-monospace,monospace}#fitSource,#fitReading,#fitDistances{display:block;overflow-wrap:anywhere;margin-bottom:6px}
+#fitting small{color:#c0d4de}#fitting #fitDistances{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:2px 6px;font:12px/1.5 system-ui;font-variant-numeric:tabular-nums}
+#fitDistances span{display:block;border-bottom:1px solid #36505d}#compareFit{accent-color:#7fd6c2}
+#fitting button:disabled{opacity:1;color:#afc0c9}#fitLegend{font-size:12px}#fitLegend b{color:#4de2ee}#fitLegend em{color:#ff9363;font-style:normal}
 </style>
 </head>
 <body>
@@ -264,6 +268,12 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 </div>
 <div id="figureTools"><details id="fitting" name="panel">
 <summary>Avatar and Fit</summary>
+<div class="row"><strong id="fitProvenance">MEASURED</strong></div>
+<div class="row"><button id="loadFit">Open sidecar</button><input id="fitFile" type="file" accept=".json" hidden><button id="clearFit" disabled>Clear fit</button></div>
+<small id="fitSource"></small><output id="fitReading"></output>
+<div class="row"><label><input id="compareFit" type="checkbox" checked disabled> Marker distances</label></div>
+<div id="fitLegend"><b>● Raw</b> to <em>● FK landmark</em> · mm</div>
+<output id="fitDistances"></output>
 <div class="row"><button id="openAvatar">Open GLB</button><input id="avatarFile" type="file" accept=".glb" hidden>
 <select id="avatarMode" aria-label="Figure"><option value="studio">Anatomical</option><option value="skeleton">Skeleton</option><option value="avatar" disabled>Fitted</option></select></div>
 </details>
