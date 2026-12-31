@@ -86,6 +86,7 @@ def _fake_runtime(monkeypatch: pytest.MonkeyPatch, version: str) -> types.Module
 def test_tv00_slice_never_eagerly_imports_opensim() -> None:
     """DBC-16346-PRE-03: neither slice-1 module runs a top-level import opensim."""
     for candidate in (opensim_guard, osim46_plugin_contract):
+        assert candidate.__file__ is not None
         tree = ast.parse(Path(candidate.__file__).read_text(encoding="utf-8"))
         names = [
             alias.name if isinstance(node, ast.Import) else str(node.module or "")
@@ -300,3 +301,15 @@ def test_unpatched_core_needs_an_explicit_boolean(tmp_path: Path, flag: object) 
         verify_zero_fork_plugin_admission(
             _manifest(*_plugin(tmp_path)), _abi(uses_upstream_unpatched_core=flag)
         )
+
+
+def test_invalid_abi_data_cannot_break_diagnostics(tmp_path: Path) -> None:
+    manifest = _manifest(*_plugin(tmp_path))
+    deep: list[Any] = []
+    for _ in range(sys.getrecursionlimit() + 1):
+        deep = [deep]
+    cycle: list[Any] = []
+    cycle.append(cycle)
+    for bad in (deep, cycle, 10**10000):
+        with pytest.raises(OpenSimAbiMismatchError, match="ABI major"):
+            verify_zero_fork_plugin_admission(manifest, _abi(abi_major=bad))
