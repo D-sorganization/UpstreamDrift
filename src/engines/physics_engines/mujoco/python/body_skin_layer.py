@@ -180,20 +180,21 @@ def _shirt_trims(
     layers: Mapping[str, dress.Layer],
     materials: Mapping[str, str],
     groups: tuple[str, ...],
-) -> dict[str, tuple[trim.Trim, str]]:
-    """The attire's trim rings by name, each with the plain material it wears.
+) -> tuple[dress.Layer, dict[str, tuple[trim.Trim, str]]]:
+    """The finished shirt and its trim rings with their plain materials.
 
     ``materials`` are the MJCF materials of ``layers``; each trim's is a copy
     of the shirt's in the trim's colour. Empty when the attire has no trim.
     """
     worn = spec.get("subject", {}).get("body_attire")
     settings = attire.load_attire_settings().worn_trim(worn)
+    shirt = layers["shirt"]
     if settings is None:
-        return {}
+        return shirt, {}
     cloth = materials["shirt"]
     shirt_rgba = _material_rgba(root, cloth)
-    rings = trim.shirt_trims(layers["shirt"], layers["skin"], settings, groups)
-    return {
+    rings = trim.shirt_trims(shirt, layers["skin"], settings, groups)
+    return trim.neckband_facing(shirt, rings["collar"].layer, settings), {
         name: (ring, _garment_cloth(root, cloth, name, settings.rgba(name, shirt_rgba)))
         for name, ring in rings.items()
     }
@@ -389,7 +390,7 @@ def attach_body_skin(
             _untextured(root, materials[name], rgba)
         else:
             materials[name] = _garment_cloth(root, materials[name], name, rgba)
-    trims = _shirt_trims(root, spec, layers, materials, skin.groups)
+    finished_shirt, trims = _shirt_trims(root, spec, layers, materials, skin.groups)
     trims |= _waist_belt(root, spec, layers["trousers"], materials["trousers"])
     trims |= _shirt_pieces(root, spec, layers["shirt"], materials["shirt"])
     trims |= period.attach_period_trims(
@@ -406,6 +407,7 @@ def attach_body_skin(
         n: ring.source.tolist() for n, (ring, _) in trims.items()
     }
     drawn = {name: (layer, materials[name]) for name, layer in layers.items()}
+    drawn["shirt"] = (finished_shirt, materials["shirt"])
     drawn |= {name: (ring.layer, material) for name, (ring, material) in trims.items()}
     for name, (layer, material) in drawn.items():
         node = ET.SubElement(

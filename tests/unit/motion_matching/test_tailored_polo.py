@@ -11,6 +11,12 @@ from tests.unit.motion_matching.test_mujoco_body_attire_17211 import (
     KEYFRAMES,
     _apart,
     _swung,
+    _xml,
+)
+from tests.unit.motion_matching.test_mujoco_body_skin import (
+    SWING_LIMITS,
+    _plain_xml,
+    mesh,
 )
 
 pytestmark = pytest.mark.unit
@@ -42,7 +48,43 @@ def test_swing_collar_clears_cloth_and_clavicles(pose: str, share: float) -> Non
     posed = _swung(pose, share)
     collar = posed["body_skin_collar"]
     _check_collar(*collar)
+    for part in ("shirt", "collar", "placket"):
+        folded = mesh.folded_faces(*posed[f"body_skin_{part}"])
+        assert folded.mean() <= SWING_LIMITS["folded_share"], part
     for name in ("shirt", "skin", "placket"):
         gap = _apart(collar[0], posed[f"body_skin_{name}"])
         assert gap.min() > 0, (name, gap.min())
+        if name == "shirt":
+            # The neckband must sit on the neckline even when the shoulders turn.
+            assert gap.reshape(-1, 18)[:, [0, -1]].max() < 0.002
     assert _apart(posed["body_skin_buttons"][0], posed["body_skin_placket"]).min() > 0
+
+
+@pytest.mark.parametrize(
+    ("piece", "steps"), [("collar", 9), ("cuff_l", 3), ("cuff_r", 3)]
+)
+def test_knit_ribs_change_the_exposed_surface(piece: str, steps: int) -> None:
+    rows = TRIMS[piece].layer.vertices.reshape(-1, 2 * steps, 3)
+    edge = np.linalg.norm(rows[:, steps] - rows[:, steps - 1], axis=1)
+    assert 0.0001 < np.ptp(edge) < 0.0004
+
+
+def test_trim_preserves_joint_mapping_inertia_and_body_frames() -> None:
+    mujoco = pytest.importorskip("mujoco")
+    reference = mujoco.MjModel.from_xml_string(_plain_xml())
+    dressed = mujoco.MjModel.from_xml_string(_xml(None))
+    assert [dressed.joint(i).name for i in range(dressed.njnt)] == [
+        reference.joint(i).name for i in range(reference.njnt)
+    ]
+    for field in (
+        "jnt_axis",
+        "jnt_pos",
+        "jnt_bodyid",
+        "body_pos",
+        "body_quat",
+        "body_mass",
+        "body_inertia",
+    ):
+        np.testing.assert_array_equal(
+            getattr(dressed, field), getattr(reference, field)
+        )

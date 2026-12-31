@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from typing import Any
 
 import numpy as np
 import pytest
@@ -21,8 +22,10 @@ from tests.unit.model_appearance.test_body_skin_trim import (
 
 pytestmark = pytest.mark.unit
 
-SETTINGS = _ATTIRES.attires[_ATTIRES.default].placket
-assert SETTINGS is not None
+_settings = _ATTIRES.attires[_ATTIRES.default].placket
+if _settings is None:
+    raise AssertionError("the default polo requires placket settings")
+SETTINGS = _settings
 MADE = placket.shirt_placket(SHIRT, SETTINGS)
 STRIP, BUTTONS = (MADE[name].layer for name in placket.PLACKET)
 DISCS = np.split(np.arange(len(BUTTONS.vertices)), 2)
@@ -132,7 +135,7 @@ def test_weights_are_the_shirts_and_each_button_is_one_piece() -> None:
         {"button_rgba": None},
     ],
 )
-def test_bad_placket_settings_raise(change: dict[str, float]) -> None:
+def test_bad_placket_settings_raise(change: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="placket"):
         dataclasses.replace(SETTINGS, **change)
 

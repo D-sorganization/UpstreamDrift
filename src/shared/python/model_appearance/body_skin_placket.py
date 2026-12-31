@@ -3,7 +3,8 @@
 A strip of cloth down the front of the shirt skin from under the collar, with two
 flat buttons on its centre line. Each grid point of the strip is at the shirt's
 front-most depth, lifted ``gap_m`` along the normal, with the weights of the
-shirt's surface there. A button has the one blend under its centre and moves as
+shirt's surface there. Two rows of stitches rise from the front face, leaving
+the back and button seats smooth. A button has one blend under its centre and moves as
 one piece, so it sits below the 70 mm over which the neck's share fades out and
 the strip bends.
 
@@ -144,6 +145,35 @@ def _button(centre: Array, normal: Array, settings: PlacketSettings) -> Layer:
     return closed_slab(sheet, faces, normal, settings.button_thickness_m)
 
 
+def _stitched_strip(
+    sheet: Array, normal: Array, foot: Array, settings: PlacketSettings
+) -> tuple[Layer, Array]:
+    """Raise one stitch per vertical cell, retaining the original shirt normals."""
+    grid = np.arange(len(foot)).reshape(_ROWS, _COLUMNS)
+    start = grid[:-1, [1, -2]].ravel()
+
+    def refined(values: Array) -> Array:
+        # Interpolate the centre and flanks of a stitch at mid-cell height.
+        mid = 0.5 * (values[:-_COLUMNS] + values[_COLUMNS:])
+        centre = mid[start]
+        return np.vstack(
+            [
+                values,
+                centre,
+                *(centre + 0.2 * (mid[start + shift] - centre) for shift in (-1, 1)),
+            ]
+        )
+
+    support = refined(foot)
+    faces = Delaunay(support[:, 1:]).simplices.astype(np.int64)
+    facing = refined(normal)
+    facing /= np.linalg.norm(facing, axis=1, keepdims=True)
+    strip = closed_slab(refined(sheet), faces, facing, settings.thickness_m)
+    stitches = slice(len(foot), len(foot) + len(start))
+    strip.vertices[stitches] += 0.2 * settings.thickness_m * facing[stitches]
+    return strip, np.vstack([support, support])
+
+
 def shirt_placket(shirt: Layer, settings: PlacketSettings) -> dict[str, Trim]:
     """The ``PLACKET`` pieces worn on ``shirt``, by name.
 
@@ -160,8 +190,8 @@ def shirt_placket(shirt: Layer, settings: PlacketSettings) -> dict[str, Trim]:
     faces = Delaunay(flat).simplices.astype(np.int64)  # y to z turns about +x
     normal = vertex_normals(foot, faces)
     sheet = foot + settings.gap_m * normal
-    strip = closed_slab(sheet, faces, normal, settings.thickness_m)
-    placket, source = bound_to_shirt(shirt, strip, np.vstack([foot, foot]))
+    strip, support = _stitched_strip(sheet, normal, foot, settings)
+    placket, source = bound_to_shirt(shirt, strip, support)
 
     down = np.linspace(0.0, settings.length_m, _ROWS)
     middle = np.arange(_ROWS) * _COLUMNS + _COLUMNS // 2

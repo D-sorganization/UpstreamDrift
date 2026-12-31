@@ -3,8 +3,8 @@
 Each trim is a tube along one opening of the shirt skin: a closed ring, except
 the collar, which is an arc split at the front placket with capped ends. A
 station of the tube stands on one vertex of the opening's edge loop. A cuff
-station carries that vertex's skin weights; each collar vertex takes those of
-the nearest shirt or skin vertex, moved onto the neck and thorax. In the station's
+station carries that vertex's skin weights. A collar station follows the neck
+and thorax, interpolating from the stand to the crown. In the station's
 plane (the opening's axis and the direction away from its centre) a centre
 line is laid step by step: a step takes the direction asked for, turned
 outward only as far as it must be to stay clear of the shirt and the body
@@ -40,6 +40,7 @@ from src.shared.python.model_appearance.body_skin_dress import Layer
 from src.shared.python.model_appearance.body_skin_mesh import (
     Faces,
     clip_mesh,
+    boundary_edges,
     open_loops,
 )
 from src.shared.python.model_appearance.geometry import Mesh
@@ -54,7 +55,8 @@ _TURNS = np.radians(np.arange(0.0, 181.0, 10.0))  # outward turns a step may tak
 # metres a belt row may stand out
 _REACHES: Array = np.arange(0.0, 0.061, 0.001, dtype=np.float64)
 _EVEN_PASSES = 12  # smoothing passes round a ring
-_LEAF_STEPS = 4  # centre-line steps of the leaf above its tipping stripe
+_FOLD_STEPS = 4  # chords in the semicircular roll
+_LEAF_STEPS = 3  # centre-line steps of the leaf above its tipping stripe
 _BELT_STEPS = 4  # rows of the belt below the trousers' waist edge
 _BUCKLE_STATIONS = 48
 
@@ -307,7 +309,12 @@ def _least(
 
 
 def _tube(
-    line: Sequence[Array], ring: _Stations, thickness: float, closed: bool = True
+    line: Sequence[Array],
+    ring: _Stations,
+    thickness: float,
+    closed: bool = True,
+    *,
+    knit: bool = False,
 ) -> tuple[Any, Any]:
     """Closed solid of ``thickness`` about the centre lines ``line``.
 
@@ -319,6 +326,12 @@ def _tube(
     along = _unit(np.gradient(centre, axis=1))
     across = np.cross(np.cross(ring.up, ring.out)[:, None, :], along)
     half = 0.5 * thickness * _unit(across)
+    if knit:
+        # Shallow flutes in the mesh give the untextured skin a ribbed normal
+        # field. Fit whole repeats around each cuff to avoid a seam.
+        count = len(centre)
+        phase = 2 * np.pi * round(count / 3) * np.arange(count) / count
+        half *= (0.95 + 0.05 * np.cos(phase))[:, None, None]
     outline = np.concatenate([centre + half, (centre - half)[:, ::-1]], axis=1)
     stations, sides = outline.shape[:2]
     ids = np.arange(stations * sides).reshape(stations, sides)
@@ -326,6 +339,9 @@ def _tube(
     corner = np.roll(right, -1, axis=1)
     quads = np.stack([ids, right, corner, below], -1)
     if not closed:  # a ladder across the cloth closes each end
+        # Span the narrow foot with the opposite diagonal so the rim normal
+        # follows the outside of the stand as the shoulders rotate.
+        quads[:, -1] = np.roll(quads[:, -1], 1, axis=1)
         near = np.arange(sides // 2 - 1)
         far = sides - 1 - near
         rungs = np.stack([near, near + 1, far - 1, far], -1)
@@ -408,9 +424,12 @@ def _collar(
     rise = _unit(top - foot)
     away = _unit(ring.out - np.einsum("ij,ij->i", ring.out, rise)[:, None] * rise)
     fold = 0.5 * settings.fold_m
-    line = [foot, 0.5 * (foot + top), top]
-    line += [top + fold * (rise + away), top + 2.0 * fold * away]
+    line = [foot, top]
+    for angle in np.linspace(0, np.pi, _FOLD_STEPS + 1)[1:]:
+        line.append(top + fold * (np.sin(angle) * rise + (1 - np.cos(angle)) * away))
     length = _leaf_length(ring, settings) - settings.tip_m
+    # Allow the shoulder to lift the shirt under the free edge of the leaf.
+    gap += settings.thickness_m
     for _ in range(_LEAF_STEPS):
         line.append(_lay(line[-1], -rise, away, length / _LEAF_STEPS, solids, gap))
     if settings.tip_m == 0.0:
@@ -440,16 +459,35 @@ def _open_collar(
 ) -> Trim:
     """The arc of the all-round ``line`` that leaves the placket open, capped.
 
-    Each vertex takes the neck and thorax weights of the nearest vertex of
-    ``under``, evened along the arc, so the leaf follows what lies beneath it.
+    The two faces of a fold share a blend through its thickness. The stand
+    and leaf follow the same anchors at equal heights to avoid crossing.
     """
     arc = _arc(ring, settings)
     open_ring = _Stations(ring.foot[arc], ring.up[arc], ring.out[arc])
     steps = [step[arc] for step in line]
-    vertices, faces = _tube(steps, open_ring, settings.thickness_m, closed=False)
+    vertices, faces = _tube(
+        steps, open_ring, settings.thickness_m, closed=False, knit=True
+    )
     source = np.asarray(cKDTree(under.vertices).query(vertices)[1], dtype=np.int64)
     moved = _collar_weights(under.weights[source], groups)
-    weights = _even_arc(moved.reshape(len(arc), 2 * len(line), -1))
+    # Share a blend through both faces of the fabric. Independent blends
+    # can push one side of a thin fold through the other in the backswing.
+    section = moved.reshape(len(arc), 2 * len(line), -1)
+    paired = _even_arc(0.5 * (section + section[:, ::-1]))
+    if len(steps) == 2:  # separate tipping stripe
+        return Trim(Layer(vertices, paired.reshape(moved.shape), faces), source)
+    # The front of the neckband turns with the neck above the clavicles.
+    # Ease that extra share to zero at the sides and across the nape.
+    follow = np.clip(open_ring.out[:, :1], 0, 0.5)
+    base = paired[:, 0] * (1 - follow)
+    base[:, list(groups).index("neck_upper")] += follow[:, 0]
+    crown = paired[:, 1 : 2 + _FOLD_STEPS].mean(axis=1)
+    rise = steps[1] - steps[0]
+    depth = np.einsum("ij,ikj->ik", rise, steps[1][:, None] - np.stack(steps, axis=1))
+    depth /= np.sum(rise**2, axis=1)[:, None]
+    t = np.clip(depth, 0, 1)[:, :, None]
+    blend = crown[:, None] + t * (base - crown)[:, None]
+    weights = np.concatenate([blend, blend[:, ::-1]], axis=1)
     return Trim(Layer(vertices, weights.reshape(moved.shape), faces), source)
 
 
@@ -463,8 +501,7 @@ def shirt_trims(
     one station per vertex of its opening (the collar's leave out the front
     placket, and ``collar_tip`` is absent without ``tip_m``); its centre line
     clears shirt and skin by the settings' gap; a cuff vertex has its source
-    vertex's weights, a collar vertex those of the nearest shirt or skin
-    vertex moved onto the neck and thorax. Raises
+    vertex's weights, a collar follows neck and thorax anchors. Raises
     ``ValueError`` for a mesh without a shirt's openings or thorax weights, or a
     trim that cannot be laid clear.
     """
@@ -486,10 +523,51 @@ def shirt_trims(
         if name not in openings:  # the collar and any tipping
             trims[name] = _open_collar(line, rings["neck"], under, settings, groups)
             continue
-        vertices, faces = _tube(line, rings[name], settings.thickness_m)
+        vertices, faces = _tube(line, rings[name], settings.thickness_m, knit=True)
         source = np.repeat(openings[name], 2 * len(line))
         trims[name] = Trim(Layer(vertices, shirt.weights[source], faces), source)
     return trims
+
+
+def neckband_facing(shirt: Layer, collar: Layer, settings: TrimSettings) -> Layer:
+    """Extend the shirt's open neckline up to the underside of the stand.
+
+    Preserve the original shirt indices and the open front. The upper rim
+    follows the base of the collar, leaving half a cloth thickness between
+    them. Raise ValueError for a collar with a different station layout.
+    """
+    neck = shirt_openings(shirt.vertices, shirt.faces)["neck"]
+    ring = _stations(shirt.vertices, neck)
+    lower = neck[_arc(ring, settings)]
+    width = 2 * (2 + _FOLD_STEPS + _LEAF_STEPS)
+    if len(collar.vertices) != len(lower) * width:
+        raise ValueError("collar does not match the shirt neckline")
+    rows = collar.vertices.reshape(len(lower), width, 3)
+    foot = 0.5 * (rows[:, 0] + rows[:, -1])
+    top = 0.5 * (rows[:, 1] + rows[:, -2])
+    rim = foot - 0.5 * settings.thickness_m * _unit(top - foot)
+    # Divide the tall facing at the seam so its large triangles do not
+    # reverse the area-weighted normals of the fine neckline triangles.
+    middle = len(shirt.vertices) + np.arange(len(lower))
+    upper = middle + len(lower)
+    bottom = np.concatenate([lower[:-1], middle[:-1]])
+    top_row = np.concatenate([middle[:-1], upper[:-1]])
+    next_bottom = np.concatenate([lower[1:], middle[1:]])
+    quads = np.column_stack([bottom, next_bottom, top_row + 1, top_row])
+    faces: Ints = quads[:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3)
+    # A loop can be walked in either direction. The new edge must oppose
+    # the shirt's existing edge, so their common seam is manifold.
+    edges = boundary_edges(shirt.faces)
+    if np.any(np.all(edges == lower[:2], axis=1)):
+        faces = faces[:, ::-1]
+    rim_weights = collar.weights[::width]
+    return Layer(
+        np.vstack([shirt.vertices, 0.6 * shirt.vertices[lower] + 0.4 * rim, rim]),
+        np.vstack(
+            [shirt.weights, 0.6 * shirt.weights[lower] + 0.4 * rim_weights, rim_weights]
+        ),
+        np.vstack([shirt.faces, faces]),
+    )
 
 
 def _band(ring: _Stations, cloth: Mesh, settings: BeltSettings) -> list[Array]:
