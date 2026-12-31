@@ -47,6 +47,7 @@ from src.shared.python.theme.layout_metrics import LayoutMetrics
 from src.shared.python.theme.palette import get_current_colors
 
 from . import styling
+from .control_tips import describe
 from .layout_editor import LayoutEditor
 from .layout_editor_canvas import FrameProvider
 from .layout_model import (
@@ -63,6 +64,15 @@ CANVAS_MIN = (192, 120)
 EDITED = "(edited)"
 EDIT_BUTTON_TEXT = "Edit…"
 MIN_COMBO_CHARS = 6
+#: The built-in even grids from smallest to largest, for :func:`fitting_preset`.
+EVEN_GRIDS = (
+    "single",
+    "side_by_side",
+    "three_across",
+    "two_by_two",
+    "three_by_three",
+    "four_by_four",
+)
 #: Which compositor colour each theme palette key feeds.
 PALETTE_KEYS: dict[str, str] = {
     "background": "bg",
@@ -163,6 +173,20 @@ def live_sources(views: Sequence[str]) -> tuple[SourceRef, ...]:
     return tuple(SourceRef(kind="live", view=view) for view in views)
 
 
+def fitting_preset(count: int) -> str:
+    """The smallest even grid that shows ``count`` sources.
+
+    Precondition: ``count`` is not negative. Beyond sixteen the largest grid
+    is returned, and the sources past its last cell are not shown.
+    """
+    require(count >= 0, "count must not be negative", count)
+    for name in EVEN_GRIDS:
+        spec = preset(name)
+        if spec.rows * spec.cols >= count:
+            return name
+    return EVEN_GRIDS[-1]
+
+
 class CanvasLabel(QLabel):
     """The one label a pane draws its composited canvas on.
 
@@ -184,10 +208,12 @@ class CanvasLabel(QLabel):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def resizeEvent(self, event: object) -> None:  # noqa: N802
+        """Announce every resize, so the owner can redraw at the new size."""
         super().resizeEvent(event)  # type: ignore[arg-type]
         self.resized.emit()
 
     def mouseDoubleClickEvent(self, event: QMouseEvent | None) -> None:  # noqa: N802
+        """Ask for full screen on a left double-click."""
         if event is not None and event.button() == Qt.MouseButton.LeftButton:
             self.fullscreen_requested.emit()
             event.accept()
@@ -195,9 +221,11 @@ class CanvasLabel(QLabel):
         super().mouseDoubleClickEvent(event)
 
     def restyle(self) -> None:
+        """Re-apply the tile style after a theme change."""
         self.setStyleSheet(styling.tile_style())
 
     def canvas_size(self) -> tuple[int, int]:
+        """``(width, height)`` of the canvas in pixels."""
         return self.width(), self.height()
 
 
@@ -208,6 +236,8 @@ class ChooserOptions:
     store: LayoutStore | None = None
     default: str = "side_by_side"
     editor_title: str = "Edit layout"
+    #: Follow the number of sources until the operator picks a layout.
+    fit: bool = False
 
 
 class LayoutChooser(QWidget):
@@ -235,14 +265,15 @@ class LayoutChooser(QWidget):
         self._provider: FrameProvider | None = None
         self._editor: LayoutEditor | None = None
         self._spec = preset(self._options.default, self._sources)
+        self._automatic = self._options.fit
         self.combo = QComboBox()
-        self.combo.setToolTip(HELP["layout"])
+        describe(self.combo, HELP["layout"], name="Layout")
         self.combo.setMinimumContentsLength(MIN_COMBO_CHARS)
         self.combo.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self.edit_button = QPushButton(EDIT_BUTTON_TEXT)
-        self.edit_button.setToolTip(HELP["edit"])
+        describe(self.edit_button, HELP["edit"])
         self.edit_button.clicked.connect(lambda: self.open_editor())
         row = QHBoxLayout(self)
         row.setContentsMargins(0, 0, 0, 0)
@@ -253,6 +284,10 @@ class LayoutChooser(QWidget):
         row.addWidget(self.edit_button)
         self.refresh()
         self.combo.currentIndexChanged.connect(self._on_combo)
+        self.combo.activated.connect(self._on_picked)
+        if self._automatic:
+            self._fit()
+            self._load_current()
 
     # -- queries -----------------------------------------------------------
     def spec(self) -> LayoutSpec:
@@ -264,13 +299,20 @@ class LayoutChooser(QWidget):
 
         The bare name, not the ``name (scope)`` shown in the combo, so it
         round-trips through :meth:`set_layout_name` and the tile's settings.
+        While the layout follows the sources this is the default's name, so a
+        restart carries on following them.
         """
+        return self._options.default if self._automatic else self.shown_name()
+
+    def shown_name(self) -> str:
+        """The name of the layout on screen, whoever chose it."""
         data = self.combo.currentData()
         if isinstance(data, tuple):
             return str(data[0])
         return self._options.default
 
     def sources(self) -> tuple[SourceRef, ...]:
+        """The sources the layouts are offered for."""
         return self._sources
 
     def entries(self) -> list[PresetEntry]:
@@ -310,10 +352,13 @@ class LayoutChooser(QWidget):
         """Choose the layout called ``name``; ``False`` when there is none.
 
         Postcondition: on success :meth:`layout_name` starts with ``name``
-        and ``layout_changed`` has fired.
+        and ``layout_changed`` has fired. With ``fit``, the default's name
+        means "no choice made": earlier versions saved it unasked.
         """
         if not name or name == EDITED or not self._select_named(name):
             return False
+        self._automatic = self._options.fit and name == self._options.default
+        self._fit()
         self._load_current()
         return True
 
@@ -344,6 +389,7 @@ class LayoutChooser(QWidget):
         self._sources = refs
         if self._editor is not None:
             self._editor.set_sources(refs)
+        self._fit()
         if self._current_scope() == BUILTIN:
             self._load_current()
 
@@ -357,6 +403,18 @@ class LayoutChooser(QWidget):
     def _current_scope(self) -> str:
         data = self.combo.currentData()
         return str(data[1]) if isinstance(data, tuple) else ""
+
+    def _fit(self) -> None:
+        """While automatic, choose the smallest preset showing every source."""
+        if not self._automatic or not self._sources:
+            return
+        self.combo.blockSignals(True)
+        self._select_named(fitting_preset(len(self._sources)))
+        self.combo.blockSignals(False)
+
+    def _on_picked(self, _index: int) -> None:
+        """The operator chose from the list: stop following the sources."""
+        self._automatic = False
 
     def _on_combo(self, _index: int) -> None:
         self._load_current()
@@ -415,6 +473,7 @@ class LayoutChooser(QWidget):
         if not isinstance(spec, LayoutSpec):
             return
         self._spec = spec
+        self._automatic = False
         self.combo.blockSignals(True)
         if self.combo.currentText() != EDITED:
             self.combo.insertItem(0, EDITED, (EDITED, ""))

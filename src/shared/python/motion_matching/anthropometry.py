@@ -120,6 +120,31 @@ def segment_parameters(
     )
 
 
+def arm_segment_scales(
+    arm_scale: float,
+    upper_arm_scale: float | None = None,
+    forearm_scale: float | None = None,
+) -> dict[str, float]:
+    """Scale of the ``upper_arm`` and ``forearm`` table lengths (#15296).
+
+    A segment scale replaces the shared ``arm_scale`` for its segment; ``None``
+    keeps the shared one. Precondition: every given scale is finite and
+    positive (``ValueError`` naming the setting otherwise).
+    """
+    given = {
+        "arm_scale": arm_scale,
+        "upper_arm_scale": upper_arm_scale,
+        "forearm_scale": forearm_scale,
+    }
+    for name, value in given.items():
+        if value is not None and not (math.isfinite(value) and value > 0):
+            raise ValueError(f"{name} must be finite and positive, got {value}")
+    return {
+        "upper_arm": arm_scale if upper_arm_scale is None else upper_arm_scale,
+        "forearm": arm_scale if forearm_scale is None else forearm_scale,
+    }
+
+
 def whole_body(stature_m: float, mass_kg: float) -> dict[str, SegmentParameters]:
     """Every table segment scaled to the subject (bilateral limbs listed once)."""
     return {name: segment_parameters(stature_m, mass_kg, name) for name in DE_LEVA_MALE}

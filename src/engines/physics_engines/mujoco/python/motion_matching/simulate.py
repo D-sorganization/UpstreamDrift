@@ -119,7 +119,7 @@ class SimOut:
         qd:   ``(N, nv)`` generalised velocities over time.
         qdd:  ``(N, nv)`` generalised accelerations over time.
         tau:  ``(N, nu)`` applied actuator torques (the polynomial driver
-            output, post-clip). For unactuated dofs see ``qfrc_applied``
+            output, post-clip) at the time of the recorded state. For unactuated dofs see ``qfrc_applied``
             in MuJoCo — this field reports motor commands only.
         grip:      ``(N, 3)`` mid-hands position (m), world frame.
         grip_quat: ``(N, 4)`` grip orientation, ``[w, x, y, z]``.
@@ -156,10 +156,12 @@ class SimOut:
     # Aliases for cross-engine parity compatibility
     @property
     def t(self) -> NDArray[np.float64]:
+        """Return ``time`` under the cross-engine name."""
         return self.time
 
     @property
     def grip_position(self) -> NDArray[np.float64]:
+        """Return ``grip`` under the cross-engine name."""
         return self.grip
 
     @property
@@ -177,6 +179,7 @@ class SimOut:
 
     @property
     def clubhead_position(self) -> NDArray[np.float64]:
+        """Return ``clubhead`` under the cross-engine name."""
         return self.clubhead
 
     @property
@@ -467,22 +470,6 @@ def _record_frame(
     _sample_kinematics(model, data, buf, anchors, options.compute_energy, idx)
 
 
-def _initial_tau(
-    model: Any, driver: PolynomialTorqueDriver, clip: bool
-) -> NDArray[np.float64]:
-    """Return the frame-0 torque, clipped to ``ctrlrange`` when requested."""
-    tau0 = np.array(driver.evaluate(0.0))
-    if clip:
-        limited = model.actuator_ctrllimited.astype(bool)
-        np.clip(
-            tau0,
-            np.where(limited, model.actuator_ctrlrange[:, 0], -np.inf),
-            np.where(limited, model.actuator_ctrlrange[:, 1], np.inf),
-            out=tau0,
-        )
-    return tau0
-
-
 def _advance_to(model: Any, data: Any, t_target: float, max_substeps: int) -> bool:
     """Step until ``data.time`` reaches ``t_target``; return False on divergence or budget exhaustion."""
     import mujoco
@@ -520,7 +507,8 @@ def _run_rollout(
                     solver_status = "failed"
                     break
                 _record_frame(model, data, buf, anchors, options, i)
-                buf.tau[i] = data.ctrl
+                # data.ctrl still holds the torque from the start of the last step.
+                buf.tau[i] = driver.control_at(float(data.time))
     finally:
         driver.uninstall()
     return solver_status
@@ -655,7 +643,7 @@ def simulate_with_coefficients(
         basis=options.basis,
         T_s=options.T_s,
     )
-    buf.tau[0] = _initial_tau(model, driver, options.clip_torque_to_ctrlrange)
+    buf.tau[0] = driver.control_at(float(data.time))
 
     t_start = time.perf_counter()
     solver_status = _run_rollout(model, data, driver, buf, anchors, options, t_grid)

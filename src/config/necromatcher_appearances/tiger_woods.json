@@ -1,0 +1,14 @@
+{
+  "golfer_slug": "tiger_woods",
+  "era_theme": "tour",
+  "body_attire": "sunday_red_2000",
+  "club_id": "titleist_975d_x100",
+  "club_finish": "titanium_975d",
+  "glove": "none",
+  "cap_style": "baseball_cap",
+  "cap_material": "cap_black",
+  "hair_style": "short_crop",
+  "shoe_material": "shoe_leather",
+  "shirt_rgb": [0.7, 0.12, 0.14],
+  "trousers_rgb": [0.08, 0.08, 0.09]
+}

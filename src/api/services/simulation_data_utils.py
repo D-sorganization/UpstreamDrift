@@ -153,6 +153,9 @@ def perform_simulation_analysis(
     if config.get("zvcf", False):
         requested_count += 1
         try:
+            refusal = getattr(recorder, "zvcf_refusal", None)
+            if isinstance(refusal, str):
+                raise ValueError(refusal)
             times, zvcf = recorder.get_time_series("zvcf_accel")
             results["zvcf_acceleration"] = (
                 zvcf.tolist() if hasattr(zvcf, "tolist") else zvcf

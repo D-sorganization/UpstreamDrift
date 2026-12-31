@@ -43,8 +43,11 @@ class SegmentAnthropometry:
 
     # Gyration radii as fractions of segment length
     # (for inertia calculation: I = m * k^2 * L^2)
-    gyration_sagittal: float  # About mediolateral axis
-    gyration_transverse: float  # About anteroposterior axis
+    # The segment frame is +z along the long axis from the proximal end,
+    # +x anterior, +y to the subject's right (foot: +z heel to toe, +x
+    # dorsal) (de Leva 1996 Table 4; #17074).
+    gyration_sagittal: float  # About anteroposterior axis
+    gyration_transverse: float  # About mediolateral axis
     gyration_longitudinal: float  # About longitudinal axis
 
     # Width/depth as fractions of segment length (approximate)
@@ -477,10 +480,11 @@ def estimate_segment_inertia_from_gyration(
     key = get_anthropometry_key(segment_name)
     data = DE_LEVA_DATA.get_segment_data(key, gender_factor)
 
-    # Inertia about each principal axis
-    # Sagittal (mediolateral): rotation in sagittal plane
-    # Transverse (anteroposterior): rotation in transverse plane
-    # Longitudinal: rotation about long axis
+    # Inertia about each principal axis, in the frame +z along the long axis,
+    # +x anterior, +y to the subject's right (foot: +z heel to toe, +x dorsal).
+    # Sagittal: rotation about the anteroposterior axis (side bend)
+    # Transverse: rotation about the mediolateral axis (flexion)
+    # Longitudinal: rotation about the long axis (axial)
 
     ixx = mass_kg * (data.gyration_sagittal * length_m) ** 2
     iyy = mass_kg * (data.gyration_transverse * length_m) ** 2

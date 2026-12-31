@@ -1,0 +1,33 @@
+import logging, re, numpy as np, mujoco, pinocchio as pin
+from scipy.spatial.transform import Rotation
+logging.basicConfig(level=logging.ERROR)
+from src.shared.python.model_generation.converters.mjcf_converter import MJCFConverter
+
+MJCF = """<mujoco model="arm">
+  <compiler angle="degree"/>
+  <worldbody>
+    <body name="upper" pos="0 0 1" euler="30 40 50">
+      <joint name="shoulder" type="hinge" axis="0 1 0" range="-90 90"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.3" size="0.04" density="1000"/>
+      <body name="lower" pos="0 0 -0.3">
+        <joint name="elbow" type="hinge" axis="0 1 0" range="0 140"/>
+        <inertial pos="0 0 -0.12" mass="1.2" diaginertia="0.008 0.008 0.0006" quat="0.7071068 0.7071068 0 0"/>
+        <geom type="capsule" fromto="0 0 0 0 0 -0.25" size="0.03"/>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>"""
+m = mujoco.MjModel.from_xml_string(MJCF); d = mujoco.MjData(m); mujoco.mj_forward(m, d)
+print("MuJoCo  : masses", m.body_mass[1:].round(4), " upper xquat(wxyz)", d.xquat[1].round(4))
+for seq in ("xyz", "XYZ"):
+    x, y, z, w = Rotation.from_euler(seq, [30, 40, 50], degrees=True).as_quat()
+    print(f"scipy from_euler('{seq}') quat(wxyz):", np.round([w, x, y, z], 4))
+urdf = MJCFConverter().mjcf_to_urdf(MJCF)
+urdf = urdf if isinstance(urdf, str) else getattr(urdf, "urdf_xml", str(urdf))
+for name in ("upper", "lower"):
+    blk = re.search(r'<link name="%s">.*?</link>' % name, urdf, re.S).group(0)
+    print(name, re.search(r'<inertial>.*?</inertial>', blk, re.S).group(0).replace("\n", " ")[:330])
+print(re.search(r'<joint name="shoulder".*?</joint>', urdf, re.S).group(0).replace("\n", " ")[:300])
+# inertia of 'lower' about its COM in the body frame, MuJoCo truth vs converted URDF
+R = np.zeros(9); mujoco.mju_quat2Mat(R, m.body_iquat[2]); R = R.reshape(3, 3)
+print("MuJoCo lower I_com (body axes) diag:", np.diag(R @ np.diag(m.body_inertia[2]) @ R.T).round(5))

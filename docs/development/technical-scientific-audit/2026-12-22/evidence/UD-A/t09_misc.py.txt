@@ -1,0 +1,38 @@
+import sys; sys.path.insert(0, "<audit-workdir>/UD-A"); import ud_boot
+import numpy as np, math
+print("=== A. GRF angular impulse is not translation invariant; free moment ignored; COM length mismatch silently uses sample 0")
+from src.shared.python.physics.ground_reaction_forces import GRFAnalyzer, GRFTimeSeries, FootSide
+t=np.linspace(0,0.3,301); F=np.column_stack((80*np.sin(20*t), 40*np.cos(15*t), 800+300*np.sin(10*t)))
+cop=np.column_stack((0.1+0.05*t, 0.2-0.03*t, np.zeros_like(t))); com=np.column_stack((0.1+0.02*t, 0.25+0*t, 1.0+0*t))
+Mfree=np.column_stack((0*t,0*t,15*np.sin(12*t)))
+def run(shift, moments=Mfree, com_=com):
+    a=GRFAnalyzer(); a.add_grf_data(GRFTimeSeries(t,F,moments,cop+shift)); a.set_com_trajectories(com_+shift if com_.shape==com.shape else com_+shift)
+    return a.compute_impulse_metrics().angular_impulse, a.analyze().angular_impulse_about_golfer_com
+i0,c0=run(np.zeros(3)); i1,c1=run(np.array([1.0,0,0]))
+print("  ImpulseMetrics.angular_impulse lab origin      :",np.round(i0,3)); print("  same swing, plate+COM shifted 1 m in x          :",np.round(i1,3))
+print("  about-COM impulse (invariant, as it should be)  :",np.round(c0,3),np.round(c1,3))
+_,cz=run(np.zeros(3),moments=np.zeros_like(Mfree)); print("  about-COM impulse with free moment zeroed       :",np.round(cz,3),"  (integral of supplied Tz = %.3f N m s is never added)"%np.trapezoid(Mfree[:,2],t))
+_,cm=run(np.zeros(3),com_=com[::2]); print("  COM sampled at half rate (151 vs 301 rows)      :",np.round(cm,3),"  <- silently uses com[0] only")
+print("=== B. momentum/energy ledger: joint work is not in the work-energy residual")
+from src.shared.python.physics.momentum_energy_ledger import MomentumEnergyFrame, build_momentum_energy_ledger, LedgerConservationError
+def frames(w_ext_is_joint, w_joint_scale=1.0):
+    rows=[]
+    for k in range(26):
+        tt=k*0.02; om=20.0*tt; w=0.5*5.0*om*tt   # rotor I=0.25, joint torque 5 N m
+        rows.append(MomentumEnergyFrame(time_s=tt,source_step_index=k,is_interpolated=False,t_trans_j=0.0,t_rot_j=0.5*0.25*om**2,v_pot_j=0.0,p_lin_kg_m_s=np.zeros(3),l_com_n_m_s=np.array([0,0,0.25*om]),w_joint_j=w*w_joint_scale,w_ext_j=w if w_ext_is_joint else 0.0,w_diss_j=0.0,tau_ext_com_n_m=np.array([0,0,5.0]),f_ext_n=np.array([0,0,9.80665]),total_mass_kg=1.0))
+    return rows
+for label,args in (("joint work booked ONLY as w_joint_j (w_ext=0)",(False,1.0)),("joint work duplicated into w_ext_j (as the unit test does)",(True,1.0)),("w_ext_j correct, w_joint_j = 1000x wrong",(True,1000.0))):
+    try: led=build_momentum_energy_ledger(frames(*args)); print("  %-58s -> accepted, max|energy residual| = %.2e J"%(label,np.max(np.abs(led.energy_residual_j))))
+    except LedgerConservationError as e: print("  %-58s -> LedgerConservationError: %s"%(label,e))
+print("=== C. PhysicsValidator.verify_energy_conservation passes a strongly dissipative system")
+import mujoco
+from src.shared.python.physics.physics_validation import PhysicsValidator
+xml="""<mujoco><option gravity="0 0 -9.81" timestep="0.001"/><worldbody><body pos="0 0 2"><joint name="j" type="hinge" axis="0 1 0" damping="%s"/><geom type="capsule" fromto="0 0 0 0 0 -1" size="0.05" mass="5"/></body></worldbody><actuator><motor joint="j" gear="1"/></actuator></mujoco>"""
+for damping in (0.0, 5.0, 50.0):
+    m=mujoco.MjModel.from_xml_string(xml%damping); d=mujoco.MjData(m); v=PhysicsValidator(m,d)
+    r=v.verify_energy_conservation(np.array([0.3]),np.array([4.0]),np.array([0.0]),dt=0.001)
+    print("  joint damping %5.1f N m s/rad, qvel 4 rad/s (dissipation %.0f W): passes=%s  %s"%(damping,damping*16,r.passes if hasattr(r,'passes') else r, str(r)[:110]))
+print("=== D. flight_models wind_direction = +90 deg")
+import src.shared.python.physics.flight_models as fm
+L=fm.UnifiedLaunchConditions(ball_speed=70.0,launch_angle=math.radians(12),spin_rate=2700.0,wind_speed=5.0,wind_direction=math.radians(90))
+r=fm.WaterlooPennerModel().simulate(L); print("  wind vector =",np.round(L.get_wind_vector(),3),"; landing y = %.2f m (+y is LEFT of target)"%r.trajectory[-1].position[1])

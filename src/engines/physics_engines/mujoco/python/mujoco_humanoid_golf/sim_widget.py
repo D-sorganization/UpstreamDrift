@@ -264,6 +264,13 @@ class MuJoCoSimWidget(  # type: ignore[misc]
         """Set the MuJoCo simulation data on the physics engine."""
         self.engine.data = value
 
+    def open_meshcat_browser(self) -> bool:
+        """Open the adapter's Meshcat URL; True only if the browser actually opened."""
+        if self.meshcat_adapter is None:
+            logger.warning("Meshcat adapter not initialized")
+            return False
+        return self.meshcat_adapter.open_browser()
+
     # -------- MuJoCo setup --------
 
     def load_model_async(self, xml_source: str, is_file: bool = False) -> None:
@@ -1016,29 +1023,19 @@ class MuJoCoSimWidget(  # type: ignore[misc]
         try:
             eigvals, eigvecs = np.linalg.eigh(Lambda_inv)
             body_pos = self.data.xpos[body_id]
+            adapter = self.meshcat_adapter
+
+            def _draw(name: str, radii: np.ndarray, color: int) -> None:
+                adapter.draw_ellipsoid(
+                    name, body_pos, eigvecs, radii, color=color, opacity=0.3
+                )
 
             if self.show_mobility_ellipsoid:
-                radii = np.sqrt(np.maximum(eigvals, 1e-6))
-                self.meshcat_adapter.draw_ellipsoid(
-                    "mobility",
-                    body_pos,
-                    eigvecs,
-                    radii,
-                    color=0x00FF00,
-                    opacity=0.3,
-                )
+                _draw("mobility", np.sqrt(np.maximum(eigvals, 1e-6)), 0x00FF00)
 
             if self.show_force_ellipsoid:
-                radii_force = 1.0 / np.sqrt(np.maximum(eigvals, 1e-6))
-                radii_force = np.clip(radii_force, 0.01, 5.0)
-                self.meshcat_adapter.draw_ellipsoid(
-                    "force",
-                    body_pos,
-                    eigvecs,
-                    radii_force,
-                    color=0xFF0000,
-                    opacity=0.3,
-                )
+                radii = np.clip(1.0 / np.sqrt(np.maximum(eigvals, 1e-6)), 0.01, 5.0)
+                _draw("force", radii, 0xFF0000)
 
         except (ValueError, TypeError, RuntimeError) as e:
             logger.warning("Failed to compute ellipsoids: %s", e)

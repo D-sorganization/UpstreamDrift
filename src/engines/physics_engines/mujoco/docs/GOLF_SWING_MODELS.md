@@ -130,6 +130,12 @@ This document describes the biomechanically realistic golf swing models implemen
 9. Right wrist motor (30 Nm max)
 10. Club wrist motor (20 Nm max)
 
+Each actuator uses `gear="1"`, so the control input is the joint torque in Nm and
+`ctrlrange` is exactly the limit listed above. The values are provisional design
+targets, not a cited dynamometry dataset; replacing one with an adult
+maximal-voluntary-torque source needs the matching XML `ctrlrange` change (#17073,
+audit finding UD-C-03).
+
 ---
 
 ### 4. Full Body Golf Swing (15 DOF)
@@ -190,6 +196,10 @@ This document describes the biomechanically realistic golf swing models implemen
 5. Spine bend motor (100 Nm max)
 6. Spine rotation motor (100 Nm max)
    7-15. Same arm/club motors as upper body model
+
+The same `gear="1"` convention applies: `ctrl` is the joint torque in Nm. These
+limits are provisional design targets, not a cited strength dataset (#17073,
+audit finding UD-C-03).
 
 ---
 
@@ -320,7 +330,7 @@ The models support:
 - **Format:** MJCF XML embedded as Python strings
 - **Modification:** Edit XML strings and reload model in GUI
 
-### Integration with GUI
+### Integration With GUI
 
 - **Dynamic slider generation:** Automatically creates controls for all actuators
 - **Grouping:** Organizes controls by body part (Legs, Torso, Arms, Club)

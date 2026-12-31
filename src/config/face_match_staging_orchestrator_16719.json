@@ -1,0 +1,5 @@
+{"expected_nq": 52, "max_vertex_delta_m": 0.025, "max_morph_weight": 2.5,
+ "ridge_lambda": 0.0001, "physics_parity_atol": 1e-12, "skin_weight_sum_atol": 1e-6,
+ "allowed_spdx_licenses": ["CC0-1.0", "MIT", "Apache-2.0", "BSD-3-Clause"],
+ "allowed_normal_sources": ["none", "canonical_cc0", "flat_tangent"],
+ "forbidden_repo_subdirs": ["src", "assets", "tests"]}

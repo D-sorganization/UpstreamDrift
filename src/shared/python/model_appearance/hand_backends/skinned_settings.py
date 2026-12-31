@@ -21,6 +21,9 @@ from src.shared.python.model_appearance.hand_backends.correctives import (
     PressSettings,
 )
 from src.shared.python.model_appearance.hand_backends.golf_grip import load_golf_grip
+from src.shared.python.model_appearance.hand_backends.tapered_grip import (
+    TaperedGripProfile,
+)
 from src.shared.python.model_appearance.hand_backends.knuckle_sideways import (
     ABDUCTED_FINGERS,
 )
@@ -61,6 +64,7 @@ class SkinnedHumanSettings:
     palm_contact_azimuth_offset_deg: float
     palm_centre_wrap_deg: tuple[tuple[str, float], ...]
     grip_taper: float
+    grip_profile: TaperedGripProfile | None
     index_station_at_spec_zero: float
     seat_max_tilt_deg: float
     seat_max_travel_m: float
@@ -75,6 +79,7 @@ class SkinnedHumanSettings:
     arch_passes: int
     arch_gain: tuple[tuple[str, float], ...]
     arch_limit_deg: tuple[tuple[str, float], ...]
+    proximal_close_fingers: tuple[tuple[str, tuple[str, ...]], ...]
     thumb_max_swing_deg: float
     thumb_max_twist_deg: float
     thumb_press_range_deg: tuple[float, float]
@@ -200,6 +205,14 @@ class SkinnedHumanSettings:
         """Flexion range of each segment's joint for ``finger``."""
         return {s: self.limit_rad(j, finger) for s, j in JOINT_OF_SEGMENT.items()}
 
+    def proximal_close_for(self, side: str) -> tuple[str, ...]:
+        """Fingers of hand ``side`` whose wrap search prefers closing the first
+        segment once the middle and end segments touch. Precondition: ``side``
+        is lead or trail (``ValueError``)."""
+        if side not in _HANDS:
+            raise ValueError(f"side must be one of {_HANDS}, got {side!r}")
+        return dict(self.proximal_close_fingers)[side]
+
 
 def _check_limit_keys(limits: Mapping) -> None:
     """Every joint has a limit; other keys name ``joint.finger``."""
@@ -229,10 +242,10 @@ def _unit_interval(value: Any, name: str) -> float:
     return number
 
 
-def _fingers(raw: Any) -> tuple[str, ...]:
+def _fingers(raw: Any, name: str = "grip_fingers") -> tuple[str, ...]:
     names = tuple(str(x) for x in raw)
     if not set(names) <= set(FINGERS):
-        raise ValueError(f"grip_fingers must be among {FINGERS}")
+        raise ValueError(f"{name} must be among {FINGERS}")
     return names
 
 
@@ -490,11 +503,25 @@ def _pair_fields(pair: Mapping[str, Any]) -> dict[str, Any]:
 GRIP_SHAPES = ("tapered", "cylinder")
 
 
-def _grip_taper(shape: Any) -> float:
-    """Radius change per metre of the grip the hands hold (``grip.shape``)."""
+def _grip_fields(grip: Mapping) -> tuple[float, TaperedGripProfile | None]:
+    """Radius change per metre of the grip (``grip.shape``) and its profile.
+
+    The profile is the shared tapered grip with butt cap (#15185), returned
+    only when ``grip.butt_cap`` is on; ``None`` keeps the plain taper.
+    """
+    shape = grip["shape"]
     if shape not in GRIP_SHAPES:
         raise ValueError(f"grip.shape must be one of {GRIP_SHAPES}")
-    return load_golf_grip().taper if shape == "tapered" else 0.0
+    butt_cap = grip["butt_cap"]
+    if not isinstance(butt_cap, bool):
+        raise ValueError("grip.butt_cap must be true or false")
+    if butt_cap and shape != "tapered":
+        raise ValueError("grip.butt_cap needs grip.shape 'tapered'")
+    drawn = load_golf_grip()
+    return (
+        drawn.taper if shape == "tapered" else 0.0,
+        drawn.to_tapered_profile() if butt_cap else None,
+    )
 
 
 def _thumb_turn_fields(thumb: Mapping) -> dict[str, Any]:
@@ -526,8 +553,47 @@ def _thumb_turn_fields(thumb: Mapping) -> dict[str, Any]:
     }
 
 
+def proximal_close_names(raw: Any, name: str) -> tuple[str, ...]:
+    """The fingers one hand's proximal close names; empty closes none.
+
+    Preconditions: ``raw`` is a sequence, not a bare string (``TypeError``), of
+    names in ``FINGERS`` (``ValueError``). ``name`` is the setting reported.
+    """
+    if isinstance(raw, (str, bytes)) or not isinstance(raw, Sequence):
+        raise TypeError(f"{name} must be a sequence of finger names")
+    return _fingers(raw, name)
+
+
+def set_proximal_close(raw: dict[str, Any], side: str, fingers: Sequence[str]) -> None:
+    """Set ``curl.proximal_close_fingers`` of hand ``side`` in the fresh
+    hand-settings mapping ``raw``; the other hand keeps its own.
+
+    Preconditions: ``side`` is lead or trail (``ValueError``) and ``fingers``
+    as :func:`proximal_close_names` requires.
+    """
+    if side not in _HANDS:
+        raise ValueError(f"side must be one of {_HANDS}, got {side!r}")
+    name = "proximal_close_fingers"
+    names = proximal_close_names(fingers, f"curl.{name}.{side}")
+    curl = raw["curl"]
+    curl[name] = {**curl[name], side: list(names)}
+
+
+def _proximal_close_fingers(
+    raw: Any,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """``curl.proximal_close_fingers``: per hand, fingers whose wrap search
+    closes the proximal segment before minimizing joint-range usage."""
+    name = "curl.proximal_close_fingers"
+    if not isinstance(raw, Mapping) or set(raw) != set(_HANDS):
+        raise ValueError(f"{name} must name the hands {_HANDS}")
+    return tuple(
+        (side, proximal_close_names(raw[side], f"{name}.{side}")) for side in _HANDS
+    )
+
+
 def _curl_fields(curl: Mapping) -> dict[str, Any]:
-    """The curl settings: step, limits, synergy and arch passes."""
+    """The curl settings: step, limits, synergy, arch passes and proximal close."""
     return {
         "curl": CurlSettings(
             step_rad=math.radians(float(curl["step_deg"])),
@@ -545,6 +611,9 @@ def _curl_fields(curl: Mapping) -> dict[str, Any]:
         "arch_gain": tuple((k, float(v)) for k, v in curl["arch_gain"].items()),
         "arch_limit_deg": tuple(
             (k, float(v)) for k, v in curl["arch_limit_deg"].items()
+        ),
+        "proximal_close_fingers": _proximal_close_fingers(
+            curl["proximal_close_fingers"]
         ),
     }
 
@@ -585,6 +654,7 @@ def settings_from_mapping(raw: Mapping[str, Any]) -> SkinnedHumanSettings:
         if finger not in curl["arch_gain"] or finger not in curl["arch_limit_deg"]:
             raise ValueError(f"arch settings missing finger {finger!r}")
     _check_limit_keys(curl["limits_deg"])
+    grip_taper, grip_profile = _grip_fields(raw["grip"])
     return SkinnedHumanSettings(
         skin_rgb=(rgb[0], rgb[1], rgb[2]),
         breadth_band_m=float(anthro["breadth_band_m"]),
@@ -596,7 +666,8 @@ def settings_from_mapping(raw: Mapping[str, Any]) -> SkinnedHumanSettings:
         ),
         scale_limits=_pair(anthro["scale_limits"], "scale_limits"),
         palm_contact_azimuth_offset_deg=float(place["palm_contact_azimuth_offset_deg"]),
-        grip_taper=_grip_taper(raw["grip"]["shape"]),
+        grip_taper=grip_taper,
+        grip_profile=grip_profile,
         palm_centre_wrap_deg=tuple(
             (side, _finite(place["palm_centre_wrap_deg"][side], side))
             for side in ("lead", "trail")

@@ -14,6 +14,10 @@ from src.shared.python.model_appearance.hand_backends.joint_angles import (
     HandJointAngles,
     HandSide,
 )
+from src.shared.python.model_appearance.hand_backends.tapered_grip import (
+    TaperedGripProfile,
+    hand_frame_anchor,
+)
 
 if TYPE_CHECKING:
     from src.shared.python.model_appearance.hand_backends.skinning import (
@@ -35,7 +39,11 @@ class HandVisualResult:
     every vertex: ``rest_asset``, ``bone_transforms`` and the rigid
     ``frame_from_rest``. ``grip_taper`` is the change of the grip's radius
     per metre of ``z`` (a golf grip narrows toward the head);
-    ``grip_radius_m`` is the radius at ``z = 0``.
+    ``grip_radius_m`` is the radius at ``z = 0``. A hand solved against the
+    butt-capped grip (#15185) also carries that profile and the station
+    ``grip_below_butt_m`` it was anchored at, in the result's own frame, so a
+    measure can see the same surface the solver solved; without them the grip
+    is the taper cylinder alone.
     """
 
     backend: str
@@ -51,6 +59,8 @@ class HandVisualResult:
     bone_transforms: NDArray[np.float64] | None = None
     frame_from_rest: NDArray[np.float64] | None = None
     rest_asset: SkinnedHandAsset | None = None
+    grip_profile: TaperedGripProfile | None = None
+    grip_below_butt_m: float | None = None
 
     def __post_init__(self) -> None:
         if self.side not in HAND_SIDES:
@@ -63,6 +73,20 @@ class HandVisualResult:
             )
         if not (math.isfinite(self.grip_radius_m) and self.grip_radius_m > 0.0):
             raise ValueError("grip_radius_m must be positive and finite")
+        if (self.grip_profile is None) != (self.grip_below_butt_m is None):
+            raise ValueError(
+                "grip_profile and grip_below_butt_m must be given together"
+            )
+        if self.grip_profile is not None:
+            if not isinstance(self.grip_profile, TaperedGripProfile):
+                raise TypeError("grip_profile must be a TaperedGripProfile or None")
+            below = self.grip_below_butt_m
+            if isinstance(below, bool) or not isinstance(below, (int, float)):
+                raise TypeError("grip_below_butt_m must be a number")
+            # Fail closed here rather than at first measure: this is exactly
+            # the precondition :func:`tapered_grip_obstacle` needs to anchor
+            # the profile in this result's frame.
+            hand_frame_anchor(self.grip_profile, self.grip_radius_m, float(below))
 
 
 __all__ = ["HAND_SIDES", "HandJointAngles", "HandSide", "HandVisualResult"]

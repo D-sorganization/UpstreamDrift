@@ -2258,6 +2258,7 @@ Engine tier metadata is declared in each in-scope engine package with
 | F18 | Source-backed strokes gained                | ✅     | Canonical Python and FastAPI contracts score complete course-state transitions against a versioned, hash-verified expected-strokes source; provenance, backing values, exclusions, uncertainty, and identity trust remain explicit, while outcome proxies cannot claim SG.                                                     |
 | F19 | Immutable launch-monitor dataset jobs       | ✅     | Authenticated, aggregate-only FastAPI jobs bind an administrator-authorized private authority to exact repository/commit/manifest/content/count identity; fixed allowlisted operations, disclosure floors, bounded pages, structured unavailable states, and deterministic worker shutdown prevent inline row or path leakage. |
 | F20 | Player covariation and population synthesis | ✅     | A versioned evidence-bearing contract separates pooled, within-player, between-player, and per-player associations; fixed/random Fisher-z synthesis reports heterogeneity, exclusions, unavailable states, explicit units, trusted player identity, vendor/model provenance, and source-linked backing rows.                   |
+| F21 | Measured prediction loop | 🔄 | Headless what-if predictions for a declared equipment change, each with a receipt, uncertainty intervals and scoped claims; a pre-registered scorecard scores them against held-out measured outcomes and two baselines (`src/shared/python/prediction_validation/`, ADR-0065, epic #17175). The software rung is verified on a manufactured plant; no physical validation exists |
 
 ### API / Interface Contract
 
@@ -2743,510 +2744,392 @@ blocks Python package publication on the built-wheel smoke matrix.
 - Ground-model execution is not yet available from the clean UpstreamDrift
   release: the headless consumer gateway exists, but exact Tools pins and
   FastAPI/PyQt/React surfaces await the protected Tools ground merge (#4276).
+- Measured prediction loop (F21): every prediction claim is `experimental`. The
+  pre-registration is an unsigned draft, the open-data rung has no club tracking,
+  and the shaft bench record and the paired shaft study are deferred validation
+  (DV-17186, DV-17187). Predictions on the grip-driven shaft plant are blocked
+  while audit finding UD-L-19 is open (#17175).
 
 ## 12. Change Log
 
 Rows are keyed by pull request, not by a serial spec version: `| YYYY-MM-DD | #<pr> | summary |`. Add exactly one row for your own pull request and do not renumber anybody else's; the `Spec Version` field in section 1 is release-derived and is never bumped by an individual pull request. See [Repository_Management#1520](https://github.com/D-sorganization/Repository_Management/issues/1520).
 
-Rows dated up to 2026-11-27 (about 2,900 of them), the per-pull-request sections that had accumulated before section 1 and after this section, and the pre-2026-10-12 change-log table live verbatim in [`docs/spec/CHANGELOG_ARCHIVE.md`](docs/spec/CHANGELOG_ARCHIVE.md) (UpstreamDrift#9415, #13095, #14095, #15882, #16230). This table is the live log: new rows go here, newest first.
+Rows dated up to 2026-12-20 (about 3,600 of them), the per-pull-request sections that had accumulated before section 1 and after this section, and the pre-2026-10-12 change-log table live verbatim in [`docs/spec/CHANGELOG_ARCHIVE.md`](docs/spec/CHANGELOG_ARCHIVE.md) (UpstreamDrift#9415, #13095, #14095, #15882, #16230, #16951, #17555). This table is the live log: new rows go here, newest first.
 
 <!-- prettier-ignore-start -->
 
 | Date | PR | Changes |
 | --- | --- | --- |
-| 2026-12-13 | #16427 | Align CodeMap Pages With Shipped CLI and Tools Package |
-| 2026-12-13 | #16520 | Remove the placebo setup-python pip cache restore from unit-test-gate (Panel th_4a45cb84153f) |
-| 2026-12-13 | #16635 | Fail-closed optimiser input contracts: ImpactTolerance and OptimiserConfig reject invalid settings, solve_impact_trajectory rejects non-finite or non-increasing inputs before rollout, the trust-region optimiser rejects an unobservable seed, and impact_optimization exports the acceptance facade. |
-| 2026-12-13 | #16636 | Fail-closed weight-provenance audit and swing-window trim for the preview seed |
-| 2026-12-13 | #16620 | Type limiter.limit with ParamSpec/TypeVar and clear auth.py type debt surfaced by the touched-file mypy gate. |
-| 2026-12-13 | #16619 | Quarantine historical inertia constants and define ADR-first de Leva migration with explicit assembled-model baselines |
-| 2026-12-13 | #16628 | Add report-only suite-marker baseline tracking workflow with hard-fail collection-error flip |
-| 2026-12-13 | #16616 | Preserve the ImportError cause and missing module name in the MuJoCo engine loader; enforce the Python 3.11-3.12 preflight in install.sh and verify_installation.py; promote PyYAML>=6.0.3 to core dependencies |
-| 2026-12-13 | #16615 | Add StrictPhysicalModel base and migrate core physical-state/config schemas |
-| 2026-12-13 | #16614 | Label examples/02_parameter_sweeps.py as analytical_toy: explicit banner, fixed drag factor constant, DbC range helpers, and tests; results now save under the analytical_toy engine. |
-| 2026-12-13 | #16622 | Add a repo-wide anti-stub AST gate that flags backend methods silently falling back to constant placeholders, with a shrink-only allowlist holding the capsuled-hand torque-limit return. |
-| 2026-12-13 | #16617 | Standardize STANDARD_GRAVITY on the canonical GRAVITY_M_S2, replace the putting studio's shaft-torque gravity literal with PuttingPhysics.GRAVITY_M_S2, extend the scoped gravity literal guard to MJCF/URDF/SDF declarations, and add a MuJoCo/Drake/Pinocchio total-mass parity test. |
-| 2026-12-13 | #16626 | Resolve RScapInputX to one elevation-positive sense across the sign map, wrist/scapula ROM label, range header, address norms and HRG table; add a four-file parity test and a compiled-model FK direction check. |
-| 2026-12-13 | #16598 | Harden ADR-0062 ZVCF adapters: Pinocchio identity-actuation check, SPD/conditioning mass guards, Drake zvbl fail-closed, OpenSim force-set verification and optional-SDK skip unification |
-| 2026-12-13 | #16601 | sim_run worker runs real engine physics and fails unsupported engines |
-| 2026-12-13 | #16559 | examples/01_basic_simulation.py steps real MuJoCo when available and labels the analytic fallback honestly |
-| 2026-12-13 | #16621 | Add a zero-extras cross-engine inverse-dynamics example and its clean-room container smoke test. |
-| 2026-12-13 | #16577 | Add a fast un-mocked core-physics suite and a shadow workflow-consolidation pilot that reports parity without deleting predecessor workflows |
-| 2026-12-13 | #16630 | Add fast un-mocked core physics DbC/conservation suite (analytical, production DoublePendulumDynamics, and real MuJoCo C-engine) and wire it into the existing shadow workflow-consolidation pilot without duplicating workflows |
-| 2026-12-13 | #16597 | Route every advertised --engine flag (ENGINE_MODULES/WEB_ONLY_ENGINES partition EngineType), keep feature_registry --json parseable under MUJOCO_GL=egl, and make API/MATLAB availability claims runtime-backed probes. |
-| 2026-12-13 | #16565 | Fix pip install -e .[all] by excluding the unpublished Rust extra, document vendor/ud-tools submodule init, and add CITATION.cff |
-| 2026-12-13 | #16570 | Add evidence_integrity fail-closed guards for 0-byte captures, empty-file SHA-256, machine-local waiver paths and epoch-zero UTC fallbacks |
-| 2026-12-13 | #16572 | Normalize rev2_hm08 MANIFEST paths to POSIX and replace the copy-pasted Ben Hogan MTL headers with per-golfer hm08 headers |
-| 2026-12-13 | #16571 | Fix body_part_shapes foot X/Z axes and torso/hand/head mesh alignment, add sha256/bytes pins and coordinate-frame metadata, report AABB extents in MeshShape, and add an offline asset-manifest validator test |
-| 2026-12-13 | #16566 | Reject visual-only contype=0 MJCF in contact runs; report driver head volume and hull protrusion |
-| 2026-12-13 | #16591 | Fix shadow_hand scene_both repeated default class via per-hand defaults fragments and add scene compile CI smoke test. |
-| 2026-12-13 | #16589 | Reconcile SpineInputX lateral-bend capacity with verified CIT-PAN-2025 (left 71.3 Nm, right 63.2 Nm); document Nm units, the 61-man seated isometric MVC population and loading, update the NSX-04 status counts to 60 verified / 34 unverified, and add a capacity test. |
-| 2026-12-13 | #16595 | Preserve missing coordinates and uncertainty masks in mocap reconstruction; split observations_from_views for architecture budget |
-| 2026-12-13 | #16563 | Wire joint damping torque into Pinocchio semi-implicit and RK4 steppers |
-| 2026-12-13 | #16567 | Separate ADR-0062 torque response from rest acceleration for four engines and check a physical pendulum in CI. |
-| 2026-12-13 | #16585 | Correct MuJoCo kinetic energy, quaternion perturbations and club-head virtual work. |
-| 2026-12-13 | #16564 | Regenerate golfer_ik shank inertias and add URDF inertia tensor gate |
-| 2026-12-13 | #16581 | Add parameterized assembled-model CI tests (9a mass/inertia, 9b basis/scapula, 9c clubhead manifest normalization) |
-| 2026-12-13 | #16580 | Replace tautological 0.0 superposition residual with MuJoCo data.qacc oracle in drift_control/counterfactuals; seeded-bug tests on contact-free fixture |
-| 2026-12-13 | #16562 | Enforce mypy in Makefile via baseline runner, reconcile F841/F401/BLE001 policy, raise field-specific torque-spec errors in hand_mobility |
-| 2026-12-13 | #16578 | Remove fake pure-Python fallback in rust_kernel/ball_simulator; entry points raise RuntimeError naming maturin rebuild when Rust wheel absent or stale |
-| 2026-12-13 | #16558 | Defer optional h5py/video/analysis imports so engine loaders import without the HDF5 stack, and only advise installing MuJoCo when mujoco itself is missing |
-| 2026-12-13 | #16557 | Fix make install to install from the checked-in lock file and make the deprecated-import hygiene guard AST-based |
-| 2026-12-13 | #16560 | Enforce legal containment: hold permission-only golfpose_nycu_local, clear the verified CC0-1.0 MultiSense hold, reconcile all 21 license-ledger gaps, and gate wheel/sdist artifacts against held dataset payloads. |
-| 2026-12-13 | #16603 | Make the sim_run worker load the real engine runtime, refuse engines without one, and only report success after an advancing finite step with a runtime version and a control-responsive trajectory. |
-| 2026-12-13 | #16561 | Label the README parity GIF REJECTED, correct the readiness and engine-capability claims, and add a CI doc-vs-artifact truth gate with TDD tests |
-| 2026-12-13 | #16602 | Add deterministic five-keyframe QC selection and labelled fit-still export for NecroMatcher. |
-| 2026-12-13 | #16524 | fix trajopt_drake qd= to qdot= and forbid extra fields on JointStateFrame |
-| 2026-12-13 | #16516 | fix(impact): report ResolvedImpact.separation_speed_mps from the contact-point club velocity, not the club COM, with DbC postconditions and off-centre regression tests |
-| 2026-12-13 | #16519 | Integrate compute_impulse_metrics with per-interval sample spacing so non-uniform sample times are exact, and enforce monotonic-time and impulse-sign contracts. |
-| 2026-12-13 | #16498 | Strip src/shared/python/calc_backend (Tools canonical per #16492) and add fail-closed recurrence guard; update seam ruling, divergence shards, and baselines. |
-| 2026-12-13 | #16507 | Sync removal of retired claude-3-* defaults to claude-sonnet-4-5 catalogue |
-| 2026-12-13 | #16488 | Raise Cargo net retry/timeout and retry each maturin crate build in the Dockerfile so transient crates.io stalls no longer kill Docker CI; the Dockerfile contract accepts the bounded retry loop as fail-closed |
-| 2026-12-13 | #16482 | Baghouse endpoint fails closed (422) on non-finite outputs, naming scalar and nested fields |
-| 2026-12-13 | #16508 | Shard retarget.py divergence inventory fragment and gate committed inventory in merge queue |
-| 2026-12-13 | #16481 | Restore green Publish Divergence Inventory on main: regenerate v2 base to live tools_pin f31ba448 and compact motion fragments; register showcase/dataset_tools paths and refresh changed chat/calc_backend rows |
-| 2026-12-13 | #16477 | Shard five fragments for the motion_datasets/* and motion_matching/dtw_comparison.py paths so the post-merge Publish Divergence Inventory --check is green on main again; base JSONL untouched. |
-| 2026-12-13 | #16484 | Keep a regression test pinning the committed divergence-inventory header's tools_pin to the vendor/ud-tools gitlink, so a pin bump without regeneration fails the unit gate; the v2 regeneration and shard compaction themselves shipped in #16481. |
-| 2026-12-13 | #16496 | Shard the calc_backend flare divergence entries so Publish Divergence Inventory is green on main again |
-| 2026-12-13 | #16469 | README curb-appeal: release badge, hero GIF, forces/torques 60/40 split-pane GIF, multi-backend GIF |
-| 2026-12-13 | #16475 | Reproducible MuJoCo showcase GIF pipeline guards |
-| 2026-12-13 | #16473 | Deterministic 1280x640 social preview PNG generator from checked-in LaTeX/mathtext source |
-| 2026-12-13 | #16471 | DTW alignment, per-site RMSE comparison, and RMSE heatmap for motion-matched trajectories |
-| 2026-12-13 | #16502 | Two-stage MuJoCo retargeter (Umeyama scale/root, ADR-0059 coupled-trunk IK) with synthetic RMSE contract tests |
-| 2026-12-13 | #16472 | Add the SI-unit, Z-up, right-handed CanonicalSwingTrajectory interchange schema (strict stream shapes, finite samples, monotonic time, ordered events, gravity pinned to -Z, canonical SHA-256 fingerprint), a deterministic dependency-free HTML inspector, the ud-swing inspect CLI (exit codes 0/1/2/3), and 81 contract tests. |
-| 2026-12-13 | #16474 | Unified local-only dataset registry, ArtifactSink, CI denylist, hold guards and golden swing fixture (#16461, PR #16474 CI fix). |
-| 2026-12-13 | #16487 | flare endpoint fails closed (422) when design, radiation-zone, or combustion-efficiency outputs are non-finite |
-| 2026-12-13 | #16468 | acid-gas-dewpoint router fails closed with 422 on non-finite pressure outputs instead of 200 with null fields; actionlint bootstrap downloads into isolated temp dirs and atomically publishes a cached binary so parallel unit-gate workers cannot corrupt the shared download (merge-queue eviction of #16468) |
-| 2026-12-13 | #16470 | Fail closed with HTTP 422 CALCULATION_ERROR on non-finite pressure-drop outputs; bump ud-tools pin to Tools a239d250d |
-| 2026-12-13 | #16450 | Fail closed with HTTP 422 on non-finite WGS reactor equilibrium/sizing outputs and map sizing ArithmeticError to 422 (pair of Tools#6309) |
-| 2026-12-13 | #16460 | Drop a stale architecture budget exception (validate_inertia_tensor is back at the 100-line budget) and add a full-scan guard so an exception that no longer suppresses a violation can never silently re-permit a future regression |
-| 2026-12-13 | #16458 | Clear the earliest-expiring architecture budget waiver by splitting shooting_fit into ILC helpers |
-| 2026-12-13 | #16486 | Attribute every architecture-budget waiver to a structured tracking issue and pin the 2027-01-31 cohort's ledger registration and expiry boundary |
-| 2026-12-13 | #16436 | Regenerate the v2 divergence inventory base header to the live vendor/ud-tools pin c7cb0af68 and compact four redundant fragments so main --check is green |
-| 2026-12-13 | #16499 | Replay the measured C3D driver swing on the Tiger Woods and Bobby Jones Necromatcher models with grip re-closure, measured five-keyframe QC and an offline render script (Refs #15837) |
-| 2026-12-13 | #16440 | Integrate the byte-pinned Bobby Jones rev2_hm08 Gemini Tasks appearance drop with contract tests |
-| 2026-12-13 | #16438 | Integrate the tiger_woods rev2_hm08 Gemini Tasks appearance drop with contract tests |
-| 2026-12-13 | #16437 | Integrate the jack_nicklaus rev2_hm08 Gemini Tasks appearance drop with contract tests |
-| 2026-12-13 | #16439 | Integrate the validated Gemini Tasks byron_nelson rev2_hm08 appearance drop with contract tests |
-| 2026-12-13 | #16513 | GolfPose PR1: golfpose_v1 contract, adapter and EULA leak scanners |
-| 2026-12-13 | #16556 | GolfPose PR2: confidence-gated golfpose_v1-to-MuJoCo IK bridge (golfpose_fit) reusing adapt_golfpose and retarget_two_stage, plus headless 5-keyframe QC renderer; TDD red-first, synthetic fixture RMSE < 1e-4 m. |
-| 2026-12-13 | #16627 | Enforce the GolfPose legal hold and timebase honesty gates in a downstream kinematics consumer with zero-mock tests. |
-| 2026-12-13 | #16625 | WP-1 permissive keypoint-to-IK preview seed: partial layouts and low-confidence joints stay unobserved instead of failing, no gap interpolation, every output badged model_scenario |
-| 2026-12-13 | #16526 | Add club-shaft 2-D keypoint tracking core (masked, never bridged) with model_scenario provenance for the keypoint-to-IK pipeline |
-| 2026-12-13 | #16429 | Offline Forma + trimesh pipeline and brand-free zero-offset 460 cc driver head assets |
-| 2026-12-13 | #16623 | Stage WP-2 brand-free 3-wood and 3-hybrid clubhead candidates pending owner visual approval; canonical driver head untouched |
-| 2026-12-13 | #16433 | Stage brand-free 460 cc driver candidates v2 and v3 for owner visual review |
-| 2026-12-13 | #16500 | Best-match model features (GRF/CoP glyphs, shaft deflection, jump-to-impact) wired into the real playback GUI |
-| 2026-12-13 | #16509 | Validate MultiSenseGolf swing and start-time identity cells, canonicalizing swing numbers before identity |
-| 2026-12-13 | #16452 | Reject non-finite MultiSenseGolf annotation cells as unparseable instead of reporting them as measured values |
-| 2026-12-13 | #16446 | Add MultiSenseGolf CC0 shot-outcome adapter importing annotation table into canonical SI shots |
-| 2026-12-13 | #16600 | Validate fixed-state affine inputs and separate projected control from passive loads and constraint curvature. |
-| 2026-12-13 | #16501 | Skinned body builds for driver_v2; every export's wrists meet the 2 mm end-to-cuff, flush bar |
-| 2026-12-13 | #16503 | Best-match driver render strikes the ball: delivery aims at the #16386 tee band, impact zone solved onto a straight square path, and an early-downswing lead-side weight shift loads the lead foot (GRF/CoP) |
-| 2026-12-13 | #16445 | Ghost force arrows and torque arcs hidden behind the body so MuJoCo exports stop blinking them |
-| 2026-12-13 | #16575 | Strengthen golfer delivery bundle verification: cross-bind embedded manifest, verification doc, core files, native previews and sized stature/mass/dynamics evidence; reject receipt mode mismatches |
-| 2026-12-13 | #16569 | Create the --output scratch root with mode 0700 so the reviewed-digest gate accepts the export on hosts whose umask is 002; model a private root in the two scratch-root tests. |
-| 2026-12-13 | #16504 | Name the reason degenerate clubhead paths fail keyframe detection instead of NumPy empty-slice errors (Refs #15837, follow-up to #16499) |
-| 2026-12-13 | #16568 | Add markerless swing ingest contracts: reviewed phase window, declaration-gated slow-motion timebase, club-track cleaning and honest provenance notes. |
-| 2026-12-13 | #16587 | WP-3 detail-coverage tests: manifest errors, digest verify, size scan, fetcher, CLI |
-| 2026-12-13 | #16573 | WP-3 asset governance: CC0/MIT SHA-256 manifest, external heavy-asset fetch, 512 KB guard under ui/assets |
-| 2026-12-13 | #16409 | Fail the detect-secrets step closed: a scanner crash, unreadable report, or unreadable target now fails instead of reporting zero secrets. An in-process driver also skips zero-byte files (detect-secrets 1.5.0 crashes on them) and never builds a scanner command line, fixing the merge-queue eviction of #16409. |
-| 2026-12-13 | #16505 | Fix OSV Monitor main-red (run 48728075548): export scan now passes --recursive and ./, matching the scanner action. A non-recursive scan of . only saw the empty root requirements-tools.txt and osv-scanner exited 128 (No package sources found), which the monitor classified as a crash. |
-| 2026-12-13 | #16584 | Tracker settings plumbing: TrackerGains, TrackingOptions and generate_tracked_bundle thread the committed gains into the computed-torque controller |
-| 2026-12-13 | #16574 | Feedback-tracked kinetic match (K1 receipt + tracked bundle) behind CLI, REST and MCP; procedure doc in exporter README |
-| 2026-12-13 | #16582 | feature-parity registration for the headless club-fitting and flexible-shaft contracts under the #16492 freeze; generated atlas, baseline, matrix and migration inventory regenerated |
-| 2026-12-13 | #16586 | drop the unserved api_endpoint/api_version fields from the headless club-fitting and flexible-shaft registry entries and gate every future api_endpoint on a real src/api route |
-| 2026-12-13 | #16576 | club-fitting outputs carry EI provenance and the owner disclosures from the flex sweep into the shaft report |
-| 2026-12-13 | #16444 | Headless QTest E2E for the Pose Subscriber demo; fixes skeleton landmark names that never matched forward_kinematics output (nothing was drawn) and drops payloads delivered after pause/cleanup. |
-| 2026-12-13 | #16583 | PyQt6 GUI E2E coverage matrix and acceptance gate |
-| 2026-12-13 | #16447 | Headless QTest E2E for the Golf Simulator console, plus disconnected-start and armed-prepare fixes |
-| 2026-12-13 | #16512 | Add headless QTest e2e for Motion Matching Matching tab: capture-to-club default, wrist stage mutual exclusion, typed anthropometrics into MatchRequest, tab-bar clicks; release dashboard canvases on window close so a queued matplotlib idle draw cannot eject a merge-queue xdist worker |
-| 2026-12-13 | #16518 | Calibrate render rig luminance and contrast anchors against committed EGL reference still |
-| 2026-12-13 | #16434 | Integrate rev1 body segment norms drop and contract tests |
-| 2026-12-13 | #16594 | Wrist zero can be turned onto the skinned forearm cuffs, the arm refit holds humeral twist near the fit, and the address audit covers the subtalar joints |
-| 2026-12-13 | #16510 | Add pluggable per-finger clamp controller interface with provider-resolved force limits, hysteretic release, registry, and MuJoCo reference implementation (GB7) |
-| 2026-12-13 | #14687 | SHOW-C3c 3b-2: guarded real-run entry point for the full-body speed ladder (not executed; held until A6) |
-| 2026-12-13 | #16590 | SHOW-C3: the spline_trust_region backend declares its facade and fails closed instead of reaching scipy as an unknown method |
-| 2026-12-13 | #16443 | HRG-HX6 licensing decision ADR for hand shape and size assets |
-| 2026-12-13 | #16521 | Add MATLAB-free Simscape slx probe inventory (defusedxml) reproducing DV-12583 structural blockers for GS3DX_Slim |
-| 2026-12-13 | #16442 | Integrate the rev1 Gemini Tasks torque-capacity evidence drop with byte pins and contract tests |
-| 2026-12-13 | #16554 | Enforce fail-closed DbC citation, location, and assumed status validation in loop_nullspace.capacity |
-| 2026-12-09 | #16424 | Add Offscreen PyQt6 E2E Tests for ModelExplorerWindow |
-| 2026-12-08 | #16423 | Add offscreen PyQt6 E2E smoke test for SwingReportWindow |
-| 2026-12-08 | #16421 | Fail the code-quality gate on MATLAB checker failure instead of continuing on error (#15765) |
-| 2026-12-08 | #16411 | MJCF exporter writes multi-axis URDF rpy as a fixed-axis quat instead of intrinsic euler (C4) |
-| 2026-12-08 | #16412 | Add offscreen PyQt6 E2E smoke test for AnatomicalEventTablePanel |
-| 2026-12-08 | #16284 | Mount pressure-drop-v2 on the shared calc_backend registry as the companion for Tools#6159 |
-| 2026-12-08 | #16414 | Add offscreen PyQt6 E2E smoke test for VideoAnalyzerWindow |
-| 2026-12-08 | #16410 | Add offscreen PyQt6 E2E smoke test for CaptureRigWindow |
-| 2026-12-08 | #16400 | Hold the driver address ball on its 35-55 mm tee band through a TeeBand value object, document the Drake IK adapter surface, and report unsupported native capabilities as BackendCapabilityError. |
-| 2026-12-08 | #16407 | Add offscreen PyQt6 E2E GUI smoke test for Model Explorer (URDFGeneratorWindow) |
-| 2026-12-08 | #16401 | Refresh the PyO3 0.29 doc comments in ai_backend and upstream-muscle to reference py.detach instead of the removed py.allow_threads. |
-| 2026-12-08 | #16404 | Keep OSV crash evidence by uploading the triage artifact on failure and confine continue-on-error to the scanner action step. |
-| 2026-12-08 | #16403 | Module docstring no longer advertises C3D as a supported export; labelled placeholder (C6) |
-| 2026-12-08 | #16398 | Upgrade pyo3 0.24 to 0.29 (numpy 0.29, ndarray 0.17) across the Rust workspace and drop the two pyo3 RustSec waivers (Group 3 of 3) |
-| 2026-12-08 | #16396 | Upgrade reqwest 0.11 to 0.12 in ai_backend, clearing the h2, rustls, rustls-webpki and webpki-roots advisories, and drop their 8 waivers (Group 2 of 3) |
-| 2026-12-08 | #16392 | Upgrade quick-xml 0.36 to 0.41 in upstream-urdf and drop its two RustSec waivers (Group 1 of 3) |
-| 2026-12-08 | #16393 | Add a headless QTest launch and interaction smoke for the Necromatcher library GUI (one slice of the #15522 epic) |
-| 2026-12-08 | #16384 | Refuse linked or non-regular AI memory paths on every platform and export MemoryPathError, pairing Tools#6288 (RM#3193 Phase 0) |
-| 2026-12-08 | #16375 | PR-tier dependency audit now reads the OSV feed and blocks unwaived High/Critical advisories |
-| 2026-12-08 | #16385 | Run security-scans on push to main despite the fast tier and enforce it in quality-gate. |
-| 2026-12-08 | #15142 | Bind the grip-hand evidence PNGs to the render receipt with SHA-256 digests and a recorded source commit, closing the provenance ask of the exact-head review finding 1.; Add a unit guard that replays the grip-hand render receipt from live geometry so stale evidence fails CI.; Grip hand mesh: thumb wraps opposite the fingers, proximal phalanges clear the palm shell, equal-aspect previews, regenerated OpenSim hand STLs.; Replace grip-hand vertex proximity with signed triangle penetration; trim rounded MCP shell ends and rebake appearance assets. |
-| 2026-12-07 | #16379 | Gate the committed v2 divergence inventory on main: the post-merge publication workflow now runs the committed-state check (base plus overlays) as a blocking step, so a shared path landed without a shard fails the same push instead of surfacing only in a manual audit (RM #3193 Phase 0). |
-| 2026-12-07 | #16374 | Bumped rusqlite to 0.43 with the minimal bundled feature in ai_backend and upstream-codemap, which clears RUSTSEC-2026-0459 and removes the unused bundled-full attack surface. Added a blocking cargo audit job to ci-standard that is aggregated into the required quality-gate and is not conditioned on Rust files changing. That job found 12 pre-existing RustSec vulnerabilities across the 395-crate workspace that the rusqlite bump does not touch, so they are recorded as a dated, issue-tracked waiver baseline validated by a new checker that shares the pip-audit waiver rules; the gate stays green on the known baseline and still fails on any new advisory, any expired waiver, and any waiver for an advisory no longer reported, with clearing the baseline tracked in #16376. Switched every pip-audit invocation to the OSV advisory source, which surfaced mako 1.3.12 as the one real finding on both locks, and raised the Mako floor and lock pins to the patched 1.4.2 release. Extended the workflow silent-failure guard to cover cargo audit. |
-| 2026-12-07 | #16372 | The 3-leg unit-test-gate matrix each installed a Rust toolchain and ran its own maturin --release build of rust_core/upstream-physics, recompiling byte-identical output three times per run inside the legs' setup budget. A new unit-gate-rust-wheel job now builds that one crate once and publishes it as an artifact; each leg downloads it, installs it into its own unit-gate venv and still runs the fail-closed import probe before pytest (#9411 preserved). The builder resolves the same runner expression and Python 3.11 as the legs, because the wheel is a cp311 manylinux binary with no abi3 fallback. |
-| 2026-12-07 | #16366 | Scope golf-simulator session state to the app so a unit-gate client releases it |
-| 2026-12-07 | #16365 | Wire the source bundle's ball-impact plan and reference split into the trunk-visuals evidence bundle generator (#16055 slice A) |
-| 2026-12-07 | #16101 | recalibrated the decoded-pixel ROI flicker gate on real renders: colour-keyed glyph isolation, mirror-template orientation, fail-closed certification |
-| 2026-12-07 | #16360 | Label the anthropometrics URDF export metadata-only and guard dynamics consumption |
-| 2026-12-07 | #16361 | MyoConverter conversion ignores *_cvt*.xml left in a reused output folder by an earlier run. |
-| 2026-12-07 | #16359 | scripts/config/shadow_modules.yaml now names a CODEOWNERS-backed owner for every shadow waiver, and tests/unit/repo_hygiene/test_no_shadow_of_tools_shared.py fails closed when a waiver is unowned, when its owner is not listed in .github/CODEOWNERS, or when its sunset_date sits more than 90 days out, so renewing a shadow waiver costs the same deliberate review as granting one (Repository_Management#3193 Phase 0). |
-| 2026-12-07 | #16102 | Add Stage B3 PR 3 physics conservation and sign-check QC gates; the early-downswing window and the face-ball interpenetration bound are mandatory, verdicts use outlier-resistant statistics, every threshold bound must be numeric, finite, non-negative, and strictly positive wherever the metric cannot go negative, the impulse tolerance must stay below the record's own momentum change, and a lone first sample is not the ballistics launch baseline |
-| 2026-12-07 | #16358 | PR 16335 added the wrist event marker module without an inventory row, leaving divergence_inventory --check stale on main; shard the entry and pin it per path. |
-| 2026-12-07 | #15616 | Add bounded cubic feedforward residual parameterization with minimum breakpoint spacing and analytic slew. |
-| 2026-12-07 | #16353 | Derive the tapered grip obstacle profile from GolfGrip settings so the solver and drawing share one grip definition |
-| 2026-12-07 | #15635 | Add headless native QTest launch, recording, run/pause/reset and kinematic joint-edit coverage for the built-in Drake golf model. |
-| 2026-12-07 | #15585 | Relabel cross-engine helper tests, retire dead forward-sim harness, align CI claims |
-| 2026-12-07 | #16305 | OSV monitor fails closed on a scanner crash with no JSON report, and Docker security scan watches lockfiles and Dockerfiles. |
-| 2026-12-07 | #15620 | Add native headless Character Builder QTest launch/edit/export coverage and clear stale preset attribution on Custom selection. |
-| 2026-12-07 | #15609 | Audit declared joint ROM, affine coupled posture and segment speed limits on piecewise-linear angular histories |
-| 2026-12-07 | #15592 | Add sampled rank and tolerance sensitivity research audit with synthetic controls |
-| 2026-12-06 | #16339 | Gate render rig calibration provenance on a committed reference fixture |
-| 2026-12-06 | #16335 | Mark address, top and impact on the swing wrist and forearm read-out plot from an anatomical event table |
-| 2026-12-06 | #16338 | Pin the unit-gate shard balance receipt against silent drift |
-| 2026-12-06 | #16337 | Scope fleet agent hooks to changed paths so untouched main lint drift cannot drop verdicts |
-| 2026-12-06 | #16336 | Show the audited energy ledger (KE, PE, work rate, ZTCF/ZVCF gate) as a native viewer export HUD readout by linking bind_ledger_to_viewer_frames into OverlayFeed |
-| 2026-12-06 | #16333 | Emit fixed joints between consecutive segments in multi-segment URDF export |
-| 2026-12-06 | #16323 | MyoConverter output selection now prefers the highest numbered _cvt step instead of the first glob match, so an intermediate model can no longer mask the final converted XML. |
-| 2026-12-06 | #16325 | Write JSON config atomically so a failed save preserves the file |
-| 2026-12-06 | #16326 | Guard MyoSuite set_state against partial-length state writes |
-| 2026-12-06 | #16324 | MuscleDrivenEnv now implements the Gymnasium API: reset returns observation plus info and accepts a seed, step returns the five-value terminated/truncated form, and both spaces are declared, so gymnasium check_env accepts it. |
-| 2026-12-06 | #16322 | AGENTS.md loader now refuses a link that resolves outside repo_root, closing an arbitrary-host-file read into every AI system prompt |
-| 2026-12-06 | #16320 | Repair broken relative links in engine READMEs, launcher getting-started pages and motion-matching docs |
-| 2026-12-06 | #16299 | Count every native body skin layer in the showpiece lighting metric |
-| 2026-12-06 | #16296 | Engine-free lead-hand chain curls each finger from a flat pose until it meets the club or a neighbour. |
-| 2026-12-06 | #14718 | Velocity-limit registry follow-up: refreshed D38 header, receipt peaks reproduced from the recorded bundle (sha256), load_limits status contract test |
-| 2026-12-06 | #16287 | Keep unpackaged unit-gate files that share a basename on different shards |
-| 2026-12-06 | #16308 | Compile the Titleist 975D at its sourced mass, length, and X100 shaft density. |
-| 2026-12-06 | #16306 | Compare the retargeted Tiger swing in image pixels and keep the verdict below the gate. |
-| 2026-12-06 | #16286 | Swing report package CLI builds charts and a summary from a results file. |
-| 2026-12-06 | #16300 | Lock Dempster thorax mass to the Winter Table 4.1 fraction. |
-| 2026-12-06 | #16307 | Keep the SHOW reference generator's observed address face when no legal tee holds the ball. |
-| 2026-12-06 | #16303 | Publish the v2 divergence inventory after merge instead of requiring feature PRs to commit it. |
-| 2026-12-06 | #16288 | Mount the dynamic ISP ribbon, MacKenzie force arrows, and live readout on Analysis Tools. |
-| 2026-12-06 | #16302 | Retarget pinned Tiger 2000 image observations onto the MuJoCo model and record the residual scorecard. |
-| 2026-12-06 | #16294 | Band-limit exported GRF and torque arrows so driver_v2 frames no longer strobe |
-| 2026-12-06 | #16289 | Window the pinned Tiger 2000 swing and record image-space pose and club. |
-| 2026-12-06 | #15886 | Add the canonical-v2 dynamics feasibility gate over solver output, with contract-derived budgets, a cited lumbar:thoracic split check, and capped repair (CO-10 T2-WP4) |
-| 2026-12-06 | #16290 | Replace the Bot CI Trigger broad token with a least-privilege GitHub App token. |
-| 2026-12-06 | #16292 | Speed ladder warm-starts from the last accepted rung, not a rejected solve. |
-| 2026-12-06 | #16298 | Transcribe Bruno 2015 Supplemental Table 2 ratios from the primary supplement PDF |
-| 2026-12-06 | #16291 | SPN-0b: cite Fujii 2007 Table 1 author coupling rows to Eur Spine J pages 1867-1874 |
-| 2026-12-06 | #16293 | Align the best-match delivery face onto a legal ball |
-| 2026-12-06 | #16219 | Split anthropometric_candidate into cohesive helpers to clear its 2027-01 function-lines waiver |
-| 2026-12-05 | #16278 | Pack unit-gate shards from full file timings and raise the leg timeout to 45 minutes. |
-| 2026-12-05 | #16031 | Add gated H2 radius-lock matched-phase perturbation sweep with WP-2 qualification gate and model_scenario provenance. |
-| 2026-12-05 | #14765 | NP-01: typed experiment spec, #14421 metric-registry seam (stub adapter) and deterministic #14436 run record for neural swing policy studies (exploratory) |
-| 2026-12-05 | #16220 | Split apply_segment_scaling into cohesive helpers to clear its 2027-01 function-lines waiver |
-| 2026-12-05 | #16030 | CF/CP WP-3 preregistered H0 vs. H1 inference, Hartigan Dip, cluster power, held-out ELPD, and post-lock concordance. |
-| 2026-12-05 | #16245 | ContactForceAllocator.allocate takes its optional frame inputs as typed keyword options (FrameOptions), clearing its 2027-01 parameters waiver |
-| 2026-12-05 | #16267 | Preserve de Leva forearm longitudinal inertia across the proximal/distal split |
-| 2026-12-05 | #16226 | Split fit_address_pose into cohesive helpers to clear its 2027-01 function-lines waiver |
-| 2026-12-05 | #16223 | Split qualify_full_swing_tracking into cohesive helpers to clear its 2027-01 function-lines waiver |
-| 2026-12-05 | #16131 | Tracking references cross the ball impact with the exact impulse ramp dv = P J^T p (fixed point on the smoothed pre-contact state) instead of a split low-pass; runs without a usable impulse are smoothed continuously and the receipt records why. Opt-in via --impulse-ramp (#16131 review: the capture-timed ramp leads the plant latch ~7.5 ms); off keeps the capture split |
-| 2026-12-05 | #16198 | Split hip_rotation_zero and apply_hip_calibration into helpers and bundle marker labels into HipRotationZeroOptions, clearing 3 architecture-budget waivers |
-| 2026-12-05 | #16254 | build_full_body_spec main split into pelvis alignment, contact spec, marker attachment and receipt helpers, clearing its 2027-01 function-lines waiver |
-| 2026-12-05 | #16260 | match_pinocchio_c3d options grouped into a frozen, validated MatchOptions dataclass, clearing its 2027-01 parameters waiver |
-| 2026-12-05 | #16221 | Split run_convergence_audit into cohesive helpers and characterize it on synthetic MAT inputs to clear its 2027-01 function-lines waiver |
-| 2026-12-05 | #16170 | Clear two 2026-12-31 Crocoddyl solve_swing_ddp architecture waivers via DdpCostWeights |
-| 2026-12-05 | #16167 | Clear three more 2026-12-31 architecture-budget waivers: per-asset screenshot writers, SegmentJoint for add_segment, club C3D marker-set guard |
-| 2026-12-05 | #16214 | Split derive_visual_skeleton into cohesive helpers to clear its 2027-01 function-lines waiver |
-| 2026-12-05 | #16218 | Split align_tour_capture_to_golf_world into cohesive helpers to clear its 2027-01 function-lines waiver |
-| 2026-12-05 | #16217 | Bundle ImpactSolverAPI clubhead options into ClubheadProperties to clear two 2027-01 parameters waivers |
-| 2026-12-05 | #16256 | MJX trajectory optimisation CLI main split into argument, settings, diagnose, warm-start, iteration-callback and save helpers, clearing its 2027-01 function-lines waiver |
-| 2026-12-05 | #16272 | Defuse deleted QtAgg canvases so an idle draw cannot SIGSEGV unit-test-gate shard 3. |
-| 2026-12-05 | #16270 | Judge cached project modules by their recorded paths so a removed parent cannot crash the checkout gate |
-| 2026-12-05 | #16262 | Add append-only waiver-removal ledger invariant for the architecture budget (#16262) |
-| 2026-12-05 | #16266 | Include clubhead rotational compliance in the impulse normal/stick denominators so off-centre strikes conserve energy |
-| 2026-12-05 | #16264 | Fix inverted up-crossing weights and per-interval dt in power/work metrics |
-| 2026-12-05 | #16263 | Rebalance unit-gate shard 3/3 from measured JUnit timings (pins only; no workflow change) |
-| 2026-12-05 | #16205 | fix(pinocchio): apply URDF joint damping -D v in the drift and ZTCF paths, which pin.aba ignores (ADR-0062 D3 damping sub-component) |
-| 2026-12-05 | #15888 | Add shared null-space body strategies with an independently audited constraint residual, singular-Jacobian refusal, and per-joint observability (T2-WP6) |
-| 2026-12-05 | #15632 | Exercise Launch Monitor Analytics with native QTest and cancel active analysis on standalone close. |
-| 2026-12-05 | #16224 | Split _run_prefix_stage into a stage objective and metric helpers to clear its 2027-01 function-lines waiver |
-| 2026-12-05 | #16238 | Split MuJoCo attach_visual_layer into per-pass helpers and clear its 2027-01 function-lines waiver |
-| 2026-12-05 | #16208 | Bundle build_golf_view_package options into ViewPackageOptions and extract still/video helpers, clearing two 2027-01 architecture-budget waivers |
-| 2026-12-04 | #16206 | every registered calculator request rejects NaN and Infinity and the 422 body stays JSON-safe instead of becoming an HTTP 500; calc_backend converges on Tools (registry, agent_api, syngas-compression and water-vapor-pressure routers ported) with vendor/ud-tools bumped; pairs Tools#6237 |
-| 2026-12-04 | #16235 | Wire impact-zone slow motion into the Results Playback panel: the Shot card's contact verdict and impact time qualify a Slow impact check box (shot_impact_window shares the window core with the contact-summary adapter), and toggling it slows the timeline around impact without moving the frame or changing speed. |
-| 2026-12-04 | #16249 | Shadow and skinned human hand backends refuse to ship a mesh that fails the grip-hand-frame-v1 contract, through one shared gate_hand_visual seam |
-| 2026-12-04 | #16233 | Trail hand open-space measure (qa.open_space_gaps_m) with a no-regression ceiling at the measured 8.73 mm median; the owner's more-closed target stays open |
-| 2026-12-04 | #16247 | grip_build: ClubSDF.signed_distance_capsule returns the minimum (nearest) clearance, not the maximum; GB2 builder version gb2-0.1.1 and GB3 golden joint digests regenerated on Linux |
-| 2026-12-04 | #16107 | Product Owner roadmap (docs/project/ROADMAP.md) and grip hold-on and fly-off PRD for epic #15122 |
-| 2026-12-04 | #16240 | Split the OpenSim OS-3 calibration driver main into frozen kinematics/IK helpers and clear its 2027-01 function-lines waiver |
-| 2026-12-04 | #16196 | Decompose SwingEvaluator.evaluate into phase/segment/ground/closure helpers and bundle contact samples into ContactClosureSamples, clearing two 2027-01 architecture-budget waivers |
-| 2026-12-04 | #16193 | Clear the two 2027-01 architecture-budget waivers on solve_equality_least_squares via an options dataclass and extracted helpers |
-| 2026-12-04 | #16250 | SPN-0b extraction blocks name their locator and access channel; a test fails closed on verified blocks without rows or a primary channel |
-| 2026-12-04 | #16244 | Enclosed-volume diagnostic for the soft-pad press corrective (correctives.enclosed_volume_change); measured, not gated |
-| 2026-12-04 | #16241 | Compare torque-tradeoff characterization goldens with a float tolerance instead of an exact digest, which flipped on BLAS last-bit differences between CI runners |
-| 2026-12-04 | #16242 | SPN-8c: pure regional-fraction comparison, redacted OpenSim Bruno report helper, TDD tests, and spn-8c.tex status update |
-| 2026-12-04 | #16251 | NSX-95 strategy section serializer reports reversals, hold-out status and S1-S12 catalogue coverage (ranked, excluded or not evaluated with a reason) |
-| 2026-12-04 | #16248 | NSX-94 trade-off report: the myosuite row is regenerated from the pinned myoelbow model with its SHA-256 and MuJoCo version, and the hand-written MJCF stand-in is removed (fail closed) |
-| 2026-12-04 | #16237 | apply_grip_config keeps a skinned-hand spec's wrists at the skinned pair posed from the new grip (was snapping them 18.6/6.7 mm back to the capsule offset); a left-handed grip change is the exact mirror of the right-handed one |
-| 2026-12-04 | #16197 | Decompose build_upper_body into an options object and part builders, clearing its two 2027-01 architecture-budget waivers |
-| 2026-12-04 | #16246 | Continuation report flags rungs binding on assumed (uncited) limits and lists joints whose ROM is unchecked |
-| 2026-12-04 | #16204 | thermal-profile fails closed (422) on temperatures below absolute zero or an unknown power_profile instead of integrating them; pairs Tools#6239 |
-| 2026-12-04 | #16203 | syngas-water fails closed (422 UNKNOWN_OPTION) on an unknown composition_key or method instead of silently substituting typical_syngas or auto; pairs Tools#6238 |
-| 2026-12-04 | #16227 | P4 golden fixture: versioned ztcf/1, zvcf/2, zvbl/1, zvcp/1 arrays for four analytic plants from an independent tangent-space derivation, reproduced by affine_counterfactuals at machine precision |
-| 2026-12-04 | #16144 | Add a regression test that loads the pinned Tools contracts module and proves non-finite physics contract inputs are rejected and WARN logs and continues. main's Tools pin already contains the fix; the UpstreamDrift child copy is not edited. |
-| 2026-12-04 | #16027 | Add React/Three.js dynamic ISP ribbon, serialized ADR-0052 MacKenzie arrow glyphs, and a live readout HUD with clamped counts. |
-| 2026-12-04 | #16029 | CF/CP WP-2: preregister the work-ledger closure budget, gate the audit on the residual it computes, and give the attrition audit a verdict. |
-| 2026-12-04 | #16081 | Wire Necromatcher catalog discover/import into the desktop tool |
-| 2026-12-04 | #16037 | Pilot shareable React 2D comparison viewer and allowlisted fixture for AffineDrift replay |
-| 2026-12-04 | #16033 | Add shared grip-hand frame contract, immutable rest-pose buffers, mesh integrity validator, and single-application shaft-roll conformance suite; drop the inert mesh handedness argument, pin the collected backend floor, restore the 1e-6 cross-hand roll invariant, and bind the declared frame handedness to the posed mesh at the procedural_skin shipping seam; build the conformance matrix lazily per case so no single test exceeds the repo's 60 s pytest-timeout budget; pin the five contract precondition guards that mutation replay showed no test could fail; correct the canonical axis labels to the frame grip_hand_frame actually builds (+x toe axis, +y minus face normal, +z butt toward head) and pin them against that geometry and the roll transform instead of against the tuple; pin the thirteen further guards that a 31-mutant replay over every precondition, bound, rule and tolerance value found untested, including roll_ownership, the vertex and face dtype and shape bounds, the outward-normal rule isolated from the volume rule, and the 1e-6 metre bound itself; Fix the telemetry-sidecar worker test's stale mujoco module patch, which made it order-dependent on xdist shard composition, and add a deterministic sys.modules swap regression check. |
-| 2026-12-04 | #16039 | Limit cumulative marker placement displacement across all placement passes via --placement-max-total-move-m. |
-| 2026-12-04 | #16232 | Hand gate: the press corrective turns skin inside the grip into on-surface contact (grip_contact_area_m2 max_inside_m; 10 to 26/25 cm2) |
-| 2026-12-04 | #16234 | grip_spec force-literal guard now checks every module in the package (no allow-list skip) and catches signed literals |
-| 2026-12-04 | #16236 | Table-drive explore_torque_tradeoffs weights and extract its strategy helpers to clear its 2027-01 function-lines waiver |
-| 2026-12-04 | #16231 | Split the Pinocchio full-body fit CLI and bundle candidate-resume arguments to clear 2 2027-01 budget waivers |
-| 2026-12-04 | #16191 | Decompose companion evidence record validation and page rendering to clear two 2027-01 function-lines waivers |
-| 2026-12-04 | #16137 | Drop the AGENTS.md size-budget test added by UpstreamDrift#16135 per unanimous panel th_2cfe81dcd4a8, preserving the trim itself. |
-| 2026-12-04 | #16135 | Trim AGENTS.md to the 3,000-word fleet budget under Repository_Management#3125 Lever 4, moving detail to docs pages. |
-| 2026-12-04 | #16211 | BodyParameters to_dict/from_dict keep segment overrides and fail closed on malformed ones (pair of Tools #6215) |
-| 2026-12-04 | #16213 | Humanoid model rejects non-tree joint graphs instead of hanging, and support polygons reject non-finite points and vertices instead of reporting infinite stability margin. Ports Tools #6216. |
-| 2026-12-04 | #16216 | Humanoid PhysicsValidator rejects non-finite inertia and principal-moment triangle-inequality violations as errors instead of passing them with a warning. Ports Tools #6217. |
-| 2026-12-04 | #16188 | Check the inertia triangle inequality on principal moments so a rotated non-physical tensor is rejected. Pairs Tools #6228. |
-| 2026-12-04 | #16176 | Bound checkout depth in pr-size and docs-quality-gate so the advisory jobs stop timing out on full-history clones |
-| 2026-12-04 | #16165 | Reject NaN and infinite body measurements and scale factors in humanoid body parameters (pair of Tools#6208) |
-| 2026-12-04 | #16160 | Unit gate: split the grooming native-physics test into one item per player so the 60 s thread timeout stops killing xdist workers |
-| 2026-12-04 | #16161 | Repair dead Rust dispatch in fsp_integration (top-level upstream_physics import) and inverse_dyn_pinocchio (native inverse_dynamics outer loop); delete dead muscle_equilibrium dispatch (Python Newton root beats crate secant tolerance) |
-| 2026-12-04 | #16186 | test(pinocchio): ADR-0062 zvcf/2 parity oracle for tree models via independent Newton-Euler on a 3-link URDF chain (P2 Pinocchio row) |
-| 2026-12-04 | #16183 | P2 pendulum parity oracle: independent Newton-Euler pins ztcf/1, zvcf/2, zvbl/1, zvcp/1, D3 gravity/Coriolis/damping and D4 per-actuator split at machine precision |
-| 2026-12-04 | #16228 | P2 pendulum + putting green capability declarations: fail-closed unsupported default with compute_zvcf_v2 on every adapter, pendulum/golf swing direct_operator with compute_zvbl, putting green same_branch on the rolling regime, golf swing v1 compute_zvcf renamed to compute_zvbl |
-| 2026-12-04 | #16225 | P2 MuJoCo same_branch zvcf/2: frozen-branch a(q,v,tau)-a(q,v,0) matches the exact soft operator (M + J^T D J)^-1 tau under the golfer grip weld and ground contacts; fails closed on branch change, non-Newton solvers, noslip, elliptic cones |
-| 2026-12-04 | #16185 | test(golf-swing): ADR-0062 zvcf/2 parity oracle for GolfSwingPendulumEngine via independent body-wise Newton-Euler (P2 pendulum row) |
-| 2026-12-04 | #16156 | P1: zvcf/2 affine primitive (H B tau), versioned ztcf/1/zvbl/1/zvcp/1 identifiers, adapter capability contract and three analytic oracles per ADR-0062 |
-| 2026-12-04 | #16154 | ADR-0062 locks canonical zvcf/2 (H B tau), ztcf/1, zvbl/1, zvcp/1, affine drift/control sub-components and the engine capability contract (P0) |
-| 2026-12-04 | #16149 | test_myosuite_engine installs its fake mujoco with patch.dict so the real module is restored instead of popped, and an autouse guard fails any test there that leaves sys.modules mujoco changed; this removes the root cause of the order-dependent #16133/#16145 worker-test failures. |
-| 2026-12-04 | #16146 | Fix the telemetry sidecar worker tests' stale mujoco module patch (same defect as #16133) and add a deterministic sys.modules swap regression check. |
-| 2026-12-04 | #16222 | Pendulum simulator validators reject NaN and both infinities; torque clamps keep the documented +inf unclamped sentinel |
-| 2026-12-04 | #16182 | UD-only _contracts_validators twin rejects non-finite require_positive/require_unit_vector input and honors WARN (log and continue) |
-| 2026-12-04 | #16140 | Check Reviewed Test Retirements at PR Time and Rebalance Three Unit Shards |
-| 2026-12-04 | #16169 | Clear two 2026-12-31 architecture waivers: OpenSim ClubVisuals export option and grip-contact summary helpers |
-| 2026-12-04 | #16168 | Clear three 2026-12-31 shadow-tracker import_video architecture waivers via VideoImportOptions |
-| 2026-12-04 | #16172 | Clear three 2026-12-31 OpenSim simulate architecture waivers via _SampleBuffers and integrate helpers |
-| 2026-12-04 | #16174 | Clear the 2026-12-31 Pinocchio _analytical_jacobian function-lines waiver via sensitivity helpers |
-| 2026-12-04 | #16171 | Clear the 2026-12-31 load_body_target_c3d function-lines waiver by extracting loader helpers |
-| 2026-12-04 | #16175 | Clear the 2026-12-31 fit_swing_pinocchio function-lines waiver via fit-driver helpers |
-| 2026-12-04 | #16177 | Clear the 2026-12-31 fit_swing_opensim function-lines waiver by extracting its box, cost, optimum and postcondition helpers |
-| 2026-12-04 | #16180 | Clear the 2026-12-31 fit_swing_drake_autodiff function-lines waiver by extracting validation, cost, solver and result helpers |
-| 2026-12-04 | #16178 | Clear the 2026-12-31 export_fit_video parameters waiver via VideoExportOptions |
-| 2026-12-04 | #16181 | Clear the 2026-12-31 doc-size budget waivers for AGENTS.md and CLAUDE.md, which already fit the 51200-byte budget |
-| 2026-12-04 | #16179 | Clear the 2026-12-31 _autodiff_simulate_and_cost function-lines and parameters waivers with _AutodiffCostProblem and simulation helpers |
-| 2026-12-04 | #16166 | Clear seven more 2026-12-31 architecture-budget waivers: torque overlay options, export context, screenshot validator extracts |
-| 2026-12-04 | #16134 | Fix the e2e grip-projection worker test's stale mujoco module patch and add a deterministic sys.modules swap regression check. |
-| 2026-12-04 | #16123 | ImpactForce.at_address now takes the lane calibrated ground plane and rejects a replay ball whose implied tee height leaves the legal range 0 to 101.6 mm, naming the measured height; pipeline replay passes lane.ground.height_m and the same-input closed loop resolves contact.ground.height_m from the run spec, refusing an uncalibrated plane (TDD, bounds mutation-probed) |
-| 2026-12-04 | #16122 | club_forces showcase clips request the strict Pinocchio ZTCF/ZVCF audit and the manifest records it per clip (schema v2) |
-| 2026-12-04 | #16121 | qc trace frame-gap check forgives at most 2 ulp of the largest reported stamp, so exact 60 fps clips no longer read as dropped frames |
-| 2026-12-04 | #16115 | PR-1 of 16112: stature-scaled GripSpec landmarks and seating lines, bounded roll-independent wrist-set prior, generic weak/neutral/strong overlap presets with address V-rays measured against chin and right-eye landmarks |
-| 2026-12-04 | #16132 | Strict native_viewer_export runs now emit the qc_telemetry.v1 per-frame sidecar from the real MuJoCo worker loop, recording the post-projection grip-closure residual, clip time, ISP usability and observed strict-wiring flags; ships the qc_gates package facade with its launcher-registry exclusion paired in the same change. |
-| 2026-12-04 | #16119 | Make verify_strict_wiring fail closed: no config-default echo for missing spec, objective or ISP flags, and no silent Pinocchio RNEA skip in strict mode. |
-| 2026-12-04 | #16125 | native_viewer_export verifies strict exporter wiring at the run_export entry point and aborts on a legacy grip or norm_share fallback. |
-| 2026-12-04 | #16098 | full_body_mjcf gains club_hand_partition so the compiled MuJoCo club subtree carries the sourced club inertial instead of club plus welded hands, and the 2000 Titleist 975D / Dynamic Gold X100 driver is registered as a sourced ClubSpec restatement |
-| 2026-12-04 | #16091 | Tiger Woods 2000 export: exact hash-pinned model (no tour-average fallback), MuJoCo-measured 975D driver certificate, >=60 fps overlay alignment RMSE (PR-B1) |
-| 2026-12-04 | #16110 | Showcase inset strip sits on top of the HUD rows the frame draws (no fixed 52 px clearance) and leaves a transparent central corridor, so no HUD row, foot or ground-reaction arrow is covered at 1280x720 (#16082 visual QC) |
-| 2026-12-04 | #16092 | PR-D2: configurable side-panel chart compositor consuming the frame-keyed Law-of-Demeter DTO - user-selected force/torque/velocity series overlaid across MacKenzie-Nesbit and club-based frames beside the 3D video, synced playhead, vector legend, NaN gaps where isp_valid is false |
-| 2026-12-04 | #16084 | PR-C2 five-keyframe visual/physics QC gate and certified end-of-day report package (th_f5086f9eb4f5) |
-| 2026-12-04 | #16085 | PR-C1 of epic th_f5086f9eb4f5: new src/shared/python/impact package locates the swept face-ball contact between samples (dt <= 1/60 s), resolves a single linear-and-angular impulse reusing the governed ball_impact primitive, audits linear/angular impulse balance from the emitted states, and emits verified LaunchConditions for ball flight. Review round at a5ba2248 registers the four new shared paths in docs/shared_tools/divergence_inventory.v2.jsonl (regenerated with the governed --write tool), documents impulse_on_club_n_s, and adds tests/unit/impact/test_package_gates.py asserting both CI gates over the package. |
-| 2026-12-04 | #16094 | Add independent club momentum-balance, projector, least-cancellation, and KKT ZTCF/ZVCF load audit module. |
-| 2026-12-04 | #16099 | PR-A1: Add closed-loop MuJoCo DLS grip projection, velocity/acceleration null-space projectors, and >=60 fps sub-stepped trajectory projection. |
-| 2026-12-04 | #16095 | Native viewer export club-history displays: zero-gap clubhead ribbon, strobe frozen shafts, distinct FSP/ISP discs, synced mocap overlay, 1/60 s playback guard and bold high-contrast arrows (Refs #16082). |
-| 2026-12-04 | #16127 | Impact-split low-pass anchors both halves on the impact sample, removing the seam velocity reversal |
-| 2026-12-04 | #16090 | Grip-hub reference-frame engine: MacKenzie-Nesbit ISP and club frames with exact wrench transport, FSP/ISP separation and isp_valid NaN gaps, plus the AGENTS.md calculation-level LaTeX reference at docs/research/grip_hub_reference_frames (PR-B2) |
-| 2026-12-04 | #16111 | Export side panel charts grip wrench and clubhead speed in the MacKenzie-Nesbit and club frames beside the MuJoCo render (--side-panel); Side panel keeps the frame engine 60 fps grid at any length and reports slower sources as unavailable |
-| 2026-12-04 | #16114 | Wire the closed-loop dual-grip projection into the native_viewer_export MuJoCo worker behind --closed-loop-grip (#16082). |
-| 2026-12-04 | #16108 | repair #16073 post-merge facing residuals: manifest rejects mixed alignment evidence, enforce guard rejects dot 0, gate evidence re-measured after flip, compositor wired into render path, mirror test reads columns |
-| 2026-12-04 | #16074 | Measure Tiger facing yaw before correction, rotate the fitted pose by it, and let the aligned overlay manifest record failures |
-| 2026-12-04 | #16126 | extract the five mandated visual-QC keyframes in the Tiger 2000 render path and record the measured five-keyframe QC result, which does not satisfy the delivery gate |
-| 2026-12-04 | #16105 | Add Track C 4-keyframe golfer facing orientation fixture and mandatory 4-phase alpha-blended reference-overlay contact sheet (Stage B3 PR 5, th_b1aeffd5e912) |
-| 2026-12-04 | #16104 | Add strict exporter wiring verification (strict_wiring=True) and per-frame mjData/projection telemetry sidecar (Stage B3 PR 2). |
-| 2026-12-04 | #16103 | Add Stage B3 PR 1 fresh-process production export harness, driver_v2_bundle SHA-256 pinning, and anti-mock QC ratchet. |
-| 2026-12-04 | #16072 | Shard the divergence inventory into per-entry fragments merged over the base JSONL |
-| 2026-12-04 | #16173 | Enforce --shard adoption for divergence inventory and fix load_merged/Prettier gaps |
-| 2026-12-04 | #16068 | native_viewer_export draws Kwon FSP quads, ISP discs and MacKenzie net-force arrows in the 3D MuJoCo scene, and --hand-min-cancellation reallocates the strict Pinocchio ZTCF/ZVCF hand loads to the least-cancellation null-space member |
-| 2026-12-04 | #16071 | native_viewer_export: draw the Kwon FSP quad, per-state ISP disc/ribbon and MacKenzie net-force arrows, plus the least-cancellation hand split of the strict Pinocchio ZTCF/ZVCF club load, as 3D scene geoms |
-| 2026-12-04 | #16064 | Wire hand_load_nullspace min_cancellation and strict Pinocchio ZTCF/ZVCF into 3D MuJoCo OverlayFeed. |
-| 2026-12-04 | #16069 | Compute the Tiger 2000 broadcast camera azimuth from the measured facing axis and add the aligned overlay registration seam |
-| 2026-12-04 | #16059 | Fix 180-degree reversed Tiger 2000 golfer facing yaw and add aligned broadcast overlay compositor (Refs #15837). |
-| 2026-12-04 | #16070 | fix(tiger_2000): facing-gated profile camera and measured skeleton overlay |
-| 2026-12-04 | #16067 | Native exports now resolve the strike-placement contact instant from the top of the backswing when a bundle records no impact time, and a delivered strike becomes the export's contact instant (card, strip cursor, hold and flight). A tee-held pass - the committed driver_v2 demo swing, whose face never comes below 0.20 m and misses the ball by 90 mm at the legal tee ceiling - stays an honest miss record. The demo swing's missing lead-side GRF/CoP shift was diagnosed as motion data, not display: the source run's own recorded CoP is itself trail-dominant at delivery (CoP +0.30 m toward the trail foot, net 0.38 BW, lead spheres unloaded), which the replay reproduces; the run's brief 1.14-1.20 s lead excursion (-0.10 m) is not carried by the committed rollout, and full lead-side pressure delivery stays with the forward-dynamics matching epic. |
-| 2026-12-04 | #16100 | Pin the driver_v2_bundle lead-foot unloading and the post-impact lead-side CoP shift as #16055 defect-2 evidence, with a net-CoP load-weighted centroid invariant on the real bundle |
-| 2026-12-04 | #16061 | Eliminate real GRF/force/torque arrow flicker on exported driver_v2_bundle renders by fixing hysteresis absent-state tracking, raw floor clamping, short-burst deglitching, and extra_arrows interpolation |
-| 2026-12-04 | #16083 | Let a fit preview opt into a verified VFS visual package |
-| 2026-12-04 | #16078 | Wire isp_scene.v1 into SwingPlaneTab via scene_from_isp_scene_v1 and stop rendering invented MacKenzie force magnitudes |
-| 2026-12-04 | #16025 | Add pure-Python ISP mesh builders and SwingPlaneTab visual mode selector (Epic #16015) |
-| 2026-12-04 | #16026 | Add isp_scene.v1 TypeScript parser/transforms, static Three.js ISP views (disc, wedge arc, Kwon FSP quad), fixture, and Vitest coverage. |
-| 2026-12-04 | #16022 | Add versioned isp_scene.v1 schema, SwingPlaneVisualizer JSON export hook, and three pinned ISP scene fixtures. |
-| 2026-12-04 | #16079 | Complete WP-3: isp_scene.v1 AC overlay fields (wedge bounds, lateral ribbon edges, FspResult MD-MF window) with a fourth pinned fixture and export-vs-fixture validation. |
-| 2026-12-04 | #16024 | Add ISP WP-2 MacKenzie net-force decomposition, gap-aware plane-motion metrics, and guarded swing-plane classification (#16015). |
-| 2026-12-04 | #16023 | Add shaft-and-hub InstantaneousSwingPlaneState core contract, temporal ISP sequence, and unsigned FSP separation metric |
-| 2026-12-04 | #16142 | ReleaseObservables now refuses a negative kappa_h_inv_m before any cap relation is checked, closing the negative_kappa_counts_as_capped advisory that the independent exact-head acceptance review of #16028 recorded on the merged WP-1 head: radius_is_capped is a floor test, so a fabricated negative curvature satisfied the ceiling bound, the flag-equals-radii-at-ceiling bound and the re-derived predicate all at once and left the measured set empty, letting the released bundle publish the numeric ceiling as a near-zero curvature measurement; the guard is strict negativity because a stationary or straight hub has kappa zero by construction and must still ship capped, and radius_is_capped states its non-negative domain in its own docstring. |
-| 2026-12-04 | #16028 | CF/CP WP-1: cohort split, blinded tags, and SE(3)-invariant release observables (#16010); blinding seals a digest only, unblinding requires a cohort lock whose digest is recomputed over its own entries and whose attestation verifies under the registrar salt, hub landmarks require both wrist tracks, curvature radius is finite and JSON-safe with the cap flag bound to the published radii and to the shipped curvature and every measured radius bound to the reciprocal of the curvature on its row within a recorded round-off tolerance, the released observable bundle stores its channels as read-only copies so the attested payload cannot be edited after construction, each numeric floor carries its own unit, the CP fixture refuses grids too sparse for its registered kappa rtol and checks the hub-angle channel against a measured absolute bound, cohort splits record and enforce the realized held-out fraction, the wrist tracks a landmark is certified against are frozen copies of the record so that attestation cannot be edited after construction, and a coach label outside the registered regime alphabet fails closed at seal and release instead of sealing a tag that can never be unblinded; the WP-1 numeric budgets are recorded in parity_tolerances.yaml under a cf_cp_cohort regime, with the hub-speed and curvature floors refused at the call site when widened past their record, so the word registered is a governance fact and not a docstring claim. |
-| 2026-12-04 | #16005 | Refine modern golfer grooming from official profile portraits |
-| 2026-12-04 | #16080 | Cut-boundary primitives for the seamless head-to-neck skin: cut_mesh keeps the source edge and share of every row it creates, open_loops walks each open-edge chain with closed/branching classification, and close_neck now refuses a rim that is not one closed ring instead of plugging it anyway. |
-| 2026-12-04 | #16034 | Add safe binding for verified MuJoCo visual packages |
-| 2026-12-04 | #15995 | Verify explicit MuJoCo VFS packages by exact asset hashes |
-| 2026-12-04 | #16077 | Scope the reviewed-digest scratch-root mode check to POSIX so the CLI runs on Windows hosts |
-| 2026-12-04 | #16008 | Add complete-roster golfer digest CLI with independent export determinism checks |
-| 2026-12-04 | #16076 | Report the resolved scratch delivery output path so the printed directory is the one holding the manifests |
-| 2026-12-04 | #15985 | Print scratch golfer delivery output and validate failure paths |
-| 2026-12-04 | #15986 | Gate final golfer delivery on verified provenance |
-| 2026-12-04 | #15974 | Preserve a scratch-only private golfer delivery runner |
-| 2026-12-04 | #16075 | Scratch delivery runner labels optional import verification as verified or not_run in the manifest and defaults MUJOCO_GL to a platform-valid backend. |
-| 2026-12-04 | #15969 | Refine source-guided modern golfer palettes and appearance-only builds |
-| 2026-12-04 | #15968 | Refine Watson 1980 visual palette and build candidate |
-| 2026-12-04 | #15965 | Stop MuJoCo viewer render callbacks when the viewport is destroyed |
-| 2026-12-04 | #16052 | Re-validate the MuJoCo viewer viewport after the render call so a Qt teardown landing mid-slot cannot raise into the Qt event loop |
-| 2026-12-04 | #15963 | Add an opt-in baseball cap with a lower crown and visible bill while preserving existing cap styles. |
-| 2026-12-04 | #15962 | Add bounded CC0 local face detail controls for golfer candidates |
-| 2026-12-04 | #15989 | Refine source-guided historical portrait candidates |
-| 2026-12-04 | #15961 | Apply source-indexed, bounded height/mass frame priors to the four contemporary golfer candidates while keeping visual body build independent. |
-| 2026-12-04 | #15955 | Apply source-attributed physical frame priors to historical players |
-| 2026-12-04 | #15949 | Separate visual body build from a source-attributed sized-model frame prior |
-| 2026-12-04 | #15942 | Restore compilation of the player model research reference |
-| 2026-12-04 | #15939 | Fix Qt-safe dashboard teardown callback |
-| 2026-12-04 | #15930 | Add atomic hash-bound Necromatcher model bundle persistence |
-| 2026-12-04 | #15953 | Add bounded, visibly irregular short-curl relief to the existing closed scalp hair shell |
-| 2026-12-04 | #15944 | Add opt-in dense short beard appearance |
-| 2026-12-04 | #15943 | Estimate sized golfer limb inertias from joint axes |
-| 2026-12-04 | #15957 | Safely import catalog models into a selected Necromatcher library |
-| 2026-12-04 | #15915 | Estimate sized golfer torso inertias from frame build |
-| 2026-12-04 | #15914 | Add four historical golfer appearance candidates |
-| 2026-12-04 | #15912 | Add Watson Norman and Knudson golfer profiles |
-| 2026-12-04 | #15921 | Add conforming short beard visual style |
-| 2026-12-04 | #15922 | Add a closed-shell tousled-wave hairstyle |
-| 2026-12-04 | #15904 | Add bounded visual golfer body build control |
-| 2026-12-04 | #16086 | Add portable source-attributed golfer delivery bundle packager and verifier (#15899, epic #15894) |
-| 2026-12-04 | #15910 | Record private reference footage for additional golfers |
-| 2026-12-04 | #15906 | Add four contemporary golfer appearance profiles |
-| 2026-12-04 | #15902 | Add a source-attributed Mac O'Grady appearance profile |
-| 2026-12-04 | #15983 | Rotate SPEC.md change-log archive wave 4 |
-| 2026-12-04 | #15866 | Narrow Snead straw brim and tip period caps forward |
-| 2026-12-04 | #15874 | closed-angle cycle detection now scales its tolerance with the angular excursion, so hysteresis work no longer vanishes when theta is re-zeroed |
-| 2026-12-04 | #15879 | generation/absorption durations split at interpolated zero crossings and net work integrates over sample times |
-| 2026-12-04 | #15881 | bundle adjustment refuses NaN pose_prior means and non-integer or out-of-range marker_bodies; converged results cannot carry NaN chi2 |
-| 2026-12-04 | #15892 | Flag extrapolated Penner theta_c tilts on Rebound so out-of-domain bounces are visible. |
-| 2026-12-04 | #15871 | Clamp Penner theta_c at 45 degrees and classify topspin slip by absolute mu_c. |
-| 2026-12-04 | #15870 | reaction_zvcf counts gravity once, in the drift, by solving the control reaction with bias and closure drift held at zero |
-| 2026-12-04 | #15884 | wrench CoP transports moments to the ground plane; SimulationOutput flight state yields NaN CoP and refuses bos_valid true or non-finite margins |
-| 2026-12-04 | #15868 | ReplayHarness gates base-of-support foot selection on aggregated per-foot normal load, so a foot loaded across sub-threshold contacts stays in the double-support hull |
-| 2026-12-04 | #15857 | Add appearance-only cap-style overrides to player exports |
-| 2026-12-04 | #15856 | Shape period straw and snapped golf caps |
-| 2026-12-04 | #16093 | Refine five historical golfer faces and hair from portrait references while preserving physical models. |
-| 2026-12-04 | #15851 | Add visual-only period-inspired hair silhouettes |
-| 2026-12-04 | #15855 | Add bounded visual facial sculpt controls and optional moustache geometry |
-| 2026-12-04 | #15890 | Add Track D bounded-PD free-root MuJoCo controller and duration sweep |
-| 2026-12-04 | #15885 | Add Track C shared sliding-window MuJoCo Tiger trajectory fitter with ADR-0059 coupled trunk, grip/foot gates, ablation harness, and hash-pinned scorecard. |
-| 2026-12-04 | #15878 | Add Track B Shadow Tracker observation export with contour/shaft extraction, blur/occlusion angular uncertainty, and shadow-tracker/source/1.0.0 provenance. |
-| 2026-12-04 | #15876 | Add Track A historical-capture pose pipeline with 2h OpenPose cap and fallback |
-| 2026-12-04 | #15877 | Add frozen Tiger 2000 markerless scorecard, phase gates, and null baseline |
-| 2026-12-04 | #15950 | Freeze the independent held-out phase annotation contract for Tiger 2000 |
-| 2026-12-04 | #15951 | Gate the markerless scorecard pass verdict on the frozen held-out set |
-| 2026-12-04 | #16155 | Track C shoulder-elevation bounds reach the late-phase arms; the five-keyframe overlay mean drops 40.6 -> 35.6 px and follow-through 62.0 -> 54.1 px on the pinned capture |
-| 2026-12-04 | #16141 | render_tiger_2000_comparison now consumes the frozen held-out phase annotations for the five visual-QC keyframes and verifies plus declares the sourced 975D club against the hash-pinned archive model |
-| 2026-12-04 | #15844 | Pin Tiger source frames and candidate model identity |
-| 2026-12-04 | #15917 | Score the markerless null baseline on the same population as the candidate |
-| 2026-12-04 | #15978 | Pin the ud-sim --help cold-start import boundary as a regression guard |
-| 2026-12-04 | #16000 | Balance-preserving fixed-motion null-space allocation and forward-replay verification (WP-2): maps axial grip split into coupled joint torques and bilateral foot wrenches while preserving net club wrench and issuing forward-replayed only when motion (< 2 deg RMS) and wrenches pass. |
-| 2026-12-04 | #15992 | Add canonical-v2 MuJoCo baseline admission contract and fail-closed gate (WP-1). |
-| 2026-12-04 | #15843 | Full-mesh MuJoCo diagnostic render contract (WP-0b): diagnostics route only through native_viewer_export with a shared body-weight force scale, admitted-interval banner and allocation-only/forward-replayed badge; stick skeletons forbidden |
-| 2026-12-04 | #15991 | Add WP-6 matched-camera verification package, honest tier default selection, and headless 4-panel RGBA/PNG strip renderer |
-| 2026-12-04 | #15988 | Add WP-5 F1 MPM sand-driven ball ejection momentum reconciliation and synchronized particle playback verification |
-| 2026-12-04 | #15924 | Add WP-4 sand-ball momentum coupling diagnostics, realism target evaluator, and 4-frame matched-camera verification strip |
-| 2026-12-04 | #15926 | Add WP-3 read-only ShotPlaybackTimeline with continuous 3-D ball state, <1 mm handoff continuity, tier honesty, and SHA-256 provenance |
-| 2026-12-04 | #15923 | Add WP-2 signed SI F0 launch handoff trace, carry reproduction check, and 2% dt-halving convergence gate |
-| 2026-12-04 | #15925 | WP-1: clubhead orientation audit, displacement-derived forward travel vectors, and headless orthographic verification frame |
-| 2026-12-04 | #16049 | Bind the Track A3/A4 parity gate thresholds to the registered parity budgets so a caller cannot widen one. |
-| 2026-12-04 | #16215 | Add the B3 five-engine adapter conformance gate against the pinned A1 fixture and registered tolerances |
-| 2026-12-04 | #15813 | Add parity capability matrix v2, versioned tolerances, and the CI validator |
-| 2026-12-04 | #16212 | Publish exact Track B vs. canonical-v2 segment mass/inertia deltas with physicality findings (Slice A5) |
-| 2026-12-04 | #16209 | Pin the Rajagopal2016 80-muscle inventory and fail-closed inventory gate for Track B (Slice A5) |
-| 2026-12-04 | #15994 | Add staged Track A4 torque-driven forward dynamics parity gate for OpenSim. |
-| 2026-12-04 | #15990 | Add canonical-v2 exact-mass .osim builder and MuJoCo inverse-dynamics parity gate (Slice A3). |
-| 2026-12-04 | #15931 | Add OpenSim skeleton dimension audit and fail-closed prescribed kinematic replay parity gate (Slice A2). |
-| 2026-12-04 | #15842 | Pin capture-A, the canonical-v2 frame contract, and the external best-match bundle check for OpenSim catch-up A1 |
-| 2026-12-04 | #15934 | Freeze MuJoCo canonical-v2 / capture-A reference fixture schema and integrity checks (A1) |
-| 2026-12-04 | #15946 | Eliminate GRF, force, and torque arrow flicker via time interpolation, Butterworth filtering, and hysteresis |
-| 2026-12-04 | #15891 | Add canonical-v2 workbook matrix qualification, #15725 comparison package, and non-gating #15837 shaft cross-check (CO-10 T2-WP7) |
-| 2026-12-04 | #15889 | Add canonical-v2 flexible-shaft closed-loop replay with Wiffle/ProV1 bounded impact impulses, versioned drift budgets, and interval-scoped replay badges. |
-| 2026-12-04 | #15887 | T2-WP3: add canonical-v2 closed-chain constrained IK gate with SE(3) grip/head residuals, bilateral closure, and phase-specific foot contact audits. |
-| 2026-12-04 | #15873 | Add frozen per-club SE(3) calibration and monotone slope-bounded phase alignment map |
-| 2026-12-04 | #15880 | Add native canonical-v2 TW_ProV1 trial contract and SHA-256-pinned threshold fixture (CO-10 T2-WP1) |
-| 2026-12-04 | #15997 | Add GRF contact hysteresis gating, dual-pass 2nd-order zero-phase Butterworth wrench filtering, and active-hull BoS validity (WP-3) |
-| 2026-12-04 | #15867 | Code-quality docstrings follow the public API, and Qt destroyed callbacks no longer close over self |
-| 2026-12-04 | #15975 | Add SRP-8 single-pass multi-camera and phase-still GPU multiplexer |
-| 2026-12-04 | #15936 | Add SRP-7 registry-generated SOPs, biomechanical semantic glossary, and list/describe CLI. |
-| 2026-12-04 | #15971 | SRP-6 deterministic regeneration CLI, dual-verified resume journal, and #15660 GUI model-library load-back |
-| 2026-12-04 | #15913 | Add SimulationOutput contract, shared midhands/CoP/superposition invariants, and #14756 lineage gate |
-| 2026-12-04 | #16088 | swing report package manifest records per-job settings and inputs hash; a rerun reuses an output only while both still match, composites resume too |
-| 2026-12-04 | #16089 | SRP-4 planner completed on main: catalog gains chart_set and summary kinds (report_charts, swing_summary), the planner refuses unknown item ids, unknown override options and bad views/speeds with the valid choices listed, dry-run manifests carry planned output names, the CLI answers to --include/--exclude (aliases --add/--drop), and executorless kinds report unavailable in the serial runner and the SRP-8 multiplexer. |
-| 2026-12-04 | #16187 | Swing report package: one freeze-frame sheet per key phase, with tile gutters and the font set in composite_settings.json (SRP-3) |
-| 2026-12-04 | #16150 | Each key phase now carries the rule that placed it and that rule's residual at the frozen state, and the detector is tested on the shipped seed swing (SRP-2 acceptance close-out on merged #15726) |
-| 2026-12-04 | #16163 | Native viewer export: --ztcf-zvcf-hands compare draws the per-hand ZTCF/ZVCF arrows beside the midhands equivalent force and couple of the same case, with a colour-key row for each source |
-| 2026-12-04 | #16007 | Add Slice 5 null-space strategy energy/momentum ledger comparison on #15494 bundles; remediated exact-head review findings (ranking restricted to complete rows, provenance carried into metrics output, _max_res/_ang_imp fail-closed guards pinned by tests) |
-| 2026-12-04 | #16004 | Add 3D viewer overlay linkage, 2-family cap, ZTCF+ZVCF gating, and #15663 audit |
-| 2026-12-04 | #15981 | Add synchronized signed component carpets and cumulative impulse/work waterfalls |
-| 2026-12-04 | #15972 | Add per-segment & system momentum/energy balance evaluator and versioned tolerance policies |
-| 2026-12-04 | #15911 | Add engine-agnostic momentum & energy ledger contract, adapters, and analytic fixtures |
-| 2026-12-04 | #16003 | Support left-handed mirrored specs in apply_skinned_hand_wrists and refit_arms_to_club. |
-| 2026-12-04 | #16207 | apply_grip_config configures a left-handed (mirrored) spec as the mirror of the right-handed configuration; mirror_spec_to_right_handed inverts the mirror |
-| 2026-12-04 | #15980 | Migrate baked legacy specs to SubjectProfile presets and canonical-v2 model pins |
-| 2026-12-04 | #15916 | Add ModelDefinition, SubjectProfile, MatchArtifact contracts and rebuildable manifest/resolver |
-| 2026-12-04 | #16032 | Inventory and dry-run dedupe planner for legacy full-body specs and hipcal copies |
-| 2026-12-04 | #16087 | Adds the content-hash dedupe verdict to the legacy spec inventory: each duplicate is classified bundle-pinned or reclaimable, assert_removal_safe fails closed on bundle copies, and find_unscanned_spec_paths proves the inventory roots are complete (27 copies, 2 clusters, 58190 bytes pinned, 0 reclaimable) |
-| 2026-12-04 | #15676 | Bidirectional video/model overlay & camera perspective matching (Slice 1) |
-| 2026-12-04 | #15970 | Carry optional GolferModelLock in ModelPackEntry and ModelRegistry with canonical lock validation |
-| 2026-12-04 | #15938 | Add Slice 5 sequential and isolated joint kinematics with synthetic arm+club FK fixture |
-| 2026-12-04 | #15982 | Flight-UI Slice 4: Add deterministic parkland tree-lined fairway geometry, showcase camera presets, flight-arc framing, and HUD layout config. |
-| 2026-12-04 | #15940 | Biomechanics Slice 3: Kwon FSP, MacKenzie Net Force, TrackMan & Hogan planes + WSCG quiver overlay |
-| 2026-12-04 | #15979 | Add Viewer Slice 2 body-part visibility/opacity, trace lines, frozen club strobes, and curled torque arrows |
-| 2026-12-04 | #15905 | Add versioned overlay and geometry schema referencing canonical-v2 |
-| 2026-12-04 | #15937 | Add Slice 0 playback responsibility map DAG, deterministic 60 FPS whole-swing quiver profiling fixture, and fail-closed frame budget profiler. |
-| 2026-12-04 | #15883 | Clear the eight pinned pre-push mypy failures in five main-owned modules (numpy 2.2 stub NDArray-row typing) so main-merge pushes work again |
-| 2026-12-04 | #15977 | Project the playback ball overlay with the camera look-at |
-| 2026-12-04 | #16036 | Make the tour-matching viewer transport pause click race-free in the headless GUI e2e journey |
-| 2026-12-04 | #15582 | Headless QTest launch-and-interact E2E tests for the Ground Reaction Plots GUI (Refs #15522) |
-| 2026-12-04 | #15518 | Gate automerge arming on independent exact-head PASS; disarm on FIX-NEEDED (#15491). |
-| 2026-12-04 | #16199 | Scene builders now load MuJoCo lighting only through the versioned render rig, which fails closed on drifted depth planes, shadow map, light ratios or acceptance view distances |
-| 2026-12-04 | #16002 | Add versioned RenderRigSettings schema (render-rig-v1), MuJoCo scene_lighting bridge, and reference-calibrated frame qualification |
-| 2026-12-04 | #16041 | Add adversarial hand geometry audit and 6-view +-45 deg contact-sheet fixtures |
-| 2026-12-04 | #15872 | hand visual backends stay physics-invariant in MuJoCo: capsule-vs-skinned_human invariance regression (mass/inertia/qacc/contacts) with compiled-flag guard |
-| 2026-12-04 | #16047 | Built-in hand-backend modules are now remembered only after register() returns, so one failing module no longer freezes the registry at a partial prefix; adds a retry test pair and a backend-set coverage floor guard. |
-| 2026-12-04 | #16006 | Add whole-body golfer limb proportion audit against human anthropometric norms |
-| 2026-12-04 | #16038 | Add golf address joint norm audit (#15297) in the model's own sign space: ranges read from HUMAN_RANGES_DEG rather than restated, each row's sense asserted against coordinate_sign_map, elbow and knee bands re-derived from the governed address bounds and the #12684 owner ruling, marker-evidence acceptance path, and tests written from repository authorities instead of the config under audit. |
-| 2026-12-04 | #16046 | Blend golfer collar frame and collar-band skinning weights toward the head/neck so the collar opening stays snug at address |
-| 2026-12-04 | #16058 | Test every replaced face when guarding the iso-line cut's drawn surface, so an intact cut is not called a hole |
-| 2026-12-04 | #15286 | Matching pipeline option --placement-passes re-places markers on their segments from the solved swing and solves again |
-| 2026-12-04 | #15269 | Place markers on their segments from a whole solved swing (place_markers_over_swing), with frame-count and move limits as settings |
-| 2026-12-04 | #16162 | Every MuJoCo export seats the trail arm on the dual-grip closure after the hands are posed (trail wrist gap 47.7 mm to 0 on hands, ball_flight and forces; panel th_c1d77e90703a), with a fail-closed 40-case wrist-fit regression |
-| 2026-12-04 | #16043 | Add TaperedGripProfile SDF, gradient, and shared surface mesh with flared butt cap for grip obstacle and rendering |
-| 2026-12-04 | #16044 | Add finger adduction contact solver and neighbor surface-gap measurement for grip side-closing |
-| 2026-12-04 | #16045 | Add switchable SoftPadBulgeConfig and apply_soft_pad_flatten_and_bulge corrective for pressed grip pads |
-| 2026-12-04 | #15143 | Replace Shadow robot shell visuals with organic cupped skin loft, bilateral contact closure, and 1024px evidence; register Shadow on the shared ADR-0057 hand backend registry (opt-in, capsule stays the default) and pass the conformance contract |
-| 2026-12-04 | #15452 | Rewrite the native export Quick Start and add the What Am I Looking At help page (G6) |
-| 2026-12-04 | #15146 | Fix procedural_skin scale, coherent skeleton chaining, curved cupped palm slab with dorsal knuckle valleys, distal pad wrap, opposed thumb, Vardon overlap curl, and smooth 2x2 SSAA backend comparison renders |
-| 2026-12-04 | #15140 | HRG-GB4 headless grip build preview from GB-2 stage receipts |
-| 2026-12-04 | #16194 | Bundle Crocoddyl node-integration and tracking warm-start options and split the running action model factory to clear three 2027-01 budget waivers |
-| 2026-12-04 | #16009 | Source-inspection guard tests resolve the repository from the test file instead of the working directory |
-| 2026-12-04 | #14964 | Strict health probe, mutex-safe supervisor, and merged dynamic port API; Tauri BackendState supervisor with ephemeral port and stderr tail (Part of #14951).; Wire Tauri supervised backend port into getApiBase and CSP allowlist |
-| 2026-12-04 | #16051 | Align TaskManager TTL and eviction guards with the R03 terminal-only contract and make this module's source reads CWD-independent |
-| 2026-12-04 | #15558 | Preserve canonical candidate integrity when loading cross-engine replay inputs |
-| 2026-12-04 | #16060 | Default native_viewer_export to modern skinned_human grip, skinned_cc0 body, and skinned_hand_wrists revision. |
-| 2026-12-04 | #16050 | Grip-roll wording guard treats the SPEC change-log archive as history |
-| 2026-12-04 | #15998 | Add deterministic trust-region impact target optimizer facade and reduced-model acceptance tests (SHOW-C3). |
-| 2026-12-04 | #14798 | Add thumb-web shell and complete #13997 acceptance tests (270° coverage, tapered grip clearance).; Tighten #13997 grip shell tests: finger-only merged arc coverage and contact-patch clearance without 3 mm selection cap. |
-| 2026-12-04 | #16138 | Drop architecture-budget waivers that already meet the limit or were split locally, without extending any expiry. |
-| 2026-12-04 | #15933 | ML-WS-7: Inverse regressor kinematics->knots with fail-closed OOD rejection. |
-| 2026-12-04 | #15932 | ML-WS-6: Train forward residual surrogate on native-corpus splits with epoch loss curves, mean-baseline eval, and proposal-only receipt. |
+| 2026-12-27 | #16945 | Pair of Tools#6454: FC-020 typed errors for NaN mass and non-finite inertia in physics_validation |
+| 2026-12-27 | #17408 | Pair of D-sorganization/Tools#6551 (Tools#6547): reject non-finite mass and inertia and read Link.inertia in model_generation validation |
+| 2026-12-27 | #17544 | NeuralMotionRunner.prepare now rejects bool for the int hyperparameters epochs and batch_size; previously isinstance(True, int) admitted epochs=True and silently trained a single epoch (#17543). |
+| 2026-12-27 | #17538 | Reject repeated JSON keys in audit inputs and reject null package versions in waiver manifests. |
+| 2026-12-27 | #17541 | Use canonical Shadow Tracker imports in ten unit test modules and check source record collection in a fresh interpreter. |
+| 2026-12-27 | #17536 | Make the launcher tests independent of collection order: a per-test fixture supplies the SUITE_ROOT export that test_access_policy.py's stand-in for src.shared.python lacks, then unloads the gui_pkg it let in, replacing the collection-time load. |
+| 2026-12-27 | #17534 | Check declared package versions before emitting pip-audit waiver flags. |
+| 2026-12-27 | #17532 | Reproduce the neutral 14 mm legacy hand pair on the tapered butt cap and verify both hands use the requested grip. |
+| 2026-12-27 | #17547 | Pin route-facing headless tool contracts to their real backend route with a shared parity test (#17523 follow-through) |
+| 2026-12-27 | #17524 | Pin every headless tool contract to its backend route with a shared parity test; drop the actuator_controls text control over a mapping field |
+| 2026-12-27 | #17509 | Enforce finite per-segment clamp limits on compiled MuJoCo actuators and validate the complete ID mapping before changing the model. |
+| 2026-12-27 | #17526 | Reject oversized elevation grids and unsafe Terrain Engine inputs; build terrain off the event loop |
+| 2026-12-27 | #17505 | Map MuJoCo torque matcher DOFs to rig joint order for rigs not declared depth-first |
+| 2026-12-27 | #17489 | Preserve engine Python defaults for manual Heavy runs and reject incompatible Drake overrides before setup. |
+| 2026-12-27 | #17525 | Torque-only motion matching (Pinocchio inverse dynamics and CMC) reports no fit figures instead of a perfect 0.0 it never measured |
+| 2026-12-27 | #17487 | Simulate MuJoCo torque rollout and compare reference against simulated trajectory |
+| 2026-12-27 | #17482 | Fix injury risk scorer tempo distance, ACWR two-sided scoring, and 0-100 score bounds |
+| 2026-12-27 | #17480 | BVH reader takes channel layout, offsets and per-joint rotation order from the file header; root translation is kept out of q and malformed rows raise (Python and Rust) |
+| 2026-12-27 | #17471 | Fix DataSourcesPanel club .xlsx sheet resolution and body .c3d marker-set translation |
+| 2026-12-27 | #17455 | Add the production-path feature map with an advisory trunk-coupling probe |
+| 2026-12-27 | #17428 | Add MocapSinkAdapter ABC, fail-closed sink registry, and OpenSim TRC v4 sink writer (units=m, NaN occlusion cells, opt-in lossy projection/calibration drop) |
+| 2026-12-27 | #17430 | Add lazy load_mocap_any compatibility shim with fail-closed sensor-to-segment calibration check in sidekick.lab.bio._c3d_io |
+| 2026-12-27 | #17415 | Add zero-PII inspect_rw3 CLI and fail-closed RW3Adapter stub (PR 2 of #17412) |
+| 2026-12-27 | #17431 | Add Qualisys QTM ASCII .tsv source adapter (QTMTSVAdapter) with DbC unit/coordinate validation and registry registration |
+| 2026-12-27 | #17475 | Add Qualisys QTM ASCII TSV mocap sink adapter with exact SI meter round-trip and fail-closed lossiness checks |
+| 2026-12-27 | #17473 | Add OpenSim STO/MOT mocap sink adapter with exact binary64 round-trip and fail-closed lossiness checks |
+| 2026-12-27 | #17542 | MVNX reader takes frame times from the start of the recording; it read the Unix date, so real files began at about 1.5 billion seconds |
+| 2026-12-27 | #17545 | Write elapsed milliseconds in MVNX frame time, preserve subject IDs as labels and reject invalid labels before writing. |
+| 2026-12-27 | #17454 | Add defusedxml-backed Xsens .mvnx source adapter and forbid raw .mvnx in receipt provenance preflight |
+| 2026-12-27 | #17513 | Add Xsens MVNX (.mvnx) mocap sink adapter with fail-closed lossiness and exact meter round-trip |
+| 2026-12-27 | #17423 | Add lazy load_mocap_payload compatibility shim in src/shared/python/motion_matching/loaders/c3d.py delegating to motion_pipeline.sources.load_any with fail-closed path preconditions |
+| 2026-12-27 | #17432 | Fail closed in PinocchioInverseDynMatchingSolver.match when a lossy mocap import omits sensor-to-segment calibration frames |
+| 2026-12-27 | #17414 | Fence raw RW3 captures out of the repository: gitignore, EULA guard, hygiene test and C3D privacy schema refuse .rw3 |
+| 2026-12-27 | #17422 | Add lazy stdlib-only load_mocap_any compatibility shim in src/shared/python/data_io/c3d_loader.py delegating to motion_pipeline.sources.load_any with fail-closed path preconditions |
+| 2026-12-27 | #17433 | Propagate UnverifiedRW3SchemaError through orchestrator StageResult to HTTP 422 and unify source_format description with all registered adapters |
+| 2026-12-27 | #17413 | ISP plane-motion rates no longer spike when the swing-plane normal flips sign or crosses vertical |
+| 2026-12-27 | #17409 | Fix Qt window and event-filter leak in test_dead_menu_actions.py |
+| 2026-12-27 | #17399 | FC-032: wire the parity tolerance baseline gate into ci-standard code-quality |
+| 2026-12-27 | #17404 | Compare parity tolerance ceilings against the origin/main baseline so PRs cannot self-relax both tolerance and ceiling. |
+| 2026-12-27 | #17405 | Stop masking 200 J work-closure failures, fix FSP direction (Python + Rust), and enforce hand/clubhead separation |
+| 2026-12-27 | #17406 | Stop filter smear from inventing liftoff BoS excursions, report flight CoP as UNAVAILABLE with a closed gate, reject NaN in available channels, and bound GRF chatter detection to a 0.1 s window. |
+| 2026-12-27 | #17403 | Fix liftoff BoS smear, flight CoP/gate_alpha contract, Channel NaN hole, and bounded chatter window |
+| 2026-12-27 | #17402 | Bump vendor/ud-tools from 24d5a5bbf8 to Tools/main 44c89cc67 across every pin carrier (gitlink, Cargo.toml, requirements-tools.txt, impact_acceptance.json), rule the new plane_tilts package in the seam rulings, and regenerate/prune the divergence inventory. |
+| 2026-12-27 | #17386 | Unit gate: measure only nearby triangles in signed mesh distances, so golfer exports stay clear of the 60 s worker-killing timeout; clamp the MJCF preview renderer to the framebuffer |
+| 2026-12-27 | #17384 | Split the skin-native-physics unit item per player so the 60 s unit gate stops killing the xdist worker |
+| 2026-12-27 | #17362 | Guard FigureCanvasQTAgg and MplCanvas against mid-draw deletion during Qt teardown. |
+| 2026-12-27 | #17385 | Scheduled Failure Watch now names the first failing job and step of each streaking run, so a red scheduled lane is actionable without opening the Actions tab |
+| 2026-12-27 | #17382 | Make the Heavy jaxsim lane pass: install the sdformat CLI, prepare the canonical URDF for sdformat, and compare JAX versions numerically (#17354). |
+| 2026-12-27 | #17364 | Gate 66 real-Qt test modules behind optional-collection rules so scheduled Heavy Integration runs stop aborting with collection errors (#17354). |
+| 2026-12-27 | #17358 | use local studentized cubic criterion in grip_motion.repair_outliers to prevent false repairs on smooth accelerating arcs |
+| 2026-12-27 | #17363 | Require measurable scapula motion before accepting a shoulder skin follow sweep. |
+| 2026-12-27 | #17355 | Bound trunk volume audit memory by processing the midpoint grid in batches. |
+| 2026-12-27 | #17357 | Expose all five anatomical trunk and clavicle masses in kg under the volume audit keys and report both shoulders individually. |
+| 2026-12-27 | #17352 | Check that each shoulder link owns exactly one correctly named clavicle before auditing trunk mass or volume. |
+| 2026-12-27 | #17347 | Require observed marker estimates from the same lead arm at address and impact before exporting kinematic fit results. |
+| 2026-12-27 | #17348 | Verify the starting shaft bend and both rate samples before a grip-driven flex sweep. |
+| 2026-12-27 | #17345 | Validate boolean and binary numeric marker masks identically for direct and archived IkRun residuals (#17340) |
+| 2026-12-27 | #17337 | The generic tool page offers a list input as a multi-select, so the perturbation analysis and swing report contracts load. |
+| 2026-12-27 | #17356 | The generic tool page runs a contracted tool: it shows refused inputs at their fields, progress with Cancel, and each result in the viewer its contract names. |
+| 2026-12-27 | #17342 | Reject trail-hand qualification when active rays disagree with measured angles or the retained trigger spread differs from the final wrap. |
+| 2026-12-27 | #17338 | Render the coupled skinned pair on the opt-in capped grip and record signed vertex clearances at three shaft rolls. |
+| 2026-12-27 | #17495 | Add generic /api/v1/tool-contracts/{tool_id}/runs endpoints backed by ToolRunnerRegistry and the shared TaskManager |
+| 2026-12-27 | #17378 | Headless runner registry for contracted tools: fail-closed registration and terminal run records (B6e slice 1). |
+| 2026-12-27 | #17331 | Serve a perturbation analysis tool contract derived from the cross-engine study request models. |
+| 2026-12-27 | #17329 | Validate contract-shaped tool inputs headlessly and at POST /api/v1/tool-contracts/{tool_id}/validate: defaults filled in, every error reported by field, and a digest of the inputs. |
+| 2026-12-27 | #17327 | Compare lead elbow flexion before and after fitting on the same observed swing frames. |
+| 2026-12-27 | #17324 | Generated per-tool PyQt6 retirement checklist from a fail-closed evidence ledger joined to the API parity matrix |
+| 2026-12-27 | #17320 | Web chat shows tool calls with their results or failures, and the server refuses attachments with a visible error instead of dropping them |
+| 2026-12-27 | #17377 | Resume stored web ChatPanel sessions with draft-preserving expired fallback, call_id tool tracking, and typed host context |
+| 2026-12-27 | #17314 | Sidekick chat builds its simulation tools from the ud-sim-mcp tool specs, runs in the background with run status and artifacts shown in web chat, and drops the not-implemented stub tools |
+| 2026-12-27 | #17312 | Launcher Sidekick action service is default-deny and JSONL-audited; unsupported host.simulation actions report not implemented |
+| 2026-12-27 | #17379 | AIAssistantPanel attaches the launcher Sidekick action service, declares its actions on the real send path and runs the tool calls the model makes; three panel-wiring unit tests retired from the gate quarantine |
+| 2026-12-27 | #17313 | Chat assistant tool loop is capped at 10 rounds, refuses confirmation-gated tools without an approval, and offers only the tools the chat access mode allows. |
+| 2026-12-27 | #17317 | Bound the chat tool loop to eight rounds and refuse tools that require confirmation (Refs #17304) |
+| 2026-12-27 | #17316 | Sidekick subscription CLI adapters load from the pinned Tools tree and the chat loop runs their host tool calls. |
+| 2026-12-27 | #17325 | test(hand-backends): pin the club_under_hand grip_taper contract-error types and wording |
+| 2026-12-27 | #17296 | ci: anti-phantom guard counts ui/src/ and ui/src-tauri/ as implementation in Rule 2 and recognises ui/ paths referenced by closed issues in Rule 3 |
+| 2026-12-27 | #17294 | Shared React 3D kinematics viewer with a strict, versioned input document: scene beside the joint table on desktop, Scene and Data tabs on phones, frame slider and playback that respects reduced motion (Refs #17292; not yet routed) |
+| 2026-12-27 | #17291 | Shared React report and artifact preview viewer with a strict, versioned input document: split pane on desktop, Report and Artifacts tabs on phones (Refs #17289; not yet routed) |
+| 2026-12-27 | #17288 | Shared React dispersion chart viewer with a strict, versioned input document: split pane on desktop, Chart and Data tabs on phones (Refs #17286; not yet routed) |
+| 2026-12-27 | #17322 | Generic schema-driven tool page at /tools/:toolId renders any tool from its served contract |
+| 2026-12-27 | #17293 | Add the React client's strict tool-contract v1 parser, render order and typed fetch for schema-driven tool pages. |
+| 2026-12-27 | #17318 | Serve tool contracts read-only at /api/v1/tool-contracts, starting with the swing report package tile. |
+| 2026-12-27 | #17274 | Add the versioned tool contract (inputs as JSON Schema, UI hints, result viewers) that schema-driven tool pages will render. |
+| 2026-12-27 | #17273 | Swing Report Package window now takes its labels, log lines, command line and button rule from the headless view core. |
+| 2026-12-27 | #17270 | Golden recording of the Swing Report Package window outputs, compared with the live window before its logic is extracted |
+| 2026-12-27 | #17272 | Generate the API vs PyQt6 vs web parity matrix (one row per launcher tile) and publish it as a report-only CI artifact on main. |
+| 2026-12-27 | #17266 | B0 of #17252: GUI freeze amendment of 2026-12-24 and ADR-0066 making the headless API the parity reference (supersedes the canonical-host clause of ADR-0028) |
+| 2026-12-27 | #17287 | Capture F0 workbench reports, verdicts and shared scales for one design, a comparison and a refusal.; Share Bunker Shot report assembly, verdict and display scales between the headless workbench and PyQt6. |
+| 2026-12-27 | #17319 | Extract shot-pattern summary rows, scoring selection and intervals into a pure headless presenter consumed by the PyQt6 completion handler. |
+| 2026-12-27 | #17276 | Record desktop summary rows and scoring text for three saved shot pattern analyses, an unavailable scoring case and an approach-scoring case that relies on the presenter defaults. |
+| 2026-12-27 | #17297 | Isolate private job records by verified login and authorize progress, cancellation, event delivery and result downloads. Preserve the scalar-first result format with locked SciPy. |
+| 2026-12-27 | #17290 | Add an opt-in loopback ingress with per-request daemon identity verification and an isolated in-process session endpoint. |
+| 2026-12-27 | #17281 | Specify access and listener checks for the opt-in tailnet profile in #17251 using synthetic requests. |
+| 2026-12-27 | #17261 | Move the matched-study scoring formatters into headless matched_result_text (the _completed text half follows) |
+| 2026-12-27 | #17300 | Move the matched-study completion text out of the PyQt6 window into a headless build_matched_result_text so a headless client renders the same result, status and scoring strings |
+| 2026-12-27 | #17277 | Enforce the matched-result text preconditions in matched_result_text |
+| 2026-12-27 | #17255 | Record the 2026-12-24 GUI freeze amendment for tailnet access under #17251 and its merge and phone validation gates. |
+| 2026-12-27 | #17504 | Add headless versioned tool contract for video_analyzer backed by src.api.config constants |
+| 2026-12-27 | #17462 | Rename duplicate test_tool_contract_17252.py files to unique per-tool test module names |
+| 2026-12-27 | #17539 | Keep small terrains queryable and count both grid axes toward the elevation sample limit |
+| 2026-12-27 | #17497 | Add headless versioned tool contract for terrain_engine backed by terrain_presets |
+| 2026-12-27 | #17516 | Add headless versioned tool contract for swing_flight_pipeline backed by swing_state_providers |
+| 2026-12-27 | #17463 | Attach nullable string enums inside anyOf branches and recursively convert nested tuple defaults in build_strict_input_schema. |
+| 2026-12-27 | #17442 | Add headless versioned tool contract for the Motion-Match Preview tile (motion_target_preview) without PyQt6. |
+| 2026-12-27 | #17445 | Add headless versioned tool contract for the Spine Viewer tile without PyQt6, matplotlib, or API imports. |
+| 2026-12-27 | #17466 | Add headless versioned tool contract for Simulation Backends without importing PyQt6 or cv2. |
+| 2026-12-27 | #17510 | Add headless versioned tool contract for shot_tracer derived from BallFlightSimulationRequest |
+| 2026-12-27 | #17436 | Add headless tool_contract.py for shot_pattern_analysis and register it in /api/v1/tool-contracts (zero PyQt6) |
+| 2026-12-27 | #17453 | Add shared DRY build_ui_hints, build_result_hints, and build_strict_input_schema helpers to tool_contract and adopt them in shot_pattern_analysis |
+| 2026-12-27 | #17459 | Add headless versioned tool contract for Shadow Tracker without importing PyQt6 or cv2. |
+| 2026-12-27 | #17456 | Register merged putting_analytics tool contract in /api/v1/tool-contracts |
+| 2026-12-27 | #17439 | Add headless versioned tool contract for the Putting Green Simulator tile without PyQt6 or API imports. |
+| 2026-12-27 | #17441 | Add headless versioned tool contract for the Putting Analytics tile without PyQt6 or API imports. |
+| 2026-12-27 | #17451 | Pose Studio contract edits every canonical joint angle and exports only poses a run result can carry; Add headless tool_contract.py for pose_studio (zero PyQt6, zero src.api) |
+| 2026-12-27 | #17511 | Simulations and capability queries accept the engine name myosuite, which the web app sends for MyoSim |
+| 2026-12-27 | #17468 | Add headless versioned tool contract for the motion_pipeline launcher tile |
+| 2026-12-27 | #17501 | Add headless versioned tool contract for motion_capture for importing a C3D recording |
+| 2026-12-27 | #17446 | Add headless versioned tool contract for the Matched Swing Browser tile without PyQt6 or API imports. |
+| 2026-12-27 | #17444 | Add headless versioned tool contract for the Launch Monitor Analytics tile without PyQt6 or API imports. |
+| 2026-12-27 | #17449 | Add headless tool_contract.py for impact_parameters (zero PyQt6, zero src.api) |
+| 2026-12-27 | #17447 | Add headless versioned tool contract for the Ground Reaction Plots tile without PyQt6 or API imports. |
+| 2026-12-27 | #17448 | Add headless versioned tool contract for the Grip Wrench Plots tile without PyQt6 or API imports. |
+| 2026-12-27 | #17518 | Add headless versioned tool contract for golf_environment backed by shots_settings and DisplayUnits |
+| 2026-12-27 | #17502 | Add headless versioned tool contract for force_overlays backed by ForceOverlayRequest |
+| 2026-12-27 | #17522 | Fail Jobs Cleanly on Uncaught Runner Exceptions in Sequential Worker; Serialize Training Startup and Cancellation; Cover Nonexistent Dataset Folders; The training controller can now start the inverse-CVAE job it offers and shows how it ended; the neural motion placeholder refuses jobs instead of inventing a loss curve and a checkpoint; The training controller lets the user choose a swing dataset folder, refuses one without both parquet files, and no longer offers a placeholder dataset |
+| 2026-12-27 | #17499 | Add headless versioned tool contract for dataset_generator omitting server output_path |
+| 2026-12-27 | #17527 | The dataset_generator contract refuses seeds and step settings that the generator cannot run, and says that recorded forces are saved in hdf5 only |
+| 2026-12-27 | #17500 | Add headless versioned tool contract for data_explorer backed by DatasetFilterRequest |
+| 2026-12-27 | #17514 | The contraction estimate route refuses more than 64 dimensions, 2000 steps or 100 trials and runs off the event loop, so one request can no longer hold up the server |
+| 2026-12-27 | #17519 | Add headless versioned tool contract for config_setup_wizard backed by SetupWizardViewModel and validate_canonical_setup_config |
+| 2026-12-27 | #17457 | Add headless tool_contract.py for character_builder (zero PyQt6, zero cv2, zero src.api) |
+| 2026-12-27 | #17437 | Add headless versioned tool contract for the BunkerShot3D workbench tile without PyQt6 or solver imports. |
+| 2026-12-27 | #17515 | Add headless versioned tool contract for ball_flight_simulator backed by LaunchConditions and ISA atmosphere bounds |
+| 2026-12-27 | #17450 | Anatomical Event Table contract requires the export file and drops settings the table cannot honour; Add headless tool_contract.py for anatomical_event_table (zero PyQt6, zero src.api) |
+| 2026-12-27 | #17512 | Analysis metrics, statistics, exports and the physics force, metric and stats routes read the engine clock, which stayed at zero for MuJoCo, Drake and putting green |
+| 2026-12-27 | #17528 | Actuator route drives the loaded engine; it called an EngineManager method that does not exist and still answered ok; preserve preexisting engine torques and verify explicit HTTP rejections |
+| 2026-12-27 | #17503 | Add headless versioned tool contract for actuator_controls backed by ActuatorCommandRequest |
+| 2026-12-27 | #17461 | Keep one tailnet freeze amendment, the ROADMAP section from #17255, and point CLAUDE.md at it |
+| 2026-12-27 | #17460 | Remove the unused tailnet_boundary and tailnet_authorization modules; tailnet_access and tailnet_jobs stay the only tailnet implementation |
+| 2026-12-27 | #17249 | Add positive spine locator grammar with length cap (slice of #17242 findings 1-2) |
+| 2026-12-27 | #17223 | Validate the delta_pp input of the SPN-14a perturbed_bruno_law research helper (finite real, regional shares within [0, 100]). |
+| 2026-12-27 | #17220 | Re-measure the Shadow thumb pad ceiling: publish 0.062 in the settings JSON to match the hand-off table, decompose the gap as axial, and bind the two documents with a unit-gate contract test |
+| 2026-12-27 | #17217 | Forearm wrist-section test compares flat arrays, so its tolerance applies instead of an accidental exact tuple comparison. |
+| 2026-12-27 | #17256 | Skinned golfer garments are plain cloth: a deep navy polo over charcoal trousers, no speckle, with face-on before and after stills at five keyframes. |
+| 2026-12-27 | #17417 | The skinned MuJoCo golfer's polo has a front placket in a lighter shade of the shirt and two off-white buttons, as two extra skins on the shirt's bones, with before and after stills at five keyframes; mass, inertia and the rollout digest are unchanged. |
+| 2026-12-27 | #17341 | Polo placket geometry for the skinned golfer: a strip of the shirt's cloth down its front from under the collar and two flat buttons on its centre line, carrying the shirt's skin weights and measured clear of shirt, body and collar at rest; the MuJoCo export follows in the next slice. |
+| 2026-12-27 | #17298 | The skinned MuJoCo golfer wears the polo's collar with white tipping and white sleeve cuffs as extra skins on the shirt's bones, with before and after stills at five keyframes; mass, inertia and the rollout digest are unchanged. |
+| 2026-12-27 | #17285 | Polo trim geometry for the skinned golfer: collar (stand, leaf, white tipping) and sleeve-cuff rings grown from the shirt's own open edges, carrying the shirt's skin weights and measured clear of shirt and body at rest. |
+| 2026-12-27 | #17321 | The skinned MuJoCo golfer wears a black belt with a grey buckle over the trouser waist, as two extra skins on the trousers' bones that cover the edge the shirt is tucked into, with before and after stills at five keyframes; mass, inertia and the rollout digest are unchanged. |
+| 2026-12-27 | #17229 | Key type-ignore guard allowlist on (file, code, enclosing-def+line anchor) with bijective resolution; fixture tests pin insertion/deletion/reorder green and drift red. |
+| 2026-12-27 | #17199 | start the grip-driven shaft chain at the static bend's own rate; floor the outlier residual |
+| 2026-12-27 | #17389 | pin the flex sweep's lead-in sensitivity on the reference arc and publish the tested allowance |
+| 2026-12-27 | #17194 | Local desktop listener requires the configured agent token on /api/ routes and fails closed on non-loopback binds (Refs Repository_Management#2888) |
+| 2026-12-27 | #17147 | NecroMatcher readiness verify() rejects a tampered non-mapping wave_counts with a typed ReceiptVerificationError |
+| 2026-12-27 | #17138 | Recompute warm-start telemetry verdicts at verification and scale the closure, overflow and interpolation guards |
+| 2026-12-27 | #17224 | Add verify_digest forged-record verifier for the fleet stagnation digest: recomputes S1/S2/S5 verdicts and summary counts, rejects fabricated ages and NaN/bool thresholds |
+| 2026-12-27 | #17299 | Add S6 O6/I2 dev-log signal to the fleet stagnation digest: claimed issues without an active dev-log entry are stagnant, exact-bool flag validated (int/NaN/inf/str/missing rejected), duplicates unknown, and verify_digest recomputes S6 verdicts from metrics.has_devlog_entry with forged-record tests. |
+| 2026-12-27 | #17169 | Add read-only fleet stagnation digest generator: pure snapshot->digest classifier with S1 held-claim quietness (24 h fleet-rule), S2 lease heartbeat (degrades to S1 when no registry), S3 idle-capacity conjunction, S4 growing/draining/frozen queue states, optional S5 quiet PRs; deterministic sorted rendering, unknown as first-class state, named source_errors; 22 pinned unit tests. |
+| 2026-12-27 | #17233 | test(physics): pin spatial gate public survivor guards (audit isinstance in builder/verifier, non-string active_holds, _nz mass/moments per field) |
+| 2026-12-27 | #17247 | test(physics): make spatial survivor-guard module skip cleanly when src package import fails on uninitialized worktrees |
+| 2026-12-27 | #17130 | Report closing verb, issue linkage and closure as three measures so the two vendored Closes parsers cannot disagree on one body |
+| 2026-12-27 | #17133 | Add scripts/ci/review_binding_reader.py, the read-only paginated gh api reader and review-binding CLI: it assembles the pull/commits/reviews snapshot, rejects a head that moves mid-read, and prints the binding record |
+| 2026-12-27 | #17128 | Add scripts/ci/review_binding.py, a pure contract that binds one approval to the exact PR head with review ID, timestamps, reviewer independence and an explicit disposition for every earlier objection |
+| 2026-12-27 | #17129 | Screen acquisition receipt rig_id and session_id for restricted benchmark identifiers |
+| 2026-12-27 | #17127 | Agent API: a failed kinetic match returns its receipt, with failed_frames, in the failed envelope |
+| 2026-12-27 | #17123 | Set the two-link inclined-plane pendulum motors to gear 1 so ctrlrange is the torque limit in N.m: shoulder 80 (was 4,000), wrist axes 30 (was 600) |
+| 2026-12-27 | #17126 | Keep the Swing Flight default clubhead speed at 45 m/s, tie it to its cited driver measurement, and document why the torque-limited MuJoCo swing is slower |
+| 2026-12-27 | #17117 | Normalise receipt acceptance status before the rejecting-status veto (strip + casefold, add error/blocked) |
+| 2026-12-27 | #17118 | Install-mask guard: trailing -e no longer crashes, exit 0 / return 0 / ! false count as masking, and --editable= / spaced extras are seen |
+| 2026-12-27 | #17215 | Skinned hands (audit item 3): covered_square keeps the palm closing it was fitted with (thumb crown gap back under 2.5 mm), and press_and_relax lifts only skin the fold relaxation moved, so the left-handed pair is the exact mirror again. |
+| 2026-12-27 | #17168 | Fix two post-merge audit defects: a passive variant's own couplers count as the same distribution (SPN-14b), and the served hold-out status is checked against the served ranking (NSX-95). |
+| 2026-12-27 | #17146 | Derive rigid-tendon Hill MTU fiber length from l_MT minus slack (with pennation) in hill_mtu_drive; regenerate the drive-mode receipt. |
+| 2026-12-27 | #17135 | Seal the ordered joint_names in the SHOW-C5 warm-start telemetry receipt so a rename or swap reseals |
+| 2026-12-27 | #17100 | CI: UI Security Audit diffs a pull request from the merge commit's main parent, so stale-base PRs no longer fail on main-side ui/ commits |
+| 2026-12-27 | #17231 | Pin necromatcher roster replay-readiness forgery guards for numeric fields, SHA grammar and census (tests only). |
+| 2026-12-27 | #17080 | Hand pair solves take about half the time and the hand penetration measure a fraction of it, with bit-for-bit the same results, and each golden derivation runs in the test that checks it, so the slowest unit-gate tests keep clear of the 60 s timeout. |
+| 2026-12-27 | #17091 | Skip real-engine unit tests when pydrake or pinocchio is a mock, clearing 37 heavy engines-shard failures and errors |
+| 2026-12-27 | #17219 | Scheduled code-quality tree audit now compares against a checked-in baseline ratchet (scripts/config/code_quality_baseline.json) scoped to product code, ending the guaranteed-red CI Standard streak instead of masking it |
+| 2026-12-27 | #17078 | Make the weekly heavy API coverage shard's tests independent of the working directory, DATABASE_URL and a hardcoded version |
+| 2026-12-27 | #17158 | Fix the remaining heavy engines-shard failures: torque samples, URDF root joints, clubless CLI runs, pendulum expression errors, GL test placement |
+| 2026-12-27 | #17099 | Count startup_failure runs as failures and repeated run ids once in the scheduled failure streak watcher |
+| 2026-12-27 | #17075 | Trunk parts carry de Leva part-row inertia; gyration axis meaning pinned; coarse tables declare endpoint and published length |
+| 2026-12-27 | #17082 | Set gear=1 on every golf-swing motor so ctrlrange is the joint torque in N.m, with a physiological-limit contract test. The same ctrl now gives 15-150x less torque on those joints (2x on the shaft joints), so stored swing calibrations are invalid; the MuJoCo swing source now tops out near 22 m/s and flags an unreached target speed |
+| 2026-12-27 | #17076 | Correct the tenfold clubhead moment-of-inertia defaults in the swing-to-flight pipeline (UD-A-02): driver 4.5e-4 kg m^2, 7-iron scaled from it, values above 1e-3 rejected |
+| 2026-12-27 | #17072 | MuJoCo inverse dynamics uses the caller's qacc and external_forces; Drake drift/ZTCF include joint damping and spring force elements |
+| 2026-12-27 | #17069 | Motion Matching tool verdict reads the receipt's own acceptance block, so a REJECTED receipt can no longer report PASSED |
+| 2026-12-27 | #17085 | Fail the kinetic-match verdict when the allocation did not solve, record allocation_success/failed_frames, gate the equilibrium residual on a new config limit, refuse to write zero efforts for unsolved frames, and exit non-zero for an implausible receipt |
+| 2026-12-27 | #17081 | Candidate-session ingestion reads the acceptance engine's is_physically_accepted flag, so a REJECTED receipt is no longer ingested as accepted |
+| 2026-12-27 | #17067 | Capture rig: a failed camera view now ends its reader thread, which had been crashing and timing out unrelated tests |
+| 2026-12-27 | #17065 | Type the bind_to_surface row loop for the numpy 2.2 stubs so the fleet pre-push mypy step passes |
+| 2026-12-27 | #17063 | docs(model_appearance): record what guards the face_basis_transfer.py typing and row-major binding fixed in #17065 |
+| 2026-12-27 | #17060 | Bind publication_eligible to a verifiable acquisition/rig receipt and screen capture identifiers for restricted benchmark tokens |
+| 2026-12-27 | #17213 | Guard the pip-audit waiver expiry: evaluate in UTC, add --today, and test the committed manifest lapses |
+| 2026-12-27 | #17387 | Enforce DbC advisory id, duplicate alias/case, and tracked_in validation in check_pip_audit_waivers.py |
+| 2026-12-27 | #17057 | Add the 14-day pip-audit waiver for CVE-2026-137940 (transitive pillow 13.0.0, no fixed release) |
+| 2026-12-27 | #17066 | fix(ci): the pip-audit severity gate looks up an advisory's aliases when OSV has no record under the reported id, and still fails closed when none resolves |
+| 2026-12-27 | #17101 | Fail closed on unresolvable (OSV 404) and severity-less advisories and harden pip-audit waiver validation |
+| 2026-12-27 | #17020 | ci(security): security-scans runs Semgrep on pull_request too, so a Semgrep finding fails the PR instead of only the merge queue, with the quality-gate aggregate and the CI tier contract kept in step |
+| 2026-12-27 | #17021 | Tighten the heavy-shard contribution test's rationale and pin its no-interpolation invariant; record why per-shard collected-set parity is not asserted |
+| 2026-12-27 | #17014 | Heavy install-mask guard parses logical RUN forms and validates Dockerfile extras against pyproject |
+| 2026-12-27 | #17022 | pr-body-lint: re-type a retry marker as a capability skip when gh is missing, and word non-zero faults as faults |
+| 2026-12-27 | #17031 | Make the fake gh in the vendored closing-ref tests runnable on Windows and require proof that it answered. |
+| 2026-12-27 | #17012 | ci(ci-standard): verify the shared-cache interpreter and marker on the seed host no-op path |
+| 2026-12-27 | #17086 | Record the owner authorization for the five hosted opt-in gate jobs in each workflow, beside the job it covers, following the #14698 pattern for lighthouse-mobile: every opt-in workflow now carries the issue, the date and the owner's quoted words above its job, and a unit test refuses a job whose record is missing, borrowed from a neighbour, or silently deleted |
+| 2026-12-27 | #17003 | ci-standard only: seed the job-local Python tool cache from the runner cache by copy/reflink, validated against a manifest and published atomically, failing closed with a prerequisite message |
+| 2026-12-27 | #17001 | Release companion publication jobs run their pinned install and every companion build/verify/acquisition call through one job-local virtualenv pinned once under the runner's job-temp directory (never the checkout, so the publication clean-tree gate keeps passing), and the Debian PEP 668 externally managed interpreter can no longer fail the main-branch release workflow. |
+| 2026-12-27 | #17279 | Reject non-string trial_id/trial_tag instead of str()-coercing them in tour/private cohorts |
+| 2026-12-27 | #17239 | Fail closed on forged wrong-typed C3D records at canonical export |
+| 2026-12-27 | #17225 | C3D privacy test pair is now bare-assert-free and AST-guarded for python -O parity |
+| 2026-12-27 | #17032 | C3D privacy schema derives its 16-segment masses from de Leva Table 4 (partition v3; corrects trunk_lower from 0.1428 to 0.1633), declares the Tour baselines as unsourced, and fails closed on case-variant markers, cycles under any header key, trailing newlines and unresolvable paths |
+| 2026-12-27 | #16998 | Bound caller-supplied rtol/atol_kgm2 at the opensim inertia verifier entry point so an oversized tolerance cannot bless a forged bundle |
+| 2026-12-27 | #17089 | Non-real support-polygon coordinates raise a TypeError that is still a PreconditionError |
+| 2026-12-27 | #16997 | degenerate support polygons (collinear/coincident/near-zero signed area) now read as unsupported with an order-independent, overflow-safe span test; direct construction, footprint hulls and query points share one finite XY coordinate contract (bool/non-real/non-finite/malformed coordinates refused); contains is exactly distance_to_edge >= 0 with an explicit -1.0 outside sentinel; a failed convex hull is the named NO_VERIFIED_HULL state with a typed HullFailure (qhull_rejected, invalid_points, rank_probe_failed when the SVD rank probe cannot run), distinct from a flat set that the probe measured as rank-deficient at a 1e-12 singular-value tolerance rather than exactly collinear, never raw unordered points or an escaping exception; support geometry extracted to core/support_polygon.py |
+| 2026-12-27 | #16990 | Delete 17 stale MyPy exclusions with a recorded disposition for each deletion, and renew the 18 survivors plus six coverage-gate ratchet dates to 2027-03-31 ahead of the 2027-01-01 cap drop to 21 |
+| 2026-12-27 | #17008 | Report whole-body COM, COM drift and central inertia in the scaled inertia bundle and scale length_m along a declared long axis (audit F4/F5). |
+| 2026-12-27 | #17024 | Marker residual gate (Refs #16984) fails closed: an undeclared segment set is refused unless the caller names infer_expected_segments=True, the new expected_marker_counts_m pins markers per segment (MISSING_MARKERS/EXTRA_MARKERS), and all-zero or coincident segment residual sets now yield DEGENERATE_MARKERS instead of scoring a perfect fit. Explicit raises and verdict tokens only, so python -O refuses identically. |
+| 2026-12-27 | #17023 | Make the opensim inertia gate symmetry check relative to the tensor magnitude with a scale floor, so a tiny tensor cannot pass while asymmetric by 2e5 times its own scale |
+| 2026-12-27 | #16992 | Accept exact axisymmetric-planar and flat-plate (SPD planar lamina) inertia tensors by rejecting only triangle-inequality deficits beyond the numerical tolerance in the opensim inertia gate |
+| 2026-12-27 | #17149 | Preparatory sealed-cohort binding primitive (not yet wired into the retention ledger): checks artifact digest and recomputed outcome value; unkeyed seal |
+| 2026-12-27 | #17234 | Add scale-relative extents_match comparator (atol 1e-12 m floor, rtol 1e-9) for URDF/MJCF extent parity |
+| 2026-12-27 | #17142 | Add recomputed-digest forgery verifier for RosterReplayReadinessReceiptV1 with forged-record tests |
+| 2026-12-27 | #16980 | Reject str-subclass frame_id values in _require_frame_id so spoofed __eq__ cannot seal or verify a bogus target-deviation ledger frame |
+| 2026-12-27 | #16963 | P0 follow-up to #16958 (audit 3142): verify_chain_receipt now pins schema/coordinate_frame/units, a canonical R11 shaft-spec digest, an RFC-8259 receipt_sha256 seal, the impact-window horizon and a physical SI deflection envelope; refuses bool/NaN/inf/Fraction/-0.0/surrogate records and recorded-fail contradictions; verifier split into club_shaft_receipt (file-size budget), the committed receipt re-sealed, and reports/matched_swing_ledger.json regenerated for the new receipt bytes. Closes #16962. |
+| 2026-12-27 | #16959 | Harden face_determinism DbC: reject bool/NaN/inf forged scores, whitespace/control hosts and builds, empty SHA, bad containers; canonical template digest |
+| 2026-12-27 | #16952 | Harden stage2 disposition ledger |
+| 2026-12-27 | #16949 | P1-1 forged-segment recomputation, P1-2 complex/bool rejection coverage, P1-3 GrfCopContractError consistency in grf_cop_filtering |
+| 2026-12-27 | #16995 | Satisfy mypy --strict in src/api datetime compat and the recording service, retiring the baselined savez_compressed arg-type error and tightening the src/api ratchet budget 1 -> 0. |
+| 2026-12-27 | #16991 | Implement MuJoCoSimWidget.open_meshcat_browser, propagate the real browser-open outcome end to end, and prune the stale mypy baseline entry |
+| 2026-12-27 | #16993 | Narrow the CI hosted offload to an explicit CI_RUNNER_MODE==hosted opt-in on the fixed ubuntu-24.04 image for five read-only gate jobs; CI_RUNNER_MODE is already set to hosted so merging takes effect immediately and must wait for the owner authorization record tracked in #17004; publication, incident-reporting, credentialed and owner-pinned jobs stay on the local fleet lane; follow-up to retired #16931 |
+| 2026-12-27 | #16960 | Replace the private reusable PR body lint call with a vendored base-commit caller that reports one typed policy result and bounds its own diagnostics |
+| 2026-12-27 | #17248 | R11b Simscape R6 shaft-chain build export: sealed host-consumable build target projected from the shared chain spec (Rx/Rz/Ry revolute springs with stiffness-proportional damping, link masses, inertia and origins, R2025b/z_up_rh/SI locks, rigid-shaft name reconciliation, exact span partition) with a recomputing verifier that rejects forged resealed records; remainder is the native R2025b chain build and the Simscape-vs-MuJoCo parity run |
+| 2026-12-27 | #17107 | R11b Simscape flexible-shaft linearised-chain parity gate: host-independent GS3DX/R6 revolute spring-damper chain validation (DbC hygiene, spectral stability, tri-state R2025b host gate, SHA-256 sealed receipt bound to the compared chain evidence, inertia 1e-12 and joint-axis 1e-9 parity) with failing-first TV-01..20 suite |
+| 2026-12-27 | #17226 | R11b native R2025b shaft-claim probe: MATLAB live-diagram evidence for all 20 GS3DX models plus a Python package-XML recomputation verifier (commented Flexible Beam Model ancestry, forged-record rejection); remainder is the native Simscape R6 revolute spring-damper chain build |
+| 2026-12-27 | #16950 | Fix driver-g1 receipt host-absolute provenance, retire two expiring evidence waivers, regenerate matched swing ledger digests |
+| 2026-12-27 | #17028 | ci: dependency-advisory-delta fails pull_request and merge_group runs only on high or critical npm advisories the ui lockfile change introduces, and quality-gate requires it |
+| 2026-12-27 | #17013 | advisory-delta: resolve and qualify event-bound base/head commits, prove absent or identical lockfile pairs before a not-applicable verdict, reject empty or unknown audit output, and require provenance-bound precomputed reports |
+| 2026-12-27 | #17105 | advisory_delta: reject non-finite JSON tokens, bound the via-graph, and treat a threshold-crossing severity escalation as a newly introduced npm finding |
+| 2026-12-27 | #16999 | Simple mode Step 3 now follows the session's applied intrinsics: pure calibration_evidence derivation (IntrinsicsRecord.ok authority), SimplePanel.refresh_calibration, and gui._apply_workflow feeding it; unknown or malformed evidence can never read as a pass |
+| 2026-12-27 | #17115 | Capture rig: Simple mode asks you to choose a camera angle instead of showing Unavailable, and Continue only says for preview when the setup is not calibrated. |
+| 2026-12-27 | #16978 | Generic local wrist-IMU sidecar contract: scrub private partner name from the public tree |
+| 2026-12-27 | #17093 | Capture rig: the capability atlas names the Check Camera Assignments button, and the hover-help audit now covers the renamed capture fields |
+| 2026-12-27 | #17026 | capture_rig live camera HUD: per-camera live-view frame rate and a live verdict in Simple and Advanced mode |
+| 2026-12-27 | #16875 | capture_rig exposure units, bind-cached sliders, and Advanced label catalog staged headless |
+| 2026-12-27 | #17027 | capture_rig Advanced mode: plain labels and tooltips for the ten jargon terms, with a corrected label catalog |
+| 2026-12-27 | #17000 | Wire Simple Record/Stop to the real recorder, gate Review on a finalized playable session, persist plan_id with the capture-time calibration verdict, and route resume and step navigation through that record, refusing a Step 2 camera the saved session never had; the take rules now live in simple_take.py and the step-details dock in workflow_panel.py so the tile stays inside the file-size budget. Round 5 makes the controller production-honest: launch, acknowledgement, Stop, completion and the playable-view check all bind to the one admitted take and its session, the recorder is launched against the admitted cameras, a contradicting Capture selection is a typed refusal, a reopened historical PASS never admits the next take, a failed launch restores the preview, the capture record publishes atomically, and operator banner/log show bounded UDCAP-* codes instead of exception text or paths. Round 6 makes that verdict an identity claim: calibration evidence is read against the immutable (plan, devices, view) CalibrationIdentity triple rather than rows merely being present, the identity is persisted with the capture record and travels only with a pass, a stored FAIL is reported as history instead of installed over the current capture, and a pass whose recorded cameras no longer match the admission stamps the next take preview-only. Round 7 makes the view axis a pairing instead of a set: each admitted camera carries the unit behind it, so two units swapped between two ports is another capture and no longer inherits the pass, and a calibrated camera the session binds to no view is refused rather than silently dropped. Round 8 honours a Stop pressed while the recorder is starting: the duration clock no longer discards an existing stop file as stale, the record command clears an interrupted take's stop file once before launching, and the warm-up stop is consumed instead of the take running its full duration. Round 9 lights REC only once every camera delivers (a warm-up timeout no longer counts, a late camera still does), refuses a capture record whose identity devices are unsorted instead of re-pairing them, versions that record v2, and replaces an assert on the completion path with a coded refusal. Round 10 closes the start-up window that remained: the record command no longer deletes a Stop written while the recorder process was still loading, because the GUI, which clears stale files itself, launches it with --keep-stop-file |
+| 2026-12-27 | #17196 | Capture rig: the header shows the session name and how many cameras are live, status text is readable on light themes, slow cameras say the rate they should reach, and Simple mode numbers its steps and hides layout controls. |
+| 2026-12-27 | #17198 | Capture rig: Simple mode shows every camera's live picture on the Connect, Assign and Record steps, and never leaves a stopped camera's last frame on screen. |
+| 2026-12-27 | #17134 | Capture rig: screen readers now give every Advanced mode field its own name, such as Shutter Time or Plan file, instead of nothing or the title of the group around it. |
+| 2026-12-27 | #17070 | Capture rig: hover help on session-created checkboxes and multi-control rows, repeated for screen readers |
+| 2026-12-27 | #17109 | Capture rig: every Simple mode control explains itself on hover and to screen readers, including the angle and exposure rows of each camera |
+| 2026-12-27 | #17227 | Capture rig: Advanced mode's Settings forms fit their pane without scrolling sideways, and detector options read as words. |
+| 2026-12-27 | #17030 | capture_rig Advanced mode: hover help on every control, guarded by a whole-window audit test |
+| 2026-12-27 | #17202 | Capture rig: a camera that stalls or fails no longer leaves its last picture frozen in the live view, and Export multiview uses the layout on screen.; Capture rig: Advanced mode's live view starts on a layout that shows every camera, instead of always two, until you pick a layout yourself. |
+| 2026-12-27 | #17153 | SFace embedding adapter: opens only the manifest-pinned ONNX checkpoint on the CPU at a fixed thread count and reports the determinism pin it ran under |
+| 2026-12-27 | #17214 | Phase 1 AC1 composition: a dense whole-mesh identity basis and `face_match_pipeline.match_face_photos`, which gates one fitted face on held-out pose-matched photos, rig load and cross-host determinism into a single fail-closed receipt |
+| 2026-12-27 | #16996 | Face Landmarker observation contract: canonical index map over a closed admitted scalar domain with a typed redacted refusal, iris exclusion, normalized-to-pixel lift, one non-finite row policy, declared topology and checkpoint provenance at the wiring with a separate detector-ingress execution receipt, pose-aligned view assembly |
+| 2026-12-27 | #17034 | Shape-basis transfer onto the canonical head: closest-surface barycentric transfer of aligned source targets into the masked multi-view fit basis, refusing a misaligned source |
+| 2026-12-27 | #16975 | Harden scheduled-streak watcher threshold contract and add per-workflow, action_required-neutrality, forged-record, and no-duplicate-seam regression tests |
+| 2026-12-27 | #17002 | heavy-tests-opt-in: unmask coverage-shard exit status, restore the declared headless GUI stack (PyQt6.QtTest/QtSvg collection), isolate the pinned MuJoCo renderer in a required headless GL worker whose qualifying outcome subtracts skipped cases and demands canonical classname::name passing-row evidence, combine shard artifacts only from a fresh staging directory whose exact per-shard member set is declared before anything is read and whose coverage archives must open with measured rows, bind both root matching and the coverage denominator to the checkout root, record the aggregate 75% floor as an explicit non-enforced policy against the heavy union's differing denominator, upload shard diagnostics even when the guard is red, parse JUnit through defusedxml, pin each nested pytest COVERAGE_FILE into its own tmp dir, and count coverage hit tables by literal SQL, plus install the guard's JUnit parser in the bare-runner combine job, because a module-scope import is a requirement on every job that invokes the script |
+| 2026-12-27 | #17237 | Fix Pinocchio recovery harness joint-count mismatch in heavy lane and harden its DbC contracts (Refs #16701) |
+| 2026-12-27 | #17033 | Fetch pinned Tools packages before the realtime soak lane installs the project, emptying the install-gap ledger, and declare the soak runner label plus SOAK_RUNNER_AVAILABLE in the actionlint config so the now-modified workflow clears the lint gate, quoting its GITHUB_PATH append and grouping its step-summary appends per shellcheck |
+| 2026-12-27 | #17244 | Fail closed on unclassifiable scheduled-run conclusions and forged streak records in the failure watcher |
+| 2026-12-27 | #17284 | Fail closed on forged sweep verdicts; detect flow/quoted schedule shapes in the failure watcher |
+| 2026-12-27 | #17359 | Bound NecroMatcher encoder waits and publish MP4 files only after a successful encode. |
+| 2026-12-27 | #17035 | Run the WP-3 confidence gate ahead of multi-view triangulation and refuse to publish degraded takes as derived |
+| 2026-12-27 | #17106 | WP-2 keypoint-to-IK seam: wp2_ik_bone_solver 2D/3D permissive keypoint to coupled-qpos solver with structural bone rigidity, 2-D world-to-camera extrinsics, multi-start root yaw with a fit-RMS gate, full-input receipt, ADR 0059 bruno2015 trunk coupling, ADR 0041 model_scenario badge and python -O safe DBC-IKS-01..06 gates |
+| 2026-12-27 | #17156 | WP-2 keypoint-to-IK route: POST /tools/motion-capture/keypoint-ik exposes solve_keypoint_ik with strict numeric input, a 120-frame bound, typed 422 contract errors and an ADR 0041 model_scenario badge |
+| 2026-12-27 | #17391 | WP-2 club-tempo route: POST /tools/motion-capture/club-tempo exposes the club-shaft tracker and swing-tempo estimator with strict numeric input, a 2400-frame bound, typed 422 contract errors and an ADR 0041 model_scenario badge |
+| 2026-12-27 | #17315 | Bridge WP-3 gated multi-view triangulation into the ADR-0041/0059 golfer IK adapter with fail-closed receipt and quarantine checks |
+| 2026-12-27 | #16954 | Add sanitized WP-3 markerless publication projection contract |
+| 2026-12-27 | #17102 | Add the #16383 package-root migration scanner: an AST import-statement rewriter over a cycle-refusing iterative walk, with fail-closed pre-move state, case-collision and MAX_PATH headroom gates |
+| 2026-12-27 | #16898 | Add extracted v3.0-rc bundle relocation, zero-dev-path scrub, and PEP 376 native binary RECORD consistency verifier (bundle-local hashes, not independent provenance); Skip out-of-scope PEP 376 RECORD rows before parsing their hash/size columns, so a faithful v3.0-rc bundle whose RECORD lists installer-generated ../../Scripts/*.exe entries with empty fields is not rejected (refs PR #16898); P0 remediation Slice A for v3.0-rc relocation consistency verifier: -O-safe guards, symlink/Windows-path confinement, streaming capped PEP376 bijection, strict bounded YAML and casefolded C3 hold gate (refs PR #16898); Reject PYTHONHOME in the v3.0-rc .bat launcher, absolute sys.path edits in .pth import lines, case-varied pyvenv.cfg/.pth files and unreadable directories, and report malformed RECORD, manifest, YAML and launcher input as contract errors (refs PR #16898) |
+| 2026-12-27 | #17250 | Bind v3.0-rc smoke receipt to exact ZIP SHA and lock-manifest SHA; reject cross-candidate receipts |
+| 2026-12-27 | #17038 | Resolve the OpenSim inDegrees header in one place so every motion reader converts units the same way and an uninterpretable header fails closed (Refs #16346) |
+| 2026-12-27 | #16953 | Add pure-Python OpenSim 4.6 batch-stepping and output-stream provenance gate (Refs #16346) |
+| 2026-12-27 | #17365 | Split unit-test-gate matrix from 3 to 6 shards with longest-first balance and full coverage guard |
+| 2026-12-27 | #17154 | Fix the Simscape Mechanics Explorer export: record one configured tile per view as MP4 instead of passing unsupported camera arguments to smwritevideo |
+| 2026-12-27 | #17036 | Fix MyoFullBody V2 blockers: accept hinge/slide joint equalities, find the top from the lumbar/thoracic trunk, and group V2 trunk coordinates as trunk |
+| 2026-12-27 | #17388 | MuJoCo DriftControlDecomposer publishes the constrained zvcf/2 control component with its constraint response, and refuses a changed contact branch |
+| 2026-12-27 | #17157 | MuJoCo CounterfactualAnalyzer.zvcf publishes the constrained zvcf/2 with the torque read at the observed state, and refuses a changed contact branch |
+| 2026-12-27 | #17037 | Dashboard recorder and analysis orchestrator publish certified zvcf/2, or withhold ZVCF with a reason, instead of M^-1 tau |
+| 2026-12-27 | #17207 | WP-8 shades the golfer, turf and clubs with physical materials and adds an optional preview of the staged seven-part blade putter. |
+| 2026-12-27 | #17203 | WP-7 adds morning and golden hour lighting to Scene3D with HDR reflections, filmic tone mapping, directional shadows and contact shading. |
+| 2026-12-27 | #17205 | WP-4 adds a read-only glTF replay view driven by recorded MuJoCo transforms with draw call, triangle and frame rate telemetry. |
+| 2026-12-27 | #17204 | WP-3: verify every Git asset against its SHA-256 and size manifest and reject missing, unlisted, symlinked, colliding and nonportable paths, on every commit including deletions. |
+| 2026-12-27 | #17208 | WP-2 calibrates the coaching lights and smooths native skin shading while checking byte-identical body inertia, mass and seeded two-second motion. |
+| 2026-12-27 | #16810 | Add Track B RRA mass and residual reconciliation gate (A5) |
+| 2026-12-27 | #16967 | Privacy-safe C3D metadata schema validator and anthropometry normalizer (Refs #15786 slice; epic remains open for WP-2..WP-6); exact-head review blockers closed: marker identifier allowlist + raw-subject rejection, contract-typed public boundary, cohort/baseline consistency, anthropometry bounds, absolute contained CAPTURE_DATA_DIR; privacy-integrity follow-ups closed: rejected values are reduced to redacted typed detail in every diagnostic (message, args, .value, chains), direct receipt construction is contract-typed on the same rules as the sanitizer path, the trusted capture-profile marker vocabulary is enforced at both the receipt and the canonical export boundary, and the 16-segment partition carries a declared provenance id over storage frozen at validation time; the request resolver's last echo is closed, so caller-chosen keyword names become a stable code plus a count and are never reproduced in the message, repr, args or an operator log line, and the field-mismatch count now reports the number of required dataclass fields a rejected request lacked — computed from the schema's field names, never the keywords the caller supplied — so a rejected call can no longer print count 0 |
+| 2026-12-27 | #16966 | Zero-phase wrench filter with CoP Fz threshold masking and impulse-drift gate |
+| 2026-12-27 | #17092 | Resolve Drake foot CoP on the actual support plane and verify ground-on-foot forces and moments. |
+| 2026-12-27 | #17090 | Audit bilateral and total vertical GRF and CoP against aligned plate wrenches with zero-phase stance filtering. |
+| 2026-12-27 | #17039 | Kinetic match: tracked receipts bound the per-step closure drift and score pelvis rotation, so neither passes as plausible unchecked |
+| 2026-12-27 | #17155 | Kinetic match: tracked receipts report passive shaft bend apart from the joint tracking band instead of failing it as a joint miss |
+| 2026-12-27 | #17173 | MuJoCo closure drift Jdot v is now exact (site accelerations at qacc = 0) instead of a central difference, and the ZTCF/ZVCF hand loads are pinned across MuJoCo and Pinocchio at five keyframes |
+| 2026-12-27 | #17193 | Closed-form Newton-Euler reference (tilted club welded to a hub) for the ZTCF/ZVCF hand-on-club force and torque, with mutation tests that self-consistency checks miss |
+| 2026-12-27 | #17398 | Wire open-swing shaft summary into Model Explorer ResultsSession and spec_summary |
+| 2026-12-27 | #17159 | Run the F5 disclosure gate on every club-fitting flex sweep before the CLI writes a result, on the grip deviation measured in each run |
+| 2026-12-27 | #17041 | Record the ballpark_rigid shaft fallback in club.shaft of the golfer spec, not only in the log |
+| 2026-12-27 | #17390 | Shot-model landing simulator and swing optimizer reject a flight still in the air at the time limit |
+| 2026-12-27 | #17040 | feat(impact): shaft_delivery_effect gives the speed, face, loft and flight change caused by the shaft bend of a chain-shaft MuJoCo rollout at impact (epic child 8 tool; the matched swing is not yet measured). |
+| 2026-12-27 | #16838 | Shaft-bend fit takes per-frame marker weights rising near contact from settings (F9) |
+| 2026-12-27 | #17160 | Flight validity: a ball still in the air at the integration time limit is invalid, not a carry |
+| 2026-12-27 | #17043 | Measure the wrist cuff on the real hand mesh for the blended-wrist gate; a 50 mm blend half width passes the wrist-only sweep, 20 mm does not |
+| 2026-12-27 | #17019 | Add headless trail-hand constraint qualification checker and receipt |
+| 2026-12-27 | #17163 | A trail seat may set its own trigger spread, thumb target (the V) and wrist blend, and a seat with an unknown key is refused; shipped seats are unchanged |
+| 2026-12-27 | #17042 | Size the golfer's upper arm and forearm apart: optional upper_arm_scale and forearm_scale subject-preset settings, estimated from the arm markers |
+| 2026-12-27 | #17392 | Name the marker and joint columns in the kinematic trajectory file so the before and after fit receipt is built without hand-copied values. |
+| 2026-12-27 | #17162 | Build the sealed kinematic-fit receipt, with marker RMS per swing phase and per body segment, from the before and after inverse-kinematics runs |
+| 2026-12-27 | #16981 | Add marker-derived lead elbow flexion at address and impact (elbow marker offset removed, offset-doubt range) and the kinematic-fit receipt rows it feeds |
+| 2026-12-27 | #17429 | Skinned-body address collar acceptance: pins the issue's 5 mm neck-lead bound and the address gap-band line on the current skinned model as settings, with a blend-regression control; test-only plus dress_settings limits keys |
+| 2026-12-27 | #17044 | Audit the volume and overlap of the golfer trunk and shoulder-girdle bodies |
+| 2026-12-27 | #17425 | Harden scapula girdle guardrail fail-closed preconditions and add real-MuJoCo scapula joint invariance and shoulder-mesh follow tests |
+| 2026-12-27 | #17053 | Trail palm closes further on the grip and lead thumb: median open space 8.73 to 8.06 mm within the existing skin-travel and penetration limits. |
+| 2026-12-27 | #17161 | Trail hand before and after stills (face-on, down-the-line, top-down) with the thumb's angle round the shaft and the open space measured on the posed hands. |
+| 2026-12-27 | #17426 | Close trail hand proximal wrap on holding fingers so open space improves below pre-#15278 stills with zero added pair penetration; the covered_square seat keeps its own empty proximal close, so its fitted wrap is unchanged. |
+| 2026-12-27 | #17045 | Address refit held to the lumbar and thoracic posture bands, closed grip and still feet, with before/after read-out and down-the-line stills |
+| 2026-12-27 | #17018 | Headless palm-wrap receipt: measures the existing palm fold against the 0.50 median thumb wrap bound and records it, failing closed; never a qualification |
+| 2026-12-27 | #17165 | Stop the trail elbow jumping 34 deg between follow-through samples of the skinned driver swing: the swing refit also starts from a bent trail elbow and keeps the lower-cost solution (kinematic only) |
+| 2026-12-27 | #17052 | Refit the whole v2 driver swing onto the skinned wrists and render it in MuJoCo with the skinned hands and body, with a measured report (kinematic only) |
+| 2026-12-27 | #17236 | The grip contact measure counts the butt cap the solver solved on; the flip's blocker is now pose, not measure |
+| 2026-12-27 | #17195 | the drawn grip's tessellation moves out of the source into grip_radial_segments and grip_axial_segments in hand_visual_quality.json, refused by name when missing or unusable |
+| 2026-12-27 | #17025 | Solve the hands against the drawn butt cap as the grip obstacle, behind grip.butt_cap |
+| 2026-12-27 | #17376 | Measure comparison-harness shaft penetration against the tapered and butt-capped grip each hand was solved on, with DbC guards and forged-record recomputation. |
+| 2026-12-27 | #17140 | HRG-GB: settings-driven tapered-grip render mesh generator (vertices, outward unit normals, int32 indices) sharing posing's obstacle SDF, wired into preview.tapered_club_drawables |
+| 2026-12-27 | #17245 | Harden tapered grip SDF contracts: reject bool/wrong-type/NaN/inf profile, points, stations and segment counts, and forged profiles |
+| 2026-12-27 | #17301 | Hand-backend preview draws the grip each hand was solved on (carried profile, plain taper without flare) and fails closed on bool or non-finite taper. |
+| 2026-12-27 | #17113 | Hand-backend evidence frames draw the tapered grip and butt cap the hands were solved on, from the solver's own profile |
+| 2026-12-27 | #17275 | Cap-aware grip gap measures: segment, facing/open-space and bone clearance now use the butt-capped obstacle a result was solved on |
+| 2026-12-27 | #17546 | Launch the simulation MCP server from the checkout and verify the registered command in conformance. |
+| 2026-12-27 | #17046 | The speed ladder summary carries the speed versus deviation Pareto front of accepted rungs, the run report lists controlled joints with no ROM, and assumed ROM sides stay labelled assumed on the controlled subset |
+| 2026-12-27 | #17103 | Add warm-start continuation telemetry gate with binding-joint margins and sealed receipt |
+| 2026-12-27 | #17424 | SHOW-C3 trust-region step acceptance gate: rho accept/shrink/expand with Armijo backtracking on the clamped spline-torque arc, binding-constraint report, ZTCF/ZVCF provenance and SHA-256 receipts |
+| 2026-12-27 | #17171 | SHOW-C3/C5 runs refuse a matched fit whose recorded efforts leave the torque envelope, and default to the spec the bundle embeds |
+| 2026-12-27 | #17458 | Enforce Perturbation Envelope Radius Bounds and Clarify Independent Acceptance Gates; ZTCF/ZVCF sensitivity and trust-region perturbation envelope evaluator (SHOW-C3 slice) |
+| 2026-12-27 | #16927 | Add SHOW-C3 target-deviation ledger and TDD suite |
+| 2026-12-27 | #17108 | Add SHOW-C3 spline-torque trust-region step acceptance and fixed-seed reduced-model determinism gate |
+| 2026-12-27 | #16957 | DbC hardening, forged-record verifier and #16957 audit closure for the OpenSim segment scaling gate |
+| 2026-12-27 | #16976 | Add opensim_inertia_gate mass-inertia scaling consistency and marker-residual gate with failing-first tests |
+| 2026-12-27 | #17047 | Qualify full-swing HILL_MTU receipt rows: bracket the slack-tendon fibre equilibrium and match excitation at every RK4 stage |
+| 2026-12-27 | #16955 | Recompute ML warm-start benchmark ledger verdict from submissions; forged resealed flag-cleared ledgers now fail |
+| 2026-12-27 | #16956 | grip_fit DbC hardening and neutral-receipt verifier |
+| 2026-12-27 | #17137 | ZVCF null-space basis, QP optimizer, and benchmark; Harden ZVCF null-space solver tolerances (accept zero ZVCF target, pinned box) and pin guard/validation coverage |
+| 2026-12-27 | #17048 | Spine study receipts whose input bypassed the plausibility gate (allow_implausible) are marked exploratory and can no longer be pass |
+| 2026-12-27 | #17164 | Spine study receipts record signed joint-reaction compression in body weights per named event and level |
+| 2026-12-27 | #17015 | HRG-D4 partial slice: pure fail-closed retention-receipt comparator with synthetic fixtures; refit, renders and data stay gated |
+| 2026-12-27 | #17309 | SPN-14b: refuse forged qualified tables, forged table notes, and bool/float regime counts at the SPN-14b verifier/renderer boundary |
+| 2026-12-27 | #17367 | SPN-14b: refuse bool/numpy.bool_ table rows, non-bool is_acceptance, malformed row containers, and empty-file asset SHA-256 at verifier boundaries |
+| 2026-12-27 | #17238 | Add the deterministic SPN-14b cross-model comparison table (markdown + CSV) with a recomputing verifier so the research reference can quote a reproducible table instead of prose only. |
+| 2026-12-27 | #17246 | Record DV-12770 deferred-validation entry for owner-gated SPN-14b licensed comparison |
+| 2026-12-27 | #17049 | Add SPN-14b cross-model lumbar load comparison with fail-closed attribution |
+| 2026-12-27 | #17228 | Add Senteler degraded-regime classifier for SPN-14b with forged-summary verifier |
+| 2026-12-27 | #17206 | SPN-14a: quantify 17-level OS-9 thoracolumbar kinematic distribution sensitivity, regional-share threshold crossings, and SO(3) non-commutativity mechanism (Refs #12769; Panel: th_9ebcc1173f3a) |
+| 2026-12-27 | #17490 | Restore active dev-log coverage for claimed SPN-14a distribution-sensitivity issue (#17485 O6/I2); Restore active dev-log coverage for claimed issue #12769 named by the fleet stagnation digest |
+| 2026-12-27 | #17088 | Add the fail-closed comparator for published versus reproduced spine model outputs; the Bruno 2015 comparison itself stays UNQUALIFIED |
+| 2026-12-27 | #16964 | MOSAIC variability conditioning seam: PSD shrinkage covariance, rank-robust SVD UCM/TNC partition, Huygens-Steiner multi-swing pooling (slice 3117) |
+| 2026-12-27 | #17050 | NSX-95 stability verdicts fail closed when ranked arms are unchecked or leave the ranking between priors |
+| 2026-12-27 | #17170 | NSX-95 ranked strategy report serves confidence intervals and per-arm variance budgets, and never counts a fixed-case S8 arm as a prior reversal |
+| 2026-12-27 | #17087 | Require each NSX-94 frame accounting row to carry the status its declared fixture yields, so a relabelled frame fails closed |
+| 2026-12-27 | #17051 | NSX-94 evidence: the validator re-derives each engine row's monotone trade-off from its numbers instead of trusting stored flags |
+| 2026-12-27 | #17029 | NSX-94 evidence: bind each engine row to its declared fixture and refuse unknown or duplicated engines |
+| 2026-12-27 | #17016 | NSX-94: synthetic closed-loop variance U-curve fixtures pin the co-contraction trade-off shape (classifier, report block, negative fixtures) |
+| 2026-12-27 | #17084 | NSX-94 evidence: the validator requires each engine's frame accounting to cover exactly the frames its producer sweeps |
+| 2026-12-27 | #16958 | R11: recomputed DbC flex-shaft receipt verifier (relative deflection bound, forged-record tests); evidence gate uses it. Refs #12691 (slice; issue stays open). |
+| 2026-12-27 | #17174 | OpenSim native viewer draws one bent club for a chain shaft: the exported model keeps only the grip on the club body and the worker adds the shaft pieces and the head on the links (Refs #12691) |
+| 2026-12-27 | #17192 | Native impact-window stills of the chain shaft for MuJoCo, Drake, Pinocchio, OpenSim and MyoSuite, each drawn from that engine's own rollout, with a hash and deflection manifest and a fail-closed gate (Refs #12691; Simscape stays in #16921) |
+| 2026-12-27 | #17240 | Add forged-record recomputation verifier and condition_factor to five-engine flex-shaft parity contract |
+| 2026-12-27 | #17104 | Add five-engine norm-scaled flexible-shaft same-input parity contract, cycle-safe DbC config sanitizer, and receipt-gated five-engine verifier with failing-first offline tests |
+| 2026-12-27 | #17393 | Add MATLAB R2025b native Simscape GS3DX address stills, side-by-side MuJoCo comparison, and render receipt gate; Label the MuJoCo half of the Simscape comparison as an older R8 still instead of the shared spec |
+| 2026-12-27 | #16877 | MeshCat appearance adapter contract (R9a) for the appearance program |
 <!-- prettier-ignore-end -->
 ---
 

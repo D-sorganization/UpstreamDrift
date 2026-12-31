@@ -43,6 +43,7 @@ def _swing_arm_model() -> mujoco.MjModel:
 
 
 @pytest.mark.headless_safe
+@pytest.mark.requires_gl
 def test_ke_globe_overlay_renders_on_synthetic_swing() -> None:
     """Overlay draws globes, RGB axes, and optional plate outlines."""
     os.environ.setdefault("MUJOCO_GL", "egl")

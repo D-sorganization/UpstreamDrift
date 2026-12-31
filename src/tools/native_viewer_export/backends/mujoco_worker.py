@@ -24,6 +24,10 @@ from typing import Any
 
 import numpy as np
 
+from src.engines.physics_engines.mujoco.python.body_skin_layer import (
+    polish_skin_normals,
+)
+
 from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
     export_full_body_mjcf,
 )
@@ -237,6 +241,7 @@ def main(job_path: str) -> None:
             for view in job.views:
                 cams[view].lookat[:] = job.lookat_for(view, pos)
                 renderer.update_scene(data, camera=cams[view])
+                polish_skin_normals(model, renderer.scene)
                 apply_scene_overlays(
                     model,
                     renderer.scene,

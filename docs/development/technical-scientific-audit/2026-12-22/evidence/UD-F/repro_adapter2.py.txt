@@ -1,0 +1,98 @@
+"""UD-F reproductions C, D, F for src/engines/simscape (fake engine mirrors the real MATLAB contracts)."""
+import threading, shutil, tempfile, pathlib, sys, types
+import numpy as np
+class _MLDouble:
+    def __init__(self, x): self.size = np.asarray(x).shape
+_m = types.ModuleType("matlab"); _m.double = _MLDouble; sys.modules["matlab"] = _m  # stand-in for matlab.double
+REPO = "<checkouts>/UpstreamDrift"
+MODEL_DIR = REPO + "/src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/model"
+MODEL = MODEL_DIR + "/GolfSwing3D_Kinetic.slx"
+from src.engines.simscape.adapter import SimscapeAdapter
+from src.engines.simscape import _engine_pool
+from src.engines.simscape._cache import make_cache_key
+from src.engines.simscape._output import SimscapeOutput
+
+class FakeEngine:
+    def __init__(self): self.calls = []; self.threads = set(); self.lock = threading.Lock(); self.concurrent = 0; self.max_concurrent = 0
+    def addpath(self, p, nargout=0): pass
+    def load_system(self, name, nargout=0): pass
+    def version(self, nargout=1): return "25.2.0 (R2025b)"
+    def setVariable(self, sim_input, name, value, nargout=1):
+        self.calls.append(("setVariable", name, "value=matlab.double%s" % (getattr(value, "size", "?"),))); return sim_input
+    def simulate_with_coefficients(self, first, *rest, nargout=1):
+        self.calls.append(("simulate_with_coefficients", "arg1 type=" + type(first).__name__, "n_extra_args=%d" % len(rest)))
+        raise RuntimeError("Invalid argument at position 1. Value must be of type double or be convertible to double.")
+    def __getattr__(self, name):
+        def _f(*a, **k):
+            self.calls.append((name,) + tuple(type(x).__name__ for x in a)); return {"__matlab_object__": name}
+        return _f
+
+print("C. simulate_with_coefficients: what reaches MATLAB?")
+eng = FakeEngine()
+_engine_pool.is_matlab_available = lambda: True
+_engine_pool.get_shared_engine = lambda **k: eng
+c = SimscapeAdapter()
+c._fetch_joint_metadata = lambda: (tuple(f"J{i}" for i in range(27)), 27)   # bypass finding-B failure
+c.load_from_path(MODEL)
+try:
+    c.simulate_with_coefficients(np.zeros(27 * 7))
+except Exception as e:
+    print("  raised:", type(e).__name__, "->", str(e)[:150])
+for call in eng.calls: print("   engine call:", call)
+print("   MATLAB signature (simulate_with_coefficients.m): simulate_with_coefficients(theta (:,1) double, opts)")
+
+print("\nD. cache key ignores model identity; opts are in the key but never reach MATLAB")
+tmp = pathlib.Path(tempfile.mkdtemp(dir="."))
+keys = []
+for sub in ("modelA", "modelB"):
+    d = tmp / sub; d.mkdir()
+    (d / "GolfSwing3D_Kinetic.slx").write_bytes(b"different model " + sub.encode())   # different content, same stem
+    shutil.copy(MODEL_DIR + "/PolynomialInputValues.mat", d / "PolynomialInputValues.mat")
+    _engine_pool.is_matlab_available = lambda: False
+    a = SimscapeAdapter(); a.load_from_path(str(d / "GolfSwing3D_Kinetic.slx"))
+    k = make_cache_key(np.zeros(16 * 7), model_params=a._serialise_model_params(None), matlab_version=a._matlab_version)
+    keys.append(k); print(f"  {sub}: key = {k[:16]}…  matlab_version={a._matlab_version!r}")
+print("  two different .slx files (same stem) -> identical cache key:", keys[0] == keys[1])
+shutil.rmtree(tmp)
+import inspect
+sig = inspect.signature(SimscapeAdapter._simulate_uncached)
+body = inspect.getsource(SimscapeAdapter._simulate_uncached)
+print("  _simulate_uncached uses `opts` anywhere after the signature:", "opts" in body.split('"""')[-1])
+
+print("\nF. SimscapeAdapterPool: number of distinct MATLAB engines for pool_size=4")
+started = []
+class CountingEngine(FakeEngine):
+    def simulate_with_coefficients(self, first, *rest, nargout=1):
+        with self.lock:
+            self.concurrent += 1; self.max_concurrent = max(self.max_concurrent, self.concurrent); self.threads.add(threading.current_thread().name)
+        import time; time.sleep(0.05)
+        with self.lock: self.concurrent -= 1
+        N = 3
+        return dict(time=np.linspace(0, 0.2, N), q=np.zeros((N, 27)), qd=np.zeros((N, 27)), qdd=np.zeros((N, 27)), tau=np.zeros((N, 27)), omega=np.zeros((N, 27)),
+                    r_butt=np.zeros((N, 3)), r_clubhead=np.zeros((N, 3)), q_club=np.tile([1.0, 0, 0, 0], (N, 1)), v_clubhead=np.zeros((N, 3)))
+singleton = {"eng": None}
+def fake_get_shared_engine(**k):
+    if singleton["eng"] is None:
+        singleton["eng"] = CountingEngine(); started.append(singleton["eng"])
+    return singleton["eng"]
+# keep the real singleton semantics of _engine_pool.get_shared_engine (one engine per process), only replace start_matlab
+_engine_pool.is_matlab_available = lambda: True
+_engine_pool.get_shared_engine = fake_get_shared_engine
+SimscapeAdapter._fetch_joint_metadata = lambda self: (tuple(f"J{i}" for i in range(27)), 27)
+from src.engines.simscape.pool import SimscapeAdapterPool, PoolConfig
+import src.engines.simscape._simscape_io as sio
+try:
+    with SimscapeAdapterPool(MODEL, PoolConfig(pool_size=4)) as pool:
+        batch = np.random.default_rng(0).normal(size=(8, 27 * 7))
+        try:
+            outs = pool.simulate_batch(batch)
+            print("  batch of 8 completed:", len(outs))
+        except Exception as e:
+            print("  batch raised:", type(e).__name__, str(e)[:120])
+        engines = {id(w._adapter._engine) for w in pool._workers if w._adapter is not None}
+        print("  workers with adapters:", sum(w._adapter is not None for w in pool._workers), "| distinct engine objects:", len(engines), "| engines started:", len(started))
+        e = singleton["eng"]
+        print("  threads that called sim on the ONE engine:", len(e.threads), "| max concurrent sim() calls into that engine:", e.max_concurrent)
+    print("  close_system calls issued on the shared engine at pool close:", sum(1 for c in singleton["eng"].calls if c[0] == "close_system"))
+except Exception as e:
+    import traceback; traceback.print_exc()

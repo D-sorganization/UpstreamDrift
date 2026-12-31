@@ -1,0 +1,37 @@
+"""UD-I: zero-lag Butterworth cutoff not corrected for the second pass."""
+import numpy as np
+from scipy.signal import butter, filtfilt, freqz
+from src.shared.python.motion_pipeline.preprocessing._filter_pure_python import _butterworth_filter
+
+fs, fc, order = 240.0, 12.0, 2
+t = np.arange(0, 20, 1 / fs)
+def gain(f):
+    x = np.sin(2 * np.pi * f * t)[:, None, None]
+    y = _butterworth_filter(x, fc, order, fs)[:, 0, 0]
+    mid = slice(len(t) // 4, 3 * len(t) // 4)
+    return np.sqrt(2 * np.mean(y[mid] ** 2))
+print("gain at nominal cutoff fc=12 Hz :", round(gain(fc), 4), "(a -3 dB filter gives 0.7071)")
+# find actual -3 dB frequency of the repo filter
+fgrid = np.linspace(5, 12, 701)
+b, a = butter(order, fc / (fs / 2))
+w, h = freqz(b, a, worN=2 * np.pi * fgrid / fs)
+h2 = np.abs(h) ** 2          # filtfilt => |H|^2
+f3 = fgrid[np.argmin(np.abs(h2 - 1 / np.sqrt(2)))]
+print("actual -3 dB frequency          :", round(float(f3), 3), "Hz  ratio", round(float(f3 / fc), 4))
+print("Winter C for 2 passes (2^(1/2)-1)^(1/4):", round((2 ** 0.5 - 1) ** 0.25, 4))
+# corrected design (Winter 2009 eq. 3.?; Robertson & Dowling 2003): pre-warp, divide by C
+C = (2 ** (1 / 2) - 1) ** (1 / 4)
+wc = np.tan(np.pi * fc / fs) / C
+fc_adj = np.arctan(wc) * fs / np.pi
+b2, a2 = butter(order, fc_adj / (fs / 2))
+w, h = freqz(b2, a2, worN=[2 * np.pi * fc / fs])
+print("corrected design fc_adj         :", round(float(fc_adj), 3), "Hz -> |H|^2 at 12 Hz =", round(float(np.abs(h[0]) ** 2), 4))
+# default 6 Hz @ 120 Hz
+fs2, fc2 = 120.0, 6.0
+b, a = butter(2, fc2 / (fs2 / 2)); fg = np.linspace(2, 6, 4001)
+w, h = freqz(b, a, worN=2 * np.pi * fg / fs2)
+print("default cutoff=6 Hz @120 fps -> actual -3 dB at", round(float(fg[np.argmin(np.abs(np.abs(h) ** 2 - 2 ** -0.5))]), 3), "Hz")
+# silent clamp
+x = np.random.default_rng(0).normal(size=(200, 1, 1))
+y = _butterworth_filter(x, 500.0, 2, 100.0)
+print("cutoff 500 Hz at fps 100 (above Nyquist) accepted silently; rms change:", round(float(np.std(y - x)), 4))

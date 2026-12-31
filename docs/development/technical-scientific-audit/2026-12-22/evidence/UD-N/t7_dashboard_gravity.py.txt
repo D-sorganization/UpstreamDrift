@@ -1,0 +1,43 @@
+"""UD-N: dashboard post-hoc 'gravity' induced acceleration == full drift (gravity + velocity terms)."""
+import numpy as np
+from src.shared.python.dashboard._recorder_analysis import _AnalysisMixin
+
+class Pendulum2:
+    """Planar double pendulum (unit masses/lengths, point masses) -- textbook M, C, g."""
+    g0 = 9.81
+    def set_state(self, q, v): self.q, self.v = np.array(q, float), np.array(v, float)
+    def set_control(self, tau): self.tau = np.array(tau, float)
+    def forward(self): pass
+    def M(self):
+        c2 = np.cos(self.q[1])
+        return np.array([[3 + 2*c2, 1 + c2], [1 + c2, 1.0]])
+    def cv(self):
+        s2 = np.sin(self.q[1]); v1, v2 = self.v
+        return np.array([-s2*(2*v1*v2 + v2**2), s2*v1**2])
+    def grav(self):
+        q1, q2 = self.q
+        return self.g0*np.array([2*np.sin(q1) + np.sin(q1+q2), np.sin(q1+q2)])
+    def compute_drift_acceleration(self): return np.linalg.solve(self.M(), -self.cv() - self.grav())
+    def compute_ztcf(self, q, v): return self.compute_drift_acceleration()
+    def compute_control_acceleration(self, tau): return np.linalg.solve(self.M(), tau)
+    def compute_control_acceleration_at_state(self, q, tau): return np.linalg.solve(self.M(), tau)
+    def gravity_only(self): return np.linalg.solve(self.M(), -self.grav())
+
+class Rec(_AnalysisMixin):
+    pass
+
+eng = Pendulum2()
+rec = Rec(); rec.engine = eng; rec._buffers_initialized = True; rec.current_idx = 1
+q = np.array([[0.3, 0.8]]); v = np.array([[6.0, 12.0]]); tau = np.array([[20.0, 5.0]])   # fast downswing-like state
+rec.data = {"times": np.array([0.0]), "joint_positions": q, "joint_velocities": v, "joint_torques": tau,
+            "counterfactuals": {}, "induced_accelerations": {}}
+rec.compute_analysis_post_hoc()
+eng.set_state(q[0], v[0])
+ia = rec.data["induced_accelerations"]
+print("keys:", sorted(ia))
+print("stored 'gravity'            :", ia["gravity"][1][0])
+print("true gravity-induced M^-1(-g):", eng.gravity_only())
+print("true velocity-induced M^-1(-Cv):", np.linalg.solve(eng.M(), -eng.cv()))
+print("stored 'drift'              :", ia["drift"][1][0])
+print("stored 'total'              :", ia["total"][1][0], " = drift + control (plotted as 'Total (Passive)')")
+print("'velocity' key present      :", "velocity" in ia)

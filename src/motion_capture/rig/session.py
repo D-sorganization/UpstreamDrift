@@ -113,7 +113,7 @@ class SessionManifest(BaseModel):
     reasons: tuple[str, ...] = ()
     timing: dict[str, Any] = Field(default_factory=dict)  # strobe alignment (sync)
     tools_schema: dict[str, Any] = Field(default_factory=dict)
-    imu: dict[str, Any] = Field(default_factory=dict)  # record --hackmotion (#16853)
+    imu: dict[str, Any] = Field(default_factory=dict)  # record --wrist-imu (#16853)
 
     def save(self, path: Path) -> Path:
         """Write the manifest as JSON to ``path`` and return ``path``."""

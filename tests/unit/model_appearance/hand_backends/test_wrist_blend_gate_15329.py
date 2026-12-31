@@ -275,3 +275,22 @@ def test_measure_rejects_non_real_rings(key: str, convert: object) -> None:
     rings[key] = convert(rings[key])  # type: ignore[operator]
     with pytest.raises(TypeError, match=key):
         _measure(rings, _CFG.wrist_bend_sweep_deg[-1])
+
+
+def test_each_cuff_edge_may_have_its_own_rest_length() -> None:
+    rings = _smooth()
+    own = np.linalg.norm(rings["distal_ring_m"] - rings["proximal_ring_m"], axis=1)
+    metric = measure_cuff_surface_step(
+        **rings, rest_edge_length_m=own, wrist_bend_deg=25.0
+    )
+    assert metric.min_edge_stretch == pytest.approx(1.0)
+    assert metric.max_edge_stretch == pytest.approx(1.0)
+    for bad in (own[:-1], np.zeros_like(own), np.full_like(own, np.nan)):
+        with pytest.raises(ValueError, match="rest_edge_length_m"):
+            measure_cuff_surface_step(
+                **rings, rest_edge_length_m=bad, wrist_bend_deg=25.0
+            )
+    with pytest.raises(TypeError, match="rest_edge_length_m"):
+        measure_cuff_surface_step(
+            **rings, rest_edge_length_m=own > 0.0, wrist_bend_deg=25.0
+        )

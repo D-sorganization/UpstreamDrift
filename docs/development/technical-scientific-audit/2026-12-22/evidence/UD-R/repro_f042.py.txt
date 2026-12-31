@@ -1,0 +1,21 @@
+"""F-UD-042: cost and accuracy of the central-difference regressor."""
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np, mujoco
+import src.shared.python.estimation.mosaic.mujoco_regressor as M
+print([n for n in dir(M) if 'odel' in n or 'Regress' in n][:8])
+def xml(izz): return f"""<mujoco><option gravity="0 0 -9.80665"/><compiler balanceinertia="false"/><worldbody>
+<body name="shaft" simple="false"><joint type="hinge" axis="0 0 1"/><inertial pos="0 0 0" mass="0.1" diaginertia="0.01 0.01 {izz}"/><geom type="sphere" size="0.01" pos="0.01 0.02 0.03" mass="0" contype="0" conaffinity="0"/></body></worldbody></mujoco>"""
+calls = {"inv":0,"set":0}; oi, os_ = mujoco.mj_inverse, mujoco.mj_setConst
+cls = [getattr(M,n) for n in dir(M) if isinstance(getattr(M,n),type) and hasattr(getattr(M,n),'compute_regressor')][0]
+import inspect; print(cls.__name__, inspect.signature(cls.__init__))
+for izz in (1e-3, 1e-5, 2e-6, 5e-7, 1e-7):
+    model = mujoco.MjModel.from_xml_string(xml(izz))
+    try: reg = cls(model)
+    except TypeError: reg = cls(model, mujoco.MjData(model))
+    q,v,a = np.array([0.3]),np.array([0.0]),np.array([100.0])
+    calls["inv"]=calls["set"]=0
+    def ci(*x): calls["inv"]+=1; return oi(*x)
+    def cs(*x): calls["set"]+=1; return os_(*x)
+    mujoco.mj_inverse, mujoco.mj_setConst = ci, cs
+    Y = reg.compute_regressor(q,v,a); mujoco.mj_inverse, mujoco.mj_setConst = oi, os_
+    print(f"I_zz={izz:.0e}: dtau/dI_zz = {Y[0,9]:.4f} (exact 100.0000)  mj_inverse calls={calls['inv']} mj_setConst calls={calls['set']}")

@@ -1,0 +1,33 @@
+"""UD-I: MarkerToModelMapper.fit_segment_pose outlier rule (threshold = 3 * std of residual magnitudes)."""
+import logging
+import numpy as np
+from src.shared.python.data_io.marker_mapping import MarkerMapping, MarkerToModelMapper
+
+logging.disable(logging.CRITICAL)
+rng = np.random.default_rng(1)
+offsets = np.array([[0.10, 0.00, 0.00], [-0.10, 0.02, 0.00], [0.00, 0.12, 0.03],
+                    [0.02, -0.11, 0.05], [0.05, 0.04, -0.09], [-0.06, 0.03, 0.10]])
+ang = np.radians(35.0)
+R = np.array([[np.cos(ang), -np.sin(ang), 0], [np.sin(ang), np.cos(ang), 0], [0, 0, 1]])
+t = np.array([0.4, -0.2, 1.1])
+
+def mapper():
+    m = MarkerToModelMapper.__new__(MarkerToModelMapper)  # skip MuJoCo model; fit uses only _mappings
+    m._mappings = {}
+    m.add_mappings([MarkerMapping(f"M{i}", "pelvis", o) for i, o in enumerate(offsets)])
+    return m
+
+def report(label, obs):
+    r = mapper().fit_segment_pose("pelvis", obs)
+    rot_err = np.degrees(np.arccos(np.clip((np.trace(r.transformation[:3, :3].T @ R) - 1) / 2, -1, 1)))
+    print(f"{label}: success={r.success} used={r.num_markers_used}/6 outliers={r.outlier_indices} "
+          f"rms={r.rms_error:.3g} m fit_quality={r.fit_quality:.3f} rot_err={rot_err:.3f} deg")
+
+clean = offsets @ R.T + t
+report("exact rigid data (no noise)        ", clean)
+report("1 mm isotropic Gaussian noise      ", clean + rng.normal(0, 0.001, clean.shape))
+# every marker displaced radially by the same 5 mm (uniform soft-tissue-like inflation)
+c = clean.mean(0); infl = clean + 0.005 * (clean - c) / np.linalg.norm(clean - c, axis=1, keepdims=True)
+report("uniform 5 mm radial displacement   ", infl)
+bad = clean + rng.normal(0, 0.001, clean.shape); bad[2] += [0.08, 0, 0]
+report("1 mm noise + one 80 mm gross marker", bad)

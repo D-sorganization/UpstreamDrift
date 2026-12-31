@@ -18,8 +18,7 @@ flex_shaft/r11/chain_deflection.py series --bundle B.npz --engine opensim \\
         --out series_opensim.npz
     ... plot --series series_*.npz --out deflection.png
 
-Figures are evidence of identical dynamics, not a native render: the native
-viewers draw the club on the club body, so they show a straight shaft.
+Figures are evidence of identical dynamics, not a native render.
 """
 
 from __future__ import annotations
@@ -61,6 +60,7 @@ def deflection_series(
 
 
 def series(bundle_path: Path, engine: str, out: Path) -> None:
+    """Roll ``engine`` out on the bundle and save its Clubhead deflection series."""
     from src.shared.python.motion_matching.club_shaft_chain import passive_coordinates
     from src.shared.python.motion_matching.same_input import (
         InputBundle,
@@ -93,6 +93,9 @@ def series(bundle_path: Path, engine: str, out: Path) -> None:
     np.savez_compressed(
         out,
         engine=engine,
+        bundle_sha256=hashlib.sha256(bundle_path.read_bytes()).hexdigest(),
+        first_index=first,
+        q=q,
         time_s=(first + np.arange(q.shape[0])) * dt - impact_s,
         deflection_m=deflection_series(plant, q, shaft, placement),
         shaft_q=q[:, shaft],
@@ -107,6 +110,7 @@ def _to_impact(run: dict) -> np.ndarray:
 
 
 def plot(paths: list[Path], out: Path) -> None:
+    """Overlay the saved per-engine deflection series in one figure."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -252,6 +256,7 @@ def update_receipt(
 
 
 def main() -> None:
+    """Command line: ``series`` for one engine, ``plot`` for the overlay."""
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     one = sub.add_parser("series")

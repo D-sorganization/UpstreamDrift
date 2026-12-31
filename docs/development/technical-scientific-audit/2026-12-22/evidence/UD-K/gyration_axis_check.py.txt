@@ -1,0 +1,42 @@
+"""Which anatomical axis does de Leva's 'sagittal' radius of gyration belong to?
+For any rigid body with x = anteroposterior, y = mediolateral, z = longitudinal coordinates about the CoM:
+   I_AP = int(y^2+z^2)dm, I_ML = int(x^2+z^2)dm, I_long = int(x^2+y^2)dm
+=> int(y^2)dm = (I_AP + I_long - I_ML)/2 (ML mass spread), int(x^2)dm = (I_ML + I_long - I_AP)/2 (AP mass spread).
+Test both readings of the table against the fact that a human trunk is wider (ML) than deep (AP)."""
+import json, numpy as np
+from src.shared.python.body_segment_parameters.de_leva_1996 import TABLE4_PATH
+rows = json.load(open(TABLE4_PATH))
+def find(obj, key):
+    out = []
+    if isinstance(obj, dict):
+        if key in obj: out.append(obj)
+        for v in obj.values(): out += find(v, key)
+    elif isinstance(obj, list):
+        for v in obj: out += find(v, key)
+    return out
+cells = find(rows, "r_sagittal_pct")
+print("n cells with radii:", len(cells));
+def spread(i_ap, i_ml, i_long):
+    return np.sqrt(max((i_ap + i_long - i_ml) / 2, 0)), np.sqrt(max((i_ml + i_long - i_ap) / 2, 0))
+def walk(obj, path=""):
+    if isinstance(obj, dict):
+        if "r_sagittal_pct" in obj and "length_mm" in obj:
+            yield path, obj
+        for k, v in obj.items():
+            yield from walk(v, f"{path}/{k}")
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            yield from walk(v, f"{path}/{v.get('row_id', i) if isinstance(v, dict) else i}")
+for path, c in walk(rows):
+    if not any(s in path.lower() for s in ("upt", "mpt", "lpt", "trunk")) or "female" in path.lower():
+        continue
+    L = c["length_mm"]; s, t, l = (c[k] / 100.0 for k in ("r_sagittal_pct", "r_transverse_pct", "r_longitudinal_pct"))
+    ml_a, ap_a = spread(s * s, t * t, l * l)      # reading A: sagittal r is about the AP axis
+    ml_b, ap_b = spread(t * t, s * s, l * l)      # reading B (repo docs): sagittal r is about the ML axis
+    print(f"{path:38s} L={L:6.1f} mm r=({s:.3f},{t:.3f},{l:.3f})  A[sag=AP]: rms ML {ml_a*L:5.0f} mm, AP {ap_a*L:5.0f} mm |"
+          f"  B[sag=ML]: rms ML {ml_b*L:5.0f} mm, AP {ap_b*L:5.0f} mm")
+# what the production motion-matching builder does with a vertical segment in its x-forward, y-left, z-up frame
+from src.shared.python.motion_matching.anthropometry import inertia_about_axis
+I = inertia_about_axis(1.0, 1.0, (0.505, 0.320, 0.465), np.array([0.0, 0.0, 1.0]))
+print("inertia_about_axis(m=1, L=1, radii=(sag .505, trans .320, long .465), axis=+z) diag =", np.round(np.diag(I), 4),
+      "-> I about x(forward/AP) = %.4f, about y(left/ML) = %.4f" % (I[0, 0], I[1, 1]))

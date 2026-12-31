@@ -309,3 +309,166 @@ def test_neural_match_request_fields_and_command_building() -> None:
             club="driver",
             neural_mode="unsupported_quantum_mode",
         )
+
+
+# -----------------------------------------------------------------------------
+# Receipt acceptance verdict (UD-H-02, #17068)
+# -----------------------------------------------------------------------------
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+EVIDENCE = REPO_ROOT / "docs/development/full_body_models/evidence"
+
+
+def _acceptance(
+    *,
+    status: str,
+    is_physically_accepted: bool,
+    failed_gates: tuple[str, ...] = (),
+    note: str = "Physical or kinematic thresholds violated",
+) -> dict[str, object]:
+    return {
+        "horizon": "G3",
+        "is_physically_accepted": is_physically_accepted,
+        "status": status,
+        "qualification_note": note,
+        "gates": [
+            {
+                "name": name,
+                "status": "failed",
+                "threshold": 0.06,
+                "measured": 0.063,
+                "unit": "m",
+                "reason": "",
+            }
+            for name in failed_gates
+        ],
+    }
+
+
+def _receipt(**overrides: object) -> dict[str, object]:
+    doc: dict[str, object] = {
+        "capture": "driver",
+        "club": {"name": "driver"},
+        "backend": "mujoco",
+        "address": {"calibrated": {"marker_rms_m": 0.0071}},
+        "ik": {"marker_rms_m": 0.0248, "range_of_motion_flags": {}},
+        "dynamics": {
+            "root_tracking_rms_m": 0.311,
+            "inside_support_polygon_fraction": 0.88,
+            "backswing_to_1s": {"root_error_max_m": 0.006},
+            "range_of_motion_flags": {},
+        },
+    }
+    doc.update(overrides)
+    return doc
+
+
+def test_summary_without_constrained_block_makes_no_qualification_claim() -> None:
+    summary = module.summarise_receipt(_receipt())
+    assert summary["is_qualified"] is None
+    assert summary["all_frames_converged"] is None
+
+
+def test_rejected_receipt_never_reports_passed() -> None:
+    doc = _receipt(
+        acceptance=_acceptance(
+            status="REJECTED",
+            is_physically_accepted=False,
+            failed_gates=("whole_marker_rmse_m",),
+        )
+    )
+    summary = module.summarise_receipt(doc)
+    assert summary["acceptance_status"] == "REJECTED"
+    assert summary["is_physically_accepted"] is False
+    assert summary["failed_gates"] == ["whole_marker_rmse_m"]
+    _, verdict = module.extract_five_metrics_and_acceptance(summary)
+    assert verdict == "REJECTED"
+
+
+def test_accepted_receipt_with_qualified_ik_reports_passed() -> None:
+    doc = _receipt(
+        acceptance=_acceptance(
+            status="PASSED",
+            is_physically_accepted=True,
+            note="Physical acceptance criteria passed",
+        ),
+        ik={
+            "marker_rms_m": 0.0248,
+            "range_of_motion_flags": {},
+            "constrained_ik": {"all_frames_converged": True, "is_qualified": True},
+        },
+    )
+    summary = module.summarise_receipt(doc)
+    _, verdict = module.extract_five_metrics_and_acceptance(summary)
+    assert verdict == "PASSED"
+
+
+def test_receipt_without_acceptance_block_is_unclassified() -> None:
+    summary = module.summarise_receipt(_receipt())
+    assert summary["acceptance_status"] is None
+    _, verdict = module.extract_five_metrics_and_acceptance(summary)
+    assert verdict == "UNCLASSIFIED"
+
+
+def test_acceptance_report_names_the_note_and_failed_gates() -> None:
+    doc = _receipt(
+        acceptance=_acceptance(
+            status="REJECTED",
+            is_physically_accepted=False,
+            failed_gates=("whole_marker_rmse_m", "weight_fraction"),
+        )
+    )
+    summary = module.summarise_receipt(doc)
+    _, verdict = module.extract_five_metrics_and_acceptance(summary)
+    lines = module.acceptance_report_lines(summary, verdict)
+    assert lines[0] == "Acceptance: REJECTED"
+    assert "Note: Physical or kinematic thresholds violated" in lines
+    assert "Failed gates: weight_fraction, whole_marker_rmse_m" in lines
+
+
+def test_acceptance_report_admits_a_receipt_without_a_verdict() -> None:
+    summary = module.summarise_receipt(_receipt())
+    lines = module.acceptance_report_lines(summary, "UNCLASSIFIED")
+    assert "Receipt acceptance: not recorded" in lines
+    assert not any(line.startswith("Failed gates") for line in lines)
+
+
+def test_accepted_status_with_failed_receipt_gate_is_rejected() -> None:
+    doc = _receipt(
+        acceptance=_acceptance(
+            status="REJECTED",
+            is_physically_accepted=True,
+            failed_gates=("weight_fraction",),
+        )
+    )
+    _, verdict = module.extract_five_metrics_and_acceptance(
+        module.summarise_receipt(doc)
+    )
+    assert verdict == "REJECTED"
+
+
+def _committed_receipt_paths() -> list[Path]:
+    return sorted(EVIDENCE.glob("**/receipt.json")) if EVIDENCE.is_dir() else []
+
+
+@pytest.mark.parametrize(
+    "path",
+    _committed_receipt_paths(),
+    ids=lambda p: str(p.relative_to(REPO_ROOT)),
+)
+def test_committed_receipts_never_report_passed_against_their_own_acceptance(
+    path: Path,
+) -> None:
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        summary = module.summarise_receipt(receipt)
+    except ValueError:
+        pytest.skip("not a ground-support receipt")
+    _, verdict = module.extract_five_metrics_and_acceptance(summary)
+    status = (receipt.get("acceptance") or {}).get("status")
+    if verdict == "PASSED":
+        assert status == "PASSED", f"{path} reports PASSED over acceptance {status!r}"
+    if status == "REJECTED":
+        assert verdict == "REJECTED", f"{path} hides its REJECTED acceptance"
+    if status is None:
+        assert verdict != "PASSED", f"{path} has no acceptance block but reports PASSED"

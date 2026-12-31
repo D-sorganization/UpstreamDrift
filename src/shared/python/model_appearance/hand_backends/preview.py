@@ -13,12 +13,21 @@ from src.shared.python.model_appearance.geometry import (
     concat_meshes,
     rasterize_face_zbuffer,
 )
+from src.shared.python.model_appearance.hand_backends.tapered_grip import (
+    TaperedGripProfile,
+)
+from src.shared.python.model_appearance.hand_backends.tapered_grip_render_mesh_15185 import (
+    build_tapered_grip_render_mesh,
+    load_grip_render_mesh_config,
+)
 from src.shared.python.model_appearance.library import MATERIALS
 
 Array = NDArray[np.float64]
 
 DEFAULT_KEY_LIGHT = (0.55, 0.25, 0.79)
 DEFAULT_FILL_LIGHT = (-0.35, 0.20, 0.62)
+GRIP_RGB = (0.17, 0.18, 0.21)
+SHAFT_RGB = (0.64, 0.67, 0.72)
 
 
 def _camera_basis(
@@ -275,8 +284,8 @@ def club_context_drawables(
     z_min: float = -0.18,
     z_max: float = 0.42,
     grip_end_z: float = 0.175,
-    grip_rgb: tuple[float, float, float] = (0.17, 0.18, 0.21),
-    shaft_rgb: tuple[float, float, float] = (0.64, 0.67, 0.72),
+    grip_rgb: tuple[float, float, float] = GRIP_RGB,
+    shaft_rgb: tuple[float, float, float] = SHAFT_RGB,
 ) -> list[tuple[Mesh, tuple[float, float, float], float]]:
     """Build butt cap, uniform contact-radius grip, collar, and steel club shaft."""
     butt_top = min(-0.075, z_min + 0.03)
@@ -296,13 +305,17 @@ def club_context_drawables(
         cap_bottom=False,
         cap_top=False,
     )
+    collar, steel = _collar_and_shaft(grip_end_z, grip_radius_m, z_max)
+    grip_mesh = concat_meshes(butt_cap, grip_body, collar)
+    return [(grip_mesh, grip_rgb, 0.06), (steel, shaft_rgb, 0.26)]
+
+
+def _collar_and_shaft(
+    grip_end_z: float, grip_end_radius_m: float, z_max: float
+) -> tuple[Mesh, Mesh]:
+    """The collar closing the grip's mouth and the steel shaft beyond it."""
     collar = _tapered_cylinder_mesh(
-        grip_end_z,
-        grip_end_z + 0.025,
-        grip_radius_m,
-        0.0062,
-        cap_bottom=False,
-        cap_top=False,
+        grip_end_z, grip_end_z + 0.025, grip_end_radius_m, 0.0062
     )
     steel = _tapered_cylinder_mesh(
         grip_end_z + 0.025,
@@ -312,7 +325,31 @@ def club_context_drawables(
         cap_bottom=False,
         cap_top=True,
     )
-    grip_mesh = concat_meshes(butt_cap, grip_body, collar)
+    return collar, steel
+
+
+def tapered_club_drawables(
+    profile: TaperedGripProfile,
+    grip_radius_m: float,
+    below_butt_m: float,
+    *,
+    z_max: float = 0.42,
+    grip_rgb: tuple[float, float, float] = GRIP_RGB,
+    shaft_rgb: tuple[float, float, float] = SHAFT_RGB,
+) -> list[tuple[Mesh, tuple[float, float, float], float]]:
+    """The club with ``profile``'s tapered grip and butt cap, in a hand's frame.
+
+    The grip is the zero set of ``posing.tapered_grip_obstacle`` for the same
+    arguments, so the picture shows what the solver closed the hand on
+    (#15185). Preconditions as ``posing.tapered_grip_obstacle``.
+    """
+    cfg = load_grip_render_mesh_config(below_butt_m, grip_radius_m)
+    drawn = build_tapered_grip_render_mesh(profile, cfg)
+    collar, steel = _collar_and_shaft(
+        profile.length_m - drawn.cap_edge_m, drawn.mouth_radius_m, z_max
+    )
+    faces = drawn.triangle_indices.astype(np.int64)
+    grip_mesh = concat_meshes(Mesh(drawn.vertices_m, faces), collar)
     return [(grip_mesh, grip_rgb, 0.06), (steel, shaft_rgb, 0.26)]
 
 
@@ -487,6 +524,7 @@ __all__ = [
     "plot_shaded_mesh",
     "render_shaded_scene_rgb",
     "skin_tone_rgb",
+    "tapered_club_drawables",
     "transform_mesh",
     "view_rotation",
 ]

@@ -86,7 +86,21 @@ class CaptureInfo:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CaptureInfo:
-        """Construct CaptureInfo from manifest dictionary."""
+        """Construct from a manifest dictionary; unknown fields are refused.
+
+        A capture entry is a closed document: a field outside the contract is
+        an error, never silently dropped or passed through. The message names
+        the allowed set rather than echoing a value, because an entry can
+        describe private capture data.
+        """
+        if not isinstance(data, dict):
+            raise CaptureRegistryError("capture registry entries must be JSON objects")
+        allowed = frozenset(cls.__dataclass_fields__)
+        if set(data) - allowed:
+            raise CaptureRegistryError(
+                "capture registry entry has fields outside the contract; "
+                f"allowed: {sorted(allowed)}"
+            )
         return cls(
             id=str(data["id"]),
             where=str(data["where"]),
@@ -121,6 +135,21 @@ def _find_repo_root() -> Path:
     return candidate
 
 
+def _entries(raw: object) -> dict[str, Any]:
+    """The capture-id → entry mapping from any supported manifest shape."""
+    if isinstance(raw, list):
+        return {item["id"]: item for item in raw}
+    if isinstance(raw, dict) and "captures" in raw:
+        captures = raw["captures"]
+        if isinstance(captures, dict):
+            return captures
+        if isinstance(captures, list):
+            return {item["id"]: item for item in captures}
+    if isinstance(raw, dict):
+        return raw
+    raise ValueError("Unrecognized registry manifest format")
+
+
 def _load_registry(repo_root: Path | None = None) -> dict[str, CaptureInfo]:
     """Load capture manifest from data/capture_registry.json."""
     root = repo_root or _find_repo_root()
@@ -133,25 +162,12 @@ def _load_registry(repo_root: Path | None = None) -> dict[str, CaptureInfo]:
     with manifest_path.open("r", encoding="utf-8") as f:
         raw = json.load(f)
 
-    if isinstance(raw, list):
-        entries = {item["id"]: item for item in raw}
-    elif (
-        isinstance(raw, dict)
-        and "captures" in raw
-        and isinstance(raw["captures"], dict)
-    ):
-        entries = raw["captures"]
-    elif (
-        isinstance(raw, dict)
-        and "captures" in raw
-        and isinstance(raw["captures"], list)
-    ):
-        entries = {item["id"]: item for item in raw["captures"]}
-    elif isinstance(raw, dict):
-        entries = raw
-    else:
-        raise ValueError(f"Unrecognized registry manifest format in {manifest_path}")
-
+    try:
+        entries = _entries(raw)
+    except ValueError:
+        raise ValueError(
+            f"Unrecognized registry manifest format in {manifest_path}"
+        ) from None
     return {cid: CaptureInfo.from_dict(item) for cid, item in entries.items()}
 
 
@@ -282,25 +298,24 @@ def register_capture(
     *,
     repo_root: Path | None = None,
 ) -> None:
-    """Register or update a capture entry in data/capture_registry.json."""
+    """Register or update a capture entry in data/capture_registry.json.
+
+    Every existing entry is re-validated through :meth:`CaptureInfo.from_dict`
+    before anything is written: a field outside the contract is refused rather
+    than round-tripped into the public manifest, and the file is left untouched.
+    """
     root = repo_root or _find_repo_root()
     manifest_path = root / "data" / "capture_registry.json"
-    registry: dict[str, Any] = {}
+    validated: dict[str, CaptureInfo] = {}
     if manifest_path.is_file():
         with manifest_path.open("r", encoding="utf-8") as f:
             raw = json.load(f)
-        if (
-            isinstance(raw, dict)
-            and "captures" in raw
-            and isinstance(raw["captures"], dict)
-        ):
-            registry = raw["captures"]
-        elif isinstance(raw, dict):
-            registry = raw
-        elif isinstance(raw, list):
-            registry = {item["id"]: item for item in raw}
-    registry[info.id] = info.to_dict()
+        validated = {
+            cid: CaptureInfo.from_dict(item) for cid, item in _entries(raw).items()
+        }
+    validated[info.id] = info
     manifest_path.write_text(
-        json.dumps(registry, indent=2) + "\n",
+        json.dumps({cid: entry.to_dict() for cid, entry in validated.items()}, indent=2)
+        + "\n",
         encoding="utf-8",
     )

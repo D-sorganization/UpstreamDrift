@@ -112,6 +112,18 @@ class SegmentProperties:
       ``1e-9``, is positive-definite, and its principal moments
       satisfy the triangle inequality.
 
+    Segment frame
+    -------------
+    ``com_xyz_m`` and ``inertia_tensor`` live in the segment frame: the
+    origin is the proximal end, ``+z`` runs along the long axis towards
+    the distal end, ``+x`` points anteriorly and ``+y`` to the subject's
+    right in the anatomical position (right-handed). The foot is the
+    exception: ``+z`` runs from heel to toe, ``+x`` points dorsally and
+    ``+y`` to the subject's right. The tensor is diagonal in that
+    frame, so ``inertia_tensor[0, 0]`` is the moment about the
+    anteroposterior axis (side bend), ``[1, 1]`` about the mediolateral axis
+    (flexion) and ``[2, 2]`` about the long axis (axial).
+
     The dataclass is frozen — mutate by constructing a new
     instance via :func:`dataclasses.replace`.
     """

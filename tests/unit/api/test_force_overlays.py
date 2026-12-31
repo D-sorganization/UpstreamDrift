@@ -16,7 +16,7 @@ pytestmark = pytest.mark.unit
 
 def test_get_sim_time_none_engine() -> None:
     manager = Mock()
-    manager.get_active_engine.return_value = None
+    manager.get_active_physics_engine.return_value = None
     assert _get_sim_time(manager) == 0.0
 
 
@@ -24,7 +24,7 @@ def test_get_sim_time_dict_state() -> None:
     engine = Mock()
     engine.get_state.return_value = {"time": 1.25}
     manager = Mock()
-    manager.get_active_engine.return_value = engine
+    manager.get_active_physics_engine.return_value = engine
     assert _get_sim_time(manager) == 1.25
 
 
@@ -32,19 +32,19 @@ def test_get_sim_time_time_attribute() -> None:
     engine = Mock(spec=["time"])
     engine.time = 2.5
     manager = Mock()
-    manager.get_active_engine.return_value = engine
+    manager.get_active_physics_engine.return_value = engine
     assert _get_sim_time(manager) == 2.5
 
 
 def test_get_sim_time_exception_handling() -> None:
     manager = Mock()
-    manager.get_active_engine.side_effect = RuntimeError("Engine unavailable")
+    manager.get_active_physics_engine.side_effect = RuntimeError("Engine unavailable")
     assert _get_sim_time(manager) == 0.0
 
 
 def test_build_overlay_response_disabled() -> None:
     manager = Mock()
-    manager.get_active_engine.return_value = None
+    manager.get_active_physics_engine.return_value = None
     config = ForceOverlayRequest(
         enabled=False,
         force_types=["applied"],
@@ -61,7 +61,7 @@ def test_build_overlay_response_disabled() -> None:
 
 def test_build_overlay_response_no_engine() -> None:
     manager = Mock()
-    manager.get_active_engine.side_effect = RuntimeError("No active engine")
+    manager.get_active_physics_engine.side_effect = RuntimeError("No active engine")
     config = ForceOverlayRequest(
         enabled=True,
         force_types=["applied"],

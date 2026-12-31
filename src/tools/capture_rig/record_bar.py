@@ -98,29 +98,34 @@ class RecordingClock:
         self.phase = Phase.RECORDING
 
     def reset(self) -> None:
+        """Go back to idle."""
         self.phase = Phase.IDLE
 
     # -- readings ---------------------------------------------------------------------
     @property
     def elapsed(self) -> float:
+        """Seconds since the countdown or the take began; zero when idle."""
         return (
             max(0.0, self._now - self._started) if self.phase is not Phase.IDLE else 0.0
         )
 
     @property
     def remaining_countdown(self) -> float:
+        """Seconds until recording starts; zero outside the countdown."""
         if self.phase is not Phase.COUNTDOWN:
             return 0.0
         return max(0.0, self.countdown_s - self.elapsed)
 
     @property
     def remaining(self) -> float:
+        """Seconds left in the take; its whole length before it starts."""
         if self.phase is not Phase.RECORDING:
             return self.duration_s
         return max(0.0, self.duration_s - self.elapsed)
 
     @property
     def progress(self) -> float:
+        """How much of the take is recorded, from 0 to 1."""
         if self.phase is not Phase.RECORDING:
             return 0.0
         return min(1.0, self.elapsed / self.duration_s)
@@ -165,6 +170,7 @@ class RecordBar(QWidget):
         self.duration_spin.setSuffix(" s")
         self.duration_spin.setValue(10.0)
         self.duration_spin.setToolTip("Take length in seconds")
+        self.duration_spin.setAccessibleName("Take length")
         self.preset_buttons: dict[float, QPushButton] = {}
         for seconds in DURATION_PRESETS_S:
             button = QPushButton(f"{seconds:g} s")
@@ -172,6 +178,7 @@ class RecordBar(QWidget):
             button.clicked.connect(lambda _=False, s=seconds: self.set_duration(s))
             self.preset_buttons[seconds] = button
         self.countdown_combo = QComboBox()
+        self.countdown_combo.setAccessibleName("Countdown")
         for seconds in COUNTDOWN_CHOICES_S:
             label = "no countdown" if seconds == 0 else f"{seconds:g} s countdown"
             self.countdown_combo.addItem(label, seconds)
@@ -212,21 +219,26 @@ class RecordBar(QWidget):
 
     # -- settings -------------------------------------------------------------------
     def duration_s(self) -> float:
+        """The chosen take length in seconds."""
         return float(self.duration_spin.value())
 
     def set_duration(self, seconds: float) -> None:
+        """Choose a take length; ``seconds`` must be positive."""
         require(seconds > 0, "duration must be positive", seconds)
         self.duration_spin.setValue(seconds)
 
     def countdown_s(self) -> float:
+        """The chosen countdown in seconds."""
         return float(self.countdown_combo.currentData())
 
     @property
     def phase(self) -> Phase:
+        """Whether the bar is idle, counting down or recording."""
         return self.clock.phase
 
     @property
     def badge(self) -> str:
+        """The short text currently shown on the preview tiles."""
         return self._badge
 
     # -- transport ------------------------------------------------------------------

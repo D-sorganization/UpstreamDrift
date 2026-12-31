@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,33 @@ def _use_rust_outer_loop() -> bool:
     return _HAVE_RUST_PIN_ID and os.environ.get("RUST_OUTER_LOOP", "1") == "1"
 
 
+def require_lossy_import_calibration(trajectory: JointTrajectory) -> None:
+    """Fail closed when a lossy mocap import omits sensor-to-segment calibration (#17412)."""
+    metadata = getattr(trajectory, "metadata", None)
+    if not isinstance(metadata, Mapping):
+        return
+    dropped = metadata.get("dropped_channels")
+    is_lossy = (
+        metadata.get("lossy") is True
+        or metadata.get("lossy_import") is True
+        or metadata.get("conversion_lossy") is True
+        or (isinstance(dropped, (list, tuple)) and len(dropped) > 0)
+    )
+    if not is_lossy:
+        return
+    cal = metadata.get("sensor_to_segment_calibration")
+    valid_cal = (
+        isinstance(cal, Mapping)
+        and len(cal) > 0
+        and all(isinstance(k, str) and bool(k.strip()) for k in cal)
+    )
+    if not valid_cal:
+        raise ValueError(
+            f"Lossy mocap import {trajectory.id!r} omits required "
+            "sensor-to-segment calibration frames for inverse dynamics."
+        )
+
+
 class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
     """
     Pinocchio inverse-dynamics motion matching solver.
@@ -52,7 +80,9 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
 
     The result's ``tracked_trajectory`` is the (kinematic) reference
     trajectory; the computed torques are returned as a ``JointTrajectory``
-    in ``torque_trajectory`` (the ``q`` slot carries tau).
+    in ``torque_trajectory`` (the ``q`` slot carries tau). Nothing is simulated,
+    so there is no tracking error: ``residual_report`` and ``fit_metrics`` are
+    ``None``.
     """
 
     backend_type = MatchingBackendType.INVERSE_DYN_PINOCCHIO
@@ -378,6 +408,7 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
             raise ValueError("reference and rig must be provided")
         if not reference.frames:
             raise ValueError("reference must have at least one frame")
+        require_lossy_import_calibration(reference)
 
         try:
             import pinocchio as pin  # type: ignore[import-not-found]
@@ -422,8 +453,6 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
             torque_frames = self._reorder_tau_to_rig_order(torque_frames, permutation)
 
         torque_traj = self._build_torque_trajectory(reference, rig, torque_frames)
-        residual_report = self._compute_residual_report(reference, reference)
-        rmse = self._compute_rmse(reference, reference)
         solve_time = time.perf_counter() - t_start
 
         shadow_report = self._run_shadow_observation(
@@ -443,8 +472,6 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
             request_id,
             reference,
             torque_traj,
-            residual_report,
-            rmse,
             solve_time,
             production_ready,
             metadata,
@@ -466,8 +493,6 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
         request_id: str,
         reference: JointTrajectory,
         torque_traj: TorqueTrajectory,
-        residual_report: Any,
-        rmse: float,
         solve_time: float,
         prod_ready: bool,
         metadata: dict[str, Any],
@@ -477,18 +502,14 @@ class PinocchioInverseDynMatchingSolver(BaseMotionMatchingSolver):
             "provide matching_model_urdf for production inverse dynamics"
         )
         msg = "Pinocchio RNEA inverse-dynamics solve OK" if prod_ready else diag
-        fit = {"rmse": float(rmse), "max_error": 0.0}
         return MotionMatchingResult(
-            request_id,
-            prod_ready,
-            reference,
-            torque_traj,
-            None,
-            residual_report,
-            fit,
-            float(solve_time),
-            msg,
-            metadata,
+            request_id=request_id,
+            success=prod_ready,
+            tracked_trajectory=reference,
+            torque_trajectory=torque_traj,
+            solve_time=float(solve_time),
+            message=msg,
+            metadata=metadata,
         )
 
     def _run_shadow_observation(

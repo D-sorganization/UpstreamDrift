@@ -30,7 +30,7 @@ _WEB_FORM = (
     / "src"
     / "components"
     / "analysis"
-    / "plateImportForm.ts"
+    / "plateImportRequest.ts"
 )
 _FIELD = re.compile(
     r"field\(\s*'(?P<key>[a-z_]+)',\s*'(?P<label>[^']*)',\s*'(?P<section>[A-Za-z]+)'"

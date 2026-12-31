@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "bundle_id": "fixture-driver-long",
+  "baseline_id": "fixture-driver",
+  "shaft_model": "flexible",
+  "shaft_model_id": "fixture-driver-X",
+  "spec_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "source": "fixture",
+  "validity": "kinematic_preview_only",
+  "arc_length_scale": 1.12,
+  "achieved_chs_mph": null,
+  "failure_reason": null,
+  "samples": [
+    {"time_s": 0, "phase": 0, "body_q": [0, 0], "shaft_q": null, "loads": null},
+    {"time_s": 0.7, "phase": 0.5, "body_q": [1, 0.2], "shaft_q": null, "loads": null},
+    {"time_s": 1, "phase": 0.8, "body_q": [0.3, 0], "shaft_q": null, "loads": null},
+    {"time_s": 1.2, "phase": 1, "body_q": [-0.3, -0.1], "shaft_q": null, "loads": null}
+  ],
+  "top_index": 1,
+  "impact_index": 2
+}

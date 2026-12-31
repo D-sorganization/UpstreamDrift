@@ -16,6 +16,17 @@ function receipt = export_simscape_mechanics_explorer_views(model, out_dir, opti
 %       Fails closed with a clear error on non-R2025b releases (e.g. R2026a).
 %     - MODEL is a loaded Simscape/Simulink model name, file path, or simlog.
 %     - OUT_DIR is a writable directory for exported MP4 files and JSON receipt.
+%     - MODEL is simulated and its Mechanics Explorer window is open.
+%     - Mechanics Explorer is split into four tiles and the operator has set each
+%       tile to its NV-1 view. smwritevideo has no camera argument: a video always
+%       takes the viewpoint of the tile it records (#16153). Call with no MODEL to
+%       get the target poses, then pass TilesConfigured=true to confirm the setup.
+%
+%   Tiles lists the tile number of each view, in the order above. Mechanics
+%   Explorer numbers tiles top to bottom, then left to right.
+%
+%   The camera poses in the receipt are the requested targets. This script cannot
+%   read the tile cameras back, so camera_pose_verified is always false.
 %
 %   Outputs:
 %     - <prefix>_face_on.mp4
@@ -38,6 +49,8 @@ function receipt = export_simscape_mechanics_explorer_views(model, out_dir, opti
         options.LookAt (1,3) double = [0.0, 0.0, 0.85]
         options.FovYRad (1,1) double = 0.7
         options.FrameRate (1,1) double = 60
+        options.Tiles (1,4) double {mustBeInteger, mustBePositive} = [1, 2, 3, 4]
+        options.TilesConfigured (1,1) logical = false
         options.DryRun (1,1) logical = false
     end
 
@@ -51,6 +64,12 @@ function receipt = export_simscape_mechanics_explorer_views(model, out_dir, opti
         receipt = get_simscape_mechanics_explorer_presets(options.LookAt, options.FovYRad);
         return;
     end
+
+    assert(numel(unique(options.Tiles)) == 4, ...
+        'DuplicateTiles: Tiles must name four different Mechanics Explorer tiles');
+    assert(options.DryRun || options.TilesConfigured, ...
+        ['TilesNotConfigured: smwritevideo cannot set a camera. Split Mechanics Explorer ', ...
+         'into four tiles, set each to its NV-1 view, then pass TilesConfigured=true']);
 
     if ~isfolder(out_dir)
         mkdir(out_dir);
@@ -78,7 +97,7 @@ function receipt = export_simscape_mechanics_explorer_views(model, out_dir, opti
     view_records = struct();
     out_files = struct();
 
-    % 3. Export each view with smwritevideo
+    % 3. Export each view by recording its tile with smwritevideo
     for k = 1:numel(view_names)
         vname = char(view_names(k));
         preset = presets.(vname);
@@ -89,14 +108,20 @@ function receipt = export_simscape_mechanics_explorer_views(model, out_dir, opti
         pos = preset.position;
         target = preset.target;
         up = preset.up_vector;
-        fov_deg = preset.fov_y_deg;
 
         if ~options.DryRun
+            % Remove an earlier export so it cannot pass for this one.
+            if isfile(mp4_path)
+                delete(mp4_path);
+            end
+            % Unset arguments inherit the last Video Creator settings.
             smwritevideo(char(mdl), mp4_path, ...
-                'CameraPosition', pos, ...
-                'CameraTarget', target, ...
-                'CameraUpVector', up, ...
-                'CameraViewAngle', fov_deg);
+                'tile', options.Tiles(k), ...
+                'PlaybackSpeedRatio', 1.0, ...
+                'FrameRate', options.FrameRate, ...
+                'VideoFormat', 'mpeg-4');
+            assert(isfile(mp4_path), ...
+                'ExportMissing: smwritevideo did not write %s', mp4_path);
         end
 
         sha = "";
@@ -106,6 +131,7 @@ function receipt = export_simscape_mechanics_explorer_views(model, out_dir, opti
 
         view_records.(vname) = struct(...
             'preset_name', string(vname), ...
+            'tile', options.Tiles(k), ...
             'mp4_file', string(mp4_filename), ...
             'mp4_path', string(mp4_path), ...
             'sha256', string(sha), ...
@@ -130,6 +156,8 @@ function receipt = export_simscape_mechanics_explorer_views(model, out_dir, opti
     receipt.model = string(model);
     receipt.prefix = string(prefix);
     receipt.out_dir = string(out_dir);
+    receipt.viewpoint_source = "mechanics_explorer_tile";
+    receipt.camera_pose_verified = false;
     receipt.views = view_records;
 
     receipt_filename = sprintf('%s_receipt.json', prefix);

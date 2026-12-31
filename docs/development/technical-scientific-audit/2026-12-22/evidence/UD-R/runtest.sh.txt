@@ -1,0 +1,7 @@
+#!/bin/bash
+# usage: runtest.sh <pytest args...>   (runs repo tests read-only, no conftest, no cache, no bytecode)
+W=<audit-workdir>/UD-R
+cd $W
+export QT_QPA_PLATFORM=offscreen MPLBACKEND=Agg MUJOCO_GL=egl SDL_VIDEODRIVER=dummy PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH=<checkouts>/UpstreamDrift:<checkouts>/Tools/src
+timeout ${TMO:-150} $W/venv/bin/python -m pytest -c $W/pytest.ini --rootdir=$W --noconftest -p no:cacheprovider --import-mode=importlib -q --no-header "$@"

@@ -1,0 +1,29 @@
+"""UD-Q repro: MuJoCo BiomechanicalAnalyzer.compute_counterfactuals 'zvcf_torque' (commented
+'This is g(q)') versus g(q) and versus SPEC s4 ZVCF = M^-1 tau, on a moving triple pendulum."""
+import mujoco, numpy as np
+from src.engines.physics_engines.mujoco.pendulum_models_xml import TRIPLE_PENDULUM_XML
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.biomechanics import BiomechanicalAnalyzer
+
+m = mujoco.MjModel.from_xml_string(TRIPLE_PENDULUM_XML); d = mujoco.MjData(m)
+d.qpos[:] = [-1.5, 0.5, 0.2]; d.qvel[:] = [2.0, -1.0, 0.5]; d.ctrl[:] = [20.0, 10.0, 5.0]
+mujoco.mj_forward(m, d)
+out = BiomechanicalAnalyzer(m, d).compute_counterfactuals()
+
+d0 = mujoco.MjData(m); d0.qpos[:] = d.qpos; mujoco.mj_forward(m, d0)       # v = 0, fresh kinematics
+g = d0.qfrc_bias.copy()
+def minv(x):
+    out = np.zeros((1, m.nv)); mujoco.mj_solveM(m, d, out, np.asarray(x, float).reshape(1, -1)); return out.ravel()
+tau = d.qfrc_actuator.copy()
+print("analyzer zvcf_torque [N m]      :", out["zvcf_torque"])
+print("g(q) (bias at v=0) [N m]        :", g)
+print("zvcf_torque - g(q)              :", out["zvcf_torque"] - g)
+print("SPEC s4 ZVCF M^-1 tau [rad/s^2] :", minv(tau))
+
+# cause check: same call sequence, but refresh velocity-dependent kinematics after zeroing qvel
+d2 = mujoco.MjData(m); d2.qpos[:] = d.qpos; d2.qvel[:] = [2.0, -1.0, 0.5]; mujoco.mj_forward(m, d2)
+d2.qvel[:] = 0; d2.qacc[:] = 0
+stale = np.zeros(m.nv); mujoco.mj_rne(m, d2, 1, stale)
+mujoco.mj_fwdVelocity(m, d2)
+fresh = np.zeros(m.nv); mujoco.mj_rne(m, d2, 1, fresh)
+print("mj_rne, qvel zeroed, stale cvel :", stale)
+print("mj_rne after mj_fwdVelocity     :", fresh, "| equals g(q):", np.allclose(fresh, g))

@@ -16,7 +16,7 @@ camera hardware or a saved setup.
 4. Add placement notes and choose **Check Connections**. This checks discovered
    identities, capture indices and USB topology; it does not certify stream modes
    or calibration accuracy.
-5. Choose **Save and Use**, then run **Plan Check** and **Preview** in Capture Rig.
+5. Choose **Save and Use**, then run **Check Camera Assignments** and **Preview** in Capture Rig.
    Confirm the expected views before recording a take.
 
 ## Reuse and Recover

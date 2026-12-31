@@ -265,6 +265,37 @@ moment labels are omitted (unavailable, never zero) and the GRF arrow is
 anchored at the loaded-contact centroid. The net free moment is computed from
 the net wrench and is not the sum of the foot free moments.
 
+### Drake Support Height and Moment Origin (#15776 WP-2)
+
+For point pairs Drake reports force on B at C in world coordinates. A receives
+the opposite force. The anchored partner's witness gives the height of the
+horizontal support. Keep C as the force application point even when penetration
+places it below that surface. For hydroelastic contact use the force and couple
+on M at the patch centroid, reversing both for N. A horizontal patch supplies
+its centroid height. Only contacts between a foot and a world-welded partner
+contribute to ground reaction.
+
+For a Z-up plane at height h (m), sum forces F (N) and moments
+M = Σ(p × f + τ) (N m) about the world origin. The shared core solves
+CoP = ((h Fx − My)/Fz, (Mx + h Fy)/Fz, h). Using world zero on a raised
+deck displaced the horizontal CoP by −h (Fx, Fy)/Fz. The whole-plant moment
+remains M − com × F. Drake's plant CoM can include the welded support mass.
+
+The relative limit is 1e-9 for unit normal length error, horizontal-to-vertical
+normal ratio, patch height variation relative to patch radius and support
+height spread relative to the longest contact-to-CoM arm. For slopes or
+incompatible levels, the adapter marks `contact:support_plane` unavailable.
+Raw contacts and independently resolvable feet remain available. A single
+foot cannot stand in for the net when both feet are loaded.
+
+Run `python3 -m pytest -m unit tests/engines/drake/test_drake_ground_reaction.py`
+with Drake installed. A sliding, spinning sphere at −0.20 and +0.35 m checks
+both body orders. Continuous acceleration supplies the independent force
+and moment reference at one instant. The original discrete hydroelastic
+velocity-difference comparison included solver residuals. The tests require
+relative errors below 1e-8 using load and load times radius as scales.
+These synthetic contacts do not qualify a measured swing.
+
 ### Semantics That Renderers and Reviewers Rely On
 
 - **World frame:** Z-up, SI units, and the point is the physical application

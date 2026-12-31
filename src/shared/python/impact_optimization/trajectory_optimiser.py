@@ -27,16 +27,19 @@ Design by Contract:
 from __future__ import annotations
 
 import math
+import numbers
 from collections.abc import Callable
 from dataclasses import dataclass, fields
+from typing import Any
 
 import numpy as np
 from scipy.optimize import minimize
 
-from src.shared.python.contracts import ensure, require
+from src.shared.python.contracts import PreconditionError, ensure, require
 from src.shared.python.impact_optimization.impact_target import (
     ImpactTarget,
     MeasuredImpact,
+    _finite_float,
 )
 from src.shared.python.impact_optimization.physiological_envelope import (
     BINDING_UTILISATION_THRESHOLD,
@@ -45,6 +48,24 @@ from src.shared.python.impact_optimization.physiological_envelope import (
 )
 from src.shared.python.impact_optimization.spline_controls import SplineTorqueControl
 from src.shared.python.impact_optimization.trust_region import TrustRegion
+
+
+def _strict_int(name: str, value: Any, *, minimum: int) -> int:
+    """Plain (numpy) integer >= ``minimum``; reject bool/float/str explicitly."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Integral):
+        raise PreconditionError(f"{name} must be an integer", value)
+    out = int(value)
+    if out < minimum:
+        raise PreconditionError(f"{name} must be >= {minimum}", out)
+    return out
+
+
+def _float_array(name: str, value: Any) -> np.ndarray:
+    """Real numeric array copy as float; reject bool/complex/str/object pre-coercion."""
+    arr = np.asarray(value)
+    if arr.dtype.kind not in "if":
+        raise PreconditionError(f"{name} must be a real numeric array", arr.dtype.kind)
+    return np.array(arr, dtype=float, copy=True)
 
 
 @dataclass(frozen=True)
@@ -57,12 +78,12 @@ class ImpactTolerance:
 
     def __post_init__(self) -> None:
         for f in fields(self):
-            value = getattr(self, f.name)
-            require(
-                math.isfinite(value) and value > 0.0,
-                f"tolerance {f.name} must be positive and finite",
-                value,
-            )
+            value = _finite_float(f"tolerance {f.name}", getattr(self, f.name))
+            if not value > 0.0:
+                raise PreconditionError(
+                    f"tolerance {f.name} must be positive and finite", value
+                )
+            object.__setattr__(self, f.name, value)
 
 
 @dataclass(frozen=True)
@@ -79,21 +100,34 @@ class OptimiserConfig:
     binding_utilisation: float = BINDING_UTILISATION_THRESHOLD
 
     def __post_init__(self) -> None:
-        validate_binding_threshold(self.binding_utilisation)
-        require(self.n_knots >= 2, "n_knots must be >= 2", self.n_knots)
-        require(self.max_iterations >= 1, "max_iterations must be >= 1")
-        require(self.restarts >= 0, "restarts must be >= 0")
-        require(
-            math.isfinite(self.restart_scale_nm) and self.restart_scale_nm >= 0.0,
-            "restart_scale_nm must be non-negative and finite",
-            self.restart_scale_nm,
+        object.__setattr__(
+            self,
+            "binding_utilisation",
+            validate_binding_threshold(self.binding_utilisation),
         )
-        require(
-            math.isfinite(self.trust_penalty_weight)
-            and self.trust_penalty_weight >= 0.0,
-            "trust_penalty_weight must be non-negative and finite",
-            self.trust_penalty_weight,
+        object.__setattr__(
+            self, "n_knots", _strict_int("n_knots", self.n_knots, minimum=2)
         )
+        object.__setattr__(self, "seed", _strict_int("seed", self.seed, minimum=0))
+        object.__setattr__(
+            self,
+            "max_iterations",
+            _strict_int("max_iterations", self.max_iterations, minimum=1),
+        )
+        object.__setattr__(
+            self, "restarts", _strict_int("restarts", self.restarts, minimum=0)
+        )
+        for name in ("restart_scale_nm", "trust_penalty_weight"):
+            value = _finite_float(name, getattr(self, name))
+            if value < 0.0:
+                raise PreconditionError(
+                    f"{name} must be non-negative and finite", value
+                )
+            object.__setattr__(self, name, value)
+        if not isinstance(self.tolerance, ImpactTolerance):
+            raise PreconditionError(
+                "tolerance must be an ImpactTolerance", self.tolerance
+            )
 
 
 @dataclass(frozen=True)
@@ -137,6 +171,8 @@ class ImpactSolution:
     #: authoritative convergence check; this field exists so an acceptance
     #: verdict never presents an unconverged search as a solved one (#14559).
     solver_success: bool = True
+    #: measured minus matched target speed (mph); NaN when speed unconstrained.
+    speed_error_mph: float = float("nan")
 
     @property
     def achieved_speed_mph(self) -> float:
@@ -188,6 +224,13 @@ def impact_errors_deg(
     )
 
 
+def speed_error_mph(impact: MeasuredImpact, target: ImpactTarget) -> float:
+    """Measured - target speed (mph); NaN when the target leaves speed free."""
+    if target.speed_mph is None:
+        return math.nan
+    return float(impact.speed_mph) - float(target.speed_mph)
+
+
 def _project(tau: np.ndarray, env: PhysiologicalEnvelope) -> np.ndarray:
     return np.clip(tau, -env.tau_max_negative_nm, env.tau_max_positive_nm)
 
@@ -208,6 +251,46 @@ def _shrink_to_trust_region(
     return lo * knots
 
 
+def _require_solver_types(
+    rollout: Any, target: Any, envelope: Any, trust_region: Any, config: Any
+) -> None:
+    """Reject wrong-type collaborators before any array work or rollout."""
+    if not callable(rollout):
+        raise PreconditionError("rollout must be callable", type(rollout).__name__)
+    if not isinstance(target, ImpactTarget):
+        raise PreconditionError("target must be an ImpactTarget", type(target).__name__)
+    if not isinstance(envelope, PhysiologicalEnvelope):
+        raise PreconditionError(
+            "envelope must be a PhysiologicalEnvelope", type(envelope).__name__
+        )
+    if not isinstance(trust_region, TrustRegion):
+        raise PreconditionError(
+            "trust_region must be a TrustRegion", type(trust_region).__name__
+        )
+    if config is not None and not isinstance(config, OptimiserConfig):
+        raise PreconditionError(
+            "config must be an OptimiserConfig", type(config).__name__
+        )
+
+
+def _baseline_series(
+    baseline_torque_nm: Any, times_s: Any, n: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Validated float copies ``(baseline (T, n), times (T,))``."""
+    base = _float_array("baseline_torque_nm", baseline_torque_nm)
+    times = _float_array("times_s", times_s)
+    require(
+        times.ndim == 1 and times.size >= 2,
+        "times_s must be 1-D with at least 2 samples",
+        times.shape,
+    )
+    require(base.shape == (times.size, n), "baseline must be (T, n_joints)", base.shape)
+    require(bool(np.all(np.isfinite(base))), "baseline must be finite")
+    require(bool(np.all(np.isfinite(times))), "times_s must be finite")
+    require(bool(np.all(np.diff(times) > 0.0)), "times_s must strictly increase", times)
+    return base, times
+
+
 def solve_impact_trajectory(
     rollout: Rollout,
     baseline_torque_nm: np.ndarray,
@@ -223,14 +306,10 @@ def solve_impact_trajectory(
     ``initial_knots`` (``n_knots x n_joints``) warm-starts the search, e.g. from
     the previous speed in a continuation; default is the matched swing.
     """
+    _require_solver_types(rollout, target, envelope, trust_region, config)
     cfg = config or OptimiserConfig()
-    base = np.asarray(baseline_torque_nm, dtype=float)
-    times = np.asarray(times_s, dtype=float)
     n = len(envelope.names)
-    require(base.shape == (times.size, n), "baseline must be (T, n_joints)", base.shape)
-    require(bool(np.all(np.isfinite(base))), "baseline must be finite")
-    require(bool(np.all(np.isfinite(times))), "times_s must be finite")
-    require(bool(np.all(np.diff(times) > 0.0)), "times_s must strictly increase", times)
+    base, times = _baseline_series(baseline_torque_nm, times_s, n)
     ctrl = SplineTorqueControl(np.linspace(times[0], times[-1], cfg.n_knots), n)
 
     def run(p: np.ndarray) -> RolloutOutcome:
@@ -246,8 +325,9 @@ def solve_impact_trajectory(
     if initial_knots is None:
         x0_first = np.zeros(ctrl.n_params)
     else:
-        k0 = np.asarray(initial_knots, dtype=float)
+        k0 = _float_array("initial_knots", initial_knots)
         require(k0.shape == (cfg.n_knots, n), "initial_knots shape mismatch", k0.shape)
+        require(bool(np.all(np.isfinite(k0))), "initial_knots must be finite")
         x0_first = k0.ravel()
     starts = [x0_first] + [
         rng.normal(scale=cfg.restart_scale_nm, size=ctrl.n_params)
@@ -275,9 +355,7 @@ def solve_impact_trajectory(
     best_p = _shrink_to_trust_region(run, trust_region, best_p)
 
     out = run(best_p)
-    util = np.max(
-        np.stack([envelope.utilisation(row) for row in out.torque_nm]), axis=0
-    )
+    util = envelope.peak_utilisation(out.torque_nm)
     binding = tuple(
         name
         for name, u in zip(envelope.names, util, strict=True)
@@ -298,6 +376,7 @@ def solve_impact_trajectory(
         path_error_deg=errors[1],
         aoa_error_deg=errors[2],
         solver_success=best_ok,
+        speed_error_mph=speed_error_mph(out.impact, target),
     )
     ensure(sol.max_utilisation <= 1.0 + 1e-9, "envelope exceeded", sol.max_utilisation)
     ensure(

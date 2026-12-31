@@ -410,15 +410,22 @@ _QT_OK, _QT_REASON = _qt_available()
 qt_required = pytest.mark.skipif(not _QT_OK, reason=_QT_REASON)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def qt_app():  # type: ignore[no-untyped-def]
     """Reusable offscreen QApplication for GUI smoke tests."""
     if not _QT_OK:  # pragma: no cover
         pytest.skip(_QT_REASON)
     from PyQt6.QtWidgets import QApplication
 
+    from src.shared.python.theme.theme_manager import ThemeManager
+
+    # A window deleted by an earlier test leaves the process-wide singleton
+    # pointing at a dead C++ object, so restyling the next window raises
+    # RuntimeError; a fresh instance keeps each GUI test independent.
+    ThemeManager.reset_instance()
     app = QApplication.instance() or QApplication([])
     yield app
+    ThemeManager.reset_instance()
 
 
 @qt_required

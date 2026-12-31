@@ -1,0 +1,20 @@
+"""UD-I: TRC rows with blank (tab-tab) fields for a missing marker shift later markers left."""
+import sys
+from pathlib import Path
+from src.shared.python.motion_pipeline.sources.trc_adapter import TRCAdapter
+out = Path(sys.argv[1])
+rows = [
+    "PathFileType\t4\t(X/Y/Z)\tblank.trc",
+    "DataRate\tCameraRate\tNumFrames\tNumMarkers\tUnits\tOrigDataRate\tOrigDataStartFrame\tOrigNumFrames",
+    "100\t100\t3\t3\tmm\t100\t1\t3",
+    "Frame#\tTime\tLASI\t\t\tRASI\t\t\tSACR\t\t",
+    "\t\tX1\tY1\tZ1\tX2\tY2\tZ2\tX3\tY3\tZ3",
+    "",
+    "1\t0.00\t100\t200\t300\t400\t500\t600\t700\t800\t900",
+    "2\t0.01\t100\t200\t300\t\t\t\t700\t800\t900",       # RASI occluded: three blank fields (OpenSim convention)
+    "3\t0.02\t100\t200\t300\t400\t500\t600\t700\t800\t900",
+]
+out.write_text("\n".join(rows) + "\n", encoding="utf-8")
+t = TRCAdapter().load(out)
+for f in t.frames:
+    print(f.frame_index, {k: (round(m.x, 3), round(m.y, 3), round(m.z, 3)) for k, m in f.markers.items()})

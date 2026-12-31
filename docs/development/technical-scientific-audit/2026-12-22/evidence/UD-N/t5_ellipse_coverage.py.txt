@@ -1,0 +1,25 @@
+"""UD-N: coverage of the 'Hotelling T^2 95%' dispersion ellipse actually shipped (chi2_2 = 5.991 x sample covariance)."""
+import numpy as np, pandas as pd
+from scipy import stats
+from shared.python.launch_monitor.dispersion import analyze_dispersion
+
+rng = np.random.default_rng(20261222)
+cov = np.array([[64.0, 12.0], [12.0, 36.0]])   # yd^2: carry sd 8, lateral sd 6
+L = np.linalg.cholesky(cov)
+print(" n  chi2-scale  prediction(T2)-scale  area-ratio  P(next shot inside shipped ellipse)  P(inside with T2 scale)")
+for n in (3, 5, 10, 20, 30, 100):
+    t2 = 2 * (n - 1) * (n + 1) / (n * (n - 2)) * stats.f.ppf(0.95, 2, n - 2)
+    inside = inside_t2 = 0
+    trials = 20000
+    for _ in range(trials):
+        pts = rng.standard_normal((n, 2)) @ L.T + np.array([150.0, 0.0])
+        nxt = rng.standard_normal(2) @ L.T + np.array([150.0, 0.0])
+        m = pts.mean(axis=0); S = np.cov(pts, rowvar=False, ddof=1)
+        d2 = (nxt - m) @ np.linalg.solve(S, nxt - m)
+        inside += d2 <= 5.991464547
+        inside_t2 += d2 <= t2
+    # cross-check the scale the library applies on one sample
+    r = analyze_dispersion(pd.DataFrame(pts, columns=["carry_distance", "lateral_carry"]))
+    lam = np.sort(np.linalg.eigvalsh(S))[::-1]
+    assert np.isclose(r.ellipse_major, 2 * np.sqrt(lam[0] * 5.991464547))
+    print(f"{n:3d}  5.991       {t2:10.3f}          {5.991464547/t2:6.3f}      {inside/trials:.3f}                         {inside_t2/trials:.3f}")

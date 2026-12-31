@@ -1,7 +1,7 @@
 """Tests for MuJoCo Python examples and launchers."""
 
 import sys
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 
@@ -81,7 +81,8 @@ def test_golf_suite_launcher_init():
     _app = QApplication.instance() or QApplication(sys.argv)
     launcher = golf_suite_launcher.UpstreamDriftLauncher()
 
-    assert launcher.mujoco_path.name == "advanced_gui.py"
+    for path in (launcher.mujoco_path, launcher.drake_path, launcher.pinocchio_path):
+        assert path.is_file(), path
     assert hasattr(launcher, "btn_mujoco")
     assert hasattr(launcher, "btn_drake")
     assert hasattr(launcher, "btn_pinocchio")
@@ -98,19 +99,24 @@ def test_golf_suite_launcher_methods():
     # Test generic launch script
     with patch("subprocess.Popen") as mock_popen:
         # With non-existent path
-        mock_path = MagicMock()
-        mock_path.exists.return_value = False
+        missing = launcher.repo_root / "src/no_such_gui.py"
         with patch.object(
             golf_suite_launcher.QtWidgets.QMessageBox, "critical"
         ) as mock_msg:
-            launcher._launch_script("Test", mock_path, mock_path)
+            launcher._launch_script("Test", missing)
             mock_popen.assert_not_called()
             mock_msg.assert_called()
 
         # With existent path
-        mock_path.exists.return_value = True
-        launcher._launch_script("Test", mock_path, mock_path)
-        mock_popen.assert_called_once()
+        launcher._launch_script("Test", launcher.mujoco_path)
+        mock_popen.assert_called_once_with(
+            [
+                sys.executable,
+                "-m",
+                "src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf",
+            ],
+            cwd=str(launcher.repo_root),
+        )
 
     # Test mujoco launch
     with patch.object(launcher, "_launch_script") as mock_launch:

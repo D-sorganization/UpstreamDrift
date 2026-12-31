@@ -1,0 +1,38 @@
+"""Does the fixed per-frame continuity tolerance of the club path gate depend on sample rate?"""
+import numpy as np
+from pathlib import Path
+from src.shared.python.motion_matching.club_only.path_impact_gate import (
+    evaluate_path_impact_gate, ImpactTarget, GATE_TOLERANCES)
+from src.shared.python.motion_matching.loaders.c3d import load_club_target_c3d
+from src.shared.python.motion_matching.club_target import AlignOptions
+
+def run(label, t, pos, quat, k_imp):
+    v = np.linalg.norm(np.gradient(pos, t, axis=0), axis=1)
+    tgt = ImpactTarget(time_s=float(t[k_imp]), position_m=pos[k_imp], orientation_wxyz=quat[k_imp], speed_m_s=float(v[k_imp]))
+    try:
+        r = evaluate_path_impact_gate(t, pos, quat, impact_time_s=float(t[k_imp]), target=tgt)
+    except Exception as e:
+        print(label, "ERROR", type(e).__name__, e); return
+    c = {x["name"]: (round(x["value"], 3), x["limit"], x["passed"]) for x in r.receipt["checks"]}
+    print(f"{label}: passed={r.passed} blockers={r.blockers} velocity_jump={c['velocity_jump']} rotation_jump={c['rotation_jump']}")
+
+# 1. analytic: uniform circular motion, v=50 m/s, R=1.6 m (|a| = 1562 m/s^2), exact unit quaternions about z
+for rate in (120.0, 240.0, 360.0, 1000.0):
+    t = np.arange(0, 0.2, 1.0 / rate)
+    w = 50.0 / 1.6
+    pos = 1.6 * np.c_[np.cos(w * t), np.sin(w * t), 0 * t]
+    quat = np.c_[np.cos(w * t / 2), 0 * t, 0 * t, np.sin(w * t / 2)]
+    run(f"analytic circle v=50 R=1.6 @ {rate:6.0f} Hz", t, pos, quat, len(t) // 2)
+
+# 2. a 6 m/s velocity step (a discontinuity of ~612 g over 1 ms) on a straight path sampled at 1000 Hz
+t = np.arange(0, 0.2, 1e-3)
+vel = np.where(t < 0.1, 40.0, 46.0)
+pos = np.c_[np.cumsum(vel) * 1e-3, 0 * t, 0 * t]
+quat = np.tile([1.0, 0, 0, 0], (len(t), 1))
+run("straight line with 6 m/s step in 1 ms @ 1000 Hz", t, pos, quat, 50)
+
+# 3. the repository's driver capture
+for name in ("Driver", "Iron"):
+    for hz in (1000.0, 360.0, 240.0):
+        ct = load_club_target_c3d(Path(f"data/C3D_TA_{name}.c3d"), AlignOptions(sample_rate_hz=hz))
+        run(f"{name} fixture clubhead (loader, {hz:.0f} Hz grid)", np.asarray(ct.time), np.asarray(ct.clubhead), np.asarray(ct.club_quat), int(ct.impact_idx) - 1)

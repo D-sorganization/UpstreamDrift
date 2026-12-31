@@ -52,6 +52,12 @@ def test_settings_define_the_three_roles_and_literal_unavailable() -> None:
     assert SETTINGS.auto_exposure_label == "Auto (may blur fast motion)"
 
 
+def test_role_items_expose_configured_roles_in_order() -> None:
+    items = SETTINGS.role_items()
+    assert [key for key, _label in items] == ["FO", "DTL", "OH"]
+    assert dict(items) == dict(SETTINGS.roles)
+
+
 @pytest.mark.parametrize(
     "key",
     [
@@ -61,6 +67,8 @@ def test_settings_define_the_three_roles_and_literal_unavailable() -> None:
         "roles",
         "verdict_labels",
         "continue_for_preview_label",
+        "continue_label",
+        "choose_angle_text",
     ],
 )
 def test_missing_setting_names_file_and_field(tmp_path: Path, key: str) -> None:
@@ -80,6 +88,8 @@ def test_missing_setting_names_file_and_field(tmp_path: Path, key: str) -> None:
         ("roles", {"": "Face-on"}),
         ("verdict_labels", {"PASS": "x"}),
         ("auto_exposure_label", "  "),
+        ("choose_angle_text", ""),
+        ("continue_label", " "),
     ],
 )
 def test_bad_setting_value_is_rejected(tmp_path: Path, key: str, value: object) -> None:

@@ -1,0 +1,19 @@
+"""Check the 2D fractional-work columns for division by (near) zero. Read-only on committed tables."""
+import pickle, sys, numpy as np
+d = sys.argv[1]
+B = pickle.load(open(f"{d}/BASE__BASE.pkl", "rb"))
+cols = [c for c in B.columns if "Fractional" in c]
+print("fractional columns in BASE:", len(cols))
+t = np.asarray(B["Time"], float) if "Time" in B.columns else np.arange(len(B)) * 1e-4
+for j in ["LS", "RS", "LE", "RE", "LW", "RW"]:
+    tot = np.asarray(B[f"Total{j}Work"], float)
+    sign_changes = int(np.sum(np.sign(tot[1:]) * np.sign(tot[:-1]) < 0))
+    for pre in ["ZTCF", "DELTA"]:
+        c = f"{pre}{j}FractionalWork"
+        if c not in B.columns:
+            continue
+        f = np.asarray(B[c], float)
+        fin = f[np.isfinite(f)]
+        print(f"{c:26s} nonfinite {int((~np.isfinite(f)).sum()):4d}  max|finite| {np.max(np.abs(fin)):12.3e}  "
+              f"rows |f|>10: {int((np.abs(fin) > 10).sum()):4d}  final {f[-1]:9.4f}  "
+              f"BASE total sign changes {sign_changes}  min|BASE total| {np.min(np.abs(tot)):.2e}")

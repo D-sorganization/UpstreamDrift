@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { GroundReactionCharts } from './GroundReactionCharts';
 import * as api from '@/api/groundReaction';
 import type { GroundReactionResponse } from '@/api/groundReaction';
-import { fillPlateForm, submitPlateForm } from './plateImportForm.fixture';
+import { fillPlateForm, submitPlateForm } from './plateImportRequest.fixture';
 
 vi.mock('@/api/fetch', () => ({ apiFetch: vi.fn() }));
 

@@ -7,14 +7,21 @@ Thresholds are module constants, so callers cannot loosen them.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
-import re
 from dataclasses import dataclass
 
 import numpy as np
-from numpy.typing import NDArray
+
+from .gate_common import (
+    SHA256_RE,
+    Array,
+    limit_failures,
+    real_f64_copy,
+    receipt_sha256,
+    require_non_empty_str,
+    require_sha256,
+    row_norm_rms,
+)
 
 TRACK_ID, SOLVER = "track_b_rajagopal_80m", "MocoCasADiSolver"
 MUSCLE_MODEL, FRAME, N_MUSCLES = "DeGrooteFregly2016Muscle", "z_up_rh", 80
@@ -34,8 +41,7 @@ HOLDOUT_LIMITS = {  # clubhead RMS is not gated on holdout
     "pelvis_moment_rms_nm": 5.0,
     "joint_angle_rms_rad": 0.0524,
 }
-SHA256 = re.compile(r"[0-9a-f]{64}")
-Array = NDArray[np.float64]
+SHA256 = SHA256_RE
 
 
 class MocoGateError(ValueError): ...  # base of every gate contract violation
@@ -109,29 +115,18 @@ class MocoGateReceiptV1:
 
 
 def _str(name: str, value: object, allowed: tuple[str, ...] = ()) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise MocoNumericContractError(f"{name} must be a non-empty string")
-    if allowed and value not in allowed:
-        raise MocoNumericContractError(f"{name} must be one of {allowed}: {value!r}")
-    return value
+    return require_non_empty_str(name, value, MocoNumericContractError, allowed)
 
 
 def _hash(name: str, value: object) -> str:
-    if not isinstance(value, str) or not SHA256.fullmatch(value):
-        raise MocoNumericContractError(f"{name} must be 64 lowercase hex characters")
-    return value
+    return require_sha256(name, value, MocoNumericContractError)
 
 
 def _f64(name: str, value: object, columns: int | None = None) -> Array:
-    """Float64 copy after rejecting bool, complex, object, NaN and inf."""
-    raw = np.asarray(value)
-    if raw.dtype.kind not in "iuf":
-        raise MocoNumericContractError(f"{name} must be real numeric, got {raw.dtype}")
-    if raw.ndim != 2 or raw.shape[1] < 1 or columns not in (None, raw.shape[1]):
-        raise MocoNumericContractError(f"{name} has bad shape {raw.shape}")
-    out = np.array(raw, dtype=np.float64, copy=True)
-    if not np.isfinite(out).all():
-        raise MocoNumericContractError(f"{name} contains NaN or inf")
+    """Float64 copy after rejecting bool, complex, object, NaN, inf and bad shape."""
+    out = real_f64_copy(name, value, MocoNumericContractError)
+    if out.ndim != 2 or out.shape[1] < 1 or columns not in (None, out.shape[1]):
+        raise MocoNumericContractError(f"{name} has bad shape {out.shape}")
     return out
 
 
@@ -200,38 +195,23 @@ def _metrics(a: dict[str, Array], implicit: float) -> dict[str, float]:
     def rms(x: Array) -> float:
         return float(np.sqrt(np.mean(np.square(x))))
 
-    def row_rms(x: Array) -> float:  # RMS of per-row vector norms
-        return float(np.sqrt(np.mean(np.sum(np.square(x), axis=1))))
-
     peak_id = float(np.max(np.abs(a["id_target_torques_nm"])))
     return {
         "max_implicit_residual": implicit,
         "reserve_ratio": rms(a["reserve_torques_nm"]) / max(peak_id, PEAK_ID_FLOOR_NM),
         "reserve_peak_nm": float(np.max(np.abs(a["reserve_torques_nm"]))),
-        "pelvis_force_rms_n": row_rms(a["pelvis_residual_force_n"]),
-        "pelvis_moment_rms_nm": row_rms(a["pelvis_residual_moment_nm"]),
+        "pelvis_force_rms_n": row_norm_rms(a["pelvis_residual_force_n"]),
+        "pelvis_moment_rms_nm": row_norm_rms(a["pelvis_residual_moment_nm"]),
         "joint_angle_rms_rad": rms(a["joint_angle_error_rad"]),
-        "clubhead_rms_m": row_rms(a["clubhead_pos_error_m"]),
+        "clubhead_rms_m": row_norm_rms(a["clubhead_pos_error_m"]),
     }
 
 
 def _failures(m: dict[str, float], regime: str, converged: bool) -> tuple[str, ...]:
     limits = TRAIN_LIMITS if regime == "train" else HOLDOUT_LIMITS
     reasons = [] if converged else ["not_converged: solver did not converge"]
-    reasons += [f"{k}: {m[k]:.12g} > {v}" for k, v in limits.items() if m[k] > v]
+    reasons += limit_failures((k, m[k], v) for k, v in limits.items())
     return tuple(reasons)
-
-
-def _receipt_hash(body: dict[str, object]) -> str:
-    def norm(v: object) -> object:  # -0.0 -> +0.0, tuples -> lists
-        if isinstance(v, float):
-            return v + 0.0
-        return [norm(i) for i in v] if isinstance(v, tuple) else v
-
-    text = json.dumps(
-        {k: norm(v) for k, v in body.items()}, sort_keys=True, allow_nan=False
-    )
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def evaluate_track_b_moco_gate(
@@ -254,5 +234,5 @@ def evaluate_track_b_moco_gate(
         "failure_reasons": reasons,
         **metrics,
     }
-    digest = _receipt_hash({**body, "a_min": float(a_min)})
+    digest = receipt_sha256({**body, "a_min": float(a_min)})
     return MocoGateReceiptV1(**body, receipt_sha256=digest)  # type: ignore[arg-type]

@@ -73,8 +73,8 @@ SETUP = Step(
         "Open *Camera Setup* in the header to scan, name views and save a reusable plan; or choose an existing plan file.",
         "The next take is saved in your capture library; choose a different session folder if needed.",
         "Pick a mode preset or leave 'plan default'; optionally restrict the views.",
-        "Run *Plan check*: every view must resolve to a camera before recording.",
-        "Importing existing video files instead? Use *Import videos* or the header *Library*, then review the swing selection before Detect.",
+        "Run *Check Camera Assignments*: every view must resolve to a camera before recording.",
+        "Importing existing video files instead? Use *Import videos* or the header *Library*, then review the swing selection before *Detect Poses*.",
     ),
     actions=("plan_check", "import"),
     done=lambda m: bool(m.views),
@@ -120,8 +120,8 @@ CAPTURE = Step(
         "The live view opens with the tile (or press *Preview cameras*); the plan and a fresh sessions/ folder are prefilled. Frame the mat, pick a take length (5/10/15/30 s or custom) and a countdown.",
         "Press *Record*: the countdown runs, the recorder takes over the cameras and the tiles keep showing them with a red REC readout; walk to address, swing, hold the finish. *Stop* ends the take early.",
         "Or *Import videos* to build a session from files (one or many).",
-        "Run *Proxies* for smooth playback of large MJPEG recordings.",
-        "Open *Edit swing* in the header to mark in/out, preview and crop. Keep an address hold and the finish. Save before Ingest; originals remain intact.",
+        "Run *Make Preview Clips* for smooth playback of large MJPEG recordings.",
+        "Open *Edit swing* in the header to mark in/out, preview and crop. Keep an address hold and the finish. Save before *Detect Poses*; originals remain intact.",
         "Use the header *Library* to save swing notes, find earlier captures and manage archive/storage.",
     ),
     actions=("record", "import", "proxy"),
@@ -140,7 +140,7 @@ DETECT = Step(
     ),
     instructions=(
         "Optional: use header *Edit swing* to isolate the swing and player before inference.",
-        "Choose the estimator and settings; press *Ingest*. Each estimator writes its own observation set.",
+        "Choose the estimator and settings; press *Detect Poses*. Each estimator writes its own observation set.",
         "Press *Compare* to run both and get coverage / confidence / jitter / agreement per joint.",
         "Scrub the playback with the overlay on; low-confidence joints are red.",
     ),
@@ -182,7 +182,7 @@ REVIEW = Step(
     ),
     actions=("reliability",),
     done=lambda m: m.reliability is not None,
-    ready=lambda m: _ready_if(m.ingested, "ingest first"),
+    ready=lambda m: _ready_if(m.ingested, "detect poses first"),
 )
 
 RECONSTRUCT = Step(
@@ -190,19 +190,19 @@ RECONSTRUCT = Step(
     title="Reconstruct in 3-D",
     purpose="Camera placement learned from the golfer, rigid skeleton, outliers rejected.",
     requirements=(
-        "Two or more ingested views.",
+        "Two or more camera angles with detected poses.",
         "First take of a placement: intrinsics.json from the calibration step; later takes: the previous reconstruction.json.",
         "At least one tape-measured segment in metres (the first sets the scale); every additional one replaces a 5 cm anthropometric prior with a 3 mm measurement, so measure as many as you can: shank, forearm, upper_arm, thigh, shoulder_width, hip_width.",
     ),
     instructions=(
         "Pick the start file (intrinsics or previous reconstruction), enter the measured segments (shank=0.42, forearm=0.26, ...), optionally joints to exclude.",
         "In the *Match* tab tick the cameras to use and name the variant (blank = the default match); matches of one take live side by side under variants/ and every output records its provenance.",
-        "Press *Reconstruct*. The summary shows RMS, rejections and the swing metrics; tick variants under *Model overlay* in the player to draw them on any view, including views a match never used.",
+        "Press *Build 3-D Motion*. The summary shows RMS, rejections and the swing metrics; tick variants under *Model overlay* in the player to draw them on any view, including views a match never used.",
     ),
     actions=("reconstruct",),
     done=lambda m: m.reconstruction is not None,
     ready=lambda m: _ready_if(
-        m.ingested and _multi(m), "two ingested views are needed"
+        m.ingested and _multi(m), "detect poses in two camera angles first"
     ),
     applies=_multi,
 )
@@ -211,7 +211,7 @@ ANALYZE_2D = Step(
     key="analyze_2d",
     title="Analyse the Single View",
     purpose="Events, tempo and normalised hand speed from one camera.",
-    requirements=("One ingested view.",),
+    requirements=("One camera angle with detected poses.",),
     instructions=(
         "Press *Analyze 2-D*. Results are in subject box heights, not metres.",
         "*Export clip* writes the swing (address to finish, slow motion, overlay, frame clock) as a video; *Compare takes* puts another session's view beside this one aligned on the top of the backswing, with metric deltas.",
@@ -219,7 +219,7 @@ ANALYZE_2D = Step(
     ),
     actions=("analyze", "clip", "compare_takes", "multipicture"),
     done=lambda m: bool(m.analysis_2d),
-    ready=lambda m: _ready_if(m.ingested, "ingest first"),
+    ready=lambda m: _ready_if(m.ingested, "detect poses first"),
     applies=lambda m: not _multi(m),
 )
 
@@ -252,7 +252,7 @@ KINETICS = Step(
         "The golfer's body mass in kilograms for the segment masses.",
     ),
     instructions=(
-        "Press *Kinetics*: inverse dynamics on the fitted joint angles (point masses at segment centres, de Leva fractions) and a forward replay whose drift from the fitted angles is the acceptance number; model/kinetics.json holds the torques.",
+        "Press *Joint Torques*: inverse dynamics on the fitted joint angles (point masses at segment centres, de Leva fractions) and a forward replay whose drift from the fitted angles is the acceptance number; model/kinetics.json holds the torques.",
         "Press *Compare models* to fit the scapula golfer, the double and the triple pendulum to the same take and rank them by a DOF-penalised score in model/comparison.md.",
     ),
     actions=("kinetics", "compare_models"),
@@ -388,7 +388,7 @@ ACTION_HELP: dict[str, str] = {
         "square length)."
     ),
     "reconstruct": (
-        "Triangulate 3-D joints from the ingested views using the intrinsics."
+        "Triangulate 3-D joints from the detected poses using the intrinsics."
     ),
     "fit_model": "Fit the articulated golfer model to the reconstructed joints.",
     "kinetics": "Compute joint torques and powers from the fitted model.",

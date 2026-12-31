@@ -1,0 +1,22 @@
+"""In the repository's biased-holdout fixture, how large is |E|/u_val for each 'model error detected' stroke?"""
+import importlib, sys, types
+import ud_boot  # noqa: F401
+import bunkershot3d.ball.qualification_fit as qf
+pkg = types.ModuleType("tball"); pkg.__path__ = ["<checkouts>/UpstreamDrift/tests/bunkershot3d/ball"]
+sys.modules["tball"] = pkg
+m = importlib.import_module("tball.test_transfer_qualification")
+seen = []
+orig = qf.validate
+def spy(c):
+    r = orig(c); seen.append(abs(r.comparison_error) / r.u_val); return r
+qf.validate = spy
+import inspect
+src = inspect.getsource(m)
+from textwrap import dedent
+i = src.index("biased = tuple("); j = src.index("qualification = qualify(make_dataset(holdout=biased))")
+block = src[src.rindex("\n", 0, i) + 1:j]
+ns = dict(vars(m)); exec(dedent(block), ns)
+m.qualify(m.make_dataset(holdout=ns["biased"]))
+print("biased fixture  |E|/u_val:", [round(x, 2) for x in seen]); seen.clear()
+m.qualify(m.make_dataset())
+print("default fixture |E|/u_val:", [round(x, 2) for x in seen])

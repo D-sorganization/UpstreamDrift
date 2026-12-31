@@ -68,6 +68,8 @@ def load_binding_threshold(path: Path | None = None) -> float:
 
 #: One definition of "at the torque limit" for every SHOW-C3 report.
 BINDING_UTILISATION_THRESHOLD: float = load_binding_threshold()
+#: How a refusal names the fit whose recorded efforts a search starts from.
+MATCHED_SWING = "the matched swing's recorded efforts"
 
 
 @dataclass(frozen=True)
@@ -365,6 +367,45 @@ class PhysiologicalEnvelope:
         u = np.abs(tau) / cap
         ensure(bool(np.all(u >= 0.0)), "utilisation must be non-negative")
         return u
+
+    def peak_utilisation(self, torque_nm: np.ndarray) -> np.ndarray:
+        """Per-joint maximum of :meth:`utilisation` over a ``(T, n)`` torque series."""
+        tau = np.asarray(torque_nm, dtype=float)
+        require(
+            tau.ndim == 2 and tau.shape[0] >= 1 and tau.shape[1] == len(self.names),
+            "torque series must be (T >= 1, n_joints)",
+            tau.shape,
+        )
+        return np.max(np.stack([self.utilisation(row) for row in tau]), axis=0)
+
+    def require_inside(self, torque_nm: np.ndarray, what: str = MATCHED_SWING) -> None:
+        """Fail closed unless ``torque_nm`` stays inside the torque capacities.
+
+        The search clips every torque to this envelope, so a series that leaves
+        it is not the series the search would roll out.  The refusal names each
+        joint over capacity with its peak ratio, worst first, and marks the
+        capacities that are assumed rather than sourced.  The margin is the one
+        the solver allows its own solution (``1e-9`` relative).
+        """
+        peak = self.peak_utilisation(torque_nm)
+        over = sorted(
+            (
+                (float(u), n)
+                for n, u in zip(self.names, peak, strict=True)
+                if u > 1.0 + 1e-9
+            ),
+            reverse=True,
+        )
+        notes = ", ".join(
+            f"{n} {u:.2f}x"
+            + (" (assumed capacity)" if n in self.assumed_torque_slots else "")
+            for u, n in over
+        )
+        require(
+            not over,
+            f"torque outside the physiological envelope in {what}, so the "
+            f"envelope-clipped search would not start on it: {notes}",
+        )
 
     def torque_excess(self, tau_nm: np.ndarray) -> np.ndarray:
         """Torque magnitude beyond capacity per joint (N m, 0 inside)."""

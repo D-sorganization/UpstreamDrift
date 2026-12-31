@@ -1,0 +1,24 @@
+"""UD-Q repro: the Pinocchio GUI analyzer's 'ZVCF' is the gravity holding torque g(q) [N m],
+not the SPEC section 4 control component M(q)^-1 tau [rad/s^2]."""
+import numpy as np, pinocchio as pin
+from src.engines.physics_engines.pinocchio.python.pinocchio_golf.induced_acceleration import (
+    InducedAccelerationAnalyzer)
+
+# planar double pendulum, unit links
+model = pin.Model()
+jid = 0; placement = pin.SE3.Identity()
+for i in range(2):
+    jid = model.addJoint(jid, pin.JointModelRY(), placement, f"j{i}")
+    model.appendBodyToJoint(jid, pin.Inertia(1.0, np.array([0.0, 0.0, -0.5]), np.eye(3) * 0.05), pin.SE3.Identity())
+    placement = pin.SE3(np.eye(3), np.array([0.0, 0.0, -1.0]))
+data = model.createData()
+an = InducedAccelerationAnalyzer(model, data)
+q = np.array([0.7, -0.4]); v = np.array([1.5, -2.0]); tau = np.array([3.0, -1.0])
+cf = an.compute_counterfactuals(q, v)
+M = pin.crba(model, model.createData(), q); M = np.triu(M) + np.triu(M, 1).T
+g = pin.computeGeneralizedGravity(model, model.createData(), q)
+print("analyzer 'zvcf_torque'          :", cf["zvcf_torque"])
+print("g(q)  (holding torque, N m)     :", g)
+print("SPEC s4 ZVCF = M^-1 tau (rad/s2):", np.linalg.solve(M, tau))
+print("zvcf_torque == g(q)?            :", np.allclose(cf["zvcf_torque"], g))
+print("zvcf_torque depends on tau?     : no - the method takes (q, v) only")

@@ -180,6 +180,20 @@ from .observation import (
     orientation_residual_so3,
     scored_component_subset,
 )
+from .calibration_and_phase import (
+    ClubCalibration,
+    ClubCalibrationSpec,
+    PhaseAlignmentMap,
+    PhaseAnchorInterval,
+    calibrate_and_validate_club,
+)
+from .phase_alignment import (
+    CANONICAL_EVENT_NAMES,
+    PhaseAlignmentVerification,
+    phase_alignment_from_record,
+    phase_alignment_to_record,
+    verify_phase_alignment_record,
+)
 from .pendulum_match import (
     PendulumMatchRequest,
     PendulumMatchResult,
@@ -255,6 +269,7 @@ __all__ = [
     "BodyCandidateOptions",
     "BodyCandidateReport",
     "BodyCandidateResult",
+    "CANONICAL_EVENT_NAMES",
     "CANONICAL_TRIAL_SHEETS",
     "CANDIDATE_SCHEMA",
     "CLUB_DATA_SHA256",
@@ -281,6 +296,8 @@ __all__ = [
     "ControlRecoveryResult",
     "ControlReplayReport",
     "STATUS_SOFTWARE_CONTRACT_CONSISTENT",
+    "ClubCalibration",
+    "ClubCalibrationSpec",
     "DerivationMetadata",
     "BranchScore",
     "CacheKeyMismatchError",
@@ -331,6 +348,12 @@ __all__ = [
     "PendulumMatchMatrix",
     "PendulumMatchRequest",
     "PendulumMatchResult",
+    "PhaseAlignmentMap",
+    "PhaseAlignmentVerification",
+    "PhaseAnchorInterval",
+    "calibrate_and_validate_club",
+    "phase_alignment_from_record",
+    "phase_alignment_to_record",
     "PhaseCoverage",
     "PhysicalProfile",
     "PlausibilityProfile",
@@ -466,6 +489,7 @@ __all__ = [
     "write_club_only_result_package",
     "validate_package_integrity",
     "verify_interval_timing",
+    "verify_phase_alignment_record",
     "verify_workbook_hash",
 ]
 

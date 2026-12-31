@@ -36,7 +36,6 @@ logger = get_logger(__name__)
 
 # ADR-0062 D5: callers read the adapter capability before asking for zvcf/2.
 _ZVCF_V2_FEATURE = "compute_zvcf_v2"
-_CAPABILITY_METHOD = "counterfactual_capability"
 
 
 class FeatureCategory(str, Enum):
@@ -540,18 +539,9 @@ class ControlFeaturesRegistry:
         ``unsupported``, is not certified. A declaration that is not an
         ``AdapterCapability`` violates the engine contract and raises.
         """
-        from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
+        from src.shared.python.engine_core.zvcf_adapter import counterfactual_certified
 
-        declare = getattr(self.engine, _CAPABILITY_METHOD, None)
-        if not callable(declare):
-            return False
-        capability = declare()
-        if not isinstance(capability, AdapterCapability):
-            raise TypeError(
-                f"{type(self.engine).__name__}.{_CAPABILITY_METHOD}() must return "
-                f"an AdapterCapability, got {type(capability).__name__}"
-            )
-        return capability is not AdapterCapability.UNSUPPORTED
+        return counterfactual_certified(self.engine)
 
     def _serialize_result(self, result: Any) -> Any:
         """Serialize a feature result for API responses.

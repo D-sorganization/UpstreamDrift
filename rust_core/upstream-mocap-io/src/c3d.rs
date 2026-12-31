@@ -280,6 +280,8 @@ pub fn parse_c3d_bytes(buf: &[u8]) -> Result<MarkerData, ParseError> {
         events,
         analog,
         force_platforms,
+        x_screen: params.x_screen,
+        y_screen: params.y_screen,
     })
 }
 
@@ -292,6 +294,8 @@ struct C3dParams {
     events: Vec<C3dEvent>,
     analog: AnalogParams,
     force_platforms: Vec<C3dForcePlatform>,
+    x_screen: Option<String>,
+    y_screen: Option<String>,
 }
 
 #[derive(Debug)]
@@ -543,6 +547,28 @@ fn parse_c3d_params(
                             params.frames = endian.read_u16(&data[..2]) as usize;
                         } else if element_size == 4 && data.len() >= 4 {
                             params.frames = endian.read_f32(&data[..4]) as usize;
+                        }
+                    }
+                    "X_SCREEN"
+                        if element_size == -1 && (dims.len() == 1 || dims.len() == 2) =>
+                    {
+                        let slen = dims[0];
+                        if slen > 0 && slen <= data.len() {
+                            let s = String::from_utf8_lossy(&data[..slen]).trim().to_string();
+                            if !s.is_empty() {
+                                params.x_screen = Some(s);
+                            }
+                        }
+                    }
+                    "Y_SCREEN"
+                        if element_size == -1 && (dims.len() == 1 || dims.len() == 2) =>
+                    {
+                        let slen = dims[0];
+                        if slen > 0 && slen <= data.len() {
+                            let s = String::from_utf8_lossy(&data[..slen]).trim().to_string();
+                            if !s.is_empty() {
+                                params.y_screen = Some(s);
+                            }
                         }
                     }
                     _ => {}
@@ -1203,5 +1229,66 @@ mod tests {
         assert_eq!(analog.samples_per_frame, 1);
         assert_eq!(analog.n_channels, 2);
         assert_eq!(analog.values, vec![10.25, -2.5]);
+        assert_eq!(data.x_screen, None);
+        assert_eq!(data.y_screen, None);
+    }
+
+    #[test]
+    fn parse_c3d_extracts_x_screen_and_y_screen_params() {
+        let mut buf = vec![0_u8; BLOCK_SIZE * 4];
+        buf[0] = 2;
+        buf[1] = 0x50;
+        LittleEndian::write_u16(&mut buf[2..4], 1);
+        LittleEndian::write_u16(&mut buf[6..8], 1);
+        LittleEndian::write_u16(&mut buf[8..10], 1);
+        LittleEndian::write_f32(&mut buf[12..16], -1.0);
+        LittleEndian::write_u16(&mut buf[16..18], 4);
+        LittleEndian::write_f32(&mut buf[20..24], 240.0);
+
+        let param_offset = BLOCK_SIZE;
+        buf[param_offset] = 0;
+        buf[param_offset + 1] = 0x50;
+        buf[param_offset + 2] = 2;
+        buf[param_offset + 3] = 0x54;
+        let mut pos = param_offset + 4;
+
+        write_record(&mut buf, &mut pos, "POINT", -1, &group_payload("point"));
+        write_record(
+            &mut buf,
+            &mut pos,
+            "LABELS",
+            1,
+            &string_param_payload(7, &["HeadTop"]),
+        );
+        write_record(
+            &mut buf,
+            &mut pos,
+            "UNITS",
+            1,
+            &string_param_payload(2, &["m"]),
+        );
+        // 1-D char arrays: element_size = -1, n_dims = 1, dims = [2], data = "+X" / "+Z"
+        let mut x_screen_payload = vec![-1_i8 as u8, 1, 2];
+        x_screen_payload.extend_from_slice(b"+X");
+        x_screen_payload.push(0);
+        write_record(&mut buf, &mut pos, "X_SCREEN", 1, &x_screen_payload);
+
+        let mut y_screen_payload = vec![-1_i8 as u8, 1, 2];
+        y_screen_payload.extend_from_slice(b"+Z");
+        y_screen_payload.push(0);
+        write_record(&mut buf, &mut pos, "Y_SCREEN", 1, &y_screen_payload);
+
+        buf[pos] = 0;
+        buf[pos + 1] = 0;
+
+        let data_offset = BLOCK_SIZE * 3;
+        for (idx, value) in [0.0_f32, 1.7, 0.0, 0.0].iter().enumerate() {
+            let off = data_offset + idx * 4;
+            LittleEndian::write_f32(&mut buf[off..off + 4], *value);
+        }
+
+        let data = parse_c3d_bytes(&buf).expect("parse c3d");
+        assert_eq!(data.x_screen.as_deref(), Some("+X"));
+        assert_eq!(data.y_screen.as_deref(), Some("+Z"));
     }
 }

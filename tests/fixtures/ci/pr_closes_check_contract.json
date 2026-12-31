@@ -1,0 +1,214 @@
+{
+  "description": "Closes-link contract cases recorded by running the Repository_Management parser shared_scripts/pr_closes_check.py (issue #16925, RM #3281). Regenerate by replaying each case through evaluate_closes_link at the recorded source. UpstreamDrift's caller (.github/workflows/pr-body-lint.yml) runs vendored shared_scripts modules from the PR base commit instead: a public repository cannot expand a private reusable workflow (#16960).",
+  "provenance": {
+    "recorded_from_repository": "D-sorganization/Repository_Management",
+    "recorded_from_commit": "4124237d25c8e16b8a92f1a6243400769b5337fe",
+    "parser_path": "shared_scripts/pr_closes_check.py",
+    "parser_source_ref": "4124237d25c8e16b8a92f1a6243400769b5337fe",
+    "parser_blob_sha": "984f03e92251a048edc9b71f218ef1d59da938b0",
+    "parser_introduced_in": "4f70945452a4e6843b12310d1c4dcc46e760999e",
+    "recorded": "2026-12-20"
+  },
+  "validator_checkout": {
+    "ref_in_reusable_at_recorded_commit": "385c85bcccc8011b948f998309d6982857225052",
+    "parser_present_at_ref": false,
+    "note": "The reusable at the recorded commit checks its validator out at a ref that predates pr_closes_check.py, so that run only emitted a report-only skip. UpstreamDrift no longer calls it (#16960); it now vendors shared_scripts/pr_closing_ref.py and shared_scripts/pr_closes_check.py at this recorded source in its own shared_scripts/, and these cases are the acceptance contract for that vendored copy."
+  },
+  "exempt_prefixes": [
+    "chore",
+    "docs",
+    "ci",
+    "meta",
+    "test",
+    "refactor",
+    "build",
+    "style",
+    "perf",
+    "revert",
+    "release"
+  ],
+  "cases": [
+    {
+      "id": "merge_group_feat_no_link",
+      "title": "feat: add thing",
+      "body": "",
+      "labels": [],
+      "author": "",
+      "is_merge_group": true,
+      "expected": {
+        "passed": true,
+        "applicable": false,
+        "exempt": false
+      }
+    },
+    {
+      "id": "merge_group_fix_no_link",
+      "title": "fix(core): repair thing",
+      "body": "no link here",
+      "labels": [],
+      "author": "",
+      "is_merge_group": true,
+      "expected": {
+        "passed": true,
+        "applicable": false,
+        "exempt": false
+      }
+    },
+    {
+      "id": "exempt_chore_no_link",
+      "title": "chore: housekeeping",
+      "body": "",
+      "labels": [],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": true,
+        "applicable": false,
+        "exempt": true
+      }
+    },
+    {
+      "id": "exempt_chore_scoped_no_link",
+      "title": "chore(pr-body): housekeeping",
+      "body": "body without link",
+      "labels": [],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": true,
+        "applicable": false,
+        "exempt": true
+      }
+    },
+    {
+      "id": "exempt_docs_no_link",
+      "title": "docs: housekeeping",
+      "body": "",
+      "labels": [],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": true,
+        "applicable": false,
+        "exempt": true
+      }
+    },
+    {
+      "id": "exempt_docs_scoped_no_link",
+      "title": "docs(pr-body): housekeeping",
+      "body": "body without link",
+      "labels": [],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": true,
+        "applicable": false,
+        "exempt": true
+      }
+    },
+    {
+      "id": "exempt_ci_no_link",
+      "title": "ci: housekeeping",
+      "body": "",
+      "labels": [],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": true,
+        "applicable": false,
+        "exempt": true
+      }
+    },
+    {
+      "id": "exempt_ci_scoped_no_link",
+      "title": "ci(pr-body): housekeeping",
+      "body": "body without link",
+      "labels": [],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": true,
+        "applicable": false,
+        "exempt": true
+      }
+    },
+    {
+      "id": "exempt_meta_no_link",
+      "title": "meta: housekeeping",
+      "body": "",
+      "labels": [],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": true,
+        "applicable": false,
+        "exempt": true
+      }
+    },
+    {
+      "id": "exempt_meta_scoped_no_link",
+      "title": "meta(pr-body): housekeeping",
+      "body": "body without link",
+      "labels": [],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": true,
+        "applicable": false,
+        "exempt": true
+      }
+    },
+    {
+      "id": "feat_without_link_reports",
+      "title": "feat: add thing",
+      "body": "Spec: none",
+      "labels": [],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": false,
+        "applicable": true,
+        "exempt": false
+      }
+    },
+    {
+      "id": "fix_refs_only_reports",
+      "title": "fix: repair",
+      "body": "Refs #16925",
+      "labels": [],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": false,
+        "applicable": true,
+        "exempt": false
+      }
+    },
+    {
+      "id": "feat_closes_passes",
+      "title": "feat: add thing",
+      "body": "Spec: x\r\n\r\nCloses #16925",
+      "labels": [],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": true,
+        "applicable": true,
+        "exempt": false
+      }
+    },
+    {
+      "id": "fix_refs_with_waiver_passes",
+      "title": "fix: repair",
+      "body": "Refs #16925",
+      "labels": ["closes-waiver"],
+      "author": "",
+      "is_merge_group": false,
+      "expected": {
+        "passed": true,
+        "applicable": true,
+        "exempt": false
+      }
+    }
+  ]
+}

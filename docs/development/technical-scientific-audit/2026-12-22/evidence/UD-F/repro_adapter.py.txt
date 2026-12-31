@@ -1,0 +1,98 @@
+"""UD-F reproductions for src/engines/simscape (no MATLAB installed; a fake matlab.engine is injected).
+The fake engine mirrors the *real* MATLAB contracts read from the repo:
+  getPolynomialParameterInfo.m  -> struct(joint_names, joint_coeffs, total_params)
+  simulate_with_coefficients.m  -> simulate_with_coefficients(theta (:,1) double, opts)
+"""
+import sys, types, threading, json, hashlib
+import numpy as np
+
+REPO = "<checkouts>/UpstreamDrift"
+MODEL = REPO + "/src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/model/GolfSwing3D_Kinetic.slx"
+
+REAL_CHANNELS = ['HipInputX','HipInputY','HipInputZ','LEInput','LFInput','LSInputX','LSInputY','LSInputZ','LScapInputX','LScapInputY','LWInputX','LWInputY','REInput','RFInput','RSInputX','RSInputY','RSInputZ','RScapInputX','RScapInputY','RWInputX','RWInputY','SpineInputX','SpineInputY','TorsoInput','TranslationInputX','TranslationInputY','TranslationInputZ']
+
+print("=" * 70); print("A. skeleton mode (no MATLAB): what does the adapter report?")
+from src.engines.simscape.adapter import SimscapeAdapter
+from src.engines.simscape import _engine_pool
+print("is_matlab_available():", _engine_pool.is_matlab_available())
+a = SimscapeAdapter()
+a.load_from_path(MODEL)
+print("adapter.dof =", a.dof, "| real 7-coefficient channels in PolynomialInputValues.mat =", len(REAL_CHANNELS))
+names = list(a._joint_names)
+print("adapter joint names:", names)
+print("names not present in the model's channel list (prefix match):", [n for n in names if not any(c.startswith(n) for c in REAL_CHANNELS)])
+q, v = a.get_state()
+print("get_state() with no engine -> q all zero:", bool(np.all(q == 0)), "v all zero:", bool(np.all(v == 0)), "shape", q.shape)
+
+print("=" * 70); print("B. live-MATLAB metadata path against the real struct shape")
+class Recorder:
+    def __init__(self): self.calls = []
+class FakeEngine:
+    instances = 0
+    def __init__(self):
+        FakeEngine.instances += 1; self.calls = []
+    def addpath(self, p, nargout=0): self.calls.append(("addpath", p))
+    def load_system(self, name, nargout=0): self.calls.append(("load_system", name))
+    def close_system(self, *a, **k): self.calls.append(("close_system", a))
+    def version(self, nargout=1): return "25.2.0 (R2025b)"
+    def getPolynomialParameterInfo(self, nargout=1):
+        # exactly the fields returned by getPolynomialParameterInfo.m:40-42 / :90-92
+        return {"joint_names": REAL_CHANNELS, "joint_coeffs": [list("ABCDEFG")] * len(REAL_CHANNELS), "total_params": float(7 * len(REAL_CHANNELS))}
+    def setVariable(self, sim_input, name, value, nargout=1):
+        self.calls.append(("setVariable", name)); return {"__siminput__": True, "var": name}
+    def simulate_with_coefficients(self, first, *rest, nargout=1):
+        self.calls.append(("simulate_with_coefficients", type(first).__name__, first if isinstance(first, dict) else None))
+        raise RuntimeError("MATLAB: Invalid argument at position 1. Value must be of type double (theta (:,1) double)")
+    def quit(self): pass
+    def __getattr__(self, name):
+        def _f(*a, **k):
+            self.calls.append((name, a)); return {"__obj__": name}
+        return _f
+
+eng = FakeEngine()
+_engine_pool.is_matlab_available = lambda: True
+_engine_pool.get_shared_engine = lambda **k: eng
+b = SimscapeAdapter()
+try:
+    b.load_from_path(MODEL)
+    print("load_from_path OK, dof =", b.dof)
+except Exception as e:
+    print("load_from_path raised:", type(e).__name__, "->", e)
+print("engine calls so far:", [c[0] + (":" + str(c[1])[-60:] if c[0] == "addpath" else "") for c in eng.calls])
+
+print("=" * 70); print("C. simulate_with_coefficients: what reaches MATLAB?")
+c = SimscapeAdapter()
+# bypass the broken metadata call to reach the simulate path
+c._fetch_joint_metadata = lambda: (tuple(REAL_CHANNELS), len(REAL_CHANNELS))
+c.load_from_path(MODEL)
+eng.calls.clear()
+coeffs = np.zeros((len(REAL_CHANNELS), 7))
+try:
+    c.simulate_with_coefficients(coeffs)
+except Exception as e:
+    print("simulate_with_coefficients raised:", type(e).__name__, "->", str(e)[:160])
+for call in eng.calls: print("   engine call:", call)
+
+print("=" * 70); print("D. cache key: model identity and opts")
+from src.engines.simscape._cache import make_cache_key
+import inspect
+d1 = SimscapeAdapter(); d2 = SimscapeAdapter()
+for d, path in ((d1, "/tmp/a/GolfSwing3D_Kinetic.slx"), (d2, "/tmp/b/GolfSwing3D_Kinetic.slx")):
+    d._model_name = "GolfSwing3D_Kinetic"; d._model_path = path
+meth = [m for m in dir(d1) if "opts" in m.lower() or "payload" in m.lower() or "cache_key" in m.lower()]
+print("key helper methods:", meth)
+src = inspect.getsource(SimscapeAdapter.simulate_with_coefficients)
+print("cache-key construction lines:")
+for line in src.splitlines():
+    if "make_cache_key" in line or "opts_bytes" in line or "matlab_version" in line: print("   ", line.strip())
+print("d1._matlab_version =", repr(d1._matlab_version), "(empty until _load_matlab_model runs)")
+
+print("=" * 70); print("E. SimscapeOutput accepts non-finite kinematics/torques")
+from src.engines.simscape._output import SimscapeOutput
+N, J = 5, 3
+t = np.linspace(0, 0.4, N); nan = np.full((N, J), np.nan); quat = np.tile([1.0, 0, 0, 0], (N, 1))
+try:
+    out = SimscapeOutput(time=t, q=nan, qd=nan, qdd=nan, tau=nan, omega=nan, r_butt=np.full((N, 3), np.nan), r_clubhead=np.full((N, 3), np.inf), q_club=quat, v_clubhead=np.full((N, 3), np.nan))
+    print("constructed OK with all-NaN q/qd/qdd/tau and inf r_clubhead; tau finite?", bool(np.isfinite(out.tau).any()))
+except Exception as e:
+    print("rejected:", type(e).__name__, e)

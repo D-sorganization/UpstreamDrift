@@ -23,7 +23,7 @@ Implementation split:
 from __future__ import annotations
 
 import contextlib
-import xml.etree.ElementTree as ET  # stdlib retained for Element/SubElement
+import xml.etree.ElementTree as ET  # noqa: S405  # nosec B405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # build-only; never parses XML
 from pathlib import Path
 
 import mujoco
@@ -125,6 +125,10 @@ class URDFExporter:
             include_visual=include_visual,
             include_collision=include_collision,
         )
+        root_joint = self._create_root_joint(root_body_id)
+        if root_joint is not None:
+            robot.append(ET.Element("link", name=self._body_link_name(0)))
+            robot.append(root_joint)
         robot.append(root_link)
         self._build_children(
             robot,
@@ -132,6 +136,16 @@ class URDFExporter:
             include_visual=include_visual,
             include_collision=include_collision,
         )
+
+    def _create_root_joint(self, root_body_id: int) -> ET.Element | None:
+        """Return the joint between the world and the root body, if it has one.
+
+        A free or jointless root needs none: the root link is the URDF base.
+        """
+        joint_id = self.model.body_jntadr[root_body_id]
+        if joint_id < 0 or self.model.jnt_type[joint_id] == mujoco.mjtJoint.mjJNT_FREE:
+            return None
+        return self._create_joint(0, root_body_id)
 
     def _find_root_body(self) -> int | None:
         """Find the root body (first non-world body)."""
@@ -232,6 +246,8 @@ class URDFExporter:
         if urdf_jnt_type is None:
             logger.warning("Unsupported joint type %s for URDF export", jnt_type)
             return None
+        if urdf_jnt_type == "revolute" and not self.model.jnt_limited[child_jntadr]:
+            urdf_jnt_type = "continuous"  # URDF requires limits on "revolute"
 
         parent_name = (
             mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, parent_body_id)

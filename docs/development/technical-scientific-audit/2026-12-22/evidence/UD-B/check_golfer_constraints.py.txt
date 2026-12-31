@@ -1,0 +1,43 @@
+import _golfer_env  # noqa
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.pendulum_simulator.physics_golfer import GolferParams
+from src.shared.python.pendulum_simulator import golfer_constraints as gc, golfer_dynamics as gd, constraint_solver as cs
+np.set_printoptions(precision=4, suppress=True, linewidth=150)
+common = dict(m_hub=0.001, m_r_upper=3.5, m_r_fore=2.0, m_l_upper=3.5, m_l_fore=2.0, m_club=0.5,
+              L_hub=0.15, L_r_upper=0.35, L_r_fore=0.30, L_l_upper=0.35, L_l_fore=0.30, L_club=1.1,
+              d_rs=0.20, d_ls=0.20, grip_right=0.05, grip_left=0.25, m_clubhead=0.2)
+p = GolferParams(**common)
+q0 = np.radians([15.0, -10.0, 20.0, -5.0, 10.0, -15.0, 5.0, 0.0])
+q = cs.project_to_constraints(q0, p)
+names = [n for n in dir(gc) if "jacob" in n.lower() or "constraint" in n.lower()]
+print("golfer_constraints API:", names)
+J = gc.analytical_constraint_jacobian(q, p) if hasattr(gc, "analytical_constraint_jacobian") else gc.constraint_jacobian(q, p)
+sv = np.linalg.svd(J, compute_uv=False)
+print("constraint Jacobian shape", J.shape, "singular values", sv, "-> numerical rank", int((sv > 1e-9*sv[0]).sum()))
+M = gd.analytical_mass_matrix(q, p)
+ev = np.linalg.eigvalsh(M)
+print("mass matrix eigenvalues:", ev, " zero rows:", [i for i in range(8) if np.allclose(M[i], 0)])
+print("INDEPENDENT_CLOSURE_ROWS:", getattr(cs, "INDEPENDENT_CLOSURE_ROWS", None))
+# unequal scapula lengths: constraint Jacobian vs FD of constraint vector
+p2 = GolferParams(**common, L_rscap=0.18, L_lscap=0.10)
+q2 = cs.project_to_constraints(q0, p2)
+cv = gc.constraint_vector
+Jfd = np.zeros((len(cv(q2, p2)), 8))
+for i in range(8):
+    d = np.zeros(8); d[i] = 1e-6
+    Jfd[:, i] = (np.asarray(cv(q2 + d, p2)) - np.asarray(cv(q2 - d, p2)))/2e-6
+Ja = gc.analytical_constraint_jacobian(q2, p2)
+print("unequal scapula lengths (0.18/0.10): max|J_analytic - J_FD(constraint_vector)| =", np.abs(Ja - Jfd).max())
+p3 = GolferParams(**common, L_rscap=0.18, L_lscap=0.18); q3 = cs.project_to_constraints(q0, p3)
+for i in range(8):
+    d = np.zeros(8); d[i] = 1e-6
+    Jfd[:, i] = (np.asarray(cv(q3 + d, p3)) - np.asarray(cv(q3 - d, p3)))/2e-6
+print("equal scapula lengths (0.18/0.18): max|J_analytic - J_FD| =", np.abs(gc.analytical_constraint_jacobian(q3, p3) - Jfd).max())
+print("--- structure of the golfer KKT system (scapula disabled)")
+print("J (4x8):\n", J)
+rows = list(cs.INDEPENDENT_CLOSURE_ROWS)
+K = np.block([[M, J[rows].T], [J[rows], np.zeros((2, 2))]])
+sk = np.linalg.svd(K, compute_uv=False)
+print("KKT (10x10) singular values:", sk, "-> rank", int((sk > 1e-10*sk[0]).sum()), "of 10")
+print("M columns 3 and 6:", M[:, 3], M[:, 6])

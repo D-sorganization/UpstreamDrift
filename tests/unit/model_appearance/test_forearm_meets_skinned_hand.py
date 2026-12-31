@@ -89,9 +89,12 @@ def test_the_forearm_ends_in_the_hand_wrist_section(skinned) -> None:
         (s.half_width_m, s.half_depth_m) for s in sws.hand_wrist_sections(club).values()
     )
     margin = sws.wrist_margin()
-    assert sorted(
+    forearms = sorted(
         (s.half_width_m / margin, s.half_depth_m / margin) for s in sections.values()
-    ) == pytest.approx(hands)
+    )
+    # approx compares the tuples of a nested sequence exactly, so flatten:
+    # dividing the margin back out leaves the last bit of a half extent free.
+    assert np.array(forearms) == pytest.approx(np.array(hands), rel=1e-12, abs=0.0)
     for body, (ring, axis, centre) in rings.items():
         section = sections[body]
         # The hand's skin is not centred on its wrist joint; the forearm ends
