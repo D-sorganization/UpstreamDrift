@@ -419,6 +419,16 @@
       ],
       "notes": "Web has both the 2D SVG skeleton and an R3F 3D skeleton view (MocapSkeleton3D, auto-selected when frames carry depth) plus live pose/canonical streaming via WS /realtime/subscribe (#8406)."
     },
+    "mocap.format_converter": {
+      "title": "Motion Capture Converter Panel",
+      "pyqt": "src/tools/motion_capture_converter/gui.py",
+      "api": null,
+      "web": null,
+      "status": "gap",
+      "issue": 17901,
+      "tiles": [],
+      "notes": "Standalone PyQt6 panel (python -m src.tools.motion_capture_converter, #17901) that delegates preview and conversion to the existing converter core, with per-file status, fidelity and receipts. No API route or web page exists yet, and launcher registration is deferred (src/config/registry_exclusions.yaml); web parity is tracked as a gap by #17901."
+    },
     "analysis.cross_engine_robustness": {
       "title": "Cross-engine robustness dashboard (perturbation/CV)",
       "pyqt": "src/launchers/cross_engine_dashboard.py",
