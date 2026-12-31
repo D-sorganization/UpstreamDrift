@@ -51,6 +51,50 @@ def test_cli_exit_code_follows_the_thresholds(tmp_path: Path) -> None:
     Image.fromarray(_frame()).save(tmp_path / "a.png")
     folders = [str(tmp_path), str(tmp_path)]
     assert compare.main([*folders, "--min-full", "0.99", "--min-tile", "0.9"]) == 0
-    assert compare.main([*folders, "--min-full", "1.1", "--min-tile", "0.9"]) == 1
+    golden = tmp_path / "golden"
+    golden.mkdir()
+    Image.fromarray(_frame(1)).save(golden / "a.png")
+    differing = [str(golden), str(tmp_path)]
+    assert compare.main([*differing, "--min-full", "0.99", "--min-tile", "0.9"]) == 1
     missing = [str(tmp_path / "none"), str(tmp_path)]
     assert compare.main([*missing, "--min-full", "0", "--min-tile", "0"]) == 2
+
+
+@pytest.mark.parametrize("value", ["nan", "inf", "-inf", "1.1", "-1.1", "True"])
+@pytest.mark.parametrize("flag", ["--min-full", "--min-tile"])
+def test_cli_rejects_a_bad_threshold(tmp_path: Path, flag: str, value: str) -> None:
+    Image.fromarray(_frame()).save(tmp_path / "a.png")
+    limits = {"--min-full": "0.9", "--min-tile": "0.9", flag: value}
+    argv = [str(tmp_path), str(tmp_path), *(f"{k}={v}" for k, v in limits.items())]
+    try:
+        code = compare.main(argv)
+    except SystemExit as stop:  # argparse refuses values that are not numbers
+        code = stop.code
+    assert code == 2
+
+
+def _with_value(value: float) -> np.ndarray:
+    frame = _frame().astype(np.float64)
+    frame[0, 0, 0] = value
+    return frame
+
+
+@pytest.mark.parametrize(
+    ("bad", "error"),
+    [
+        (_with_value(np.nan), ValueError),
+        (_with_value(np.inf), ValueError),
+        (_with_value(256.0), ValueError),
+        (_with_value(-1.0), ValueError),
+        (_frame() > 127, TypeError),
+        (_frame().astype(str), TypeError),
+        (_frame().astype(complex), TypeError),
+        (_frame()[..., 0], ValueError),
+        (np.dstack([_frame(), _frame()[..., 0]]), ValueError),
+    ],
+    ids=["nan", "inf", "high", "neg", "bool", "text", "complex", "gray", "rgba"],
+)
+def test_ssim_rejects_a_bad_frame(bad: np.ndarray, error: type[Exception]) -> None:
+    for golden, other in ((bad, _frame()), (_frame(), bad)):
+        with pytest.raises(error):
+            compare.ssim(golden, other)
