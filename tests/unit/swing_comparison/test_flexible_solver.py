@@ -129,6 +129,25 @@ def test_trim_moves_the_face_as_asked_and_keeps_the_grip_closed(
     np.testing.assert_allclose(solver.project(moved[window]), moved[window], atol=1e-9)
 
 
+@pytest.mark.parametrize("scale", [1.12, 0.88])
+def test_arc_is_calibrated_on_the_model(
+    solver: flexible_solver.FlexibleSwingSolver,
+    baseline: FlexibleBaseline,
+    scale: float,
+) -> None:
+    path, result = solver.body_path(
+        SwingFamilySpec(club="driver", arc_length_scale=scale)
+    )
+    assert result.achieved_params.arc_length_scale == pytest.approx(scale, rel=1e-6)
+    np.testing.assert_array_equal(path[0], baseline.body_q[0])
+    np.testing.assert_array_equal(
+        path[baseline.impact :], baseline.body_q[baseline.impact :]
+    )
+    # Only the trunk turns, so the feet stay planted and the grip stays closed.
+    rest = [k for k, n in enumerate(solver.chain.body_names) if n != "TorsoInput"]
+    np.testing.assert_array_equal(path[:, rest], baseline.body_q[:, rest])
+
+
 def test_trail_arm_follows_a_large_trim_without_changing_branch(
     solver: flexible_solver.FlexibleSwingSolver, baseline: FlexibleBaseline
 ) -> None:
