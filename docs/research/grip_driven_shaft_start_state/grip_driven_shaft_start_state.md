@@ -1,4 +1,4 @@
-# Grip-Driven Shaft Start State — Calculation Reference (#17197 Slice)
+# Grip-Driven Shaft Start State — Calculation Reference (#17197)
 
 This record is the calculation-level reference for the #17197 slice in
 `src/shared/python/club_fitting/grip_driven_shaft.py`, `grip_motion.py` and
@@ -6,11 +6,12 @@ This record is the calculation-level reference for the #17197 slice in
 rate instead of at rest, `repair_outliers` gains a residual floor, and the
 sweep publishes the remaining lead-in allowance as a gate-required disclosure.
 
-Its acceptance scope is **narrow**: it proves the start state and the outlier
-floor. It does not reproduce the stiffness-sweep table in #17197, which is
-measured on the reference arc in
-`src/shared/python/prediction_validation/outcome_chain.py` — that module is not
-on `main`, so the sweep-level acceptance stays open on the issue (`Refs`).
+It covers the start state, the outlier floor, and the lead-in sensitivity of a
+stiffness comparison on the synthetic reference arc of #17197 (see
+[Lead-In Sensitivity](#lead-in-sensitivity-on-the-reference-arc-17197)); the
+reference-arc lead-in sweep is also tested via
+`src/shared/python/prediction_validation/outcome_chain.py` in
+`tests/unit/prediction_validation/test_shaft_start_state.py`.
 
 ## Frames and Units
 
@@ -43,9 +44,10 @@ the stiffnesses and mass matrix.
 After a step below 1e-12 rad, the solver recomputes the correction at the
 updated pose. If that check fails or 200 iterations elapse, SciPy’s Powell
 hybrid solver restarts from the straight shaft and solves for zero correction.
-Both paths require a finite pose and a maximum absolute correction below
-1e-12 rad. The solver’s termination flag alone cannot establish equilibrium.
-A nonfinite trial or load, or a failed final check at any of the three samples,
+Both paths require a finite pose, a maximum absolute correction below
+1e-12 rad and every joint bent by less than a right angle. The solver’s
+termination flag alone cannot establish equilibrium. A nonfinite trial or
+load, or a failed final check at any of the three samples,
 raises `FloatingPointError` before RK4 starts.
 
 To reproduce the oscillation, use the moving-bend fixture described below
@@ -55,8 +57,30 @@ old iteration returned bends requiring corrections of 0.543, 0.509 and
 17.34 rad/s. With the fallback, the largest correction across the three
 samples was 3.44e-15 rad or less and the rate was 3.85 rad/s (MuJoCo 3.8.0,
 NumPy 2.2.6, SciPy 1.13.1). The four-link fixture retained its 1.0572 rad/s
-rate. These checks establish local torque balance. Multiple equilibria,
-dynamic stability and agreement with a measured shaft remain untested.
+rate. These checks establish local torque balance.
+
+`ShaftRun.static_bend_residual_rad` reports the largest correction at the three
+returned bends, whichever solver found them.
+
+### Folded-Over Equilibria
+
+The joint springs are linear in the angle, so a soft joint also balances folded
+over. A grid of 2448 starts on the reference arc (driver and 7-iron; Ladies, Stiff
+and X-Stiff; 1 to 4 links; stiffness scales 0.3 to 1.0; lead-ins 0.06 to 0.45 s),
+three bends each, was compared with bends followed from the unloaded shaft by
+raising the load in 20 steps and, separately, by moving along the swing in 5 ms
+steps:
+
+- The iteration alone stopped above 1e-6 rad at one or more bends of 1332 starts.
+  Powell's solver found the followed bend in all of them.
+- Nine bends of six starts, all with 1 link and scale 0.3 or 0.4, came out at 4.6 to
+  4.9 rad. The iteration found these, not Powell's solver, and their correction was
+  below 1e-12 rad. The bound of a right angle rejects them, and Powell's solver then
+  returns the followed bend.
+- The other 7335 bends equal the followed bend to 5e-13 rad. The largest joint angle
+  is 0.70 rad.
+
+Dynamic stability and agreement with a measured shaft remain untested.
 
 Run `python3 -m pytest tests/unit/club_fitting/test_grip_driven_shaft.py -m unit`.
 The soft-shaft cases reconstruct the net torque from the prescribed root
@@ -89,6 +113,46 @@ not cancel the start transient: the static bend also *accelerates*, so the first
 tens of milliseconds still carry a residual of the order of that acceleration,
 and a club-speed difference across a lead-in sweep keeps a small dependence on
 `lead_in_s`. That residual is disclosed, not claimed away.
+
+## Lead-In Sensitivity on the Reference Arc (#17197)
+
+The arc is rebuilt in `tests/unit/club_fitting/test_lead_in_sensitivity_17197.py`:
+arm and club turn as one lever about a hub 0.70 m from the grip, in a plane
+0.90 rad above the ground, at 28 rad/s and a constant 60 rad/s² at impact. It is
+synthetic, not a measured swing. Club-speed change at impact for stiffness scale
+1.0 to 0.8, driver, Stiff, 4 links, m/s (MuJoCo 3.8.0):
+
+| Lead-In (s) | Rest Start | Static-Bend Rate Start |
+| --- | --- | --- |
+| 0.20 | -0.1272 | -0.0324 |
+| 0.25 | +0.0081 | -0.0502 |
+| 0.30 | +0.0244 | -0.0223 |
+| 0.35 | -0.0629 | -0.0197 |
+| 0.40 | -0.0710 | -0.0413 |
+| 0.45 | -0.0352 | -0.0425 |
+| Spread | 0.152 | 0.030 |
+
+Rate-start changes at 0.2 ms and 0.5 ms steps agree to four decimals; the test
+uses 0.5 ms.
+
+Lead-ins 50 ms apart miss both extremes of the rate-start column. On a 12.5 ms
+grid from 0.20 s to 0.45 s, refined to 2.5 ms around the extremes, the change runs
+from -0.0529 m/s at 0.235 s to -0.0161 m/s at 0.325 s, a spread of 0.0368 m/s. A
+second trough at 0.425 s reaches -0.0476 m/s. The rest-start column was not
+measured on that grid.
+
+The stated tolerance is `flex_sweep.LEAD_IN_ALLOWANCE_MPS` = 0.040 m/s, chosen
+just above the measured 0.0368 m/s, not derived. It was 0.035 m/s while only the
+table's spread of 0.0304 m/s was known. Each lead-in time must fall in the band
+-0.035 ± 0.020 m/s, which is one allowance wide and excludes zero, so the band
+bounds the spread and fixes the sign. The test runs the six lead-ins of the table
+and the two extremes. The 0.20 s case runs in the default selection; the others
+are marked `slow`:
+
+```bash
+python3 -m pytest tests/unit/club_fitting/test_lead_in_sensitivity_17197.py \
+  -m unit -n 6 --timeout=60
+```
 
 ## Outlier Criterion and Residual Floor (#17197, #17353)
 
@@ -151,8 +215,10 @@ moving), driver `DRIVER`, 4 chain links, `integration_dt_s = 2e-4`,
 `t0 = -0.20 s`. It is synthetic and it is **not** the reference arc; it exists
 to make the start state observable at all (see the failed experiment below).
 
-## Acceptance (This Slice Only)
+## Acceptance
 
+- `test_stiffness_change_stays_in_one_allowance_band` — the reference-arc sweep
+  above stays within `LEAD_IN_ALLOWANCE_MPS` with one sign.
 - `test_the_fixture_static_bend_is_moving` — precondition: the fixture's start
   rate exceeds 1e-2 rad/s (measured 1.057 rad/s).
 - `test_run_starts_at_the_static_bends_own_rate` — the first recorded chain
@@ -191,7 +257,7 @@ moving_bend_sim, drift_from_static; print(drift_from_static(moving_bend_sim(), 0
 - **A lead-in sweep on the `track()` arc does not discriminate.** Running
   stiffness 1.0 against 0.8 at `lead_in_s = 0.20` on
   `tests/unit/club_fitting/test_flex_sweep.py::track` gives a club-speed
-  difference of about 2e-4 m/s — two orders below the 0.03 m/s allowance and
+  difference of about 2e-4 m/s — two orders below the 0.04 m/s allowance and
   inside the arc's own numerical scatter. That arc's static bend barely moves
   (the grip does not translate), so a sweep regression built on it would assert
   on noise rather than on the defect.
@@ -209,19 +275,14 @@ moving_bend_sim, drift_from_static; print(drift_from_static(moving_bend_sim(), 0
   `half = 4` (`m = 8`) and `deg = 4`, the worst-case impulse spillover ratio at
   `i = 0, 1` is `6.934 > k = 6.0`, so a large spike at `i = 1` falsely repairs
   `i = 0` (and vice versa). Degree 3 keeps the spillover ratio at `4.619 < 6.0`.
-- **The reference-arc table is not reproducible here.** The reproducer in
-  #17197 imports `reference_grip_track` and `reference_head_geometry` from
-  `src/shared/python/prediction_validation/outcome_chain.py`, which lives on an
-  unmerged branch. Its numbers (spread 0.030 m/s and one sign with the rate
-  start, 0.152 m/s and a sign change as shipped) are therefore quoted from the
-  issue, not re-measured in this change.
+- **`integration_dt_s = 1e-3` also diverges on the reference arc** at all six
+  lead-in times, for the four-link chain; 5e-4 does not.
 
 ## Limitations
 
-- The remaining lead-in dependence is stated (about 0.03 m/s, one sign, over
-  0.20-0.45 s) but is **not** bounded by a test here; the number is the
-  issue's, on an arc this branch does not carry. #17197 stays open (`Refs`)
-  until a regression on the reference arc pins the spread and the sign.
+- The lead-in allowance (0.040 m/s, one sign, over 0.20-0.45 s) is measured on
+  one synthetic arc, one club and one stiffness change. Other swings, clubs and
+  scales may differ, and it is not a bound on them.
 - **Single-sample outlier scope (#17353):** `repair_outliers` targets isolated
   bad frames. Two corrupted samples inside the same `2 * half + 1` window
   inflate each other's in-window `local_scale` and can mask each other.

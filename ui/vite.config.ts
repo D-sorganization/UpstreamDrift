@@ -47,10 +47,11 @@ export default defineConfig({
     minify: 'terser',
     rollupOptions: {
       output: {
+        // Group only the core engine. React Three Fiber and Drei depend on
+        // React. Keep their imports and Recharts split along lazy route boundaries.
         manualChunks: {
-          'three': ['three', '@react-three/fiber', '@react-three/drei'],
-          'react': ['react', 'react-dom'],
-          'charts': ['recharts'],
+          'three': ['three'],
+          'react': ['react', 'react-dom', 'react/jsx-runtime', 'react-dom/client'],
         },
       },
     },

@@ -64,14 +64,31 @@ PINNED_TOOLS_MODULES = frozenset(
     {
         "ai.adapters.antigravity_cli_adapter",
         "ai.adapters.claude_code_adapter",
+        "ai.adapters.cli_hygiene",
+        "ai.adapters.cli_prompt_delivery",
         "ai.adapters.cli_subprocess_runner",
         "ai.adapters.cli_subprocess_termination",
         "ai.adapters.cli_tool_bridge",
         "ai.adapters.cli_turn_lifecycle",
+        "ai.adapters.cli_wait_clock",
         "ai.adapters.codex_cli_adapter",
         "ai.adapters.gemini_cli_adapter",
+        "chat._qt.bubbles",
+        "chat._qt.messaging",
         "chat._qt.ui_builder",
+        "chat.turn_wire",
+        "chat.websocket_protocol",
         "sidekick.agent.cli_bridge",
+    }
+)
+# Only the launcher panel, its continuation worker and its confirmation ledger
+# belong to UD. Keep the rest of the split ai package on the normal provider
+# search path.
+_UD_PANEL_MODULES = frozenset(
+    {
+        "ai.gui.assistant_panel",
+        "ai.gui._panel_stream",
+        "ai.gui._panel_confirmations",
     }
 )
 _CANONICAL_PREFIX = "shared.python."
@@ -107,11 +124,23 @@ class UdSharedImportAliasFinder(SharedImportAliasFinder):
         The pinned-provider path raises ``ModuleNotFoundError`` or
         ``ImportError`` when that provider cannot be loaded.
         """
-        if fullname.removeprefix(_CANONICAL_PREFIX) in PINNED_TOOLS_MODULES:
-            if fullname.startswith(_CANONICAL_PREFIX):
+        tail = fullname.removeprefix(_LEGACY_PREFIX).removeprefix(_CANONICAL_PREFIX)
+        if tail in _UD_PANEL_MODULES:
+            local_name = _LEGACY_PREFIX + tail
+            if fullname != local_name:
+                return self._alias_spec(fullname, importlib.import_module(local_name))
+            source = Path(__file__).parent.joinpath(*tail.split(".")).with_suffix(".py")
+            return importlib.util.spec_from_file_location(fullname, source)
+
+        if fullname.startswith(_CANONICAL_PREFIX):
+            if fullname.removeprefix(_CANONICAL_PREFIX) in PINNED_TOOLS_MODULES:
                 return self._pinned_module_spec(fullname)
-        elif fullname.removeprefix(_LEGACY_PREFIX) in PINNED_TOOLS_MODULES:
-            canonical = importlib.import_module(fullname.removeprefix("src."))
+        elif fullname.startswith(_LEGACY_PREFIX):
+            if fullname.removeprefix(_LEGACY_PREFIX) in PINNED_TOOLS_MODULES:
+                canonical = importlib.import_module(fullname.removeprefix("src."))
+                return self._alias_spec(fullname, canonical)
+        elif fullname in PINNED_TOOLS_MODULES:
+            canonical = importlib.import_module(f"{_CANONICAL_PREFIX}{fullname}")
             return self._alias_spec(fullname, canonical)
 
         parts = fullname.split(".")

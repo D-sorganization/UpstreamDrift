@@ -32,6 +32,7 @@ import type {
   FlexibleAnalysisPayload,
   LaunchMonitorAnalysisResultV2,
 } from "@/api/generated/types";
+import { ShotWindow } from "@/components/analysis/windows/ShotWindow";
 import { LaunchMonitorSessionsPanel } from "./LaunchMonitorSessionsPanel";
 import { LaunchMonitorTrendsPanel } from "./LaunchMonitorTrendsPanel";
 import { LaunchMonitorDispersionPanel } from "./LaunchMonitorDispersionPanel";
@@ -811,6 +812,8 @@ export function LaunchMonitorAnalyticsPage() {
         columns={analysisColumns}
         records={analysisRecords}
       />
+      <ShotWindow records={analysisRecords} numeric={numericCols} groups={groupCols}
+        treated={treatedRecords !== null} />
       <LaunchMonitorDispersionPanel
         columns={analysisColumns}
         records={analysisRecords}

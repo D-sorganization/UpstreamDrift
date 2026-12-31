@@ -134,6 +134,8 @@ fn marker_data_to_pydict<'py>(py: Python<'py>, data: MarkerData) -> PyResult<Bou
         force_platforms.append(entry)?;
     }
     dict.set_item("force_platforms", force_platforms)?;
+    dict.set_item("x_screen", data.x_screen.as_deref())?;
+    dict.set_item("y_screen", data.y_screen.as_deref())?;
     Ok(dict)
 }
 

@@ -64,15 +64,14 @@ def test_the_placket_is_a_strip_down_the_front_from_under_the_collar() -> None:
     assert long == pytest.approx(SETTINGS.length_m, abs=0.05 * SETTINGS.length_m)
     front = NECK[NECK[:, 0].argmax()]
     assert front[2] - 0.02 < points[:, 2].max() <= front[2]  # at or below the edge
-    tip = TRIMS["collar_tip"].layer.vertices
-    low = tip[tip[:, 0] > 0.09][:, 2].min()
+    collar = TRIMS["collar"].layer.vertices
+    low = collar[collar[:, 0] > 0.09][:, 2].min()
     assert points[:, 2].min() < low - 0.05  # shows well below the collar points
 
 
-@pytest.mark.parametrize("part", ["collar", "collar_tip"])
-def test_placket_and_buttons_keep_clear_of_the_collar(part: str) -> None:
+def test_placket_and_buttons_keep_clear_of_the_collar() -> None:
     for made in MADE.values():
-        assert _apart(made.layer.vertices, TRIMS[part].layer).min() >= 0.0005
+        assert _apart(made.layer.vertices, TRIMS["collar"].layer).min() >= 0.0005
 
 
 def test_two_flat_buttons_sit_on_the_placket_centre_line() -> None:

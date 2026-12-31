@@ -1,7 +1,10 @@
 """Tests for upstream_drift_launcher.py."""
 
 import contextlib  # noqa: E402
+import importlib
+import sys
 from collections.abc import Generator  # noqa: E402
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch  # noqa: E402
 
@@ -14,7 +17,36 @@ from src.launchers.upstream_drift_launcher import (  # noqa: E402
 )
 from src.launchers.ui_components import StartupResults  # noqa: E402
 
+_SHARED_PYTHON = "src.shared.python"
+_GUI_PKG = f"{_SHARED_PYTHON}.gui_pkg"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def isolated_gui_pkg(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
+    """Let the launcher's lazy ``gui_pkg`` import work in any collection order.
+
+    Collecting ``src/shared/python/ai/tests/test_access_policy.py`` leaves a bare
+    ``ModuleType`` as ``src.shared.python``, without the ``SUITE_ROOT`` that
+    ``gui_pkg.help_system`` imports. Lend that stand-in the export for one test.
+    The real package is never patched, so a missing export there still fails.
+
+    Postcondition: ``SUITE_ROOT`` is withdrawn, and a ``gui_pkg`` first loaded by
+    the test is unloaded, so neither reaches the tests of another module.
+    """
+    package = importlib.import_module(_SHARED_PYTHON)
+    if package.__spec__ is None:
+        monkeypatch.setattr(package, "SUITE_ROOT", _REPO_ROOT, raising=False)
+    already_loaded = _GUI_PKG in sys.modules
+    yield
+    if already_loaded:
+        return
+    for name in list(sys.modules):
+        if name == _GUI_PKG or name.startswith(f"{_GUI_PKG}."):
+            del sys.modules[name]
+    vars(package).pop("gui_pkg", None)
 
 
 @pytest.fixture

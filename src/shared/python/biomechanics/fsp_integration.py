@@ -25,6 +25,7 @@ Coordinate convention (inherited from Phase 1):
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -85,10 +86,10 @@ class _NumpyPlane:
 # ---------------------------------------------------------------------------
 
 # Joint name candidates for the clubhead position, searched in order.
-_CLUBHEAD_KEYS: tuple[str, ...] = ("clubhead", "club_head", "grip_end")
+_CLUBHEAD_KEYS: tuple[str, ...] = ("clubhead", "club_head")
 
 # Joint name candidates for the lead-hand position.
-_HAND_KEYS: tuple[str, ...] = ("lead_hand", "hand", "wrist", "grip")
+_HAND_KEYS: tuple[str, ...] = ("lead_hand", "hand", "wrist", "grip", "grip_end")
 
 
 def _fit_plane(pts: np.ndarray) -> Any:
@@ -141,9 +142,21 @@ def _plane_centroid_array(plane: Any) -> np.ndarray:
     return np.asarray(c, dtype=np.float64)
 
 
+def _can_dispatch_rust_plane(plane: Any) -> bool:
+    """Return True when the Rust FSP backend can consume *plane* directly."""
+    if not (_RUST_AVAILABLE and _rust_fsp is not None):
+        return False
+    if isinstance(plane, _NumpyPlane):
+        return False
+    rust_plane_cls = getattr(_rust_fsp, "Plane", None)
+    return (
+        isinstance(plane, rust_plane_cls) if isinstance(rust_plane_cls, type) else True
+    )
+
+
 def _slope_deg(plane: Any) -> float:
     """Angle between the plane normal and vertical (+Z), in [0, 90] degrees."""
-    if _RUST_AVAILABLE and _rust_fsp is not None:
+    if _can_dispatch_rust_plane(plane):
         return float(_rust_fsp.fsp_slope_deg(plane))
     normal = _plane_normal_array(plane)
     nz = float(np.clip(abs(normal[2]), -1.0, 1.0))
@@ -151,38 +164,53 @@ def _slope_deg(plane: Any) -> float:
 
 
 def _direction_deg(plane: Any, target_line: np.ndarray) -> float:
-    """Azimuth of the FSP relative to *target_line*, in (-180, 180] degrees."""
-    if _RUST_AVAILABLE and _rust_fsp is not None:
-        tl = (
-            target_line.tolist()
-            if hasattr(target_line, "tolist")
-            else list(target_line)
-        )
-        return float(_rust_fsp.fsp_direction_deg(plane, tl))
-    # NumPy fallback: project target_line onto the plane and measure azimuth.
+    """Azimuth of the FSP horizontal strike line relative to *target_line*.
+
+    Measures the signed angle from the horizontal projection of *target_line*
+    to the plane's strike line ``(-normal.y, normal.x)``, folded into the
+    forward half-plane so the result is invariant to normal sign flips and
+    lies in ``(-90.0, 90.0]``.
+    """
     normal = _plane_normal_array(plane)
-    dot = float(np.dot(target_line, normal))
-    proj = target_line - dot * normal
-    proj_mag = float(np.linalg.norm(proj))
-    if proj_mag < 1e-12:
-        return 0.0
-    proj_unit = proj / proj_mag
-    ref = np.array([1.0, 0.0, 0.0], dtype=np.float64)
-    ref_dot = float(np.dot(ref, normal))
-    ref_proj = ref - ref_dot * normal
-    ref_mag = float(np.linalg.norm(ref_proj))
-    if ref_mag < 1e-12:
-        return float(np.degrees(np.arctan2(float(proj[1]), float(proj[0]))))
-    ref_unit = ref_proj / ref_mag
-    cos_theta = float(np.clip(np.dot(ref_unit, proj_unit), -1.0, 1.0))
-    cross = np.cross(ref_unit, proj_unit)
-    sign = float(np.sign(np.dot(cross, normal)))
-    return float(sign * np.degrees(np.arccos(cos_theta)))
+    target = np.asarray(target_line, dtype=np.float64)
+    if normal.shape != (3,) or not bool(np.all(np.isfinite(normal))):
+        raise ValueError("plane.normal must be a finite 3-vector")
+    if target.shape != (3,) or not bool(np.all(np.isfinite(target))):
+        raise ValueError("target_line must be a finite 3-vector")
+
+    if _can_dispatch_rust_plane(plane):
+        result = float(_rust_fsp.fsp_direction_deg(plane, target.tolist()))
+    else:
+        hx, hy = -float(normal[1]), float(normal[0])
+        h_mag = math.hypot(hx, hy)
+        tx, ty = float(target[0]), float(target[1])
+        t_mag = math.hypot(tx, ty)
+        if (
+            not math.isfinite(h_mag)
+            or h_mag < 1e-12
+            or not math.isfinite(t_mag)
+            or t_mag < 1e-12
+        ):
+            return 0.0
+        hux, huy = hx / h_mag, hy / h_mag
+        tux, tuy = tx / t_mag, ty / t_mag
+        dot = tux * hux + tuy * huy
+        cross_z = tux * huy - tuy * hux
+        if dot < -1e-12:
+            dot, cross_z = -dot, -cross_z
+        elif abs(dot) <= 1e-12:
+            dot = 0.0
+            cross_z = abs(cross_z)
+        result = float(math.degrees(math.atan2(cross_z, dot)))
+
+    if not (math.isfinite(result) and -90.0 < result <= 90.0):
+        raise AssertionError(f"direction_deg out of (-90, 90]: {result!r}")
+    return result
 
 
 def _point_to_plane_distance(point: np.ndarray, plane: Any) -> float:
     """Signed perpendicular distance from *point* to *plane*."""
-    if _RUST_AVAILABLE and _rust_fsp is not None:
+    if _can_dispatch_rust_plane(plane):
         pt = point.tolist() if hasattr(point, "tolist") else list(point)
         return float(_rust_fsp.point_to_fsp_distance(pt, plane))
     normal = _plane_normal_array(plane)
@@ -285,11 +313,12 @@ def extract_clubhead_trajectory(
     """Extract clubhead 3-D positions from ``frames[start_idx:end_idx+1]``.
 
     Key resolution order for clubhead position:
-    ``"clubhead"`` -> ``"club_head"`` -> ``"grip_end"`` ->
-    joint with maximum velocity (dynamic fallback).
+    ``"clubhead"`` -> ``"club_head"``. Never falls back to hand/grip keys or
+    arbitrary 3-vectors.
 
     Design by Contract:
-        Precondition: ``end_idx > start_idx`` -- raises ``ValueError`` otherwise.
+        Precondition: ``0 <= start_idx < end_idx < len(sim_frames)`` -- raises
+        ``ValueError`` otherwise.
 
     Args:
         sim_frames: Full ordered list of simulation frame dictionaries.
@@ -301,19 +330,23 @@ def extract_clubhead_trajectory(
         ``N = end_idx - start_idx + 1``.
 
     Raises:
-        ValueError: If ``end_idx <= start_idx``.
+        ValueError: If index bounds are invalid or a frame lacks a finite
+            3-D clubhead position.
     """
-    if end_idx <= start_idx:
+    if end_idx <= start_idx or start_idx < 0 or end_idx >= len(sim_frames):
         raise ValueError(
-            f"end_idx must be greater than start_idx; "
-            f"got start_idx={start_idx}, end_idx={end_idx}"
+            f"Invalid window bounds for {len(sim_frames)} frames: "
+            f"start_idx={start_idx}, end_idx={end_idx}"
         )
 
     window = sim_frames[start_idx : end_idx + 1]
     positions: list[np.ndarray] = []
 
     for frame in window:
-        pos = _extract_position_from_frame(frame, _CLUBHEAD_KEYS)
+        pos = _extract_position_from_frame(
+            frame, _CLUBHEAD_KEYS, role="clubhead", required=True
+        )
+        assert pos is not None
         positions.append(pos)
 
     return np.asarray(positions, dtype=np.float64)
@@ -352,10 +385,15 @@ def compute_swing_fsp(sim_frames: list[Any]) -> FspResult:
         dtype=np.float64,
     )
 
-    # Lead-hand deviations over the same window
+    # Lead-hand deviations over the same window (NaN when hand key is absent)
     hand_traj = _extract_hand_trajectory(sim_frames, start_idx, end_idx)
     hand_devs = np.array(
-        [_point_to_plane_distance(pt, plane) for pt in hand_traj],
+        [
+            _point_to_plane_distance(pt, plane)
+            if bool(np.all(np.isfinite(pt)))
+            else math.nan
+            for pt in hand_traj
+        ],
         dtype=np.float64,
     )
 
@@ -427,47 +465,45 @@ def _find_impact_by_velocity(sim_frames: list[Any]) -> int:
 
 
 def _extract_position_from_frame(
-    frame: Any, key_candidates: tuple[str, ...]
-) -> np.ndarray:
-    """Extract a 3-D position from *frame* by trying *key_candidates* in order.
+    frame: Any,
+    key_candidates: tuple[str, ...],
+    *,
+    role: str = "position",
+    required: bool = True,
+) -> np.ndarray | None:
+    """Extract a finite 3-D position from *frame* using only *key_candidates*.
 
-    If none of the candidate keys are found, falls back to the first 3-D
-    array value found, or zeros as a last resort.
-
-    Args:
-        frame: A simulation frame dictionary.
-        key_candidates: Ordered sequence of key names to try.
-
-    Returns:
-        Float64 array of shape (3,).
+    Never falls back to unrelated frame values (which previously copied hand
+    positions into clubhead trajectories and vice versa) or silent zeros.
     """
     if isinstance(frame, dict):
         for key in key_candidates:
             val = frame.get(key)
-            if val is not None:
-                return np.asarray(val, dtype=np.float64)
-
-        # Dynamic fallback: first value that looks like a 3-D position
-        for val in frame.values():
-            try:
-                arr = np.asarray(val, dtype=np.float64)
-                if arr.shape == (3,):
-                    return arr
-            except (ValueError, TypeError):
+            if val is None:
                 continue
+            arr = np.asarray(val, dtype=np.float64)
+            if arr.shape != (3,) or not bool(np.all(np.isfinite(arr))):
+                raise ValueError(
+                    f"{role} key {key!r} must be a finite 3-vector, got {val!r}"
+                )
+            return arr
 
-    # Last resort: zeros
-    logger.warning(
-        "Could not find position key in frame; returning zeros. Keys tried: %s",
+    if required:
+        raise ValueError(
+            f"Missing required {role} position key; keys tried: {key_candidates}"
+        )
+    logger.debug(
+        "Optional %s position key missing; recording NaN. Keys tried: %s",
+        role,
         key_candidates,
     )
-    return np.zeros(3, dtype=np.float64)
+    return None
 
 
 def _extract_hand_trajectory(
     sim_frames: list[Any], start_idx: int, end_idx: int
 ) -> np.ndarray:
-    """Extract lead-hand 3-D positions from the given window.
+    """Extract lead-hand 3-D positions from the given window (NaN when absent).
 
     Args:
         sim_frames: Full frame list.
@@ -478,7 +514,18 @@ def _extract_hand_trajectory(
         Float64 array of shape (N, 3).
     """
     window = sim_frames[start_idx : end_idx + 1]
-    positions = [_extract_position_from_frame(frame, _HAND_KEYS) for frame in window]
+    nan_pos = np.full(3, np.nan, dtype=np.float64)
+    positions = [
+        pos
+        if (
+            pos := _extract_position_from_frame(
+                frame, _HAND_KEYS, role="hand", required=False
+            )
+        )
+        is not None
+        else nan_pos
+        for frame in window
+    ]
     return np.asarray(positions, dtype=np.float64)
 
 
