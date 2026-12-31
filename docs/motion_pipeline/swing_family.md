@@ -1,0 +1,40 @@
+# Swing Family Requests and Library Records
+
+[WP-11](https://github.com/D-sorganization/UpstreamDrift/issues/17860#issuecomment-8172169436)
+defines a single immutable attempt in
+[`swing_family.py`](../../src/shared/python/swing_comparison/swing_family.py).
+Use `SwingLibraryRecord.model_validate_json` at the boundary and
+`to_canonical_json()` for interchange. The schema is available through
+`model_json_schema()`. The existing variation bundle remains unchanged.
+
+## Requests and Measurements
+
+`SwingFamilySpec(club="driver", target_chs_mph=135, arc_length_scale=1.12)`
+requests a flexible driver. The other club key is `7iron`. A target in
+(0, 135] mph and a positive tempo multiplier are mutually exclusive.
+Omit both for baseline timing. Arc, face and lateral scales default to one.
+Plane tilt and lag changes default to zero degrees. The exploration presets
+do not establish safety limits. Requested speed never guarantees delivery.
+
+Use separate `AchievedParams` measurements. Missing channels remain null.
+Units are mph, degrees, normalized phase, metres, newtons and newton-metres
+as indicated by field names. The producer supplies a SHA-256 provenance
+digest binding upstream inputs including the baseline and shaft configuration.
+The independent `content_sha256()` covers the entire canonical record.
+Use the request digest as the variation bundle's spec hash.
+
+## Status and Retiming
+
+An unrun request is unverified. A solver failure includes a limiting
+constraint and no measurements. A completed attempt may still fail diagnostics.
+Verification requires delivered speed and an external admission receipt digest.
+Schema validation checks the digest format only. The admission service must
+verify its contents before promotion.
+
+For uniform retiming, store the measured positive time multiplier relative to
+`unretimed_ref_id`. Its square is a diagnostic for the same path only.
+Never infer it from the speed request. Nonuniform timing has no scalar alpha
+or squared reference. Compare absolute measured loads in that case.
+
+Reproduce the synthetic JSON, immutability and rejection checks with
+`python3 -m pytest tests/unit/swing_comparison/test_swing_family.py`.
