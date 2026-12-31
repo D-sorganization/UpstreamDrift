@@ -7,7 +7,8 @@ from src.shared.python.club_data.head_pose import SampledHeadPose
 
 def mujoco_pose(pose: SampledHeadPose) -> tuple[list[float], list[float]]:
     """Return world position and scalar-first quaternion for a MuJoCo mocap body."""
-    x, y, z, w = Rotation.from_matrix(pose.rotation).as_quat()
+    # The pose array is read-only; SciPy 1.13 needs a writable buffer.
+    x, y, z, w = Rotation.from_matrix(pose.rotation.copy()).as_quat()
     return pose.origin_m.tolist(), [float(w), float(x), float(y), float(z)]
 
 
