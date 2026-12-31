@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from dataclasses import dataclass
 
@@ -18,6 +19,8 @@ class StoredPose:
 
 
 class PoseLibraryMixin:
+    model: mujoco.MjModel
+    data: mujoco.MjData
     pose_library: dict[str, StoredPose]
 
     def save_pose(self, name: str, description: str = "") -> StoredPose:
@@ -73,10 +76,27 @@ class PoseLibraryMixin:
         pose_a = self.pose_library[pose_name_a]
         pose_b = self.pose_library[pose_name_b]
 
-        alpha = np.clip(alpha, 0.0, 1.0)
-        interpolated_qpos = (1 - alpha) * pose_a.qpos + alpha * pose_b.qpos
+        if isinstance(alpha, (bool, np.bool_)) or not isinstance(
+            alpha, (int, float, np.integer, np.floating)
+        ):
+            raise ValueError("alpha must be a finite fraction")
+        try:
+            alpha = float(alpha)
+        except OverflowError as exc:
+            raise ValueError("alpha must be a finite fraction") from exc
+        if not math.isfinite(alpha):
+            raise ValueError("alpha must be a finite fraction")
+        if alpha <= 0.0:
+            return self.load_pose(pose_name_a)
+        if alpha >= 1.0:
+            return self.load_pose(pose_name_b)
 
-        self.data.qpos[:] = interpolated_qpos
+        # Interpolate on the joint manifold. Equivalent quaternion signs
+        # must produce zero angular displacement.
+        delta = np.empty(self.model.nv)
+        mujoco.mj_differentiatePos(self.model, delta, 1.0, pose_a.qpos, pose_b.qpos)
+        self.data.qpos[:] = pose_a.qpos
+        mujoco.mj_integratePos(self.model, self.data.qpos, delta, alpha)
         self.data.qvel[:] = 0.0
         mujoco.mj_forward(self.model, self.data)
 

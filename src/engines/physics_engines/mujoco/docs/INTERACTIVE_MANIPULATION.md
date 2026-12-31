@@ -120,6 +120,17 @@ Create smooth transitions between two saved poses.
 2. Move the **Blend slider** (0% = first pose, 100% = second pose)
 3. The model will smoothly interpolate between the two configurations
 
+The slider applies a fraction of the displacement computed by MuJoCo's
+`mj_differentiatePos` to the first pose using `mj_integratePos`. Translation
+is linear in metres. Ball and free joints follow the shortest rotation,
+so a 25% blend across 120 degrees turns 30 degrees. Averaging quaternion
+components directly could give a zero quaternion at the midpoint of two
+equivalent poses. The preview sets joint velocities to zero and leaves
+both saved poses intact. It makes no prediction about the forces required.
+
+Reproduce the headless checks with
+`python -m pytest tests/unit/engines/mujoco/test_pose_interpolation.py`.
+
 #### Use Cases
 
 - Creating animation keyframes
