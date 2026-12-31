@@ -60,8 +60,13 @@ def find_blender(given: str | None = None) -> tuple[str, str]:
     found = given or os.environ.get("BLENDER") or shutil.which("blender")
     if not found:
         raise FileNotFoundError("Blender not found; pass --blender")
+    # Argument list, no shell: the operator chooses which Blender binary to run.
     done = subprocess.run(
-        [found, "--version"], check=True, capture_output=True, text=True
+        # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+        [found, "--version"],
+        check=True,
+        capture_output=True,
+        text=True,
     )
     return found, done.stdout.splitlines()[0]
 

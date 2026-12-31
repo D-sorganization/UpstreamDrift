@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
+import sys
+from typing import Any
 
 import pytest
 
@@ -36,8 +39,16 @@ def repo(tmp_path: Path) -> Path:
     return clone
 
 
-def _run(repo: Path, out: Path, **kwargs: object) -> Path:
+def _run(repo: Path, out: Path, **kwargs: Any) -> Path:
     return runner.run(repo / "job" / "job.yaml", out, repo=repo, **kwargs)
+
+
+def test_fixture_script_imports_without_arguments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The unit gate collects changed files under tests/, this script included."""
+    monkeypatch.setattr(sys, "argv", ["pytest"])
+    runpy.run_path(str(FIXTURE / "draw.py"))
 
 
 def test_full_run_writes_outputs_and_lock(repo: Path, tmp_path: Path) -> None:
