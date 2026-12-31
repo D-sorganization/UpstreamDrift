@@ -56,29 +56,40 @@ class MotionPrimitiveLibrary:
 
         Args:
             names: List of primitive names
-            weights: Blending weights (default: equal)
+            weights: One finite coefficient per requested name. Unknown names
+                and their coefficients are skipped. By default, average the
+                trajectories that were found.
 
         Returns:
-            Blended trajectory
+            Blend truncated to the shortest track, or None if none were found.
         """
         if names is None:
             raise ValueError("names must be provided")
-        if weights is None:
-            weights = np.ones(len(names)) / len(names)
+        if weights is not None:
+            weights = np.asarray(weights)
+            if (
+                weights.shape != (len(names),)
+                or weights.dtype.kind not in "iuf"
+                or not np.all(np.isfinite(weights))
+            ):
+                raise ValueError("weights must contain one finite real number per name")
 
-        primitives = [
-            self.primitives[name] for name in names if name in self.primitives
+        tracks = [
+            (i, self.primitives[name])
+            for i, name in enumerate(names)
+            if name in self.primitives
         ]
-
-        if not primitives:
+        if not tracks:
             return None
 
-        min_len = min(p.shape[0] for p in primitives)
-        primitives = [p[:min_len] for p in primitives]
-
-        blended = np.zeros_like(primitives[0])
-        for prim, weight in zip(primitives, weights, strict=False):
-            blended += weight * prim
+        joint_shape = tracks[0][1].shape[1:]
+        if any(p.ndim == 0 or p.shape[1:] != joint_shape for _, p in tracks):
+            raise ValueError("primitive trajectories must have matching joint shapes")
+        min_len = min(p.shape[0] for _, p in tracks)
+        blended = np.zeros((min_len, *joint_shape), dtype=float)
+        for index, trajectory in tracks:
+            weight = 1.0 / len(tracks) if weights is None else float(weights[index])
+            blended += weight * trajectory[:min_len]
 
         return blended
 
