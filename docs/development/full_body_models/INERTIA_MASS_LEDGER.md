@@ -17,9 +17,21 @@ The subject's segment table supplies mass fractions. Multiply by subject
 mass and count each limb twice. Use the three trunk parts, omitting the
 aggregate trunk. Sum the two forearm parts on each side, and group the talus,
 calcaneus and toes by foot. The shoulder links are derived from the upper
-arm share and are additional to the trunk in this fixture. Original grip
-hands are fixed legacy solids. The two standoffs and torso joint are
-placeholders. Only bare club parts count as equipment.
+arm share and are additional to the trunk in this fixture. The two standoffs and torso
+joint are placeholders.
+
+The iron fixture uses fixed grip hands of 0.5491357853472616 kg each from
+`native_geometry_spec_9967.json`. For a full-body-v1 grip, check the mass
+against the single-hand table share first, then the fixed reference. The
+80 kg lifting fixture has two table-derived hands of 0.488 kg each.
+Each grip standoff accounts for 0.01 kg.
+
+Count the clubhead, rigid shaft and grip as equipment only when the declared
+component masses sum to the declared club total and the solid matches its
+component mass. Use the club partition tolerance of 1e-9 kg for mass matches.
+Each component and each hand or standoff can be counted once. Extra solids,
+duplicates and mismatched masses remain untraced. These checks infer the
+source from the specification and cannot distinguish identical mass values.
 
 For each segment, subtract its target from the sum of solid masses. Items
 outside the anatomical table have a zero target. Adding all signed differences

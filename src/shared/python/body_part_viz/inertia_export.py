@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 
 from src.shared.python.biomechanics.club_inertia_partition import (
+    MASS_CHECK_TOLERANCE_KG,
     RigidInertia,
     combine_inertias,
     is_hand_solid,
@@ -88,10 +89,79 @@ class InertiaView:
             )
 
 
-def _source(spec: Mapping[str, Any], body: str, solid: str) -> tuple[str, str, str]:
-    """Return the source description, mass provenance and budget segment."""
+_UNKNOWN = ("unknown", "untraced", "untraced")
+_FIXED_HAND_KG = 0.5491357853472616  # native_geometry_spec_9967.json
+_CLUB_PARTS = {
+    "Clubhead": "head_mass_kg",
+    "Rigid Shaft": "shaft_mass_kg",
+    "Grip": "grip_mass_kg",
+}
+
+
+def _matches(mass: float, expected: object) -> bool:
+    return (
+        isinstance(expected, (int, float))
+        and not isinstance(expected, bool)
+        and expected > 0
+        and abs(mass - expected) <= MASS_CHECK_TOLERANCE_KG
+    )
+
+
+def _club_budget(club: Mapping[str, Any]) -> dict[str, float]:
+    """Require a consistent declaration before attributing individual parts."""
+    if not club.get("name") or not all(
+        type(club.get(key)) in (int, float) and 0 <= club[key] < math.inf
+        for key in _CLUB_PARTS.values()
+    ):
+        return {}
+    parts = {name: club[key] for name, key in _CLUB_PARTS.items()}
+    return (
+        parts if _matches(math.fsum(parts.values()), club.get("total_mass_kg")) else {}
+    )
+
+
+def _hand_source(
+    solid: str, mass: float, remaining: dict[str, float]
+) -> tuple[str, str, str]:
+    """Recognize one native or table-scaled hand and one standoff per side."""
     leaf = solid.rsplit("/", 1)[-1]
-    club = spec.get("club") or {}
+    if leaf not in remaining or "/Grip/" not in solid:
+        return _UNKNOWN
+    if _matches(mass, remaining[leaf]):
+        del remaining[leaf]
+        if leaf.endswith("Standoff"):
+            return "Joint or grip standoff", "placeholder", "placeholder"
+        return "Segment table, scaled", "table_derived", "hand"
+    if leaf.endswith("Hand") and _matches(mass, _FIXED_HAND_KG):
+        del remaining[leaf]
+        return "Original grip assembly", "legacy_fixed", "hand"
+    return _UNKNOWN
+
+
+def _source(
+    spec: Mapping[str, Any],
+    body: str,
+    solid: str,
+    mass: float,
+    remaining: dict[str, float],
+) -> tuple[str, str, str]:
+    """Consume each declared grip assembly component at most once."""
+    leaf = solid.rsplit("/", 1)[-1]
+    if is_hand_solid(solid):
+        return _hand_source(solid, mass, remaining)
+    if "/Club/" in solid:
+        if (
+            solid == f"{body}/{leaf}"
+            and leaf in _CLUB_PARTS
+            and _matches(mass, remaining.get(leaf))
+        ):
+            del remaining[leaf]
+            return (
+                f"club specification {spec['club']['name']}",
+                "equipment",
+                "equipment",
+            )
+        return _UNKNOWN
     part, _, side = body.rpartition("_")
     if (
         part in _LEG_SEGMENTS
@@ -116,16 +186,11 @@ def _source(spec: Mapping[str, Any], body: str, solid: str) -> tuple[str, str, s
                 "table_derived",
                 "shoulder_girdle",
             )
-    if spec.get("schema_version") == "full-body-v1":
-        if solid.endswith("/UpperTorsoBase/joint") or (
-            is_hand_solid(solid) and leaf.endswith("Standoff")
-        ):
-            return "Joint or grip standoff", "placeholder", "placeholder"
-        if is_hand_solid(solid):
-            return "Original grip assembly", "legacy_fixed", "hand"
-    if "/Club/" in solid and not is_hand_solid(solid) and club.get("name"):
-        return f"club specification {club['name']}", "equipment", "equipment"
-    return "unknown", "untraced", "untraced"
+    if spec.get("schema_version") == "full-body-v1" and solid.endswith(
+        "/UpperTorsoBase/joint"
+    ):
+        return "Joint or grip standoff", "placeholder", "placeholder"
+    return _UNKNOWN
 
 
 def _mass_totals(records: list[dict[str, Any]], field: str) -> dict[str, float]:
@@ -155,18 +220,21 @@ def _targets(spec: Mapping[str, Any], subject: float | None) -> dict[str, float]
     return targets
 
 
-def _mass_ledger(
-    spec: Mapping[str, Any], records: list[dict[str, Any]]
-) -> dict[str, Any]:
-    """Reconcile the model against the stated subject, including non-human solids."""
+def _subject_mass(spec: Mapping[str, Any]) -> float | None:
     subject = None
     metadata = spec.get("subject") or {}
     if "mass_kg" in metadata:
         subject = _mass(metadata)
         if subject <= 0:
             raise ValueError("subject mass_kg must be positive")
+    return subject
+
+
+def _mass_ledger(
+    subject: float | None, targets: dict[str, float], records: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Reconcile the model against the stated subject, including non-human solids."""
     actual = _mass_totals(records, "mass_segment")
-    targets = _targets(spec, subject)
     rows = {}
     for name in sorted(actual.keys() | targets.keys()):
         mass = actual.get(name, 0.0)
@@ -192,7 +260,7 @@ def _mass_ledger(
 def _mass(solid: Mapping[str, Any]) -> float:
     mass = finite_real_array(solid["mass_kg"], "mass_kg")
     if mass.shape != ():
-        raise ValueError("mass_kg must be one number")
+        raise ValueError(f"{solid.get('name', 'subject')} mass_kg must be one number")
     return float(mass)
 
 
@@ -206,7 +274,7 @@ def _placed(solid: Mapping[str, Any]) -> RigidInertia:
 
 
 def _solid_record(
-    spec: Mapping[str, Any], body: str, name: str, placed: RigidInertia
+    body: str, name: str, placed: RigidInertia, attribution: tuple[str, str, str]
 ) -> tuple[dict[str, Any], np.ndarray]:
     """One table row in the body frame, and the ellipsoid axes in that frame."""
     shape = inertia_ellipsoid(placed.mass_kg, placed.inertia_com_kg_m2)
@@ -219,7 +287,7 @@ def _solid_record(
         flags.append("near-equal moments, axis directions arbitrary")
     if is_hand_solid(name):
         flags.append(f"hand solid carried by {body.rsplit('/', 1)[-1]}")
-    source, provenance, segment = _source(spec, body, name)
+    source, provenance, segment = attribution
     return {
         "solid": name,
         "body": body,
@@ -274,6 +342,13 @@ def build_inertia_view(
     ids = np.arange(len(q)) if sample_ids is None else sample_ids
     if finite_real_array(ids, "sample_ids").shape != (len(q),):
         raise ValueError("configurations and sample_ids must be paired")
+    subject = _subject_mass(spec)
+    targets = _targets(spec, subject)
+    remaining = _club_budget(spec.get("club") or {})
+    if spec.get("schema_version") == "full-body-v1":
+        for side in ("L", "R"):
+            remaining[f"{side}Hand"] = targets.get("hand", 0.0) / 2
+            remaining[f"{side}HandStandoff"] = 0.01
     records, axes, bodies, massless = [], [], [], []
     for body in spec["bodies"]:
         placed = []
@@ -283,7 +358,12 @@ def build_inertia_view(
                 massless.append(solid["name"])
                 continue
             placed.append(_placed(solid))
-            row, frame = _solid_record(spec, body["name"], solid["name"], placed[-1])
+            attribution = _source(
+                spec, body["name"], solid["name"], placed[-1].mass_kg, remaining
+            )
+            row, frame = _solid_record(
+                body["name"], solid["name"], placed[-1], attribution
+            )
             body_rows.append(row)
             axes.append(frame)
         if placed:
@@ -311,7 +391,7 @@ def build_inertia_view(
         "trajectory_sha256": hashlib.sha256(q.astype("<f8").tobytes()).hexdigest(),
         "samples": len(q),
         "total_mass_kg": float(masses.sum()),
-        "mass_ledger": _mass_ledger(spec, records),
+        "mass_ledger": _mass_ledger(subject, targets, records),
         "solids": records,
         "bodies": bodies,
         "massless_solids": massless,

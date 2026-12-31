@@ -402,3 +402,60 @@ def test_budget_keeps_missing_segments_and_table_rounding_visible() -> None:
     assert sum(row["delta_kg"] for row in rows.values()) + ledger[
         "table_minus_subject_kg"
     ] == pytest.approx(ledger["excess_kg"], abs=1e-12)
+
+
+def _static_document(spec: dict[str, Any]) -> dict[str, Any]:
+    """Inspect the mass budget independently of the trajectory."""
+    poses = {body["name"]: np.eye(4) for body in spec["bodies"]}
+    q = np.zeros((1, len(spec["coordinate_order"])))
+    return build_inertia_view(json.dumps(spec).encode(), q, lambda _: poses).document
+
+
+def test_lift_body_hands_follow_subject_table() -> None:
+    """The full-body-v1 grip can also carry subject-scaled hands."""
+    fixture = Path(__file__).resolve().parents[3] / (
+        "docs/development/lifting/evidence/lift_body/lift_body_spec.json"
+    )
+    doc = _static_document(json.loads(fixture.read_bytes()))
+    hands = [r for r in doc["solids"] if r["solid"].endswith("Hand")]
+    assert len(hands) == 2
+    assert all(r["mass_source"] == "table_derived" for r in hands)
+    assert doc["mass_ledger"]["segments"]["hand"]["delta_kg"] == pytest.approx(0)
+    club = next(b for b in doc["bodies"] if b["body"].endswith("/Clubface Vector"))
+    assert club["mass_by_source_kg"]["table_derived"] == pytest.approx(0.976)
+
+
+@pytest.mark.parametrize(
+    ("case", "unknown", "equipment"),
+    [
+        ("extra", 5.0, 0.428),
+        ("duplicate", 0.268, 0.428),
+        ("hand", 7.0, 0.428),
+        ("shaft", 0.2, 0.318),
+        ("total", 0.428, 0.0),
+    ],
+)
+def test_unexplained_grip_assembly_mass_is_untraced(
+    case: str, unknown: float, equipment: float
+) -> None:
+    """Names alone cannot establish provenance or spend the same part twice."""
+    spec = json.loads(FIXTURE.read_bytes())
+    parts = next(
+        b["solids"] for b in spec["bodies"] if b["name"].endswith("/Clubface Vector")
+    )
+    by_leaf = {s["name"].split("/")[-1]: s for s in parts}
+    if case in {"extra", "duplicate"}:
+        extra = by_leaf["Clubhead"].copy()
+        if case == "extra":
+            extra["name"] = extra["name"].replace("Clubhead", "Mystery")
+            extra["mass_kg"] = unknown
+        parts.append(extra)
+    elif case == "total":
+        spec["club"]["total_mass_kg"] = 0.1
+    else:
+        by_leaf["LHand" if case == "hand" else "Rigid Shaft"]["mass_kg"] = unknown
+    doc = _static_document(spec)
+    assert doc["mass_ledger"]["untraced_mass_kg"] == pytest.approx(unknown)
+    club = next(b for b in doc["bodies"] if b["body"].endswith("/Clubface Vector"))
+    assert club["mass_by_source_kg"].get("equipment", 0) == pytest.approx(equipment)
+    assert sum(club["mass_by_source_kg"].values()) == pytest.approx(club["mass_kg"])
