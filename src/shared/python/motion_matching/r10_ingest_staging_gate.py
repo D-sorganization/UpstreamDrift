@@ -3,7 +3,8 @@
 This gate validates caller-declared receipts (digests, sizes, tile statistics,
 and pose spreads) for staged artifacts; it does not open PNG/NPZ artifacts or
 recompute pixels or poses. Producers upstream must compute the declared
-numbers from the real artifacts.
+numbers from the real artifacts. The one artifact read here is the held driver
+head: the caller's pin must equal the digest of the committed file.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import re
 import sys
 import tempfile
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -33,6 +34,7 @@ REQUIRED_ENGINES: Final = frozenset(
 )
 CANONICAL_KEYFRAMES: Final = ("address", "top", "downswing", "impact", "finish")
 HELD_DRIVER_HEAD_RELPATH: Final[str] = "assets/club_heads/driver-head-460cc.xml"
+_REPO_ROOT: Final = Path(__file__).resolve().parents[4]
 MAX_POSE_SPREAD_RAD: Final[float] = 2.5e-3
 EMPTY_SHA256: Final[str] = (
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -225,9 +227,7 @@ def _asset_relpath(p: Any, name: str) -> str:
 
 
 def _default_provenance_validator(payload: Mapping[str, object]) -> None:
-    script = (
-        Path(__file__).resolve().parents[4] / "scripts" / "check_swing_provenance.py"
-    )
+    script = _REPO_ROOT / "scripts" / "check_swing_provenance.py"
     spec = importlib.util.spec_from_file_location("check_swing_provenance", script)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Unable to load {script}")
@@ -264,8 +264,56 @@ _PANEL_RECORD_KEYS: Final = frozenset(
         "sheet_sha256",
         "sheet_size_bytes",
         "cross_engine_pose_spread_rad",
+        "keyframe_labels",
+        "keyframe_indices",
+        "tile_pixel_stds",
+        "adjacent_tile_l1_deltas",
     }
 )
+
+
+def _shallow_record(obj: Any, *exclude: str) -> dict[str, Any]:
+    """Field mapping of a dataclass without ``asdict``'s recursive deep copy."""
+    return {f.name: getattr(obj, f.name) for f in fields(obj) if f.name not in exclude}
+
+
+def _committed_driver_head_sha256() -> str:
+    """SHA-256 of the committed held driver head (LF line endings)."""
+    try:
+        data = (_REPO_ROOT / HELD_DRIVER_HEAD_RELPATH).read_bytes()
+    except OSError as exc:
+        raise R10HeldAssetViolationError("HELD_DRIVER_HEAD unreadable") from exc
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _check_tile_evidence(
+    labels: object,
+    indices: object,
+    stds: object,
+    deltas: object,
+    shared_indices: tuple[int, ...] | None,
+) -> dict[str, Any]:
+    """Validate one panel's keyframe and tile receipts; return sealed values."""
+    if not isinstance(labels, (list, tuple)) or tuple(labels) != CANONICAL_KEYFRAMES:
+        raise R10ContactSheetParityError("keyframe_labels mismatch")
+    if not isinstance(indices, (list, tuple)):
+        raise R10ContactSheetParityError("keyframe_indices must be a tuple")
+    ix = tuple(indices)
+    bad_ix = any(isinstance(i, bool) or not isinstance(i, int) for i in ix)
+    if len(ix) != 5 or bad_ix or ix[0] < 0 or list(ix) != sorted(set(ix)):
+        raise R10ContactSheetParityError("keyframe_indices invalid")
+    if shared_indices is not None and ix != shared_indices:
+        raise R10ContactSheetParityError("keyframe_indices differ across engines")
+    std_vec = _f64_vec(stds, "tile_pixel_stds", 5)
+    delta_vec = _f64_vec(deltas, "adjacent_tile_l1_deltas", 4)
+    if float(np.min(std_vec)) < 1.0 or float(np.min(delta_vec)) < 1.0:
+        raise R10ContactSheetParityError("tiles lack variance/delta >= 1.0")
+    return {
+        "keyframe_labels": CANONICAL_KEYFRAMES,
+        "keyframe_indices": ix,
+        "tile_pixel_stds": std_vec.tolist(),
+        "adjacent_tile_l1_deltas": delta_vec.tolist(),
+    }
 
 
 def _check_panel_common(
@@ -316,32 +364,22 @@ def _validate_panels(
         if sheet_sha in seen_sheet_shas:
             raise R10ContactSheetParityError("duplicate contact sheet sha256")
         seen_sheet_shas.append(sheet_sha)
-        if p.keyframe_labels != CANONICAL_KEYFRAMES:
-            raise R10ContactSheetParityError("keyframe_labels mismatch")
-        ix = p.keyframe_indices
-        if not isinstance(ix, tuple):
-            raise R10ContactSheetParityError("keyframe_indices must be a tuple")
-        bad_ix = any(isinstance(i, bool) or not isinstance(i, int) for i in ix)
-        if len(ix) != 5 or bad_ix or ix[0] < 0 or list(ix) != sorted(set(ix)):
-            raise R10ContactSheetParityError("keyframe_indices invalid")
-        if shared_ix is None:
-            shared_ix = ix
-        elif ix != shared_ix:
-            raise R10ContactSheetParityError("keyframe_indices differ across engines")
-        stds = _f64_vec(p.tile_pixel_stds, "tile_pixel_stds", 5)
-        deltas = _f64_vec(p.adjacent_tile_l1_deltas, "adjacent_tile_l1_deltas", 4)
-        if float(np.min(stds)) < 1.0 or float(np.min(deltas)) < 1.0:
-            raise R10ContactSheetParityError("tiles lack variance/delta >= 1.0")
-        max_spread = max(max_spread, sp)
-        rec_p = asdict(p)
-        rec_p["cross_engine_pose_spread_rad"] = sp
-        for k in (
-            "keyframe_labels",
-            "keyframe_indices",
-            "tile_pixel_stds",
-            "adjacent_tile_l1_deltas",
+        if not isinstance(p.keyframe_labels, tuple) or not isinstance(
+            p.keyframe_indices, tuple
         ):
-            rec_p.pop(k, None)
+            raise R10ContactSheetParityError("keyframe fields must be tuples")
+        evidence = _check_tile_evidence(
+            p.keyframe_labels,
+            p.keyframe_indices,
+            p.tile_pixel_stds,
+            p.adjacent_tile_l1_deltas,
+            shared_ix,
+        )
+        shared_ix = evidence["keyframe_indices"]
+        max_spread = max(max_spread, sp)
+        rec_p = _shallow_record(p)
+        rec_p["cross_engine_pose_spread_rad"] = sp
+        rec_p.update(evidence)
         out.append(rec_p)
     if len(seen) != len(REQUIRED_ENGINES) or set(seen) != REQUIRED_ENGINES:
         raise R10ContactSheetParityError(
@@ -368,9 +406,11 @@ def _check_club_common(
     if rec["clubhead_access_mode"] != "readonly":
         raise R10HeldAssetViolationError("HELD_DRIVER_HEAD requires readonly")
     if club_id == "canonical_driver":
-        if rec[
-            "clubhead_asset_relpath"
-        ] != HELD_DRIVER_HEAD_RELPATH or not hmac.compare_digest(asset_sha, pinned_sha):
+        if (
+            rec["clubhead_asset_relpath"] != HELD_DRIVER_HEAD_RELPATH
+            or not hmac.compare_digest(asset_sha, pinned_sha)
+            or not hmac.compare_digest(pinned_sha, _committed_driver_head_sha256())
+        ):
             raise R10HeldAssetViolationError("HELD_DRIVER_HEAD mismatch")
     else:
         _asset_relpath(rec["clubhead_asset_relpath"], "clubhead_asset_relpath")
@@ -381,7 +421,7 @@ def _validate_bundle(
     pinned_sha: str,
     val: Callable[[Mapping[str, object]], object],
 ) -> dict[str, object]:
-    rec = asdict(b)
+    rec = _shallow_record(b, "club_id", "provenance_payload", "contact_sheet_panels")
     _check_club_common(b.club_id, rec, pinned_sha)
     if (
         isinstance(b.provenance_payload, Mapping)
@@ -401,8 +441,6 @@ def _validate_bundle(
             "provenance validator must raise on failure and return None", verdict
         )
     max_spread, panels_out = _validate_panels(b.contact_sheet_panels)
-    rec.pop("club_id", None)
-    rec.pop("provenance_payload", None)
     rec.update(
         provenance_verified=True,
         max_pose_spread_rad=max_spread,
@@ -429,6 +467,7 @@ def _validate_club_record(club_id: str, rec: object, pinned_sha: str) -> None:
     seen_sheets: list[str] = []
     seen_sheet_shas: list[str] = []
     panel_max_spread = 0.0
+    shared_ix: tuple[int, ...] | None = None
     for p in panels:
         if not isinstance(p, Mapping) or set(p.keys()) != _PANEL_RECORD_KEYS:
             raise R10ContactSheetParityError("panel record keys mismatch")
@@ -447,6 +486,13 @@ def _validate_club_record(club_id: str, rec: object, pinned_sha: str) -> None:
         if sheet_sha in seen_sheet_shas:
             raise R10ContactSheetParityError("duplicate contact sheet sha256")
         seen_sheet_shas.append(sheet_sha)
+        shared_ix = _check_tile_evidence(
+            p["keyframe_labels"],
+            p["keyframe_indices"],
+            p["tile_pixel_stds"],
+            p["adjacent_tile_l1_deltas"],
+            shared_ix,
+        )["keyframe_indices"]
         panel_max_spread = max(panel_max_spread, sp)
     if len(seen) != len(REQUIRED_ENGINES) or set(seen) != REQUIRED_ENGINES:
         raise R10ContactSheetParityError(
@@ -581,10 +627,9 @@ def verify_r10_staging_manifest_digest(
     payload, or any invariant the body no longer satisfies; raises
     ``R10StagingContractError`` only when ``manifest`` is not a manifest.
 
-    ``expected_driver_head_sha256`` optionally pins the held driver head: a
-    resealed body that swaps both the pinned field and the driver clubhead
-    digest is self-consistent without it, so callers that must prove the
-    held head is unchanged should supply the expected digest.
+    The sealed driver-head pin must equal the committed head's digest.
+    ``expected_driver_head_sha256`` additionally requires the pin to equal a
+    caller-held digest.
     """
     if not isinstance(manifest, R10StagingIngestManifestV1):
         raise R10StagingContractError("manifest must be R10StagingIngestManifestV1")
@@ -602,6 +647,17 @@ def verify_r10_staging_manifest_digest(
     return _manifest_invariants_hold(manifest, expected_driver_head_sha256)
 
 
+def _is_r10_manifest(path: Path) -> bool:
+    """True iff ``path`` is a readable earlier R10 staging manifest."""
+    if not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_bytes())
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and data.get("schema_version") == SCHEMA_VERSION
+
+
 def write_r10_staging_manifest(
     manifest: R10StagingIngestManifestV1,
     output_path: Path,
@@ -612,9 +668,10 @@ def write_r10_staging_manifest(
     """Atomically write a verified R10 staging manifest under ``staging_root``.
 
     ``output_path`` must resolve inside ``staging_root`` and inside the
-    ``staging/r10`` namespace (either the root itself ends ``staging/r10`` or
-    the path relative to the root starts with ``r10``); any other destination
-    raises ``R10StagingPathError`` before any directory is created.
+    ``staging/r10`` namespace (either the root itself ends ``staging/r10``, or
+    it ends ``staging`` and the path relative to it starts with ``r10``). Only
+    an earlier R10 manifest may be overwritten. Any other destination raises
+    ``R10StagingPathError`` before any directory is created.
     ``expected_driver_head_sha256`` is forwarded to the verifier.
     """
     if not verify_r10_staging_manifest_digest(
@@ -640,12 +697,17 @@ def write_r10_staging_manifest(
         raise R10StagingPathError("output_path outside staging_root", output_path)
     rel_parts = dest.relative_to(root).parts
     root_is_r10 = len(root.parts) >= 2 and root.parts[-2:] == ("staging", "r10")
-    if not root_is_r10 and not (rel_parts and rel_parts[0] == "r10"):
+    under_r10 = root.name == "staging" and rel_parts[0] == "r10"
+    if not (root_is_r10 or under_r10):
         raise R10StagingPathError(
             "output_path outside staging/r10 namespace", output_path
         )
     if dest.is_dir():
         raise R10StagingPathError("output_path is a directory", output_path)
+    if dest.exists() and not _is_r10_manifest(dest):
+        raise R10StagingPathError(
+            "refusing to overwrite a non-manifest file", output_path
+        )
     payload = (
         json.dumps(asdict(manifest), indent=2, sort_keys=True, allow_nan=False) + "\n"
     ).encode("utf-8")

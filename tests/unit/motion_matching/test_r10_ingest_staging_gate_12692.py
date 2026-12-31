@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from collections.abc import Mapping
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -16,7 +17,8 @@ from src.shared.python.motion_matching import r10_ingest_staging_gate as g
 
 pytestmark = pytest.mark.unit
 
-PINNED_SHA = "1" * 64
+_HELD_HEAD = Path(__file__).resolve().parents[3] / g.HELD_DRIVER_HEAD_RELPATH
+PINNED_SHA = hashlib.sha256(_HELD_HEAD.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 IRON_SHA = "2" * 64
 
 
@@ -647,35 +649,20 @@ def test_verify_expected_driver_head_rejects_resealed_pinned_swap(
     tmp_path: Path,
 ) -> None:
     forged = _resealed_pinned_swap()
-    # Self-consistent reseal passes without an expected pin (documented
-    # limitation); an expected pin proves the #12692 held head is unchanged.
-    assert g.verify_r10_staging_manifest_digest(forged) is True
-    assert (
-        g.verify_r10_staging_manifest_digest(
-            forged, expected_driver_head_sha256=PINNED_SHA
+    assert g.verify_r10_staging_manifest_digest(forged) is False
+    for expected in (PINNED_SHA, "f" * 64):
+        assert (
+            g.verify_r10_staging_manifest_digest(
+                forged, expected_driver_head_sha256=expected
+            )
+            is False
         )
-        is False
-    )
-    assert (
-        g.verify_r10_staging_manifest_digest(
-            forged, expected_driver_head_sha256="f" * 64
-        )
-        is True
-    )
     with pytest.raises(g.R10StagingContractError):
         g.write_r10_staging_manifest(
             forged,
-            tmp_path / "staging" / "MANIFEST.json",
+            tmp_path / "staging" / "r10" / "MANIFEST.json",
             staging_root=tmp_path / "staging",
-            expected_driver_head_sha256=PINNED_SHA,
         )
-    written = g.write_r10_staging_manifest(
-        forged,
-        tmp_path / "staging" / "r10" / "MANIFEST.json",
-        staging_root=tmp_path / "staging",
-        expected_driver_head_sha256="f" * 64,
-    )
-    assert written.is_file()
 
 
 @pytest.mark.parametrize(
@@ -917,4 +904,79 @@ def test_resealed_max_spread_mismatch_fails_verify() -> None:
         m,
         **_club_edit("canonical_driver", max_pose_spread_rad=0.0)(m),
     )
+    assert g.verify_r10_staging_manifest_digest(forged) is False
+
+
+def test_build_rejects_a_pin_that_is_not_the_committed_driver_head() -> None:
+    fake = "1" * 64
+    drv = replace(_bundle("canonical_driver"), clubhead_asset_sha256=fake)
+    with pytest.raises(g.R10HeldAssetViolationError, match="HELD_DRIVER_HEAD"):
+        g.build_r10_staging_manifest(
+            (drv, _bundle("canonical_7iron")),
+            pinned_driver_head_sha256=fake,
+            generated_at_utc="2026-12-17T12:00:00Z",
+            provenance_validator=_prov_ok,
+        )
+
+
+@pytest.mark.parametrize("existing", ['{"live": true}', "not json", "[1]", "\udcff"])
+def test_writer_refuses_to_overwrite_a_non_manifest_file(
+    tmp_path: Path, existing: str
+) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    root = tmp_path / "staging" / "r10"
+    root.mkdir(parents=True)
+    target = root / "index.json"
+    target.write_bytes(existing.encode("utf-8", "surrogateescape"))
+    before = target.read_bytes()
+    with pytest.raises(g.R10StagingPathError, match="overwrite"):
+        g.write_r10_staging_manifest(m, target, staging_root=root)
+    assert target.read_bytes() == before
+
+
+def test_writer_replaces_an_earlier_r10_manifest(tmp_path: Path) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    root = tmp_path / "staging" / "r10"
+    first = g.write_r10_staging_manifest(m, root / "m.json", staging_root=root)
+    assert g.write_r10_staging_manifest(m, first, staging_root=root) == first
+
+
+def test_writer_rejects_an_r10_folder_outside_a_staging_tree(tmp_path: Path) -> None:
+    m = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    live = tmp_path / "swing-datastore"
+    with pytest.raises(g.R10StagingPathError, match="namespace"):
+        g.write_r10_staging_manifest(m, live / "r10" / "m.json", staging_root=live)
+    assert not live.exists()
+
+
+def test_uncopyable_provenance_payload_is_not_deep_copied() -> None:
+    drv = replace(
+        _bundle("canonical_driver"),
+        provenance_payload={"lineage_ok": True, "handle": threading.Lock()},
+    )
+    assert g.verify_r10_staging_manifest_digest(_build(drv, _bundle("canonical_7iron")))
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("keyframe_labels", ["address"]),
+        ("keyframe_indices", [0, 12, 12, 34, 48]),
+        ("keyframe_indices", [1, 13, 25, 35, 49]),
+        ("tile_pixel_stds", [0.0] * 5),
+        ("adjacent_tile_l1_deltas", [0.0] * 4),
+    ],
+)
+def test_sealed_record_keeps_tile_evidence_the_verifier_rechecks(
+    field: str, value: object
+) -> None:
+    built = _build(_bundle("canonical_driver"), _bundle("canonical_7iron"))
+    reloaded = json.loads(json.dumps(asdict(built)))
+    assert g.verify_r10_staging_manifest_digest(
+        g.R10StagingIngestManifestV1(**reloaded)
+    )
+    panels = reloaded["clubs"]["canonical_driver"]["contact_sheet_panels"]
+    assert panels[0]["tile_pixel_stds"] == [14.2, 16.5, 18.1, 19.4, 15.0]
+    panels[0][field] = value
+    forged = _reseal(built, clubs=reloaded["clubs"])
     assert g.verify_r10_staging_manifest_digest(forged) is False
