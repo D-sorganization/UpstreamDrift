@@ -124,3 +124,26 @@ def test_wrong_grip_power_rejected(
     monkeypatch.setattr(arm, "contact_wrench", shifted)
     with pytest.raises(ValueError, match="power"):
         export_phase(trace.time, trace.q, trace.qdot, trace.controls, params)
+
+
+def test_corrupt_elbow_drift_cannot_hide_in_residual(
+    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts.research.proximal_distal_energy.signed_phase_work import export_phase
+
+    trace, params = motion
+    tr = arm.two_arm_joint_transfer_trajectory(
+        trace.time, trace.q, trace.qdot, trace.controls, params
+    )
+    tr.force_drift[:, 1, 0] += 1
+    tr.force_control[:, 1, 0] -= 1
+    monkeypatch.setattr(arm, "two_arm_joint_transfer_trajectory", lambda *args: tr)
+    with pytest.raises(ValueError, match="zero-command"):
+        export_phase(trace.time, trace.q, trace.qdot, trace.controls, params)
+
+
+def test_reversed_unsigned_time_rejected() -> None:
+    from scripts.research.proximal_distal_energy.signed_phase_work import phase_shares
+
+    with pytest.raises(ValueError, match="increasing"):
+        phase_shares(np.array([2, 1], dtype=np.uint8), np.ones(2), np.zeros(2))
