@@ -79,36 +79,65 @@ class ClubTarget:
         _validate_clubtarget(self)
 
 
-def _validate_time(time: np.ndarray) -> int:
-    """Check the time vector and return its length ``N``."""
+def _check_real_track(values: np.ndarray, name: str) -> None:
+    if values.dtype.kind not in "iuf" or not np.isfinite(values).all():
+        raise ValueError(f"{name} must contain real numbers without NaN or Inf")
+
+
+def _validate_tracks(
+    time: np.ndarray,
+    butt: np.ndarray,
+    clubhead: np.ndarray,
+    quat: np.ndarray,
+    *,
+    raw: bool,
+) -> int:
+    """Check the shared raw and aligned trajectory layout before indexing."""
+    clock = "raw_time" if raw else "time"
     if time.ndim != 1:
-        raise ValueError(f"time must be 1-D, got shape {time.shape}")
-    n = time.shape[0]
+        raise ValueError(f"{clock} must be 1-D, got shape {time.shape}")
+    n = len(time)
     if n < 2:
-        raise ValueError(f"time must have at least 2 samples (got {n})")
-    if abs(float(time[0])) > TIME_EPS:
+        raise ValueError(f"{clock} must have at least 2 samples (got {n})")
+    _check_real_track(time, clock)
+    if not raw and abs(float(time[0])) > TIME_EPS:
         raise ValueError(f"time[0] must be 0, got {time[0]!r}")
-    if not np.all(np.diff(time) > 0):
-        raise ValueError("time must be strictly increasing")
-    return n
+    if not np.all(time[1:] > time[:-1]):
+        raise ValueError(f"{clock} must be strictly increasing")
 
-
-def _validate_shapes(t: ClubTarget, n: int) -> None:
-    """Verify trajectory arrays match ``time``'s row count."""
+    quat_name = "raw_quat" if raw else "club_quat"
     for name, arr, cols in (
-        ("butt", t.butt, 3),
-        ("clubhead", t.clubhead, 3),
-        ("club_quat", t.club_quat, 4),
+        ("raw_butt" if raw else "butt", butt, 3),
+        ("raw_clubhead" if raw else "clubhead", clubhead, 3),
+        (quat_name, quat, 4),
     ):
         if arr.shape != (n, cols):
             raise ValueError(f"{name} must have shape ({n}, {cols}), got {arr.shape}")
+        _check_real_track(arr, name)
+
+    deviations = np.abs(row_euclidean_norm(quat) - 1.0)
+    if np.any(deviations > QUAT_NORM_TOL):
+        raise ValueError(
+            f"{quat_name} rows must be unit-norm to within "
+            f"{QUAT_NORM_TOL} (max deviation {float(deviations.max()):.2e})"
+        )
+    return n
+
+
+def _check_impact_index(index: int, n: int, *, raw: bool) -> None:
+    first = 0 if raw else 1
+    if (
+        isinstance(index, bool)
+        or not isinstance(index, (int, np.integer))
+        or not first <= index < first + n
+    ):
+        name = "impact_idx_raw" if raw else "impact_idx"
+        raise ValueError(f"{name} must be an integer in [{first}, {first + n - 1}]")
 
 
 def _validate_positions(t: ClubTarget) -> None:
-    """Reject NaN/Inf and implausibly large position vectors."""
+    """Reject implausibly large position vectors on the simulation grid."""
     for name, arr in (("butt", t.butt), ("clubhead", t.clubhead)):
-        if not np.all(np.isfinite(arr)):
-            raise ValueError(f"{name} contains NaN or Inf")
         norms = row_euclidean_norm(arr)
         if np.any(norms >= MAX_POSITION_NORM_M):
             raise ValueError(
@@ -119,17 +148,8 @@ def _validate_positions(t: ClubTarget) -> None:
 
 def _validate_clubtarget(t: ClubTarget) -> None:
     """Enforce the CLUB_IK_SPEC validation rules."""
-    n = _validate_time(t.time)
-    _validate_shapes(t, n)
+    n = _validate_tracks(t.time, t.butt, t.clubhead, t.club_quat, raw=False)
     _validate_positions(t)
-    qnorms = row_euclidean_norm(t.club_quat)
-    if np.any(np.abs(qnorms - 1.0) > QUAT_NORM_TOL):
-        max_dev = float(np.abs(qnorms - 1.0).max())
-        raise ValueError(
-            "club_quat rows must be unit-norm to within "
-            f"{QUAT_NORM_TOL} (max deviation {max_dev:.2e})"
-        )
-    if not (1 <= int(t.impact_idx) <= n):
-        raise ValueError(f"impact_idx must be in [1, {n}], got {t.impact_idx}")
+    _check_impact_index(t.impact_idx, n, raw=False)
     if not isinstance(t.source, SourceProvenance):
         raise TypeError("source must be a SourceProvenance instance")

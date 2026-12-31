@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from .club_target import _check_impact_index, _validate_tracks
 from .loaders._align import detect_impact_index, resample_target
 from .target import AlignOptions
 
@@ -65,7 +66,7 @@ def align_to_simulation_grid(
         raw_clubhead:``(M, 3)`` raw clubhead position (m).
         raw_quat:    ``(M, 4)`` unit quaternions (w-first).
         opts:        Alignment options. Defaults to :class:`AlignOptions`.
-        impact_idx_raw: Optional pre-detected raw impact index. Defaults to
+        impact_idx_raw: Optional zero-based raw impact index. Defaults to
                         the speed-argmax estimator
                         :func:`detect_impact_index`.
 
@@ -76,17 +77,17 @@ def align_to_simulation_grid(
         ValueError: For shape mismatches or non-monotonic time.
     """
     options = opts if opts is not None else AlignOptions()
-    raw_time = np.asarray(raw_time, dtype=np.float64).reshape(-1)
-    if raw_time.shape[0] < 2:
-        raise ValueError("raw_time must have at least 2 samples")
-    if np.any(np.diff(raw_time) <= 0):
-        raise ValueError("raw_time must be strictly increasing")
-
-    impact = (
-        int(impact_idx_raw)
-        if impact_idx_raw is not None
-        else detect_impact_index(raw_time, raw_clubhead)
-    )
+    raw_time = np.asarray(raw_time)
+    n = _validate_tracks(raw_time, raw_butt, raw_clubhead, raw_quat, raw=True)
+    raw_time = np.asarray(raw_time, dtype=np.float64)
+    raw_butt = np.asarray(raw_butt, dtype=np.float64)
+    raw_quat = np.asarray(raw_quat, dtype=np.float64)
+    raw_clubhead = np.asarray(raw_clubhead, dtype=np.float64)
+    if impact_idx_raw is None:
+        impact = detect_impact_index(raw_time, raw_clubhead)
+    else:
+        _check_impact_index(impact_idx_raw, n, raw=True)
+        impact = int(impact_idx_raw)
 
     sim_time, butt, clubhead, quat, impact_out = resample_target(
         raw_time, raw_butt, raw_clubhead, raw_quat, impact, options
