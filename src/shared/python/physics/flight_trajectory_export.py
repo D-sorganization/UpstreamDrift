@@ -76,7 +76,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
+from numbers import Real
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -131,6 +132,27 @@ __all__ = [
 ]
 
 
+def _source_id(source_id: str | None, default: str) -> str:
+    identifier = default if source_id is None else source_id
+    if not isinstance(identifier, str):
+        raise TypeError("source_id must be a string")
+    if not identifier or identifier != identifier.strip():
+        raise ValueError("source_id must be trimmed and nonempty")
+    return identifier
+
+
+def _sample_number(value: object, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise TypeError(f"{name} must contain real numbers")
+    try:
+        number = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be finite") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite")
+    return number
+
+
 def _finite_triplet(vector: Any, name: str) -> list[float]:
     """Return a finite three-element SI vector as a plain float list.
 
@@ -138,15 +160,15 @@ def _finite_triplet(vector: Any, name: str) -> list[float]:
         TypeError: If ``vector`` is not a sized sequence of numbers.
         ValueError: If it does not have three finite components.
     """
+    if isinstance(vector, (str, bytes, bytearray, Mapping, Set)):
+        raise TypeError(f"{name} must be a numeric 3-vector")
     try:
-        values = [float(component) for component in vector]
-    except (TypeError, ValueError) as error:
+        size = len(vector)
+    except TypeError as error:
         raise TypeError(f"{name} must be a numeric 3-vector") from error
-    if len(values) != 3:
-        raise ValueError(f"{name} must have three components; got {len(values)}")
-    if not all(math.isfinite(value) for value in values):
-        raise ValueError(f"{name} must be finite; got {values!r}")
-    return values
+    if size != 3:
+        raise ValueError(f"{name} must have three components; got {size}")
+    return [_sample_number(component, name) for component in vector]
 
 
 def trajectory_parameter_digest(parameters: Mapping[str, float | int | str]) -> str:
@@ -215,8 +237,8 @@ def _validated_samples(
     samples: list[dict[str, Any]] = []
     previous: float | None = None
     for index, point in enumerate(points):
-        time_s = float(point.time)
-        if not math.isfinite(time_s) or time_s < 0.0:
+        time_s = _sample_number(point.time, f"sample {index} time")
+        if time_s < 0.0:
             raise ValueError(
                 f"sample {index} time must be finite and non-negative; got {time_s!r}"
             )
@@ -302,7 +324,7 @@ def flight_result_to_trajectory_record(
             "parameter_digest": digest,
         },
         "samples": _validated_samples(result),
-        "source_id": source_id or f"{UD_FLIGHT_FAMILY}:{model_name}",
+        "source_id": _source_id(source_id, f"{UD_FLIGHT_FAMILY}:{model_name}"),
     }
 
 
@@ -337,8 +359,8 @@ def pipeline_result_to_trajectory_record(
     }
     digest = trajectory_parameter_digest(params)
     model_name = "SwingBallFlightPipeline"
-    sid = (
-        source_id or f"{UD_FLIGHT_FAMILY}:{model_name}:{result.swing_state.engine_name}"
+    sid = _source_id(
+        source_id, f"{UD_FLIGHT_FAMILY}:{model_name}:{result.swing_state.engine_name}"
     )
 
     return {
