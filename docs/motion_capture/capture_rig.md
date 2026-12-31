@@ -287,6 +287,8 @@ only on the step you are looking at.
 a camera shows a live picture, and Assign's once every camera has an angle;
 until then a note beside it says what is missing. The numbered steps at the top
 still go to those steps at any time.
+A camera added to the plan while Assign is open, for example from Advanced mode,
+gets its own row there, and the angles already chosen stay.
 
 ### Live Camera HUD
 

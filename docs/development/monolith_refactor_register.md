@@ -104,6 +104,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1053 | `src/shared/python/motion_matching/pinocchio_g2_g3.py` |
 | 1052 | `src/api/services/chat_service.py` |
 | 1050 | `src/engines/physics_engines/opensim/python/spine/inverse_dynamics.py` |
+| 1048 | `src/tools/capture_rig/simple_panel.py` |
 | 1042 | `src/shared/python/grip_contact/matlab_kernel.py` |
 | 1042 | `src/tools/tour_matching_viewer/gui.py` |
 | 1040 | `src/bunkershot3d/solvers/mpm/order_of_accuracy.py` |
@@ -111,7 +112,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1037 | `src/tools/bunker_shot_gui/shot3d.py` |
 | 1036 | `src/tools/bunker_shot_gui/report.py` |
 | 1034 | `src/shared/python/motion_matching/pipeline/receipt_components.py` |
-| 1034 | `src/tools/capture_rig/simple_panel.py` |
 | 1032 | `src/launchers/launcher_ui_setup.py` |
 | 1028 | `src/shared/python/workspace/necromatcher_roster_replay_readiness.py` |
 | 1027 | `src/engines/physics_engines/opensim/python/full_body_osim.py` |

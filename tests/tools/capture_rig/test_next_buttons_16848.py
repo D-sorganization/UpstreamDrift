@@ -171,3 +171,67 @@ def test_only_an_open_button_stands_out(qtbot: QtBot) -> None:
     assert bar.button.styleSheet() == ""
     bar.wait_for(" ")
     assert bar.button.styleSheet() == bold
+
+
+def _replan(simple: SimplePanel, monkeypatch: pytest.MonkeyPatch, *views: str) -> None:
+    """Start the preview on a plan of ``views``, as Advanced mode can."""
+    preview = simple._rig.preview
+    monkeypatch.setattr(preview, "camera_states", lambda: dict.fromkeys(views, LIVE))
+    preview._set_views(views)
+    preview.state_changed.emit(True)
+
+
+def test_a_camera_added_in_advanced_mode_holds_assign(
+    simple: SimplePanel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    step, shell = simple.assign_step, simple._rig.mode_shell
+    assert step is not None
+    _replan(simple, monkeypatch, "cam_a")
+    simple.go_to(Step.ASSIGN)
+    step.set_role("cam_a", "FO")
+    step.set_auto_exposure("cam_a", True)
+    assert step.next_bar.button.isEnabled()
+
+    shell.set_mode(Mode.ADVANCED)
+    _replan(simple, monkeypatch, "cam_a", "cam_b")
+    shell.set_mode(Mode.SIMPLE)
+
+    kept = step.assignments()
+    assert [(a.camera_id, a.role) for a in kept] == [("cam_a", "FO"), ("cam_b", None)]
+    assert kept[0].auto_exposure
+    assert "cam_b" in step.next_bar.note.text()
+    step.next_bar.button.click()
+    assert simple.current_step() is Step.ASSIGN
+    simple.go_to(Step.CALIBRATE)  # the stepper still goes anywhere
+    assert simple.current_step() is Step.CALIBRATE
+    simple.go_to(Step.ASSIGN)
+    step.set_role("cam_b", "DTL")
+    step.next_bar.button.click()
+    assert simple.current_step() is Step.CALIBRATE
+
+
+def test_a_camera_removed_from_the_plan_leaves_assign(
+    simple: SimplePanel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    step = simple.assign_step
+    assert step is not None
+    _replan(simple, monkeypatch, "cam_a", "cam_b")
+    simple.go_to(Step.ASSIGN)
+    step.set_role("cam_a", "FO")
+    _replan(simple, monkeypatch, "cam_a")
+    assert [a.camera_id for a in step.assignments()] == ["cam_a"]
+    assert step.next_bar.button.isEnabled()
+
+
+def test_assign_keeps_its_rows_while_the_plan_stays_the_same(
+    simple: SimplePanel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stalling camera must not close a drop-down the operator has open."""
+    step = simple.assign_step
+    assert step is not None
+    _replan(simple, monkeypatch, "cam_a")
+    simple.go_to(Step.ASSIGN)
+    before = step._roles["cam_a"]
+    simple._rig.preview.cameras_changed.emit()
+    simple._rig.preview.state_changed.emit(False)
+    assert step._roles["cam_a"] is before

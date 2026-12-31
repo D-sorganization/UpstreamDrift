@@ -564,8 +564,8 @@ class SimplePanel(QWidget):
         self.chips.rescan.clicked.connect(self._connect_cameras)
         self.connect_next = _next_bar(Step.ASSIGN, control_tips.NEXT_ASSIGN_TIP)
         self.connect_next.requested.connect(lambda: self.go_to(Step.ASSIGN))
-        rig.preview.cameras_changed.connect(self._refresh_connect_next)
-        rig.preview.state_changed.connect(lambda _active: self._refresh_connect_next())
+        rig.preview.cameras_changed.connect(self._on_cameras)
+        rig.preview.state_changed.connect(lambda _active: self._on_cameras())
         self._refresh_connect_next()
         for page in self._pages():
             self.steps.addWidget(page)
@@ -615,6 +615,20 @@ class SimplePanel(QWidget):
             record,
             review,
         ]
+
+    def _on_cameras(self) -> None:
+        """Follow the preview's cameras on the steps that wait for them.
+
+        Advanced mode can change the plan while Assign is the open step, and
+        coming back does not enter the step again, so its rows follow here.
+        """
+        self._refresh_connect_next()
+        assign = self.assign_step
+        if assign is None or self.current_step() is not Step.ASSIGN:
+            return
+        planned = list(self.chips.states())
+        if planned != [row.camera_id for row in assign.assignments()]:
+            assign.set_cameras(planned)
 
     def _refresh_connect_next(self) -> None:
         """Open Step 1's way on while at least one camera delivers pictures."""
