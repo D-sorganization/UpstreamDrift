@@ -86,12 +86,14 @@ class Line:
 
 @dataclass(frozen=True)
 class Panel:
-    """One set of axes; ``x_label`` is empty for time."""
+    """One set of axes; ``band`` is (x, low, high), ``x_label`` is empty for time."""
 
     title: str
     units: str
     lines: list[Line]
+    band: tuple[Array, Array, Array] | None = None
     x_label: str = ""
+    equal: bool = False
 
 
 @dataclass(frozen=True)
@@ -129,6 +131,10 @@ def _split(data: PlotData, title: str, units: str, curves: list[Array]) -> Panel
         for i, (part, y) in enumerate(zip(_PARTS, curves, strict=True))
     ]
     return Panel(title, units, lines)
+
+
+def _one(data: PlotData, title: str, units: str, y: Array, label: str = "") -> Panel:
+    return Panel(title, units, [Line(label or title, data.from_impact(), y)])
 
 
 def _sequence(data: PlotData) -> Built:
@@ -196,6 +202,106 @@ def _path_forces(data: PlotData) -> Built:
     ], "Positive speeds up the hands. Gaps are where the hands barely move."
 
 
+def _ground(data: PlotData) -> Built:
+    force = data.columns("external_F")
+    x = data.from_impact()
+    labels = data.labels.get("external_F", ("ground",))
+    feet = [Line(k, x, force[:, i, 2], i + 1) for i, k in enumerate(labels)]
+    vertical = [Line("Total", x, force[..., 2].sum(axis=1)), *feet]
+    impulse = _running(data, force.sum(axis=1))
+    sums = [Line(k, x, impulse[:, i], i) for i, k in enumerate(("x", "y", "z"))]
+    paths = [
+        Line(label, data.single(name)[:, 0], data.single(name)[:, 1], i)
+        for i, (label, name) in enumerate(
+            (("Centre of pressure", "cop_xy_m"), ("Centre of mass", "com_xy_m"))
+        )
+    ]
+    panels = [
+        Panel("Vertical Ground Force", "N", vertical),
+        Panel("Ground Impulse from the First Sample", "N s", sums),
+        Panel(
+            "Path over the Ground, Seen from Above",
+            "World y (m)",
+            paths,
+            None,
+            "World x (m)",
+            True,
+        ),
+    ]
+    return panels, "The vertical impulse includes the support of body weight."
+
+
+def _drift(data: PlotData) -> Built:
+    x = data.from_impact()
+    sizes = [
+        Line(part, x, np.linalg.norm(data.single(name), axis=1), i)
+        for i, (part, name) in enumerate(
+            (("Drift", "grip_F_ztcf"), ("Control", "grip_F_zvcf")), start=1
+        )
+    ]
+    ratio = data.single("drift_control_ratio")[:, 0]
+    panels = [
+        Panel("Grip Force Size", "N", sizes),
+        _one(data, "Drift to Control Ratio", "1", ratio),
+    ]
+    return (
+        panels,
+        "Drift is the force with applied torques set to zero; control is the rest.",
+    )
+
+
+def _screw(data: PlotData) -> Built:
+    up = np.clip(data.single("axis_direction")[:, 2], -1.0, 1.0)
+    panels = [
+        _one(data, "Closure Rate", "deg/s", data.single("closure_deg_s")[:, 0]),
+        _one(data, "Screw Pitch", "m/rad", data.single("screw_pitch_m")[:, 0]),
+        _one(
+            data,
+            "Screw Axis Above Horizontal",
+            "deg",
+            np.degrees(np.arcsin(up)),
+            "Axis tilt",
+        ),
+    ]
+    return panels, "Positive closure rate closes the face."
+
+
+def _phase(data: PlotData) -> Built:
+    panels = []
+    for name, title, units in (
+        ("x_factor_deg", "X-Factor", "deg"),
+        ("sway_m", "Pelvis Sway", "m"),
+    ):
+        value = data.single(name)[:, 0]
+        line = Line(title, value, np.gradient(value, data.time_s))
+        label = f"{title} ({units})"
+        panels.append(
+            Panel(f"{title} Rate Against {title}", f"{units}/s", [line], None, label)
+        )
+    return panels, "Circles mark the first sample."
+
+
+def _reference(data: PlotData) -> Built:
+    swing, mean = data.columns("swing_deg"), data.columns("tour_mean_deg")
+    if swing.shape != mean.shape:
+        raise ValueError("swing_deg and tour_mean_deg must have the same labels")
+    x = data.from_impact()
+    spread = {"tour_low_deg", "tour_high_deg"} <= set(data.channels)
+    panels = []
+    for i, label in enumerate(data.labels.get("swing_deg", ("angle",))):
+        lines = [
+            Line("This swing", x, swing[:, i, 0]),
+            Line("Reference", x, mean[:, i, 0], 1),
+        ]
+        edges = [
+            data.columns(f"tour_{k}_deg")[:, i, 0] for k in ("low", "high") if spread
+        ]
+        band = (x, edges[0], edges[1]) if spread else None
+        panels.append(Panel(label.title(), "deg", lines, band))
+    missing = "The reference has no spread data, so no band is drawn."
+    return panels, "Shaded: reference band." if spread else missing
+
+
 _CATALOG: tuple[tuple[str, str, Callable[[PlotData], Built], str], ...] = (
     ("kinematic_sequence", "Kinematic Sequence", _sequence, "segment_speed_deg_s"),
     (
@@ -215,6 +321,26 @@ _CATALOG: tuple[tuple[str, str, Callable[[PlotData], Built], str], ...] = (
         "Forces Along the Hand Path",
         _path_forces,
         "path_force_N path_force_ztcf_N path_force_zvcf_N",
+    ),
+    ("ground_reaction", "Ground Reaction", _ground, "external_F cop_xy_m com_xy_m"),
+    (
+        "drift_control",
+        "Drift and Control",
+        _drift,
+        "grip_F_ztcf grip_F_zvcf drift_control_ratio",
+    ),
+    (
+        "screw_axis",
+        "Screw Axis and Closure Rate",
+        _screw,
+        "closure_deg_s screw_pitch_m axis_direction",
+    ),
+    ("phase_plots", "Phase Plots", _phase, "x_factor_deg sway_m"),
+    (
+        "reference_overlay",
+        "Comparison with the Reference",
+        _reference,
+        "swing_deg tour_mean_deg",
     ),
 )
 
@@ -254,7 +380,10 @@ def _document(plot: Plot, events: dict[str, float]) -> dict:
             }
             for k in panel.lines
         ]
-        panels.append(vars(panel) | {"lines": lines})
+        band = panel.band and dict(
+            zip(("x", "low", "high"), map(_numbers, panel.band), strict=True)
+        )
+        panels.append(vars(panel) | {"lines": lines, "band": band})
     return {
         "schema_version": 1,
         "id": plot.plot_id,
@@ -266,6 +395,8 @@ def _document(plot: Plot, events: dict[str, float]) -> dict:
 
 
 def _draw_panel(ax, panel: Panel, events: dict[str, float], x_label: str) -> None:
+    if panel.band is not None:
+        ax.fill_between(*panel.band, color=COLOURS[1], alpha=0.15, linewidth=0)
     for line in panel.lines:
         colour = COLOURS[line.colour % len(COLOURS)]
         ax.plot(line.x, line.y, color=colour, linewidth=2, label=line.label)
@@ -288,6 +419,8 @@ def _draw_panel(ax, panel: Panel, events: dict[str, float], x_label: str) -> Non
     ax.set_title(panel.title, loc="left", fontsize=10, pad=16)
     ax.set_xlabel(panel.x_label or x_label)
     ax.set_ylabel("" if panel.units == "1" else panel.units)
+    if panel.equal:
+        ax.set_aspect("equal", adjustable="datalim")
     ax.grid(True, color=_GRID, linewidth=0.8)
     ax.set_axisbelow(True)
     ax.spines[["top", "right"]].set_visible(False)

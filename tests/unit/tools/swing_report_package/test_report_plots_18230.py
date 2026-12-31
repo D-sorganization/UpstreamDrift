@@ -32,6 +32,11 @@ def made_up_swing(samples: int = 241) -> PlotData:
     speed = np.stack([size * bump(at, 0.09) for at, size in peaks], axis=1)
     along_x = np.array([1.0, 0.0, 0.0])
     velocity = t[:, None] * along_x
+    turn = 50 * bump(0.85, 0.25)
+    split = 0.5 + 0.35 * np.tanh((t - 0.9) / 0.08)
+    up = 800 + 500 * bump(1.0, 0.08)
+    foot = np.stack([up * split, up * (1 - split)], axis=1)[..., None]
+    axis = np.stack([np.cos(t), 0 * t, np.sin(t)], axis=1)
     channels = {
         "segment_speed_deg_s": speed,
         "kinetic_energy_J": (speed / 200) ** 2,
@@ -44,11 +49,24 @@ def made_up_swing(samples: int = 241) -> PlotData:
         "path_force_N": np.where(t > 0.5, 150.0, np.nan),
         "path_force_ztcf_N": np.where(t > 0.5, 100.0, np.nan),
         "path_force_zvcf_N": np.where(t > 0.5, 50.0, np.nan),
+        "drift_control_ratio": np.full(samples, 2.0),
+        "external_F": foot * [0.1, 0.05, 1.0],
+        "cop_xy_m": np.stack([0.3 * split, 0.05 * np.sin(5 * t)], axis=1),
+        "com_xy_m": np.stack([0.1 + 0.1 * split, 0.02 + 0 * t], axis=1),
+        "closure_deg_s": 2000 * bump(1.05, 0.06),
+        "screw_pitch_m": 0.05 * np.sin(4 * t),
+        "axis_direction": axis,
+        "x_factor_deg": turn,
+        "sway_m": 0.08 * np.sin(5 * t),
+        "swing_deg": np.stack([turn, 2 * turn], axis=1),
+        "tour_mean_deg": np.stack([turn + 5, 2 * turn - 8], axis=1),
     }
     labels = dict.fromkeys(
         ("segment_speed_deg_s", "kinetic_energy_J", "joint_power_W", "energy_flow_W"),
         BODIES,
     )
+    labels["external_F"] = ("lead foot", "trail foot")
+    labels |= dict.fromkeys(("swing_deg", "tour_mean_deg"), ("pelvis", "thorax"))
     events = {"top": 0.8, "impact": 1.05}
     classes = dict.fromkeys(channels, "estimated")
     return PlotData(t, channels, labels, events, classes, synthetic=True)
@@ -75,6 +93,11 @@ def test_a_complete_swing_gives_every_plot() -> None:
         "energy_power",
         "work_impulse",
         "hand_path_forces",
+        "ground_reaction",
+        "drift_control",
+        "screw_axis",
+        "phase_plots",
+        "reference_overlay",
     ]
     assert not [plot.unavailable for plot in plots.values() if plot.unavailable]
 
@@ -94,15 +117,40 @@ def test_work_and_impulse_match_the_closed_form() -> None:
     assert _line(plot, 2, "Total").y[-1] == pytest.approx(150 * (1.2 - 0.0025))
 
 
+def test_time_runs_from_impact_and_axis_tilt_is_from_horizontal() -> None:
+    plot = _plots(made_up_swing())["screw_axis"]
+    tilt = _line(plot, 2, "Axis tilt")
+    assert (tilt.x[0], tilt.x[-1]) == pytest.approx((-1.05, 0.15))
+    assert tilt.y[-1] == pytest.approx(np.degrees(1.2))
+
+
+def test_the_phase_plot_uses_the_time_derivative() -> None:
+    data = made_up_swing()
+    data.channels["x_factor_deg"] = 30 * data.time_s
+    line = _plots(data)["phase_plots"].panels[0].lines[0]
+    assert line.y == pytest.approx(np.full(241, 30.0))
+
+
 def test_a_missing_channel_is_named_and_not_drawn(tmp_path: Path) -> None:
     data = made_up_swing()
     del data.channels["grip_F_ztcf"]
-    assert "grip_F_ztcf" in _plots(data)["work_impulse"].unavailable
+    assert "grip_F_ztcf" in _plots(data)["drift_control"].unavailable
     _keep(data, "grip_F")
     index = json.loads(write_plots(data, tmp_path).read_text(encoding="utf-8"))
-    entry = next(p for p in index["plots"] if p["id"] == "work_impulse")
+    entry = next(p for p in index["plots"] if p["id"] == "drift_control")
     assert entry["status"] == "unavailable" and entry["files"] == []
-    assert not (tmp_path / "work_impulse.svg").exists()
+    assert not (tmp_path / "drift_control.svg").exists()
+
+
+def test_a_reference_band_needs_spread_data() -> None:
+    data = made_up_swing()
+    plot = _plots(data)["reference_overlay"]
+    assert "no spread data" in plot.note and plot.panels[0].band is None
+    mean = data.channels["tour_mean_deg"]
+    data.channels.update(tour_low_deg=mean - 4, tour_high_deg=mean + 4)
+    data.labels.update(tour_low_deg=BODIES[:2], tour_high_deg=BODIES[:2])
+    plot = _plots(data)["reference_overlay"]
+    assert plot.panels[1].band is not None and "no spread" not in plot.note
 
 
 def test_only_the_largest_lines_are_drawn_and_the_rest_are_named() -> None:
@@ -117,11 +165,14 @@ def test_only_the_largest_lines_are_drawn_and_the_rest_are_named() -> None:
 
 def test_files_are_repeatable_and_the_data_matches_the_picture(tmp_path: Path) -> None:
     data = made_up_swing()
-    _keep(data, "path_force")
+    _keep(data, "path_force", "external_F", "cop", "com", "swing", "tour")
+    mean = data.channels["tour_mean_deg"]
+    data.channels.update(tour_low_deg=mean - 4, tour_high_deg=mean + 4)
+    data.labels.update(tour_low_deg=BODIES[:2], tour_high_deg=BODIES[:2])
     for name in ("a", "b"):
         write_plots(data, tmp_path / name)
     names = sorted(p.name for p in (tmp_path / "a").iterdir())
-    assert len(names) == 1 * 3 + 1
+    assert len(names) == 3 * 3 + 1
     for name in names:
         first, second = ((tmp_path / k / name).read_bytes() for k in ("a", "b"))
         assert first == second, name
