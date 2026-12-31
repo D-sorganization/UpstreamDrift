@@ -18,6 +18,8 @@ from zipfile import BadZipFile
 from types import MappingProxyType
 from typing import Final, NoReturn, TextIO
 
+from src.shared.python.gui_capabilities import TracerStyle
+
 logger = logging.getLogger(__name__)
 
 EXIT_OK: Final = 0
@@ -373,6 +375,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--fit", type=Path, help="fit archive (default INPUT.showcase.npz)"
     )
+    parser.add_argument(
+        "--tracer", choices=list(TracerStyle), default=TracerStyle.BROADCAST_SOLID
+    )
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
@@ -412,6 +417,7 @@ def main(argv: Sequence[str] | None = None, *, err_stream: TextIO | None = None)
                 layout,
                 args.swing_speed,
                 args.flight_speed,
+                args.tracer,
             )
         else:
             logger.warning("Validated only. Supply --fit to render a video.")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,7 +13,7 @@ import mujoco as mj
 import numpy as np
 
 from src.shared.python.biomechanics.grf_cop_filtering import zero_phase_filter_wrench_6d
-from src.shared.python.force_overlay.glyphs import ForceGlyphStyle
+from src.shared.python.gui_capabilities import TracerStyle, parse_tracer_style
 from src.shared.python.model_appearance.body_skin_attire import (
     Attire,
     load_attire_settings,
@@ -22,14 +23,11 @@ from src.shared.python.motion_capture.swinglab_parsers import (
     parse_c3d_bytes,
     parse_rw3_text,
 )
-from src.shared.python.playback.parkland_fairway_scene import (
-    build_parkland_fairway_scene,
-)
+from src.shared.python.showcase import parkland
 from src.shared.python.showcase import side_by_side_cli as cli
 from src.shared.python.video_codec.mp4_writer import H264, Mp4Writer
 
 Color = tuple[int, int, int]
-_ARROW = ForceGlyphStyle()
 _WHITE = (245, 244, 240)
 _MUTED = (188, 171, 154)
 _METRICS = (
@@ -81,72 +79,9 @@ def _read_fit(
         return rate, impact, samples("joints_m", 19, 3), grip, ground
 
 
-def _course(r: cli.Rect) -> mj.MjModel:
-    course = build_parkland_fairway_scene()
-    _, end, _, half = course.fairway_bounds_m
-    foliage = []
-    for i, tree in enumerate(course.trees):
-        x, y, h, w = tree.x_m, tree.y_m, tree.height_m, tree.canopy_radius_m
-        if i < 8:
-            x, y = (i - 3.5) * 5.5, 83 + i % 3 * 4
-        foliage.append(
-            f'<geom type="cylinder" pos="{x} {y} {h / 4}" size=".26 {h / 4}" rgba=".25 .18 .11 1"/>'
-            f'<geom type="ellipsoid" pos="{x} {y} {h * 0.66}" size="{w} {w} {h * 0.38}" rgba=".08 {0.25 + i % 4 * 0.04} .16 1"/>'
-        )
-    return mj.MjModel.from_xml_string(f"""
-    <mujoco><statistic extent="3"/><visual>
-      <global offwidth="{r.width}" offheight="{r.height}" fovy="32"/>
-      <map zfar="180"/><quality shadowsize="1024" offsamples="2"/>
-      <headlight ambient=".65 .65 .65" diffuse=".4 .4 .4" specular=".1 .1 .1"/>
-    </visual><asset>
-      <texture type="skybox" builtin="gradient" rgb1=".28 .58 .85" rgb2=".87 .95 1" width="512" height="512"/>
-    </asset><worldbody>
-      <light pos="-2 -3 5" dir=".4 .6 -1" diffuse=".55 .55 .52"/>
-      <geom type="plane" size="0 0 .1" rgba=".29 .54 .21 1"/>
-      <geom type="box" pos="{end / 2} 0 -.049" size="{end / 2 + 10} {half} .05" rgba=".34 .62 .26 1"/>
-      {"".join(foliage)}
-    </worldbody></mujoco>""")
-
-
-def _camera(points: np.ndarray, r: cli.Rect, axis: int) -> mj.MjvCamera:
-    low, high = points[:, :18].min((0, 1)), points[:, :18].max((0, 1))
-    camera = mj.MjvCamera()
-    camera.lookat[:] = (high + low) / 2
-    camera.azimuth, camera.elevation = (90, 0)[axis], -6
-    span = high - low
-    camera.distance = (
-        max(span[2] + 0.65, (span[axis] + 0.43) * r.height / r.width) / 0.57
-    )
-    return camera
-
-
-def _player(
-    scene: mj.MjvScene, p: np.ndarray, attire: Attire, force: np.ndarray
-) -> None:
-    """Add oriented solids in world space and a grip-force vector (1 mm/N)."""
-
-    def solid(
-        a: np.ndarray,
-        b: np.ndarray,
-        radius: float,
-        color: tuple[float, ...],
-        kind: int = mj.mjtGeom.mjGEOM_CAPSULE,
-    ) -> None:
-        geom = scene.geoms[scene.ngeom]
-        mj.mjv_initGeom(
-            geom,
-            kind,
-            np.full(3, radius),
-            (a + b) / 2,
-            np.eye(3).ravel(),
-            np.asarray(color, dtype=np.float32),
-        )
-        if np.linalg.norm(b - a) > 1e-8:
-            mj.mjv_connector(geom, kind, radius, a, b)
-        else:
-            geom.type = mj.mjtGeom.mjGEOM_SPHERE
-        scene.ngeom += 1
-
+def _player(scene: mj.MjvScene, p: np.ndarray, attire: Attire) -> None:
+    """Draw the fitted body and club without assuming a load or flight model."""
+    solid = partial(parkland.add_solid, scene)
     shirt = attire.shirt_rgba or (0.05, 0.09, 0.22, 1.0)
     pants = attire.trousers_rgba or (0.23, 0.27, 0.31, 1.0)
     skin = (0.68, 0.4, 0.25, 1.0)
@@ -181,16 +116,8 @@ def _player(
         solid(elbow, wrist, 0.045, skin)
         solid(wrist, p[16], 0.042, white if not i else skin)
     solid(p[16], p[17], 0.009, (0.46, 0.52, 0.54, 1.0))
-    solid(p[17], p[17], 0.037, black)
-    solid(p[18], p[18], 0.024, white)
-    if np.linalg.norm(force) > _ARROW.magnitude_floor_n:
-        solid(
-            p[16],
-            p[16] + force * _ARROW.force_scale_m_per_n,
-            _ARROW.shaft_radius_m,
-            (0.1, 0.93, 0.73, 1.0),
-            mj.mjtGeom.mjGEOM_ARROW,
-        )
+    # The fitted clubhead sample marks contact. Keep the ball visible at separation.
+    solid(p[17], p[17], 0.016, black)
 
 
 def _label(
@@ -251,8 +178,10 @@ def render_showcase(
     layout: cli.ShowcaseLayout,
     swing_speed: float,
     flight_speed: float,
+    tracer: str = TracerStyle.BROADCAST_SOLID,
 ) -> None:
     """Render only matched samples, publishing atomically after H.264 finalization."""
+    style = parse_tracer_style(tracer)
     cli.validate_cli_paths(source, target)
     cli.validate_layout(layout)
     if fit.resolve() == target.resolve() or layout.width * layout.height > 3840 * 2160:
@@ -279,8 +208,11 @@ def render_showcase(
     settings = load_attire_settings()
     attire = settings.attire(settings.default)
     rect = layout.panels["face_on_3d"]
-    cameras = [_camera(points, rect, i) for i in range(2)]
-    model = _course(rect)
+    cloud = points[:, :18].reshape(-1, 3)
+    cameras = [
+        parkland.frame_player(cloud, rect.width, rect.height, i) for i in range(2)
+    ]
+    model = parkland.build_course(rect.width, rect.height, points[impact, 18])
     data = mj.MjData(model)
     mj.mj_forward(model, data)
     with (
@@ -295,11 +227,20 @@ def render_showcase(
                 i, j = int(t), min(int(t) + 1, len(points) - 1)
                 frame = base.copy()
                 pose = points[i] + (points[j] - points[i]) * (t - i)
+                wrench = (
+                    grip[impact]
+                    if i >= impact
+                    else grip[i] + (grip[j] - grip[i]) * (t - i)
+                )
+                flight = np.vstack((points[impact : i + 1, 18], pose[18]))
                 for axis, title in enumerate(("FACE ON", "DOWN THE LINE")):
                     r = layout.panels[cli.PANEL_KEYS[axis + 1]]
                     renderer.update_scene(data, camera=cameras[axis])
-                    force = grip[i, :3] + (grip[j, :3] - grip[i, :3]) * (t - i)
-                    _player(renderer.scene, pose, attire, force)
+                    _player(renderer.scene, pose, attire)
+                    parkland.draw_grip(
+                        renderer.scene, pose[16], wrench, (t - impact) / rate
+                    )
+                    parkland.draw_flight(renderer.scene, flight, style)
                     frame[r.y : r.y + r.height, r.x : r.x + r.width] = (
                         renderer.render()[:, :, ::-1]
                     )
