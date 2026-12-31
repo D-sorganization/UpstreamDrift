@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +97,15 @@ def _is_finite_number(value: object) -> bool:
     return type(value) in (int, float) and math.isfinite(value)  # type: ignore[arg-type]
 
 
+def _is_text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _is_list_of(value: object, valid: Callable[[object], bool]) -> bool:
+    # A JSON object also iterates, over its keys, so check the container first.
+    return isinstance(value, list) and bool(value) and all(valid(v) for v in value)
+
+
 @pytest.mark.parametrize("directory", [SWING_DIR, APP_DIR])
 def test_file_names_match_unique_player_ids(directory: Path) -> None:
     paths = sorted(directory.glob("*.json"))
@@ -116,9 +126,9 @@ def test_flagship_swing_schema_is_exact_and_finite(slug: str) -> None:
     )
     assert type(s["wave"]) is int and s["wave"] == 0
     for key in SWING_TEXT_KEYS:
-        assert isinstance(s[key], str) and s[key].strip(), key
+        assert _is_text(s[key]), key
     for key in SWING_LIST_KEYS:
-        assert s[key] and all(isinstance(v, str) and v.strip() for v in s[key]), key
+        assert _is_list_of(s[key], _is_text), key
     for key in SWING_NUMBER_KEYS:
         assert _is_finite_number(s[key]), key
     assert s["timing_uncertainty_ms"] > 0
@@ -156,9 +166,27 @@ def test_flagship_appearance_matches_player_catalogue(slug: str) -> None:
         assert a[key] == canonical["head"][key], key
     for key, material in APP_RGB_KEYS.items():
         rgb = a[key]
-        assert len(rgb) == 3
-        assert all(_is_finite_number(c) and 0 <= c <= 1 for c in rgb), key
+        assert _is_list_of(rgb, _is_finite_number), key
+        assert len(rgb) == 3 and all(0 <= c <= 1 for c in rgb), key
         assert rgb == canonical["materials"][material]["base_color"][:3], key
+
+
+@pytest.mark.parametrize("slug", SLUGS)
+@pytest.mark.parametrize("key", sorted(SWING_LIST_KEYS | set(APP_RGB_KEYS)))
+def test_object_in_place_of_a_list_is_rejected(
+    slug: str, key: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s, a = _load(slug)
+    record, check = (
+        (s, test_flagship_swing_schema_is_exact_and_finite)
+        if key in SWING_LIST_KEYS
+        else (a, test_flagship_appearance_matches_player_catalogue)
+    )
+    monkeypatch.setitem(globals(), "_load", lambda _slug: (s, a))
+    check(slug)
+    record[key] = dict.fromkeys(record[key])
+    with pytest.raises(AssertionError, match=key):
+        check(slug)
 
 
 def test_flagships_have_distinct_signature_biomechanics() -> None:
