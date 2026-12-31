@@ -392,3 +392,65 @@ def test_bad_arguments_fail_closed(
 
 def test_errors_are_value_errors() -> None:
     assert issubclass(LocalJacobianError, ValueError)
+
+
+@pytest.mark.parametrize("step", [1e-120, 1e120, 1e180])
+def test_linear_support_requires_a_finite_derivative_at_any_step_scale(
+    step: float,
+) -> None:
+    rows = _wave(lambda d: d, plus=(step, step), minus=(step, 2 * step))
+    result = perturbation.estimate_local_jacobian(rows, "impact")
+    assert result.linear_support == (True, True)
+    np.testing.assert_array_equal(result.jacobian, np.eye(2))
+    np.testing.assert_array_equal(result.relative_asymmetry, np.zeros((2, 2)))
+
+
+def test_opposite_finite_slopes_keep_a_bounded_relative_gap() -> None:
+    rows = _wave(lambda d: np.abs(d) * 1e308, plus=(1.0, 1.0), minus=(1.0, 1.0))
+    result = perturbation.estimate_local_jacobian(rows, "impact")
+    np.testing.assert_array_equal(result.relative_asymmetry, 2 * np.eye(2))
+    np.testing.assert_array_equal(result.jacobian, np.zeros((2, 2)))
+    assert result.linear_support == (False, False)
+
+
+@pytest.mark.parametrize(("step", "amplitude"), [(1e-260, 1e120), (1e220, 1e-160)])
+def test_unrepresentable_linear_slope_cannot_enter_the_planner(
+    step: float, amplitude: float
+) -> None:
+    rows = _wave(
+        lambda d: np.sign(d) * amplitude, plus=(step, step), minus=(step, step)
+    )
+    with pytest.raises(LocalJacobianError, match="backswing_peak"):
+        perturbation.estimate_local_jacobian(rows, "impact")
+
+
+@pytest.mark.parametrize("invalid", [True, np.bool_(True)])
+def test_boolean_step_is_not_a_normalized_coefficient(invalid: bool) -> None:
+    rows = _wave(plus=(invalid, 0.2))
+    with pytest.raises(LocalJacobianError, match="backswing_peak"):
+        perturbation.estimate_local_jacobian(rows, "impact")
+
+
+def test_overflowing_json_bound_fails_as_a_jacobian_setting(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({**_raw(), "slope_floor": 10**400}), encoding="utf-8")
+    with pytest.raises(LocalJacobianError, match="slope_floor"):
+        load_local_jacobian_settings(path)
+
+
+def test_deep_settings_fail_with_the_documented_error(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    path.write_text("[" * 10000 + "]" * 10000, encoding="utf-8")
+    with pytest.raises(LocalJacobianError, match="settings"):
+        load_local_jacobian_settings(path)
+
+
+def test_overflowing_feature_difference_can_have_a_finite_slope() -> None:
+    def offset(delta: np.ndarray) -> np.ndarray:
+        return np.where(delta > 0, 1e308, -1e308)
+
+    rows = _wave(offset, plus=(2.0, 2.0), minus=(2.0, 2.0))
+    result = perturbation.estimate_local_jacobian(rows, "impact")
+    np.testing.assert_array_equal(result.jacobian, 5e307 * np.eye(2))
+    np.testing.assert_array_equal(result.relative_asymmetry, np.eye(2))
+    assert result.linear_support == (False, False)
