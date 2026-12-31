@@ -134,7 +134,12 @@ def _decompose_jacobian(
     else:
         j_eval = jacobian
 
-    _, s, vt = np.linalg.svd(j_eval, full_matrices=False)
+    # A reduced SVD of a wide Jacobian omits n - m right null vectors.
+    # Tall matrices already yield a complete right basis in reduced mode.
+    wide = j_eval.shape[0] < n
+    _, s, vt = np.linalg.svd(j_eval, full_matrices=wide)
+    if wide:
+        s = np.pad(s, (0, n - s.size))
     v = vt.T
     sigma_max = float(s[0]) if s.size > 0 else 0.0
     tol = relative_tolerance * sigma_max

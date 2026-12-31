@@ -61,3 +61,22 @@ preview tool.
 
 - [Surrogate Training Guide](SURROGATE_TRAINING_GUIDE.md)
   Training the surrogate model that the matcher consumes.
+
+## Identifiability With Sparse Markers
+
+`probe_spec_identifiability` estimates the Jacobian `J` of world marker
+positions in metres with respect to joint angles in radians and translations
+in metres. The central difference step is `1e-6 * max(1, abs(q_i))` in the
+coordinate's own units. This is a local kinematic diagnostic. A positive
+prior weight adds `sqrt(weight) * I` as extra rows, so the resulting rank
+includes information supplied by the prior.
+
+For n coordinates and m observations with m < n, a reduced SVD discards
+n − m null directions and can label unmeasured coordinates reliable.
+The probe retains all n right singular vectors and assigns zero singular
+values to the missing directions. With the default rank cutoff of 1e-6
+times the largest singular value, the null basis must have n − rank columns.
+The synthetic checks verify that J annihilates those columns and that
+the decomposition reproduces `JᵀJ` even with no observations.
+
+Run `python -m pytest tests/unit/motion_matching/test_marker_nullspace.py`.
