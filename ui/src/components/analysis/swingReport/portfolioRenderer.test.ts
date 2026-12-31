@@ -109,6 +109,20 @@ describe('swing page', () => {
 });
 
 describe('impact-aligned comparison', () => {
+  it('omits units for invalid ranges and keeps them for valid comparisons', () => {
+    const data = structuredClone(page);
+    const { metrics, events } = data.comparisons[0].result;
+    Object.assign(metrics[0], { bounds: [4, 2] });
+    Object.assign(events[0], { bounds_ms: [null, 8] });
+    mount(data);
+    open(/After minus Before/);
+    for (const name of ['Metric Differences', 'Event Timing (ms)']) {
+      const rows = screen.getByRole('table', { name }).querySelectorAll('tbody tr');
+      expect(rows[0].children[4]).toHaveTextContent(/^—$/);
+      expect(rows[1].children[4]).toHaveTextContent(/ to .* (deg\/s|ms)$/);
+    }
+  });
+
   it('opens an event table and scrubs the two elapsed clocks together', () => {
     mount();
     open(/After minus Before/);
@@ -130,5 +144,68 @@ describe('impact-aligned comparison', () => {
     expect(screen.queryByRole('slider')).toBeNull();
     expect(screen.getByText(/^Event values only/i)).toBeVisible();
     expect(screen.getByRole('table', { name: 'Metric Differences' })).toBeVisible();
+  });
+});
+
+describe('unavailable portfolio readings', () => {
+  it.each(['constructor', 'toString', '__proto__', null])('ignores inherited labels for %s', (key) => {
+    const data = structuredClone(page);
+    const report = data.reports[0].report;
+    Object.assign(report.sequence_order!, { check: key });
+    Object.assign(report.manifest!.metrics.sequence_fsp_normal_club_peak_speed, { provenance: key });
+    mount(data);
+    open(/^Before/);
+    expect(root).toHaveTextContent('Peak Order Not Reported');
+    expect(root).toHaveTextContent('Unknown Source');
+    expect(root).not.toHaveTextContent('native code');
+  });
+
+  it('shows reasons for null values, missing shaft data and malformed channels', () => {
+    const data = structuredClone(page);
+    const manifest = data.reports[0].report.manifest!;
+    Object.assign(manifest, { shaft: null });
+    Object.assign(manifest.metrics, {
+      sequence_fsp_normal_club_peak_speed: { value: null, detail: 'Occluded' },
+      x_factor_cardan_axial_top: null,
+      lead_flexion_impact: 3,
+    });
+    mount(data);
+    expect(screen.getByText('Occluded')).toBeVisible();
+    open(/^Before/);
+    tab('All Metrics');
+    expect(screen.getByText('Not available: Occluded')).toBeVisible();
+    expect(screen.getAllByText('Not available: Not reported').length).toBeGreaterThanOrEqual(4);
+  });
+
+  it.each([null, {}, [1], [4, 2], [NaN, 1], [1, Infinity]].map((bounds) => ({ bounds })))(
+    'does not display invalid limits $bounds',
+    ({ bounds }) => {
+      const data = structuredClone(page);
+      Object.assign(data.reports[0].report.manifest!.metrics.sequence_fsp_normal_club_peak_speed, { bounds });
+      mount(data);
+      open(/^Before/);
+      const name = 'Swing Plane (FSP Normal) · Club · Peak Speed';
+      expect(screen.getByRole('rowheader', { name }).parentElement?.children[2]).toHaveTextContent(/^—$/);
+    },
+  );
+});
+
+describe('missing swing data', () => {
+  it('opens a swing with no manifest', () => {
+    const data = structuredClone(page);
+    Object.assign(data.reports[0].report, { manifest: null });
+    mount(data);
+    open(/^Before/);
+    expect(screen.getByText('Handedness Not Reported')).toBeVisible();
+  });
+
+  it('omits jumps and units for missing event times', () => {
+    const data = structuredClone(page);
+    Object.assign(data.comparisons[0].result.events[0], { baseline_ms: null });
+    mount(data);
+    open(/After minus Before/);
+    expect(screen.queryByRole('button', { name: 'Address' })).toBeNull();
+    const table = screen.getByRole('table', { name: 'Event Timing (ms)' });
+    expect(table.querySelector('tbody tr')?.children[1]).toHaveTextContent(/^—$/);
   });
 });
