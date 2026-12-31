@@ -86,3 +86,35 @@ test('overflow in otherwise finite position samples cannot invent delivery angle
   data.rows[1][data.itemMap.LHand.Y] = Number.MAX_VALUE;
   assert.equal(deliveryAt(data, 1, cal).lag, null);
 });
+
+test('a reference must have a measurable horizontal face direction', () => {
+  const data = capture();
+  for (const sign of [-1, 1]) {
+    const nearlyVertical = { ...setup, loft: sign * 89.9999999 };
+    assert.throws(() => calibrateDelivery(data, 0, nearlyVertical), /horizontal/i);
+    const usable = calibrateDelivery(data, 0, { ...setup, loft: sign * 89.99999 });
+    assert.ok(Math.abs(deliveryAt(data, 0, usable).face) < 1e-6);
+  }
+});
+
+test('calibration cannot change the aim of another capture', () => {
+  const data = capture(), reference = calibrateDelivery(data, 0, setup);
+  assert.throws(() => { reference.aim[0] = 0; }, TypeError);
+  assert.throws(() => { reference.local[0] = 0; }, TypeError);
+  assert.throws(() => { reference.lead = 'R'; }, TypeError);
+  const second = capture();
+  close(deliveryAt(second, 1, calibrateDelivery(second, 0, setup)).path, 45);
+});
+
+test('a substituted or stale reference leaves every delivery reading unavailable', () => {
+  const data = capture(), reference = calibrateDelivery(data, 0, setup);
+  const unavailable = cal => assert.ok(Object.values(deliveryAt(data, 1, cal)).every(v => v === null));
+  unavailable({ ...reference, local: [0, 1, 0] });
+  data.duplicateColumns = true;
+  unavailable(reference);
+  data.duplicateColumns = false;
+  close(deliveryAt(data, 1, reference).face, 10);
+  data.rows[0].set([1, 0, 0, 0, 1, 0], data.itemMap.Club.Xx);
+  unavailable(reference);
+  close(deliveryAt(data, 1, calibrateDelivery(data, 0, setup)).face, -20);
+});

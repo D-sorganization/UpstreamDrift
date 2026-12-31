@@ -537,3 +537,35 @@ test('a phone panel shows all of its readings above a visible swing (#17918)', S
     }
   } finally { await browser.close(); }
 });
+
+test('delivery calibration follows the confirmed capture vertical (#17919)', SKIP, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 844 } });
+    await page.goto(pathToFileURL(html).href);
+    await page.click('#delivery summary');
+    await page.selectOption('#deliveryTarget', '+X');
+    await page.fill('#loftInput', '12');
+    await page.click('#calibrate');
+    const face = page.locator('#face');
+    assert.match(await face.innerText(), /Derived/);
+    const confirm = async up => {
+      await page.click('#inspector summary');
+      await page.selectOption('#upAxis', up);
+      await page.selectOption('#targetAxis', '+X');
+      await page.click('#confirmAxes');
+      await page.click('#delivery summary');
+    };
+    await confirm('+Z');
+    assert.match(await face.innerText(), /Derived/);
+    await confirm('+Y');
+    assert.match(await face.innerText(), /Unavailable/);
+    assert.match(await page.innerText('#reference'), /\+Z/);
+    await page.click('#calibrate');
+    assert.match(await face.innerText(), /Unavailable/);
+    await confirm('+Z');
+    assert.match(await face.innerText(), /Unavailable/, 'the old calibration stays cleared');
+    await page.click('#calibrate');
+    assert.match(await face.innerText(), /Derived/);
+  } finally { await browser.close(); }
+});
