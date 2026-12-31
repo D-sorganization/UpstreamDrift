@@ -78,6 +78,9 @@ def test_path_force_matches_the_power(data: dict) -> None:
     power = np.sum(data["grip_F"] * data["hands_vel"], axis=1)
     np.testing.assert_allclose(along.series["Total"], power / 2.0)
     np.testing.assert_allclose(along.series["ZTCF"], 0.25 * power / 2.0)
+    data["hands_vel"] = np.tile([2.0, 0.0, 0.0], (data["t"].size, 1))  # straight
+    (along,) = videos.VIDEOS["ztcf-zvcf"].panels(data)
+    np.testing.assert_allclose(along.series["Total"], data["grip_F"][:, 0])
 
 
 def test_list_and_help_need_no_input(capsys: pytest.CaptureFixture[str]) -> None:
@@ -98,9 +101,69 @@ def test_bad_input_is_named(
     del data["club_p"]
     assert _run(tmp_path, data) == 2
     assert "club_p" in capsys.readouterr().err
-    data["club_p"] = data["hands_vel"] * np.nan
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "message"),
+    [
+        ("external_body", np.array([-1]), "external_body"),
+        ("external_body", np.array([2]), "external_body"),
+        ("external_body", np.array([0.0]), "external_body"),
+        ("body_parent", np.array([-1.0, 0.0]), "body_parent"),
+        ("club_p", np.full((401, 3), np.nan), "non-finite"),
+        ("club_p", np.full((401, 3), 1j), "club_p"),
+        ("t", np.arange(401) > 0, "t has dtype"),
+        ("club_mass", np.array("2"), "club_mass"),
+        ("joint_names", np.array([0, 1]), "joint_names"),
+        ("club_mass", np.array(0.0), "mass"),
+        ("body_mass", np.array([-1.0, 2.0]), "mass"),
+    ],
+)
+def test_bad_field_exits_2(
+    tmp_path: Path,
+    data: dict,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    value: np.ndarray,
+    message: str,
+) -> None:
+    data[name] = value
     assert _run(tmp_path, data) == 2
-    assert "non-finite" in capsys.readouterr().err
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("kind", ["npy", "truncated", "empty"])
+def test_unreadable_file_exits_2(
+    tmp_path: Path, data: dict, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    source = tmp_path / "in.npz"
+    np.savez(source, **data)
+    whole = source.read_bytes()
+    if kind == "npy":
+        np.save(tmp_path / "in.npy", data["t"])
+        whole = (tmp_path / "in.npy").read_bytes()
+    source.write_bytes(whole[: {"npy": None, "truncated": 100, "empty": 0}[kind]])
+    assert main(["--input", str(source), "--out", str(tmp_path / "out")]) == 2
+    assert "not a readable .npz" in capsys.readouterr().err
+
+
+def test_a_file_without_bodies_exits_2(
+    tmp_path: Path, data: dict, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for key in ("joint_names", "body_mass", "body_parent"):
+        data[key] = data[key][:0]
+    for key in ("joint_F", "joint_F_ztcf", "joint_F_zvcf", "body_acom"):
+        data[key] = data[key][:, :0]
+    assert _run(tmp_path, data) == 2
+    assert "at least one body" in capsys.readouterr().err
+
+
+def test_action_reaction_guards_direct_callers(data: dict) -> None:
+    data["joint_F"] = np.rint(data["joint_F"]).astype(int)
+    assert closure.action_reaction(data).percent > 0.0
+    data["external_body"] = np.array([-1])
+    with pytest.raises(ValueError, match="external_body"):
+        closure.action_reaction(data)
 
 
 def test_only_renders_the_selected_video(tmp_path: Path, data: dict) -> None:
@@ -116,6 +179,8 @@ def test_a_failed_check_writes_no_video(
     tmp_path: Path, data: dict, capsys: pytest.CaptureFixture[str]
 ) -> None:
     data["grip_F_zvcf"] = 1.5 * data["grip_F_zvcf"]
-    assert _run(tmp_path, data, "--only", "ztcf-zvcf") == 1
-    assert "FAIL grip_F" in capsys.readouterr().err
+    data["club_mass"] = data["club_mass"] - 1.0
+    assert _run(tmp_path, data, "--only", "grip-impulse", "--only", "ztcf-zvcf") == 1
+    err = capsys.readouterr().err
+    assert "FAIL club" in err and "FAIL grip_F" in err, "every video is checked"
     assert not (tmp_path / "out").exists()

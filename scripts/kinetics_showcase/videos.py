@@ -9,7 +9,6 @@ import numpy as np
 
 from scripts.kinetics_showcase import closure
 from scripts.kinetics_showcase.inputs import CASES, Arrays
-from src.shared.python.biomechanics.frames import build_isp_frame
 
 #: Below this speed [m/s] a path direction is not shown.
 MIN_PATH_SPEED_M_S = 0.5
@@ -41,17 +40,17 @@ def _xyz(values: closure.Array) -> dict[str, closure.Array]:
 def _along_path(d: Arrays, case: str) -> closure.Array:
     """Grip force along the hand path, NaN where the path has no direction."""
     velocity = d["hands_vel"]
-    frame = build_isp_frame(velocity, np.gradient(velocity, d["t"], axis=0))
-    along = np.array(frame.express(d[f"grip_F{case}"])[:, 0])
-    along[np.linalg.norm(velocity, axis=1) < MIN_PATH_SPEED_M_S] = np.nan
-    return along
+    speed = np.linalg.norm(velocity, axis=1)
+    moving = speed >= MIN_PATH_SPEED_M_S  # the tangent exists on straights too
+    power = np.sum(d[f"grip_F{case}"] * velocity, axis=1)
+    return np.divide(power, speed, out=np.full_like(speed, np.nan), where=moving)
 
 
 def _grip_impulse(d: Arrays) -> list[Panel]:
     impulse = closure.running_integral(d["grip_F"], d["t"])
     return [
         Panel("Net Force of Both Hands on the Club", "N", _xyz(d["grip_F"])),
-        Panel("Linear Impulse on the Club", "N s", _xyz(impulse)),
+        Panel("Linear Impulse at the Grip", "N s", _xyz(impulse)),
     ]
 
 

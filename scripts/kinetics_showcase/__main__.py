@@ -51,13 +51,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.input is None or args.out is None or not args.slowdown > 0.0:
         parser.error("--input, --out and a positive --slowdown are required")
     try:
-        for slug in args.only or VIDEOS:
-            if not _generate(slug, args.input, args.out, args.slowdown):
-                return 1
+        slugs = args.only or VIDEOS
+        passed = [_generate(s, args.input, args.out, args.slowdown) for s in slugs]
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    return 0
+    return 0 if all(passed) else 1
 
 
 if __name__ == "__main__":

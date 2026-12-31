@@ -72,15 +72,20 @@ def impulse_momentum(d: Arrays) -> ClosureCheck:
 def action_reaction(d: Arrays) -> ClosureCheck:
     """Newton's law for each body, with every joint force reversed on its parent.
 
-    Precondition: ``body_parent`` is -1 for a root, else an earlier body.
+    Preconditions: integer ``body_parent`` is -1 for a root, else an earlier body;
+    integer ``external_body`` is a body index.
     """
-    joint, parent = d["joint_F"], d["body_parent"]
+    joint, parent, loaded = d["joint_F"], d["body_parent"], d["external_body"]
+    require(parent.dtype.kind in "iu", "body_parent must hold integers")
+    in_range = (loaded >= 0) & (loaded < parent.size)
+    valid = loaded.dtype.kind in "iu" and bool(in_range.all())
+    require(valid, "external_body must hold body indices, 0 to B - 1")
     earlier = (parent >= -1) & (parent < np.arange(parent.size))
     require(bool(earlier.all()), "parents must precede children")
-    net = joint.copy()
+    net = np.array(joint, dtype=np.float64)  # a copy, also of integer input
     for body in np.flatnonzero(parent >= 0):
         net[:, parent[body]] -= joint[:, body]
-    for load, body in enumerate(d["external_body"]):
+    for load, body in enumerate(loaded):
         net[:, body] += d["external_F"][:, load]
     error = net - d["body_mass"][:, None] * (d["body_acom"] - GRAVITY)
     name = "each body: joint forces and reactions = m (a - g)"
