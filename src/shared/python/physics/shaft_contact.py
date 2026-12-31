@@ -42,7 +42,7 @@ class HoselDelivery:
             raise ValueError("Expected a proper shaft rotation")
         r.setflags(write=False)
         object.__setattr__(self, "shaft_rotation", r)
-        head = self.club.head
+        head = self.club.hosel
         center = np.asarray(self.face_center_m)
         if (
             center.shape != (3,)
@@ -56,7 +56,7 @@ class HoselDelivery:
     @property
     def head_rotation(self) -> np.ndarray:
         """Clock native +x toward shaft +x while aligning bore to shaft +y."""
-        head = self.club.head
+        head = self.club.hosel
         bore = np.asarray(head.hosel_axis)
         bore = bore / np.linalg.norm(bore)
         up = np.cross([1.0, 0.0, 0.0], bore)
@@ -65,9 +65,27 @@ class HoselDelivery:
         return self.shaft_rotation @ basis.T
 
     @property
+    def face_rotation(self) -> np.ndarray:
+        """World normal, heel and high directions at the face centre."""
+        return self.head_rotation @ self.club.setup.face_frame
+
+    def face_vertices_m(self, width: float, height: float) -> np.ndarray:
+        """World-oriented visual face corners relative to the native head origin."""
+        if not all(np.isfinite(x) and x > 0 for x in (width, height)):
+            raise ValueError("Expected positive finite face dimensions")
+        corners = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * [
+            width / 2,
+            height / 2,
+        ]
+        return (
+            self.head_rotation @ self.face_center_m
+            + corners @ self.face_rotation[:, 1:].T
+        )
+
+    @property
     def tip_to_cg_m(self) -> np.ndarray:
         """World vector from the seated shaft tip to the head CG, in metres."""
-        head = self.club.head
+        head = self.club.hosel
         seat = np.asarray(head.hosel_origin_m) + head.insertion_depth_m * np.asarray(
             head.hosel_axis
         )
@@ -78,14 +96,18 @@ class HoselDelivery:
         return {
             "delivery_model": self.club.delivery_model,
             "label": self.club.label,
+            "adjustment_mode": self.club.adjustment.mode,
+            "address_convention": self.club.address_convention,
+            "setup_version": self.club.setup.setup_version,
             "contact_law": "maximum_dissipation_newton",
         }
 
     def solve(self, pre: PreImpactState, params: ImpactParameters) -> PostImpactState:
         """Input velocity is at the seated shaft tip, angular velocity in world axes."""
         r = self.head_rotation
+        normal = self.face_rotation[:, 0]
         if pre.clubhead_loft != 0 or not np.allclose(
-            pre.clubhead_orientation, r[:, 0], rtol=0, atol=1e-9
+            pre.clubhead_orientation, normal, rtol=0, atol=1e-9
         ):
             raise ValueError("Deliver the physical head normal with zero loft override")
         offset = (
@@ -95,9 +117,13 @@ class HoselDelivery:
         )
         if offset.shape != (2,) or not np.isfinite(offset).all():
             raise ValueError("Expected finite toe and high offsets in metres")
-        head = self.club.head
+        head = self.club.hosel
         toe, high = offset
-        lever = np.asarray(self.face_center_m) - head.cg_m + np.array([0.0, -toe, high])
+        lever = (
+            np.asarray(self.face_center_m)
+            - head.cg_m
+            + self.club.setup.face_frame @ np.array([0.0, -toe, high])
+        )
         omega = pre.clubhead_angular_velocity
         result = solve_rigid_contact(
             RigidContactInput(
@@ -106,7 +132,7 @@ class HoselDelivery:
                 club_angular_velocity_rad_s=omega,
                 ball_velocity_mps=pre.ball_velocity,
                 ball_angular_velocity_rad_s=pre.ball_angular_velocity,
-                normal=r[:, 0],
+                normal=normal,
                 club_lever_m=r @ lever,
                 club_inertia_world_kg_m2=r @ np.asarray(head.inertia_kg_m2) @ r.T,
                 club_mass_kg=head.mass_kg,

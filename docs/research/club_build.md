@@ -36,3 +36,27 @@ These replay fixtures provide no measured calibration or adaptive validation.
 
 Run `python -m pytest tests/unit/club_fitting/test_club_build.py` to reproduce
 the schema, interpolation, assembly and parallel-axis checks.
+
+## Neutral Loft and Sleeve Settings
+
+In the square-face reference pose, +X points down the target line, +Y toward
+the heel and +Z up. At face centre, neutral static loft is the elevation
+atan2(nz, hypot(nx, ny)) of the unit normal. The native face frame rotates
+by minus that angle about +Y. The original native loft is zero because the
+legacy shaft pose includes the delivered loft. Contact and the four visual
+corners in `HoselDelivery` share this frame. No additional impact loft applies.
+
+In `SleeveSetting`, the neutral bore is the head's inward axis. Detent i
+rotates both bore and entrance around a unit spindle through the pivot
+(metres), preserving the bore tilt. The synthetic example uses a one-degree
+tilt and four quarter turns. Zero bypasses the transform. A
+`SyntheticOverride` sets face elevation and azimuth independently in degrees,
+leaving the bore untouched. Both settings allow square-face or soled address
+with replay or adaptive delivery. Address is a convention recorded here.
+
+New v2 rows carry a `face-v1` setup. Strict original consumers can read
+`v2_json()`, which stores non-default settings in the reserved string
+metric `_club_fitting_face_v1`. The new reader restores the complete setup. Unstamped rows use the legacy neutral setup. Replay evaluators
+must use the same immutable build supplied to their sweep. Run
+`python3 -m pytest tests/unit/club_fitting/test_sleeve_schema.py` for
+neutral byte parity, geometry, mode exclusion and migration checks.
