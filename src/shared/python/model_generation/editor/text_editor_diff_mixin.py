@@ -80,8 +80,12 @@ class TextEditorDiffMixin:
             raise ValueError("original must be provided")
         from .text_editor import DiffHunk, DiffResult
 
-        original_lines = original.splitlines(keepends=True)
-        modified_lines = modified.splitlines(keepends=True)
+        def _terminated(text: str) -> list[str]:
+            lines = text.splitlines(keepends=True)
+            return [line if line.endswith("\n") else line + "\n" for line in lines]
+
+        original_lines = _terminated(original)
+        modified_lines = _terminated(modified)
 
         diff_lines = list(
             difflib.unified_diff(
@@ -89,7 +93,7 @@ class TextEditorDiffMixin:
                 modified_lines,
                 fromfile="original",
                 tofile="modified",
-                lineterm="",
+                lineterm="\n",
             )
         )
         unified_diff = "".join(diff_lines)
@@ -169,10 +173,19 @@ class TextEditorDiffMixin:
             context_lines: Number of context lines
 
         Returns:
-            List of (left_line, right_line, change_type) tuples.
+            List of (left_line, right_line, change_type) tuples. Unchanged
+            rows are trimmed to at most ``context_lines`` rows adjacent to
+            each change (0 keeps only changed rows); when nothing changed,
+            all rows are returned unchanged.
         """
         if context_lines is None:
             raise ValueError("context_lines must be provided")
+        if (
+            isinstance(context_lines, bool)
+            or not isinstance(context_lines, int)
+            or context_lines < 0
+        ):
+            raise ValueError("context_lines must be a non-negative integer")
         if original is None:
             original = self._original_content
         if modified is None:
@@ -206,4 +219,13 @@ class TextEditorDiffMixin:
                     left = original_lines[i1 + k] if i1 + k < i2 else None
                     right = modified_lines[j1 + k] if j1 + k < j2 else None
                     result.append((left, right, "replace"))
-        return result
+
+        change_idx = [i for i, row in enumerate(result) if row[2] != "equal"]
+        if not change_idx:
+            return result
+        keep: set[int] = set()
+        for idx in change_idx:
+            keep.update(range(max(0, idx - context_lines), idx))
+            keep.add(idx)
+            keep.update(range(idx + 1, min(len(result), idx + context_lines + 1)))
+        return [row for i, row in enumerate(result) if i in keep]
