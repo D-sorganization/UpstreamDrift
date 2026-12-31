@@ -3,6 +3,7 @@
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 IDENTIFIER = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
@@ -79,6 +80,7 @@ class RenderRequest:
     commit: str
     backend: str
     config: ValidatedRenderConfig
+    script_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
