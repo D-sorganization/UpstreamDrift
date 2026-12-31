@@ -207,7 +207,12 @@ function Editor({
     backup(lesson);
   }
   function apply() {
-    onApply(clock.player.current!.currentTime);
+    try {
+      onApply(clock.player.current!.currentTime);
+    } catch (cause) {
+      report(cause instanceof Error ? cause.message : 'Unable to return to the player.');
+      return;
+    }
     close();
   }
   // The page hides whichever controls panel is not in use at this width. Keep the dialog outside.
