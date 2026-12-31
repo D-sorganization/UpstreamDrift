@@ -100,10 +100,10 @@ def _foot(
             np.column_stack((force[loaded], moment[loaded]))
         )
         spec = BalanceMarginSpec(0.0, threshold, False)
-        for point, load, hull in zip(cop, normal[loaded], hulls[loaded], strict=True):
-            margins.append(
-                evaluate_cop_support_margin(point[:2], load, hull, spec).signed_margin_m
-            )
+        loads = zip(normal[loaded], hulls[loaded], strict=True)
+        for index, (load, hull) in enumerate(loads):
+            margin = evaluate_cop_support_margin(cop[index, :2], load, hull, spec)
+            margins.append(margin.signed_margin_m)
     return (
         force,
         moment + np.cross(origin - com, force),
