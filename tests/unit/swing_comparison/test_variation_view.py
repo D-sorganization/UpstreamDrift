@@ -104,6 +104,15 @@ def test_prediction_and_deviation_only_for_same_path_variants() -> None:
         view_of(bundle("base-run"), predictions={key: 1.5})
 
 
+@pytest.mark.parametrize(
+    "value", [True, "1.5", None, float("nan"), float("inf"), 10**400, 0.0, -1.5]
+)
+def test_rejects_predictions_that_are_not_finite_positive_numbers(value: Any) -> None:
+    key = ("fast", "peak_joint_torque_nm[0]")
+    with pytest.raises(ValueError, match="finite positive"):
+        view_of(bundle("base-run"), bundle("fast", 1.25), predictions={key: value})
+
+
 def test_failed_solve_shows_placeholder_and_no_data() -> None:
     view = view_of(bundle("base-run"), failed("broken"))
 

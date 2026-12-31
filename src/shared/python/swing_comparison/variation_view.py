@@ -8,6 +8,7 @@ coordinates only, so grip wrench and ground reaction rows are not produced.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
@@ -174,6 +175,18 @@ def _require_comparable(
             raise ValueError(f"Bundle {bundle.bundle_id} has other channel sizes")
 
 
+def _require_prediction(target: tuple[str, str], value: object) -> None:
+    """A reference ratio must be a finite positive number; bool is not a number."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not 0 < value <= sys.float_info.max
+    ):
+        raise ValueError(
+            f"Prediction for {target} must be a finite positive number: {value!r}"
+        )
+
+
 def build_comparison_view(
     group: SwingVariationSet,
     *,
@@ -184,7 +197,7 @@ def build_comparison_view(
 
     Preconditions: baseline_bundle_id names a member; all members share its
     shaft model and channel sizes. predictions maps (bundle_id, quantity) to
-    an alpha-squared reference ratio and is accepted only for existing cells
+    a finite positive alpha-squared ratio, accepted only for existing cells
     of same-path variants (arc_length_scale equal to the baseline's).
     Postcondition: every row holds one cell per column, in column order.
     Raises ValueError when a precondition is violated.
@@ -199,11 +212,12 @@ def build_comparison_view(
     quantities = sorted({name for values in scalars.values() for name in values})
     references = dict(predictions or {})
     arcs = {bundle.bundle_id: bundle.arc_length_scale for bundle in bundles}
-    for bundle_id, quantity in references:
+    for (bundle_id, quantity), value in references.items():
         if bundle_id not in arcs or quantity not in scalars[bundle_id]:
             raise ValueError(f"Unknown prediction target: {bundle_id} {quantity}")
         if arcs[bundle_id] != baseline.arc_length_scale:
             raise ValueError(f"No alpha-squared reference for arc variant {bundle_id}")
+        _require_prediction((bundle_id, quantity), value)
 
     rows = tuple(
         RatioRow(
