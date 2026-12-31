@@ -58,3 +58,22 @@ Only IK targets change. A downstream projector must respect ADR-0059.
 Run `python3 -m pytest tests/unit/swing_comparison/test_plane_tilt.py` for
 synthetic inverse rotations, proper frames, rigid distances and the cubic
 decay of position and frame corrections near the anchors.
+
+## Face Rotation
+
+[WP-13](../../src/shared/python/swing_comparison/face_rotation.py) operates on
+continuous unwrapped forearm axial angle f in radians. For positive scale k
+and impact phase h, use f′(s) = f(s) + (k − 1) w(s) (f(s) − f(h)).
+The correction leaves f(h) exact. Within the hitting zone w = 1, so angular
+velocity scales by k in phase or physical time. The velocity at impact
+therefore changes even though orientation stays anchored.
+
+The default zone covers the last third of the downswing and first third of
+the follow-through. This is a configurable modeling choice. Quintic ramps
+join the baseline at top and finish. Their compensating rates outside the
+zone are necessary to preserve the anchors. A recording ending at impact
+needs only the incoming ramp. No flexible-shaft delivery claim follows from
+an unchanged forearm angle.
+
+Run `python3 -m pytest tests/unit/swing_comparison/test_face_rotation.py`
+for synthetic rate, angle-origin, impact, join and terminal-impact tests.
