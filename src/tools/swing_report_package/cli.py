@@ -48,6 +48,10 @@ def build_parser() -> argparse.ArgumentParser:
             "and, with --results, the swing report charts and summary."
         ),
     )
+    p.add_argument("--capture", type=Path, help="input for a showcase job")
+    p.add_argument(
+        "--job", type=Path, help="trusted local Python adapter configuration"
+    )
     p.add_argument("--bundle", type=Path, help="kinetic-match swing bundle (.npz)")
     p.add_argument("--out", type=Path, help="package folder (manifest.json)")
     p.add_argument("--package", default=None, help="'default' or a named package")
@@ -104,6 +108,7 @@ def _catalog_text(catalog: Catalog) -> str:
     lines = ["items:"]
     for name, item in catalog.items.items():
         lines.append(f"  {name:22s} [{item['kind']}] {item['title']}")
+    lines.extend(["showcase (--capture --job):", *catalog.showcase])
     lines.append("packages:")
     packages = {"default": catalog.default_package, **catalog.packages}
     for name, items in packages.items():
@@ -161,6 +166,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.list:
         sys.stdout.write(_catalog_text(catalog))
         return 0
+    if args.capture or args.job:
+        from .capture_job import run_capture
+
+        if not (args.capture and args.job and args.out) or any(
+            (
+                args.bundle,
+                args.dry_run,
+                args.drop,
+                args.package,
+                args.results,
+                args.config,
+            )
+        ):
+            parser.error("use --capture, --job and --out with optional --include")
+        try:
+            return run_capture(
+                args.capture, args.job, args.out, catalog.showcase, args.add
+            )
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
     if args.bundle is None or args.out is None:
         parser.error("--bundle and --out are required (or use --list)")
     if not args.bundle.is_file():
