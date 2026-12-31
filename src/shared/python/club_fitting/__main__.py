@@ -26,6 +26,10 @@ from src.shared.python.club_fitting.flex_sweep import (
     run_flex_sweep,
 )
 
+from src.shared.python.club_fitting.shaft_flex_comparison_gate import (
+    verify_ei_provenance,
+)
+
 logger = logging.getLogger(__name__)
 OUTPUT_STEM = "flex_sweep"
 
@@ -64,6 +68,9 @@ def write_outputs(rows: list[FlexRow], out_dir: Path) -> tuple[Path, Path]:
     """Write ``flex_sweep.json`` and ``flex_sweep.csv`` into ``out_dir``."""
     if not rows:
         raise ValueError("no rows to write")
+    for row in rows:
+        verify_ei_provenance(row.ei_profile_provenance)
+    ei_note = ei_disclosure(rows[0].ei_profile_provenance)
     out_dir.mkdir(parents=True, exist_ok=True)
     records = [r.record() for r in rows]
     json_path = out_dir / f"{OUTPUT_STEM}.json"
@@ -75,16 +82,17 @@ def write_outputs(rows: list[FlexRow], out_dir: Path) -> tuple[Path, Path]:
         "traces": traces,
         "flights": flights,
         "ei_profile_provenance": rows[0].ei_profile_provenance,
-        "ei_profile_disclosure": ei_disclosure(rows[0].ei_profile_provenance),
+        "ei_profile_disclosure": ei_note,
         "disclosures": dict(DISCLOSURES),
     }
     payload["shapes"] = shapes
     json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     csv_path = out_dir / f"{OUTPUT_STEM}.csv"
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(records[0]))
+        notes = {"ei_profile_disclosure": ei_note, **DISCLOSURES}
+        writer = csv.DictWriter(handle, fieldnames=[*records[0], *notes])
         writer.writeheader()
-        writer.writerows(records)
+        writer.writerows({**record, **notes} for record in records)
     return json_path, csv_path
 
 
