@@ -578,3 +578,15 @@ def test_reject_overlapping_data_section() -> None:
     struct.pack_into("<h", raw, offset, 2)
     with pytest.raises(sp.CorruptBinaryError):
         sp.parse_c3d_bytes(raw)
+
+
+def test_coaching_import_retains_c3d_gaps_and_rejects_ambiguous_labels() -> None:
+    from src.motion_capture.swinglab_coaching import viewer_text
+
+    points = np.array([[[250, 0, 1000]], [[100, 50, 50]]])
+    raw = _make_c3d(points, ("Hand",), occ=(1, 0))
+    rows = viewer_text(sp.parse_c3d_bytes(raw)).splitlines()
+    assert rows[3] == "120.0"
+    assert rows[-3:] == ["Hand|X\tHand|Y\tHand|Z", "0.25\t0.0\t1.0", "\t\t"]
+    with pytest.raises(ValueError, match="label"):
+        viewer_text(sp.parse_c3d_bytes(_make_c3d(points, ("Hand|X",))))
