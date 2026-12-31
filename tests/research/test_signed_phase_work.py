@@ -194,3 +194,21 @@ def test_phase_shares_weight_nonuniform_intervals() -> None:
         np.array([0.0, 1.0, 4.0]), np.array([2, 0, 0]), np.array([0, 0, 2])
     )
     assert shares == pytest.approx((25, 75))
+
+
+@pytest.mark.parametrize("bad", [True, "1", 1 + 1j, np.nan, np.inf, None])
+def test_invalid_power(bad: object) -> None:
+    with pytest.raises(ValueError):
+        phase_shares(np.arange(2), np.array([bad, bad]), np.zeros(2))
+
+
+@pytest.mark.parametrize("scale", [True, 1.5])
+def test_short_phase_rejects_invalid_torques(
+    motion: tuple[ForwardTwoArmTrace, arm.TwoArmParams], scale: float
+) -> None:
+    t, params = motion
+    wrong = arm.TwoArmControl(*(x * scale for x in vars(t.controls[0]).values()))
+    if scale is True:
+        wrong = replace(t.controls[0], right_shoulder_nm=True)
+    with pytest.raises(ValueError, match="real" if scale is True else "segment energy"):
+        export_phase(t.time[:2], t.q[:2], t.qdot[:2], (wrong, wrong), params)
