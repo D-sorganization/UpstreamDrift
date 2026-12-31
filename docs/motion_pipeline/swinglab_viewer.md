@@ -556,3 +556,38 @@ calibration ID and recording before interpreting the overlay.
 
 Run `node --test tests/unit/motion_capture/swinglab_sidecar.test.mjs` for
 clock, schema, gap, provenance and distance checks.
+
+### Preview IK in the Browser
+
+Load a recording, check its axes, then choose **Avatar and Fit → Preview IK**.
+The viewer fits the valid positions described above in the display world.
+**Save JSON** writes the result locally in the same v1.0 layout under
+`FITTED_PREVIEW`. Preview accepts up to 20,000 frames to stay within the
+32 MB import budget. Loading a different capture cancels a pending fit.
+
+The solver minimizes unweighted squared landmark distances using an analytic
+geometric Jacobian and damped least squares (λ = 0.025). For measured
+minus predicted positions r in metres, solve (JᵀJ + λ²I) Δq = Jᵀr by
+Cholesky factorization. The solver limits each step to 0.15 m or rad per
+coordinate and accepts only improvements. It starts at the reference
+pose with measured pelvis translation when available. It allows up to
+48 initial iterations, then up to six per consecutive frame.
+Fewer than three observed landmarks mask that frame and reset the solver.
+Masked rows carry reference coordinates and zero as placeholders.
+Six iterations from rest left a 941 mm first-frame RMS on the built-in
+demo. Allowing 48 on restart reduced this to 93 mm. The demo regression
+requires less than 200 mm on its first frame. Synthetic tracks generated
+from the pinned driver must stay below 1 mm across all 240 frames.
+
+The displayed RMS is in millimetres. The preview omits sensor offsets,
+joint limits, orientation constraints and dynamics. Several poses can
+explain the same measurements. Use it for visual inspection only.
+
+The numeric step reuses the FK workspace and its matrix and vector buffers.
+JSON storage and UI updates are outside this loop. Run the following checks
+from the repository root. Both enforce a 95th-percentile solve time below
+16.67 ms per frame after warmup. This measures IK compute time alone.
+
+- `node --test tests/unit/motion_capture/swinglab_preview.test.mjs`
+- `node --test tests/unit/motion_capture/swinglab_preview_chromium.mjs`
+  with Playwright and Chromium installed.

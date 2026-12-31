@@ -270,6 +270,8 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <summary>Avatar and Fit</summary>
 <div class="row"><strong id="fitProvenance">MEASURED</strong></div>
 <div class="row"><button id="loadFit">Open sidecar</button><input id="fitFile" type="file" accept=".json" hidden><button id="clearFit" disabled>Clear fit</button></div>
+<div class="row"><button id="previewIk">Preview IK</button><button id="savePreview" disabled>Save JSON</button></div>
+<small id="previewInfo" role="status">Position-only estimate · No sensor calibration</small>
 <small id="fitSource"></small><output id="fitReading"></output>
 <div class="row"><label><input id="compareFit" type="checkbox" checked disabled> Marker distances</label></div>
 <div id="fitLegend"><b>● Raw</b> to <em>● FK landmark</em> · mm</div>

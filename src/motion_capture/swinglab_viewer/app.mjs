@@ -18,6 +18,7 @@ import { createCoach } from './coach_view.mjs';
 
 import { confirmAxes, inspectCapture, rotateAxes, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
 
+import { previewSidecar } from './preview.mjs';
 import { fittedTrajectory, residualOverlay } from './sidecar.mjs';
 import { avatarDriver, decodeAvatar, FIT_WARNING_MM } from './avatar.mjs';
 
@@ -60,6 +61,7 @@ async function openAvatar(file) {
   }
 }
 
+const previewHint = $('previewInfo').textContent;
 let fitRequest = 0;
 function setTrajectory(trajectory) {
   swing.trajectory = trajectory;
@@ -68,23 +70,38 @@ function setTrajectory(trajectory) {
 }
 
 function resetFitControls(trajectory) {
+  $('previewInfo').textContent = previewHint;
+  $('savePreview').disabled = !trajectory?.preview;
   $('clearFit').disabled = $('compareFit').disabled = !trajectory;
   $('fitProvenance').textContent = trajectory?.format ?? 'MEASURED';
   $('fitSource').textContent = trajectory?.calibration ?? '';
   $('error').textContent = '';
 }
 
-async function openSidecar(file) {
-  if (!file) return;
+async function openSidecar(file, preview = false) {
+  if (!file && !preview) return;
   const request = ++fitRequest, capture = swing;
+  const current = () => request === fitRequest && capture === swing;
+  const info = $('previewInfo');
   try {
-    if (file.size > 32000000) throw new Error('Sidecar exceeds 32 MB');
+    if (file?.size > 32000000) throw new Error('Sidecar exceeds 32 MB');
     if (capture.parsed.duplicateColumns) throw new Error('Ambiguous recording columns');
-    const [driver, raw] = await Promise.all([driverForViewer(), file.text()]);
-    if (request !== fitRequest || capture !== swing) return;
-    setTrajectory(fittedTrajectory(JSON.parse(raw), driver, capture));
+    const driver = await driverForViewer();
+    if (!current()) return;
+    if (preview) stop();
+    const data = preview ? await previewSidecar(driver, capture, async frame => {
+      info.textContent = `Fitting frame ${frame} of ${capture.last + 1}`;
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      if (!current()) throw new Error('Recording changed');
+    }) : JSON.parse(await file.text());
+    if (!current()) return;
+    const trajectory = fittedTrajectory(data, driver, capture);
+    if (preview) trajectory.preview = data;
+    setTrajectory(trajectory);
   } catch (error) {
-    if (request === fitRequest && capture === swing) $('error').textContent = `Cannot open sidecar. ${error.message}`;
+    if (current()) $('error').textContent = `Cannot load fit. ${error.message}`;
+  } finally {
+    if (current()) info.textContent = previewHint;
   }
 }
 
@@ -913,6 +930,16 @@ document.onkeydown = (e) => {
 };
 $('open').onclick = () => $('file').click();
 $('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; };
+$('previewIk').onclick = () => openSidecar(null, true);
+$('savePreview').onclick = () => {
+  if (!swing.trajectory?.preview) return;
+  const blob = new Blob([JSON.stringify(swing.trajectory.preview)], { type: 'application/json' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'swinglab-preview.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+};
 $('loadFit').onclick = () => $('fitFile').click();
 $('fitFile').onchange = e => { openSidecar(e.target.files[0]); e.target.value = ''; };
 $('clearFit').onclick = () => { fitRequest++; setTrajectory(null); };

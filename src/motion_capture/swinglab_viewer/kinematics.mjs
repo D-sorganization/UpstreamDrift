@@ -20,22 +20,25 @@ function placement({ pos, quat }) {
 }
 
 // The v2 driver's only slides are the three pelvis translations.
-const DRIVER_SLIDES = ['TranslationInputX', 'TranslationInputY', 'TranslationInputZ'];
+export const DRIVER_SLIDES = Object.freeze(['TranslationInputX', 'TranslationInputY', 'TranslationInputZ']);
 
 function compileJoint({ name, unit, reference, axis, anchor }, names) {
   requireGeometry(typeof name === 'string' && name && !names.has(name));
   requireGeometry(unit === (DRIVER_SLIDES.includes(name) ? 'm' : 'rad'));
   requireGeometry(Number.isFinite(reference) && unitVector(axis, 3));
+  const index = names.size;
   names.add(name);
-  const pivot = translation(anchor), back = pivot.clone().invert();
-  const direction = new THREE.Vector3(...axis);
-  return (world, pose) => {
-    const delta = pose[name] - reference;
+  const pivot = translation(anchor), back = pivot.clone().invert(), move = new THREE.Matrix4();
+  const direction = new THREE.Vector3(...axis), origin = new THREE.Vector3(...anchor);
+  return (world, q, axes, pivots) => {
+    // Capture each instantaneous world axis before applying this joint.
+    axes[index].copy(direction).transformDirection(world);
+    pivots[index].copy(origin).applyMatrix4(world);
+    const delta = q[index] - reference;
     if (unit === 'm') {
-      world.multiply(translation(axis.map((component) => component * delta)));
+      world.multiply(move.makeTranslation(axis[0] * delta, axis[1] * delta, axis[2] * delta));
     } else {
-      const rotation = new THREE.Matrix4().makeRotationAxis(direction, delta);
-      world.multiply(pivot).multiply(rotation).multiply(back);
+      world.multiply(pivot).multiply(move.makeRotationAxis(direction, delta)).multiply(back);
     }
   };
 }
@@ -67,19 +70,49 @@ export async function loadKinematics(raw, expectedHash) {
     return { name, body: site.body, local: placement(site) };
   });
 
-  return (pose) => {
+  const world = [new THREE.Matrix4()], bodies = Object.create(null), frames = Object.create(null);
+  const keys = Array.from(names), q = new Float64Array(keys.length);
+  const axes = keys.map(() => new THREE.Vector3()), pivots = keys.map(() => new THREE.Vector3());
+  for (const node of tree) {
+    const transform = new THREE.Matrix4();
+    world.push(transform);
+    bodies[node.name] = transform.elements;
+  }
+  for (const site of sites) {
+    site.result = new THREE.Matrix4();
+    frames[site.name] = site.result.elements;
+  }
+  const workspace = { bodies, frames, axes, pivots };
+
+  // Borrowed until the next call. Input is always in manifest order.
+  function inPlace(values) {
+    if (values?.length !== keys.length) throw new Error('Incomplete pose');
+    for (let i = 0; i < keys.length; i++) {
+      if (!Number.isFinite(values[i])) throw new Error('Invalid pose coordinate');
+    }
+    for (let i = 0; i < tree.length; i++) {
+      const node = tree[i], transform = world[i + 1];
+      transform.multiplyMatrices(world[node.parent], node.local);
+      for (let j = 0; j < node.apply.length; j++) node.apply[j](transform, values, axes, pivots);
+    }
+    for (let i = 0; i < sites.length; i++) {
+      const site = sites[i];
+      site.result.multiplyMatrices(world[site.body], site.local);
+    }
+    return workspace;
+  }
+
+  function solve(pose) {
     if (!pose || Object.keys(pose).length !== names.size) throw new Error('Incomplete pose');
-    for (const name of names) {
+    for (let i = 0; i < keys.length; i++) {
+      const name = keys[i];
       if (!Object.hasOwn(pose, name) || !Number.isFinite(pose[name])) throw new Error('Invalid pose coordinate');
+      q[i] = pose[name];
     }
-    const world = [new THREE.Matrix4()], bodies = Object.create(null), frames = Object.create(null);
-    for (const node of tree) {
-      const transform = world[node.parent].clone().multiply(node.local);
-      for (const apply of node.apply) apply(transform, pose);
-      world.push(transform);
-      bodies[node.name] = transform.toArray();
-    }
-    for (const site of sites) frames[site.name] = world[site.body].clone().multiply(site.local).toArray();
-    return { bodies, frames };
-  };
+    inPlace(q);
+    const snapshot = table => Object.fromEntries(Object.keys(table).map(k => [k, table[k].slice()]));
+    return { bodies: snapshot(bodies), frames: snapshot(frames) };
+  }
+  solve.inPlace = inPlace;
+  return solve;
 }

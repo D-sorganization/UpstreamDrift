@@ -8,6 +8,7 @@ import pytest
 
 from src.shared.python.motion_capture.swinglab_shell_security import (
     audit_offline_html_shell,
+    audit_playback_js_loop,
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
@@ -40,3 +41,12 @@ def test_built_page_passes_the_offline_shell_audit(tmp_path: Path) -> None:
     )
     page = (tmp_path / "viewer.html").read_text(encoding="utf-8")
     assert audit_offline_html_shell(page).csp_verified
+
+
+def test_preview_kernel_reuses_scene_objects() -> None:
+    """Check the numeric loop and its FK dependency independently."""
+    preview = BUILD.with_name("preview.mjs").read_text(encoding="utf-8")
+    for function in ("evaluate", "direction", "step"):
+        audit_playback_js_loop(preview, loop_fn_name=function)
+    fk = BUILD.with_name("kinematics.mjs").read_text(encoding="utf-8")
+    audit_playback_js_loop(fk, loop_fn_name="inPlace")
