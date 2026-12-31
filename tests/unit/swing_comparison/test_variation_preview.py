@@ -176,3 +176,22 @@ def test_short_encode_never_publishes(
     with pytest.raises(OSError, match="incomplete"):
         preview.render_previews(suite(), pose, out)
     assert not out.exists()
+
+
+def test_unvalidated_copy_cannot_bypass_acceptance() -> None:
+    runs = suite("solver")
+    broken = runs.bundles[0].model_copy(update={"achieved_chs_mph": float("inf")})
+    copied = runs.model_copy(update={"bundles": (broken, *runs.bundles[1:])})
+    with pytest.raises(ValueError, match="finite"):
+        preview.prepare(copied, pose, approve=lambda _: True)
+
+
+def test_undecodable_frame_never_publishes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cv2 = pytest.importorskip("cv2")
+    monkeypatch.setattr(cv2.VideoCapture, "read", lambda *_: (False, None))
+    out = tmp_path / "unreadable"
+    with pytest.raises(OSError, match="incomplete"):
+        preview.render_previews(suite(), pose, out)
+    assert not out.exists()
