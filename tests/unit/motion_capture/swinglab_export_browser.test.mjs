@@ -35,10 +35,40 @@ function fakeRecorder() {
   };
 }
 
+/** Animation frames the test can hold, so playback cannot reach its automatic stop first. */
+function heldFrames() {
+  const queue = new Map(), real = window.requestAnimationFrame.bind(window);
+  let next = 1;
+  window.holdFrames = false;
+  window.requestAnimationFrame = (callback) => { queue.set(next, callback); return next++; };
+  window.cancelAnimationFrame = (id) => queue.delete(id);
+  const pump = (now) => {
+    if (!window.holdFrames) {
+      const due = [...queue.values()];
+      queue.clear();
+      for (const callback of due) callback(now);
+    }
+    real(pump);
+  };
+  real(pump);
+}
+const hold = (page, on) => page.evaluate((value) => { window.holdFrames = value; }, on);
+const stops = (page, take) => page.evaluate((index) => window.takes[index].stops, take);
+
+/** Record every string drawn on a 2D canvas: the captions burned into snapshots. */
+function captionSpy() {
+  window.captions = [];
+  const fill = CanvasRenderingContext2D.prototype.fillText;
+  CanvasRenderingContext2D.prototype.fillText = function fillText(text, ...rest) {
+    window.captions.push(text);
+    return fill.call(this, text, ...rest);
+  };
+}
+
 /** EBML magic, a Cluster id and a payload that names the take. */
 const webm = (take) => [0x1a, 0x45, 0xdf, 0xa3, 0x1f, 0x43, 0xb6, 0x75, ...Array(24).fill(take)];
 
-async function withViewer(body, { init = null } = {}) {
+async function withViewer(body, { init = [] } = {}) {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
     const page = await browser.newPage({ offline: true, viewport: { width: 1280, height: 800 } });
@@ -46,7 +76,7 @@ async function withViewer(body, { init = null } = {}) {
     const problems = [], downloads = [];
     page.on('pageerror', (error) => problems.push(String(error)));
     page.on('download', (download) => downloads.push(download));
-    if (init) await page.addInitScript(init);
+    for (const script of init) await page.addInitScript(script);
     await page.goto(pathToFileURL(html).href);
     await page.locator('#export summary').click();
     await body(page, { browser, downloads });
@@ -109,14 +139,17 @@ test('a chunk delivered only after stop is saved, and no restart happens before 
     assert.deepEqual([...fs.readFileSync(await download.path())], webm(7));
     await status(page, /Saved swing video/);
     assert.equal(await page.locator('#videoExport').isDisabled(), false);
-  }, { init: fakeRecorder });
+  }, { init: [fakeRecorder] });
 });
 
 test('a cancelled take saves nothing and cannot leak into the next one', SKIP, async () => {
   await withViewer(async (page, { downloads }) => {
+    await hold(page, true);
     await page.locator('#videoExport').click();
+    assert.equal(await stops(page, 0), 0, 'the take is still running');
     await page.locator('#videoCancel').click();
     await stopped(page, 0);
+    await hold(page, false);
     assert.equal(await page.locator('#videoExport').isDisabled(), true, 'no restart before the stop event');
     await page.evaluate((bytes) => window.takes[0].finish(bytes), webm(1));
     await status(page, /cancelled/);
@@ -128,7 +161,7 @@ test('a cancelled take saves nothing and cannot leak into the next one', SKIP, a
     ]);
     assert.deepEqual([...fs.readFileSync(await download.path())], webm(2));
     assert.equal(downloads.length, 1);
-  }, { init: fakeRecorder });
+  }, { init: [fakeRecorder, heldFrames] });
 });
 
 test('output without an encoded frame is an error, not a saved video', SKIP, async () => {
@@ -141,18 +174,21 @@ test('output without an encoded frame is an error, not a saved video', SKIP, asy
       assert.equal(await page.locator('#videoExport').isDisabled(), false);
     }
     assert.equal(downloads.length, 0);
-  }, { init: fakeRecorder });
+  }, { init: [fakeRecorder] });
 });
 
 test('opening another capture cancels the recording in progress', SKIP, async () => {
   await withViewer(async (page, { downloads }) => {
+    await hold(page, true);
     await page.locator('#videoExport').click();
+    assert.equal(await stops(page, 0), 0, 'the take is still running');
     await openCapture(page, 'B.rw3', generateDemoRW3());
     await stopped(page, 0);
+    await hold(page, false);
     await page.evaluate((bytes) => window.takes[0].finish(bytes), webm(3));
     await status(page, /cancelled/);
     assert.equal(downloads.length, 0);
-  }, { init: fakeRecorder });
+  }, { init: [fakeRecorder, heldFrames] });
 });
 
 test('a very short capture records a video that decodes', SKIP, async () => {
@@ -171,4 +207,53 @@ test('a very short capture records a video that decodes', SKIP, async () => {
     }), data);
     assert.ok(width > 0, `decoded width ${width}`);
   });
+});
+
+/** Value and badge of the report row whose label starts with `label`. */
+const reportRow = (report, label) => report.match(new RegExp(`<tr><td>${label}[^<]*</td><td>([^<]*)</td><td><span class="badge">([^<]*)</span>`)).slice(1);
+
+async function setPin(page, index, frame) {
+  await page.locator('#events summary').click();
+  await page.locator('#eventIndex').selectOption(String(index));
+  await page.locator('#primaryPin').fill(String(frame));
+  await page.locator('#export summary').click();
+}
+
+const EVENT_NAMES = ['P1 · Address', 'P4 · Top', 'P6 · Shaft parallel', 'P7 · Impact'];
+const SAMPLED = ['Biomechanics', 'SportsBox Linear (Sway/Thrust/Lift/Gap)', 'Club Delivery'];
+
+/** Download the report and check that exactly the `edited` event names are free of the guide mark. */
+async function reportWithCaptions(page, edited) {
+  await page.evaluate(() => { window.captions.length = 0; });
+  const report = await downloaded(page, '#reportExport');
+  const burned = await page.evaluate(() => window.captions);
+  for (const name of EVENT_NAMES) {
+    const label = edited.includes(name) ? name : `${name} (Unedited Guide)`;
+    assert.ok(report.includes(`<figcaption>${label} · frame `), `report caption: ${label}`);
+    assert.ok(burned.some((text) => text.endsWith(label)), `image caption: ${label} in ${burned}`);
+  }
+  return report;
+}
+
+test('the report never presents an unedited guide pin as a measured event', SKIP, async () => {
+  await withViewer(async (page) => {
+    const untouched = await reportWithCaptions(page, []);
+    assert.match(untouched, /Metric tables are sampled at frame 159: .*unedited guide, not a measured impact/);
+    for (const title of SAMPLED) assert.ok(untouched.includes(`<h2>${title} · Frame 159 (P7 Unedited Guide)</h2>`), title);
+    assert.deepEqual(reportRow(untouched, 'FSP perpendicular RMS'), ['Unavailable', 'Unavailable']);
+    assert.deepEqual(reportRow(untouched, 'ISP determined at impact'), ['Unavailable', 'Unavailable']);
+    assert.doesNotMatch(untouched, /address-zeroed/);
+
+    // Impact alone: ISP at impact is known, but the FSP window still starts at a guide.
+    await setPin(page, 6, 120);
+    const impactOnly = await reportWithCaptions(page, ['P7 · Impact']);
+    assert.match(impactOnly, /Metric tables are sampled at frame 120: .*set by the operator/);
+    for (const title of SAMPLED) assert.ok(impactOnly.includes(`<h2>${title} · Frame 120</h2>`), title);
+    assert.deepEqual(reportRow(impactOnly, 'FSP perpendicular RMS'), ['Unavailable', 'Unavailable']);
+    assert.equal(reportRow(impactOnly, 'ISP determined at impact')[1], 'Derived');
+
+    await setPin(page, 3, 70);
+    const both = await reportWithCaptions(page, ['P4 · Top', 'P7 · Impact']);
+    assert.equal(reportRow(both, 'FSP perpendicular RMS')[1], 'Derived');
+  }, { init: [captionSpy] });
 });

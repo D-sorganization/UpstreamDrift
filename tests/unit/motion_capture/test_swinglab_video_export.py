@@ -1,5 +1,6 @@
 """FFmpeg MP4 export helper contracts for the SwingLab viewer (#17943)."""
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -11,6 +12,21 @@ from src.motion_capture.swinglab_viewer.video_export import (
 )
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
+
+EVEN_PAD = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+
+
+def _can_convert() -> bool:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        return False
+    listing = subprocess.run(
+        [ffmpeg, "-hide_banner", "-encoders"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    return "libx264" in listing and "libvpx-vp9" in listing
 
 
 def test_build_args_scale_speed_and_encode_h264(tmp_path: Path) -> None:
@@ -74,3 +90,42 @@ def test_export_mp4_rejects_missing_source_before_running(tmp_path: Path) -> Non
 
     with pytest.raises(FileNotFoundError):
         export_mp4(tmp_path / "missing.webm", tmp_path / "b.mp4", speed=1, run=boom)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("speed", "chain"), [(1.0, EVEN_PAD), (0.25, f"setpts=4.000*PTS,{EVEN_PAD}")]
+)
+def test_build_args_pad_to_even_in_the_one_video_filter_chain(
+    tmp_path: Path, speed: float, chain: str
+) -> None:
+    args = build_ffmpeg_args(tmp_path / "a.webm", tmp_path / "b.mp4", speed=speed)
+    assert args.count("-vf") == 1
+    assert args[args.index("-vf") + 1].endswith(chain)
+
+
+@pytest.mark.skipif(
+    not _can_convert(), reason="needs ffmpeg with libx264 and libvpx-vp9, and ffprobe"
+)
+@pytest.mark.parametrize("speed", [1.0, 0.5])
+def test_export_mp4_converts_an_odd_sized_recording(
+    tmp_path: Path, speed: float
+) -> None:
+    source = tmp_path / "odd.webm"
+    subprocess.run(
+        ["ffmpeg", "-f", "lavfi", "-i", "testsrc=size=1281x801:rate=10:duration=0.5"]
+        + ["-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", str(source)],
+        capture_output=True,
+        check=True,
+    )
+    out = export_mp4(source, tmp_path / "odd.mp4", speed=speed)
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0"]
+        + ["-show_entries", "stream=width,height:format=duration"]
+        + ["-of", "default=noprint_wrappers=1", str(out)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    stream = dict(line.split("=", 1) for line in probe.split())
+    assert (stream["width"], stream["height"]) == ("1282", "802")
+    assert float(stream["duration"]) == pytest.approx(0.5 / speed, abs=0.15)

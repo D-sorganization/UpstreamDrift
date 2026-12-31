@@ -788,7 +788,7 @@ function snapshotCanvas(caption, maxWidth = null) {
   const bar = Math.max(28, Math.round(canvas.height * 0.055));
   ctx.fillStyle = 'rgba(10, 18, 23, 0.85)'; ctx.fillRect(0, canvas.height - bar, canvas.width, bar);
   ctx.fillStyle = '#e6eef0'; ctx.font = `${Math.round(bar * 0.45)}px system-ui, sans-serif`;
-  ctx.fillText(caption, 10, canvas.height - bar * 0.3);
+  ctx.fillText(caption, 10, canvas.height - bar * 0.3, canvas.width - 20);
   return canvas;
 }
 $('pngExport').onclick = () => {
@@ -881,6 +881,20 @@ const badgeOf = (tag) => tag === 'CONSTRAINED' ? 'Constrained' : tag === 'PRIOR_
 const metricRow = (label, metric, unit = '°') => metric.tag === 'UNOBSERVABLE'
   ? { label, value: null, unit, badge: 'Unavailable' }
   : { label, value: metric.value, unit, badge: badgeOf(metric.tag) };
+/** Pins are operator choices or evenly spaced guides; neither is a detected event. */
+const guideMark = (pin) => swing.pins.edited(pin) ? '' : ' (Unedited Guide)';
+/** FSP needs both ends of its P4–P7 window and ISP needs impact, so guides withhold them. */
+function planeSection(club) {
+  const top = swing.pins.frames[3], impact = swing.pins.frames[6];
+  const impactSet = swing.pins.edited(6), windowSet = impactSet && swing.pins.edited(3);
+  let planes = null;
+  try { if (impactSet) planes = analyzePlanes(club, { sampleRate: swing.rate, top, impact }); } catch { planes = null; }
+  const rms = windowSet ? planes?.fsp.rmsM ?? null : null;
+  return { title: `Swing Planes (FSP/ISP) · P4 Frame ${top}${guideMark(3)} to P7 Frame ${impact}${guideMark(6)}`, rows: [
+    { label: `FSP perpendicular RMS${windowSet ? '' : ' (withheld until P4 and P7 are set)'}`, value: rms === null ? null : rms * 1000, unit: ' mm', badge: rms === null ? 'Unavailable' : 'Derived' },
+    { label: `ISP determined at impact (1=yes)${impactSet ? '' : ' (withheld until P7 is set)'}`, value: planes ? Number(Boolean(planes.frames[impact]?.normal)) : null, badge: planes ? 'Derived' : 'Unavailable' },
+  ] };
+}
 function reportSections(frame) {
   const values = swing.metrics(frame);
   const biomech = [
@@ -892,7 +906,7 @@ function reportSections(frame) {
   ];
   const motion = signedMotion(swing.tracks, frame, swing.axes);
   const sportsBox = [{
-    label: 'Pelvis sway (address-zeroed)', unit: ' mm',
+    label: 'Pelvis sway (zeroed at frame 0)', unit: ' mm',
     value: motion?.swayMm ?? null, badge: motion?.swayMm == null ? 'Unavailable' : 'Derived',
   }];
   const delivery = deliveryAt(swing.parsed, frame, swing.calibration);
@@ -901,22 +915,14 @@ function reportSections(frame) {
     value, unit: key === 'left' || key === 'right' ? '°/s' : '°',
     badge: value === null ? 'Unavailable' : key === 'lag' ? 'Inferred' : 'Derived',
   }));
+  const at = ` · Frame ${frame}${swing.pins && !swing.pins.edited(6) ? ' (P7 Unedited Guide)' : ''}`;
   const sections = [
-    { title: 'Biomechanics', rows: biomech },
-    { title: 'SportsBox Linear (Sway/Thrust/Lift/Gap)', rows: sportsBox },
-    { title: 'Club Delivery', rows: deliveryRows },
+    { title: `Biomechanics${at}`, rows: biomech },
+    { title: `SportsBox Linear (Sway/Thrust/Lift/Gap)${at}`, rows: sportsBox },
+    { title: `Club Delivery${at}`, rows: deliveryRows },
   ];
   const club = swing.tracks.find((track) => track.item === 'Club');
-  if (swing.pins && club && swing.rate) {
-    try {
-      const planes = analyzePlanes(club, { sampleRate: swing.rate, top: swing.pins.frames[3], impact: swing.pins.frames[6] });
-      const isp = planes.frames[swing.pins.frames[6]];
-      sections.push({ title: 'Swing Planes (FSP/ISP)', rows: [
-        { label: 'FSP perpendicular RMS', value: planes.fsp.rmsM === null ? null : planes.fsp.rmsM * 1000, unit: ' mm', badge: planes.fsp.rmsM === null ? 'Unavailable' : 'Derived' },
-        { label: 'ISP determined at impact (1=yes)', value: isp?.normal ? 1 : 0, badge: 'Derived' },
-      ] });
-    } catch { sections.push({ title: 'Swing Planes (FSP/ISP)', rows: [{ label: 'FSP perpendicular RMS', value: null, unit: ' mm', badge: 'Unavailable' }] }); }
-  }
+  if (swing.pins && club && swing.rate) sections.push(planeSection(club));
   return sections;
 }
 $('reportExport').onclick = () => {
@@ -924,10 +930,13 @@ $('reportExport').onclick = () => {
   stop();
   const original = swing.frame, pinIndexes = [0, 3, 5, 6];
   const snapshots = swing.pins ? pinIndexes.map((pin, i) => {
-    const frame = swing.pins.frames[pin];
+    const frame = swing.pins.frames[pin], label = `${REPORT_SNAPSHOT_EVENTS[i]}${guideMark(pin)}`;
     show(frame); render();
-    return { label: REPORT_SNAPSHOT_EVENTS[i], frame, imageDataUrl: snapshotCanvas(frameCaption(frame, REPORT_SNAPSHOT_EVENTS[i]), 640).toDataURL('image/png') };
+    return { label, frame, imageDataUrl: snapshotCanvas(frameCaption(frame, label), 640).toDataURL('image/png') };
   }) : [];
+  const metricFrame = swing.pins ? swing.pins.frames[6] : original;
+  const metricSource = !swing.pins ? 'the frame on screen, with no event pins'
+    : swing.pins.edited(6) ? 'the P7 · Impact pin, set by the operator' : 'the P7 · Impact unedited guide, not a measured impact';
   const q = inspectCapture(swing.parsed, swing.tracks);
   const report = {
     player: $('reportPlayer').value.trim() || 'Unnamed player',
@@ -937,9 +946,11 @@ $('reportExport').onclick = () => {
       `${swing.rate ? `${swing.rate} Hz` : 'Rate unavailable'} · ${swing.parsed.units} · ${q.missing}/${q.total} missing positions · ${q.nonfinite} nonfinite cells`,
       `Max link drift ${q.driftMm === null ? 'Unavailable' : `${q.driftMm.toFixed(2)} mm`} · Peak residual ${q.residualMm === null ? 'Unavailable' : `${q.residualMm.toFixed(2)} mm`}`,
       swing.axes ? 'Up-axis and target frame confirmed by the operator.' : 'Up-axis and target frame not confirmed; signed metrics are Unavailable.',
+      `Metric tables are sampled at frame ${metricFrame}: ${metricSource}.`,
+      'Event frames are pins set by the operator or unedited guides spaced evenly between them; none is detected from the data.',
     ],
     snapshots,
-    sections: reportSections(swing.pins ? swing.pins.frames[6] : original),
+    sections: reportSections(metricFrame),
     notes: coachNotes,
   };
   show(original);

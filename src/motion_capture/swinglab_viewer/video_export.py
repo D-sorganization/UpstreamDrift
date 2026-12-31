@@ -13,6 +13,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 ALLOWED_SPEEDS = (0.25, 0.5, 1.0, 2.0, 4.0)
+# libx264 with yuv420p needs even sides; a browser canvas can have odd ones.
+EVEN_PAD = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
 RunFn = Callable[..., subprocess.CompletedProcess[str]]
 
 
@@ -28,15 +30,21 @@ def _validate_speed(speed: float) -> float:
 def build_ffmpeg_args(
     source: Path, dest: Path, *, speed: float, ffmpeg: str = "ffmpeg"
 ) -> list[str]:
-    """Return the FFmpeg argument list that re-times ``source`` into ``dest`` (.mp4)."""
+    """Return the FFmpeg argument list that re-times ``source`` into ``dest`` (.mp4).
+
+    The one video filter chain re-times first and then pads odd sides to even.
+    """
     value = _validate_speed(speed)
     source, dest = Path(source), Path(dest)
     if dest.suffix.lower() != ".mp4":
         raise ValueError("MP4 export destination must end in .mp4.")
     args = [ffmpeg, "-y", "-i", str(source)]
+    video_filters = [EVEN_PAD]
     if value != 1.0:
         # Playback was recorded slowed down; setpts stretches timestamps back.
-        args += ["-vf", f"setpts={1.0 / value:.3f}*PTS", "-af", f"atempo={value:.3f}"]
+        video_filters.insert(0, f"setpts={1.0 / value:.3f}*PTS")
+        args += ["-af", f"atempo={value:.3f}"]
+    args += ["-vf", ",".join(video_filters)]
     args += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(dest)]
     return args
 
