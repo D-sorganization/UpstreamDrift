@@ -25,9 +25,6 @@ output,#status{font-family:ui-monospace,monospace;font-size:13px}#frameRow,#stat
 body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] :is(header,#tools,#bar,#drawer,#error,#events){background:#eef3f4ee}body[data-backdrop="studio-light"] :is(small,legend){color:#4c626b}
 #cohort{background:#11212b;color:#edf5f9;border:1px solid #38505d;border-radius:16px;width:min(850px,96vw);max-width:96vw;max-height:94dvh;padding:20px;color-scheme:dark}
 #explore{min-height:44px}
-#cohort::backdrop{background:#030b12c9}
-#cohort h2{margin:0 auto 0 0;font-size:19px;letter-spacing:-.4px}
-#cohort :is(button,select){min-height:44px;color:#e6eef0;background:#1d303b;max-width:100%}
 #cohort #importCohort{background:#11675d;border-color:#28877b}
 #cohortError{color:#ffb195}#cohort p{margin:8px 0 0}
 #axes{margin:14px 0;display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -43,7 +40,7 @@ body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-ba
 #cohort caption{text-align:left;font-weight:600;padding-top:8px;overflow-wrap:anywhere}
 #cohortHelp{color:#b5cad5}#cohortInfo{color:#ffca80;font-size:13px}
 @media(max-width:600px){
- #cohort{padding:12px}#cohort h2{width:75%}#closeCohort{order:-1}
+ #cohort{padding:12px}#cohort h2{width:75%}#closeCohort{order:-1;min-width:44px}
  #axes{grid-template-columns:1fr;gap:6px}#scatter{height:198px}
  #cohort table{font-size:11px}#cohort :is(td,th){padding:6px 2px}#stats strong{font-size:17px}
 }
@@ -59,6 +56,12 @@ dd{display:flex;align-items:baseline;justify-content:space-between;gap:4px;margi
 dd span{margin-left:auto;font-weight:600}dd small{width:68px;text-align:right}#delivery dd[data-source=Derived] small{color:#83ddc8}#delivery dd[data-source=Inferred] small{color:#ffca80}
 #delivery #setup button{color:inherit}#delivery dd[data-source=Unavailable] small{color:#a9bcc4}
 #setup #editReference{width:auto;margin:0;background:#1d303b}
+#inspector{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;overflow-wrap:anywhere;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
+#inspector[open]{width:314px}#inspector summary{color:#8fe4d4;font-weight:650;padding:12px 14px;min-height:44px}
+#checks{padding:0 14px 10px}#checks p{margin:3px 0}#checks [data-bad=true]{color:#ffad8e}#checks label{white-space:nowrap}
+#checks select,#checks button{background:#203844;color:#fff;min-height:44px}
+#checks button:enabled:hover{background:#325868}
+#checks button:disabled{opacity:1;color:#b9c9d0}
 #events{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
 #events[open]{width:314px}#events summary{color:#7fd6c2;padding:12px 14px;min-height:44px}#pinSetup{padding:0 14px 12px}
 #events .row{margin:0 0 6px;gap:6px}#events label{display:block}#events [hidden]{display:none}#events :is(button,select){min-height:44px}
@@ -81,9 +84,13 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
 }
 @media(max-width:720px){
- body:has(#views>details[open]) :is(#cameras,#drawer,#tools){display:none}
+ body:has(:is(#delivery,#events,#metrics)[open]) :is(#cameras,#drawer,#tools,#inspector){display:none}
+ body:has(#inspector[open]) :is(#cameras,#drawer,#delivery,#events,#metrics,#frameRow){display:none}
  #side:has(#views>details[open])>#views{flex:1}
  :is(#delivery,#events,#metrics)[open]{width:auto;align-self:stretch;max-height:calc(100% - 374px)}
+ #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px;line-height:1.25}#checks p{margin:1px 0}
+ #checks .row{gap:4px}#checks :is(select,button){padding:6px}
+ #inspector summary{position:sticky;top:0;padding:10px 14px;background:#14232c}
  #delivery[open] summary{padding:10px 14px}#setup{padding-bottom:4px}#setup dl{margin-top:4px}dd{padding:2px 0}
 }
 body[data-backdrop="studio-light"] button,body[data-backdrop="studio-light"] select{background:#fff;color:#14232c}body[data-backdrop="studio-light"] button:hover:enabled{background:#d3e0e4;color:#14232c}body[data-backdrop="studio-light"] #open{background:#0c7a6b;color:#fff}
@@ -91,6 +98,11 @@ body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}bod
 body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 .compact header,.compact #tools,.compact #side>*{display:none}@media(max-width:700px){#bar{flex-wrap:wrap}#track{order:1;flex-basis:100%}#time{margin-left:auto}}
 @media(max-width:640px){header{gap:2px 8px;padding:4px 14px}header h1{order:-2}header label:has(#backdrop){order:-1}label:has(#backdrop) span{display:none}#backdrop{min-height:44px;padding:6px 5px}#summary{width:100%}header button{min-height:44px;padding:6px 9px}}
+dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:14px;width:min(680px,95vw);padding:18px;overflow-wrap:anywhere}
+#comparison small{color:#a9bcc4}dialog::backdrop{background:#060c12bb}dialog h2{margin:0 auto 0 0;font-size:18px}dialog select{max-width:100%}
+#bands{width:100%;height:190px;display:block}#phase{width:100%;accent-color:#7fd6c2}
+#ranking{padding-left:24px;margin-bottom:0}#ranking li{padding:5px;border-top:1px solid #38505d}
+#ranking li::marker,#estimate{color:#7fd6c2}dialog button,dialog select,#compare{min-height:44px}
 </style>
 </head>
 <body>
@@ -138,6 +150,13 @@ body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 </dl>
 </div>
 </details>
+<details id="inspector" name="panel">
+<summary>Validation Inspector</summary>
+<div id="checks">
+<div id="quality"></div><p id="lengths"></p><p id="triad"></p>
+<div class="row"><label>Up <select id="upAxis"></select></label><label>Target <select id="targetAxis"></select></label>
+<button id="confirmAxes">Confirm Axes</button></div><p id="signed"></p>
+</div></details>
 <details id="events" name="panel">
 <summary>Event pins &amp; ghost comparison</summary>
 <div id="pinSetup">
@@ -165,12 +184,23 @@ body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 <span aria-live="polite">Validation Inspector · <span id="warnings"></span></span></div>
 <button id="explore">Cohort</button>
 <label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
-<button id="gap">Next gap</button><label>Rail <select id="joint"></select></label>
+<button id="gap">Next gap</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden><label>Rail <select id="joint"></select></label>
 <small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>
 <footer id="bar" class="row"><button id="play">Play</button><button id="back" aria-label="Previous frame">◀</button><button id="forward" aria-label="Next frame">▶</button>
 <div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div><output id="time"></output><button id="toggle" aria-expanded="true" aria-controls="head tools side">Hide controls</button></footer>
 </div>
 <div id="hover" hidden></div>
+<dialog id="comparison" aria-labelledby="comparisonTitle">
+<div class="row"><h2 id="comparisonTitle">Swing variability</h2><button id="closeProfile">Close</button></div>
+<p id="estimate"></p><select id="metric" aria-label="Comparison metric"></select>
+<p>Mean with ±1 SD and ±2 SD bands</p>
+<canvas id="bands" role="img" aria-label="Mean and between-swing variation from P1 to P10"></canvas>
+<input id="phase" type="range" min="0" max="90" value="0" aria-label="Swing phase">
+<output id="reading"></output>
+<h3>Largest relative differences</h3>
+<small>Ranked by SD relative to each curve’s RMS. Residual noise can include fast motion.</small>
+<ol id="ranking"></ol>
+</dialog>
 <!-- bundle -->
 </body>
 </html>

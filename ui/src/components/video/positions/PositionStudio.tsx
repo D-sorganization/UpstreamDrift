@@ -1,3 +1,4 @@
+import { UsePosition } from '../UsePosition';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { nativeDialogRef } from '@/utils/nativeDialogRef';
 import { Button } from '@/components/ui/Button';
@@ -337,6 +338,19 @@ export function PositionStudio({ open, source, player, close, download = saveBlo
       )}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-xs text-token-muted">
         <p>Use a fixed camera. Player times can show the same frame. Save before changing clips.</p>
+        {(['A', 'B'] as const).map((key) => {
+          const image = pair[key];
+          return image && (
+            <UsePosition
+              key={key + image.time}
+              player={player}
+              source={source}
+              label={'Use position ' + key}
+              read={() => image.time}
+              close={close}
+            />
+          );
+        })}
         {A && (
           <Button
             size="sm"

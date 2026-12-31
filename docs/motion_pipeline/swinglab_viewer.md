@@ -109,6 +109,87 @@ lines and amber joints, and hover text calls them interpolated.
   tolerance, the frame has no pose (`NOT_RIGID`). The 10 mm values are engineering
   defaults, checked on synthetic data only and not calibrated against a recorded club.
 
+## Compare Swings From One Player
+
+For each recording, save a local JSON file like this one beside the capture.
+Enter a consistent player code, the corresponding club marker name and ten
+reviewed, increasing, zero-based frame indices for P1 through P10.
+
+```json
+{
+  "player": "A",
+  "capture": "first.rw3",
+  "club": "Club",
+  "pins": [0, 12, 24, 38, 49, 57, 65, 78, 91, 110]
+}
+```
+
+Use two or more distinct sectioned AMM RW3 or C3D recordings. The C3D reader
+requires the native adapter or ezc3d. For additional measured or derived
+curves, add a `curves` object to each file. Use identical metric names with
+units, such as `Wrist FE (deg)`, `Wrist RUD (deg)`, `X-Factor (deg)`,
+`Pelvis (deg/s)`, `Thorax (deg/s)` or `ISP normal (N)`. Each value is an array
+with one number or `null` per native frame. Check the sensor location, axis
+conventions, filtering and event definitions across trials before comparing.
+
+```bash
+python3 -m src.motion_capture.swinglab_viewer.swing_variability first.json second.json --output comparison.json
+```
+
+Choose **Open comparison** in the rebuilt viewer. Select a metric and drag
+the phase slider to inspect counts, mean and sample SD. The file contains
+aggregate values and metric names. Keep names free of personal details.
+
+### Calculation and Limits
+
+- Club speed is the norm of the marker velocity in m/s, using centered
+  differences and one-sided endpoints. It represents the tracked point.
+- Each successive pin pair spans ten equal intervals on the 0–100% axis.
+  Linear interpolation preserves gaps. At least two observations are required
+  for a mean and SD (divisor n − 1). Bands show ±1 and ±2 SD.
+- Noise is the pooled RMS of residuals from a quadratic five-frame
+  Savitzky–Golay fit on native samples between P1 and P10. Skip incomplete
+  windows. Fast motion can increase this estimate. It cannot establish how
+  much variation comes from the player.
+- The top five landmark differences use SD divided by the RMS of all
+  available aligned values for that metric. Ties use pin number then label.
+  CV is SD divided by absolute mean, unavailable at zero and unstable near
+  zero. Range is maximum minus minimum.
+
+## Checking a Capture
+
+Open **Validation Inspector** and select a joint on the rail. The default follows
+the joint with the worst gap status. The inspector counts missing XYZ positions
+across all joints and frames, and counts nonfinite cells across all columns.
+Playback can use a fallback rate. The inspector shows only the recorded rate.
+
+- **Max link drift** is the largest peak-to-peak change in distance between
+  connected body sensors with at least two joint observations. Club links are
+  excluded. Sensor placement and joint motion can both change this distance.
+- **Peak residual** uses nonnegative `Residual` samples in the file's length
+  units at observed positions. A missing channel reads **Unavailable**.
+- **Triad** shows the raw included angle and virtual edge lengths at the
+  current frame. Following the [motion pipeline](../../src/shared/python/motion_pipeline/pose_contracts.py),
+  multiply each RW3 direction column (Xx through Xz and Yx through Yz) by
+  100 mm before any correction. An orange joint marks a squared length ratio
+  outside 1 ± 0.0001 or an absolute dot product above 0.0001 in unit-edge
+  coordinates. A zero edge has no angle. Missing channels give no verdict.
+
+Choose perpendicular **Up** and **Target** directions from the recording setup
+and click **Confirm Axes**. The blue arrow shows the target in capture coordinates.
+The camera and floor keep their original orientation. Changing either direction
+or opening another capture clears confirmation.
+
+**Path** is the angle of the Club sensor's displacement from the previous to
+the next frame, projected onto the horizontal plane. Positive angles run from
+target toward up × target. Endpoints, gaps and zero horizontal motion have no
+path. **Sway** measures Pelvis displacement along the target from frame zero
+in millimetres. Both positions must be observed. These readings describe
+sensor motion and require no interpolation or anatomical calibration.
+
+Run `node --test tests/unit/motion_capture/swinglab_inspector.test.mjs` to
+check the synthetic geometry, missing samples and sign conventions.
+
 ## Comparing Swings at the Same Event
 
 Open **Event pins & ghost comparison** on a recording of at least ten frames.
@@ -175,17 +256,16 @@ Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
 check known yaw, pitch, both wrist rates and missing data. These synthetic
 checks do not verify the mounting or reference pose in a physical capture.
 
-The side panels open one at a time: this one, the event pins or the biomechanics
-panel. On a window up to 720 pixels wide, an open panel hides the camera, trace and
-playback options, and the swing is drawn in the space below it.
+The side panels open one at a time: this one, the Validation Inspector, the event pins
+or the biomechanics panel. On a window up to 720 pixels wide, an open panel hides the
+camera and trace options, and the swing is drawn in the space below it. Only the
+Validation Inspector keeps the playback options, because it needs the joint picker.
 
 ## Comparing Local Cohorts
 
-Put a UTF-8 CSV index beside the captures. Use pseudonymous player IDs and a
-consistent marker convention. Within each capture, marker names must be unique.
-The importer reserves the prefix `Reported · ` for CSV values so measured speeds
-cannot replace them. Additional columns are optional numeric summaries
-with units in the heading. Leave missing measurements blank.
+Save a UTF-8 CSV beside the captures. Use pseudonyms and consistent, unique
+marker names. Reserve `Reported · ` for imported summaries. Include units in
+optional numeric headings and leave missing values blank.
 
 ```csv
 file,player,group,club,Peak grip force (N)
@@ -193,10 +273,10 @@ one.rw3,P01,Low handicap,Driver,315
 two.c3d,P02,Pro,Driver,
 ```
 
-Run `python -m src.motion_capture.swinglab_cohort index.csv cohort.json`.
-Use a new output name. The importer reads files under the index directory
-and exports v1 JSON containing player, group, club, format and metrics.
-It omits paths and raw frames. Treat the summaries as private data.
+Run `python -m src.motion_capture.swinglab_cohort index.csv cohort.json` with
+a new output name. The importer reads only under the index directory. Keep
+the v1 JSON private. It includes the player, group, club, format and metrics
+but omits paths and raw frames.
 
 On phones tap **Controls**. Select **Cohort → Open JSON** (16 MiB per batch selection).
 A successful import replaces the view. **Export** saves the combined data

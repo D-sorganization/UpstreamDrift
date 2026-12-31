@@ -192,12 +192,13 @@ function LensDialog({ video, source, close }: {
 function LensControl({ player, source }: Props) {
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   return (
-    <div className="px-4 py-2">
-      <Button className="w-full" variant="secondary" onClick={() => setVideo(player.current)}>
+    <>
+      <Button size="sm" className="w-full" variant="secondary" aria-haspopup="dialog"
+        onClick={() => setVideo(player.current)}>
         Detail Lens
       </Button>
       {video && <LensDialog video={video} source={source} close={() => setVideo(null)} />}
-    </div>
+    </>
   );
 }
 
