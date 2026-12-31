@@ -17,6 +17,12 @@ from pydantic import (
 )
 from scipy.stats import qmc
 
+from src.shared.python.club_fitting.club_response import (
+    AssembledClub,
+    ClubResponse,
+    parameters,
+)
+
 Point = dict[str, float]
 # Strict elements reject bool and str; the lax list still accepts tuples.
 _AXES: TypeAdapter[dict[str, list[float]]] = TypeAdapter(
@@ -131,6 +137,30 @@ class _Limits(_Contract):
 
 def _within(demand: float | None, limit: float | None) -> bool | None:
     return None if demand is None or limit is None else demand <= limit
+
+
+def adaptive_record(response: ClubResponse, club: AssembledClub) -> ShaftFitRecord:
+    """Project an adaptive pre-contact prediction onto a v2 row."""
+    result = response.predict(club)
+    trace = result.trajectory
+    return ShaftFitRecord(
+        delivery_model=response.delivery_model,
+        parameters=parameters(club).model_dump(),
+        strike=None,
+        metrics={
+            "source": "synthetic",
+            "tempo_s": trace.tempo_s,
+            "release_s": trace.release_s,
+            "impact_speed_mps": trace.impact_speed_mps,
+        },
+        peak_torque_nm=result.peak_torque_nm,
+        torque_limit_nm=result.torque_limit_nm,
+        torque_feasible=_within(result.peak_torque_nm, result.torque_limit_nm),
+        rom_deg=result.rom_deg,
+        rom_limit_deg=result.rom_limit_deg,
+        rom_feasible=_within(result.rom_deg, result.rom_limit_deg),
+        input_hash=result.input_hash,
+    )
 
 
 class ReplaySweep:

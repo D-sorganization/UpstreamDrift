@@ -171,6 +171,9 @@ designs, fixed-motion caching and `ShaftFitRecord` exchange. Use
 Pareto fronts, uncertainty ties and report rows. See
 [Replay Sweep Assumptions](../../research/shaft_replay.md).
 
+Use `club_fitting.club_response.AdaptiveDelivery` for [synthetic closed-loop
+delivery](../../research/adaptive_delivery.md) and `replay_sweep.adaptive_record` for v2 export.
+
 ## Pelvis and Chest Motion
 
 Use `src.shared.python.biomechanics.compute_center_kinematics` for signed
