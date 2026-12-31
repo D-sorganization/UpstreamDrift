@@ -13,12 +13,12 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "scripts" / "config" / "pip_audit_waivers.json"
 VULN = "CVE-2026-137940"
-WAIVED_ON = date(2026, 12, 21)
-EXPIRY = date(2027, 1, 18)
+# The day the owner approved the renewal; the window is measured from it.
+WAIVED_ON = date(2026, 12, 31)
+EXPIRY = date(2027, 1, 14)
 # Last day the waiver applies is EXPIRY; it is refused from the next day.
 FIRST_REFUSED = EXPIRY + timedelta(days=1)
-# The original 14-day window plus one 14-day renewal (owner decision pending).
-MAX_WINDOW_DAYS = 28
+MAX_WINDOW_DAYS = 14
 
 pytestmark = pytest.mark.unit
 
@@ -167,7 +167,7 @@ def test_default_evaluation_date_is_utc_not_host_local(tmp_path, monkeypatch) ->
         @classmethod
         def now(cls, tz=None):
             assert tz is timezone.utc
-            return cls(2027, 1, 19, 0, 30, tzinfo=tz)
+            return cls(2027, 1, 15, 0, 30, tzinfo=tz)
 
     monkeypatch.setattr(module, "datetime", _UtcClock)
 
