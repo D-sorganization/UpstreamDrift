@@ -346,6 +346,10 @@ forward-dynamics matching. Design reference:
 
 ### Anthropometrics
 
+- [Inertia Sensitivity](../../../src/shared/python/biomechanics/inertia_sensitivity.py)
+  exposes `run_sensitivity` for a supplied empirical prior and deterministic
+  load evaluator at held kinematics. See the module's calculation notes and
+  [synthetic examples](../../../tests/unit/biomechanics/test_inertia_sensitivity.py).
 - `biomechanics.foot_inertia_partition.foot_inertias(spec, side)` returns
   replacement talus, calcaneus and toe mass properties in each body frame.
   See [Foot Inertia](../../development/full_body_models/FOOT_INERTIA.md)
