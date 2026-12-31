@@ -45,7 +45,12 @@ _VECTOR_FIELDS = (
 
 def _is_finite(v: object) -> bool:
     """Return True if v is a finite real number (excluding bool)."""
-    return isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+    try:
+        return (
+            isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v)
+        )
+    except OverflowError:
+        return False
 
 
 def _check_field(label: str, v: object, avail: bool, is_vec: bool) -> None:
@@ -187,30 +192,48 @@ def normalize_engine_ledger(
     return series
 
 
-def _step_energy_terms(step: EnergyLedgerStep) -> tuple[float, float, float]:
-    """Extract (mechanical_energy, net_work_minus_diss, dissipation) from a step."""
+def _step_energy_terms(step: EnergyLedgerStep) -> tuple[float, ...]:
+    """Signed terms for K + U - actuator work - external work + dissipation."""
     ke, pe = float(step.kinetic_j), float(step.potential_j)  # type: ignore[arg-type]
     wa, we = float(step.actuator_work_j), float(step.external_work_j)  # type: ignore[arg-type]
     diss = float(step.dissipation_j)  # type: ignore[arg-type]
-    return ke + pe, wa + we - diss, diss
+    return ke, pe, -wa, -we, diss
+
+
+def _energy_change(current: tuple[float, ...], baseline: tuple[float, ...]) -> float:
+    """Difference each channel before summation to remove large common offsets."""
+    delta = math.fsum(a - b for a, b in zip(current, baseline, strict=True))
+    if not math.isfinite(delta):
+        raise OverflowError("non-finite energy difference")
+    return delta
 
 
 def _audit_energy(
     steps: tuple[EnergyLedgerStep, ...], tol_j: float, violations: list[str]
-) -> tuple[float, float, float]:
+) -> tuple[LedgerScalar, LedgerScalar, LedgerScalar]:
     """Compute cumulative and step-wise mechanical energy ledger residuals."""
-    e0, w0, d0 = _step_energy_terms(steps[0])
-    max_c, max_s, fin, pe, pw, pd = 0.0, 0.0, 0.0, e0, w0, d0
-    for idx in range(1, len(steps)):
-        ec, wc, dc = _step_energy_terms(steps[idx])
-        rc, rs = (ec - e0) - (wc - w0), (ec - pe) - (wc - pw)
-        if dc - pd < -tol_j:
-            violations.append(f"negative dissipation at step {idx}: {dc - pd:.3e} J")
-        max_c, max_s, fin = max(max_c, abs(rc)), max(max_s, abs(rs)), rc
-        pe, pw, pd = ec, wc, dc
-    if max_c > tol_j or max_s > tol_j:
-        violations.append(f"energy residual {max_c:.3e} J > {tol_j:.3e} J")
-    return max_c, max_s, fin
+    first = previous = _step_energy_terms(steps[0])
+    max_c = max_s = cumulative = 0.0
+    for idx, step in enumerate(steps[1:], 1):
+        current = _step_energy_terms(step)
+        try:
+            cumulative = _energy_change(current, first)
+            increment = _energy_change(current, previous)
+        except (OverflowError, ValueError):
+            violations.append(f"non-finite energy residual at step {idx}")
+            return UNAVAILABLE, UNAVAILABLE, UNAVAILABLE
+        dissipation = current[-1] - previous[-1]
+        if dissipation < -tol_j:
+            violations.append(
+                f"negative dissipation at step {idx}: {dissipation:.3e} J"
+            )
+        max_c = max(max_c, abs(cumulative))
+        max_s = max(max_s, abs(increment))
+        previous = current
+    peak = max(max_c, max_s)
+    if peak > tol_j:
+        violations.append(f"energy residual {peak:.3e} J > {tol_j:.3e} J")
+    return max_c, max_s, cumulative
 
 
 def _audit_mom(
@@ -236,10 +259,13 @@ def _audit_mom(
         dt = sb.time_s - sa.time_s
         pa, pb = getattr(sa, m_attr), getattr(sb, m_attr)
         fa, fb = getattr(sa, f_attr), getattr(sb, f_attr)
-        imp = [0.5 * dt * (fa[i] + fb[i]) for i in range(3)]
+        imp = [dt * (0.5 * fa[i] + 0.5 * fb[i]) for i in range(3)]
         c_imp = [c_imp[i] + imp[i] for i in range(3)]
-        r_s = math.sqrt(sum((pb[i] - pa[i] - imp[i]) ** 2 for i in range(3)))
-        r_c = math.sqrt(sum((pb[i] - p0[i] - c_imp[i]) ** 2 for i in range(3)))
+        r_s = math.hypot(*(pb[i] - pa[i] - imp[i] for i in range(3)))
+        r_c = math.hypot(*(pb[i] - p0[i] - c_imp[i] for i in range(3)))
+        if not (math.isfinite(r_s) and math.isfinite(r_c)):
+            violations.append(f"non-finite {label} residual at step {idx}")
+            return UNAVAILABLE
         max_res = max(max_res, r_s, r_c)
     if max_res > tol:
         violations.append(f"{label} residual {max_res:.3e} > {tol:.3e} {unit}")

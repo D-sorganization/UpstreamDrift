@@ -131,3 +131,85 @@ def test_energy_ledger_adapter_protocol_normalizes_raw_trace() -> None:
     assert s.engine == "dummy-engine" and s.schema_version == SCH
     s0 = s.steps[0]
     assert s0.dissipation_j is u and s0.angular_momentum_nms is u
+
+
+def _synthetic_ledger(
+    first: elc.EnergyLedgerStep, last: elc.EnergyLedgerStep
+) -> elc.EnergyLedgerSeries:
+    availability = elc.LedgerAvailability(
+        linear_momentum=first.linear_momentum_ns is not elc.UNAVAILABLE,
+        angular_momentum=False,
+    )
+    return elc.EnergyLedgerSeries(SCH, "synthetic", availability, (first, last))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("level,change", [(1e308, 1e307), (1e20, 1.0)])
+def test_energy_drift_survives_large_common_kinetic_energy(
+    level: float, change: float
+) -> None:
+    potential = level if level == 1e308 else 0.0
+    start = elc.EnergyLedgerStep(0.0, level, potential, 0.0, 0.0, 0.0)
+    end = replace(start, time_s=1.0, potential_j=potential + change)
+    result = elc.audit_energy_ledger(_synthetic_ledger(start, end))
+    assert not result.passed
+    assert _f(result.final_energy_drift_j) == pytest.approx(change)
+    assert _f(result.max_abs_energy_residual_j) == pytest.approx(change)
+    assert _f(result.max_abs_step_energy_residual_j) == pytest.approx(change)
+
+
+@pytest.mark.unit
+def test_unrepresentable_residual_fails_without_nan_or_infinite_evidence() -> None:
+    start = elc.EnergyLedgerStep(0.0, 0.0, -1e308, 0.0, 0.0, 0.0)
+    end = replace(start, time_s=1.0, potential_j=1e308)
+    result = elc.audit_energy_ledger(_synthetic_ledger(start, end))
+    assert not result.passed
+    assert result.final_energy_drift_j is elc.UNAVAILABLE
+    assert any(
+        "energy" in reason and "step 1" in reason for reason in result.violations
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("momentum", [1e308, 0.0])
+def test_large_force_impulse_and_residual_are_representable(momentum: float) -> None:
+    start = elc.EnergyLedgerStep(
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        linear_momentum_ns=(0.0, 0.0, 0.0),
+        net_external_force_n=(1e308, 0.0, 0.0),
+    )
+    end = replace(start, time_s=1.0, linear_momentum_ns=(momentum, 0.0, 0.0))
+    result = elc.audit_energy_ledger(_synthetic_ledger(start, end))
+    assert result.passed == (momentum == 1e308)
+    assert _f(result.max_abs_linear_momentum_residual_ns) == pytest.approx(
+        1e308 - momentum
+    )
+
+
+@pytest.mark.unit
+def test_impossible_momentum_change_cannot_cancel_an_overflowing_impulse() -> None:
+    start = elc.EnergyLedgerStep(
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        linear_momentum_ns=(-1e308, 0.0, 0.0),
+        net_external_force_n=(1e308, 0.0, 0.0),
+    )
+    end = replace(start, time_s=3.0, linear_momentum_ns=(1e308, 0.0, 0.0))
+    result = elc.audit_energy_ledger(_synthetic_ledger(start, end))
+    assert not result.passed
+    assert result.max_abs_linear_momentum_residual_ns is elc.UNAVAILABLE
+
+
+@pytest.mark.unit
+def test_oversized_integer_is_a_ledger_validation_error() -> None:
+    with pytest.raises(ValueError, match="kinetic_j"):
+        elc.EnergyLedgerStep(0.0, 10**400, 0.0)
