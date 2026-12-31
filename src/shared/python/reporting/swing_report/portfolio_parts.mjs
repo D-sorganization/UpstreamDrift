@@ -27,12 +27,17 @@ export function format(value, units, digits = units === 'ratio' ? 2 : 1) {
 }
 export const unitText = (units) => (units === 'ratio' ? '×' : units);
 /** A range, with enough digits that its two ends read differently. */
-export function range([low, high], units) {
+export function range(bounds, units, showUnits = false) {
+  if (!Array.isArray(bounds) || bounds.length !== 2) return '—';
+  const [low, high] = bounds;
+  if (!isNumber(low) || !isNumber(high) || low > high) return '—';
   let digits = units === 'ratio' ? 2 : 1;
   while (digits < 4 && high - low > 0 && high - low < 2 * 10 ** -digits) digits++;
-  return `${format(low, units, digits)} to ${format(high, units, digits)}`;
+  const text = `${format(low, units, digits)} to ${format(high, units, digits)}`;
+  return showUnits ? `${text} ${unitText(units)}` : text;
 }
-export const quantity = (value, units) => `${format(value, units)} ${unitText(units)}`;
+export const quantity = (value, units) =>
+  isNumber(value) ? `${format(value, units)} ${unitText(units)}` : '—';
 export const words = (name) => name.replace(/_/g, ' ').replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
 export const card = (title, ...children) => el('section', { class: 'sp-card' }, el('h3', null, title), ...children);

@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping, Sequence
 import json
+import os
 from pathlib import Path, PureWindowsPath
 import re
 import sys
@@ -280,19 +281,77 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _create(path: Path, content: str) -> None:
-    """Write a new file, or none at all. An existing file is never touched."""
+def _check_output(path: Path) -> None:
+    """Allow local output paths, including ordinary absolute drive paths."""
+    raw = str(path)
+    windows = PureWindowsPath(raw)
+    drive_path = windows.is_absolute() and _DRIVE_PREFIX.match(raw)
+    if (
+        "\x00" in raw
+        or raw.replace("\\", "/").startswith("//")
+        or ":" in (raw[2:] if drive_path else raw)
+        or any(
+            _WINDOWS_RESERVED_NAME.fullmatch(part.split(".", 1)[0].rstrip())
+            for part in windows.parts
+        )
+    ):
+        raise InputError(f"invalid output path: {raw!r}")
+
+
+def _rollback(path: Path, created: os.stat_result) -> None:
+    """Do not remove an unrelated file that has since replaced our output."""
+    try:
+        if os.path.samestat(created, path.lstat()):
+            path.unlink(missing_ok=True)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        _emit(sys.stderr, f"could not clean up {path}: {exc}")
+
+
+def _create(path: Path, content: str) -> os.stat_result:
+    """Sync an exclusive output. Always close it before attempting cleanup."""
+    _check_output(path)
+    created = None
     try:
         data = content.encode("utf-8")
         with path.open("xb") as stream:
             try:
-                stream.write(data)
-                stream.flush()
-            except BaseException:
-                path.unlink(missing_ok=True)
-                raise
-    except (OSError, UnicodeEncodeError) as exc:
-        raise InputError(f"cannot create {path}: {exc}") from exc
+                created = os.fstat(stream.fileno())
+            except OSError as exc:
+                raise InputError(
+                    f"cannot verify ownership of {path}, leaving empty file: {exc}"
+                ) from exc
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        return created
+    except BaseException as exc:
+        if created is not None:
+            _rollback(path, created)
+        if isinstance(exc, (OSError, UnicodeEncodeError)):
+            raise InputError(f"cannot create {path}: {exc}") from exc
+        raise
+
+
+def _write_outputs(outputs: list[tuple[Path, str]]) -> None:
+    """Reject aliases before opening either output and roll back a failed pair."""
+    for path, _ in outputs:
+        _check_output(path)
+    try:
+        names = {str(path.resolve()).casefold() for path, _ in outputs}
+    except (OSError, RuntimeError) as exc:
+        raise InputError(f"cannot resolve output path: {exc}") from exc
+    if len(names) != len(outputs):
+        raise InputError("--html and --out must name different files")
+    written: list[tuple[Path, os.stat_result]] = []
+    try:
+        for path, content in outputs:
+            written.append((path, _create(path, content)))
+    except BaseException:
+        for path, created in written:
+            _rollback(path, created)
+        raise
 
 
 def _run(args: argparse.Namespace) -> list[str]:
@@ -308,11 +367,13 @@ def _run(args: argparse.Namespace) -> list[str]:
     else:
         result = reports[0]
         lines = _describe(result)
+    outputs: list[tuple[Path, str]] = []
     if args.html is not None:
         page = build_portfolio(_pair_portfolio(reports, args.pairing))
-        _create(args.html, render_portfolio(page))
+        outputs.append((args.html, render_portfolio(page)))
     if args.out is not None:
-        _create(args.out, json.dumps(result, allow_nan=False))
+        outputs.append((args.out, json.dumps(result, allow_nan=False)))
+    _write_outputs(outputs)
     return lines
 
 

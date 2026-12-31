@@ -14,8 +14,17 @@ swing-report driver.json --compare iron.json --pairing shot_type
 ```
 
 Differences are the `--compare` input minus the first input. `--out` writes the
-full JSON result and never overwrites a file. Exit codes: `0` success, `1` the
-content breaks its contract, `2` usage or unreadable input.
+full JSON result and never overwrites a file. With both `--out` and `--html`,
+choose distinct local paths, even on a case-sensitive filesystem. The command
+prepares both results before writing and attempts to remove its first output if
+the second write fails. It reports cleanup errors on standard error. If it
+cannot verify a newly opened file's identity, it leaves the empty file in place.
+
+An offline page allows 32 nested containers and 2,000,000 values, counting each
+container and each occurrence of shared data. These limits apply to HTML export.
+
+The command returns `0` on success, `1` for a contract violation and `2`
+for invalid usage or an I/O failure.
 
 | Route                          | Body                                 | Result              |
 | ------------------------------ | ------------------------------------ | ------------------- |

@@ -9,7 +9,7 @@ nothing. A portfolio holds embedded documents only; a file name is refused.
 from __future__ import annotations
 
 import base64
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 import hashlib
 from importlib.resources import files
 import json
@@ -21,6 +21,7 @@ import numpy as np
 
 from src.shared.python.anatomical_angles.wrist_release import WRIST_LABELS
 from src.shared.python.biomechanics.conventions import finite_scalar
+from src.shared.python.reporting.curve_limits import MAX_JSON_DEPTH
 
 from .capture_comparison import compare_reports
 from .capture_report import (
@@ -163,15 +164,54 @@ def build_portfolio(document: Any) -> Document:
     }
 
 
+# Count repeated children on every visit, as the embedded JSON does.
+MAX_PAGE_NODES = 2_000_000
+
+
 def _compact(value: Any) -> Any:
-    """Round to seven digits, far finer than any reported limit, to save space."""
-    if type(value) is float:
-        return float(f"{value:.7g}")
-    if type(value) is list:
-        return [_compact(item) for item in value]
-    if type(value) is dict:
-        return {key: _compact(item) for key, item in value.items()}
-    return value
+    """Copy JSON with seven significant digits, bounded depth and expanded size."""
+    root: list[Any] = []
+    stack: list[tuple[int, Iterator[tuple[Any, Any]], Any]] = [
+        (0, enumerate([value]), root)
+    ]
+    ancestors: set[int] = set()
+    remaining = MAX_PAGE_NODES
+    while stack:
+        identity, children, target = stack[-1]
+        try:
+            key, item = next(children)
+        except StopIteration:
+            ancestors.discard(identity)
+            stack.pop()
+            continue
+        remaining -= 1
+        if remaining < 0:
+            raise ValueError("portfolio page exceeds node budget")
+        result: Any = item
+        if isinstance(item, (list, tuple, dict)):
+            if id(item) in ancestors:
+                raise ValueError("cyclic portfolio page")
+            if len(ancestors) >= MAX_JSON_DEPTH:
+                raise ValueError("portfolio page exceeds depth limit")
+            ancestors.add(id(item))
+            if isinstance(item, dict):
+                result = {}
+                entries = iter(item.items())
+            else:
+                result = []
+                entries = enumerate(item)
+            stack.append((id(item), entries, result))
+        elif type(item) is float:
+            result = float(f"{item:.7g}")
+        if isinstance(target, list):
+            target.append(result)
+        else:
+            target[key] = result
+    return root[0]
+
+
+def _digest(text: str) -> str:
+    return base64.b64encode(hashlib.sha256(text.encode()).digest()).decode()
 
 
 def render_portfolio(page: Document) -> str:
@@ -196,13 +236,17 @@ def render_portfolio(page: Document) -> str:
         f"{renderer}\nmountPortfolio(document.getElementById('app'), "
         "JSON.parse(document.getElementById('page').textContent), { links: true });\n"
     )
+    if "</script" in script.lower():
+        raise ValueError("embedded script contains a closing script tag")
+    style = style + "\nbody { margin: 0; }\n.sp { min-height: 100vh; }"
     data = json.dumps(
         _compact(page), allow_nan=False, ensure_ascii=True, separators=(",", ":")
     )
     for character in "<>&":
         data = data.replace(character, f"\\u{ord(character):04x}")
     tokens = {
-        "policy": base64.b64encode(hashlib.sha256(script.encode()).digest()).decode(),
+        "policy": _digest(script),
+        "stylepolicy": _digest(style),
         "style": style,
         "script": script,
         "page": data,
