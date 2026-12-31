@@ -1,13 +1,18 @@
 """Fixed-motion design sweeps and versioned shaft fitting records (#18004)."""
 
 from collections.abc import Callable, Mapping, Sequence
+from functools import cache
 from hashlib import sha256
 from itertools import product
 import json
+from numbers import Real
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     FiniteFloat,
@@ -75,11 +80,110 @@ class Response(_Contract):
     rom_deg: float | None = Field(default=None, ge=0)
 
 
+AddressConvention = Literal["square_face", "soled"]
+DeliveryModel = Literal["replay", "adaptive"]
+_Label = Annotated[str, Field(pattern=r"^\S(?:.*\S)?$")]
+_RATINGS = (
+    Path(__file__).resolve().parents[3] / "config" / "shaft_flex_frequencies.json"
+)
+_FOUR_FLEX = ("X-Stiff", "Stiff", "Regular", "Senior")
+
+
+@cache
+def _ratings() -> dict[str, float]:
+    """Use the existing headless rating table without importing a solver."""
+    return json.loads(_RATINGS.read_text(encoding="utf-8"))["flex_cpm"]
+
+
+def _number(value: object) -> object:
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError("CPM must be a real scalar")
+    return value
+
+
+def _ordered_levels(raw: object) -> list[object]:
+    """Accept ordered inputs only and normalize nested label/CPM pairs."""
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError("Expected '4-flex' or an ordered flex list")
+    for item in raw:
+        if isinstance(item, str) and item not in _ratings():
+            raise ValueError(f"Unknown flex rating {item!r}")
+    return [tuple(item) if isinstance(item, list) else item for item in raw]
+
+
+_CPM = Annotated[float, Field(gt=0), BeforeValidator(_number)]
+_Level = _Label | _CPM | tuple[_Label, _CPM]
+
+
+def _rating(level: _Level) -> tuple[str, float]:
+    if isinstance(level, str):
+        return level, _ratings()[level]
+    if isinstance(level, float):
+        return f"{str(level).removesuffix('.0')} CPM", level
+    return level
+
+
+class _FlexTags(_Contract):
+    """Design tags only. No sleeve geometry or adaptation is inferred."""
+
+    model_config = ConfigDict(revalidate_instances="always")
+    address_convention: AddressConvention = "square_face"
+    delivery_model: DeliveryModel = "replay"
+    adjustment_mode: Literal["sleeve", "synthetic_override"] = "sleeve"
+
+
+class FlexCase(_FlexTags):
+    """One WP5 numeric point and its fixed-setting provenance."""
+
+    flex: _Label
+    flex_cpm: _CPM
+
+    @property
+    def parameters(self) -> Point:
+        """Only numeric parameters enter the existing solver."""
+        return {"flex_cpm": self.flex_cpm}
+
+    def stamp(self, response: Response) -> Response:
+        """Keep strict v2 readers compatible through the flat metrics map."""
+        tags = self.model_dump()
+        for name, value in tags.items():
+            if name in response.metrics and response.metrics[name] != value:
+                raise ValueError(f"Solver contradicts flex case field {name}")
+        # The delivery model already has its own required v2 field.
+        del tags["delivery_model"]
+        return Response.model_validate(
+            {**response.model_dump(), "metrics": {**response.metrics, **tags}}
+        )
+
+
+class FlexSweepSpec(_FlexTags):
+    """Select "4-flex" or an ordered list of ratings, CPMs or (label, CPM) pairs."""
+
+    flexes: (
+        Literal["4-flex"]
+        | Annotated[
+            Sequence[_Level],
+            Field(min_length=1),
+            BeforeValidator(_ordered_levels),
+            AfterValidator(tuple),
+        ]
+    )
+
+    def expand(self) -> tuple[FlexCase, ...]:
+        """Preserve order and repetitions, including equal CPMs with different labels."""
+        levels = _FOUR_FLEX if self.flexes == "4-flex" else self.flexes
+        tags = self.model_dump(exclude={"flexes"})
+        return tuple(
+            FlexCase(flex=name, flex_cpm=cpm, **tags)
+            for name, cpm in map(_rating, levels)
+        )
+
+
 class ShaftFitRecord(Response):
     """V2 exchange row. Missing evidence stays unknown through migration."""
 
     schema_version: Literal[2] = 2
-    delivery_model: Literal["replay", "adaptive"]
+    delivery_model: DeliveryModel
     parameters: Point
     strike: Strike | None
     torque_feasible: bool | None
@@ -148,9 +252,19 @@ class ReplaySweep:
         self._cache: dict[str, str] = {}
 
     def run(
-        self, design: Sequence[Point], motion: bytes, strike: Strike
+        self,
+        design: Sequence[Point | FlexCase] | FlexSweepSpec,
+        motion: bytes,
+        strike: Strike,
     ) -> list[ShaftFitRecord]:
         """Replay identical motion content for each point, preserving duplicates."""
+        if isinstance(design, FlexSweepSpec):
+            design = FlexSweepSpec.model_validate(design).expand()
+        elif design:
+            design = tuple(
+                FlexCase.model_validate(c) if isinstance(c, FlexCase) else c
+                for c in design
+            )
         if (
             not design
             or not isinstance(motion, bytes)
@@ -158,6 +272,10 @@ class ReplaySweep:
             or not isinstance(strike, Strike)
         ):
             raise ValueError("Expected a design, motion bytes and strike assumptions")
+        if any(
+            isinstance(c, FlexCase) and c.delivery_model != "replay" for c in design
+        ):
+            raise ValueError("ReplaySweep requires replay delivery")
         context = (
             sha256(motion).hexdigest(),
             strike.model_dump(),
@@ -165,13 +283,21 @@ class ReplaySweep:
         )
         records = []
         for raw in design:
-            point = _POINT.validate_python(raw, strict=True)
+            case = raw if isinstance(raw, FlexCase) else None
+            point = _POINT.validate_python(
+                case.parameters if case else raw, strict=True
+            )
             if not point or any(not key.strip() for key in point):
                 raise ValueError("Expected named design parameters")
-            content = json.dumps([context, point], sort_keys=True, allow_nan=False)
+            inputs: list[object] = [context, point]
+            if case:
+                inputs.append(case.model_dump())
+            content = json.dumps(inputs, sort_keys=True, allow_nan=False)
             key = sha256(content.encode()).hexdigest()
             if key not in self._cache:
                 response = self._solve(point.copy(), motion, strike)
+                if case:
+                    response = case.stamp(response)
                 record = ShaftFitRecord(
                     **response.model_dump(),
                     input_hash=key,
