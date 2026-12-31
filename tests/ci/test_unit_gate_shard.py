@@ -118,6 +118,70 @@ def test_workflow_runs_each_matrix_leg_on_its_own_shard() -> None:
     )
 
 
+@pytest.mark.unit
+def test_workflow_shard_matrix_covers_every_test_file_exactly_once(
+    tmp_path: Path,
+) -> None:
+    """The 6-shard workflow matrix must partition every test module exactly once.
+
+    Preconditions: ``unit-test-gate`` declares a 6-shard matrix in
+    ``ci-standard.yml`` and feeds the required ``quality-gate`` aggregate.
+    Postconditions: every collectable ``test_*.py`` module lands in exactly one
+    of the 6 matrix shards (union equals all modules, pairwise disjoint, every
+    shard non-empty), and ``pytest_ignore_collect`` selects each module on its
+    owning shard only.
+    """
+    yaml = pytest.importorskip("yaml")
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    job = workflow["jobs"]["unit-test-gate"]
+    shards = job["strategy"]["matrix"]["shard"]
+    expected_shards = [1, 2, 3, 4, 5, 6]
+    assert shards == expected_shards
+    total = len(shards)
+    assert job["name"] == f"unit-test-gate (${{{{ matrix.shard }}}}/{total})"
+
+    run = next(step for step in job["steps"] if step.get("name") == RUN_STEP)
+    assert f"--unit-gate-shard=${{{{ matrix.shard }}}}/{total}" in run["run"]
+
+    gate = workflow["jobs"]["quality-gate"]
+    assert gate["name"] == "quality-gate"
+    assert "unit-test-gate" in gate["needs"]
+    aggregate = next(
+        step
+        for step in gate["steps"]
+        if step.get("name") == "Aggregate quality gate results"
+    )
+    assert aggregate["env"]["UNIT_TEST_GATE"] == "${{ needs.unit-test-gate.result }}"
+
+    files = _gate_modules()
+    assert files, "expected collectable test modules to partition"
+
+    buckets: dict[int, set[str]] = {shard: set() for shard in shards}
+    for rel in files:
+        owner = shard_of(rel, total)
+        assert owner in buckets, f"{rel} mapped to out-of-range shard {owner}"
+        buckets[owner].add(rel)
+
+    assert set.union(*buckets.values()) == files
+    assert sum(len(bucket) for bucket in buckets.values()) == len(files)
+    assert all(buckets.values()), "every shard leg must own at least one module"
+
+    # Verify pytest_ignore_collect agrees on exact single-shard ownership
+    # across a sample drawn from every shard leg (both weighted and unweighted).
+    hook = unit_gate_shard.pytest_ignore_collect
+    for shard in shards:
+        sample = sorted(buckets[shard])[0]
+        test_file = tmp_path / sample
+        test_file.parent.mkdir(parents=True, exist_ok=True)
+        test_file.touch()
+        selected_legs = [
+            leg
+            for leg in shards
+            if hook(test_file, _fake_config(f"{leg}/{total}", tmp_path)) is None
+        ]
+        assert selected_legs == [shard]
+
+
 _COLLECT_DIR = "tests/helpers"
 
 
@@ -222,7 +286,8 @@ def test_unit_gate_publishes_complete_timings_per_shard() -> None:
 @pytest.mark.unit
 def test_hook_routes_recorded_files_to_exactly_one_shard(tmp_path: Path) -> None:
     evidence = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))
-    assigned = unit_gate_shard.assign_longest_first(evidence["files"], 3)
+    total = evidence["shard_count"]
+    assigned = unit_gate_shard.assign_longest_first(evidence["files"], total)
     longest = sorted(evidence["files"], key=evidence["files"].__getitem__, reverse=True)
     for path in longest[:8]:
         test_file = tmp_path / path
@@ -230,9 +295,9 @@ def test_hook_routes_recorded_files_to_exactly_one_shard(tmp_path: Path) -> None
         test_file.touch()
         owners = [
             i
-            for i in (1, 2, 3)
+            for i in range(1, total + 1)
             if unit_gate_shard.pytest_ignore_collect(
-                test_file, _fake_config(f"{i}/3", tmp_path)
+                test_file, _fake_config(f"{i}/{total}", tmp_path)
             )
             is None
         ]
@@ -270,7 +335,7 @@ def test_recorded_file_timings_are_packed_longest_first() -> None:
     evidence = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))
     files: dict[str, float] = evidence["files"]
     total = evidence["shard_count"]
-    assert total == 3
+    assert total == 6
     assert len(files) > 1000
     assigned = unit_gate_shard.assign_longest_first(files, total)
     assert set(assigned) == set(files)
@@ -284,8 +349,8 @@ def test_recorded_file_timings_are_packed_longest_first() -> None:
     )
     for path, shard in separated.items():
         assert shard_of(path, total) == shard
-    crc_loads = [0.0, 0.0, 0.0]
-    packed_loads = [0.0, 0.0, 0.0]
+    crc_loads = [0.0] * total
+    packed_loads = [0.0] * total
     for path, seconds in files.items():
         crc_loads[zlib.crc32(path.encode("utf-8")) % total] += seconds
         packed_loads[assigned[path] - 1] += seconds
@@ -372,19 +437,34 @@ def test_drifted_timings_do_not_leave_shard_three_heavy() -> None:
     """The balance table must store the run 47579142562 sums above.
 
     Preconditions: every drifted path is already in the table.
-    Postcondition: those recorded seconds match the later run, and
-    ``shard_of`` spreads them so the heaviest leg is at most 1.2 times
-    the lightest. The stale table grouped them at a 2.02 ratio.
+    Postcondition: those recorded seconds match the later run, longest-first
+    packing spreads them across 3 shards at <= 1.2x (the stale table grouped
+    them at a 2.02 ratio), and the live matrix spreads both the drifted subset
+    and the full recorded table evenly across all shards.
     """
-    recorded = json.loads(_BALANCE_EVIDENCE.read_text(encoding="utf-8"))["files"]
+    evidence = _balance_evidence()
+    recorded = evidence["files"]
     for path, seconds in _DRIFTED_UNIT_GATE_SECONDS.items():
         assert path in recorded
         assert recorded[path] == pytest.approx(seconds, abs=0.01)
-    loads = [0.0, 0.0, 0.0]
+
+    assigned_3 = unit_gate_shard.assign_longest_first(recorded, 3)
+    loads_3 = [0.0, 0.0, 0.0]
     for path, seconds in _DRIFTED_UNIT_GATE_SECONDS.items():
-        loads[shard_of(path, 3) - 1] += seconds
-    assert min(loads) > 0
-    assert max(loads) / min(loads) <= 1.2
+        loads_3[assigned_3[path] - 1] += seconds
+    assert min(loads_3) > 0
+    assert max(loads_3) / min(loads_3) <= 1.2
+
+    total = evidence["shard_count"]
+    loads_live = [0.0] * total
+    for path, seconds in _DRIFTED_UNIT_GATE_SECONDS.items():
+        loads_live[shard_of(path, total) - 1] += seconds
+    assert min(loads_live) > 0
+    assert max(loads_live) / min(loads_live) <= 1.6
+
+    full_loads = unit_gate_shard.leg_seconds(recorded, total)
+    assert min(full_loads) > 0
+    assert max(full_loads) / min(full_loads) <= 1.01
 
 
 @pytest.mark.unit
@@ -410,7 +490,7 @@ def test_bare_pytest_basenames_do_not_share_a_unit_gate_shard() -> None:
             if basename is None:
                 continue
             groups.setdefault(basename, []).append(relative)
-    total = 3
+    total = len(_unit_gate_job()["strategy"]["matrix"]["shard"])
     for basename, paths in groups.items():
         if len(paths) > total:
             continue

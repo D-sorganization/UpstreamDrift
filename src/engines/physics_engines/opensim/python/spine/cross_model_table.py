@@ -90,9 +90,16 @@ def _check(condition: bool, message: str) -> None:
         raise ComparisonTableContractError("pre-condition", message)
 
 
+def _is_numpy_bool(raw: Any) -> bool:
+    # ``numpy.bool_`` is neither a Python ``bool`` nor a ``float``, so
+    # ``float(raw)`` would silently coerce it to 0.0/1.0.
+    raw_type = type(raw)
+    return raw_type.__name__ in ("bool", "bool_") and raw_type.__module__ == "numpy"
+
+
 def _finite(raw: Any, name: str) -> float:
     _check(
-        not isinstance(raw, (bool, str, bytes, complex)),
+        not isinstance(raw, (bool, str, bytes, complex)) and not _is_numpy_bool(raw),
         f"{name} must be a real number",
     )
     try:
@@ -101,6 +108,139 @@ def _finite(raw: Any, name: str) -> float:
         raise ComparisonTableContractError("pre-condition", f"{name}: {exc}") from exc
     _check(math.isfinite(value), f"{name} must be finite")
     return value
+
+
+def _require_unqualified_status(scientific_status: Any, is_acceptance: Any) -> None:
+    """Refuse records claiming more than the unqualified status permits."""
+    if scientific_status != "unqualified" or is_acceptance is not False:
+        raise ComparisonTableIntegrityError(
+            "scientific status must be 'unqualified' and is_acceptance False; "
+            f"got {scientific_status!r}/{is_acceptance!r}"
+        )
+
+
+def _valid_arms(arms: Any) -> bool:
+    if not isinstance(arms, tuple) or not all(_valid_arm(arm) for arm in arms):
+        return False
+    return len({arm.arm_id for arm in arms}) == len(arms)
+
+
+def _valid_arm(arm: Any) -> bool:
+    return (
+        isinstance(arm, ArmRecord)
+        and isinstance(arm.passive_stiffness, bool)
+        and isinstance(arm.arm_id, str)
+        and isinstance(arm.base_model, str)
+        and isinstance(arm.status, str)
+        and isinstance(arm.reasons, tuple)
+        and all(isinstance(reason, str) for reason in arm.reasons)
+        and (arm.law is None or isinstance(arm.law, str))
+        and (arm.request_sha256 is None or isinstance(arm.request_sha256, str))
+    )
+
+
+def _valid_unmatched(entries: Any) -> bool:
+    return isinstance(entries, tuple) and all(
+        _valid_unmatched_entry(e) for e in entries
+    )
+
+
+def _valid_unmatched_entry(entry: Any) -> bool:
+    return isinstance(entry, UnmatchedRow) and all(
+        isinstance(value, str)
+        for value in (
+            entry.variant,
+            entry.observable,
+            entry.level,
+            entry.quantity,
+            entry.reason,
+        )
+    )
+
+
+def _check_peak_arithmetic(
+    baseline_peak: Any,
+    variant_peak: Any,
+    delta_raw: Any,
+    ratio_raw: Any,
+    where: str,
+) -> None:
+    base = _finite(baseline_peak, f"{where} baseline_peak")
+    variant = _finite(variant_peak, f"{where} variant_peak")
+    delta = _finite(delta_raw, f"{where} delta")
+    ratio = None if ratio_raw is None else _finite(ratio_raw, f"{where} ratio")
+    if not _close(delta, variant - base):
+        raise ComparisonTableIntegrityError(
+            f"{where}: delta {delta!r} is not variant_peak - baseline_peak "
+            f"({variant!r} - {base!r})"
+        )
+    expected = _expected_ratio(base, variant)
+    if (ratio is None) != (expected is None):
+        raise ComparisonTableIntegrityError(f"{where}: ratio definedness changed")
+    if ratio is not None and expected is not None and not _close(ratio, expected):
+        raise ComparisonTableIntegrityError(
+            f"{where}: ratio {ratio!r} is not variant_peak / baseline_peak "
+            f"({expected!r})"
+        )
+
+
+def _require_text_cells(row: TableRow, where: str) -> None:
+    for name in (
+        "baseline",
+        "variant",
+        "attribution",
+        "observable",
+        "level",
+        "quantity",
+        "units",
+    ):
+        if not isinstance(getattr(row, name), str):
+            raise ComparisonTableIntegrityError(f"{where}: {name} must be a string")
+    factors = row.differing_factors
+    if not isinstance(factors, tuple) or not all(isinstance(f, str) for f in factors):
+        raise ComparisonTableIntegrityError(
+            f"{where}: differing_factors must be a tuple of strings"
+        )
+
+
+def _require_unique_keys(rows: tuple[TableRow, ...]) -> None:
+    """Refuse two rows for one (pair, observable, level, quantity) cell."""
+    seen: set[tuple[str, str, str, str]] = set()
+    for index, row in enumerate(rows):
+        key = (row.pair, row.observable, row.level, row.quantity)
+        if key in seen:
+            raise ComparisonTableIntegrityError(f"row {index}: duplicate key {key}")
+        seen.add(key)
+
+
+def _require_quotable(table: ComparisonTable) -> None:
+    """Refuse a table whose status, containers or row arithmetic are forged.
+
+    ``build_comparison_table`` always emits ``unqualified``/``False`` with
+    validated rows and arms; a record carrying anything else was not built
+    that way and must not be rendered or written as if it were.
+    """
+    _require_unqualified_status(table.scientific_status, table.is_acceptance)
+    if not isinstance(table.rows, tuple):
+        raise ComparisonTableIntegrityError("rows must be a tuple")
+    for index, row in enumerate(table.rows):
+        if not isinstance(row, TableRow):
+            raise ComparisonTableIntegrityError(f"row {index} must be a TableRow")
+        _check_peak_arithmetic(
+            row.baseline_peak,
+            row.variant_peak,
+            row.delta,
+            row.ratio,
+            f"row {index}",
+        )
+        _require_text_cells(row, f"row {index}")
+    _require_unique_keys(table.rows)
+    if not _valid_arms(table.arms):
+        raise ComparisonTableIntegrityError("arm statuses are malformed")
+    if not _valid_unmatched(table.unmatched):
+        raise ComparisonTableIntegrityError("unmatched entries are malformed")
+    if not isinstance(table.note, str):
+        raise ComparisonTableIntegrityError("note must be a string")
 
 
 def _close(left: float, right: float) -> bool:
@@ -166,23 +306,9 @@ class ComparisonTable:
 
 def _check_delta(row: VariantDelta, pair: ArmPair, index: int) -> None:
     where = f"{pair.baseline} vs {pair.variant} deltas[{index}]"
-    base = _finite(row.baseline_peak, f"{where} baseline_peak")
-    variant = _finite(row.variant_peak, f"{where} variant_peak")
-    delta = _finite(row.delta, f"{where} delta")
-    ratio = None if row.ratio is None else _finite(row.ratio, f"{where} ratio")
-    if not _close(delta, variant - base):
-        raise ComparisonTableIntegrityError(
-            f"{where}: delta {delta!r} is not variant_peak - baseline_peak "
-            f"({variant!r} - {base!r})"
-        )
-    expected = _expected_ratio(base, variant)
-    if (ratio is None) != (expected is None):
-        raise ComparisonTableIntegrityError(f"{where}: ratio definedness changed")
-    if ratio is not None and expected is not None and not _close(ratio, expected):
-        raise ComparisonTableIntegrityError(
-            f"{where}: ratio {ratio!r} is not variant_peak / baseline_peak "
-            f"({expected!r})"
-        )
+    _check_peak_arithmetic(
+        row.baseline_peak, row.variant_peak, row.delta, row.ratio, where
+    )
 
 
 def _row(pair: ArmPair, delta: VariantDelta) -> TableRow:
@@ -214,7 +340,8 @@ def build_comparison_table(report: CrossModelReport) -> ComparisonTable:
         ComparisonTableContractError: a peak or ratio is a bool, a non-number,
             NaN or infinite.
         ComparisonTableIntegrityError: a delta or ratio does not equal the
-            arithmetic of the peaks it was given.
+            arithmetic of the peaks it was given, or two deltas share one
+            (pair, observable, level, quantity) key.
 
     Postconditions: rows are ordered by pair, observable, caudal-to-cranial
     level and quantity; every arm of the report is listed with its status
@@ -224,6 +351,13 @@ def build_comparison_table(report: CrossModelReport) -> ComparisonTable:
         raise TypeError(
             f"report must be a CrossModelReport, got {type(report).__name__}"
         )
+    _require_unqualified_status(report.scientific_status, report.is_acceptance)
+    if not _valid_arms(report.arms):
+        raise ComparisonTableIntegrityError("arm statuses are malformed")
+    if not isinstance(report.note, str):
+        raise ComparisonTableIntegrityError("note must be a string")
+    if not isinstance(report.pairs, tuple):
+        raise ComparisonTableIntegrityError("pairs must be a tuple")
     rows: list[TableRow] = []
     unmatched: list[UnmatchedRow] = []
     for pair in report.pairs:
@@ -234,12 +368,19 @@ def build_comparison_table(report: CrossModelReport) -> ComparisonTable:
             if not isinstance(delta, VariantDelta):
                 raise TypeError(f"deltas must hold VariantDelta, got {index}")
             _check_delta(delta, pair, index)
-            rows.append(_row(pair, delta))
+            row = _row(pair, delta)
+            _require_text_cells(
+                row, f"{pair.baseline} vs {pair.variant} deltas[{index}]"
+            )
+            rows.append(row)
         rows[first:] = sorted(
             rows[first:],
             key=lambda r: _sort_key(r.observable, r.level, r.quantity),
         )
-        unmatched.extend(UnmatchedRow(*entry) for entry in pair.unmatched)
+        for entry in pair.unmatched:
+            if len(entry) != 5 or not all(isinstance(value, str) for value in entry):
+                raise ComparisonTableIntegrityError("unmatched entries are malformed")
+            unmatched.append(UnmatchedRow(*entry))
     unmatched.sort(
         key=lambda u: (u.variant, *_sort_key(u.observable, u.level, u.quantity))
     )
@@ -250,6 +391,7 @@ def build_comparison_table(report: CrossModelReport) -> ComparisonTable:
         arms=tuple(report.arms),
         note=report.note,
     )
+    _require_unique_keys(table.rows)
     ensure(len(table.rows) == expected, "every delta becomes one row", table)
     return table
 
@@ -305,6 +447,7 @@ def render_markdown(table: ComparisonTable) -> str:
     """
     if not isinstance(table, ComparisonTable):
         raise TypeError(f"table must be a ComparisonTable, got {type(table).__name__}")
+    _require_quotable(table)
     lines = [
         "# Cross-model lumbar comparison (SPN-14b)",
         "",
@@ -364,6 +507,7 @@ def write_table_csv(table: ComparisonTable, path: str | Path) -> Path:
     """
     if not isinstance(table, ComparisonTable):
         raise TypeError(f"table must be a ComparisonTable, got {type(table).__name__}")
+    _require_quotable(table)
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8", newline="") as handle:
@@ -374,7 +518,17 @@ def write_table_csv(table: ComparisonTable, path: str | Path) -> Path:
     return out
 
 
-def _same_row(recorded: TableRow, expected: TableRow) -> str:
+def _close_recorded(recorded: Any, expected: float) -> bool:
+    try:
+        value = _finite(recorded, "recorded")
+    except ComparisonTableContractError:
+        return False
+    return _close(value, expected)
+
+
+def _same_row(recorded: Any, expected: TableRow) -> str:
+    if not isinstance(recorded, TableRow):
+        return "type"
     if recorded.observable != expected.observable:
         return "observable"
     if (recorded.level, recorded.quantity) != (expected.level, expected.quantity):
@@ -385,12 +539,12 @@ def _same_row(recorded: TableRow, expected: TableRow) -> str:
     if recorded.differing_factors != expected.differing_factors:
         return "differing_factors"
     for name in ("baseline_peak", "variant_peak", "delta"):
-        if not _close(getattr(recorded, name), getattr(expected, name)):
+        if not _close_recorded(getattr(recorded, name), getattr(expected, name)):
             return name
     if (recorded.ratio is None) != (expected.ratio is None):
         return "ratio"
     left, right = recorded.ratio, expected.ratio
-    if left is not None and right is not None and not _close(left, right):
+    if left is not None and right is not None and not _close_recorded(left, right):
         return "ratio"
     return ""
 
@@ -411,6 +565,8 @@ def verify_comparison_table(table: ComparisonTable, report: CrossModelReport) ->
             f"report must be a CrossModelReport, got {type(report).__name__}"
         )
     expected = build_comparison_table(report)
+    if not isinstance(table.rows, tuple):
+        raise ComparisonTableIntegrityError("rows must be a tuple")
     if len(table.rows) != len(expected.rows):
         raise ComparisonTableIntegrityError(
             f"row count {len(table.rows)} != recomputed {len(expected.rows)}"
@@ -425,10 +581,12 @@ def verify_comparison_table(table: ComparisonTable, report: CrossModelReport) ->
             )
     if table.unmatched != expected.unmatched:
         raise ComparisonTableIntegrityError("unmatched keys do not recompute")
-    if table.arms != expected.arms:
+    if not _valid_arms(table.arms) or table.arms != expected.arms:
         raise ComparisonTableIntegrityError("arm statuses do not recompute")
-    if (table.scientific_status, table.is_acceptance) != (
-        expected.scientific_status,
-        expected.is_acceptance,
+    if table.note != expected.note:
+        raise ComparisonTableIntegrityError("note does not recompute")
+    if (
+        table.scientific_status != expected.scientific_status
+        or table.is_acceptance is not expected.is_acceptance
     ):
         raise ComparisonTableIntegrityError("scientific status does not recompute")

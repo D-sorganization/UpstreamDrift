@@ -75,6 +75,7 @@ class SimulationRunStore:
         return f"run_{uuid.uuid4().hex}"
 
     def get_run_dir(self, run_id: str) -> Path:
+        """Return the directory that stores the given run."""
         self._validate_run_id(run_id)
         return self.results_root / run_id
 
@@ -189,11 +190,13 @@ class SimulationRunStore:
         return updated_record
 
     def start_run(self, run_id: str, started_at: str | None = None) -> RunRecord:
+        """Transition a run to running."""
         return self.transition(run_id, "running", started_at=started_at)
 
     def complete_run(
         self, run_id: str, result: ResultEnvelope, completed_at: str | None = None
     ) -> RunRecord:
+        """Transition a run to succeeded and record its result."""
         return self.transition(
             run_id, "succeeded", result=result, completed_at=completed_at
         )
@@ -204,6 +207,7 @@ class SimulationRunStore:
         error: SimulationErrorInfo | None = None,
         completed_at: str | None = None,
     ) -> RunRecord:
+        """Transition a run to failed and record the error."""
         return self.transition(run_id, "failed", error=error, completed_at=completed_at)
 
     def prune_run(self, run_id: str, reason: str = "quota_exceeded") -> RunRecord:
@@ -233,6 +237,15 @@ class SimulationRunStore:
             os.fsync(f.fileno())
         os.replace(temp_path, artifact_path)
         return artifact_path
+
+    def list_artifacts(self, run_id: str) -> list[str]:
+        """Sorted relative names of the run's stored artifacts."""
+        root = self.get_run_dir(run_id) / "artifacts"
+        return sorted(
+            path.relative_to(root).as_posix()
+            for path in root.rglob("*")
+            if path.is_file()
+        )
 
     def get_total_disk_usage(self) -> int:
         """Calculate total disk bytes consumed across all runs in results root."""

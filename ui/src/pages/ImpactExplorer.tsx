@@ -1,3 +1,6 @@
+import { useInRouterContext, useLocation } from "react-router";
+import { DeliveryCard } from "@/components/analysis/delivery/DeliveryCard";
+import { readReference } from "@/components/analysis/delivery/reference";
 import { useEffect, useState } from "react";
 import { usePageTitle } from "@/utils/usePageTitle";
 
@@ -38,6 +41,19 @@ async function probeBundle(fetchImpl: typeof fetch): Promise<BundleState> {
  */
 export function ImpactExplorerPage() {
   usePageTitle("Impact Explorer");
+  return useInRouterContext() ? <RoutedExplorer /> : <Product embedded={false} />;
+}
+
+function RoutedExplorer() {
+  const { search } = useLocation();
+  const card = readReference(new URLSearchParams(search));
+  const product = <Product embedded={card !== null} />;
+  return card ? (
+    <DeliveryCard card={card} key={search}>{product}</DeliveryCard>
+  ) : product;
+}
+
+function Product({ embedded }: { embedded: boolean }) {
   const [bundle, setBundle] = useState<BundleState>("checking");
 
   useEffect(() => {
@@ -55,7 +71,8 @@ export function ImpactExplorerPage() {
       <iframe
         src={IMPACT_EXPLORER_APP_URL}
         title="Rate of Closure Impact Explorer"
-        className="h-screen w-full border-0"
+        referrerPolicy="no-referrer"
+        className={embedded ? "block h-full w-full border-0" : "h-screen w-full border-0"}
         data-testid="impact-explorer-frame"
       />
     );
@@ -71,8 +88,8 @@ export function ImpactExplorerPage() {
   }
 
   return (
-    <div className="flex h-screen items-center justify-center bg-gray-900 p-4">
-      <div className="w-full max-w-xl rounded-md bg-gray-800 p-8 shadow-lg">
+    <div className={`flex ${embedded ? "min-h-full" : "h-screen"} items-center justify-center bg-gray-900 p-4`}>
+      <div className="min-w-0 w-full max-w-xl rounded-md bg-gray-800 p-8 shadow-lg">
         <h1 className="text-xl font-semibold text-white">
           Impact Explorer Web Bundle Is Not Built
         </h1>

@@ -233,7 +233,7 @@ sg-optimizer = ["pyproj>=3.6.0"]
 # pyarrow powers the Parquet IO in scripts/compact_swing_dataset.py and the
 # dataset_tools loaders (hard top-level imports, not lazy), so it ships with
 # the data extra rather than being treated as optional.
-data = ["pandas>=2.0.0", "pandera>=0.20.0", "pyarrow>=14.0.0"]
+data = ["pandas>=2.0.0", "pandera>=0.20.0", "pyarrow>=26.0.1"]
 
 # Analysis extras
 analysis = ["opencv-python>=4.8.0", "scikit-learn>=1.3.0"]
@@ -270,6 +270,7 @@ loop-nullspace = ["highspy>=1.15", "clarabel>=0.11"]
 
 # Development and testing
 dev = [
+    "cvss==3.6",
     "pytest>=9.0.3,<9.2.0",
     "pytest-cov>=4.0.0",
     "pytest-mock>=3.0.0",
@@ -282,7 +283,7 @@ dev = [
     # Required for tests that import common_utils and model_explorer
     "pandas>=2.0.0",
     # Required for Parquet IO tests (compact_swing_dataset compactor/loader suites)
-    "pyarrow>=14.0.0",
+    "pyarrow>=26.0.1",
     "defusedxml>=0.7.0",
     # Required for plotting tests
     "matplotlib>=3.10.8",
@@ -381,6 +382,8 @@ ui = [
 all = ["upstream-drift[all-engines,analysis,pose,biomechanics,rl,urdf,dev]"]
 
 [project.scripts]
+mocap-convert = "src.shared.python.motion_pipeline.converter:main"
+ud = "src.shared.python.motion_pipeline.converter:ud_main"
 # Point at the canonical launcher rather than the deprecated launch_golf_suite
 # shim: the shim emits a DeprecationWarning telling the user to "use the
 # upstream-drift console script", which is what they just ran (#8031).
@@ -395,6 +398,8 @@ ud-sim = "src.sim_run.cli:main"
 ud-sim-mcp = "src.sim_run.mcp:main"
 # Motion dataset inspector CLI (Motion Datasets 2/5, #16462).
 ud-swing = "src.shared.python.motion_datasets.cli:main"
+# Swing capture report and Impact-aligned comparison (#17825).
+swing-report = "src.shared.python.reporting.swing_report.capture_cli:main"
 
 [project.entry-points."upstream_drift.engines"]
 # Third-party engines register here via pyproject.toml:
@@ -503,6 +508,9 @@ packages = [
 # launch_golf_suite.py does `from launch_upstream_drift import ...` at module
 # load, so shipping only the shim leaves the console script dead (#8031).
 "launch_upstream_drift.py" = "launch_upstream_drift.py"
+# swing-report validates against these; validator.py finds them beside src/.
+"schemas/swing-report-manifest-v1.json" = "schemas/swing-report-manifest-v1.json"
+"schemas/swing-report-v1.json" = "schemas/swing-report-v1.json"
 # NOTE: ui/dist is force-included dynamically by build_hooks.py, not here — a
 # static entry would hard-fail the build whenever the frontend is not built.
 

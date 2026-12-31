@@ -29,6 +29,9 @@ from src.shared.python.model_appearance.hand_backends.posing import (
 from src.shared.python.model_appearance.hand_backends.qa import (
     grip_contact_area_m2,
     load_hand_visual_quality,
+    median_facing_grip_gap_m,
+    min_bone_grip_clearance_m,
+    segment_grip_gap_m,
 )
 from src.shared.python.model_appearance.hand_backends.skinned_human import (
     build_hand_visual,
@@ -248,3 +251,78 @@ def test_a_pair_shares_one_butt_cap_in_its_club_frame() -> None:
     tolerance = float(_Q["penetration_tolerance_m"])
     assert float(obstacle(trail.mesh.vertices).min()) >= -tolerance
     assert float(obstacle(lead.mesh.vertices).min()) >= -tolerance
+
+
+def _capped_lead() -> HandVisualResult:
+    """The owner's lead hand solved on the capped grip."""
+    return build_hand_visual(
+        _owner_spec(),
+        "lead",
+        grip_radius_m=float(_Q["grip_radius_m"]),
+        settings=_capped_settings(),
+    )
+
+
+def _obstacle_of(hand: HandVisualResult):
+    assert hand.grip_profile is not None and hand.grip_below_butt_m is not None
+    return tapered_grip_obstacle(
+        hand.grip_profile, hand.grip_radius_m, hand.grip_below_butt_m
+    )
+
+
+def test_segment_gap_measures_the_capped_grip() -> None:
+    """Recomputed from the obstacle: the least wrist gap is to the cap."""
+    hand = _capped_lead()
+    asset = hand.rest_asset
+    assert asset is not None
+    skin = hand.mesh.vertices[asset.dominant_vertex_ids(("wrist",))]
+    expected = float(_obstacle_of(hand)(skin).min())
+    assert segment_grip_gap_m(hand, "wrist") == pytest.approx(expected, rel=1e-9)
+
+
+def test_facing_gap_measures_the_capped_grip() -> None:
+    """Median facing gap recomputes from the capped obstacle, not radial."""
+    hand = _capped_lead()
+    asset = hand.rest_asset
+    assert asset is not None and hand.vertex_normals is not None
+    ids = asset.dominant_vertex_ids(("wrist",))
+    v, n = hand.mesh.vertices[ids], hand.vertex_normals[ids]
+    rho = np.hypot(v[:, 0], v[:, 1])
+    inward = -(n[:, 0] * v[:, 0] + n[:, 1] * v[:, 1]) / np.maximum(rho, 1e-12)
+    facing = inward >= 0.3
+    assert facing.any()
+    expected = float(np.median(_obstacle_of(hand)(v[facing])))
+    assert median_facing_grip_gap_m(hand, ("wrist",)) == pytest.approx(
+        expected, rel=1e-9
+    )
+
+
+def test_bone_clearance_measures_the_capped_grip() -> None:
+    """Bone-axis clearance recomputes against the capped obstacle."""
+    hand = _capped_lead()
+    asset, transforms, frame = (
+        hand.rest_asset,
+        hand.bone_transforms,
+        hand.frame_from_rest,
+    )
+    assert asset is not None and transforms is not None and frame is not None
+    samples = 5
+    least = np.inf
+    for i, name in enumerate(asset.bone_names):
+        if not name.endswith(("_prox", "_mid", "_dist")):
+            continue
+        t = np.linspace(0.0, 1.0, samples)[:, None]
+        rest = (1.0 - t) * asset.bone_heads[i] + t * asset.bone_tails[i]
+        posed = rest @ transforms[i][:3, :3].T + transforms[i][:3, 3]
+        club = posed @ frame[:3, :3].T + frame[:3, 3]
+        least = min(least, float(_obstacle_of(hand)(club).min()))
+    assert min_bone_grip_clearance_m(hand) == pytest.approx(least, rel=1e-9)
+
+
+def test_a_forged_cap_anchor_is_refused_by_the_gap_measures() -> None:
+    """A record forged past construction still fails closed, not silently
+    measured against the plain cylinder."""
+    hand = _capped_lead()
+    object.__setattr__(hand, "grip_below_butt_m", None)
+    with pytest.raises(ValueError, match="grip profile"):
+        segment_grip_gap_m(hand, "wrist")

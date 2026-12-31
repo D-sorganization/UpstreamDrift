@@ -37,12 +37,22 @@ from src.shared.python.ai.gui._adapter_lifecycle import AdapterLifecycleManager
 from src.shared.python.ai.gui._indexing import IndexingController
 from src.shared.python.ai.gui._input_area import InputArea
 from src.shared.python.ai.gui._message_display import MessageDisplayController
+from src.shared.python.ai.gui._panel_confirmations import ActionConfirmationLedger
 from src.shared.python.ai.gui._panel_header import PanelHeaderController
+from src.shared.python.ai.gui._panel_stream import (
+    PLACEHOLDER_TOOLS,
+    TOOL_ERRORS,
+    PanelStreamWorker,
+    discover_project_root,
+    execute_registry_tool_call,
+    resolve_path_in_project,
+    screen_provider_tool_call,
+)
 from src.shared.python.ai.gui._panel_tools import register_panel_tools
 from src.shared.python.ai.gui.assistant_widgets import (
     MainThreadToolDispatcher,
     MessageWidget,
-    StreamWorker,
+    StreamWorker as StreamWorker,
 )
 from src.shared.python.ai.gui.chat_export import (
     copy_thread_to_clipboard,
@@ -71,19 +81,85 @@ from src.shared.python.logging_pkg.logging_config import get_logger
 
 if TYPE_CHECKING:
     from shared.python.ai.adapters.base import BaseAgentAdapter
+    from src.shared.python.sidekick.agent.action_service import (
+        ActionResult,
+        SidekickActionService,
+    )
 
-from src.shared.python.ai.types import ConversationContext, ExpertiseLevel
+from src.shared.python.ai.adapters.base import ToolDeclaration
+from src.shared.python.ai.types import (
+    ConversationContext,
+    ExpertiseLevel,
+    ToolCall,
+    ToolResult,
+)
 
 logger = get_logger(__name__)
 
 
 def _discover_project_root(start: Path) -> Path:
     """Find a nearby project root for repository instruction loading."""
-    current = start.resolve()
-    for candidate in (current, *current.parents):
-        if (candidate / ".git").exists() or (candidate / "AGENTS.md").is_file():
-            return candidate
-    return current
+    return discover_project_root(start)
+
+
+# The operations :meth:`AIAssistantPanel.set_action_service` needs from an
+# attached service. Validated structurally rather than by class identity:
+# ``src.shared.python.*`` and the aliased ``shared.python.*`` tree load the same
+# files under two module names, so each copy owns a distinct
+# ``SidekickActionService`` class object and an ``isinstance`` gate rejects a
+# genuine service depending on which copy the host imported first. The
+# ``sidekick.action.`` tool prefix mirrors
+# :attr:`src.shared.python.sidekick.agent.planner._SIDEKICK_TOOL_PREFIX`; the
+# duplication is deliberate (the planner keeps its own copy private, the same
+# way ``planner._validate_params`` duplicates the service validator) and is
+# pinned by ``test_panel_tool_names_match_the_planner_export``.
+_SIDEKICK_SERVICE_API: tuple[str, ...] = (
+    "invoke",
+    "list_actions",
+    "set_main_thread_dispatcher",
+)
+_SIDEKICK_TOOL_PREFIX = "sidekick.action."
+# Providers whose streamed reply never carries a tool call back to the
+# worker loop (Gemini raises instead); offering them tools would break
+# plain chat, so they are offered none.
+_PROVIDERS_WITHOUT_STREAMED_CALLS = frozenset(
+    {"anthropic", "bitnet", "cline", "github-cli", "google", "ollama", "rust"}
+)
+_SIDEKICK_PROMPT_KEY = "Launcher Actions"
+
+
+def _provider_safe_name(tool_name: str) -> str:
+    """Encode a tool name for providers, which reject dots in function names."""
+    return tool_name.replace(".", "-")
+
+
+def _to_tool_declaration(entry: dict[str, Any]) -> ToolDeclaration:
+    """Convert a provider-shaped dict into the object the adapters consume."""
+    spec = entry.get("function", entry)
+    schema = spec.get("input_schema") or spec.get("parameters") or {}
+    return ToolDeclaration(
+        name=spec["name"],
+        description=spec.get("description", ""),
+        parameters=dict(schema.get("properties", {})),
+        required=list(schema.get("required", [])),
+    )
+
+
+def _sidekick_action_tools(service: Any) -> list[tuple[str, str, dict[str, Any]]]:
+    """Return ``(tool_name, summary, params_schema)`` per registered action.
+
+    Mirrors the planner's private ``export_for_tool_registry`` mapping rather
+    than importing a private symbol from it. Pinned against the planner by
+    ``test_panel_tool_names_match_the_planner_export``.
+    """
+    return [
+        (
+            f"{_SIDEKICK_TOOL_PREFIX}{descriptor.action_id}",
+            str(descriptor.summary),
+            dict(descriptor.params_schema),
+        )
+        for descriptor in service.list_actions()
+    ]
 
 
 class AIAssistantPanel(QWidget):
@@ -92,6 +168,7 @@ class AIAssistantPanel(QWidget):
     message_sent = pyqtSignal(str)
     settings_requested = pyqtSignal()
     close_requested = pyqtSignal()
+    action_confirmation_requested = pyqtSignal(str, object)
 
     _CHAT_MODES = (
         ("Ask", "ask"),
@@ -110,7 +187,7 @@ class AIAssistantPanel(QWidget):
         # --- Domain state -------------------------------------------------
         self._context = ConversationContext()
         self._adapter: BaseAgentAdapter | None = None
-        self._current_worker: StreamWorker | None = None
+        self._current_worker: PanelStreamWorker | None = None
         self._current_assistant_message: MessageWidget | None = None
         from shared.python.ai._settings_model import AISettings
 
@@ -133,6 +210,11 @@ class AIAssistantPanel(QWidget):
         # so it shares the panel's (GUI) thread affinity.
         self._main_thread_dispatcher = MainThreadToolDispatcher(self)
         self._tools_registry.set_main_thread_dispatcher(self._main_thread_dispatcher)
+        # Launcher-owned Sidekick action bridge (#17305). Stays None until
+        # set_action_service() attaches a service, so a host that never calls
+        # it keeps the plain-chat behaviour.
+        self._sidekick_action_service: SidekickActionService | None = None
+        self.confirmations = ActionConfirmationLedger(self._dispatch_confirmed_action)
         self._rag_store = SimpleRAGStore()
         self._memory_manager = MemoryManager()
         self._refresh_prompt_memory()
@@ -484,8 +566,12 @@ class AIAssistantPanel(QWidget):
         self._set_status("Thinking...")
         self._input_container.set_busy(True)
         tools = self._build_tool_declarations()
-        self._current_worker = StreamWorker(
-            self._adapter, message, self._context, tools
+        self._current_worker = PanelStreamWorker(
+            self._adapter,
+            message,
+            self._context,
+            tools,
+            tool_executor=self._execute_provider_tool_call,
         )
         self._current_worker.chunk_received.connect(self._on_stream_chunk)
         self._current_worker.finished.connect(self._on_stream_finished)
@@ -583,6 +669,21 @@ class AIAssistantPanel(QWidget):
             self._memory_manager.build_prompt_memory()
         )
         self._context.metadata["project_root"] = str(self._project_root)
+        # The Sidekick system prompt is derived from the attached service, so
+        # it is rebuilt here rather than cached: detaching the service must
+        # remove it. It travels inside ``prompt_memory`` because that is the
+        # context section every adapter renders into its system prompt.
+        if self._sidekick_action_service is not None:
+            from src.shared.python.sidekick.agent.planner import (
+                build_sidekick_system_prompt,
+            )
+
+            preferences = self._context.metadata["prompt_memory"].setdefault(
+                "preferences", {}
+            )
+            preferences[_SIDEKICK_PROMPT_KEY] = build_sidekick_system_prompt(
+                service=self._sidekick_action_service
+            )
 
     def _on_memory_sync_requested(self) -> None:
         archived_contexts: list[ConversationContext] = []
@@ -744,15 +845,71 @@ class AIAssistantPanel(QWidget):
             return "anthropic"
         return "openai"
 
-    def _build_tool_declarations(self) -> list[dict[str, Any]]:
+    def _adapter_provider_name(self) -> str | None:
+        """Return the adapter's declared provider name, when it has one."""
+        provider = getattr(
+            getattr(self._adapter, "capabilities", None), "provider_name", None
+        )
+        return provider if isinstance(provider, str) and provider else None
+
+    def _provider_can_run_tools(self) -> bool:
+        """Return whether this provider's calls reach the worker loop."""
+        return self._adapter_provider_name() not in _PROVIDERS_WITHOUT_STREAMED_CALLS
+
+    def _path_in_project(self, requested: str) -> str:
+        """Resolve a model-supplied path inside the project folder.
+
+        Raises:
+            ValueError: If the path leaves the project folder.
+        """
+        return resolve_path_in_project(self._project_root, requested)
+
+    def _tool_expertise_limit(self) -> int:
+        """Use the same expertise threshold for declarations and dispatch."""
+        expertise = self._context.user_expertise
+        return expertise.value
+
+    def _build_tool_declarations(self) -> list[ToolDeclaration]:
+        if not self._provider_can_run_tools():
+            return []
         declarations: list[dict[str, Any]] = tool_declarations_for_access_mode(
             self._tools_registry,
             self._access_mode,
             provider_format=self._provider_tool_format(),
             rag_enabled=self._rag_enabled,
-            max_expertise=self._context.user_expertise.value,
+            max_expertise=self._tool_expertise_limit(),
         )
-        return declarations
+        return [
+            *(
+                declaration
+                for declaration in map(_to_tool_declaration, declarations)
+                if declaration.name not in PLACEHOLDER_TOOLS
+            ),
+            *self._sidekick_tool_declarations(),
+        ]
+
+    def _sidekick_tool_declarations(self) -> list[ToolDeclaration]:
+        """Declare the attached action service to the provider.
+
+        Returns an empty list when no service is attached, so a host that
+        never calls :meth:`set_action_service` sees the registry tools
+        alone. The catalogue is gated by the service's own default-deny
+        policy rather than by the repository ``_access_mode``, which only
+        governs file and codebase tools.
+        """
+        service = self._sidekick_action_service
+        if service is None:
+            return []
+        return [
+            _to_tool_declaration(
+                {
+                    "name": _provider_safe_name(name),
+                    "description": description,
+                    "parameters": parameters,
+                }
+            )
+            for name, description, parameters in _sidekick_action_tools(service)
+        ]
 
     # ------------------------------------------------------------------
     # Adapter / settings
@@ -768,6 +925,161 @@ class AIAssistantPanel(QWidget):
         """
         self._mcp_pool = pool
         self._refresh_mcp_status()
+
+    def set_action_service(self, service: SidekickActionService | None) -> None:
+        """Attach the launcher-owned Sidekick action service (#17305).
+
+        Passing ``None`` detaches it and restores plain-chat behaviour,
+        which is what a host that never calls this method gets.
+
+        Args:
+            service: A service built with a policy and an audit sink, or
+                ``None`` to detach.
+
+        The service is validated by the operations the panel actually calls
+        rather than by class identity: ``src.shared.python.*`` and the pinned
+        ``shared.python.*`` tree hold the same files under two module names, so
+        each copy owns a distinct ``SidekickActionService`` class object and an
+        ``isinstance`` gate would reject a genuine service whenever a host
+        imported the other copy first.
+
+        Raises:
+            TypeError: If ``service`` is neither ``None`` nor an object with the
+                ``SidekickActionService`` surface. The panel is left unattached
+                in that case, so a wrong-typed host never ends up advertising
+                actions it cannot dispatch.
+        """
+        if service is None:
+            self.confirmations.clear()
+            if self._sidekick_action_service is not None:
+                self._sidekick_action_service.set_main_thread_dispatcher(None)
+            self._sidekick_action_service = None
+            self._refresh_prompt_memory()
+            return
+
+        if not all(
+            callable(getattr(service, name, None)) for name in _SIDEKICK_SERVICE_API
+        ):
+            raise TypeError(
+                "service must be a SidekickActionService or None; got "
+                f"{type(service).__name__} without "
+                f"{', '.join(_SIDEKICK_SERVICE_API)}"
+            )
+        self.confirmations.clear()
+        self._sidekick_action_service = service
+        # Route every dispatch through the GUI thread so a tool call raised
+        # from the background StreamWorker cannot touch Qt widgets off-thread.
+        service.set_main_thread_dispatcher(self._main_thread_dispatcher)
+        self._refresh_prompt_memory()
+
+    def _dispatch_confirmed_action(
+        self, action_id: str, params: dict[str, Any]
+    ) -> ActionResult:
+        """Re-dispatch a user-approved action; the service's policy still governs."""
+        return self.invoke_sidekick_action(action_id, dict(params))
+
+    def invoke_sidekick_action(
+        self,
+        action_id: str,
+        params: dict[str, Any] | None = None,
+        *,
+        dry_run: bool = False,
+    ) -> ActionResult:
+        """Dispatch one action through the attached service.
+
+        ``action_id`` may also be the provider-safe tool name declared to the
+        model, which is mapped back to the registered action.
+
+        The service owns the policy verdict and the audit record, so this
+        is the only action entry point a chat surface needs.
+
+        Raises:
+            RuntimeError: If no action service is attached.
+        """
+        service = self._sidekick_action_service
+        if service is None:
+            raise RuntimeError("no Sidekick action service is attached")
+        resolved = self._sidekick_action_id(action_id, service)
+        return service.invoke(
+            resolved or action_id, dict(params or {}), dry_run=dry_run
+        )
+
+    @staticmethod
+    def _sidekick_action_id(tool_name: str, service: Any) -> str | None:
+        """Resolve dotted, provider-safe and bare names against the catalogue."""
+        for declared_name, _summary, _schema in _sidekick_action_tools(service):
+            action_id = declared_name.removeprefix(_SIDEKICK_TOOL_PREFIX)
+            if tool_name in (
+                declared_name,
+                _provider_safe_name(declared_name),
+                action_id,
+            ):
+                return action_id
+        return None
+
+    def _execute_provider_tool_call(self, tool_call: ToolCall) -> ToolResult:
+        """Dispatch one provider tool call from the StreamWorker loop.
+
+        Sidekick declarations route through :meth:`invoke_sidekick_action`
+        so the service policy verdict and audit record still govern; every
+        other name goes to the tools registry. Failures are returned as
+        ``ToolResult`` errors (never raised) so the model sees the refusal
+        instead of the stream dying.
+        """
+        arguments, refusal = screen_provider_tool_call(tool_call)
+        if refusal is not None:
+            return refusal
+        service = self._sidekick_action_service
+        action_id = (
+            self._sidekick_action_id(tool_call.name, service)
+            if service is not None
+            else None
+        )
+        if action_id is not None:
+            # Dispatch through the service first so the attempt is schema-
+            # validated, policy-judged and audited exactly as on base.
+            # Park a confirmation chip only when the structured refusal
+            # says missing user confirmation was the sole reason.
+            try:
+                result = self.invoke_sidekick_action(action_id, arguments)
+            except TOOL_ERRORS as exc:
+                return ToolResult(
+                    tool_call_id=tool_call.id, success=False, error=str(exc)
+                )
+            if not result.ok and self.confirmations.is_unconfirmed_refusal(
+                action_id, arguments, service, result
+            ):
+                gated = self.confirmations.gate(action_id, arguments, service)
+                if gated is not None:
+                    self.action_confirmation_requested.emit(*gated)
+                    return self.confirmations.refusal(tool_call.id, action_id)
+            if not result.ok:
+                return ToolResult(
+                    tool_call_id=tool_call.id,
+                    success=False,
+                    error=result.error or "action refused",
+                )
+            return ToolResult(
+                tool_call_id=tool_call.id,
+                success=True,
+                result={
+                    "action_id": action_id,
+                    "arguments": arguments,
+                    "value": result.value,
+                },
+            )
+        try:
+            return execute_registry_tool_call(
+                self._tools_registry,
+                tool_call,
+                arguments,
+                access_mode=self._access_mode,
+                project_root=self._project_root,
+                rag_enabled=self._rag_enabled,
+                max_expertise=self._tool_expertise_limit(),
+            )
+        except TOOL_ERRORS as exc:
+            return ToolResult(tool_call_id=tool_call.id, success=False, error=str(exc))
 
     def _refresh_mcp_status(self) -> None:
         """Query the pool for connected-server count and update the indicator."""

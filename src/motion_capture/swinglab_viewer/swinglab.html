@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SwingLab Viewer · UpstreamDrift</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%}body{margin:0;overflow:hidden;background:#0f1a21;color:#e6eef0;font:14px/1.4 system-ui,sans-serif}
+#stage{position:absolute;inset:0}#scene{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#hud{position:absolute;inset:0;display:flex;flex-direction:column;pointer-events:none}#hud>*,#side>*{pointer-events:auto}
+header,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,#tools,#bar{padding:8px 14px;background:#14232cee}h1{margin:0 auto 0 0;font-size:16px}
+#sides{accent-color:#7fd6c2}header label{display:flex;align-items:center;gap:4px;min-height:44px;cursor:pointer}
+button,select{min-height:36px;padding:6px 12px;border:1px solid #38505d;border-radius:8px;background:#1d303b;color:inherit;font:inherit;cursor:pointer}
+button:hover:enabled{background:#2a4452}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid #7fd6c2;outline-offset:2px}
+#open{background:#0c7a6b;border-color:transparent}#side{flex:1;min-height:0;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:10px 14px}#hud #side{pointer-events:none}
+#drawer{width:230px;max-height:100%;overflow:auto;padding:8px 12px;border-radius:10px;background:#14232cee}summary{cursor:pointer;font-weight:600;min-height:28px}
+fieldset{margin:8px 0 0;padding:0;border:0}legend{padding:0;color:#a9bcc4;font-size:12px}fieldset label{display:flex;align-items:center;gap:6px;min-height:26px}
+#presets button{min-height:30px;padding:3px 8px;font-size:13px}#warning{min-height:0;margin:6px 0 0;color:#ffcf70;font-size:13px}.swatch{width:18px;height:4px;margin-left:auto;border-radius:2px}
+#hover{position:absolute;z-index:1;max-width:320px;padding:6px 10px;border-radius:6px;background:#0a1217e6;pointer-events:none;font-size:13px}
+#error{margin:0;padding:0 14px;color:#ff9d8a;background:#14232cee}#bar{flex-wrap:nowrap}#track{flex:1;min-width:120px}
+#frame{display:block;width:100%;margin:0;height:20px;accent-color:#7fd6c2}#rail{display:block;width:calc(100% - 16px);height:12px;margin:0 8px;border-radius:3px;cursor:pointer}
+output,#status{font-family:ui-monospace,monospace;font-size:13px}#frameRow,#status{flex-basis:100%}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
+.key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
+body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] :is(header,#tools,#bar,#drawer,#error,#events){background:#eef3f4ee}body[data-backdrop="studio-light"] :is(small,legend){color:#4c626b}
+#views{align-self:stretch;min-height:0;display:flex;flex-direction:column;align-items:flex-start;gap:8px}#hud #views{pointer-events:none}#views>*{pointer-events:auto}
+#delivery{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
+#delivery[open]{width:314px}#delivery summary{color:#8be4d1;font-weight:650;padding:12px 14px;min-height:44px}
+#setup{padding:0 14px 12px}#setup .row{justify-content:space-between;gap:4px}
+#setup label{font-size:12px;color:#b7cbd5}#setup :is(input,select){display:block;min-height:44px;border-radius:6px;padding:5px 8px;border:1px solid #435e6b;background:#0f1a21;color:#fff;font:14px system-ui}
+#loftInput{width:72px}#setup button{margin:10px 0 4px;width:100%;min-height:44px;background:#11675d;border-color:#28877b}
+#reference{display:block;color:#a9c8d5}#setup p{margin:0 0 10px;color:#c0d2da;font-size:13px}
+dl{display:grid;grid-template-columns:auto 1fr;align-items:baseline;margin:8px 0 0;padding-top:6px;border-top:1px solid #36505d;font-size:13px}
+dd{display:flex;align-items:baseline;justify-content:space-between;gap:4px;margin:0 0 0 6px;padding:4px 0;font-variant-numeric:tabular-nums}
+dd span{margin-left:auto;font-weight:600}dd small{width:68px;text-align:right}#delivery dd[data-source=Derived] small{color:#83ddc8}#delivery dd[data-source=Inferred] small{color:#ffca80}
+#delivery #setup button{color:inherit}#delivery dd[data-source=Unavailable] small{color:#a9bcc4}
+#setup #editReference{width:auto;margin:0;background:#1d303b}
+#inspector{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;overflow-wrap:anywhere;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
+#inspector[open]{width:314px}#inspector summary{color:#8fe4d4;font-weight:650;padding:12px 14px;min-height:44px}
+#checks{padding:0 14px 10px}#checks p{margin:3px 0}#checks [data-bad=true]{color:#ffad8e}#checks label{white-space:nowrap}
+#checks select,#checks button{background:#203844;color:#fff;min-height:44px}
+#checks button:enabled:hover{background:#325868}
+#checks button:disabled{opacity:1;color:#b9c9d0}
+#events{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
+#events[open]{width:314px}#events summary{color:#7fd6c2;padding:12px 14px;min-height:44px}#pinSetup{padding:0 14px 12px}
+#events .row{margin:0 0 6px;gap:6px}#events label{display:block}#events [hidden]{display:none}#events :is(button,select){min-height:44px}
+#events input[type=range]{width:100%;margin:0;height:28px;accent-color:#7fd6c2}#events output{display:block}#events small{display:block}
+#ghostLabel,#ghostTime{color:#ffb9e0}#events #ghostPin{accent-color:#ff93ca}
+body[data-backdrop="studio-light"] #events{color:#14232c}body[data-backdrop="studio-light"] #events summary{color:#075e53}
+body[data-backdrop="studio-light"] #events #primaryPin{accent-color:#075e53}
+body[data-backdrop="studio-light"] :is(#ghostLabel,#ghostTime){color:#94215b}
+body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
+#metrics{max-width:100%;min-height:44px;overflow:auto;padding:0 14px;border:1px solid #36505d;border-radius:12px;background:#14232c;color:#e6eef0;box-shadow:0 6px 18px #0003}#metrics[open]{width:314px}
+#metrics summary{padding:12px 0;min-height:44px;color:#93dfd1;font-weight:600}
+#measurements{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:8px 20px}
+#measurements small{color:#a9bcc4;float:right;font:11px/1.8 ui-monospace,monospace;letter-spacing:.04em}
+#measurements span{display:block;font-variant-numeric:tabular-nums;color:#c1d3dd}
+#measurements [data-tag=PRIOR_DRIVEN]{color:#ffcb84}#measurements [data-tag=CONSTRAINED]{color:#93dfd1}
+#metrics p{margin:8px 0 12px;color:#b4c7d0;font-size:12px}
+@media(max-width:580px){
+#measurements{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;font-size:12px}
+#measurements small{display:block;float:none;font-size:10px;line-height:1.4}
+#metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
+}
+@media(max-width:720px){
+ body:has(:is(#delivery,#events,#metrics)[open]) :is(#cameras,#drawer,#tools,#inspector){display:none}
+ body:has(#inspector[open]) :is(#cameras,#drawer,#delivery,#events,#metrics,#frameRow){display:none}
+ #side:has(#views>details[open])>#views{flex:1}
+ :is(#delivery,#events,#metrics)[open]{width:auto;align-self:stretch;max-height:calc(100% - 374px)}
+ #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px;line-height:1.25}#checks p{margin:1px 0}
+ #checks .row{gap:4px}#checks :is(select,button){padding:6px}
+ #inspector summary{position:sticky;top:0;padding:10px 14px;background:#14232c}
+ #delivery[open] summary{padding:10px 14px}#setup{padding-bottom:4px}#setup dl{margin-top:4px}dd{padding:2px 0}
+}
+body[data-backdrop="studio-light"] button,body[data-backdrop="studio-light"] select{background:#fff;color:#14232c}body[data-backdrop="studio-light"] button:hover:enabled{background:#d3e0e4;color:#14232c}body[data-backdrop="studio-light"] #open{background:#0c7a6b;color:#fff}
+body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}body[data-backdrop="studio-light"] #error{color:#a3261b}body[data-backdrop="studio-light"] #warning{color:#7a4a00}
+.view-name{position:absolute;padding:2px 8px;border-radius:6px;background:#0a1217e6;color:#e6eef0;font-size:13px;pointer-events:none}.view-name[hidden],:is(#splitRow,#deltaRow)[hidden]{display:none}
+#deltas{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}#deltas :is(td,th){padding:2px;text-align:right}#deltas :is(td,th):first-child{text-align:left}
+body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
+.compact header,.compact #tools,.compact #side>*{display:none}@media(max-width:700px){#bar{flex-wrap:wrap}#track{order:1;flex-basis:100%}#time{margin-left:auto}}
+@media(max-width:640px){header{gap:2px 8px;padding:4px 14px}header h1{order:-2}header label:has(#backdrop){order:-1}label:has(#backdrop) span{display:none}#backdrop{min-height:44px;padding:6px 5px}#summary{width:100%}header button{min-height:44px;padding:6px 9px}}
+dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:14px;width:min(680px,95vw);padding:18px;overflow-wrap:anywhere}
+#comparison small{color:#a9bcc4}dialog::backdrop{background:#060c12bb}dialog h2{margin:0 auto 0 0;font-size:18px}dialog select{max-width:100%}
+#bands{width:100%;height:190px;display:block}#phase{width:100%;accent-color:#7fd6c2}
+#ranking{padding-left:24px;margin-bottom:0}#ranking li{padding:5px;border-top:1px solid #38505d}
+#ranking li::marker,#estimate{color:#7fd6c2}dialog button,dialog select,#compare{min-height:44px}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas></div>
+<div id="hud">
+<header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
+<p id="error" role="alert"></p>
+<div id="side"><div id="views"><nav id="cameras" class="row" aria-label="Camera"></nav>
+<details id="delivery" name="panel">
+<summary>Club delivery</summary>
+<div id="setup">
+<div id="settings">
+<p>Choose a square face frame with +Z up and the Club sensor at the head. Enter its known loft. Right of target is positive.</p>
+<div class="row">
+<label>Target<select id="deliveryTarget"><option value="">Select</option><option>+X</option><option value="-X">−X</option><option>+Y</option><option value="-Y">−Y</option></select></label>
+<label>Loft (°)<input id="loftInput" type="number" step="any" placeholder="°"></label>
+<label>Lead side<select id="lead"><option value="L">Left</option><option value="R">Right</option></select></label>
+</div>
+<button id="calibrate">Use current frame</button>
+</div>
+<div class="row"><small id="reference" role="status"></small><button id="editReference" hidden>Edit</button></div>
+<dl>
+<dt>Face angle</dt><dd id="face"><span></span><small></small></dd>
+<dt>Dynamic loft</dt><dd id="loft"><span></span><small></small></dd>
+<dt>Club path</dt><dd id="path"><span></span><small></small></dd>
+<dt>Lead arm lag</dt><dd id="lag"><span></span><small></small></dd>
+<dt>L wrist rate</dt><dd id="left"><span></span><small></small></dd>
+<dt>R wrist rate</dt><dd id="right"><span></span><small></small></dd>
+</dl>
+</div>
+</details>
+<details id="inspector" name="panel">
+<summary>Validation Inspector</summary>
+<div id="checks">
+<div id="quality"></div><p id="lengths"></p><p id="triad"></p>
+<div class="row"><label>Up <select id="upAxis"></select></label><label>Target <select id="targetAxis"></select></label>
+<button id="confirmAxes">Confirm Axes</button></div><p id="signed"></p>
+</div></details>
+<details id="events" name="panel">
+<summary>Event pins &amp; ghost comparison</summary>
+<div id="pinSetup">
+<div class="row">
+<select id="eventIndex" aria-label="Swing event"></select>
+<button id="resetPins">Reset pins</button>
+<input id="ghostFile" type="file" accept=".rw3" hidden>
+<button id="addGhost">Open ghost RW3</button><button id="reference17937">Synthetic reference</button><button id="clearGhost" hidden>Remove ghost</button>
+</div>
+<label id="splitRow" class="row" hidden><input type="checkbox" id="split">Side by side (off: overlay)</label>
+<label><output id="primaryLabel"></output><input id="primaryPin" aria-label="Primary event frame" type="range"></label>
+<label hidden id="ghostRow"><output id="ghostLabel"></output><input id="ghostPin" aria-label="Ghost event frame" type="range"></label>
+<small>Drag to set each event. Guides are evenly spaced between edits. Only playback is aligned.</small>
+<output id="ghostTime"></output>
+<label id="deltaRow" class="row" hidden><input type="checkbox" id="deltaOn">Landmark deltas</label><table id="deltas"></table>
+</div>
+</details>
+<details id="metrics" name="panel">
+<summary>Biomechanics and Evidence</summary>
+<div id="measurements"></div>
+<p>Prior-driven angles assume aligned sensors. Arm angles show plane, elevation and internal rotation. Peak times cover the full recording.</p>
+</details>
+</div>
+<details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details></div>
+<div id="tools" class="row"><div id="frameRow" class="row"><label>Up <select id="up"></select></label><label>Target <select id="target"></select></label>
+<button id="confirm">Confirm</button><small id="badge"></small>
+<span aria-live="polite">Validation Inspector · <span id="warnings"></span></span></div>
+<label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
+<button id="gap">Next gap</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden><label>Rail <select id="joint"></select></label>
+<small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>
+<footer id="bar" class="row"><button id="play">Play</button><button id="back" aria-label="Previous frame">◀</button><button id="forward" aria-label="Next frame">▶</button>
+<div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div><output id="time"></output><button id="toggle" aria-expanded="true" aria-controls="head tools side">Hide controls</button></footer>
+</div>
+<div id="hover" hidden></div>
+<dialog id="comparison" aria-labelledby="comparisonTitle">
+<div class="row"><h2 id="comparisonTitle">Swing variability</h2><button id="closeProfile">Close</button></div>
+<p id="estimate"></p><select id="metric" aria-label="Comparison metric"></select>
+<p>Mean with ±1 SD and ±2 SD bands</p>
+<canvas id="bands" role="img" aria-label="Mean and between-swing variation from P1 to P10"></canvas>
+<input id="phase" type="range" min="0" max="90" value="0" aria-label="Swing phase">
+<output id="reading"></output>
+<h3>Largest relative differences</h3>
+<small>Ranked by SD relative to each curve’s RMS. Residual noise can include fast motion.</small>
+<ol id="ranking"></ol>
+</dialog>
+<!-- bundle -->
+</body>
+</html>

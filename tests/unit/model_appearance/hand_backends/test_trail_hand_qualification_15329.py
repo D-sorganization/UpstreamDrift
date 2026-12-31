@@ -233,3 +233,57 @@ def test_unusable_and_missing_rejected(bad: object) -> None:
     bq["trigger_index_side_gap_m"] = [0.004, 0.024]
     with pytest.raises(ValueError, match="trigger_index_side_gap_m"):
         thq.QualificationConfig.from_configs(_SR, bq)
+
+
+@pytest.mark.parametrize(
+    "active",
+    [("ring",), ("index", "little"), ("ring", "little", "ring")],
+)
+def test_active_rays_must_match_the_measured_arch(active: tuple[str, ...]) -> None:
+    arch = _rep(_arch(), trail_active_rays=active)
+    receipt = thq.evaluate_qualification(
+        _CFG, arch=arch, trigger=_trigger(), wrist=_wrist()
+    )
+    assert not receipt.passed
+    assert receipt.failed_checks == ("arch.ray_names",)
+
+
+def test_repeated_angle_records_cannot_overwrite_a_measurement() -> None:
+    arch = _arch()
+    angles = (("ring", (0.0, 0.0)), *arch.ray_angles_deg)
+    receipt = thq.evaluate_qualification(
+        _CFG, arch=_rep(arch, ray_angles_deg=angles), trigger=_trigger(), wrist=_wrist()
+    )
+    assert not receipt.passed
+    assert receipt.failed_checks == ("arch.ray_names",)
+
+
+def test_stationary_rays_and_measurement_order_do_not_change_the_active_set() -> None:
+    arch = _arch()
+    angles = (("index", (0.0, 0.0)), *reversed(arch.ray_angles_deg))
+    receipt = thq.evaluate_qualification(
+        _CFG, arch=_rep(arch, ray_angles_deg=angles), trigger=_trigger(), wrist=_wrist()
+    )
+    assert receipt.passed
+
+
+@pytest.mark.parametrize("offset", [-0.01, 0.01])
+def test_reported_trigger_spread_must_match_the_last_wrap(offset: float) -> None:
+    trigger = _trigger()
+    reported = trigger.back_off_deg[-1] + offset
+    receipt = thq.evaluate_qualification(
+        _CFG,
+        arch=_arch(),
+        trigger=_rep(trigger, trail_spread_deg=reported),
+        wrist=_wrist(),
+    )
+    assert not receipt.passed
+    assert receipt.failed_checks == ("trigger.back_off",)
+
+
+def test_single_wrap_allows_roundoff_in_the_retained_spread() -> None:
+    spread = _CFG.trigger_spread_deg[1]
+    trigger = _rep(_trigger(), back_off_deg=(spread,), trail_spread_deg=spread - 1e-8)
+    assert thq.evaluate_qualification(
+        _CFG, arch=_arch(), trigger=trigger, wrist=_wrist()
+    ).passed

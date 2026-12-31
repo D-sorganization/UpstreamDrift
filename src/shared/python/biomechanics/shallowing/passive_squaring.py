@@ -1,19 +1,17 @@
 """Passive squaring torque and swing-plane classification (Phase 2, epic #5422).
 
-Implements the centrifugal-torque model from MacKenzie (2012): a club centre
-of mass that lies *off* the hand-path plane experiences a centripetal
-acceleration whose moment about the wrist behaves as an external torque.
-This torque passively rotates the club face toward (or away from) square,
-depending on the sign of the perpendicular offset.
+The wrist lies on the hand-path plane. In a frame rotating about the
+plane normal through the wrist, the outward centrifugal force at the
+club centre of mass has a signed moment arm equal to the normal offset.
+See docs/physics/passive_squaring.md for the derivation and limits.
 
 Sign conventions
 ----------------
 The hand-path plane normal is oriented upward (``normal[2] >= 0`` per
 :mod:`hand_path_plane`).  A *positive* offset means the club CoM is on the
 upper (steepening) side of the plane.  A *negative* offset means it is on
-the lower (shallowing) side.  The passive torque carries the same sign as
-the offset so that downstream code can simply add it to the active wrist
-torque.
+the lower (shallowing) side.  The moment is positive along the cross
+product of the normal and the outward radial direction for positive offset.
 
 Design by Contract
 ------------------
@@ -21,7 +19,7 @@ Design by Contract
   ``hand_path_plane.normal`` should be unit length (we tolerate non-unit
   input by normalising internally rather than raising).
 - :func:`compute_passive_squaring_torque`: ``club_mass`` must be strictly
-  positive; raises :class:`ValueError` otherwise.
+  positive and the in-plane rotation radius must be non-negative.
 - :func:`classify_swing_plane`: threshold of 0.02 m on
   ``|steepness_index - shallowing_index|`` separates ``on_plane`` from the
   steep/shallow labels.
@@ -90,42 +88,45 @@ def compute_club_com_offset(club_com_3d: np.ndarray, hand_path_plane: Plane3D) -
 
 
 def compute_passive_squaring_torque(
-    com_offset: float, angular_velocity: float, club_mass: float
+    com_offset: float,
+    angular_velocity: float,
+    club_mass: float,
+    *,
+    in_plane_radius_m: float,
 ) -> float:
-    """External torque on the wrist from centrifugal force on out-of-plane CoM.
-
-    Model:
-        ``tau = club_mass * angular_velocity**2 * com_offset``
-
-    The torque magnitude scales with the square of the angular velocity
-    (centripetal acceleration) and the perpendicular offset of the CoM.  The
-    sign tracks ``com_offset`` so that a positive offset (CoM above the
-    plane) yields a positive restoring torque toward the plane.
-
-    Design by Contract:
-        Preconditions:
-            - ``club_mass`` must be strictly positive.
-            - ``angular_velocity`` may be any real number (signed angular
-              speed).
-            - ``com_offset`` may be any real number.
-        Postconditions:
-            - Returns a finite ``float`` in N*m.
-            - ``sign(tau) == sign(com_offset)`` when ``com_offset != 0``.
+    """Return the signed centrifugal moment about the wrist in N·m.
 
     Args:
-        com_offset: Signed perpendicular distance of CoM from plane (m).
-        angular_velocity: Angular speed of the club about the wrist (rad/s).
-        club_mass: Mass of the club (kg).
+        com_offset: Signed normal distance from the wrist to the CoM (m).
+        angular_velocity: Angular speed about the hand-plane normal (rad/s).
+        club_mass: Positive club mass (kg).
+        in_plane_radius_m: Length of the wrist-to-CoM vector projected
+            onto the hand-path plane (m). This sets the radial acceleration.
 
-    Returns:
-        Passive squaring torque in newton-metres.
+    The outward force is mass times radius times squared angular speed.
+    Its moment arm is the signed offset. The reported component is along
+    the plane normal crossed with the outward radial unit vector.
 
     Raises:
-        ValueError: If ``club_mass <= 0``.
+        ValueError: For non-finite inputs or output, non-positive mass,
+            or a negative radius.
     """
+    if not all(
+        math.isfinite(x)
+        for x in (com_offset, angular_velocity, club_mass, in_plane_radius_m)
+    ):
+        raise ValueError("Wrist moment inputs must be finite")
     if club_mass <= 0.0:
         raise ValueError(f"club_mass must be strictly positive, got {club_mass!r}")
-    return float(club_mass * (angular_velocity**2) * com_offset)
+    if in_plane_radius_m < 0.0:
+        raise ValueError("in_plane_radius_m must be non-negative")
+    if not com_offset or not in_plane_radius_m or not angular_velocity:
+        return 0.0
+    force_n = club_mass * in_plane_radius_m * angular_velocity * angular_velocity
+    moment = float(force_n * com_offset)
+    if not math.isfinite(moment):
+        raise ValueError("Wrist moment must be finite")
+    return moment
 
 
 @dataclass(frozen=True)

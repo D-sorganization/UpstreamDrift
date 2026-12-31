@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ClubHeadData } from './clubHeadGeometry';
-import { loadClubHead } from './clubHeadAssets';
+import { loadClubHead, type LoadedHead } from './clubHeadAssets';
 
 interface ClubHeadProps {
   /** Club alias such as `driver`, `iron7` or `wedge56`. */
@@ -30,15 +30,15 @@ function toGeometry(data: ClubHeadData): THREE.BufferGeometry {
 }
 
 /**
- * Realistic club head from the committed STL set (issue #11717).
+ * Realistic club head from the committed asset set (issue #11717).
  *
  * The origin is the sole point on the shaft axis; the shaft runs along +y and
- * the face looks along +x with the spec loft and lie. While the STL loads, or
+ * the face looks along +x with the spec loft and lie. While the asset loads, or
  * if it cannot be loaded, the old box placeholder is drawn so a head is
  * always visible.
  */
 export function ClubHead({ club = 'driver', material, onClick, name = 'club_head' }: ClubHeadProps) {
-  const [loaded, setLoaded] = useState<{ club: string; data: ClubHeadData } | null>(null);
+  const [loaded, setLoaded] = useState<{ club: string; data: LoadedHead } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -52,10 +52,14 @@ export function ClubHead({ club = 'driver', material, onClick, name = 'club_head
 
   const data = loaded && loaded.club === club ? loaded.data : null;
 
-  const geometry = useMemo(() => (data ? toGeometry(data) : null), [data]);
+  const scene = useMemo(() => (data && 'scene' in data ? data.scene.clone() : null), [data]);
+  const geometry = useMemo(() => (data && 'positions' in data ? toGeometry(data) : null), [data]);
   useEffect(() => () => geometry?.dispose(), [geometry]);
 
-  if (!data || !geometry) {
+  if (scene) {
+    return <primitive object={scene} name={name} onClick={onClick} dispose={null} />;
+  }
+  if (!data || !('hosel' in data) || !geometry) {
     return (
       <mesh name={name} position={[0, 0.02, 0]} rotation={[0.3, 0, 0]} onClick={onClick}>
         <boxGeometry args={[0.1, 0.03, 0.08]} />

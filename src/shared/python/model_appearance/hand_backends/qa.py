@@ -127,8 +127,8 @@ def _facing_grip_skin(
     result: HandVisualResult, bones: tuple[str, ...], min_facing: float
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Skin of ``bones`` whose normal has at least ``min_facing`` of its length
-    toward the grip axis, and each such vertex's radial gap to the grip.
-    Raises ``ValueError`` if no skin faces the grip."""
+    toward the grip axis, and each such vertex's signed gap to the grip the
+    result was solved on. Raises ``ValueError`` if no skin faces the grip."""
     if result.grip_radius_m is None or result.vertex_normals is None:
         raise ValueError("result carries no grip radius or no vertex normals")
     asset, _, _ = _audit_parts(result)
@@ -139,7 +139,7 @@ def _facing_grip_skin(
     facing = inward >= min_facing
     if not facing.any():
         raise ValueError(f"no skin of {bones} faces the grip")
-    return v[facing], (rho - _grip_radius_m(result, v[:, 2]))[facing]
+    return v[facing], _grip_gap_m(result, v)[facing]
 
 
 def open_space_gaps_m(
@@ -154,14 +154,14 @@ def open_space_gaps_m(
 
     The skin is that of ``bones`` whose normal has at least ``min_facing`` of
     its length toward the grip axis. Each vertex reports the lesser of its
-    radial gap to the grip and its signed distance to ``other``'s skin
-    (negative: inside). A hand closed and compressed on the grip and the other
-    hand reports gaps near zero; open space under the palm shows as long gaps.
-    Both results share one frame (a pair).
+    signed gap to the grip the hand was solved on and its signed distance to
+    ``other``'s skin (negative: inside). A hand closed and compressed on the
+    grip and the other hand reports gaps near zero; open space under the palm
+    shows as long gaps. Both results share one frame (a pair).
 
     Preconditions: ``bones`` not empty, ``min_facing`` in ``(0, 1)``.
-    Postcondition: no gap is longer than the vertex's radial gap to the grip,
-    so moving ``other`` away can only lengthen gaps, up to that gap.
+    Postcondition: no gap is longer than the vertex's gap to the grip, so
+    moving ``other`` away can only lengthen gaps, up to that gap.
     """
     if not bones:
         raise ValueError("bones must name at least one bone")
@@ -259,8 +259,9 @@ def hand_to_finger_gaps_m(
 
 
 def segment_grip_gap_m(result: HandVisualResult, bone: str) -> float:
-    """Least distance from the skin of ``bone`` to the grip itself (radial,
-    against the taper); negative when that skin is inside the grip.
+    """Least signed distance from the skin of ``bone`` to the grip the result
+    was solved on — the butt-capped profile when it carries one (#15185),
+    else the taper cylinder; negative when that skin is inside the grip.
 
     Precondition: the result carries a grip radius and ``bone`` owns skin.
     """
@@ -271,8 +272,7 @@ def segment_grip_gap_m(result: HandVisualResult, bone: str) -> float:
     if len(ids) == 0:
         raise ValueError(f"no skin follows {bone!r}")
     skin = result.mesh.vertices[ids]
-    radius = _grip_radius_m(result, skin[:, 2])
-    return float(np.min(np.hypot(skin[:, 0], skin[:, 1]) - radius))
+    return float(np.min(_grip_gap_m(result, skin)))
 
 
 def min_bone_grip_clearance_m(result: HandVisualResult, samples: int = 5) -> float:
@@ -292,7 +292,7 @@ def min_bone_grip_clearance_m(result: HandVisualResult, samples: int = 5) -> flo
         rest = (1.0 - t) * asset.bone_heads[i] + t * asset.bone_tails[i]
         posed = rest @ transforms[i][:3, :3].T + transforms[i][:3, 3]
         club = posed @ frame[:3, :3].T + frame[:3, 3]
-        gap = np.hypot(club[:, 0], club[:, 1]) - _grip_radius_m(result, club[:, 2])
+        gap = _grip_gap_m(result, club)
         least = min(least, float(gap.min()))
     return float(least)
 

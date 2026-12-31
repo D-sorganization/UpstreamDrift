@@ -83,12 +83,9 @@ from .export import (
     save_workbench_evaluation,
     update_action_tooltip_and_state,
 )
-from .field import LoadComponent, LoadScale, SoleLoadField
+from .field import LoadComponent, LoadScale
 from .model import DesignEvaluation, WorkbenchComparison, WorkbenchModel
-from .render import field_scales
-from .render3d import SceneScale, scene_scale
-from .report import comparison_report, evaluation_report
-from .shot3d import ShotScene
+from .render3d import SceneScale
 from .slices import CursorMap
 from .viewport_widgets import (
     BallFlightWidget,
@@ -103,6 +100,13 @@ from .widgets import (
     GridMapWidget,
     SoleLoadFieldWidget,
     VerdictBanner,
+)
+from .workbench_display import (
+    # Kept importable here: the frozen desktop recording reads them from ``gui``.
+    _density_limits as _density_limits,
+    _shared_scales as _shared_scales,
+    _shared_scene_scale as _shared_scene_scale,
+    workbench_display,
 )
 
 __all__ = [
@@ -150,90 +154,6 @@ _STALE_FIELD_HINT = (
 ModelFactory = Callable[[SolverSetup], WorkbenchModel]
 
 _ResultT = TypeVar("_ResultT")
-
-
-def _fields(
-    evaluations: tuple[DesignEvaluation, ...],
-) -> tuple[SoleLoadField, ...]:
-    """Return the load fields of the evaluations that produced one."""
-    return tuple(
-        evaluation.shot.sole_field
-        for evaluation in evaluations
-        if evaluation.shot.sole_field is not None
-    )
-
-
-def _shared_scales(
-    evaluations: tuple[DesignEvaluation, ...],
-) -> dict[LoadComponent, LoadScale] | None:
-    """Return the one set of colour scales every supplied design is drawn on.
-
-    Args:
-        evaluations: The designs about to be painted together.
-
-    Returns:
-        The merged scales, or ``None`` when no design produced a field.
-    """
-    fields = _fields(evaluations)
-    return field_scales(fields) if fields else None
-
-
-def _scenes(
-    evaluations: tuple[DesignEvaluation, ...],
-) -> tuple[ShotScene, ...]:
-    """Return every 3-D scene among the supplied designs.
-
-    Args:
-        evaluations: The designs about to be drawn together.
-
-    Returns:
-        The scenes, skipping any design whose shot did not produce one.
-    """
-    return tuple(
-        scene
-        for evaluation in evaluations
-        if (scene := evaluation.shot.scene) is not None
-    )
-
-
-def _shared_scene_scale(
-    evaluations: tuple[DesignEvaluation, ...],
-) -> SceneScale | None:
-    """Return the one world box every supplied scene is drawn in.
-
-    Args:
-        evaluations: The designs about to be drawn together.
-
-    Returns:
-        The covering box, or ``None`` when no design produced a scene. The
-        same argument as the colour scales: two divots each framed to their
-        own extent look like the same divot.
-    """
-    scenes = _scenes(evaluations)
-    return scene_scale(scenes) if scenes else None
-
-
-def _density_limits(
-    evaluations: tuple[DesignEvaluation, ...],
-) -> tuple[float, float] | None:
-    """Return the one impulse-density ramp every supplied map is drawn on.
-
-    Args:
-        evaluations: The designs about to be painted together.
-
-    Returns:
-        ``(0, peak)`` over all of them, or ``None`` when no map exists or the
-        maps are empty -- in which case the widget falls back to its own
-        stretch, which for a single empty map is harmless.
-    """
-    maps = [
-        evaluation.shot.sole_load
-        for evaluation in evaluations
-        if evaluation.shot.sole_load is not None
-    ]
-    peaks = [sole_load.peak_density_pa_s for sole_load in maps]
-    top = max(peaks, default=0.0)
-    return (0.0, top) if top > 0.0 else None
 
 
 class BunkerShotWidget(QWidget):
@@ -662,20 +582,21 @@ class BunkerShotWidget(QWidget):
         self._last_evaluation = evaluation
         self._last_comparison = None
         self._loaded_record = None
-        self._banner.show_status(evaluation.shot.status)
-        self._results.setPlainText(evaluation_report(evaluation))
+        display = workbench_display(evaluation)
+        self._banner.show_status(display.status)
+        self._results.setPlainText(display.report)
         self._paint_maps(
             evaluation,
             self._bounce_map_a,
             self._window_map_a,
-            limits=_density_limits((evaluation,)),
+            limits=display.density,
         )
         # Before the field view is repainted, not after: painting it emits
         # frame_changed, and a sand cut still linked to the previous shot's
         # record would be handed an index from a record it does not have.
         self._clear_sand_field()
-        self._paint_field(evaluation, self._field_a, _shared_scales((evaluation,)))
-        self._paint_shot(evaluation, _shared_scene_scale((evaluation,)))
+        self._paint_field(evaluation, self._field_a, display.loads)
+        self._paint_shot(evaluation, display.scene)
         self._bounce_map_b.clear()
         self._window_map_b.clear()
         self._field_b.clear()
@@ -699,23 +620,11 @@ class BunkerShotWidget(QWidget):
         self._last_comparison = comparison
         self._last_evaluation = comparison.left
         self._loaded_record = None
-        self._banner.show_status(comparison.worst_status)
-        self._results.setPlainText(
-            "\n".join(
-                (
-                    comparison_report(comparison),
-                    evaluation_report(comparison.left),
-                    evaluation_report(comparison.right),
-                )
-            )
-        )
-        # Both halves of a comparison are painted on one ramp and one set of
-        # colour scales. Left to themselves each panel stretches to its own
-        # extremes, which makes two grinds look identical however far apart
-        # they are -- the failure this pair of arguments exists to prevent.
-        pair = (comparison.left, comparison.right)
-        limits = _density_limits(pair)
-        scales = _shared_scales(pair)
+        display = workbench_display(comparison)
+        self._banner.show_status(display.status)
+        self._results.setPlainText(display.report)
+        limits = display.density
+        scales = display.loads
         self._paint_maps(
             comparison.left, self._bounce_map_a, self._window_map_a, limits=limits
         )
@@ -725,7 +634,7 @@ class BunkerShotWidget(QWidget):
         self._clear_sand_field()
         self._paint_field(comparison.left, self._field_a, scales)
         self._paint_field(comparison.right, self._field_b, scales)
-        self._paint_shot(comparison.left, _shared_scene_scale(pair))
+        self._paint_shot(comparison.left, display.scene)
         self._cross_tier.clear()
         self.update_control_states()
         self.evaluation_changed.emit()

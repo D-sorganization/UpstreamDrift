@@ -46,14 +46,15 @@ Array = NDArray[np.float64]
 Ints = NDArray[np.int64]
 TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r")
 _TURNS = np.radians(np.arange(0.0, 181.0, 10.0))  # outward turns a step may take
-_REACHES = np.arange(0.0, 0.061, 0.001)  # metres a belt row may stand out
+# metres a belt row may stand out
+_REACHES: Array = np.arange(0.0, 0.061, 0.001, dtype=np.float64)
 _EVEN_PASSES = 12  # smoothing passes round a ring
 _LEAF_STEPS = 4  # centre-line steps of the leaf above its tipping stripe
 _BELT_STEPS = 4  # rows of the belt below the trousers' waist edge
 _BUCKLE_STATIONS = 48
 
 
-def _check_sizes(settings: Any, label: str) -> None:
+def check_sizes(settings: Any, label: str) -> None:
     """Raise ``ValueError`` for a value of ``settings`` that is not positive."""
     for name in (f.name for f in fields(settings) if not f.name.endswith("_rgba")):
         value = getattr(settings, name)
@@ -89,7 +90,7 @@ class TrimSettings:
         """Raises ``ValueError`` for a size that is not positive or cannot fit."""
         if self.tip_rgba is None or self.cuff_rgba is None:
             raise ValueError("only collar_rgba may be null (the shirt's colour)")
-        _check_sizes(self, "trim")
+        check_sizes(self, "trim")
         if not self.tip_m < self.front_leaf_m <= self.leaf_m:
             raise ValueError("trim needs tip_m < front_leaf_m <= leaf_m")
         if self.opening_deg >= 60.0:  # the points fade out over three openings
@@ -126,7 +127,7 @@ class BeltSettings:
         """Raises ``ValueError`` for a size that is not positive or cannot fit."""
         if self.belt_rgba is None or self.buckle_rgba is None:
             raise ValueError("the belt and its buckle need a colour each")
-        _check_sizes(self, "belt")
+        check_sizes(self, "belt")
         if self.above_m >= self.height_m or self.thickness_m >= 2.0 * self.gap_m:
             raise ValueError("belt needs above_m < height_m, thickness_m < 2 gap_m")
         if 2.0 * self.buckle_rim_m >= min(self.buckle_width_m, self.buckle_height_m):
@@ -286,7 +287,7 @@ def _least(
             break
     else:
         raise ValueError(f"no trim step clears the garments and body by {gap} m")
-    even = least
+    even: Array = least
     for _ in range(_EVEN_PASSES):
         even = np.maximum(least, _even(even))
     return even
