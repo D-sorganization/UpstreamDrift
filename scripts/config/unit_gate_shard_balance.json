@@ -3692,6 +3692,7 @@
     "tests/unit/science_review/test_issue_15046_followups.py": 0.26,
     "tests/unit/scripts/test_anti_stub_gate.py": 0.43,
     "tests/unit/scripts/test_audit_optimization_effort.py": 0.62,
+    "tests/unit/scripts/test_audit_talus_source.py": 0.41,
     "tests/unit/scripts/test_change_fragment_bundle.py": 0.72,
     "tests/unit/scripts/test_check_coverage_gates.py": 1.59,
     "tests/unit/scripts/test_check_docs_governance_root_allowlist.py": 1.25,
