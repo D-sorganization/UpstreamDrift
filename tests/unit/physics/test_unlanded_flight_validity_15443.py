@@ -116,6 +116,7 @@ def test_export_cannot_promote_an_invalid_or_malformed_verdict(verdict: object) 
     result.metadata.update(
         flight_valid=verdict, flight_invalid_reason="outside envelope"
     )
+    assert result.flight_valid is False
     with pytest.raises(ValueError, match="flight"):
         pipeline_result_to_trajectory_record(result)
 
@@ -144,3 +145,14 @@ def test_midair_cutoff_creates_no_trajectory_artifact(
         coordinator.simulate_and_export_trajectory(_driver_swing(), "cutoff")
     assert list(tmp_path.iterdir()) == []
     assert coordinator.get_active_trajectory() is None
+
+
+def test_legacy_result_without_verdict_must_still_land() -> None:
+    result = SwingBallFlightPipeline(flight_simulator=_FixedFlight(_path(0.0))).run(
+        _driver_swing()
+    )
+    result.metadata.clear()
+    assert pipeline_result_to_trajectory_record(result)["samples"]
+    result.trajectory.pop()
+    with pytest.raises(ValueError, match="before landing"):
+        pipeline_result_to_trajectory_record(result)
