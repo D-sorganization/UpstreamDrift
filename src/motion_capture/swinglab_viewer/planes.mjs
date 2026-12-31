@@ -1,5 +1,5 @@
 /** SwingLab track analysis in SI units. Run on load or event edits, outside playback. */
-const dot3 = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const planeDot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
 const cross3 = (a, b) => [
   a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0],
 ];
@@ -52,7 +52,7 @@ function functionalPlane(points, top, impact, rate) {
   const { normal, spread } = axes[0];
   let circulation = 0;
   for (let i = 1; i < rows.length; i++) {
-    circulation += dot3(cross3(rows[i-1],rows[i]), normal);
+    circulation += planeDot(cross3(rows[i-1],rows[i]), normal);
   }
   return { ...evidence, centerM, rmsM: spread/Math.sqrt(samples),
     normal: circulation < 0 ? normal.map(v => -v) : normal };
@@ -77,11 +77,11 @@ function localFit(points, i, rate) {
   const axis = cross3(velocityMps, accelerationMps2);
   const speed = norm3(velocityMps), area = norm3(axis);
   const curvature = area / speed**3;
-  const ssrTotal = dot3(p3, p3)/10 + dot3(p4, p4)/70;
+  const ssrTotal = planeDot(p3, p3)/10 + planeDot(p4, p4)/70;
   let ssrPerp = ssrTotal;
   if (speed > 0) {
-    const t3 = dot3(p3, velocityMps)/speed;
-    const t4 = dot3(p4, velocityMps)/speed;
+    const t3 = planeDot(p3, velocityMps)/speed;
+    const t4 = planeDot(p4, velocityMps)/speed;
     ssrPerp = Math.max(0, ssrTotal - (t3*t3)/10 - (t4*t4)/70);
   }
   const residualM = Math.sqrt(ssrTotal/6);
@@ -92,7 +92,7 @@ function localFit(points, i, rate) {
     [1,2,3].every(j => {
       const before = minus3(window[j], window[j-1]);
       const after = minus3(window[j+1], window[j]);
-      return dot3(cross3(before, after), axis) > 0;
+      return planeDot(cross3(before, after), axis) > 0;
     });
   return { velocityMps, accelerationMps2, originM: points[i],
     residualM, bendM, perpResidualM, axis, area, geomStable };
