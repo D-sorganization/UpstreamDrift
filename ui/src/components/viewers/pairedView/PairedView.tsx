@@ -2,10 +2,10 @@ import { useId, useMemo, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import type { KinematicsDocument, Point } from "../kinematicsDocument";
-import { scenePoints } from "../playback";
+import { linearPose, type DisplayPose } from "../useDisplayPose";
 import { fitPair, orientation } from "./projection";
 
-type Props = { data: KinematicsDocument; frame: number; position: number };
+type Props = { data: KinematicsDocument; frame: number; position: number; display?: DisplayPose; links?: KinematicsDocument["joints"] };
 type Pose = {
   points: Point[];
   parents: number[];
@@ -64,7 +64,9 @@ function metres(value: number) {
 
 const AXES = ["Along Target", "Across Target", "Up"];
 
-export function PairedView({ data, frame, position }: Props) {
+export function PairedView({
+  data, frame, position, display = linearPose(data, position), links = data.joints,
+}: Props) {
   const id = useId();
   const defaults = { data, joint: 0, angle: 0, left: false, guides: false, pin: null as number | null };
   const [settings, set] = useState(defaults);
@@ -76,16 +78,16 @@ export function PairedView({ data, frame, position }: Props) {
     [data, project, left]);
   const pinButton = useRef<HTMLButtonElement>(null);
   const parents = useMemo(() => {
-    const names = new Map(data.joints.map(({ name }, index) => [name, index]));
-    return data.joints.map(({ parent }) => parent === null ? -1 : names.get(parent) ?? -1);
-  }, [data]);
-  const points = scenePoints(data.frames, position).map(locate);
+    const names = new Map(links.map(({ name }, index) => [name, index]));
+    return links.map(({ parent }) => parent === null ? -1 : names.get(parent) ?? -1);
+  }, [links]);
+  const points = display.points.map(locate);
   const pinned = pin === null ? null : data.frames[pin].map(locate);
   const reference = pin === null ? null : project(data.frames[pin][joint]);
   const recorded = project(data.frames[frame][joint]);
   const grid = 10 ** Math.ceil(Math.log10(15 / scale));
   const spacing = grid * scale;
-  const status = position === frame ? "Recorded" : "Interpolated";
+  const status = display.status + display.method;
 
   return (
     <section aria-label="Paired Projections" className="min-w-0 space-y-3">

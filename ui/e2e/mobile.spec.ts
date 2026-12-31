@@ -440,7 +440,7 @@ test.describe("mobile layout smoke (#14283)", () => {
       await expect(page.getByTestId("mocap-skeleton-3d").locator("canvas")).toBeVisible();
       await button("Save A").click();
       await button("Reset Camera").click();
-      await page.getByLabel("Speed", { exact: true }).selectOption("0.1");
+      await page.getByRole("combobox", { name: "Speed", exact: true }).selectOption("0.1");
       await page.getByLabel("Smooth Motion").check();
       await page.getByLabel("Segment Arcs").check();
       await page.getByRole(phone ? "tab" : "button", { name: "Paired Views" }).click();

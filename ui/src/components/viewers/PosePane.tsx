@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
+import type { DisplayPose } from './useDisplayPose';
 import type { KinematicsDocument } from './kinematicsDocument';
 import {
   axisPairs,
@@ -14,6 +15,7 @@ import {
 interface Props {
   data: KinematicsDocument;
   frame: number;
+  display?: DisplayPose;
   settings: PoseSettings;
   change: (next: PoseSettings) => void;
   seek: (frame: number) => void;
@@ -33,10 +35,11 @@ function signed(value: number, decimals: number) {
 
 function Projection({
   data,
+  display,
   frame,
   settings,
   plane,
-}: Pick<Props, 'data' | 'frame' | 'settings'> & { plane: Plane }) {
+}: Pick<Props, 'data' | 'frame' | 'settings' | 'display'> & { plane: Plane }) {
   const { point, scale } = useMemo(() => clipProjection(data, plane), [data, plane]);
   const parents = useMemo(() => {
     const index = new Map(data.joints.map(({ name }, i) => [name, i]));
@@ -48,12 +51,15 @@ function Projection({
   const trail = [];
   for (let i = start; i <= frame; i++) trail.push(point(data.frames[i][joint]).join(','));
   const name = data.joints[joint].name;
+  const sample = display?.status === 'Interpolated'
+    ? `between frames ${frame + 1} and ${frame + 2}`
+    : `of frame ${frame + 1}`;
   const unit = 10 ** Math.floor(Math.log10(94 / scale));
   const metres = [5, 2, 1].find((m) => m * unit * scale <= 94)! * unit;
   const length = metres * scale;
 
   const draw = (index: number, pinned: boolean) => {
-    const positions = data.frames[index].map(point);
+    const positions = (pinned || !display ? data.frames[index] : display.points).map(point);
     const [x, y] = positions[joint];
     const segments = positions.map((end, i) => {
       const parent = parents[i];
@@ -85,7 +91,7 @@ function Projection({
   return (
     <svg
       role="img"
-      aria-label={`${plane} projection of frame ${frame + 1}. ${name} from frame ${start + 1}.${pin === null ? '' : ' Pinned frame ' + (pin + 1) + '.'}`}
+      aria-label={`${plane} projection ${sample}. ${name} from frame ${start + 1}.${pin === null ? '' : ' Pinned frame ' + (pin + 1) + '.'}`}
       className="block h-80 w-full rounded md:h-96"
       style={{ backgroundColor: '#0d2030' }}
       viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
@@ -155,7 +161,7 @@ function Difference({
 }
 
 /** Keep the current orbit view as default and allow metric pose review without WebGL. */
-export function PosePane({ data, frame, settings, change, seek, children }: Props) {
+export function PosePane({ data, frame, display, settings, change, seek, children }: Props) {
   const { camera, joint, milliseconds, pin } = settings;
   return (
     <div className="grid min-w-0 gap-2 md:col-span-2">
@@ -205,7 +211,10 @@ export function PosePane({ data, frame, settings, change, seek, children }: Prop
         children
       ) : (
         <>
-          <Projection data={data} frame={frame} plane={camera} settings={settings} />
+          <Projection data={data} frame={frame} plane={camera} settings={settings} display={display} />
+          {display?.status === 'Interpolated' && (
+            <p>{display.status}{display.method} · Trail and Pin Use Recorded Frames</p>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <label className="grid min-w-0 gap-1">
               Trace Joint

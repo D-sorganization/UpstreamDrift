@@ -11,14 +11,14 @@ import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
 import { MarkerStyling } from "./MarkerStyling";
 import { appearance, DEFAULT_MARKERS, type Appearance } from "../visualization/markerStyle";
 import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
-import { prepareArcs } from "./segmentArc";
+import { useDisplayPose, type DisplayPose } from "./useDisplayPose";
 import { useFrameReview } from "./useFrameReview";
 import { useRibbon } from "./ribbon/useRibbon";
 import { RibbonTools } from "./ribbon/RibbonTools";
 import type { Ribbon } from "./ribbon/range";
 import { MarkerAnglePanel } from "./markerAngle/MarkerAnglePanel";
 import { PathPlane } from "./pathPlane/Panel";
-import { DIRECTIONS, scenePoints } from "./playback";
+import { DIRECTIONS } from "./playback";
 import { PositionSheet } from "./positionSheet/PositionSheet";
 import { Button } from "../ui/Button";
 import { EventComparison } from "./eventComparison/EventComparison";
@@ -70,18 +70,16 @@ type LessonView = View & {
   onToggleGrid: () => void;
 };
 
-function Scene({ data, frame, position, links, start, end, arcs, look, focus, loopStart, onToggleGrid, ribbon }: LessonView & {
+function Scene({ data, frame, position, links, start, end, display, look, focus, loopStart, onToggleGrid, ribbon }: LessonView & {
   position: number;
   links: KinematicsDocument["joints"];
   start: number;
   end: number;
-  arcs: boolean;
+  display: DisplayPose;
   look: Appearance;
   ribbon?: Ribbon;
 }) {
-  const sample = useMemo(() => arcs ? prepareArcs(data) : null, [data, arcs]);
-  const estimate = sample?.(position);
-  const points = estimate?.points ?? scenePoints(data.frames, position);
+  const { points } = display;
   const place = useMemo(() => fitToScene(data), [data]);
   const sweep = useMemo(() => ribbon && { data, place, ...ribbon }, [data, place, ribbon]);
   const joints = links.map((joint, index) => ({
@@ -132,10 +130,7 @@ function Scene({ data, frame, position, links, start, end, arcs, look, focus, lo
         </Suspense>
       </ErrorBoundary>
       <span className="pointer-events-none absolute top-3 left-3 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
-        {position === frame ? "Recorded" : "Interpolated"} · <span>{data.frame_rate_hz} Hz</span>
-        {arcs && frame !== position && (estimate?.fallback
-          ? ` · Linear Fallback on ${estimate.fallback} ${estimate.fallback === 1 ? "Link" : "Links"}`
-          : " · Segment Arcs")}
+        {display.status} · <span>{data.frame_rate_hz} Hz</span>{display.method}
       </span>
       <label className="absolute bottom-3 left-3 flex min-h-11 items-center gap-2 rounded bg-black/85 px-2 py-1 text-xs font-medium text-white">
         <input type="checkbox" checked={focus.showGrid} onChange={onToggleGrid} />
@@ -299,7 +294,7 @@ function ReviewControls({ review, reduced, rate }: {
           onClick={() => seek(frame, { start: 0, end: last })}>Reset Range</Button>
       </div>
       {smooth && !reduced && <p className="text-xs">
-        Interpolated Scene · Smooth Motion applies to the orbit and paired views. Measurements follow the preceding recorded
+        Interpolated Scene · Smooth Motion applies to the orbit and projections. Measurements follow the preceding recorded
         frame. Pause to inspect the recorded pose.
       </p>}
     </div>
@@ -359,6 +354,10 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const editor = useMarkerLinks(data.joints);
   const review = useFrameReview(data, reduced);
   const { frame, position, last, playing, press, setView, start, end } = review;
+  const display = useDisplayPose(data, position, review.smooth && review.arcs && !reduced);
+  // Visual edits change drawing links only. The original skeleton drives the sampler.
+  const links = editor.joints;
+  const drawing = useMemo(() => links === data.joints ? data : { ...data, joints: links }, [data, links]);
   const tools = useRibbon(data, start, frame);
   const [saved, save] = useState({ data, style: DEFAULT_MARKERS, open: false });
   if (saved.data !== data) save({ data, style: DEFAULT_MARKERS, open: false });
@@ -374,7 +373,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
     frame,
     position,
     look,
-    arcs: review.smooth && review.arcs && !reduced,
+    display,
     focus,
     loopStart: start,
     ribbon: tools.ribbon,
@@ -386,13 +385,14 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const panels = [
     <PosePane
       key={0}
-      data={view.data}
+      data={drawing}
+      display={display}
       frame={frame}
       settings={pose.settings}
       change={(settings) => setPose({ data, settings })}
       seek={(index) => setView({ data, frame: index })}
     >
-      <Scene {...view} links={editor.joints} start={start} end={end} />
+      <Scene {...view} links={links} start={start} end={end} />
     </PosePane>,
     <Joints key={1} {...view} />,
   ];
@@ -400,7 +400,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
     <section aria-label="3D Kinematics" className={BOX}>
       <Views phone={phone} panels={panels} paired={
         <ErrorBoundary key="paired" fallback="Paired Views Unavailable">
-          <PairedView data={data} frame={frame} position={position} />
+          <PairedView data={data} frame={frame} position={position} display={display} links={links} />
         </ErrorBoundary>
       } />
       {data.joints.length >= 2 && (
@@ -443,7 +443,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
       <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
       {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
-      <PositionSheet data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
+      <PositionSheet data={data} drawing={drawing} frame={frame} seek={(index) => setView({ data, frame: index })} />
     </section>
   );
 }
