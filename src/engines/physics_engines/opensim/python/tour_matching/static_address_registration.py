@@ -20,7 +20,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
-from src.shared.python.contracts import ensure, require
+from src.shared.python.contracts import PreconditionError, ensure, require
 from src.shared.python.motion_matching.tour_capture_contract import TourCapture
 
 
@@ -72,10 +72,20 @@ def quiet_segment_frames(
     """Find initial quiet frames where median trunk marker speed < threshold_mps.
 
     Requires at least min_duration_s of quiet segment from the first frame.
+    Each interval needs at least one trunk marker observed at both endpoints.
+    A gap ends the hold even when the same pose reappears later.
     """
     require(capture.frames > 1, "Capture must have at least 2 frames")
-    require(threshold_mps > 0.0, "Speed threshold must be positive")
-    require(min_duration_s > 0.0, "Minimum duration must be positive")
+    for label, value in (
+        ("Speed threshold", threshold_mps),
+        ("Minimum duration", min_duration_s),
+    ):
+        if (
+            np.asarray(value).dtype.kind not in "iuf"
+            or not np.isfinite(value)
+            or value <= 0
+        ):
+            raise PreconditionError(f"{label} must be positive and finite")
 
     indices = [capture.index(m) for m in trunk_markers if m in capture.labels]
     require(len(indices) > 0, "At least one trunk marker must exist in capture")
@@ -86,18 +96,18 @@ def quiet_segment_frames(
     speeds = np.linalg.norm(diffs / dt[:, None, None], axis=-1)
 
     valid_mask = capture.valid[:-1, indices] & capture.valid[1:, indices]
-    masked_speeds = np.where(valid_mask, speeds, np.nan)
-    median_speeds = np.nanmedian(masked_speeds, axis=1)
+    observed = valid_mask.any(axis=1)
+    quiet = np.zeros_like(observed)
+    masked_speeds = np.where(valid_mask[observed], speeds[observed], np.nan)
+    quiet[observed] = np.nanmedian(masked_speeds, axis=1) < threshold_mps
 
-    exceed = np.where(median_speeds >= threshold_mps)[0]
-    last_quiet_idx = int(exceed[0]) if len(exceed) > 0 else len(median_speeds)
-
-    quiet_count = last_quiet_idx + 1
+    stops = np.flatnonzero(~quiet)
+    quiet_count = int(stops[0]) + 1 if stops.size else capture.frames
     duration = float(capture.time_s[quiet_count - 1] - capture.time_s[0])
-    require(
-        duration >= min_duration_s,
-        f"Quiet segment duration {duration:.4f} s < minimum {min_duration_s:.4f} s",
-    )
+    if duration < min_duration_s:
+        raise PreconditionError(
+            f"Quiet segment duration {duration:.4f} s < minimum {min_duration_s:.4f} s"
+        )
 
     frames = np.arange(quiet_count, dtype=int)
     ensure(len(frames) >= 2, "Quiet segment must span at least 2 frames")
