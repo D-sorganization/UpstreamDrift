@@ -1,0 +1,55 @@
+/* Single-swing report (#18234). Adds to portfolio.css, whose colours it uses. */
+body { margin: 0; }
+.sp {
+  --sr-1: light-dark(#257de0, #338ced);
+  --sr-2: light-dark(#f47230, #e76624);
+  --sr-3: light-dark(#00b894, #00a888);
+  --sr-4: light-dark(#f2a600, #d28e05);
+  --sr-5: light-dark(#ee7fac, #e24d8b);
+  --sr-6: light-dark(#008a17, #0aac23);
+  --sr-7: light-dark(#6a4ce2, #9887ef);
+  --sr-8: light-dark(#ec4647, #eb6263);
+  min-height: 100vh;
+}
+.sp main { gap: 20px; padding-top: 32px; }
+.sp h1 { font-size: 34px; letter-spacing: -0.02em; line-height: 1.15; }
+.sp h2 { font-size: 23px; letter-spacing: -0.01em; margin-top: 28px; }
+.sp h3 { font-size: 17px; }
+.sp h4 { font-size: 14px; font-weight: 600; }
+.sp [id] { scroll-margin-top: 60px; }
+.sp .sr-lead { color: var(--sp-ink-2); font-size: 17px; }
+.sp nav { background: var(--sp-page); border-bottom: 1px solid var(--sp-border); display: flex; gap: 18px; overflow-x: auto; padding: 12px 0; position: sticky; top: 0; z-index: 2; }
+.sp nav a { font-size: 14px; text-decoration: none; white-space: nowrap; }
+.sp .sr-invented { border-left: 4px solid var(--sp-warning); }
+.sp .sr-flag { border-left: 4px solid var(--sp-axis); }
+.sp .sr-outlier { border-left-color: #dc3c3d; }
+.sp .sr-watch { border-left-color: var(--sp-warning); }
+.sp .sr-value { font-size: 20px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.sp .sr-item { gap: 14px; padding: 20px; }
+.sp .sr-item > p { max-width: 76ch; }
+.sp .sr-hints { display: grid; gap: 10px 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.sp .sr-hints dt { color: var(--sp-ink-2); font-size: 13px; }
+.sp .sr-media { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+.sp figure { display: grid; gap: 6px; }
+.sp figcaption { color: var(--sp-ink-2); font-size: 13px; }
+.sp video, .sp img { background: #000; border-radius: 8px; display: block; max-height: 78vh; width: 100%; }
+.sp iframe { border: 1px solid var(--sp-border); border-radius: 10px; display: block; height: min(860px, 88vh); width: 100%; }
+.sp .sr-chart { display: grid; gap: 6px; }
+.sp .sr-chart svg { cursor: crosshair; max-height: none; overflow: visible; touch-action: pan-y; }
+.sp .sr-chart text { fill: var(--sp-ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.sp .sr-legend { display: flex; flex-wrap: wrap; font-size: 13px; gap: 2px 18px; }
+.sp .sr-legend b { display: inline-block; font-variant-numeric: tabular-nums; font-weight: 600; min-width: 5ch; text-align: right; }
+.sp .sr-key { border-radius: 2px; display: inline-block; height: 3px; margin-right: 6px; vertical-align: middle; width: 16px; }
+.sp .sr-key.sr-band { height: 10px; opacity: 0.35; }
+.sp summary { color: var(--sp-accent); cursor: pointer; font-size: 13px; }
+.sp details .sp-scroll { max-height: 320px; }
+.sp .sp-card > .sp-scroll td { min-width: 9ch; white-space: normal; }
+@media print {
+  .sp { color-scheme: light; font-size: 11pt; }
+  .sp nav, .sp details, .sp video, .sp .sr-screen { display: none; }
+  .sp main { display: block; }
+  .sp main > * { margin-bottom: 14px; }
+  .sp .sp-card { break-inside: avoid; }
+  .sp h2, .sp h3, .sp .sr-lead { break-after: avoid; }
+  .sp video + figcaption::after { content: ' Open the HTML report to play this video.'; }
+}

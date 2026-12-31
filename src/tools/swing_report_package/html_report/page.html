@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src @@policy@@; style-src 'unsafe-inline'; media-src 'self' file: data:; img-src 'self' file: data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>Swing Report</title>
+    <style>
+      @@style@@
+    </style>
+  </head>
+  <body>
+    <div class="sp" id="app"><noscript>This report needs JavaScript to draw its charts.</noscript></div>
+    <script type="application/json" id="data">@@data@@</script>
+    <script type="module">@@script@@</script>
+  </body>
+</html>
