@@ -30,18 +30,29 @@ BONES = {
 JOINED = [("Hips", "Lead Hip"), ("Hips", "Trail Hip")]
 JOINED += [("Neck", "Lead Shoulder"), ("Neck", "Trail Shoulder")]
 _RINGS, _SIDES = 11, 14
+#: Lengths [m] of the two equal bones of each arm and leg, long enough that no
+#: pose of the invented swing is out of reach.
+ARM_BONE_M, LEG_BONE_M = 0.37, 0.47
 
 
 def _unit(v: np.ndarray) -> np.ndarray:
     return v / np.linalg.norm(v, axis=-1, keepdims=True)
 
 
-def _elbow(shoulder: np.ndarray, hand: np.ndarray, out: np.ndarray) -> np.ndarray:
-    """Joint of two 0.32 m bones, bent towards ``out``."""
-    half = np.linalg.norm(hand - shoulder, axis=1, keepdims=True) / 2
-    along = _unit(hand - shoulder)
+def _joint(
+    root: np.ndarray, end: np.ndarray, out: np.ndarray, bone_m: float
+) -> np.ndarray:
+    """Joint of two ``bone_m`` bones from ``root`` to ``end``, bent towards ``out``.
+
+    Raises:
+        ValueError: If ``end`` is out of reach, rather than stretching a bone.
+    """
+    half = np.linalg.norm(end - root, axis=1, keepdims=True) / 2
+    if (half > bone_m).any():
+        raise ValueError(f"two {bone_m} m bones cannot reach {2 * half.max():.3f} m")
+    along = _unit(end - root)
     side = _unit(out - np.sum(out * along, axis=1, keepdims=True) * along)
-    return shoulder + along * half + side * np.sqrt(np.maximum(0.1024 - half**2, 4e-4))
+    return root + along * half + side * np.sqrt(bone_m**2 - half**2)
 
 
 def _points(t: np.ndarray) -> dict[str, np.ndarray]:
@@ -79,10 +90,14 @@ def _points(t: np.ndarray) -> dict[str, np.ndarray]:
     }
     for side, y in (("Lead", 1), ("Trail", -1)):
         p[f"{side} Hip"] = pelvis + about_z([0, 0.1 * y, 0], hips)
-        p[f"{side} Knee"] = fixed(0.09, 0.17 * y, 0.5) + about_z([0, 0.02 * y, 0], hips)
         p[f"{side} Ankle"] = fixed(0, 0.2 * y, 0.06)
+        p[f"{side} Knee"] = _joint(
+            p[f"{side} Hip"], p[f"{side} Ankle"], fixed(1, 0, 0), LEG_BONE_M
+        )
         p[f"{side} Shoulder"] = neck + about_z([0, 0.19 * y, -0.06], trunk)
-        p[f"{side} Elbow"] = _elbow(p[f"{side} Shoulder"], hands, fixed(-0.2, y, -0.6))
+        p[f"{side} Elbow"] = _joint(
+            p[f"{side} Shoulder"], hands, fixed(-0.2, y, -0.6), ARM_BONE_M
+        )
     return p
 
 

@@ -3,6 +3,9 @@
 World frame, z up. ``T`` samples, ``B`` bodies, ``P`` points, ``L`` links, ``E``
 events, ``S`` segments, ``V`` load vectors, ``N`` skin vertices, ``F`` faces, ``K``
 bodies per vertex. Quaternions are w, x, y, z and turn body axes into world axes.
+Positions and lengths are in metres, times in seconds, masses in kilograms and
+inertia in kg m². ``load_value`` is in newtons where ``load_kind`` is ``force``
+and in newton-metres where it is ``moment``.
 The viewer shows what the file holds; it does not fit, filter or solve anything.
 """
 
@@ -73,11 +76,21 @@ _INDEX = {
     "segment_body": "B",
 }
 _UNIT_TOLERANCE = 1e-3
+#: Sizes that must not be zero when their fields are given.
+_NOT_EMPTY = frozenset("BPSVNFK")
+_UNIQUE = ("body_names", "point_names")
 
 
 def _require(condition: Any, message: str) -> None:
     if not condition:
         raise ValueError(message)
+
+
+def _array(name: str, value: Any) -> np.ndarray:
+    try:
+        return np.asarray(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{name} is not an array: {error}") from error
 
 
 def _typed(name: str, array: np.ndarray, sizes: Mapping[str | int, int]) -> np.ndarray:
@@ -114,7 +127,10 @@ def validate_scene(given: Mapping[str, Any]) -> Scene:
     """Return a checked copy of ``given``.
 
     Postcondition: declared shapes and types, increasing time, unit quaternions,
-    skin weights that sum to one, and segments some real body could have.
+    skin weights that sum to one, a face with area at every skinned vertex that
+    a face uses, and segments some real body could have. There is at least one
+    body and point, a given layer is not empty, and no body name, point name or
+    load repeats.
 
     Raises:
         ValueError: Naming the field that breaks the contract.
@@ -122,13 +138,25 @@ def validate_scene(given: Mapping[str, Any]) -> Scene:
     sizes: dict[str | int, int] = {}
     scene: Scene = {}
     for name, spec in _fields(given).items():
-        array = np.asarray(given[name])
+        array = _array(name, given[name])
         fits = array.ndim == len(spec) and all(
             size == (dim if isinstance(dim, int) else sizes.setdefault(dim, size))
             for dim, size in zip(spec, array.shape, strict=True)
         )
         _require(fits, f"{name} has shape {array.shape}, expected {spec}")
+        empty = any(sizes.get(dim) == 0 for dim in spec if dim in _NOT_EMPTY)
+        _require(not empty, f"{name} is empty")
         scene[name] = _typed(name, array, sizes)
+    for name in _UNIQUE:
+        _require(
+            len(set(scene[name].tolist())) == scene[name].size,
+            f"{name} must not repeat",
+        )
+    links = scene["skeleton_links"]
+    _require(
+        (links[:, 0] != links[:, 1]).all(),
+        "skeleton_links must join two different points",
+    )
     time, target = scene["t"], scene["target_direction"]
     _require(time.size >= 2 and (np.diff(time) > 0).all(), "t must increase")
     events = scene["event_time_s"]
@@ -152,26 +180,52 @@ def validate_scene(given: Mapping[str, Any]) -> Scene:
             (weight >= 0).all() and (abs(weight.sum(1) - 1) < _UNIT_TOLERANCE).all(),
             "skin_weight must be positive and sum to one per vertex",
         )
+    if "skin_faces" in scene:
+        _require_normals(scene["skin_vertices_m"], scene["skin_faces"])
     if "load_kind" in scene:
         kinds = set(scene["load_kind"].tolist())
         _require(kinds <= {"force", "moment"}, "load_kind must be force or moment")
+        rows = [scene[n].tolist() for n in ("load_names", "load_kind", "load_case")]
+        _require(
+            len(set(zip(*rows, strict=True))) == len(rows[0]),
+            "load_names, load_kind and load_case together must not repeat",
+        )
     if "segment_mass_kg" in scene:
         segment_shapes(scene)
     return scene
 
 
+def _require_normals(vertices: np.ndarray, faces: np.ndarray) -> None:
+    """Refuse a mesh whose bind pose gives a used vertex no normal to light."""
+    first, second, third = (vertices[faces[:, k]] for k in range(3))
+    made = np.cross(second - first, third - first)
+    total = np.zeros_like(vertices)
+    for k in range(3):
+        np.add.at(total, faces[:, k], made)
+    used = np.unique(faces)
+    bare = used[~total[used].any(axis=1)]
+    if bare.size:
+        raise ValueError(f"skin_faces leaves vertex {bare[0]} without a face with area")
+
+
 def segment_shapes(scene: Scene) -> tuple[np.ndarray, np.ndarray]:
-    """Semi-axes [S, 3] and axis directions [S, 3, 3] of the segments' ellipsoids."""
-    solids = [
-        inertia_ellipsoid(float(mass), tensor)
-        for mass, tensor in zip(
-            scene["segment_mass_kg"], scene["segment_inertia_kg_m2"], strict=True
-        )
-    ]
-    return (
-        np.array([solid.semi_axes_m for solid in solids]),
-        np.array([solid.axes for solid in solids]),
-    )
+    """Semi-axes [S, 3] and axis directions [S, 3, 3] of the segments' ellipsoids.
+
+    Raises:
+        ValueError: Naming ``segment_mass_kg`` or ``segment_inertia_kg_m2``.
+    """
+    masses = scene["segment_mass_kg"]
+    _require((masses > 0).all(), "segment_mass_kg must be positive")
+    semi_axes, axes = [], []
+    pairs = zip(masses, scene["segment_inertia_kg_m2"], strict=True)
+    for index, (mass, tensor) in enumerate(pairs):
+        try:
+            solid = inertia_ellipsoid(float(mass), tensor)
+            semi_axes.append(solid.semi_axes_m)
+        except ValueError as error:
+            raise ValueError(f"segment_inertia_kg_m2[{index}]: {error}") from error
+        axes.append(solid.axes)
+    return np.array(semi_axes), np.array(axes)
 
 
 def load_scene(path: Path) -> Scene:
