@@ -7,6 +7,7 @@ See docs/motion_capture/phone_intake.md for the input and evidence contract.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from dataclasses import asdict
 from pathlib import Path
@@ -25,6 +26,14 @@ from src.shared.python.pose_estimation.rtmpose_onnx_estimator import COCO17_KEYP
 
 Job = dict[str, Any]
 WRISTS = ("left_wrist", "right_wrist")
+
+
+def _digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _read(view: Job, root: Path, fps: float) -> tuple[list[Job], tuple[int, int]]:
@@ -147,10 +156,13 @@ def run(job: Job, root: Path) -> Job:
             or job[key] <= 0
         ):
             raise ValueError(f"invalid {key}")
-    if len(views) == 2 and (root / views[0]["video"]).samefile(
-        root / views[1]["video"]
-    ):
-        raise ValueError("distinct recordings required")
+    if len(views) == 2:
+        first, second = (root / view["video"] for view in views)
+        if first.samefile(second) or (
+            first.stat().st_size == second.stat().st_size
+            and _digest(first) == _digest(second)
+        ):
+            raise ValueError("distinct recordings required")
     fps = job["fps"]
     folder = root / "result"
     folder.mkdir()

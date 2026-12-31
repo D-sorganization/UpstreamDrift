@@ -1,6 +1,8 @@
 """Synthetic phone intake through real video decoding and C3D serialization."""
 
+import copy
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +18,9 @@ pytestmark = pytest.mark.unit
 def job(root: Path) -> dict:
     cv2 = pytest.importorskip("cv2")
     views = []
-    for name, position in (("face", [0, 1, 4]), ("line", [-4, 1, 0])):
+    for index, (name, position) in enumerate(
+        (("face", [0, 1, 4]), ("line", [-4, 1, 0]))
+    ):
         center = np.array(position)
         camera = PinholeCamera(
             name,
@@ -41,7 +45,7 @@ def job(root: Path) -> dict:
                     for side, xy in zip(("left", "right"), pixels, strict=True)
                 }
             )
-            writer.write(np.zeros((240, 320, 3), np.uint8))
+            writer.write(np.full((240, 320, 3), index * 80 + 20, np.uint8))
         writer.release()
         views.append(
             {
@@ -129,3 +133,12 @@ def test_duplicate_clip(tmp_path: Path) -> None:
     spec["views"][1]["video"] = spec["views"][0]["video"]
     with pytest.raises(ValueError, match="distinct recordings"):
         run(spec, tmp_path)
+
+
+def test_copied_clip(tmp_path: Path) -> None:
+    spec = job(tmp_path)
+    shutil.copy(tmp_path / "face.avi", tmp_path / "line.avi")
+    spec["views"][1]["tracks"] = copy.deepcopy(spec["views"][0]["tracks"])
+    with pytest.raises(ValueError, match="distinct recordings"):
+        run(spec, tmp_path)
+    assert not (tmp_path / "result/capture.c3d").exists()
