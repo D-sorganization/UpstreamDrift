@@ -223,7 +223,9 @@ version, which refuses a recording whose mask promises a point that is missing.
   mass. Impossible tensors are flagged, never repaired.
 - `mujoco/python/inertia_view_parity.py` compares the drawn ellipsoids, per weld
   group, with the compiled `mjModel` mass, COM and tensor; armature is listed
-  apart. Reproduce from public specs and synthetic poses with
+  apart. The [generalized mass matrix check](../../development/full_body_models/INERTIA_MATRIX_PARITY.md)
+  projects the drawn groups into joint space and includes armature once.
+  Reproduce from public specs and synthetic poses with
   `python -m scripts.check_inertia_view_parity` (set `PYTHONPATH` to `.` and
   `vendor/ud-tools/src`). The `club-975d` case currently fails (#18146).
 - See `docs/user_guide/body_part_viz/` for end-user workflow guides
