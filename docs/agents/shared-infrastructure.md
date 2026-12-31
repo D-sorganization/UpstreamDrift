@@ -85,6 +85,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      uses `motion_pipeline.converter.convert` for single files and `convert_batch` for folders.
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
    - [Synthetic Club Builds](../research/club_build.md)
+   - [Shaft Replay Sweeps and Pareto Ranking](../research/shaft_replay.md)
    - [Tagged C3D Pose Decoding](../../src/shared/python/motion_pipeline/transforms/__init__.py)
      uses `decode_triads(C3DAdapter().load_tagged(path))` with ezc3d. UD v1 stores
      local X and Y columns as 100 mm offsets in Z-up coordinates. The normalized
@@ -92,11 +93,21 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      [RW3 Export](../../src/shared/python/motion_pipeline/sinks/rw3_sink.py)
      requires complete, evenly sampled poses. Pass the C3D source path to
      `write_any` to retain earlier calibration losses in the receipt.
+   - [Rigid Marker Cluster Reconstruction](../motion_pipeline/formats.md#rigid-marker-cluster-reconstruction)
+     uses [reconstruct_clusters](../../src/shared/python/motion_pipeline/transforms/cluster_poses.py)
+     for untagged captures with registered marker offsets in metres.
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
+   - [Pelvis and Chest Motion](../motion_pipeline/center_kinematics.md)
+   - [Bilateral Wrist and Bushing Limits](../motion_pipeline/rw3_wrist.md#bilateral-wrist-and-bushing-limits)
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
-   - [Swing variation bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance.
+   - [Fleet Render](../../src/shared/python/fleet_render/cli.py) validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
+   - [Swing Variation Bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance. See [Swing Variation Requests and Phase Alignment](../motion_pipeline/swing_variation_phase.md).
    - [Swing variation comparison view](../../src/shared/python/swing_comparison/variation_view.py) for the headless ratio table, phase/time overlays, validity badges and failed-solve placeholder over bundle v1.
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Comparison Preset](../../src/shared/python/showcase/comparison_preset.py) — Two matched swings with provenance, alignment and normalisation. Load it with `preset_07_registry.resolve_preset_file`; [Comparison Layout](../../src/shared/python/fleet_render/comparison_layout.py) gives the split panels and the regenerator entry.
    - [Motion Layers](../../src/shared/python/motion_layers/__init__.py) — Kinematic isolation at the thorax: pivot and arm clocks, hard-cut takes and a flagged replay that dynamics code refuses. See [Motion Layers](../motion_pipeline/motion_layers.md).
+   - [Held-Out Swing Validation](../research/force_plate_contract/held_out.md) — Compare frozen predictions with paired plate and launch monitor exports.
+   - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
+   - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.
+   - [Shot Sampling](../../src/shared/python/physics/shot_sampling.py) generates paired scenarios with assumed spreads. See [Shot Lab Sampling](../development/shot_lab_sampling.md).

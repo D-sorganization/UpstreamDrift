@@ -111,7 +111,8 @@ as aliases of `skin_2`, `skin_4`, `skin_6` and `skin_8`),
 a clothing preset (`none`, `golf_polo_shorts`, `golf_polo_trousers` —
 each maps an anatomical part such as `torso` or `thigh` to a material; an
 unmapped part shows skin), a club finish (`satin_steel`, `chrome`,
-`graphite`, `black_pvd`), headwear (`none`, `hair`, `cap`, defaulting to
+`graphite`, `black_pvd`, `wood_hickory`, `persimmon_mahogany`,
+`titanium_975d`, `modern_carbon`), headwear (`none`, `hair`, `cap`, defaulting to
 `hair_brown` (mid brown) or `cap_navy`; the hair palette is `hair_black`,
 `hair_dark_brown`, `hair_brown`, `hair_light_brown`, `hair_auburn`,
 `hair_blond` and `hair_grey`) and a ground material (`turf`, `studio_floor`).
@@ -267,7 +268,7 @@ converters, library) and `src/shared/python/humanoid_character_builder`
 
 ## Background
 
-Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/degrees-of-freedom-and-dimensionality.html): *Degrees of Freedom and Dimensionality*.
+Theory and notation for this surface are on [AffineDrift](https://affinedrift.com/articles/degrees-of-freedom-and-dimensionality.html): _Degrees of Freedom and Dimensionality_.
 
 ## Limitations
 
