@@ -13,7 +13,7 @@ phase at impact depended on ``lead_in_s``; on the reference arc the club-speed
 change for a stiffness scale of 1.0 to 0.8 read -0.127 to +0.025 m/s across
 lead-in times 0.20-0.45 s, with a sign change. Starting at the bend's rate
 removes that excitation but not all of it: the static bend also accelerates, so
-a residual of about 0.03 m/s and one sign remains over the same sweep. A
+a residual of about 0.04 m/s and one sign remains over the same sweep. A
 stiffness comparison from this study therefore carries a lead-in allowance of
 ``LEAD_IN_ALLOWANCE_MPS``, which a regression test pins on that arc, and a longer lead-in from a quiet pose is the way to shrink it. The
 calculation-level reference is
@@ -75,9 +75,10 @@ def stiffness_scale_label(flex: str, stiffness_scale: float = 1.0) -> str:
 EI_PROVENANCE_DEFAULT = cs.PROFILE_STATUS
 EI_PROVENANCES: tuple[str, ...] = (EI_PROVENANCE_DEFAULT, "measured_bench_ei_v1")
 #: Largest spread of the reference-arc club-speed change (stiffness scale 1.0 to
-#: 0.8) across lead-in times 0.20-0.45 s, m/s (#17197). Measured 0.0304; held by
-#: tests/unit/club_fitting/test_lead_in_sensitivity_17197.py.
-LEAD_IN_ALLOWANCE_MPS = 0.035
+#: 0.8) across lead-in times 0.20-0.45 s, m/s (#17197). Measured 0.0368, between
+#: the extremes at 0.235 s and 0.325 s; lead-ins 50 ms apart miss both and give
+#: 0.0304. Held by tests/unit/club_fitting/test_lead_in_sensitivity_17197.py.
+LEAD_IN_ALLOWANCE_MPS = 0.040
 #: Limits the owner requires beside every fitting result (#15684).
 DISCLOSURES: dict[str, str] = {
     "open_loop_same_motion_assumption": (

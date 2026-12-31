@@ -4,49 +4,12 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 
-from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
+from .base import MocapSinkAdapter, SinkWriteResult
 from .trc_sink import _infer_fps
-
-
-def _has_populated_residual(traj: MarkerTrajectory) -> bool:
-    """Return True if any marker across *traj* carries a non-None residual."""
-    for frame in traj.frames:
-        markers = frame.markers
-        for marker in markers.values():
-            if marker.residual is not None:
-                return True
-    return False
-
-
-def _extract_marker_trajectory(payload: Any) -> tuple[MarkerTrajectory, list[str]]:
-    """Extract a ``MarkerTrajectory`` and record fields dropped by QTM TSV."""
-    dropped: list[str] = []
-    if isinstance(payload, MarkerTrajectory):
-        traj = payload
-    elif callable(getattr(payload, "to_marker_trajectory", None)):
-        projected = payload.to_marker_trajectory()
-        if not isinstance(projected, MarkerTrajectory):
-            raise TypeError(
-                "to_marker_trajectory() must return MarkerTrajectory, "
-                f"got {type(projected).__name__}"
-            )
-        traj = projected
-        dropped.append("projected_to_markers")
-    else:
-        raise TypeError(
-            "QTMTSVSinkAdapter requires MarkerTrajectory or a payload with "
-            f"to_marker_trajectory(), got {type(payload).__name__}"
-        )
-
-    if traj.calibration is not None:
-        dropped.append("calibration")
-    if _has_populated_residual(traj):
-        dropped.append("residual")
-    return traj, dropped
 
 
 def _marker_names(traj: MarkerTrajectory) -> list[str]:
@@ -118,20 +81,9 @@ class QTMTSVSinkAdapter(MocapSinkAdapter):
     format_name: ClassVar[str] = "qtm_tsv"
     file_extensions: ClassVar[tuple[str, ...]] = (".tsv",)
 
-    def write(
-        self,
-        payload: Any,
-        dst: Path,
-        *,
-        allow_lossy: bool = False,
+    def _serialize(
+        self, traj: MarkerTrajectory, dst: Path, dropped: list[str]
     ) -> SinkWriteResult:
-        """Write *payload* as QTM ASCII TSV, failing closed on lossy drops."""
-        traj, dropped = _extract_marker_trajectory(payload)
-        if dropped and not allow_lossy:
-            raise LossyConversionError(
-                f"Writing to QTM TSV drops fields {tuple(dropped)}; "
-                "pass allow_lossy=True to opt in"
-            )
         names = _marker_names(traj)
         fps = _infer_fps(traj)
         content = _format_qtm_tsv(traj, names, fps)

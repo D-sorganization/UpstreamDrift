@@ -8,9 +8,13 @@ GitHub Actions jobs must not default to full history checkouts (`fetch-depth: 0`
 
 | Checkout Category | Permitted Depth | Eligible Jobs | Justification & Contracts |
 |---|---|---|---|
-| **Shallow (Default)** | `fetch-depth: 1` | `unit-test-gate`, `rust-quality-gate`, `lint`, `format`, `docs-governance-gates` | Job only requires current HEAD tree; minimizes network payload and runner disk consumption. |
-| **Full History** | `fetch-depth: 0` | `spec-check`, `changed-paths`, `pr-size`, `seam-drift-gate`, `release`, `publication-quality` | Requires full commit graph, merge base resolution, tag lineage, or git blame calculation. |
+| **Shallow (Default)** | `fetch-depth: 1` | `unit-test-gate`, `rust-quality-gate`, `lint`, `format`, `publication-quality` | Job only requires current HEAD tree; minimizes network payload and runner disk consumption. |
+| **Full History** | `fetch-depth: 0` | `spec-check`, `changed-paths`, `pr-size`, `seam-drift-gate`, `release`, `docs-governance-gates` | Requires full commit graph, merge base resolution, tag lineage, or git blame calculation. |
 | **Pinned Tools** | `fetch-depth: 1` at gitlink ref | Jobs requiring `vendor/ud-tools` (`pip install -e .`) | Managed via `.github/actions/fetch-pinned-tools` at exact superproject gitlink; avoids full recursive submodule checkout. |
+
+### Bounded Checkout Attempts (#17831)
+
+Every `actions/checkout` step in `ci-standard.yml` has a step-level `timeout-minutes` and exactly one retry in the same job. The first attempt uses `continue-on-error: true` so the retry can run; the retry does not, so a second failure fails the job. Both timeouts together must stay below the job limit. `tests/ci/test_ci_checkout_retry_17831.py` enforces this.
 
 ## 2. Sparse-State Regression & Reused Runner Isolation
 

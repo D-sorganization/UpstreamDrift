@@ -100,17 +100,35 @@ def test_marker_map_is_left_right_symmetric() -> None:
         assert CMU_SUBJECT64_MARKER_MAP.get(mirror_src) == expected, src_name
 
 
-def test_questionable_entries_are_not_mapped() -> None:
-    """T10 is midline (not scapular); head-band and RBAC entries have no basis."""
-    for src_name in (
-        "Subject1:T10",
-        "Subject1:RBAC",
-        "Subject1:LFHD",
-        "Subject1:RFHD",
-        "Subject1:LBHD",
-        "Subject1:RBHD",
-    ):
-        assert src_name not in CMU_SUBJECT64_MARKER_MAP
+_RECOVERED = {
+    "Subject1:CLAV": "Clavicle",
+    "Subject1:STRN": "Sternum",
+    "Subject1:T10": "BackT10",
+    "Subject1:RBAC": "BackRight",
+    **{
+        f"Subject1:{side}{label}": f"{side}{target}"
+        for side in "LR"
+        for label, target in (
+            ("WRA", "WristRadial"),
+            ("FIN", "Hand"),
+            ("FRM", "Forearm"),
+            ("FHD", "HeadFront"),
+            ("BHD", "HeadBack"),
+            ("THI", "Thigh"),
+            ("SHN", "Shank"),
+            ("HEE", "Heel"),
+        )
+    },
+}
+_DUPLICATE = "Subject1:RHEE-1"
+
+
+def test_recovered_anatomy_keeps_distinct_landmarks() -> None:
+    cfg = load_cmu_subject64_config()
+    assert _RECOVERED.items() <= cfg.marker_map.items()
+    assert cfg.marker_aliases == {_DUPLICATE: "Subject1:RHEE"}
+    assert len(cfg.marker_map) == 41
+    assert not cfg.unmapped_reasons
     assert CMU_SUBJECT64_MARKER_MAP["Subject1:LSHO"] == "LShoulderTop"
     assert CMU_SUBJECT64_MARKER_MAP["Subject1:RSHO"] == "RShoulderTop"
 
@@ -150,6 +168,9 @@ def test_every_mapped_target_is_backed_by_the_landmark_structure() -> None:
     for src_name, target in cfg.marker_map.items():
         basis = cfg.marker_basis[src_name]
         assert " defines " not in basis, src_name
+        if src_name in _RECOVERED and target != "BackRight":
+            assert src_name in basis and target in basis
+            continue
         assert _cited_landmark_claim(target, basis), (src_name, basis)
 
 
@@ -169,8 +190,33 @@ def test_every_trial_label_is_mapped_club_or_documented(trial: str) -> None:
     cfg = load_cmu_subject64_config()
     metadata, _, _ = read_c3d_marker_arrays(CMU_64_DIR / f"{trial}.c3d", ())
     labels = set(metadata.marker_labels)
-    accounted = set(cfg.marker_map) | set(cfg.club_markers) | set(cfg.unmapped_reasons)
-    assert labels <= accounted, sorted(labels - accounted)
+    result = load_cmu_subject64_body_target(CMU_64_DIR / f"{trial}.c3d")
+    assert set(result.mapped_markers) == labels - set(cfg.club_markers)
+    assert not result.unmapped_markers
+    assert np.isfinite(result.body_target.marker_xyz).all()
+    assert result.body_target.marker_names[:21] == (
+        "WaistLeft",
+        "WaistRight",
+        "WaistLBack",
+        "WaistRBack",
+        "BackTop",
+        "LShoulderTop",
+        "LUArmHigh",
+        "LElbowOut",
+        "LWristTop",
+        "LKneeOut",
+        "LAnkleOut",
+        "LToeIn",
+        "LToeOut",
+        "RShoulderTop",
+        "RUArmHigh",
+        "RElbowOut",
+        "RWristTop",
+        "RKneeOut",
+        "RAnkleOut",
+        "RToeIn",
+        "RToeOut",
+    )
 
 
 def test_64_01_has_45_marker_labels() -> None:
@@ -182,7 +228,7 @@ def test_64_01_has_45_marker_labels() -> None:
         + len(mapping.unmapped_markers)
     )
     assert n_total == 45
-    assert "Subject1:RHEE-1" in mapping.unmapped_markers
+    assert _DUPLICATE in mapping.mapped_markers
     assert set(mapping.unmapped_reasons) == set(mapping.unmapped_markers)
     assert all(mapping.unmapped_reasons.values())
 
@@ -351,9 +397,13 @@ def _fake_points(y_up: bool) -> tuple[pd.DataFrame, SimpleNamespace]:
 
 
 def _install_fake(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, y_up: bool = False
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    y_up: bool = False,
+    points: tuple[pd.DataFrame, SimpleNamespace] | None = None,
 ) -> tuple[Path, CmuSubject64Config]:
-    df, meta = _fake_points(y_up)
+    df, meta = points or _fake_points(y_up)
 
     class _FakeReader:
         def __init__(self, _path: Path) -> None:
@@ -426,6 +476,9 @@ def test_wrong_declared_up_axis_fails_closed(
         ("club_markers", "Subject1:WEP1", "club_markers"),
         ("club_markers", [1, 2], "club_markers"),
         ("marker_map", [], "marker_map"),
+        ("marker_aliases", True, "marker_aliases"),
+        ("marker_aliases", [], "marker_aliases"),
+        ("marker_aliases", {"Subject1:RHEE-1": "Subject1:LHEE"}, "RHEE-1"),
     ],
 )
 def test_bad_settings_are_rejected(
@@ -460,6 +513,7 @@ def _raw_config() -> dict[str, Any]:
         "min_valid_frame_fraction",
         "orientation_upper_targets",
         "marker_map",
+        "marker_aliases",
         "unmapped_reasons",
         "trials",
     ],
@@ -583,8 +637,6 @@ def test_unmapped_reason_values_must_be_non_empty_strings(
     tmp_path: Path, value: object, error: type[Exception], match: str
 ) -> None:
     raw = _raw_config()
-    if "Subject1:T10" not in raw["unmapped_reasons"]:
-        pytest.fail("fixture premise: T10 must be a documented unmapped marker")
     raw["unmapped_reasons"]["Subject1:T10"] = value
     with pytest.raises(error, match=match):
         load_cmu_subject64_config(_write_config(tmp_path, raw))
@@ -683,3 +735,93 @@ def test_marker_map_must_be_a_mapping() -> None:
             CMU_64_01,
             marker_map=[("Subject1:LFWT", "WaistLeft")],  # type: ignore[arg-type]
         )
+
+
+def test_synthetic_heel_alias_fills_only_missing_frames(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    df, meta = _fake_points(False)
+    heel = df.marker == "Subject1:RHEE"
+    duplicate = df.loc[heel].assign(marker=_DUPLICATE, x=1.2)
+    df.loc[heel & (df.frame == 0), "x"] = np.nan
+    meta.marker_labels.append(_DUPLICATE)
+    path, cfg = _install_fake(
+        monkeypatch, tmp_path, points=(pd.concat([df, duplicate]), meta)
+    )
+    result = load_cmu_subject64_body_target(path, _short_opts(), config=cfg)
+    assert set(_RECOVERED) | {_DUPLICATE} <= set(result.mapped_markers)
+    target = result.body_target
+    for source, name in _RECOVERED.items():
+        expected = df.loc[df.marker == source, ["x", "y", "z"]].to_numpy(copy=True)
+        if name == "RHeel":
+            expected[0, 0] = 1.2
+        np.testing.assert_allclose(
+            target.marker_xyz[:, target.marker_names.index(name)],
+            expected[: len(target.time)],
+            atol=1e-12,
+        )
+
+
+@pytest.mark.parametrize("source", [*_RECOVERED, _DUPLICATE])
+def test_cannot_demote_recovered_marker(tmp_path: Path, source: str) -> None:
+    raw = _raw_config()
+    group = "marker_aliases" if source == _DUPLICATE else "marker_map"
+    raw.get(group, {}).pop(source, None)
+    raw["unmapped_reasons"][source] = "dropped"
+    with pytest.raises(ValueError, match=source):
+        load_cmu_subject64_config(_write_config(tmp_path, raw))
+
+
+@pytest.mark.parametrize("value", [np.inf, -np.inf, np.nan])
+def test_invalid_recovered_stream_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: float
+) -> None:
+    df, meta = _fake_points(False)
+    df.loc[df.marker == "Subject1:LFIN", "x"] = value
+    path, cfg = _install_fake(monkeypatch, tmp_path, points=(df, meta))
+    with pytest.raises(ValueError, match="LFIN"):
+        load_cmu_subject64_body_target(path, config=cfg)
+
+
+@pytest.mark.parametrize("label", ["Subject1:UNKNOWN", "Subject1:LFIN"])
+def test_unexpected_or_missing_label_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str
+) -> None:
+    df, meta = _fake_points(False)
+    if label in meta.marker_labels:
+        meta.marker_labels.remove(label)
+    else:
+        meta.marker_labels.append(label)
+    path, cfg = _install_fake(monkeypatch, tmp_path, points=(df, meta))
+    with pytest.raises(ValueError, match=label):
+        load_cmu_subject64_body_target(path, config=cfg)
+
+
+def test_partial_nan_heel_alias_does_not_mix_axes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    df, meta = _fake_points(False)
+    heel = df.marker == "Subject1:RHEE"
+    duplicate = df.loc[heel].assign(marker=_DUPLICATE, x=1.2)
+    df.loc[heel & (df.frame == 1), "x"] = np.nan
+    duplicate.loc[duplicate.frame == 1, "y"] = np.nan
+    meta.marker_labels.append(_DUPLICATE)
+    path, cfg = _install_fake(
+        monkeypatch, tmp_path, points=(pd.concat([df, duplicate]), meta)
+    )
+    result = load_cmu_subject64_body_target(path, _short_opts(), config=cfg)
+    heel_xyz = result.body_target.marker_xyz[
+        :, result.body_target.marker_names.index("RHeel")
+    ]
+    # Frame 1 must come from gap-filling primary RHEE, not from partial-NaN alternate x=1.2.
+    assert not np.isclose(heel_xyz[1, 0], 1.2, rtol=1e-6, atol=1e-9)
+
+
+def test_heel_alias_cannot_be_mapped_or_club_marker(tmp_path: Path) -> None:
+    raw = _raw_config()
+    raw["club_markers"].append(_DUPLICATE)
+    with pytest.raises(ValueError, match=_DUPLICATE):
+        load_cmu_subject64_config(_write_config(tmp_path, raw))
+    bad_map = dict(CMU_SUBJECT64_MARKER_MAP) | {_DUPLICATE: "HeadFront"}
+    with pytest.raises(ValueError, match=_DUPLICATE):
+        load_cmu_subject64_body_target(CMU_64_01, marker_map=bad_map)

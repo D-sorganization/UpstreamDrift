@@ -81,9 +81,16 @@ PINNED_TOOLS_MODULES = frozenset(
         "sidekick.agent.cli_bridge",
     }
 )
-# Only the launcher panel and its continuation worker belong to UD. Keep
-# the rest of the split ai package on the normal provider search path.
-_UD_PANEL_MODULES = frozenset({"ai.gui.assistant_panel", "ai.gui._panel_stream"})
+# Only the launcher panel, its continuation worker and its confirmation ledger
+# belong to UD. Keep the rest of the split ai package on the normal provider
+# search path.
+_UD_PANEL_MODULES = frozenset(
+    {
+        "ai.gui.assistant_panel",
+        "ai.gui._panel_stream",
+        "ai.gui._panel_confirmations",
+    }
+)
 _CANONICAL_PREFIX = "shared.python."
 _LEGACY_PREFIX = "src.shared.python."
 _TOOLS_SHARED_PYTHON = (

@@ -1,107 +1,121 @@
-"""Build the README forces/torques 60/40 split-pane GIF (#16467).
+"""Rebuild README loops from reviewed tour-average exports with FFmpeg.
 
-Composes only already-committed evidence, so the README asset stays
-reproducible: the left 60% pane cycles frames of the committed
-ground-support tracking playback GIF, and the right 40% pane holds the
-committed GCV-19 forces-showcase impact frame (GRF, club-forces, and
-clean tiles from ``scripts/render_forces_showcase.py``).
-
-Run from the repository root:
-
-    python -m scripts.build_readme_showcase_assets
+Run python -m scripts.build_readme_showcase_assets SOURCE_DIRECTORY.
+Keep originals outside the checkout. Review provenance and decoded frames
+before adding a digest. A matching filename alone cannot establish consent.
 """
 
 from __future__ import annotations
 
+import argparse
+import hashlib
+import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from PIL import Image, ImageOps
-
-ROOT = Path(__file__).resolve().parents[1]
-LEFT_GIF = (
-    ROOT
-    / "docs/development/full_body_models/evidence/ground_support/tracking_playback.gif"
+OUTPUT = Path(__file__).resolve().parents[1] / "assets/readme/showcase"
+# December 29, 2026 exports. Filename, SHA-256, output stem, width, frame rate, PTS scale.
+PREVIEWS = (
+    (
+        "01_Impact_and_Club_Parameters.mp4",
+        "3b50eca914f18b2680b6778e54500d9815a28dc3b8501d5e35a10658157cf6d5",
+        "impact",
+        864,
+        15,
+        0.72,
+    ),
+    (
+        "02_Ball_Flight_Clean_Tracer.mp4",
+        "a46fb4ab6904f8fc830b0709fe3b2f7b8836e8d85439066295e4b03732294953",
+        "swing",
+        768,
+        12,
+        0.72,
+    ),
+    (
+        "05_Ground_Reaction_Forces_and_CoP.mp4",
+        "21e486f056f2af2da8cd080e77c6114c7c302168d7b6265335d94e6ddfda2f54",
+        "ground-reaction",
+        864,
+        15,
+        0.72,
+    ),
+    (
+        "06_Joint_Torques_and_Kinematic_Sequence.mp4",
+        "8ceb2520a9618abc359cda66341a1446a92b7f363528b621f62a8b6e07fd202e",
+        "sequence",
+        864,
+        15,
+        0.72,
+    ),
+    (
+        "07_Tension_and_Compression_Shading.mp4",
+        "12a882a4f1f89583e463aa7305140cd7bf322355b1e0357211b0cdf99d419976",
+        "axial-loads",
+        864,
+        15,
+        0.72,
+    ),
+    (
+        "09_Shaft_Fitting_4Flex_Comparison.mp4",
+        "c97dcec040cbdb9637e293cc8594151d2de730feb185b4b925f7a5541a14cdd6",
+        "shaft-flex",
+        832,
+        12,
+        0.60,
+    ),
 )
-RIGHT_STILL = ROOT / "docs/development/evidence/gcv19_showcase_driver_impact.png"
-OUT_GIF = ROOT / "assets/readme/forces_torques_split_pane.gif"
-
-LEFT_FRACTION = 0.6
-SIZE = (800, 480)
-FRAME_STRIDE = 4
-DURATION_MS = 120
-
-# The GCV-19 impact strip is a 4-column by 3-row tile grid
-# (columns: MuJoCo, Drake, Pinocchio, OpenSim; rows: grf, club_forces,
-# clean). The right pane stacks the MuJoCo grf (joint-torque) tile over
-# the MuJoCo club_forces tile so both overlays stay legible.
-_GRID_COLS = 4
-_GRID_ROWS = 3
-_RIGHT_ROWS = (0, 1)
 
 
-def compose_split_pane(
-    left_frames: list[Image.Image],
-    right: Image.Image,
-    size: tuple[int, int] = SIZE,
-) -> Image.Image:
-    """Return one frame: left pane 60% wide, right pane the remaining 40%.
+def build(source: Path) -> None:
+    """Check the entire input set before replacing any published preview."""
+    for filename, digest, *_ in PREVIEWS:
+        with (source / filename).open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise ValueError(f"Unreviewed source: {filename}")
 
-    Preconditions: at least one left frame and a positive size.
-    Postcondition: the result is exactly ``size`` and the pane boundary
-    sits at ``round(LEFT_FRACTION * width)``.
-    """
-    if not left_frames:
-        raise ValueError("at least one left frame is required")
-    width, height = size
-    if width <= 0 or height <= 0:
-        raise ValueError("size must be positive")
-    split = round(LEFT_FRACTION * width)
-    frame = Image.new("RGB", size)
-    left = ImageOps.fit(left_frames[0].convert("RGB"), (split, height))
-    frame.paste(left, (0, 0))
-    right_pane = ImageOps.fit(right.convert("RGB"), (width - split, height))
-    frame.paste(right_pane, (split, 0))
-    return frame
-
-
-def _right_pane(still: Image.Image) -> Image.Image:
-    """Stack the MuJoCo grf tile over the MuJoCo club_forces tile."""
-    width, height = still.size
-    tile_w, tile_h = width // _GRID_COLS, height // _GRID_ROWS
-    tiles = [
-        still.crop((0, row * tile_h, tile_w, (row + 1) * tile_h)) for row in _RIGHT_ROWS
-    ]
-    stacked = Image.new("RGB", (tile_w, tile_h * len(tiles)))
-    for index, tile in enumerate(tiles):
-        stacked.paste(tile.convert("RGB"), (0, index * tile_h))
-    return stacked
-
-
-def _left_frames() -> list[Image.Image]:
-    frames: list[Image.Image] = []
-    with Image.open(LEFT_GIF) as gif:
-        for index in range(0, gif.n_frames, FRAME_STRIDE):
-            gif.seek(index)
-            frames.append(gif.convert("RGB").copy())
-    return frames
-
-
-def main() -> None:
-    """Compose the split-pane GIF from committed evidence and write it."""
-    frames = _left_frames()
-    with Image.open(RIGHT_STILL) as still:
-        right = _right_pane(still.convert("RGB").copy())
-    composed = [compose_split_pane([frame], right) for frame in frames]
-    OUT_GIF.parent.mkdir(parents=True, exist_ok=True)
-    composed[0].save(
-        OUT_GIF,
-        save_all=True,
-        append_images=composed[1:],
-        duration=DURATION_MS,
-        loop=0,
-    )
-    print(f"wrote {OUT_GIF} ({len(composed)} frames, {SIZE[0]}x{SIZE[1]})")
+    OUTPUT.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=OUTPUT) as tmp:
+        palette = Path(tmp) / "palette.png"
+        for filename, _, stem, width, fps, pts_scale in PREVIEWS:
+            clip = [
+                "ffmpeg",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(source / filename),
+            ]
+            filters = f"setpts={pts_scale}*PTS,fps={fps},scale={width}:-2:flags=lanczos"
+            subprocess.run(
+                [*clip, "-vf", f"{filters},palettegen", str(palette)], check=True
+            )
+            preview_file = Path(tmp) / f"{stem}.webp"
+            subprocess.run(
+                [
+                    *clip,
+                    "-i",
+                    str(palette),
+                    "-filter_complex",
+                    f"[0:v]{filters}[v];[v][1:v]paletteuse=dither=none",
+                    "-c:v",
+                    "libwebp_anim",
+                    "-quality",
+                    "62" if stem == "swing" else "76",
+                    "-loop",
+                    "0",
+                    str(preview_file),
+                ],
+                check=True,
+            )
+            if preview_file.stat().st_size >= 2_500_000:
+                raise ValueError(
+                    f"Preview exceeds size budget: {stem} {preview_file.stat().st_size}"
+                )
+            preview_file.replace(OUTPUT / preview_file.name)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    build(parser.parse_args().source)
