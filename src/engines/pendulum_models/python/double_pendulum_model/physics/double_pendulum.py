@@ -17,6 +17,7 @@ if typing.TYPE_CHECKING:
     from collections.abc import Callable
 
 from dataclasses import dataclass
+from numbers import Real
 
 # Security: Use simpleeval for safe expression evaluation instead of eval()
 from simpleeval import SimpleEval
@@ -303,6 +304,33 @@ class DoublePendulumState:
     omega_phi: float = 0.0  # Out-of-plane angular velocity
 
 
+def _finite(*values: float) -> None:
+    if any(
+        isinstance(x, bool) or not isinstance(x, Real) or not math.isfinite(x)
+        for x in values
+    ):
+        raise ValueError("Expected finite real planar quantities")
+
+
+@dataclass(frozen=True, kw_only=True)
+class PlanarHub:
+    """Prescribed hub in inertial plane axes (+x right, +y up), CCW from down."""
+
+    position_m: tuple[float, float] = (0.0, 0.0)
+    velocity_m_s: tuple[float, float] = (0.0, 0.0)
+    acceleration_m_s2: tuple[float, float] = (0.0, 0.0)
+    angle_rad: float = 0.0
+    omega_rad_s: float = 0.0
+    alpha_rad_s2: float = 0.0
+
+    def __post_init__(self) -> None:
+        for pair in (self.position_m, self.velocity_m_s, self.acceleration_m_s2):
+            if not isinstance(pair, tuple) or len(pair) != 2:
+                raise ValueError("Hub vectors must be inertial (x, y) pairs")
+            _finite(*pair)
+        _finite(self.angle_rad, self.omega_rad_s, self.alpha_rad_s2)
+
+
 @dataclass
 class JointTorques:
     """Torque decomposition at the joints."""
@@ -311,6 +339,27 @@ class JointTorques:
     gravitational: tuple[float, float]
     damping: tuple[float, float]
     coriolis_centripetal: tuple[float, float]
+    hub_inertial: tuple[float, float] = (0.0, 0.0)
+
+    def _with_bias(self, i: int, load: float = 0.0) -> float:
+        """Add bias to an inertial load in the original inverse solve order."""
+        return (
+            load
+            + self.coriolis_centripetal[i]
+            + self.gravitational[i]
+            + self.damping[i]
+            + self.hub_inertial[i]
+        )
+
+    def _net(self, i: int) -> float:
+        """Preserve the fixed-base subtraction order in the forward solve."""
+        return (
+            self.applied[i]
+            - self.coriolis_centripetal[i]
+            - self.gravitational[i]
+            - self.damping[i]
+            - self.hub_inertial[i]
+        )
 
 
 class DoublePendulumDynamics:
@@ -335,6 +384,11 @@ class DoublePendulumDynamics:
     def _cache_parameters(self) -> None:
         """Cache constant physical properties to avoid re-computation."""
         p = self.parameters
+        self._component_masses = (
+            p.upper_segment.mass_kg,
+            p.lower_segment.shaft_mass_kg,
+            p.lower_segment.clubhead_mass_kg,
+        )
         self._m1 = p.upper_segment.mass_kg
         self._m2 = p.lower_segment.total_mass
         self._l1 = p.upper_segment.length_m
@@ -412,6 +466,8 @@ class DoublePendulumDynamics:
         if abs(determinant) <= MASS_MATRIX_SINGULAR_TOLERANCE:
             msg = "Mass matrix determinant too close to zero; check pendulum parameters"
             raise ZeroDivisionError(msg)
+        if not math.isfinite(determinant) or determinant < 0 or mass[0][0] <= 0:
+            raise ValueError("Mass matrix must be finite and positive definite")
         inv_m = (
             (mass[1][1] / determinant, -mass[0][1] / determinant),
             (-mass[1][0] / determinant, mass[0][0] / determinant),
@@ -419,18 +475,18 @@ class DoublePendulumDynamics:
         return mass, inv_m
 
     def control_affine(
-        self, state: DoublePendulumState
+        self, state: DoublePendulumState, *, hub: PlanarHub | None = None
     ) -> tuple[tuple[float, ...], tuple[tuple[float, ...], ...]]:
         """Decompose dynamics into drift and control-input matrices."""
         if not (state is not None):
             raise ValueError("state must be provided")
-        c1, c2 = self.coriolis_vector(state.theta2, state.omega1, state.omega2)
-        g1, g2 = self.gravity_vector(state.theta1, state.theta2)
-        d1, d2 = self.damping_vector(state.omega1, state.omega2)
+        loads = self.joint_torque_breakdown(state, (0.0, 0.0), hub=hub)
         _, inv_m = self._invert_mass_matrix(state.theta2)
-
-        drift_acc1 = -(inv_m[0][0] * (c1 + g1 + d1) + inv_m[0][1] * (c2 + g2 + d2))
-        drift_acc2 = -(inv_m[1][0] * (c1 + g1 + d1) + inv_m[1][1] * (c2 + g2 + d2))
+        b1, b2 = loads._with_bias(0), loads._with_bias(1)
+        drift_acc1 = -(inv_m[0][0] * b1 + inv_m[0][1] * b2)
+        drift_acc2 = -(inv_m[1][0] * b1 + inv_m[1][1] * b2)
+        if hub is not None:
+            _finite(drift_acc1, drift_acc2)
         f = (state.omega1, state.omega2, drift_acc1, drift_acc2)
 
         g_matrix = (
@@ -456,60 +512,122 @@ class DoublePendulumDynamics:
         return tau1, tau2
 
     def inverse_dynamics(
-        self, state: DoublePendulumState, accelerations: tuple[float, float]
+        self,
+        state: DoublePendulumState,
+        accelerations: tuple[float, float],
+        *,
+        hub: PlanarHub | None = None,
     ) -> tuple[float, float]:
-        """Compute joint torques required to realize the provided accelerations."""
-
-        if not (state is not None):
-            raise ValueError("state must be provided")
-        c1, c2 = self.coriolis_vector(state.theta2, state.omega1, state.omega2)
-        g1, g2 = self.gravity_vector(state.theta1, state.theta2)
-        d1, d2 = self.damping_vector(state.omega1, state.omega2)
+        """Compute joint torques for the supplied relative accelerations."""
+        loads = self.joint_torque_breakdown(state, (0.0, 0.0), hub=hub)
         mass, _ = self._invert_mass_matrix(state.theta2)
-
         acc1, acc2 = accelerations
-        tau1 = mass[0][0] * acc1 + mass[0][1] * acc2 + c1 + g1 + d1
-        tau2 = mass[1][0] * acc1 + mass[1][1] * acc2 + c2 + g2 + d2
+        if hub is not None:
+            _finite(acc1, acc2)
+        tau1 = loads._with_bias(0, mass[0][0] * acc1 + mass[0][1] * acc2)
+        tau2 = loads._with_bias(1, mass[1][0] * acc1 + mass[1][1] * acc2)
+        if hub is not None:
+            _finite(tau1, tau2)
         return tau1, tau2
 
+    def _hub_load(
+        self, angle: float, wrist: float, hub: PlanarHub
+    ) -> tuple[float, float]:
+        """Project translation via COM Jacobians and rotation via column one of M."""
+        ax, ay = hub.acceleration_m_s2
+
+        def tangent(a: float) -> float:
+            return ax * math.cos(a) + ay * math.sin(a)
+
+        arm = (self._m1 * self._lc1 + self._m2 * self._l1) * tangent(angle)
+        club = self._m2 * self._lc2 * tangent(angle + wrist)
+        (m11, m12), _ = self.mass_matrix(wrist)
+        return arm + club + m11 * hub.alpha_rad_s2, club + m12 * hub.alpha_rad_s2
+
     def joint_torque_breakdown(
-        self, state: DoublePendulumState, control: tuple[float, float]
+        self,
+        state: DoublePendulumState,
+        control: tuple[float, float],
+        *,
+        hub: PlanarHub | None = None,
     ) -> JointTorques:
-        """Decompose joint torques into applied, gravity, damping, and Coriolis."""
-        if not (state is not None):
+        """Resolve loads in N m. With a hub, the shoulder state is hub-relative."""
+        if state is None:
             raise ValueError("state must be provided")
-        c1, c2 = self.coriolis_vector(state.theta2, state.omega1, state.omega2)
-        g1, g2 = self.gravity_vector(state.theta1, state.theta2)
-        d1, d2 = self.damping_vector(state.omega1, state.omega2)
-        return JointTorques(
+        angle, speed = state.theta1, state.omega1
+        inertial = (0.0, 0.0)
+        if hub is not None:
+            if not isinstance(hub, PlanarHub) or state.phi != 0 or state.omega_phi != 0:
+                raise ValueError("Expected a planar state and PlanarHub")
+            if len(control) != 2:
+                raise ValueError("Expected shoulder and wrist torques in N m")
+            _finite(
+                angle,
+                state.theta2,
+                speed,
+                state.omega2,
+                *control,
+                *self._component_masses,
+            )
+            if min(self._component_masses) <= 0:
+                raise ValueError("Component masses must be positive in kg")
+            angle += hub.angle_rad
+            speed += hub.omega_rad_s
+            inertial = self._hub_load(angle, state.theta2, hub)
+        loads = JointTorques(
             applied=control,
-            gravitational=(g1, g2),
-            damping=(d1, d2),
-            coriolis_centripetal=(c1, c2),
+            gravitational=self.gravity_vector(angle, state.theta2),
+            damping=self.damping_vector(state.omega1, state.omega2),
+            coriolis_centripetal=self.coriolis_vector(
+                state.theta2, speed, state.omega2
+            ),
+            hub_inertial=inertial,
         )
+        if hub is not None:
+            _finite(
+                *loads.gravitational,
+                *loads.damping,
+                *loads.coriolis_centripetal,
+                *inertial,
+            )
+        return loads
 
     def derivatives(
-        self, t: float, state: DoublePendulumState
+        self, t: float, state: DoublePendulumState, *, hub: PlanarHub | None = None
     ) -> tuple[float, float, float, float]:
-        """Compute state derivatives (velocities and accelerations)."""
-        if not (t is not None):
+        """Return relative velocities and accelerations at one prescribed sample."""
+        if t is None:
             raise ValueError("t must be provided")
-        tau1, tau2 = self.applied_torques(t, state)
-        c1, c2 = self.coriolis_vector(state.theta2, state.omega1, state.omega2)
-        g1, g2 = self.gravity_vector(state.theta1, state.theta2)
-        d1, d2 = self.damping_vector(state.omega1, state.omega2)
+        if hub is not None:
+            _finite(t)
+        loads = self.joint_torque_breakdown(
+            state, self.applied_torques(t, state), hub=hub
+        )
         _, inv_m = self._invert_mass_matrix(state.theta2)
-        acc1 = inv_m[0][0] * (tau1 - c1 - g1 - d1) + inv_m[0][1] * (tau2 - c2 - g2 - d2)
-        acc2 = inv_m[1][0] * (tau1 - c1 - g1 - d1) + inv_m[1][1] * (tau2 - c2 - g2 - d2)
+        u1, u2 = loads._net(0), loads._net(1)
+        acc1 = inv_m[0][0] * u1 + inv_m[0][1] * u2
+        acc2 = inv_m[1][0] * u1 + inv_m[1][1] * u2
+        if hub is not None:
+            _finite(acc1, acc2)
         return state.omega1, state.omega2, acc1, acc2
 
     def step(
-        self, t: float, state: DoublePendulumState, dt: float
+        self,
+        t: float,
+        state: DoublePendulumState,
+        dt: float,
+        *,
+        hub_motion: Callable[[float], PlanarHub] | None = None,
     ) -> DoublePendulumState:
         """Advance the state by one RK4 integration step."""
 
         if not (t is not None):
             raise ValueError("t must be provided")
+
+        if hub_motion is not None:
+            _finite(t, dt)
+            if dt <= 0:
+                raise ValueError("Expected a positive step in seconds")
 
         # Preserve phi and omega_phi (out-of-plane motion not yet in dynamics);
         # they are carried through unchanged by the planar integrator.
@@ -526,7 +644,12 @@ class DoublePendulumDynamics:
                 phi=phi,
                 omega_phi=omega_phi,
             )
-            return tuple(self.derivatives(time, current))
+            if hub_motion is None:
+                return self.derivatives(time, current)
+            sample = hub_motion(time)
+            if not isinstance(sample, PlanarHub):
+                raise ValueError("Hub motion must supply a PlanarHub at every stage")
+            return self.derivatives(time, current, hub=sample)
 
         new_theta1, new_theta2, new_omega1, new_omega2 = rk4_step(
             _derivs,
@@ -535,6 +658,8 @@ class DoublePendulumDynamics:
             dt,
         )
 
+        if hub_motion is not None:
+            _finite(new_theta1, new_theta2, new_omega1, new_omega2)
         return DoublePendulumState(
             theta1=new_theta1,
             theta2=new_theta2,
