@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.spatial import Delaunay
+from scipy.spatial import Delaunay, cKDTree
 
 from src.shared.python.model_appearance.body_skin_dress import Layer
 from src.shared.python.model_appearance.body_skin_mesh import (
@@ -123,13 +123,46 @@ def _front_line(shirt: Layer, settings: PlacketSettings) -> Array:
     return np.asarray(np.interp(rows, along - _LINE_STEP, heights))
 
 
+def _shirt_patch(shirt: Layer, anchors: Array) -> Mesh:
+    """Keep all possible nearest faces, in their original tie-breaking order."""
+    faces = shirt.faces
+    if not len(anchors) or not faces.size:
+        return Mesh(shirt.vertices, faces)
+    if (
+        faces.ndim != 2
+        or faces.shape[1] != 3
+        or not np.issubdtype(faces.dtype, np.integer)
+    ):
+        raise ValueError("shirt faces must be triangles of integer indices")
+    if faces.min() < 0 or faces.max() >= len(shirt.vertices):
+        raise ValueError("shirt face index out of range")
+    triangles = shirt.vertices[faces]
+    # Every referenced corner is on the surface, so its distance bounds
+    # the distance to the nearest face from above. Expand the anchors' box
+    # by the largest such bound and keep even faces that just touch it.
+    corners = cKDTree(triangles.reshape(-1, 3))
+    distances, _ = corners.query(anchors)
+    reach = np.nextafter(np.max(distances), np.inf)
+    low, high = anchors.min(axis=0) - reach, anchors.max(axis=0) + reach
+    overlap = (triangles.max(axis=1) >= low) & (triangles.min(axis=1) <= high)
+    return Mesh(shirt.vertices, faces[overlap.all(axis=1)])
+
+
 def bound_to_shirt(shirt: Layer, slab: Layer, under: Array) -> tuple[Layer, Ints]:
-    """``slab`` with the shirt's weights at ``under``, and each one's main vertex."""
-    bound = bind_to_surface(Mesh(shirt.vertices, shirt.faces), under)
+    """Return shirt weights and dominant source indices in slab vertex order.
+
+    Each slab vertex needs one finite 3-D anchor on the shirt. Both sides of
+    the cloth share anchors, as do all vertices of each rigid button.
+    """
+    if under.shape != (len(slab.vertices), 3):
+        raise ValueError("expected one 3-D shirt anchor per slab vertex")
+    anchors, inverse = np.unique(under, axis=0, return_inverse=True)
+    bound = bind_to_surface(_shirt_patch(shirt, anchors), anchors)
     weights = np.einsum("nc,ncb->nb", bound.weights, shirt.weights[bound.vertices])
     most = bound.weights.argmax(axis=1)[:, None]
     source = np.take_along_axis(bound.vertices, most, axis=1)[:, 0]
-    return Layer(slab.vertices, weights, slab.faces), source
+    rows = inverse.ravel()  # NumPy 2.0.0 may return a column for axis=0.
+    return Layer(slab.vertices, weights[rows], slab.faces), source[rows]
 
 
 def _button(centre: Array, normal: Array, settings: PlacketSettings) -> Layer:
