@@ -128,7 +128,7 @@ function drawViews() {
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
   views[0].hide = ghost.skeleton.objects;
-  views[1].hide = [swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
+  views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   renderViews(renderer, h, views, (view) => {
     camera.position.copy(home);
     if (view === views[1]) camera.position.add(ghost.offset);
@@ -278,7 +278,8 @@ $('calibrate').onclick = () => {
   showDelivery();
 };
 
-const coach = createCoach(THREE, scene, seek, render);
+const guides = new THREE.Group();
+const coach = createCoach(THREE, guides, seek, render);
 function show(frame) {
   coach.show(frame);
   swing.frame = frame;
@@ -478,6 +479,7 @@ function load(parsed, source, override) {
   swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
   resize(); aim('Home');
+  scene.add(guides);
   coach.reset(swing, floorGrid.position.z, parsed.captureId && `${parsed.captureId}:${state.up}:${state.target}`);
   listJoints(); pickTraces(presetItems('Club+Hands', tracks));
   applyBackdrop(backdropMode);

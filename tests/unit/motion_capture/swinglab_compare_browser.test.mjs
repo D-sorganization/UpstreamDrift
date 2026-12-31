@@ -58,14 +58,11 @@ test('load the reference, compare side by side and remove it without leaks', { s
     await page.click('#events summary');
     await page.click('#coach summary');
     await page.selectOption('#coachKind', 'plane');
-    await page.waitForFunction(() => document.getElementById('stage').clientWidth > 600, null, { timeout: 2000 });
     const halves = () => page.locator('#scene').evaluate(source => {
       document.getElementById('frame').dispatchEvent(new Event('input'));
       const copy = Object.assign(document.createElement('canvas'), { width: source.width / 2, height: source.height });
-      return [0, -copy.width].map(x => {
-        copy.getContext('2d').drawImage(source, x, 0);
-        return copy.toDataURL();
-      });
+      const read = x => { copy.getContext('2d').drawImage(source, x, 0); return copy.toDataURL(); };
+      return [read(0), read(-copy.width)];
     });
     const [player, reference] = await halves();
     await page.click('#addCoach');
