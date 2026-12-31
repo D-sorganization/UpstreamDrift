@@ -23,6 +23,7 @@ import {
   vector,
   words,
 } from './portfolio_parts.mjs';
+import { labTiles, labView } from './portfolio_lab.mjs';
 
 const SEGMENTS = {
   pelvis: 'Pelvis',
@@ -613,6 +614,7 @@ function hubView(page, link) {
       ),
     ],
     references.map((r) => note(`Averaged reference: ${r.label}, ${r.sample_count} swings, event values only.`)),
+    labTiles(page.labs, link),
   ];
 }
 
@@ -657,14 +659,26 @@ export function mountPortfolio(root, page, { links = false } = {}) {
   const swings = new Map(page.reports.filter(isSwing).map((entry) => [swingRoute(entry), entry]));
 
   const pairs = new Map(page.comparisons.map((pair, i) => [comparisonRoute(i), pair]));
+  const labs = new Map((page.labs ?? []).map((lab) => [`lab/${lab.id}`, lab]));
   function show(route, focus) {
     const pair = pairs.get(route);
     const entry = swings.get(route);
+    const lab = labs.get(route);
     main.replaceChildren(
       ...flat([
-        (entry || pair) && link('', 'sp-back', ['← Portfolio']),
-        el('h1', null, pair ? comparisonName(pair.result) : entry ? entry.report.label : page.title),
-        pair ? comparisonView(page, pair) : entry ? swingView(page, entry) : hubView(page, link),
+        (entry || pair || lab) && link('', 'sp-back', ['← Portfolio']),
+        el(
+          'h1',
+          null,
+          pair ? comparisonName(pair.result) : entry ? entry.report.label : lab ? lab.title : page.title,
+        ),
+        pair
+          ? comparisonView(page, pair)
+          : entry
+            ? swingView(page, entry)
+            : lab
+              ? labView(lab)
+              : hubView(page, link),
       ]),
     );
     if (focus) {

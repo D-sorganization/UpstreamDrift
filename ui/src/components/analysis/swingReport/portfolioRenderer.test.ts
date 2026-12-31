@@ -236,3 +236,85 @@ describe('portfolio curve playhead', () => {
     expect(Number(slider().value)).toBeCloseTo(799.0946, 3);
   });
 });
+
+describe('what-if labs', () => {
+  const labs = [
+    {
+      id: 'ball-flight',
+      kind: 'ball_flight_dispersion',
+      title: 'Ball-Flight Dispersion',
+      provenance: 'simulated',
+      based_on: { id: 'swing-1', label: 'Before' },
+      shots: [
+        { carry_m: 200, lateral_m: -6 },
+        { carry_m: 210, lateral_m: 0 },
+        { carry_m: 215, lateral_m: 6 },
+        { carry_m: 205, lateral_m: 0 },
+      ],
+      summary: {
+        count: 4,
+        mean_carry_m: 207.5,
+        mean_lateral_m: 0,
+        sd_carry_m: 6.5,
+        sd_lateral_m: 4.9,
+        coverage: 0.95,
+        ellipse: { semi_major_m: 15, semi_minor_m: 8, angle_deg: 10 },
+      },
+    },
+    {
+      id: 'grip-stance',
+      kind: 'grip_stance_sensitivity',
+      title: 'Grip/Stance Sensitivity',
+      provenance: 'simulated',
+      based_on: { id: 'swing-1', label: 'Before' },
+      scenarios: [
+        {
+          id: 'stronger-grip',
+          label: 'Stronger grip',
+          grip_change_deg: 4,
+          stance_width_m: 0.55,
+          outcomes: [
+            { name: 'carry_m', value: -2, units: 'm', estimate: true },
+          ],
+        },
+      ],
+    },
+  ];
+
+  it('links both simulated tiles from the hub', () => {
+    mount({ ...page, labs });
+    const links = screen.getAllByRole('link').map((a) => a.getAttribute('href'));
+    expect(links).toContain('#lab/ball-flight');
+    expect(links).toContain('#lab/grip-stance');
+    expect(screen.getByText('What-If Labs')).toBeVisible();
+    open(/Ball-Flight Dispersion/);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Ball-Flight Dispersion',
+    );
+  });
+
+  it('draws one dispersion point per simulated shot', () => {
+    mount({ ...page, labs });
+    open(/Ball-Flight Dispersion/);
+    expect(screen.getByRole('img', { name: 'Ball-Flight Dispersion' })).toBeVisible();
+    expect(root.querySelectorAll('circle')).toHaveLength(4);
+    expect(screen.getByText(/207\.5 m/)).toBeVisible();
+    expect(screen.getByText(/nothing here is measured/)).toBeVisible();
+  });
+
+  it('labels grip and stance outcomes as estimates', () => {
+    mount({ ...page, labs });
+    open(/Grip\/Stance Sensitivity/);
+    expect(screen.getByText('Stronger grip')).toBeVisible();
+    expect(screen.getByText(/\(estimate\)/)).toBeVisible();
+    expect(screen.getByText(/Model estimate/)).toBeVisible();
+  });
+
+  it('opens a lab from the address of the offline page', () => {
+    window.location.hash = '#lab/grip-stance';
+    mount({ ...page, labs }, true);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'Grip/Stance Sensitivity',
+    );
+  });
+});

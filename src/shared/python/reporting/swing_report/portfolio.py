@@ -32,6 +32,7 @@ from .capture_report import (
     read_report,
     text,
 )
+from .portfolio_lab import build_labs
 
 PORTFOLIO, PAGE = "portfolio", "portfolio_page"
 # Reports, and comparisons, in one portfolio. Bounds the work of one request.
@@ -41,7 +42,7 @@ MAX_VIDEO_CHARACTERS = 64 * 2**20
 _ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _VIDEO = re.compile(r"data:video/(mp4|webm);base64,[A-Za-z0-9+/]+={0,2}")
 _IMPORT = re.compile(
-    r"^import \{[^}]*\} from '\./portfolio_parts\.mjs';$", re.MULTILINE
+    r"^import \{[^}]*\} from '\./portfolio_[a-z_]+\.mjs';$", re.MULTILINE
 )
 _EXPORT = re.compile(r"^export (?=function|const)", re.MULTILINE)
 _TOKEN = re.compile(r"@@([a-z]+)@@")
@@ -144,8 +145,10 @@ def build_portfolio(document: Any) -> Document:
     Raises:
         ValueError: If any part breaks its contract, or names a file.
     """
-    keys = {"kind", "schema_version", "title", "reports", "comparisons"}
-    doc = object_with(document, keys, "portfolio")
+    keys = {"kind", "schema_version", "title", "reports", "comparisons", "labs"}
+    # Portfolios saved before the labs existed have no such field.
+    merged = {"labs": []} | document if type(document) is dict else document
+    doc = object_with(merged, keys, "portfolio")
     if doc["kind"] != PORTFOLIO or doc["schema_version"] != REPORT_VERSION:
         raise ValueError(f"expected a {PORTFOLIO} with schema_version {REPORT_VERSION}")
     title = text(doc["title"], "title")
@@ -156,6 +159,7 @@ def build_portfolio(document: Any) -> Document:
         "title": title,
         "reports": entries,
         "comparisons": _comparisons(doc["comparisons"], readings),
+        "labs": build_labs(doc["labs"], readings),
         "wrist_labels": {
             name: {"coaching": label.coaching, "isb": label.isb}
             for name, label in WRIST_LABELS.items()
@@ -181,17 +185,20 @@ def render_portfolio(page: Document) -> str:
     script it carries.
     """
     source = files(__package__)
-    template, style, parts, views = (
+    template, style, parts, lab, views = (
         source.joinpath(name).read_text("utf-8")
         for name in (
             "portfolio.html",
             "portfolio.css",
             "portfolio_parts.mjs",
+            "portfolio_lab.mjs",
             "portfolio.mjs",
         )
     )
-    # One script: the modules in order, without the import that joins them.
-    renderer = _EXPORT.sub("", f"{parts}\n{_IMPORT.sub('', views)}")
+    # One script: the modules in order, without the imports that join them.
+    renderer = _EXPORT.sub(
+        "", f"{parts}\n{_IMPORT.sub('', lab)}\n{_IMPORT.sub('', views)}"
+    )
     script = (
         f"{renderer}\nmountPortfolio(document.getElementById('app'), "
         "JSON.parse(document.getElementById('page').textContent), { links: true });\n"
