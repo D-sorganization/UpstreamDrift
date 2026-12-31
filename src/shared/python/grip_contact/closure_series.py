@@ -59,7 +59,7 @@ class GripClosureSeries:
             "tolerance_m must be finite and positive",
         )
         peak = self.max_m
-        return None if peak is None else peak <= tolerance_m
+        return None if peak is None else bool(peak <= float(tolerance_m))
 
     def as_document(self) -> dict[str, object]:
         return {
