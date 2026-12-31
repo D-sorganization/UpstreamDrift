@@ -109,6 +109,53 @@ lines and amber joints, and hover text calls them interpolated.
   tolerance, the frame has no pose (`NOT_RIGID`). The 10 mm values are engineering
   defaults, checked on synthetic data only and not calibrated against a recorded club.
 
+## Compare Swings From One Player
+
+For each recording, save a local JSON file like this one beside the capture.
+Enter a consistent player code, the corresponding club marker name and ten
+reviewed, increasing, zero-based frame indices for P1 through P10.
+
+```json
+{
+  "player": "A",
+  "capture": "first.rw3",
+  "club": "Club",
+  "pins": [0, 12, 24, 38, 49, 57, 65, 78, 91, 110]
+}
+```
+
+Use two or more distinct sectioned AMM RW3 or C3D recordings. The C3D reader
+requires the native adapter or ezc3d. For additional measured or derived
+curves, add a `curves` object to each file. Use identical metric names with
+units, such as `Wrist FE (deg)`, `Wrist RUD (deg)`, `X-Factor (deg)`,
+`Pelvis (deg/s)`, `Thorax (deg/s)` or `ISP normal (N)`. Each value is an array
+with one number or `null` per native frame. Check the sensor location, axis
+conventions, filtering and event definitions across trials before comparing.
+
+```bash
+python3 -m src.motion_capture.swinglab_viewer.swing_variability first.json second.json --output comparison.json
+```
+
+Choose **Open comparison** in the rebuilt viewer. Select a metric and drag
+the phase slider to inspect counts, mean and sample SD. The file contains
+aggregate values and metric names. Keep names free of personal details.
+
+### Calculation and Limits
+
+- Club speed is the norm of the marker velocity in m/s, using centered
+  differences and one-sided endpoints. It represents the tracked point.
+- Each successive pin pair spans ten equal intervals on the 0–100% axis.
+  Linear interpolation preserves gaps. At least two observations are required
+  for a mean and SD (divisor n − 1). Bands show ±1 and ±2 SD.
+- Noise is the pooled RMS of residuals from a quadratic five-frame
+  Savitzky–Golay fit on native samples between P1 and P10. Skip incomplete
+  windows. Fast motion can increase this estimate. It cannot establish how
+  much variation comes from the player.
+- The top five landmark differences use SD divided by the RMS of all
+  available aligned values for that metric. Ties use pin number then label.
+  CV is SD divided by absolute mean, unavailable at zero and unstable near
+  zero. Range is maximum minus minimum.
+
 ## Checking a Capture
 
 Open **Validation Inspector** and select a joint on the rail. The default follows

@@ -328,6 +328,34 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
   } finally { await browser.close(); }
 });
 
+test('offline comparison keeps labels readable and treats metric names as text', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true });
+    await page.goto(pathToFileURL(html).href);
+    assert.equal(await page.locator('#profile').count(), 1);
+    const metric = '<img src=x>', curve = { count: Array(91).fill(2), mean: Array(91).fill(1), sd: Array(91).fill(2), noise: 0 };
+    const profile = { trials: 2, metrics: { [metric]: curve }, hotspots: [{ metric, pin: 1, sd: 2, range: 3, cv: null }] };
+    for (const mode of ['studio-dark', 'studio-light', 'parkland']) {
+      await page.locator('#backdrop').selectOption(mode);
+      await page.locator('#profile').setInputFiles({ name: 'trial.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(profile)) });
+      await page.locator('dialog[open]').waitFor();
+      assert.match(await page.locator('dialog').textContent(), /<img src=x>/);
+      assert.equal(await page.locator('dialog img').count(), 0);
+      const colors = await page.locator('dialog').evaluate(dialog => {
+        const background = getComputedStyle(dialog).backgroundColor;
+        return ['h2', 'small', '#reading', '#estimate', 'li'].map(selector =>
+          [selector, getComputedStyle(dialog.querySelector(selector)).color, background]);
+      });
+      for (const [selector, color, background] of colors) {
+        const ratio = contrastRatio(color, background, background);
+        assert.ok(ratio >= 4.5, `${mode} ${selector} contrast ${ratio.toFixed(2)}:1`);
+      }
+      await page.locator('#closeProfile').click();
+    }
+  } finally { await browser.close(); }
+});
+
 /** A narrow window gives the open inspector its own space, and gives it back on close. */
 async function assertSwingClearOfInspector(page) {
   const [panel, scene, tools] = await Promise.all(['#inspector', '#scene', '#tools'].map((target) => page.locator(target).boundingBox()));
