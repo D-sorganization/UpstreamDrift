@@ -115,6 +115,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Swing Face Rotation](../../src/shared/python/swing_comparison/face_rotation.py)
    - [Swing Plane Tilt](../../src/shared/python/swing_comparison/plane_tilt.py)
    - [Swing Operator Phase Windows](../../src/shared/python/swing_comparison/operator_phase.py)
+   - [Swing Family Comparison](../motion_pipeline/family_view.md) supplies facet selection, synchronized overlays and a joint load table.
    - [Comparison Preset](../../src/shared/python/showcase/comparison_preset.py) — Two matched swings with provenance, alignment and normalisation. Load it with `preset_07_registry.resolve_preset_file`; [Comparison Layout](../../src/shared/python/fleet_render/comparison_layout.py) gives the split panels and the regenerator entry.
    - [Motion Layers](../../src/shared/python/motion_layers/__init__.py) — Kinematic isolation at the thorax: pivot and arm clocks, hard-cut takes and a flagged replay that dynamics code refuses. See [Motion Layers](../motion_pipeline/motion_layers.md).
    - [Held-Out Swing Validation](../research/force_plate_contract/held_out.md) — Compare frozen predictions with paired plate and launch monitor exports.
