@@ -143,6 +143,28 @@ sensor motion and require no interpolation or anatomical calibration.
 Run `node --test tests/unit/motion_capture/swinglab_inspector.test.mjs` to
 check the synthetic geometry, missing samples and sign conventions.
 
+## Comparing Swings at the Same Event
+
+Open **Event pins & ghost comparison** on a recording of at least ten frames.
+Choose an event such as P4 (Top) or P7 (Impact) and drag its slider to the
+observed frame. **Guide** marks an evenly spaced starting point, with no event
+detection implied. **Edited** pins stay fixed while unedited guides redistribute
+between them. The slider reserves one frame per intervening event to keep P1
+through P10 in order. **Reset pins** restores both sets of guides.
+
+Choose **Open ghost RW3** for a pink overlay, drawn over the solid figure. Use recordings with the same
+spatial origin and axes. Set the same event on each slider, then scrub or play.
+Between consecutive pins the viewer maps the fraction of the main interval to
+the corresponding ghost interval and displays the nearest recorded frame.
+Outside the main P1–P10 interval the ghost is hidden. A ghost joint with a short, interpolated gap is amber,
+as on the main skeleton; longer dropouts stay hidden.
+
+Frame numbers start at zero. Each time uses that recording’s sample rate
+and shows **no clock** if unknown. Alignment changes only the displayed frame.
+Opening another main recording clears the edits and overlay.
+Changing or confirming the **Up** and **Target** axes keeps them, and turns the
+ghost together with the main recording.
+
 ## Calibrating Club Delivery
 
 Open **Club delivery** and pause on a frame where the clubface is square to
@@ -187,9 +209,10 @@ Run `node --test tests/unit/motion_capture/swinglab_delivery.test.mjs` to
 check known yaw, pitch, both wrist rates and missing data. These synthetic
 checks do not verify the mounting or reference pose in a physical capture.
 
-On a window up to 720 pixels wide, one panel opens at a time: this one, the
-Validation Inspector or the biomechanics panel. It hides the camera, trace and playback
-options, and the swing is drawn in the space below it.
+The side panels open one at a time: this one, the Validation Inspector, the event pins
+or the biomechanics panel. On a window up to 720 pixels wide, an open panel hides the
+camera and trace options, and the swing is drawn in the space below it. Only the
+Validation Inspector keeps the playback options, because it needs the joint picker.
 
 ## Driver Forward Kinematics
 
