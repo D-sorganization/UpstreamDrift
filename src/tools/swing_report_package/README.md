@@ -66,6 +66,19 @@ two engines; one engine stays `unavailable` and writes no chart folder. The
 summary is still written from that report. A rerun skips either output while
 its settings and the results file's hash still match.
 
+## Report Data
+
+`report_data.write_report_data` writes the numbers behind a report as one folder, and `validate_report_data` checks it (#18229). For a made-up example, write `report_data_fixture.synthetic_report_data()`.
+
+- `manifest.json` follows `report_data.schema.json`. It lists every table with its SHA-256, every channel and, per showcase video, the channels it needs and those missing.
+- `club`, `joints`, `ground`, `kinematics`, `reference` and `segments` hold time series as CSV and Parquet (`pip install -e ".[data]"`). `events` and `metrics` are CSV and JSON.
+- `report_data_dictionary.csv` fixes units, frame, sign and derivation. Its channel names are the array names of `scripts/kinetics_showcase`.
+- Columns are `channel__label__axis`, such as `joint_F__pelvis__x`. An empty cell is a missing sample.
+- `source_class` is `measured`, `fitted` or `estimated`. `uncertainty` is one standard deviation, or null when unknown. `note` and `assumption` state what was assumed.
+- For a 3D viewer, `segment_quat_wxyz` turns segment axes into world axes and `segment_position_m` is the segment origin.
+
+Input files are recorded by role and hash, never by path. Settings are recorded by `settings_sha256` only, so keep the settings file to read what a derivation refers to. To get the same bytes from the same data, pass `generated_utc`; otherwise the manifest holds the time of writing. Checking a folder needs `jsonschema` (the `dev` extra) and, for Parquet, `pyarrow`. Real packages are private: keep them out of the repository. A new channel raises the minor schema version. A changed name, unit or sign raises the major version.
+
 ## Outputs and Statuses
 
 Videos go to `<item>/<view>/`, grids and sheets to `<item>/<view>_0p25x/`.
