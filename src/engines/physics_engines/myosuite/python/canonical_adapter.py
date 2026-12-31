@@ -3,8 +3,8 @@
 MyoSuite is activation-driven and backed by MuJoCo MJCF models. Its native
 state layout matches MuJoCo free-joint ``qpos`` / ``qvel`` conventions:
 ``qpos=[xyz, quat_wxyz, joints...]`` and ``qvel=[v_xyz, w_body, djoints...]``.
-The canonical-core contract therefore needs validation and provenance, not a
-coordinate permutation, at this boundary.
+Fixed-base states with equal position and velocity lengths carry scalar
+joint coordinates throughout, including indices 3 through 6.
 """
 
 from __future__ import annotations
@@ -58,10 +58,12 @@ def _normalise_free_joint_quaternion(q: npt.NDArray[np.float64]) -> np.ndarray:
     out = q.copy()
     if out.size < 7:
         return out
-    norm = float(np.linalg.norm(out[3:7]))
-    if norm <= 0.0:
+    # Scale first so the squared norm cannot overflow or underflow.
+    scale = np.max(np.abs(out[3:7]))
+    if scale == 0.0:
         raise ValueError("free-joint quaternion must have non-zero norm")
-    out[3:7] = out[3:7] / norm
+    scaled = out[3:7] / scale
+    out[3:7] = scaled / np.linalg.norm(scaled)
     return out
 
 
@@ -124,7 +126,9 @@ class MyoSuiteCanonicalState:
             raise ValueError(f"a shape must match v; got {a.shape} vs {v.shape}")
         if not np.isfinite(float(self.t)):
             raise ValueError("t must be finite")
-        object.__setattr__(self, "q", _normalise_free_joint_quaternion(q))
+        if q.size == v.size + 1:
+            q = _normalise_free_joint_quaternion(q)
+        object.__setattr__(self, "q", q)
         object.__setattr__(self, "v", v)
         object.__setattr__(self, "a", a)
         object.__setattr__(self, "t", float(self.t))
@@ -208,14 +212,13 @@ class MyoSuiteCanonicalAdapter:
         self, native_state: NativeMyoSuiteState
     ) -> MyoSuiteCanonicalState:
         """Map MyoSuite native state to canonical-v2 state."""
-        qpos = _normalise_free_joint_quaternion(native_state.qpos)
         qacc = (
             np.zeros_like(native_state.qvel)
             if native_state.qacc is None
             else native_state.qacc
         )
         return MyoSuiteCanonicalState(
-            q=qpos,
+            q=native_state.qpos,
             v=native_state.qvel,
             a=qacc,
             t=native_state.time,
