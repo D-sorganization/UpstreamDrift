@@ -77,7 +77,7 @@ its settings and the results file's hash still match.
 - `source_class` is `measured`, `fitted` or `estimated`. `uncertainty` is one standard deviation, or null when unknown. `note` and `assumption` state what was assumed.
 - For a 3D viewer, `segment_quat_wxyz` turns segment axes into world axes and `segment_position_m` is the segment origin.
 
-Input files are recorded by role and hash, never by path. Real packages are private: keep them out of the repository. A new channel raises the minor schema version. A changed name, unit or sign raises the major version.
+Input files are recorded by role and hash, never by path. Settings are recorded by `settings_sha256` only, so keep the settings file to read what a derivation refers to. To get the same bytes from the same data, pass `generated_utc`; otherwise the manifest holds the time of writing. Checking a folder needs `jsonschema` (the `dev` extra) and, for Parquet, `pyarrow`. Real packages are private: keep them out of the repository. A new channel raises the minor schema version. A changed name, unit or sign raises the major version.
 
 ## Outputs and Statuses
 

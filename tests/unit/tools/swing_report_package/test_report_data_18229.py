@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path
 
@@ -103,6 +105,10 @@ EDITS = [
     (lambda m: m.update(schema_version="2.0.0"), "schema"),
     (lambda m: _csv(m).update(path="../x"), "schema"),
     (lambda m: _csv(m).update(path="metrics.csv"), "changed"),
+    (lambda m: m.update(settings={"plane": "raw"}), "schema"),
+    (lambda m: m.pop("settings_sha256"), "schema"),
+    (lambda m: m.pop("synthetic"), "schema"),
+    (lambda m: m.pop("coverage"), "schema"),
 ]
 
 
@@ -119,3 +125,69 @@ def test_an_edited_manifest_fails(tmp_path: Path, change, message: str) -> None:
 def test_a_folder_is_never_overwritten(folder: Path) -> None:
     with pytest.raises(ValueError, match="already exists"):
         write_report_data(synthetic_report_data(), folder)
+
+
+def test_settings_are_recorded_by_digest_only(tmp_path: Path) -> None:
+    data = replace(synthetic_report_data(), settings={"b": "raw-marker", "a": 2})
+    path = write_report_data(data, tmp_path / "out", parquet=False)
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    digest = hashlib.sha256(b'{"a": 2, "b": "raw-marker"}').hexdigest()
+    assert manifest["settings_sha256"] == f"sha256:{digest}"
+    assert "settings" not in manifest
+    assert not [
+        f.name for f in path.parent.iterdir() if b"raw-marker" in f.read_bytes()
+    ]
+
+
+def _bytes(folder: Path) -> dict[str, bytes]:
+    return {file.name: file.read_bytes() for file in folder.iterdir()}
+
+
+def test_a_supplied_time_makes_the_folder_byte_stable(tmp_path: Path) -> None:
+    hour = timezone(timedelta(hours=1))
+    times = [
+        datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc),
+        datetime(2026, 1, 2, 4, 4, 5, tzinfo=hour),  # the same instant
+    ]
+    folders = [tmp_path / "a", tmp_path / "b"]
+    for out, when in zip(folders, times, strict=True):
+        write_report_data(synthetic_report_data(), out, generated_utc=when)
+    assert _bytes(folders[0]) == _bytes(folders[1])
+    manifest = validate_report_data(folders[0])
+    assert manifest["generated_utc"] == "2026-01-02T03:04:05+00:00"
+    texts = [v for k, v in _bytes(folders[0]).items() if not k.endswith(".parquet")]
+    assert not any(b"\r" in text for text in texts)  # the same on every platform
+
+
+def test_a_time_without_a_zone_is_refused(tmp_path: Path) -> None:
+    when = datetime(2026, 1, 2, 3, 4, 5)
+    with pytest.raises(ValueError, match="time zone"):
+        write_report_data(synthetic_report_data(), tmp_path / "out", generated_utc=when)
+    assert not list(tmp_path.iterdir())
+
+
+def _add_csv_column(path: Path) -> None:
+    head, *rows = path.read_text(encoding="utf-8").splitlines()
+    lines = [f"{head},undeclared", *(f"{row},1" for row in rows)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _add_parquet_column(path: Path) -> None:
+    pd.read_parquet(path).assign(undeclared=1.0).to_parquet(path, index=False)
+
+
+@pytest.mark.parametrize(
+    ("kind", "add"), [("csv", _add_csv_column), ("parquet", _add_parquet_column)]
+)
+def test_an_added_column_fails_even_with_a_new_hash(
+    tmp_path: Path, kind: str, add
+) -> None:
+    path = write_report_data(synthetic_report_data(), tmp_path / "out")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    file = manifest["tables"][0]["files"][kind]
+    add(path.parent / file["path"])
+    digest = hashlib.sha256((path.parent / file["path"]).read_bytes()).hexdigest()
+    file["sha256"] = f"sha256:{digest}"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="undeclared"):
+        validate_report_data(path.parent)

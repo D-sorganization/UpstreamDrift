@@ -136,6 +136,17 @@ def _coverage(names: Mapping[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _write_text(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8", newline="\n")  # same bytes everywhere
+
+
+def _stamp(when: datetime | None) -> str:
+    """``when``, or now, as UTC text to the second."""
+    when = when or datetime.now(timezone.utc)
+    _require(when.utcoffset() is not None, "generated_utc needs a time zone")
+    return when.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
 def _save(frame: pd.DataFrame, name: str, kinds: Sequence[str], root: Path) -> dict:
     files = {}
     for kind in kinds:
@@ -145,16 +156,26 @@ def _save(frame: pd.DataFrame, name: str, kinds: Sequence[str], root: Path) -> d
         elif kind == "parquet":
             frame.to_parquet(path, engine="pyarrow", index=False)
         else:
-            path.write_text(frame.to_json(orient="records", indent=2), encoding="utf-8")
+            _write_text(path, frame.to_json(orient="records", indent=2))
         files[kind] = {"path": path.name, "sha256": content_hash(path)}
     return {"id": name, "rows": len(frame), "columns": list(frame), "files": files}
 
 
-def write_report_data(data: ReportData, out: Path, *, parquet: bool = True) -> Path:
+def write_report_data(
+    data: ReportData,
+    out: Path,
+    *,
+    parquet: bool = True,
+    generated_utc: datetime | None = None,
+) -> Path:
     """Write ``data`` to the new folder ``out`` and return its manifest path.
 
-    Preconditions: ``out`` does not exist. Postcondition: ``out`` exists only if it
-    is complete and valid. Raises ``ValueError`` on bad data.
+    Only the digest of ``data.settings`` is recorded. Give ``generated_utc`` to get
+    the same bytes from the same data; otherwise the manifest holds the time now.
+
+    Preconditions: ``out`` does not exist and ``generated_utc`` has a time zone.
+    Postcondition: ``out`` exists only if it is complete and valid. Raises
+    ``ValueError`` on bad data.
     """
     _require(not out.exists(), f"output already exists: {out}")
     target = np.asarray(data.target_direction, dtype=np.float64)
@@ -162,6 +183,7 @@ def write_report_data(data: ReportData, out: Path, *, parquet: bool = True) -> P
     _require(unit, "target_direction must be a unit 3-vector")
     settings = json.dumps(data.settings, sort_keys=True, allow_nan=False)
     _require(not _LOCAL_PATH.search(settings), "settings hold a local path")
+    stamp = _stamp(generated_utc)
     tables, channels = _series(data)
     kinds = ("csv", "parquet") if parquet else ("csv",)
     plan = [(name, frame, kinds) for name, frame in tables.items()]
@@ -172,13 +194,12 @@ def write_report_data(data: ReportData, out: Path, *, parquet: bool = True) -> P
     manifest: dict[str, Any] = {
         "schema": "upstreamdrift.report_data",
         "schema_version": SCHEMA_VERSION,
-        "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "generated_utc": stamp,
         "synthetic": data.synthetic,
         "axes": "right-handed, z up, metres",
         "target_direction": target.tolist(),
         "handedness": data.handedness,
         "inputs": inputs,
-        "settings": json.loads(settings),
         "settings_sha256": f"sha256:{hashlib.sha256(settings.encode()).hexdigest()}",
         "channels": channels,
         "coverage": _coverage(data.channels),
@@ -187,12 +208,24 @@ def write_report_data(data: ReportData, out: Path, *, parquet: bool = True) -> P
     try:
         manifest["tables"] = [_save(f, name, k, out) for name, f, k in plan]
         path = out / "manifest.json"
-        path.write_text(json.dumps(manifest, indent=2, allow_nan=False), "utf-8")
+        _write_text(path, json.dumps(manifest, indent=2, allow_nan=False))
         validate_report_data(out)
     except BaseException:
         shutil.rmtree(out)
         raise
     return path
+
+
+def _header(path: Path, kind: str) -> list[str] | None:
+    """The column names a table file holds itself; None where it has no header."""
+    if kind == "csv":
+        with path.open(encoding="utf-8", newline="") as file:
+            return next(csv.reader(file), [])
+    if kind == "parquet":
+        from pyarrow.parquet import read_schema
+
+        return list(read_schema(path).names)
+    return None
 
 
 def validate_report_data(folder: Path) -> dict[str, Any]:
@@ -217,8 +250,11 @@ def validate_report_data(folder: Path) -> dict[str, Any]:
     series = {row["table"] for row in dictionary.values()} & set(tables)
     held = {name: tables[name]["columns"] for name in series}
     _require(held == declared, "a table has undeclared or missing columns")
-    for file in (f for table in tables.values() for f in table["files"].values()):
-        path = folder / file["path"]
-        same = path.is_file() and content_hash(path) == file["sha256"]
-        _require(same, f"{path.name} is missing or was changed")
+    for table in tables.values():
+        for kind, file in table["files"].items():
+            path = folder / file["path"]
+            same = path.is_file() and content_hash(path) == file["sha256"]
+            _require(same, f"{path.name} was changed or is missing")
+            own = _header(path, kind) in (None, table["columns"])
+            _require(own, f"{path.name} has undeclared or missing columns")
     return manifest
