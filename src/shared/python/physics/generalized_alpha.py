@@ -55,9 +55,10 @@ def positive_real(value: object, name: str) -> float:
         value, (int, float, np.integer, np.floating)
     ):
         raise TypeError(f"{name} must be a real number")
-    if not 0 < value < math.inf:
+    result = float(value)  # a long double can be finite yet overflow a float
+    if not 0 < result < math.inf:
         raise ValueError(f"{name} must be positive and finite, got {value!r}")
-    return float(value)
+    return result
 
 
 def _step_count(end_time_s: float, step_s: float) -> int:

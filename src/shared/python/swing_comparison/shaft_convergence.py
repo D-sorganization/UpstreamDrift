@@ -21,6 +21,8 @@ from src.shared.python.physics.flexible_shaft import (
 from src.shared.python.physics.generalized_alpha import positive_real
 
 STEPS_PER_CYCLE = 30
+#: Float rounding allowed at an inclusive limit; 0.0102 vs 0.0100 is 2 % + 5e-17.
+_ROUNDOFF = 1e-12
 
 
 @dataclass(frozen=True)
@@ -43,9 +45,14 @@ CLUB_TOLERANCES: dict[str, HalvingTolerances] = {
 }
 
 
-def _nonnegative(value: float, name: str) -> None:
+def _nonnegative(value: float, name: str) -> float:
     if value != 0 or isinstance(value, bool):
-        positive_real(value, name)
+        return positive_real(value, name)
+    return float(value)
+
+
+def _within(value: float, limit: float) -> bool:
+    return value <= limit or math.isclose(value, limit, rel_tol=_ROUNDOFF)
 
 
 @dataclass(frozen=True)
@@ -54,6 +61,8 @@ class SwingOutcome:
 
     ``peak_joint_loads_nm`` holds one absolute peak per joint in a fixed order.
     ``max_frequency_hz`` is the highest frequency the solver's model retains.
+    Every scalar is stored as a finite Python float, so a solver's NumPy dtype
+    cannot change a decision (unsigned subtraction would wrap).
     """
 
     head_speed_mph: float
@@ -62,13 +71,17 @@ class SwingOutcome:
     max_frequency_hz: float
 
     def __post_init__(self) -> None:
-        positive_real(self.head_speed_mph, "head_speed_mph")
-        positive_real(self.max_frequency_hz, "max_frequency_hz")
-        _nonnegative(self.peak_strain, "peak_strain")
-        if not self.peak_joint_loads_nm:
-            raise ValueError("At least one joint load is required")
-        for load in self.peak_joint_loads_nm:
+        for name in ("head_speed_mph", "max_frequency_hz"):
+            object.__setattr__(self, name, positive_real(getattr(self, name), name))
+        strain = _nonnegative(self.peak_strain, "peak_strain")
+        object.__setattr__(self, "peak_strain", strain)
+        loads = tuple(
             _nonnegative(load, "peak_joint_loads_nm")
+            for load in self.peak_joint_loads_nm
+        )
+        if not loads:
+            raise ValueError("At least one joint load is required")
+        object.__setattr__(self, "peak_joint_loads_nm", loads)
 
 
 @dataclass(frozen=True)
@@ -133,10 +146,10 @@ def timestep_halving(club: str, solve: Solver, step_s: float) -> HalvingReport:
     pairs = zip(coarse.peak_joint_loads_nm, fine.peak_joint_loads_nm, strict=True)
     loads = tuple(_relative(a, b) for a, b in pairs)
     checks = (
-        ("step", step <= limit),
-        ("speed", speed <= limits.speed_mph),
-        ("strain", strain <= limits.strain_fraction),
-        ("load", max(loads) <= limits.load_fraction),
+        ("step", _within(step, limit)),
+        ("speed", _within(speed, limits.speed_mph)),
+        ("strain", _within(strain, limits.strain_fraction)),
+        ("load", _within(max(loads), limits.load_fraction)),
     )
     failures = tuple(name for name, ok in checks if not ok)
     return HalvingReport(club, step, limit, speed, strain, loads, failures)

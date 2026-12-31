@@ -15,6 +15,9 @@ that a golfer could make the swing.
 | `strain` | Peak shaft strain changes by at most 2 % of the finer result |
 | `load` | Every peak joint load changes by at most 3 % of the finer result |
 
+Every limit is inclusive. A change within a relative 1e-12 of a limit counts as on
+it, so float rounding cannot fail an exact-limit result.
+
 `CLUB_TOLERANCES` holds one independent record for `driver` and one for `iron7`.
 The values come from epic #17860 and are currently equal. Never raise shaft damping
 or a tolerance to make a run pass. Small changes alone are not enough: a step that
@@ -26,7 +29,8 @@ never reads as converged.
 `solve` takes a step in seconds and returns a `SwingOutcome`: clubhead speed (mph),
 peak strain, one absolute peak load per joint (N m, fixed order) and the highest
 frequency the model retains (Hz). Both runs must cover the same swing. Any engine
-can supply this function.
+can supply this function. NumPy scalars are converted to Python floats before any
+arithmetic.
 
 ## Reference Model
 
