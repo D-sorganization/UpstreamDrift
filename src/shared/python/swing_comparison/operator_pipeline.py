@@ -121,7 +121,7 @@ def _measure(
 
     a, b = radial(base), radial(path)
     tilt = None
-    if min(np.linalg.norm(a), np.linalg.norm(b)) > _MIN_EXCURSION:
+    if min(float(np.linalg.norm(a)), float(np.linalg.norm(b))) > _MIN_EXCURSION:
         tilt = math.degrees(math.atan2(axis @ np.cross(a, b), a @ b))
     start, end = default_hitting_zone(grid)
     inside = (grid.phase >= start) & (grid.phase <= end)
