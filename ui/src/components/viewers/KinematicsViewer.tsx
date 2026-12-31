@@ -430,7 +430,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
       </TimeRuler>
       <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
-      <RibbonTools {...tools} />
+      <RibbonTools {...tools} focus={(name) => save({ data, style: { ...style, focus: name }, open: true })} />
       <MarkerStyling
         data={data}
         style={style}

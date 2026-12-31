@@ -3,7 +3,11 @@ import { Select } from "../../ui/Select";
 import { COLORS, MAX_STEPS } from "./range";
 import type { useRibbon } from "./useRibbon";
 
-export function RibbonTools({ data, ribbon, options, update }: ReturnType<typeof useRibbon>) {
+interface Props extends ReturnType<typeof useRibbon> {
+  focus: (name: string) => void;
+}
+
+export function RibbonTools({ data, ribbon, options, update, focus }: Props) {
   if (data.joints.length < 2 || data.frames.length < 2) return null;
   const { a, b, history, open, grid, every, fill } = options;
   function elapsed(steps: number) {
@@ -81,6 +85,14 @@ export function RibbonTools({ data, ribbon, options, update }: ReturnType<typeof
               <input type="checkbox" checked={fill} onChange={() => update({ fill: !fill })} />
               Fill Ribbon
             </label>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => focus(data.joints[a].name)}>
+              Focus First Marker
+            </Button>
+            <Button variant="secondary" onClick={() => focus(data.joints[b].name)}>
+              Focus Second Marker
+            </Button>
           </div>
           <p className="tabular-nums">
             {range.first === range.last

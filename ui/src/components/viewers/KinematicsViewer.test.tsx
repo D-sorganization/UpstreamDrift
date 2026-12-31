@@ -447,6 +447,24 @@ it("retains marker styling across seeks and resets it for a replacement recordin
   expect(screen.getByLabelText("Focus Marker")).toHaveValue("");
 });
 
+it("focuses either ribbon marker from the ribbon tools", async () => {
+  await show();
+  const field = (name: string) => screen.getByLabelText(name);
+  const set = (name: string, value: string) =>
+    fireEvent.change(field(name), { target: { value } });
+  slide(2);
+  press("Swing Ribbon");
+  set("Crossbars", "1");
+  press("Focus Second Marker");
+  expect(field("Focus Marker")).toHaveValue("Head");
+  expect(screen.getByText("Connected to Hip")).toBeVisible();
+  press("Focus First Marker");
+  expect(field("Focus Marker")).toHaveValue("Hip");
+  expect(field("Crossbars")).toHaveValue("1");
+  expect(screen.getByText(/Recorded span · 1–2/)).toBeVisible();
+  expectFrame(2);
+});
+
 it("updates focused marker neighbors when visual links are edited", async () => {
   await show();
   press("Marker Styling");

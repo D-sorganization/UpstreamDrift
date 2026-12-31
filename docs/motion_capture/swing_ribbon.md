@@ -33,3 +33,16 @@ shows at most 512 intervals. The display reports any cap. Never remove
 missing rows to create a continuous path. The colored surface connects
 the measured points with triangles. Its shape does not establish a
 fitted swing plane, a rigid shaft, clubface orientation or contact.
+
+## Compare the Two Endpoints
+
+Select **Save A** for a repeatable camera angle. Choose **Focus Second
+Marker**. In [Marker Styling](marker_styling.md), try rose at 40% size
+to separate the highlighted point from the amber path. Choose **Focus
+First Marker** and compare the other end at the same instant. The
+highlight stays with the named marker if you later swap the paths.
+
+Use **Marker Links** to remove a visual connection to the selected marker.
+Its name should disappear from the neighbor list. Choose **Undo Link Edit**
+to bring it back. Check the frame number and recorded span, orbit, then
+choose **Recall A**. The readings and history should be unchanged.
