@@ -104,12 +104,46 @@ def test_capture_job(
     assert "encoder failed" in (root / "report.html").read_text()
 
 
+PASSING = dict.fromkeys(("verdict", "inertia", "force_balance"), "pass")
+
+
+def _joint_power_job(stage: str, command: list[str]) -> list[str]:
+    np.savez("source.npz", t=[0, 1], joint_power_W=[1, 2])
+    passing = f"print('{json.dumps(PASSING)}')"
+    config = dict.fromkeys(("ingest", "fit", "dynamics"), COPY)
+    config.update(dict.fromkeys(("gates", "checks"), ["-c", passing]))
+    config[stage] = command
+    Path("job.json").write_text(json.dumps(config))
+    return [
+        "--capture",
+        "source.npz",
+        "--job",
+        "job.json",
+        "--out",
+        "out",
+        "--include",
+        "joint-power",
+    ]
+
+
 @pytest.mark.parametrize(
-    "command",
+    "command, edit_helper",
     [
-        ["-u", "local/evaluate.py"],
-        ["-m", "local.evaluate"],
-        ["-c", "import runpy,sys; runpy.run_path(sys.argv[1])", "local/evaluate.py"],
+        (["-u", "local/evaluate.py"], False),
+        (["local/evaluate.py"], True),
+        (["-u", "local/evaluate.py"], True),
+        (["-m", "local.evaluate"], True),
+        (["-um", "local.evaluate"], False),
+        (["-Bm", "local.evaluate"], False),
+        (["-m", "local.evaluate"], False),
+        (
+            [
+                "-c",
+                "import runpy,sys; runpy.run_path(sys.argv[1])",
+                "local/evaluate.py",
+            ],
+            False,
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -120,37 +154,30 @@ def test_resume_rechecks_edited_evaluator(
     monkeypatch: pytest.MonkeyPatch,
     writes: list[str],
     command: list[str],
+    edit_helper: bool,
     stage: str,
     key: str,
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    np.savez("source.npz", t=[0, 1], joint_power_W=[1, 2])
     evaluator = Path("local/evaluate.py")
     evaluator.parent.mkdir()
     evaluator.with_name("__init__.py").touch()
-    evidence = dict.fromkeys(("verdict", "inertia", "force_balance"), "pass")
+    evidence = PASSING.copy()
     passing = f"print('{json.dumps(evidence)}')"
-    evaluator.write_text(passing)
-    config = dict.fromkeys(("ingest", "fit", "dynamics"), COPY)
-    config.update(dict.fromkeys(("gates", "checks"), ["-c", passing]))
-    config[stage] = command
-    Path("job.json").write_text(json.dumps(config))
-    args = [
-        "--capture",
-        "source.npz",
-        "--job",
-        "job.json",
-        "--out",
-        "out",
-        "--include",
-        "joint-power",
-    ]
+    edited = evaluator
+    if edit_helper:
+        evaluator.write_text(
+            "from . import helper" if "-m" in command else "import helper"
+        )
+        edited = evaluator.with_name("helper.py")
+    edited.write_text(passing)
+    args = _joint_power_job(stage, command)
     assert main(args) == 0
     assert len(writes) == 1
-    timestamp = evaluator.stat().st_mtime_ns
+    timestamp = edited.stat().st_mtime_ns
     evidence[key] = "fail"
-    evaluator.write_text(f"print('{json.dumps(evidence)}')")
-    os.utime(evaluator, ns=(timestamp, timestamp))
+    edited.write_text(f"print('{json.dumps(evidence)}')")
+    os.utime(edited, ns=(timestamp, timestamp))
     assert main(args) == 1
     result = json.loads(Path("out/manifest.json").read_text())
     assert result["steps"][stage]["reason"] == f"{stage}: {key}: fail"
@@ -170,3 +197,19 @@ def test_adapter_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     result = json.loads(Path("out/manifest.json").read_text())
     assert "timed out" in result["steps"]["ingest"]["reason"]
     assert result["items"]["sway"]["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("stage", ["gates", "checks"])
+def test_resume_requires_matching_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writes: list[str], stage: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    evidence = PASSING.copy()
+    args = _joint_power_job(stage, ["-c", "print(open('evidence.json').read())"])
+    Path("evidence.json").write_text(json.dumps(evidence))
+    assert main(args) == 0
+    assert main(args) == 0
+    assert len(writes) == 1
+    Path("evidence.json").write_text(json.dumps({**evidence, "revision": 2}))
+    assert main(args) == 0
+    assert len(writes) == 2

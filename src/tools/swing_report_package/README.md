@@ -53,9 +53,11 @@ Both NPZs need increasing seconds `t`. In `package_catalog.json`, `showcase` map
 (one column per component, XY pairs for COP and COM, XYZ for screw axes). Empty mappings use `scripts.kinetics_showcase.videos.VIDEOS`.
 Use the fit for kinematic rows below, dynamics for the rest. Supply precomputed series in the indicated units.
 Record the sway origin, target direction, handedness, reference cohort, phase alignment and settings in adapter evidence.
-Change job arguments when model weights, imported modules or other external dependencies change.
+Resume always reruns fit gates and dynamics checks when their inputs are available.
+Downstream artifacts are reusable only when fresh passing evidence and upstream hashes match.
+For ingest, fit and dynamics, use a new output folder if untracked dependencies such as model weights or imported helpers change.
 Resume checks hashes for the capture, job, catalog, artifacts, every adapter argument naming an existing file
-and the module entry point for `-m` (including a package’s `__main__.py`). Each adapter has a one-hour timeout.
+and the module entry point for a standalone `-m` (including a package’s `__main__.py`). Each adapter has a one-hour timeout.
 Use one writer per folder.
 
 ### Coverage Matrix

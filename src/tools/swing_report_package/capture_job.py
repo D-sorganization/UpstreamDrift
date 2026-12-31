@@ -18,6 +18,7 @@ from .runner import content_hash
 Row = dict[str, Any]
 ADAPTER_TIMEOUT = 3600
 STAGES = ("ingest", "fit", "gates", "dynamics", "checks")
+VERDICT_STAGES = ("gates", "checks")
 WIDTH = {"axis_direction": 3, "axis_point_m": 3, "cop_xy_m": 2, "com_xy_m": 2}
 KINEMATIC = {
     "sway",
@@ -94,13 +95,13 @@ def _adapter_hashes(config: Mapping[str, list[str]]) -> dict[str, str]:
 
 
 def _stage(name: str, command: list[str], source: Path, target: Path) -> Row:
-    gate = name in ("gates", "checks")
+    gate = name in VERDICT_STAGES
     target.unlink(missing_ok=True)
     args = [sys.executable, *command, str(source)]
     if not gate:
         args.append(str(target))
     with TemporaryDirectory() as cache, target.with_suffix(".log").open("wb") as log:
-        if any(arg.startswith("-m") for arg in command):
+        if gate or any(arg.startswith("-m") for arg in command):
             # Equal-size edits within one timestamp tick can reuse stale bytecode.
             args[1:1] = ["-X", f"pycache_prefix={cache}"]
         result = subprocess.run(
@@ -121,6 +122,17 @@ def _stage(name: str, command: list[str], source: Path, target: Path) -> Row:
     if not target.is_file() or not target.stat().st_size:
         raise ValueError(f"missing or empty {target.name}")
     return {"status": "ok", "hashes": {target.name: content_hash(target)}}
+
+
+def _resume_stage(
+    name: str, command: list[str], source: Path, target: Path, old: Row, reuse: bool
+) -> tuple[Row, bool]:
+    """Only reuse downstream artifacts when the entire evidence chain matches."""
+    reuse = reuse and old.get("status") == "ok" and _valid(target.parent, old)
+    if reuse and name not in VERDICT_STAGES:
+        return old, True
+    current = _stage(name, command, source, target)
+    return current, reuse and current["hashes"] == old["hashes"]
 
 
 def _panels(slug: str, spec: Row, source: Path) -> tuple:
@@ -247,14 +259,15 @@ def run_capture(
     fit_reuse = False
     reason = ""
     for name in STAGES:
-        target = root / (name + (".json" if name in ("gates", "checks") else ".npz"))
+        target = root / (name + (".json" if name in VERDICT_STAGES else ".npz"))
         old = prior.get("steps", {}).get(name, {})
         if reason:
             steps[name] = {"status": "unavailable", "reason": reason}
             continue
-        reuse = reuse and old.get("status") == "ok" and _valid(root, old)
         try:
-            steps[name] = old if reuse else _stage(name, config[name], source, target)
+            steps[name], reuse = _resume_stage(
+                name, config[name], source, target, old, reuse
+            )
             if target.suffix == ".npz":
                 source = target.resolve()
             if name == "gates":
