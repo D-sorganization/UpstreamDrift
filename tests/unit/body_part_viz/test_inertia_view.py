@@ -317,3 +317,88 @@ def test_drawn_solids_follow_and_reconcile_with_the_compiled_model() -> None:
         np.testing.assert_allclose(
             sorted(record["principal_moments_kg_m2"]), sorted(body.inertia), rtol=1e-6
         )
+
+
+def test_iron_mass_ledger_traces_every_body_and_the_subject_excess() -> None:
+    """The club body mixes equipment, legacy hands and a standoff."""
+    raw = FIXTURE.read_bytes()
+    spec = json.loads(raw)
+    poses = {body["name"]: np.eye(4) for body in spec["bodies"]}
+    q = np.zeros((1, len(spec["coordinate_order"])))
+    document = build_inertia_view(raw, q, lambda _: poses).document
+    ledger = document["mass_ledger"]
+    assert ledger["subject_mass_kg"] == 78.0
+    assert ledger["untraced_mass_kg"] == 0.0
+    assert ledger["excess_kg"] == pytest.approx(1.4734923989728, abs=1e-12)
+    rows = ledger["segments"]
+    assert rows["equipment"]["mass_kg"] == pytest.approx(0.428)
+    assert rows["hand"]["mass_kg"] == pytest.approx(1.0982715706945232)
+    assert rows["hand"]["target_kg"] == pytest.approx(0.9516)
+    assert rows["placeholder"]["mass_kg"] == pytest.approx(0.32)
+    assert rows["shoulder_girdle"]["mass_kg"] == pytest.approx(0.84552)
+    assert rows["foot"]["mass_kg"] == pytest.approx(3.301290771334132)
+    assert rows["foot"]["target_kg"] == pytest.approx(2.1372)
+    assert sum(r["delta_kg"] for r in rows.values()) == pytest.approx(
+        ledger["excess_kg"], abs=1e-12
+    )
+    bodies = {row["body"]: row for row in document["bodies"]}
+    for body in spec["bodies"]:
+        if not body["solids"]:
+            continue
+        by_source = bodies[body["name"]]["mass_by_source_kg"]
+        assert sum(by_source.values()) == pytest.approx(
+            sum(s["mass_kg"] for s in body["solids"]), abs=1e-12
+        )
+        if body["name"].endswith("/Clubface Vector"):
+            assert by_source == pytest.approx(
+                {
+                    "equipment": 0.428,
+                    "legacy_fixed": 1.0982715706945232,
+                    "placeholder": 0.01,
+                }
+            )
+    assert bodies["talus_l"]["mass_by_source_kg"] == pytest.approx(
+        {"legacy_scaled": 0.105364827375659}
+    )
+    assert all(row["source"] != "unknown" for row in document["solids"])
+
+
+def test_mass_ledger_exposes_unknowns_without_inventing_a_subject() -> None:
+    """A generic view has neither anthropometry nor a subject baseline."""
+    document = view_of(small_spec()).document
+    ledger = document["mass_ledger"]
+    assert ledger["untraced_mass_kg"] == pytest.approx(3.01)
+    assert ledger["subject_mass_kg"] is None
+    assert ledger["excess_kg"] is None
+    assert ledger["segments"]["untraced"]["delta_kg"] is None
+    assert document["bodies"][0]["mass_by_source_kg"] == {"untraced": 2.01}
+
+
+@pytest.mark.parametrize("value", [0, -2, True, [78], "78", np.inf])
+def test_invalid_subject_mass_is_rejected(value: Any) -> None:
+    """The budget must use one positive finite subject mass."""
+    spec = small_spec()
+    spec["subject"] = {"mass_kg": value}
+    with pytest.raises(ValueError, match="mass_kg"):
+        view_of(spec)
+
+
+def test_budget_keeps_missing_segments_and_table_rounding_visible() -> None:
+    """Actual mass and target mass come from separate inputs."""
+    spec = json.loads(FIXTURE.read_bytes())
+    spec["bodies"] = [
+        body for body in spec["bodies"] if not body["name"].startswith("tibia_")
+    ]
+    spec["anthropometry"]["segments"]["hand"]["mass_fraction"] += 0.00005
+    poses = {body["name"]: np.eye(4) for body in spec["bodies"]}
+    q = np.zeros((1, len(spec["coordinate_order"])))
+    ledger = build_inertia_view(json.dumps(spec).encode(), q, lambda _: poses).document[
+        "mass_ledger"
+    ]
+    rows = ledger["segments"]
+    assert rows["shank"]["mass_kg"] == 0
+    assert rows["shank"]["delta_kg"] == pytest.approx(-6.7548)
+    assert ledger["table_minus_subject_kg"] == pytest.approx(0.0078)
+    assert sum(row["delta_kg"] for row in rows.values()) + ledger[
+        "table_minus_subject_kg"
+    ] == pytest.approx(ledger["excess_kg"], abs=1e-12)

@@ -9,6 +9,8 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import math
+from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,7 +35,14 @@ SMALL_SEMI_AXIS_M = 0.010
 
 BodyPoses = Callable[[np.ndarray], Mapping[str, np.ndarray]]
 
-_LEG_BODIES = ("femur_", "tibia_", "talus_", "calcn_", "toes_")
+_LEG_SEGMENTS = {
+    "femur": "thigh",
+    "tibia": "shank",
+    "talus": "foot",
+    "calcn": "foot",
+    "toes": "foot",
+}
+_BILATERAL = {"upper_arm", "forearm", "hand", "thigh", "shank", "foot"}
 _DE_LEVA_SOLIDS = {
     "pelvis": "lower_trunk",
     "middle_trunk": "middle_trunk",
@@ -79,24 +88,111 @@ class InertiaView:
             )
 
 
-def _source(spec: Mapping[str, Any], body: str, solid: str) -> str:
-    """Where the spec says this solid came from, or ``unknown``."""
+def _source(spec: Mapping[str, Any], body: str, solid: str) -> tuple[str, str, str]:
+    """Return the source description, mass provenance and budget segment."""
     leaf = solid.rsplit("/", 1)[-1]
     club = spec.get("club") or {}
-    if body.startswith(_LEG_BODIES) and spec.get("lower_limb_provenance"):
-        return "Rajagopal et al. 2016, scaled"
+    part, _, side = body.rpartition("_")
+    if (
+        part in _LEG_SEGMENTS
+        and side in {"l", "r"}
+        and leaf == body
+        and spec.get("lower_limb_provenance")
+    ):
+        return str(spec["lower_limb_provenance"]), "legacy_scaled", _LEG_SEGMENTS[part]
     segments = (spec.get("anthropometry") or {}).get("segments", {})
-    if _DE_LEVA_SOLIDS.get(leaf) in segments and spec.get("de_leva_table_sha256"):
-        return "de Leva 1996, scaled"
+    segment = _DE_LEVA_SOLIDS.get(leaf)
+    if spec.get("de_leva_table_sha256"):
+        if segment and segment in segments:
+            table = spec["anthropometry"].get("table", "Segment table")
+            return f"{table}, scaled", "table_derived", segment
+        if (
+            leaf == "clavicle"
+            and "upper_arm" in segments
+            and body.endswith(("/HubtoLS", "/HubtoRS"))
+        ):
+            return (
+                "Shoulder link from upper arm share",
+                "table_derived",
+                "shoulder_girdle",
+            )
+    if spec.get("schema_version") == "full-body-v1":
+        if solid.endswith("/UpperTorsoBase/joint") or (
+            is_hand_solid(solid) and leaf.endswith("Standoff")
+        ):
+            return "Joint or grip standoff", "placeholder", "placeholder"
+        if is_hand_solid(solid):
+            return "Original grip assembly", "legacy_fixed", "hand"
     if "/Club/" in solid and not is_hand_solid(solid) and club.get("name"):
-        return f"club specification {club['name']}"
-    return "unknown"
+        return f"club specification {club['name']}", "equipment", "equipment"
+    return "unknown", "untraced", "untraced"
+
+
+def _mass_totals(records: list[dict[str, Any]], field: str) -> dict[str, float]:
+    """Sum disjoint solid masses by one classification, retaining unknowns."""
+    groups: dict[str, list[float]] = defaultdict(list)
+    for row in records:
+        groups[row[field]].append(row["mass_kg"])
+    return {group: math.fsum(values) for group, values in groups.items()}
+
+
+def _targets(spec: Mapping[str, Any], subject: float | None) -> dict[str, float]:
+    """Use the embedded whole-segment budget, never counting the trunk twice."""
+    segments = (spec.get("anthropometry") or {}).get("segments", {})
+    required = _BILATERAL.union(_DE_LEVA_SOLIDS.values())
+    if (
+        subject is None
+        or not spec.get("de_leva_table_sha256")
+        or not required.issubset(segments)
+    ):
+        return {}
+    targets = {}
+    for name in sorted(required):
+        fraction = finite_real_array(segments[name]["mass_fraction"], "mass_fraction")
+        if fraction.shape != () or not 0 < float(fraction) <= 1:
+            raise ValueError("mass_fraction must be a scalar in (0, 1]")
+        targets[name] = subject * float(fraction) * (2 if name in _BILATERAL else 1)
+    return targets
+
+
+def _mass_ledger(
+    spec: Mapping[str, Any], records: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Reconcile the model against the stated subject, including non-human solids."""
+    subject = None
+    metadata = spec.get("subject") or {}
+    if "mass_kg" in metadata:
+        subject = _mass(metadata)
+        if subject <= 0:
+            raise ValueError("subject mass_kg must be positive")
+    actual = _mass_totals(records, "mass_segment")
+    targets = _targets(spec, subject)
+    rows = {}
+    for name in sorted(actual.keys() | targets.keys()):
+        mass = actual.get(name, 0.0)
+        target = targets.get(name, 0.0) if targets else None
+        rows[name] = {
+            "mass_kg": mass,
+            "target_kg": target,
+            "delta_kg": mass - target if target is not None else None,
+        }
+    return {
+        "subject_mass_kg": subject,
+        "excess_kg": math.fsum(actual.values()) - subject
+        if subject is not None
+        else None,
+        "untraced_mass_kg": actual.get("untraced", 0.0),
+        "table_minus_subject_kg": math.fsum(targets.values()) - subject
+        if targets and subject is not None
+        else None,
+        "segments": rows,
+    }
 
 
 def _mass(solid: Mapping[str, Any]) -> float:
     mass = finite_real_array(solid["mass_kg"], "mass_kg")
     if mass.shape != ():
-        raise ValueError(f"mass_kg of {solid['name']} must be one number")
+        raise ValueError("mass_kg must be one number")
     return float(mass)
 
 
@@ -123,6 +219,7 @@ def _solid_record(
         flags.append("near-equal moments, axis directions arbitrary")
     if is_hand_solid(name):
         flags.append(f"hand solid carried by {body.rsplit('/', 1)[-1]}")
+    source, provenance, segment = _source(spec, body, name)
     return {
         "solid": name,
         "body": body,
@@ -131,16 +228,21 @@ def _solid_record(
         "principal_moments_kg_m2": shape.principal_moments_kg_m2.tolist(),
         "semi_axes_m": shape.semi_axes_m.tolist() if shape.physical else None,
         "squared_semi_axes_m2": shape.squared_semi_axes_m2.tolist(),
-        "source": _source(spec, body, name),
+        "source": source,
+        "mass_source": provenance,
+        "mass_segment": segment,
         "flags": flags,
     }, shape.axes
 
 
-def _body_record(body: str, solids: list[RigidInertia]) -> dict[str, Any]:
+def _body_record(
+    body: str, solids: list[RigidInertia], rows: list[dict[str, Any]]
+) -> dict[str, Any]:
     total = combine_inertias(solids)
     return {
         "body": body,
         "mass_kg": total.mass_kg,
+        "mass_by_source_kg": _mass_totals(rows, "mass_source"),
         "com_in_body_m": list(total.com_m),
         "principal_moments_kg_m2": np.linalg.eigvalsh(total.inertia_com_kg_m2).tolist(),
     }
@@ -162,7 +264,8 @@ def build_inertia_view(
 
     Raises:
         ValueError: If shapes disagree, a value is not a finite real number, no
-            solid has mass or a body has no pose.
+            solid has mass, a body has no pose, or supplied subject mass or
+            segment mass fractions are invalid.
     """
     spec = json.loads(spec_bytes)
     q = finite_real_array(configurations, "configurations")
@@ -174,16 +277,18 @@ def build_inertia_view(
     records, axes, bodies, massless = [], [], [], []
     for body in spec["bodies"]:
         placed = []
+        body_rows = []
         for solid in body.get("solids", []):
             if _mass(solid) == 0.0:
                 massless.append(solid["name"])
                 continue
             placed.append(_placed(solid))
             row, frame = _solid_record(spec, body["name"], solid["name"], placed[-1])
-            records.append(row)
+            body_rows.append(row)
             axes.append(frame)
         if placed:
-            bodies.append(_body_record(body["name"], placed))
+            records.extend(body_rows)
+            bodies.append(_body_record(body["name"], placed, body_rows))
     if not records:
         raise ValueError("The specification has no solid with mass")
     positions = np.empty((len(q), len(records), 3))
@@ -206,6 +311,7 @@ def build_inertia_view(
         "trajectory_sha256": hashlib.sha256(q.astype("<f8").tobytes()).hexdigest(),
         "samples": len(q),
         "total_mass_kg": float(masses.sum()),
+        "mass_ledger": _mass_ledger(spec, records),
         "solids": records,
         "bodies": bodies,
         "massless_solids": massless,
