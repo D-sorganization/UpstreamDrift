@@ -1,7 +1,8 @@
 # Phone Video Intake
 
 Run `python -m scripts.motion_capture.phone_intake path/to/job.json` in the
-checkout with pinned Tools, OpenCV and (for stereo) ezc3d. Use a fresh private
+checkout with pinned Tools, OpenCV and (for stereo) ezc3d. Include the checkout
+root and vendor/ud-tools/src on PYTHONPATH. Use a fresh private
 job directory for each run. The operator must verify permission before setting
 `consent` to true. Minimal single-view configuration follows.
 

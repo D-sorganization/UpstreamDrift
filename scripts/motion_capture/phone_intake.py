@@ -35,7 +35,7 @@ def _read(view: Job, root: Path, fps: float) -> tuple[list[Job], tuple[int, int]
         raise ValueError("expected a local recording within the job folder")
     source = cv2.VideoCapture(str(path))
     detector = None
-    rows = []
+    rows: list[Job] = []
     try:
         if not source.isOpened() or not np.isclose(
             source.get(cv2.CAP_PROP_FPS), fps, rtol=1e-4
