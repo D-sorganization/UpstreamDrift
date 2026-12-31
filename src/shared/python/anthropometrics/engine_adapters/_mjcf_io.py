@@ -21,6 +21,7 @@ metadata losslessly.
 from __future__ import annotations
 
 import json
+import math
 
 # stdlib ElementTree builds the MJCF document (Element/SubElement/write);
 # defusedxml parses untrusted input and refuses XXE / entity expansion
@@ -146,21 +147,115 @@ def _load_sidecar(sidecar_path: Path) -> dict[str, Any]:
     return sidecar
 
 
-def _inertial_by_name(worldbody: Any, input_path: Path) -> dict[str, dict[str, str]]:
-    """Index ``<inertial>`` attributes by ``<body>`` name, rejecting dupes."""
+def _where(field: str, sidecar_path: Path, segment: str | None) -> str:
+    seg = f" segment {segment!r}" if segment is not None else ""
+    return f"MJCF sidecar{seg} field {field!r} in {sidecar_path}"
+
+
+def _sidecar_float(
+    record: dict[str, Any],
+    field: str,
+    sidecar_path: Path,
+    *,
+    segment: str | None = None,
+    optional: bool = False,
+) -> float | None:
+    """Return a finite JSON number for *field*, or a contextual error.
+
+    Bool is rejected even though it is an ``int`` subclass, as are
+    non-numeric JSON values (``null``, lists, objects, strings) and
+    non-finite numbers — never a raw ``TypeError``/``ValueError`` from
+    ``float()``.
+    """
+    value = record.get(field) if optional else record[field]
+    if value is None and optional:
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+    ):
+        raise ValueError(
+            f"{_where(field, sidecar_path, segment)} must be a finite "
+            f"number, got {value!r}"
+        )
+    return float(value)
+
+
+def _sidecar_str(
+    record: dict[str, Any],
+    field: str,
+    sidecar_path: Path,
+    *,
+    segment: str | None = None,
+    allow_none: bool = False,
+) -> str | None:
+    """Return a non-empty string for *field*, or a contextual error."""
+    value = record.get(field)
+    if value is None and allow_none:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(
+            f"{_where(field, sidecar_path, segment)} must be a non-empty "
+            f"string, got {value!r}"
+        )
+    return value
+
+
+def _xml_float(raw: str, field: str, seg_name: str, input_path: Path) -> float:
+    """Parse one ``<inertial>`` numeric attribute component."""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"MJCF <inertial> field {field!r} for segment {seg_name!r} "
+            f"must be a finite number, got {raw!r} in {input_path}"
+        ) from exc
+    if not math.isfinite(value):
+        raise ValueError(
+            f"MJCF <inertial> field {field!r} for segment {seg_name!r} "
+            f"must be a finite number, got {raw!r} in {input_path}"
+        )
+    return value
+
+
+def _inertial_by_name(root: Any, input_path: Path) -> dict[str, dict[str, str]]:
+    """Index ``<inertial>`` attributes by ``<body>`` name, rejecting dupes.
+
+    Bodies are collected from *every* ``<worldbody>`` — reading only the
+    first silently dropped bodies in later worldbodies. A ``<body>``
+    nested inside another body is likewise rejected rather than ignored,
+    as is a body carrying more than one ``<inertial>``.
+    """
     inertial_by_name: dict[str, dict[str, str]] = {}
-    for body in worldbody.findall("body"):
-        seg_name = body.get("name")
-        if seg_name is None:
-            raise ValueError(f"<body> missing required name in {input_path}")
-        inertial = body.find("inertial")
-        if inertial is None:
-            raise ValueError(
-                f"<body name={seg_name!r}> missing <inertial> in {input_path}"
-            )
-        if seg_name in inertial_by_name:
-            raise ValueError(f"duplicate MJCF <body name={seg_name!r}> in {input_path}")
-        inertial_by_name[seg_name] = inertial.attrib
+    for worldbody in root.findall("worldbody"):
+        for body in worldbody.findall("body"):
+            seg_name = body.get("name")
+            if seg_name is None:
+                raise ValueError(f"<body> missing required name in {input_path}")
+            nested = body.findall(".//body")
+            if nested:
+                nested_names = [b.get("name") for b in nested]
+                raise ValueError(
+                    f"MJCF <body> element(s) {nested_names!r} nested inside "
+                    f"<body name={seg_name!r}> are not listed as top-level "
+                    f"bodies in {input_path}"
+                )
+            inertials = body.findall("inertial")
+            if not inertials:
+                raise ValueError(
+                    f"<body name={seg_name!r}> missing <inertial> in {input_path}"
+                )
+            if len(inertials) > 1:
+                raise ValueError(
+                    f"<body name={seg_name!r}> has {len(inertials)} <inertial> "
+                    f"elements in {input_path}; exactly one is required"
+                )
+            if seg_name in inertial_by_name:
+                raise ValueError(
+                    f"duplicate MJCF <body name={seg_name!r}> in {input_path}"
+                )
+            inertial_by_name[seg_name] = inertials[0].attrib
     return inertial_by_name
 
 
@@ -191,6 +286,11 @@ def _checked_sidecar_names(
             raise ValueError(
                 f"MJCF sidecar segment record missing required field 'name' "
                 f"in {sidecar_path}"
+            )
+        if not isinstance(seg_meta["name"], str) or not seg_meta["name"].strip():
+            raise ValueError(
+                f"{_where('name', sidecar_path, None)} must be a non-empty "
+                f"string, got {seg_meta['name']!r}"
             )
         if seg_meta["name"] in sidecar_names:
             raise ValueError(
@@ -242,7 +342,9 @@ def _segment_from_meta(
     pos_parts = attrs.get("pos", "0 0 0").split()
     if len(pos_parts) != 3:
         raise ValueError(f"<inertial pos=...> must have 3 components for {seg_name!r}")
-    com = np.asarray([float(p) for p in pos_parts], dtype=float)
+    com = np.asarray(
+        [_xml_float(p, "pos", seg_name, input_path) for p in pos_parts], dtype=float
+    )
     if "mass" not in attrs:
         raise ValueError(f"<inertial> for {seg_name!r} missing required 'mass'")
     if "fullinertia" not in attrs:
@@ -253,24 +355,62 @@ def _segment_from_meta(
             f"<inertial fullinertia=...> for {seg_name!r} requires 6 "
             f"components, got {attrs['fullinertia']!r}"
         )
-    ixx, iyy, izz, ixy, ixz, iyz = (float(p) for p in fi_parts)
+    ixx, iyy, izz, ixy, ixz, iyz = (
+        _xml_float(p, "fullinertia", seg_name, input_path) for p in fi_parts
+    )
     tensor = np.array(
         [[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]],
         dtype=float,
     )
-    props = SegmentProperties(
-        name=str(seg_meta.get("segment_name") or seg_name),
-        body_part_id=seg_meta["body_part_id"],
-        length_m=float(seg_meta["length_m"]),
-        proximal_marker=seg_meta["proximal_marker"],
-        distal_marker=seg_meta["distal_marker"],
-        mass_kg=float(attrs["mass"]),
-        com_xyz_m=com,
-        inertia_tensor=tensor,
-        source_method=seg_meta["source_method"],
-        source_subject_height_m=float(seg_meta["source_subject_height_m"]),
-        source_subject_mass_kg=float(seg_meta["source_subject_mass_kg"]),
-    )
+    # A present-but-invalid segment_name is an error, never a silent
+    # fallback to the lookup key; only an absent field (legacy files)
+    # falls back.
+    if "segment_name" in seg_meta:
+        display_name = _sidecar_str(
+            seg_meta, "segment_name", sidecar_path, segment=seg_name
+        )
+    else:
+        display_name = seg_name
+    try:
+        props = SegmentProperties(
+            name=display_name,  # type: ignore[arg-type]
+            body_part_id=_sidecar_str(  # type: ignore[arg-type]
+                seg_meta, "body_part_id", sidecar_path, segment=seg_name
+            ),
+            length_m=_sidecar_float(  # type: ignore[arg-type]
+                seg_meta, "length_m", sidecar_path, segment=seg_name
+            ),
+            proximal_marker=_sidecar_str(
+                seg_meta,
+                "proximal_marker",
+                sidecar_path,
+                segment=seg_name,
+                allow_none=True,
+            ),
+            distal_marker=_sidecar_str(
+                seg_meta,
+                "distal_marker",
+                sidecar_path,
+                segment=seg_name,
+                allow_none=True,
+            ),
+            mass_kg=_xml_float(attrs["mass"], "mass", seg_name, input_path),
+            com_xyz_m=com,
+            inertia_tensor=tensor,
+            source_method=_sidecar_str(  # type: ignore[arg-type]
+                seg_meta, "source_method", sidecar_path, segment=seg_name
+            ),
+            source_subject_height_m=_sidecar_float(  # type: ignore[arg-type]
+                seg_meta, "source_subject_height_m", sidecar_path, segment=seg_name
+            ),
+            source_subject_mass_kg=_sidecar_float(  # type: ignore[arg-type]
+                seg_meta, "source_subject_mass_kg", sidecar_path, segment=seg_name
+            ),
+        )
+    except TypeError as exc:
+        raise ValueError(
+            f"MJCF sidecar segment {seg_name!r} in {sidecar_path} ({input_path}): {exc}"
+        ) from exc
     return seg_name, props
 
 
@@ -290,7 +430,7 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
     if worldbody is None:
         raise ValueError(f"MJCF subject file is missing <worldbody> in {input_path}")
 
-    inertial_by_name = _inertial_by_name(worldbody, input_path)
+    inertial_by_name = _inertial_by_name(root, input_path)
     _checked_sidecar_names(
         sidecar, inertial_by_name, sidecar_path, input_path, root.get("model")
     )
@@ -303,27 +443,38 @@ def read_mjcf_subject(input_path: Path) -> SubjectAnthropometrics:
     if not segments:
         raise ValueError(f"MJCF subject file has no <body> elements in {input_path}")
 
-    return SubjectAnthropometrics(
-        subject_id=sidecar["subject_id"],
-        height_m=float(sidecar["height_m"]),
-        mass_kg=float(sidecar["mass_kg"]),
-        segments=tuple(segments),
-        source_method=sidecar["source_method"],
-        age_years=(
-            None if sidecar.get("age_years") is None else float(sidecar["age_years"])
-        ),
-        sex=sidecar.get("sex", "unspecified"),
-        hand_length_m=(
-            None
-            if sidecar.get("hand_length_m") is None
-            else float(sidecar["hand_length_m"])
-        ),
-        hand_breadth_m=(
-            None
-            if sidecar.get("hand_breadth_m") is None
-            else float(sidecar["hand_breadth_m"])
-        ),
-    )
+    sex_value = sidecar.get("sex", "unspecified")
+    if not isinstance(sex_value, str) or not sex_value.strip():
+        raise ValueError(
+            f"{_where('sex', sidecar_path, None)} must be a non-empty "
+            f"string, got {sex_value!r}"
+        )
+    try:
+        return SubjectAnthropometrics(
+            subject_id=_sidecar_str(  # type: ignore[arg-type]
+                sidecar, "subject_id", sidecar_path
+            ),
+            height_m=_sidecar_float(sidecar, "height_m", sidecar_path),  # type: ignore[arg-type]
+            mass_kg=_sidecar_float(sidecar, "mass_kg", sidecar_path),  # type: ignore[arg-type]
+            segments=tuple(segments),
+            source_method=_sidecar_str(  # type: ignore[arg-type]
+                sidecar, "source_method", sidecar_path
+            ),
+            age_years=_sidecar_float(sidecar, "age_years", sidecar_path, optional=True),
+            sex=sex_value,
+            hand_length_m=_sidecar_float(
+                sidecar, "hand_length_m", sidecar_path, optional=True
+            ),
+            hand_breadth_m=_sidecar_float(
+                sidecar, "hand_breadth_m", sidecar_path, optional=True
+            ),
+        )
+    except TypeError as exc:
+        # Subject validation (e.g. hand-size resolvers) raises TypeError;
+        # the reader contract is a contextual ValueError naming the field.
+        raise ValueError(
+            f"MJCF subject in {input_path} (sidecar {sidecar_path}): {exc}"
+        ) from exc
 
 
 def _require_sidecar_fields(

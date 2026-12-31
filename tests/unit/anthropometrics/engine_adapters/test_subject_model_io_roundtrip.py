@@ -16,6 +16,7 @@ Contracts enforced here (issues #18262, #18263, synthetic data only):
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import defusedxml.ElementTree as DefusedET
@@ -172,3 +173,137 @@ def test_mjcf_incomplete_sidecar_top_level_raises_contextual_error(
     _save_sidecar(out, sidecar)
     with pytest.raises(ValueError, match="height_m"):
         read_mjcf_subject(out)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("where", "field", "value"),
+    [
+        ("top", "hand_breadth_m", float("nan")),
+        ("top", "hand_breadth_m", 0),
+        ("top", "hand_breadth_m", float("inf")),
+        ("top", "hand_breadth_m", True),
+        ("top", "hand_length_m", []),
+        ("top", "hand_length_m", "abc"),
+        ("top", "height_m", None),
+        ("top", "mass_kg", [75]),
+        ("top", "age_years", []),
+        ("top", "sex", []),
+        ("seg", "length_m", None),
+        ("seg", "length_m", True),
+        ("seg", "name", ["slot"]),
+        ("seg", "segment_name", ""),
+        ("seg", "segment_name", 123),
+        ("seg", "segment_name", None),
+        ("seg", "source_subject_mass_kg", {}),
+    ],
+)
+def test_mjcf_bad_sidecar_value_raises_contextual_value_error(
+    tmp_path: Path, where: str, field: str, value: object
+) -> None:
+    out = tmp_path / "rig.xml"
+    write_mjcf_subject(_subject(), out)
+    data = _load_sidecar(out)
+    (data if where == "top" else data["segments"][0])[field] = value
+    _save_sidecar(out, data)
+    with pytest.raises(ValueError, match=field):
+        read_mjcf_subject(out)
+
+
+_EXTRA_BODY = (
+    '<body name="extra"><inertial pos="0 0 0" mass="3.0" '
+    'fullinertia="0.01 0.01 0.002 0 0 0"/></body>'
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("</body>", _EXTRA_BODY + "</body>"),
+        ("</mujoco>", "<worldbody>" + _EXTRA_BODY + "</worldbody></mujoco>"),
+        ("</worldbody>", "</worldbody><worldbody>" + _EXTRA_BODY + "</worldbody>"),
+    ],
+)
+def test_mjcf_hidden_body_rejected(tmp_path: Path, old: str, new: str) -> None:
+    out = tmp_path / "rig.xml"
+    write_mjcf_subject(_subject(), out)
+    out.write_text(
+        out.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="extra"):
+        read_mjcf_subject(out)
+
+
+@pytest.mark.unit
+def test_mjcf_duplicate_body_in_second_worldbody_rejected(tmp_path: Path) -> None:
+    out = tmp_path / "rig.xml"
+    write_mjcf_subject(_subject(), out)
+    dup = _EXTRA_BODY.replace('"extra"', '"slot"')
+    out.write_text(
+        out.read_text(encoding="utf-8").replace(
+            "</mujoco>", "<worldbody>" + dup + "</worldbody></mujoco>", 1
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="slot"):
+        read_mjcf_subject(out)
+
+
+@pytest.mark.unit
+def test_mjcf_second_inertial_in_one_body_rejected(tmp_path: Path) -> None:
+    out = tmp_path / "rig.xml"
+    write_mjcf_subject(_subject(), out)
+
+    def add_second(root) -> None:
+        body = root.find("worldbody").find("body")
+        body.append(
+            body.makeelement(
+                "inertial",
+                {"pos": "0 0 0", "mass": "3.0", "fullinertia": "0.01 0.01 0.002 0 0 0"},
+            )
+        )
+
+    _mutate_mjcf_xml(out, add_second)
+    with pytest.raises(ValueError, match="slot"):
+        read_mjcf_subject(out)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("attr", "value"),
+    [
+        ("hand_breadth_m", "nan"),
+        ("hand_breadth_m", "-0.1"),
+        ("hand_breadth_m", "inf"),
+        ("hand_length_m", "abc"),
+        ("height_m", "nan"),
+        ("segment_name", ""),
+    ],
+)
+def test_urdf_bad_value_raises_contextual_value_error(
+    tmp_path: Path, attr: str, value: str
+) -> None:
+    out = tmp_path / "rig.urdf"
+    write_urdf_subject(_subject(), out)
+    out.write_text(
+        re.sub(
+            f' {attr}="[^"]*"', f' {attr}="{value}"', out.read_text(encoding="utf-8")
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=attr):
+        read_urdf_subject(out)
+
+
+@pytest.mark.unit
+def test_urdf_legacy_segment_name_fallback_preserved(tmp_path: Path) -> None:
+    # Files written before segment_name existed fall back to the link key.
+    out = tmp_path / "rig.urdf"
+    write_urdf_subject(_subject(), out)
+    out.write_text(
+        re.sub(r' segment_name="[^"]*"', "", out.read_text(encoding="utf-8")),
+        encoding="utf-8",
+    )
+    restored = read_urdf_subject(out)
+    assert restored.segments[0][1].name == "slot"

@@ -56,6 +56,7 @@ from __future__ import annotations
 # entity expansion (issue #6927). defusedxml does not expose the builder API,
 # so building and parsing use separate imports.
 import xml.etree.ElementTree as ET  # noqa: S405  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml  # build-only; parse via DefusedET
+import math
 from pathlib import Path
 
 import defusedxml.ElementTree as DefusedET
@@ -186,16 +187,16 @@ def read_urdf_subject(input_path: Path) -> SubjectAnthropometrics:
     _enforce_declared_model_kind(meta, input_path)
 
     subject_id = _required_attr(meta, "subject_id", "<ud:metadata>")
-    height_m = float(_required_attr(meta, "height_m", "<ud:metadata>"))
-    mass_kg = float(_required_attr(meta, "mass_kg", "<ud:metadata>"))
+    height_m = _attr_float(meta, "height_m", "<ud:metadata>", input_path)
+    mass_kg = _attr_float(meta, "mass_kg", "<ud:metadata>", input_path)
     sex = meta.get("sex", "unspecified")
     source_method = _required_attr(meta, "source_method", "<ud:metadata>")
     age_raw = meta.get("age_years")
-    age_years = float(age_raw) if age_raw is not None else None
+    age_years = _parse_attr_float(age_raw, "age_years", input_path)
     hand_length_raw = meta.get("hand_length_m")
-    hand_length_m = float(hand_length_raw) if hand_length_raw is not None else None
+    hand_length_m = _parse_attr_float(hand_length_raw, "hand_length_m", input_path)
     hand_breadth_raw = meta.get("hand_breadth_m")
-    hand_breadth_m = float(hand_breadth_raw) if hand_breadth_raw is not None else None
+    hand_breadth_m = _parse_attr_float(hand_breadth_raw, "hand_breadth_m", input_path)
 
     segments: list[tuple[str, SegmentProperties]] = []
     for link in robot.findall("link"):
@@ -212,19 +213,32 @@ def read_urdf_subject(input_path: Path) -> SubjectAnthropometrics:
                 f"<link name={seg_name!r}> is missing required <inertial> "
                 f"in {input_path}"
             )
+        # A present-but-invalid segment_name is an error; only an absent
+        # attribute (legacy files) falls back to the link key.
+        segment_name_raw = seg_meta.get("segment_name")
+        if segment_name_raw is None:
+            display_name = seg_name
+        elif not segment_name_raw.strip():
+            raise ValueError(
+                f"<ud:segment> attribute 'segment_name' for segment "
+                f"{seg_name!r} must be a non-empty string, got "
+                f"{segment_name_raw!r} in {input_path}"
+            )
+        else:
+            display_name = segment_name_raw
         props = read_urdf_inertial(
             inertial,
-            name=seg_meta.get("segment_name") or seg_name,
+            name=display_name,
             body_part_id=_required_attr(seg_meta, "body_part_id", "<ud:segment>"),
-            length_m=float(_required_attr(seg_meta, "length_m", "<ud:segment>")),
+            length_m=_attr_float(seg_meta, "length_m", "<ud:segment>", input_path),
             proximal_marker=seg_meta.get("proximal_marker"),
             distal_marker=seg_meta.get("distal_marker"),
             source_method=_required_attr(seg_meta, "source_method", "<ud:segment>"),
-            source_subject_height_m=float(
-                _required_attr(seg_meta, "source_subject_height_m", "<ud:segment>")
+            source_subject_height_m=_attr_float(
+                seg_meta, "source_subject_height_m", "<ud:segment>", input_path
             ),
-            source_subject_mass_kg=float(
-                _required_attr(seg_meta, "source_subject_mass_kg", "<ud:segment>")
+            source_subject_mass_kg=_attr_float(
+                seg_meta, "source_subject_mass_kg", "<ud:segment>", input_path
             ),
         )
         segments.append((seg_name, props))
@@ -232,17 +246,22 @@ def read_urdf_subject(input_path: Path) -> SubjectAnthropometrics:
     if not segments:
         raise ValueError(f"URDF subject file has no <link> elements in {input_path}")
 
-    return SubjectAnthropometrics(
-        subject_id=subject_id,
-        height_m=height_m,
-        mass_kg=mass_kg,
-        segments=tuple(segments),
-        source_method=source_method,
-        age_years=age_years,
-        sex=sex,
-        hand_length_m=hand_length_m,
-        hand_breadth_m=hand_breadth_m,
-    )
+    try:
+        return SubjectAnthropometrics(
+            subject_id=subject_id,
+            height_m=height_m,
+            mass_kg=mass_kg,
+            segments=tuple(segments),
+            source_method=source_method,
+            age_years=age_years,
+            sex=sex,
+            hand_length_m=hand_length_m,
+            hand_breadth_m=hand_breadth_m,
+        )
+    except TypeError as exc:
+        # Subject validation (e.g. hand-size resolvers) raises TypeError;
+        # the reader contract is a contextual ValueError naming the field.
+        raise ValueError(f"URDF subject in {input_path}: {exc}") from exc
 
 
 # --------------------------------------------------------------------------- #
@@ -328,4 +347,31 @@ def _required_attr(elem: ET.Element, attr: str, label: str) -> str:
     value = elem.get(attr)
     if value is None:
         raise ValueError(f"{label} is missing required attribute {attr!r}")
+    return value
+
+
+def _parse_attr_float(raw: str | None, attr: str, input_path: Path) -> float | None:
+    """Parse an optional XML numeric attribute into a finite float."""
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"URDF attribute {attr!r} must be a finite number, got {raw!r} "
+            f"in {input_path}"
+        ) from exc
+    if not math.isfinite(value):
+        raise ValueError(
+            f"URDF attribute {attr!r} must be a finite number, got {raw!r} "
+            f"in {input_path}"
+        )
+    return value
+
+
+def _attr_float(elem: ET.Element, attr: str, label: str, input_path: Path) -> float:
+    """Return a required XML numeric attribute as a finite float."""
+    raw = _required_attr(elem, attr, label)
+    value = _parse_attr_float(raw, attr, input_path)
+    assert value is not None  # raw is a present attribute string
     return value
