@@ -167,13 +167,33 @@ def main(
         "exit_code": EXIT_PASS,
     }
     try:
-        request = _request(sys.argv[1:] if argv is None else argv)
-        payload.update(
-            preset=request.preset, commit=request.commit, backend=request.backend
-        )
-        registry = DEFAULT_ADAPTERS if adapter_registry is None else adapter_registry
-        with redirect_stdout(sys.stderr):
-            payload.update(artifacts=_dispatch(request, registry), status="pass")
+        args = sys.argv[1:] if argv is None else argv
+        if args and args[0] == "flex":
+            from .flex_overlay import render_overlay
+
+            if len(args) != 6 or args[2] != "--config" or args[4] != "--output":
+                raise InputSchemaError(
+                    "Expected flex preset@commit --config FILE --output DIR"
+                )
+            preset, commit = parse_target_spec(args[1])
+            payload.update(preset=preset, commit=commit, backend="flex")
+            try:
+                raw = json.loads(
+                    Path(args[3]).read_text(encoding="utf-8"), object_pairs_hook=_unique
+                )
+            except (OSError, ValueError, RecursionError) as exc:
+                raise InputSchemaError("Unreadable flex records") from exc
+            payload.update(artifacts=render_overlay(raw, Path(args[5])), status="pass")
+        else:
+            request = _request(args)
+            payload.update(
+                preset=request.preset, commit=request.commit, backend=request.backend
+            )
+            registry = (
+                DEFAULT_ADAPTERS if adapter_registry is None else adapter_registry
+            )
+            with redirect_stdout(sys.stderr):
+                payload.update(artifacts=_dispatch(request, registry), status="pass")
     except Exception as exc:
         error = (
             exc
