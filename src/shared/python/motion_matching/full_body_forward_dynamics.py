@@ -877,7 +877,6 @@ class SimulationRecord:
     """Sampled state, torque and support history of one run."""
 
     time_s: Array
-    id_regularization: str = field(default="legacy", kw_only=True)
     q: Array
     v: Array
     tau: Array
@@ -887,6 +886,7 @@ class SimulationRecord:
     inside_support_polygon: Array
     lowest_sphere_height_m: Array
     ball_impact: dict[str, Any] | None = None
+    id_regularization: str = field(default="legacy", kw_only=True)
 
 
 @dataclass(frozen=True)
