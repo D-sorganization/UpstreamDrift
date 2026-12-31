@@ -6,13 +6,15 @@ metres in the same world frame. Each array has one XYZ row per sample.
 Choose the zero-based address frame from the recording.
 
 ```python
-from src.shared.python.biomechanics import compute_center_kinematics
+from src.shared.python.biomechanics import CenterFrame, compute_center_kinematics
 
 motion = compute_center_kinematics(
     pelvis_m=[[0, 0, 1], [0.05, 0.02, 0.98]],
     chest_m=[[-0.04, 0, 1.5], [0.08, 0, 1.51]],
-    target=[1, 0, 0], toward_ball=[0, 1, 0], up=[0, 0, 1],
-    frame_confirmed=True, unit="cm",
+    frame=CenterFrame(
+        target=[1, 0, 0], toward_ball=[0, 1, 0], up=[0, 0, 1], confirmed=True,
+    ),
+    unit="cm",
 )
 ground_segments = motion.project("ground")
 ```

@@ -20,6 +20,16 @@ Unit = Literal["m", "cm", "in"]
 _METRES = {"m": 1.0, "cm": CENTIMETER_TO_METER, "in": INCH_TO_METER}
 
 
+@dataclass(frozen=True, slots=True, eq=False, kw_only=True)
+class CenterFrame:
+    """World directions and the caller's confirmation of their calibration."""
+
+    target: ArrayLike
+    toward_ball: ArrayLike
+    up: ArrayLike
+    confirmed: bool
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class CenterMotion:
     """Per-frame translations from address along target, ball and up."""
@@ -90,10 +100,7 @@ def compute_center_kinematics(
     pelvis_m: ArrayLike,
     chest_m: ArrayLike,
     *,
-    target: ArrayLike,
-    toward_ball: ArrayLike,
-    up: ArrayLike,
-    frame_confirmed: bool,
+    frame: CenterFrame,
     address_frame: int = 0,
     ground_point_m: ArrayLike = (0, 0, 0),
     unit: Unit = "m",
@@ -105,15 +112,15 @@ def compute_center_kinematics(
     at address. The ground contains ground_point_m and is normal to up.
     Positive gap means the chest is farther toward the target than the pelvis.
     """
-    if frame_confirmed is not True:
+    if not isinstance(frame, CenterFrame) or frame.confirmed is not True:
         raise ValueError("confirm the coordinate frame before computing signed motion")
     if not isinstance(unit, str) or unit not in _METRES:
         raise ValueError("unit must be m, cm or in")
     axes = np.stack(
         [
-            _vector(target, "target"),
-            _vector(toward_ball, "toward_ball"),
-            _vector(up, "up"),
+            _vector(frame.target, "target"),
+            _vector(frame.toward_ball, "toward_ball"),
+            _vector(frame.up, "up"),
         ]
     )
     with np.errstate(over="ignore", invalid="ignore"):

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from .activation_dynamics import ActivationDynamics
     from .biomechanics_data import BiomechanicalData
     from .center_kinematics import (
+        CenterFrame,
         CenterKinematics,
         CenterMotion,
         ReferencePlane,
@@ -93,6 +94,7 @@ _UNCONDITIONAL_EXPORTS: dict[str, str] = {
     # biomechanics_data
     "BiomechanicalData": ".biomechanics_data",
     # center_kinematics
+    "CenterFrame": ".center_kinematics",
     "CenterKinematics": ".center_kinematics",
     "CenterMotion": ".center_kinematics",
     "ReferencePlane": ".center_kinematics",
