@@ -102,3 +102,52 @@ def test_input_validation_messages_preserved() -> None:
         solve_full_body_ik_trajectory(_poses, OFFSETS, _capture(), np.zeros((1, 1)))
     with pytest.raises(ValueError, match="missing from offsets"):
         solve_full_body_ik_trajectory(_poses, {}, _capture(), np.array([0.0]))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["closure_weight", "reg_weight"])
+@pytest.mark.parametrize(
+    "value", [np.nan, np.inf, -np.inf, True, np.bool_(False), "1", 10**400]
+)
+def test_invalid_weight_rejected_before_pose_evaluation(
+    name: str, value: object
+) -> None:
+    def unexpected_pose(q: Array) -> dict[str, Pose]:
+        pytest.fail("invalid weight reached the solver")
+
+    with pytest.raises(ValueError, match=name):
+        solve_full_body_ik_trajectory(
+            unexpected_pose,
+            OFFSETS,
+            _capture(),
+            np.array([0.0]),
+            closure_fn=_closure,
+            **{name: value},
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "budget", [True, np.bool_(True), 2.5, 0, -1, np.inf, np.nan, None]
+)
+def test_trajectory_requires_a_positive_integer_budget(budget: object) -> None:
+    with pytest.raises(ValueError, match="max_nfev"):
+        solve_full_body_ik_trajectory(
+            _poses, OFFSETS, _capture(), np.array([0.0]), max_nfev=budget
+        )
+
+
+@pytest.mark.unit
+def test_numpy_scalars_preserve_closure_and_regularization() -> None:
+    q = solve_full_body_ik_trajectory(
+        _poses,
+        OFFSETS,
+        _capture(),
+        np.array([0.0]),
+        closure_fn=_closure,
+        closure_weight=np.float32(2),
+        reg_weight=np.float64(2),
+        max_nfev=np.int64(50),
+    )
+    # Minimise (q-2)^2 + 4(q-1)^2 + 4q^2.
+    assert q[0, 0] == pytest.approx(2 / 3)
