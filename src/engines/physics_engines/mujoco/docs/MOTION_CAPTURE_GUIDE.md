@@ -169,6 +169,22 @@ filtered_trajectory = processor.filter_trajectory(
 
 #### Computing Derivatives
 
+Use a strictly increasing clock in seconds. The processor converts samples
+to floating point before filtering and differentiation. Integer output
+buffers previously truncated fractional speeds, and subtracting unsigned
+samples could reverse the sign. For Cartesian positions in metres, the
+output units are m/s and m/s².
+
+Finite differences use a three-point quadratic through adjacent observations
+at their recorded times, with one-sided secants at the endpoints. The spline
+method takes the first derivative of a cubic spline at each observation.
+Both methods work per channel. Quaternion components require a separate
+rotation-aware calculation for angular velocities. The Butterworth filter
+assumes uniform sampling at the supplied rate.
+
+Run `python -m pytest tests/unit/engines/mujoco/test_mocap_sample_precision.py`
+to check signed slopes, uneven sampling, and fractional filter output.
+
 ```python
 # Velocities
 velocities = processor.compute_velocities(

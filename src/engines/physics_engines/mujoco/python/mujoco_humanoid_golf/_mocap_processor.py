@@ -5,6 +5,24 @@ from scipy.interpolate import CubicSpline, interp1d
 from scipy.signal import butter, filtfilt
 
 
+def _derivative(times: np.ndarray, samples: np.ndarray, method: str) -> np.ndarray:
+    """Differentiate each channel on the observed clock, before rounding."""
+    clock = np.asarray(times)
+    if clock.ndim != 1 or clock.size < 2 or clock.dtype.kind not in "iuf":
+        raise ValueError("times must be a vector of at least two real numbers")
+    clock = clock.astype(np.float64, copy=False)
+    if not np.isfinite(clock).all() or not np.all(np.diff(clock) > 0):
+        raise ValueError("times must be finite and strictly increasing")
+    values = np.asarray(samples, dtype=np.float64)
+    if values.ndim != 2 or len(values) != len(clock):
+        raise ValueError("samples must have one row per time")
+    if method == "finite_difference":
+        return np.gradient(values, clock, axis=0)
+    if method == "spline":
+        return CubicSpline(clock, values, axis=0)(clock, nu=1)
+    raise ValueError(f"Unsupported derivative method: {method!r}")
+
+
 class MotionCaptureProcessor:
     """Process and filter motion capture data."""
 
@@ -33,12 +51,7 @@ class MotionCaptureProcessor:
         normalized_cutoff = cutoff_frequency / nyquist
         b, a = butter(4, normalized_cutoff, btype="low")
 
-        # Apply filter to each column
-        filtered = np.zeros_like(positions)
-        for i in range(positions.shape[1]):
-            filtered[:, i] = filtfilt(b, a, positions[:, i])
-
-        return filtered
+        return filtfilt(b, a, np.asarray(positions, dtype=np.float64), axis=0)
 
     @staticmethod
     def compute_velocities(
@@ -56,25 +69,7 @@ class MotionCaptureProcessor:
         Returns:
             Velocities [N x d]
         """
-        if times is None:
-            raise ValueError("times must be provided")
-        if method == "finite_difference":
-            # Central differences
-            velocities = np.zeros_like(positions)
-            velocities[1:-1] = (positions[2:] - positions[:-2]) / (
-                times[2:] - times[:-2]
-            )[:, np.newaxis]
-            velocities[0] = (positions[1] - positions[0]) / (times[1] - times[0])
-            velocities[-1] = (positions[-1] - positions[-2]) / (times[-1] - times[-2])
-
-        elif method == "spline":
-            # Cubic spline derivatives
-            velocities = np.zeros_like(positions)
-            for i in range(positions.shape[1]):
-                spline = CubicSpline(times, positions[:, i])
-                velocities[:, i] = spline(times, nu=1)
-
-        return velocities
+        return _derivative(times, positions, method)
 
     @staticmethod
     def compute_accelerations(
@@ -92,25 +87,7 @@ class MotionCaptureProcessor:
         Returns:
             Accelerations [N x d]
         """
-        if times is None:
-            raise ValueError("times must be provided")
-        if method == "finite_difference":
-            accelerations = np.zeros_like(velocities)
-            accelerations[1:-1] = (velocities[2:] - velocities[:-2]) / (
-                times[2:] - times[:-2]
-            )[:, np.newaxis]
-            accelerations[0] = (velocities[1] - velocities[0]) / (times[1] - times[0])
-            accelerations[-1] = (velocities[-1] - velocities[-2]) / (
-                times[-1] - times[-2]
-            )
-
-        elif method == "spline":
-            accelerations = np.zeros_like(velocities)
-            for i in range(velocities.shape[1]):
-                spline = CubicSpline(times, velocities[:, i])
-                accelerations[:, i] = spline(times, nu=1)
-
-        return accelerations
+        return _derivative(times, velocities, method)
 
     @staticmethod
     def resample_trajectory(
