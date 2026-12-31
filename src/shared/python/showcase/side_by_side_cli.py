@@ -408,7 +408,12 @@ def main(argv: Sequence[str] | None = None, *, err_stream: TextIO | None = None)
         _bounded("flight_speed", args.flight_speed, FLIGHT_SPEED_BOUNDS)
         fit = args.fit or Path(f"{args.input_path}.showcase.npz")
         if args.fit or fit.exists():
-            from src.shared.python.showcase.side_by_side_video import render_showcase
+            try:
+                from src.shared.python.showcase.side_by_side_video import (
+                    render_showcase,
+                )
+            except AttributeError as exc:  # PyOpenGL, when libEGL is missing
+                raise ImportError(f"No OpenGL; check MUJOCO_GL: {exc}") from exc
 
             render_showcase(
                 args.input_path,
@@ -442,4 +447,8 @@ def main(argv: Sequence[str] | None = None, *, err_stream: TextIO | None = None)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Run the imported copy: the compositor imports this module by name, so
+    # under ``-m`` its contract errors would miss this copy's handlers.
+    from src.shared.python.showcase import side_by_side_cli
+
+    sys.exit(side_by_side_cli.main())

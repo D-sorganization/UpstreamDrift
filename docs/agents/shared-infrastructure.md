@@ -102,7 +102,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
    - [Fleet Render](../../src/shared/python/fleet_render/cli.py) validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
-   - [Swing variation bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance.
+   - [Swing Variation Bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance. See [Swing Variation Requests and Phase Alignment](../motion_pipeline/swing_variation_phase.md).
    - [Swing variation comparison view](../../src/shared/python/swing_comparison/variation_view.py) for the headless ratio table, phase/time overlays, validity badges and failed-solve placeholder over bundle v1.
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Comparison Preset](../../src/shared/python/showcase/comparison_preset.py) — Two matched swings with provenance, alignment and normalisation. Load it with `preset_07_registry.resolve_preset_file`; [Comparison Layout](../../src/shared/python/fleet_render/comparison_layout.py) gives the split panels and the regenerator entry.
@@ -115,12 +115,14 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      shoulder, elbow, wrist, hip, knee, ankle and toe, followed by grip, clubhead and ball.
      Both `grip_wrench` and `ground_wrench` are world-frame N×6 arrays of XYZ forces (N) and
      moments (N·m) at the grip and centre of pressure respectively. Use finite numeric arrays without pickles.
+     Loads are smoothed and plotted up to impact only. The readouts and plot cursors then hold, marked `at impact`,
+     and the grip glyphs fade out from the last modelled wrench.
    - [Parkland renderer](../../src/shared/python/showcase/parkland.py) supplies `build_course`,
      `frame_player`, `draw_flight` and `draw_grip` for MuJoCo in Z-up metres. Pass the observed
      ball path through the current instant. The CLI accepts `--tracer broadcast_solid` (default),
      `translucent_ribbon`, `dashed_telemetry` or `off`. The ball remains visible in every mode.
      Grip force uses 1 mm/N and the couple arc diameter uses 25 mm/(N·m), bounded at 20–600 mm.
-     At contact, hold the final modelled wrench and fade both glyphs over 120 ms.
+     At contact, hold the final modelled wrench and fade both glyphs over 120 ms of capture time.
    - [Held-Out Swing Validation](../research/force_plate_contract/held_out.md) — Compare frozen predictions with paired plate and launch monitor exports.
    - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
    - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.

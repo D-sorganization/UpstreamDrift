@@ -1,8 +1,11 @@
 """Synthetic end-to-end checks for fitted showcase inputs (#17978)."""
 
 from hashlib import sha256
+import io
+import os
 from pathlib import Path
 import subprocess
+import sys
 from typing import Any
 
 import cv2
@@ -14,6 +17,7 @@ from src.shared.python.showcase.side_by_side_cli import (
     build_pacing_schedule,
     main,
 )
+from src.shared.python.video_codec.mp4_writer import find_ffmpeg
 from tests.unit.motion_capture.test_swinglab_parsers import _make_c3d, _make_rw3
 
 pytestmark = pytest.mark.unit
@@ -52,18 +56,18 @@ def test_encodes_both_fitted_formats(tmp_path: Path, ext: str) -> None:
     else:
         args.extend(["--fit", str(fit)])
     assert main(args) == 0
-    probe = [
-        "ffprobe",
-        "-v",
-        "error",
-        "-show_entries",
-        "stream=codec_name,codec_tag_string,pix_fmt",
-    ]
-    stream = subprocess.check_output(
-        [*probe, "-of", "csv=p=0", str(output)],
+    ffmpeg = find_ffmpeg()
+    assert ffmpeg is not None
+    # ``ffmpeg -i`` with no output exits 1 after describing the streams. It is
+    # the binary Mp4Writer itself uses, so no separate ffprobe is needed.
+    info = subprocess.run(
+        [ffmpeg, "-hide_banner", "-i", str(output)],
+        capture_output=True,
         text=True,
-    )
-    assert stream.strip() == "h264,avc1,yuv420p"
+        check=False,
+    ).stderr
+    (stream,) = [line for line in info.splitlines() if "Video:" in line]
+    assert "Video: h264" in stream and "avc1" in stream and "yuv420p" in stream
     video = cv2.VideoCapture(str(output))
     try:
         assert video.get(cv2.CAP_PROP_FPS) == 30
@@ -110,3 +114,132 @@ def test_misaligned_fit_rejected(tmp_path: Path, key: str, value: object) -> Non
     output = tmp_path / "clip.mp4"
     assert main([str(source), str(output), "--fit", str(fit)]) == EXIT_CONTRACT_ERROR
     assert not output.exists()
+
+
+def _rewrite(fit: Path, **changes: object) -> None:
+    with np.load(fit) as data:
+        fields: dict[str, Any] = dict(data)
+    fields.update(changes)
+    np.savez(fit, **fields)
+
+
+def _decoded(path: Path) -> list[np.ndarray]:
+    video = cv2.VideoCapture(str(path))
+    frames: list[np.ndarray] = []
+    try:
+        while True:
+            ok, frame = video.read()
+            if not ok:
+                return frames
+            frames.append(frame)
+    finally:
+        video.release()
+
+
+def test_loads_stop_at_impact_and_later_samples_cannot_leak_back(
+    tmp_path: Path,
+) -> None:
+    from src.shared.python.showcase.side_by_side_video import _read_fit
+
+    source, fit = _fit(tmp_path, "c3d")
+    wrench = np.zeros((24, 6))
+    wrench[:17, 2] = 900.0  # impact_frame is 16; later loads are unmodelled
+    _rewrite(fit, grip_wrench=wrench, ground_wrench=wrench)
+
+    *_, grip, ground = _read_fit(source, fit)
+
+    assert grip.shape == ground.shape == (17, 6)
+    assert ground[-1, 2] == pytest.approx(900.0)
+    assert grip[-1, 2] == pytest.approx(900.0)
+
+
+def test_post_impact_loads_never_reach_the_video(tmp_path: Path) -> None:
+    """Plots, cursor, HUD and force arrow must not read samples after impact."""
+    source, fit = _fit(tmp_path, "c3d")
+    with np.load(fit) as data:
+        grip, ground = data["grip_wrench"].copy(), data["ground_wrench"].copy()
+    videos = []
+    for name, later in (("quiet", 0.0), ("loud", 5000.0)):
+        grip[17:], ground[17:] = later, later
+        _rewrite(fit, grip_wrench=grip, ground_wrench=ground)
+        output = tmp_path / f"{name}.mp4"
+        assert main([str(source), str(output), "--fit", str(fit)]) == 0
+        videos.append(_decoded(output))
+    quiet, loud = videos
+    assert len(quiet) == len(loud) == 10
+    for index, (a, b) in enumerate(zip(quiet, loud, strict=True)):
+        assert np.array_equal(a, b), f"frame {index} read a post-impact load"
+
+
+def test_chart_titles_are_title_case_and_zero_has_no_sign() -> None:
+    from src.shared.python.showcase.side_by_side_video import _METRICS, _readout
+
+    assert [name for name, _, _ in _METRICS] == [
+        "Grip Force",
+        "Grip Couple",
+        "Vertical GRF",
+        "Free Moment",
+    ]
+    assert _readout(-0.04) == _readout(-0.0) == "0.0"
+    assert _readout(-0.06) == "-0.1"
+    assert _readout(None) == "--"
+
+
+def _run_module(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run the real one-command entry point with OpenGL switched off."""
+    return subprocess.run(
+        [sys.executable, "-m", "src.shared.python.showcase.side_by_side_cli", *args],
+        cwd=Path(__file__).resolve().parents[3],
+        env={**os.environ, "MUJOCO_GL": "disable"},
+        capture_output=True,
+        text=True,
+        timeout=50,
+        check=False,
+    )
+
+
+def test_entry_point_reports_the_specific_contract_code(tmp_path: Path) -> None:
+    source, fit = _fit(tmp_path, "rw3")
+    source.write_bytes(_make_rw3(np.ones((1, 1, 3)), ("GRIP",)).encode())
+    _rewrite(
+        fit,
+        source_sha256=sha256(source.read_bytes()).hexdigest(),
+        impact_frame=0,
+        joints_m=np.ones((1, 19, 3)),
+        grip_wrench=np.zeros((1, 6)),
+        ground_wrench=np.zeros((1, 6)),
+    )
+    result = _run_module(str(source), str(tmp_path / "clip.mp4"), "--fit", str(fit))
+    assert result.returncode == EXIT_CONTRACT_ERROR
+    assert "[showcase-cli][code=freeze-frame]" in result.stderr
+
+
+def test_missing_opengl_is_a_diagnostic_not_a_crash(tmp_path: Path) -> None:
+    source, fit = _fit(tmp_path, "c3d")
+    output = tmp_path / "clip.mp4"
+    result = _run_module(str(source), str(output), "--fit", str(fit))
+    assert result.returncode == EXIT_CONTRACT_ERROR
+    assert "[showcase-cli][code=render]" in result.stderr
+    assert "MUJOCO_GL" in result.stderr
+    assert not output.exists()
+
+
+def test_broken_opengl_import_is_a_render_diagnostic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PyOpenGL raises AttributeError on import when libEGL is missing."""
+    compositor = "src.shared.python.showcase.side_by_side_video"
+
+    class _NoEgl:
+        def find_spec(self, name: str, *_: object) -> None:
+            if name == compositor:
+                raise AttributeError("no attribute 'eglQueryString'")
+
+    source, fit = _fit(tmp_path, "c3d")
+    monkeypatch.delitem(sys.modules, compositor, raising=False)
+    monkeypatch.setattr(sys, "meta_path", [_NoEgl(), *sys.meta_path])
+    errors = io.StringIO()
+    args = [str(source), str(tmp_path / "clip.mp4"), "--fit", str(fit)]
+    assert main(args, err_stream=errors) == EXIT_CONTRACT_ERROR
+    assert "[showcase-cli][code=render]" in errors.getvalue()
+    assert "MUJOCO_GL" in errors.getvalue()

@@ -31,16 +31,21 @@ Color = tuple[int, int, int]
 _WHITE = (245, 244, 240)
 _MUTED = (188, 171, 154)
 _METRICS = (
-    ("Grip force", "N", (198, 228, 62)),
-    ("Grip couple", "Nm", (92, 184, 255)),
+    ("Grip Force", "N", (198, 228, 62)),
+    ("Grip Couple", "Nm", (92, 184, 255)),
     ("Vertical GRF", "N", (255, 178, 92)),
-    ("Free moment", "Nm", (236, 147, 226)),
+    ("Free Moment", "Nm", (236, 147, 226)),
 )
 
 
 def _read_fit(
     source: Path, fit: Path
 ) -> tuple[float, int, np.ndarray, np.ndarray, np.ndarray]:
+    """Return rate, impact frame, joints and smoothed loads of a matching fit.
+
+    Postcondition: joints cover every capture frame; grip and ground wrenches
+    stop at the impact frame, after which loads are not modelled.
+    """
     with source.open("rb") as stream:
         raw = stream.read(MAX_FILE_BYTES + 1)
     if len(raw) > MAX_FILE_BYTES:
@@ -72,8 +77,10 @@ def _read_fit(
                 raise ValueError(f"Expected finite {key} of shape {(n, *shape)}")
             return a.astype(float)
 
+        # Cut before smoothing: a zero-phase filter would otherwise carry the
+        # unmodelled post-impact samples back into the value held at impact.
         grip, ground = (
-            zero_phase_filter_wrench_6d(samples(key, 6), fs_hz=rate)[0]
+            zero_phase_filter_wrench_6d(samples(key, 6)[: impact + 1], fs_hz=rate)[0]
             for key in ("grip_wrench", "ground_wrench")
         )
         return rate, impact, samples("joints_m", 19, 3), grip, ground
@@ -135,13 +142,27 @@ def _label(
     )
 
 
+def _readout(value: float | None) -> str:
+    """One decimal place, never a signed zero; ``--`` for a missing sample."""
+    return "--" if value is None else f"{round(float(value), 1) + 0.0:.1f}"
+
+
+def _open_renderer(model: mj.MjModel, height: int, width: int) -> mj.Renderer:
+    """Open an offscreen renderer, raising ``RuntimeError`` without OpenGL."""
+    try:
+        return mj.Renderer(model, height, width)
+    except (mj.FatalError, AttributeError, OSError, RuntimeError) as exc:
+        raise RuntimeError(f"No OpenGL; set MUJOCO_GL=egl or osmesa: {exc}") from exc
+
+
 def _charts(
     base: np.ndarray,
     layout: cli.ShowcaseLayout,
     series: dict[str, np.ndarray],
-    impact: int,
+    frames: int,
     rate: float,
 ) -> list[np.ndarray]:
+    """Plot each series, which ends at impact, on the whole capture's time axis."""
     curves = []
     for key, (name, unit, color) in zip(cli.PANEL_KEYS[3:], _METRICS, strict=True):
         r = layout.panels[key]
@@ -149,7 +170,8 @@ def _charts(
         low, high = min(0.0, float(values.min())), max(0.0, float(values.max()))
         left, right = r.x + 72, r.x + r.width - 24
         bottom, top = r.y + r.height - 34, r.y + 59
-        x = np.linspace(left, right, len(values))
+        x = np.linspace(left, right, frames)[: len(values)]
+        impact = len(values) - 1
         y = bottom - (values - low) * (bottom - top) / max(high - low, 1e-9)
         base[r.y : r.y + r.height, r.x : r.x + r.width] = (42, 30, 22)
         _label(base, f"{name}   /   {unit}", r.x + 20, r.y + 32, 0.62, color)
@@ -159,10 +181,10 @@ def _charts(
             strict=True,
         ):
             cv2.line(base, (left, row), (right, row), (74, 57, 45))
-            _label(base, f"{value:.1f}", r.x + 9, row + 5, 0.42, _MUTED)
+            _label(base, _readout(value), r.x + 9, row + 5, 0.42, _MUTED)
         _label(base, "0 s", left, bottom + 23, 0.45, _MUTED)
         _label(
-            base, f"{(len(x) - 1) / rate:.2f} s", right - 52, bottom + 23, 0.45, _MUTED
+            base, f"{(frames - 1) / rate:.2f} s", right - 52, bottom + 23, 0.45, _MUTED
         )
         cv2.line(base, (int(x[impact]), top - 7), (int(x[impact]), bottom), _WHITE, 1)
         curve = np.column_stack((x, y)).astype(np.int32)
@@ -204,7 +226,7 @@ def render_showcase(
     series = {m[0]: v for m, v in zip(_METRICS, signals, strict=True)}
     hud = cli.evaluate_hud_timeline({k: v.tolist() for k, v in series.items()}, impact)
     base = np.full((layout.height, layout.width, 3), (28, 19, 13), dtype=np.uint8)
-    curves = _charts(base, layout, series, impact, rate)
+    curves = _charts(base, layout, series, len(points), rate)
     settings = load_attire_settings()
     attire = settings.attire(settings.default)
     rect = layout.panels["face_on_3d"]
@@ -217,7 +239,7 @@ def render_showcase(
     mj.mj_forward(model, data)
     with (
         TemporaryDirectory(dir=target.parent) as folder,
-        mj.Renderer(model, rect.height, rect.width) as renderer,
+        _open_renderer(model, rect.height, rect.width) as renderer,
     ):
         output = Path(folder) / "video.mp4"
         writer = Mp4Writer(output, layout.fps, (layout.width, layout.height))
@@ -227,11 +249,10 @@ def render_showcase(
                 i, j = int(t), min(int(t) + 1, len(points) - 1)
                 frame = base.copy()
                 pose = points[i] + (points[j] - points[i]) * (t - i)
-                wrench = (
-                    grip[impact]
-                    if i >= impact
-                    else grip[i] + (grip[j] - grip[i]) * (t - i)
-                )
+                # Plots, cursor, HUD and loads hold at impact; the glyphs then fade.
+                u = min(t, impact)
+                a, b = int(u), min(int(u) + 1, impact)
+                wrench = grip[a] + (grip[b] - grip[a]) * (u - a)
                 flight = np.vstack((points[impact : i + 1, 18], pose[18]))
                 for axis, title in enumerate(("FACE ON", "DOWN THE LINE")):
                     r = layout.panels[cli.PANEL_KEYS[axis + 1]]
@@ -246,14 +267,13 @@ def render_showcase(
                     )
                     _label(frame, title, r.x + 23, r.y + 41, 0.69, (63, 44, 28))
                 _label(frame, f"{tick.source_time_s:.3f} s", 24, 41, 0.7, _WHITE)
-                _label(frame, hud[i].status_label, 168, 41, 0.6, _MUTED)
+                _label(frame, hud[a].status_label, 168, 41, 0.6, _MUTED)
                 for k, (name, unit, color) in enumerate(_METRICS):
                     x = 322 + k * ((layout.width - 322) // 4)
                     _label(frame, name, x, 22, 0.51, color)
-                    _label(
-                        frame, f"{hud[i].values[name]:.1f} {unit}", x, 51, 0.76, _WHITE
-                    )
-                    dot = curves[k][i] + (curves[k][j] - curves[k][i]) * (t - i)
+                    reading = f"{_readout(hud[a].values[name])} {unit}"
+                    _label(frame, reading, x, 51, 0.76, _WHITE)
+                    dot = curves[k][a] + (curves[k][b] - curves[k][a]) * (u - a)
                     cv2.circle(
                         frame, tuple(dot.astype(int)), 6, _WHITE, -1, cv2.LINE_AA
                     )
