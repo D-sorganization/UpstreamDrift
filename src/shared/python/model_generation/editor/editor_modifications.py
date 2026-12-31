@@ -17,8 +17,13 @@ import numpy as np  # noqa: E402
 from scipy.spatial.transform import Rotation  # noqa: E402
 from typing import TYPE_CHECKING, Any  # noqa: E402
 
+from src.shared.python.model_generation.core._support_geometry import (
+    require_finite_vector,
+)
 from src.shared.python.model_generation.core.types import (  # noqa: E402
     Joint,
+    JointDynamics,
+    JointLimits,
     JointType,
     Link,
     Origin,
@@ -366,44 +371,35 @@ class ModificationMixin:
             logger.error(f"Joint '{joint_name}' not found")
             return False
 
-        self._save_state()
-
-        # Type-checked property updates
-        _ALLOWED_KEYS = {"origin", "axis", "limits", "dynamics", "joint_type"}
-        unknown_keys = set(kwargs) - _ALLOWED_KEYS
+        types = {
+            "origin": Origin,
+            "axis": tuple,
+            "limits": JointLimits,
+            "dynamics": JointDynamics,
+            "joint_type": JointType,
+        }
+        unknown_keys = set(kwargs) - types.keys()
         if unknown_keys:
             logger.warning("Ignoring unknown joint properties: %s", unknown_keys)
 
-        if "origin" in kwargs:
-            if not isinstance(kwargs["origin"], Origin):
-                logger.error("'origin' must be an Origin instance")
+        # Validate the entire edit before touching either the joint or redo history.
+        updates = {key: value for key, value in kwargs.items() if key in types}
+        for key, value in updates.items():
+            if not isinstance(value, types[key]):
+                logger.error("Invalid joint property: %s", key)
                 return False
-            joint.origin = kwargs["origin"]
-        if "axis" in kwargs:
-            axis = kwargs["axis"]
-            if not isinstance(axis, tuple) or len(axis) != 3:
-                logger.error("'axis' must be a 3-tuple of floats")
+        if "axis" in updates:
+            try:
+                require_finite_vector(updates["axis"], "axis", 3)
+            except ValueError as exc:
+                logger.error("%s", exc)
                 return False
-            joint.axis = axis
-        if "limits" in kwargs:
-            from src.shared.python.model_generation.core.types import JointLimits
 
-            if not isinstance(kwargs["limits"], JointLimits):
-                logger.error("'limits' must be a JointLimits instance")
-                return False
-            joint.limits = kwargs["limits"]
-        if "dynamics" in kwargs:
-            from src.shared.python.model_generation.core.types import JointDynamics
-
-            if not isinstance(kwargs["dynamics"], JointDynamics):
-                logger.error("'dynamics' must be a JointDynamics instance")
-                return False
-            joint.dynamics = kwargs["dynamics"]
-        if "joint_type" in kwargs:
-            if not isinstance(kwargs["joint_type"], JointType):
-                logger.error("'joint_type' must be a JointType enum value")
-                return False
-            joint.joint_type = kwargs["joint_type"]
+        if not updates:
+            return False
+        self._save_state()
+        for key, value in updates.items():
+            setattr(joint, key, value)
 
         logger.info(f"Modified joint '{joint_name}'")
         return True

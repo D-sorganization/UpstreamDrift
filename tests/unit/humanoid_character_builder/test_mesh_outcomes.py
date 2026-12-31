@@ -73,20 +73,19 @@ def test_collision_respects_the_same_face_count() -> None:
     assert result.final_triangles == len(result.components[0].faces) == 20
 
 
-@pytest.mark.parametrize("count", [0, 21])
+@pytest.mark.parametrize("count", [None, 0, 21])
 def test_unmet_budget_is_never_published(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int | None
 ) -> None:
     sphere = trimesh.creation.icosphere(subdivisions=2)
-    monkeypatch.setattr(
-        sphere,
-        "simplify_quadric_decimation",
-        lambda *a, **kw: (
-            sphere.submesh([np.arange(count)], append=True)
-            if count
-            else trimesh.Trimesh()
-        ),
-    )
+
+    def backend(*, face_count: int) -> Any:
+        assert face_count == 20
+        if count is None:
+            raise ImportError("optional backend unavailable")
+        return trimesh.Trimesh(vertices=sphere.vertices, faces=sphere.faces[:count])
+
+    monkeypatch.setattr(sphere, "simplify_quadric_decimation", backend)
     path = tmp_path / "oversized.stl"
     with pytest.raises(ValueError, match="faces"):
         MeshProcessor().simplify_mesh(sphere, target_faces=20, output_path=path)
