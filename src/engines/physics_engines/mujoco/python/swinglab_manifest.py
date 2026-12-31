@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -88,3 +89,31 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+_BUNDLED = Path(__file__).parents[4] / "motion_capture/swinglab_viewer/driver.json"
+
+
+def _matches(left: Any, right: Any) -> bool:
+    """Compare manifest documents, allowing floating-point round-off only."""
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            _matches(left[key], right[key]) for key in left
+        )
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(map(_matches, left, right))
+    if isinstance(left, float) or isinstance(right, float):
+        return math.isclose(left, right, rel_tol=1e-12, abs_tol=1e-12)
+    return bool(left == right)
+
+
+def bundled_manifest_bytes() -> bytes:
+    """Return the manifest bytes the viewer embeds and pins.
+
+    Postcondition: they match this host's compiled model to round-off, so the
+    pin does not depend on the CPU that last regenerated the file.
+    """
+    raw = _BUNDLED.read_bytes().strip()
+    if not _matches(json.loads(raw), json.loads(manifest_bytes())):
+        raise ValueError("Bundled SwingLab manifest is stale; regenerate driver.json")
+    return raw

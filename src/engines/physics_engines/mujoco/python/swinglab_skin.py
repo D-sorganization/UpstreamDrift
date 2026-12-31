@@ -15,7 +15,9 @@ from scipy.spatial.transform import Rotation
 from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
     export_full_body_mjcf,
 )
-from src.engines.physics_engines.mujoco.python.swinglab_manifest import manifest_bytes
+from src.engines.physics_engines.mujoco.python.swinglab_manifest import (
+    bundled_manifest_bytes,
+)
 from src.shared.python.model_appearance.defaults import default_appearance
 from src.shared.python.model_appearance.meshcat_appearance_adapter import (
     srgb_to_linear_rgb,
@@ -67,7 +69,7 @@ class _Scene:
     """Body node indices match the native model. Only the parent rotates to Y-up."""
 
     def __init__(self, m: Any, data: Any) -> None:
-        manifest = manifest_bytes()
+        manifest = bundled_manifest_bytes()
         expected = [body["name"] for body in json.loads(manifest)["bodies"]]
         if not m.nskin or expected != [m.body(i).name for i in range(1, m.nbody)]:
             raise ValueError("Missing skin or incompatible SwingLab tree")

@@ -508,3 +508,23 @@ Convert Intel C3D positions to RW3 (+Z up, gaps and sample rate retained, no ana
 ```bash
 python3 -m src.motion_capture.swinglab_coaching swing.c3d swing.rw3
 ```
+
+### Load the Avatar Offline
+
+Choose **Avatar and Fit → Open GLB**, or drop the exported GLB on the page.
+**Anatomical** remains the default. Choose **Skeleton** for just the measured
+centres and links. **Fitted** shows the loaded model with a persistent badge.
+Without a fitted trajectory the badge reads **Fitted · Reference pose**.
+The static q0 preview is centred on the first measured pelvis or, if
+unavailable, the capture bounds. Fitted playback uses unshifted world
+positions. A missing fitted
+frame hides the avatar. An unweighted residual above 25 mm dims it. This is
+a display warning, not an acceptance threshold for motion analysis.
+
+The viewer reads only the SwingLab layout, up to 16 MB. The build embeds
+the small WP1 manifest (`driver.json`, with surrounding whitespace removed)
+and its SHA-256. It never embeds the GLB. At load time the viewer verifies
+the exact manifest, matches the GLB pin and body order, and uses WP1 world
+transforms to animate the body nodes. Other assets are rejected without
+replacing the current one. The digest identifies compatible geometry. It
+does not authenticate the author of a local file.

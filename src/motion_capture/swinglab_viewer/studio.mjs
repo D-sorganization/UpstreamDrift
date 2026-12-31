@@ -60,6 +60,8 @@ function radii(end) {
 export function createStudio(THREE, tracks, bounds, floor) {
   const object = new THREE.Group();
   const { key, fill, ground } = studioLights(THREE, object, bounds, floor);
+  const figure = new THREE.Group();
+  object.add(figure);
   const byItem = new Map(tracks.map((track) => [track.item, track]));
   const updates = [], sides = [];
   const up = new THREE.Vector3(0, 1, 0), start = new THREE.Vector3(), delta = new THREE.Vector3();
@@ -74,7 +76,7 @@ export function createStudio(THREE, tracks, bounds, floor) {
 
   const sensor = byItem.get('Head');
   if (sensor) {
-    const head = mesh(object, 'Head', new THREE.SphereGeometry(1, 32, 24), 0xc99e80);
+    const head = mesh(figure, 'Head', new THREE.SphereGeometry(1, 32, 24), 0xc99e80);
     head.scale.set(0.75, 1, 0.85).multiplyScalar(headHeight(byItem) / 2);
     head.rotation.set(Math.PI / 2, 0, -Math.PI / 2, 'ZXY');
     const cap = mesh(head, 'Cap', new THREE.SphereGeometry(1.04, 32, 12, 0, Math.PI * 2, 0, 1.28), 0x376d73);
@@ -92,8 +94,8 @@ export function createStudio(THREE, tracks, bounds, floor) {
     if (!from || !to || b === 'Club') continue;
     const [base, tip] = radii(b);
     const color = b === 'UprBody' ? TORSO : BODY;
-    const limb = mesh(object, a + '-' + b, new THREE.CylinderGeometry(tip, base, 1, 24), color);
-    const joint = b === 'Head' ? null : mesh(object, b, new THREE.SphereGeometry(tip, 20, 14), color);
+    const limb = mesh(figure, a + '-' + b, new THREE.CylinderGeometry(tip, base, 1, 24), color);
+    const joint = b === 'Head' ? null : mesh(figure, b, new THREE.SphereGeometry(tip, 20, 14), color);
     if (b === 'UprBody') joint.scale.z = 0.38;
     if (b.endsWith('Foot')) joint.scale.set(2.2, 1.25, 1);
     if (b[0] in SIDE) sides.push({ limb, joint, side: b[0] });
@@ -118,7 +120,7 @@ export function createStudio(THREE, tracks, bounds, floor) {
   }
 
   return {
-    object,
+    object, figure,
     show(frame) { for (const update of updates) update(frame); },
     setBackdrop({ lighting, fairway }) {
       key.intensity = lighting.sunIntensity;

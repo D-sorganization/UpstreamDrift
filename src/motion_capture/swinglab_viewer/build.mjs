@@ -12,7 +12,7 @@ const THREE_DIR = path.resolve(HERE, '../../apps/putting_studio/vendor');
 /** Three.js r128, pinned in src/apps/putting_studio/vendor/README.md. */
 const THREE_SHA256 = '9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a2c1ce2';
 /** Dependency order. All modules share one inline scope, so top-level names must be unique. */
-export const MODULES = Object.freeze(['../rw3_viewer/core.mjs', 'metrics.mjs', 'axial.mjs', 'quaternion.mjs', 'traces.mjs', 'gap_fill.mjs', 'trace_view.mjs', 'studio.mjs', 'delivery.mjs', 'backdrop.mjs', 'inspector.mjs', 'trace_drawer.mjs', 'camera_presets.mjs', 'kinematics.mjs', 'pins.mjs', 'planes.mjs', 'compare.mjs', 'coaching.mjs', 'coach_view.mjs', 'cohort.mjs', 'cohort_view.mjs', 'app.mjs', 'comparison.mjs']);
+export const MODULES = Object.freeze(['../rw3_viewer/core.mjs', 'metrics.mjs', 'axial.mjs', 'quaternion.mjs', 'traces.mjs', 'gap_fill.mjs', 'trace_view.mjs', 'studio.mjs', 'delivery.mjs', 'backdrop.mjs', 'inspector.mjs', 'trace_drawer.mjs', 'camera_presets.mjs', 'kinematics.mjs', 'avatar.mjs', 'pins.mjs', 'planes.mjs', 'compare.mjs', 'coaching.mjs', 'coach_view.mjs', 'cohort.mjs', 'cohort_view.mjs', 'app.mjs', 'comparison.mjs']);
 const BUNDLE_MARKER = '<!-- bundle -->';
 
 /** Drop relative imports, which the shared scope already satisfies. Line ends become LF. */
@@ -34,7 +34,10 @@ export function buildSwingLabHtml({ outputPath = 'SwingLab_Viewer.html', baseDir
   const pythonBin = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   const table = execFileSync(pythonBin, ['-m', 'src.motion_capture.swinglab_viewer.frames'],
     {cwd: repoRoot, env: {...process.env, PYTHONPATH: pyPath}, encoding: 'utf8', windowsHide: true});
-  const script = MODULES.map((name) => inlineModule(readSourceUtf8(HERE, name), name)).join('\n').replace('/* frame-table */', table);
+  const raw = readSourceUtf8(HERE, 'driver.json').trim();
+  const pin = createHash('sha256').update(raw).digest('hex');
+  const script = MODULES.map((name) => inlineModule(readSourceUtf8(HERE, name), name)).join('\n').replace('/* frame-table */', table)
+    .replace('/* driver-pin */', () => JSON.stringify([raw, pin]));
   if (/<\/script|<!--/i.test(script)) throw new Error('Unsafe inline script boundary');
   const [head, tail] = readSourceUtf8(HERE, 'swinglab.html').split(BUNDLE_MARKER);
   if (tail === undefined) throw new Error(`Template 'swinglab.html' is missing '${BUNDLE_MARKER}'.`);

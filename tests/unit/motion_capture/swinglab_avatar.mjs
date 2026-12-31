@@ -1,0 +1,37 @@
+/** Exercise the exported GLB with the same Three.js and FK as the page. */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { createHash, webcrypto } from 'node:crypto';
+import { decodeAvatar, avatarDriver } from '../../../src/motion_capture/swinglab_viewer/avatar.mjs';
+
+globalThis.THREE = createRequire(import.meta.url)('../../../src/apps/putting_studio/vendor/three.min.js');
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
+const raw = readFileSync(new URL('../../../src/motion_capture/swinglab_viewer/driver.json', import.meta.url), 'utf8').trim();
+const hash = createHash('sha256').update(raw).digest('hex');
+const driver = await avatarDriver(raw, hash);
+const bytes = Uint8Array.from(readFileSync(process.argv[2]));
+assert.throws(() => decodeAvatar(bytes.buffer, { ...driver, hash: '0'.repeat(64) }), /manifest/);
+assert.throws(() => decodeAvatar(bytes.slice(0, -4).buffer, driver), /GLB/);
+const mismatch = bytes.slice(), offset = Buffer.from(bytes).indexOf(driver.manifest.bodies[0].name);
+assert.ok(offset >= 20);
+mismatch[offset] = 65;
+assert.throws(() => decodeAvatar(mismatch.buffer, driver), /GLB/);
+const view = decodeAvatar(bytes.buffer, driver);
+assert.equal(view.object.children.filter(x => x.isSkinnedMesh).length, 12);
+const layer = view.object.children.find(x => x.isSkinnedMesh);
+const bone = layer.skeleton.bones[0], from = new THREE.Vector3(), to = new THREE.Vector3();
+view.show(driver.reference, null);
+view.object.updateMatrixWorld(true);
+layer.boneTransform(0, from);
+const color = layer.material.color.clone();
+const world = driver.solve({ ...driver.rest, TranslationInputX: 0.3, LEInput: 0.4 });
+view.show(world, 1000);
+view.object.updateMatrixWorld(true);
+layer.boneTransform(0, to);
+assert.deepEqual(bone.matrixWorld.toArray(), world.bodies[bone.name]);
+assert.ok(from.distanceTo(to) > 0.1);
+assert.ok(layer.material.color.r < color.r);
+view.show(world, 0);
+assert.deepEqual(layer.material.color, color);
+view.dispose();

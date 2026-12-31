@@ -91,7 +91,7 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
 }
 @media(max-width:720px){
- body:has(:is(#delivery,#events,#metrics,#rotation,#coach)[open]) :is(#cameras,#drawer,#tools){display:none}
+ body:has(:is(#delivery,#events,#metrics,#rotation,#coach,#fitting)[open]) :is(#cameras,#drawer,#tools){display:none}
  body:has(#inspector[open]) :is(#cameras,#drawer,#frameRow){display:none}
  /* With every panel closed, five titles fit above the tools; a wider font scrolls them. */
  #views:not(:has(>details[open])){overflow-y:auto}
@@ -102,8 +102,8 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
  /* One panel at a time: the closed ones give it their room, and the swing keeps 260px. */
  #views:has(>details[open])>details:not([open]){display:none}
  #side:has(#views>details[open])>#views{flex:1}
- :is(#delivery,#events,#metrics,#rotation)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
- #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px}#checks p{margin:1px 0}
+ :is(#delivery,#events,#metrics,#rotation,#fitting)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
+ #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px;line-height:1.25}#checks p{margin:1px 0}
  #checks .row{gap:4px}#checks :is(select,button){padding:6px}
  #inspector summary{position:sticky;top:0;padding:10px 14px;background:#14232c}
  #delivery[open] summary{padding:10px 14px}#setup{padding-bottom:4px}#setup dl{margin-top:4px}dd{padding:2px 0}
@@ -131,6 +131,18 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 #bands{width:100%;height:190px;display:block}#phase{width:100%;accent-color:#7fd6c2}
 #ranking{padding-left:24px;margin-bottom:0}#ranking li{padding:5px;border-top:1px solid #38505d}
 #ranking li::marker,#estimate{color:#7fd6c2}dialog button,dialog select,#compare{min-height:44px}
+#fitting{max-width:100%;min-height:44px;overflow:auto;background:#14232cf7;color:#e6eef0;border:1px solid #36505d;border-radius:12px;padding:0 14px}
+#figureTools{display:flex;flex-direction:column;gap:8px;width:252px;max-width:42%;max-height:100%}
+#figureTools #drawer{width:100%}#fitting{flex-shrink:0;max-height:75%}
+@media(max-width:720px){
+ #side:has(#views details[open]) #figureTools,#side:has(#fitting[open]) #views{display:none}
+ #side:has(#fitting[open]) #figureTools{width:100%;max-width:none;align-self:stretch}
+ #fitting[open]{max-height:calc(100% - 260px)}
+}
+#fitting summary{padding:12px 0;color:#93dfd1;min-height:44px}
+#fitting :is(button,select){min-height:44px}#fitting .row{margin-bottom:10px}
+#fitBadge{align-self:center;background:#143a3e;color:#adffde;padding:4px 12px;border-radius:0 0 8px 8px}
+#fitBadge[data-dim=true]{color:#ffe0a4;background:#4b3219}
 </style>
 </head>
 <body>
@@ -153,6 +165,7 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 </div></dialog>
 <div id="hud">
 <header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
+<strong id="fitBadge" hidden></strong>
 <p id="error" role="alert"></p>
 <div id="side"><div id="views"><nav id="cameras" class="row" aria-label="Camera"></nav>
 <details id="delivery" name="panel">
@@ -249,7 +262,12 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <div class="row"><button></button><button>Delete</button></div>
 </section></div></div></details>
 </div>
-<details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details><div id="coachCues"></div></div>
+<div id="figureTools"><details id="fitting" name="panel">
+<summary>Avatar and Fit</summary>
+<div class="row"><button id="openAvatar">Open GLB</button><input id="avatarFile" type="file" accept=".glb" hidden>
+<select id="avatarMode" aria-label="Figure"><option value="studio">Anatomical</option><option value="skeleton">Skeleton</option><option value="avatar" disabled>Fitted</option></select></div>
+</details>
+<details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details></div><div id="coachCues"></div></div>
 <div id="tools" class="row"><div id="frameRow" class="row"><label>Up <select id="up"></select></label><label>Target <select id="target"></select></label>
 <button id="confirm">Confirm</button><small id="badge"></small>
 <span aria-live="polite">Validation Inspector · <span id="warnings"></span></span></div>

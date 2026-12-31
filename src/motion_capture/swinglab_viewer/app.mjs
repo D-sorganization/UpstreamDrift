@@ -18,6 +18,8 @@ import { createCoach } from './coach_view.mjs';
 
 import { confirmAxes, inspectCapture, rotateAxes, sensorTriad, signedAxes, signedMotion, triadWarnings } from './inspector.mjs';
 
+import { avatarDriver, decodeAvatar } from './avatar.mjs';
+
 const $ = (id) => document.getElementById(id);
 const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints';
 const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true });
@@ -32,6 +34,49 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 camera.up.set(0, 0, 1);
 scene.background = new THREE.Color(0x0f1a21);
+let driverPromise, avatar = null, avatarRequest = 0;
+const driverForViewer = () => driverPromise ??= avatarDriver(.../* driver-pin */);
+const fittedGroup = new THREE.Group();
+
+async function openAvatar(file) {
+  if (!file) return;
+  const request = ++avatarRequest;
+  try {
+    if (file.size > 16000000) throw new Error('GLB exceeds 16 MB');
+    const [driver, buffer] = await Promise.all([driverForViewer(), file.arrayBuffer()]);
+    if (request !== avatarRequest) return;
+    const next = decodeAvatar(buffer, driver);
+    avatar?.dispose();
+    fittedGroup.clear();
+    avatar = { ...next, reference: driver.reference };
+    fittedGroup.add(next.object);
+    $('avatarMode').lastElementChild.disabled = false;
+    $('avatarMode').value = 'avatar';
+    $('error').textContent = '';
+    show(swing.frame);
+  } catch (error) {
+    if (request === avatarRequest) $('error').textContent = `Cannot load avatar. ${error.message}`;
+  }
+}
+
+function displayFigure(fit) {
+  const mode = $('avatarMode').value, badge = $('fitBadge');
+  const active = avatar && mode === 'avatar';
+  swing.studio.figure.visible = mode === 'studio';
+  for (const part of swing.skeleton.objects) part.visible = !active;
+  fittedGroup.visible = Boolean(active && fit);
+  badge.hidden = !active;
+  if (active) {
+    // The reference has its pelvis at the origin. Never shift a fitted world pose.
+    if (fit?.residualMm === null) fittedGroup.position.copy(swing.referenceOrigin);
+    else fittedGroup.position.set(0, 0, 0);
+    const dim = fit && avatar.show(fit.world, fit.residualMm);
+    badge.dataset.dim = String(Boolean(dim));
+    badge.textContent = !fit ? 'Fitted · Gap' : fit.residualMm === null ? 'Fitted · Reference pose' :
+      dim ? 'Fitted · Residual above 25 mm' : 'Fitted';
+  }
+}
+
 const backdropStorage = () => { try { return window.localStorage; } catch { return null; } };
 let backdropMode = loadBackdropMode(backdropStorage()), backdropGroup = null, backdropParts = {}, floorGrid = null;
 
@@ -131,7 +176,7 @@ function drawViews() {
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
   views[0].hide = ghost.skeleton.objects;
-  views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
+  views[1].hide = [fittedGroup, guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   if (swing.centers) views[1].hide.push(swing.centers.object);
   renderViews(renderer, h, views, (view) => {
     camera.position.copy(home);
@@ -362,6 +407,7 @@ function show(frame) {
   swing.skeleton.show(frame);
   swing.studio.show(frame);
   if (swing.centers?.ground.visible) swing.centers.show(trailStart(), frame);
+  displayFigure(swing.fitAt ? swing.fitAt(frame) : { world: avatar?.reference, residualMm: null });
   displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
   render();
@@ -393,16 +439,16 @@ function resize() {
 
 /** On a narrow window an open side panel takes its own space, so the swing stays in view below it. */
 function fitStage() {
-  const apart = window.innerWidth <= 720 && $('views').querySelector('details[open]') && !document.body.classList.contains('compact');
+  const apart = window.innerWidth <= 720 && $('side').querySelector('details[name=panel][open]') && !document.body.classList.contains('compact');
   const below = $('tools').offsetHeight ? $('tools') : $('bar');
   // A hidden panel measures zero, so this is the foot of the panels on screen.
-  const top = Math.max(...[...$('views').children].map((panel) => panel.getBoundingClientRect().bottom));
+  const top = Math.max(...[...$('views').children, $('fitting')].map((panel) => panel.getBoundingClientRect().bottom));
   const end = window.innerHeight - below.getBoundingClientRect().top;
   // Side by side on a wide window, both views keep clear of the header, tools and open panels.
   let inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
   if (window.innerWidth > 720 && splitOn() && !document.body.classList.contains('compact')) {
     const box = (element) => element.getBoundingClientRect(), panel = $('views').querySelector('details[open]');
-    const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : 0];
+    const sides = [box($('head')).bottom, window.innerWidth - box($('figureTools')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : 0];
     inset = sides.map((px) => `${Math.ceil(px)}px`).join(' ');
   }
   $('stage').style.inset = inset;
@@ -534,7 +580,7 @@ function load(parsed, source, override, anchors = []) {
   stop();
   removeGhost();
   for (const child of [...scene.children]) scene.remove(child);
-  scene.add(backdropGroup, targetArrow);
+  scene.add(backdropGroup, targetArrow, fittedGroup);
   swing?.centers?.dispose();
   swing?.studio.dispose();
   floorGrid?.geometry.dispose(); floorGrid?.material.dispose();
@@ -553,6 +599,10 @@ function load(parsed, source, override, anchors = []) {
   updatePins();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   placeFloor(tracks);
+  const pelvis = tracks.find(track => track.item === 'Pelvis');
+  const first = pelvis?.valid.indexOf(1) ?? -1;
+  swing.referenceOrigin = new THREE.Vector3().fromArray(swing.view.center);
+  if (first >= 0) swing.referenceOrigin.fromArray(pelvis.positions, 3 * first);
   swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
   resize(); aim('Home');
@@ -804,10 +854,15 @@ document.onkeydown = (e) => {
 };
 $('open').onclick = () => $('file').click();
 $('file').onchange = (e) => { openFile(e.target.files[0]); e.target.value = ''; };
+$('openAvatar').onclick = () => $('avatarFile').click();
+$('avatarFile').onchange = (e) => { openAvatar(e.target.files[0]); e.target.value = ''; };
+$('avatarMode').onchange = () => show(swing.frame);
 document.ondragover = (e) => e.preventDefault();
 // A file dropped on the reference view replaces the reference.
 document.ondrop = (e) => {
   e.preventDefault();
+  const file = e.dataTransfer.files[0];
+  if (file?.name.toLowerCase().endsWith('.glb')) return openAvatar(file);
   const box = $('stage').getBoundingClientRect(), view = splitOn() && stageViews()[1];
   const onReference = view && e.clientX - box.left >= view.x && e.clientY - box.top >= view.y;
   (onReference ? openGhost : openFile)(e.dataTransfer.files[0]);
@@ -817,7 +872,7 @@ $('address').addEventListener('input', resetCenters);
 for (const id of [...eventFields, 'axialLead']) $(id).oninput = updateRotation;
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'drawer', 'coach', 'side', 'tools', 'bar']) panels.observe($(id));
+for (const id of ['delivery', 'inspector', 'events', 'metrics', 'rotation', 'drawer', 'coach', 'fitting', 'side', 'tools', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);

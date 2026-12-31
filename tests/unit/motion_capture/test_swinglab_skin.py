@@ -3,13 +3,17 @@
 import hashlib
 import json
 import struct
+import subprocess
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
 from src.engines.physics_engines.mujoco.python.body_skin_layer import posed_skin_layers
-from src.engines.physics_engines.mujoco.python.swinglab_manifest import manifest_bytes
+from src.engines.physics_engines.mujoco.python.swinglab_manifest import (
+    bundled_manifest_bytes,
+)
 from src.engines.physics_engines.mujoco.python.swinglab_skin import (
     _encode,
     _influences,
@@ -33,7 +37,8 @@ def avatar() -> tuple[Any, dict[str, Any], bytes]:
     assert struct.unpack_from("<I4s", raw, 20 + size) == (len(buf), b"BIN\0")
     assert doc["buffers"] == [{"byteLength": len(buf)}]
     assert (
-        doc["extras"]["manifest_hash"] == hashlib.sha256(manifest_bytes()).hexdigest()
+        doc["extras"]["manifest_hash"]
+        == hashlib.sha256(bundled_manifest_bytes()).hexdigest()
     )
     assert (
         doc["extensionsRequired"] == doc["extensionsUsed"] == ["KHR_mesh_quantization"]
@@ -126,3 +131,14 @@ def test_native_surface(
         )
     assert np.sqrt(np.mean(np.square(errors))) < 0.1
     assert not layers and len(shafts) == 5
+
+
+def test_offline_avatar(
+    avatar: tuple[Any, dict[str, Any], bytes], tmp_path: Path
+) -> None:
+    """Check the deployed manifest pin and render transforms on the real asset."""
+    path = tmp_path / "driver.glb"
+    model, _, _ = avatar
+    path.write_bytes(_encode(model))
+    runner = Path(__file__).with_name("swinglab_avatar.mjs")
+    subprocess.run(["node", str(runner), str(path)], check=True, timeout=20)
