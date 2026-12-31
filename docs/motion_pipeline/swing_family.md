@@ -77,3 +77,29 @@ an unchanged forearm angle.
 
 Run `python3 -m pytest tests/unit/swing_comparison/test_face_rotation.py`
 for synthetic rate, angle-origin, impact, join and terminal-impact tests.
+
+## Wrist Lag and Release
+
+[WP-14](../../src/shared/python/swing_comparison/wrist_lag.py) follows the
+[ISB wrist sign](../../src/shared/python/anatomical_angles/wrist_release.py).
+Ulnar deviation is positive. Subtract the requested lag in radians times the
+address–top–impact window to increase radial cock. Only the wrist samples a
+local clock. Other channels, whole-swing timing and retiming metadata are
+unchanged.
+
+For downswing duration D in phase units and local fraction u, sample the
+C² cubic spline of the original hinge at s − f D S(2 min(u, 1 − u)).
+Use the original clock elsewhere. The default f = 0.1 Δlag / 12° is an
+exploration preset. Supply a measured shift fraction to override it. The
+quintic slope peaks at 1.875, so 3.75 |f| < 1 guarantees strict ordering
+between samples. Reject a collapsed sample interval or missing interior grid.
+
+Recompute measurements after projection. Peak lag uses minimum sampled
+ulnar deviation from top through impact. Release here means the first
+halfway crossing toward the impact angle, interpolated linearly between
+samples. Both phases remain null without observable uncocking. This
+kinematic event differs from a measured helical wrist speed. Peak absolute
+torque (N·m) requires a separately solved, synchronized torque series.
+
+Run `python3 -m pytest tests/unit/swing_comparison/test_wrist_lag.py` for
+synthetic clock, C² boundary, sign, phase and torque checks.

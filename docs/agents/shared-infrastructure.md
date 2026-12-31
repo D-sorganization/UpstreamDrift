@@ -106,6 +106,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Swing variation comparison view](../../src/shared/python/swing_comparison/variation_view.py) for the headless ratio table, phase/time overlays, validity badges and failed-solve placeholder over bundle v1.
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Swing Family Requests and Library Records](../motion_pipeline/swing_family.md) for immutable requests, measured outcomes and admission metadata.
+   - [Wrist Lag and Release](../../src/shared/python/swing_comparison/wrist_lag.py)
    - [Swing Face Rotation](../../src/shared/python/swing_comparison/face_rotation.py)
    - [Swing Plane Tilt](../../src/shared/python/swing_comparison/plane_tilt.py)
    - [Swing Operator Phase Windows](../../src/shared/python/swing_comparison/operator_phase.py)
