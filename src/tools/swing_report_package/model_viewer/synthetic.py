@@ -145,7 +145,10 @@ def synthetic_scene(samples: int = 141) -> Scene:
     p = _points(t)
     names = list(p)
     pos: list[np.ndarray] = []
-    turned, vertices, faces, owner, weight = [], [], [], [], []
+    turned: list[np.ndarray] = []
+    vertices: list[np.ndarray] = []
+    faces: list[list[int]] = []
+    owner, weight = [], []
     com, inertia, parents = (
         [],
         [],
