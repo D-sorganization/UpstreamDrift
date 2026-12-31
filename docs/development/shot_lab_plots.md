@@ -27,5 +27,11 @@ a projection, with no claim of linear interpolation of the launch.
 Readouts are nominal. Ground and miss counts are per group. Retention
 includes all attempts. No distances or dispersions are validated.
 
+The header states the golfer's handedness. Each sample panel shows valid
+over attempted flights per group and flags a group with fewer than 30 valid
+flights. A group with no valid flight raises `ValueError` with its ground
+and miss counts instead of drawing blank panels.
+
 Run `python -m pytest tests/tools/shot_pattern_analysis/test_shot_lab_plots.py`
-to check all four overlays, each plot warning and the readouts.
+to check the plotted data for all four overlays, both hands, the setup and
+residual switches, the counts, each plot warning and the error paths.
