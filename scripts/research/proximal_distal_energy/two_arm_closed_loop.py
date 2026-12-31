@@ -429,7 +429,7 @@ def control_generalized_force(control: TwoArmControl) -> np.ndarray:
     )
 
 
-def _constraint_acceleration_bias(
+def constraint_acceleration_bias(
     q: np.ndarray, qdot: np.ndarray, params: TwoArmParams
 ) -> np.ndarray:
     """Return the exact autonomous-constraint bias ``Jdot(q, qdot) qdot``."""
@@ -478,7 +478,7 @@ def constraint_acceleration_bias_audit(
     ) / (12.0 * step)
     return float(
         np.linalg.norm(
-            _constraint_acceleration_bias(state, velocity, params)
+            constraint_acceleration_bias(state, velocity, params)
             - directional @ velocity
         )
     )
@@ -511,7 +511,7 @@ def solve_constrained_dynamics(
             f"got {rank}, expected {N_CONSTRAINTS}"
         )
     bias = coriolis_vector(state, velocity, params) + gravity_vector(state, params)
-    gamma = _constraint_acceleration_bias(state, velocity, params)
+    gamma = constraint_acceleration_bias(state, velocity, params)
     generalized = control_generalized_force(control)
     kkt = np.block(
         [
@@ -582,7 +582,8 @@ def drift_control_attribution(
 def _arm_joint_forces(
     q: np.ndarray,
     qdot: np.ndarray,
-    solution: DynamicsSolution,
+    qddot: np.ndarray,
+    contact_force_on_club_n: np.ndarray,
     params: TwoArmParams,
     *,
     side: str,
@@ -597,8 +598,8 @@ def _arm_joint_forces(
     forearm_angle = shoulder_angle + q[elbow_index]
     shoulder_speed = qdot[shoulder_index]
     forearm_speed = shoulder_speed + qdot[elbow_index]
-    shoulder_acceleration = solution.qddot[shoulder_index]
-    forearm_acceleration = shoulder_acceleration + solution.qddot[elbow_index]
+    shoulder_acceleration = qddot[shoulder_index]
+    forearm_acceleration = shoulder_acceleration + qddot[elbow_index]
 
     upper_com_acceleration = (
         0.5
@@ -621,7 +622,7 @@ def _arm_joint_forces(
         )
     )
     gravity = np.array([0.0, -params.gravity_m_s2])
-    hand_on_club = solution.contact_force_on_club_n[contact_index]
+    hand_on_club = contact_force_on_club_n[contact_index]
     elbow_on_forearm = (
         params.forearm_mass_kg * forearm_com_acceleration
         - params.forearm_mass_kg * gravity
@@ -633,6 +634,22 @@ def _arm_joint_forces(
         + elbow_on_forearm
     )
     return shoulder_on_upper, elbow_on_forearm, hand_on_club
+
+
+def joint_reactions(
+    q: np.ndarray,
+    qdot: np.ndarray,
+    qddot: np.ndarray,
+    contacts: np.ndarray,
+    params: TwoArmParams,
+) -> np.ndarray:
+    """Recover shoulder, elbow and grip forces in trajectory column order."""
+    return np.vstack(
+        [
+            _arm_joint_forces(q, qdot, qddot, contacts, params, side=side)
+            for side in ("right", "left")
+        ]
+    )
 
 
 def _trajectory_kinematics(
@@ -729,13 +746,13 @@ def two_arm_joint_transfer_trajectory(
             (total_force, split.total),
             (drift_force, split.drift),
         ):
-            right = _arm_joint_forces(
-                configuration, velocity, solution, params, side="right"
+            target[sample_index] = joint_reactions(
+                configuration,
+                velocity,
+                solution.qddot,
+                solution.contact_force_on_club_n,
+                params,
             )
-            left = _arm_joint_forces(
-                configuration, velocity, solution, params, side="left"
-            )
-            target[sample_index] = np.stack((*right, *left))
         control_force[sample_index] = (
             total_force[sample_index] - drift_force[sample_index]
         )
@@ -847,6 +864,7 @@ __all__ = [
     "DynamicsSolution",
     "TwoArmControl",
     "TwoArmParams",
+    "constraint_acceleration_bias",
     "constraint_jacobian",
     "constraint_vector",
     "contact_wrench",
@@ -855,6 +873,7 @@ __all__ = [
     "decompose_contact_forces",
     "drift_control_attribution",
     "gravity_vector",
+    "joint_reactions",
     "kinematics",
     "mass_matrix",
     "solve_constrained_dynamics",

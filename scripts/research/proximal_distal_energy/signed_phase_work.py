@@ -27,6 +27,7 @@ def phase_shares(
     time: np.ndarray, drift: np.ndarray, control: np.ndarray
 ) -> tuple[float, float] | None:
     """Signed percentages from phase power in watts, or None under cancellation."""
+    time, drift, control = (np.asarray(a, dtype=float) for a in (time, drift, control))
     if (
         time.ndim != 1
         or time.size < 2
@@ -56,10 +57,13 @@ def _drift_forces(q: np.ndarray, v: np.ndarray, params: arm.TwoArmParams) -> np.
         gravity_vector=arm.gravity_vector(q, params),
     )
     jac = arm.constraint_jacobian(q, params)
-    gamma = arm._constraint_acceleration_bias(q, v, params)
-    gram = jac @ np.linalg.solve(mass, jac.T)
+    gamma = arm.constraint_acceleration_bias(q, v, params)
+    response = np.linalg.solve(mass, jac.T)
+    gram = jac @ response
     # Multipliers act on the arms. The club receives their opposite.
-    return np.linalg.solve(gram, jac @ free + gamma).reshape(2, 2)
+    contacts = np.linalg.solve(gram, jac @ free + gamma)
+    acceleration = free - response @ contacts
+    return arm.joint_reactions(q, v, acceleration, contacts.reshape(2, 2), params)
 
 
 def _check_wrench(
@@ -72,9 +76,9 @@ def _check_wrench(
     force_error = power_error = 0.0
     for i, (state, speed) in enumerate(zip(q, v, strict=True)):
         independent = _drift_forces(state, speed, params)
-        error = float(np.max(np.abs(independent - tr.force_drift[i, _HANDS])))
+        error = float(np.max(np.abs(independent - tr.force_drift[i])))
         if not np.isfinite(error) or error > _FORCE_N:
-            raise ValueError("independent zero-command grip reactions disagree")
+            raise ValueError("independent zero-command joint reactions disagree")
         force_error = max(force_error, error)
         for component in _COMPONENTS:
             forces = getattr(tr, f"force_{component}")[i, _HANDS]
@@ -158,16 +162,16 @@ def _interface(
 ) -> dict[str, Any]:
     result: dict[str, Any] = {}
     powers: dict[str, np.ndarray] = {}
+
+    def combined(field: str) -> np.ndarray:
+        return np.sum(getattr(work, field)[:, columns], axis=1)
+
     for component in _COMPONENTS:
-
-        def combined(field: str, key: str = component) -> np.ndarray:
-            return np.sum(getattr(work, f"{field}_{key}")[:, columns], axis=1)
-
-        powers[component] = combined("total_power")
+        powers[component] = combined(f"total_power_{component}")
         result[component] = {
-            "force_power_w": combined("force_power").tolist(),
-            "couple_power_w": combined("couple_power").tolist(),
-            "work_j": combined("total_work").tolist(),
+            "force_power_w": combined(f"force_power_{component}").tolist(),
+            "couple_power_w": combined(f"couple_power_{component}").tolist(),
+            "work_j": combined(f"total_work_{component}").tolist(),
         }
     result["phase_end_drift_control_pct"] = phase_shares(
         time, powers["drift"], powers["control"]
