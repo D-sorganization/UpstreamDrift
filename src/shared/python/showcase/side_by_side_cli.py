@@ -1,7 +1,6 @@
 """Contracts for the side-by-side force/couple showcase command (#17978).
 
-Validates paths, frame layout, playback pacing and the HUD impact hold. It
-renders nothing and writes no video.
+Render a fitted swing or validate a request without a companion fit.
 """
 
 from __future__ import annotations
@@ -15,6 +14,7 @@ import math
 import os
 from pathlib import Path
 import sys
+from zipfile import BadZipFile
 from types import MappingProxyType
 from typing import Final, NoReturn, TextIO
 
@@ -291,6 +291,9 @@ def build_pacing_schedule(
         else:
             source = impact + flight_speed * (tau - swing_s)
             frames.append(PacingFrame(index, source, "ball_flight"))
+    # Ensure the nearest video tick actually depicts contact, even at fractional rates.
+    contact = min(len(frames) - 1, max(int(impact > start), round(swing_s * fps)))
+    frames[contact] = PacingFrame(contact, impact, "swing")
     detect_freeze_frames([frame.source_time_s for frame in frames])
     return tuple(frames)
 
@@ -363,10 +366,13 @@ class _Parser(argparse.ArgumentParser):
 def _build_parser() -> argparse.ArgumentParser:
     parser = _Parser(
         prog="showcase-cli",
-        description="Validate a showcase request (no video is rendered yet).",
+        description="Render a fitted swing. Without a companion fit, only validate the request.",
     )
     parser.add_argument("input_path", type=Path, help="fitted .c3d or .rw3 swing")
     parser.add_argument("output_path", type=Path, help="target .mp4")
+    parser.add_argument(
+        "--fit", type=Path, help="fit archive (default INPUT.showcase.npz)"
+    )
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
@@ -392,16 +398,40 @@ def main(argv: Sequence[str] | None = None, *, err_stream: TextIO | None = None)
         return EXIT_OK
     try:
         validate_cli_paths(args.input_path, args.output_path)
-        build_showcase_layout(args.width, args.height, args.fps)
+        layout = build_showcase_layout(args.width, args.height, args.fps)
         _bounded("swing_speed", args.swing_speed, SWING_SPEED_BOUNDS)
         _bounded("flight_speed", args.flight_speed, FLIGHT_SPEED_BOUNDS)
+        fit = args.fit or Path(f"{args.input_path}.showcase.npz")
+        if args.fit or fit.exists():
+            from src.shared.python.showcase.side_by_side_video import render_showcase
+
+            render_showcase(
+                args.input_path,
+                fit,
+                args.output_path,
+                layout,
+                args.swing_speed,
+                args.flight_speed,
+            )
+        else:
+            logger.warning("Validated only. Supply --fit to render a video.")
     except InputPathError as exc:
         _report(stream, exc.code, exc)
         return EXIT_PATH_ERROR
     except ShowcaseCliError as exc:
         _report(stream, exc.code, exc)
         return EXIT_CONTRACT_ERROR
-    logger.info("showcase request valid; no video rendered: %s", args.output_path)
+    except (
+        ImportError,
+        ValueError,
+        OSError,
+        RuntimeError,
+        KeyError,
+        BadZipFile,
+        EOFError,
+    ) as exc:
+        _report(stream, "render", exc)
+        return EXIT_CONTRACT_ERROR
     return EXIT_OK
 
 

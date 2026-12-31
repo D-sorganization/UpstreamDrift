@@ -107,6 +107,14 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Comparison Preset](../../src/shared/python/showcase/comparison_preset.py) — Two matched swings with provenance, alignment and normalisation. Load it with `preset_07_registry.resolve_preset_file`; [Comparison Layout](../../src/shared/python/fleet_render/comparison_layout.py) gives the split panels and the regenerator entry.
    - [Motion Layers](../../src/shared/python/motion_layers/__init__.py) — Kinematic isolation at the thorax: pivot and arm clocks, hard-cut takes and a flagged replay that dynamics code refuses. See [Motion Layers](../motion_pipeline/motion_layers.md).
+   - [Fitted swing video](../../src/shared/python/showcase/side_by_side_video.py)
+     runs with `MUJOCO_GL=egl python3 -m src.shared.python.showcase.side_by_side_cli swing.c3d clip.mp4 --fit fit.npz`
+     using MuJoCo, OpenCV and FFmpeg. Without a fit flag it looks for `INPUT.showcase.npz`, then falls back to validation only.
+     For C3D or RW3, store the hex `source_sha256`, zero-based integer `impact_frame` and one sample per capture frame.
+     In `joints_m[N,19,3]` (+X downrange, +Z up), give head, neck, left then right for each of
+     shoulder, elbow, wrist, hip, knee, ankle and toe, followed by grip, clubhead and ball.
+     Both `grip_wrench` and `ground_wrench` are world-frame N×6 arrays of XYZ forces (N) and
+     moments (N·m) at the grip and centre of pressure respectively. Use finite numeric arrays without pickles.
    - [Held-Out Swing Validation](../research/force_plate_contract/held_out.md) — Compare frozen predictions with paired plate and launch monitor exports.
    - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
    - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.
