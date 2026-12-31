@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
 
-from src.shared.python.core.contracts import precondition
+from src.shared.python.core.contracts import PreconditionError
 
 __all__ = [
     "InterfacePowerFrame",
@@ -66,10 +67,17 @@ class InterfacePowerFrame:
             raise ValueError("engine must be a non-empty string")
 
 
-@precondition(
-    lambda f, m, lv, av: len(f) == len(m) == len(lv) == len(av) == 3,
-    "force, moment and velocities must be 3-vectors",
-)
+def _power_vector(value: np.ndarray, name: str) -> np.ndarray:
+    vector = np.asarray(value)
+    if (
+        vector.shape != (3,)
+        or vector.dtype.kind not in "iuf"
+        or not np.isfinite(vector).all()
+    ):
+        raise PreconditionError(f"{name} must be a finite real 3-vector")
+    return vector.astype(np.float64, copy=False)
+
+
 def endpoint_interface_power_w(
     force_n: np.ndarray,
     moment_nm: np.ndarray,
@@ -77,9 +85,11 @@ def endpoint_interface_power_w(
     angular_velocity_rad_s: np.ndarray,
 ) -> float:
     """Robertson–Winter endpoint power ``F · v + M · ω`` [W]."""
-    return float(
-        np.dot(force_n, linear_velocity_m_s) + np.dot(moment_nm, angular_velocity_rad_s)
-    )
+    force = _power_vector(force_n, "force_n")
+    moment = _power_vector(moment_nm, "moment_nm")
+    velocity = _power_vector(linear_velocity_m_s, "linear_velocity_m_s")
+    omega = _power_vector(angular_velocity_rad_s, "angular_velocity_rad_s")
+    return float(force @ velocity + moment @ omega)
 
 
 def segment_energy_balance_residual_w(
@@ -93,5 +103,14 @@ def segment_energy_balance_residual_w(
 
     Gravity power (``m·g·v_com``) is reported separately and is not subtracted here.
     """
-    accounted = interface_power_w + external_power_w + actuator_power_w
-    return float(mechanical_energy_rate_w - accounted)
+    terms = (
+        mechanical_energy_rate_w,
+        interface_power_w,
+        external_power_w,
+        actuator_power_w,
+    )
+    for term in terms:
+        if np.asarray(term).dtype.kind not in "iuf" or not math.isfinite(term):
+            raise PreconditionError("Energy balance terms must be finite real powers")
+    rate, interface, external, actuator = map(float, terms)
+    return math.fsum((rate, -interface, -external, -actuator))
