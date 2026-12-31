@@ -195,3 +195,14 @@ it('mounts outside the controls panel, which is hidden across the layout breakpo
   expect(screen.getByRole('dialog').closest('aside')).toBeNull();
   await waitFor(() => expect(screen.getByLabelText('Load lesson')).toBeInTheDocument());
 });
+
+it('keeps the current lesson open if its player was replaced', () => {
+  const { props, view } = studio();
+  props.onApply = () => { throw new Error('Recording changed'); };
+  view.rerender(<LessonStudio {...props} />);
+  click('Add cue');
+  click('Use this position');
+  expect(screen.getByRole('alert')).toHaveTextContent('Recording changed');
+  expect(props.close).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Cue title')).toBeVisible();
+});

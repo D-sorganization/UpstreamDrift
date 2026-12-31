@@ -361,6 +361,34 @@ it("labels estimated poses separately from exact frames and exposes interval dur
   expectFrame(1);
 });
 
+it("keeps the swing ribbon on recorded frames, honors loops and clears on replacement", async () => {
+  const { rerender } = await show();
+  expect(screen.queryByLabelText("First Marker")).toBeNull();
+  press("Swing Ribbon");
+  expect(screen.getByLabelText("First Marker")).toHaveValue("0");
+  expect(screen.getByLabelText("Second Marker")).toHaveValue("1");
+  expect(screen.getByLabelText("Show Floor Grid")).not.toBeChecked();
+  toggle("Show Floor Grid");
+  fireEvent.change(screen.getByLabelText("Crossbars"), { target: { value: "5" } });
+  expect(screen.getByText("Every 5 frames · 500 ms")).toBeVisible();
+  slide(3);
+  expect(screen.getByText(/Recorded span · 1–3 · 200 ms/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Ribbon History"), { target: { value: "100" } });
+  expect(screen.getByText(/Recorded span · 2–3 · 100 ms/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText("First Marker"), { target: { value: "1" } });
+  expect(screen.getByLabelText("Second Marker")).toHaveValue("0");
+  slide(2);
+  press("Set Start");
+  expect(screen.getByText(/One sample/)).toBeVisible();
+  toggle("Smooth Motion");
+  press("Play");
+  act(() => vi.advanceTimersByTime(50));
+  expect(screen.getByText(/One sample/)).toBeVisible();
+  press("Pause");
+  rerender(<KinematicsViewer document={{ ...CLIP, frame_rate_hz: 20 }} />);
+  expect(screen.queryByLabelText("First Marker")).toBeNull();
+});
+
 it("marks zero, seeks recorded offsets and clears the ruler with the clip", async () => {
   const view = await show();
   slide(2);

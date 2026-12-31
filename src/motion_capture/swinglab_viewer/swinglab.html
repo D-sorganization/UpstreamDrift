@@ -90,6 +90,11 @@ body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}bod
 body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 .compact header,.compact #tools,.compact #side>*{display:none}@media(max-width:700px){#bar{flex-wrap:wrap}#track{order:1;flex-basis:100%}#time{margin-left:auto}}
 @media(max-width:640px){header{gap:2px 8px;padding:4px 14px}header h1{order:-2}header label:has(#backdrop){order:-1}label:has(#backdrop) span{display:none}#backdrop{min-height:44px;padding:6px 5px}#summary{width:100%}header button{min-height:44px;padding:6px 9px}}
+dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:14px;width:min(680px,95vw);padding:18px;overflow-wrap:anywhere}
+#comparison small{color:#a9bcc4}dialog::backdrop{background:#060c12bb}dialog h2{margin:0 auto 0 0;font-size:18px}dialog select{max-width:100%}
+#bands{width:100%;height:190px;display:block}#phase{width:100%;accent-color:#7fd6c2}
+#ranking{padding-left:24px;margin-bottom:0}#ranking li{padding:5px;border-top:1px solid #38505d}
+#ranking li::marker,#estimate{color:#7fd6c2}dialog button,dialog select,#compare{min-height:44px}
 </style>
 </head>
 <body>
@@ -165,12 +170,23 @@ body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 <button id="confirm">Confirm</button><small id="badge"></small>
 <span aria-live="polite">Validation Inspector · <span id="warnings"></span></span></div>
 <label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
-<button id="gap">Next gap</button><label>Rail <select id="joint"></select></label>
+<button id="gap">Next gap</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden><label>Rail <select id="joint"></select></label>
 <small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>
 <footer id="bar" class="row"><button id="play">Play</button><button id="back" aria-label="Previous frame">◀</button><button id="forward" aria-label="Next frame">▶</button>
 <div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div><output id="time"></output><button id="toggle" aria-expanded="true" aria-controls="head tools side">Hide controls</button></footer>
 </div>
 <div id="hover" hidden></div>
+<dialog id="comparison" aria-labelledby="comparisonTitle">
+<div class="row"><h2 id="comparisonTitle">Swing variability</h2><button id="closeProfile">Close</button></div>
+<p id="estimate"></p><select id="metric" aria-label="Comparison metric"></select>
+<p>Mean with ±1 SD and ±2 SD bands</p>
+<canvas id="bands" role="img" aria-label="Mean and between-swing variation from P1 to P10"></canvas>
+<input id="phase" type="range" min="0" max="90" value="0" aria-label="Swing phase">
+<output id="reading"></output>
+<h3>Largest relative differences</h3>
+<small>Ranked by SD relative to each curve’s RMS. Residual noise can include fast motion.</small>
+<ol id="ranking"></ol>
+</dialog>
 <!-- bundle -->
 </body>
 </html>

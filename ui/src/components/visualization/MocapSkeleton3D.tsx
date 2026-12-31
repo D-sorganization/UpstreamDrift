@@ -12,6 +12,8 @@
  * See issue #8406.
  */
 
+import { RibbonScene } from '../viewers/ribbon/RibbonScene';
+import type { Sweep } from '../viewers/ribbon/range';
 import { scene, type Edge, type Focus } from '@/components/markers/scene';
 import { appearance, DEFAULT_MARKERS, type Appearance } from './markerStyle';
 import { Canvas } from '@react-three/fiber';
@@ -49,6 +51,7 @@ interface MocapSkeleton3DProps {
   focusedMarkers?: readonly string[];
   extraLinks?: readonly (readonly [string, string])[];
   trails?: readonly MarkerTrail[];
+  sweep?: Sweep & { fill: boolean; grid: boolean };
 }
 
 /** Normalize a joint position into a 3-tuple (missing z treated as 0). */
@@ -162,10 +165,11 @@ export function MocapSkeleton3D({
   focusedMarkers,
   extraLinks,
   trails,
+  sweep,
 }: MocapSkeleton3DProps) {
   const [x, y, z] = fit?.center ?? [0, 0, 0];
   const r = fit?.radius ?? 1;
-  const gridVisible = showGrid && look.grid;
+  const gridVisible = showGrid && look.grid && (!sweep || sweep.grid);
   // A bounding sphere at 3 radii subtends less than the 25° half field.
   const eye: [number, number, number] = fit
     ? [x + r * 1.2, y + r * 0.6, z + r * 2.7]
@@ -216,6 +220,8 @@ export function MocapSkeleton3D({
           extraLinks={extraLinks}
           trails={trails}
         />
+
+        {sweep && <RibbonScene sweep={sweep} fill={sweep.fill} />}
 
         {gridVisible && !fit && <axesHelper args={[0.5]} />}
       </Canvas>
