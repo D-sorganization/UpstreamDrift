@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 
 import { buildSwingLabHtml, inlineModule } from '../../../src/motion_capture/swinglab_viewer/build.mjs';
 import { generateDemoRW3 } from '../../../src/motion_capture/rw3_viewer/core.mjs';
-import { contrastRatio } from './swinglab_contrast.mjs';
+import { contrastRatio, contrasts } from './swinglab_contrast.mjs';
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'swinglab-'));
 const html = buildSwingLabHtml({ outputPath: 'viewer.html', baseDir: directory });
@@ -18,17 +18,6 @@ test.after(() => fs.rmSync(directory, { recursive: true }));
 
 function playwright() {
   try { return createRequire(import.meta.url)('playwright'); } catch { return null; }
-}
-
-/** Contrast the browser really computes for each control, so a cascade mistake cannot hide. */
-async function contrasts(page) {
-  const colors = await page.evaluate(() => ['#backdrop', '#joint', '#demo', '#play', '#gap', '#open', '#hover', '#error', '#warning', '#cameras button', '#presets button', 'legend', '#joints label'].map((target) => {
-    let surface = document.querySelector(target);
-    const { color } = getComputedStyle(surface), background = () => getComputedStyle(surface).backgroundColor;
-    while (background() === 'rgba(0, 0, 0, 0)') surface = surface.parentElement;
-    return [target, color, background(), getComputedStyle(document.body).backgroundColor];
-  }));
-  return colors.map(([target, ...rest]) => [target, contrastRatio(...rest)]);
 }
 
 test('the bundle is one valid script with no import left and no HTML sink', () => {
@@ -342,7 +331,9 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(pathToFileURL(html).href);
+    await page.click('#events summary');
     await page.click('#coach summary');
+    assert.equal(await page.locator('#events').evaluate(el => el.open), false, 'coaching must close event pins');
     const label = '<img src=x onerror=alert(1)>';
     await page.fill('#coachText', label);
     await page.click('#addCoach');
@@ -380,6 +371,8 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     await page.fill('#coachXYZ', '0 1 1');
     await page.click('#addCoach');
     assert.equal(await page.locator('#coachList section').count(), 3);
+    await page.locator('#coach').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    assert.ok(await page.locator('#coach summary').evaluate(el => el.getBoundingClientRect().top >= el.parentElement.getBoundingClientRect().top), 'keep the panel toggle accessible');
     await page.click('#demo');
     assert.equal(await page.locator('#coachList input[type=text]').count(), 0);
     const open = async (x, name = 'swing.rw3') => {

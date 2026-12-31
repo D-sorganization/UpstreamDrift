@@ -7,6 +7,7 @@ import { CAMERA_PRESETS, addressView, cameraPreset } from './camera_presets.mjs'
 import { TRACE_PRESETS, createSelection, groupItems, jointLabel, presetItems } from './trace_drawer.mjs';
 import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
+import { eventPins, ghostFrame } from './pins.mjs';
 import { createStudio } from './studio.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 import { createCoach } from './coach_view.mjs';
@@ -16,8 +17,9 @@ const TRAIL_FRAMES = 160, HOVER_RADIUS_PX = 12, ANY_JOINT = 'Worst of all joints
 const renderer = new THREE.WebGLRenderer({ canvas: $('scene'), antialias: true });
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 0.01, 100);
 const orbit = { yaw: 0.5, pitch: 0.15, distance: 4, target: new THREE.Vector3() };
-const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020);
+const MEASURED = new THREE.Color(0xe6eef0), ESTIMATED = new THREE.Color(0xffb020), GHOST = new THREE.Color(0xff93ca);
 const point = new THREE.Vector3(), matrix = new THREE.Matrix4();
+let ghost = null, ghostGeneration = 0;
 let swing = null, timer = 0, generation = 0;
 const selection = createSelection();
 renderer.shadowMap.enabled = true;
@@ -105,15 +107,16 @@ function render() {
 
 const isPlaced = (track, frame) => track.status[frame] <= FRAME_STATUS.INTERPOLATED;
 
-/** Joints and bones; a joint without a position is hidden, with every bone that needs it. */
-function createSkeleton(tracks) {
+/** Joints and bones; a joint without a position is hidden, with every bone that needs it. A ghost is pink and drawn over the solid figure. */
+function createSkeleton(tracks, overlay = false) {
+  const tint = overlay ? { transparent: true, opacity: 0.72, depthTest: false, depthWrite: false } : {};
   const byItem = new Map(tracks.map((track) => [track.item, track]));
   const bones = SKELETON_PAIRS.map(([a, b]) => [byItem.get(a), byItem.get(b)]).filter(([a, b]) => a && b);
-  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial(), tracks.length);
+  const joints = new THREE.InstancedMesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial(tint), tracks.length);
   // Allocated before the first render: r128 compiles instance colors in only when they exist.
   joints.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(3 * tracks.length), 3);
   const position = new THREE.BufferAttribute(new Float32Array(6 * bones.length), 3);
-  const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: 0x8fa6b0 }));
+  const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', position), new THREE.LineBasicMaterial({ color: overlay ? 0xff93ca : 0x8fa6b0, ...tint }));
   joints.frustumCulled = lines.frustumCulled = false;
   return {
     objects: [joints, lines],
@@ -121,7 +124,7 @@ function createSkeleton(tracks) {
       let vertex = 0, drawn = 0;
       for (const track of tracks) {
         if (!isPlaced(track, frame)) continue;
-        joints.setColorAt(drawn, track.valid[frame] ? MEASURED : ESTIMATED);
+        joints.setColorAt(drawn, !track.valid[frame] ? ESTIMATED : overlay ? GHOST : MEASURED);
         joints.setMatrixAt(drawn++, matrix.setPosition(point.fromArray(track.positions, 3 * frame)));
       }
       for (const bone of bones) {
@@ -214,6 +217,7 @@ function show(frame) {
   showDelivery();
   swing.skeleton.show(frame);
   swing.studio.show(frame);
+  displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
   render();
 }
@@ -243,10 +247,10 @@ function resize() {
   render();
 }
 
-/** On a narrow window an open panel takes its own space, so the swing stays in view below it. */
+/** On a narrow window an open side panel takes its own space, so the swing stays in view below it. */
 function fitStage() {
-  const apart = window.innerWidth <= 720 && ($('coach').open || $('delivery').open || $('metrics').open) && !document.body.classList.contains('compact');
-  const top = ($('coach').open ? $('coach') : $('metrics')).getBoundingClientRect().bottom, end = window.innerHeight - $('bar').getBoundingClientRect().top;
+  const apart = window.innerWidth <= 720 && $('views').querySelector('details[open]') && !document.body.classList.contains('compact');
+  const top = Math.max(...[...$('views').children].map((panel) => panel.getBoundingClientRect().bottom)), end = window.innerHeight - $('bar').getBoundingClientRect().top;
   $('stage').style.inset = apart ? `${Math.ceil(top)}px 0 ${Math.ceil(end)}px` : '';
 }
 
@@ -338,15 +342,22 @@ function applyFrameRotation(tracks, matrix) {
 }
 /* frame-end */
 
+function captureTracks(parsed) {
+  const tracks = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => fillTrack(buildTrack(parsed, item), parsed.sampleRate));
+  if (tracks.length === 0) throw new Error('No item has X, Y, Z channels.');
+  return tracks;
+}
+
 /** Replace the scene only after the whole capture has been read. */
 function load(parsed, source, override) {
   // Gaps are filled in source axes, then rotated: hover text keeps source coordinates for estimates too.
-  const raw = parsed.items.filter((item) => ['X', 'Y', 'Z'].every((axis) => axis in parsed.itemMap[item])).map((item) => fillTrack(buildTrack(parsed, item), parsed.sampleRate));
-  if (raw.length === 0) throw new Error('No item has X, Y, Z channels.');
+  const raw = captureTracks(parsed);
   const state = resolveFrame(raw,parsed.meta,override);
   // The frame table is Three.js +Y up; this scene is +Z up, so (x, y, z) becomes (x, -z, y).
-  const [x, y, z] = state.matrix;
-  const tracks = applyFrameRotation(raw, [x, z.map((v) => -v), y]);
+  const [x, y, z] = state.matrix, matrix = [x, z.map((v) => -v), y];
+  const tracks = applyFrameRotation(raw, matrix);
+  // New axes for the same recording keep its pins and ghost; another recording clears them.
+  const kept = swing?.capture === parsed ? { pins: swing.pins, ghost } : {};
   for (const key of ['up','target']) {
     const choices = axes.filter(a => key==='up' || a[1]!==state.up[1]);
     $(key).replaceChildren(...choices.map(a => new Option(a,a)));
@@ -361,6 +372,7 @@ function load(parsed, source, override) {
   $('warnings').textContent=state.warnings.join(' ');
   if (override?.confirmed) return; // The same axes only update the badge and warnings.
   stop();
+  removeGhost();
   for (const child of [...scene.children]) scene.remove(child);
   scene.add(backdropGroup);
   swing?.studio.dispose();
@@ -370,10 +382,13 @@ function load(parsed, source, override) {
   const traces = tracks.map((track) => createTraceView(THREE, track));
   swing = { metrics: captureMetrics(parsed), tracks, traces, skeleton: createSkeleton(tracks), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate };
   swing.capture = parsed;
-  swing.up = state.up;
+  swing.up = state.up; swing.matrix = matrix;
   $('deliveryTarget').value = $('loftInput').value = '';
   $('lead').value = 'L';
   clearDelivery();
+  swing.pins = kept.pins ?? (parsed.rows.length >= 10 ? eventPins(parsed.rows.length) : null);
+  if (kept.ghost) placeGhost(kept.ghost);
+  updatePins();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   placeFloor(tracks);
   swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
@@ -462,6 +477,89 @@ async function openFile(file) {
   } catch (error) { if (request === generation) $('error').textContent = `Cannot open this file: ${error.message}`; }
 }
 
+const pinNames = ['Address', 'Takeaway', 'Lead arm parallel', 'Top', 'Early downswing', 'Shaft parallel', 'Impact', 'Release', 'Follow-through', 'Finish'];
+$('eventIndex').replaceChildren(...pinNames.map((name, i) => new Option(`P${i + 1} · ${name}`, String(i))));
+$('eventIndex').value = '3';
+const selectedPin = () => Number($('eventIndex').value);
+const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixed(4)} s` : `${frame} · no clock`;
+
+function displayGhost(frame) {
+  if (!ghost) return;
+  const mapped = ghostFrame(swing.pins, ghost.pins, frame);
+  for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
+  if (mapped !== null) ghost.skeleton.show(mapped);
+  $('ghostTime').textContent = mapped === null ? 'Ghost outside P1–P10' : `Ghost · ${nativeStamp(mapped, ghost.rate)}`;
+}
+
+function updateSlider(id, capture) {
+  const i = selectedPin(), pins = capture.pins, frame = pins.frames[i];
+  const [min, max] = pins.bounds(i);
+  const slider = $(id + 'Pin');
+  slider.min = min; slider.max = max; slider.value = frame;
+  const kind = pins.edited(i) ? 'Edited' : 'Guide';
+  $(id + 'Label').textContent = `${id === 'ghost' ? 'Ghost' : 'Main'} · ${kind} · ${nativeStamp(frame, capture.rate)}`;
+}
+
+function updatePins() {
+  $('events').hidden = !swing.pins;
+  if (!swing.pins) $('events').open = false;
+  $('ghostRow').hidden = $('clearGhost').hidden = !ghost;
+  $('addGhost').textContent = ghost ? 'Replace ghost' : 'Open ghost RW3';
+  if (swing.pins) updateSlider('primary', swing);
+  if (ghost) updateSlider('ghost', ghost);
+}
+
+function focusEvent() {
+  updatePins();
+  seek(swing.pins.frames[selectedPin()]);
+}
+
+function removeGhost() {
+  ghostGeneration++;
+  if ($('error').textContent.startsWith('Cannot open ghost:')) $('error').textContent = '';
+  if (!ghost) return;
+  for (const object of ghost.skeleton.objects) {
+    scene.remove(object);
+    object.dispose?.();
+    object.geometry.dispose();
+    object.material.dispose();
+  }
+  ghost = null;
+  $('ghostTime').textContent = '';
+}
+
+/** Show a ghost in the main recording's display axes; both files must share their source axes. */
+function placeGhost({ raw, pins, rate }) {
+  const skeleton = createSkeleton(applyFrameRotation(raw, swing.matrix), true);
+  removeGhost();
+  ghost = { raw, skeleton, pins, rate };
+  scene.add(...skeleton.objects);
+}
+
+async function openGhost(file) {
+  if (!file || !swing.pins) return;
+  const request = ++ghostGeneration;
+  try {
+    const text = await file.text();
+    if (request !== ghostGeneration) return;
+    const parsed = parseRW3(text, file.name);
+    const pins = eventPins(parsed.rows.length), raw = captureTracks(parsed);
+    if (measuredBox(raw).isEmpty()) throw new Error('No measured positions.');
+    placeGhost({ raw, pins, rate: parsed.sampleRate });
+    $('error').textContent = '';
+    focusEvent();
+  } catch (error) {
+    if (request === ghostGeneration) $('error').textContent = `Cannot open ghost: ${error.message}`;
+  }
+}
+
+$('eventIndex').onchange = focusEvent;
+$('resetPins').onclick = () => { swing.pins.reset(); ghost?.pins.reset(); focusEvent(); };
+$('primaryPin').oninput = (e) => { swing.pins.set(selectedPin(), Number(e.target.value)); focusEvent(); };
+$('ghostPin').oninput = (e) => { ghost.pins.set(selectedPin(), Number(e.target.value)); focusEvent(); };
+$('addGhost').onclick = () => $('ghostFile').click();
+$('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
+$('clearGhost').onclick = () => { removeGhost(); updatePins(); render(); };
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
   out.x = (point.x + 1) * 0.5 * $('stage').clientWidth; out.y = (1 - point.y) * 0.5 * $('stage').clientHeight;
@@ -526,11 +624,7 @@ document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0])
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'metrics', 'coach', 'side', 'bar']) panels.observe($(id));
-// A narrow window has room for one open panel beside the swing.
-for (const [id, other] of [['metrics', 'delivery'], ['delivery', 'metrics']]) {
-  $(id).addEventListener('toggle', () => { if ($(id).open && window.innerWidth <= 720) $(other).open = false; });
-}
+for (const id of ['delivery', 'events', 'metrics', 'coach', 'side', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
