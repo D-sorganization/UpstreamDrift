@@ -21,6 +21,9 @@ RUNG_ORDER = (
 )
 RECEIPT_SCHEMA_VERSION = "wp4-scorecard/1"
 DEFAULT_MAX_C3D_DROPOUT_FRACTION = 0.05
+# Round the worst tracked marker up to a whole percent (#18176). This is
+# an input compatibility bound, not a guarantee of fit quality.
+DEFAULT_MAX_MARKER_DROPOUT_FRACTION = 0.86
 _CPU_LIMITS_S = (math.inf, 120.0, 600.0)
 
 
@@ -51,6 +54,14 @@ def _nonnegative(value: object) -> float:
     return number
 
 
+def _dropout_limit(value: object, name: str) -> float:
+    """Keep both limits finite and strictly below complete loss."""
+    limit = _nonnegative(value)
+    if limit >= 1.0:
+        raise LadderValidationError(f"{name} must be in [0, 1)")
+    return limit
+
+
 def _declared_frames(source: Path) -> int:
     """Check the original frame range before ezc3d repairs short recordings."""
     with source.open("rb") as stream:
@@ -73,6 +84,7 @@ def _validate_marker_frames(
     frame_count: int,
     marker_count: int,
     max_dropout_fraction: float,
+    max_marker_dropout_fraction: float,
 ) -> None:
     """Verify marker coordinates, accepting only negative-residual C3D dropouts."""
     if len(points_xyz) != frame_count * marker_count or np.isinf(points_xyz).any():
@@ -110,11 +122,19 @@ def _validate_marker_frames(
     if scaled_nonfinite != raw_nonfinite:
         raise CorruptC3DInputError("unit scaling corrupted marker coordinates")
 
-    dropout_fraction = float((~all_finite).mean())
+    dropout_fraction = raw_nonfinite / all_finite.size
     if not all_finite.any() or dropout_fraction > max_dropout_fraction:
         raise CorruptC3DInputError(
             f"marker dropout fraction {dropout_fraction:.4f} exceeds limit "
             f"{max_dropout_fraction:.4f}"
+        )
+
+    marker_fractions = (~all_finite).mean(axis=1)
+    worst = int(marker_fractions.argmax())
+    if marker_fractions[worst] > max_marker_dropout_fraction:
+        raise CorruptC3DInputError(
+            f"marker index {worst} dropout fraction {marker_fractions[worst]:.4f} "
+            f"exceeds limit {max_marker_dropout_fraction:.4f}"
         )
 
 
@@ -122,11 +142,20 @@ def validate_c3d_file(
     path: Path | str,
     *,
     max_dropout_fraction: float = DEFAULT_MAX_C3D_DROPOUT_FRACTION,
+    max_marker_dropout_fraction: float = DEFAULT_MAX_MARKER_DROPOUT_FRACTION,
 ) -> Path:
-    """Read all frames through the shared reader in meters before accepting a recording."""
-    limit = _nonnegative(max_dropout_fraction)
-    if limit >= 1.0:
-        raise LadderValidationError("max_dropout_fraction must be in [0, 1)")
+    """Read frames in meters and require both file and per-marker dropout limits.
+
+    Both bounds are inclusive fractions in [0, 1). Count missing samples across
+    all marker-frame pairs for the file and across frames for each marker.
+    Among the 17 captures in data/ (TA driver, TA iron and CMU 64_01–64_15),
+    the worst marker missed 562 of 657 frames in C3D_TA_Iron (85.54%).
+    The default 86% preserves those inputs while rejecting absent tracks.
+    """
+    limit = _dropout_limit(max_dropout_fraction, "max_dropout_fraction")
+    marker_limit = _dropout_limit(
+        max_marker_dropout_fraction, "max_marker_dropout_fraction"
+    )
     if not isinstance(path, (str, Path)):
         raise CorruptC3DInputError("expected a C3D file path")
     source = Path(path)
@@ -150,6 +179,7 @@ def validate_c3d_file(
             meta.frame_count,
             meta.marker_count,
             limit,
+            marker_limit,
         )
         analog = reader.analog_dataframe()["value"].to_numpy()
         if meta.analog_count or analog.size:
@@ -235,7 +265,7 @@ class RungOutcome:
     tau_fb_rms_nm: float
 
     def __post_init__(self) -> None:
-        if self.rung_id not in RUNG_ORDER[:3]:
+        if not isinstance(self.rung_id, str) or self.rung_id not in RUNG_ORDER[:3]:
             raise UnsupportedRungError("expected a measured rung")
         for metric in fields(self):
             if metric.name != "rung_id":
@@ -306,8 +336,15 @@ def verify_receipt(
     """Recompute the verdict from measurements and caller-trusted gates."""
     if not isinstance(expected_gates, PassGates):
         raise LadderValidationError("expected PassGates")
-    if not isinstance(receipt, LadderReceipt) or receipt != score_ladder(
-        receipt.rung_history, expected_gates
+    if (
+        not isinstance(receipt, LadderReceipt)
+        or not isinstance(receipt.schema_version, str)
+        or not isinstance(receipt.final_status, str)
+        or (
+            receipt.winning_rung is not None
+            and not isinstance(receipt.winning_rung, str)
+        )
+        or receipt != score_ladder(receipt.rung_history, expected_gates)
     ):
         raise LadderValidationError("inconsistent scorecard")
     return True
