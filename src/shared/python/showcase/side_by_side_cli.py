@@ -1,7 +1,7 @@
 """Contracts for the side-by-side force/couple showcase command (#17978).
 
-This slice validates paths, frame layout and playback pacing. It renders
-nothing and writes no video.
+Validates paths, frame layout, playback pacing and the HUD impact hold. It
+renders nothing and writes no video.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import math
 import os
 from pathlib import Path
 import sys
+from types import MappingProxyType
 from typing import Final, NoReturn, TextIO
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,12 @@ class FreezeFrameError(ShowcaseCliError):
     code = "freeze-frame"
 
 
+class HudContractError(ShowcaseCliError):
+    """A HUD series cannot give a truthful readout."""
+
+    code = "hud"
+
+
 @dataclass(frozen=True, slots=True)
 class Rect:
     """Pixel rectangle with a top-left origin."""
@@ -105,6 +112,15 @@ class PacingFrame:
     index: int
     source_time_s: float
     phase: str
+
+
+@dataclass(frozen=True, slots=True)
+class HudFrameState:
+    """HUD readouts of one source frame; ``None`` means no live sample."""
+
+    frame: int
+    values: Mapping[str, float | None]
+    status_label: str
 
 
 def _is_int(value: object) -> bool:
@@ -277,6 +293,61 @@ def build_pacing_schedule(
             frames.append(PacingFrame(index, source, "ball_flight"))
     detect_freeze_frames([frame.source_time_s for frame in frames])
     return tuple(frames)
+
+
+def _hud_samples(name: str, samples: Sequence[float | None]) -> list[float | None]:
+    """Return samples with missing or non-finite entries replaced by ``None``."""
+    if not isinstance(samples, Sequence) or isinstance(samples, str | bytes):
+        raise HudContractError(f"{name} must be a sequence of numbers")
+    for value in samples:
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int | float)
+        ):
+            raise HudContractError(f"{name} has a non-numeric sample: {value!r}")
+    return [value if _is_finite(value) else None for value in samples]
+
+
+def evaluate_hud_timeline(
+    series: Mapping[str, Sequence[float | None]], impact_frame: int
+) -> tuple[HudFrameState, ...]:
+    """Show live readouts before impact, then hold them marked ``at impact``.
+
+    A held value is the last finite sample at or before ``impact_frame``;
+    later samples are never read into the readout.
+
+    Raises:
+        HudContractError: for empty or unequal series, non-numeric samples, a
+            bad ``impact_frame`` or a metric with nothing finite to hold.
+    """
+    if not isinstance(series, Mapping) or not series:
+        raise HudContractError("series must be a non-empty mapping")
+    clean = {name: _hud_samples(name, data) for name, data in series.items()}
+    lengths = {len(data) for data in clean.values()}
+    if len(lengths) != 1:
+        raise HudContractError(f"series lengths differ: {sorted(lengths)}")
+    n_frames = lengths.pop()
+    if not _is_int(impact_frame) or not 0 <= impact_frame < n_frames:
+        raise HudContractError(f"bad impact_frame: {impact_frame!r} of {n_frames}")
+    held: dict[str, float | None] = {}
+    for name, data in clean.items():
+        finite = [value for value in data[: impact_frame + 1] if value is not None]
+        if not finite:
+            raise HudContractError(f"{name} has no finite sample up to impact")
+        held[name] = finite[-1]
+    frozen = MappingProxyType(held)
+    live = (
+        HudFrameState(
+            frame,
+            MappingProxyType({name: data[frame] for name, data in clean.items()}),
+            "live",
+        )
+        for frame in range(impact_frame)
+    )
+    after = (
+        HudFrameState(frame, frozen, "at impact")
+        for frame in range(impact_frame, n_frames)
+    )
+    return (*live, *after)
 
 
 class _UsageError(Exception):
