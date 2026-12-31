@@ -402,4 +402,42 @@ describe('AffineDriftCompareViewer', () => {
     rerender(<AffineDriftCompareViewer data={cloneFixture()} />);
     expect(screen.queryByTestId('claude-handoff-payload')).not.toBeInTheDocument();
   });
+
+  it.each([
+    ['before the first sample', 'top_of_swing', -9999],
+    ['after the last sample', 'impact', 9999],
+  ] as const)('rejects a marker time %s instead of snapping it to the end', (_label, name, time) => {
+    const bad = cloneFixture();
+    bad.markers[name].time_s = time;
+    bad.markers[name].frame_index = time < 0 ? 0 : bad.time_s.length - 1;
+    expectRejected(bad, new RegExp(`markers\\.${name}\\.time_s .* outside the sampled range`));
+  });
+
+  it.each([
+    ['inverted', 6, 2],
+    ['coincident', 6, 6],
+  ])('rejects %s Top of Swing and Impact markers', (_label, top, impact) => {
+    const bad = cloneFixture();
+    bad.markers.top_of_swing = { label: 'Top of Swing', frame_index: top, time_s: bad.time_s[top] };
+    bad.markers.impact = { label: 'Impact', frame_index: impact, time_s: bad.time_s[impact] };
+    expectRejected(bad, /top_of_swing must precede markers\.impact/);
+  });
+
+  it('never prints "-0.0" or "-0.00" for tiny negative angles and times', () => {
+    const tiny = cloneFixture();
+    const idx = tiny.markers.impact.frame_index;
+    tiny.time_s[idx] = -0.001;
+    tiny.markers.impact.time_s = -0.001;
+    tiny.runs[0].trunk_angle_deg[idx] = -0.04;
+    tiny.runs[1].trunk_angle_deg[idx] = -0.001;
+    const { container } = render(<AffineDriftCompareViewer data={tiny} />);
+    expect(container.textContent).not.toMatch(/-0\.0+(?!\d)/);
+    expect(screen.getByTestId('active-time-readout')).toHaveTextContent('t = 0.00 s');
+  });
+
+  it('rejects a bone naming a joint that only exists on the object prototype', () => {
+    const bad = cloneFixture();
+    bad.skeleton_bones = [...bad.skeleton_bones, ['pelvis', 'constructor']];
+    expectRejected(bad, /missing joint constructor/);
+  });
 });

@@ -67,6 +67,10 @@ const needNonEmptyString = (raw: unknown, where: string): string => {
 /** Collapses -0 to canonical +0 so payloads never emit "-0". */
 const normalizeZero = (value: number): number => (value === 0 ? 0 : value);
 
+/** `toFixed` that never prints "-0.0" for a value that rounds to zero. */
+const formatFixed = (value: number, digits: number): string =>
+  normalizeZero(Number(value.toFixed(digits))).toFixed(digits);
+
 type MarkerEvent = 'topOfSwing' | 'impact';
 type HandoffEvent = MarkerEvent | 'scrub';
 
@@ -182,6 +186,10 @@ function parseFrame(raw: unknown, runId: string, index: number): SkeletonFrame {
   return frame;
 }
 
+/** Own keys only: "constructor" and friends must not count as sampled joints. */
+const hasJoint = (frame: SkeletonFrame, joint: string): boolean =>
+  Object.prototype.hasOwnProperty.call(frame, joint);
+
 function parseRun(
   raw: unknown,
   index: number,
@@ -211,9 +219,9 @@ function parseRun(
   const frames = raw.frames.map((frame, f) => parseFrame(frame, id, f));
   for (let f = 0; f < frames.length; f += 1) {
     for (const [a, b] of bones) {
-      if (!frames[f][a] || !frames[f][b]) {
+      if (!hasJoint(frames[f], a) || !hasJoint(frames[f], b)) {
         throw new Error(
-          `Invalid AffineDrift fixture: ${id}.frames[${f}] is missing joint ${frames[f][a] ? b : a} referenced by skeleton_bones`,
+          `Invalid AffineDrift fixture: ${id}.frames[${f}] is missing joint ${hasJoint(frames[f], a) ? b : a} referenced by skeleton_bones`,
         );
       }
     }
@@ -231,6 +239,11 @@ function parseMarker(raw: unknown, name: string, frameTimes: number[]): AffineDr
     );
   }
   const time_s = needFiniteNumber(raw.time_s, `${name}.time_s`);
+  if (time_s < frameTimes[0] || time_s > frameTimes[frameCount - 1]) {
+    throw new Error(
+      `Invalid AffineDrift fixture: ${name}.time_s ${time_s} is outside the sampled range ${frameTimes[0]}..${frameTimes[frameCount - 1]}`,
+    );
+  }
   // Guides render at frameTimes[frame_index], so a declared time belonging to
   // another sample would draw the marker at one instant while the fixture
   // names a different one. Cross-checked instead of silently dropped.
@@ -319,6 +332,13 @@ function parseAffineDriftCompareData(raw: unknown): AffineDriftCompareData {
     top_of_swing: parseMarker(raw.markers.top_of_swing, 'markers.top_of_swing', time_s),
     impact: parseMarker(raw.markers.impact, 'markers.impact', time_s),
   };
+  // Same event order the exporter guarantees; a 1-frame capture has one sample
+  // for both markers.
+  if (time_s.length > 1 && markers.top_of_swing.frame_index >= markers.impact.frame_index) {
+    throw new Error(
+      'Invalid AffineDrift fixture: markers.top_of_swing must precede markers.impact',
+    );
+  }
   const runs: [AffineDriftRun, AffineDriftRun] = [
     parseRun(raw.runs[0], 0, time_s.length, skeleton_bones),
     parseRun(raw.runs[1], 1, time_s.length, skeleton_bones),
@@ -490,9 +510,9 @@ export function AffineDriftCompareViewer({
           <span className="text-token-muted">
             {' '}is larger by{' '}
             <strong className="text-token-text">
-              {impactDelta.diff.toFixed(1)} {parsed.units.angle}
+              {formatFixed(impactDelta.diff, 1)} {parsed.units.angle}
             </strong>{' '}
-            ({runA.label}: {impactDelta.angleA.toFixed(1)} vs {runB.label}: {impactDelta.angleB.toFixed(1)}{' '}
+            ({runA.label}: {formatFixed(impactDelta.angleA, 1)} vs {runB.label}: {formatFixed(impactDelta.angleB, 1)}{' '}
             {parsed.units.angle})
           </span>
         </div>
@@ -534,7 +554,7 @@ export function AffineDriftCompareViewer({
           />
         </label>
         <span data-testid="active-time-readout" className="text-xs font-mono text-token-text">
-          t = {activeTime.toFixed(2)} {parsed.units.time}
+          t = {formatFixed(activeTime, 2)} {parsed.units.time}
         </span>
       </div>
 
@@ -568,8 +588,8 @@ export function AffineDriftCompareViewer({
           <div className="mb-2 flex items-center justify-between text-xs text-token-muted">
             <span>2D Ghosted Skeleton Overlay</span>
             <span>
-              {runA.label}: {runA.trunk_angle_deg[clampedFrame].toFixed(1)} {parsed.units.angle} |{' '}
-              {runB.label}: {runB.trunk_angle_deg[clampedFrame].toFixed(1)} {parsed.units.angle}
+              {runA.label}: {formatFixed(runA.trunk_angle_deg[clampedFrame], 1)} {parsed.units.angle} |{' '}
+              {runB.label}: {formatFixed(runB.trunk_angle_deg[clampedFrame], 1)} {parsed.units.angle}
             </span>
           </div>
           <svg
