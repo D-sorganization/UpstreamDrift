@@ -277,6 +277,11 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     await frame.press('PageUp');
     assert.match(await page.locator('#path').innerText(), /Derived/);
     await page.setViewportSize({ width: 390, height: 844 });
+    // The viewer refits the stage after the resize, so wait for that before measuring.
+    await page.waitForFunction(() => {
+      const [panel, scene, bar] = ['delivery', 'scene', 'bar'].map((id) => document.getElementById(id).getBoundingClientRect());
+      return panel.bottom <= scene.top && scene.bottom <= bar.top + 1;
+    }, null, { timeout: 2000 });
     const panel = await page.locator('#delivery').boundingBox();
     const scene = await page.locator('#scene').boundingBox();
     assert.ok(panel.y + panel.height <= scene.y && scene.height >= 260, 'calibration must leave the swing visible');
@@ -320,5 +325,85 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     await page.waitForFunction(() => document.getElementById('error').textContent.startsWith('Cannot open'));
     assert.equal(await frame.getAttribute('max'), '2', 'a failed import keeps the previous capture');
     assert.deepEqual(problems, []);
+  } finally { await browser.close(); }
+});
+
+/** A narrow window gives the open inspector its own space, and gives it back on close. */
+async function assertSwingClearOfInspector(page) {
+  const [panel, scene, tools] = await Promise.all(['#inspector', '#scene', '#tools'].map((target) => page.locator(target).boundingBox()));
+  assert.ok(panel.y + panel.height <= scene.y + 1 && scene.height >= 200, `the open inspector must leave the swing visible (${scene.height})`);
+  assert.ok(scene.y + scene.height <= tools.y + 1, 'the controls must not cover the swing');
+  const spacing = await page.evaluate(() => [
+    getComputedStyle(document.querySelector('#inspector summary')).paddingTop,
+    getComputedStyle(document.querySelector('#checks p')).marginTop,
+  ]);
+  assert.deepEqual(spacing, ['10px', '1px'], 'the narrow-window spacing rules must win the cascade');
+  // The controls can change height while the panel area does not, when the header gives up the same amount.
+  await page.evaluate(() => {
+    for (const [id, delta] of [['head', -24], ['tools', 24]]) {
+      const box = document.getElementById(id);
+      box.style.height = `${box.getBoundingClientRect().height + delta}px`;
+    }
+  });
+  await page.waitForFunction(() => document.getElementById('scene').getBoundingClientRect().bottom <= document.getElementById('tools').getBoundingClientRect().top + 1, null, { timeout: 2000 });
+  await page.evaluate(() => { for (const id of ['head', 'tools']) document.getElementById(id).style.height = ''; });
+  await page.locator('#inspector summary').click();
+  await page.waitForFunction(() => document.getElementById('stage').clientHeight === 844, null, { timeout: 2000 });
+}
+
+test('validation follows selection and resets target confirmation on each import', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    for (const width of [1280, 390]) {
+      const page = await browser.newPage({ offline: true, viewport: { width, height: 844 } });
+      const problems = [];
+      page.on('pageerror', (error) => problems.push(String(error)));
+      await page.goto(pathToFileURL(html).href);
+      // A narrow window starts with the controls hidden.
+      if (await page.locator('#toggle').textContent() === 'Controls') await page.click('#toggle');
+      assert.equal(await page.locator('#inspector').count(), 1);
+      await page.locator('#inspector summary').click();
+      assert.match(await page.innerText('#quality'), /240 Hz.*cms.*20\/2880/);
+      await page.selectOption('#joint', 'Pelvis');
+      assert.match(await page.innerText('#triad'), /Pelvis triad/);
+      assert.match(await page.innerText('#signed'), /Unavailable/);
+      await page.locator('#frame').press('ArrowRight');
+      await page.locator('#confirmAxes').click();
+      assert.match(await page.innerText('#signed'), /Path .*°.*Sway .*mm/);
+      // The system font decides the text width, so also measure a wide one.
+      for (const font of ['', '"DejaVu Sans", Verdana']) {
+        await page.evaluate((family) => { document.body.style.fontFamily = family; }, font);
+        const [box, line] = await Promise.all(['#inspector', '#signed'].map((target) => page.locator(target).boundingBox()));
+        assert.ok(line.y + line.height <= box.y + box.height, `the signed readings must not be clipped at ${width}px in ${font || 'the system font'} (${line.y + line.height} > ${box.y + box.height})`);
+        const targets = await page.locator('#checks :is(select, button)').evaluateAll((controls) => controls.map((control) => control.offsetHeight));
+        assert.ok(targets.length === 3 && targets.every((height) => height >= 44), `the axis controls must stay easy to tap (${targets})`);
+      }
+      await page.evaluate(() => { document.body.style.fontFamily = ''; });
+      await page.selectOption('#targetAxis', '-Z');
+      assert.equal(await page.isDisabled('#confirmAxes'), true);
+      assert.match(await page.innerText('#signed'), /Unavailable/);
+      await page.selectOption('#targetAxis', '+X');
+      await page.click('#confirmAxes');
+      const raw = '[Units]\nm\n[Data]\nClub|X\tClub|Y\tClub|Z\tClub|Xx\tClub|Xy\tClub|Xz\tClub|Yx\tClub|Yy\tClub|Yz\n0\t0\t0\t1.2\t0\t0\t0\t1\t0';
+      await page.setInputFiles('#file', { name: 'test.rw3', mimeType: 'text/plain', buffer: Buffer.from(raw) });
+      await page.locator('#frame[max="0"]').waitFor({ timeout: 3000 });
+      assert.match(await page.innerText('#signed'), /Unavailable/);
+      assert.match(await page.innerText('#triad'), /120\.00.*100\.00.*90\.00°.*outside/i);
+      assert.match(await page.innerText('#quality'), /Rate unavailable/i);
+      assert.equal(await page.evaluate(() => document.body.scrollWidth), width);
+      await page.click('#demo');
+      assert.match(await page.innerText('#signed'), /Unavailable/);
+      if (width < 720) await assertSwingClearOfInspector(page);
+      if (width === 390) {
+        // The merged panels share the one-panel rule of a narrow window.
+        for (const [id, other] of [['metrics', 'inspector'], ['inspector', 'metrics'], ['events', 'inspector'], ['inspector', 'events']]) {
+          await page.evaluate((panel) => { document.getElementById(panel).open = true; }, id);
+          await page.waitForFunction((panel) => !document.getElementById(panel).open, other, { timeout: 2000 });
+        }
+        for (const id of ['#metrics', '#events']) assert.equal(await page.isVisible(id), false, 'the inspector takes the panel area');
+      }
+      assert.deepEqual(problems, []);
+      await page.close();
+    }
   } finally { await browser.close(); }
 });
