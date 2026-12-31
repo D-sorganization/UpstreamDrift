@@ -322,3 +322,43 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     assert.deepEqual(problems, []);
   } finally { await browser.close(); }
 });
+
+test('swing planes: a live ISP, two FSP windows and tagged club forces (#17936)', SKIP, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    for (const [width, height] of [[1280, 800], [390, 844]]) {
+      const page = await browser.newPage({ offline: true, viewport: { width, height } });
+      const problems = [];
+      page.on('pageerror', (error) => problems.push(String(error)));
+      await page.goto(pathToFileURL(html).href);
+      if (width < 900) await page.locator('#toggle').click();
+      await page.locator('#planes summary').click();
+      const seek = (f) => page.locator('#frame').evaluate((e, value) => { e.value = value; e.dispatchEvent(new Event('input')); }, f);
+      const text = (name) => page.locator(`#planes dd[data-row="${name}"]`).innerText();
+      await seek(180);
+      assert.match(await text('fspFit'), /\d+ of \d+ · [\d.]+ mm/);
+      assert.match(await text('fspDirection'), /Confirm/);
+      const fit = await text('fspFit');
+      await page.locator('#fspWindow').selectOption('downswing');
+      assert.notEqual(await text('fspFit'), fit);
+      assert.match(await text('force'), /Choose a club/);
+      await page.locator('#clubPreset').selectOption('driver');
+      for (const row of ['force', 'tangential', 'radial', 'normal', 'couple']) assert.match(await text(row), /\d[^]*Derived \(Club Preset\)/);
+      await page.locator('#fspWindow').selectOption('execution');
+      const plain = await drawn(page);
+      await page.locator('#showFsp').check(); await page.locator('#showIsp').check();
+      const both = await drawn(page), before = await text('ispInclination');
+      assert.notEqual(both, plain);
+      await seek(190);
+      assert.notEqual(await text('ispInclination'), before, 'the ISP follows the frame');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (width > 900) {
+        await page.locator('#confirm').click(); await seek(190);
+        assert.match(await text('fspDirection'), /°/);
+        assert.equal(await page.locator('#clubPreset').inputValue(), 'driver', 'a new frame keeps the club');
+      }
+      assert.deepEqual(problems, []);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});

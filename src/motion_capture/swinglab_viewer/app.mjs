@@ -8,6 +8,7 @@ import { TRACE_PRESETS, createSelection, groupItems, jointLabel, presetItems } f
 import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
 import { eventPins, ghostFrame } from './pins.mjs';
+import { createPlanePanel } from './plane_view.mjs';
 import { createStudio } from './studio.mjs';
 import { loadBackdropMode, resolveBackdrop, saveBackdropMode } from './backdrop.mjs';
 
@@ -212,6 +213,7 @@ function show(frame) {
   const values = swing.metrics(frame);
   for (const update of metricCells) update(values);
   showDelivery();
+  planePanel.show(frame);
   swing.skeleton.show(frame);
   swing.studio.show(frame);
   displayGhost(frame);
@@ -266,6 +268,8 @@ function placeFloor(tracks) {
   floorGrid.position.copy(center); backdropGroup.position.copy(center);
   scene.add(floorGrid);
 }
+
+const planePanel = createPlanePanel(THREE, $, () => { if (swing) show(swing.frame); });
 
 /* frame-start */
 const frameTable = /* frame-table */;
@@ -385,7 +389,8 @@ function load(parsed, source, override) {
   swing.pins = kept.pins ?? (parsed.rows.length >= 10 ? eventPins(parsed.rows.length) : null);
   if (kept.ghost) placeGhost(kept.ghost);
   updatePins();
-  scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
+  planePanel.load({ tracks, rate: swing.rate, pins: swing.pins, confirmed: Boolean(override?.confirmed) });
+  scene.add(planePanel.object, ...swing.skeleton.objects, ...traces.map((view) => view.object));
   placeFloor(tracks);
   swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
@@ -499,6 +504,7 @@ function updatePins() {
 
 function focusEvent() {
   updatePins();
+  planePanel.refit();
   seek(swing.pins.frames[selectedPin()]);
 }
 
@@ -612,7 +618,7 @@ document.ondrop = (e) => { e.preventDefault(); openFile(e.dataTransfer.files[0])
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo'); };
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
-for (const id of ['delivery', 'events', 'metrics', 'side', 'bar']) panels.observe($(id));
+for (const id of ['delivery', 'events', 'metrics', 'planes', 'side', 'bar']) panels.observe($(id));
 $('backdrop').onchange = (e) => applyBackdrop(e.target.value);
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
