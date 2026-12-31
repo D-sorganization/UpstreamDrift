@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from dataclasses import replace
@@ -12,6 +13,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from src.shared.python.model_appearance.ball import BALL_RADIUS_M
 from src.shared.python.motion_matching import golfer_swing_schema as gss
 from src.shared.python.motion_matching import legend_swing_replay as lsr
 
@@ -137,6 +139,161 @@ def test_render_receipt_discloses_an_authored_estimate(tmp_path: Path) -> None:
     record = render.swing_record(profile, replay)
     assert record["evidence_tier"] == "authored-estimate"
     assert "not measured, calibrated or video-fitted" in record["evidence_note"]
+
+
+def _write_profile(folder: Path, name: str, **changes: Any) -> None:
+    doc = _BASE_DOC | {"golfer_slug": name} | changes
+    (folder / f"{name}.json").write_text(json.dumps(doc), encoding="utf-8")
+
+
+def test_a_profile_for_another_golfer_is_refused(tmp_path: Path) -> None:
+    """bobby_jones.json holding golfer alpha must not swing as Bobby Jones."""
+    _write_profile(tmp_path, "bobby_jones", golfer_slug="alpha")
+    with pytest.raises(gss.ProfileIdentityError, match="alpha"):
+        gss.load_golfer_swing_profile("bobby_jones", config_dir=tmp_path)
+    with pytest.raises(ValueError, match="alpha"):
+        pytest.importorskip(MJ_REPLAY).replay_legend_swing("bobby_jones", config_dir=tmp_path)  # fmt: skip
+
+
+@pytest.mark.parametrize("embedded", ["tiger_woods", "Bobby_Jones", "bobby_jones "])
+def test_mismatched_second_golfer_stops_the_batch_before_any_output(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    embedded: str,
+) -> None:
+    pytest.importorskip("cv2")
+    pytest.importorskip("mujoco")
+    from scripts import render_necromatcher_matched_swing as render
+
+    _write_profile(tmp_path, "tiger_woods")
+    _write_profile(tmp_path, "bobby_jones", golfer_slug=embedded)
+    monkeypatch.setattr(gss, "DEFAULT_SWING_CONFIG_DIR", tmp_path)
+    rendered: list[Any] = []
+    monkeypatch.setattr(render, "render_golfer", lambda *a: rendered.append(a))
+    out = tmp_path / "renders"
+    args = ["--out", str(out), "--golfer", "tiger_woods", "--golfer", "bobby_jones"]
+    with pytest.raises(SystemExit) as stop:
+        render.main(args)
+    assert stop.value.code == 2 and not out.exists() and rendered == []
+    assert "bobby_jones" in capsys.readouterr().err
+
+
+def test_receipt_and_swing_come_from_one_profile_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Editing the file after preflight changes neither the swing nor its hash."""
+    pytest.importorskip("cv2")
+    pytest.importorskip("mujoco")
+    from scripts import render_necromatcher_matched_swing as render
+
+    _write_profile(tmp_path, "tiger_woods", dt_s=0.02)
+    path = tmp_path / "tiger_woods.json"
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    monkeypatch.setattr(gss, "DEFAULT_SWING_CONFIG_DIR", tmp_path)
+    solve, solved = render.mj.replay_swing_profile, []
+
+    def edit_then_solve(profile: gss.GolferSwingProfileV1) -> lsr.LegendSwingReplay:
+        path.write_text("{}", encoding="utf-8")
+        solved.append(solve(profile))
+        return solved[-1]
+
+    blank = np.zeros((render.HEIGHT, render.WIDTH, 3), np.uint8)
+    monkeypatch.setattr(render.mj, "replay_swing_profile", edit_then_solve)
+    monkeypatch.setattr(render, "_stage", lambda replay: lambda i, azimuth: blank)
+    out = tmp_path / "renders"
+    assert render.main(["--out", str(out), "--golfer", "tiger_woods"]) == 0
+    receipt = json.loads(next(out.glob("*_receipt.json")).read_text(encoding="utf-8"))
+    record = receipt["golfers"][0]
+    assert record["swing_profile_sha256"] == digest
+    assert record["golfer"] == solved[0].golfer == "tiger_woods"
+    assert record["trajectory_sha256"] == solved[0].trajectory_sha256
+    assert record["automated_qc"]["checks"]["ball_contact"]["passed"] is True
+    other = gss.SwingProfileSnapshot(gss.GolferSwingProfileV1(**_BASE_DOC), "")  # fmt: skip
+    with pytest.raises(ValueError, match="alpha"):
+        render.render_golfer(other, solved[0], out)
+
+
+def test_a_second_golfer_that_misses_stops_the_batch_before_any_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pytest.importorskip("cv2")
+    pytest.importorskip("mujoco")
+    from scripts import render_necromatcher_matched_swing as render
+
+    _write_profile(tmp_path, "tiger_woods")
+    _write_profile(tmp_path, "bobby_jones")
+    monkeypatch.setattr(gss, "DEFAULT_SWING_CONFIG_DIR", tmp_path)
+
+    def solve(profile: gss.GolferSwingProfileV1) -> Any:
+        if profile.golfer_slug == "bobby_jones":
+            raise lsr.BallMissError("bobby_jones never reaches the ball")
+        return SimpleNamespace(golfer=profile.golfer_slug)
+
+    monkeypatch.setattr(render.mj, "replay_swing_profile", solve)
+    out = tmp_path / "renders"
+    args = ["--out", str(out), "--golfer", "tiger_woods", "--golfer", "bobby_jones"]
+    with pytest.raises(SystemExit) as stop:
+        render.main(args)
+    assert stop.value.code == 2 and not out.exists()
+    assert "never reaches the ball" in capsys.readouterr().err
+
+
+def _face_path(replay: lsr.LegendSwingReplay) -> tuple[np.ndarray, np.ndarray]:
+    """Face centre and normal per frame, from the replay's own model and qpos."""
+    mujoco = pytest.importorskip("mujoco")
+    from src.shared.python.motion_matching import club_face_target as cft
+
+    spec = json.loads((lsr.REPO / lsr.SOURCE_SPEC).read_text(encoding="utf-8"))
+    index = [f["name"] for f in spec["frames"]].index(cft.FACE_FRAME)
+    model = mujoco.MjModel.from_xml_string(replay.model_xml)
+    data, rows = mujoco.MjData(model), []
+    site = model.site(f"native_frame_{index}").id
+    for q in replay.qpos:
+        data.qpos[:] = q
+        mujoco.mj_kinematics(model, data)
+        rot = data.site_xmat[site].reshape(3, 3)
+        centre = data.site_xpos[site] + rot @ cft.face_centre_in_frame(spec)
+        rows.append((centre, rot @ cft.face_axis_in_frame(spec)))
+    centres, normals = zip(*rows, strict=True)
+    return np.array(centres), np.array(normals)
+
+
+@pytest.mark.parametrize("dt_s", [0.004, 0.02])
+@pytest.mark.parametrize("golfer", sorted(lsr.LEGEND_MODELS))
+def test_the_face_strikes_the_declared_ball_at_impact(
+    tmp_path: Path, golfer: str, dt_s: float
+) -> None:
+    """Peak speed was reported as impact 0.18 to 0.67 m away from the ball."""
+    engine = pytest.importorskip(MJ_REPLAY)
+    _write_profile(tmp_path, golfer, dt_s=dt_s)
+    replay = engine.replay_legend_swing(golfer, config_dir=tmp_path)
+    ball, impact = np.array(replay.ball_position_m), replay.keyframes["impact"]
+    centres, normals = _face_path(replay)
+    offset = ball - centres[impact]
+    ahead = float(offset @ normals[impact])
+    lateral = float(np.linalg.norm(offset - ahead * normals[impact]))
+    assert ahead == pytest.approx(BALL_RADIUS_M, abs=0.005)  # touching, not inside
+    assert lateral <= 0.010  # struck within 10 mm of the face centre
+    # The face travels through the ball: behind it before, past it afterwards.
+    target = normals[impact]
+    assert (centres[impact] - centres[impact - 1]) @ target > 0.0
+    assert (centres[impact + 1] - centres[impact]) @ target > 0.0
+    np.testing.assert_allclose(replay.clubhead_xyz, centres, atol=1e-9)
+    assert ball[2] == pytest.approx(_BASE_DOC["tee_height_m"])
+    assert replay.max_closure_mm_all_frames <= lsr.MAX_CLOSURE_MM
+    report = replay.keyframe_qc()
+    assert report["checks"]["ball_contact"]["passed"] and report["passed"] is True
+
+
+def test_a_swing_that_misses_the_ball_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine, solver = pytest.importorskip(MJ_REPLAY), pytest.importorskip(SOLVER)
+    _write_profile(tmp_path, "tiger_woods", dt_s=0.02)
+    monkeypatch.setattr(solver, "_reach_ball", lambda *a, **k: None)
+    with pytest.raises(lsr.BallMissError, match="ball"):
+        engine.replay_legend_swing("tiger_woods", config_dir=tmp_path)
 
 
 def test_renderer_refuses_a_golfer_without_a_profile(

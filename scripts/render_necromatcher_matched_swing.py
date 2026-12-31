@@ -85,10 +85,14 @@ def swing_record(
     }
 
 
-def render_golfer(profile: gss.GolferSwingProfileV1, out: Path) -> dict:
-    """Replay, render and QC one legend; return its receipt."""
+def render_golfer(
+    snapshot: gss.SwingProfileSnapshot, replay: lsr.LegendSwingReplay, out: Path
+) -> dict:
+    """Render and QC the ``replay`` solved from ``snapshot``; return its receipt."""
+    profile = snapshot.profile
     golfer = profile.golfer_slug
-    replay = mj.replay_legend_swing(golfer)
+    if replay.golfer != golfer:
+        raise ValueError(f"{replay.golfer!r} replay given for {golfer!r}'s profile")
     frame, files, tiles = _stage(replay), [], []
     for n, key in enumerate(lsr.KEYFRAMES):
         i = replay.keyframes[key]
@@ -112,7 +116,7 @@ def render_golfer(profile: gss.GolferSwingProfileV1, out: Path) -> dict:
     return {
         "golfer": golfer,
         "model": ":".join(lsr.LEGEND_MODELS[golfer]),
-        "swing_profile_sha256": _sha(gss.DEFAULT_SWING_CONFIG_DIR / f"{golfer}.json"),
+        "swing_profile_sha256": snapshot.sha256,
         **swing_record(profile, replay),
         "stature_scale": replay.stature_scale,
         "max_grip_gap_mm_all_frames": replay.max_closure_mm_all_frames,
@@ -128,13 +132,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--golfer", choices=sorted(lsr.LEGEND_MODELS), action="append")
     args = ap.parse_args(argv)
     try:
-        profiles = [
-            gss.load_golfer_swing_profile(g) for g in args.golfer or lsr.LEGEND_MODELS
+        snapshots = [
+            gss.load_golfer_swing_snapshot(g) for g in args.golfer or lsr.LEGEND_MODELS
         ]
-    except gss.UnfittedGolferError as error:
+        replays = [mj.replay_swing_profile(s.profile) for s in snapshots]
+    except ValueError as error:  # unfitted, another golfer's, invalid or a miss
         ap.error(str(error))
     args.out.mkdir(parents=True, exist_ok=True)
-    golfers = [render_golfer(profile, args.out) for profile in profiles]
+    golfers = [
+        render_golfer(snapshot, replay, args.out)
+        for snapshot, replay in zip(snapshots, replays, strict=True)
+    ]
     verdict = {g["golfer"]: g["automated_qc"]["passed"] for g in golfers}
     receipt = {
         "record": "Necromatcher matched-swing MuJoCo render (Refs #15837, #16432)",

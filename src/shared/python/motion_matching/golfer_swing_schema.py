@@ -34,6 +34,10 @@ class CloneDetectedError(ValueError):
     """Raised when two golfer swings are identical or near-clone trajectories."""
 
 
+class ProfileIdentityError(ValueError):
+    """Raised when ``<slug>.json`` holds another golfer's profile."""
+
+
 @dataclass(frozen=True)
 class GolferSwingProfileV1:
     """Validated per-golfer biomechanics and timing profile (real seconds)."""
@@ -83,17 +87,39 @@ class GolferSwingProfileV1:
             raise ValueError(f"invalid numeric field in {self.golfer_slug!r}")
 
 
+@dataclass(frozen=True)
+class SwingProfileSnapshot:
+    """A validated profile and the SHA-256 of the exact bytes it was read from."""
+
+    profile: GolferSwingProfileV1
+    sha256: str
+
+
 def load_golfer_swing_profile(slug: str, config_dir: Path | None = None) -> GolferSwingProfileV1:  # fmt: skip
-    """Load ``<slug>.json``; fail closed with ``UnfittedGolferError`` if absent."""
+    """The profile of :func:`load_golfer_swing_snapshot`, same contract."""
+    return load_golfer_swing_snapshot(slug, config_dir).profile
+
+
+def load_golfer_swing_snapshot(slug: str, config_dir: Path | None = None) -> SwingProfileSnapshot:  # fmt: skip
+    """Read ``<slug>.json`` once and validate it.
+
+    Raises ``UnfittedGolferError`` when the file is absent,
+    ``ProfileIdentityError`` when its ``golfer_slug`` is not exactly ``slug``,
+    and ``ValueError`` for any other schema fault.
+    Postcondition: ``snapshot.profile.golfer_slug == slug``.
+    """
     path = (config_dir or DEFAULT_SWING_CONFIG_DIR) / f"{slug}.json"
     if not path.is_file():
         raise UnfittedGolferError(f"no fitted swing profile for {slug!r} at {path}")
-    raw = json.loads(path.read_text(encoding="utf-8"))
+    content = path.read_bytes()
+    raw = json.loads(content.decode("utf-8"))
     allowed = {f.name for f in fields(GolferSwingProfileV1)}
     if bad := (allowed - set(raw) - {"dt_s"}) | (set(raw) - allowed):
         raise ValueError(f"{slug!r} schema mismatch: {sorted(bad)}")
+    if raw["golfer_slug"] != slug:
+        raise ProfileIdentityError(f"{path} holds golfer {raw['golfer_slug']!r}, not {slug!r}")  # fmt: skip
     raw["sources"], raw["unscored_observables"] = tuple(raw["sources"]), tuple(raw["unscored_observables"])  # fmt: skip
-    return GolferSwingProfileV1(**raw)
+    return SwingProfileSnapshot(GolferSwingProfileV1(**raw), hashlib.sha256(content).hexdigest())  # fmt: skip
 
 
 def trajectory_sha256(qpos: np.ndarray) -> str:

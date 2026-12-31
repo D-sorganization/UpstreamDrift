@@ -5,11 +5,17 @@ from __future__ import annotations
 import json
 import zipfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import mujoco
 import numpy as np
 
 from src.shared.python.motion_matching import legend_swing_replay as lsr
+
+if TYPE_CHECKING:
+    from src.shared.python.motion_matching.golfer_swing_schema import (
+        GolferSwingProfileV1,
+    )
 
 
 def _forward_kinematics(model: mujoco.MjModel, data: mujoco.MjData) -> None:
@@ -47,7 +53,6 @@ def replay_legend_swing(
     spec: dict[str, object] | None = None,
 ) -> lsr.LegendSwingReplay:
     """Solve ``golfer``'s fitted swing profile; fail closed if unfitted."""
-    from src.engines.physics_engines.mujoco.python import golfer_swing_solver as gss_mj
     from src.shared.python.motion_matching import golfer_swing_schema as gss
 
     profile = gss.load_golfer_swing_profile(
@@ -56,6 +61,23 @@ def replay_legend_swing(
         if config_dir is not None
         else repo / "src/config/necromatcher_swings",
     )
+    return replay_swing_profile(profile, repo, model_xml=model_xml, spec=spec)
+
+
+def replay_swing_profile(
+    profile: GolferSwingProfileV1,
+    repo: Path = lsr.REPO,
+    *,
+    model_xml: str | None = None,
+    spec: dict[str, object] | None = None,
+) -> lsr.LegendSwingReplay:
+    """Solve an already validated ``profile`` on its own golfer's model.
+
+    No profile file is read, so the swing matches the snapshot the caller holds.
+    """
+    from src.engines.physics_engines.mujoco.python import golfer_swing_solver as gss_mj
+
+    golfer = profile.golfer_slug
     if model_xml is None or spec is None:
         if golfer not in lsr.LEGEND_MODELS:
             from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
