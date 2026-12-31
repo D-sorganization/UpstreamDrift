@@ -17,6 +17,11 @@ _HARD = np.deg2rad([[-70, -35, -85], [80, 20, 80]])
 _FREE = np.deg2rad([[-55, -28, -70], [65, 15, 65]])
 
 
+def hard_limits_rad() -> Array:
+    """Copy of the (2,3) hard limits: lower, upper by flexion, deviation, pro."""
+    return np.array(_HARD)
+
+
 @dataclass(frozen=True, slots=True)
 class WristRom:
     """Per-frame dimensionless objective, envelope, and independent axis errors."""
