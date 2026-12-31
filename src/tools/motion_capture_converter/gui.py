@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from src.tools.async_action import AsyncActionBar, WorkerContext
 from src.tools.motion_capture_converter import core
 
 PreviewFn = Callable[..., core.PreviewResult]
@@ -51,10 +52,13 @@ class MotionCaptureConverterWidget(QWidget):
         self._last_report: dict[str, Any] | None = None
         self._build_ui()
 
+    source_edit: QLineEdit
+    destination_edit: QLineEdit
+
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.addLayout(self._picker_row("Source", "source_edit", True))
-        root.addLayout(self._picker_row("Destination", "destination_edit", False))
+        root.addLayout(self._picker_row("Source", True))
+        root.addLayout(self._picker_row("Destination", False))
         self.target_combo = QComboBox()
         self.target_combo.addItems(core.target_formats())
         self.batch_check = QCheckBox("Batch folder")
@@ -76,19 +80,28 @@ class MotionCaptureConverterWidget(QWidget):
         root.addLayout(_row(self.run_button, self.receipt_button))
         self.results_table = QTableWidget(0, len(_HEADERS))
         self.results_table.setHorizontalHeaderLabels(_HEADERS)
-        self.results_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
-        )
+        header = self.results_table.horizontalHeader()
+        if header is not None:
+            header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         root.addWidget(self.results_table)
         self.summary_label = QLabel("")
         root.addWidget(self.summary_label)
+        self.action_bar = AsyncActionBar()
+        self.action_bar.set_trigger_buttons(self.preview_button, self.run_button)
+        self.action_bar.set_cancel_tooltip(
+            "Request cancellation; takes effect at the converter's next checkpoint."
+        )
+        root.addWidget(self.action_bar)
         self.preview_button.clicked.connect(self.run_preview)
         self.run_button.clicked.connect(self.convert_now)
         self.receipt_button.clicked.connect(self.export_receipt_dialog)
 
-    def _picker_row(self, label: str, attr: str, is_source: bool) -> QHBoxLayout:
+    def _picker_row(self, label: str, is_source: bool) -> QHBoxLayout:
         edit = QLineEdit()
-        setattr(self, attr, edit)
+        if is_source:
+            self.source_edit = edit
+        else:
+            self.destination_edit = edit
         browse = QPushButton("Browse…")
         browse.clicked.connect(lambda: self._pick(edit, is_source))
         return _row(QLabel(label), edit, browse)
@@ -107,16 +120,31 @@ class MotionCaptureConverterWidget(QWidget):
         return self.target_combo.currentText() if self.batch_check.isChecked() else None
 
     def run_preview(self) -> None:
-        try:
-            preview = self._preview_fn(
-                self.source_edit.text(),
-                self.destination_edit.text(),
-                allow_lossy=self.allow_lossy_check.isChecked(),
-            )
-        except core.PanelValidationError as exc:
+        source = self.source_edit.text()
+        destination = self.destination_edit.text()
+        allow_lossy = self.allow_lossy_check.isChecked()
+
+        def work(ctx: WorkerContext) -> Any:
+            ctx.raise_if_cancelled()
+            try:
+                return (
+                    "ok",
+                    self._preview_fn(source, destination, allow_lossy=allow_lossy),
+                )
+            except core.PanelValidationError as exc:
+                return ("invalid", str(exc))
+
+        self.action_bar.start(
+            "Dry-run preview", work, on_finished=self._present_preview
+        )
+
+    def _present_preview(self, outcome: Any) -> None:
+        kind, payload = outcome
+        if kind == "invalid":
             self.badge_label.setText("invalid")
-            self.summary_label.setText(str(exc))
+            self.summary_label.setText(str(payload))
             return
+        preview: core.PreviewResult = payload
         self.badge_label.setText(
             "blocked" if preview.blocked else preview.fidelity or ""
         )
@@ -125,17 +153,35 @@ class MotionCaptureConverterWidget(QWidget):
         self.summary_label.setText(preview.error or "")
 
     def convert_now(self) -> None:
-        try:
-            result = self._batch_fn(
-                self.source_edit.text(),
-                self.destination_edit.text(),
-                target=self._target(),
-                allow_lossy=self.allow_lossy_check.isChecked(),
-                dry_run=False,
-            )
-        except core.PanelValidationError as exc:
-            self.summary_label.setText(str(exc))
+        source = self.source_edit.text()
+        destination = self.destination_edit.text()
+        target = self._target()
+        allow_lossy = self.allow_lossy_check.isChecked()
+
+        def work(ctx: WorkerContext) -> Any:
+            ctx.raise_if_cancelled()
+            try:
+                return (
+                    "ok",
+                    self._batch_fn(
+                        source,
+                        destination,
+                        target=target,
+                        allow_lossy=allow_lossy,
+                        dry_run=False,
+                    ),
+                )
+            except core.PanelValidationError as exc:
+                return ("invalid", str(exc))
+
+        self.action_bar.start("Convert", work, on_finished=self._present_batch)
+
+    def _present_batch(self, outcome: Any) -> None:
+        kind, payload = outcome
+        if kind == "invalid":
+            self.summary_label.setText(str(payload))
             return
+        result: core.BatchResult = payload
         self._last_report = result.report
         self.receipt_button.setEnabled(True)
 

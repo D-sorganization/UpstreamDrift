@@ -54,13 +54,19 @@ def panel(qtbot: Any) -> MotionCaptureConverterWidget:
     return widget
 
 
+def _wait_until(qtbot: Any, predicate: Any) -> None:
+    qtbot.waitUntil(predicate, timeout=5000)
+
+
 def test_preview_badge_blocked_then_lossy_after_toggle(
     qtbot: Any, panel: MotionCaptureConverterWidget
 ) -> None:
     panel.preview_button.click()
+    _wait_until(qtbot, lambda: panel.badge_label.text() == "blocked")
     assert panel.badge_label.text() == "blocked"
     panel.allow_lossy_check.setChecked(True)
     panel.preview_button.click()
+    _wait_until(qtbot, lambda: panel.badge_label.text() == "lossy")
     assert panel.badge_label.text() == "lossy"
     assert "extra" in panel.dropped_label.text()
 
@@ -73,6 +79,7 @@ def test_batch_run_renders_table_and_receipt_export(
 ) -> None:
     assert panel.receipt_button.isEnabled() is False
     panel.run_button.click()
+    _wait_until(qtbot, lambda: panel.results_table.rowCount() == 3)
     assert panel.results_table.rowCount() == 3
     statuses = [panel.results_table.item(r, 2).text() for r in range(3)]  # type: ignore[union-attr]
     assert statuses == ["ok", "blocked", "failed"]
