@@ -322,8 +322,8 @@ def _frame(swing: SyntheticSwing, k: int) -> tuple[Array, Array, Array, int]:
 def _wrench(swing: SyntheticSwing) -> tuple[Array, Array, Array]:
     """Grip points about the club centre and a mid-swing net wrench."""
     ends = [
-        _chain(a[:4], swing.forearms[k, 0], swing.wrists[k, 0], 0)[2][:2]
-        for k, a in enumerate(swing.angles)
+        _chain(swing.angles[k, :4], swing.forearms[k, 0], swing.wrists[k, 0], 0)[2][:2]
+        for k in range(len(swing.angles))
     ]
     path = np.mean(ends, axis=1)
     mid, dt = len(path) // 2, 0.3 / (len(path) - 1)  # assumed 0.3 s downswing
