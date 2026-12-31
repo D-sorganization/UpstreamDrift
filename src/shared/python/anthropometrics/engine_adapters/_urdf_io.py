@@ -51,6 +51,8 @@ the recovered record when an articulated model is wanted.
 
 from __future__ import annotations
 
+import math
+
 # stdlib ElementTree builds the URDF document (Element/SubElement/write/
 # register_namespace); defusedxml parses untrusted input and refuses XXE /
 # entity expansion (issue #6927). defusedxml does not expose the builder API,
@@ -186,16 +188,21 @@ def read_urdf_subject(input_path: Path) -> SubjectAnthropometrics:
     _enforce_declared_model_kind(meta, input_path)
 
     subject_id = _required_attr(meta, "subject_id", "<ud:metadata>")
-    height_m = float(_required_attr(meta, "height_m", "<ud:metadata>"))
-    mass_kg = float(_required_attr(meta, "mass_kg", "<ud:metadata>"))
+    height_m = _attr_number(
+        meta, "height_m", "<ud:metadata>", input_path, positive=True
+    )
+    mass_kg = _attr_number(meta, "mass_kg", "<ud:metadata>", input_path, positive=True)
     sex = meta.get("sex", "unspecified")
     source_method = _required_attr(meta, "source_method", "<ud:metadata>")
-    age_raw = meta.get("age_years")
-    age_years = float(age_raw) if age_raw is not None else None
-    hand_length_raw = meta.get("hand_length_m")
-    hand_length_m = float(hand_length_raw) if hand_length_raw is not None else None
-    hand_breadth_raw = meta.get("hand_breadth_m")
-    hand_breadth_m = float(hand_breadth_raw) if hand_breadth_raw is not None else None
+    age_years = _optional_attr_number(
+        meta, "age_years", "<ud:metadata>", input_path, nonnegative=True
+    )
+    hand_length_m = _optional_attr_number(
+        meta, "hand_length_m", "<ud:metadata>", input_path, positive=True
+    )
+    hand_breadth_m = _optional_attr_number(
+        meta, "hand_breadth_m", "<ud:metadata>", input_path, positive=True
+    )
 
     segments: list[tuple[str, SegmentProperties]] = []
     for link in robot.findall("link"):
@@ -212,37 +219,58 @@ def read_urdf_subject(input_path: Path) -> SubjectAnthropometrics:
                 f"<link name={seg_name!r}> is missing required <inertial> "
                 f"in {input_path}"
             )
-        props = read_urdf_inertial(
-            inertial,
-            name=seg_meta.get("segment_name") or seg_name,
-            body_part_id=_required_attr(seg_meta, "body_part_id", "<ud:segment>"),
-            length_m=float(_required_attr(seg_meta, "length_m", "<ud:segment>")),
-            proximal_marker=seg_meta.get("proximal_marker"),
-            distal_marker=seg_meta.get("distal_marker"),
-            source_method=_required_attr(seg_meta, "source_method", "<ud:segment>"),
-            source_subject_height_m=float(
-                _required_attr(seg_meta, "source_subject_height_m", "<ud:segment>")
-            ),
-            source_subject_mass_kg=float(
-                _required_attr(seg_meta, "source_subject_mass_kg", "<ud:segment>")
-            ),
-        )
+        try:
+            props = read_urdf_inertial(
+                inertial,
+                name=_segment_name_attr(seg_meta, seg_name, input_path),
+                body_part_id=_required_attr(seg_meta, "body_part_id", "<ud:segment>"),
+                length_m=_attr_number(
+                    seg_meta, "length_m", "<ud:segment>", input_path, positive=True
+                ),
+                proximal_marker=seg_meta.get("proximal_marker"),
+                distal_marker=seg_meta.get("distal_marker"),
+                source_method=_required_attr(seg_meta, "source_method", "<ud:segment>"),
+                source_subject_height_m=_attr_number(
+                    seg_meta,
+                    "source_subject_height_m",
+                    "<ud:segment>",
+                    input_path,
+                    positive=True,
+                ),
+                source_subject_mass_kg=_attr_number(
+                    seg_meta,
+                    "source_subject_mass_kg",
+                    "<ud:segment>",
+                    input_path,
+                    positive=True,
+                ),
+            )
+        except TypeError as exc:
+            raise ValueError(
+                f"<link name={seg_name!r}> in {input_path} has an invalid "
+                f"<ud:segment>/<inertial> value: {exc}"
+            ) from exc
         segments.append((seg_name, props))
 
     if not segments:
         raise ValueError(f"URDF subject file has no <link> elements in {input_path}")
 
-    return SubjectAnthropometrics(
-        subject_id=subject_id,
-        height_m=height_m,
-        mass_kg=mass_kg,
-        segments=tuple(segments),
-        source_method=source_method,
-        age_years=age_years,
-        sex=sex,
-        hand_length_m=hand_length_m,
-        hand_breadth_m=hand_breadth_m,
-    )
+    try:
+        return SubjectAnthropometrics(
+            subject_id=subject_id,
+            height_m=height_m,
+            mass_kg=mass_kg,
+            segments=tuple(segments),
+            source_method=source_method,
+            age_years=age_years,
+            sex=sex,
+            hand_length_m=hand_length_m,
+            hand_breadth_m=hand_breadth_m,
+        )
+    except TypeError as exc:
+        raise ValueError(
+            f"URDF subject record in {input_path} is invalid: {exc}"
+        ) from exc
 
 
 # --------------------------------------------------------------------------- #
@@ -329,3 +357,81 @@ def _required_attr(elem: ET.Element, attr: str, label: str) -> str:
     if value is None:
         raise ValueError(f"{label} is missing required attribute {attr!r}")
     return value
+
+
+def _parse_attr_number(
+    raw: str,
+    attr: str,
+    label: str,
+    input_path: Path,
+    *,
+    positive: bool = False,
+    nonnegative: bool = False,
+) -> float:
+    try:
+        number = float(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"{label} attribute {attr!r} must be a finite number "
+            f"in {input_path}, got {raw!r}"
+        ) from exc
+    if (
+        not math.isfinite(number)
+        or (positive and number <= 0)
+        or (nonnegative and number < 0)
+    ):
+        bound = "positive" if positive else "non-negative" if nonnegative else "finite"
+        raise ValueError(
+            f"{label} attribute {attr!r} must be a finite {bound} number "
+            f"in {input_path}, got {raw!r}"
+        )
+    return number
+
+
+def _attr_number(
+    elem: ET.Element,
+    attr: str,
+    label: str,
+    input_path: Path,
+    *,
+    positive: bool = False,
+    nonnegative: bool = False,
+) -> float:
+    return _parse_attr_number(
+        _required_attr(elem, attr, label),
+        attr,
+        label,
+        input_path,
+        positive=positive,
+        nonnegative=nonnegative,
+    )
+
+
+def _optional_attr_number(
+    elem: ET.Element,
+    attr: str,
+    label: str,
+    input_path: Path,
+    *,
+    positive: bool = False,
+    nonnegative: bool = False,
+) -> float | None:
+    raw = elem.get(attr)
+    if raw is None:
+        return None
+    return _parse_attr_number(
+        raw, attr, label, input_path, positive=positive, nonnegative=nonnegative
+    )
+
+
+def _segment_name_attr(seg_meta: ET.Element, fallback: str, input_path: Path) -> str:
+    """Return a present ``segment_name`` (must be non-empty) or the fallback."""
+    raw = seg_meta.get("segment_name")
+    if raw is None:
+        return fallback
+    if not raw.strip():
+        raise ValueError(
+            f"<ud:segment> attribute 'segment_name' must be a non-empty "
+            f"string for {fallback!r} in {input_path}, got {raw!r}"
+        )
+    return raw
