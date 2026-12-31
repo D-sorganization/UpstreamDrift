@@ -6,6 +6,7 @@ via the existing CC-7/CC-9 adapter boundary.
 
 from __future__ import annotations
 
+from numbers import Real
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -72,17 +73,29 @@ def _v2_to_canonical(state: CanonicalV2State) -> CanonicalState:
     )
 
 
+def _finite_time(value: object) -> float:
+    """Validate the clock before publishing a state or touching engine data."""
+    error = "simulation time must be a finite real number"
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(error)
+    try:
+        time = float(value)
+    except OverflowError as exc:
+        raise ValueError(error) from exc
+    if not np.isfinite(time):
+        raise ValueError(error)
+    return time
+
+
 def _canonical_to_v2(state: CanonicalState) -> CanonicalV2State:
-    if state.convention != CONVENTION_TAG_V2:
-        raise ValueError(
-            f"CanonicalState convention must be {CONVENTION_TAG_V2!r}, "
-            f"got {state.convention!r}"
-        )
     return CanonicalV2State(
         q=np.asarray(state.q, dtype=np.float64),
         v=np.asarray(state.v, dtype=np.float64),
         a=np.asarray(state.a, dtype=np.float64),
-        t=float(state.t),
+        t=state.t,
+        convention=state.convention,
+        frame=state.frame,
+        units=state.units,
     )
 
 
@@ -118,7 +131,7 @@ def read_canonical_state(engine: BasePhysicsEngine) -> CanonicalState:
     q_arr = np.asarray(q, dtype=np.float64)
     v_arr = np.asarray(v, dtype=np.float64)
     a_arr = _native_acceleration(engine, v_arr)
-    t = float(engine.get_time())
+    t = _finite_time(engine.get_time())
 
     if engine_type == "mujoco":
         native = MujocoNativeState(qpos=q_arr, qvel=v_arr, qacc=a_arr, time=t)
@@ -141,12 +154,22 @@ def apply_canonical_state(
     engine: BasePhysicsEngine,
     state: CanonicalState,
 ) -> None:
-    """Apply a canonical-v2 state through the adapter boundary."""
+    """Apply a finite-time SI state in the canonical Z-up frame."""
     engine_type = engine.engine_type
     if not engine_supports_canonical_state(engine_type):
         raise NotImplementedError(  # tracked: #14936
             f"Engine {engine_type!r} does not implement canonical-v2 state I/O yet."
         )
+
+    # Pinocchio's native adapter only receives arrays. Check the tags before
+    # either adapter can discard metadata or modify the engine.
+    if state.convention != CONVENTION_TAG_V2:
+        raise ValueError(f"Unsupported CanonicalState convention {state.convention!r}")
+    if state.frame != "world_Zup":
+        raise ValueError(f"Unsupported CanonicalState frame {state.frame!r}")
+    if state.units != "SI":
+        raise ValueError(f"Unsupported CanonicalState units {state.units!r}")
+    time = _finite_time(state.t)
 
     if engine_type == "mujoco":
         mj_v2 = _canonical_to_v2(state)
@@ -157,13 +180,8 @@ def apply_canonical_state(
             if hasattr(data, "qacc"):
                 data.qacc[:] = mj_native.qacc
             if hasattr(data, "time"):
-                data.time = float(state.t)
+                data.time = time
     elif engine_type == "pinocchio":
-        if state.convention != CONVENTION_TAG_V2:
-            raise ValueError(
-                f"CanonicalState convention must be {CONVENTION_TAG_V2!r}, "
-                f"got {state.convention!r}"
-            )
         pin_v2 = PinocchioCanonicalV2State(
             q=np.asarray(state.q, dtype=np.float64),
             v=np.asarray(state.v, dtype=np.float64),
@@ -179,4 +197,4 @@ def apply_canonical_state(
         raise NotImplementedError(engine_type)  # tracked: #14936
 
     if hasattr(engine, "time"):
-        engine.time = float(state.t)
+        engine.time = time
