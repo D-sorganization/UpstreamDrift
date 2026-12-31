@@ -193,3 +193,9 @@ for the native same-input comparator and frozen thresholds (#18050).
 
 Use [physics.shaft_contact](../../../src/shared/python/physics/shaft_contact.py)
 for [parametric hosel delivery and contact](../../research/shaft_contact.md).
+
+## Measured Force-Plate GRF Injection
+
+`motion_matching.measured_grf_injection` provides the exclusive `GRFSource` enum,
+SE(3) dual-plate wrench transform, strict in-window linear resampling, and canonical
+SHA-256 provenance verification for KKT RHS assembly (#18081).
