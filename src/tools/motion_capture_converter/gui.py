@@ -120,6 +120,7 @@ class MotionCaptureConverterWidget(QWidget):
         return self.target_combo.currentText() if self.batch_check.isChecked() else None
 
     def run_preview(self) -> None:
+        """Start a dry-run preview on the background worker."""
         source = self.source_edit.text()
         destination = self.destination_edit.text()
         allow_lossy = self.allow_lossy_check.isChecked()
@@ -153,6 +154,7 @@ class MotionCaptureConverterWidget(QWidget):
         self.summary_label.setText(preview.error or "")
 
     def convert_now(self) -> None:
+        """Start the conversion (or folder batch) on the background worker."""
         source = self.source_edit.text()
         destination = self.destination_edit.text()
         target = self._target()
@@ -200,6 +202,7 @@ class MotionCaptureConverterWidget(QWidget):
         )
 
     def export_receipt_dialog(self) -> None:
+        """Ask for a receipt path and write the last conversion report there."""
         if self._last_report is None:
             self.summary_label.setText("Nothing to export — run a conversion first.")
             return
