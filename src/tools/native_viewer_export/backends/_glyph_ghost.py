@@ -21,6 +21,10 @@ from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.force_glyphs
     add_glyphs_to_scene,
 )
 from src.shared.python.force_overlay.glyphs import GlyphSet
+from src.shared.python.force_overlay.renderers.mujoco_glyph_layer import (
+    composite_occluded_glyphs,
+    glyph_mask,
+)
 from src.tools.native_viewer_export.arrow_style import head_span_shaft_radii
 
 __all__ = ["composite_occluded_glyphs", "ghost_occluded_glyphs"]
@@ -30,36 +34,6 @@ def _check_alpha(alpha: float) -> float:
     if not (math.isfinite(alpha) and 0.0 <= alpha <= 1.0):
         raise ValueError(f"alpha must be in [0, 1], got {alpha!r}")
     return float(alpha)
-
-
-def composite_occluded_glyphs(
-    frame: np.ndarray, glyph_rgb: np.ndarray, glyph_mask: np.ndarray, alpha: float
-) -> np.ndarray:
-    """``frame`` with ``glyph_rgb`` blended in at ``alpha`` where ``glyph_mask``.
-
-    Preconditions: ``frame`` and ``glyph_rgb`` are ``(H, W, 3)`` arrays of the same
-    shape, ``glyph_mask`` is ``(H, W)`` and ``alpha`` is in ``[0, 1]``.
-    Postcondition: a new ``uint8`` array; pixels outside the mask equal ``frame``.
-    """
-    alpha = _check_alpha(alpha)
-    frame = np.asarray(frame)
-    glyph_rgb = np.asarray(glyph_rgb)
-    if frame.ndim != 3 or glyph_rgb.shape != frame.shape:
-        raise ValueError(
-            f"glyph_rgb shape {glyph_rgb.shape} must match frame shape {frame.shape}"
-        )
-    mask = np.asarray(glyph_mask, dtype=bool)
-    if mask.shape != frame.shape[:2]:
-        raise ValueError(
-            f"glyph_mask shape {mask.shape} must be the frame's {frame.shape[:2]}"
-        )
-    out = frame.astype(np.uint8, copy=True)
-    if alpha == 0.0 or not mask.any():
-        return out
-    under = frame[mask].astype(np.float64)
-    over = glyph_rgb[mask].astype(np.float64)
-    out[mask] = np.rint((1.0 - alpha) * under + alpha * over).astype(np.uint8)
-    return out
 
 
 def ghost_occluded_glyphs(
@@ -79,12 +53,6 @@ def ghost_occluded_glyphs(
     scene = renderer.scene
     scene.ngeom = 0
     add_glyphs_to_scene(scene, glyphs, arrow_head_shaft_radii=head_span_shaft_radii())
-    renderer.enable_segmentation_rendering()
-    try:
-        segment = np.asarray(renderer.render())
-    finally:
-        renderer.disable_segmentation_rendering()
+    mask = glyph_mask(renderer)
     glyph_rgb = np.asarray(renderer.render())
-    # background reads (-1, -1); every other pixel is one of the glyph geoms
-    mask = (segment != -1).any(axis=-1)
     return composite_occluded_glyphs(frame, glyph_rgb, mask, alpha)

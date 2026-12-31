@@ -479,3 +479,16 @@ def test_an_arrow_shorter_than_the_head_span_is_one_arrow() -> None:
         add_glyphs_to_scene(
             scene, _make_glyph_set(arrows=(arrow,)), arrow_head_shaft_radii=0.0
         )
+
+
+@pytest.mark.unit
+def test_appended_geoms_get_their_own_segmentation_id() -> None:
+    """A reused slot's stale ``segid`` would index past the segmentation table."""
+    model = mujoco.MjModel.from_xml_string("<mujoco><worldbody/></mujoco>")
+    scene = mujoco.MjvScene(model, maxgeom=10)
+    scene.geoms[0].segid = 1_000_000
+    arrow = _make_dummy_arrow(tail_m=(0.0, 0.0, 0.0), tip_m=(1.0, 0.0, 0.0))
+
+    add_glyphs_to_scene(scene, _make_glyph_set(arrows=(arrow,)))
+
+    assert scene.geoms[0].segid == 0
