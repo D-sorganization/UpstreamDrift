@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, InstanceOf
 from scipy.stats import rankdata
 
 from src.engines.common.directional_authority import Authority
+from src.engines.common.torque_protocol import load_protocol
 
 _SHA = r"^[0-9a-f]{40}$"
 Vector = tuple[float, float, float]
@@ -33,6 +34,7 @@ class _Record(BaseModel):
 class Provenance(_Record):
     """One declared pulse protocol per run, pinned before analysis."""
 
+    data_kind: Literal["synthetic", "recorded"]
     run_id: str = Field(pattern=r"^[a-z0-9-]+$")
     ud_commit: str = Field(pattern=_SHA)
     protocol_revision: str = Field(pattern=_SHA)
@@ -97,7 +99,7 @@ def _append(f: Frame, p: Provenance, tables: dict[str, list[Any]]) -> None:
     )
     arms = np.linalg.norm(f.geometry, axis=1)
     ranks = rankdata(-arms)
-    valid_a, valid_s, gains = [], [], []
+    valid_a, valid_s, valid_arms, gains = [], [], [], []
     for i, s in enumerate(f.sensitivity):
         axis = dict(**key, joint=a.joints[i], axis=i)
         potential = float(a.authority[i])
@@ -115,6 +117,7 @@ def _append(f: Frame, p: Provenance, tables: dict[str, list[Any]]) -> None:
         if isinstance(s, str):
             tables["exclusions"].append(dict(**axis, reason=s))
         else:
+            valid_arms.append(float(arms[i]))
             valid_a.append(potential)
             valid_s.append(s)
             if f.frozen[i]:
@@ -131,6 +134,8 @@ def _append(f: Frame, p: Provenance, tables: dict[str, list[Any]]) -> None:
                 gain=gain,
             )
         )
+    rho = _rho(valid_a, valid_s)
+    null_rho = _rho(valid_arms, valid_s)
     tables["heatmaps"].append(
         dict(
             **key,
@@ -138,9 +143,23 @@ def _append(f: Frame, p: Provenance, tables: dict[str, list[Any]]) -> None:
             A_j=a.authority.tolist(),
             gain=gains,
             S_j=[None if isinstance(s, str) else s for s in f.sensitivity],
-            rho=_rho(valid_a, valid_s),
+            rho=rho,
+            null_rho=null_rho,
+            rho_difference=None if rho is None or null_rho is None else rho - null_rho,
+            paired_axes=len(valid_s),
         )
     )
+
+
+def _headline(rows: list[dict[str, Any]]) -> dict[str, int]:
+    deltas = [r["rho_difference"] for r in rows if r["rho_difference"] is not None]
+    return {
+        "above_null": sum(x > 0 for x in deltas),
+        "tied": sum(x == 0 for x in deltas),
+        "below_null": sum(x < 0 for x in deltas),
+        "undefined": len(rows) - len(deltas),
+        "negative_rho": sum(r["rho"] is not None and r["rho"] < 0 for r in rows),
+    }
 
 
 def _encode(value: object) -> bytes:
@@ -150,10 +169,17 @@ def _encode(value: object) -> bytes:
 
 
 def export_atlas(
-    directory: Path, frames: Iterable[Frame], provenance: Provenance
+    directory: Path,
+    frames: Iterable[Frame],
+    provenance: Provenance,
+    *,
+    repository: Path | None = None,
 ) -> Path:
     """Write a new bundle and return its manifest. Never overwrite an existing run."""
     p = Provenance.model_validate(provenance)
+    protocol = load_protocol()
+    if p.data_kind == "recorded":
+        protocol.require_ancestor(repository, p.protocol_revision, p.ud_commit)
     names = (
         "observations",
         "exclusions",
@@ -178,6 +204,7 @@ def export_atlas(
         **tables,
         provenance=p.model_dump(),
         counts=counts,
+        headline=_headline(tables["heatmaps"]),
         units={
             "arm": "m",
             "A_j": "m/s²",
@@ -199,11 +226,14 @@ def export_atlas(
             "gain": "1",
             "alignment": "1",
             "rho": "1",
+            "null_rho": "1",
+            "rho_difference": "1",
         },
         contours={
-            "metric": "relative_gain_over_moment_arm_null",
-            "levels": [0.05, 0.2],
-            "thresholds_sha256": "426abe0d25c75b036a52dca319cd28859f1de847462e8a9070ecec42c76aaa91",
+            "metric": protocol.metric,
+            "levels": protocol.levels,
+            "thresholds_path": protocol.path,
+            "thresholds_sha256": protocol.sha256,
             "empirical_status": "unavailable",
         },
     )
@@ -211,7 +241,7 @@ def export_atlas(
     manifest = {
         "schema_version": "affinedrift.reproducibility-bundle/v1",
         "bundle_id": p.run_id,
-        "protocol_id": "ad-protocol-directional-torque-authority-001",
+        "protocol_id": protocol.protocol_id,
         "source": {
             "repository": "D-sorganization/UpstreamDrift",
             "commit": p.ud_commit,
@@ -226,7 +256,9 @@ def export_atlas(
                 "path": name,
                 "byte_size": len(raw),
                 "sha256": hashlib.sha256(raw).hexdigest(),
-                "kind": "result" if name == "counts.json" else "data",
+                "kind": "result"
+                if name in {"counts.json", "headline.json"}
+                else "data",
             }
             for name, raw in sorted(files.items())
         ],

@@ -31,6 +31,7 @@ __all__ = [
     "candidate_id",
     "load_bundle",
     "seal_bundle",
+    "unique_json_object",
     "verify_bundle",
     "verify_chain",
 ]
@@ -203,7 +204,8 @@ def _reject_constant(token: str) -> Any:
     raise IntegrityError(f"non-finite JSON constant {token!r} is not allowed")
 
 
-def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Build one JSON object, refusing duplicate keys at any nesting level."""
     out: dict[str, Any] = {}
     for key, value in pairs:
         if key in out:
@@ -222,7 +224,7 @@ def load_bundle(data: bytes) -> dict[str, Any]:
         parsed = json.loads(
             data.decode("utf-8"),
             parse_constant=_reject_constant,
-            object_pairs_hook=_unique_pairs,
+            object_pairs_hook=unique_json_object,
         )
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise IntegrityError(

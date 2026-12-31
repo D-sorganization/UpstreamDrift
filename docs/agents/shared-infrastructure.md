@@ -8,6 +8,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Native Camera and Model Hypothesis Admission
    - Engine Abstraction
    - [Directional Torque and Swing Atlas](../physics/directional_authority.md)
+   - [Stage-1 Torque Protocol](../../src/engines/common/torque_protocol.py)
    - [Active joint strength surfaces](../development/strength_surface.md)
    - Simulation Backends (GPU-Ready, Backend-Agnostic)
    - [Forward torque QP](../development/forward_qp.md)

@@ -1,0 +1,28 @@
+{
+  "schema_version": "affinedrift.directional-torque-authority-thresholds/v1",
+  "protocol_id": "ad-protocol-directional-torque-authority-001",
+  "held_out_swing_split": {
+    "fraction": 0.3,
+    "grouping": "swing",
+    "seed": 20261227,
+    "minimum_swings": 12
+  },
+  "pulse_tolerances": [
+    {
+      "symbol": "S_j",
+      "quantity": "declared net joint torque pulse over the preregistered interval",
+      "unit": "N m s",
+      "absolute": 0.02,
+      "relative": 0.05
+    }
+  ],
+  "exclusions": [
+    "contact-switch",
+    "missing-impact"
+  ],
+  "dead_zone": {
+    "metric": "relative_gain_over_moment_arm_null",
+    "useless_below": 0.05,
+    "inconclusive_below": 0.2
+  }
+}

@@ -12,6 +12,7 @@ from src.engines.common.swing_atlas import Frame, Provenance, export_atlas
 
 pytestmark = pytest.mark.unit
 SOURCE = {
+    "data_kind": "synthetic",
     "ud_commit": "a" * 40,
     "run_id": "rod-1",
     "protocol_revision": "b" * 40,

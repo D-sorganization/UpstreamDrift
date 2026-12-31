@@ -87,3 +87,25 @@ No empirical verdict, tracking validation or swing calibration follows.
 
 Run `python3 -m pytest tests/unit/engines/test_swing_atlas.py` for exact
 unit-inertia recovery and byte-identical replay under reordered frames.
+
+## Stage-1 Thresholds and Rank Comparison
+
+The [upstream pin](../../src/config/directional_torque_authority_preregistration.json)
+matches AffineDrift's Stage-1 checker. The adjacent thresholds file is a
+byte-for-byte copy of the [preregistered artifact](https://github.com/D-sorganization/AffineDrift/blob/f1e7af2448416c40e11af7810d1736dda1377850/data/research_protocols/directional_torque_authority/thresholds.json).
+The loader verifies its SHA-256 before reading contour levels. Impulse bands
+in N m s cannot calibrate acceleration residuals or contact tolerances.
+
+Declare `data_kind` as `synthetic` or `recorded`. The latter requires a local
+UpstreamDrift repository. Before consuming frames, the exporter checks Git
+ancestry and reads the exact manifest at the declared protocol revision.
+The earlier Stage-1 revision `6bdda4fac` lacks the manifest. AffineDrift must
+register a revision containing it before empirical use. The check does not
+grant publication approval.
+
+Within each swing, trunk and phase, compare Spearman correlations of signed
+sensitivity with authority and with geometric arm on identical paired axes.
+The headline counts frames above, tied with or below the null, undefined
+comparisons and negative authority correlations. These are descriptive
+counts with no inference about significance. Reproduce with
+`python3 -m pytest tests/unit/engines/test_torque_preregistration.py`.

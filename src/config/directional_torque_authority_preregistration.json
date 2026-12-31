@@ -1,0 +1,10 @@
+{
+  "schema_version": "affinedrift.directional-torque-authority-upstream-pins/v1",
+  "protocol_id": "ad-protocol-directional-torque-authority-001",
+  "pinned_artifacts": [
+    {
+      "path": "data/research_protocols/directional_torque_authority/thresholds.json",
+      "sha256": "426abe0d25c75b036a52dca319cd28859f1de847462e8a9070ecec42c76aaa91"
+    }
+  ]
+}
