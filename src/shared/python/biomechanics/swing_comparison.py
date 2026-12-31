@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 
+from src.shared.python.biomechanics.percent_difference import percent_difference
 from src.shared.python.core.contracts import ensure, require
 from src.shared.python.data_io import common_utils
 from src.shared.python.signal_toolkit import signal_processing
@@ -20,19 +21,6 @@ from src.shared.python.validation_pkg.statistical_analysis import StatisticalAna
 # Constants for scoring
 EPSILON = 1e-9
 SIMILARITY_SCORE_CONSTANT = 100.0
-
-
-def _percent_difference(reference: float, student: float) -> float:
-    """Signed difference of ``student`` from ``reference`` in percent of ``reference``.
-
-    A zero reference has no relative scale: equal values give ``0.0`` and any
-    other student value gives ``nan`` (undefined), never ``0.0``, so a student
-    who moves against a reference that does not is not reported as a match.
-    """
-    diff = student - reference
-    if reference == 0:
-        return 0.0 if diff == 0 else float("nan")
-    return diff / reference * 100.0
 
 
 def _score_from_percent(percent_diff: float, penalty_per_percent: float) -> float:
@@ -102,7 +90,7 @@ class SwingComparator:
         ref_ratio = ref_tempo[2]
         stu_ratio = stu_tempo[2]
         diff = stu_ratio - ref_ratio
-        pct_diff = _percent_difference(ref_ratio, stu_ratio)
+        pct_diff = percent_difference(ref_ratio, stu_ratio)
 
         # Score: Perfect match = 100. Decay based on difference.
         # Acceptable range +/- 10%?
@@ -221,7 +209,7 @@ class SwingComparator:
                 stu_peak = float(np.max(np.abs(self.student.joint_velocities[:, idx])))
 
                 diff = stu_peak - ref_peak
-                pct = _percent_difference(ref_peak, stu_peak)
+                pct = percent_difference(ref_peak, stu_peak)
 
                 # Score: 100 if >= ref (for speed). Or match?
                 # Usually more speed is good, but let's assume matching target is goal.
@@ -245,7 +233,7 @@ class SwingComparator:
             ref_chs = float(np.max(self.ref.club_head_speed))
             stu_chs = float(np.max(self.student.club_head_speed))
             diff = stu_chs - ref_chs
-            pct = _percent_difference(ref_chs, stu_chs)
+            pct = percent_difference(ref_chs, stu_chs)
             metrics["Club Head"] = ComparisonMetric(
                 name="Peak Club Head Speed",
                 reference_value=ref_chs,

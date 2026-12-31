@@ -1,5 +1,6 @@
 """Tests for launcher_simulation.py."""
 
+import gc  # noqa: E402
 import os  # noqa: E402
 import sys  # noqa: E402
 import threading  # noqa: E402
@@ -212,9 +213,14 @@ def test_dependency_probe_runs_off_gui_thread_and_dedupes(launcher, qtbot) -> No
         return True, ""
 
     with patch.object(launcher, "_check_module_dependencies", side_effect=slow_check):
-        start = time.perf_counter()
-        assert launcher._start_dependency_probe(model.id, model) is True
-        elapsed = time.perf_counter() - start
+        # Full GC of a shard-sized heap takes seconds; time the launcher, not that.
+        gc.disable()
+        try:
+            start = time.perf_counter()
+            assert launcher._start_dependency_probe(model.id, model) is True
+            elapsed = time.perf_counter() - start
+        finally:
+            gc.enable()
         assert elapsed < 0.1
 
         assert launcher._start_dependency_probe(model.id, model) is True

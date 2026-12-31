@@ -233,6 +233,35 @@ class MuJoCoOffscreenRenderer:
         """Return model's offscreen render height (model.vis.global_.offheight)."""
         return int(self._model.vis.global_.offheight)  # type: ignore[union-attr]
 
+    def _create_renderer(self) -> Any:
+        """Return a renderer of the viewport's size, within the framebuffer.
+
+        ``mujoco.Renderer`` refuses a larger size before it sets its GL fields,
+        and the abandoned object then fails in ``__del__`` (#17383).
+        Precondition: ``self._model`` is loaded.
+        """
+        height = min(self.height, self._model_offheight)
+        width = min(self.width, self._model_offwidth)
+        return mujoco.Renderer(self._model, height, width)
+
+    def _initialize_loaded_model(self) -> None:
+        """Initialize MuJoCo data, offscreen renderer, camera, options, and FK.
+
+        Precondition: ``self._model`` is loaded.
+        """
+        self._data = mujoco.MjData(self._model)
+        self._renderer = self._create_renderer()
+
+        # Initialize persistent camera for efficiency
+        self._camera = mujoco.MjvCamera()
+
+        # Initialize scene options for visualization toggles
+        self._scene_option = mujoco.MjvOption()
+        self._apply_visualization_flags()
+
+        # Forward kinematics to set initial positions
+        mujoco.mj_forward(self._model, self._data)
+
     def load_urdf_file(self, urdf_path: str) -> bool:
         """Load URDF model from file path.
 
@@ -276,31 +305,11 @@ class MuJoCoOffscreenRenderer:
 
             try:
                 self._model = mujoco.MjModel.from_xml_path(str(temp_urdf))
-                self._data = mujoco.MjData(self._model)
-
-                # Use model's offscreen dimensions to avoid framebuffer mismatch
-                render_width = min(self.width, self._model_offwidth)
-                render_height = min(self.height, self._model_offheight)
-
-                # Create renderer with compatible dimensions
-                # Note: MuJoCo Renderer takes (model, height, width) not (model, width, height)
-                self._renderer = mujoco.Renderer(
-                    self._model, render_height, render_width
-                )
-
-                # Initialize persistent camera for efficiency
-                self._camera = mujoco.MjvCamera()
-
-                # Initialize scene options for visualization toggles
-                self._scene_option = mujoco.MjvOption()
-                self._apply_visualization_flags()
-
-                # Forward kinematics to set initial positions
-                mujoco.mj_forward(self._model, self._data)
+                self._initialize_loaded_model()
 
                 logger.info(
                     f"MuJoCo model loaded from file: {urdf_path} "
-                    f"(render size: {render_width}x{render_height})"
+                    f"(framebuffer: {self._model_offwidth}x{self._model_offheight})"
                 )
                 return True
             finally:
@@ -395,20 +404,7 @@ class MuJoCoOffscreenRenderer:
         self.release()
         try:
             self._model = mujoco.MjModel.from_xml_string(mjcf_content)
-            self._data = mujoco.MjData(self._model)
-
-            # Create renderer (args: model, height, width)
-            self._renderer = mujoco.Renderer(self._model, self.height, self.width)
-
-            # Initialize persistent camera for efficiency
-            self._camera = mujoco.MjvCamera()
-
-            # Initialize scene options for visualization toggles
-            self._scene_option = mujoco.MjvOption()
-            self._apply_visualization_flags()
-
-            # Forward kinematics to set initial positions
-            mujoco.mj_forward(self._model, self._data)
+            self._initialize_loaded_model()
 
             logger.info("MuJoCo model loaded successfully")
             return True

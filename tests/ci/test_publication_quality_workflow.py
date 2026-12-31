@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -14,9 +15,15 @@ WORKFLOW = ROOT / ".github/workflows/ci-standard.yml"
 pytestmark = pytest.mark.unit
 
 
-def _workflow() -> tuple[str, dict[str, object]]:
+def _workflow() -> tuple[str, dict[str, Any]]:
     text = WORKFLOW.read_text(encoding="utf-8")
     return text, yaml.safe_load(text)
+
+
+def _detect_script(workflow: dict[str, Any]) -> str:
+    """Return the changed-paths detector by id, whatever steps precede it."""
+    steps = workflow["jobs"]["changed-paths"]["steps"]
+    return next(step for step in steps if step.get("id") == "detect")["run"]
 
 
 def test_publication_paths_drive_a_dedicated_protected_job() -> None:
@@ -28,7 +35,7 @@ def test_publication_paths_drive_a_dedicated_protected_job() -> None:
     assert (
         changed["outputs"]["publication"] == "${{ steps.detect.outputs.publication }}"
     )
-    detect = changed["steps"][2]["run"]
+    detect = _detect_script(workflow)
     for path in (
         ".github/workflows/ci-standard.yml",
         "docs/research/proximal_distal_energy_transfer/*",
@@ -67,7 +74,7 @@ def test_publication_detector_runtime_outputs(
     uses_git: bool,
 ) -> None:
     _, workflow = _workflow()
-    detect = workflow["jobs"]["changed-paths"]["steps"][2]["run"]
+    detect = _detect_script(workflow)
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     git_call_marker = tmp_path / "git-called"

@@ -1,0 +1,807 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'sha256-@@policy@@'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>@@title@@</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --ink: #122e40;
+        --muted: #435e71;
+        --grid: #dce6eb;
+        --sea: #08766d;
+        --copper: #ad4919;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: #edf3f4;
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        max-width: 1220px;
+        margin: auto;
+        padding: clamp(12px, 2vw, 26px);
+        overflow-wrap: anywhere;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(26px, 4vw, 38px);
+        letter-spacing: -0.045em;
+        line-height: 1.15;
+        margin: 6px 0;
+      }
+      h2 {
+        font-size: 17px;
+        letter-spacing: -0.02em;
+      }
+      small {
+        color: var(--sea);
+        text-transform: uppercase;
+        font-weight: 750;
+        letter-spacing: 0.13em;
+      }
+      p,
+      footer,
+      .hint {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      header,
+      .bar,
+      .actions,
+      nav {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+      }
+      header {
+        justify-content: space-between;
+        border-top: 4px solid var(--sea);
+        padding: 18px 0;
+      }
+      header div {
+        flex: 1 1 560px;
+        min-width: 0;
+      }
+      button,
+      select,
+      a {
+        font: inherit;
+        font-size: 14px;
+        font-weight: 620;
+        min-height: 44px;
+        min-width: 44px;
+        padding: 8px 12px;
+        background: white;
+        color: var(--ink);
+        border: 1px solid #849ba7;
+        border-radius: 8px;
+        cursor: pointer;
+        max-width: 100%;
+      }
+      button:hover,
+      a:hover,
+      select:hover {
+        background: #e7f4f4;
+      }
+      a {
+        display: inline-flex;
+        align-items: center;
+        text-underline-offset: 3px;
+      }
+      :focus-visible {
+        outline: 3px solid #cf7021;
+        outline-offset: 2px;
+      }
+      .controls,
+      article,
+      .readout {
+        background: white;
+        border-radius: 12px;
+        padding: 16px;
+      }
+      .bar {
+        justify-content: space-between;
+      }
+      .bar label {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        color: var(--muted);
+        font-size: 14px;
+        min-width: 0;
+      }
+      #trial {
+        max-width: 275px;
+        min-width: 0;
+      }
+      #play {
+        background: var(--ink);
+        color: white;
+        min-width: 80px;
+      }
+      .clock {
+        text-align: right;
+        font-weight: 700;
+        line-height: 1.25;
+        margin-left: auto;
+      }
+      #time {
+        font-size: 18px;
+        letter-spacing: -0.025em;
+      }
+      #frame {
+        font-size: 13px;
+        color: var(--muted);
+        font-weight: 500;
+      }
+      #seek {
+        display: block;
+        width: 100%;
+        margin: 0;
+        accent-color: var(--sea);
+        min-height: 44px;
+        cursor: pointer;
+      }
+      nav button {
+        flex: auto;
+      }
+      .plots {
+        display: grid;
+        gap: 12px;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        margin: 12px 0;
+      }
+      article {
+        min-width: 0;
+        padding: 14px;
+      }
+      article p {
+        font-size: 13px;
+      }
+      svg {
+        cursor: crosshair;
+        width: 100%;
+        display: block;
+        overflow: visible;
+      }
+      svg text {
+        font-size: 12px;
+        fill: var(--muted);
+      }
+      .key {
+        display: flex;
+        gap: 8px 20px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .key span {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .key i {
+        width: 22px;
+        border-top: 2px solid;
+      }
+      .key i.backswing {
+        border-top-style: dashed;
+      }
+      .side {
+        color: var(--sea);
+      }
+      .rear {
+        color: var(--copper);
+      }
+      .readout {
+        display: grid;
+        gap: 4px;
+        padding: 12px 16px;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 1.4fr repeat(3, 1fr);
+        align-items: center;
+        gap: 6px;
+        text-align: right;
+      }
+      .row :first-child {
+        text-align: left;
+      }
+      .row:not(:first-child) {
+        border-top: 1px solid var(--grid);
+        padding: 8px 0 3px;
+        font-weight: 650;
+      }
+      .row span {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .row em {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+        font-style: normal;
+        font-weight: 450;
+      }
+      footer {
+        margin-top: 14px;
+        display: grid;
+        gap: 6px;
+        font-size: 13px;
+      }
+      .print {
+        display: none;
+      }
+      @media (max-width: 850px) {
+        .plots {
+          grid-template-columns: repeat(auto-fit, minmax(min(100%, 277px), 1fr));
+        }
+        .clock {
+          text-align: left;
+          margin: 0;
+        }
+        .controls,
+        .readout {
+          padding: 10px;
+        }
+      }
+      @media (max-width: 520px) {
+        body {
+          font-size: 13px;
+        }
+        .row span {
+          font-size: 12px;
+        }
+        .row {
+          grid-template-columns: 1.25fr repeat(3, 1fr);
+          gap: 3px;
+        }
+        .bar label {
+          flex-wrap: wrap;
+        }
+        .actions {
+          gap: 5px;
+        }
+        button,
+        select,
+        a {
+          padding: 6px 9px;
+        }
+        #trial {
+          width: 100%;
+        }
+      }
+      @media print {
+        body {
+          background: white;
+          font-size: 10pt;
+        }
+        main {
+          max-width: none;
+          padding: 0;
+        }
+        h1 {
+          font-size: 20pt;
+        }
+        h2 {
+          font-size: 12pt;
+        }
+        header {
+          padding: 8px 0;
+        }
+        header div {
+          flex-basis: 100%;
+        }
+        p,
+        .hint,
+        .key,
+        footer,
+        article p {
+          font-size: 9pt;
+        }
+        .controls,
+        .readout {
+          padding: 6px 0;
+        }
+        header a,
+        .key .instruction,
+        .bar label,
+        .actions,
+        #seek,
+        nav {
+          display: none;
+        }
+        .print {
+          display: block;
+          font-weight: 700;
+        }
+        .plots {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 8px;
+          margin: 12px 0;
+        }
+        article {
+          padding: 0;
+          break-inside: avoid;
+        }
+        svg text {
+          font-size: 15px;
+        }
+        footer {
+          border-top: 1px solid var(--grid);
+          padding-top: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main data-replays="@@recordings@@">
+      <header>
+        <div>
+          <small>Optical swing · stance coordinates</small>
+          <h1>@@title@@</h1>
+          <p>@@note@@</p>
+        </div>
+        <a id="csv" download="waist-paths.csv">Download both paths</a>
+      </header>
+      <noscript>Enable JavaScript to see the local replay.</noscript>
+      <div class="controls">
+        <div class="bar">
+          <label>
+            Recording
+            <select id="trial"></select>
+          </label>
+          <label>
+            Markers
+            <select id="pair">
+              <option value="both">Both pairs</option>
+              <option value="side">Side pair</option>
+              <option value="rear">Rear pair</option>
+            </select>
+          </label>
+          <label>
+            Interval
+            <select id="phase">
+              <option value="all">Full path</option>
+              <option value="back">Backswing</option>
+              <option value="down">Downswing</option>
+            </select>
+          </label>
+          <label>
+            Scale
+            <select id="scale">
+              <option value="shared">All trials</option>
+              <option value="one">This trial</option>
+            </select>
+          </label>
+          <div id="selection" class="print"></div>
+          <div class="clock">
+            <div id="time"></div>
+            <div id="frame"></div>
+          </div>
+        </div>
+        <input type="range" min="0" step="1" id="seek" aria-label="Recorded sample" />
+        <div class="bar">
+          <div class="actions">
+            <button id="play">Play</button>
+            <button id="prev" aria-label="Previous sample">←</button>
+            <button id="next" aria-label="Next sample">→</button>
+            <select id="speed" aria-label="Replay speed">
+              <option value=".05">0.05×</option>
+              <option value=".1">0.1×</option>
+              <option value=".25" selected>0.25×</option>
+              <option value=".5">0.5×</option>
+              <option value="1">1×</option>
+            </select>
+          </div>
+          <nav aria-label="Swing events">
+            <button id="address">Address</button>
+            <button id="top">Top</button>
+            <button id="impact">Est. impact</button>
+          </nav>
+        </div>
+      </div>
+      <div class="key">
+        <span class="side">● Side midpoint</span>
+        <span class="rear">◆ Rear midpoint</span>
+        <span>
+          <i class="backswing"></i>
+          Backswing
+        </span>
+        <span>
+          <i></i>
+          Downswing
+        </span>
+        <span>△ Top</span>
+        <span>□ Estimated impact</span>
+        <span class="instruction">Tap a trace to jump to its nearest sample.</span>
+      </div>
+      <div class="plots"></div>
+      <section class="readout" aria-label="Displacement from address in millimetres">
+        <div class="row">
+          <span>Shift, mm</span>
+          <span>Right</span>
+          <span>Toes</span>
+          <span>Up</span>
+        </div>
+        <div class="row" id="side">
+          <div class="side">
+            ● Side
+            <em></em>
+          </div>
+          <b></b>
+          <b></b>
+          <b></b>
+        </div>
+        <div class="row" id="rear">
+          <div class="rear">
+            ◆ Rear
+            <em></em>
+          </div>
+          <b></b>
+          <b></b>
+          <b></b>
+        </div>
+      </section>
+      <footer>
+        <strong id="support"></strong>
+        <div>
+          All views use the same millimetre scale. Positive directions are the golfer’s right along the
+          address ankle line, perpendicular toward the toes and up. The crosshairs mark each pair’s own
+          address position.
+        </div>
+        <div>
+          Side uses WaistLeft and WaistRight. Rear uses WaistLBack and WaistRBack. Turning changes their paths
+          differently. These markers do not locate the hip joints or the target line.
+        </div>
+        <div>
+          Event times are estimates. Zero marks estimated impact. Gaps indicate missing observations. Frame
+          numbers start at zero. Downloads include both pairs across the full interval.
+        </div>
+      </footer>
+    </main>
+    <script>
+      "use strict";
+      const get = (id) => document.getElementById(id);
+      const recordings = JSON.parse(document.querySelector("main").dataset.replays);
+      const plots = document.querySelector(".plots");
+      const trial = get("trial"),
+        pair = get("pair"),
+        phase = get("phase"),
+        seek = get("seek");
+      const names = ["side", "rear"];
+      const views = [
+        ["Overhead", "Right", "Toes", 0, 1],
+        ["Along the stance", "Right", "Up", 0, 2],
+        ["Across the stance", "Toes", "Up", 1, 2],
+      ];
+      let row,
+        lo,
+        hi,
+        topIndex,
+        maxStep,
+        playback = null;
+      let cursors = [];
+
+      function svgElement(parent, tag, attrs, text) {
+        const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+        if (text !== undefined) node.textContent = text;
+        parent.append(node);
+        return node;
+      }
+
+      function scales() {
+        // Keep a stable shared scale when a pair or a phase is hidden.
+        const bounds = [
+          [0, 0],
+          [0, 0],
+          [0, 0],
+        ];
+        for (const item of get("scale").value === "one" ? [row] : recordings) {
+          for (const name of names) {
+            for (const point of item[name + "_mm"]) {
+              if (!point) continue;
+              point.forEach((v, j) => {
+                bounds[j][0] = Math.min(bounds[j][0], v);
+                bounds[j][1] = Math.max(bounds[j][1], v);
+              });
+            }
+          }
+        }
+        const size = Math.max(10, ...bounds.map(([a, b]) => b - a)) * 1.18;
+        const unit = 10 ** Math.floor(Math.log10(size / 4));
+        const tick = [1, 2, 2.5, 5, 10].map((x) => x * unit).find((x) => x >= size / 5);
+        return { size, tick, mid: bounds.map(([a, b]) => (a + b) / 2) };
+      }
+
+      function grid(svg, scale, x, y, h, v) {
+        for (const [axis, project] of [
+          [h, x],
+          [v, y],
+        ]) {
+          const first = Math.ceil((scale.mid[axis] - scale.size / 2) / scale.tick);
+          const last = Math.floor((scale.mid[axis] + scale.size / 2) / scale.tick);
+          for (let k = first; k <= last; k++) {
+            const mm = k * scale.tick;
+            const z = project(mm);
+            const horizontal = axis === h;
+            const line = horizontal ? { x1: z, x2: z, y1: 15, y2: 281 } : { y1: z, y2: z, x1: 46, x2: 312 };
+            const label = horizontal
+              ? { x: z, y: 301, "text-anchor": "middle" }
+              : { x: 39, y: z + 4, "text-anchor": "end" };
+            svgElement(svg, "line", {
+              ...line,
+              stroke: k === 0 ? "#819baa" : "#dce6eb",
+              "stroke-width": k === 0 ? 1.25 : 1,
+            });
+            svgElement(svg, "text", label, String(mm).replace("-", "−"));
+          }
+        }
+      }
+
+      function trace(points, start, stop, xy) {
+        let d = "",
+          linked = false;
+        for (let k = start; k <= stop; k++) {
+          const point = points[k];
+          if (!point) {
+            linked = false;
+            continue;
+          }
+          if (k > start && row.time_s[k] - row.time_s[k - 1] > maxStep) linked = false;
+          d +=
+            (linked ? "L" : "M") +
+            xy(point)
+              .map((n) => n.toFixed(3))
+              .join(" ");
+          linked = true;
+        }
+        return d;
+      }
+
+      function drawPair(svg, name, xy) {
+        const points = row[name + "_mm"];
+        const group = svgElement(svg, "g", {
+          class: name,
+          stroke: "currentColor",
+          fill: "none",
+          "stroke-width": 2.6,
+        });
+        for (const [start, stop, dash] of [
+          [lo, topIndex, "6 4"],
+          [topIndex, hi, "none"],
+        ]) {
+          if (stop > start)
+            svgElement(group, "path", { d: trace(points, start, stop, xy), "stroke-dasharray": dash });
+        }
+        for (const [i, shape] of [
+          [topIndex, "M0 -6L6 5H-6Z"],
+          [row.impact - row.address, "M-5 -5H5V5H-5Z"],
+        ]) {
+          if (i < lo || i > hi || !points[i]) continue;
+          svgElement(group, "path", {
+            d: shape,
+            transform: "translate(" + xy(points[i]) + ")",
+            fill: "white",
+          });
+        }
+        const d = name === "side" ? "M-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" : "M0 -9L9 0L0 9L-9 0Z";
+        const dot = svgElement(group, "path", {
+          class: name + "-cursor",
+          d,
+          fill: "currentColor",
+          stroke: "white",
+          "stroke-width": 2,
+        });
+        cursors.push({ dot, name, xy });
+      }
+
+      // Use the SVG coordinate system so CSS sizing and device scale cannot shift a pick.
+      function pickSample(event, xy) {
+        const matrix = event.currentTarget.getScreenCTM();
+        if (!matrix) return;
+        const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+        let distance = 18,
+          chosen = null;
+        for (const name of names) {
+          if (pair.value !== "both" && pair.value !== name) continue;
+          const points = row[name + "_mm"];
+          for (let k = lo; k <= hi; k++) {
+            if (!points[k]) continue;
+            const [x, y] = xy(points[k]);
+            const d = Math.hypot(p.x - x, p.y - y);
+            if (d < distance) {
+              distance = d;
+              chosen = k;
+            }
+          }
+        }
+        if (chosen !== null) {
+          pauseReplay();
+          show(chosen);
+        }
+      }
+
+      function drawView([title, across, vertical, h, v], scale) {
+        const card = document.createElement("article");
+        const heading = document.createElement("h2");
+        heading.textContent = title;
+        const caption = document.createElement("p");
+        caption.textContent = "→ " + across + "   ·   ↑ " + vertical + "   (mm)";
+        card.append(heading, caption);
+        const svg = svgElement(card, "svg", {
+          viewBox: "0 0 335 310",
+          role: "img",
+          "aria-label": title + " waist paths, horizontal toward " + across + ", vertical toward " + vertical,
+        });
+        const x = (value) => 179 + ((value - scale.mid[h]) * 266) / scale.size;
+        const y = (value) => 148 - ((value - scale.mid[v]) * 266) / scale.size;
+        grid(svg, scale, x, y, h, v);
+        const xy = (p) => [x(p[h]), y(p[v])];
+        svg.addEventListener("click", (event) => pickSample(event, xy));
+        for (const name of names) {
+          if (pair.value === "both" || pair.value === name) drawPair(svg, name, xy);
+        }
+        plots.append(card);
+      }
+
+      function signed(value) {
+        const n = Number(value.toFixed(1));
+        return (n > 0 ? "+" : "") + n.toFixed(1).replace("-", "−");
+      }
+
+      function show(index, missing = false) {
+        const k = Math.min(hi, Math.max(lo, index));
+        seek.value = String(k);
+        const elapsed = (row.time_s[k] - row.time_s.at(-1)) * 1000;
+        const label =
+          k === 0
+            ? "Address"
+            : k === topIndex
+              ? "Top"
+              : k === row.time_s.length - 1
+                ? "Est. impact"
+                : "Sample";
+        get("time").textContent = missing ? "Clock gap" : signed(elapsed) + " ms";
+        get("frame").textContent = missing ? "No sample" : label + " · Frame " + (row.address + k);
+        seek.setAttribute("aria-valuetext", get("frame").textContent + ", " + get("time").textContent);
+        for (const { dot, name, xy } of cursors) {
+          const p = missing ? null : row[name + "_mm"][k];
+          dot.style.display = p ? "" : "none";
+          if (p) dot.setAttribute("transform", "translate(" + xy(p) + ")");
+        }
+        for (const name of names) {
+          const p = missing ? null : row[name + "_mm"][k];
+          get(name)
+            .querySelectorAll("b")
+            .forEach((cell, j) => {
+              cell.textContent = p ? signed(p[j]) : "—";
+            });
+        }
+      }
+
+      function pauseReplay() {
+        if (playback !== null) cancelAnimationFrame(playback);
+        playback = null;
+        get("play").textContent = "Play";
+        if (row && get("time").textContent === "Clock gap") show(Number(seek.value));
+      }
+
+      function play() {
+        if (playback !== null) return pauseReplay();
+        let k = Number(seek.value);
+        if (k >= hi) k = lo;
+        show(k);
+        get("play").textContent = "Pause";
+        const origin = row.time_s[k],
+          start = performance.now(),
+          rate = Number(get("speed").value);
+        function advance(now) {
+          const t = origin + ((now - start) * rate) / 1000;
+          while (k < hi && row.time_s[k + 1] <= t) k++;
+          show(k, k < hi && row.time_s[k + 1] - row.time_s[k] > maxStep && t - row.time_s[k] > maxStep / 1.5);
+          if (k === hi) return pauseReplay();
+          playback = requestAnimationFrame(advance);
+        }
+        playback = requestAnimationFrame(advance);
+      }
+
+      function configure(reset) {
+        pauseReplay();
+        row = recordings[trial.selectedIndex];
+        const t = row.time_s;
+        topIndex = row.top - row.address;
+        lo = phase.value === "down" ? topIndex : 0;
+        hi = phase.value === "back" ? topIndex : t.length - 1;
+        const k = reset ? topIndex : Number(seek.value);
+        seek.min = lo;
+        seek.max = hi;
+        const steps = t
+          .slice(1)
+          .map((s, i) => s - t[i])
+          .sort((a, b) => a - b);
+        maxStep = 1.5 * steps[Math.floor((steps.length - 1) / 2)];
+        get("csv").href = "data:text/csv;base64," + row.csv;
+        get("selection").textContent = [
+          row.name,
+          pair.selectedOptions[0].text,
+          phase.selectedOptions[0].text,
+          "Scale · " + get("scale").selectedOptions[0].text,
+        ].join(" · ");
+        get("support").textContent =
+          "Stance " +
+          row.width_mm.toFixed(1) +
+          " mm · " +
+          (hi - lo + 1) +
+          " samples · " +
+          ((t[hi] - t[lo]) * 1000).toFixed(1) +
+          " ms in view";
+        for (const name of names) {
+          const points = row[name + "_mm"];
+          const count = points.slice(lo, hi + 1).filter(Boolean).length;
+          get(name).querySelector("em").textContent = points[0]
+            ? count + " / " + (hi - lo + 1) + " valid"
+            : "Unavailable at address";
+          get(name).style.display = pair.value === "both" || pair.value === name ? "" : "none";
+          document.querySelector(".key ." + name).style.display = get(name).style.display;
+        }
+        cursors = [];
+        plots.replaceChildren();
+        const scale = scales();
+        views.forEach((view) => drawView(view, scale));
+        show(k);
+      }
+
+      recordings.forEach((item, i) => trial.add(new Option(item.name, String(i))));
+      trial.onchange = () => configure(true);
+      get("scale").onchange = pair.onchange = phase.onchange = () => configure(false);
+      get("play").onclick = play;
+      get("speed").onchange = pauseReplay;
+      get("prev").onclick = () => {
+        pauseReplay();
+        show(Number(seek.value) - 1);
+      };
+      get("next").onclick = () => {
+        pauseReplay();
+        show(Number(seek.value) + 1);
+      };
+      seek.oninput = () => {
+        pauseReplay();
+        show(Number(seek.value));
+      };
+      for (const event of ["address", "top", "impact"]) {
+        get(event).onclick = () => {
+          pauseReplay();
+          const k = row[event] - row.address;
+          if (k < lo || k > hi) {
+            phase.value = "all";
+            configure(false);
+          }
+          show(k);
+        };
+      }
+      window.addEventListener("beforeprint", pauseReplay);
+      configure(true);
+    </script>
+  </body>
+</html>

@@ -6,14 +6,15 @@
  * units toggle, D-plane / path diagrams and explicit "unavailable" reasons.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useRunReading } from './useRunReading';
+import { RunReadingStatus } from './RunReadingStatus';
 import { Link } from 'react-router';
 import {
   fetchImpactParameters,
   formatImpactValue,
   impactExplorerHref,
   targetDirFromHeading,
-  type ImpactParametersResponse,
 } from '@/api/impactParameters';
 
 type Units = 'mph' | 'm/s';
@@ -54,31 +55,23 @@ export function ImpactParametersPanel({ runId = null }: { runId?: string | null 
   const [units, setUnits] = useState<Units>('mph');
   const [heading, setHeading] = useState(0);
   const [leftHanded, setLeftHanded] = useState(false);
-  const [data, setData] = useState<ImpactParametersResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchImpactParameters(
-      {
-        runId,
-        targetDir: targetDirFromHeading(heading),
-        handedness: leftHanded ? 'left' : 'right',
-        units,
-      },
-      controller.signal,
-    )
-      .then((d) => {
-        setError(null);
-        setData(d);
-      })
-      .catch((e: unknown) => {
-        if (controller.signal.aborted) return;
-        setData(null);
-        setError(e instanceof Error ? e.message : String(e));
-      });
-    return () => controller.abort();
-  }, [runId, units, heading, leftHanded]);
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const card = await fetchImpactParameters(
+        {
+          runId,
+          targetDir: targetDirFromHeading(heading),
+          handedness: leftHanded ? 'left' : 'right',
+          units,
+        },
+        signal,
+      );
+      if (card.units !== units) throw new Error('The response uses different speed units.');
+      return card;
+    },
+    [runId, heading, leftHanded, units],
+  );
+  const { data, error, retry } = useRunReading(runId, load);
 
   return (
     <section className="bg-gray-800 rounded-lg border border-gray-700 p-4" data-testid="impact-parameters-panel">
@@ -117,7 +110,7 @@ export function ImpactParametersPanel({ runId = null }: { runId?: string | null 
           Left-handed
         </label>
       </div>
-      {error && <div role="alert" className="text-xs text-red-400">Impact parameters unavailable: {error}</div>}
+      {!data && <RunReadingStatus label="Impact parameters" error={error} retry={retry} />}
       {data && !data.available && (
         <div className="text-xs text-gray-400 italic" data-testid="impact-unavailable">
           unavailable: {data.reason}
@@ -140,7 +133,7 @@ export function ImpactParametersPanel({ runId = null }: { runId?: string | null 
             ))}
           </dl>
           <ImpactDiagram dPlane={data.d_plane ?? {}} />
-          <Link to={impactExplorerHref(data.rows ?? [])} className="text-xs text-blue-400 underline">
+          <Link to={impactExplorerHref(data.rows ?? [], data)} className="text-xs text-blue-400 underline">
             Open in Impact Explorer
           </Link>
         </>

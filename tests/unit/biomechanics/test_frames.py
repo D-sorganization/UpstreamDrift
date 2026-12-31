@@ -149,6 +149,9 @@ def test_dto_exposes_both_frames_with_nan_gaps_only_in_isp() -> None:
     dto, _ = _compute(s, clubhead_velocity_m_s=vel, clubhead_acceleration_m_s2=acc)
     assert dto.frame_names == (ISP_FRAME, CLUB_FRAME)
     assert not dto.isp_valid[:4].any() and dto.isp_valid[4:].all()
+    assert not dto.isp_normal_world.flags.writeable
+    assert np.isnan(dto.isp_normal_world[:4]).all()
+    assert np.allclose(dto.isp_normal_world[4:], s["normal"], atol=1e-12, rtol=0)
     for qty in ("force_n", "torque_nm", "velocity_m_s", "acceleration_m_s2"):
         isp = dto.series(ISP_FRAME, qty)
         assert np.isnan(isp[:4]).all() and np.isfinite(isp[4:]).all()

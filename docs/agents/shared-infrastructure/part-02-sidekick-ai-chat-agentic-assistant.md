@@ -123,29 +123,9 @@ and consumers. Use the existing capability registry as the product map authority
 
 ## Native Simscape Marker Frames
 
-The MATLAB `motion_matching/shared/build_golf_kinematics.m` factory resolves the loaded golf model's coordinate identities and body frames. `intrinsic_xyz_to_rotm.m` converts its intrinsic XYZ rotation outputs into world-from-body matrices; `project_body_markers.m` applies fixed body-local marker offsets in metres. Use these with native solved states and the current geometry snapshot. Kinematic solves do not establish forward-dynamics agreement. `simulate_with_coefficients.m` remains the sole production forward-simulation entry point. The frame schema deliberately leaves Hip's direct log source empty because `HipGlobalPosition` measures the fixed joint base.
-
-`configure_capture_velocity_targets.m` returns a cleanup guard that holds the native independent velocity priorities for a fit session. Keep it alive across all forward replays, then clear it to release Fast Restart and restore target settings. Native tests cover repeated cold/warm replays and exception cleanup. Per-call SimulationInput mask overrides are not a substitute: they failed restoration during Fast Restart. No source model is saved, and simulate_with_coefficients remains the sole simulation entry point.
-
-`golf_marker_velocity_map.m` maps the schema's independent native rates to all joint rates and marker-major XYZ velocities for fixed body offsets. It uses explicit SI units and the native [frame-velocity conventions](https://www.mathworks.com/help/sm/ref/simscape.multibody.kinematicssolver.addframevariables.html): linear in base/world axes, angular in follower/body axes. Its angular column is tested against native pose differencing. Position and velocity seeding share `dependent_coordinates` in the native schema. Final forward initialization must separately satisfy the requested rates.
-
-`fit_golf_pose_seed.m` fits native frame proxies or optional fixed body-local marker offsets with fixed geometry and a weak pose prior. Repeated frame names support multiple attachments; it reuses the native rotation conversion and marker projector. Its local optimum is not a global kinematic lower bound. It resets the supplied KinematicsSolver roles and requires final native targets and constraints to hold. Its explicit Euclidean proxy RMS avoids confusion with per-coordinate RMS. This is pose seeding only; geometry identification and final forward dynamics require separate evidence.
-
-`simulate_golf_markers.m` connects the sole native forward wrapper to fixed marker attachments. It maps original logged joint states through the qualified kinematic snapshot before interpolating Cartesian positions; canonical interpolated joint angles must not be used as closed-chain poses. The shared Python `prefix_fit.fit_prefixes` accepts an optional relative finite-difference step for solver-resolved sensitivity calculations.
-
-`src/engines/Simscape_Multibody_Models/python/tour_fit_state.py::qualified_fit_identity` validates and copies a qualified native SI q/qd state, inch geometry and fixed attachments for a capture and prefix horizon. The checkpoint reader requires exact declared identity equality. The runner verifies the state again in native forward dynamics before fitting.
-
-`tour_fit_state.py::transfer_prefix_candidate` reuses a completed torque candidate for a fresh longer-prefix objective after verifying fixed native state/attachments and effort units. The shared `bernstein_to_simscape` converter accepts 1–7 control values per joint and retains a seven-coefficient native output, allowing constant/linear profiles before unlocking higher degrees. Polynomial transfer supports degree zero through six: De Casteljau interval transformation followed by degree elevation preserves the existing physical-time curve, with extrapolated control bounds checked before simulation. Native higher-degree fitting still needs qualification. `prefix_fit.py::bernstein_effort_range` computes numerical endpoint/interior-stationary extrema for reporting actual profile ranges separately from Bernstein control bounds. `motion_matching/rigidity.py::rigid_attachment_residuals` reuses the existing Kabsch helper to quantify a conditional fixed-attachment residual floor with independent body poses; it must never replace native forward replay. `enable_revolute_actuator_log.m` adds the native revolute effort sensor without replacing existing signals; the instrumented reference supports all 27 actuator channels. `audit_saved_golf_candidate` requires 27 by default, with explicit 22-channel legacy mode.
-
-`audit_golf_actuator_torques.m` compares native polynomial commands against the 16 explicit scalar ActuatorTorque logs on their own timestamps. It reports the remaining coordinates as unlogged, rejects missing logs, and never substitutes reaction forces/torques. Use it on retained raw output to qualify the observable actuator paths.
-
-The root Bushing Joint also exposes six actuator-sensing channels under HipLogs.TranslationForce[XYZ]Input and HipTorque[XYZ]Input. Despite the legacy suffix, these are sensor outputs. Translation polynomial commands are world-resolved; sensed forces are in the fixed hip base and require transpose(Rx(PlaneTilt)) before comparison. `audit_golf_actuator_torques` schema 2 requires this explicit rotation and separates N from Nm. The source trace is in the tour-matching evidence directory; the [Bushing Joint sensing reference](https://www.mathworks.com/help/sm/ref/bushingjoint.html) distinguishes primitive actuator outputs from composite reactions.
-
-`select_capture_marker_frame.m` selects validity-flagged finite observations in requested label order from the tour capture payload and returns attachment indices. It distinguishes a valid origin from missing zero placeholders. `attached_pose_probe.m` uses it for connected-pose diagnostics.
-
-`pose_estimation.estimate_keypoint_offset` is reused by the Simscape `calibrate_pose_attachments.py` reproduction command for confidence-weighted fixed local marker attachments from verified native body frames. Preserve its proper-rotation checks, covariance/scatter reporting and valid-observation selection; fitted attachment candidates require fresh forward-state qualification.
-
-`tour_fit_state.verify_native_initial_state` requires declared q/qd and native kinematic marker projection to agree with a forward replay, while reporting nonzero capture residual independently. This allows calibrated geometry/attachments without falsely requiring perfect initial marker fit or relaxing physical-state verification.
+See [Native Simscape Marker Frames](native-simscape-marker-frames.md)
+for the shared frame factory, marker attachment and velocity contracts,
+capture selection, state qualification and torque checks.
 
 ## Historical Research Fit Jobs
 
@@ -198,6 +178,14 @@ to reuse measured compact research captions in the existing exporter/worker.
 Omitted options preserve legacy captions; enabled manifests authenticate source
 dimensions, rational PTS, qualification and complete semantic/layout records.
 See [Compact Research Captions](../../development/necromatcher-compact-captions.md).
+
+`motion_matching/golfer_swing_schema.py` loads per-golfer swing profiles, resamples
+swings by phase and finds roster clones; `golfer_swing_solver.solve_golfer_swing`
+(MuJoCo) solves a swing from a profile, which is an estimate and not a capture (#16432).
+`load_golfer_swing_snapshot` refuses a file holding another golfer and returns the profile
+with the hash of the bytes read. Impact is the simulated face/ball contact
+(`legend_swing_replay.locate_ball_contact`), never peak speed; a miss raises `BallMissError`.
+Hand-written values use the `authored-estimate` evidence tier, never a calibrated one.
 
 ### Historical Authored Generalized Efforts
 
@@ -284,6 +272,12 @@ MuJoCo `overlay_source` supplies its contact and kinematics. Epic #11673.
 
 `src/shared/python/lifting/barbell_bushing.py` (`BarbellBushingPlant`, `Barbell`) wraps any same-input `VectorPlant` with a rigid barbell held at both hands by the OSV-7 grip bushing (shared law, stiffness and modal damping design), coupled two-way through each engine's own kinematics; `BushingSample.grip_analysis()` gives the GCV-7 per-hand reduction. `barbell_runs.py` holds a pose, builds a loaded bundle and measures cross-engine parity. Record: `docs/development/lifting/BARBELL_BUSHING.md` (LIFT-4, #11744).
 
+## Optical Club Delivery
+
+`src/shared/python/motion_matching/delivery_strobe.py` projects complete grip and
+head marker groups into a stance frame and renders a self-contained browser
+report. See [Club delivery](../../motion_capture/delivery_strobe.md).
+
 ## Native OpenSim Marker Geometry
 
 `tour_matching/native_marker_geometry.py` supplies explicit native body-attached
@@ -366,6 +360,13 @@ Shared beside the spine packages:
 - `expected_putts.solve_expected_putts` and `optimize.optimal_expected_putts` give a player's own expected-putts curve E(d) by solving `(I - M) E = 1` exactly over every leave sample (no mean-leave Jensen bias); the second also returns the best `PuttAction` (aim, pace) per distance by policy iteration.
 - `optimize.evaluate_actions` scores candidates on common random numbers with standard errors; `best_action(..., "sg" | "must_make")` picks fewest expected strokes or highest make rate. `strokes_gained(d, outcomes, player, tour)` returns `sg_player` (against the player's own E(d), 0 for their best action) and `sg_tour` (against a reference field), each using one curve for both start and leave.
 
+## Hand Path Comparison
+
+`src/shared/python/biomechanics/hand_path.py` (#17626) projects bilateral
+positions into fixed stance coordinates. The standalone `hand_report.py`
+export uses `hand_report.html` for linked cameras, optional waist translation
+and native CSV. See [Compare Hand Paths](../../motion_capture/hand_path.md).
+
 ## Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)
 
 Epic #15122 (HRG-GB) is spread over several packages. Find the layer you need here before adding a module. Physics attachment status per engine is in `docs/development/full_body_models/HANDS_AUDIT.md`; the decision record is `docs/adr/0057-hrg-hx5-articulated-hand-option.md`.
@@ -397,6 +398,13 @@ Visual hands, `src/shared/python/model_appearance/`: `grip_pose` (legacy pose), 
 
 Engine side, MuJoCo first (`src/engines/physics_engines/mujoco/python/`): `grip_efc` (weld wrench), `grip_bushing`, `grip_contact_sim`, `grip_hold_calibration` (μ_crit), and the `grip_lab_adapter` Shadow and Allegro fixture (not a qualified golfer). No non-weld swing clamp (GB-6 #15129) exists on `main` yet; the per-finger clamp controller (GB-7 #15131) ships in `grip_control/` with a MuJoCo reference implementation, and the weld stays the default everywhere.
 
+## Orientation Replay
+
+`src/shared/python/biomechanics/orientation_replay.py` (#17621) measures shortest
+orientation changes within one GolfTrajectory. Use `orientation_report.py` and
+its `orientation_report.html` template to compare named views and selected
+events on native clocks. See [Orientation Replay](../../motion_capture/orientation_replay.md).
+
 ## Motion Datasets (Canonical Swing Schema and `ud-swing` Inspector)
 
 `src/shared/python/motion_datasets/` is the SI Z-up interchange layer for the MultiSenseGolf (#16344) and NYCU GolfPose (#16430) integrations. `canonical.CanonicalSwingTrajectory` (schema `canonical_swing_v1`) is the one canonical form: metres, seconds, radians, newtons and kilograms in a right-handed Z-up world frame, with strict stream shapes, finite samples, strictly increasing time bases, ordered swing landmarks inside the recorded span, and gravity pinned to -Z at 9.80665 m/s^2. Native sources convert explicitly through `frame_to_z_up_rh`, `length_to_metres`, `angle_to_radians` and `force_to_newtons` -- nothing is inferred. `canonical_json()` is sorted-key compact JSON and `canonical_sha256()` fingerprints it for regression pinning.
@@ -407,13 +415,32 @@ Engine side, MuJoCo first (`src/engines/physics_engines/mujoco/python/`): `grip_
 
 `src/shared/python/evidence_integrity/` is the fail-closed gate for committed capture evidence (Top-25 Part C #24, panel `th_5bd525af6bbb`). `errors.CaptureEvidenceIntegrityError` is the base of the EVID rule subclasses (`EmptyCaptureError`, `EmptyFileDigestError`, `MachineLocalWaiverPathError`, `MissingCaptureEpochError`, `EpochZeroFallbackError`, `CaptureManifestSchemaError`). `validators` rejects 0-byte captures and boolean sizes, the empty-file SHA-256 (`e3b0c442...`, full or truncated prefix), machine-local or unanchored waiver paths, and serializes relative offsets only from an explicit timezone-aware epoch at or above `2000-01-01T00:00:00Z`; `relative_only` timelines carry no UTC strings at all. `schema` holds the frozen `capture_evidence_v1` records (`CaptureArtifactEvidenceV1`, `EvidenceWaiverEntryV1`, `CaptureTimelineRecordV1`, `EvidenceManifestV1`). `scripts/ci/validate_committed_evidence.py` scans `evidence/capture_evidence/` manifests and the evidence waiver registry, and exits non-zero on any violation.
 
+## Rotation Directions
+
+`src/shared/python/biomechanics/rotation_directions.py` (#17648) compares
+simultaneous world angular velocities with shared three-sample support. Use
+`direction_report.py` and `direction_report.html` for offline playback on native
+clocks. See [Rotation Directions](../../motion_capture/rotation_directions.md).
+
 ## Two-Schema Angular-Speed and Energy-Transfer Reporting
 
 `src/shared/python/biomechanics/two_schema_reporting.py` (#16739, panel `th_2bfb9bb4448c`) is the canonical ingress for peak-speed and transfer receipts, so a MuJoCo, Pinocchio or Drake report cannot quietly mix frames or mint energy. `validate_record` enforces both closed key sets: Schema A (`angular_speed_schema`) separates the inertial `z_up_rh` frame from the body-fixed `segment_local_rh` one and allows an `axis` only for `quantity` `signed_component`, Schema B (`energy_transfer_schema`) closes the target work-energy balance per record. `canonical_sha256` fingerprints a record with signed zero normalised, `verify_body_world_angular_frame_parity` and `absolute_norm_bounds` gate an SO(3) claim, `validate_energy_ledger` closes the source side across a chain (role precedence: a segment's own outgoing record carries its authoritative external work), and `assess_energy_transfer_claim` fails closed on kinematic peak ordering, which proves sequencing rather than transfer (#16735). Guarded offline by `tests/unit/biomechanics/test_two_schema_parity_16739.py`.
 
+## Swing Report Plot Choices
+
+`src/shared/python/reporting/swing_report/plot_choices.py` (#17701) maps eligible plots to portable registry IDs. See [file contract and coaching workflow](../../motion_capture/plot_choices.md).
+
 ## Viewport Rendering Parity Contracts
 
 `src/shared/python/rendering/` holds the DbC contracts the Graphics, Shapes & Rendering audit plan (#16692) puts in front of any headless-offscreen vs interactive viewport comparison. `rendering/geometry.py` is the canonical shared home for perspective-projection matrices (`perspective_projection`) and area-weighted vertex normals (`area_weighted_vertex_normals`); `playback.camera_perspective`, the `model_appearance` mesh helpers and the parity contracts all delegate there. `viewport_parity.CameraFrustumSpec` is the single frozen frustum record (pixel extent, vertical FOV, near/far planes with a bounded plane ratio) and derives `aspect`, `fov_x_rad` and an OpenGL-style `projection_matrix`; `verify_camera_frustum_parity` fails closed with relative tolerances on aspect, FOV, plane or matrix drift between the two capture paths. `sanitize_mesh_vertex_normals` returns unit, area-weighted float64 vertex normals, rejects non-finite geometry and gives degenerate (zero-area or isolated) vertices the deterministic fallback normal `(0.0, 0.0, 1.0)`. All violations raise `RenderingParityError`. Slice 2 (PBR factor clamping and the 5-keyframe gate) extends this package; until it lands, do not add a parallel parity helper elsewhere.
+
+## Local GolfMetrics Plots
+
+`ui/src/components/analysis/traceReview/` provides `ClipPicker.tsx` for local
+JSON input, `traceSamples.ts` for validated GolfMetrics clocks and `tracePlot.ts`
+for shared plot paths and pointer positions. The Biomechanics Explorer and
+[linked video measurements](../../motion_capture/linked_measurements.md)
+reuse them (#17650).
 
 ## Verification Runs Protocol
 

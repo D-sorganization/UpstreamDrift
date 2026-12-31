@@ -32,10 +32,23 @@ from src.shared.python.motion_pipeline.contracts import (
     TorqueTrajectory,
 )
 
+from src.shared.python.motion_pipeline.coordinate_frame import (
+    CANONICAL_ZUP_FRAME,
+    THREEJS_YUP_FRAME,
+    CoordinateFrameSpec,
+    ViewerFrameState,
+    infer_anatomical_axes,
+    init_viewer_frame_state,
+    resolve_coordinate_frame,
+    verify_proper_rotation,
+)
+
 __all__ = [
+    "CANONICAL_ZUP_FRAME",
     "Calibration",
     "CameraExtrinsics",
     "CameraIntrinsics",
+    "CoordinateFrameSpec",
     "JointDef",
     "JointLimit",
     "JointStateFrame",
@@ -53,6 +66,12 @@ __all__ = [
     "MuscleActivationTrajectory",
     "SkeletonRig",
     "StrictPhysicalModel",
+    "THREEJS_YUP_FRAME",
     "TorqueFrame",
     "TorqueTrajectory",
+    "ViewerFrameState",
+    "infer_anatomical_axes",
+    "init_viewer_frame_state",
+    "resolve_coordinate_frame",
+    "verify_proper_rotation",
 ]

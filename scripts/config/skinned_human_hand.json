@@ -1,26 +1,15 @@
 {
-  "skin_rgb": [
-    0.8,
-    0.62,
-    0.52
-  ],
+  "skin_rgb": [0.8, 0.62, 0.52],
   "anthropometry": {
     "breadth_band_m": 0.008,
-    "scale_limits": [
-      0.7,
-      1.4
-    ]
+    "scale_limits": [0.7, 1.4]
   },
   "mesh": {
     "subdivision_levels": 1,
     "fullness": [
       {
         "along_bone": "thumb_meta",
-        "bones": [
-          "wrist",
-          "thumb_meta",
-          "thumb_prox"
-        ],
+        "bones": ["wrist", "thumb_meta", "thumb_prox"],
         "height_m": 0.004,
         "centre": 0.0,
         "half_span": 1.1,
@@ -65,26 +54,11 @@
     "contact_tolerance_m": 0.001,
     "penetration_allowance_m": 0.0003,
     "limits_deg": {
-      "mcp": [
-        0.0,
-        95.0
-      ],
-      "mcp.little": [
-        0.0,
-        115.0
-      ],
-      "mcp.ring": [
-        0.0,
-        115.0
-      ],
-      "pip": [
-        0.0,
-        115.0
-      ],
-      "dip": [
-        0.0,
-        85.0
-      ]
+      "mcp": [0.0, 95.0],
+      "mcp.little": [0.0, 115.0],
+      "mcp.ring": [0.0, 115.0],
+      "pip": [0.0, 115.0],
+      "dip": [0.0, 85.0]
     },
     "synergy": {
       "pip_per_mcp": 0.0,
@@ -103,6 +77,11 @@
       "middle": 0.0,
       "ring": 13.0,
       "little": 26.0
+    },
+    "_proximal_close_fingers": "Owner, 2026-11-18 (#15278): per hand, fingers whose wrap search closes the first segment (prox) onto the grip/other hand once the middle and end segments touch, rather than opening the knuckle to minimise joint range. Empty leaves a hand as before; trail middle and little bring trail open space from 8.06 mm (share 0.631) down to 7.07 mm (share 0.586), below the pre-#15278 hand (7.57 mm, 0.624), with 0.00 mm hand-to-hand penetration and unchanged 7.48 mm skinning residual.",
+    "proximal_close_fingers": {
+      "lead": [],
+      "trail": ["middle", "little"]
     }
   },
   "squeeze": {
@@ -138,19 +117,10 @@
   "thumb": {
     "max_swing_deg": 120.0,
     "max_twist_deg": 60.0,
-    "press_range_deg": [
-      -35.0,
-      60.0
-    ],
+    "press_range_deg": [-35.0, 60.0],
     "_mcp_limits_deg": "Owner, 2026-11-19 (#15278): the thumb's second segment cannot bend back past a straight line from its first, so the lower limit is 0 (it was -10); hand_visual_quality.json min_thumb_joint_flexion_deg holds the floor.",
-    "mcp_limits_deg": [
-      0.0,
-      50.0
-    ],
-    "ip_limits_deg": [
-      0.0,
-      70.0
-    ],
+    "mcp_limits_deg": [0.0, 50.0],
+    "ip_limits_deg": [0.0, 70.0],
     "straight_ip_limit_deg": 12.0,
     "palm_cup_max_deg": 90.0,
     "palm_cup_step_deg": 2.0,
@@ -174,11 +144,7 @@
     "capsule_radius_scale": 0.75,
     "palm_capsule_radius_scale": 1.0,
     "thumb_radius_scale": 1.0,
-    "grip_fingers": [
-      "index",
-      "middle",
-      "ring"
-    ],
+    "grip_fingers": ["index", "middle", "ring"],
     "max_spacing_adjust_m": 0.03,
     "max_spacing_close_m": 0.03,
     "finger_gap_m": 0.0006,
@@ -203,7 +169,13 @@
       "below_thumb_m": 0.0125,
       "fade": [0.4, 0.53],
       "press_m": 0.0,
-      "bones": ["wrist", "meta_index", "meta_middle", "meta_ring", "meta_little"],
+      "bones": [
+        "wrist",
+        "meta_index",
+        "meta_middle",
+        "meta_ring",
+        "meta_little"
+      ],
       "carried": ["thumb_meta"],
       "thumb_bones": ["thumb_prox", "thumb_dist"]
     },
@@ -212,9 +184,7 @@
     "capsule_margin_m": 0.0006
   },
   "framing": {
-    "excluded_bones": [
-      "forearm"
-    ]
+    "excluded_bones": ["forearm"]
   },
   "correctives": {
     "fold_relax": {

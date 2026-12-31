@@ -230,8 +230,10 @@ def test_no_registered_source_disables_run(qtbot) -> None:
     widget.cleanup()
 
 
-def test_application_exists() -> None:
-    assert QApplication.instance() is not None
+def test_application_exists(window: GripWrenchTabsWidget) -> None:
+    app = QApplication.instance()
+    assert app is not None
+    assert window.thread() is app.thread()
 
 
 def test_embed_adapter_builds_the_tabbed_widget_lazily(qtbot) -> None:

@@ -4,6 +4,7 @@ import { Line } from '@react-three/drei';
 import * as THREE from 'three';
 import type { SimulationFrame } from '@/api/client';
 import { Surface } from '@/avatar/Surface';
+import { driverTipHeight } from './clubHeadAssets';
 import { ClubHead } from './ClubHead';
 import { HeadModel } from './HeadModel';
 import { BallModel } from './BallModel';
@@ -150,11 +151,11 @@ export function GolferModel({
           <group ref={clubRef} position={[0, -0.3, 0]}>
             {/* Club Shaft */}
             <mesh
-              position={[0, -0.4, 0]}
+              position={[0, -(0.8 - driverTipHeight) / 2, 0]}
               name="club_shaft"
               onClick={(e) => handleMeshClick(e, 'club_shaft')}
             >
-              <cylinderGeometry args={[0.015, 0.015, 0.8, 8]} />
+              <cylinderGeometry args={[0.007, 0.0042, 0.8 - driverTipHeight, 24]} />
               {getMaterial('club_shaft', '#666666')}
             </mesh>
             {/* Club Head */}

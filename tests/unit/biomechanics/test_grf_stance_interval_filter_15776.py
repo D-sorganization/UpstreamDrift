@@ -198,3 +198,53 @@ def test_wrench_shape_contract() -> None:
         filter_wrench_per_stance(t, w[:, :5], mask, effective_cutoff_hz=CUTOFF_HZ)
     with pytest.raises(GrfCopContractError):
         stance_intervals(np.ones((2, 2), dtype=bool))
+
+
+def test_single_foot_liftoff_has_no_filter_smear_bos_excursion() -> None:
+    """Right-foot liftoff from bilateral stance must not smear load into left_only BoS (#17395)."""
+    fs = 200.0
+    n = 100
+    t = np.arange(n, dtype=float) / fs
+    sep = 0.4
+    left_h = [
+        (0.0, -sep / 2 - 0.05),
+        (0.25, -sep / 2 - 0.05),
+        (0.25, -sep / 2 + 0.05),
+        (0.0, -sep / 2 + 0.05),
+    ]
+    right_h = [
+        (0.0, sep / 2 - 0.05),
+        (0.25, sep / 2 - 0.05),
+        (0.25, sep / 2 + 0.05),
+        (0.0, sep / 2 + 0.05),
+    ]
+    frames = [
+        [
+            ContactPointRecord(
+                f"l_{i}", "calcn_l", "left", (0.125, -sep / 2, 0.0), (0.0, 0.0, 400.0)
+            ),
+            ContactPointRecord(
+                f"r_{i}", "calcn_r", "right", (0.125, sep / 2, 0.0), (0.0, 0.0, 400.0)
+            ),
+        ]
+        if i < 50
+        else [
+            ContactPointRecord(
+                f"l_{i}", "calcn_l", "left", (0.125, -sep / 2, 0.0), (0.0, 0.0, 400.0)
+            )
+        ]
+        for i in range(n)
+    ]
+    stream = process_grf_cop_stream(
+        t, frames, foot_hulls={"left": left_h, "right": right_h}
+    )
+    assert isinstance(stream, FilteredGrfCopStream)
+    assert stream.filter_provenance.applied is True
+    assert stream.filter_provenance.mode.endswith("per_stance")
+    for i in range(50, n):
+        assert stream.contact_state[i] == "left_only"
+        assert stream.bos_valid[i] is True, (
+            f"frame {i}: false liftoff BoS excursion bos_margin_m={stream.bos_margin_m[i]:.4f}"
+        )
+        assert stream.bos_margin_m[i] == pytest.approx(0.05, abs=1e-6)
+        assert stream.filtered_wrench_o[i][0][2] == pytest.approx(400.0, abs=1e-6)
