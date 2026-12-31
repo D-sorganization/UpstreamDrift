@@ -15,6 +15,7 @@ from .physics.double_pendulum import (
     DoublePendulumDynamics,
     DoublePendulumParameters,
     DoublePendulumState,
+    PlanarHub,
     ExpressionFunction,
     compile_forcing_functions,
 )
@@ -34,6 +35,7 @@ __all__ = [
     "DoublePendulumDynamics",
     "DoublePendulumParameters",
     "DoublePendulumState",
+    "PlanarHub",
     "ExpressionFunction",
     "compile_forcing_functions",
 ]

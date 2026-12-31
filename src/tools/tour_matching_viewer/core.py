@@ -25,6 +25,7 @@ from src.shared.python.motion_matching.full_body_spec import (
     order_full_body_joints,
     upper_body_slice,
 )
+from src.shared.python.motion_matching.observed_pairs import observed_pairs
 from src.shared.python.motion_matching.visual_skeleton import (
     WorldSegment,
     derive_visual_skeleton,
@@ -59,10 +60,12 @@ class MultiCandidateReplay:
 
     @property
     def frame_count(self) -> int:
+        """Use the first candidate as the common transport reference."""
         return self.candidates[0][1].frame_count
 
     @property
     def time_s(self) -> NDArray[np.float64]:
+        """Return the timeline of the first candidate in seconds."""
         return self.candidates[0][1].time_s
 
     def get_per_engine_rms(self, frame_idx: int) -> dict[str, float]:
@@ -82,17 +85,11 @@ class MultiCandidateReplay:
                 else None
             )
             vm = replay.valid_mask[frame_idx] if replay.valid_mask is not None else None
-            if tm is not None and mm is not None:
-                diff = mm[vm] - tm[vm] if vm is not None else mm - tm
-                # Canonical receipt RMS: per-marker 3D distances pooled over the
-                # frame's valid markers (matches compute_shared_metrics).
-                if len(diff) > 0:
-                    rms_sq = np.sum(diff**2, axis=-1)
-                    res[engine] = float(np.sqrt(np.mean(rms_sq)))
-                else:
-                    res[engine] = 0.0
-            else:
-                res[engine] = 0.0
+            res[engine] = (
+                _frame_fit(mm, tm, vm).rms_m
+                if tm is not None and mm is not None
+                else 0.0
+            )
         return res
 
 
@@ -125,6 +122,7 @@ class ReplayData:
 
     @property
     def frame_count(self) -> int:
+        """Count the native timestamps in this replay."""
         return int(len(self.time_s))
 
 
@@ -137,6 +135,16 @@ class ViewerFrame:
     model_markers: NDArray[np.float64] | None
     valid_mask: NDArray[np.bool_] | None
     rms_error: float
+
+    def rms_label(self, digits: int) -> str:
+        """Keep unavailable frames distinct from a perfect observed fit."""
+        if self.target_markers is None or self.model_markers is None:
+            return "unavailable"
+        if not len(self.target_markers) or (
+            self.valid_mask is not None and not self.valid_mask.any()
+        ):
+            return "unavailable"
+        return f"{self.rms_error * 1000.0:.{digits}f} mm"
 
 
 @dataclass(frozen=True)
@@ -158,6 +166,28 @@ class FrameResidual:
     rms_error_m: float
     worst_marker: MarkerResidual | None
     valid_markers: int = 0
+
+
+@dataclass(frozen=True)
+class _FrameFit:
+    """Paired model-minus-target vectors with missing rows explicitly masked."""
+
+    vectors: Array
+    observed: BoolArray
+    squared_m: Array
+    rms_m: float
+
+
+def _frame_fit(model: Array, target: Array, mask: BoolArray | None) -> _FrameFit:
+    """Use identical finite pairs for the preview, RMS and peak selection."""
+    if model.ndim != 2:
+        raise ValueError("Expected matching model and target marker triples")
+    paired = observed_pairs(model, target, mask)
+    vectors = np.full(model.shape, np.nan)
+    np.subtract(model, target, out=vectors, where=paired[:, None])
+    squared = np.einsum("ij,ij->i", vectors, vectors)
+    rms = float(np.sqrt(np.mean(squared[paired]))) if paired.any() else 0.0
+    return _FrameFit(vectors, paired, squared, rms)
 
 
 @dataclass(frozen=True)
@@ -183,43 +213,47 @@ class ResidualSummary:
             return 0.0
         return float(np.mean([fr.rms_error_m for fr in observed]))
 
-    def worst_frame_for_marker(self, marker: str | int) -> int:
-        """Return the discrete frame index with highest error for a given marker."""
+    @property
+    def has_observations(self) -> bool:
+        """True when at least one paired distance informs the summary."""
+        return any(frame.valid_markers for frame in self.frame_residuals)
+
+    def worst_frame_for_marker(self, marker: str | int) -> int | None:
+        """Return the first largest observed distance, or None for an absent trace."""
         if isinstance(marker, int):
+            if not 0 <= marker < len(self.marker_names):
+                raise IndexError("Marker index out of range")
             idx = marker
         else:
             norm_marker = marker.strip().lower()
-            idx = -1
             for i, name in enumerate(self.marker_names):
                 if name.strip().lower() == norm_marker:
                     idx = i
                     break
-            if idx == -1:
+            else:
                 raise KeyError(f"Unknown marker name: {marker}")
 
-        best_frame = 0
-        best_val = -1.0
-        for f_idx, vec in enumerate(self.residual_vectors):
-            if idx < len(vec):
-                x = vec[idx]
-                err = float(
-                    math.sqrt(x.dot(x))
-                )  # ⚡ Bolt: math.sqrt(ndarray.dot) is faster than np.linalg.norm for small 1D arrays
-                if err > best_val:
-                    best_val = err
+        best_frame = None
+        best_squared = -1.0
+        for f_idx, vectors in enumerate(self.residual_vectors):
+            if idx < len(vectors):
+                delta = vectors[idx]
+                squared = float(delta.dot(delta))
+                if math.isfinite(squared) and squared > best_squared:
+                    best_squared = squared
                     best_frame = f_idx
         return best_frame
 
-    def worst_frame_for_phase(self, phase: str) -> int:
-        """Return the discrete frame index with highest RMS within a specified swing phase."""
+    def worst_frame_for_phase(self, phase: str) -> int | None:
+        """Choose the largest observed RMS in the requested phase only."""
         norm_phase = phase.strip().lower()
-        matching_frames = [
-            fr for fr in self.frame_residuals if norm_phase in fr.phase.lower()
-        ]
-        if not matching_frames:
-            return self.worst_frame_idx
-        worst_fr = max(matching_frames, key=lambda fr: fr.rms_error_m)
-        return worst_fr.frame_idx
+        candidates = (
+            fr
+            for fr in self.frame_residuals
+            if fr.valid_markers and norm_phase in fr.phase.lower()
+        )
+        worst = max(candidates, key=lambda fr: fr.rms_error_m, default=None)
+        return worst.frame_idx if worst else None
 
 
 @dataclass(frozen=True)
@@ -605,16 +639,10 @@ def viewer_frame(
 
     rms_error = 0.0
     if target_markers is not None and model_markers is not None:
-        if valid_mask is not None:
-            diff = model_markers[valid_mask] - target_markers[valid_mask]
-        else:
-            diff = model_markers - target_markers
-        # Canonical receipt RMS (tour_metrics.compute_shared_metrics): pool the
-        # per-marker 3D distances over the frame's valid markers, never the
-        # flattened XYZ components.
-        if len(diff) > 0:
-            rms_sq = np.sum(diff**2, axis=-1)
-            rms_error = float(np.sqrt(np.mean(rms_sq)))
+        fit = _frame_fit(model_markers, target_markers, valid_mask)
+        if valid_mask is not None or not fit.observed.all():
+            valid_mask = fit.observed
+        rms_error = fit.rms_m
 
     return ViewerFrame(
         segments=segments,
@@ -743,37 +771,19 @@ def _evaluate_single_frame_residual(
     vm: NDArray[np.bool_] | None,
     names: tuple[str, ...],
 ) -> tuple[FrameResidual, NDArray[np.float64], MarkerResidual | None, float]:
-    if tm is not None and mm is not None and k < len(tm) and k < len(mm):
-        diff = mm[k] - tm[k]
-        mask_k = (
-            vm[k] if vm is not None and k < len(vm) else np.ones(len(diff), dtype=bool)
-        )
-        valid_diff = diff[mask_k]
-        # Canonical receipt RMS (tour_metrics.compute_shared_metrics): pool the
-        # per-marker 3D distances over the frame's valid markers, never the
-        # flattened XYZ components. An empty valid set is unobserved: claim no
-        # worst marker and keep the frame out of global-worst/mean statistics.
-        if valid_diff.size == 0:
-            frame_res = FrameResidual(k, t_k, phase_k, 0.0, None, 0)
-            return frame_res, diff, None, 0.0
-        per_marker_sq = np.sum(valid_diff**2, axis=-1)
-        rms_k = float(np.sqrt(np.mean(per_marker_sq))) if per_marker_sq.size else 0.0
-        sq_diff = np.einsum("ij,ij->i", diff, diff)
-        sq_diff_masked = np.where(mask_k, sq_diff, -1.0)
-        worst_m_idx = int(np.argmax(sq_diff_masked))
-        worst_m_err = float(
-            np.sqrt(sq_diff[worst_m_idx])
-        )  # ⚡ Bolt: np.sqrt(np.einsum) avoids temporary allocations and is faster than np.linalg.norm(..., axis=1)
-        worst_m_name = (
-            names[worst_m_idx] if worst_m_idx < len(names) else f"Marker_{worst_m_idx}"
-        )
-        marker_res = MarkerResidual(worst_m_name, worst_m_idx, worst_m_err)
-        frame_res = FrameResidual(k, t_k, phase_k, rms_k, marker_res, int(mask_k.sum()))
-        return frame_res, diff, marker_res, rms_k
-
-    diff = np.zeros((len(names), 3), dtype=np.float64)
-    frame_res = FrameResidual(k, t_k, phase_k, 0.0, None, 0)
-    return frame_res, diff, None, 0.0
+    """Compute distances over observed markers and retain gaps in the vectors."""
+    if tm is None or mm is None or k >= len(tm) or k >= len(mm):
+        missing = np.full((len(names), 3), np.nan)
+        return FrameResidual(k, t_k, phase_k, 0.0, None, 0), missing, None, 0.0
+    fit = _frame_fit(mm[k], tm[k], vm[k] if vm is not None else None)
+    count = int(fit.observed.sum())
+    peak = None
+    if count:
+        index = int(np.argmax(np.where(fit.observed, fit.squared_m, -1.0)))
+        name = names[index] if index < len(names) else f"Marker_{index}"
+        peak = MarkerResidual(name, index, math.sqrt(float(fit.squared_m[index])))
+    row = FrameResidual(k, t_k, phase_k, fit.rms_m, peak, count)
+    return row, fit.vectors, peak, fit.rms_m
 
 
 def compute_residual_summary(
@@ -786,6 +796,8 @@ def compute_residual_summary(
     tm = replay.target_markers_m
     mm = replay.model_markers_m
     vm = replay.valid_mask
+    if vm is not None and (vm.ndim != 2 or len(vm) != n_frames):
+        raise ValueError("The marker mask needs one row per frame")
     names = _resolve_marker_names(
         tm, mm, marker_names or getattr(replay, "marker_names", None)
     )
@@ -986,10 +998,9 @@ def export_board_ready_still(
     _render_still_geometry(ax, vframe, meta.engine_name)
 
     t_val = float(replay.time_s[frame_idx]) if frame_idx < len(replay.time_s) else 0.0
-    rms_mm = vframe.rms_error * 1000.0
     caption = (
         f"Candidate: {meta.candidate_hash[:12]} | Engine: {meta.engine_name.capitalize()} | Drive: {meta.drive_mode.replace('_', ' ').title()}\n"
-        f"Frame {frame_idx + 1}/{replay.frame_count} ({t_val:.3f} s) | RMS Error: {rms_mm:.2f} mm | Verdict: {meta.verdict}"
+        f"Frame {frame_idx + 1}/{replay.frame_count} ({t_val:.3f} s) | RMS Error: {vframe.rms_label(2)} | Verdict: {meta.verdict}"
     )
     if meta.evidence_link:
         caption += f"\nEvidence Link: {meta.evidence_link}"
@@ -1039,10 +1050,9 @@ def export_board_ready_video(
         _render_still_geometry(ax, vframe, meta.engine_name)
 
         t_val = float(replay.time_s[k]) if k < len(replay.time_s) else 0.0
-        rms_mm = vframe.rms_error * 1000.0
         caption = (
             f"Candidate: {meta.candidate_hash[:12]} | Engine: {meta.engine_name.capitalize()} | Drive: {meta.drive_mode.replace('_', ' ').title()}\n"
-            f"Frame {k + 1}/{replay.frame_count} ({t_val:.3f} s) | RMS: {rms_mm:.2f} mm | Verdict: {meta.verdict}"
+            f"Frame {k + 1}/{replay.frame_count} ({t_val:.3f} s) | RMS: {vframe.rms_label(2)} | Verdict: {meta.verdict}"
         )
         if meta.evidence_link:
             caption += f" | Link: {meta.evidence_link}"

@@ -52,6 +52,14 @@ it("visits each turning point once and can start on the return leg", () => {
   expect(back(50)).toMatchObject({ position: 4, done: true });
 });
 
+it("distinguishes arriving at the start from leaving it", () => {
+  const atStart = (repeat: boolean, returning: boolean) =>
+    replayPosition({ ...loop, repeat }, { from: loop.start, returning }, 0, "Out and Back", true);
+  expect(atStart(false, true)).toEqual({ position: loop.start, done: true, returning: false });
+  expect(atStart(true, true)).toEqual(atStart(false, false));
+  expect(atStart(false, false).done).toBe(false);
+});
+
 it("rejects invalid starts and skips motion in a single-frame range", () => {
   for (const from of [-1, 3, 4.5, 7, Infinity, NaN]) {
     for (const direction of ["Forward", "Reverse", "Out and Back"] as const)

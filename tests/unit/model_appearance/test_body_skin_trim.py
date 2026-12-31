@@ -26,7 +26,8 @@ SHIRT, BARE, TROUSERS = LAYERS["shirt"], LAYERS["skin"], LAYERS["trousers"]
 _ATTIRES = attire.load_attire_settings()
 SETTINGS = _ATTIRES.attires[_ATTIRES.default].trim
 assert SETTINGS is not None
-TRIMS = trim.shirt_trims(SHIRT, BARE, SETTINGS)
+TRIMS = trim.shirt_trims(SHIRT, BARE, SETTINGS, SKIN.groups)
+CUFFS = trim.TRIMS[2:]
 
 
 def _enclosed(points: np.ndarray, layer: dress.Layer) -> np.ndarray:
@@ -62,12 +63,12 @@ def test_the_shirt_has_one_neck_and_two_sleeve_openings() -> None:
         trim.shirt_openings(BARE.vertices, BARE.faces)
 
 
-@pytest.mark.parametrize("name", trim.TRIMS)
-def test_each_trim_is_one_closed_ring_round_its_opening(name: str) -> None:
+@pytest.mark.parametrize("name", CUFFS)
+def test_each_cuff_is_one_closed_ring_round_its_opening(name: str) -> None:
     """A closed tube: every edge has two faces, one piece, Euler number zero."""
     layer, source = TRIMS[name].layer, TRIMS[name].source
     loops = trim.shirt_openings(SHIRT.vertices, SHIRT.faces)
-    opening = loops[name if name in loops else "neck"]
+    opening = loops[name]
     assert set(source) == set(opening), "a station is missing: the ring is open"
     _assert_closed_ring(layer)
 
@@ -81,7 +82,7 @@ def _assert_closed_ring(layer: dress.Layer) -> None:
     assert np.einsum("ij,ij->i", a, np.cross(b, c)).sum() > 0.0  # faces outward
 
 
-@pytest.mark.parametrize("name", trim.TRIMS)
+@pytest.mark.parametrize("name", sorted(TRIMS))
 def test_no_trim_vertex_is_inside_the_shirt_or_the_body(name: str) -> None:
     points = TRIMS[name].layer.vertices
     assert np.abs(_enclosed(points, SHIRT)).max() < 0.5
@@ -92,27 +93,34 @@ def test_no_trim_vertex_is_inside_the_shirt_or_the_body(name: str) -> None:
         assert apart.min() >= 0.001, (name, apart.min())
 
 
-@pytest.mark.parametrize("name", trim.TRIMS)
-def test_trim_carries_the_weights_of_its_source_vertices(name: str) -> None:
+@pytest.mark.parametrize("name", CUFFS)
+def test_a_cuff_carries_the_weights_of_its_source_vertices(name: str) -> None:
     made = TRIMS[name]
     assert np.array_equal(made.layer.weights, SHIRT.weights[made.source])
 
 
-def test_the_collar_stands_and_its_leaf_folds_down_to_a_tipped_edge() -> None:
+def test_the_collar_stands_and_its_leaf_folds_down() -> None:
     neck = trim.shirt_openings(SHIRT.vertices, SHIRT.faces)["neck"]
-    collar, tip = (TRIMS[k].layer.vertices for k in ("collar", "collar_tip"))
+    collar = TRIMS["collar"].layer.vertices
     back = neck[np.argmin(SHIRT.vertices[neck, 0])]
     rim = SHIRT.vertices[back]
-    at_back = collar[TRIMS["collar"].source == back] - rim
-    edge = tip[TRIMS["collar_tip"].source == back] - rim
+    rows = collar.reshape(-1, 18, 3)  # station by station, 18 round the cloth
+    at_back = rows[np.linalg.norm(rows.mean(axis=1) - rim, axis=1).argmin()] - rim
+    edge = at_back[at_back[:, 2].argmin()]
     assert at_back[:, 2].max() > 0.7 * SETTINGS.stand_m  # stands up the neck
-    assert edge[:, 2].max() < at_back[:, 2].max() - 0.5 * SETTINGS.leaf_m  # folds
-    assert edge[:, 0].mean() < at_back[:, 0].max()  # outside the stand
+    assert edge[2] < at_back[:, 2].max() - 0.5 * SETTINGS.leaf_m  # folds
+    assert edge[0] < at_back[:, 0].max()  # outside the stand
 
 
 @pytest.mark.parametrize(
     "change",
-    [{"stand_m": 0.0}, {"leaf_m": float("nan")}, {"tip_m": 0.1}, {"opening_deg": 95}],
+    [
+        {"stand_m": 0.0},
+        {"leaf_m": float("nan")},
+        {"tip_m": 0.1},
+        {"tip_m": -0.001},
+        {"opening_deg": 95},
+    ],
 )
 def test_bad_trim_settings_raise(change: dict[str, float]) -> None:
     with pytest.raises(ValueError):

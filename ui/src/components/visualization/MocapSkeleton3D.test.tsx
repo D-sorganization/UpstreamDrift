@@ -129,3 +129,9 @@ it('applies the selected scale and dimming to the rendered joints without changi
   expect(Number(shoulder.getAttribute('scale'))).toBeCloseTo(0.04);
   expect(shoulder.getAttribute('position')).toBe(SAMPLE_JOINTS[3].position.join(','));
 });
+
+it('keeps zero-confidence placeholders and their edges out of the orbit view', () => {
+  const {container} = render(<MocapSkeleton3D joints={SAMPLE_JOINTS.map(j=>j.name==='spine'? {...j,confidence:0}:j)}/>);
+  expect(container.querySelectorAll('mesh')).toHaveLength(3);
+  expect(screen.queryByTestId('bone-line-mock')).toBeNull();
+});

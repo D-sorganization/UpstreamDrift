@@ -22,6 +22,8 @@ export function clock(start: number, end: number, zero: number, rate: number) {
 }
 
 export function offsetText(ms: number) {
+  if (!Number.isFinite(ms))
+    throw new RangeError("Expected a finite millisecond offset");
   const value = Number(Math.abs(ms).toFixed(2));
   if (!value) return "0 ms";
   return (ms < 0 ? "−" : "+") + value + " ms";

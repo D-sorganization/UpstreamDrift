@@ -40,12 +40,67 @@
       "probe": null
     },
     {
+      "id": "mocap-convert",
+      "kind": "cli",
+      "surface": "mocap-convert",
+      "entry": "src.shared.python.motion_pipeline.converter:main",
+      "path": [
+        "src.shared.python.motion_pipeline.converter:convert_batch",
+        "src.shared.python.motion_pipeline.converter:_report",
+        "src.shared.python.motion_pipeline.converter:convert"
+      ],
+      "outcomes": ["The JSON report lists each file and counts each outcome."],
+      "probe": null
+    },
+    {
+      "id": "ud-mocap-convert",
+      "kind": "cli",
+      "surface": "ud",
+      "entry": "src.shared.python.motion_pipeline.converter:ud_main",
+      "path": [
+        "src.shared.python.motion_pipeline.converter:main",
+        "src.shared.python.motion_pipeline.converter:convert_batch"
+      ],
+      "outcomes": ["Blocked or failed files cause a nonzero exit code."],
+      "probe": null
+    },
+    {
       "id": "swing-dataset-inspect",
       "kind": "cli",
       "surface": "ud-swing",
       "entry": "src.shared.python.motion_datasets.cli:main",
       "path": ["src.shared.python.motion_datasets.cli:_run_inspect"],
       "outcomes": ["An HTML inspection report with findings is written."],
+      "probe": null
+    },
+    {
+      "id": "swing-report-compare",
+      "kind": "cli",
+      "surface": "swing-report",
+      "entry": "src.shared.python.reporting.swing_report.capture_cli:main",
+      "path": [
+        "src.shared.python.reporting.swing_report.capture_report:read_report",
+        "src.shared.python.reporting.swing_report.capture_comparison:compare_reports"
+      ],
+      "outcomes": [
+        "One swing, or the Impact-aligned difference of two, is printed and saved."
+      ],
+      "probe": null
+    },
+    {
+      "id": "fleet-render-run",
+      "kind": "cli",
+      "surface": "fleet-render",
+      "entry": "src.shared.python.fleet_render.cli:main",
+      "path": [
+        "src.shared.python.fleet_render.cli:parse_target_spec",
+        "src.shared.python.fleet_render.cli:validate_render_config",
+        "src.shared.python.fleet_render.adapters:resolve_backend_adapter"
+      ],
+      "outcomes": [
+        "A single-line canonical JSON receipt is written to stdout.",
+        "Nonzero exits carry a fixed error_kind and next_action."
+      ],
       "probe": null
     },
     {

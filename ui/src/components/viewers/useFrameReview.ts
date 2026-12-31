@@ -14,13 +14,12 @@ function initial(data: KinematicsDocument) {
 /** One clock for the recorded frame, slider and optional sub-frame display. */
 export function useFrameReview(data: KinematicsDocument, reduced: boolean) {
   const [stored, setState] = useState(() => initial(data));
-  // A caller may sample the new document before React retries this render.
   const state = stored.data === data ? stored : initial(data);
   const { start, end, speed, repeat, smooth, playFrom, position, direction, returning } = state;
   const frame = Math.floor(position);
   const last = data.frames.length - 1;
   const playing = playFrom !== undefined && !reduced;
-  if (state !== stored) setState(state);
+  if (stored !== state) setState(state);
   else if (reduced && playFrom !== undefined)
     setState({ ...state, position: frame, playFrom: undefined });
 
@@ -66,7 +65,8 @@ export function useFrameReview(data: KinematicsDocument, reduced: boolean) {
     let from = frame;
     if (direction === "Forward" && frame === end) from = start;
     if (direction === "Reverse" && frame === start) from = end;
-    setState({ ...state, position: from, playFrom: { from, returning } });
+    const origin = { from, returning: returning && from !== start };
+    setState({ ...state, position: from, returning: origin.returning, playFrom: origin });
   }
 
   const linked = data.joints.some(({ parent }) => parent !== null);

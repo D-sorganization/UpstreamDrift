@@ -158,6 +158,41 @@ def test_gate_exit_codes(tmp_path, extra, record, expected) -> None:
     assert _run(tmp_path, _fixture(tmp_path) + extra, record) == expected
 
 
+# PYSEC-2026-4322 and GHSA-rr9w-vmjp-9cg9, respectively.
+CRITICAL_V4 = "CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+MEDIUM_V4 = "CVSS:4.0/AV:L/AC:H/AT:P/PR:N/UI:P/VC:N/VI:N/VA:H/SC:N/SI:N/SA:N"
+
+
+@pytest.mark.parametrize(
+    ("vector", "expected"),
+    [
+        (CRITICAL_V4, 1),
+        (MEDIUM_V4, 0),
+        ("CVSS:4.0/AV:N", 2),
+        (CRITICAL_V4 + "/AV:L", 2),
+        (CRITICAL_V4.replace("AT:P", "AT:Z"), 2),
+        (CRITICAL_V4.replace("4.0", "3.1"), 2),
+        (True, 2),
+    ],
+)
+def test_v4_only_gate(tmp_path: Path, vector: object, expected: int) -> None:
+    record = {"severity": [{"type": "CVSS_V4", "score": vector}]}
+    assert _run(tmp_path, _fixture(tmp_path), record) == expected
+
+
+def test_v4_base_score_and_worst_severity() -> None:
+    assert gate.cvss_v4_base_score(CRITICAL_V4 + "/E:U") == 9.2
+    assert gate.cvss_v4_base_score(MEDIUM_V4) == 5.7
+    record = {
+        "severity": [
+            {"type": "CVSS_V4", "score": CRITICAL_V4},
+            {"type": "CVSS_V3", "score": f"CVSS:3.1/{MAKO_VECTOR}"},
+        ],
+        "database_specific": {"severity": "LOW"},
+    }
+    assert gate.severity_from_osv_record(record) == "critical"
+
+
 def test_waivers_only_cover_the_advisory_and_expiry_they_name(tmp_path: Path) -> None:
     cases = ((_waiver(),), (_waiver("other"),), (_waiver(expires_on="2020-01-01"),))
     for waivers, expected in zip(cases, (0, 1, 1), strict=True):
@@ -310,6 +345,8 @@ def _run_step(tmp_path: Path, mode: str) -> tuple[int, str]:
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _AdvisoryHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     host, port = server.server_address[:2]
+    if isinstance(host, bytes):
+        host = host.decode("ascii")
     env = {
         **os.environ,
         # The sandbox bin/ shadows python3 and python; the host PATH stays in place so

@@ -8,7 +8,10 @@ sweep publishes the remaining lead-in allowance as a gate-required disclosure.
 
 It covers the start state, the outlier floor, and the lead-in sensitivity of a
 stiffness comparison on the synthetic reference arc of #17197 (see
-[Lead-In Sensitivity](#lead-in-sensitivity-on-the-reference-arc-17197)).
+[Lead-In Sensitivity](#lead-in-sensitivity-on-the-reference-arc-17197)); the
+reference-arc lead-in sweep is also tested via
+`src/shared/python/prediction_validation/outcome_chain.py` in
+`tests/unit/prediction_validation/test_shaft_start_state.py`.
 
 ## Frames and Units
 
@@ -41,9 +44,10 @@ the stiffnesses and mass matrix.
 After a step below 1e-12 rad, the solver recomputes the correction at the
 updated pose. If that check fails or 200 iterations elapse, SciPy’s Powell
 hybrid solver restarts from the straight shaft and solves for zero correction.
-Both paths require a finite pose and a maximum absolute correction below
-1e-12 rad. The solver’s termination flag alone cannot establish equilibrium.
-A nonfinite trial or load, or a failed final check at any of the three samples,
+Both paths require a finite pose, a maximum absolute correction below
+1e-12 rad and every joint bent by less than a right angle. The solver’s
+termination flag alone cannot establish equilibrium. A nonfinite trial or
+load, or a failed final check at any of the three samples,
 raises `FloatingPointError` before RK4 starts.
 
 To reproduce the oscillation, use the moving-bend fixture described below
@@ -53,8 +57,30 @@ old iteration returned bends requiring corrections of 0.543, 0.509 and
 17.34 rad/s. With the fallback, the largest correction across the three
 samples was 3.44e-15 rad or less and the rate was 3.85 rad/s (MuJoCo 3.8.0,
 NumPy 2.2.6, SciPy 1.13.1). The four-link fixture retained its 1.0572 rad/s
-rate. These checks establish local torque balance. Multiple equilibria,
-dynamic stability and agreement with a measured shaft remain untested.
+rate. These checks establish local torque balance.
+
+`ShaftRun.static_bend_residual_rad` reports the largest correction at the three
+returned bends, whichever solver found them.
+
+### Folded-Over Equilibria
+
+The joint springs are linear in the angle, so a soft joint also balances folded
+over. A grid of 2448 starts on the reference arc (driver and 7-iron; Ladies, Stiff
+and X-Stiff; 1 to 4 links; stiffness scales 0.3 to 1.0; lead-ins 0.06 to 0.45 s),
+three bends each, was compared with bends followed from the unloaded shaft by
+raising the load in 20 steps and, separately, by moving along the swing in 5 ms
+steps:
+
+- The iteration alone stopped above 1e-6 rad at one or more bends of 1332 starts.
+  Powell's solver found the followed bend in all of them.
+- Nine bends of six starts, all with 1 link and scale 0.3 or 0.4, came out at 4.6 to
+  4.9 rad. The iteration found these, not Powell's solver, and their correction was
+  below 1e-12 rad. The bound of a right angle rejects them, and Powell's solver then
+  returns the followed bend.
+- The other 7335 bends equal the followed bend to 5e-13 rad. The largest joint angle
+  is 0.70 rad.
+
+Dynamic stability and agreement with a measured shaft remain untested.
 
 Run `python3 -m pytest tests/unit/club_fitting/test_grip_driven_shaft.py -m unit`.
 The soft-shaft cases reconstruct the net torque from the prescribed root
@@ -107,11 +133,21 @@ synthetic, not a measured swing. Club-speed change at impact for stiffness scale
 | Spread | 0.152 | 0.030 |
 
 Rate-start changes at 0.2 ms and 0.5 ms steps agree to four decimals; the test
-uses 0.5 ms. The stated tolerance is `flex_sweep.LEAD_IN_ALLOWANCE_MPS` =
-0.035 m/s, chosen just above the measured 0.0304 m/s, not derived. Each lead-in
-time must fall in the band -0.035 ± 0.0175 m/s, which is one allowance wide and
-excludes zero, so the band bounds the spread and fixes the sign. The 0.20 s case
-runs in the default selection; the others are marked `slow`:
+uses 0.5 ms.
+
+Lead-ins 50 ms apart miss both extremes of the rate-start column. On a 12.5 ms
+grid from 0.20 s to 0.45 s, refined to 2.5 ms around the extremes, the change runs
+from -0.0529 m/s at 0.235 s to -0.0161 m/s at 0.325 s, a spread of 0.0368 m/s. A
+second trough at 0.425 s reaches -0.0476 m/s. The rest-start column was not
+measured on that grid.
+
+The stated tolerance is `flex_sweep.LEAD_IN_ALLOWANCE_MPS` = 0.040 m/s, chosen
+just above the measured 0.0368 m/s, not derived. It was 0.035 m/s while only the
+table's spread of 0.0304 m/s was known. Each lead-in time must fall in the band
+-0.035 ± 0.020 m/s, which is one allowance wide and excludes zero, so the band
+bounds the spread and fixes the sign. The test runs the six lead-ins of the table
+and the two extremes. The 0.20 s case runs in the default selection; the others
+are marked `slow`:
 
 ```bash
 python3 -m pytest tests/unit/club_fitting/test_lead_in_sensitivity_17197.py \
@@ -221,7 +257,7 @@ moving_bend_sim, drift_from_static; print(drift_from_static(moving_bend_sim(), 0
 - **A lead-in sweep on the `track()` arc does not discriminate.** Running
   stiffness 1.0 against 0.8 at `lead_in_s = 0.20` on
   `tests/unit/club_fitting/test_flex_sweep.py::track` gives a club-speed
-  difference of about 2e-4 m/s — two orders below the 0.03 m/s allowance and
+  difference of about 2e-4 m/s — two orders below the 0.04 m/s allowance and
   inside the arc's own numerical scatter. That arc's static bend barely moves
   (the grip does not translate), so a sweep regression built on it would assert
   on noise rather than on the defect.
@@ -244,7 +280,7 @@ moving_bend_sim, drift_from_static; print(drift_from_static(moving_bend_sim(), 0
 
 ## Limitations
 
-- The lead-in allowance (0.035 m/s, one sign, over 0.20-0.45 s) is measured on
+- The lead-in allowance (0.040 m/s, one sign, over 0.20-0.45 s) is measured on
   one synthetic arc, one club and one stiffness change. Other swings, clubs and
   scales may differ, and it is not a bound on them.
 - **Single-sample outlier scope (#17353):** `repair_outliers` targets isolated

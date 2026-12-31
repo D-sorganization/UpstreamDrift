@@ -52,23 +52,23 @@ export function appearance(
       }
   }
 
-  function marker(name: string, confidence: number) {
+  function marker(name: string, confidence: number, base = '#60a5fa') {
     const active = name === focus;
     const connected = neighbors.has(name);
     const muted = dim && focus !== null && !active && !connected;
     return {
-      color: active ? accent : connected ? '#e5f4ff' : '#60a5fa',
+      color: active ? accent : connected ? '#e5f4ff' : base,
       radius: (0.02 + confidence * 0.02) * size * (active ? 1.6 : 1),
       opacity: (0.4 + confidence * 0.6) * (muted ? 0.22 : 1),
       depthWrite: !muted,
     };
   }
 
-  function link(child: string, confidence: number) {
+  function link(child: string, confidence: number, base = '#3b82f6') {
     const active = edges.has(child);
     const muted = dim && focus !== null && !active;
     return {
-      color: active ? accent : '#3b82f6',
+      color: active ? accent : base,
       width: width + (active ? 1 : 0),
       opacity: (0.3 + confidence * 0.7) * (muted ? 0.28 : 1),
       depthWrite: !muted,
