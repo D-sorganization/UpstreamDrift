@@ -81,7 +81,7 @@ class PinocchioScrewKinematics:
         """Compute spatial twist for a named frame.
 
         Runs forward kinematics and Jacobian computation then multiplies
-        J(q) · v to obtain the 6D twist [ω; v] at the given frame.
+        J(q) · v to obtain Pinocchio's linear-first spatial velocity.
 
         Args:
             q: Joint positions [nq].
@@ -91,7 +91,9 @@ class PinocchioScrewKinematics:
                 Defaults to ``pin.ReferenceFrame.LOCAL_WORLD_ALIGNED``.
 
         Returns:
-            ``Twist`` with angular and linear components.
+            ``Twist`` in the requested axes. LOCAL and WORLD use their
+            respective origins. LOCAL_WORLD_ALIGNED uses the frame origin
+            expressed in world coordinates.
 
         Raises:
             ValueError: If ``frame_name`` is not found in the model.
@@ -115,14 +117,17 @@ class PinocchioScrewKinematics:
         pin.updateFramePlacements(self.model, self.data)
         pin.computeJointJacobians(self.model, self.data, q)
 
-        # 6×nv Jacobian: rows 0-2 angular, rows 3-5 linear
+        # The Python binding squeezes the column on a one-DOF model.
         J = pin.getFrameJacobian(self.model, self.data, frame_id, reference_frame)
 
-        spatial_vel = J @ v
-        angular = spatial_vel[:3]
-        linear = spatial_vel[3:]
-
-        ref_point = self.data.oMf[frame_id].translation.copy()
+        spatial_vel = np.asarray(J).reshape(6, self.model.nv) @ v
+        linear = spatial_vel[:3]
+        angular = spatial_vel[3:]
+        ref_point = (
+            self.data.oMf[frame_id].translation.copy()
+            if reference_frame == pin.ReferenceFrame.LOCAL_WORLD_ALIGNED
+            else np.zeros(3)
+        )
 
         return Twist(
             angular=angular,

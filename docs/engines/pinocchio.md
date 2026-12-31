@@ -10,6 +10,21 @@ Pinocchio is a library for fast rigid body dynamics algorithms based on the Feat
 - Python bindings for rapid prototyping.
 - Integration with other robotics tools.
 
+## Frame Twists
+
+`PinocchioScrewKinematics` multiplies the 6 by nv frame Jacobian by joint
+velocity. Pinocchio returns linear velocity in m/s first, then angular
+velocity in rad/s. Reversing these rows gave incorrect screw pitch. A
+single joint can yield a flat six-vector, so the adapter restores its
+column dimension before multiplication.
+
+`LOCAL_WORLD_ALIGNED` uses world axes at the named frame origin. `LOCAL`
+uses local axes there, and `WORLD` uses world axes at the world origin.
+Run `python3 -m pytest tests/unit/engines/pinocchio/test_native_frame_twist.py`.
+A synthetic axial lift of 3 m/s spinning at 2 rad/s must have pitch
+1.5 m/rad in all three frames. The point 1 m off axis has tangential
+speed 2 m/s. This checks instantaneous kinematics without fitted parameters.
+
 ## Usage
 
 Located in `src/engines/physics_engines/pinocchio/`.
