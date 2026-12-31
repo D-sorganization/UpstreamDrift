@@ -280,3 +280,24 @@ test('coaching pins, frame notes and untrusted session text stay local', { skip:
     assert.deepEqual(errors, []);
   } finally { await browser.close(); }
 });
+
+test('Confirm enables center overlays only for unambiguous RW3 channels', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true });
+    await page.goto(pathToFileURL(html).href);
+    const controls = page.locator('#centerPlanes, #centerGround');
+    const disabled = () => controls.evaluateAll(buttons => buttons.map(button => button.disabled));
+    assert.deepEqual(await disabled(), [true, true]);
+    await page.click('#confirm');
+    assert.deepEqual(await disabled(), [false, false], 'Confirm enables Address Planes and Ground Projections');
+
+    const duplicate = generateDemoRW3().replace('Club|Yz', 'Club|Yx');
+    await page.setInputFiles('#file', { name: 'duplicate.rw3', mimeType: 'text/plain', buffer: Buffer.from(duplicate) });
+    await page.waitForFunction(() => document.getElementById('summary').textContent.startsWith('Local file'));
+    await page.click('#rotation summary');
+    await page.fill('#address', '0');
+    await page.click('#confirm');
+    assert.deepEqual(await disabled(), [true, true], 'duplicate channels prevent confirmation');
+  } finally { await browser.close(); }
+});

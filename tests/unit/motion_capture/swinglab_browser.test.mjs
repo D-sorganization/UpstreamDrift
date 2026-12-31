@@ -217,6 +217,36 @@ test('no floor hides an estimated club path below the lowest body sensor (#17963
   } finally { await browser.close(); }
 });
 
+test('cohort labels stay literal and a failed import preserves the last plot', SKIP, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
+    await page.goto(pathToFileURL(html).href);
+    await page.locator('#toggle').click();
+    await page.locator('#explore').click({ timeout: 4000 });
+    assert.ok((await page.locator('#closeCohort').boundingBox()).width >= 44, 'phone close target');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('#frame').inputValue(), '0', 'dialog keys must not scrub the swing');
+    const label = '<img src=x onerror=alert(1)>';
+    const captures = [1, 2, 3].map(x => ({ player: label, group: label, club: 'Iron', source: 'c3d', metrics: { x, y: 2*x } }));
+    const upload = content => page.locator('#cohortFile').setInputFiles({ name: 'local.json', mimeType: 'application/json', buffer: Buffer.from(content) });
+    await upload(JSON.stringify({ version: 1, captures }));
+    await page.locator('#stats').getByText('3', { exact: true }).first().waitFor({ timeout: 3000 });
+    await page.locator('#xMetric').selectOption('y');
+    assert.equal(await page.locator('#yMetric').inputValue(), 'y');
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#saveCohort').click()]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(await download.path(), 'utf8')).captures, captures);
+    await upload('invalid');
+    await page.locator('#cohortError').getByText(/invalid/i).waitFor({ timeout: 3000 });
+    assert.match(await page.locator('#cohort[open]').textContent(), /<img src=x/);
+    assert.equal(await page.locator('dialog img').count(), 0);
+    assert.equal(await page.locator('#cohort[open]').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('#frame').inputValue(), '1');
+  } finally { await browser.close(); }
+});
+
 test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
@@ -369,9 +399,9 @@ test('offline comparison keeps labels readable and treats metric names as text',
       await page.locator('#backdrop').selectOption(mode);
       await page.locator('#profile').setInputFiles({ name: 'trial.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(profile)) });
       await page.locator('dialog[open]').waitFor();
-      assert.match(await page.locator('dialog').textContent(), /<img src=x>/);
+      assert.match(await page.locator('#comparison[open]').textContent(), /<img src=x>/);
       assert.equal(await page.locator('dialog img').count(), 0);
-      const colors = await page.locator('dialog').evaluate(dialog => {
+      const colors = await page.locator('#comparison[open]').evaluate(dialog => {
         const background = getComputedStyle(dialog).backgroundColor;
         return ['h2', 'small', '#reading', '#estimate', 'li'].map(selector =>
           [selector, getComputedStyle(dialog.querySelector(selector)).color, background]);

@@ -2,9 +2,11 @@
 import { SKELETON_PAIRS, computeIntegrity, generateDemoRW3, parseRW3 } from '../rw3_viewer/core.mjs';
 import { FRAME_STATUS, buildTrack, describeFrame, gapsOf, nextGap, pickSample, railColumns, worstStatus } from './traces.mjs';
 import { captureMetrics } from './metrics.mjs';
+import { createCenterOverlay } from './planes.mjs';
 import { axialMetrics } from './axial.mjs';
 import { fillTrack } from './gap_fill.mjs';
 import { CAMERA_PRESETS, addressView, cameraPreset } from './camera_presets.mjs';
+import { setupCohort } from './cohort_view.mjs';
 import { TRACE_PRESETS, createSelection, groupItems, jointLabel, presetItems } from './trace_drawer.mjs';
 import { calibrateDelivery, deliveryAt } from './delivery.mjs';
 import { createTraceView } from './trace_view.mjs';
@@ -89,7 +91,7 @@ function applyBackdrop(mode) {
   $('backdrop').value = spec.mode;
   scene.background = new THREE.Color(spec.sky);
   scene.fog = spec.fog ? new THREE.Fog(spec.fog.color, spec.fog.nearM, spec.fog.farM) : null;
-  if (floorGrid) floorGrid.visible = spec.grid.visible;
+  if (floorGrid) floorGrid.visible = spec.grid.visible || Boolean(swing?.centers?.ground.visible);
   if (backdropParts.skyDome) backdropParts.skyDome.visible = spec.skyDome.visible;
   if (backdropParts.fairway) backdropParts.fairway.visible = spec.fairway.visible;
   if (backdropParts.green) backdropParts.green.visible = spec.green.visible;
@@ -135,6 +137,7 @@ function drawViews() {
   const home = camera.position.clone();
   views[0].hide = ghost.skeleton.objects;
   views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
+  if (swing.centers) views[1].hide.push(swing.centers.object);
   renderViews(renderer, h, views, (view) => {
     camera.position.copy(home);
     if (view === views[1]) camera.position.add(ghost.offset);
@@ -294,6 +297,41 @@ function showAngle() {
   $('angle').textContent = angleText(swing.axial?.separation[swing.frame]);
 }
 
+const centerPlanes = $('centerPlanes'), centerGround = $('centerGround');
+function showCenters() {
+  const view = swing.centers;
+  if (view) {
+    view.planes.visible = centerPlanes.getAttribute('aria-pressed') === 'true';
+    view.ground.visible = centerGround.getAttribute('aria-pressed') === 'true';
+    view.show(trailStart(), swing.frame);
+  }
+  floorGrid.visible = resolveBackdrop(backdropMode).grid.visible || Boolean(view?.ground.visible);
+  render();
+}
+for (const button of [centerPlanes, centerGround]) {
+  button.onclick = () => {
+    button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+    showCenters();
+  };
+}
+
+function resetCenters() {
+  if (swing.centers) {
+    scene.remove(swing.centers.object);
+    swing.centers.dispose();
+  }
+  swing.centers = createCenterOverlay(THREE, swing.tracks, {
+    confirmed: swing.frameConfirmed, address: $('address').valueAsNumber, floor: floorGrid.position.z,
+  });
+  centerPlanes.disabled = centerGround.disabled = !swing.centers;
+  if (swing.centers) scene.add(swing.centers.object);
+  else for (const button of [centerPlanes, centerGround]) button.setAttribute('aria-pressed', 'false');
+  $('centerStatus').textContent = !swing.frameConfirmed ? 'Unavailable · Confirm Up and Target in the frame controls.'
+    : !swing.centers ? 'Unavailable · Set Address where both centers are measured.'
+    : 'Teal pelvis · Pink chest · Gold gap · Blue target line · Estimated floor';
+  showCenters();
+}
+
 function updateRotation() {
   const [address, top, impact] = eventFields.map((id) => $(id).valueAsNumber);
   const lead = $('axialLead').value;
@@ -328,6 +366,7 @@ function show(frame) {
   showDelivery();
   swing.skeleton.show(frame);
   swing.studio.show(frame);
+  if (swing.centers?.ground.visible) swing.centers.show(trailStart(), frame);
   displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
   render();
@@ -492,18 +531,24 @@ function load(parsed, source, override, anchors = []) {
   $('confirm').onclick=()=>load(parsed,source,{...state,confirmed:true});
   $('badge').textContent=override?.confirmed ? state.badge : override ? 'Unconfirmed' : 'Auto-Inferred';
   $('warnings').textContent=state.warnings.join(' ');
-  if (override?.confirmed) return; // The same axes only update the badge and warnings.
+  if (override?.confirmed) { // Same axes: no rebuild, only the badge, warnings and confirmation gate.
+    swing.frameConfirmed = !parsed.duplicateColumns;
+    resetCenters();
+    return;
+  }
   stop();
   removeGhost();
   if (!sameRecording) resetCaptureExport();
   for (const child of [...scene.children]) scene.remove(child);
   scene.add(backdropGroup, targetArrow);
+  swing?.centers?.dispose();
   swing?.studio.dispose();
   floorGrid?.geometry.dispose(); floorGrid?.material.dispose();
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
   swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation, filename: source === 'Local file' ? parsed.fileName : source };
+  swing.frameConfirmed = false; // Only the Confirm control sets this.
   $('upAxis').value = state.up; $('targetAxis').value = state.target;
   clearAxes(); captureSummary(parsed, tracks);
   $('deliveryTarget').value = $('loftInput').value = '';
@@ -531,6 +576,7 @@ function load(parsed, source, override, anchors = []) {
   });
   if (!sameRecording) $('axialLead').value = anchors[3] ?? '';
   updateRotation();
+  resetCenters();
   drawRail(); show(0);
 }
 
@@ -761,6 +807,7 @@ $('toggle').onclick = () => setCompact(!document.body.classList.contains('compac
 $('cameras').append(...CAMERA_PRESETS.map((name) => button(name, () => aim(name))), button('Reset (R)', () => aim('Home')));
 $('presets').append(...TRACE_PRESETS.map((name) => button(name, () => pickTraces(presetItems(name, swing.tracks)))));
 document.onkeydown = (e) => {
+  if ($('cohort').open) return;
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input, select')) return;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   const action = { ArrowLeft: 'back', ArrowRight: 'forward', ' ': 'play', h: 'toggle' }[key];
@@ -779,6 +826,7 @@ document.ondrop = (e) => {
   (onReference ? openGhost : openFile)(e.dataTransfer.files[0]);
 };
 $('demo').onclick = () => { generation++; load(demoCapture(), 'Synthetic demo', undefined, [0, 131, 172, 'L']); };
+$('address').addEventListener('input', resetCenters);
 for (const id of [...eventFields, 'axialLead']) $(id).oninput = updateRotation;
 new ResizeObserver(resize).observe($('stage'));
 const panels = new ResizeObserver(fitStage);
@@ -981,3 +1029,4 @@ $('reportExport').onclick = () => {
 applyBackdrop(backdropMode);
 if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
 $('demo').click();
+setupCohort($, stop);
