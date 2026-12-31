@@ -62,6 +62,17 @@ test('backdrop toggle switches modes, persists across reload, and renders at bot
         const ratio = contrastRatio(color, panel, panel);
         assert.ok(ratio >= 4.5, `${mode} ${label} contrast ${ratio.toFixed(2)}:1`);
       }
+      const axialColors = await page.evaluate(() => {
+        const panel = getComputedStyle(document.querySelector('#rotation')).backgroundColor;
+        return ['#rotation label', '#rotation summary', '#readings strong', '#angle', '#axial', '#peaks', '#address', '#axialLead'].map((selector) => {
+          const { color, backgroundColor } = getComputedStyle(document.querySelector(selector));
+          return [selector, color, backgroundColor, panel];
+        });
+      });
+      for (const [selector, ...colors] of axialColors) {
+        const ratio = contrastRatio(...colors);
+        assert.ok(ratio >= 4.5, `${mode} ${selector} contrast ${ratio.toFixed(2)}:1`);
+      }
       const swatches = await page.locator('.swatch:visible').evaluateAll((all) => all.map((swatch) => swatch.style.background));
       assert.deepEqual(swatches, mode === 'studio-dark' ? ['rgb(128, 255, 128)', 'rgb(188, 217, 245)', 'rgb(210, 77, 255)'] : ['rgb(51, 0, 255)', 'rgb(204, 17, 0)', 'rgb(136, 51, 204)'], `${mode} trace colors`);
       if (mode === 'studio-light') {
@@ -206,6 +217,36 @@ test('no floor hides an estimated club path below the lowest body sensor (#17963
   } finally { await browser.close(); }
 });
 
+test('cohort labels stay literal and a failed import preserves the last plot', SKIP, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
+    await page.goto(pathToFileURL(html).href);
+    await page.locator('#toggle').click();
+    await page.locator('#explore').click({ timeout: 4000 });
+    assert.ok((await page.locator('#closeCohort').boundingBox()).width >= 44, 'phone close target');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('#frame').inputValue(), '0', 'dialog keys must not scrub the swing');
+    const label = '<img src=x onerror=alert(1)>';
+    const captures = [1, 2, 3].map(x => ({ player: label, group: label, club: 'Iron', source: 'c3d', metrics: { x, y: 2*x } }));
+    const upload = content => page.locator('#cohortFile').setInputFiles({ name: 'local.json', mimeType: 'application/json', buffer: Buffer.from(content) });
+    await upload(JSON.stringify({ version: 1, captures }));
+    await page.locator('#stats').getByText('3', { exact: true }).first().waitFor({ timeout: 3000 });
+    await page.locator('#xMetric').selectOption('y');
+    assert.equal(await page.locator('#yMetric').inputValue(), 'y');
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#saveCohort').click()]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(await download.path(), 'utf8')).captures, captures);
+    await upload('invalid');
+    await page.locator('#cohortError').getByText(/invalid/i).waitFor({ timeout: 3000 });
+    assert.match(await page.locator('#cohort[open]').textContent(), /<img src=x/);
+    assert.equal(await page.locator('dialog img').count(), 0);
+    assert.equal(await page.locator('#cohort[open]').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.locator('#frame').inputValue(), '1');
+  } finally { await browser.close(); }
+});
+
 test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
   const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
   try {
@@ -248,6 +289,21 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
       assert.ok(await estimatedPixels('128') > 20, `the interpolated club joint is amber on ${mode}`);
     }
 
+    const axial = page.locator('#axial');
+    await page.locator('#rotation summary').click();
+    assert.match(await axial.textContent(), /Top .*°.*Stretch .*°/);
+    await page.locator('#top').fill('190');
+    assert.match(await axial.textContent(), /Address < Top < Impact/);
+    await page.locator('#top').fill('131');
+    assert.match(await axial.textContent(), /Stretch .*°/);
+    const derived = await axial.textContent();
+    await page.locator('#up').selectOption('+Y');
+    assert.equal(await page.locator('#top').inputValue(), '131', 'new axes keep the chosen events');
+    assert.equal(await axial.textContent(), derived, 'spine-axis values do not depend on the display axes');
+    await page.locator('#up').selectOption('+Z');
+    await page.locator('#rotation summary').click();
+    await estimatedPixels('128'); // Changing axes rewinds; return to the club gap.
+
     const rail = await page.locator('#rail').boundingBox();
     await page.mouse.move(rail.x + rail.width * (155.5 / 240), rail.y + 5);
     assert.match(await page.locator('#hover').textContent(), /frame 155 .*dropout, no measurement · frames 150–162/);
@@ -289,11 +345,12 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     assert.ok(scene.y + scene.height <= bar.y + 1, 'the playback bar must not cover the swing either');
     assert.equal(await page.evaluate(() => document.body.scrollWidth), 390);
     const opened = () => page.locator('#views details[open]').evaluateAll((panels) => panels.map(({ id }) => id));
-    await page.locator('#metrics summary').click();
-    await page.waitForFunction(() => !document.getElementById('delivery').open, null, { timeout: 2000 });
+    assert.equal(await page.isVisible('#metrics'), false, 'the open panel takes the whole panel area');
     await page.locator('#delivery summary').click();
-    await page.waitForFunction(() => !document.getElementById('metrics').open, null, { timeout: 2000 });
-    assert.deepEqual(await opened(), ['delivery'], 'a phone has room for one panel');
+    await page.locator('#metrics summary').click();
+    assert.deepEqual(await opened(), ['metrics'], 'a phone has room for one panel');
+    await page.locator('#metrics summary').click();
+    await page.locator('#delivery summary').click();
     await page.locator('#delivery summary').click();
     await page.waitForFunction(() => document.getElementById('stage').clientHeight === 844, null, { timeout: 2000 });
     await page.locator('#delivery summary').click();
@@ -314,6 +371,8 @@ test('scrub, jump to gaps and hover in an offline page', SKIP, async () => {
     await page.locator('#calibrate').click();
     await page.locator('#file').setInputFiles({ name: '<img src=x>.rw3', mimeType: 'text/plain', buffer: Buffer.from('[Units]\ncms\n[Data]\n<b>A</b>|X\t<b>A</b>|Y\t<b>A</b>|Z\n1\t2\t3\n\t\t\n4\t5\t6\n') });
     await page.waitForFunction(() => document.getElementById('frame').max === '2');
+    assert.equal(await page.locator('#top').inputValue(), '');
+    assert.match(await axial.textContent(), /Set .*frames/);
     assert.match(await face.innerText(), /Unavailable/);
     assert.equal(await page.locator('#deliveryTarget').inputValue(), '');
     assert.match(await status.textContent(), /^<b>A<\/b> · frame 0 · no clock/);
@@ -340,9 +399,9 @@ test('offline comparison keeps labels readable and treats metric names as text',
       await page.locator('#backdrop').selectOption(mode);
       await page.locator('#profile').setInputFiles({ name: 'trial.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(profile)) });
       await page.locator('dialog[open]').waitFor();
-      assert.match(await page.locator('dialog').textContent(), /<img src=x>/);
+      assert.match(await page.locator('#comparison[open]').textContent(), /<img src=x>/);
       assert.equal(await page.locator('dialog img').count(), 0);
-      const colors = await page.locator('dialog').evaluate(dialog => {
+      const colors = await page.locator('#comparison[open]').evaluate(dialog => {
         const background = getComputedStyle(dialog).backgroundColor;
         return ['h2', 'small', '#reading', '#estimate', 'li'].map(selector =>
           [selector, getComputedStyle(dialog.querySelector(selector)).color, background]);
@@ -432,6 +491,79 @@ test('validation follows selection and resets target confirmation on each import
       }
       assert.deepEqual(problems, []);
       await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
+/** Every closed panel title is whole, above the tools, and on top at its own centre, without scrolling. */
+async function assertClosedPanelsTappable(page, font) {
+  await page.evaluate((family) => { document.body.style.fontFamily = family; }, font);
+  const panels = await page.locator('#views > details').evaluateAll((all) => all.map((panel) => {
+    const title = panel.querySelector('summary');
+    const box = title.getBoundingClientRect();
+    return {
+      id: panel.id, content: panel.scrollHeight, shown: panel.clientHeight, bottom: box.bottom,
+      tools: document.getElementById('tools').getBoundingClientRect().top,
+      onTop: title.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+    };
+  }));
+  assert.equal(panels.length, 6);
+  for (const { id, content, shown, bottom, tools, onTop } of panels) {
+    const at = `closed #${id} in ${font || 'the system font'}`;
+    assert.ok(onTop, `${at} is covered at its centre`);
+    assert.ok(bottom <= tools, `${at} runs under the tools (${bottom} > ${tools})`);
+    assert.ok(content <= shown, `${at} clips its title (${content} > ${shown})`);
+  }
+}
+
+/** Text too wide for the column overflows the panel list, which then scrolls each title into reach. */
+async function assertOversizedTitlesScrollIntoReach(page) {
+  await page.evaluate(() => { document.body.style.letterSpacing = '6px'; });
+  for (const title of await page.locator('#views > details > summary').all()) {
+    await title.scrollIntoViewIfNeeded();
+    const onTop = await title.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    });
+    assert.ok(onTop, `oversized "${await title.textContent()}" cannot be scrolled into reach`);
+  }
+  assert.ok(await page.locator('#views').evaluate((list) => list.scrollHeight > list.clientHeight), 'the stress text must overflow the list');
+  await page.evaluate(() => { document.body.style.letterSpacing = ''; document.getElementById('views').scrollTop = 0; });
+}
+
+test('a phone panel shows all of its readings above a visible swing (#17918)', SKIP, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true, viewport: { width: 390, height: 844 } });
+    await page.goto(pathToFileURL(html).href);
+    // A narrow window starts with the controls hidden.
+    if (await page.locator('#toggle').textContent() === 'Controls') await page.click('#toggle');
+    // The system font decides the text width, so also measure a wide one.
+    const fonts = ['', '"DejaVu Sans", Verdana'];
+    for (const font of fonts) await assertClosedPanelsTappable(page, font);
+    await assertOversizedTitlesScrollIntoReach(page);
+    await page.evaluate(() => { document.body.style.fontFamily = ''; });
+    for (const id of ['rotation', 'delivery', 'events']) {
+      await page.locator(`#${id} summary`).click();
+      if (id === 'delivery') {
+        await page.locator('#deliveryTarget').selectOption('+X');
+        await page.locator('#loftInput').fill('12');
+        await page.locator('#calibrate').click();
+      }
+      for (const font of fonts) {
+        await page.evaluate((family) => { document.body.style.fontFamily = family; }, font);
+        await page.waitForFunction((panel) => document.getElementById(panel).getBoundingClientRect().bottom <= document.getElementById('scene').getBoundingClientRect().top + 1, id, { timeout: 2000 });
+        const size = await page.locator(`#${id}`).evaluate((panel) => ({
+          content: panel.scrollHeight, shown: panel.clientHeight, bottom: panel.getBoundingClientRect().bottom,
+          peaks: document.getElementById('peaks').getBoundingClientRect().bottom,
+          scene: document.getElementById('scene').getBoundingClientRect().height,
+        }));
+        const at = `#${id} in ${font || 'the system font'}`;
+        assert.ok(size.content <= size.shown, `${at} is clipped (${size.content} > ${size.shown})`);
+        if (id === 'rotation') assert.ok(size.peaks <= size.bottom, `${at} clips the peaks (${size.peaks} > ${size.bottom})`);
+        assert.ok(size.scene >= 260, `${at} leaves ${size.scene}px for the swing`);
+      }
+      await page.locator(`#${id} summary`).click();
     }
   } finally { await browser.close(); }
 });

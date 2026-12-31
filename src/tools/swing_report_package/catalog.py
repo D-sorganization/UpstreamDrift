@@ -50,6 +50,7 @@ class Catalog:
     speeds: tuple[float, ...]
     #: named packages besides ``default``: item lists a user picks by name
     packages: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    showcase: Mapping[str, Any] = field(default_factory=dict)
 
 
 def load_catalog(path: Path | None = None) -> Catalog:
@@ -84,6 +85,7 @@ def load_catalog(path: Path | None = None) -> Catalog:
         tuple(doc["views"]),
         tuple(float(s) for s in doc["speeds"]),
         {k: tuple(v) for k, v in packages.items() if k != "default"},
+        doc.get("showcase", {}),
     )
 
 

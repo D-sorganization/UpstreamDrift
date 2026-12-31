@@ -69,12 +69,14 @@ test('edit Top on both native clocks, reset and clear the ghost on reload', { sk
     assert.ok(scene.y + scene.height <= bar.y + 1, 'the playback bar must not cover the swing');
     const opened = () => page.locator('#views details[open]').evaluateAll((panels) => panels.map(({ id }) => id));
     for (const id of ['metrics', 'delivery']) {
+      // The open panel hides the others on a phone, so close it before choosing the next.
+      await page.locator('#views details[open] > summary').click();
       await page.locator(`#${id} summary`).click();
       assert.deepEqual(await opened(), [id], 'one side panel at a time');
       await page.waitForFunction((name) => document.getElementById(name).getBoundingClientRect().bottom <= document.getElementById('scene').getBoundingClientRect().top, id);
       assert.ok((await box('#scene')).height >= 260, `${id} must leave the swing visible`);
     }
-    await page.locator('#events summary').click();
+    await page.locator('#delivery summary').click();
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.waitForFunction(() => document.getElementById('stage').clientHeight === 800);
     for (const id of ['delivery', 'metrics', 'events']) {
@@ -169,5 +171,133 @@ test('the ghost follows the display axes, and new axes keep the pins and the gho
     await page.locator('#up').selectOption('-Y');
     await kept('A new up axis');
     assert.notDeepEqual((await ghostPixels(page)).bounds, upright.bounds, 'the ghost turns with the main recording');
+  } finally { await browser.close(); }
+});
+
+test('coaching pins, frame notes and untrusted session text stay local', { skip: !playwright(), timeout: 18000 }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true });
+    page.setDefaultTimeout(3000);
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(pathToFileURL(html).href);
+    await page.click('#events summary');
+    await page.click('#coach summary');
+    assert.equal(await page.locator('#events').evaluate(el => el.open), false, 'coaching must close event pins');
+    const label = '<img src=x onerror=alert(1)>';
+    await page.fill('#coachText', label);
+    await page.click('#addCoach');
+    assert.equal(await page.locator('#coachList input[type=text]').inputValue(), label);
+    await page.selectOption('#coachKind', 'note');
+    await page.fill('#coachText', 'Keep the left wrist flat');
+    await page.click('#addCoach');
+    const cues = page.locator('#coachCues');
+    assert.equal(await cues.innerText(), label + '\nKeep the left wrist flat');
+    await page.locator('#coachList section').last().getByText('Frame only').click();
+    await page.click('#gap');
+    assert.equal(await cues.innerText(), 'Keep the left wrist flat');
+    await page.locator('#coachList section').first().getByText('F0 · pin').click();
+    assert.equal(await page.locator('#frame').inputValue(), '0');
+    assert.equal(await page.locator('#readCoach').isVisible(), false);
+    const pending = page.waitForEvent('download');
+    await page.click('#saveCoach');
+    const bundle = fs.readFileSync(await (await pending).path());
+    await page.click('#clearCoach');
+    assert.equal(await page.locator('#coachList input[type=text]').count(), 0);
+    const upload = buffer => page.setInputFiles('#readCoach', { name: 'notes.json', mimeType: 'application/json', buffer });
+    await upload(bundle);
+    await page.locator('#coachList input[type=text]').nth(1).waitFor();
+    await upload(Buffer.from('{'));
+    await page.waitForFunction(() => document.getElementById('coachError').textContent);
+    assert.equal(await page.locator('#coachList input[type=text]').first().inputValue(), label);
+    assert.equal(await page.locator('img').count(), 0);
+    await page.selectOption('#coachKind', 'plane');
+    await page.selectOption('#coachStart', 'custom');
+    await page.fill('#coachPoint', '1 0 0');
+    await page.selectOption('#coachNormal', 'custom');
+    await page.fill('#coachXYZ', '0 0 0');
+    await page.click('#addCoach');
+    assert.equal(await page.locator('#coachList section').count(), 2);
+    await page.fill('#coachXYZ', '0 1 1');
+    await page.click('#addCoach');
+    assert.equal(await page.locator('#coachList section').count(), 3);
+    await page.locator('#coach').evaluate(el => { el.scrollTop = el.scrollHeight; });
+    assert.ok(await page.locator('#coach summary').evaluate(el => el.getBoundingClientRect().top >= el.parentElement.getBoundingClientRect().top), 'keep the panel toggle accessible');
+    await page.selectOption('#coachNormal', 'shaft');
+    assert.ok(await page.locator('#coachEnd').isVisible(), 'a shaft plane needs a second point');
+    await page.click('#addCoach');
+    assert.equal(await page.locator('#coachList section').count(), 4);
+    await page.selectOption('#coachKind', 'extension');
+    await page.click('#addCoach');
+    const planned = page.waitForEvent('download');
+    await page.click('#saveCoach');
+    const drawn = JSON.parse(fs.readFileSync(await (await planned).path(), 'utf8')).entries.slice(-2);
+    assert.deepEqual(drawn.map(e => e.kind), ['plane', 'line']);
+    assert.ok(Math.abs(drawn[0].vector[1] * drawn[1].vector[1] + drawn[0].vector[2] * drawn[1].vector[2]) < 1e-9);
+    await page.click('#demo');
+    assert.equal(await page.locator('#coachList input[type=text]').count(), 0);
+    const open = async (x, name = 'swing.rw3') => {
+      const data = '[Units]\nm\n[Data]\nClub|X\tClub|Y\tClub|Z\n0\t0\t0\n' + x + '\t0\t0';
+      await page.setInputFiles('#file', { name, mimeType: 'text/plain', buffer: Buffer.from(data) });
+      await page.locator('#frame[max="1"]').waitFor();
+      await page.locator('#coachList section').waitFor({ state: 'detached' });
+    };
+    await open(1);
+    await page.selectOption('#coachKind', 'note');
+    await page.fill('#coachText', 'First swing');
+    await page.click('#addCoach');
+    const saved = page.waitForEvent('download');
+    await page.click('#saveCoach');
+    const notes = fs.readFileSync(await (await saved).path());
+    await open(2);
+    await page.fill('#coachText', 'Second swing');
+    await page.click('#addCoach');
+    await upload(notes);
+    await page.waitForFunction(() => document.getElementById('coachError').textContent || document.getElementById('coachCues').textContent === 'First swing');
+    assert.equal(await cues.innerText(), 'Second swing', 'a different capture with the same name and frame count must keep its notes');
+    await open(1, 'renamed.rw3');
+    await upload(notes);
+    await page.locator('#coachList section').waitFor();
+    assert.equal(await cues.innerText(), 'First swing');
+    await page.click('#confirm');
+    assert.equal(await cues.innerText(), 'First swing', 'confirming unchanged axes must preserve coaching');
+    await page.selectOption('#target', { index: (await page.locator('#target').evaluate(el => el.selectedIndex) + 1) % 4 });
+    await upload(notes);
+    await page.waitForFunction(() => document.getElementById('coachError').textContent || document.getElementById('coachCues').textContent);
+    assert.equal(await cues.innerText(), '', 'cannot apply guides from other axes');
+    await page.click('#coach summary');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => { document.body.style.fontFamily = '"DejaVu Sans", Verdana'; });
+    await page.click('#coach summary');
+    await page.fill('#coachText', 'Phone note');
+    await page.click('#addCoach');
+    assert.equal(await cues.innerText(), 'Phone note');
+    await page.waitForFunction(() => document.querySelector('#scene').getBoundingClientRect().top >= document.querySelector('#coach').getBoundingClientRect().bottom);
+    assert.ok((await page.locator('#scene').boundingBox()).height >= 200);
+    await page.click('#forward');
+    assert.equal(await page.locator('#frame').inputValue(), '1');
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test('Confirm enables center overlays only for unambiguous RW3 channels', { skip: !playwright() }, async () => {
+  const browser = await playwright().chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage({ offline: true });
+    await page.goto(pathToFileURL(html).href);
+    const controls = page.locator('#centerPlanes, #centerGround');
+    const disabled = () => controls.evaluateAll(buttons => buttons.map(button => button.disabled));
+    assert.deepEqual(await disabled(), [true, true]);
+    await page.click('#confirm');
+    assert.deepEqual(await disabled(), [false, false], 'Confirm enables Address Planes and Ground Projections');
+
+    const duplicate = generateDemoRW3().replace('Club|Yz', 'Club|Yx');
+    await page.setInputFiles('#file', { name: 'duplicate.rw3', mimeType: 'text/plain', buffer: Buffer.from(duplicate) });
+    await page.waitForFunction(() => document.getElementById('summary').textContent.startsWith('Local file'));
+    await page.click('#rotation summary');
+    await page.fill('#address', '0');
+    await page.click('#confirm');
+    assert.deepEqual(await disabled(), [true, true], 'duplicate channels prevent confirmation');
   } finally { await browser.close(); }
 });

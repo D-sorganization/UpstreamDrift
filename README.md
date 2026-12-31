@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/branding/logo.png" alt="UpstreamDrift golfer silhouette" width="120"/>
+  <img src="assets/branding/logo.png" alt="UpstreamDrift logo: a golfer at the top of the backswing above a green swing arc" width="120"/>
 </p>
 
 <h1 align="center">UpstreamDrift</h1>

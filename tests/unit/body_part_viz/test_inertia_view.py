@@ -317,3 +317,214 @@ def test_drawn_solids_follow_and_reconcile_with_the_compiled_model() -> None:
         np.testing.assert_allclose(
             sorted(record["principal_moments_kg_m2"]), sorted(body.inertia), rtol=1e-6
         )
+
+
+def test_iron_mass_ledger_traces_every_body_and_the_subject_excess() -> None:
+    """The club body mixes equipment, legacy hands and a standoff."""
+    spec = json.loads(FIXTURE.read_bytes())
+    document = _static_document(spec)
+    ledger = document["mass_ledger"]
+    assert ledger["subject_mass_kg"] == 78.0
+    assert ledger["untraced_mass_kg"] == 0.0
+    assert ledger["excess_kg"] == pytest.approx(1.4734923989728, abs=1e-12)
+    rows = ledger["segments"]
+    assert rows["equipment"]["mass_kg"] == pytest.approx(0.428)
+    assert rows["hand"]["mass_kg"] == pytest.approx(1.0982715706945232)
+    assert rows["hand"]["target_kg"] == pytest.approx(0.9516)
+    assert rows["placeholder"]["mass_kg"] == pytest.approx(0.32)
+    assert rows["shoulder_girdle"]["mass_kg"] == pytest.approx(0.84552)
+    assert rows["foot"]["mass_kg"] == pytest.approx(3.301290771334132)
+    assert rows["foot"]["target_kg"] == pytest.approx(2.1372)
+    assert sum(r["delta_kg"] for r in rows.values()) == pytest.approx(
+        ledger["excess_kg"], abs=1e-12
+    )
+    bodies = {row["body"]: row for row in document["bodies"]}
+    for body in spec["bodies"]:
+        if not body["solids"]:
+            continue
+        by_source = bodies[body["name"]]["mass_by_source_kg"]
+        assert sum(by_source.values()) == pytest.approx(
+            sum(s["mass_kg"] for s in body["solids"]), abs=1e-12
+        )
+        if body["name"].endswith("/Clubface Vector"):
+            assert by_source["equipment"] == pytest.approx(0.428)
+            assert by_source["legacy_fixed"] == pytest.approx(1.0982715706945232)
+            assert by_source["placeholder"] == pytest.approx(0.01)
+            assert len(by_source) == 3
+    assert bodies["talus_l"]["mass_by_source_kg"] == pytest.approx(
+        {"legacy_scaled": 0.105364827375659}
+    )
+    assert all(row["source"] != "unknown" for row in document["solids"])
+
+
+def test_mass_ledger_exposes_unknowns_without_inventing_a_subject() -> None:
+    """A generic view has neither anthropometry nor a subject baseline."""
+    document = view_of(small_spec()).document
+    ledger = document["mass_ledger"]
+    assert ledger["untraced_mass_kg"] == pytest.approx(3.01)
+    assert ledger["subject_mass_kg"] is None
+    assert ledger["excess_kg"] is None
+    assert ledger["segments"]["untraced"]["delta_kg"] is None
+    assert document["bodies"][0]["mass_by_source_kg"] == {"untraced": 2.01}
+
+
+@pytest.mark.parametrize("value", [0, -2, True, [78], "78", np.inf])
+def test_invalid_subject_mass_is_rejected(value: Any) -> None:
+    """The budget must use one positive finite subject mass."""
+    spec = small_spec()
+    spec["subject"] = {"mass_kg": value}
+    with pytest.raises(ValueError, match="mass_kg"):
+        view_of(spec)
+
+
+def test_budget_keeps_missing_segments_and_table_rounding_visible() -> None:
+    """Actual mass and target mass come from separate inputs."""
+    spec = json.loads(FIXTURE.read_bytes())
+    spec["bodies"] = [
+        body for body in spec["bodies"] if not body["name"].startswith("tibia_")
+    ]
+    spec["anthropometry"]["segments"]["hand"]["mass_fraction"] += 0.00005
+    ledger = _static_document(spec)["mass_ledger"]
+    rows = ledger["segments"]
+    assert rows["shank"]["mass_kg"] == 0
+    assert rows["shank"]["delta_kg"] == pytest.approx(-6.7548)
+    assert ledger["table_minus_subject_kg"] == pytest.approx(0.0078)
+    assert sum(row["delta_kg"] for row in rows.values()) + ledger[
+        "table_minus_subject_kg"
+    ] == pytest.approx(ledger["excess_kg"], abs=1e-12)
+
+
+def _static_document(spec: dict[str, Any]) -> dict[str, Any]:
+    """Inspect the mass budget independently of the trajectory."""
+    poses = {body["name"]: np.eye(4) for body in spec["bodies"]}
+    q = np.zeros((1, len(spec["coordinate_order"])))
+    return build_inertia_view(json.dumps(spec).encode(), q, lambda _: poses).document
+
+
+def test_lift_body_hands_follow_subject_table() -> None:
+    """The full-body-v1 grip can also carry subject-scaled hands."""
+    fixture = Path(__file__).resolve().parents[3] / (
+        "docs/development/lifting/evidence/lift_body/lift_body_spec.json"
+    )
+    doc = _static_document(json.loads(fixture.read_bytes()))
+    hands = [r for r in doc["solids"] if r["solid"].endswith("Hand")]
+    assert len(hands) == 2
+    assert all(r["mass_source"] == "table_derived" for r in hands)
+    assert doc["mass_ledger"]["segments"]["hand"]["delta_kg"] == pytest.approx(0)
+    club = next(b for b in doc["bodies"] if b["body"].endswith("/Clubface Vector"))
+    assert club["mass_by_source_kg"]["table_derived"] == pytest.approx(0.976)
+
+
+@pytest.mark.parametrize(
+    ("case", "unknown", "equipment"),
+    [
+        ("extra", 5.0, 0.428),
+        ("duplicate", 0.268, 0.428),
+        ("hand", 7.0, 0.428),
+        ("shaft", 0.2, 0.318),
+        ("total", 0.428, 0.0),
+    ],
+)
+def test_unexplained_grip_assembly_mass_is_untraced(
+    case: str, unknown: float, equipment: float
+) -> None:
+    """Names alone cannot establish provenance or spend the same part twice."""
+    spec = json.loads(FIXTURE.read_bytes())
+    parts = next(
+        b["solids"] for b in spec["bodies"] if b["name"].endswith("/Clubface Vector")
+    )
+    by_leaf = {s["name"].split("/")[-1]: s for s in parts}
+    if case in {"extra", "duplicate"}:
+        extra = by_leaf["Clubhead"].copy()
+        if case == "extra":
+            extra["name"] = extra["name"].replace("Clubhead", "Mystery")
+            extra["mass_kg"] = unknown
+        parts.append(extra)
+    elif case == "total":
+        spec["club"]["total_mass_kg"] = 0.1
+    else:
+        by_leaf["LHand" if case == "hand" else "Rigid Shaft"]["mass_kg"] = unknown
+    doc = _static_document(spec)
+    assert doc["mass_ledger"]["untraced_mass_kg"] == pytest.approx(unknown)
+    club = next(b for b in doc["bodies"] if b["body"].endswith("/Clubface Vector"))
+    assert club["mass_by_source_kg"].get("equipment", 0) == pytest.approx(equipment)
+    assert sum(club["mass_by_source_kg"].values()) == pytest.approx(club["mass_kg"])
+
+
+@pytest.mark.parametrize(
+    "leaf",
+    [
+        "upper_trunk",
+        "head",
+        "clavicle",
+        "upper_arm",
+        "forearm_distal",
+        "joint",
+        "toes_l",
+    ],
+)
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_body_component_budget(leaf: str, duplicate: bool) -> None:
+    """One copy per link, with mass checks wherever the spec supplies a target."""
+    spec = json.loads(FIXTURE.read_bytes())
+    parts, part = next(
+        (b["solids"], s)
+        for b in spec["bodies"]
+        for s in b["solids"]
+        if s["name"].split("/")[-1] == leaf
+    )
+    if duplicate:
+        parts.append(part.copy())
+    else:
+        part["mass_kg"] = 20.0
+    unknown = part["mass_kg"] if duplicate or leaf != "toes_l" else 0
+    ledger = _static_document(spec)["mass_ledger"]
+    assert ledger["untraced_mass_kg"] == pytest.approx(unknown)
+
+
+def test_girdle_deducted_from_upper_trunk() -> None:
+    spec = json.loads(FIXTURE.read_bytes())
+    spec["subject"]["shoulder_girdle_mass"] = "from_upper_trunk"
+    trunk = next(
+        s
+        for b in spec["bodies"]
+        for s in b["solids"]
+        if s["name"].endswith("/upper_trunk")
+    )
+    trunk["mass_kg"] -= 0.84552
+    assert _static_document(spec)["mass_ledger"]["untraced_mass_kg"] == 0
+
+
+def test_missing_mass_fraction_is_invalid() -> None:
+    spec = json.loads(FIXTURE.read_bytes())
+    del spec["anthropometry"]["segments"]["head"]["mass_fraction"]
+    with pytest.raises(ValueError, match="mass_fraction"):
+        _static_document(spec)
+
+
+def test_v2_lumbar_solid_retains_table_mass() -> None:
+    path = "docs/development/full_body_models/full_body_spec_anthro_driver_v2.json"
+    spec = json.loads((FIXTURE.parents[3] / path).read_bytes())
+    ledger = _static_document(spec)["mass_ledger"]
+    assert ledger["segments"]["middle_trunk"]["delta_kg"] == pytest.approx(0)
+    assert ledger["untraced_mass_kg"] == 0
+
+
+@pytest.mark.parametrize("club", ["driver", "iron7"])
+def test_chain_budget_counts_each_link_once(club: str) -> None:
+    from src.shared.python.motion_matching.execution.golfer_reference_specs import (
+        reference_spec,
+    )
+
+    spec = reference_spec(club)
+    assert _static_document(spec)["mass_ledger"]["untraced_mass_kg"] == 0
+    tip = spec["club"]["shaft"]["tip_link"]
+    solids = next(b["solids"] for b in spec["bodies"] if b["name"] == tip)
+    link = next(s for s in solids if s["name"] == tip)
+    solids.append(link.copy())
+    ledger = _static_document(spec)["mass_ledger"]
+    assert ledger["untraced_mass_kg"] == pytest.approx(link["mass_kg"])
+    solids.pop()
+    link["mass_kg"] *= 2
+    ledger = _static_document(spec)["mass_ledger"]
+    assert ledger["untraced_mass_kg"] == pytest.approx(link["mass_kg"])
