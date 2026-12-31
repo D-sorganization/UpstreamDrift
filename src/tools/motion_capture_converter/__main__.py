@@ -6,6 +6,7 @@ import sys
 
 
 def main() -> int:
+    """Run the converter panel standalone; return the Qt event-loop exit code."""
     from PyQt6.QtWidgets import QApplication
 
     from src.tools.motion_capture_converter.gui import MotionCaptureConverterWidget
