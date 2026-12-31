@@ -197,3 +197,23 @@ def test_verify_exact_selection_and_refresh_comparisons(tmp_path: Path) -> None:
                 expected_comparison_ids=expected,
             )
     assert build(tmp_path).preset_ids == IDS
+
+
+def test_stage_verification_receives_both_one_shot_selections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    check = Mock(wraps=sc.verify_showcase_manifest)
+    monkeypatch.setattr(sc, "verify_showcase_manifest", check)
+    extra = sc.PresetEntry("compare", "pair.json", ("comparison",), ("FO",))
+    sc.regenerate_showcase_package(
+        [*PRESETS, extra],
+        canonical_ids=iter(IDS),
+        comparison_ids=iter(["compare"]),
+        output_dir=tmp_path / "pkg",
+        root_dir=tmp_path,
+        commit_sha="a" * 40,
+        runner=render,
+    )
+    check.assert_called_once()
+    assert set(check.call_args.kwargs["expected_canonical_ids"]) == set(IDS)
+    assert set(check.call_args.kwargs["expected_comparison_ids"]) == {"compare"}

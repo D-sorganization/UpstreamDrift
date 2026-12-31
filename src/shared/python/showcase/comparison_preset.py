@@ -92,6 +92,16 @@ class ComparisonPresetSpec:
         name = f"{self.length_normalization}_m"
         return float(getattr(self.reference, name) / getattr(self.other, name))
 
+    def normalize_other_value(self, name: str, value: float) -> float:
+        """Scale a declared length sample, preserving angles and other units."""
+        channel = next((c for c in self.other.channels if c.name == name), None)
+        if channel is None:
+            reg._fail(f"undeclared channel {name!r}", "INVALID_CHANNEL")
+        sample = reg._flt(value, name, "INVALID_SAMPLE")
+        if channel.kind != "length":
+            return sample
+        return reg._flt(sample * self.length_scale(), name, "INVALID_SAMPLE")
+
     def mismatch_label(self) -> str | None:
         """Return the on-screen club mismatch label, or None for equal clubs."""
         a, b = self.reference.club, self.other.club

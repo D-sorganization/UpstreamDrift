@@ -150,3 +150,10 @@ def test_only_length_channels_are_normalized(scale: str) -> None:
     assert spec.normalize_other_value("torque", 12.0) == 12.0
     with pytest.raises(reg.PresetRegistryError, match="undeclared"):
         spec.normalize_other_value("undeclared", 1.0)
+
+
+@pytest.mark.parametrize("bad", [True, float("nan"), float("inf"), "1.0"])
+def test_angle_samples_require_finite_numbers(bad: Any) -> None:
+    spec = cp.parse_comparison_spec(_payload())
+    with pytest.raises(reg.PresetRegistryError):
+        spec.normalize_other_value("plane", bad)
