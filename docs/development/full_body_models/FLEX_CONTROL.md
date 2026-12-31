@@ -48,3 +48,48 @@ At 4,000 steps with nominal impact at 0.5 s, maximum foot deviation was
 The limits were 5 mm and 5% respectively. Commanded pelvis and shaft
 efforts stayed zero. The gains and bounds are engineering settings.
 A measured swing still requires independent tracking and load validation.
+
+## Native Escalation Ladder
+
+`native_ladder.run_native_ladder` takes the flexible model bytes, the joint
+torque cap in N·m, secondary bushing parameters, a zero-based impact index
+and one SI position array per named scalar joint. Supply an aligned,
+unwrapped 4 kHz reference of 3 to 40,001 frames, including the passive
+shaft. Compute rates and accelerations by successive centred differences
+with second-order one-sided endpoints. Each trial starts from the first
+pose and rate with reset solver state. Use the controller above and the
+[compliant contact step](FLEX_CONTACT.md) throughout.
+
+1. Replay bounded inverse dynamics open loop with the stabilizer off.
+2. If needed, enable native PD and stance feedback for up to 120 CPU s.
+3. Check each 40-step window of the feedback trace against the same gates,
+   including the final short window. Perturb feedforward torques only in
+   failed windows. Replay the entire swing so errors propagate across
+   boundaries. Cross-entropy search uses seed 17956, independent Gaussian
+   offsets per window and actuator, initially zero mean and 5% of the cap
+   in standard deviation. Each of two generations retains the best two
+   of four samples to refit mean and standard deviation. Include a fresh
+   zero-offset trial. Rank failures by the largest ratio to the tracking,
+   contact, energy or feedback limit, flooring divisors at 1e-12 for
+   ranking alone. The whole search has 600 CPU s.
+4. Stop on a passing measurement or emit FAIL. Check CPU time between
+   steps and after each rollout. On timeout retain completed rungs only.
+   Reject direct pelvis or passive actuation, including spatial pelvis
+   loads. The physical foot loads remain active.
+
+The provisional WP4 limits are 0.05 rad RMS error across all hinges,
+25 N peak absolute difference of summed normal forces at the start of
+each step, and 2.5 J peak absolute energy residual. Subtract cumulative
+work from the change in native kinetic plus potential energy. Evaluate
+work as the dot product of step displacement and MuJoCo smooth force
+plus bias and constraint force minus conservative spring force. This
+includes support and bushing work. Window checks retain cumulative drift.
+Use the capped feedforward effort including offsets. Subtract it from
+actual actuator output for feedback. Require positive feedforward RMS
+and feedback-to-feedforward RMS ratios at most 0, 0.25 and 0.5 respectively.
+
+Run `python3 -m pytest tests/unit/engines/mujoco/test_native_ladder.py`.
+The synthetic 41-coordinate address has eight additional bend coordinates.
+The short fixture checks escalation and rejection of assistance. The
+current split-trunk showcase has different joint names. A verified
+capture-to-reference conversion and full swing validation remain open.

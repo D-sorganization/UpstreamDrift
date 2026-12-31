@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,12 +18,18 @@ from src.shared.python.grip_contact import (
     BushingWrench,
     bushing_wrench,
 )
+from src.shared.python.motion_matching.contact_law import ContactSample
 from src.shared.python.motion_matching.full_body_forward_dynamics import (
     ROOT_COORDINATES,
 )
 
 Array = NDArray[np.float64]
 DT = 0.00025
+
+
+def total_normal_force(samples: Mapping[str, ContactSample]) -> float:
+    """Sum support magnitudes in N, including surfaces with distinct normals."""
+    return sum(float(np.linalg.norm(s.normal_force_n)) for s in samples.values())
 
 
 @dataclass(frozen=True)
@@ -40,6 +46,8 @@ class ContactStep:
     contact_steps: float
     penetration_m: float
     lift_m: float
+    work_j: float
+    normal_force_n: float
 
 
 @dataclass(frozen=True)
@@ -181,7 +189,7 @@ class FlexContact:
             raise ValueError("Native contact or integration settings changed")
         d.eq_active[self._weld] = False
         depths = self._depths()
-        a.generalized_forces(
+        _, _, samples = a.generalized_forces(
             dict(zip(self._names, d.qpos, strict=True)),
             dict(zip(self._names, d.qvel, strict=True)),
         )
@@ -206,10 +214,15 @@ class FlexContact:
             loads[body, 3:] += sign * (grip.moment_nm + np.cross(arm, grip.force_n))
         if (
             not np.isfinite(loads).all()
-            or not np.isfinite([stiffer.force_n, stiffer.moment_nm]).all()
+            or not np.isfinite(stiffer.force_n).all()
+            or not np.isfinite(stiffer.moment_nm).all()
         ):
             raise ValueError("Invalid spatial loads")
+        q0 = d.qpos.copy()
         mj.mj_step(m, d)
+        # Snapshot the step's loads before refreshing the bias at the new pose.
+        force = d.qfrc_smooth + d.qfrc_bias + d.qfrc_constraint - d.qfrc_spring
+        work = float(force @ (d.qpos - q0))
         mj.mj_fwdPosition(m, d)
         mj.mj_fwdVelocity(m, d)
         after = _momentum(mj, m, d)
@@ -230,4 +243,6 @@ class FlexContact:
             resolution,
             max(0.0, max(depths)),
             max(0.0, -min(depths)),
+            work,
+            total_normal_force(samples),
         )

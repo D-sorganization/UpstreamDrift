@@ -21,6 +21,8 @@ from src.shared.python.motion_matching.full_body_forward_dynamics import (
     ROOT_COORDINATES,
 )
 
+from .flex_contact import total_normal_force
+
 Array = NDArray[np.float64]
 State = Mapping[str, float]
 _TRUNK = ("TorsoInput", "SpineInputX", "SpineInputY")
@@ -32,6 +34,8 @@ class Reference:
 
     acceleration: dict[str, float]
     residual: float
+    normal_force_n: float
+    feedforward_nm: tuple[float, ...]
 
 
 class FlexControl(NativeMujocoFullBodyModel):
@@ -118,6 +122,8 @@ class FlexControl(NativeMujocoFullBodyModel):
         return Reference(
             dict(zip(self.native_coordinate_order, acc, strict=True)),
             float(np.linalg.norm(effort[self._root])),
+            total_normal_force(samples),
+            tuple(self._feed),
         )
 
     def _stabilize(self, live: Mapping[str, ContactSample]) -> Array:
