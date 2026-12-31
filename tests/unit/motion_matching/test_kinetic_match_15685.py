@@ -457,6 +457,30 @@ def test_feedback_tracked_match_keeps_target_and_reports_tracking() -> None:
     json.dumps(receipt)
 
 
+@pytest.mark.parametrize(
+    "source_clock, extra, kept",
+    [
+        (0.0, {}, True),
+        (0.25, {}, False),
+        (0.0, {"lead_in": {"steps": 3}}, False),
+    ],
+)
+def test_tracked_bundle_keeps_the_capture_identity_only_on_the_capture_clock(
+    source_clock: float, extra: dict[str, Any], kept: bool
+) -> None:
+    """#17978: a showcase fit needs to know which capture was tracked."""
+    track, _ = _fake_track()
+    bundle = _bundle()
+    bundle.spec_bytes = b"{}"
+    bundle.target_time_s = source_clock + np.arange(40) * bundle.dt_s
+    identity = {"capture": "driver", "capture_sha256": "a" * 64}
+    bundle.provenance.update(identity, **extra)
+    out, _ = km.feedback_tracked_kinetic_match(bundle, _settings(), track)
+    assert {k: out.provenance.get(k) for k in identity} == (
+        identity if kept else dict.fromkeys(identity)
+    )
+
+
 def test_feedback_tracked_receipt_records_missed_bands_not_hidden() -> None:
     """K2 (#15685): settings that miss the stated bands are recorded."""
     track, _ = _fake_track(drift_root=0.5, drift_joint=0.01)

@@ -67,6 +67,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Verification Runs Protocol
    - Flight and Rollout Unit Gate
 3. [Part 3: AffineDrift Comparison Fixtures](shared-infrastructure/part-03-affinedrift-comparison-fixtures.md)
+
    - AffineDrift Comparison Fixtures
    - Support Polygon Geometry
    - CI Runner Routing Evaluator
@@ -108,15 +109,34 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Comparison Preset](../../src/shared/python/showcase/comparison_preset.py) — Two matched swings with provenance, alignment and normalisation. Load it with `preset_07_registry.resolve_preset_file`; [Comparison Layout](../../src/shared/python/fleet_render/comparison_layout.py) gives the split panels and the regenerator entry.
    - [Motion Layers](../../src/shared/python/motion_layers/__init__.py) — Kinematic isolation at the thorax: pivot and arm clocks, hard-cut takes and a flagged replay that dynamics code refuses. See [Motion Layers](../motion_pipeline/motion_layers.md).
    - [Fitted swing video](../../src/shared/python/showcase/side_by_side_video.py)
-     runs with `MUJOCO_GL=egl python3 -m src.shared.python.showcase.side_by_side_cli swing.c3d clip.mp4 --fit fit.npz`
-     using MuJoCo, OpenCV and FFmpeg. Without a fit flag it looks for `INPUT.showcase.npz`, then falls back to validation only.
-     For C3D or RW3, store the hex `source_sha256`, zero-based integer `impact_frame` and one sample per capture frame.
+     goes from a capture and its motion-matching rollout bundle to a video in two commands
+     (MuJoCo, OpenCV and FFmpeg; the capture's full frame range):
+
+     ```bash
+     python3 -m src.tools.native_viewer_export.showcase_fit swing.c3d rollout.npz
+     ```
+
+     ```bash
+     MUJOCO_GL=egl python3 -m src.shared.python.showcase.side_by_side_cli swing.c3d clip.mp4
+     ```
+
+     `rollout.npz` is from `python3 scripts/same_input_bundle.py export --run-dir RUN --out rollout.npz`
+     on a pipeline run, or `kinetic_match --method feedback_tracked_dynamics` on that export.
+     The [producer](../../src/tools/native_viewer_export/showcase_fit.py) writes
+     `swing.c3d.showcase.npz`. Its loads are rollout model estimates, not measurements. It refuses
+     another capture's bundle, inverse-dynamics or implausible matches, lead-ins, zero efforts,
+     unloaded feet and unsolved grips. Loads after impact and any ball flight are NaN.
+     See [Grip Wrench](../../manuals/upstreamdrift/chapters/11-grip-wrench.qmd) for frames and limits.
+     Without `--fit` the video command looks for `INPUT.showcase.npz`, then only validates.
+     A hand-built fit stores the hex `source_sha256`, zero-based integer `impact_frame` and one sample per capture frame.
      In `joints_m[N,19,3]` (+X downrange, +Z up), give head, neck, left then right for each of
      shoulder, elbow, wrist, hip, knee, ankle and toe, followed by grip, clubhead and ball.
      Both `grip_wrench` and `ground_wrench` are world-frame N×6 arrays of XYZ forces (N) and
-     moments (N·m) at the grip and centre of pressure respectively. Use finite numeric arrays without pickles.
-     Loads are smoothed and plotted up to impact only. The readouts and plot cursors then hold, marked `at impact`,
-     and the force arrow is hidden.
+     moments (N·m) at the grip and centre of pressure respectively. Use numeric arrays without pickles.
+     NaN is accepted only where nothing is shown (loads after impact, and the ball). Declared units
+     or frame keys must match. Loads are smoothed and plotted up to impact only. The readouts and
+     plot cursors then hold, marked `at impact`, and the force arrow is hidden.
+
    - [Held-Out Swing Validation](../research/force_plate_contract/held_out.md) — Compare frozen predictions with paired plate and launch monitor exports.
    - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
    - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.

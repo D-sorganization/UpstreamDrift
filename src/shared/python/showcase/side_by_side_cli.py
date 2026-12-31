@@ -404,20 +404,26 @@ def main(argv: Sequence[str] | None = None, *, err_stream: TextIO | None = None)
         fit = args.fit or Path(f"{args.input_path}.showcase.npz")
         if args.fit or fit.exists():
             try:
+                import cv2
+                from mujoco import FatalError
+
                 from src.shared.python.showcase.side_by_side_video import (
                     render_showcase,
                 )
             except AttributeError as exc:  # PyOpenGL, when libEGL is missing
                 raise ImportError(f"No OpenGL; check MUJOCO_GL: {exc}") from exc
 
-            render_showcase(
-                args.input_path,
-                fit,
-                args.output_path,
-                layout,
-                args.swing_speed,
-                args.flight_speed,
-            )
+            try:
+                render_showcase(
+                    args.input_path,
+                    fit,
+                    args.output_path,
+                    layout,
+                    args.swing_speed,
+                    args.flight_speed,
+                )
+            except (cv2.error, FatalError, TypeError, AttributeError) as exc:
+                raise RuntimeError(f"{type(exc).__name__}: {exc}") from exc
         else:
             logger.warning("Validated only. Supply --fit to render a video.")
     except InputPathError as exc:
@@ -441,6 +447,8 @@ def main(argv: Sequence[str] | None = None, *, err_stream: TextIO | None = None)
 
 
 if __name__ == "__main__":
+    if not __package__:  # run as a file: make the repository root importable
+        sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
     # Run the imported copy: the compositor imports this module by name, so
     # under ``-m`` its contract errors would miss this copy's handlers.
     from src.shared.python.showcase import side_by_side_cli

@@ -30,6 +30,14 @@ from src.shared.python.video_codec.mp4_writer import H264, Mp4Writer
 
 Color = tuple[int, int, int]
 _ARROW = ForceGlyphStyle()
+#: Optional fit declarations; a fit that states one must state exactly this.
+FIT_DECLARATIONS = {
+    "joints_units": "m",
+    "grip_wrench_units": "N, N*m",
+    "ground_wrench_units": "N, N*m",
+    "world_frame": "+X downrange, +Z up",
+}
+_BALL = 18
 _WHITE = (245, 244, 240)
 _MUTED = (188, 171, 154)
 _METRICS = (
@@ -40,52 +48,83 @@ _METRICS = (
 )
 
 
+def read_capture(source: Path) -> tuple[str, int, float]:
+    """SHA-256, frame count and sample rate (Hz) of a ``.c3d`` or ``.rw3`` file.
+
+    Raises:
+        ValueError: for an oversized or unparsable capture.
+    """
+    with source.open("rb") as stream:
+        raw = stream.read(MAX_FILE_BYTES + 1)
+    if len(raw) > MAX_FILE_BYTES:
+        raise ValueError("Capture exceeds the parser size limit")
+    capture = (
+        parse_c3d_bytes(raw)
+        if source.suffix.lower() == ".c3d"
+        else parse_rw3_text(raw.decode("utf-8-sig"))
+    )
+    return sha256(raw).hexdigest(), len(capture.positions_m), capture.sample_rate_hz
+
+
 def _read_fit(
     source: Path, fit: Path
 ) -> tuple[float, int, np.ndarray, np.ndarray, np.ndarray]:
     """Return rate, impact frame, joints and smoothed loads of a matching fit.
 
     Postcondition: joints cover every capture frame; grip and ground wrenches
-    stop at the impact frame, after which loads are not modelled.
+    stop at the impact frame, after which loads are not modelled. NaN marks a
+    withheld value and is accepted only where nothing reads it: loads after
+    impact, and the ball point (which is then not drawn).
+
+    Raises:
+        ValueError: for another capture, a wrong declared unit or frame, a
+            wrong shape, or a non-finite value that would be shown.
     """
-    with source.open("rb") as stream:
-        raw = stream.read(MAX_FILE_BYTES + 1)
-    if len(raw) > MAX_FILE_BYTES:
-        raise ValueError("Capture exceeds the parser size limit")
+    digest, n, rate = read_capture(source)
     with ZipFile(fit) as archive:
         if sum(entry.file_size for entry in archive.infolist()) > 4 * MAX_FILE_BYTES:
             raise ValueError("Oversized fit")
     with np.load(fit, allow_pickle=False) as data:
-        if data["source_sha256"].item() != sha256(raw).hexdigest():
+        if data["source_sha256"].item() != digest:
             raise ValueError("Fit and source digest disagree")
-        capture = (
-            parse_c3d_bytes(raw)
-            if source.suffix.lower() == ".c3d"
-            else parse_rw3_text(raw.decode("utf-8-sig"))
-        )
-        n = len(capture.positions_m)
-        rate = capture.sample_rate_hz
+        for key, expected in FIT_DECLARATIONS.items():
+            if key in data.files and data[key].item() != expected:
+                raise ValueError(f"Expected {key} to be {expected!r}")
         impact = data["impact_frame"].item()
         if type(impact) is not int or not 0 <= impact < n:
             raise ValueError("Expected zero-based impact frame in capture")
 
         def samples(key: str, *shape: int) -> np.ndarray:
             a = data[key]
-            if (
-                a.shape != (n, *shape)
-                or a.dtype.kind not in "fiu"
-                or not np.isfinite(a).all()
-            ):
+            if a.shape != (n, *shape) or a.dtype.kind not in "fiu":
                 raise ValueError(f"Expected finite {key} of shape {(n, *shape)}")
             return a.astype(float)
 
-        # Cut before smoothing: a zero-phase filter would otherwise carry the
-        # unmodelled post-impact samples back into the value held at impact.
-        grip, ground = (
-            zero_phase_filter_wrench_6d(samples(key, 6)[: impact + 1], fs_hz=rate)[0]
-            for key in ("grip_wrench", "ground_wrench")
-        )
-        return rate, impact, samples("joints_m", 19, 3), grip, ground
+        def finite(key: str, a: np.ndarray, required: np.ndarray) -> np.ndarray:
+            if np.isinf(a).any() or np.isnan(a[required]).any():
+                raise ValueError(f"Expected finite {key} wherever it is shown")
+            return a
+
+        def loads(key: str) -> np.ndarray:
+            a = finite(key, samples(key, 6), np.arange(n) <= impact)
+            # Cut before smoothing: a zero-phase filter would otherwise carry
+            # post-impact samples back into the value held at impact.
+            return zero_phase_filter_wrench_6d(a[: impact + 1], fs_hz=rate)[0]
+
+        joints = samples("joints_m", 19, 3)
+        shown = np.ones((n, 19, 3), dtype=bool)
+        shown[:, _BALL] = False
+        finite("joints_m", joints, shown)
+        grip, ground = loads("grip_wrench"), loads("ground_wrench")
+        return rate, impact, joints, grip, ground
+
+
+def _pose(points: np.ndarray, t: float) -> np.ndarray:
+    """Points at capture sample ``t``, linear between samples."""
+    i, j = int(t), min(int(t) + 1, len(points) - 1)
+    if t == i:  # never blend in a withheld (NaN) neighbour
+        return points[i]
+    return points[i] + (points[j] - points[i]) * (t - i)
 
 
 def _course(r: cli.Rect) -> mj.MjModel:
@@ -189,7 +228,8 @@ def _player(
         solid(wrist, p[16], 0.042, white if not i else skin)
     solid(p[16], p[17], 0.009, (0.46, 0.52, 0.54, 1.0))
     solid(p[17], p[17], 0.037, black)
-    solid(p[18], p[18], 0.024, white)
+    if np.isfinite(p[_BALL]).all():
+        solid(p[_BALL], p[_BALL], 0.024, white)
     if np.linalg.norm(force) > _ARROW.magnitude_floor_n:
         solid(
             p[16],
@@ -314,9 +354,8 @@ def render_showcase(
         try:
             for tick in schedule:
                 t = min(round(tick.source_time_s * rate, 10), len(points) - 1)
-                i, j = int(t), min(int(t) + 1, len(points) - 1)
                 frame = base.copy()
-                pose = points[i] + (points[j] - points[i]) * (t - i)
+                pose = _pose(points, t)
                 # Plots, cursor and HUD hold at impact; the force arrow goes.
                 u = min(t, impact)
                 a, b = int(u), min(int(u) + 1, impact)
@@ -336,7 +375,11 @@ def render_showcase(
                 for k, (name, unit, color) in enumerate(_METRICS):
                     x = 322 + k * ((layout.width - 322) // 4)
                     _label(frame, name, x, 22, 0.51, color)
-                    reading = f"{_readout(hud[a].values[name])} {unit}"
+                    # The readout samples the same instant as the plot dot.
+                    value, after = hud[a].values[name], hud[b].values[name]
+                    if value is not None and after is not None:
+                        value += (after - value) * (u - a)
+                    reading = f"{_readout(value)} {unit}"
                     _label(frame, reading, x, 51, 0.76, _WHITE)
                     dot = curves[k][a] + (curves[k][b] - curves[k][a]) * (u - a)
                     cv2.circle(

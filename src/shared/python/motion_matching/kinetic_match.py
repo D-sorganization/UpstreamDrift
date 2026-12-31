@@ -704,6 +704,20 @@ def _closure_residual_reason(value: Any, limit_m: float) -> str | None:
     return None
 
 
+def _capture_identity(bundle: Any) -> dict[str, Any]:
+    """Which capture ``bundle`` tracked, when its clock is the capture clock.
+
+    A tracked bundle restarts at the source bundle's time zero, so the identity
+    is dropped for a source that starts elsewhere (a lead-in or an offset
+    target clock): a consumer then refuses it instead of misaligning it.
+    """
+    provenance = bundle.provenance
+    target = getattr(bundle, "target_time_s", None)
+    if "lead_in" in provenance or (target is not None and float(target[0]) != 0.0):
+        return {}
+    return {k: provenance[k] for k in ("capture", "capture_sha256") if k in provenance}
+
+
 def _spec_permutation(bundle: Any) -> tuple[list[str], list[int]]:
     """Spec coordinate order and the bundle columns that put it in that order.
 
@@ -806,6 +820,7 @@ def feedback_tracked_kinetic_match(
         "reasons": reasons,
     }
     provenance = {
+        **_capture_identity(bundle),
         **tracked.provenance,
         "kinetic_match": receipt,
         "replay_mode": TRACKED_REPLAY_MODE,

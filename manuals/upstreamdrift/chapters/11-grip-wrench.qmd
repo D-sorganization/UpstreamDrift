@@ -238,3 +238,46 @@ For the coupled free-body fixture with zero armature, require agreement
 with $v^T M v/2$ within $10^{-12}$ J. Using world rates directly gave
 29.5 J instead of 30.5 J of rotational energy. Reproduce these fixed-state
 checks with `python -m pytest tests/unit/engines/physics_engines/mujoco/mujoco_humanoid_golf/test_analyzer_physics.py`.
+
+## Showcase Fit Projection
+
+The showcase fit producer (#17978,
+`src/tools/native_viewer_export/showcase_fit.py`) projects a same-input rollout
+bundle of one capture onto the arrays of the showcase video. It adds no new
+dynamics. The bundle must name the capture's SHA-256. Capture sample $n$ at rate
+$f$ is bundle time $n/f - t_0$, where $t_0$ is the first target time.
+
+**Kinematics.** Joint points are MuJoCo forward kinematics of coordinates
+interpolated linearly between the 1 ms states. The head point is the head body's
+mass-weighted centre. The grip and clubhead points are the exporter's grip
+midpoint and face centre.
+
+**Loads.** Loads are evaluated only at the nearest rollout state, where efforts
+and kinematics belong together. The grip wrench is the weld solve of this
+chapter, moved to that state's grip midpoint. The ground wrench is the shared
+contact law's net force and vertical free moment at the centre of pressure, with
+the centre of pressure on the plane $z = 0$.
+
+**Frame.** Points are $p_s = R(p - o)$ and vectors $u_s = Ru$, with $R$ the
+rotation about $+z$ that takes the address-square face normal to $+x$
+(downrange), and $o$ the address face centre projected to the model ground
+height. Units are m, N and N m.
+
+**Impact.** When the rollout struck the ball, the impact sample is the last one
+at least one step before contact, because the weld solve omits the ball impulse.
+Otherwise it is the recorded reference impact, or an operator value when nothing
+is recorded.
+
+**Acceptance.** The producer refuses another capture, inverse-dynamics or
+implausible kinetic matches, lead-in bundles, zero efforts, an uncovered capture,
+unloaded ground contact and an unsolved grip. Loads after impact and ball flight
+are stored as NaN, never zero.
+
+**Limitations.** These are model estimates, not force-plate or instrumented-grip
+measurements. A pipeline export carries no tracking-quality verdict, and the
+producer adds none. The computed-torque rollout can raise the grip couple steeply
+in the last samples before impact as it follows the captured deceleration: on the
+committed driver trajectory it rose from 18 to 312 N m between 1.311 and
+1.322 s. Do not read that value as a measured couple at impact. Reproduce the
+software checks with
+`python -m pytest tests/unit/tools/native_viewer_export/test_showcase_fit_17978.py`.
