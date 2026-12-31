@@ -193,9 +193,16 @@ Sizes quoted from tests are the band a test asserts, not a published value.
   distance to the last point, so a caller must check
   `PipelineResult.flight_valid`. The shot-model landing simulator raises
   `ValueError` for a ball that has not landed. The swing optimizer never
-  converges on an invalid flight and prefers any valid one. The swing-flight
-  GUI and the trajectory hand-off export do not check it yet.
-- **Effect:** none on a flight that lands within the limit.
+  converges on an invalid flight and prefers any valid one. The trajectory
+  exporter refuses a failed pipeline verdict and rechecks the retained samples
+  in the flight frame (metres, Z up, ground at zero) before writing a file.
+  Input swing metadata cannot override the computed verdict. Older results
+  without a flag must still pass the same landing, direction and azimuth
+  checks. The swing-flight GUI still needs a validity check.
+- **Effect:** valid landed flights retain their original samples. A synthetic
+  trajectory ending 12 m above ground used to produce a file. The coordinator
+  now raises `ValueError` before writing or registering the artifact.
+- **Reproduction:** `python3 -m pytest tests/unit/physics/test_unlanded_flight_validity_15443.py`.
 - **Tracking:** #15443.
 
 ### Drag Law Range
