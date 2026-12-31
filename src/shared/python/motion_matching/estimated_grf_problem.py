@@ -7,7 +7,8 @@ from typing import Any
 
 import numpy as np
 
-STANDARD_GRAVITY = 9.80665
+from src.shared.python.core.constants import STANDARD_GRAVITY
+
 _SYMMETRY_RTOL = 1e-10
 _WRENCH = 6
 
