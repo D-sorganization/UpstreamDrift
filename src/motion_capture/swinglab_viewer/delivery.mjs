@@ -58,6 +58,14 @@ function deliveryBend(a, b) {
   return Math.atan2(Math.hypot(...dCross(u, v)), dDot(u, v)) * DELIVERY_DEGREES;
 }
 
+/** Unsigned bend between one forearm and hand in degrees; null when unobservable. `side` is 'L' or 'R'. */
+export function wristAngle(data, f, side) {
+  deliveryFrame(data, f);
+  if (data.duplicateColumns) return null;
+  const arm = deliveryBasis(data, f, side + 'ForeArm'), hand = deliveryBasis(data, f, side + 'Hand');
+  return arm && hand ? deliveryBend(arm[0], hand[0]) : null;
+}
+
 // The unsigned bend has a cusp at parallel and antiparallel axes.
 function wristBendRate(data, f, side) {
   const angles = [];

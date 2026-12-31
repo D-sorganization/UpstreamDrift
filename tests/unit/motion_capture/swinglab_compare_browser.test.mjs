@@ -39,12 +39,12 @@ test('load the reference, compare side by side and remove it without leaks', { s
       await page.locator('#reference17937').click();
       await page.locator('#ghostPin').waitFor();
       await page.locator('#split').check();
-      await page.locator('#deltaBlock summary').click();
+      await page.locator('#deltaOn').check();
       assert.equal(await page.locator('#deltas tbody').count(), 10);
       assert.match(await page.locator('#deltas').textContent(), /P7 · Impact/);
       assert.match(await page.locator('#deltas').textContent(), /[+−]\d+\.\d/);
       assert.equal(await page.locator('.view-name:visible').count(), 2);
-      await page.locator('#deltaBlock summary').click();
+      await page.locator('#deltaOn').uncheck();
       await page.locator('#split').uncheck();
       await page.locator('#clearGhost').click();
       return page.evaluate(() => window.gpu.buffers);
