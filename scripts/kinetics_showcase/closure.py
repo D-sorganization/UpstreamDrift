@@ -77,9 +77,9 @@ def action_reaction(d: Arrays) -> ClosureCheck:
     """
     joint, parent, loaded = d["joint_F"], d["body_parent"], d["external_body"]
     require(parent.dtype.kind in "iu", "body_parent must hold integers")
+    require(loaded.dtype.kind in "iu", "external_body must hold integers")
     in_range = (loaded >= 0) & (loaded < parent.size)
-    valid = loaded.dtype.kind in "iu" and bool(in_range.all())
-    require(valid, "external_body must hold body indices, 0 to B - 1")
+    require(bool(in_range.all()), "external_body must be from 0 to B - 1")
     earlier = (parent >= -1) & (parent < np.arange(parent.size))
     require(bool(earlier.all()), "parents must precede children")
     net = np.array(joint, dtype=np.float64)  # a copy, also of integer input

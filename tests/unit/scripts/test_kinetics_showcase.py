@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from scripts.kinetics_showcase import __main__ as entry
 from scripts.kinetics_showcase import closure, videos
 from scripts.kinetics_showcase.__main__ import main
 from src.shared.python.core.physics_constants import GRAVITY_M_S2
@@ -117,6 +118,9 @@ def test_bad_input_is_named(
         ("joint_names", np.array([0, 1]), "joint_names"),
         ("club_mass", np.array(0.0), "mass"),
         ("body_mass", np.array([-1.0, 2.0]), "mass"),
+        ("club_p", np.zeros((400, 3)), "club_p has shape"),
+        ("external_F", np.zeros((401, 1, 2)), "external_F has shape"),
+        ("t", np.zeros(401), "strictly increasing"),
     ],
 )
 def test_bad_field_exits_2(
@@ -130,6 +134,7 @@ def test_bad_field_exits_2(
     data[name] = value
     assert _run(tmp_path, data) == 2
     assert message in capsys.readouterr().err
+    assert not (tmp_path / "out").exists(), "validation never renders"
 
 
 @pytest.mark.parametrize("kind", ["npy", "truncated", "empty"])
@@ -156,14 +161,57 @@ def test_a_file_without_bodies_exits_2(
         data[key] = data[key][:, :0]
     assert _run(tmp_path, data) == 2
     assert "at least one body" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists(), "validation never renders"
 
 
 def test_action_reaction_guards_direct_callers(data: dict) -> None:
     data["joint_F"] = np.rint(data["joint_F"]).astype(int)
     assert closure.action_reaction(data).percent > 0.0
-    data["external_body"] = np.array([-1])
-    with pytest.raises(ValueError, match="external_body"):
-        closure.action_reaction(data)
+    for bad in (np.array([-1]), np.array(["0"])):
+        data["external_body"] = bad
+        with pytest.raises(ValueError, match="external_body"):
+            closure.action_reaction(data)
+
+
+@pytest.fixture
+def rendered(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Names of the videos ``main`` asks to draw; nothing is drawn."""
+    names: list[str] = []
+
+    def record(_title: str, _t: object, _panels: object, path: Path, _s: float) -> int:
+        names.append(path.name)
+        return 1
+
+    monkeypatch.setattr(entry, "render", record)
+    return names
+
+
+def test_all_videos_render_once_each(
+    tmp_path: Path, data: dict, rendered: list[str]
+) -> None:
+    assert _run(tmp_path, data) == 0
+    assert rendered == [f"{slug}.mp4" for slug in videos.VIDEOS]
+    rendered.clear()
+    twice = ("--only", "grip-impulse", "--only", "grip-impulse")
+    assert _run(tmp_path, data, *twice) == 0
+    assert rendered == ["grip-impulse.mp4"], "a repeated name is drawn once"
+
+
+def test_a_problem_in_the_last_video_renders_none(
+    tmp_path: Path, data: dict, rendered: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    last = tmp_path / "out" / "intersegment-forces.mp4"
+    last.parent.mkdir()
+    last.write_bytes(b"kept")
+    assert _run(tmp_path, data) == 2
+    assert "already exists" in capsys.readouterr().err
+    assert rendered == [] and last.read_bytes() == b"kept"
+    last.unlink()
+    data["joint_F_zvcf"] = 1.5 * data["joint_F_zvcf"]
+    assert _run(tmp_path, data) == 1, "the first two pass, the last does not close"
+    err = capsys.readouterr().err
+    assert "PASS club" in err and "FAIL joint_F" in err
+    assert rendered == []
 
 
 def test_only_renders_the_selected_video(tmp_path: Path, data: dict) -> None:

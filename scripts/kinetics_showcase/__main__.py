@@ -3,7 +3,9 @@
 python3 -m scripts.kinetics_showcase --list
 python3 -m scripts.kinetics_showcase --input dynamics.npz --out videos --only ztcf-zvcf
 
-Exit codes: 0 done, 1 a closure check failed, 2 bad arguments or input.
+Every selected video is checked before the first is drawn, so bad input or a failed
+check writes no video. Exit codes: 0 done, 1 a closure check failed, 2 bad arguments
+or input.
 """
 
 from __future__ import annotations
@@ -13,24 +15,32 @@ from collections.abc import Sequence
 from pathlib import Path
 import sys
 
-from scripts.kinetics_showcase.inputs import load_arrays
+from scripts.kinetics_showcase.inputs import Arrays, load_arrays
 from scripts.kinetics_showcase.render import render
 from scripts.kinetics_showcase.videos import VIDEOS
 
 
-def _generate(slug: str, source: Path, out: Path, slowdown: float) -> bool:
-    """Check, then render one video; False when a check holds it back."""
-    video, path = VIDEOS[slug], out / f"{slug}.mp4"
+def _prepare(slug: str, source: Path, path: Path) -> tuple[Arrays, bool]:
+    """Load and check one video without drawing; the flag is False when held back."""
     if path.exists():
         raise ValueError(f"output already exists: {path}")
-    data = load_arrays(source, video.fields)
-    checks = video.checks(data)
+    data = load_arrays(source, VIDEOS[slug].fields)
+    checks = VIDEOS[slug].checks(data)
     for check in checks:
         print(f"{slug}: {check.describe()}", file=sys.stderr)
-    if not all(check.passes for check in checks):
+    return data, all(check.passes for check in checks)
+
+
+def _generate(slugs: Sequence[str], source: Path, out: Path, slowdown: float) -> bool:
+    """Render all of ``slugs``, or none and return False when a check fails."""
+    paths = {slug: out / f"{slug}.mp4" for slug in slugs}  # a repeat counts once
+    ready = {slug: _prepare(slug, source, path) for slug, path in paths.items()}
+    if not all(passes for _, passes in ready.values()):
         return False
-    count = render(video.title, data["t"], video.panels(data), path, slowdown)
-    print(f"{slug}: wrote {path} ({count} frames)")
+    for slug, (data, _) in ready.items():
+        video, path = VIDEOS[slug], paths[slug]
+        count = render(video.title, data["t"], video.panels(data), path, slowdown)
+        print(f"{slug}: wrote {path} ({count} frames)")
     return True
 
 
@@ -51,12 +61,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.input is None or args.out is None or not args.slowdown > 0.0:
         parser.error("--input, --out and a positive --slowdown are required")
     try:
-        slugs = args.only or VIDEOS
-        passed = [_generate(s, args.input, args.out, args.slowdown) for s in slugs]
+        slugs = args.only or list(VIDEOS)
+        passed = _generate(slugs, args.input, args.out, args.slowdown)
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
-    return 0 if all(passed) else 1
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
