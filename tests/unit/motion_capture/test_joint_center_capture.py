@@ -14,6 +14,7 @@ from src.shared.python.motion_capture.joint_center_capture import (
     capture_from_c3d_fields,
     load_joint_center_c3d,
 )
+from tests.helpers.ezc3d_support import require_ezc3d
 
 pytestmark = pytest.mark.unit
 
@@ -127,7 +128,7 @@ def test_event_outside_capture_is_rejected() -> None:
 
 
 def test_round_trip_through_a_real_c3d_file(tmp_path: Path) -> None:
-    ezc3d = pytest.importorskip("ezc3d")
+    ezc3d = require_ezc3d()
     document = ezc3d.c3d()
     document["parameters"]["POINT"]["RATE"]["value"] = [RATE]
     document["parameters"]["POINT"]["LABELS"]["value"] = ["hip", "knee"]
@@ -144,3 +145,128 @@ def test_round_trip_through_a_real_c3d_file(tmp_path: Path) -> None:
     assert not capture.has_known_time_base
     with pytest.raises(ValueError, match="No capture file"):
         load_joint_center_c3d(tmp_path / "absent.c3d")
+
+
+def test_returned_arrays_and_mappings_are_immutable() -> None:
+    capture = _capture()
+    camera = capture.cameras["FO"]
+    arrays = (
+        capture.points_m,
+        capture.point("hip"),
+        capture.channels["Fz1"],
+        camera.position_m,
+        camera.axes,
+        camera.intrinsic,
+    )
+    for array in arrays:
+        with pytest.raises(ValueError, match="read-only"):
+            array[0] = 0.0
+    with pytest.raises(ValueError):
+        capture.points_m.setflags(write=True)
+    mappings: tuple[Any, ...] = (
+        capture.events_s,
+        capture.cameras,
+        capture.channels,
+        capture.channel_units,
+        capture.provenance,
+    )
+    for mapping in mappings:
+        with pytest.raises(TypeError):
+            mapping["forged"] = 0
+
+
+def test_capture_is_detached_from_caller_inputs() -> None:
+    points, events = np.ones((FRAMES, 1, 3)), {"P1": 0.0}
+    capture = JointCenterCapture(RATE, ("hip",), points, events)
+    points[:] = 5.0
+    events["P1"] = 0.1
+    assert capture.points_m[0, 0, 0] == 1.0
+    assert capture.events_s["P1"] == 0.0
+
+
+@pytest.mark.parametrize(
+    ("labels", "shape"),
+    [
+        (["Fz1", "Fz2"], (1, 1, 20)),
+        ([], (1, 2, 20)),
+        (["Fz1"], (1, 2, 20)),
+        (["Fz1"], (1, 20)),
+        (["Fz1"], (2, 1, 20)),
+    ],
+)
+def test_analog_label_and_shape_mismatch_is_rejected(
+    labels: list[str], shape: tuple[int, ...]
+) -> None:
+    fields = _fields()
+    fields["ANALOG"]["LABELS"] = _entry(labels)
+    fields["ANALOG"]["UNITS"] = _entry([])
+    with pytest.raises(ValueError, match="Analog"):
+        capture_from_c3d_fields(fields, _points(), np.zeros(shape))
+
+
+def test_analog_unit_count_mismatch_is_rejected() -> None:
+    fields = _fields()
+    fields["ANALOG"]["UNITS"] = _entry(["N", "N"])
+    with pytest.raises(ValueError, match="Analog unit"):
+        capture_from_c3d_fields(fields, _points(), np.zeros((1, 1, 20)))
+
+
+@pytest.mark.parametrize("group", ["POINT", "ANALOG", "EVENT", "CAMERAS"])
+def test_duplicate_labels_are_rejected(group: str) -> None:
+    fields = _fields()
+    fields[group]["LABELS"] = _entry(["same", "same"])
+    fields["ANALOG"]["UNITS"] = _entry([])
+    if group == "CAMERAS":
+        for name in ("POSITION", "AXES", "INTRINSIC", "IMAGE_SIZE"):
+            value = np.asarray(fields[group][name]["value"])
+            fields[group][name] = _entry(np.concatenate([value, value], axis=-1))
+    channels = 2 if group == "ANALOG" else 1
+    with pytest.raises(ValueError, match="unique"):
+        capture_from_c3d_fields(fields, _points(), np.zeros((1, channels, 20)))
+
+
+def test_absent_point_labels_are_rejected() -> None:
+    fields = _fields()
+    del fields["POINT"]["LABELS"]
+    with pytest.raises(ValueError, match="point labels"):
+        capture_from_c3d_fields(fields, _points(), np.zeros((1, 1, 1)))
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("name", ["position_m", "axes", "intrinsic"])
+def test_non_finite_camera_is_rejected(name: str, bad: float) -> None:
+    values = {"position_m": np.zeros(3), "axes": np.eye(3), "intrinsic": np.eye(3)}
+    values[name].flat[0] = bad
+    with pytest.raises(ValueError, match="finite"):
+        PinholeCamera("x", image_size_px=(1, 1), **values)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_non_finite_points_and_channels_are_rejected(bad: float) -> None:
+    points = np.full((2, 1, 3), bad)
+    with pytest.raises(ValueError, match="finite"):
+        JointCenterCapture(RATE, ("hip",), points, {})
+    with pytest.raises(ValueError, match="finite"):
+        capture_from_c3d_fields(_fields(), _points(), np.full((1, 1, 4), bad))
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, 0.0, -1.0])
+@pytest.mark.parametrize("name", ["channel_rate_hz", "body_mass_kg", "height_m"])
+def test_non_positive_or_non_finite_scalars_are_rejected(name: str, bad: float) -> None:
+    kwargs: dict[str, Any] = {name: bad}
+    with pytest.raises(ValueError, match="finite and positive"):
+        JointCenterCapture(RATE, ("hip",), np.zeros((2, 1, 3)), {}, **kwargs)
+
+
+def test_empty_capture_is_rejected() -> None:
+    with pytest.raises(ValueError, match="frame"):
+        JointCenterCapture(RATE, ("hip",), np.zeros((0, 1, 3)), {})
+
+
+def test_channel_rate_is_absent_without_channels() -> None:
+    assert _capture(forces=False).channel_rate_hz is None
+
+
+@pytest.mark.parametrize("source", ["", "   ", "unknown ", " UNKNOWN"])
+def test_blank_or_padded_unknown_rate_source_is_not_a_time_base(source: str) -> None:
+    assert not _capture(rate_source=source).has_known_time_base

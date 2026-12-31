@@ -11,13 +11,16 @@ time base is unknown (#18192).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+
+from src.shared.python.data_io.native_dll_guard import import_ezc3d
 
 Array = NDArray[np.float64]
 
@@ -28,6 +31,24 @@ _ORTHONORMAL_TOLERANCE = 1e-3
 _FORMAT_GROUPS = frozenset(
     {"POINT", "ANALOG", "EVENT", "FORCE_PLATFORM", "CAMERAS", "PROCESSING", "TRIAL"}
 )
+
+
+def _frozen(values: Any, name: str) -> Array:
+    """Finite copy of ``values`` over immutable bytes, so it stays read-only."""
+    data = np.asarray(values, dtype=float)
+    if not np.isfinite(data).all():
+        raise ValueError(f"{name} must be finite")
+    return np.frombuffer(data.tobytes(), dtype=float).reshape(data.shape)
+
+
+def _require_positive(value: float, name: str) -> None:
+    if not np.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be finite and positive")
+
+
+def _require_unique(labels: Sequence[str], kind: str) -> None:
+    if len(set(labels)) != len(labels):
+        raise ValueError(f"{kind} labels must be unique")
 
 
 @dataclass(frozen=True)
@@ -49,7 +70,10 @@ class PinholeCamera:
             raise ValueError("Camera position must be a 3-vector")
         if np.shape(self.axes) != (3, 3) or np.shape(self.intrinsic) != (3, 3):
             raise ValueError("Camera axes and intrinsic must be 3x3 matrices")
-        gram = np.asarray(self.axes).T @ np.asarray(self.axes)
+        for name in ("position_m", "axes", "intrinsic"):
+            frozen = _frozen(getattr(self, name), f"Camera {name}")
+            object.__setattr__(self, name, frozen)
+        gram = self.axes.T @ self.axes
         if np.abs(gram - np.eye(3)).max() > _ORTHONORMAL_TOLERANCE:
             raise ValueError("Camera axes must be orthonormal")
         if min(self.image_size_px) <= 0:
@@ -84,15 +108,29 @@ class JointCenterCapture:
     provenance: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not np.isfinite(self.rate_hz) or self.rate_hz <= 0:
-            raise ValueError("Point rate must be finite and positive")
+        """Validate, then detach from the caller as read-only copies."""
+        _require_positive(self.rate_hz, "Point rate")
+        for name in ("channel_rate_hz", "body_mass_kg", "height_m"):
+            if (value := getattr(self, name)) is not None:
+                _require_positive(value, name)
         if np.ndim(self.points_m) != 3 or np.shape(self.points_m)[1:] != (
             len(self.labels),
             3,
         ):
             raise ValueError("points_m must be (frames, labels, 3)")
-        if len(set(self.labels)) != len(self.labels):
-            raise ValueError("Point labels must be unique")
+        if not len(self.points_m):
+            raise ValueError("Capture needs at least one frame")
+        _require_unique(self.labels, "Point")
+        channels = {
+            name: _frozen(samples, f"Channel {name}")
+            for name, samples in self.channels.items()
+        }
+        object.__setattr__(self, "labels", tuple(self.labels))
+        object.__setattr__(self, "points_m", _frozen(self.points_m, "points_m"))
+        object.__setattr__(self, "channels", MappingProxyType(channels))
+        for name in ("events_s", "cameras", "channel_units", "provenance"):
+            proxy = MappingProxyType(dict(getattr(self, name)))
+            object.__setattr__(self, name, proxy)
         last = (len(self.points_m) - 0.5) / self.rate_hz
         for name, time_s in self.events_s.items():
             if not 0 <= time_s <= last:
@@ -106,7 +144,8 @@ class JointCenterCapture:
     @property
     def has_known_time_base(self) -> bool:
         """False when the file says its rate is unknown: report no absolute speed."""
-        return self.provenance.get("RATE_SOURCE", UNKNOWN).lower() != UNKNOWN
+        source = self.provenance.get("RATE_SOURCE", "").strip().lower()
+        return source not in ("", UNKNOWN)
 
     def point(self, label: str) -> Array:
         """Trajectory ``(frames, 3)`` of one labelled point."""
@@ -140,6 +179,7 @@ def _events(parameters: Mapping[str, Any]) -> dict[str, float]:
     labels = _value(parameters, "EVENT", "LABELS") or []
     if not labels:
         return {}
+    _require_unique([str(name) for name in labels], "Event")
     minutes, seconds = np.asarray(_value(parameters, "EVENT", "TIMES"), dtype=float)
     return {
         str(name): float(60 * m + s)
@@ -151,6 +191,7 @@ def _cameras(parameters: Mapping[str, Any], to_m: float) -> dict[str, PinholeCam
     labels = _value(parameters, "CAMERAS", "LABELS") or []
     if not labels:
         return {}
+    _require_unique([str(name) for name in labels], "Camera")
     position, axes, intrinsic, size = (
         np.asarray(_value(parameters, "CAMERAS", name), dtype=float)
         for name in ("POSITION", "AXES", "INTRINSIC", "IMAGE_SIZE")
@@ -178,6 +219,26 @@ def _provenance(parameters: Mapping[str, Any]) -> dict[str, str]:
     return out
 
 
+def _channels(
+    parameters: Mapping[str, Any], analogs: Array
+) -> tuple[dict[str, Array], dict[str, str]]:
+    """Samples and units by analog label; labels must match the sample block."""
+    names = [str(x) for x in _value(parameters, "ANALOG", "LABELS") or []]
+    units = [str(x) for x in _value(parameters, "ANALOG", "UNITS") or []]
+    samples = np.asarray(analogs, dtype=float)
+    if samples.ndim != 3 or samples.shape[:2] != (1, len(names)):
+        raise ValueError(
+            f"Analog samples {samples.shape} do not match {len(names)} labels"
+        )
+    _require_unique(names, "Analog")
+    if units and len(units) != len(names):
+        raise ValueError(f"Analog unit count {len(units)} differs from labels")
+    return (
+        dict(zip(names, samples[0], strict=True)),
+        dict(zip(names, units, strict=True)) if units else {},
+    )
+
+
 def capture_from_c3d_fields(
     parameters: Mapping[str, Any],
     points: Array,
@@ -199,20 +260,20 @@ def capture_from_c3d_fields(
     rate = _first(parameters, "POINT", "RATE")
     if rate is None:
         raise ValueError("Capture declares no point rate")
-    names = [str(x) for x in _value(parameters, "ANALOG", "LABELS") or []]
-    samples = np.asarray(analogs, dtype=float)
-    channels = samples.reshape(len(names), -1) if names else ()
-    unit_names = [str(x) for x in _value(parameters, "ANALOG", "UNITS") or []]
+    labels = _value(parameters, "POINT", "LABELS")
+    if not labels:
+        raise ValueError("Capture declares no point labels")
+    channels, channel_units = _channels(parameters, analogs)
     height = _first(parameters, "PROCESSING", "HEIGHT")
     return JointCenterCapture(
         rate_hz=rate,
-        labels=tuple(str(x) for x in _value(parameters, "POINT", "LABELS")),
+        labels=tuple(str(x) for x in labels),
         points_m=xyz * to_m,
         events_s=_events(parameters),
         cameras=_cameras(parameters, to_m),
-        channels=dict(zip(names, channels, strict=False)),
-        channel_units=dict(zip(names, unit_names, strict=False)),
-        channel_rate_hz=_first(parameters, "ANALOG", "RATE"),
+        channels=channels,
+        channel_units=channel_units,
+        channel_rate_hz=_first(parameters, "ANALOG", "RATE") if channels else None,
         body_mass_kg=_first(parameters, "PROCESSING", "BODYMASS"),
         height_m=None if height is None else height * to_m,
         provenance=_provenance(parameters),
@@ -224,9 +285,7 @@ def load_joint_center_c3d(path: str | Path) -> JointCenterCapture:
     source = Path(path)
     if not source.is_file():
         raise ValueError(f"No capture file at {source}")
-    import ezc3d
-
-    document = ezc3d.c3d(str(source))
+    document = import_ezc3d().c3d(str(source))
     data = document["data"]
     return capture_from_c3d_fields(
         document["parameters"], data["points"], data["analogs"]
