@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from numpy.typing import NDArray
 
 from src.engines.physics_engines.mujoco.python import escalation_ladder as ladder
 from tests.helpers.ezc3d_support import require_ezc3d
@@ -49,9 +50,13 @@ def _write_synthetic_c3d(
     data["parameters"]["ANALOG"]["RATE"]["value"] = [200.0]
     data["parameters"]["ANALOG"]["LABELS"]["value"] = ["analog0"]
 
-    points = np.full((4, n_markers, n_frames), coord_value, dtype=np.float64)
+    points: NDArray[np.float64] = np.full(
+        (4, n_markers, n_frames), coord_value, dtype=np.float64
+    )
     points[3] = 1.0
-    residuals = np.zeros((1, n_markers, n_frames), dtype=np.float64)
+    residuals: NDArray[np.float64] = np.zeros(
+        (1, n_markers, n_frames), dtype=np.float64
+    )
     for frame in dropout_frames:
         points[:3, 0, frame] = np.nan
         residuals[0, 0, frame] = -1.0
@@ -63,7 +68,7 @@ def _write_synthetic_c3d(
         points[0, 0, 10] = np.inf
     data["data"]["points"] = points
     data["data"]["meta_points"]["residuals"] = residuals
-    analogs = np.ones((1, 1, 2 * n_frames), dtype=np.float64)
+    analogs: NDArray[np.float64] = np.ones((1, 1, 2 * n_frames), dtype=np.float64)
     if bad_analog:
         analogs[0, 0, 10] = np.nan
     data["data"]["analogs"] = analogs
