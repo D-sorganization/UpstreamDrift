@@ -554,12 +554,12 @@ golden `closure_convention`.
 Each implements the NSX-13 adapter methods and passes canonical equality with
 Pinocchio on states projected by `project_to_closure` to `1e-6` scaled.
 MuJoCo (NSX-51): hard-KKT evaluation, drift method recorded in provenance
-(finite difference declared). MuJoCo declares `CLOSED_LOOP_SNAPSHOT` FULL from `mj_fullM`,
-`qfrc_bias`, the weld site Jacobians and a central-difference drift
-(`drift=central_finite_difference` in the model provenance); stock soft-weld
+(exact site accelerations since #15685). MuJoCo declares `CLOSED_LOOP_SNAPSHOT` FULL from `mj_fullM`,
+`qfrc_bias`, the weld site Jacobians and the relative site acceleration at `qacc = 0`
+(`drift=analytic_site_acceleration` in the model provenance); stock soft-weld
 stepping is the separate divergence entry `mujoco-stock-soft-weld-vs-hard-kkt`.
-The cross-engine test holds `M`, `h`, `J_c` and `Jdot_v` to 1e-11, 1e-12 and 1e-8
-scaled (measured 2e-14, 3e-15, 3e-9). MyoSuite (NSX-52, `MyoSuiteForceAdapter`): subclasses
+The cross-engine test holds `M`, `h`, `J_c` and `Jdot_v` to 1e-11, 1e-12 and 1e-9
+scaled (measured 2e-14, 3e-15, 1.9e-12). MyoSuite (NSX-52, `MyoSuiteForceAdapter`): subclasses
 `MujocoForceAdapter` (no second implementation), records
 `kkt_regularization=<value>` in the model provenance (`name=myosuite`), and is
 `FULL` only while that value is exactly 0, else `NONE`. Drake (NSX-53): native
@@ -585,7 +585,32 @@ per-pair, per-metric entries (`check: closed_loop_snapshot_conformance`) in
 the rationale and the measured agreement; the grip frame, club inertia split and
 loop topology are compared in the same track. Measured: `M`, `h` below 1e-15,
 `J_c` below 3e-15, `Jdot_v` 1.8e-12 (Drake, OpenSim, analytic or exact) and
-1.2e-10 (MuJoCo central finite difference), all scaled by `max(1, |ref|)`.
+1.9e-12 (MuJoCo, exact site accelerations; 1.2e-10 with the central difference
+used before #15685), all scaled by `max(1, |ref|)`.
+
+The ZTCF/ZVCF split built on these snapshots is exact at a fixed state, and
+`tests/unit/simulation_backends/test_ztcf_zvcf_cross_engine_15685.py` pins its
+hand-on-club reactions across MuJoCo and Pinocchio. That does not validate the
+ground model of the tip-to-tail render, which also welds both feet flat
+(`GroundedProvider`, Pinocchio only): in the driver bundle the feet move, up to
+about 3.8 rad/s and 0.36 m/s at 1.2 s. An exact split under that weld is not
+evidence for the flat-foot assumption.
+
+Engine agreement and `drift + control = total` are self-consistency checks: a
+flipped closure drift, a dropped gyroscopic term, or grip-frame rows read as
+world-frame rows all pass them. `simulation_backends/analytic_weld_reference.py`
+is the independent reference (#15685): a club with a tilted inertia welded to a
+hub turning about a fixed horizontal axis, with the drift and control
+hand-on-club force and free torque in closed form from Newton-Euler
+(`I_yy alpha = tau + (rho x m g) . y`, centripetal force `m omega^2 rho_perp`,
+gyroscopic moment `omega^2 y x (I y)`), using no Jacobian, `Jdot v` or solver.
+`tests/unit/simulation_backends/test_analytic_weld_reference_15685.py` holds
+`drift_and_control_states` and `hand_wrench_split` to it within 1e-11 relative
+to the force/torque norm (measured 1.7e-12 N and N m at up to 11 rad/s) and
+shows each of the three errors missing
+it by more than 0.1. Limits: it is a 7-coordinate numpy mechanism, so it checks
+the split algebra, the `-lambda`-on-the-club sign and the grip-frame rotation,
+not an engine's `M`, `h`, `J_c` or `Jdot v` on the golfer model.
 
 Track S compares quantities derived from the snapshot: the rigid KKT
 acceleration and grip-wrench multiplier, kinetic energy, power, closure singular

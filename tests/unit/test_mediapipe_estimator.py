@@ -216,3 +216,79 @@ def test_missing_model_propagates_model_error(
     ):
         with pytest.raises(ModelError, match="no model"):
             mediapipe_estimator.MediaPipeEstimator().load_model()
+
+
+def test_independent_clips_rebuild_a_used_tracker_only(estimator, fake_api):
+    """A native Tasks clock cannot be rewound by resetting a Python counter."""
+    vision, base_options, first = fake_api
+    second = MagicMock()
+    second.detect_for_video.return_value = first.detect_for_video.return_value
+    factory = vision.PoseLandmarker.create_from_options
+    factory.side_effect = [first, second]
+    image = np.zeros((8, 8, 3), dtype=np.uint8)
+
+    def strict_detector():
+        last = -1
+
+        def detect(_frame, ms):
+            nonlocal last
+            if ms <= last:
+                raise ValueError("Input timestamp must be monotonically increasing")
+            last = ms
+            return first.detect_for_video.return_value
+
+        return detect
+
+    first.detect_for_video.side_effect = strict_detector()
+    second.detect_for_video.side_effect = strict_detector()
+    estimator.load_model()
+    selected = estimator.model_path
+    estimator.reset_temporal_state()
+    assert factory.call_count == 1
+    estimator.estimate_from_image(image, 0)
+    estimator.estimate_from_image(image, 17)
+    estimator.reset_temporal_state()
+    assert not estimator.kalman_filters
+    estimator.estimate_from_image(image, 0)
+    assert [call.args[1] for call in first.detect_for_video.call_args_list] == [0, 17]
+    assert second.detect_for_video.call_args.args[1] == 0
+    assert factory.call_count == 2
+    assert base_options.call_args.kwargs["model_asset_path"] == str(selected)
+    assert (
+        vision.PoseLandmarkerOptions.call_args.kwargs["min_pose_detection_confidence"]
+        == 0.7
+    )
+    first.close.assert_called_once()
+    estimator.close()
+    estimator.reset_temporal_state()
+    second.close.assert_called_once()
+    assert factory.call_count == 2
+
+
+@pytest.mark.parametrize("failure", ["open", "metadata", "decode", "inference"])
+def test_video_decoder_released_on_failure(estimator, fake_api, failure):
+    estimator.load_model()
+    cap = mediapipe_estimator.cv2.VideoCapture.return_value
+    cap.isOpened.return_value = failure != "open"
+    cap.get.return_value = 30
+    cap.read.side_effect = [(True, np.zeros((8, 8, 3), dtype=np.uint8)), (False, None)]
+    if failure == "metadata":
+        cap.get.side_effect = RuntimeError("metadata")
+    if failure == "decode":
+        cap.read.side_effect = RuntimeError("decode")
+    if failure == "inference":
+        fake_api[2].detect_for_video.side_effect = RuntimeError("inference")
+    with pytest.raises((RuntimeError, FileNotFoundError)):
+        estimator.estimate_from_video(Path("example.mp4"))
+    cap.release.assert_called_once()
+
+
+def test_video_results_keep_submillisecond_camera_time(estimator):
+    estimator.load_model()
+    cap = mediapipe_estimator.cv2.VideoCapture.return_value
+    cap.get.side_effect = [240, 3]
+    frame = np.zeros((8, 8, 3), dtype=np.uint8)
+    cap.read.side_effect = [(True, frame)] * 3 + [(False, None)]
+    results = estimator.estimate_from_video(Path("example.mp4"))
+    assert [row.timestamp for row in results] == pytest.approx([0, 1 / 240, 2 / 240])
+    cap.release.assert_called_once()

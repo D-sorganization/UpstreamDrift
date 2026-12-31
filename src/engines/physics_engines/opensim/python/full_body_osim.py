@@ -252,7 +252,8 @@ def _build_bodyset(
     """Construct BodySet from specification and return body name mappings.
 
     With ``club_geometry_ref`` the club body gets shaft, grip and head
-    ``<Mesh>`` geometry from the shared club assembly (visual only).
+    ``<Mesh>`` geometry from the shared club assembly (visual only); a chain
+    shaft gets the grip only (``club_visuals.exported_parts``).
     """
     club = assembly_from_spec(spec) if club_geometry_ref is not None else None
     bodyset = ET.SubElement(model, "BodySet", attrib={"name": "bodyset"})
@@ -276,7 +277,11 @@ def _build_bodyset(
         ET.SubElement(body_elem, "attached_geometry")
         if club is not None and club_geometry_ref is not None and bname == CLUB_BODY:
             club_visuals.attach_club_meshes(
-                body_elem, club.head_alias, club_geometry_ref, club_finish
+                body_elem,
+                club.head_alias,
+                club_geometry_ref,
+                club_finish,
+                club_visuals.exported_parts(spec),
             )
 
         wrap = ET.SubElement(
@@ -758,7 +763,8 @@ def _club_geometry_meta(
         "directory": club_geometry_ref,
         "head_alias": club.head_alias,
         "files": [
-            club_visuals.asset_filename(club.head_alias, p) for p in club_visuals.PARTS
+            club_visuals.asset_filename(club.head_alias, p)
+            for p in club_visuals.exported_parts(spec)
         ],
     }
 

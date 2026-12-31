@@ -5,7 +5,9 @@ writes ``flex_sweep.json`` (rows keyed by their label, plus bend traces,
 flights and impact shaft shapes) and ``flex_sweep.csv``; with
 ``--report`` also the shaft report pages and tables (:mod:`shaft_report`) and with
 ``--comparison`` the flex comparison sheet (:mod:`flex_comparison`). The golfer does not adapt to the
-shaft, so the rows are a groundwork answer, not a speed-potential model.
+shaft, so the rows are a groundwork answer, not a speed-potential model. The
+sweep must pass the disclosure gate (:mod:`shaft_flex_comparison_gate`); a
+refused sweep writes no result and exits with status 1.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import sys
 from src.shared.python.club_fitting.flex_sweep import (
     DISCLOSURES,
     FlexRow,
+    ei_disclosure,
     run_flex_sweep,
 )
 
@@ -72,6 +75,7 @@ def write_outputs(rows: list[FlexRow], out_dir: Path) -> tuple[Path, Path]:
         "traces": traces,
         "flights": flights,
         "ei_profile_provenance": rows[0].ei_profile_provenance,
+        "ei_profile_disclosure": ei_disclosure(rows[0].ei_profile_provenance),
         "disclosures": dict(DISCLOSURES),
     }
     payload["shapes"] = shapes
@@ -102,6 +106,9 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = build_parser().parse_args(argv)
     from src.shared.python.club_fitting.bundle_input import load_bundle_shot
+    from src.shared.python.club_fitting.shaft_flex_comparison_gate import (
+        verify_flex_sweep,
+    )
 
     scales = _comma_list(args.stiffness_scales)
     loaded = load_bundle_shot(args.bundle, args.club, args.out)
@@ -114,6 +121,11 @@ def main(argv: list[str] | None = None) -> int:
         shot=loaded.shot,
         stiffness_scales=None if scales is None else [float(s) for s in scales],
     )
+    try:
+        verify_flex_sweep(rows, args.club)
+    except ValueError:
+        logger.exception("disclosure gate refused the sweep; no result written")
+        return 1
     json_path, csv_path = write_outputs(rows, args.out)
     written = [json_path, csv_path]
     if args.report:

@@ -35,6 +35,7 @@ class StateScales:
 
     @property
     def array(self) -> FloatArray:
+        """Return the scale values as a float64 array."""
         return np.asarray(self.values, dtype=np.float64)
 
 
@@ -47,6 +48,7 @@ class FiniteTimeSpectra:
 def normalized_transition(
     transition: npt.ArrayLike, state_scales: StateScales
 ) -> FloatArray:
+    """Return the transition matrix in state-scaled coordinates (S^-1 T S)."""
     matrix = np.asarray(transition, dtype=np.float64)
     if (
         matrix.ndim != 2
@@ -64,6 +66,7 @@ def normalized_transition(
 def finite_time_spectra(
     transitions: npt.ArrayLike, elapsed_time_s: npt.ArrayLike
 ) -> FiniteTimeSpectra:
+    """Return singular values and their log-growth exponents on the time grid."""
     maps = np.asarray(transitions, dtype=np.float64)
     times = np.asarray(elapsed_time_s, dtype=np.float64)
     if (
@@ -85,6 +88,7 @@ def finite_time_spectra(
 
 
 def compute_agreement_horizon(tolerance: float, epsilon: float, ftle: float) -> float:
+    """Return seconds until separation reaches tolerance, infinite at ftle <= 0."""
     if (
         not math.isfinite(tolerance)
         or not math.isfinite(epsilon)
@@ -125,6 +129,7 @@ class SensitivityReceipt:
             raise ValueError("state_scales must contain finite positive values")
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the receipt as JSON-serializable primitives."""
         return {
             "sigma_max": self.sigma_max,
             "ftle_per_s": self.ftle_per_s,
@@ -145,6 +150,7 @@ def compute_step_jacobian(
     control: Any,
     fd_step: float,
 ) -> FloatArray:
+    """Return the central-difference Jacobian of one step map in its state."""
     n = state.size
     jacobian = np.empty((n, n), dtype=np.float64)
     for j in range(n):
@@ -198,6 +204,7 @@ def propagate_state_transition_matrix(
     dt: float,
     fd_step: float = 1e-6,
 ) -> tuple[FloatArray, FloatArray]:
+    """Return the state grid and its step-composed STM over the control grid."""
     n, num_steps = initial_state.size, len(controls)
     states, transitions = (
         np.empty((num_steps + 1, n), dtype=np.float64),
@@ -219,6 +226,7 @@ def propagate_state_transition_matrix(
 def compute_linear_system_stm(
     A: npt.ArrayLike, t_end: float = 0.5, dt: float = 0.001, fd_step: float = 1e-5
 ) -> FloatArray:
+    """Return the STM of the linear system x_dot = A x after RK4 integration."""
     a_mat = np.asarray(A, dtype=np.float64)
 
     def _rk4_step(x: FloatArray, t: float, step_dt: float, ctrl: Any) -> FloatArray:
@@ -250,6 +258,7 @@ def run_pendulum_sensitivity_study(
     tolerance: float = 0.20,
     initial_state: Sequence[float] | None = None,
 ) -> SensitivityReceipt:
+    """Return the STM sensitivity receipt for an engine under a torque profile."""
     if not math.isfinite(fd_step) or fd_step <= 0.0:
         raise ValueError(f"fd_step must be finite and positive, got {fd_step}")
     if not math.isfinite(t_end) or t_end <= 0.0 or t_end <= dt:
@@ -359,6 +368,7 @@ def _stage_jacobian(
 def toy_1dof_sigma_max(
     damping: float, stiffness: float = 10.0, mass: float = 1.0, t_end: float = 0.5
 ) -> float:
+    """Return the maximal singular value of the undamped 1DOF oracle STM."""
     ok = math.isfinite(damping) and damping >= 0.0 and min(stiffness, mass, t_end) > 0.0
     if not ok:
         raise ValueError("invalid 1DOF oracle parameters")
@@ -374,6 +384,7 @@ def rollout_nominal_trajectory(
     t_end: float = 0.2,
     dt: float = 0.001,
 ) -> Any:
+    """Return the RK4 nominal trajectory with per-stage states and torques."""
     from double_pendulum_model.physics import triple_pendulum as tp
     from src.shared.python.pendulum_simulator import drive_modes as dm
     from src.shared.python.pendulum_simulator import step_convergence as sc
@@ -411,6 +422,7 @@ def rollout_nominal_trajectory(
 def step_drive_mode_rk4(
     mode: Any, x: FloatArray, k: int, dt: float, nom: Any, imp: Any = None
 ) -> FloatArray:
+    """Advance the 6-joint drive-mode state one RK4 step at grid index k."""
     from src.shared.python.pendulum_simulator import drive_modes as dm
 
     m = dm._coerce_mode(mode)
@@ -460,21 +472,23 @@ def _hill_stage_rhs(hill: Any, x: FloatArray, k: int, u_step: np.ndarray) -> Flo
 
 
 def step_hill_mtu_rk4(hill: Any, x: FloatArray, k: int, dt: float) -> FloatArray:
-    u = hill.excitation[k]
+    """Advance the 18-element HILL_MTU state one RK4 step at grid index k."""
+    u = hill.stage_excitation[k]
 
-    def _ev(st: FloatArray) -> FloatArray:
-        return _hill_stage_rhs(hill, st, k, u)
+    def _ev(i: int, st: FloatArray) -> FloatArray:
+        return _hill_stage_rhs(hill, st, k, u[i])
 
-    k1 = _ev(x)
-    k2 = _ev(x + 0.5 * dt * k1)
-    k3 = _ev(x + 0.5 * dt * k2)
-    k4 = _ev(x + dt * k3)
+    k1 = _ev(0, x)
+    k2 = _ev(1, x + 0.5 * dt * k1)
+    k3 = _ev(2, x + 0.5 * dt * k2)
+    k4 = _ev(3, x + dt * k3)
     return x + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
 
 
-def _hill_stage_jacobian(hill: Any, x_ref: FloatArray, k: int) -> FloatArray:
+def _hill_stage_jacobian(
+    hill: Any, x_ref: FloatArray, k: int, u: np.ndarray
+) -> FloatArray:
     h, eye = 1e-7, np.eye(HILL_STATE_DIM := 18)
-    u = hill.excitation[k]
     out = np.zeros((HILL_STATE_DIM, HILL_STATE_DIM), dtype=np.float64)
     for j in range(HILL_STATE_DIM):
         up = _hill_stage_rhs(hill, x_ref + h * eye[j], k, u)
@@ -559,13 +573,16 @@ def _propagate_hill_mtu_stm(
     states[0], trans[0] = _initial_hill_state(hill, nom), np.eye(HILL_STATE_DIM)
     for k in range(n):
         states[k + 1] = step_hill_mtu_rk4(hill, states[k], k, dt)
-        exc = hill.excitation[k]
-        k1 = _hill_stage_rhs(hill, states[k], k, exc)
+        exc = hill.stage_excitation[k]
+        k1 = _hill_stage_rhs(hill, states[k], k, exc[0])
         s1 = states[k] + 0.5 * dt * k1
-        k2 = _hill_stage_rhs(hill, s1, k, exc)
+        k2 = _hill_stage_rhs(hill, s1, k, exc[1])
         s2 = states[k] + 0.5 * dt * k2
-        s3 = states[k] + dt * _hill_stage_rhs(hill, s2, k, exc)
-        a_st = [_hill_stage_jacobian(hill, st, k) for st in (states[k], s1, s2, s3)]
+        s3 = states[k] + dt * _hill_stage_rhs(hill, s2, k, exc[2])
+        a_st = [
+            _hill_stage_jacobian(hill, st, k, exc[i])
+            for i, st in enumerate((states[k], s1, s2, s3))
+        ]
         trans[k + 1] = _rk4_compose_stm_step(trans[k], dt, a_st)
     return states, trans
 
@@ -626,6 +643,7 @@ def _hill_mtu_sensitivity_receipt(
 def integrate_hill_mtu_stm(
     hill: Any, nom: Any, window_s: float = 0.15
 ) -> tuple[FloatArray, FloatArray, FloatArray, Any]:
+    """Return the HILL_MTU windowed receipt, or the not-qualified stub."""
     if not hill.qualified:
         return _hill_mtu_not_qualified_stub(hill, nom)
     t_end = float(nom.times[-1])
@@ -641,6 +659,7 @@ def integrate_hill_mtu_stm(
 def integrate_drive_mode_stm(
     mode: Any, nom: Any, imp: Any = None, window_s: float = 0.15, *, hill: Any = None
 ) -> tuple[FloatArray, FloatArray, FloatArray, Any]:
+    """Return the windowed STM receipt for one drive mode over the nominal."""
     from src.shared.python.loop_nullspace.impedance_spec import HYPOTHESIS_ID
     from src.shared.python.pendulum_simulator import drive_modes as dm
 

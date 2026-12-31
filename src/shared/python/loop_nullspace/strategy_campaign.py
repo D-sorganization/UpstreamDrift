@@ -35,6 +35,7 @@ from enum import Enum
 
 import numpy as np
 
+from src.shared.python.core.contracts import ensure
 from src.shared.python.loop_nullspace.evidence import QuantityRecord
 from src.shared.python.loop_nullspace.pareto import ParetoPoint, _mark_dominated
 from src.shared.python.loop_nullspace.solvers import SolveStatus
@@ -67,6 +68,7 @@ ASSUMPTIONS = (
     "clubhead speed is an allocation-invariant input of each case",
 )
 _TIE_RTOL = 1e-9
+_SHARE_ATOL = 1e-9
 
 
 class ComparisonMode(str, Enum):
@@ -297,13 +299,20 @@ def variance_budget_table(arms: Sequence[ArmResult]) -> VarianceBudgetTable:
     """Fractions of the variance by input class for every arm that has a budget.
 
     Arms without a budget (not evaluated, or S8 whose front reports the variance
-    only) are omitted, not zero-filled.  Postcondition: each row sums to one.
+    only) are omitted, not zero-filled.  Postcondition: each row sums to one
+    within ``1e-9``.
     """
     rows: dict[str, dict[str, float]] = {}
     for arm in arms:
         total = sum(arm.budget.values())
         if not arm.budget or not total > 0.0:
             continue
-        rows[arm.label] = {k: float(v / total) for k, v in arm.budget.items()}
+        shares = {k: float(v / total) for k, v in arm.budget.items()}
+        ensure(
+            abs(sum(shares.values()) - 1.0) <= _SHARE_ATOL,
+            f"the budget shares of {arm.label!r} must sum to one",
+            shares,
+        )
+        rows[arm.label] = shares
     classes = tuple(dict.fromkeys(k for row in rows.values() for k in row))
     return VarianceBudgetTable(classes=classes, rows=rows)

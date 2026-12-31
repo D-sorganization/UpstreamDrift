@@ -47,6 +47,77 @@ playback-only recording; add `?run_pipeline=true` (optionally with
 parsed trajectory to the pipeline and receive the tracked-motion result in
 the response's `pipeline` field alongside the recording.
 
+### How the Pipeline Infers a Skeleton
+
+A supplied rig takes precedence. Otherwise `metadata["source_schema"]` selects
+COCO_17, BODY_25, OpenPose_25, MediaPipe_33, plug-in-gait or OpenCap-LaiUhlrich2022. Untagged captures
+need LASI, RASI, LPSI and RPSI for Plug-in-Gait. Anonymous points require full
+frames for detector ordering. The model rejects malformed schema tags, boolean
+coordinates and non-numeric, boolean or out-of-range confidence. Zero omits a target.
+
+The first complete, nondegenerate frame sets fixed offsets and pelvis. Unsupported
+or incomplete captures retain the generic rig. Check `body_model_schema`,
+`reference_frame` and `unmodelled_markers`. Geometric IK and `marker_fit` use
+visible targets in source units. A moving pelvis can leave large residuals.
+The synthetic 1 cm fit test in `tests/unit/motion_pipeline/scaling/test_body_models_17483.py`
+requires MuJoCo and cannot validate anatomical angles or torques.
+
+### When Tracking Exceeds the Limit
+
+Both `/api/v1/motion-pipeline/run` and `/api/v1/motion-pipeline/run-config`
+return HTTP 400 when a completed MuJoCo rollout exceeds the joint tracking
+limit. The `detail` string gives the measured tracking RMSE and the limit
+(default 0.1 rad). This compares simulated joint angles with the IK trajectory.
+Marker fit measures position error in the source units.
+
+Inspect marker paths for sudden jumps and check the frame times against the
+capture rate before retrying. Repeating the same upload can be slow and
+will not correct the input. An internal solver runtime fault returns HTTP 500.
+
+#### OpenCap Augmented TRC Files
+
+Use `source_format=opencap_session` to normalize legacy names. A standalone
+TRC needs a recognized augmented site regardless of filename. Auto-detection
+uses `LHJC_study` and `RHJC_study`. An explicit schema wins, followed by a
+complete Plug-in-Gait pelvis. Both readers reject duplicate labels and counts
+that disagree with the declared number of markers.
+
+Positions use metres in the capture frame. The thorax pivots at the fixed
+pelvis centre midway between the hips. Elbow, knee and ankle pivots average
+their medial and lateral sites. The shoulder anchors the upper arm. Neutral
+offsets subtract the parent position from the child position. A missing pivot
+uses the nearest observed ancestor. Inference needs both hips and all observed
+model sites in one frame or falls back to the generic rig. Detector points
+such as `RShoulder` stay separate from `r_shoulder_study` and outside the fit.
+
+With MuJoCo installed, run
+`python -m pytest tests/unit/motion_pipeline/scaling/test_opencap_rig.py`.
+The synthetic arm swing and knee bend require maximum visible site error below
+0.01 m. A 90-degree Y turn must carry both shoulders with the pelvis. The
+original two-root rig left them stationary. These checks measure tracking
+only and cannot establish anatomical joint angles or validate forces.
+
+### Solving a Keypoint IK Seed
+
+`POST /api/v1/tools/motion-capture/keypoint-ik` turns body-plus-club keypoints
+into a WP-2 coaching IK seed (issue #16390). Send z-up 3-D metres, or 2-D
+pixels with `camera_intrinsics_px` and world-to-camera `camera_extrinsics`;
+use `null` for an unobserved coordinate. A request holds at most 120 frames and
+never carries video. The result is badged `model_scenario` and is not
+authoritative (ADR 0041). A contract violation, including a fit that does not
+converge, returns 422 with the typed error name in `detail.code`.
+
+### Estimating Swing Tempo From Club Keypoints
+
+`POST /api/v1/tools/motion-capture/club-tempo` turns per-frame `grip_px` and
+`head_px` pixels, detector `confidence` and `fps` into backswing and downswing
+times and their ratio (issue #16390). Use `null` for an unobserved coordinate;
+a request holds at most 2400 frames and never carries video. Unobserved frames
+are masked, never bridged, so a swing without an observed backswing, top pause
+and impact returns 422. The backswing is timed from the frame where shaft speed
+passes 20 % of its peak, which is later than the true takeaway. The result is an image-plane `model_scenario`, not an
+authoritative timing measurement (ADR 0041).
+
 ---
 
 ## When to Choose Each Engine

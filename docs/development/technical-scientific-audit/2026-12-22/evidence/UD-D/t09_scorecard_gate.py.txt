@@ -1,0 +1,22 @@
+"""UD-D check: does parity_scorecard_gate accept the committed files it names in PROTECTED_PATHS?"""
+import warnings; warnings.simplefilter("ignore")
+import json, yaml, inspect, importlib.util, sys, datetime
+p = "<checkouts>/UpstreamDrift/src/shared/python/physics/parity_scorecard_gate.py"
+spec = importlib.util.spec_from_file_location("psg", p); gate = importlib.util.module_from_spec(spec); sys.modules["psg"] = gate; spec.loader.exec_module(gate)
+print("PROTECTED_PATHS", gate.PROTECTED_PATHS)
+reg = yaml.safe_load(open("<checkouts>/UpstreamDrift/src/config/parity_tolerances.yaml"))
+print("validate_tolerance_registry", inspect.signature(gate.validate_tolerance_registry))
+print("build_parity_scorecard", inspect.signature(gate.build_parity_scorecard))
+try:
+    out = gate.validate_tolerance_registry(reg, reference_date_utc="2026-12-22")
+    print("registry accepted")
+except Exception as e:
+    print("registry REJECTED ->", type(e).__name__, e)
+for name in ("engine_capability_matrix.json", "engine_capability_matrix.v2.json"):
+    m = json.load(open("<checkouts>/UpstreamDrift/src/config/" + name))
+    try:
+        sig = inspect.signature(gate.build_parity_scorecard)
+        args = [m] + [{}] * (len([q for q in sig.parameters.values() if q.default is inspect._empty and q.kind in (q.POSITIONAL_ONLY, q.POSITIONAL_OR_KEYWORD)]) - 1)
+        gate.build_parity_scorecard(*args); print(name, "accepted")
+    except Exception as e:
+        print(name, "REJECTED ->", type(e).__name__, e)

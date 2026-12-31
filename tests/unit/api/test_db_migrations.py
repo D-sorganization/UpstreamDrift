@@ -36,6 +36,16 @@ INITIAL_MIGRATION_PATH = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _use_configured_database_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let each test's own ``sqlalchemy.url`` reach ``migrations/env.py``.
+
+    ``tests/conftest.py`` exports an in-memory ``DATABASE_URL``, which env.py
+    prefers over the config, so migrations ran on a throwaway database (#17077).
+    """
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+
 def _import_migration_module() -> ModuleType:
     """Import the initial migration module dynamically."""
     spec = importlib.util.spec_from_file_location(
@@ -76,12 +86,12 @@ class TestAlembicIni:
 
     def test_alembic_ini_script_location(self):
         """script_location in alembic.ini must point to an existing directory."""
-        import configparser
+        from alembic.config import Config
 
-        ini = REPO_ROOT / "alembic.ini"
-        cfg = configparser.ConfigParser()
-        cfg.read(str(ini))
-        script_location = cfg.get("alembic", "script_location")
+        # Alembic, not configparser, supplies the ``%(here)s`` key in this value.
+        cfg = Config(str(REPO_ROOT / "alembic.ini"))
+        script_location = cfg.get_main_option("script_location")
+        assert script_location is not None, "alembic.ini must set script_location"
         scripts_dir = REPO_ROOT / script_location
         assert scripts_dir.is_dir(), (
             f"script_location '{script_location}' does not exist as a directory"

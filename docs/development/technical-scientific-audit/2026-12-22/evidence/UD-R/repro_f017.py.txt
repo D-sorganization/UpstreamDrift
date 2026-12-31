@@ -1,0 +1,28 @@
+"""F-UD-017 reproduction: resample_target holds endpoints outside capture extent; no mask; no monotonic check."""
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.motion_matching.loaders._align import resample_target, AlignOptions
+
+# Capture: clubhead moves at 10 m/s along x for 0.5 s (100 Hz), impact at raw index 25 (t = 0.25 s).
+raw_t = np.arange(51) / 100.0
+ch = np.stack([10.0 * raw_t, np.zeros_like(raw_t), np.zeros_like(raw_t)], axis=1)
+butt = ch - np.array([1.0, 0.0, 0.0])
+quat = np.tile([1.0, 0.0, 0.0, 0.0], (51, 1))
+opts = AlignOptions(sample_rate_hz=100.0, simulation_time_s=1.0, impact_target_t_s=0.5, time_alignment="impact")
+out = resample_target(raw_t, butt, ch, quat, 25, opts)
+t, b, c = out[0], out[1], out[2]
+print("returned tuple length:", len(out), "(no validity mask)")
+print(f"capture covers sim t in [0.25, 0.75] s of a [0, 1.0] s window ({np.mean((t>=0.25)&(t<=0.75))*100:.0f}% of samples)")
+for ti in (0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0):
+    i = int(round(ti * 100)); print(f"  t={ti:4.2f}s clubhead_x={c[i,0]:6.3f} m")
+speed = np.linalg.norm(np.gradient(c, t, axis=0), axis=1)
+print(f"clubhead speed: {speed[10]:.1f} m/s at t=0.10 (outside), {speed[50]:.1f} m/s at t=0.50 (inside)")
+# A perfect simulation that reproduces the true 10 m/s motion over the full window is penalised on the padded rows:
+true = np.stack([10.0 * (t - 0.25), 0 * t, 0 * t], axis=1)
+err2 = np.sum((true - c) ** 2, axis=1)
+valid = (t >= 0.25) & (t <= 0.75)
+print(f"position cost of the TRUE motion: valid rows {err2[valid].mean():.3e} m^2, all rows {err2.mean():.3f} m^2")
+# Non-monotonic time stamps (two frames swapped) are accepted silently.
+bad_t = raw_t.copy(); bad_t[[10, 11]] = bad_t[[11, 10]]
+out2 = resample_target(bad_t, butt, ch, quat, 25, opts)
+print("non-monotonic raw_time accepted; max |clubhead - monotonic result| =", float(np.abs(out2[2] - c).max()), "m")

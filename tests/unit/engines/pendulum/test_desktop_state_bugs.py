@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from double_pendulum_model.physics.double_pendulum import (
@@ -40,40 +41,20 @@ class TestTkStartReentry:
 
     def test_start_while_running_does_not_reschedule(self) -> None:
         """If self.running is already True, start() must not call _update() again."""
-        import tkinter as tk
-
         from double_pendulum_model.ui.double_pendulum_gui import DoublePendulumApp
 
-        root = tk.Tk()
-        root.withdraw()
-        try:
-            app = DoublePendulumApp(root)
-            update_calls: list[int] = []
+        # start() only touches these attributes, so no Tk display is needed.
+        app = DoublePendulumApp.__new__(DoublePendulumApp)
+        app.running = False
+        app._update_pendulum_immediately = MagicMock()  # type: ignore[method-assign]
+        app._update = MagicMock()  # type: ignore[method-assign]
 
-            def tracking_update() -> None:
-                update_calls.append(1)
-                # Don't actually schedule the next callback in tests
-                app.running = False
+        app.start()
+        assert app.running is True
+        app._update.assert_called_once_with()
 
-            app._update = tracking_update  # type: ignore[method-assign]
-            app.running = False
-
-            # First start() should trigger one _update call
-            app.start()
-            first_call_count = len(update_calls)
-
-            # Reset and call start() again while already running
-            app.running = True  # simulate already-running
-            app._update = tracking_update  # type: ignore[method-assign]
-            app.start()  # Bug: would create a second concurrent loop
-
-            # After the fix: start() must not call _update() when already running
-            assert len(update_calls) <= first_call_count + 1, (
-                "start() while running created extra update loop "
-                f"(calls before: {first_call_count}, after: {len(update_calls)})"
-            )
-        finally:
-            root.destroy()
+        app.start()  # Bug: would create a second concurrent loop
+        app._update.assert_called_once_with()
 
 
 # ---------------------------------------------------------------------------

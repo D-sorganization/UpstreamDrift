@@ -248,7 +248,7 @@ class TestVideoExporter:
         renderer.update_scene.assert_called_with(data, camera=-1)
         renderer.render.assert_called_once()
         mock_cv2.cvtColor.assert_called_once()
-        exporter.writer.write.assert_called_once()
+        mock_cv2.VideoWriter.return_value.write.assert_called_once()
         assert exporter.frame_count == 1
 
     def test_add_frame_gif(
@@ -286,10 +286,9 @@ class TestVideoExporter:
         ):
             exporter = VideoExporter(model, data, WIDTH, HEIGHT, FPS, VideoFormat.MP4)
             exporter.start_recording("test.mp4")
-            writer = exporter.writer
             exporter.finish_recording()
 
-        writer.release.assert_called_once()
+        mock_cv2.VideoWriter.return_value.release.assert_called_once()
         assert exporter.writer is None
 
     def test_finish_recording_gif(

@@ -1,0 +1,18 @@
+import logging, re, numpy as np, pinocchio as pin
+logging.basicConfig(level=logging.ERROR)
+from src.shared.python.model_generation.converters.urdf_parser import URDFParser
+from src.shared.python.model_generation.builders.urdf_writer import URDFWriter
+SRC = """<?xml version="1.0"?>
+<robot name="ax">
+  <link name="a"><inertial><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial></link>
+  <link name="b"><inertial><origin xyz="0 0 -0.2"/><mass value="1"/><inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/></inertial></link>
+  <joint name="j" type="revolute"><parent link="a"/><child link="b"/><origin xyz="0 0 0"/>
+    <limit lower="-1" upper="1" effort="5" velocity="2"/></joint>
+</robot>"""
+m = URDFParser().parse(SRC)
+print("repo parser axis for a joint with no <axis>:", m.joints[0].axis)
+out = URDFWriter().write(m.name, m.links, m.joints, m.materials)
+print(re.search(r'<axis[^>]*>', out).group(0))
+for tag, xml in (("original via urdfdom/pinocchio", SRC), ("after repo parse+write     ", out)):
+    pm = pin.buildModelFromXML(xml);
+    print(tag, "joint type:", pm.joints[1].shortname(), "| gravity torque at q=0.5:", pin.rnea(pm, pm.createData(), np.array([0.5]), np.zeros(1), np.zeros(1)).round(4))

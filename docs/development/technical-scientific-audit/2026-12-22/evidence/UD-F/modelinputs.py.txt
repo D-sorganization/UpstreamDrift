@@ -1,0 +1,18 @@
+import sys, warnings
+warnings.simplefilter("ignore")
+import matio, numpy as np
+d = matio.load_from_mat(sys.argv[1])
+out = {}
+for k, v in sorted(d.items()):
+    if k.startswith('__'): continue
+    val = None
+    try:
+        if hasattr(v, 'properties'): val = v.properties.get('Value', None)
+        elif isinstance(v, dict): val = v.get('Value', v)
+        else: val = getattr(v, 'Value', v)
+    except Exception as e:
+        val = f"<{type(v).__name__}>"
+    out[k] = val
+for k, v in out.items():
+    s = repr(np.asarray(v).squeeze().tolist()) if not isinstance(v, str) else v
+    print(f"{k:28s} {s[:80]}")

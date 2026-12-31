@@ -1,0 +1,34 @@
+"""F-UD-019 reproduction: GRFAnalyzer angular impulse."""
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.physics.ground_reaction_forces import GRFAnalyzer, GRFTimeSeries, FootSide
+
+t = np.linspace(0.0, 1.0, 1001)
+F = np.column_stack([50*np.sin(2*np.pi*t), 30*np.cos(2*np.pi*t), 800 + 0*t])     # N
+cop = np.column_stack([0.10 + 0.02*t, 0.05 + 0*t, 0*t])                            # m
+free_moment = np.column_stack([0*t, 0*t, 12.0 + 0*t])                              # N m about vertical (Tz)
+com = np.column_stack([0.1 + 0*t, 0.0*t, 1.0 + 0*t])
+
+def run(shift, moments, com_traj):
+    a = GRFAnalyzer()
+    a.add_grf_data(GRFTimeSeries(t, F, moments, cop + shift, FootSide.COMBINED))
+    a.set_com_trajectories(com_traj + shift if com_traj.shape == com.shape else com_traj)
+    return a.compute_impulse_metrics().angular_impulse, a.analyze().angular_impulse_about_golfer_com
+
+z = np.zeros_like(free_moment)
+L0, Lc0 = run(np.zeros(3), z, com)
+L1, Lc1 = run(np.array([1.0, 0, 0]), z, com)          # move the whole lab (plate + COM) 1 m in x
+print("ImpulseMetrics.angular_impulse, lab origin        :", np.round(L0, 3))
+print("ImpulseMetrics.angular_impulse, plate moved +1 m x :", np.round(L1, 3), " <- not frame-invariant")
+print("about golfer COM (both translated)                 :", np.round(Lc0, 3), np.round(Lc1, 3))
+Lm, Lcm = run(np.zeros(3), free_moment, com)
+print("with 12 N m free moment for 1 s: about-COM impulse  :", np.round(Lcm, 3),
+      " (expected z to grow by 12.0; actual delta z = %.3f)" % (Lcm[2] - Lc0[2]))
+# COM trajectory sampled at a different rate (500 samples vs 1001): silently collapses to com[0]
+com_moving = np.column_stack([0.1 + 0.3*np.linspace(0, 1, 500), np.zeros(500), np.ones(500)])
+a = GRFAnalyzer(); a.add_grf_data(GRFTimeSeries(t, F, z, cop, FootSide.COMBINED)); a.set_com_trajectories(com_moving)
+got = a.analyze().angular_impulse_about_golfer_com
+from src.shared.python.physics.ground_reaction_forces import compute_angular_impulse
+com_res = np.column_stack([np.interp(t, np.linspace(0, 1, 500), com_moving[:, k]) for k in range(3)])
+print("COM length mismatch (500 vs 1001): analyze() ->", np.round(got, 3),
+      "| correct (resampled COM) ->", np.round(compute_angular_impulse(F, cop, t, com_res), 3))

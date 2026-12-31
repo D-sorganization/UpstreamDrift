@@ -1,0 +1,44 @@
+"""Equilibrium solver: velocity normalisation, fibre-velocity semantics, zero-activation indeterminacy."""
+import warnings, logging
+warnings.simplefilter("ignore"); logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.biomechanics.hill_muscle import HillMuscleModel, MuscleParameters, MuscleState
+from src.shared.python.biomechanics.muscle_equilibrium import EquilibriumSolver
+
+p = MuscleParameters(F_max=1000.0, l_opt=0.12, l_slack=0.25, v_max=10.0)
+m = HillMuscleModel(p)
+s = EquilibriumSolver(m)
+v = -0.6  # m/s shortening = -0.5 * (v_max * l_opt)
+print("v_max*l_opt [m/s] =", p.v_max * p.l_opt)
+print("compute_force   (a=1, l=l_opt, v=-0.6 m/s) =", m.compute_force(MuscleState(1.0, 0.12, v, l_MT=0.37)))
+# tendon exactly slack => residual == fibre force along tendon
+print("equilibrium fibre force, same state         =", s._equilibrium_residual(0.12, 0.37, 1.0, v))
+print("  -> v_norm used by compute_force =", v / (p.v_max * p.l_opt), "; by the equilibrium residual =", v / p.v_max)
+
+# fibre length solved with and without the velocity argument
+for vce in (0.0, -0.6, +0.6):
+    l = s.solve_fiber_length(0.385, 0.7, v_CE=vce)
+    print("solve_fiber_length(l_MT=0.385, a=0.7, v_CE=%+.1f) = %.6f" % (vce, l))
+
+# solve_fiber_velocity: FD of the static equilibrium
+l_eq = s.solve_fiber_length(0.385, 0.7)
+for off in (0.0, 0.002, -0.002):
+    print("solve_fiber_velocity(l_CE=l_eq%+.3f, v_MT=0)   = %.4f m/s   (=-offset/dt with dt=1e-3: %.4f)" % (
+        off, s.solve_fiber_velocity(0.385, 0.0, 0.7, l_eq + off), -off / 1e-3))
+
+# zero activation with slack tendon: result is whatever the initial guess is
+for g in (None, 0.08, 0.14):
+    try:
+        print("solve_fiber_length(l_MT=0.33 (<l_slack+l_opt), a=0, guess=%s) = %s" % (g, s.solve_fiber_length(0.33, 0.0, initial_guess=g)))
+    except RuntimeError as e:
+        print("solve_fiber_length(l_MT=0.33, a=0, guess=%s) raised RuntimeError: %s" % (g, e))
+
+# compliant-tendon joint actuator: torque independent of qdot
+from src.shared.python.biomechanics.mtu_joint_actuator import MTUJointActuator, MTUJointGeometry, MTUJointState, TendonMode
+ag = HillMuscleModel(MuscleParameters(F_max=1000.0, l_opt=0.12, l_slack=0.25, v_max=10.0))
+an = HillMuscleModel(MuscleParameters(F_max=1000.0, l_opt=0.12, l_slack=0.25, v_max=10.0))
+geo = MTUJointGeometry(0.04, -0.04, 0.38, 0.38)
+st = MTUJointState(0.8, 0.1, 0.12, 0.12)
+for mode in (TendonMode.RIGID, TendonMode.COMPLIANT):
+    act = MTUJointActuator(ag, an, geo, tendon_mode=mode)
+    print(mode.value, "torque at qdot = 0, +5, -5 rad/s:", [round(act.torque(0.0, qd, st), 4) for qd in (0.0, 5.0, -5.0)])

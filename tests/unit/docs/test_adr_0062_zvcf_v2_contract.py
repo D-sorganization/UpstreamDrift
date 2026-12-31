@@ -87,3 +87,15 @@ def test_adr_0062_matrix_audits_every_epic_engine() -> None:
 def test_adr_0062_is_indexed() -> None:
     index = (_ADR_DIR / "README.md").read_text(encoding="utf-8")
     assert "(0062-canonical-zvcf-v2-affine-decomposition.md)" in index
+
+
+@pytest.mark.parametrize("name", [_ADR.name, "README.md"])
+def test_adr_0062_docs_do_not_deny_drake_static_force_elements(name: str) -> None:
+    """Drake's static path applies every force element (#17072 review B1)."""
+    lines = (_ADR_DIR / name).read_text(encoding="utf-8").splitlines()
+    about_drake = [ln for ln in lines if "compute_zvcf" in ln and "drake" in ln]
+    assert about_drake, f"{name} no longer describes the Drake static path"
+    for line in about_drake:
+        assert "compute_zvbl" in line
+        assert "omits force elements" not in line
+        assert "absent from the static path" not in line

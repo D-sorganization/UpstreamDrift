@@ -96,31 +96,91 @@
     "Subject1:RMT5": {
       "target": "RToeOut",
       "basis": "RToeOut is a source marker of the right_foot joint centre in src/config/cov_landmark_correspondence.json (derivation: \"Midpoint of medial and lateral metatarsal head markers\"); CMU RMT5 is the fifth metatarsal head marker, the lateral one of the pair."
+    },
+    "Subject1:CLAV": {
+      "target": "Clavicle",
+      "basis": "Subject1:CLAV is the CMU jugular notch marker, retained as Clavicle without joint-centre estimation."
+    },
+    "Subject1:STRN": {
+      "target": "Sternum",
+      "basis": "Subject1:STRN is the CMU xiphoid process marker, retained as Sternum without joint-centre estimation."
+    },
+    "Subject1:T10": {
+      "target": "BackT10",
+      "basis": "Subject1:T10 is the CMU midline tenth thoracic spinous process marker, retained as BackT10 without joint-centre estimation."
+    },
+    "Subject1:RBAC": {
+      "target": "BackRight",
+      "basis": "BackRight is the marker itself in src/config/cov_landmark_correspondence.json excluded_mappings (rationale: \"Scapular tracking marker; standard 2D detectors do not predict posterior dorsal surface landmarks\"); Subject1:RBAC tracks the right scapula only."
+    },
+    "Subject1:LWRA": {
+      "target": "LWristRadial",
+      "basis": "Subject1:LWRA is the CMU left radial styloid marker, retained as LWristRadial without joint-centre estimation."
+    },
+    "Subject1:LFIN": {
+      "target": "LHand",
+      "basis": "Subject1:LFIN is the CMU left second metacarpal head marker, retained as LHand without joint-centre estimation."
+    },
+    "Subject1:LFRM": {
+      "target": "LForearm",
+      "basis": "Subject1:LFRM is the CMU left forearm tracking marker, retained as LForearm without joint-centre estimation."
+    },
+    "Subject1:LFHD": {
+      "target": "LHeadFront",
+      "basis": "Subject1:LFHD is the CMU left anterior head-band marker, retained as LHeadFront without joint-centre estimation."
+    },
+    "Subject1:LBHD": {
+      "target": "LHeadBack",
+      "basis": "Subject1:LBHD is the CMU left posterior head-band marker, retained as LHeadBack without joint-centre estimation."
+    },
+    "Subject1:LTHI": {
+      "target": "LThigh",
+      "basis": "Subject1:LTHI is the CMU left lateral thigh marker, retained as LThigh without joint-centre estimation."
+    },
+    "Subject1:LSHN": {
+      "target": "LShank",
+      "basis": "Subject1:LSHN is the CMU left lateral shank marker, retained as LShank without joint-centre estimation."
+    },
+    "Subject1:LHEE": {
+      "target": "LHeel",
+      "basis": "Subject1:LHEE is the CMU left calcaneus marker, retained as LHeel without joint-centre estimation."
+    },
+    "Subject1:RWRA": {
+      "target": "RWristRadial",
+      "basis": "Subject1:RWRA is the CMU right radial styloid marker, retained as RWristRadial without joint-centre estimation."
+    },
+    "Subject1:RFIN": {
+      "target": "RHand",
+      "basis": "Subject1:RFIN is the CMU right second metacarpal head marker, retained as RHand without joint-centre estimation."
+    },
+    "Subject1:RFRM": {
+      "target": "RForearm",
+      "basis": "Subject1:RFRM is the CMU right forearm tracking marker, retained as RForearm without joint-centre estimation."
+    },
+    "Subject1:RFHD": {
+      "target": "RHeadFront",
+      "basis": "Subject1:RFHD is the CMU right anterior head-band marker, retained as RHeadFront without joint-centre estimation."
+    },
+    "Subject1:RBHD": {
+      "target": "RHeadBack",
+      "basis": "Subject1:RBHD is the CMU right posterior head-band marker, retained as RHeadBack without joint-centre estimation."
+    },
+    "Subject1:RTHI": {
+      "target": "RThigh",
+      "basis": "Subject1:RTHI is the CMU right lateral thigh marker, retained as RThigh without joint-centre estimation."
+    },
+    "Subject1:RSHN": {
+      "target": "RShank",
+      "basis": "Subject1:RSHN is the CMU right lateral shank marker, retained as RShank without joint-centre estimation."
+    },
+    "Subject1:RHEE": {
+      "target": "RHeel",
+      "basis": "Subject1:RHEE is the CMU right calcaneus marker, retained as RHeel without joint-centre estimation."
     }
   },
-  "unmapped_reasons": {
-    "Subject1:LFHD": "Head-band marker at the temple. The canonical head targets are a single forehead (HeadFront), cranial (HeadTop) and temporal (HeadSide) marker; the four CMU head-band markers have no one-to-one, left-right symmetric correspondence, so none is mapped.",
-    "Subject1:RFHD": "Head-band marker at the temple. The canonical head targets are a single forehead (HeadFront), cranial (HeadTop) and temporal (HeadSide) marker; the four CMU head-band markers have no one-to-one, left-right symmetric correspondence, so none is mapped.",
-    "Subject1:LBHD": "Head-band marker at the temple. The canonical head targets are a single forehead (HeadFront), cranial (HeadTop) and temporal (HeadSide) marker; the four CMU head-band markers have no one-to-one, left-right symmetric correspondence, so none is mapped.",
-    "Subject1:RBHD": "Head-band marker at the temple. The canonical head targets are a single forehead (HeadFront), cranial (HeadTop) and temporal (HeadSide) marker; the four CMU head-band markers have no one-to-one, left-right symmetric correspondence, so none is mapped.",
-    "Subject1:T10": "Midline tenth thoracic spinous process. The canonical BackLeft/BackRight are scapular tracking markers, so a midline marker is not a correspondence.",
-    "Subject1:RBAC": "Right scapula offset marker with no left counterpart in this set. Mapping only BackRight would make the map one-sided.",
-    "Subject1:CLAV": "Jugular notch (clavicle) marker; no canonical BodyTarget target.",
-    "Subject1:STRN": "Xiphoid process (sternum) marker; no canonical BodyTarget target.",
-    "Subject1:LWRA": "Radial-styloid wrist-bar marker. LWristTop is a single target already taken by LWRB; LWRA is kept as the unused alternate.",
-    "Subject1:LFRM": "Forearm tracking marker; no canonical BodyTarget target.",
-    "Subject1:LFIN": "Hand (second metacarpal head) marker; no canonical BodyTarget target.",
-    "Subject1:LTHI": "Lateral thigh tracking marker; no canonical BodyTarget target.",
-    "Subject1:LSHN": "Lateral shank tracking marker; no canonical BodyTarget target.",
-    "Subject1:LHEE": "Calcaneus (heel) marker; no canonical BodyTarget target.",
-    "Subject1:RWRA": "Radial-styloid wrist-bar marker. RWristTop is a single target already taken by RWRB; RWRA is kept as the unused alternate.",
-    "Subject1:RFRM": "Forearm tracking marker; no canonical BodyTarget target.",
-    "Subject1:RFIN": "Hand (second metacarpal head) marker; no canonical BodyTarget target.",
-    "Subject1:RTHI": "Lateral thigh tracking marker; no canonical BodyTarget target.",
-    "Subject1:RSHN": "Lateral shank tracking marker; no canonical BodyTarget target.",
-    "Subject1:RHEE": "Calcaneus (heel) marker; no canonical BodyTarget target.",
-    "Subject1:RHEE-1": "Duplicate RHEE label present only in 64_01; no canonical BodyTarget target."
-  },
+  "marker_aliases": {"Subject1:RHEE-1": "Subject1:RHEE"},
+  "marker_aliases_basis": "64_01 carries a second, intermittent right heel trace. Use complete duplicate samples only where the primary is missing.",
+  "unmapped_reasons": {},
   "trials": {
     "64_01": {
       "kind": "golf_swing",

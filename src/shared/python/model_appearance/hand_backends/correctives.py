@@ -361,19 +361,25 @@ def press_and_relax(
     Relaxing a fold beside a contact patch moves the pressed skin next to it.
     Postconditions: skin that was up to ``press.max_depth_m`` inside ends on
     the surface, also where the relaxation moved it; no skin within that depth
-    is left inside; where the relaxation moved nothing the result is exactly
-    that of :func:`press_flat`.
+    is left inside; each vertex the relaxation did not move is exactly where
+    :func:`press_flat` put it, whatever ``distance`` reads there (#17112).
     """
     laid = lift_out(vertices, distance, max_depth_m=press.max_depth_m)
     flat = press_flat(vertices, faces, distance, press, vertex_normals)
     out = relax_folds(flat, faces, folded, fold_relax)
+    moved = (out != flat).any(axis=1)
     pressed = np.linalg.norm(laid - vertices, axis=1) > 0.0
-    dragged = np.flatnonzero(pressed & (out != flat).any(axis=1))
+    dragged = np.flatnonzero(pressed & moved)
     for _ in range(_RESEAT_PASSES if len(dragged) else 0):
         away = distance_gradient(distance, out[dragged], _GRADIENT_STEP_M)
         out[dragged] -= distance(out[dragged])[:, None] * away
-    # Relaxing may have drawn other skin back in: leave none inside.
-    return lift_out(out, distance, max_depth_m=press.max_depth_m)
+    # Relaxing may have drawn other skin back in: leave none of it inside.
+    # Skin it did not move is already laid by press_flat. Next to a sampled
+    # skin the distance jumps across the tangent plane that skin lies on, so
+    # lifting it again would follow the sign of a round-off height, which a
+    # mirrored build computes the other way (#17112).
+    lifted = lift_out(out, distance, max_depth_m=press.max_depth_m)
+    return np.where(moved[:, None], lifted, out)
 
 
 def enclosed_volume_change(

@@ -1,0 +1,22 @@
+import numpy as np, pinocchio as pin
+m = pin.buildModelFromUrdf("humanoid_1.75.urdf"); d = m.createData()
+def pos(q, name):
+    pin.forwardKinematics(m, d, q); pin.updateFramePlacements(m, d)
+    return d.oMf[m.getFrameId(name)].translation.round(3)
+q0 = pin.neutral(m)
+names = [n for n in m.names]
+for side in ("left", "right"):
+    print(side, "shoulder/upper_arm", pos(q0, f"{side}_upper_arm"), "forearm(elbow)", pos(q0, f"{side}_forearm"), "hand(wrist)", pos(q0, f"{side}_hand"), "foot", pos(q0, f"{side}_foot"))
+for side in ("left", "right"):
+    q = q0.copy(); jid = m.getJointId(f"{side}_elbow"); q[m.joints[jid].idx_q] = 1.5708
+    print(f"{side}_elbow=+90deg: wrist moves to", pos(q, f"{side}_hand"), "(elbow at", pos(q, f"{side}_forearm"), ")")
+for side in ("left",):
+    q = q0.copy(); jid = m.getJointId(f"{side}_knee"); q[m.joints[jid].idx_q] = -1.5708
+    print(f"{side}_knee=-90deg: ankle moves to", pos(q, f"{side}_foot"), "(knee at", pos(q, f"{side}_shin"), ")")
+import re
+x = open("humanoid_1.75.urdf").read()
+for j in ("left_ankle", "left_elbow", "right_elbow", "left_hip_joint_z", "left_hip_joint_y", "left_hip_joint_x"):
+    b = re.search(r'<joint name="%s".*?</joint>' % j, x, re.S)
+    if b: print(j, re.sub(r'\s+', ' ', b.group(0))[:260])
+vis = re.search(r'<link name="left_foot">.*?</link>', x, re.S).group(0)
+print(re.sub(r'\s+', ' ', vis)[:420])

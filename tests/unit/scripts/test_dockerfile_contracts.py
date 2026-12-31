@@ -626,6 +626,226 @@ def test_dockerfile_lockfile_pin_drift_rejects_downgraded_pin() -> None:
     )
 
 
+def _write_pyproject_extras(root: Path, extras: tuple[str, ...]) -> None:
+    """Minimal pyproject.toml declaring exactly ``extras`` as optional groups."""
+    body = (
+        '[project]\nname = "upstream-drift"\n\n'
+        "[project.optional-dependencies]\n"
+        + "".join(f'{name} = ["pytest"]\n' for name in extras)
+    )
+    (root / "pyproject.toml").write_text(body, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "install_run",
+    [
+        'RUN pip install -e ".[dev,test]" || true\n',
+        "RUN pip install -e '.[dev,test]' || echo fallback\n",
+        'RUN pip install --no-deps -e ".[dev,test]" || pip install -e .\n',
+        'RUN pip install -e ".[dev,test]" \\\n    || true\n',
+        'RUN if [ -f "pyproject.toml" ]; then \\\n'
+        '      pip install -e ".[dev,test]" || true; \\\n'
+        "    fi\n",
+        "RUN pip install -e .[dev,test] || true\n",
+    ],
+)
+def test_docker_contracts_reject_masked_project_install(
+    tmp_path: Path, install_run: str
+) -> None:
+    """Issue #17010: quoting, flags, continuations or an if-wrapper must not
+    make the masking branch unreachable."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev", "test"))
+    (tmp_path / "Dockerfile.heavy_test").write_text(install_run, encoding="utf-8")
+
+    assert any(
+        "must not mask project install failure" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
+def test_docker_contracts_project_install_disposition_is_statement_local(
+    tmp_path: Path,
+) -> None:
+    """A ``||`` in an unrelated instruction must not flag the clean install."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev", "test"))
+    (tmp_path / "Dockerfile.heavy_test").write_text(
+        'RUN if [ -f "pyproject.toml" ]; then \\\n'
+        '      pip install -e ".[dev,test]"; \\\n'
+        "    fi\n"
+        "RUN apt-get install -y curl || true\n",
+        encoding="utf-8",
+    )
+
+    assert not any(
+        "must not mask project install failure" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
+def test_docker_contracts_allow_fail_closed_project_install_disposition(
+    tmp_path: Path,
+) -> None:
+    """``|| exit 1`` propagates the failure, so it is not masking (mirrors the
+    maturin contract's accepted guard shape)."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev", "test"))
+    (tmp_path / "Dockerfile.heavy_test").write_text(
+        'RUN pip install -e ".[dev,test]" || exit 1\n', encoding="utf-8"
+    )
+
+    assert not any(
+        "must not mask project install failure" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
+@pytest.mark.parametrize(
+    ("install_run", "package"),
+    [
+        ('RUN pip install "PyQt6" || echo skip\n', "PyQt6"),
+        ("RUN pip install 'drake' || echo skip\n", "drake"),
+        ("RUN pip install opensim|| echo skip\n", "opensim"),
+        ('RUN pip install "myosuite" \\\n    || true\n', "myosuite"),
+    ],
+)
+def test_docker_contracts_reject_masked_optional_engine(
+    tmp_path: Path, install_run: str, package: str
+) -> None:
+    """Issue #17010: the engine check must see the install line however it is
+    quoted or wrapped in continuation lines."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev", "test"))
+    (tmp_path / "Dockerfile.heavy_test").write_text(install_run, encoding="utf-8")
+
+    assert any(
+        f"masks {package} install failure" in failure for failure in _failures(tmp_path)
+    )
+
+
+def test_docker_contracts_reject_undeclared_extra(tmp_path: Path) -> None:
+    """Issue #17010: an extra requested by a Dockerfile must exist in
+    pyproject.toml [project.optional-dependencies]."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev",))
+    (tmp_path / "Dockerfile.heavy_test").write_text(
+        'RUN pip install -e ".[dev,notreal]"\n', encoding="utf-8"
+    )
+
+    assert any(
+        "notreal" in failure and "undeclared" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
+def test_docker_contracts_accept_declared_extras(tmp_path: Path) -> None:
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev", "test"))
+    (tmp_path / "Dockerfile.heavy_test").write_text(
+        'RUN pip install -e ".[dev,test]"\n', encoding="utf-8"
+    )
+
+    assert not any("undeclared" in failure for failure in _failures(tmp_path))
+
+
+def test_docker_contracts_report_extras_when_pyproject_unreadable(
+    tmp_path: Path,
+) -> None:
+    """Fail closed: requested extras without a parseable pyproject are a finding."""
+    _write_minimal_tree(tmp_path)
+    (tmp_path / "Dockerfile.heavy_test").write_text(
+        'RUN pip install -e ".[dev]"\n', encoding="utf-8"
+    )
+
+    assert any("pyproject.toml" in failure for failure in _failures(tmp_path))
+
+
+@pytest.mark.parametrize("flag", ["-e", "--editable"])
+def test_project_targets_tolerate_trailing_editable_flag(flag: str) -> None:
+    """Issue #17114: a trailing -e/--editable must not raise IndexError."""
+    assert guard._project_targets(f"pip install {flag}") == []
+    assert (
+        guard.undeclared_extra_failures("D", f"RUN pip install {flag}\n", {"dev"}) == []
+    )
+
+
+@pytest.mark.parametrize("disposition", ["exit 0", "return 0", "! false"])
+def test_docker_contracts_reject_masking_disposition_that_exits_zero(
+    tmp_path: Path, disposition: str
+) -> None:
+    """Issue #17114: a ``||`` arm that exits 0 still swallows the install failure."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev", "test"))
+    (tmp_path / "Dockerfile.heavy_test").write_text(
+        f'RUN pip install -e ".[dev,test]" || {disposition}\n', encoding="utf-8"
+    )
+
+    assert any(
+        "must not mask project install failure" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
+@pytest.mark.parametrize("disposition", ["exit 1", "false"])
+def test_docker_contracts_accept_always_failing_disposition(
+    tmp_path: Path, disposition: str
+) -> None:
+    """Issue #17114 acceptance: ``|| exit 1`` and ``|| false`` stay accepted."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev", "test"))
+    (tmp_path / "Dockerfile.heavy_test").write_text(
+        f'RUN pip install -e ".[dev,test]" || {disposition}\n', encoding="utf-8"
+    )
+
+    assert not any(
+        "must not mask project install failure" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
+@pytest.mark.parametrize(
+    "install_run",
+    [
+        "RUN pip install --editable=.[dev,notreal]\n",
+        'RUN pip install -e ".[dev, notreal]"\n',
+    ],
+)
+def test_docker_contracts_reject_undeclared_extra_from_alternate_install_forms(
+    tmp_path: Path, install_run: str
+) -> None:
+    """Issue #17114: ``--editable=`` and spaced extras reach the extras check."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev",))
+    (tmp_path / "Dockerfile.heavy_test").write_text(install_run, encoding="utf-8")
+
+    assert any(
+        "notreal" in failure and "undeclared" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
+@pytest.mark.parametrize(
+    "install_run",
+    [
+        "RUN pip install --editable=.[dev] || true\n",
+        'RUN pip install -e ".[dev, test]" || true\n',
+    ],
+)
+def test_docker_contracts_reject_masked_project_install_from_alternate_forms(
+    tmp_path: Path, install_run: str
+) -> None:
+    """Issue #17114: masking is seen through ``--editable=`` and spaced extras."""
+    _write_minimal_tree(tmp_path)
+    _write_pyproject_extras(tmp_path, ("dev", "test"))
+    (tmp_path / "Dockerfile.heavy_test").write_text(install_run, encoding="utf-8")
+
+    assert any(
+        "must not mask project install failure" in failure
+        for failure in _failures(tmp_path)
+    )
+
+
 def test_repository_dockerfiles_satisfy_contracts() -> None:
     repo_root = Path(__file__).resolve().parents[3]
     assert guard.docker_contract_failures(repo_root) == []

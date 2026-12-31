@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import itertools
 import math
-import re
 from dataclasses import dataclass
 from typing import TypeAlias
 
@@ -35,6 +34,7 @@ import numpy.typing as npt
 
 from src.motion_capture.markerless_output_contract import MODEL_SCENARIO
 
+from .acquisition_receipt import RESTRICTED_BENCHMARK_TOKENS, restricted_token_hits
 from .multiview_capture import DERIVED, MAX_CAMERAS, MIN_CAMERAS
 
 Array: TypeAlias = npt.NDArray[np.float64]
@@ -52,17 +52,7 @@ TIER_AUTHORITATIVE = "wp3_authoritative"
 TIER_DEGRADED = "degraded_fallback"
 ACTION_TRIANGULATE = "triangulate"
 ACTION_QUARANTINE = "quarantine_nan"
-_NON_ALNUM_RE = re.compile(r"[^a-z0-9]")
-RESTRICTED_TOKENS = (
-    "smpl",
-    "smplx",
-    "smplh",
-    "gvhmr",
-    "wham",
-    "h36m",
-    "human36m",
-    "amass",
-)
+RESTRICTED_TOKENS = RESTRICTED_BENCHMARK_TOKENS
 
 
 class TriangulationConfidenceGateError(ValueError):
@@ -201,8 +191,7 @@ def _check_provenance(detector_tag: str) -> None:
         raise NonFiniteOrBoolInputError(
             f"detector_tag must be a str, got {type(detector_tag).__name__}"
         )
-    normalized = _NON_ALNUM_RE.sub("", detector_tag.lower())
-    hits = [tok for tok in RESTRICTED_TOKENS if tok in normalized]
+    hits = list(restricted_token_hits(detector_tag))
     if hits:
         raise RestrictedProvenanceError(
             f"detector_tag {detector_tag!r} names restricted source(s) {hits}"

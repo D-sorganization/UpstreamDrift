@@ -1,0 +1,32 @@
+"""UD-N: contraction verifier tautology; drift_control ratio; putting engine ID contract."""
+import numpy as np
+from src.tools.contraction.verifier import ContractionVerifier
+from src.tools.drift_control.analyzer import DriftControlAnalyzer
+
+print("== ContractionVerifier: output vs input decay_rate")
+for k in (0.01, 1.0, 7.5, 123.0):
+    r = ContractionVerifier(decay_rate=k).verify()
+    print(f"decay_rate={k}: estimated_rate={r.estimated_rate:.6f} is_contracting={r.is_contracting}")
+import inspect
+sig = inspect.signature(ContractionVerifier.__init__)
+print("constructor params:", list(sig.parameters))
+try:
+    ContractionVerifier(decay_rate=-1.0)
+except ValueError as e:
+    print("expanding system rejected at construction:", e)
+
+print("== DriftControlAnalyzer")
+a = DriftControlAnalyzer()
+# 2-DOF arm-like example: force-space vs acceleration-space ratio
+M = np.array([[2.5, 0.3], [0.3, 0.05]])
+bias = np.array([[4.0, 0.2]])          # C v + g  (MuJoCo qfrc_bias)
+tau = np.array([[1.0, 1.0]])           # actuator generalized force
+force_ratio = a.compute_ratio_from_arrays(bias, tau)[0]
+f_acc = -np.linalg.solve(M, bias[0])   # SPEC s4 drift  f(x) = M^-1(-Cv-g)
+g_acc = np.linalg.solve(M, tau[0])     # SPEC s4 control G(x)u = M^-1 tau
+print(f"force-space ||bias||/||tau|| = {force_ratio:.4f}; acceleration-space ||f||/||Gu|| = {np.linalg.norm(f_acc)/np.linalg.norm(g_acc):.4f}")
+# zero-control sample
+drift = np.array([[1.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
+ctrl = np.array([[1.0, 0.0], [0.0, 0.0], [2.0, 0.0]])
+ratio = a.compute_ratio_from_arrays(drift, ctrl)
+print("ratio with one zero-control sample:", ratio, a.summarize_ratio(ratio))

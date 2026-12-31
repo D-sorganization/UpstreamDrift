@@ -1,0 +1,42 @@
+"""UD-I: marker drop-outs as emitted by the C3D/TRC adapters (key absent) are
+invisible to gap_fill and become (0,0,0) samples inside filter/resample."""
+import numpy as np
+from src.shared.python.motion_pipeline.contracts import Marker, MarkerFrame, MarkerTrajectory
+from src.shared.python.motion_pipeline.preprocessing import (
+    gap_fill, apply_filter, resample, GapFillStrategy, FilterType)
+
+fps = 100.0
+n = 60
+def traj(drop_a=(), drop_b=()):
+    frames = []
+    for i in range(n):
+        m = {}
+        if i not in drop_a:
+            m["A"] = Marker(name="A", x=1.0, y=1.2, z=0.9)          # stationary marker 1 m from origin
+        if i not in drop_b:
+            m["B"] = Marker(name="B", x=0.5, y=0.0, z=1.5)
+        frames.append(MarkerFrame(timestamp=i / fps, markers=m, frame_index=i))
+    return MarkerTrajectory(id="t", frames=frames)
+
+# --- 1. three-frame drop-out of A in mid-trial, exactly how C3DAdapter/TRCAdapter emit it
+t = traj(drop_a=(30, 31, 32))
+g = gap_fill(t, strategy=GapFillStrategy.LINEAR, max_gap=10)
+print("gap_fill filled the drop-out? ", all("A" in f.markers for f in g.frames),
+      "| metadata gap_filled =", g.metadata.get("gap_filled"))
+f = apply_filter(g, FilterType.BUTTERWORTH, cutoff=12.0, order=2, fps=fps)
+xa = [fr.markers["A"].x if "A" in fr.markers else float("nan") for fr in f.frames]
+print("A.x (true value 1.000 everywhere) frames 24..38 after filter:")
+print("  ", np.round(xa[24:39], 3))
+print("  max |error| on *measured* samples: %.3f m" % np.nanmax(np.abs(np.array(xa) - 1.0)))
+
+# --- 2. marker missing in frame 0 only
+t2 = traj(drop_b=(0,))
+f2 = apply_filter(t2, FilterType.BUTTERWORTH, cutoff=12.0, order=2, fps=fps)
+print("marker B absent in frame 0 only -> frames that still contain B after filter:",
+      sum("B" in fr.markers for fr in f2.frames), "of", n)
+
+# --- 3. resample
+r = resample(t, target_fps=200.0)
+xr = [fr.markers["A"].x for fr in r.frames]
+print("resample 100->200 Hz: A present in all", len(r.frames), "frames, occluded flags:",
+      {fr.markers["A"].occluded for fr in r.frames}, "| min A.x =", min(xr))

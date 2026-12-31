@@ -1,0 +1,11 @@
+import sys
+from src.shared.python.body_segment_parameters.de_leva_1996 import table4_row, reference_subject
+from src.shared.python.humanoid_character_builder.core import anthropometry as A
+for sex in ("male","female"):
+    H, M = reference_subject(sex)
+    print(sex, "stature", H, "mass", M)
+    for key,row_id in A.DE_LEVA_SOURCE_ROWS.items():
+        row = table4_row(row_id, sex)
+        model_L = A._GEOMETRY[sex][key][0]
+        r = model_L/row.length_ratio
+        print(f"  {key:10s} row={row_id:18s} deLeva L/H={row.length_ratio:.4f} model L/H={model_L:.4f} ratio={r:.3f} inertia ratio (L^2)={r*r:.3f}  com={row.com_fraction:.4f} radii={row.radii} origin={row.origin}->{row.other}")

@@ -1,0 +1,45 @@
+"""UD-C repro: InverseDynamicsSolver.compute_required_torques vs analytic/pinocchio-free reference."""
+import numpy as np, mujoco
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf._id_core import (
+    InverseDynamicsSolver, RecursiveNewtonEuler)
+from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
+
+XML = """
+<mujoco>
+  <option gravity="0 0 -9.81"/>
+  <worldbody>
+    <body name="upper" pos="0 0 2">
+      <joint name="shoulder" type="hinge" axis="0 1 0"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -1" size="0.02" mass="1.0"/>
+      <body name="club_head" pos="0 0 -1">
+        <joint name="wrist" type="hinge" axis="0 1 0"/>
+        <geom type="capsule" fromto="0 0 0 0 0 -1" size="0.02" mass="0.5"/>
+      </body>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor joint="shoulder"/><motor joint="wrist"/>
+  </actuator>
+</mujoco>
+"""
+m = mujoco.MjModel.from_xml_string(XML); d = mujoco.MjData(m)
+q = np.array([0.4, -0.7]); v = np.array([1.5, -2.0]); a = np.array([3.0, 5.0])
+
+# independent reference: tau = M(q) a + qfrc_bias(q, v)   (no damping/constraints in this model)
+ref = mujoco.MjData(m); ref.qpos[:] = q; ref.qvel[:] = v; mujoco.mj_forward(m, ref)
+M = full_mass_matrix(mujoco, m, ref)
+tau_ref = M @ a + ref.qfrc_bias
+solver = InverseDynamicsSolver(m, d)
+res = solver.compute_required_torques(q, v, a)
+print("reference  M a + bias      :", tau_ref)
+print("compute_required_torques   :", res.joint_torques)
+print("RecursiveNewtonEuler.compute:", RecursiveNewtonEuler(m, mujoco.MjData(m)).compute(q, v, a))
+for a2 in (np.zeros(2), np.array([100., -50.])):
+    print("  qacc=", a2, "->", solver.compute_required_torques(q, v, a2).joint_torques)
+# induced accelerations
+try:
+    print(solver.compute_induced_accelerations(q, v, np.array([1.0, 2.0])))
+except Exception as e:
+    print("compute_induced_accelerations raised:", type(e).__name__, e)
+fd = solver.decompose_forces(q, v, a)
+print("decompose_forces inertial/coriolis/gravity:", fd.inertial, fd.coriolis, fd.gravity)

@@ -129,6 +129,7 @@ def test_the_gui_imports_the_real_solver() -> None:
         "report",
         "shot3d",
         "traces",
+        "workbench_display",
     ],
 )
 def test_the_headless_layer_imports_no_qt(module: str) -> None:

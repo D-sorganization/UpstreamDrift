@@ -1,0 +1,47 @@
+"""F-UD-003 reproduction: PinocchioWrapper feeds raw MuJoCo free-joint qvel to Pinocchio.
+
+The wrapper's own model builder (URDF export) cannot produce a free-flyer model
+in this environment, so an equivalent Pinocchio free-flyer model is built by hand
+and injected; every compute_* call below is the repository's unmodified method.
+"""
+import sys, logging
+logging.disable(logging.CRITICAL)
+import numpy as np, mujoco, pinocchio as pin
+sys.path.insert(0, "<checkouts>/UpstreamDrift/src/engines/physics_engines/mujoco/python")
+from mujoco_humanoid_golf.pinocchio_interface import PinocchioWrapper
+
+MASS, COM, DIAG = 2.0, np.array([0.0, 0.5, 0.0]), np.array([0.1, 0.2, 0.3])
+XML = f"""
+<mujoco><option gravity="0 0 -9.81"/>
+  <worldbody><body name="base" pos="0 0 1"><freejoint name="root"/>
+    <inertial pos="{COM[0]} {COM[1]} {COM[2]}" mass="{MASS}" diaginertia="{DIAG[0]} {DIAG[1]} {DIAG[2]}"/>
+  </body></worldbody></mujoco>"""
+model = mujoco.MjModel.from_xml_string(XML)
+model.opt.enableflags |= mujoco.mjtEnableBit.mjENBL_ENERGY
+data = mujoco.MjData(model)
+c = np.cos(np.pi / 4)
+data.qpos[:] = [0, 0, 1, c, 0, 0, c]          # base yawed 90 deg about world Z (w,x,y,z)
+data.qvel[:] = [1.0, 0, 0, 0, 0, 1.0]         # MuJoCo: linear WORLD, angular BODY
+mujoco.mj_forward(model, data)
+
+pm = pin.Model()
+jid = pm.addJoint(0, pin.JointModelFreeFlyer(), pin.SE3.Identity(), "root")
+pm.appendBodyToJoint(jid, pin.Inertia(MASS, COM, np.diag(DIAG)), pin.SE3.Identity())
+pm.gravity.linear = np.array([0, 0, -9.81])
+
+w = PinocchioWrapper.__new__(PinocchioWrapper)   # skip the URDF builder only
+w.model, w.data, w.pin_model, w.pin_data = model, data, pm, pm.createData()
+
+ke_mj = float(data.energy[1])
+ke_wrap = w.compute_kinetic_energy()                      # repo code, raw qvel
+q_pin = w._mujoco_q_to_pinocchio_q(data.qpos)
+R = data.xmat[1].reshape(3, 3)
+v_pin = data.qvel.copy(); v_pin[:3] = R.T @ data.qvel[:3]  # world -> body linear
+ke_ok = pin.computeKineticEnergy(pm, pm.createData(), q_pin, v_pin)
+print(f"MuJoCo KE (mj energy)            : {ke_mj:.6f} J")
+print(f"PinocchioWrapper.compute_kinetic : {ke_wrap:.6f} J   (rel err {abs(ke_wrap-ke_mj)/ke_mj:.1%})")
+print(f"Pinocchio KE with v_lin = R^T v  : {ke_ok:.6f} J   (abs err {abs(ke_ok-ke_mj):.2e})")
+tau_wrap = w.compute_inverse_dynamics(a=np.zeros(6))
+tau_ok = pin.rnea(pm, pm.createData(), q_pin, v_pin, np.zeros(6))
+print("wrapper rnea(a=0)   :", np.round(tau_wrap, 5))
+print("rnea with mapped v  :", np.round(tau_ok, 5))

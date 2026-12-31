@@ -230,3 +230,50 @@ def test_held_out_view_scores_the_fitted_identity(bind, core) -> None:
     rival_basis = morph_basis(bind, np.roll(core, 1))
     with pytest.raises(ValueError, match="not fitted"):
         score_view(fit, rival_basis, bind[np.roll(core, 1)])
+
+
+def test_fit_moves_the_whole_face_not_only_the_landmarks(bind, core) -> None:
+    basis = morph_basis(bind, core)
+    c, s = _seeded(basis)
+    deltas = fit_face_identity(basis, _views(basis, c, s)).identity.deltas
+    moved = np.any(deltas != 0.0, axis=1)
+    weights = face_weights(bind, BOX)
+    others = np.setdiff1d(np.flatnonzero(weights == 1.0), core)
+    assert moved[others].mean() > 0.99
+    assert not moved[weights == 0.0].any()
+    every = morph_basis(bind, np.arange(len(bind)))
+    assert np.allclose(deltas, every.identity @ c, atol=1e-6)
+
+
+def test_dense_fit_shrinks_to_the_bound_and_off_the_neck_seal(bind, core) -> None:
+    weights = face_weights(bind, BOX)
+    for push, scale in (([0.0, 0.0, -0.06], 1.0), ([0.05, 0.0, 0.0], 0.5)):
+        # Landmarks move ``scale`` as far as the rest, so only a check over
+        # every vertex sees the bound (second case) or the seal (first case).
+        dense = np.outer(weights, push)[:, :, None].repeat(2, axis=2)
+        dense[core] *= scale
+        basis = FaceBasis(
+            bind, core, dense[core], np.zeros((len(core), 3, 0)), dense_identity=dense
+        )
+        fit = fit_face_identity(basis, [bind[core] + dense[core].sum(axis=2)])
+        assert fit.clamped
+        assert 0.0 < fit.coefficients.max() < 1.0
+        reach = np.linalg.norm(fit.identity.deltas, axis=1).max()
+        assert reach <= DEFAULT_MAX_SHIFT_HEAD_LENGTHS
+
+
+def test_dense_basis_must_cover_the_mesh_and_agree_with_its_landmarks(
+    bind, core
+) -> None:
+    good = morph_basis(bind, core)
+    off = good.dense_identity.copy()
+    off[core[0], 0, 0] += 1e-3
+    leaking = good.dense_identity.copy()
+    leaking[np.flatnonzero(face_weights(bind, BOX) == 0.0)[0], 0, 0] = 1e-3
+    for dense, message in (
+        (good.dense_identity[:-1], "shape"),
+        (off, "landmark rows"),
+        (leaking, "sealed"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            FaceBasis(bind, core, good.identity, good.expression, dense_identity=dense)

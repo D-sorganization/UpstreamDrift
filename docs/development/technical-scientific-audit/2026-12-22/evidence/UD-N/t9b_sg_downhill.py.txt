@@ -1,0 +1,8 @@
+"""UD-N: effect of the pace-law mismatch on the public sg_study service (default paces 0.5/1.5/3.0 ft past)."""
+from src.shared.python.putting_analytics.service_sg import sg_study
+
+for label, grade, aspect in (("flat", 0.0, 0.0), ("3% downhill (falls toward hole)", 3.0, 0.0), ("3% uphill", 3.0, 180.0)):
+    out = sg_study({"distance_ft": 10.0, "grade_pct": grade, "aspect_deg": aspect, "stimp": 10.0, "n": 400, "seed": 1})
+    c = out["curve"]
+    row = {d: (round(e, 3), p) for d, e, p in zip(c["distances_ft"], c["expected_putts"], c["pace_ft_past"])}
+    print(f"{label}: E(10 ft) = {out['expected_putts']:.3f}; (E, chosen pace) at 4/6/10/20 ft: {row[4.0]}, {row[6.0]}, {row[10.0]}, {row[20.0]}")

@@ -1,0 +1,14 @@
+"""Trunk rows of de Leva Table 4 (repo JSON): mass spread implied by each reading of 'sagittal r'."""
+import json, numpy as np
+from src.shared.python.body_segment_parameters.de_leva_1996 import TABLE4_PATH
+rows = json.load(open(TABLE4_PATH))["rows"]
+def spread(i_ap, i_ml, i_long):   # rms ML spread, rms AP spread (fractions of L)
+    return np.sqrt(max((i_ap + i_long - i_ml) / 2, 0)), np.sqrt(max((i_ml + i_long - i_ap) / 2, 0))
+for r in rows:
+    if r["segment"] not in ("trunk", "upt", "mpt", "lpt", "upper_trunk", "middle_trunk", "lower_trunk") and not any(k in r["id"] for k in ("trunk", "upt", "mpt", "lpt")):
+        continue
+    c = r["male"]; L = c["length_mm"]
+    s, t, l = (c[k] / 100.0 for k in ("r_sagittal_pct", "r_transverse_pct", "r_longitudinal_pct"))
+    ml_a, ap_a = spread(s * s, t * t, l * l); ml_b, ap_b = spread(t * t, s * s, l * l)
+    print(f"{r['id']:20s} L={L:6.1f} mm r=({s:.3f},{t:.3f},{l:.3f}) | reading A (sagittal r about AP axis): rms half-spread ML {ml_a*L:4.0f} mm, AP {ap_a*L:4.0f} mm"
+          f" | reading B (sagittal r about ML axis, repo docs): ML {ml_b*L:4.0f} mm, AP {ap_b*L:4.0f} mm")

@@ -1,0 +1,11 @@
+"""Effective -3 dB frequency of pipeline.reference._lowpass (butter(4) + filtfilt) at the nominal 12 Hz cutoff."""
+import numpy as np
+from scipy.signal import butter, freqz
+for fs in (360.0, 359.0):
+    b, a = butter(4, 12.0 / (0.5 * fs))
+    f = np.linspace(0.1, 30, 29901)
+    _, h = freqz(b, a, worN=2 * np.pi * f / fs)
+    g2 = np.abs(h) ** 2                      # filtfilt applies |H|^2
+    f3 = f[np.argmin(np.abs(g2 - 2 ** -0.5))]
+    print(f"fs={fs:.0f} Hz: dual-pass gain at 12 Hz = {np.interp(12.0, f, g2):.3f} ({20*np.log10(np.interp(12.0, f, g2)):.1f} dB); -3 dB at {f3:.2f} Hz")
+print("Winter single-pass design cutoff for a true 12 Hz dual-pass 4th-order: %.2f Hz" % (12.0 / (2 ** 0.5 - 1) ** (1 / 8)))

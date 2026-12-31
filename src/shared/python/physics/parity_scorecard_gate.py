@@ -11,17 +11,20 @@ import hashlib
 import json
 import math
 import re
+import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import yaml
 
 from src.shared.python.core.physics_constants import GRAVITY_M_S2
 
 SCORECARD_ENGINES = ("mujoco", "drake", "pinocchio", "opensim", "myosuite", "simscape")
 FRAME_ID = "z_up_rh"
+DEFAULT_BASE_REF = "origin/main"
 GRAVITY_Z_UP = (0.0, 0.0, -float(GRAVITY_M_S2))
 GRAVITY_ATOL = 1.0e-12
 _SI_BASE = ("1", "m", "rad", "s", "kg", "N", "N*m", "J", "W")
@@ -129,7 +132,53 @@ def _check_waiver(key: str, waiver: object, reference: _dt.date) -> None:
         raise ExpiredToleranceWaiverError(f"{key} waiver expired on {expires}")
 
 
-def _tolerance(key: str, raw: object, reference: _dt.date) -> ToleranceEntry:
+def _safe_git_arg(name: str, value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or value.startswith("-")
+        or "\x00" in value
+    ):
+        raise ToleranceRegistryContractError(f"{name} must be a safe git argument")
+    return value
+
+
+def load_git_baseline_registry(
+    rel_path: str, *, base_ref: str = DEFAULT_BASE_REF, repo_root: Path | None = None
+) -> dict[str, Any]:
+    """Load a baseline tolerance registry from a local git ref (no network)."""
+    _safe_git_arg("registry_rel_path", rel_path)
+    _safe_git_arg("baseline_git_ref", base_ref)
+    cwd = Path.cwd() if repo_root is None else Path(repo_root)
+    proc = subprocess.run(
+        ["git", "show", f"{base_ref}:{rel_path}"],
+        cwd=cwd,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise ToleranceRegistryContractError(
+            f"unable to load baseline {base_ref}:{rel_path}: {proc.stderr.strip() or 'git show failed'}"
+        )
+    try:
+        data = (
+            json.loads(proc.stdout)
+            if rel_path.endswith(".json")
+            else yaml.safe_load(proc.stdout)
+        )
+    except (json.JSONDecodeError, yaml.YAMLError) as exc:
+        raise ToleranceRegistryContractError(
+            f"unreadable baseline {base_ref}:{rel_path}: {exc}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise ToleranceRegistryContractError(
+            f"baseline {base_ref}:{rel_path} must be a mapping"
+        )
+    return data
+
+
+def _parse_bounds(key: str, raw: object) -> tuple[str, dict[str, float]]:
     if not isinstance(raw, Mapping) or raw.get("unit") not in SI_UNIT_TAGS:
         raise ToleranceRegistryContractError(f"{key} needs an SI unit tag")
     b = {name: _real(f"{key}.{name}", raw.get(name)) for name in _BOUNDS}
@@ -137,24 +186,87 @@ def _tolerance(key: str, raw: object, reference: _dt.date) -> ToleranceEntry:
         raise ToleranceRegistryContractError(f"{key} atol bounds must be > 0")
     if not (b["rtol"] >= 0.0 and b["baseline_rtol"] >= 0.0):
         raise ToleranceRegistryContractError(f"{key} rtol bounds must be >= 0")
-    if b["atol"] > b["baseline_atol"] or b["rtol"] > b["baseline_rtol"]:
+    return str(raw["unit"]), b
+
+
+def _parse_baseline_registry(
+    baseline_registry: Mapping[str, Any],
+) -> dict[str, ToleranceEntry]:
+    if not isinstance(baseline_registry, Mapping):
+        raise ToleranceRegistryContractError("baseline_registry must be a mapping")
+    _check_frame(baseline_registry)
+    tolerances = baseline_registry.get("tolerances")
+    if not isinstance(tolerances, Mapping) or not tolerances:
+        raise ToleranceRegistryContractError(
+            "baseline tolerances must be a non-empty mapping"
+        )
+    parsed: dict[str, ToleranceEntry] = {}
+    for k, v in tolerances.items():
+        unit, b = _parse_bounds(str(k), v)
+        parsed[str(k)] = ToleranceEntry(unit=unit, **b)
+    return parsed
+
+
+def _tolerance(
+    key: str, raw: object, reference: _dt.date, baseline: ToleranceEntry | None = None
+) -> ToleranceEntry:
+    unit, b = _parse_bounds(key, raw)
+    assert isinstance(raw, Mapping)
+    widened_self = b["atol"] > b["baseline_atol"] or b["rtol"] > b["baseline_rtol"]
+    widened_base = baseline is not None and (
+        b["atol"] > baseline.baseline_atol
+        or b["baseline_atol"] > baseline.baseline_atol
+        or b["rtol"] > baseline.baseline_rtol
+        or b["baseline_rtol"] > baseline.baseline_rtol
+    )
+    if widened_self or widened_base:
         _check_waiver(key, raw.get("waiver"), reference)
-    return ToleranceEntry(unit=str(raw["unit"]), **b)
+    return ToleranceEntry(unit=unit, **b)
 
 
 def validate_tolerance_registry(
-    registry: Mapping[str, Any], *, reference_date_utc: str
+    registry: Mapping[str, Any],
+    *,
+    reference_date_utc: str,
+    baseline_registry: Mapping[str, Any] | None = None,
+    baseline_git_ref: str | None = None,
+    registry_rel_path: str | None = None,
+    repo_root: Path | None = None,
 ) -> dict[str, ToleranceEntry]:
     """Return live entries; raise a ParityScorecardError subclass on breach."""
     if not isinstance(registry, Mapping):
         raise ToleranceRegistryContractError("registry must be a mapping")
-    err = ToleranceRegistryContractError
-    reference = _utc_date("reference_date_utc", reference_date_utc, err)
+    if baseline_registry is not None and baseline_git_ref is not None:
+        raise ToleranceRegistryContractError(
+            "pass at most one of baseline_registry or baseline_git_ref"
+        )
+    if baseline_git_ref is not None and registry_rel_path is None:
+        raise ToleranceRegistryContractError(
+            "registry_rel_path is required with baseline_git_ref"
+        )
+    reference = _utc_date(
+        "reference_date_utc", reference_date_utc, ToleranceRegistryContractError
+    )
     _check_frame(registry)
     tolerances = registry.get("tolerances")
     if not isinstance(tolerances, Mapping) or not tolerances:
         raise ToleranceRegistryContractError("tolerances must be a non-empty mapping")
-    return {str(k): _tolerance(str(k), v, reference) for k, v in tolerances.items()}
+    if baseline_git_ref is not None:
+        assert registry_rel_path is not None
+        baseline_registry = load_git_baseline_registry(
+            registry_rel_path, base_ref=baseline_git_ref, repo_root=repo_root
+        )
+    base_entries: dict[str, ToleranceEntry] = {}
+    if baseline_registry is not None:
+        base_entries = _parse_baseline_registry(baseline_registry)
+        if missing := sorted(set(base_entries) - {str(k) for k in tolerances}):
+            raise ToleranceWideningError(
+                f"baseline tolerance keys removed: {', '.join(missing)}"
+            )
+    return {
+        str(k): _tolerance(str(k), v, reference, base_entries.get(str(k)))
+        for k, v in tolerances.items()
+    }
 
 
 def _codeowners_matches(pattern: str, path: str) -> bool:

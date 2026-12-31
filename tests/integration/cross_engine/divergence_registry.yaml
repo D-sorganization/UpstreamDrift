@@ -65,7 +65,7 @@ divergences:
   # NSX-56 (#12584): Track N numerical equality of the canonical closed-loop
   # snapshot, scaled error max|x - ref| / max(1, max|ref|), Pinocchio reference.
   # Measured on ground_support frames 0 and 400: M, h <= 1e-15, J_c <= 3e-15,
-  # Jdot_v 1.8e-12 (Drake, OpenSim) and 1.2e-10 (MuJoCo finite difference).
+  # Jdot_v 1.8e-12 (Drake, OpenSim) and 1.9e-12 (MuJoCo, exact since #15685).
   - id: nsx56-pinocchio-mujoco-m
     check: closed_loop_snapshot_conformance
     metric: M
@@ -106,16 +106,17 @@ divergences:
     check: closed_loop_snapshot_conformance
     metric: Jdot_v
     engines: [pinocchio, mujoco]
-    tolerance: 1e-08
+    tolerance: 1e-09
     rationale: >
       Same specification, same state, MuJoCo via composite-rigid-body
       mj_fullM and mj_rne against Pinocchio CRBA/RNEA; the grip closure is
       the canonical weld6 after the NSX-02 conversion (WORLD frame at the
       site, relative sign -1 in MuJoCo; LOCAL at the weld frame in
-      Pinocchio). Jdot v is a second-order central finite difference (step
-      1e-6) of the weld Jacobian because MuJoCo has no analytic
-      derivative; the registered 1e-8 is the limit the NSX-51 unit tests
-      already carried, not a fit.
+      Pinocchio). Jdot v is exact: the relative acceleration of the two weld
+      sites at qacc = 0 (#15685). The tolerance is tightened from the 1e-8 of
+      the former central difference. Measured 1.9e-12; it stays at 1e-9
+      because the NSX-87 derivative test divides it by its 1e-5 step, and
+      those differenced derivatives carry 1.2e-5 of roundoff of their own.
 
   - id: nsx56-pinocchio-drake-m
     check: closed_loop_snapshot_conformance
@@ -209,8 +210,6 @@ divergences:
       order differs and is permuted by name; closure rows canonical after
       the NSX-02 conversion.
 
-
-
   - id: nsx56-pinocchio-myosuite-m
     check: closed_loop_snapshot_conformance
     metric: M
@@ -253,8 +252,9 @@ divergences:
       Same specification, same state, the MyoSuite-held MuJoCo model
       (MyoSuiteForceAdapter reuses the MuJoCo hard-KKT snapshot code)
       against Pinocchio CRBA/RNEA; closure rows canonical after the NSX-02
-      conversion. Jdot v is the MuJoCo second-order central finite
-      difference (step 1e-6); the registered 1e-8 is the NSX-51 limit.
+      conversion. Jdot v is the exact MuJoCo site acceleration at qacc = 0
+      (#15685). The 1e-8 of the former central difference is kept until
+      the exact drift is measured on the MyoSuite runtime.
 
   - id: nsx98-pinocchio-mujoco-d-acc-d-tau
     check: closed_loop_derivative_conformance

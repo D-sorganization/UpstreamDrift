@@ -64,7 +64,7 @@ def _recorded_case(library: Any, tmp_path: Path) -> tuple[Path, Any]:
         rotation.T @ np.array([1, 0, 0]),
         rotation.T @ np.array([0, 0, 1]),
         0.2,
-        0.005,
+        0.00045,
         "Synthetic body origin/face and effective mass/MOI; no historical anatomy",
     )
     selection = owner.ReplayImpactSelection(

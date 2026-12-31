@@ -17,13 +17,20 @@ masses and inertias are those of the loft model. ``seeded_rollout_digest`` and
 ``#15829``). A MuJoCo skin has no texture
 coordinates and ignores its material's texture while meshes are multiplied by
 it, so the skin material is written without one: forearm, neck, hands and
-face then share one tone.
+face then share one tone. Each garment skin wears its own plain copy of its
+garment material in the attire's colour (``body_skin_attire``, #17211); the
+textured library garment stays as it is for the geoms that share it. The
+attire's collar and sleeve cuffs (``body_skin_trim``), its placket and buttons
+(``body_skin_placket``) and its chest crest (``body_skin_crest``) are further
+skins on the shirt's bones, its belt and buckle on the trousers', each in a
+plain material of its own.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml - construction only; parsing is defused
 from collections.abc import Callable, Collection, Mapping
 from typing import Any
@@ -31,10 +38,15 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from src.shared.python.model_appearance import body_skin_attire as attire
+from src.shared.python.model_appearance import body_skin_crest as crest
 from src.shared.python.model_appearance import body_skin_dress as dress
 from src.shared.python.model_appearance import body_skin_export as export
 from src.shared.python.model_appearance import body_skin_fit as fit
+from src.shared.python.model_appearance import body_skin_period as period
+from src.shared.python.model_appearance import body_skin_placket as placket
 from src.shared.python.model_appearance import body_skin_pose as pose
+from src.shared.python.model_appearance import body_skin_trim as trim
 from src.shared.python.model_appearance import library
 from src.shared.python.model_appearance.club_assembly import ClubAssembly
 from src.shared.python.model_appearance.schema import AppearanceDocument
@@ -110,6 +122,140 @@ def _untextured(root: ET.Element, name: str, rgba: tuple[float, ...]) -> None:
             for key in _TEXTURE_KEYS:
                 material.attrib.pop(key, None)
             material.set("rgba", _nums(rgba, 6))
+
+
+def _garment_cloth(
+    root: ET.Element,
+    material: str,
+    layer: str,
+    rgba: tuple[float, ...],
+    shine: tuple[float, float] | None = None,
+) -> str:
+    """Add a plain copy of ``material`` named ``body_skin_<layer>_cloth``.
+
+    The library garment stays as it is for the geoms that share it; the copy
+    keeps its shading attributes, drops the texture and takes ``rgba``
+    (#17211) and, if given, ``shine`` (specular, shininess).
+    Precondition: ``material`` is defined under ``<asset>``.
+    """
+    for asset in root.iter("asset"):
+        for node in asset.findall("material"):
+            if node.get("name") == material:
+                attrs = {k: v for k, v in node.attrib.items() if k not in _TEXTURE_KEYS}
+                name = f"body_skin_{layer}_cloth"
+                attrs |= {"name": name, "rgba": _nums(rgba, 6)}
+                if shine is not None:
+                    attrs |= {"specular": str(shine[0]), "shininess": str(shine[1])}
+                asset.append(ET.Element("material", attrs))
+                return name
+    raise ValueError(f"no material {material!r} under <asset> to copy")
+
+
+def _layer_rgba(
+    doc: AppearanceDocument, spec: Mapping[str, Any], layer: str, library_name: str
+) -> tuple[float, ...]:
+    """Plain colour of ``layer``: bare skin as the document has it, else attire."""
+    document = library.library_materials(doc)[library_name].rgba
+    if layer == "skin":
+        return document
+    stock = library.MATERIALS.get(library_name)
+    return attire.garment_rgba(
+        attire.load_attire_settings(),
+        spec.get("subject", {}).get("body_attire"),
+        layer,
+        document,
+        None if stock is None else stock.rgba,
+    )
+
+
+def _material_rgba(root: ET.Element, name: str) -> tuple[float, ...]:
+    """The rgba material ``name`` of ``root`` is written with."""
+    node = next(m for m in root.iter("material") if m.get("name") == name)
+    return tuple(float(v) for v in node.get("rgba", "").split())
+
+
+def _shirt_trims(
+    root: ET.Element,
+    spec: Mapping[str, Any],
+    layers: Mapping[str, dress.Layer],
+    materials: Mapping[str, str],
+    groups: tuple[str, ...],
+) -> dict[str, tuple[trim.Trim, str]]:
+    """The attire's trim rings by name, each with the plain material it wears.
+
+    ``materials`` are the MJCF materials of ``layers``; each trim's is a copy
+    of the shirt's in the trim's colour. Empty when the attire has no trim.
+    """
+    worn = spec.get("subject", {}).get("body_attire")
+    settings = attire.load_attire_settings().worn_trim(worn)
+    if settings is None:
+        return {}
+    cloth = materials["shirt"]
+    shirt_rgba = _material_rgba(root, cloth)
+    rings = trim.shirt_trims(layers["shirt"], layers["skin"], settings, groups)
+    return {
+        name: (ring, _garment_cloth(root, cloth, name, settings.rgba(name, shirt_rgba)))
+        for name, ring in rings.items()
+    }
+
+
+def _waist_belt(
+    root: ET.Element, spec: Mapping[str, Any], trousers: dress.Layer, material: str
+) -> dict[str, tuple[trim.Trim, str]]:
+    """The attire's belt and buckle by name, each with the plain material it wears.
+
+    ``material`` is the MJCF material of ``trousers``, copied in the belt's and
+    the buckle's colours. Empty when the attire has no belt.
+    """
+    worn = spec.get("subject", {}).get("body_attire")
+    settings = attire.load_attire_settings().worn_belt(worn)
+    if settings is None:
+        return {}
+    shine = (settings.buckle_specular, settings.buckle_shininess)
+    cloth = {
+        "belt": _garment_cloth(root, material, "belt", settings.belt_rgba),
+        "buckle": _garment_cloth(root, material, "buckle", settings.buckle_rgba, shine),
+    }
+    made = trim.waist_belt(trousers, settings)
+    return {name: (ring, cloth[name]) for name, ring in made.items()}
+
+
+def _shirt_pieces(
+    root: ET.Element, spec: Mapping[str, Any], shirt: dress.Layer, material: str
+) -> dict[str, tuple[trim.Trim, str]]:
+    """The attire's placket, buttons and crest by name, each with its material.
+
+    ``material`` is the MJCF material of ``shirt``, copied in each piece's
+    colour. Empty when the attire has neither placket nor crest.
+    """
+    worn = spec.get("subject", {}).get("body_attire")
+    settings = attire.load_attire_settings()
+    front, badge = settings.worn_placket(worn), settings.worn_crest(worn)
+    made: dict[str, tuple[trim.Trim, tuple[float, ...]]] = {}
+    if front is not None:
+        rgba = _material_rgba(root, material)
+        for name, piece in placket.shirt_placket(shirt, front).items():
+            made[name] = piece, front.rgba(name, rgba)
+    if badge is not None:
+        for name, piece in crest.shirt_crest(shirt, badge).items():
+            made[name] = piece, badge.rgba(name)
+    return {
+        name: (piece, _garment_cloth(root, material, name, colour))
+        for name, (piece, colour) in made.items()
+    }
+
+
+def _sock_ankles(elements: Mapping[str, ET.Element], material: str) -> None:
+    """Draw the ankle stubs in the socks' ``material``.
+
+    A stub (``foot.FootPart`` role ``ankle``) wears the trouser cloth, which the
+    leg shows there only under long trousers; it is as wide as the ankle, so
+    under a sock it would show through as a dark patch.
+    """
+    for body in elements.values():
+        for geom in body.findall("geom"):
+            if re.fullmatch(r"visual_vmesh_\d+_ankle\d+", geom.get("name", "")):
+                geom.set("material", material)
 
 
 def spec_turns(
@@ -204,12 +350,13 @@ def attach_body_skin(
     spec: Mapping[str, Any],
     club: ClubAssembly | None = None,
 ) -> dict[str, Any]:
-    """Add the skin, shirt and trousers skins to ``root``; returns a summary.
+    """Add the skin, shirt, trousers and trim skins to ``root``; returns a summary.
 
     ``elements`` are the exporter's MJCF bodies by spec name and
     ``material_for`` registers a library material and returns its MJCF name;
     with the skinned hands of ``club`` the forearms end in the hands' wrists.
-    Postcondition: only ``<deformable>`` and material assets are added.
+    Postcondition: only ``<deformable>`` and material assets are added; an attire
+    with socks also recolours the ankle stubs (:func:`_sock_ankles`).
     """
     settings, posing = export.load_export_settings(), pose.load_pose_settings()
     by_body = reference_frames(spec, settings.bind_pose)
@@ -226,19 +373,41 @@ def attach_body_skin(
     fitted = fit.match_wrists(skin, fitted, rings, fitting)
     hands = hand_binds(spec, club, roles, binds, turns, fitted.joints)
     weights = pose.smooth_shoulder_weights(skin, fitted, posing)
-    layers = dress.dress_skin(skin, fitted, weights, dress.load_dress_settings())
+    dressing = period.dress_for(spec)
+    layers = dress.dress_skin(skin, fitted, weights, dressing)
     shares = export.group_shares(skin.groups, posing, settings)
     deformable = ET.SubElement(root, "deformable")
     summary: dict[str, Any] = {"bodies": roles, "bones": {}, "vertices": {}}
     summary["wrists_matched"] = sorted(rings)
     summary["wrists_blended"] = sorted(hands) if settings.wrist_blend_length_m else []
-    for name, layer in layers.items():
+    materials = {}
+    for name in layers:
         library_name = _layer_material(doc, roles, name)
-        material = material_for(library_name)
+        materials[name] = material_for(library_name)
+        rgba = _layer_rgba(doc, spec, name, library_name)
         if name == "skin":
-            _untextured(
-                root, material, library.library_materials(doc)[library_name].rgba
-            )
+            _untextured(root, materials[name], rgba)
+        else:
+            materials[name] = _garment_cloth(root, materials[name], name, rgba)
+    trims = _shirt_trims(root, spec, layers, materials, skin.groups)
+    trims |= _waist_belt(root, spec, layers["trousers"], materials["trousers"])
+    trims |= _shirt_pieces(root, spec, layers["shirt"], materials["shirt"])
+    trims |= period.attach_period_trims(
+        root,
+        spec,
+        layers,
+        materials,
+        _garment_cloth,
+        dress.bare_body(skin, fitted, weights, dressing),
+    )
+    if "socks" in trims:
+        _sock_ankles(elements, trims["socks"][1])
+    summary["trim_sources"] = {
+        n: ring.source.tolist() for n, (ring, _) in trims.items()
+    }
+    drawn = {name: (layer, materials[name]) for name, layer in layers.items()}
+    drawn |= {name: (ring.layer, material) for name, (ring, material) in trims.items()}
+    for name, (layer, material) in drawn.items():
         node = ET.SubElement(
             deformable,
             "skin",
@@ -347,3 +516,42 @@ def colliding_visual_geoms(model: Any, baseline_names: Collection[str]) -> list[
         elif model.geom_contype[index] or model.geom_conaffinity[index]:
             offenders.append(name)
     return offenders
+
+
+def polish_skin_normals(model: Any, scene: Any) -> None:
+    """Soften faceted highlights in the render buffer after mjv_updateScene.
+
+    Blend a quarter of the one-ring average into each body skin normal.
+    MuJoCo regenerates these normals every frame. No changes to vertices,
+    animation weights, simulation state or contact geometry.
+    """
+    from .body_skin_pieces import stitch_piece_normals
+
+    pieces: dict[str, list[int]] = {}
+    for i in range(model.nskin):
+        name = model.skin(i).name
+        if not name.startswith("body_skin_"):
+            continue
+        start, count = int(scene.skinvertadr[i]), int(scene.skinvertnum[i])
+        if not count or start < 0:
+            continue
+        normals = scene.skinnormal.reshape(-1, 3)[start : start + count]
+        first = int(model.skin_faceadr[i])
+        faces = model.skin_face[first : first + model.skin_facenum[i]]
+        total = np.zeros_like(normals)
+        weights = np.zeros(count, dtype=int)
+        for corner in range(3):
+            index = faces[:, corner]
+            np.add.at(total, index, normals[faces[:, (corner + 1) % 3]])
+            np.add.at(total, index, normals[faces[:, (corner + 2) % 3]])
+            np.add.at(weights, index, 2)
+        blend = normals * 3 + total / np.maximum(weights[:, None], 1)
+        length = np.linalg.norm(blend, axis=1, keepdims=True)
+        np.divide(blend, length, out=normals, where=length > 0)
+        garment, split, _ = name.partition("__seg")
+        if split:
+            pieces.setdefault(garment, []).extend(range(start, start + count))
+    for indices in pieces.values():
+        smooth = scene.skinnormal.reshape(-1, 3)[indices]
+        stitch_piece_normals(smooth, model.skin_vert.reshape(-1, 3)[indices])
+        scene.skinnormal.reshape(-1, 3)[indices] = smooth

@@ -200,32 +200,34 @@ UPPER_BODY_GOLF_SWING_XML = rf"""<mujoco model="golf_upper_body_swing">
   </equality>
 
   <actuator>
+    <!-- gear="1" makes ctrl the joint torque in N.m, so ctrlrange is the
+         physiological limit (#17073 UD-C-03). -->
     <!-- Torso -->
-    <motor name="spine_rotation_motor" joint="spine_rotation" gear="100"
+    <motor name="spine_rotation_motor" joint="spine_rotation" gear="1"
            ctrllimited="true" ctrlrange="-100 100"/>
 
     <!-- Left arm -->
-    <motor name="left_shoulder_swing_motor" joint="left_shoulder_swing" gear="50"
+    <motor name="left_shoulder_swing_motor" joint="left_shoulder_swing" gear="1"
            ctrllimited="true" ctrlrange="-80 80"/>
-    <motor name="left_shoulder_lift_motor" joint="left_shoulder_lift" gear="50"
+    <motor name="left_shoulder_lift_motor" joint="left_shoulder_lift" gear="1"
            ctrllimited="true" ctrlrange="-80 80"/>
-    <motor name="left_elbow_motor" joint="left_elbow" gear="40"
+    <motor name="left_elbow_motor" joint="left_elbow" gear="1"
            ctrllimited="true" ctrlrange="-60 60"/>
-    <motor name="left_wrist_motor" joint="left_wrist" gear="20"
+    <motor name="left_wrist_motor" joint="left_wrist" gear="1"
            ctrllimited="true" ctrlrange="-30 30"/>
 
     <!-- Right arm -->
-    <motor name="right_shoulder_swing_motor" joint="right_shoulder_swing" gear="50"
+    <motor name="right_shoulder_swing_motor" joint="right_shoulder_swing" gear="1"
            ctrllimited="true" ctrlrange="-80 80"/>
-    <motor name="right_shoulder_lift_motor" joint="right_shoulder_lift" gear="50"
+    <motor name="right_shoulder_lift_motor" joint="right_shoulder_lift" gear="1"
            ctrllimited="true" ctrlrange="-80 80"/>
-    <motor name="right_elbow_motor" joint="right_elbow" gear="40"
+    <motor name="right_elbow_motor" joint="right_elbow" gear="1"
            ctrllimited="true" ctrlrange="-60 60"/>
-    <motor name="right_wrist_motor" joint="right_wrist" gear="20"
+    <motor name="right_wrist_motor" joint="right_wrist" gear="1"
            ctrllimited="true" ctrlrange="-30 30"/>
 
     <!-- Club -->
-    <motor name="club_wrist_motor" joint="club_wrist" gear="15"
+    <motor name="club_wrist_motor" joint="club_wrist" gear="1"
            ctrllimited="true" ctrlrange="-20 20"/>
   </actuator>
 </mujoco>
@@ -467,44 +469,46 @@ FULL_BODY_GOLF_SWING_XML = rf"""
   </equality>
 
   <actuator>
+    <!-- gear="1" makes ctrl the joint torque in N.m, so ctrlrange is the
+         physiological limit (#17073 UD-C-03). -->
     <!-- Legs -->
-    <motor name="left_ankle_motor" joint="left_ankle" gear="30"
+    <motor name="left_ankle_motor" joint="left_ankle" gear="1"
            ctrllimited="true" ctrlrange="-40 40"/>
-    <motor name="left_knee_motor" joint="left_knee" gear="80"
+    <motor name="left_knee_motor" joint="left_knee" gear="1"
            ctrllimited="true" ctrlrange="-120 120"/>
-    <motor name="right_ankle_motor" joint="right_ankle" gear="30"
+    <motor name="right_ankle_motor" joint="right_ankle" gear="1"
            ctrllimited="true" ctrlrange="-40 40"/>
-    <motor name="right_knee_motor" joint="right_knee" gear="80"
+    <motor name="right_knee_motor" joint="right_knee" gear="1"
            ctrllimited="true" ctrlrange="-120 120"/>
 
     <!-- Torso -->
-    <motor name="spine_bend_motor" joint="spine_bend" gear="120"
+    <motor name="spine_bend_motor" joint="spine_bend" gear="1"
            ctrllimited="true" ctrlrange="-100 100"/>
-    <motor name="spine_rotation_motor" joint="spine_rotation" gear="120"
+    <motor name="spine_rotation_motor" joint="spine_rotation" gear="1"
            ctrllimited="true" ctrlrange="-100 100"/>
 
     <!-- Left arm -->
-    <motor name="left_shoulder_swing_motor" joint="left_shoulder_swing" gear="50"
+    <motor name="left_shoulder_swing_motor" joint="left_shoulder_swing" gear="1"
            ctrllimited="true" ctrlrange="-80 80"/>
-    <motor name="left_shoulder_lift_motor" joint="left_shoulder_lift" gear="50"
+    <motor name="left_shoulder_lift_motor" joint="left_shoulder_lift" gear="1"
            ctrllimited="true" ctrlrange="-80 80"/>
-    <motor name="left_elbow_motor" joint="left_elbow" gear="40"
+    <motor name="left_elbow_motor" joint="left_elbow" gear="1"
            ctrllimited="true" ctrlrange="-60 60"/>
-    <motor name="left_wrist_motor" joint="left_wrist" gear="20"
+    <motor name="left_wrist_motor" joint="left_wrist" gear="1"
            ctrllimited="true" ctrlrange="-30 30"/>
 
     <!-- Right arm -->
-    <motor name="right_shoulder_swing_motor" joint="right_shoulder_swing" gear="50"
+    <motor name="right_shoulder_swing_motor" joint="right_shoulder_swing" gear="1"
            ctrllimited="true" ctrlrange="-80 80"/>
-    <motor name="right_shoulder_lift_motor" joint="right_shoulder_lift" gear="50"
+    <motor name="right_shoulder_lift_motor" joint="right_shoulder_lift" gear="1"
            ctrllimited="true" ctrlrange="-80 80"/>
-    <motor name="right_elbow_motor" joint="right_elbow" gear="40"
+    <motor name="right_elbow_motor" joint="right_elbow" gear="1"
            ctrllimited="true" ctrlrange="-60 60"/>
-    <motor name="right_wrist_motor" joint="right_wrist" gear="20"
+    <motor name="right_wrist_motor" joint="right_wrist" gear="1"
            ctrllimited="true" ctrlrange="-30 30"/>
 
     <!-- Club -->
-    <motor name="club_wrist_motor" joint="club_wrist" gear="15"
+    <motor name="club_wrist_motor" joint="club_wrist" gear="1"
            ctrllimited="true" ctrlrange="-20 20"/>
   </actuator>
 </mujoco>

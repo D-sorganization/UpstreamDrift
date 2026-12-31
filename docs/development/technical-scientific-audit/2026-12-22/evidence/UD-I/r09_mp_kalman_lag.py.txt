@@ -1,0 +1,24 @@
+"""UD-I: lag of MediaPipeEstimator's per-landmark causal constant-velocity Kalman filter."""
+import numpy as np
+from src.shared.python.pose_estimation.mediapipe_estimator import MediaPipeEstimator
+
+for fps in (30.0, 60.0, 240.0):
+    t = np.arange(int(2.0 * fps)) / fps
+    # Hand landmark x in normalized image units: quiet, then a downswing sweeping 0.6 of the frame width
+    # with a smooth speed bump (duration ~0.25 s), as in a face-on golf swing.
+    speed = 0.6 / (0.10 * np.sqrt(2 * np.pi)) * np.exp(-0.5 * ((t - 1.2) / 0.10) ** 2)  # units/s
+    x = 0.2 + np.cumsum(speed) / fps
+    est = MediaPipeEstimator.__new__(MediaPipeEstimator)
+    est.kalman_filters = {}
+    out = []
+    for xi in x:
+        sm = est._apply_temporal_smoothing({"right_wrist": np.array([xi, 0.5, 0.0])})
+        out.append(sm["right_wrist"][0])
+    out = np.array(out)
+    err = out - x
+    k = int(np.argmax(np.abs(err)))
+    # equivalent time lag at peak speed
+    lag_s = np.abs(err).max() / speed.max()
+    print(f"fps={fps:5.0f}: peak landmark speed {speed.max():.2f} frame-widths/s; max |smoothed - input| = "
+          f"{np.abs(err).max():.4f} frame-widths (= {np.abs(err).max()*1920:.0f} px on a 1920-px frame) "
+          f"at t={t[k]:.3f}s; ~{lag_s*1e3:.0f} ms lag")

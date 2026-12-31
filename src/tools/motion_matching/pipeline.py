@@ -18,6 +18,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from src.shared.python.motion_matching.acceptance import (
+    ACCEPTED_STATUS,
+    REJECTED_STATUS,
+)
 from src.shared.python.motion_matching.execution import (
     assets,
     downswing as _downswing,
@@ -26,8 +30,19 @@ from src.shared.python.motion_matching.execution import (
     spec_builder as _spec_builder,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-FULL_BODY = REPO_ROOT / "docs/development/full_body_models"
+from src.tools.motion_matching.request_model import (
+    BACKENDS,
+    CAPTURES,
+    CLUBS,
+    CLUB_FOR_CAPTURE,
+    FULL_BODY,
+    IK_BACKENDS,
+    REPO_ROOT,
+    SOLVERS,
+    STEP_MODES,
+    TRACKING_BACKENDS,
+    MatchRequest,
+)
 
 BUILDER = Path(_spec_builder.__file__).resolve()
 DRIVER_SCRIPT = Path(_driver.__file__).resolve()
@@ -36,14 +51,17 @@ EXPORT_MJX_SCRIPT = Path(_mjx_export.__file__).resolve()
 
 
 def resolve_native_spec() -> Path:
+    """Return the path of the native geometry specification."""
     return assets.get_native_geometry_spec()
 
 
 def resolve_osim_model() -> Path:
+    """Return the path of the OpenSim model."""
     return assets.get_opensim_model()
 
 
 def resolve_candidate_spec() -> Path:
+    """Return the path of the candidate geometry specification."""
     return assets.get_candidate_geometry_spec()
 
 
@@ -65,14 +83,7 @@ try:
 except FileNotFoundError:
     CANDIDATE = FULL_BODY / "evidence/native_candidates/returned81_candidate.json"
 
-CAPTURES = ("driver", "iron", "owner")
-CLUBS = ("driver", "iron7")
-CLUB_FOR_CAPTURE = {"driver": "driver", "iron": "iron7", "owner": "driver"}
-BACKENDS = ("mujoco", "drake", "pinocchio", "opensim", "pink")
-IK_BACKENDS = ("lm", "mujoco-minimize")
-TRACKING_BACKENDS = ("kkt", "mj-inverse")
-STEP_MODES = ("physical", "projection")
-SOLVERS = ("quadprog",)
+# Option constants and MatchRequest live in request_model for cv2-free imports.
 
 
 def available_engines() -> list[str]:
@@ -92,6 +103,12 @@ def extract_five_metrics_and_acceptance(
 ) -> tuple[dict[str, Any], str]:
     """Extract standard five kinematic metrics and determine acceptance verdict.
 
+    The verdict is the receipt's own acceptance verdict (``acceptance.status``
+    and ``acceptance.is_physically_accepted``, written by
+    :func:`src.shared.python.motion_matching.acceptance.evaluate`), tightened by
+    the constrained-IK flags when the receipt carries them. A missing block is
+    unknown, never a pass.
+
     Returns:
         tuple of (metrics_dict, acceptance_verdict)
     """
@@ -104,136 +121,23 @@ def extract_five_metrics_and_acceptance(
             "inside_support_polygon_fraction"
         ),
     }
+    acceptance_status = summary.get("acceptance_status")
+    is_physically_accepted = summary.get("is_physically_accepted")
     is_qual = summary.get("is_qualified")
     converged = summary.get("all_frames_converged")
-    if is_qual is True and (converged is True or converged is None):
-        verdict = "PASSED"
-    elif is_qual is False or converged is False:
-        verdict = "REJECTED"
+    rejected = (
+        acceptance_status == REJECTED_STATUS
+        or is_physically_accepted is False
+        or is_qual is False
+        or converged is False
+    )
+    if rejected:
+        verdict = REJECTED_STATUS
+    elif acceptance_status == ACCEPTED_STATUS and is_physically_accepted is True:
+        verdict = ACCEPTED_STATUS
     else:
         verdict = "UNCLASSIFIED"
     return metrics, verdict
-
-
-@dataclass(frozen=True)
-class MatchRequest:
-    """One matching run: which capture, which club, which subject."""
-
-    capture: str
-    club: str
-    stature_m: float = 1.71
-    mass_kg: float = 78.0
-    trunk_scale: float = 1.15
-    arm_scale: float = 1.10
-    shoulder_scale: float = 1.0
-    output_name: str | None = None
-    free_wrists: bool = False
-    bound_wrists: bool = False
-    fit_closure: bool = False
-    zmp_filter: bool = False
-    shooting_fit: int = 0
-    shooting_gain: float = 0.7
-    cutoff_hz: float | None = None
-    backend: str = "mujoco"
-    ik_backend: str = "lm"
-    tracking: str = "kkt"
-    step_mode: str = "physical"
-    solver: str = "quadprog"
-    output_root: Path | str | None = None
-    native_path: Path | str | None = None
-    osim_path: Path | str | None = None
-    candidate_path: Path | str | None = None
-    neural_mode: str = "classical"
-    neural_model: str = "driven_double_pendulum"
-    allow_fallback: bool = True
-    checkpoint_path: Path | str | None = None
-
-    def __post_init__(self) -> None:
-        if self.capture not in CAPTURES:
-            raise ValueError(f"Capture must be one of {CAPTURES}")
-        if self.club not in CLUBS:
-            raise ValueError(f"Club must be one of {CLUBS}")
-        if self.backend not in BACKENDS:
-            raise ValueError(f"backend must be one of {BACKENDS}")
-        if self.ik_backend not in IK_BACKENDS:
-            raise ValueError(f"ik_backend must be one of {IK_BACKENDS}")
-        if self.tracking not in TRACKING_BACKENDS:
-            raise ValueError(f"tracking must be one of {TRACKING_BACKENDS}")
-        if self.backend != "mujoco" and self.ik_backend != "lm":
-            raise ValueError("Native IK backends require backend=mujoco")
-        if self.backend != "mujoco" and self.tracking != "kkt":
-            raise ValueError("mj-inverse tracking requires backend=mujoco")
-        if self.backend == "pink" and self.ik_backend != "lm":
-            raise ValueError("Pink backend cannot use native MuJoCo IK")
-        if self.backend == "pink" and self.tracking != "kkt":
-            raise ValueError("Pink backend cannot use mj-inverse tracking")
-        if self.step_mode not in STEP_MODES:
-            raise ValueError(f"step_mode must be one of {STEP_MODES}")
-        if self.solver not in SOLVERS:
-            raise ValueError(f"solver must be one of {SOLVERS}")
-        for value in (
-            self.stature_m,
-            self.mass_kg,
-            self.trunk_scale,
-            self.arm_scale,
-            self.shoulder_scale,
-        ):
-            if not value > 0:
-                raise ValueError("Subject values and scale factors must be positive")
-        if self.free_wrists and self.bound_wrists:
-            raise ValueError("Cannot specify both free_wrists and bound_wrists")
-        if not isinstance(self.shooting_fit, int) or self.shooting_fit < 0:
-            raise ValueError("shooting_fit iterations must be a non-negative integer")
-        if not (0.0 <= self.shooting_gain <= 1.0):
-            raise ValueError("shooting_gain must be in [0, 1]")
-        if self.cutoff_hz is not None and not (0.0 < self.cutoff_hz < 180.0):
-            raise ValueError("cutoff_hz must be positive and below Nyquist (180 Hz)")
-        valid_modes = {
-            "classical": "classical",
-            "classical only": "classical",
-            "classical_only": "classical",
-            "preview": "preview",
-            "neural preview": "preview",
-            "neural_preview": "preview",
-            "verified": "verified",
-            "neural verified": "verified",
-            "neural_verified": "verified",
-        }
-        mode_key = str(self.neural_mode).strip().lower()
-        if mode_key not in valid_modes:
-            raise ValueError(
-                f"neural_mode must be one of 'classical', 'preview', 'verified', got {self.neural_mode!r}"
-            )
-        object.__setattr__(self, "neural_mode", valid_modes[mode_key])
-
-    @property
-    def allow_classical_fallback(self) -> bool:
-        return self.allow_fallback
-
-    @property
-    def document_name(self) -> str:
-        return f"full_body_spec_anthro_{self.club}"
-
-    @property
-    def run_name(self) -> str:
-        return self.output_name or f"anthro_{self.capture}"
-
-    @property
-    def document_output_dir(self) -> Path:
-        return assets.resolve_output_root(self.output_root)
-
-    @property
-    def document_path(self) -> Path:
-        return self.document_output_dir / f"{self.document_name}.json"
-
-    @property
-    def output_dir(self) -> Path:
-        root = self.document_output_dir
-        if self.output_root is not None:
-            return root / self.run_name
-        if root.joinpath("evidence/ground_support").is_dir() or root == FULL_BODY:
-            return root / "evidence/ground_support" / self.run_name
-        return root / self.run_name
 
 
 @dataclass(frozen=True)
@@ -463,23 +367,34 @@ def summarise_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
 
     Precondition: the receipt carries ``address``, ``ik`` and ``dynamics``
     blocks as written by the driver. Postcondition: every value is a plain
-    float, bool or string; missing optional blocks read as ``None``.
+    float, bool or string; missing optional blocks read as ``None`` — never as
+    a qualification claim the receipt does not make.
     """
     for key in ("address", "ik", "dynamics"):
         if key not in receipt:
             raise ValueError(f"Receipt lacks the {key} block")
     backend = receipt.get("backend", "mujoco")
     constrained = receipt["ik"].get("constrained_ik") or {}
-    all_frames_converged = constrained.get("all_frames_converged", True)
-    is_qualified = constrained.get("is_qualified", True)
+    acceptance = receipt.get("acceptance")
+    acceptance = acceptance if isinstance(acceptance, Mapping) else {}
     address = receipt["address"].get("calibrated", {})
     com = address.get("centre_of_mass", {})
     dynamics = receipt["dynamics"]
     backswing = dynamics.get("backswing_to_1s", {})
     summary: dict[str, Any] = {
         "backend": backend,
-        "is_qualified": is_qualified,
-        "all_frames_converged": all_frames_converged,
+        "is_qualified": constrained.get("is_qualified"),
+        "all_frames_converged": constrained.get("all_frames_converged"),
+        "acceptance_status": acceptance.get("status"),
+        "is_physically_accepted": acceptance.get("is_physically_accepted"),
+        "acceptance_qualification_note": acceptance.get("qualification_note"),
+        "failed_gates": sorted(
+            gate["name"]
+            for gate in (acceptance.get("gates") or ())
+            if isinstance(gate, Mapping)
+            and gate.get("status") == "failed"
+            and isinstance(gate.get("name"), str)
+        ),
         "capture": receipt.get("capture"),
         "club": (receipt.get("club") or {}).get("name"),
         "address_marker_rms_mm": _mm(address.get("marker_rms_m")),
@@ -509,6 +424,23 @@ def summarise_receipt(receipt: dict[str, Any]) -> dict[str, Any]:
 
 def _mm(value: Any) -> float | None:
     return None if value is None else round(float(value) * 1e3, 1)
+
+
+def acceptance_report_lines(summary: Mapping[str, Any], verdict: str) -> list[str]:
+    """The acceptance verdict, the receipt's own status, its note and failed gates."""
+    lines = [f"Acceptance: {verdict}"]
+    receipt_status = summary.get("acceptance_status")
+    if receipt_status is None:
+        lines.append("Receipt acceptance: not recorded")
+    elif receipt_status != verdict:
+        lines.append(f"Receipt acceptance: {receipt_status}")
+    note = summary.get("acceptance_qualification_note")
+    if note:
+        lines.append(f"Note: {note}")
+    failed = tuple(summary.get("failed_gates") or ())
+    if failed:
+        lines.append("Failed gates: " + ", ".join(failed))
+    return lines
 
 
 def read_summary(output_dir: Path) -> dict[str, Any]:
@@ -556,6 +488,7 @@ class ClubOnlyMatchRequest:
 
     @property
     def source_kind(self) -> str:
+        """Return the source kind of this request."""
         return "club_only_excel"
 
     def to_session(self) -> Any:

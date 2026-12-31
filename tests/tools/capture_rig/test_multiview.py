@@ -268,6 +268,7 @@ def test_snapshot_mode_composites_and_keeps_the_badge(tmp_path: Path) -> None:
 
 
 def test_layout_choice_round_trips_through_qsettings(tmp_path: Path) -> None:
+    _app()  # the application must exist before the first widget
     ini = tmp_path / "settings.ini"
 
     def settings() -> QSettings:

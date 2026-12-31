@@ -30,7 +30,7 @@ from matplotlib.figure import Figure
 from PyQt6 import QtCore, QtWidgets
 
 # Security: Use simpleeval for safe expression evaluation
-from simpleeval import SimpleEval
+from simpleeval import InvalidExpression, SimpleEval
 from src.shared.python.logging_pkg.logging_config import get_logger
 from src.shared.python.qt_utils.wheel_event_filter import suppress_wheel_on_widgets
 
@@ -373,6 +373,8 @@ class PendulumController(QtWidgets.QWidget):  # type: ignore[misc]
         # simpleeval may raise a variety of expression errors; catch the
         # common ones and fall back to a safe default with user feedback.
         except (
+            InvalidExpression,
+            ArithmeticError,
             ValueError,
             TypeError,
             SyntaxError,

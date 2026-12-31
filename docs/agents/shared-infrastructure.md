@@ -7,12 +7,15 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
 1. [Part 1: Native Camera and Model Hypothesis Admission](shared-infrastructure/part-01-native-camera-and-model-hypothesis-admis.md) through Tools Sidebar (Optional)
    - Native Camera and Model Hypothesis Admission
    - Engine Abstraction
+   - [Active joint strength surfaces](../development/strength_surface.md)
    - Simulation Backends (GPU-Ready, Backend-Agnostic)
+   - [Forward torque QP](../development/forward_qp.md)
    - Shot Pattern Experiments
    - Tools Ground-Model Consumer Boundary
    - Data Processing Provider Boundary
    - Signal Provider Boundary
    - Motion Matching (The Big One)
+   - [Measured v2 anatomical ROM](../development/measured_rom.md)
    - Cross-Engine Pose Interchange
    - Body-Part Visualisation Toolkit
    - Force and Torque Overlay Pipeline
@@ -29,6 +32,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Model Appearance (Engine-Agnostic Visuals)
    - Theme / Typography
    - Mocap Data Loading
+     - [Detector JSON Values](../motion_pipeline/formats.md#detector-json-values) use `motion_pipeline/sources/_detector_json.py` before point construction.
    - Launch Monitor Analytics
    - Logging / Config
    - Launcher Base
@@ -55,6 +59,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Native OpenSim Marker Geometry
    - Segmental Spine
    - Vertical Force Plates
+     - [Recorded Swing Audit](../research/grf_cop_audit/methods.md) — `src/shared/python/force_plates/swing_audit.py`
    - Putting Analytics
    - Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)
    - Motion Datasets (Canonical Swing Schema and `ud-swing` Inspector)
@@ -63,3 +68,46 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Flight and Rollout Unit Gate
 3. [Part 3: AffineDrift Comparison Fixtures](shared-infrastructure/part-03-affinedrift-comparison-fixtures.md)
    - AffineDrift Comparison Fixtures
+   - Support Polygon Geometry
+   - CI Runner Routing Evaluator
+   - Measured Prediction Loop
+   - [Twelve-Sensor RW3 Inverse Kinematics](../motion_pipeline/rw3_ik.md)
+   - [MAP Hip Joint Calibration](../../src/shared/python/motion_pipeline/scaling/map_hjc_calibration.py) (WP2 #17967)
+     - Supply the trusted WP1 digest, positive measured and template lengths (m), local marker offsets (m), and rigid pelvis-frame femur samples (m). Scale = measured/template. Offsets and lengths are inputs.
+     - Below 20° trimmed max pairwise span (80% of rays closest to the median ray, checked from the prior center and on post-fit inliers) or when fewer than `min_frames` inliers remain post-fit, retain its mean and multiply covariance by 1.05. Span alone cannot guarantee full excitation.
+     - Otherwise minimize Gaussian center prior cost plus Huber radial errors (10 mm cutoff, 4 mm noise) over center and radius. IRLS stops below a 0.1 µm step within 25 updates. Report the center block of inverse weighted information (m²).
+     - Run `python -O -m pytest --disable-socket tests/unit/motion_pipeline/test_map_hjc_calibration.py`. Seed 17967 requires error below 5 mm and squared Mahalanobis distance ≤16.27. Seed 777 requires below 6 mm with 15% outliers. Synthetic evidence only.
+   - Tool Contract
+   - Matched-Swing Partition Isolation
+   - Grip Load Reports
+   - Swing Report Capture Manifest
+   - [Motion Capture Conversion](../motion_pipeline/formats.md#converting-motion-captures)
+     uses `motion_pipeline.converter.convert` for single files and `convert_batch` for folders.
+   - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
+   - [Synthetic Club Builds](../research/club_build.md)
+   - [Shaft Replay Sweeps and Pareto Ranking](../research/shaft_replay.md)
+   - [Tagged C3D Pose Decoding](../../src/shared/python/motion_pipeline/transforms/__init__.py)
+     uses `decode_triads(C3DAdapter().load_tagged(path))` with ezc3d. UD v1 stores
+     local X and Y columns as 100 mm offsets in Z-up coordinates. The normalized
+     Gram matrix must match identity within 1e-4 before cross-product recovery.
+     [RW3 Export](../../src/shared/python/motion_pipeline/sinks/rw3_sink.py)
+     requires complete, evenly sampled poses. Pass the C3D source path to
+     `write_any` to retain earlier calibration losses in the receipt.
+   - [Rigid Marker Cluster Reconstruction](../motion_pipeline/formats.md#rigid-marker-cluster-reconstruction)
+     uses [reconstruct_clusters](../../src/shared/python/motion_pipeline/transforms/cluster_poses.py)
+     for untagged captures with registered marker offsets in metres.
+   - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
+   - [Pelvis and Chest Motion](../motion_pipeline/center_kinematics.md)
+   - [Bilateral Wrist and Bushing Limits](../motion_pipeline/rw3_wrist.md#bilateral-wrist-and-bushing-limits)
+   - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
+   - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
+   - [Fleet Render](../../src/shared/python/fleet_render/cli.py) validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
+   - [Swing variation bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance.
+   - [Swing variation comparison view](../../src/shared/python/swing_comparison/variation_view.py) for the headless ratio table, phase/time overlays, validity badges and failed-solve placeholder over bundle v1.
+   - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
+   - [Comparison Preset](../../src/shared/python/showcase/comparison_preset.py) — Two matched swings with provenance, alignment and normalisation. Load it with `preset_07_registry.resolve_preset_file`; [Comparison Layout](../../src/shared/python/fleet_render/comparison_layout.py) gives the split panels and the regenerator entry.
+   - [Motion Layers](../../src/shared/python/motion_layers/__init__.py) — Kinematic isolation at the thorax: pivot and arm clocks, hard-cut takes and a flagged replay that dynamics code refuses. See [Motion Layers](../motion_pipeline/motion_layers.md).
+   - [Held-Out Swing Validation](../research/force_plate_contract/held_out.md) — Compare frozen predictions with paired plate and launch monitor exports.
+   - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
+   - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.
+   - [Shot Sampling](../../src/shared/python/physics/shot_sampling.py) generates paired scenarios with assumed spreads. See [Shot Lab Sampling](../development/shot_lab_sampling.md).

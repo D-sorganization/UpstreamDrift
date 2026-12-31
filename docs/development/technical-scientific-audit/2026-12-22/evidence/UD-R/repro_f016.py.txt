@@ -1,0 +1,24 @@
+"""F-UD-016 reproduction: 2*acos(|q1.q2|) loses small angles."""
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.motion_matching._geodesic import quaternion_geodesic_angles, rotmat_frobenius_distances
+
+def atan2_angle(q1, q2):
+    q1 = q1 / np.linalg.norm(q1, axis=1, keepdims=True); q2 = q2 / np.linalg.norm(q2, axis=1, keepdims=True)
+    s = np.where(np.einsum("ij,ij->i", q1, q2) < 0, -1.0, 1.0)[:, None]
+    return 4.0 * np.arctan2(np.linalg.norm(q1 - s * q2, axis=1), np.linalg.norm(q1 + s * q2, axis=1))
+
+rng = np.random.default_rng(1)
+q = rng.normal(size=4); q /= np.linalg.norm(q)
+axis = np.array([0.3, -0.5, 0.8]); axis /= np.linalg.norm(axis)
+def qmul(a, b):
+    w1,x1,y1,z1 = a; w2,x2,y2,z2 = b
+    return np.array([w1*w2-x1*x2-y1*y2-z1*z2, w1*x2+x1*w2+y1*z2-z1*y2, w1*y2-x1*z2+y1*w2+z1*x2, w1*z2+x1*y2-y1*x2+z1*w2])
+print(f"{'true angle':>12} {'repo 2*acos':>14} {'rel err':>9} {'atan2 form':>14} {'rel err':>9} {'frobenius':>12}")
+for th in (1e-3, 1e-5, 1e-7, 3e-8, 1e-8, 1e-9):
+    dq = np.concatenate([[np.cos(th / 2)], np.sin(th / 2) * axis])
+    q2 = qmul(dq, q)
+    a = quaternion_geodesic_angles(q[None], q2[None])[0]
+    b = atan2_angle(q[None], q2[None])[0]
+    f = rotmat_frobenius_distances(q[None], q2[None])[0]
+    print(f"{th:12.1e} {a:14.6e} {abs(a-th)/th:9.1e} {b:14.6e} {abs(b-th)/th:9.1e} {f:12.4e}")

@@ -1,0 +1,17 @@
+"""UD-I: resample() down-samples by linear interpolation with no anti-alias filter."""
+import numpy as np
+from src.shared.python.motion_pipeline.contracts import Marker, MarkerFrame, MarkerTrajectory
+from src.shared.python.motion_pipeline.preprocessing import resample
+
+fs, f_hi, amp = 240.0, 50.0, 0.005           # 5 mm, 50 Hz marker vibration on a 240 Hz capture
+n = 480
+frames = [MarkerFrame(timestamp=i / fs, frame_index=i, markers={
+    "A": Marker(name="A", x=amp * np.sin(2 * np.pi * f_hi * i / fs), y=0.0, z=0.0)}) for i in range(n)]
+out = resample(MarkerTrajectory(id="t", frames=frames), target_fps=60.0)
+x = np.array([f.markers["A"].x for f in out.frames])
+t = np.array([f.timestamp for f in out.frames])
+spec = np.abs(np.fft.rfft(x * np.hanning(x.size))) / (x.size / 4)
+freqs = np.fft.rfftfreq(x.size, d=float(np.median(np.diff(t))))
+k = int(np.argmax(spec))
+print(f"output rate {1/np.median(np.diff(t)):.1f} Hz (Nyquist 30 Hz), {x.size} frames")
+print(f"input: {amp*1e3:.1f} mm at {f_hi:.0f} Hz -> output: {spec[k]*1e3:.2f} mm at {freqs[k]:.1f} Hz (aliased; nothing at 10 Hz existed in the input)")

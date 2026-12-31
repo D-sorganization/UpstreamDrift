@@ -114,25 +114,24 @@ deterministic test runs).
 ## Agentic tools
 
 The chat assistant invokes registered tools through the AI tool
-registry. The current cross-engine example:
+registry. `ChatService` builds its simulation tools from
+`SimulationMcpServer.tool_specs()` through
+[`src/sim_run/chat_tools.py`](../../src/sim_run/chat_tools.py), so a tool added
+to `ud-sim-mcp` appears in chat with the same schema (ADR-0066, #17306):
 
-```python
-from src.shared.python.ai.tools.sidekick_analytics import (
-    summarize_simulation_run,
-)
+- `submit_run` runs in the background. `submit_run` and `get_run` wait up to
+  15 s for the run to finish, then report its current status.
+- Results that name a run list its `artifacts`. The `tool_call_result`
+  WebSocket event carries the same state in `run`, and the web chat shows it.
+- Result data over 64 KiB is stored as the `result_data.json` artifact, and
+  `fetch_artifact` text is cut at that length with `truncated: true`.
+- `summarize_simulation_run` reads the same `./sim_results` store.
+- Tools whose handlers only answered `not_implemented` are not offered.
 
-summary = summarize_simulation_run("run_2026_05_15_42")
-# {"run_id": "...", "engine": "mujoco", "duration_s": 4.2,
-#  "n_frames": 420, "key_metrics": {...},
-#  "summary": "Mujoco run completed in 4.2 s over 420 frames..."}
-```
+The PyQt6 chat dock ignores the `run` field; its source is in Tools.
 
-Manifests are read from `~/.golf_modeling_suite/runs/<run_id>/manifest.json`
-by default; override via `UPSTREAMDRIFT_SIM_RUNS_DIR`. The tool
-rejects `run_id` values containing `/`, `\`, or `..` to prevent path
-traversal.
-
-Register new analytical surfaces alongside `sidekick_analytics.py` and
+Register new simulation tools in `tool_specs()`. Register other analytical
+surfaces alongside `sidekick_analytics.py` and
 add the registration to
 `src/shared/python/ai/sample_tools.register_golf_suite_tools` so the
 default `ChatService` picks them up.

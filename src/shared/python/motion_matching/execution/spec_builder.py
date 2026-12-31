@@ -172,6 +172,7 @@ def body_fixed_xyz(angles: np.ndarray) -> np.ndarray:
 
 
 def transform(rotation: np.ndarray, translation: np.ndarray) -> np.ndarray:
+    """Return the 4x4 homogeneous transform of a rotation and translation."""
     t = np.eye(4)
     t[:3, :3] = rotation
     t[:3, 3] = translation
@@ -211,6 +212,7 @@ def _vector(frame: Any, tag: str) -> np.ndarray:
 
 
 def read_osim(osim: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Read body mass properties and joints from an OpenSim model file."""
     model = ET.parse(str(osim)).getroot().find("Model")
     if model is None:
         raise ValueError(f"No Model tag found in OpenSim file {osim}")
@@ -952,6 +954,8 @@ def compose_anthropometric_document(
         trunk_scale=float(kwargs.get("trunk_scale", 1.0)),
         arm_scale=float(kwargs.get("arm_scale", 1.0)),
         shoulder_scale=float(kwargs.get("shoulder_scale", 1.0)),
+        upper_arm_scale=kwargs.get("upper_arm_scale"),
+        forearm_scale=kwargs.get("forearm_scale"),
         club=club_spec,
         grip_roll_deg=float(kwargs.get("grip_roll_deg", 0.0)),
         grip_rotation_deg={
@@ -1149,12 +1153,15 @@ def _preset_kwargs(argv: Sequence[str] | None) -> dict[str, Any]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Build the anthropometric spec from command-line arguments."""
     preset = _preset_kwargs(argv)
     flags = {k: preset.pop(v) for k, v in _PRESET_FLAGS.items() if preset}
     parser = build_parser(flags)
     args = parser.parse_args(argv)
     if flags and args.club != flags["club"]:
         parser.error(f"--club must be the preset's {flags['club']!r}")
+    if flags and args.arm_scale != flags["arm_scale"]:  # the explicit flag wins
+        preset.update(upper_arm_scale=None, forearm_scale=None)
     build_anthropometric_spec(
         native_path=args.native,
         osim_path=args.osim,

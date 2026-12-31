@@ -233,7 +233,7 @@ sg-optimizer = ["pyproj>=3.6.0"]
 # pyarrow powers the Parquet IO in scripts/compact_swing_dataset.py and the
 # dataset_tools loaders (hard top-level imports, not lazy), so it ships with
 # the data extra rather than being treated as optional.
-data = ["pandas>=2.0.0", "pandera>=0.20.0", "pyarrow>=14.0.0"]
+data = ["pandas>=2.0.0", "pandera>=0.20.0", "pyarrow>=26.0.1"]
 
 # Analysis extras
 analysis = ["opencv-python>=4.8.0", "scikit-learn>=1.3.0"]
@@ -270,6 +270,7 @@ loop-nullspace = ["highspy>=1.15", "clarabel>=0.11"]
 
 # Development and testing
 dev = [
+    "cvss==3.6",
     "pytest>=9.0.3,<9.2.0",
     "pytest-cov>=4.0.0",
     "pytest-mock>=3.0.0",
@@ -282,7 +283,7 @@ dev = [
     # Required for tests that import common_utils and model_explorer
     "pandas>=2.0.0",
     # Required for Parquet IO tests (compact_swing_dataset compactor/loader suites)
-    "pyarrow>=14.0.0",
+    "pyarrow>=26.0.1",
     "defusedxml>=0.7.0",
     # Required for plotting tests
     "matplotlib>=3.10.8",
@@ -381,6 +382,8 @@ ui = [
 all = ["upstream-drift[all-engines,analysis,pose,biomechanics,rl,urdf,dev]"]
 
 [project.scripts]
+mocap-convert = "src.shared.python.motion_pipeline.converter:main"
+ud = "src.shared.python.motion_pipeline.converter:ud_main"
 # Point at the canonical launcher rather than the deprecated launch_golf_suite
 # shim: the shim emits a DeprecationWarning telling the user to "use the
 # upstream-drift console script", which is what they just ran (#8031).
@@ -389,12 +392,15 @@ upstream-drift = "launch_upstream_drift:main"
 # build_hooks.py requires the exact Tools gitlink and assembles parent modules
 # before the UpstreamDrift-owned extensions classified in the ownership manifest.
 sidekick = "sidekick.__main__:main"
+fleet-render = "src.shared.python.fleet_render.cli:main"
 # Headless simulation batch runner CLI (Epic #14085 / #14090).
 ud-sim = "src.sim_run.cli:main"
 # Stdio MCP adapter for the sim_run Agent API (#15020).
 ud-sim-mcp = "src.sim_run.mcp:main"
 # Motion dataset inspector CLI (Motion Datasets 2/5, #16462).
 ud-swing = "src.shared.python.motion_datasets.cli:main"
+# Swing capture report and Impact-aligned comparison (#17825).
+swing-report = "src.shared.python.reporting.swing_report.capture_cli:main"
 
 [project.entry-points."upstream_drift.engines"]
 # Third-party engines register here via pyproject.toml:
@@ -503,6 +509,9 @@ packages = [
 # launch_golf_suite.py does `from launch_upstream_drift import ...` at module
 # load, so shipping only the shim leaves the console script dead (#8031).
 "launch_upstream_drift.py" = "launch_upstream_drift.py"
+# swing-report validates against these; validator.py finds them beside src/.
+"schemas/swing-report-manifest-v1.json" = "schemas/swing-report-manifest-v1.json"
+"schemas/swing-report-v1.json" = "schemas/swing-report-v1.json"
 # NOTE: ui/dist is force-included dynamically by build_hooks.py, not here — a
 # static entry would hard-fail the build whenever the frontend is not built.
 
@@ -645,43 +654,23 @@ exclude = [
     "src/shared/python/sidekick/",
     "src/engines/Simscape_Multibody_Models/2D_Golf_Model",
     "src/engines/Simscape_Multibody_Models/3D_Golf_Model",
-    "vendor/",
-    "src/shared/models/",
     # Pending type annotation cleanup (consolidated PR 2026-01-31)
     "src/shared/python/plotting/",
     "src/shared/python/ui/qt/widgets/",
     "src/launchers/",
     # Additional directories with complex typing issues (pre-existing)
-    "src/shared/python/pose_editor/",
-    "src/shared/python/ai/gui/",
     "src/engines/physics_engines/pinocchio/python/pinocchio_golf/pose_editor_tab.py",
-    "src/engines/physics_engines/drake/python/src/pose_editor_tab.py",
     "src/shared/python/pose_estimation/",
-    "src/shared/python/ui/adapters/",
     "src/shared/python/ui/",
     # Mixin-based decomposition files (attr-defined false positives)
     "src/engines/physics_engines/drake/python/src/",
     "src/engines/physics_engines/mujoco/python/humanoid_launcher_analysis.py",
     "src/engines/physics_engines/mujoco/python/humanoid_launcher_sim.py",
     "src/engines/physics_engines/mujoco/python/humanoid_launcher_ui.py",
-    # Test stubs with pre-existing issues
-    "src/engines/physics_engines/drake/python/tests/",
-    # Root/example scripts use runtime src. prefixed imports
-    "installer/",
     # numpy-stubs version divergence on self-hosted vs GitHub-hosted runners
     # These files have pre-existing type issues exposed by numpy>=2.0 stubs
-
-    "src/shared/python/perturbation/statistics.py",
-    "src/shared/python/model_generation/core/physics_validation.py",
-    "src/shared/python/model_generation/core/constants.py",
-    "src/learning/imitation/dataset.py",
-    "src/engines/physics_engines/mujoco/docker/",
-    "src/deployment/realtime/controller.py",
     "src/shared/python/pendulum_simulator/simulation.py",
     "src/shared/python/signal_toolkit/",
-    "src/api/routes/putting_green.py",
-    "src/api/routes/physics.py",
-    "src/api/routes/analysis_tools.py",
     # numpy-stubs floating/signedinteger type-narrowing divergence (mypy 1.20.1 + numpy 2.2.x)
     # These files surface new type errors on runners with numpy 2.2.x stubs but pass
     # on runners with numpy 2.3.x stubs. Excluded until numpy stubs stabilise across runners.

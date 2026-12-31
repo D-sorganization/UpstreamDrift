@@ -1,0 +1,132 @@
+{
+  "items": [
+    "ZTCF Drift: Hand Forces, Ground Reaction and Shading  [video: case_ztcf]",
+    "ZVCF Control: Hand Forces, Ground Reaction and Shading  [video: case_zvcf]",
+    "Total: Hand Forces, Ground Reaction and Shading  [video: case_total]",
+    "ZTCF + ZVCF = Total, Tip to Tail, per Hand  [video: tip_to_tail]",
+    "ZTCF Drift: Equivalent Force and Couple at the Midpoint of the Hands  [video: midhands_ztcf]",
+    "ZVCF Control: Equivalent Force and Couple at the Midpoint of the Hands  [video: midhands_zvcf]",
+    "Total: Equivalent Force and Couple at the Midpoint of the Hands  [video: midhands_total]",
+    "ZTCF, ZVCF and Total Side by Side  [grid: case_grid]",
+    "Midhands Force and Couple: ZTCF, ZVCF and Total  [grid: midhands_grid]",
+    "Key Phases: ZTCF, ZVCF and Total  [phase_sheet: phase_sheet]",
+    "Key Phases: Midhands Force and Couple  [phase_sheet: midhands_phase_sheet]",
+    "Cross-Engine Swing Report Charts  [chart_set: report_charts]",
+    "Swing Report Summary  [summary: swing_summary]"
+  ],
+  "packages": {
+    "default": {
+      "ticked": [
+        "ZTCF Drift: Hand Forces, Ground Reaction and Shading  [video: case_ztcf]",
+        "ZVCF Control: Hand Forces, Ground Reaction and Shading  [video: case_zvcf]",
+        "Total: Hand Forces, Ground Reaction and Shading  [video: case_total]",
+        "ZTCF + ZVCF = Total, Tip to Tail, per Hand  [video: tip_to_tail]",
+        "Total: Equivalent Force and Couple at the Midpoint of the Hands  [video: midhands_total]",
+        "ZTCF, ZVCF and Total Side by Side  [grid: case_grid]",
+        "Key Phases: ZTCF, ZVCF and Total  [phase_sheet: phase_sheet]"
+      ],
+      "preview": [
+        "14 jobs",
+        "planned      case_ztcf@face_on@0.25x                  ZTCF Drift: Hand Forces, Ground Reaction and Shading",
+        "planned      case_ztcf@down_the_line@0.25x            ZTCF Drift: Hand Forces, Ground Reaction and Shading",
+        "planned      case_zvcf@face_on@0.25x                  ZVCF Control: Hand Forces, Ground Reaction and Shading",
+        "planned      case_zvcf@down_the_line@0.25x            ZVCF Control: Hand Forces, Ground Reaction and Shading",
+        "planned      case_total@face_on@0.25x                 Total: Hand Forces, Ground Reaction and Shading",
+        "planned      case_total@down_the_line@0.25x           Total: Hand Forces, Ground Reaction and Shading",
+        "planned      tip_to_tail@face_on@0.25x                ZTCF + ZVCF = Total, Tip to Tail, per Hand",
+        "planned      tip_to_tail@down_the_line@0.25x          ZTCF + ZVCF = Total, Tip to Tail, per Hand",
+        "planned      midhands_total@face_on@0.25x             Total: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_total@down_the_line@0.25x       Total: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      case_grid@face_on@0.25x                  ZTCF, ZVCF and Total Side by Side",
+        "planned      case_grid@down_the_line@0.25x            ZTCF, ZVCF and Total Side by Side",
+        "planned      phase_sheet@face_on@0.25x                Key Phases: ZTCF, ZVCF and Total",
+        "planned      phase_sheet@down_the_line@0.25x          Key Phases: ZTCF, ZVCF and Total"
+      ]
+    },
+    "midhands": {
+      "ticked": [
+        "ZTCF Drift: Equivalent Force and Couple at the Midpoint of the Hands  [video: midhands_ztcf]",
+        "ZVCF Control: Equivalent Force and Couple at the Midpoint of the Hands  [video: midhands_zvcf]",
+        "Total: Equivalent Force and Couple at the Midpoint of the Hands  [video: midhands_total]",
+        "Midhands Force and Couple: ZTCF, ZVCF and Total  [grid: midhands_grid]",
+        "Key Phases: Midhands Force and Couple  [phase_sheet: midhands_phase_sheet]"
+      ],
+      "preview": [
+        "10 jobs",
+        "planned      midhands_ztcf@face_on@0.25x              ZTCF Drift: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_ztcf@down_the_line@0.25x        ZTCF Drift: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_zvcf@face_on@0.25x              ZVCF Control: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_zvcf@down_the_line@0.25x        ZVCF Control: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_total@face_on@0.25x             Total: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_total@down_the_line@0.25x       Total: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_grid@face_on@0.25x              Midhands Force and Couple: ZTCF, ZVCF and Total",
+        "planned      midhands_grid@down_the_line@0.25x        Midhands Force and Couple: ZTCF, ZVCF and Total",
+        "planned      midhands_phase_sheet@face_on@0.25x       Key Phases: Midhands Force and Couple",
+        "planned      midhands_phase_sheet@down_the_line@0.25x Key Phases: Midhands Force and Couple"
+      ]
+    },
+    "full": {
+      "ticked": [
+        "ZTCF Drift: Hand Forces, Ground Reaction and Shading  [video: case_ztcf]",
+        "ZVCF Control: Hand Forces, Ground Reaction and Shading  [video: case_zvcf]",
+        "Total: Hand Forces, Ground Reaction and Shading  [video: case_total]",
+        "ZTCF + ZVCF = Total, Tip to Tail, per Hand  [video: tip_to_tail]",
+        "ZTCF Drift: Equivalent Force and Couple at the Midpoint of the Hands  [video: midhands_ztcf]",
+        "ZVCF Control: Equivalent Force and Couple at the Midpoint of the Hands  [video: midhands_zvcf]",
+        "Total: Equivalent Force and Couple at the Midpoint of the Hands  [video: midhands_total]",
+        "ZTCF, ZVCF and Total Side by Side  [grid: case_grid]",
+        "Midhands Force and Couple: ZTCF, ZVCF and Total  [grid: midhands_grid]",
+        "Key Phases: ZTCF, ZVCF and Total  [phase_sheet: phase_sheet]",
+        "Key Phases: Midhands Force and Couple  [phase_sheet: midhands_phase_sheet]"
+      ],
+      "preview": [
+        "22 jobs",
+        "planned      case_ztcf@face_on@0.25x                  ZTCF Drift: Hand Forces, Ground Reaction and Shading",
+        "planned      case_ztcf@down_the_line@0.25x            ZTCF Drift: Hand Forces, Ground Reaction and Shading",
+        "planned      case_zvcf@face_on@0.25x                  ZVCF Control: Hand Forces, Ground Reaction and Shading",
+        "planned      case_zvcf@down_the_line@0.25x            ZVCF Control: Hand Forces, Ground Reaction and Shading",
+        "planned      case_total@face_on@0.25x                 Total: Hand Forces, Ground Reaction and Shading",
+        "planned      case_total@down_the_line@0.25x           Total: Hand Forces, Ground Reaction and Shading",
+        "planned      tip_to_tail@face_on@0.25x                ZTCF + ZVCF = Total, Tip to Tail, per Hand",
+        "planned      tip_to_tail@down_the_line@0.25x          ZTCF + ZVCF = Total, Tip to Tail, per Hand",
+        "planned      midhands_ztcf@face_on@0.25x              ZTCF Drift: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_ztcf@down_the_line@0.25x        ZTCF Drift: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_zvcf@face_on@0.25x              ZVCF Control: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_zvcf@down_the_line@0.25x        ZVCF Control: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_total@face_on@0.25x             Total: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      midhands_total@down_the_line@0.25x       Total: Equivalent Force and Couple at the Midpoint of the Hands",
+        "planned      case_grid@face_on@0.25x                  ZTCF, ZVCF and Total Side by Side",
+        "planned      case_grid@down_the_line@0.25x            ZTCF, ZVCF and Total Side by Side",
+        "planned      midhands_grid@face_on@0.25x              Midhands Force and Couple: ZTCF, ZVCF and Total",
+        "planned      midhands_grid@down_the_line@0.25x        Midhands Force and Couple: ZTCF, ZVCF and Total",
+        "planned      phase_sheet@face_on@0.25x                Key Phases: ZTCF, ZVCF and Total",
+        "planned      phase_sheet@down_the_line@0.25x          Key Phases: ZTCF, ZVCF and Total",
+        "planned      midhands_phase_sheet@face_on@0.25x       Key Phases: Midhands Force and Couple",
+        "planned      midhands_phase_sheet@down_the_line@0.25x Key Phases: Midhands Force and Couple"
+      ]
+    }
+  },
+  "log": {
+    "error_without_bundle": "Error: choose a swing bundle file",
+    "error_without_out": "Error: choose an output folder",
+    "started": "Running: <python> -m src.tools.swing_report_package --bundle recorded/swing.npz --out recorded/out --swing swing --club Driver --package midhands --add case_ztcf --drop midhands_phase_sheet",
+    "finished": "Finished with exit status 2"
+  },
+  "buttons": {
+    "idle": {
+      "preview": true,
+      "run": true,
+      "stop": false
+    },
+    "running": {
+      "preview": false,
+      "run": false,
+      "stop": true
+    },
+    "after_run": {
+      "preview": true,
+      "run": true,
+      "stop": false
+    }
+  }
+}

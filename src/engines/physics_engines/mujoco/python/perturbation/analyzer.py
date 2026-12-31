@@ -33,11 +33,20 @@ Delegates noise generation and coefficient perturbation to the shared
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
+from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf.counterfactuals import (  # noqa: E501
+    BaselineSnapshot,
+    ImpactPlaneSpec,
+    PulseProtocol,
+    SensitivityResult,
+    mujoco_paired_centered_sensitivity,
+)
+from src.shared.python.core.constants import GRAVITY_M_S2
 from src.shared.python.perturbation.perturbation_base import (
     MANDATORY_METRICS,
     ComparisonReport,
@@ -57,8 +66,8 @@ __all__ = [
 # Minimal MJCF model for testing (2-DOF pendulum with 2 actuators)
 # ---------------------------------------------------------------------------
 
-_MINIMAL_MJCF: str = """<mujoco model="minimal_pendulum">
-  <option timestep="0.005" gravity="0 0 -9.80665"/>
+_MINIMAL_MJCF: str = f"""<mujoco model="minimal_pendulum">
+  <option timestep="0.005" gravity="0 0 -{float(GRAVITY_M_S2)}"/>
   <worldbody>
     <body name="link1" pos="0 0 1">
       <joint name="j1" type="hinge" axis="0 1 0"/>
@@ -113,6 +122,7 @@ class MuJoCoSimResult:
 
     @property
     def n_steps(self) -> int:
+        """Return the number of recorded simulation steps."""
         return len(self.t)
 
 
@@ -213,6 +223,40 @@ class MuJoCoPerturbationAnalyzer(PerturbationAnalyzerBase):
 
     def _get_v_traj(self, sim_result: MuJoCoSimResult) -> np.ndarray:
         return sim_result.qvel_traj
+
+    def restore_baseline_state(self, data: object, snapshot: BaselineSnapshot) -> None:
+        """Restore a counterfactuals-owned baseline snapshot into ``data``."""
+        if not isinstance(snapshot, BaselineSnapshot):
+            raise TypeError("snapshot must be a BaselineSnapshot")
+        snapshot.restore(self._model, data)  # type: ignore[arg-type]
+
+    def paired_torque_pulse_sensitivity(
+        self,
+        *,
+        qpos0: np.ndarray,
+        qvel0: np.ndarray,
+        ctrl0: np.ndarray,
+        protocol: PulseProtocol,
+        impact_plane: ImpactPlaneSpec,
+        execution_order: str = "plus_first",
+        real_swing_ancestor_check: Callable[[str], bool] | None = None,
+    ) -> SensitivityResult:
+        """Centered torque-pulse sensitivity S_j via counterfactuals (#17551).
+
+        Baseline restoration is owned by
+        :class:`BaselineSnapshot` in ``counterfactuals``; this analyzer only
+        supplies its model, so reversed execution order is invariant.
+        """
+        return mujoco_paired_centered_sensitivity(
+            self._model,
+            qpos0=qpos0,
+            qvel0=qvel0,
+            ctrl0=ctrl0,
+            protocol=protocol,
+            impact_plane=impact_plane,
+            execution_order=execution_order,
+            real_swing_ancestor_check=real_swing_ancestor_check,
+        )
 
     def _validate_sim_result_type(self, sim_result: object) -> None:
         if not isinstance(sim_result, MuJoCoSimResult):

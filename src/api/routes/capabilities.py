@@ -141,6 +141,10 @@ def get_candidate_session_capability(
     return {
         "status": session.status,
         "is_accepted": session.is_accepted,
+        "acceptance_source": session.acceptance_source,
+        "rejection_reason": session.rejection_reason,
+        "hash_bound": session.hash_bound,
+        "whole_marker_rmse_m": session.rms_error,
         "engine": session.engine,
         "candidate_sha256": session.candidate_sha256,
         "model_sha256": session.model_sha256,

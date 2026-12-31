@@ -16,10 +16,11 @@ Design by Contract:
 from __future__ import annotations
 
 import math
+import numbers
 from dataclasses import dataclass, field, fields
 from typing import Protocol
 
-from src.shared.python.contracts import ensure, require
+from src.shared.python.contracts import PreconditionError, ensure, require
 
 
 class MeasuredImpact(Protocol):
@@ -41,6 +42,25 @@ class MeasuredImpact(Protocol):
 
 #: Face is weighted this many times path by default (panel review, epic #14556).
 FACE_TO_PATH_RATIO = 10.0
+
+
+def _finite_float(name: str, value: object) -> float:
+    """``value`` as a finite float, checked before any coercion.
+
+    Raises ``PreconditionError`` explicitly (not via ``require``), so the
+    check holds under ``python -O``: bools (incl. ``np.bool_``), strings,
+    complex values, non-numbers, overflowing ints and non-finite values
+    are refused instead of silently coerced (``True`` -> 1.0).
+    """
+    number = math.nan
+    if isinstance(value, numbers.Real) and not isinstance(value, bool):
+        try:
+            number = float(value)
+        except (OverflowError, TypeError, ValueError):
+            number = math.nan
+    if not math.isfinite(number):
+        raise PreconditionError(f"{name} must be a finite number", value)
+    return number
 
 
 @dataclass(frozen=True)
@@ -66,12 +86,10 @@ class ImpactWeights:
 
     def __post_init__(self) -> None:
         for f in fields(self):
-            value = getattr(self, f.name)
-            require(
-                math.isfinite(value) and value > 0.0,
-                f"weight {f.name} must be positive and finite",
-                value,
-            )
+            value = _finite_float(f"weight {f.name}", getattr(self, f.name))
+            if not value > 0.0:
+                raise PreconditionError(f"weight {f.name} must be positive", value)
+            object.__setattr__(self, f.name, value)
 
 
 @dataclass(frozen=True)
@@ -96,19 +114,18 @@ class ImpactTarget:
             "strike_offset_x_m",
             "strike_offset_y_m",
         ):
-            value = getattr(self, name)
-            require(math.isfinite(value), f"{name} must be finite", value)
+            object.__setattr__(self, name, _finite_float(name, getattr(self, name)))
         if self.speed_mph is not None:
-            require(
-                math.isfinite(self.speed_mph) and self.speed_mph > 0.0,
-                "speed_mph must be positive and finite",
-                self.speed_mph,
-            )
-        require(
-            math.isfinite(self.strike_scale_m) and self.strike_scale_m > 0.0,
-            "strike_scale_m must be positive and finite",
-            self.strike_scale_m,
-        )
+            speed = _finite_float("speed_mph", self.speed_mph)
+            if not speed > 0.0:
+                raise PreconditionError("speed_mph must be positive", speed)
+            object.__setattr__(self, "speed_mph", speed)
+        scale = _finite_float("strike_scale_m", self.strike_scale_m)
+        if not scale > 0.0:
+            raise PreconditionError("strike_scale_m must be positive", scale)
+        object.__setattr__(self, "strike_scale_m", scale)
+        if not isinstance(self.weights, ImpactWeights):
+            raise PreconditionError("weights must be an ImpactWeights", self.weights)
 
     def deviation(self, c: MeasuredImpact) -> float:
         """Weighted squared deviation of ``c`` from this target (0 on target).
@@ -116,26 +133,30 @@ class ImpactTarget:
         Preconditions: face and path available and all used values finite
         (never invented); an unavailable strike location skips the strike term.
         """
-        face, path = c.face_deg, c.path_deg
         require(
-            face is not None and path is not None,
+            c.face_deg is not None and c.path_deg is not None,
             "face and path must be available to score a shot",
         )
-        assert face is not None and path is not None  # narrowing for mypy
+        face = _finite_float("measured face_deg", c.face_deg)
+        path = _finite_float("measured path_deg", c.path_deg)
+        aoa = _finite_float("measured aoa_deg", c.aoa_deg)
         w = self.weights
         total = (
             w.face * (face - self.face_deg) ** 2
             + w.path * (path - self.path_deg) ** 2
-            + w.aoa * (c.aoa_deg - self.aoa_deg) ** 2
+            + w.aoa * (aoa - self.aoa_deg) ** 2
         )
         if c.strike_offset_x_m is not None and c.strike_offset_y_m is not None:
+            sx = _finite_float("measured strike_offset_x_m", c.strike_offset_x_m)
+            sy = _finite_float("measured strike_offset_y_m", c.strike_offset_y_m)
             s = self.strike_scale_m
             total += w.strike * (
-                ((c.strike_offset_x_m - self.strike_offset_x_m) / s) ** 2
-                + ((c.strike_offset_y_m - self.strike_offset_y_m) / s) ** 2
+                ((sx - self.strike_offset_x_m) / s) ** 2
+                + ((sy - self.strike_offset_y_m) / s) ** 2
             )
         if self.speed_mph is not None:
-            total += w.speed * (c.speed_mph - self.speed_mph) ** 2
+            speed = _finite_float("measured speed_mph", c.speed_mph)
+            total += w.speed * (speed - self.speed_mph) ** 2
         require(math.isfinite(total), "measured impact must be finite", total)
         ensure(total >= 0.0, "deviation must be non-negative", total)
         return total

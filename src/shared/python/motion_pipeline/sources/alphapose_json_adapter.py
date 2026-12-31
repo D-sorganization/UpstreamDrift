@@ -22,10 +22,10 @@ from pathlib import Path
 
 from src.shared.python.motion_pipeline.contracts import (
     Calibration,
-    Keypoint,
     KeypointFrame,
     KeypointSequence,
 )
+from src.shared.python.motion_pipeline.sources._detector_json import flat_keypoints
 from src.shared.python.motion_pipeline.sources.base import (
     MocapSourceAdapter,
     SourceMetadata,
@@ -53,6 +53,7 @@ class AlphaPoseJSONAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Identify AlphaPose JSON by name or payload structure."""
         p = Path(path)
         if p.suffix.lower() != ".json":
             return False
@@ -74,6 +75,7 @@ class AlphaPoseJSONAdapter(MocapSourceAdapter):
         )
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Report the schema, units, frame rate and count of distinct image IDs."""
         p = Path(path)
         data = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(data, list):
@@ -92,6 +94,7 @@ class AlphaPoseJSONAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> KeypointSequence:
+        """Load the highest scoring detection per image and validate raw point values."""
         p = Path(path)
         if not p.exists():
             raise FileNotFoundError(f"AlphaPose JSON not found: {p}")
@@ -114,15 +117,7 @@ class AlphaPoseJSONAdapter(MocapSourceAdapter):
         frames: list[KeypointFrame] = []
         for idx, (_fid, item) in enumerate(ordered):
             flat = item["keypoints"]
-            keypoints: list[Keypoint] = []
-            for i in range(0, len(flat), 3):
-                triplet = flat[i : i + 3]
-                if len(triplet) < 3:
-                    continue
-                x = float(triplet[0])
-                y = float(triplet[1])
-                c = max(0.0, min(1.0, float(triplet[2])))
-                keypoints.append(Keypoint(x=x, y=y, confidence=c))
+            keypoints = flat_keypoints(flat)
             if not keypoints:
                 continue
             frames.append(

@@ -1,0 +1,40 @@
+"""UD-D fix validation: (a) RKMK4 (dexp^-1 corrected) restores 4th order on a free-flyer; (b) Drake generalized-force input port."""
+import warnings; warnings.simplefilter("ignore")
+import numpy as np, pinocchio as pin
+from pathlib import Path
+FF_URDF = """<robot name="ff"><link name="base"><inertial><origin xyz="0.05 -0.02 0.03"/><mass value="1.3"/>
+<inertia ixx="0.02" iyy="0.05" izz="0.09" ixy="0.004" ixz="-0.003" iyz="0.002"/></inertial></link></robot>"""
+m = pin.buildModelFromXML(FF_URDF, pin.JointModelFreeFlyer()); d = m.createData()
+def rkmk4(q0, v0, dt):
+    z = np.zeros(m.nv)
+    def f(u, v):
+        q = pin.integrate(m, q0, u)
+        a = pin.aba(m, d, q, v, z)
+        du = np.linalg.solve(pin.dIntegrate(m, q0, u, pin.ArgumentPosition.ARG1), v)
+        return du, a
+    k1u, k1v = f(z, v0)
+    k2u, k2v = f(0.5 * dt * k1u, v0 + 0.5 * dt * k1v)
+    k3u, k3v = f(0.5 * dt * k2u, v0 + 0.5 * dt * k2v)
+    k4u, k4v = f(dt * k3u, v0 + dt * k3v)
+    return (pin.integrate(m, q0, dt * (k1u + 2 * k2u + 2 * k3u + k4u) / 6.0),
+            v0 + dt * (k1v + 2 * k2v + 2 * k3v + k4v) / 6.0)
+def run(n, T=0.4):
+    q = pin.neutral(m); v = np.array([0.3, -0.2, 0.5, 6.0, -4.0, 9.0])
+    for _ in range(n):
+        q, v = rkmk4(q, v, T / n)
+    return q, v
+qr, vr = run(3200)
+errs = []
+for n in (25, 50, 100, 200):
+    q, v = run(n); errs.append(np.linalg.norm(pin.difference(m, qr, q)) + np.linalg.norm(v - vr))
+print("(a) RKMK4 free-flyer errs", ["%.2e" % e for e in errs], "order", ["%.2f" % np.log2(errs[i] / errs[i + 1]) for i in range(3)])
+# (b)
+from src.engines.physics_engines.drake.python.drake_physics_engine import DrakePhysicsEngine
+urdf = Path(__file__).with_name("dp_noact.urdf").read_text()
+de = DrakePhysicsEngine(time_step=0.0); de.load_from_string(urdf, "urdf")
+qq = np.array([0.7, -0.4]); vv = np.array([2.0, -3.0]); tau = np.array([1.5, -0.7]); de.set_state(qq, vv)
+p, ctx = de.plant, de.plant_context
+p.get_applied_generalized_force_input_port().FixValue(ctx, tau)
+vdot = p.EvalTimeDerivatives(ctx).CopyToVector()[p.num_positions():]
+print("(b) nu =", p.num_actuators(), " plant vdot with generalized-force port", vdot,
+      " drift+M^-1 tau", de.compute_drift_acceleration() + de.compute_control_acceleration(tau))

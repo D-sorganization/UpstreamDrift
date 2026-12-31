@@ -1,0 +1,88 @@
+"""UD-O WBC checks: torque limits, task_type, posture task on a floating base."""
+import numpy as np
+from src.robotics.control.whole_body.wbc_controller import WBCConfig, WholeBodyController
+from src.robotics.control.whole_body.task import (
+    Task, TaskType, TaskGains, create_posture_task, create_contact_constraint,
+)
+
+np.set_printoptions(precision=4, suppress=True, linewidth=140)
+G = 9.81
+
+
+class FloatingEngine:
+    """6-DoF base + 1 joint. n_q = 8 (quaternion base), n_v = 7. M = m*I."""
+    def __init__(self, q, v, m=10.0):
+        self.q, self.v, self.m = np.asarray(q, float), np.asarray(v, float), m
+    def get_state(self):
+        return self.q.copy(), self.v.copy()
+    def compute_mass_matrix(self):
+        return self.m * np.eye(7)
+    def compute_bias_forces(self):
+        nle = np.zeros(7); nle[2] = self.m * G   # gravity on base z row
+        return nle
+    def set_state(self, q, v): self.q, self.v = np.asarray(q, float), np.asarray(v, float)
+    def compute_gravity_forces(self): return self.compute_bias_forces()
+    def compute_jacobian(self, body_name): return None
+    def get_time(self): return 0.0
+
+
+# ---------------------------------------------------------------- (a) torque limits
+q = np.array([0, 0, 1.0, 0, 0, 0, 1.0, 0.0])  # xyz, quat xyzw (identity), joint
+eng = FloatingEngine(q, np.zeros(7))
+cfg = WBCConfig(torque_limits=10.0 * np.ones(7), floating_base_dofs=6)
+wbc = WholeBodyController(eng, cfg)
+# one point contact rigidly on the base, whose height also moves with the joint
+Jc = np.zeros((3, 7)); Jc[:, :3] = np.eye(3); Jc[2, 6] = 0.5
+wbc.set_contact_jacobians([Jc])
+hold = Task(name="hold", task_type=TaskType.SOFT, priority=1, jacobian=np.eye(7),
+            target=np.zeros(7), weight=np.ones(7))
+wbc.add_task(hold)
+sol = wbc.solve()
+M, nle = eng.compute_mass_matrix(), eng.compute_bias_forces()
+f = sol.contact_forces
+tau_true = M @ sol.joint_accelerations + nle - Jc.T @ f
+print("(a) success:", sol.success, "| status:", sol.status)
+print("    qdd            :", sol.joint_accelerations)
+print("    contact force  :", f)
+print("    returned tau   :", sol.joint_torques)
+print("    M qdd+nle-Jc'f :", tau_true, " <- what the equation of motion requires")
+print("    torque limit   : 10 ; max |returned tau| =", np.abs(sol.joint_torques).max())
+print("    unactuated base rows of returned tau (must be 0):", sol.joint_torques[:6])
+
+# ---------------------------------------------------------------- (b) task_type ignored
+class FixedEngine:
+    def __init__(self):
+        self.q, self.v = np.zeros(2), np.zeros(2)
+    def get_state(self): return self.q.copy(), self.v.copy()
+    def compute_mass_matrix(self): return np.eye(2)
+    def compute_bias_forces(self): return np.zeros(2)
+    def set_state(self, q, v): self.q, self.v = np.asarray(q, float), np.asarray(v, float)
+    def compute_gravity_forces(self): return self.compute_bias_forces()
+    def compute_jacobian(self, body_name): return None
+    def get_time(self): return 0.0
+
+for hier in (False, True):
+    wbc = WholeBodyController(FixedEngine(), WBCConfig(use_hierarchical=hier, floating_base_dofs=0))
+    Jcontact = np.array([[1.0, 0.0]])
+    contact = create_contact_constraint(Jcontact, np.zeros(1), priority=0)   # EQUALITY: qdd0 = 0
+    pull = Task(name="pull", task_type=TaskType.SOFT, priority=0, jacobian=np.eye(2),
+                target=np.array([10.0, 0.0]), weight=np.array([100.0, 100.0]))
+    wbc.add_task(contact); wbc.add_task(pull)
+    s = wbc.solve()
+    print(f"(b) hierarchical={hier}: contact task_type={contact.task_type.name}; "
+          f"J_c qdd = {float((Jcontact @ s.joint_accelerations)[0]):.4f} (equality demands 0.0); success={s.success}")
+
+# ---------------------------------------------------------------- (c) posture task, floating base
+n_v = 7
+q_cur = np.array([0.3, -0.2, 0.9, 0.0, 0.0, 0.0, 1.0, 0.5])   # joint angle 0.5 rad
+q_tgt = q_cur.copy()                                           # identical target -> zero error expected
+q_tgt[7] = 0.5
+t = create_posture_task(n_v, q_cur, q_tgt, np.zeros(n_v), gains=TaskGains(weight=1.0, priority=1, gain_p=50.0, gain_d=10.0))
+print("(c1) target == current:", t.target)
+q_tgt2 = q_cur.copy(); q_tgt2[7] = 0.7                         # ask the joint to move +0.2 rad
+t2 = create_posture_task(n_v, q_cur, q_tgt2, np.zeros(n_v), gains=TaskGains(weight=1.0, priority=1, gain_p=50.0, gain_d=10.0))
+print("(c2) joint target +0.2 rad -> task accel:", t2.target, " (expected last entry 50*0.2 = 10, others 0)")
+# base rotated 180 deg about z: quaternion xyzw = (0,0,1,0) versus identity (0,0,0,1)
+q_tgt3 = q_cur.copy(); q_tgt3[3:7] = [0, 0, 1.0, 0.0]
+t3 = create_posture_task(n_v, q_cur, q_tgt3, np.zeros(n_v), gains=TaskGains(weight=1.0, priority=1, gain_p=50.0, gain_d=10.0))
+print("(c3) base yaw target 180 deg -> task accel:", t3.target, " (expected rotational rows = 50*[0,0,pi]=[0,0,157.08]; joint row 0)")

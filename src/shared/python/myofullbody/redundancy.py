@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 import numpy as np
 
 from src.shared.python.contracts import require
+from src.shared.python.motion_matching.full_body_v2 import is_trunk_coordinate
 
 if TYPE_CHECKING:
     from src.engines.physics_engines.opensim.python import (
@@ -48,8 +49,9 @@ UNCOVERED_GROUPS = ("neck",)
 def coordinate_groups(coordinate_order: tuple[str, ...]) -> dict[str, list[int]]:
     """Spec column indices of the non-root coordinates by body group.
 
-    The groups are ``trunk`` (spine and torso), ``arms`` (scapula, shoulder,
-    elbow, forearm, wrist), ``neck`` (no MyoFullBody muscles) and ``legs``.
+    The groups are ``trunk`` (v1 spine and torso, v2 lumbar and thoracic),
+    ``arms`` (scapula, shoulder, elbow, forearm, wrist), ``neck`` (no
+    MyoFullBody muscles) and ``legs``.
 
     Raises:
         ValueError: if a non-root coordinate belongs to no group.
@@ -58,7 +60,7 @@ def coordinate_groups(coordinate_order: tuple[str, ...]) -> dict[str, list[int]]
     for i, name in enumerate(coordinate_order):
         if name.startswith(ROOT_PREFIXES):
             continue
-        if name.startswith(("Spine", "Torso")):
+        if name.startswith(("Spine", "Torso")) or is_trunk_coordinate(name):
             out["trunk"].append(i)
         elif name.startswith("Neck"):
             out["neck"].append(i)

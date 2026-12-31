@@ -1,0 +1,34 @@
+"""F-UD-018 / 025 / 038: Rust kernel simulator vs Python enhanced simulator on the same launch."""
+import logging, math; logging.disable(logging.CRITICAL)
+import numpy as np, upstream_physics as up
+from src.shared.python.physics.ball_launch_conditions import LaunchConditions
+from src.shared.python.physics.ball_simulator import BallFlightSimulator
+from src.shared.python.physics.ball_enhanced_simulator import EnhancedBallFlightSimulator
+launch = LaunchConditions(velocity=70.0, launch_angle=math.radians(12.0), spin_rate=3000.0,
+                          azimuth_angle=0.0, spin_axis=np.array([0.0, -1.0, 0.0]))
+r = BallFlightSimulator(); e = EnhancedBallFlightSimulator()
+tr = r.simulate_trajectory(launch, max_time=15.0, dt=0.01); te = e.simulate_trajectory(launch, max_time=15.0, dt=0.01)
+land = r.simulate_landing(launch, max_time=15.0, dt=0.01)
+ar, ae = r.analyze_trajectory(tr), e.analyze_trajectory(te)
+print(f"Rust : forces_model={tr[5].forces_model} last z={tr[-1].position[2]:+.6f} carry={ar['carry_distance']:.4f} m  |carry - simulate_landing|={abs(ar['carry_distance']-math.hypot(land[0],land[1])):.2e} m  t={ar['flight_time']:.4f} s")
+print(f"Enh. : forces_model={te[5].forces_model} last z={te[-1].position[2]:+.6f} carry={ae['carry_distance']:.4f} m  t={ae['flight_time']:.4f} s")
+# Reported forces must equal m*dv/dt of the integrated trajectory (F-UD-002): central difference of velocity.
+v = np.array([p.velocity for p in tr]); a = np.array([p.acceleration for p in tr])
+num = (v[2:-1] - v[:-3]) / 0.02
+print("F-UD-002: max |a_reported - dv/dt| / |a| =", f"{np.max(np.linalg.norm(a[1:-2]-num,axis=1)/np.linalg.norm(a[1:-2],axis=1)):.2e}")
+f = tr[50]; tot = sum(f.forces.values())
+print("F-UD-002: |sum(forces) - m a| at t=0.5 s =", f"{np.linalg.norm(tot - r.ball.mass*f.acceleration):.2e} N")
+# Isolate viscosity (F-UD-025): same kernel, mu = 1.81e-5 vs 1.789e-5.
+from src.shared.python.physics.ball_properties import BallProperties
+from src.shared.python.core.physics_constants import GOLF_BALL_POST_CRISIS_DRAG_COEFFICIENT as CD0
+b = BallProperties(); c, s = math.cos(launch.launch_angle), math.sin(launch.launch_angle)
+def run(mu):
+    ball = up.AeroBallProperties(mass=b.mass, radius=b.radius, drag_coefficient=float(CD0), spin_decay_rate=b.spin_decay_rate)
+    air = up.AirProperties(density=r.environment.air_density, viscosity=mu, temperature=288.15, pressure=101325.0)
+    res = up.simulate_ball_trajectory_py([0.,0.,0.],[70*c,0.,70*s],[0.,-1.,0.],3000*2*math.pi/60,[0.,0.,-r.environment.gravity],[0.,0.,0.],ball,air,up.IntegratorConfig(dt=0.01,max_steps=1500))
+    p = res.get_points()[-1]; return math.hypot(p.x, p.y)
+try:
+    c1, c2 = run(1.81e-5), run(1.789e-5)
+    print(f"F-UD-025: kernel carry mu=1.81e-5: {c1:.4f} m; mu=1.789e-5: {c2:.4f} m; diff {c2-c1:+.4f} m; residual Enhanced(interp) - kernel(1.789e-5) = {231.2412-c2:+.4f} m")
+except Exception as ex:
+    print("viscosity run failed:", type(ex).__name__, ex)

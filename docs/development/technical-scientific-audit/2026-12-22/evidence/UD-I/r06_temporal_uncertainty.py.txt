@@ -1,0 +1,17 @@
+"""UD-I: temporal.smooth posterior std for T<=2000 (exact) vs T>2000 ('banded approximation')."""
+import numpy as np
+from src.motion_capture.reconstruct import temporal as T
+
+rng = np.random.default_rng(0)
+fps = 240.0
+opts = T.SmootherOptions(acceleration_sigma=50.0, measurement_sigma=0.005)  # m/s^2, 5 mm
+for n in (2000, 2001):
+    t = np.arange(n) / fps
+    truth = 0.3 * np.sin(2 * np.pi * 1.0 * t)
+    z = (truth + rng.normal(0, 0.005, n))[:, None]
+    res = T.smooth(z, None, fps, opts)
+    err = res.values[:, 0] - truth
+    mid = slice(200, n - 200)
+    print(f"T={n}: reported posterior std (median interior) = {np.median(res.uncertainty[mid,0]):.3e} m"
+          f" | actual RMS error of fit = {np.sqrt(np.mean(err[mid]**2)):.3e} m"
+          f" | ratio actual/reported = {np.sqrt(np.mean(err[mid]**2))/np.median(res.uncertainty[mid,0]):.1f}")

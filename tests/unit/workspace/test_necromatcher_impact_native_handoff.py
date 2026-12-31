@@ -47,7 +47,7 @@ def test_native_saved_replay_reaches_owned_impact_bundle(
         rotation.T @ np.array([1, 0, 0]),
         rotation.T @ np.array([0, 0, 1]),
         0.2,
-        0.005,
+        0.00045,
         "Synthetic declared face, body origin and effective inertia; no historical anatomy",
     )
     selection = owner.ReplayImpactSelection(

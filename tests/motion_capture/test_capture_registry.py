@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -12,9 +13,11 @@ from src.motion_capture.capture_registry import (
     CaptureDataUnavailable,
     CaptureInfo,
     CaptureIntegrityError,
+    CaptureRegistryError,
     UnknownCaptureError,
     capture_info,
     list_captures,
+    register_capture,
     require_capture,
     resolve_capture,
 )
@@ -58,8 +61,39 @@ def test_capture_info_public() -> None:
         == "00a70c1ec0a887c28f9c0397766904eb9e79dee9f6d2bbd0cbb0062445adf561"
     )
     assert info_b.bytes == 404480
-    assert info_b.sample_rate_hz == 360.0
+    assert info_b.sample_rate_hz == 359.0
     assert info_b.frame_count == 657
+
+
+@pytest.mark.parametrize(
+    ("capture_id", "club"), (("capture-A", "driver"), ("capture-B", "iron"))
+)
+def test_public_clock_matches_canonical_capture(capture_id: str, club: str) -> None:
+    """Keep metadata-only clients on the same clock as canonical capture readers."""
+    from src.shared.python.motion_matching.tour_capture_contract import TOUR_CAPTURES
+
+    info = capture_info(capture_id)
+    contract = TOUR_CAPTURES[club]
+    assert info.frame_rate_hz == contract.rate_hz
+    assert info.frame_count == contract.frames
+    assert info.frame_rate_hz is not None and info.frame_count is not None
+    assert (info.frame_count - 1) / info.frame_rate_hz == contract.duration_s
+
+
+@pytest.mark.parametrize("capture_id", ("capture-A", "capture-B"))
+def test_public_clock_matches_c3d(capture_id: str) -> None:
+    """Cross-check each public manifest entry against the original point data."""
+    from tests.helpers.ezc3d_support import require_ezc3d
+
+    ezc3d = require_ezc3d()
+    source = ezc3d.c3d(str(resolve_capture(capture_id)))
+    header = source["header"]["points"]
+    points = source["parameters"]["POINT"]
+    info = capture_info(capture_id)
+    assert info.sample_rate_hz == header["frame_rate"]
+    assert info.sample_rate_hz == points["RATE"]["value"][0]
+    assert info.frame_count == header["last_frame"] - header["first_frame"] + 1
+    assert info.frame_count == source["data"]["points"].shape[-1]
 
 
 def test_capture_info_private() -> None:
@@ -230,3 +264,62 @@ def test_register_capture(tmp_path: Path) -> None:
     assert loaded.id == "capture-O-video/cov-test"
     assert loaded.kind == "video"
     assert loaded.sample_rate_hz == 60.0
+
+
+def test_from_dict_refuses_an_unexpected_field() -> None:
+    """A capture entry is a closed document: refuse, never drop, unknown fields."""
+    data = {
+        "id": "capture-A",
+        "where": "public",
+        "relative_path": "data/C3D_TA_Driver.c3d",
+        "sha256": "0" * 64,
+        "bytes": 1,
+        "private_name": "Dr Jane Example",
+    }
+    with pytest.raises(CaptureRegistryError) as raised:
+        CaptureInfo.from_dict(data)
+    assert "Dr Jane Example" not in str(raised.value)
+
+
+def test_from_dict_refuses_a_non_object_entry() -> None:
+    with pytest.raises(CaptureRegistryError):
+        CaptureInfo.from_dict(["capture-A"])  # type: ignore[arg-type]
+
+
+def test_register_capture_refuses_to_persist_an_unexpected_field(
+    tmp_path: Path,
+) -> None:
+    """An unknown field in the manifest is refused, not round-tripped."""
+    repo_dir = tmp_path / "repo"
+    data_dir = repo_dir / "data"
+    data_dir.mkdir(parents=True)
+    manifest_file = data_dir / "capture_registry.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "capture-A": {
+                    "id": "capture-A",
+                    "where": "public",
+                    "relative_path": "data/C3D_TA_Driver.c3d",
+                    "sha256": "0" * 64,
+                    "bytes": 1,
+                    "private_name": "Dr Jane Example",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    info = CaptureInfo(
+        id="capture-B",
+        where="public",
+        relative_path="data/C3D_TA_Iron.c3d",
+        sha256="1" * 64,
+        bytes=2,
+    )
+    before = manifest_file.read_text(encoding="utf-8")
+    with pytest.raises(CaptureRegistryError):
+        register_capture(info, repo_root=repo_dir)
+    # Refused means nothing was written: the entry was neither normalized
+    # (which would keep the private label) nor persisted under a new id.
+    assert manifest_file.read_text(encoding="utf-8") == before
+    assert "capture-B" not in before

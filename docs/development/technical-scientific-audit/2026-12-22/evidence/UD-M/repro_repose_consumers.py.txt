@@ -1,0 +1,12 @@
+import ud_boot  # noqa: F401
+import time
+from bunkershot3d.calibration.angle_of_repose import AngleOfReposeExperiment, compute_angle_of_repose
+from bunkershot3d.calibration.optimizer import CalibrationOptimizer
+t = time.time()
+exp = AngleOfReposeExperiment(backend="mpm")          # the non-mock "real path"
+try:
+    print("check_sensitivity:", CalibrationOptimizer(exp).check_sensitivity())
+except Exception as exc:
+    print("check_sensitivity raised", type(exc).__name__, "-", str(exc)[:110])
+print("compute_angle_of_repose(0.2, backend='mujoco') =", compute_angle_of_repose(0.2, backend="mujoco"))
+print("AngleOfReposeExperiment('mpm').calibrate() =", exp.calibrate(), f"({time.time()-t:.0f}s)")

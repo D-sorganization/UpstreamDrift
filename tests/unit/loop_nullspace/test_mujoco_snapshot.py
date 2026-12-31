@@ -20,6 +20,7 @@ from src.shared.python.engine_core.capabilities import (
     CapabilityLevel,
     CapabilityUnavailable,
 )
+from src.shared.python.engine_core.mujoco_compat import full_mass_matrix
 from src.shared.python.loop_nullspace.contracts import (
     ClosedLoopSnapshot,
     ClosureKind,
@@ -87,8 +88,7 @@ def raw(adapter, state, mj):
     data.qpos[:] = q
     data.qvel[:] = v
     mj.mj_forward(model, data)
-    mass = np.zeros((model.nv, model.nv))
-    mj.mj_fullM(model, mass, data.qM)
+    mass = full_mass_matrix(mj, model, data)
     sites = [model.site(f"native_closure_{s}").id for s in ("a", "b")]
     jacs = []
     for site in sites:
@@ -219,8 +219,8 @@ def test_snapshot_equals_independent_raw_mujoco(adapter, state, raw) -> None:
 def test_drift_method_is_recorded_in_provenance(adapter, state, raw) -> None:
     q, v = state
     snap = snapshot_from_adapter(adapter, q, v, raw["a"], input_provenance=PROVENANCE)
-    assert adapter.closure_drift_method == "central_finite_difference"
-    assert "drift=central_finite_difference" in snap.model_provenance.version
+    assert adapter.closure_drift_method == "analytic_site_acceleration"
+    assert "drift=analytic_site_acceleration" in snap.model_provenance.version
     assert snap.model_provenance.name == "mujoco"
 
 
@@ -260,28 +260,37 @@ def test_closure_acceleration_constraint_is_exact(adapter, state, raw) -> None:
     assert _scaled(accel, float(np.max(np.abs(snap.Jdot_v)))) < ATOL
 
 
-def test_central_difference_drift_is_second_order_accurate(adapter, state) -> None:
-    """Halving the step changes the drift far less than the engine's own jacDot."""
-    q, v = state
-    model = adapter._model
-    fine = model.closure_drift_central_difference(q, v, step=1e-6)
-    coarse = model.closure_drift_central_difference(q, v, step=2e-6)
-    stock = adapter.compute_closure_drift(q, v)
-    scale = float(np.max(np.abs(fine)))
-    assert _scaled(fine - coarse, scale) < 1e-8
-    np.testing.assert_array_equal(stock, fine)
+def _drift_central_difference(adapter, q, v, step: float) -> np.ndarray:
+    """Oracle: ``(J(q + h v) - J(q - h v)) v / 2h`` of the native weld Jacobian."""
+    ahead, behind = (
+        adapter.compute_grip_jacobian(q + sign * step * v) for sign in (1.0, -1.0)
+    )
+    return (ahead - behind) @ v / (2.0 * step)
 
 
-def test_stock_jacdot_agrees_with_central_difference_to_first_order(
-    adapter, state
-) -> None:
-    """``mj_jacDot`` (engine-internal forward difference) is the declared fallback."""
+@pytest.mark.parametrize("generic", [False, True], ids=["on_closure", "generic_v"])
+def test_analytic_drift_matches_the_central_difference(adapter, state, generic) -> None:
+    """Linear and angular rows, also at a velocity off the closure tangent."""
     q, v = state
-    model = adapter._model
+    if generic:
+        v = np.random.default_rng(15685).normal(size=v.size)
+    fine = _drift_central_difference(adapter, q, v, 1e-6)
+    coarse = _drift_central_difference(adapter, q, v, 2e-6)
+    exact = adapter.compute_closure_drift(q, v)
+    for rows in (slice(0, 3), slice(3, 6)):
+        scale = float(np.max(np.abs(fine[rows])))
+        assert scale > 1e-3
+        assert _scaled(fine[rows] - coarse[rows], scale) < 1e-8
+        assert _scaled(exact[rows] - fine[rows], scale) < 1e-8
+
+
+def test_stock_jacdot_agrees_with_the_analytic_drift(adapter, state) -> None:
+    """``mj_jacDot`` is exact too (MuJoCo 3.17: 1e-13), not a forward difference."""
+    q, v = state
     adapter._prepare_state(q, v)
-    _, stock = model.evaluate_weld_closure()
-    central = model.closure_drift_central_difference(q, v)
-    assert _scaled(stock - central, float(np.max(np.abs(central)))) < 1e-4
+    _, stock = adapter._model.evaluate_weld_closure()
+    exact = adapter.compute_closure_drift(q, v)
+    assert _scaled(stock - exact, float(np.max(np.abs(exact)))) < 1e-11
 
 
 def test_closure_jacobian_matches_finite_difference_of_the_weld_pose(

@@ -1,0 +1,23 @@
+import _golfer_env  # noqa
+import logging, time
+logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.pendulum_simulator.physics_golfer import GolferParams
+from src.shared.python.pendulum_simulator.simulation_golfer import run_simulation
+
+common = dict(m_hub=0.001, m_r_upper=3.5, m_r_fore=2.0, m_l_upper=3.5, m_l_fore=2.0, m_club=0.5,
+              L_hub=0.15, L_r_upper=0.35, L_r_fore=0.30, L_l_upper=0.35, L_l_fore=0.30, L_club=1.1,
+              d_rs=0.20, d_ls=0.20, grip_right=0.05, grip_left=0.25, m_clubhead=0.2)
+zero = lambda t: (0.0,)*7
+# "Backswing Start" preset angles (deg): hub 15, rs -10, re 20, rh -5, ls 10, le -15, lh 5 ; club theta 0
+q0 = np.radians([15.0, -10.0, 20.0, -5.0, 10.0, -15.0, 5.0, 0.0])
+y0 = np.concatenate([q0, np.zeros(8)])
+for label, extra in (("scapula disabled (L=0,m=0)", {}),
+                     ("GUI preset (L=0.18 m, m=7 kg each)", dict(L_rscap=0.18, L_lscap=0.18, m_rscap=7.0, m_lscap=7.0))):
+    p = GolferParams(**common, **extra)
+    t0 = time.time()
+    res = run_simulation(p, y0, 0.6, zero, dt=0.01)
+    E = res.all_energies()["total"]
+    viol = max(res.constraint_violation_at(i) for i in range(res.n_steps))
+    print(f"{label}: n={res.n_steps}  E0={E[0]:.4f} J  max|E-E0|={np.abs(E-E[0]).max():.4e} J  "
+          f"(KE max {res.all_energies()['kinetic'].max():.3f} J)  max constraint viol={viol:.2e}  [{time.time()-t0:.1f}s]")

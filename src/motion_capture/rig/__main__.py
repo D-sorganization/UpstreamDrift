@@ -39,8 +39,8 @@ Commands:
   physical action per problem. Exit 0 ok, 1 warning, 2 failure.
 - ``launch --out DIR [--plan P] [--settings S]``: run ``doctor``, then start the
   Capture Rig window only when the settings allow that exit code (2 never starts).
-- ``record ... --hackmotion``: also run the hacking-motion wrist app as a
-  supervised sidecar (API v1, 127.0.0.1:8765) for one take; the manifest gains
+- ``record ... --wrist-imu``: also run a local wrist-IMU sidecar as a supervised
+  child process (API v1, 127.0.0.1:8765) for one take; the manifest gains
   an ``imu`` block with the wrist verdict and ADR-0041 timing quality (#16853).
 - ``ingest --session DIR [--out DIR] [--estimator NAME] [--max-frames N]``: run the
   registered pose estimator over every recording and write per-view 2-D
@@ -306,6 +306,12 @@ def _parser() -> argparse.ArgumentParser:
         help="end the take early as soon as this file exists (it is removed)",
     )
     rec.add_argument(
+        "--keep-stop-file",
+        action="store_true",
+        help="honour a stop file already present at startup: the caller cleared "
+        "stale ones before launching (a GUI offers Stop while this process loads)",
+    )
+    rec.add_argument(
         "--dry-run",
         action="store_true",
         help="record nothing; write the bundle with NullRecorder results",
@@ -323,10 +329,10 @@ def _parser() -> argparse.ArgumentParser:
         help="number of back-to-back takes to record (default 1)",
     )
     rec.add_argument(
-        "--hackmotion",
+        "--wrist-imu",
         action="store_true",
-        help="also record the HackMotion wrists through the hacking-motion app "
-        "(API v1 sidecar on 127.0.0.1:8765); one take (#16853)",
+        help="also record both wrist IMUs through a local wrist-IMU sidecar "
+        "(API v1 on 127.0.0.1:8765); one take (#16853)",
     )
     rec.add_argument(
         "--pause",
@@ -512,10 +518,18 @@ def cmd_record(
         raise SystemExit(f"--repeat must be >= 1, got {args.repeat}")
     if args.pause < 0:
         raise SystemExit(f"--pause must be >= 0, got {args.pause}")
+    if args.stop_file is not None and not args.keep_stop_file:
+        # A stop left by an interrupted take must not end this one at its
+        # first poll. Clear it before anything can start, never after: the
+        # clock honours any stop file it finds, so a request written from
+        # here on (during warm-up) is a live one. A launcher that offers Stop
+        # as soon as it spawns this process clears the file itself first and
+        # passes --keep-stop-file, or this unlink would eat that request.
+        args.stop_file.unlink(missing_ok=True)
 
     plan = _load_plan(args)
-    if args.hackmotion:
-        from .hackmotion import session_run
+    if args.wrist_imu:
+        from .wrist_imu import session_run
 
         manifest = session_run.run_cli_take(
             args, lambda: _record_one_take(args, plan, args.out)

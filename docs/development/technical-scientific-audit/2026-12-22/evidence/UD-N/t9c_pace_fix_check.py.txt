@@ -1,0 +1,14 @@
+"""UD-N: confirm the corrected pace law v0^2 = 2 g (mu + (5/7) dh/dx)(d + pace) is exact for the shipped integrator."""
+import numpy as np
+from src.shared.python.putting_analytics.roll_model import BatchRollModel, FT_M
+from src.shared.python.putting_analytics.batch_roll import roll_batch
+from src.shared.python.putting_dynamics.surfaces import SurfaceSpec, HeightField, FrictionField
+from src.shared.python.putting_dynamics.friction import FrictionParams, stimp_to_rolling_mu
+G = 9.80665
+for label, grade, aspect in (("flat", 0.0, 0.0), ("3% uphill", 3.0, 180.0), ("3% downhill", 3.0, 0.0), ("5% downhill", 5.0, 0.0)):
+    mu = stimp_to_rolling_mu(10.0)
+    surf = SurfaceSpec(height=HeightField.planar(grade, aspect), friction_field=FrictionField.uniform(), friction=FrictionParams(mu_roll0=mu))
+    dhdx = surf.height.gradient(0, 0)[0]
+    v0 = np.sqrt(2 * G * (mu + 5.0/7.0 * dhdx) * 11.5 * FT_M)
+    res = roll_batch(np.array([[0.0], [0.0], [v0], [0.0], [v0]]), surf, (1000.0, 1000.0), "effective_radius")
+    print(f"{label:12s} corrected-law roll = {float(res.rest_x_m[0])/FT_M:.3f} ft (planned 11.500)")

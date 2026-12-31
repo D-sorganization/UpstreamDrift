@@ -86,6 +86,7 @@ RUN pip install --upgrade pip==26.2.1 && \
 COPY pyproject.toml ./
 COPY README.md ./
 COPY build_hooks.py ./
+COPY schemas/ ./schemas/
 COPY launch_golf_suite.py ./launch_golf_suite.py
 COPY launch_upstream_drift.py ./launch_upstream_drift.py
 COPY src/ ./src/
@@ -163,6 +164,7 @@ WORKDIR /workspace
 
 COPY --chown=${USER_NAME}:${USER_NAME} src/ ./src/
 COPY --chown=${USER_NAME}:${USER_NAME} pyproject.toml ./
+COPY --chown=${USER_NAME}:${USER_NAME} schemas/ ./schemas/
 COPY --chown=${USER_NAME}:${USER_NAME} launch_golf_suite.py ./
 COPY --chown=${USER_NAME}:${USER_NAME} scripts/ci/start_api_server.py ./
 COPY --chown=${USER_NAME}:${USER_NAME} docker/profiles.yaml ./docker/profiles.yaml
