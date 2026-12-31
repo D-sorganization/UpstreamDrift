@@ -38,30 +38,54 @@ def test_negative_offset_below_plane(horizontal_plane: Plane3D) -> None:
     assert compute_club_com_offset(com, horizontal_plane) == pytest.approx(-0.3)
 
 
-def test_zero_offset_zero_torque() -> None:
-    assert compute_passive_squaring_torque(0.0, 30.0, 0.3) == pytest.approx(0.0)
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_wrist_moment_matches_cross_product(
+    sign: int, horizontal_plane: Plane3D
+) -> None:
+    # Wrist at the origin. The outward radial force is 0.3 * 30² * 0.6 = 162 N.
+    position = np.array([0.6, 0.0, sign * 0.1])
+    arm = compute_club_com_offset(position, horizontal_plane)
+    moment = np.cross(position, [162.0, 0.0, 0.0])
+    torque = compute_passive_squaring_torque(arm, -30.0, 0.3, in_plane_radius_m=0.6)
+    assert torque == pytest.approx(sign * 16.2)
+    assert torque == pytest.approx(moment[1])
+    metrics = ShallowingMetrics(arm, torque, max(arm, 0.0), max(-arm, 0.0))
+    assert classify_swing_plane(metrics) == ("steep" if sign > 0 else "shallow")
 
 
-def test_positive_offset_positive_torque() -> None:
-    # com 0.1 m above plane, omega 30 rad/s, mass 0.3 kg
-    # tau = 0.3 * 30^2 * 0.1 = 27 N*m
-    tau = compute_passive_squaring_torque(0.1, 30.0, 0.3)
-    assert tau == pytest.approx(27.0)
+def test_scaling_both_lengths_quadruples_moment() -> None:
+    original = compute_passive_squaring_torque(0.1, 30.0, 0.3, in_plane_radius_m=0.4)
+    scaled = compute_passive_squaring_torque(0.2, 30.0, 0.3, in_plane_radius_m=0.8)
+    assert scaled == pytest.approx(4 * original)
 
 
-def test_negative_offset_negative_torque() -> None:
-    tau = compute_passive_squaring_torque(-0.1, 30.0, 0.3)
-    assert tau == pytest.approx(-27.0)
+@pytest.mark.parametrize(
+    "arm, speed, radius", [(0, 30, 0.6), (0.1, 0, 0.6), (0.1, 30, 0)]
+)
+def test_zero_moment(arm: float, speed: float, radius: float) -> None:
+    assert (
+        compute_passive_squaring_torque(arm, speed, 0.3, in_plane_radius_m=radius) == 0
+    )
 
 
-def test_torque_zero_mass_raises() -> None:
+@pytest.mark.parametrize(
+    "arm, speed, mass, radius",
+    [
+        (0.1, 30, 0, 0.6),
+        (0.1, 30, -0.3, 0.6),
+        (0.1, 30, 0.3, -0.6),
+        (np.nan, 30, 0.3, 0.6),
+        (0.1, np.inf, 0.3, 0.6),
+        (0.1, 30, np.nan, 0.6),
+        (0.1, 30, 0.3, np.inf),
+        (0.1, 1e250, 0.3, 0.6),
+    ],
+)
+def test_invalid_moment_raises(
+    arm: float, speed: float, mass: float, radius: float
+) -> None:
     with pytest.raises(ValueError):
-        compute_passive_squaring_torque(0.1, 30.0, 0.0)
-
-
-def test_torque_negative_mass_raises() -> None:
-    with pytest.raises(ValueError):
-        compute_passive_squaring_torque(0.1, 30.0, -0.3)
+        compute_passive_squaring_torque(arm, speed, mass, in_plane_radius_m=radius)
 
 
 def test_classify_steep() -> None:
