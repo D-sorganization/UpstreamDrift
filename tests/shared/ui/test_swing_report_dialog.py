@@ -80,6 +80,79 @@ def test_withheld_plot_cannot_be_selected(report):
         ReportViewModel(report).set_custom_selection(["face_angle_ts"])
 
 
+def test_plot_choice_preview_cancel_and_apply(dialog, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+    file = tmp_path / "saved.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(file), ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(file), ""))
+    dialog.set_custom_selection(["clubhead_path"])
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: None)
+    dialog.save_choices_button.click()
+    assert json.loads(file.read_bytes())["plots"] == ["clubhead_path"]
+    dialog.full_radio.setChecked(True)
+    answer = QMessageBox.StandardButton.Cancel
+    previews = []
+
+    def show(box):
+        previews.append(box.informativeText())
+        assert box.defaultButton() == box.button(QMessageBox.StandardButton.Cancel)
+        return answer
+
+    monkeypatch.setattr(QMessageBox, "exec", show)
+    dialog.load_choices_button.click()
+    assert "Clubhead Path" in previews[0]
+    assert dialog.full_radio.isChecked()
+    answer = QMessageBox.StandardButton.Apply
+    dialog.load_choices_button.click()
+    assert dialog.custom_radio.isChecked()
+    assert dialog.selected_plot_ids() == ("clubhead_path",)
+    assert not (tmp_path / "out").exists()
+
+
+def test_plot_choices_no_match_or_invalid_file_keeps_selection(
+    dialog, tmp_path, monkeypatch
+):
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+    file = tmp_path / "empty.json"
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *args: (str(file), ""))
+    notices = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: notices.append(args[-1]))
+    dialog.set_custom_selection(["clubhead_speed_ts"])
+    for content in (
+        "{}",
+        '{"schema":"upstreamdrift.plot-choices.v1","plots":["face_angle_ts"]}',
+    ):
+        file.write_text(content)
+        dialog.load_choices_button.click()
+        assert dialog.selected_plot_ids() == ("clubhead_speed_ts",)
+    assert len(notices) == 2
+    assert "Face Angle" in notices[-1]
+
+
+def test_plot_choice_buttons_leave_the_enter_key_with_export(dialog, app):
+    """Qt gives Enter to the first button in the layout unless one is chosen."""
+    dialog.show()
+    app.processEvents()
+    assert dialog.export_button.isDefault()
+    assert not dialog.save_choices_button.isDefault()
+
+
+def test_choice_picker_does_not_offer_an_overwrite_it_would_refuse(dialog, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog
+
+    asked = []
+
+    def choose(*args):
+        asked.append(args)
+        return "", ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+    dialog.save_choices_button.click()
+    assert asked[0][-1] == QFileDialog.Option.DontConfirmOverwrite
+
+
 def test_full_selects_all_enabled(dialog):
     assert dialog.selected_plot_ids() == ("clubhead_speed_ts", "clubhead_path")
     assert dialog.plot_checkbox("clubhead_path").isChecked()
@@ -127,3 +200,52 @@ def test_no_engine_imports(path):
             names.append(node.module or "")
     forbidden = [n for n in names if "engine" in n.lower() or "physics" in n.lower()]
     assert forbidden == []
+
+
+def test_handout_follows_selection_and_has_a_separate_signal(
+    dialog, tmp_path, monkeypatch
+):
+    from PyQt6.QtWidgets import QFileDialog
+
+    path = tmp_path / "sample.pdf"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), "PDF"))
+    saved, packages = [], []
+    dialog.handout_saved.connect(saved.append)
+    dialog.exported.connect(packages.append)
+    dialog.set_custom_selection([])
+    assert not dialog.handout_button.isEnabled()
+    dialog.plot_checkbox("clubhead_speed_ts").setChecked(True)
+    dialog.handout_button.click()
+    assert saved == [str(path)] and not packages
+    assert path.read_bytes().startswith(b"%PDF")
+
+
+def test_handout_cancel_and_write_error_are_not_success(dialog, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+    warnings, saved = [], []
+    dialog.handout_saved.connect(saved.append)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: ("", ""))
+    dialog.handout_button.click()
+    assert not warnings
+    path = tmp_path / "missing" / "sample.pdf"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(path), "PDF"))
+    dialog.handout_button.click()
+    assert warnings and not saved
+
+
+def test_handout_picker_does_not_offer_an_overwrite_it_would_refuse(
+    dialog, monkeypatch
+):
+    from PyQt6.QtWidgets import QFileDialog
+
+    asked = []
+
+    def choose(*args):
+        asked.append(args)
+        return "", ""
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", choose)
+    dialog.handout_button.click()
+    assert asked[0][-1] == QFileDialog.Option.DontConfirmOverwrite

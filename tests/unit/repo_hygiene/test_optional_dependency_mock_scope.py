@@ -31,7 +31,6 @@ _PREEXISTING_MODULE_SCOPE_PATCH_ALLOWLIST = frozenset(
         ("tests/unit/test_drake_wrapper.py", 88),
         ("tests/unit/test_openpose_estimator.py", 17),
         ("tests/unit/test_shot_tracer.py", 20),
-        ("tests/unit/test_video_pose_pipeline.py", 30),
     }
 )
 

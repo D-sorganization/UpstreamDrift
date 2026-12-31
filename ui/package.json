@@ -82,6 +82,6 @@
     "tunnel-rat": {
       "zustand": "$zustand"
     },
-    "js-yaml": "^4.3.2"
+    "js-yaml": "^4.3.3"
   }
 }

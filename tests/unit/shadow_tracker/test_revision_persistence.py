@@ -7,13 +7,13 @@ from typing import Any
 
 import pytest
 
-from shared.python.shadow_tracker._validation import (
+from src.shared.python.shadow_tracker._validation import (
     FRAME_SCHEMA_VERSION,
     MASK_SCHEMA_VERSION,
 )
-from shared.python.shadow_tracker.mask_records import MaskFrame
-from shared.python.shadow_tracker.segmentation import ManualMaskProvider
-from shared.python.shadow_tracker.source_records import FrameIdentity
+from src.shared.python.shadow_tracker.mask_records import MaskFrame
+from src.shared.python.shadow_tracker.segmentation import ManualMaskProvider
+from src.shared.python.shadow_tracker.source_records import FrameIdentity
 
 pytestmark = pytest.mark.unit
 
@@ -107,7 +107,8 @@ def test_collision_and_namespace_are_independent(
 ) -> None:
     provider = ManualMaskProvider()
     provider.register_mask(mask)
-    other = replace(mask, frame=replace(mask.frame, **{field: "other"}))
+    change: dict[str, Any] = {field: "other"}
+    other = replace(mask, frame=replace(mask.frame, **change))
     before = snapshot(provider, tmp_path / "before.json")
     with pytest.raises(ValueError):
         provider.register_mask(other)

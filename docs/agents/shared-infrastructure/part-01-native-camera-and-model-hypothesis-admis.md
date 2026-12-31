@@ -150,6 +150,14 @@ plot_setup_pose_skeletons}` — canonical clubhead-trace comparison.
 plot_cartesian_delta_summary, summarize_for_pr_comment}` —
     input-MAT requested-vs-resolved diagnostics.
 
+### Observed Marker Pairs
+
+`src/shared/python/motion_matching/observed_pairs.py` holds the one rule for
+which model and target markers may be compared: both points finite, and allowed
+by the recording's mask when it has one. Use it before any marker distance, RMS
+or peak that accepts gaps. `marker_replay_report.marker_errors` stays the strict
+version, which refuses a recording whose mask promises a point that is missing.
+
 ### Cross-Engine Pose Interchange
 
 `src/shared/python/pose_interchange/`
@@ -206,6 +214,18 @@ plot_cartesian_delta_summary, summarize_for_pr_comment}` —
   joins the existing capsule/ellipsoid primitives. `visual_skeleton` remains
   the shared native-definition visual provider. Derived surfaces are model
   proxies where authored visual solids are absent, not measured anatomy.
+- `inertia_geometry.inertia_ellipsoid` is the one tensor-to-ellipsoid
+  conversion. `inertia_export.build_inertia_view` turns spec bytes and physics
+  poses into a hashed solid table and poses; `mujoco/python/inertia_view_export.py`
+  runs it on a fit bundle and `scripts/showcase_inertia_view.py` renders it with
+  `--inertia-view off|solid|ghost` (default `off`). The shapes match mass, centre
+  of mass and inertia; they are not anatomy, and size shows inertia per unit
+  mass. Impossible tensors are flagged, never repaired.
+- `mujoco/python/inertia_view_parity.py` compares the drawn ellipsoids, per weld
+  group, with the compiled `mjModel` mass, COM and tensor; armature is listed
+  apart. Reproduce from public specs and synthetic poses with
+  `python -m scripts.check_inertia_view_parity` (set `PYTHONPATH` to `.` and
+  `vendor/ud-tools/src`). The `club-975d` case currently fails (#18146).
 - See `docs/user_guide/body_part_viz/` for end-user workflow guides
   and `docs/api/body_part_viz.md` for the full API surface.
 
@@ -224,6 +244,11 @@ plot_cartesian_delta_summary, summarize_for_pr_comment}` —
 - `biomechanics/grip_plot_model.py` — `GripPlotSeries`, `build_grip_plot_series`, JSON round trip for the Grip Wrench Plots tile and API (GCV-10).
 - `grip_contact/pad_layout.py`, `pad_contact.py`, `contact_run.py`, `static_balance.py` — contact grip (OSV-7 phase 3, #11739): pad layout with pad stiffness matched to the bushing (`matched_pad_parameters`), the shared engine-agnostic pad law (`pad_wrench`, reusing `physics.contact_law`), `ContactRun` slip bookkeeping, and the static force and moment balance residual `static_balance`. Engines: `<engine>/python/grip_contact_sim.py` (MuJoCo, Drake, Pinocchio); the bushing variants run in MyoSuite through `myosuite/python/grip_bushing.py`. Design reference: `docs/development/full_body_models/GRIP_PARITY_DECISIONS.md` section 19.
 - `biomechanics/plot_traces.py` — `vector_trace`, `none_if_nan`: NaN to JSON `null` for every plot payload; reuse it instead of writing another serializer (GCV-5, #11711).
+- `biomechanics/conventions.py` — one world angular velocity per segment, read four ways: `norm`, `global_z`, `axial_roll`, `fsp_normal` (default). `fit_functional_swing_plane` orients the plane normal along the club's rotation; `analyze_sequence` reports peaks, timing resolution and whether the conventions agree on peak order. `find_top` and `find_shaft_horizontal` locate Top and P6 from the shaft. Use it instead of differentiating Euler angles (#17822, #17824).
+- `biomechanics/x_factor_conventions.py` — X-Factor by `horizontal_projection` and `cardan_axial`, positive in the backswing for either handedness; `x_factor_stretch` takes one series, so conventions cannot be mixed (#17824).
+- `anatomical_angles/wrist_release.py` — wrist and forearm angles, rates resolved on the joint axes, and the unsigned helical release rate, with coaching and ISB labels (#17824).
+- `reporting/swing_report/capture.py`, `capture_manifest.py` — `load_capture` turns markers or 3-D video keypoints into one `SwingCapture`; `analyze_capture` turns that into a bounded capture manifest. MuJoCo fits enter through `mujoco/python/swing_capture.py`. See [Swing Capture Conventions](../../motion_capture/swing_capture_conventions.md) (#17824).
+- `reporting/swing_report/capture_report.py`, `capture_comparison.py` — `capture_report` writes one swing as JSON with its curves, `read_report` validates every accepted input, and `compare_reports` aligns two at Impact. The `swing-report` command and the `/swing-report/capture` and `/swing-report/compare` routes call these same functions. See [Swing Report Command and API](../../motion_capture/swing_report_comparison.md) (#17825). `reporting/curve_limits.py` holds the frame and curve limits that the reader enforces and the API models publish (#17870).
 
 ### Ground-Reaction Analysis Core
 
@@ -491,6 +516,7 @@ forward-dynamics matching. Design reference:
     two buttons on the shirt's front from `PlacketSettings`, as thin closed
     solids carrying the shirt's weights (#17211); geometry only until the
     export draws it.
+  - `body_skin_crest` — `shirt_crest` binds the shield and mark to the left chest (#17211).
   - `body_skin_pose` — shoulder and neck weight smoothing, `pose_skin`.
   - `body_skin_export` — body roles, bind pose and bones per layer.
   - `body_skin_mesh` — normals, areas, relaxation, level-set cut, and the
@@ -515,6 +541,14 @@ forward-dynamics matching. Design reference:
 - `matplotlib_style` — dark-theme matplotlib defaults.
 - `colors`, `stylesheets`, `theme_manager` — palette + QSS dispatch.
 
+### Stance Frame
+
+`src/shared/python/biomechanics/stance_frame.py` fixes X left to right foot, Y to
+the toes and Z up at one sample, and refuses swapped feet, wrong units and a
+wrong up axis. Project points with `StanceFrame.project` instead of building
+another basis. `tests/fixtures/motion_matching/stance_frame_cases.json` states
+the expected answers for the Python and TypeScript versions.
+
 ### Mocap Data Loading
 
 `src/shared/python/club_data/`
@@ -527,6 +561,10 @@ forward-dynamics matching. Design reference:
   "Definitions" tab claiming inches. The MATLAB loader
   (`load_club_target_excel.m` line 53: `CM_TO_METRES = 0.01`) is the
   source of truth — see `MATLAB_GOLF_MODEL_GUIDE.md`.
+- `src/shared/python/motion_pipeline/scaling/body_models.py` —
+  `build_body_model(markers, schema)` infers an articulated `SkeletonRig` from
+  named markers (COCO-17, BODY_25, MediaPipe-33, Plug-in-Gait). The pelvis
+  centre stays at its frame-0 position because rig joints are revolute only.
 
 ### Launch Monitor Analytics
 

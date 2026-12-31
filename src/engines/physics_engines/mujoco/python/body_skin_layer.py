@@ -20,9 +20,10 @@ it, so the skin material is written without one: forearm, neck, hands and
 face then share one tone. Each garment skin wears its own plain copy of its
 garment material in the attire's colour (``body_skin_attire``, #17211); the
 textured library garment stays as it is for the geoms that share it. The
-attire's collar and sleeve cuffs (``body_skin_trim``) are further skins on the
-shirt's bones, its belt and buckle on the trousers', each in a plain material
-of its own.
+attire's collar and sleeve cuffs (``body_skin_trim``), its placket and buttons
+(``body_skin_placket``) and its chest crest (``body_skin_crest``) are further
+skins on the shirt's bones, its belt and buckle on the trousers', each in a
+plain material of its own.
 """
 
 from __future__ import annotations
@@ -37,9 +38,11 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from src.shared.python.model_appearance import body_skin_attire as attire
+from src.shared.python.model_appearance import body_skin_crest as crest
 from src.shared.python.model_appearance import body_skin_dress as dress
 from src.shared.python.model_appearance import body_skin_export as export
 from src.shared.python.model_appearance import body_skin_fit as fit
+from src.shared.python.model_appearance import body_skin_placket as placket
 from src.shared.python.model_appearance import body_skin_pose as pose
 from src.shared.python.model_appearance import body_skin_trim as trim
 from src.shared.python.model_appearance import library
@@ -163,6 +166,12 @@ def _layer_rgba(
     )
 
 
+def _material_rgba(root: ET.Element, name: str) -> tuple[float, ...]:
+    """The rgba material ``name`` of ``root`` is written with."""
+    node = next(m for m in root.iter("material") if m.get("name") == name)
+    return tuple(float(v) for v in node.get("rgba", "").split())
+
+
 def _shirt_trims(
     root: ET.Element,
     spec: Mapping[str, Any],
@@ -179,8 +188,7 @@ def _shirt_trims(
     if settings is None:
         return {}
     cloth = materials["shirt"]
-    shirt = next(m for m in root.iter("material") if m.get("name") == cloth)
-    shirt_rgba = tuple(float(v) for v in shirt.get("rgba", "").split())
+    shirt_rgba = _material_rgba(root, cloth)
     rings = trim.shirt_trims(layers["shirt"], layers["skin"], settings)
     return {
         name: (ring, _garment_cloth(root, cloth, name, settings.rgba(name, shirt_rgba)))
@@ -207,6 +215,31 @@ def _waist_belt(
     }
     made = trim.waist_belt(trousers, settings)
     return {name: (ring, cloth[name]) for name, ring in made.items()}
+
+
+def _shirt_pieces(
+    root: ET.Element, spec: Mapping[str, Any], shirt: dress.Layer, material: str
+) -> dict[str, tuple[trim.Trim, str]]:
+    """The attire's placket, buttons and crest by name, each with its material.
+
+    ``material`` is the MJCF material of ``shirt``, copied in each piece's
+    colour. Empty when the attire has neither placket nor crest.
+    """
+    worn = spec.get("subject", {}).get("body_attire")
+    settings = attire.load_attire_settings()
+    front, badge = settings.worn_placket(worn), settings.worn_crest(worn)
+    made: dict[str, tuple[trim.Trim, tuple[float, ...]]] = {}
+    if front is not None:
+        rgba = _material_rgba(root, material)
+        for name, piece in placket.shirt_placket(shirt, front).items():
+            made[name] = piece, front.rgba(name, rgba)
+    if badge is not None:
+        for name, piece in crest.shirt_crest(shirt, badge).items():
+            made[name] = piece, badge.rgba(name)
+    return {
+        name: (piece, _garment_cloth(root, material, name, colour))
+        for name, (piece, colour) in made.items()
+    }
 
 
 def spec_turns(
@@ -340,6 +373,7 @@ def attach_body_skin(
             materials[name] = _garment_cloth(root, materials[name], name, rgba)
     trims = _shirt_trims(root, spec, layers, materials)
     trims |= _waist_belt(root, spec, layers["trousers"], materials["trousers"])
+    trims |= _shirt_pieces(root, spec, layers["shirt"], materials["shirt"])
     summary["trim_sources"] = {
         n: ring.source.tolist() for n, (ring, _) in trims.items()
     }

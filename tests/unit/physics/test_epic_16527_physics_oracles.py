@@ -204,11 +204,11 @@ def test_tv08_holds_and_ledgers_untouched() -> None:
             json.loads(p.read_text(encoding="utf-8")).get("release_status") == "blocked"
         )
     driver = root / "assets/club_heads/driver-head-460cc.xml"
-    assert driver.exists(), "held C3 driver-head asset missing"
-    # Pinned hash of the held C3 driver-head asset at this slice's head;
+    assert driver.exists(), "canonical driver-head asset missing"
+    # Pinned hash of the canonical driver-head asset at this slice's head;
     # any content change must update this pin deliberately (#16527).
     assert hashlib.sha256(driver.read_bytes()).hexdigest() == (
-        "44b91e15e229681d2adc569471d27098e9f426b7617aec17f8be14445aeb8f34"
+        "befb930837e6ff7759201d64619606e11713305fdae9cc51cc57682b143cc110"
     )
 
 

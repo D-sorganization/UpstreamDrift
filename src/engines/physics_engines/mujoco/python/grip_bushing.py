@@ -38,6 +38,7 @@ from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
     export_full_body_mjcf,
 )
 from src.shared.python.grip_contact import (
+    BushingState,
     BushingWrench,
     ClubDynamics,
     CoordinateSpline,
@@ -104,6 +105,18 @@ def body_state(mj: Any, model: Any, data: Any, body: int) -> RigidBodyState:
     origin = data.xpos[body].copy()
     v_origin = vel[3:] + cross3(omega, origin - data.xipos[body])
     return RigidBodyState(data.xmat[body].reshape(3, 3).copy(), origin, v_origin, omega)
+
+
+def site_state(mj: Any, m: Any, d: Any, site: int) -> BushingState:
+    """World pose and twist at a grip site after MuJoCo velocity kinematics."""
+    velocity = np.empty(6)
+    mj.mj_objectVelocity(m, d, mj.mjtObj.mjOBJ_SITE, site, velocity, 0)
+    return BushingState(
+        d.site_xmat[site].reshape(3, 3).copy(),
+        d.site_xpos[site].copy(),
+        velocity[3:],
+        velocity[:3],
+    )
 
 
 class WeldClubKinematics:
