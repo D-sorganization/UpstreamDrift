@@ -1,0 +1,66 @@
+{
+  "clean": {
+    "speed_loss": 0.06535682428001033,
+    "impact_shift": 0,
+    "held_out_rmse_m": 0.0,
+    "sal": -1.590121796837445,
+    "jerk_rms_m_s3": 5833.862763570048,
+    "gates_pass": false
+  },
+  "noise": {
+    "speed_loss": 0.06358019461264042,
+    "impact_shift": 0,
+    "held_out_rmse_m": 0.004722785556121002,
+    "sal": -1.5915871492096079,
+    "jerk_rms_m_s3": 5840.259189375091,
+    "gates_pass": false
+  },
+  "swaps": {
+    "speed_loss": 0.06358019461264042,
+    "impact_shift": 0,
+    "held_out_rmse_m": 0.01018611571489692,
+    "sal": -1.5915871492096079,
+    "jerk_rms_m_s3": 5840.259189375091,
+    "gates_pass": false
+  },
+  "dropouts": {
+    "speed_loss": 0.08597175629915954,
+    "impact_shift": 0,
+    "held_out_rmse_m": 0.004586175936895609,
+    "sal": -1.59114558884418,
+    "jerk_rms_m_s3": 5733.288190340794,
+    "gates_pass": false
+  },
+  "impact-2": {
+    "speed_loss": 0.15131124146763753,
+    "impact_shift": -1,
+    "held_out_rmse_m": 0.009789618610888952,
+    "sal": -1.5878606600839267,
+    "jerk_rms_m_s3": 5389.243928306577,
+    "gates_pass": false
+  },
+  "impact-1": {
+    "speed_loss": 0.12626281574328224,
+    "impact_shift": -1,
+    "held_out_rmse_m": 0.009488839845025281,
+    "sal": -1.5886142717137546,
+    "jerk_rms_m_s3": 5619.751751488333,
+    "gates_pass": false
+  },
+  "impact+1": {
+    "speed_loss": 0.10243614617995445,
+    "impact_shift": 1,
+    "held_out_rmse_m": 0.009100585012050464,
+    "sal": -1.5896684226348419,
+    "jerk_rms_m_s3": 5674.833645059718,
+    "gates_pass": false
+  },
+  "impact+2": {
+    "speed_loss": 0.13388231079023727,
+    "impact_shift": 2,
+    "held_out_rmse_m": 0.009020778844109255,
+    "sal": -1.587701880347251,
+    "jerk_rms_m_s3": 5509.268338110194,
+    "gates_pass": false
+  }
+}
