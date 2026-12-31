@@ -40,16 +40,30 @@ __all__ = [
     "series_from_payload",
 ]
 
-TRACE_LABELS: dict[str, str] = {
+# A recording or an unspecified allocation does not identify a hand split.
+# Each allowed method names a solver convention or a declared grip model.
+_MODEL_SPLITS = frozenset(
+    {
+        "efc_force",
+        "constraint_multiplier",
+        "bushing",
+        "contact",
+        "loop_nullspace_family",
+    }
+)
+_SPLIT_LABELS = {
     "left_force_n": "Left Hand Force",
     "right_force_n": "Right Hand Force",
-    "net_force_n": "Net Force at Midpoint",
-    "couple_nm": "Couple at Midpoint (World)",
-    "couple_local_nm": "Couple at Midpoint (Club)",
     "contact_force_moment_nm": "Contact Force Moment",
     "applied_free_torque_nm": "Applied Free Torque",
     "mof_left_nm": "Left Moment of Force",
     "mof_right_nm": "Right Moment of Force",
+}
+TRACE_LABELS: dict[str, str] = {
+    "net_force_n": "Net Force at Midpoint",
+    "couple_nm": "Couple at Midpoint (World)",
+    "couple_local_nm": "Couple at Midpoint (Club)",
+    **{key: f"{label} (Model Assumption)" for key, label in _SPLIT_LABELS.items()},
 }
 TRACE_UNITS: dict[str, str] = {
     k: ("N" if k.endswith("_n") else "N*m") for k in TRACE_LABELS
@@ -119,6 +133,28 @@ def _summary_method(methods: Sequence[str]) -> str:
     return seen[0] if len(seen) == 1 else "mixed"
 
 
+def _withhold_unsupported_splits(
+    traces: Mapping[str, Mapping[str, list[float | None]]],
+    methods: Sequence[str],
+    reasons: Sequence[str],
+) -> tuple[str, ...]:
+    """Mask split-dependent values in newly built or copied trace lists only."""
+    result = list(reasons)
+    for index, method in enumerate(methods):
+        if method in _MODEL_SPLITS:
+            continue
+        withheld = False
+        for name in _SPLIT_LABELS:
+            for values in traces.get(name, {}).values():
+                if values[index] is not None:
+                    values[index] = None
+                    withheld = True
+        if withheld:
+            note = "Hand split withheld because the load-sharing assumption is unknown."
+            result[index] = " ".join(filter(None, (result[index], note)))
+    return tuple(result)
+
+
 def build_grip_plot_series(
     time_s: Sequence[float],
     analyses: Sequence[GripAnalysis],
@@ -158,7 +194,9 @@ def build_grip_plot_series(
         traces=traces,
         split_method=_summary_method(series.split_method),
         split_method_by_sample=series.split_method,
-        unavailable_reasons=series.unavailable_reason,
+        unavailable_reasons=_withhold_unsupported_splits(
+            traces, series.split_method, series.unavailable_reason
+        ),
         available=any_net,
         reason="" if any_net else (reasons[0] if reasons else "no grip data"),
         events=ev,
@@ -173,9 +211,12 @@ def plot_series_to_json(series: GripPlotSeries) -> str:
 def series_from_payload(payload: Mapping[str, Any]) -> GripPlotSeries:
     """Rebuild a :class:`GripPlotSeries` from its ``to_dict`` / API form.
 
+    Per-sample methods take precedence over a legacy series-wide declaration.
+    Only net quantities survive where the split assumption is unknown.
+
     Raises:
-        ValueError: if the payload lacks ``time_s`` and ``traces`` or any trace
-            of :data:`TRACE_LABELS` is missing a component.
+        ValueError: for missing data, malformed trace components or sample
+            metadata that cannot be aligned with the time axis.
     """
     if "time_s" not in payload or "traces" not in payload:
         raise ValueError("grip payload needs 'time_s' and 'traces'")
@@ -188,12 +229,28 @@ def series_from_payload(payload: Mapping[str, Any]) -> GripPlotSeries:
         if missing or any(len(trace[a]) != n for a in trace):
             raise ValueError(f"trace {name!r} is malformed (missing {missing})")
         traces[name] = {a: list(v) for a, v in trace.items()}
+    summary = str(payload.get("split_method", "unavailable"))
+    methods = payload.get("split_method_by_sample", ())
+    reasons = payload.get("unavailable_reasons", ())
+    for key, values in (
+        ("split_method_by_sample", methods),
+        ("unavailable_reasons", reasons),
+    ):
+        if (
+            not isinstance(values, (list, tuple))
+            or len(values) not in (0, n)
+            or not all(isinstance(value, str) for value in values)
+        ):
+            raise ValueError(f"{key} must contain one string per sample or be empty")
+    methods = tuple(methods) or (summary,) * n
     return GripPlotSeries(
         time_s=tuple(float(t) for t in payload["time_s"]),
         traces=traces,
-        split_method=str(payload.get("split_method", "unavailable")),
-        split_method_by_sample=tuple(payload.get("split_method_by_sample", ())),
-        unavailable_reasons=tuple(payload.get("unavailable_reasons", ())),
+        split_method=_summary_method(methods) if methods else summary,
+        split_method_by_sample=methods,
+        unavailable_reasons=_withhold_unsupported_splits(
+            traces, methods, reasons or ("",) * n
+        ),
         available=bool(payload.get("available", True)),
         reason=str(payload.get("reason") or ""),
         events={str(k): float(v) for k, v in dict(payload.get("events") or {}).items()},
