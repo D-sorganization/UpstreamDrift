@@ -130,3 +130,31 @@ supplied contact split and do not certify admission.
 
 Run `python3 -m pytest tests/unit/swing_comparison/test_lateral_shift.py`
 for synthetic mass weighting, moment transport, signed margin and contact tests.
+
+## Base-to-Distal Composition
+
+[WP-16a](../../src/shared/python/swing_comparison/operator_pipeline.py)
+uses one sample grid and one world frame. Call
+`compose_operators(grid, channels, spec, project=ik, calibrate_arc=arc)`.
+The order is pelvis shift, calibrated arc, plane tilt, wrist lag, forearm
+rotation and closed-chain grip projection. A non-neutral arc needs an
+adapter to the model's grip-arc calibration. The projector is mandatory.
+Both callbacks must preserve ADR-0059 coupling and raise on failed solves.
+The pipeline checks finite channel shapes, proper rotations and address
+and impact agreement within 10⁻¹⁰ in the channel's units. Optional contact
+evaluation uses a copy of the projected result and a supplied load threshold.
+
+Measure the final path against the original baseline. Use target-line travel
+to the top, grip-center polyline length through the top, signed rotation of
+the top-to-impact radial vector around the target axis, downswing peak cock
+and a least-squares ratio of forearm angle increments within the hitting
+zone. Excursions at or below 10⁻¹² m or rad are unavailable as denominators.
+Composition can change a previously calibrated arc. Keep the observed ratio.
+
+Differences are achieved minus requested, wrapped to the shortest angle
+for plane tilt. Supply measured CHS or uniform alpha to `parameter_deltas`
+after delivery. Missing measurements return null. This stage never admits
+or speed-solves a swing. Integration waits for WP-11 and the operators.
+
+Run `python3 -m pytest tests/unit/swing_comparison/test_operator_pipeline.py`
+for synthetic composition, projection, contact and failure cases.
