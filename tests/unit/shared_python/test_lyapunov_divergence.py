@@ -47,10 +47,16 @@ def test_desktop_plots_the_same_curve_and_fit(
     from src.shared.python.plotting import GolfSwingPlotter
 
     recorder, _ = trace
-    figure = Figure()
+    figure = Figure(figsize=(3.9, 8.44), dpi=100)
     GolfSwingPlotter(recorder, enable_cache=False).plot_lyapunov_exponent(figure)
     (axes,) = figure.axes
     assert len(axes.lines) == 2, [text.get_text() for text in axes.texts]
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    canvas = FigureCanvasAgg(figure)
+    canvas.draw()
+    title = axes.title.get_window_extent(canvas.get_renderer())
+    assert title.x0 >= 0 and title.x1 <= figure.bbox.width
     points, fit = axes.lines
     plot = AnalysisOrchestrator(recorder).get_plot_data("lyapunov_exponent")
     (curve,) = plot.series
@@ -81,4 +87,29 @@ def test_no_fit_without_two_supported_lags(
     _, analyzer = trace
     t, divergence, slope = analyzer.compute_lyapunov_divergence(data, tau=5)
     assert t.size == divergence.size == 0
+    assert slope == 0.0
+
+
+def test_only_rows_with_eligible_neighbors_contribute(
+    trace: tuple[MagicMock, StatisticalAnalyzer],
+) -> None:
+    _, analyzer = trace
+    # Row 2 has no neighbor outside radius two. It cannot default to row 0.
+    # Eligible nearest pairs at lag zero are 0↔3 and 1↔4.
+    data = np.array([0.0, 1.0, 2.0, 4.0, 9.0])
+    _, divergence, slope = analyzer.compute_lyapunov_divergence(data, dim=1, window=2)
+    np.testing.assert_allclose(divergence, [np.log(32) / 2, np.log(8)])
+    assert analyzer.estimate_lyapunov_exponent(data, dim=1, window=2) == pytest.approx(
+        slope
+    )
+
+
+@pytest.mark.parametrize("dt", [0.0, -0.01, np.nan, 0.5])
+def test_invalid_or_too_slow_sampling_has_no_fit(
+    trace: tuple[MagicMock, StatisticalAnalyzer], dt: float
+) -> None:
+    _, analyzer = trace
+    analyzer.dt = dt
+    times, means, slope = analyzer.compute_lyapunov_divergence(np.arange(120))
+    assert times.size == means.size == 0
     assert slope == 0.0
