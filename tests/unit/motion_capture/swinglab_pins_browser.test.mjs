@@ -69,12 +69,14 @@ test('edit Top on both native clocks, reset and clear the ghost on reload', { sk
     assert.ok(scene.y + scene.height <= bar.y + 1, 'the playback bar must not cover the swing');
     const opened = () => page.locator('#views details[open]').evaluateAll((panels) => panels.map(({ id }) => id));
     for (const id of ['metrics', 'delivery']) {
+      // The open panel hides the others on a phone, so close it before choosing the next.
+      await page.locator('#views details[open] > summary').click();
       await page.locator(`#${id} summary`).click();
       assert.deepEqual(await opened(), [id], 'one side panel at a time');
       await page.waitForFunction((name) => document.getElementById(name).getBoundingClientRect().bottom <= document.getElementById('scene').getBoundingClientRect().top, id);
       assert.ok((await box('#scene')).height >= 260, `${id} must leave the swing visible`);
     }
-    await page.locator('#events summary').click();
+    await page.locator('#delivery summary').click();
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.waitForFunction(() => document.getElementById('stage').clientHeight === 800);
     for (const id of ['delivery', 'metrics', 'events']) {
