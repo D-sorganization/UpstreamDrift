@@ -19,6 +19,8 @@ from scripts.showcase_inventory import (
     validate_entries,
 )
 
+pytestmark = pytest.mark.unit
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DOC = REPO_ROOT / "docs" / "portfolio" / "showcase_inventory.md"
 

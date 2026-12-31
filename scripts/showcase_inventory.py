@@ -472,6 +472,7 @@ def render_markdown(entries: tuple[InventoryEntry, ...]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Validate the inventory and optionally re-render its document."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write-doc", action="store_true")
     args = parser.parse_args(argv)
