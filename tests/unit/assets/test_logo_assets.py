@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import io
+import struct
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -39,7 +41,9 @@ def test_every_generated_asset_exists_at_its_declared_sizes(
             if asset.path.endswith(".ico"):
                 actual = {width for width, _ in image.info["sizes"]}
             elif asset.path.endswith(".icns"):
-                actual = {size[0] * size[2] for size in image.info["sizes"]}
+                representations = set(image.info["sizes"])
+                assert representations == set(generator.ICNS_REPRESENTATIONS)
+                actual = {width * scale for width, _, scale in representations}
             else:
                 assert image.width == image.height, asset.path
                 actual = {image.width}
@@ -111,6 +115,63 @@ def test_generator_detects_a_stale_asset(generator: ModuleType, tmp_path: Path) 
         "assets/branding/logo.png",
         "ui/public/app-icon.svg",
     ]
+
+
+def _replace_icns_entry(path: Path, entry: bytes, frame: Image.Image) -> None:
+    """Swap one PNG chunk of an ICNS file, leaving every other chunk as it was."""
+    png = io.BytesIO()
+    frame.save(png, "PNG")
+    data = path.read_bytes()
+    chunks: list[bytes] = []
+    replaced = False
+    offset = 8
+    while offset < len(data):
+        kind, length = struct.unpack(">4sI", data[offset : offset + 8])
+        chunk = data[offset : offset + length]
+        if kind == entry:
+            chunk = struct.pack(">4sI", kind, 8 + png.tell()) + png.getvalue()
+            replaced = True
+        if kind != b"TOC ":  # optional, and its lengths would now be wrong
+            chunks.append(chunk)
+        offset += length
+    assert replaced, entry
+    body = b"".join(chunks)
+    path.write_bytes(struct.pack(">4sI", b"icns", 8 + len(body)) + body)
+
+
+@pytest.mark.parametrize(
+    ("entry", "pixels"),
+    [
+        (b"ic13", 256),  # 128 pt @2x, same pixels as 256 pt @1x (ic08)
+        (b"ic14", 512),  # 256 pt @2x, same pixels as 512 pt @1x (ic09)
+        (b"ic08", 256),
+        (b"ic13", 128),  # right artwork colour, wrong physical size
+    ],
+)
+def test_generator_detects_one_stale_icns_representation(
+    generator: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    entry: bytes,
+    pixels: int,
+) -> None:
+    monkeypatch.setattr(
+        generator,
+        "render_logo",
+        lambda _branding, size: Image.new("RGBA", (size, size), generator.NAVY),
+    )
+    branding = tmp_path / "assets" / "branding"
+    branding.mkdir(parents=True)
+    (branding / "logo.svg").write_bytes(b"<svg/>")
+    generator.write_assets(tmp_path)
+    assert generator.find_stale_assets(tmp_path) == []
+
+    icns = "ui/src-tauri/icons/icon.icns"
+    colour = generator.NAVY if pixels == 128 else "red"
+    _replace_icns_entry(
+        tmp_path / icns, entry, Image.new("RGBA", (pixels, pixels), colour)
+    )
+    assert generator.find_stale_assets(tmp_path) == [icns]
 
 
 @pytest.mark.parametrize("size", [0, -1, True, 16.0])

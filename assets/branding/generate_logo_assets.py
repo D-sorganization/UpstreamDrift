@@ -39,8 +39,19 @@ MAX_MEAN_DIFFERENCE = 2.0
 
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 FAVICON_SIZES = (16, 24, 32, 48)
-# Pillow writes the ICNS container from 16@2x (32 px) upwards.
-ICNS_SIZES = (32, 64, 128, 256, 512, 1024)
+# The (width, height, scale) entries Pillow writes into an ICNS container, from
+# 16@2x upwards. Entries with equal pixel sizes are still separate chunks.
+ICNS_REPRESENTATIONS = (
+    (16, 16, 2),
+    (32, 32, 2),
+    (128, 128, 1),
+    (128, 128, 2),
+    (256, 256, 1),
+    (256, 256, 2),
+    (512, 512, 1),
+    (512, 512, 2),
+)
+ICNS_SIZES = tuple(sorted({width * scale for width, _, scale in ICNS_REPRESENTATIONS}))
 
 
 @dataclass(frozen=True)
@@ -135,34 +146,51 @@ def _save(asset: RasterAsset, frames: dict[int, Image.Image], path: Path) -> Non
         image.save(path, optimize=True)
 
 
-def _load_frames(path: Path) -> dict[int, Image.Image]:
+Representation = tuple[int, int, int]  # (width, height, scale)
+
+
+def _load_frames(path: Path) -> dict[Representation, Image.Image]:
+    """Return every representation stored in ``path``, decoded to RGBA."""
     with Image.open(path) as image:
         if path.suffix == ".png":
-            return {image.width: image.convert("RGBA")}
+            return {(image.width, image.height, 1): image.convert("RGBA")}
         sizes = sorted(image.info["sizes"])
     frames = {}
     for size in sizes:
+        width, height = size[:2]
+        scale = size[2] if len(size) > 2 else 1  # ICO sizes carry no scale
         # Reopen per frame: Pillow keeps the first decoded frame of an ICNS.
         with Image.open(path) as image:
-            image.size = size[:2]  # type: ignore[misc]
+            image.size = (width, height)  # type: ignore[misc]
             if isinstance(image, IcnsImagePlugin.IcnsImageFile):
-                image.load(scale=size[2])
-            frame = image.convert("RGBA")
-        frames[frame.width] = frame
+                image.load(scale=scale)
+            frames[(width, height, scale)] = image.convert("RGBA")
     return frames
 
 
 def _matches(path: Path, expected: dict[int, Image.Image]) -> bool:
+    """Tell whether ``path`` holds exactly the expected representations.
+
+    ``expected`` maps a physical pixel size to its image. Every representation
+    in the file is compared with the image of its own physical size.
+    """
     if not path.is_file():
         return False
     actual = _load_frames(path)
-    if actual.keys() != expected.keys():
-        return False
-    return all(
-        max(ImageStat.Stat(ImageChops.difference(actual[size], frame)).mean)
-        <= MAX_MEAN_DIFFERENCE
-        for size, frame in expected.items()
+    representations: tuple[Representation, ...] = (
+        ICNS_REPRESENTATIONS
+        if path.suffix == ".icns"
+        else tuple((size, size, 1) for size in expected)
     )
+    if actual.keys() != set(representations):
+        return False
+    for (width, height, scale), frame in actual.items():
+        if frame.size != (width * scale, height * scale):
+            return False
+        difference = ImageChops.difference(frame, expected[width * scale])
+        if max(ImageStat.Stat(difference).mean) > MAX_MEAN_DIFFERENCE:
+            return False
+    return True
 
 
 def write_assets(repo_root: Path) -> None:
