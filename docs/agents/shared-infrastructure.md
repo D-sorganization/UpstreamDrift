@@ -115,6 +115,8 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      shoulder, elbow, wrist, hip, knee, ankle and toe, followed by grip, clubhead and ball.
      Both `grip_wrench` and `ground_wrench` are world-frame N×6 arrays of XYZ forces (N) and
      moments (N·m) at the grip and centre of pressure respectively. Use finite numeric arrays without pickles.
+     Loads are smoothed and plotted up to impact only. The readouts and plot cursors then hold, marked `at impact`,
+     and the force arrow is hidden.
    - [Held-Out Swing Validation](../research/force_plate_contract/held_out.md) — Compare frozen predictions with paired plate and launch monitor exports.
    - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
    - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.
