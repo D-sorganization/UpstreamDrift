@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -17,20 +18,38 @@ import numpy as np
 
 from scripts.inertia_showcase_render import render
 from src.engines.physics_engines.mujoco.python import inertia_view_export
+from src.engines.physics_engines.mujoco.python.skinned_arm_refit import (
+    refit_arms_to_club,
+)
+from src.shared.python.model_appearance.golfer_model_versions import (
+    current_golfer_model,
+)
 from src.shared.python.motion_matching.de_leva_trunk import split_bundle
+from src.shared.python.motion_matching.execution.golfer_reference_specs import (
+    reference_spec,
+)
 from src.shared.python.motion_matching.same_input import InputBundle
 
-FIXTURE = "tests/fixtures/club_face/spec_iron7.json"
+FIXTURE = "reference_spec:iron7"
 FPS = 24
+
+
+@lru_cache(maxsize=1)
+def _golfer_pose() -> tuple[bytes, np.ndarray]:
+    """The current-model 7-iron spec and arms refitted to close both hands."""
+    document = reference_spec("iron7")
+    zero = np.zeros(len(document["coordinate_order"]))
+    arms = refit_arms_to_club(document, document, zero, hold_club=False).q
+    return json.dumps(document).encode(), np.atleast_2d(arms)[0]
 
 
 def example() -> InputBundle:
     """One periodic, synthetic rotation cycle with unmeasured joint efforts."""
-    spec = (Path(__file__).resolve().parents[1] / FIXTURE).read_bytes()
+    spec, arms = _golfer_pose()
     names = tuple(json.loads(spec)["coordinate_order"])
     t = np.arange(3 * FPS) / FPS
     w = 2 * np.pi / 3
-    q = np.zeros((len(t), len(names)))
+    q = np.tile(arms, (len(t), 1))
     v = np.zeros_like(q)
     # Only rigid trunk and neck angles change. Leave both feet in place.
     for name, mean, amplitude, phase in (
@@ -74,6 +93,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=("build", "verify", "render", "all"))
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--blender", type=Path, help="Blender executable")
     opts = parser.parse_args(argv)
     root: Path = opts.directory
     bundle_path = root / "iron7.npz"
@@ -104,14 +124,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     with TemporaryDirectory(dir=root) as tmp:
         staged = Path(tmp) / "clips"
         staged.mkdir()
-        for label, angle in (("oblique", 32.0), ("front", 90.0)):
-            clip = staged / f"{label}_LIGHTWEIGHT_PREVIEW.mp4"
+        clips = render(bundle, view, root / "golfer", staged, opts.blender)
+        for clip, settings in clips.values():
             manifest = clip.with_suffix(".json")
-            settings = render(bundle, view, angle, clip)
             record = {
                 "schema": "inertia-showcase-v1",
                 "fixture": FIXTURE,
                 "fixture_sha256": bundle.provenance["source_spec_bytes_sha256"],
+                "golfer_model": current_golfer_model().version,
                 **{
                     key: view.document[key]
                     for key in (

@@ -1,25 +1,23 @@
-"""Matched orthographic plates of the procedural skin and verified inertia solids."""
+"""Matched pinhole plates of the Blender golfer and verified inertia solids."""
 
 from __future__ import annotations
 
 from contextlib import closing
 from dataclasses import dataclass
-import json
 from pathlib import Path
 from typing import Any
 
 import mujoco as mj
 import numpy as np
 
+from scripts import inertia_showcase_golfer as golfer
 from scripts.check_inertia_view_parity import drawn_matrices
-from src.engines.physics_engines.mujoco.python.inertia_view_export import (
-    MujocoBodyPoses,
-)
 from src.shared.python.body_part_viz.inertia_export import InertiaView
-from src.shared.python.model_appearance.skinned_body import build_skinned_body
 from src.shared.python.motion_matching.same_input import InputBundle
 
-SIZE = 640
+SIZE = golfer.SIZE
+# A long lens: little perspective, so one scale bar holds across the golfer.
+DISTANCE_M = 12.0
 # Groups are disjoint. Keep even small non-anatomical masses visible.
 SEGMENTS = {
     "head": ("Head", "#f5bf79"),
@@ -51,13 +49,33 @@ def ledger(view: InertiaView) -> list[tuple[str, float]]:
 
 @dataclass(frozen=True)
 class Camera:
-    """An orthographic frame shared across all samples and both panels."""
+    """A pinhole camera shared across all samples and both panels."""
 
-    forward: np.ndarray
-    right: np.ndarray
-    up: np.ndarray
-    centre: np.ndarray
-    span: float
+    eye: np.ndarray
+    at: np.ndarray
+    fov_deg: float
+
+    @property
+    def forward(self) -> np.ndarray:
+        """Unit viewing direction."""
+        return (self.at - self.eye) / np.linalg.norm(self.at - self.eye)
+
+    @property
+    def right(self) -> np.ndarray:
+        """Unit image-right direction, with world +Z up."""
+        side = np.cross(self.forward, [0.0, 0.0, 1.0])
+        return side / np.linalg.norm(side)
+
+    @property
+    def up(self) -> np.ndarray:
+        """Unit image-up direction."""
+        return np.cross(self.right, self.forward)
+
+    @property
+    def span(self) -> float:
+        """Metres seen across the image at the target distance."""
+        distance = np.linalg.norm(self.at - self.eye)
+        return float(2 * distance * np.tan(np.deg2rad(self.fov_deg) / 2))
 
     @classmethod
     def fit(cls, angle: float, view: InertiaView) -> Camera:
@@ -78,29 +96,35 @@ class Camera:
         span = float((high - low).max()) * 1.15
         if not np.isfinite(span) or span <= 0:
             raise ValueError("Non-finite or empty showcase bounds")
-        return cls(forward, right, up, (low + high) @ basis * 0.5, span)
+        depth = view.positions_m @ forward
+        at = (low + high) @ basis * 0.5 + forward * (depth.min() + depth.max()) / 2
+        fov = float(np.rad2deg(2 * np.arctan(span / 2 / DISTANCE_M)))
+        return cls(at - DISTANCE_M * forward, at, fov)
 
     def project(self, points: np.ndarray) -> np.ndarray:
-        """Map world COMs to pixels using the same orthographic basis as MuJoCo."""
-        return SIZE * (
-            0.5
-            + (points - self.centre) @ np.stack([self.right, -self.up]).T / self.span
-        )
+        """Map world points to pixels as MuJoCo and Blender do."""
+        rays = np.asarray(points) - self.eye
+        image = rays @ np.stack([self.right, -self.up]).T
+        tangent = np.tan(np.deg2rad(self.fov_deg) / 2)
+        depth = (rays @ self.forward)[..., None]
+        return SIZE * (0.5 + image / (2 * tangent * depth))
 
     def install(self, scene: Any) -> None:
-        """Point both eyes of ``scene`` through this orthographic camera."""
+        """Point both eyes of ``scene`` through this camera."""
+        near = 0.05
+        half = near * np.tan(np.deg2rad(self.fov_deg) / 2)
         for eye in scene.camera:
-            eye.orthographic = 1
-            eye.pos[:] = self.centre - 4 * self.forward
+            eye.orthographic = 0
+            eye.pos[:] = self.eye
             eye.up[:] = self.up
             eye.forward[:] = self.forward
-            eye.frustum_top = self.span / 2
-            eye.frustum_bottom = -self.span / 2
+            eye.frustum_top = half
+            eye.frustum_bottom = -half
             eye.frustum_center = 0
             # MuJoCo stores the horizontal half-extent for each eye.
-            eye.frustum_width = self.span / 2
-            eye.frustum_near = 0.05
-            eye.frustum_far = 10.0
+            eye.frustum_width = half
+            eye.frustum_near = near
+            eye.frustum_far = 50.0
 
 
 def draw_solids(scene: Any, view: InertiaView, index: int) -> None:
@@ -127,71 +151,49 @@ def draw_solids(scene: Any, view: InertiaView, index: int) -> None:
         scene.ngeom += 1
 
 
-def _skin(bundle: InputBundle) -> tuple[Any, list[tuple[str, np.ndarray]]]:
-    """A display-only mesh per rigid bone, posed with compiled physics frames."""
-    body = build_skinned_body(
-        json.loads(bundle.spec_bytes), spec_sha256=bundle.spec_sha256, sides=24
-    )
-    if not np.all(body.weights[:, 0] == 1):
-        raise ValueError("Skin requires multi-bone weights")
+def _solids(
+    view: InertiaView, cameras: dict[str, Camera]
+) -> dict[str, list[np.ndarray]]:
+    """The inertia panel: every sample's ellipsoids through each camera."""
     spec = mj.MjSpec()
     spec.visual.global_.offwidth = spec.visual.global_.offheight = SIZE
     spec.visual.quality.offsamples = 4
     spec.visual.headlight.ambient[:] = 0.37
     spec.visual.headlight.diffuse[:] = 0.65
     spec.visual.headlight.specular[:] = 0.12
-    frames = []
-    for i, name in enumerate(body.bone_names):
-        ids = np.flatnonzero(body.joints[:, 0] == i)
-        if not len(ids):
-            continue
-        mask = np.isin(body.faces, ids)
-        if np.any(mask.any(axis=1) != mask.all(axis=1)):
-            raise ValueError("Expected a separate display mesh for each bone")
-        faces = np.searchsorted(ids, body.faces[mask.all(axis=1)])
-        key = f"skin{i}"
-        spec.add_mesh(
-            name=key, uservert=body.vertices[ids].ravel(), userface=faces.ravel()
-        )
-        bone = spec.worldbody.add_body(mocap=True)
-        bone.add_geom(
-            type=mj.mjtGeom.mjGEOM_MESH, meshname=key, rgba=[0.78, 0.86, 0.94, 1]
-        )
-        frames.append((name, np.linalg.inv(body.rest_poses[i])))
-    return spec.compile(), frames
+    model = spec.compile()
+    data = mj.MjData(model)
+    frames: dict[str, list[np.ndarray]] = {}
+    with mj.Renderer(model, SIZE, SIZE) as renderer:
+        for pane, camera in cameras.items():
+            for i in range(len(view.sample_ids)):
+                renderer.update_scene(data)
+                camera.install(renderer.scene)
+                draw_solids(renderer.scene, view, i)
+                frames.setdefault(pane, []).append(renderer.render().copy())
+    return frames
 
 
-def render(
-    bundle: InputBundle, view: InertiaView, angle: float, clip: Path
-) -> dict[str, Any]:
-    """Write one paired H.264 clip after verification."""
+def _encode(
+    folder: Path,
+    solids: list[np.ndarray],
+    camera: Camera,
+    view: InertiaView,
+    fps: float,
+    clip: Path,
+) -> None:
+    """Pair each Blender frame with the solids of its own sample and encode."""
     import imageio.v2 as imageio
+    from PIL import Image
     from src.tools.native_viewer_export.core import imageio_writer
     from scripts.inertia_showcase_plate import HEIGHT, WIDTH, plate
 
-    if not np.array_equal(view.sample_ids, np.arange(bundle.steps + 1)):
-        raise ValueError("Paired views require every reference sample in order")
-    model, frames = _skin(bundle)
-    data = mj.MjData(model)
-    pose = MujocoBodyPoses(bundle.spec_bytes)
-    camera = Camera.fit(angle, view)
-    fps = 1 / bundle.dt_s
     writer = imageio_writer(clip, fps, crf=16)
     try:
-        with mj.Renderer(model, SIZE, SIZE) as renderer:
-            for i, q in enumerate(bundle.reference_q):
-                world = pose(np.asarray(q))
-                for j, (name, rest_inverse) in enumerate(frames):
-                    transform = world[name] @ rest_inverse
-                    data.mocap_pos[j] = transform[:3, 3]
-                    mj.mju_mat2Quat(data.mocap_quat[j], transform[:3, :3].ravel())
-                mj.mj_forward(model, data)
-                renderer.update_scene(data)
-                camera.install(renderer.scene)
-                skin = renderer.render().copy()
-                draw_solids(renderer.scene, view, i)
-                solids = renderer.render()
-                writer.append_data(plate(skin, solids, camera, view, i, fps))
+        for i, panel in enumerate(solids):
+            with Image.open(folder / f"{i:05d}.png") as frame:
+                skin = np.asarray(frame.convert("RGB")).copy()
+            writer.append_data(plate(skin, panel, camera, view, i, fps))
     finally:
         writer.close()
     with closing(imageio.get_reader(str(clip))) as reader:
@@ -204,19 +206,53 @@ def render(
             raise ValueError(
                 "Encoded clip does not preserve the verified sample timeline"
             )
-    return {
-        "size_px": [WIDTH, HEIGHT],
-        "backend": "mujoco.Renderer",
-        "fps": fps,
-        "crf": 16,
-        "codec": "libx264",
-        "skin": "build_skinned_body",
-        "sides": 24,
-        "projection": "orthographic",
-        "azimuth_deg": angle,
-        "elevation_deg": 10,
-        "centre_m": camera.centre.tolist(),
-        "span_m": camera.span,
-        "panel_size_px": SIZE,
-        "samples": 4,
-    }
+
+
+def render(
+    bundle: InputBundle,
+    view: InertiaView,
+    work: Path,
+    destination: Path,
+    blender: Path | None,
+) -> dict[str, tuple[Path, dict[str, Any]]]:
+    """Write the paired H.264 clips after verification.
+
+    ``work`` receives the Blender inputs and frames, ``destination`` the clips.
+    Returns each clip label with its path and renderer settings.
+    """
+    from scripts.inertia_showcase_plate import HEIGHT, WIDTH
+
+    if not np.array_equal(view.sample_ids, np.arange(bundle.steps + 1)):
+        raise ValueError("Paired views require every reference sample in order")
+    executable = golfer.find_blender(blender)
+    cameras = {pane: Camera.fit(angle, view) for pane, _, angle in golfer.PANES}
+    origin = golfer.export_golfer(bundle, work, cameras)
+    frames = golfer.render_golfer(executable, work)
+    solids = _solids(view, cameras)
+    fps = 1 / bundle.dt_s
+    clips = {}
+    for pane, label, angle in golfer.PANES:
+        camera = cameras[pane]
+        clip = destination / f"{label}.mp4"
+        _encode(frames / pane, solids[pane], camera, view, fps, clip)
+        clips[label] = (
+            clip,
+            {
+                "size_px": [WIDTH, HEIGHT],
+                "fps": fps,
+                "crf": 16,
+                "codec": "libx264",
+                "skin": "scripts/golfer/bl.py (Blender Cycles)",
+                "skin_samples": golfer.SAMPLES,
+                "inertia": "mujoco.Renderer",
+                "projection": "pinhole",
+                "azimuth_deg": angle,
+                "elevation_deg": 10,
+                "eye_m": camera.eye.tolist(),
+                "at_m": camera.at.tolist(),
+                "fov_deg": camera.fov_deg,
+                "course_origin_m": origin.tolist(),
+                "panel_size_px": SIZE,
+            },
+        )
+    return clips

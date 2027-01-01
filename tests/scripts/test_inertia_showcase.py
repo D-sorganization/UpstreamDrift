@@ -39,7 +39,7 @@ def view(bundle: InputBundle) -> InertiaView:
 
 
 def test_example_is_a_repeatable_regional_replay(bundle: InputBundle) -> None:
-    assert len(bundle.coordinate_order) == 47
+    assert len(bundle.coordinate_order) == 55
     assert not bundle.efforts.any()
     assert bundle.provenance["trunk_motion"]["regional_motion"] == "assumed"
     assert len(bundle.reference_q) * bundle.dt_s == pytest.approx(3.0)
@@ -66,9 +66,9 @@ def test_all_solids_count_once(view: InertiaView) -> None:
 
 
 @pytest.mark.parametrize("angle", [32.0, 90.0])
-def test_orthographic_camera_and_centres_agree(view: InertiaView, angle: float) -> None:
+def test_pinhole_camera_and_centres_agree(view: InertiaView, angle: float) -> None:
     camera = Camera.fit(angle, view)
-    centre = camera.centre
+    centre = camera.at
     origin = camera.project(centre)
     np.testing.assert_allclose(origin, [320, 320])
     np.testing.assert_allclose(camera.project(centre + camera.forward), origin)
@@ -121,8 +121,7 @@ def test_markers_match_rendered_pixels() -> None:
     model = mj.MjModel.from_xml_string(
         '<mujoco><visual><global offwidth="640" offheight="640"/></visual></mujoco>'
     )
-    right, forward, up = np.eye(3)
-    camera = Camera(forward, right, up, np.zeros(3), 2.0)
+    camera = Camera(np.array([0.0, -4.0, 0.0]), np.zeros(3), 28.0)
     with mj.Renderer(model, 640, 640) as renderer:
         renderer.update_scene(mj.MjData(model))
         camera.install(renderer.scene)
@@ -136,17 +135,19 @@ def test_markers_match_rendered_pixels() -> None:
             )
 
 
-def test_failed_second_angle_cannot_publish_half_a_pair(
+def test_failed_render_cannot_publish_half_a_pair(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bundle: InputBundle
 ) -> None:
     def broken(
-        source: InputBundle, view: InertiaView, angle: float, clip: Path
+        source: InputBundle,
+        view: InertiaView,
+        work: Path,
+        destination: Path,
+        blender: Path | None,
     ) -> dict:
         assert view.document["spec_sha256"] == source.spec_sha256
-        clip.write_bytes(b"incomplete")
-        if angle == 90:
-            raise RuntimeError("encoder stopped")
-        return {"fps": 24}
+        (destination / "front.mp4").write_bytes(b"incomplete")
+        raise RuntimeError("encoder stopped")
 
     monkeypatch.setattr(show, "example", lambda: bundle)
     monkeypatch.setattr(show, "render", broken)
@@ -159,25 +160,21 @@ def test_failed_second_angle_cannot_publish_half_a_pair(
     assert not list(out.glob("*.json"))
 
 
-@pytest.mark.requires_gl
-def test_short_paired_encode_has_a_real_timeline(
-    tmp_path: Path, bundle: InputBundle
+def test_published_manifests_name_the_current_golfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    short = replace(
-        bundle,
-        reference_q=bundle.reference_q[:2],
-        reference_v=bundle.reference_v[:2],
-        efforts=bundle.efforts[:1],
-    )
-    view = build_inertia_view(
-        short.spec_bytes,
-        short.reference_q,
-        MujocoBodyPoses(short.spec_bytes),
-        np.arange(2),
-    )
-    view.document["engine_version"] = "synthetic"
-    clip = tmp_path / "pair.mp4"
-    record = show.render(short, view, 32.0, clip)
-    assert clip.stat().st_size > 0
-    assert record["fps"] == 1 / short.dt_s
-    assert record["size_px"] == [1600, 912]
+    def fake(*args: object) -> dict:
+        clips = {}
+        for label in ("front", "oblique"):
+            clip = args[3] / f"{label}.mp4"  # type: ignore[operator]
+            clip.write_bytes(b"clip")
+            clips[label] = clip, {"fps": 24}
+        return clips
+
+    monkeypatch.setattr(show, "render", fake)
+    out = tmp_path / "named"
+    assert show.main(["all", str(out)]) == 0
+    for label in ("front", "oblique"):
+        record = json.loads((out / f"clips/{label}.json").read_bytes())
+        assert record["golfer_model"] == "full_body_skinned_flex_v2"
+        assert record["clip"] == f"{label}.mp4"
