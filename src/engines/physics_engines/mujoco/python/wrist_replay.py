@@ -3,11 +3,10 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
-from xml.etree import ElementTree as ET
 
 import mujoco as mj
 import numpy as np
-from defusedxml.ElementTree import fromstring
+from defusedxml.ElementTree import fromstring, tostring
 from numpy.typing import NDArray
 
 from src.engines.native_replay_contracts import (
@@ -88,7 +87,7 @@ def _calibrate(m: Any, q: Array) -> tuple[Array, Array, Array]:
 
 
 def _guard_xml(
-    root: ET.Element,
+    root: Any,
     m: Any,
     ranges: Mapping[str, tuple[float, float]],
     stiffness: float,
@@ -101,7 +100,8 @@ def _guard_xml(
     motors = {a.get("name"): a for a in root.findall("actuator/motor")}
     tendons = root.find("tendon")
     if tendons is None:
-        tendons = ET.SubElement(root, "tendon")
+        tendons = root.makeelement("tendon", {})
+        root.append(tendons)
     if len(ranges) != m.nu or len(motors) != m.nu:
         raise ValueError("one explicit motor and range per driven joint required")
     for i, cap in enumerate(caps):
@@ -116,14 +116,16 @@ def _guard_xml(
         joints[name].attrib.update(limited="true", range=f"{lo} {hi}")
         motor.attrib.update(forcelimited="true", forcerange=f"{-cap} {cap}")
         margin = (hi - lo) * 0.1
-        spring = ET.SubElement(
-            tendons,
+        spring = tendons.makeelement(
             "fixed",
-            stiffness=str(stiffness),
-            springlength=f"{lo + margin} {hi - margin}",
+            {
+                "stiffness": str(stiffness),
+                "springlength": f"{lo + margin} {hi - margin}",
+            },
         )
-        ET.SubElement(spring, "joint", joint=name, coef="1")
-    return ET.tostring(root, encoding="unicode")
+        tendons.append(spring)
+        spring.append(spring.makeelement("joint", {"joint": name, "coef": "1"}))
+    return tostring(root, encoding="unicode")
 
 
 def _gauges(m: Any) -> list[int]:
@@ -204,20 +206,22 @@ def replay_wrist_limits(
     Supply a passing full WP3 fit in native coordinate order and five event
     indices from address to impact. The inclusive window must contain impact.
     """
+    if not isinstance(study, GripStudy):
+        raise ValueError("a passing full WP3 refit is required")
+    full = study.full
     if (
-        not isinstance(study, GripStudy)
-        or not study.full.audit.passed
+        not full.audit.passed
         or any(
-            study.full is run
+            full is run
             for run in (study.no_trail, study.equal_weights, study.no_smoothing)
         )
-        or study.full.trail_stiffness <= 0
-        or study.full.smoothing_weight <= 0
-        or study.full.roll_weight != study.no_trail.roll_weight
+        or full.trail_stiffness <= 0
+        or full.smoothing_weight <= 0
+        or full.roll_weight != study.no_trail.roll_weight
     ):
         raise ValueError("a passing full WP3 refit is required")
-    q = wrist_array(study.full.q_rad, "WP3 trajectory")
-    audit = study.full.audit
+    q = wrist_array(full.q_rad, "WP3 trajectory")
+    audit = full.audit
     k = finite_scalar(stiffness_nm_rad, "end stiffness")
     if (
         k <= 0
