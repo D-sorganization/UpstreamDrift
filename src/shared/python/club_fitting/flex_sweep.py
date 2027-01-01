@@ -158,6 +158,9 @@ class FlexRow:
         flat.pop("shape")
         shot = flat.pop("shot") or {}
         flat["label"] = self.label
+        if self.bend is not None:
+            lead_at_impact_mm, _ = self.bend.at_impact()
+            flat["lead_at_impact_mm"] = lead_at_impact_mm
         return {**flat, **{f"shot_{k}": v for k, v in shot.items()}}
 
 
