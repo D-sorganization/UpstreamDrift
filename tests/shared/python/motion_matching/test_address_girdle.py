@@ -241,3 +241,131 @@ def test_final_address_carries_girdle_prior(monkeypatch, tmp_path, harness, stag
         )
         swing_placement.replace_run_markers(lane, cal, q[None, :], args)
     _assert_girdle_prior_present(harness.seen)
+
+
+@pytest.mark.parametrize("kind", ["pinocchio", "opensim", "opaque"])
+def test_refine_address_skips_backend_without_body_poses(harness, kind):
+    from src.engines.physics_engines.pinocchio.python.full_body_ik import (
+        PinocchioFullBodyIK,
+    )
+    from src.shared.python.motion_matching.pipeline import address
+    from src.shared.python.motion_matching.pipeline.plants.opensim import (
+        OpensimFullBodyIK,
+    )
+
+    if kind == "pinocchio":
+        kin = object.__new__(PinocchioFullBodyIK)
+    elif kind == "opensim":
+        kin = object.__new__(OpensimFullBodyIK)
+    else:
+        kin = "swing kin"
+
+    calls = []
+    harness.lane.best_address = lambda k, q: calls.append((k, q)) or "fallback"
+    report: dict = {}
+    out = address._refine_address(
+        harness.lane, kin, harness.q, harness.markers, report=report
+    )
+    assert out == "fallback"
+    assert len(calls) == 1 and calls[0][0] is kin
+    assert report["girdle_prior"]["applied"] is False
+    assert report["girdle_prior"]["reason"] == "backend_missing_body_poses"
+
+
+def test_refine_address_skips_incomplete_and_incompatible_markers(harness):
+    from src.shared.python.motion_matching.pipeline import address
+
+    calls = []
+    harness.lane.best_address = lambda k, q: calls.append(k) or "fallback"
+    partial = {k: v for k, v in harness.markers.items() if k != "RShoulderTop"}
+    report_partial: dict = {}
+    assert (
+        address._refine_address(
+            harness.lane, harness.kin, harness.q, partial, report=report_partial
+        )
+        == "fallback"
+    )
+    assert report_partial["girdle_prior"]["applied"] is False
+    assert "incomplete_shoulder_markers" in report_partial["girdle_prior"]["reason"]
+
+    swapped = dict(harness.markers, RShoulderTop=("LScap", (0.0, -0.16, 0.0)))
+    report_swapped: dict = {}
+    assert (
+        address._refine_address(
+            harness.lane, harness.kin, harness.q, swapped, report=report_swapped
+        )
+        == "fallback"
+    )
+    assert report_swapped["girdle_prior"]["applied"] is False
+    assert len(calls) == 2
+
+
+@pytest.mark.requires_mujoco
+@pytest.mark.parametrize(
+    ("spec_name", "expect_applied"),
+    [
+        ("full_body_spec_v2.json", False),
+        ("full_body_spec_anthro_driver_capture.json", False),
+        ("full_body_spec_anthro_driver.json", True),
+    ],
+)
+def test_refine_address_on_committed_specs(spec_name, expect_applied):
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace as NS
+
+    from src.engines.physics_engines.mujoco.python.full_body_ik import (
+        FullBodyMarkerKinematics,
+    )
+    from src.engines.physics_engines.mujoco.python.overlay_source import (
+        MujocoOverlaySource,
+    )
+    from src.shared.python.motion_matching.address_girdle import COORDINATES
+    from src.shared.python.motion_matching.pipeline import address
+
+    spec_path = (
+        Path(__file__).resolve().parents[4]
+        / "docs/development/full_body_models"
+        / spec_name
+    )
+    spec_bytes = spec_path.read_bytes()
+    spec = json.loads(spec_bytes.decode("utf-8"))
+    attachments = {
+        label: (entry["body"], tuple(entry["offset_m"]))
+        for label, entry in spec["marker_attachments"].items()
+        if entry.get("offset_m") is not None
+    }
+    kin = FullBodyMarkerKinematics(MujocoOverlaySource(spec_bytes), attachments)
+    q = np.zeros(len(kin.coordinate_order))
+    seen = []
+
+    def fake_solve(points, valid, q0, **opts):
+        seen.append(opts)
+        return NS(q=q0, marker_rms_m=0.01)
+
+    kin.solve_pose = fake_solve  # type: ignore[method-assign]
+    lane = NS(
+        bounds={},
+        anthropometric=False,
+        labels=tuple(attachments),
+        points=np.zeros((1, len(attachments), 3)),
+        valid=np.ones((1, len(attachments)), bool),
+        ground=None,
+        stance=[()],
+        marker_weights={},
+        prior_weights={},
+        feet=None,
+        knees=None,
+        pit_targets_for=lambda *a: None,
+    )
+    lane.best_address = lambda k, q0: address.best_address(lane, k, q0)
+    report: dict = {}
+    address._refine_address(lane, kin, q, attachments, report=report)
+    assert report["girdle_prior"]["applied"] is expect_applied
+    assert len(seen) >= 1
+    if expect_applied:
+        prior = seen[0].get("posture_prior") or {}
+        assert set(COORDINATES) <= set(prior)
+    else:
+        prior = seen[0].get("posture_prior") or {}
+        assert not (set(COORDINATES) & set(prior))

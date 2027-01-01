@@ -396,7 +396,9 @@ def replace_run_markers(
     from src.shared.python.motion_matching.pipeline.address import _refine_address
 
     offsets = {label: attachments[label] for label in calibrated.offsets}
-    address = _refine_address(lane, kin, calibrated.address2.q, attachments)
+    address = _refine_address(
+        lane, kin, calibrated.address2.q, attachments, report=report
+    )
     report["address_marker_rms_m"] = float(address.marker_rms_m)
     updated = replace(
         calibrated,

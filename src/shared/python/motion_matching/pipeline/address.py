@@ -397,13 +397,45 @@ def _girdle_seeds(seeds: dict) -> dict | None:
     return seeds
 
 
+def _girdle_prior_check(
+    kin: Any, base: np.ndarray, seeds: dict
+) -> tuple[dict[str, tuple[float, float]] | None, str | None]:
+    """Return a checked girdle prior when applicable, else ``(None, reason)``."""
+    if not callable(getattr(kin, "body_poses", None)):
+        return None, "backend_missing_body_poses"
+    order = getattr(kin, "coordinate_order", None)
+    if order is None or any(name not in order for name in address_girdle.COORDINATES):
+        return None, "missing_scapular_coordinates"
+    required = {f"{side}Shoulder{loc}" for side in "LR" for loc in ("Top", "Back")}
+    if required.isdisjoint(seeds):
+        return None, "missing_shoulder_markers"
+    if missing := required.difference(seeds):
+        return None, f"incomplete_shoulder_markers:{','.join(sorted(missing))}"
+    try:
+        return _static_girdle_prior(kin, base, seeds), None
+    except ValueError as exc:
+        return None, f"incompatible_girdle_model:{exc}"
+
+
 def _refine_address(
-    lane: Lane, kin: FullBodyMarkerKinematics, q: np.ndarray, seeds: dict
+    lane: Lane,
+    kin: FullBodyMarkerKinematics,
+    q: np.ndarray,
+    seeds: dict,
+    *,
+    report: dict[str, Any] | None = None,
 ) -> Any:
-    girdle = _girdle_seeds(seeds)
-    if girdle is None:
+    prior, reason = _girdle_prior_check(kin, q, seeds)
+    if prior is None:
+        if report is not None:
+            report["girdle_prior"] = {"applied": False, "reason": reason}
         return lane.best_address(kin, q)
-    return best_address(lane, kin, q, girdle_seeds=girdle)
+    if report is not None:
+        report["girdle_prior"] = {
+            "applied": True,
+            "assumed_protraction_deg": 10.0,
+        }
+    return best_address(lane, kin, q, girdle_seeds=seeds)
 
 
 def _static_girdle_prior(
@@ -1036,7 +1068,9 @@ def solve_address_stage(inputs: AddressStageInputs) -> AddressStageResult:
             hip_bytes = json.dumps(hip_spec, sort_keys=True).encode()
         lane.bounds |= wrist_bounds()
         adapter, kin = lane.kinematics(hip_bytes, {**fixed, **seeds_all})
-        address = _refine_address(lane, kin, address.q, {**fixed, **seeds_all})
+        address = _refine_address(
+            lane, kin, address.q, {**fixed, **seeds_all}, report=address_report
+        )
         closure_report["address_rms_after_m"] = address.marker_rms_m
         address_report["closure_fit"] = closure_report
         if log:
