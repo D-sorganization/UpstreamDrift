@@ -54,3 +54,63 @@ prescribed hub cannot react to changed torque or club properties. Two-hand
 internal loads, ground reactions, shaft flex, out-of-plane motion and
 proximal feedback are absent. No fit, tracking, trajectory replay,
 full-body reduction, performance or real-time claim follows.
+
+## Reduction From a Full-Body Trajectory
+
+**Inertia unqualified.** WP2 of #18196 consumes a same-input bundle with
+world +z up, a welded club and at least three uniformly timed reference
+poses. Run from the repository root.
+
+```sh
+python3 -m src.engines.pendulum_models.python.double_pendulum_model.reduction source.npz m1.json
+python3 -m pytest -m unit tests/engines/pendulum_models/python/double_pendulum_model/test_reduction.py
+```
+
+`reduce_bundle` supplies parameters for `DoublePendulumDynamics` and one
+`PlanarHub` per sample at t = i Δt. Only the reference poses and clock drive
+the extraction. The export identifies the exact source spec bytes and the
+time and coordinate columns in spec order by SHA-256. It records the schema,
+extractor revision, retained bodies, units, first pose and plane axes.
+
+### Plane and Hub
+
+Use the least-squares plane of clubhead positions. Its origin is their
+mean. Choose the sign of the unit normal n so its largest absolute component
+is positive. The plane axes are x = unit(z × n), y = n × x. Gravity in the
+plane is −g cos(asin(|n · z|)) along y. Reject collinear motion and horizontal
+planes. The hub follows the projected lead shoulder. Its angle tracks the
+projected negative local z axis of the shoulder parent, counterclockwise
+from down. Unwrap before differentiating. A cubic spline with SciPy's
+not-a-knot endpoints supplies velocities and accelerations at the knots.
+Noise and rotations exceeding half a turn per sample can corrupt derivatives.
+
+### Locked Moments
+
+Lock the lead arm and the club at the first pose. The wrist is the only hinge
+between them. Exclude the trail arm except for the hand welded to the club.
+Include every shaft link and both welded hands once. At each hinge, sum
+mass m, world COM and central inertia I using `spec_mass_properties`.
+Let r be the in-plane offset from hinge to COM, e the unit direction to the
+next projected endpoint and c = r · e. Use the projected link length and
+
+    Ieffective = nᵀ I n + m ‖r − c e‖²
+    Ihinge = Ieffective + m c²
+
+This retains the axial first moment and normal hinge inertia while dropping
+the transverse first moment. The lower segment's shaft fields represent
+all distributed mass including the hands. With head mass h at length L,
+the effective shaft COM fraction is (mc/L − h)/(m − h). Supply the locked
+inertia directly since the default uniform rod would change it. Both damping
+coefficients are zero because the extraction provides no damping calibration.
+
+### Reproduction and Limits
+
+The unit test regenerates the [synthetic export](evidence/18196_m1_driver.json)
+and compares every field, rounding floats to nine decimal places for
+platform variation. It drives the current reference driver with x = t² m
+and lead shoulder Y rotation t rad for four samples 0.125 s apart. The grip
+is open. Shoulder, wrist and clubhead RMS distances to the plane are 58.44,
+58.44 and 0 mm respectively. The test checks the projected acceleration of
+−2 m/s² and a separate rotating hub. This supplies no evidence of accuracy
+on a golfer, speed, tracking or forward replay. Matched dynamics and
+benchmark comparisons remain separate work packages.

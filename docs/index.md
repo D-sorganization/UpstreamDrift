@@ -88,11 +88,13 @@ separated from current guidance.
 - [`prediction_validation/`](prediction_validation/README.md) - 5 pages
 - [`project/`](project/) - 4 pages
 - [`proposals/`](proposals/) - 2 pages
+- [`rendering/`](rendering/README.md) - 1 page
 - [`research/`](research/) - 281 pages
 - [`screenshots/`](screenshots/) - 13 pages
 - [`sg_optimizer/`](sg_optimizer/README.md) - 3 pages
 - [`status/`](status/) - no Markdown pages
 - [`technical_debt/`](technical_debt/TODO_FIXME_REGISTER.md) - 1 page
+- [`tracking/`](tracking/README.md) - 1 page
 - [`ux/`](ux/) - 2 pages
 
 ### Archived
@@ -204,6 +206,7 @@ repository, which made them effectively unreachable.
 | `portfolio/`             | @developer-experience | stable    | Reviewer-facing demonstrations and concise project showcase material.                                                               |
 | `proposals/`             | @product-team         | draft     | Proposed changes and design alternatives pending acceptance or archival.                                                            |
 | `references/`            | @research-team        | stable    | External references, source maps, and supporting research material.                                                                 |
+| `rendering/`             | @docs-team            | draft     | Showcase video rendering process, quality rule, asset licences, and visual checks.                                                  |
 | `research/`              | @research-team        | draft     | Long-form research articles (Quarto/LaTeX/PDF) produced from repository analyses, with verified bibliographies.                     |
 | `review_archive/`        | @quality-team         | archived  | Older review records retained in place; see the consolidation decisions below.                                                      |
 | `reviews/`               | @quality-team         | stable    | Current review records, remediation notes, and quality findings.                                                                    |
@@ -221,6 +224,7 @@ repository, which made them effectively unreachable.
 | `technical_debt/`        | @quality-team         | draft     | Technical debt inventories, cleanup plans, and remediation tracking.                                                                |
 | `templates/`             | @maintainers          | stable    | Standard document templates and reporting scaffolding across the repository.                                                        |
 | `testing/`               | @quality-team         | stable    | Testing strategy, validation guidance, and quality assurance references.                                                            |
+| `tracking/`              | @product-team         | draft     | Capability registry mapping user outcomes to API, MCP, PyQt and React surfaces.                                                     |
 | `troubleshooting/`       | @support-team         | stable    | Troubleshooting guides for installation, runtime, and development issues.                                                           |
 | `tutorials/`             | @developer-experience | stable    | Step-by-step learning paths and task walkthroughs for users.                                                                        |
 | `ui/`                    | @ui-team              | archived  | Obsolete UI feature parity matrix snapshot; superseded by docs/development/feature_parity_matrix.md.                                |

@@ -29,6 +29,11 @@ from src.shared.python.model_generation.core.types import (  # noqa: E402
     Origin,
 )
 from src.shared.python.contracts import require  # noqa: E402
+from src.shared.python.model_generation.builders.manual_builder import (  # noqa: E402
+    mirror_inertia,
+    mirror_rpy,
+    mirror_vector,
+)
 
 if TYPE_CHECKING:
     from src.shared.python.model_generation.converters.urdf_parser import ParsedModel
@@ -602,18 +607,19 @@ class ModificationMixin:
             new_link.name = name_map[link.name]
 
             if new_link.visual_origin:
-                xyz = list(new_link.visual_origin.xyz)
-                xyz[axis_idx] = -xyz[axis_idx]
                 new_link.visual_origin = Origin(
-                    xyz=tuple(xyz), rpy=new_link.visual_origin.rpy
+                    xyz=mirror_vector(new_link.visual_origin.xyz, axis_idx),
+                    rpy=mirror_rpy(new_link.visual_origin.rpy, axis_idx),
                 )
 
             if new_link.collision_origin:
-                xyz = list(new_link.collision_origin.xyz)
-                xyz[axis_idx] = -xyz[axis_idx]
                 new_link.collision_origin = Origin(
-                    xyz=tuple(xyz), rpy=new_link.collision_origin.rpy
+                    xyz=mirror_vector(new_link.collision_origin.xyz, axis_idx),
+                    rpy=mirror_rpy(new_link.collision_origin.rpy, axis_idx),
                 )
+
+            if new_link.inertia:
+                new_link.inertia = mirror_inertia(new_link.inertia, axis_idx)
 
             model.links.append(new_link)
             created_links.append(new_link.name)
@@ -643,14 +649,19 @@ class ModificationMixin:
             if joint.child in name_map:
                 new_joint.child = name_map[joint.child]
 
-            xyz = list(new_joint.origin.xyz)
-            xyz[axis_idx] = -xyz[axis_idx]
-            new_joint.origin = Origin(xyz=tuple(xyz), rpy=new_joint.origin.rpy)
+            new_joint.origin = Origin(
+                xyz=mirror_vector(new_joint.origin.xyz, axis_idx),
+                rpy=mirror_rpy(new_joint.origin.rpy, axis_idx),
+            )
 
-            if new_joint.joint_type in (JointType.REVOLUTE, JointType.CONTINUOUS):
-                axis = list(new_joint.axis)
-                axis[axis_idx] = -axis[axis_idx]
-                new_joint.axis = tuple(axis)
+            # Revolute/continuous axes are axial (-M a); prismatic axes are
+            # polar (M a) -- same right-handed reflection as ManualBuilder.
+            new_joint.axis = mirror_vector(
+                new_joint.axis,
+                axis_idx,
+                axial=new_joint.joint_type
+                in (JointType.REVOLUTE, JointType.CONTINUOUS),
+            )
 
             model.joints.append(new_joint)
 
@@ -663,6 +674,12 @@ class ModificationMixin:
     ) -> list[str]:
         """
         Create a mirrored copy of a subtree.
+
+        Mirroring is a right-handed reflection (see
+        ``ManualBuilder.mirror``): orientations transform as
+        ``M R M^-1``, revolute/continuous axes as axial vectors ``-M a``,
+        prismatic axes as polar vectors ``M a``, and link inertia as
+        ``M I M`` with the centre of mass reflected as a polar vector.
 
         Useful for creating symmetric limbs (left/right).
 
