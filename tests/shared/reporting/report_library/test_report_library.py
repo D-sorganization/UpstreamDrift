@@ -82,7 +82,7 @@ def test_registry_declared_sources_exist_and_match_lane() -> None:
     root = Path(__file__).resolve().parents[4]
     for rel in entry.declared_source_files:
         assert (root / rel).is_file(), rel
-    contract = Path("src/shared/python/reporting/swing_report/plots.py")
+    contract = root / "src/shared/python/reporting/swing_report/plots.py"
     assert contract.is_file()
 
 
