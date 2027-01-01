@@ -109,6 +109,7 @@ class _Dock:
     def rect(
         self, x: float, y: float, w: float, h: float, color: str, alpha: float = 1
     ) -> None:
+        """Add a filled rectangle in figure-fraction coordinates."""
         self.fig.add_artist(
             Rectangle(
                 (x, y),
@@ -123,6 +124,7 @@ class _Dock:
         )
 
     def divider(self, x: float) -> None:
+        """Draw a vertical rule at the given figure-fraction x position."""
         self.rect(x, 0.024, 0.0008, 0.232, self.ink.rule)
 
     def label(
@@ -136,6 +138,7 @@ class _Dock:
         right: bool = False,
         bold: bool = False,
     ) -> None:
+        """Add a single line of dock text at figure-fraction coordinates."""
         self.fig.text(
             x,
             y,
@@ -149,6 +152,7 @@ class _Dock:
         )
 
     def profile(self, record: ShaftFitRecord, cpm: float | None) -> None:
+        """Draw the flex class, CPM and mean-EI zone summary."""
         ink = self.ink
         self.label(0.022, 0.244, "SHAFT FLEX", 11, ink.lead, bold=True)
         frequency = "CPM  —" if cpm is None else f"{cpm:g} CPM"
@@ -175,6 +179,7 @@ class _Dock:
         *,
         signed: bool = True,
     ) -> Axes:
+        """Create a frameless chart axes over the given station span."""
         ink = self.ink
         ax = self.fig.add_axes((left, 0.066, width, 0.136), frameon=False)
         start, end = span
@@ -186,7 +191,7 @@ class _Dock:
         ax.set_yticks(levels, [f"{v:g}" for v in levels])
         ax.set_ylim(low, bound)
         ax.tick_params(length=0, pad=5, labelsize=10, labelcolor=ink.soft)
-        ax.tick_params(axis="x", pad=8)
+        ax.tick_params(axis="x", pad=10)
         ax.set_xlabel("Station (m)", fontsize=10.5, labelpad=3, color=ink.soft)
         ax.set_axisbelow(True)
         ax.grid(True, color=ink.rule, linewidth=0.7)
@@ -194,6 +199,7 @@ class _Dock:
         return ax
 
     def static_chart(self, record: ShaftFitRecord) -> None:
+        """Draw the sealed EI profile chart when no motion frame is available."""
         curve, ink = record.ei_profile, self.ink
         x, y = curve.stations_m, curve.ei_nm2
         self.label(0.246, 0.244, "Flexural Rigidity (N·m²)", bold=True)
@@ -212,6 +218,7 @@ class _Dock:
         ax.plot(x, y, color=ink.lead, marker="o", lw=2.5, label="EI", clip_on=False)
 
     def curvature(self, frame: ShaftFrame) -> None:
+        """Draw signed lead curvature and mark the kick point, if any."""
         points, ink = frame.points_m, self.ink
         self.label(0.244, 0.244, "Lead Curvature (m⁻¹)", bold=True)
         x = [point[0] for point in points[1:-1]]
@@ -255,6 +262,7 @@ class _Dock:
             )
 
     def readings(self, frame: ShaftFrame) -> None:
+        """Draw the tip-motion event and lead, droop and closure readings."""
         ink = self.ink
         self.divider(0.581)
         self.divider(0.734)
@@ -278,6 +286,7 @@ class _Dock:
             self.label(0.716, y, f"{value:+.1f}{unit}", 14, right=True, bold=True)
 
     def bend(self, frame: ShaftFrame) -> None:
+        """Draw signed lead and droop deflection over the shaft stations."""
         ink = self.ink
         self.label(0.753, 0.244, "Bend (mm)", bold=True)
         self.label(0.897, 0.244, "━ Lead", 11, ink.lead, right=True, bold=True)
@@ -293,6 +302,7 @@ class _Dock:
     def comparison(
         self, selected: FlexClass, impact: Mapping[FlexClass, RigidTwinComparisonResult]
     ) -> None:
+        """Draw the four flex-class impact-versus-rigid-twin rows."""
         ink = self.ink
         self.label(0.753, 0.244, "Impact vs Rigid Twin", bold=True)
         for x, name in ((0.753, "Flex"), (0.916, "Δ Speed (m/s)"), (0.975, "Loft (°)")):
