@@ -262,6 +262,180 @@ def test_cli_parity_covers_every_core_operation() -> None:
     }
 
 
+def _rewrite_manifest(tmp_path: Path, mutate: object) -> dict:
+    path = tmp_path / "pkg-synthetic-1" / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    mutate(manifest)  # type: ignore[operator]
+    path.write_text(
+        json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8"
+    )
+    return manifest
+
+
+def test_verify_rejects_forged_manifest_with_updated_artifact_hash(
+    tmp_path: Path,
+) -> None:
+    build_package(build_request(), base_dir=tmp_path)
+    chart = tmp_path / "pkg-synthetic-1" / "chart.csv"
+    chart.write_text("time_s,value\n0,999\n1,999\n", encoding="utf-8")
+    digest = hashlib.sha256(chart.read_bytes()).hexdigest()
+
+    def forge(manifest: dict) -> None:
+        manifest["artifacts"]["chart.csv"] = digest
+        manifest["consent_id"] = "forged-consent"
+
+    _rewrite_manifest(tmp_path, forge)
+    result = verify_package(tmp_path, "pkg-synthetic-1", "ledger.jsonl")
+    assert result["valid"] is False
+    assert result["violations"]
+
+
+def test_verify_rejects_dropped_artifact_entry(tmp_path: Path) -> None:
+    build_package(build_request(), base_dir=tmp_path)
+    (tmp_path / "pkg-synthetic-1" / "chart.svg").write_text(
+        "<svg>forged</svg>\n", encoding="utf-8"
+    )
+
+    def forge(manifest: dict) -> None:
+        del manifest["artifacts"]["chart.svg"]
+
+    _rewrite_manifest(tmp_path, forge)
+    result = verify_package(tmp_path, "pkg-synthetic-1", "ledger.jsonl")
+    assert result["valid"] is False
+
+
+def test_verify_bad_artifacts_shape_is_violation_not_exception(
+    tmp_path: Path,
+) -> None:
+    build_package(build_request(), base_dir=tmp_path)
+
+    def forge(manifest: dict) -> None:
+        manifest["artifacts"] = ["a"]
+
+    _rewrite_manifest(tmp_path, forge)
+    result = verify_package(tmp_path, "pkg-synthetic-1", "ledger.jsonl")
+    assert result["valid"] is False
+    assert result["violations"]
+
+
+def test_verify_rejects_failed_or_misrecorded_variance(tmp_path: Path) -> None:
+    build_package(build_request(), base_dir=tmp_path)
+
+    def forge(manifest: dict) -> None:
+        manifest["run_twice_variance"] = {
+            "max_abs_diff": 1.0,
+            "tolerance_absolute": manifest["run_twice_variance"]["tolerance_absolute"],
+            "passed": True,
+        }
+
+    _rewrite_manifest(tmp_path, forge)
+    result = verify_package(tmp_path, "pkg-synthetic-1", "ledger.jsonl")
+    assert result["valid"] is False
+
+
+def _flaky(monkeypatch: pytest.MonkeyPatch, fn_name: str, perturb: object) -> None:
+    from src.shared.python.reporting.report_library import renderers
+
+    original = getattr(renderers, fn_name)
+    calls = {"n": 0}
+
+    def flaky(*args: object) -> bytes:
+        calls["n"] += 1
+        if calls["n"] % 2 == 0:
+            return perturb(original, *args)  # type: ignore[operator]
+        return original(*args)
+
+    monkeypatch.setattr(renderers, fn_name, flaky)
+
+
+def _perturbed_csv(original: object, time_s: object, values: object) -> bytes:
+    return original(time_s, [v + 1.0 for v in values])  # type: ignore[operator,arg-type]
+
+
+def _shifted_csv(original: object, time_s: object, values: object) -> bytes:
+    return original([t + 1.0 for t in time_s], values)  # type: ignore[operator,arg-type]
+
+
+def _perturbed_svg(
+    original: object, time_s: object, values: object, size: object
+) -> bytes:
+    return original(time_s, values, size) + b"<!--perturbed-->\n"  # type: ignore[operator,arg-type]
+
+
+def _perturbed_chart_data(original: object, channel: object, size: object) -> bytes:
+    return original(channel, size) + b"x"  # type: ignore[operator,arg-type]
+
+
+def test_build_fails_and_writes_nothing_when_variance_exceeds_tolerance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.shared.python.reporting.report_library.core import (
+        VarianceToleranceError,
+    )
+
+    _flaky(monkeypatch, "render_csv", _perturbed_csv)
+    with pytest.raises(VarianceToleranceError):
+        build_package(build_request(), base_dir=tmp_path)
+    assert not (tmp_path / "pkg-synthetic-1").exists()
+    assert not (tmp_path / "ledger.jsonl").exists()
+
+
+@pytest.mark.parametrize(
+    "fn_name,perturb",
+    [
+        ("render_csv", _shifted_csv),
+        ("render_svg", _perturbed_svg),
+        ("render_chart_data", _perturbed_chart_data),
+    ],
+)
+def test_run_twice_perturbation_of_each_product_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fn_name: str,
+    perturb: object,
+) -> None:
+    from src.shared.python.reporting.report_library.core import (
+        VarianceToleranceError,
+    )
+
+    _flaky(monkeypatch, fn_name, perturb)
+    with pytest.raises(VarianceToleranceError):
+        build_package(build_request(), base_dir=tmp_path)
+    assert not (tmp_path / "pkg-synthetic-1").exists()
+    assert not (tmp_path / "ledger.jsonl").exists()
+
+
+def test_cli_unknown_feature_and_bad_options_are_errors_not_tracebacks(
+    tmp_path: Path,
+) -> None:
+    assert (
+        main(
+            [
+                "validate-options",
+                "--feature-id",
+                "nope",
+                "--base-dir",
+                str(tmp_path),
+            ]
+        )
+        == 2
+    )
+    assert (
+        main(
+            [
+                "validate-options",
+                "--feature-id",
+                "clubhead_speed_chart",
+                "--options",
+                "{bad json",
+                "--base-dir",
+                str(tmp_path),
+            ]
+        )
+        == 2
+    )
+
+
 def test_cli_build_and_verify_roundtrip(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

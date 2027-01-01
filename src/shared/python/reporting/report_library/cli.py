@@ -12,7 +12,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from .core import ConsentRequiredError, ReportLibraryError, dispatch
+from .core import dispatch
 
 CLI_COMMANDS = (
     "list-features",
@@ -40,7 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("verify", "status"):
         cmd = sub.add_parser(name, parents=[parent])
         cmd.add_argument("--package-dir", required=True)
-        cmd.add_argument("--ledger-path")
+        cmd.add_argument("--ledger-path", required=(name == "verify"))
     ledger = sub.add_parser("read-ledger", parents=[parent])
     ledger.add_argument("--ledger-path", required=True)
     return parser
@@ -79,7 +79,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         result = dispatch(_request_for(args), base_dir=args.base_dir)
-    except (ReportLibraryError, ConsentRequiredError) as exc:
+    # ReportLibraryError/ConsentRequiredError are ValueErrors; UnknownFeatureError
+    # is a LookupError; bad --options/request JSON is a ValueError too.
+    except (LookupError, ValueError, OSError) as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 2
     sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")

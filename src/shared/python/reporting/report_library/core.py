@@ -21,7 +21,7 @@ from typing import Any
 import jsonschema
 
 from . import renderers
-from .registry import FeatureEntry, get_feature, list_features
+from .registry import FeatureEntry, UnknownFeatureError, get_feature, list_features
 
 SCHEMA_VERSION = "1.0.0"
 # Draft pin for #18229: bump only when that contract lands a version.
@@ -38,6 +38,12 @@ _SCHEMA_DIR = Path(__file__).resolve().parents[5] / "schemas"
 _MAX_DEPTH = 32
 _GENESIS = "0" * 64
 _FORBIDDEN_KEYS = {"player_name", "name", "capture_path", "path"}
+# Registry data-product name -> artifact filename written by _render.
+_PRODUCT_FILES = {
+    "chart_svg": "chart.svg",
+    "chart_csv": "chart.csv",
+    "chart_data": "chart.json",
+}
 
 
 class ReportLibraryError(ValueError):
@@ -62,6 +68,21 @@ class ImmutablePackageError(ReportLibraryError):
 
 class LedgerError(ReportLibraryError):
     """The append-only ledger fails schema or hash-chain validation."""
+
+
+class VarianceToleranceError(ReportLibraryError):
+    """Run-twice renders differ beyond the registry validator tolerance."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        max_abs_diff: float = math.inf,
+        tolerance_absolute: float | None = None,
+    ) -> None:
+        self.max_abs_diff = max_abs_diff
+        self.tolerance_absolute = tolerance_absolute
+        super().__init__(message)
 
 
 @cache
@@ -198,14 +219,71 @@ def _render(
 
 
 def _max_abs_diff(a: bytes, b: bytes) -> float:
+    """Max absolute cell difference over every CSV column of every row."""
     if a == b:
         return 0.0
-    rows_a = [line.split(",") for line in a.decode().strip().splitlines()[1:]]
-    rows_b = [line.split(",") for line in b.decode().strip().splitlines()[1:]]
+    rows_a = [line.split(",") for line in a.decode().strip().splitlines()]
+    rows_b = [line.split(",") for line in b.decode().strip().splitlines()]
+    if len(rows_a) != len(rows_b) or any(
+        len(row_a) != len(row_b) for row_a, row_b in zip(rows_a, rows_b, strict=True)
+    ):
+        raise VarianceToleranceError("run-twice CSV products differ structurally")
+    if rows_a and rows_a[0] != rows_b[0]:
+        raise VarianceToleranceError("run-twice CSV products differ structurally")
     diffs = [
-        abs(float(x[1]) - float(y[1])) for x, y in zip(rows_a, rows_b, strict=True)
+        abs(float(x) - float(y))
+        for row_a, row_b in zip(rows_a[1:], rows_b[1:], strict=True)
+        for x, y in zip(row_a, row_b, strict=True)
     ]
     return max(diffs, default=0.0)
+
+
+def _run_twice_variance(
+    first: Mapping[str, bytes], second: Mapping[str, bytes], tolerance: float
+) -> float:
+    """Enforce run-twice reproducibility; return the CSV max_abs_diff.
+
+    Preconditions: ``tolerance`` is a finite, non-negative, non-bool number.
+    Postconditions: raises VarianceToleranceError (writing nothing is the
+    caller's job, and callers check before writing) when any non-CSV product
+    differs byte-for-byte, or the CSV diff over all columns exceeds tolerance.
+    """
+    if type(tolerance) is bool or not _finite(tolerance) or tolerance < 0:
+        raise ReportLibrarySchemaError(
+            ["validator/tolerance_absolute: expected a finite number >= 0"]
+        )
+    if set(first) != set(second):
+        raise VarianceToleranceError(
+            "run-twice products differ in artifact names",
+            tolerance_absolute=tolerance,
+        )
+    csv_diff = 0.0
+    for name in sorted(first):
+        if name.endswith(".csv"):
+            try:
+                diff = _max_abs_diff(first[name], second[name])
+            except VarianceToleranceError:
+                raise
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise VarianceToleranceError(
+                    f"run-twice {name} is not comparable numeric CSV: {exc}",
+                    tolerance_absolute=tolerance,
+                ) from exc
+            csv_diff = max(csv_diff, diff)
+        elif first[name] != second[name]:
+            raise VarianceToleranceError(
+                f"run-twice {name} differs byte-for-byte, so the package is "
+                "not reproducible",
+                max_abs_diff=math.inf,
+                tolerance_absolute=tolerance,
+            )
+    if csv_diff > tolerance:
+        raise VarianceToleranceError(
+            f"run-twice max_abs_diff {csv_diff!r} exceeds tolerance {tolerance!r}",
+            max_abs_diff=csv_diff,
+            tolerance_absolute=tolerance,
+        )
+    return csv_diff
 
 
 def _load_ledger(path: Path) -> list[dict[str, Any]]:
@@ -298,7 +376,9 @@ def build_package(request: Mapping[str, Any], *, base_dir: Path) -> dict[str, An
     Preconditions: granted consent record; synthetic inputs only.
     Postconditions: a cache hit writes nothing (no package files, no ledger
     append); a fresh build writes the package once and appends one ledger
-    entry; a conflicting build into the same directory raises.
+    entry; a conflicting build into the same directory raises; a run-twice
+    variance beyond the registry tolerance raises VarianceToleranceError
+    and writes nothing (no package directory, no ledger entry).
     """
     plan = _prepare_build(request, base_dir)
     consent, entry = plan["consent"], plan["entry"]
@@ -330,10 +410,10 @@ def build_package(request: Mapping[str, Any], *, base_dir: Path) -> dict[str, An
 
     first = _render(entry, channel, options)
     second = _render(entry, channel, options)
-    variance = max(
-        _max_abs_diff(first[k], second[k]) for k in first if k.endswith(".csv")
-    )
     tolerance = entry.validator.tolerance_absolute
+    # Raises VarianceToleranceError before anything is written when the
+    # renders are not reproducible within the registry tolerance.
+    variance = _run_twice_variance(first, second, tolerance)
     manifest: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "report_data_contract_version": REPORT_DATA_CONTRACT_VERSION,
@@ -383,38 +463,152 @@ def build_package(request: Mapping[str, Any], *, base_dir: Path) -> dict[str, An
     }
 
 
+def _expected_artifact_names(entry: FeatureEntry) -> set[str] | None:
+    """Artifact filenames for a feature's data products, or None if unmapped."""
+    names: set[str] = set()
+    for product in entry.data_products:
+        filename = _PRODUCT_FILES.get(product)
+        if filename is None:
+            return None
+        names.add(filename)
+    return names
+
+
+def _build_key_for_manifest(manifest: Mapping[str, Any]) -> str:
+    """Recompute build_key from manifest fields (mirrors _prepare_build)."""
+    doc = {
+        "feature_id": manifest.get("feature_id"),
+        "feature_version": manifest.get("feature_version"),
+        "renderer": manifest.get("renderer"),
+        "inputs_sha256": manifest.get("inputs_sha256"),
+        "options": manifest.get("options"),
+        "report_data_contract_version": manifest.get("report_data_contract_version"),
+        "schema_version": manifest.get("schema_version"),
+    }
+    return _sha256(_canonical(doc))
+
+
 def verify_package(
     base_dir: Path, package_dir: str, ledger_path: str
 ) -> dict[str, Any]:
-    """Verify manifest schema, artifact hashes, and the ledger chain."""
+    """Verify manifest schema, artifact hashes, and the ledger chain.
+
+    A manifest that fails its schema is reported and never used further.
+    Otherwise the manifest bytes must match a ledger entry on build_key,
+    manifest_sha256, artifacts, consent_id, package/feature identity and
+    run-twice diff; artifact names must be exactly the feature's data
+    products; build_key/package_id are recomputed from manifest fields;
+    and the recorded run-twice verdict is recomputed against the registry
+    tolerance.
+    """
     violations: list[str] = []
     target = _relative(base_dir, package_dir)
     manifest_path = target / "manifest.json"
     manifest: dict[str, Any] | None = None
+    manifest_bytes: bytes | None = None
+    schema_ok = False
     if not manifest_path.exists():
         violations.append("manifest.json: missing")
     else:
+        manifest_bytes = manifest_path.read_bytes()
         try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
+            parsed = json.loads(manifest_bytes.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
             violations.append("manifest.json: invalid JSON")
-        if manifest is not None:
-            violations.extend(
-                _schema_errors("report-package-manifest-v1.json", manifest)
+            parsed = None
+        if isinstance(parsed, dict):
+            manifest = parsed
+            check_ok = True
+            try:
+                _check_json(manifest)
+            except ReportLibrarySchemaError as exc:
+                check_ok = False
+                violations.extend(exc.violations)
+            errors = _schema_errors("report-package-manifest-v1.json", manifest)
+            if errors:
+                violations.extend(errors)
+            schema_ok = check_ok and not errors
+        elif parsed is not None:
+            violations.append("manifest.json: expected an object")
+    if schema_ok and manifest is not None:
+        artifacts = manifest["artifacts"]
+        try:
+            entry = get_feature(manifest["feature_id"])
+        except UnknownFeatureError:
+            violations.append(f"feature_id: {manifest['feature_id']!r} not in registry")
+            entry = None
+        if entry is not None:
+            expected = _expected_artifact_names(entry)
+            if expected is None or set(artifacts) != expected:
+                violations.append(
+                    "artifacts: names must be exactly the feature data "
+                    f"products {sorted(expected) if expected else entry.data_products}"
+                )
+            variance = manifest["run_twice_variance"]
+            tolerance = entry.validator.tolerance_absolute
+            if type(tolerance) is bool or not _finite(tolerance) or tolerance < 0:
+                violations.append(
+                    "run_twice_variance/tolerance_absolute: registry tolerance "
+                    "is not a finite number >= 0"
+                )
+            else:
+                if variance.get("tolerance_absolute") != tolerance:
+                    violations.append(
+                        "run_twice_variance/tolerance_absolute: does not match "
+                        "the registry tolerance"
+                    )
+                recomputed_passed = variance.get("max_abs_diff", math.inf) <= tolerance
+                if variance.get("passed") is not recomputed_passed:
+                    violations.append(
+                        "run_twice_variance/passed: inconsistent with "
+                        "max_abs_diff and the registry tolerance"
+                    )
+                if not recomputed_passed:
+                    violations.append(
+                        "run_twice_variance: max_abs_diff exceeds the registry "
+                        "tolerance"
+                    )
+        for name, digest in artifacts.items():
+            artifact = target / name
+            if not artifact.exists() or _sha256(artifact.read_bytes()) != digest:
+                violations.append(f"artifacts/{name}: hash mismatch")
+        recomputed_key = _build_key_for_manifest(manifest)
+        if recomputed_key != manifest.get("build_key"):
+            violations.append("build_key: does not match manifest fields")
+        if manifest.get("package_id") != f"pkg_{recomputed_key[:16]}":
+            violations.append("package_id: does not match recomputed build_key")
+        if manifest.get("report_data_contract_version") != REPORT_DATA_CONTRACT_VERSION:
+            violations.append(
+                "report_data_contract_version: does not match the pinned contract"
             )
-            for name, digest in (manifest.get("artifacts") or {}).items():
-                artifact = target / name
-                if not artifact.exists() or _sha256(artifact.read_bytes()) != digest:
-                    violations.append(f"artifacts/{name}: hash mismatch")
     ledger_ok = True
     try:
         entries = _load_ledger(_relative(base_dir, ledger_path))
     except LedgerError as exc:
         entries, ledger_ok = [], False
         violations.append(str(exc))
-    if manifest is not None and ledger_ok:
-        if not any(e["build_key"] == manifest.get("build_key") for e in entries):
-            violations.append("ledger: no entry for this build_key")
+    if schema_ok and manifest is not None and ledger_ok:
+        assert manifest_bytes is not None
+        manifest_sha = _sha256(manifest_bytes)
+        variance = manifest["run_twice_variance"]
+        matched = any(
+            e.get("build_key") == manifest.get("build_key")
+            and e.get("manifest_sha256") == manifest_sha
+            and e.get("artifacts") == manifest.get("artifacts")
+            and e.get("consent_id") == manifest.get("consent_id")
+            and e.get("package_id") == manifest.get("package_id")
+            and e.get("feature_id") == manifest.get("feature_id")
+            and e.get("feature_version") == manifest.get("feature_version")
+            and e.get("run_twice_max_abs_diff") == variance.get("max_abs_diff")
+            and e.get("report_data_contract_version")
+            == manifest.get("report_data_contract_version")
+            for e in entries
+        )
+        if not matched:
+            violations.append(
+                "ledger: no entry matching build_key, manifest_sha256, "
+                "artifacts, consent_id and run-twice diff for this manifest"
+            )
     return {"valid": not violations, "violations": violations, "manifest": manifest}
 
 
