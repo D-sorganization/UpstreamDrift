@@ -420,6 +420,62 @@ def test_trajectory_optimiser_shared_simulator_rescoring(
     assert opt_dict["shared_simulator_replay"] == fake_rescore
 
 
+def test_preview_mode_without_named_proposal_source_is_refused(
+    tmp_path: Path,
+) -> None:
+    """--neural-mode preview no longer falls back to an unnamed stub source."""
+    from src.tools.motion_matching.neural_cli import NeuralRunRejectedError
+
+    with pytest.raises(NeuralRunRejectedError, match="proposal source"):
+        run_trajectory_optimiser(
+            "mjx-knots", tmp_path, iterations=1, neural_mode="preview"
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_apply_trajectory_optimiser_loads_regressor_checkpoint_and_passes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A regressor given with --neural-checkpoint is loaded and passed through."""
+    from src.shared.python.motion_matching.inverse.ood_rejection import (
+        RegressorProposalInitializer,
+        fit_inverse_regressor_with_ood,
+    )
+
+    rng = np.random.default_rng(0)
+    kin = rng.normal(size=(8, 4, 2)).astype(np.float32)
+    knots = rng.normal(size=(8, 3, 2)).astype(np.float32)
+    _, rec = fit_inverse_regressor_with_ood(
+        kin, knots, epochs=1, seed=1, output_dir=tmp_path / "ckpt"
+    )
+    assert rec.checkpoint_path is not None
+    seen: dict[str, Any] = {}
+
+    def stub_run_opt(backend: str, out_dir: Path, **kw: Any) -> dict[str, Any]:
+        seen.update(kw)
+        np.savez(out_dir / "mjx_optimised_reference.npz", q=np.zeros((2, 1)))
+        return {"name": backend, "method": "lbfgs", "iterations": 3}
+
+    monkeypatch.setattr(cli, "run_trajectory_optimiser", stub_run_opt)
+    monkeypatch.setattr(cli, "score_reference", lambda *a, **kw: {"rms": 0.04})
+    out_dir = tmp_path / "run"
+    out_dir.mkdir()
+    args = argparse.Namespace(
+        trajectory_optimiser="mjx-knots",
+        mjx_iterations=3,
+        mjx_method="lbfgs",
+        neural_mode="preview",
+        neural_checkpoint=rec.checkpoint_path,
+    )
+    receipt: dict[str, Any] = {}
+    _apply_trajectory_optimiser(
+        args, out_dir, receipt, lane=MagicMock(), kin=MagicMock(), sim=MagicMock()
+    )
+    assert seen["neural_mode"] == "preview"
+    assert isinstance(seen["proposal_initializer"], RegressorProposalInitializer)
+    assert receipt["trajectory_optimiser"]["name"] == "mjx-knots"
+
+
 def test_trajectory_optimiser_without_reference_is_an_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

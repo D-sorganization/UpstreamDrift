@@ -1061,6 +1061,14 @@ def _apply_trajectory_optimiser(
     method: Literal["adam", "lbfgs"] = "lbfgs" if raw_method == "lbfgs" else "adam"
     neural_mode = getattr(args, "neural_mode", "classical")
     allow_fallback = not bool(getattr(args, "no_neural_fallback", False))
+    proposal_initializer = None
+    checkpoint = getattr(args, "neural_checkpoint", None)
+    if neural_mode == "preview" and checkpoint is not None:
+        from src.shared.python.motion_matching.inverse.ood_rejection import (
+            load_regressor_proposal_initializer,
+        )
+
+        proposal_initializer = load_regressor_proposal_initializer(checkpoint)
     opt_summary = run_trajectory_optimiser(
         trajectory_optimiser,
         out_dir,
@@ -1068,6 +1076,7 @@ def _apply_trajectory_optimiser(
         method=method,
         neural_mode=neural_mode,
         allow_fallback=allow_fallback,
+        proposal_initializer=proposal_initializer,
     )
     if opt_summary is not None:
         npz_path = out_dir / "mjx_optimised_reference.npz"

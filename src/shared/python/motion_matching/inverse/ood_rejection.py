@@ -5,28 +5,36 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from src.shared.python.motion_matching.proposal_initializer import validate_proposal
+from src.shared.python.motion_matching.proposal_initializer import (
+    ProposalUnavailableError,
+    validate_proposal,
+)
 
 from .masked_proposal import MaskedObservation
 from .proposal_shared import require_positive_training_hparams
 
 __all__ = [
+    "OOD_BOUNDS_FILENAME",
     "CorpusOodBounds",
     "InverseRegressorReceipt",
     "KinematicsKnotRegressor",
     "OodProposalOutcome",
+    "RegressorProposalInitializer",
     "fit_inverse_regressor_with_ood",
+    "load_regressor_proposal_initializer",
     "propose_knots_with_ood_guard",
 ]
 
 _HIDDEN, _BATCH, _WD, _RANGE_MARGIN, _MAHA_MARGIN = 64, 16, 1e-5, 0.05, 1.5
+OOD_BOUNDS_FILENAME = "ood_bounds.json"
+_OOD_BOUNDS_SCHEMA = "inverse-regressor-ood-bounds/1.0.0"
 
 
 def _check(cond: bool, message: str) -> None:
@@ -196,14 +204,182 @@ def fit_inverse_regressor_with_ood(
     h_rmse = float(np.sqrt(np.mean(err_h * err_h)))
     b_rmse = float(np.sqrt(np.mean(err_b * err_b)))
     ckpt_bytes, ckpt_path = model.checkpoint_bytes(), None
+    sha = hashlib.sha256(ckpt_bytes).hexdigest()
     if output_dir is not None:
         ckpt_path = Path(output_dir) / "checkpoint_best.json"
         ckpt_path.parent.mkdir(parents=True, exist_ok=True)
         ckpt_path.write_bytes(ckpt_bytes)
-    sha = hashlib.sha256(ckpt_bytes).hexdigest()
+        # OOD bounds are calibrated to this exact checkpoint; store them beside it.
+        sidecar = {
+            "schema": _OOD_BOUNDS_SCHEMA,
+            "checkpoint_file": ckpt_path.name,
+            "checkpoint_sha256": sha,
+            "knot_shape": list(k_shape),
+            "bounds": asdict(bounds),
+        }
+        (ckpt_path.with_name(OOD_BOUNDS_FILENAME)).write_text(
+            json.dumps(sidecar, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
     return model, InverseRegressorReceipt(
         tr_c, va_c, h_rmse, b_rmse, sha, bounds, k_shape, ckpt_path
     )
+
+
+class RegressorProposalInitializer:
+    """Named proposal source: regressor on ``arrays["q_track"]`` plus OOD guard.
+
+    Out-of-distribution captures raise :class:`ProposalUnavailableError` without
+    clipping so the optimiser falls back or refuses, never seeds from OOD data.
+    """
+
+    def __init__(
+        self,
+        model: KinematicsKnotRegressor,
+        bounds: CorpusOodBounds,
+        *,
+        checkpoint_sha256: str,
+    ) -> None:
+        hex_ok = len(checkpoint_sha256) == 64 and all(
+            c in "0123456789abcdef" for c in checkpoint_sha256
+        )
+        _check(hex_ok, "checkpoint_sha256 must be 64 lowercase hex")
+        _check(
+            (model.seq_len, model.trajectory_channels)
+            == (bounds.seq_len, bounds.trajectory_channels),
+            "OOD bounds shape does not match regressor input",
+        )
+        self._model, self._bounds = model, bounds
+        self._checkpoint_sha256 = checkpoint_sha256
+        self.source_id = f"inverse_regressor:{checkpoint_sha256[:12]}"
+
+    @property
+    def checkpoint_sha256(self) -> str:
+        """SHA-256 of the checkpoint bytes this source was loaded from."""
+        return self._checkpoint_sha256
+
+    def _decline(self, reason: str) -> ProposalUnavailableError:
+        return ProposalUnavailableError(
+            reason, source_id=self.source_id, sha256=self._checkpoint_sha256
+        )
+
+    def propose(self, package: Any) -> tuple[NDArray[np.float32], str, str]:
+        """Propose a knot correction delta for ``package`` or fail closed."""
+        arrays = getattr(package, "arrays", None)
+        capture = arrays.get("q_track") if isinstance(arrays, dict) else None
+        if capture is None:
+            raise self._decline("package has no q_track kinematics")
+        try:
+            outcome = propose_knots_with_ood_guard(
+                capture,
+                self._model,
+                self._bounds,
+                knot_shape=self._model.knot_shape,
+                checkpoint_sha256=self._checkpoint_sha256,
+            )
+        except ValueError as err:
+            raise self._decline(str(err)) from err
+        if outcome.status != "proposal" or outcome.knots is None:
+            raise self._decline(
+                outcome.ood_reason or "inverse regressor declined to propose"
+            )
+        delta = np.ascontiguousarray(outcome.knots, dtype=np.float32)
+        return delta, self.source_id, hashlib.sha256(delta.tobytes()).hexdigest()
+
+
+def _load_checkpoint_model(
+    data: bytes,
+) -> tuple[KinematicsKnotRegressor, tuple[int, ...]]:
+    """Parse and shape-check a ``checkpoint_best.json`` payload (fail closed)."""
+    bad = "invalid inverse regressor checkpoint"
+    try:
+        payload = json.loads(data.decode("utf-8"))
+        seq_len, channels, raw_shape, raw_weights = payload
+        weights = tuple(np.asarray(w, dtype=np.float64) for w in raw_weights)
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as err:
+        raise ValueError(f"{bad}: unreadable payload") from err
+    if not (
+        isinstance(payload, list)
+        and len(payload) == 4
+        and type(seq_len) is int
+        and seq_len > 0
+        and type(channels) is int
+        and channels > 0
+        and isinstance(raw_shape, list)
+        and len(raw_shape) >= 1
+        and all(type(d) is int and d > 0 for d in raw_shape)
+        and len(weights) == 6
+    ):
+        raise ValueError(f"{bad}: bad dimensions or weight count")
+    d_in, d_out = seq_len * channels, math.prod(raw_shape)
+    w1, b1, w2, b2, xm, xs = weights
+    hidden = w1.shape[1] if w1.ndim == 2 else 0
+    shapes_ok = (
+        hidden > 0
+        and w1.shape == (d_in, hidden)
+        and b1.shape == (1, hidden)
+        and w2.shape == (hidden, d_out)
+        and b2.shape == (1, d_out)
+        and xm.shape == (1, d_in)
+        and xs.shape == (1, d_in)
+    )
+    if not shapes_ok:
+        raise ValueError(f"{bad}: weight shapes do not match knot_shape")
+    knot_shape = tuple(int(d) for d in raw_shape)
+    return KinematicsKnotRegressor(seq_len, channels, knot_shape, weights), knot_shape
+
+
+def load_regressor_proposal_initializer(
+    checkpoint_path: Path | str,
+) -> RegressorProposalInitializer:
+    """Load a checkpoint plus its ``ood_bounds.json`` sidecar as a named source.
+
+    Fails closed on malformed weights, a missing sidecar, or a sidecar sha that
+    does not match the checkpoint bytes (bounds from another model are refused).
+    """
+    path = Path(checkpoint_path)
+    data = path.read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+    side_path = path.with_name(OOD_BOUNDS_FILENAME)
+    _check(side_path.is_file(), f"OOD bounds sidecar missing: {side_path}")
+    try:
+        side = json.loads(side_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as err:
+        raise ValueError(f"invalid OOD bounds sidecar: {side_path}") from err
+    side_ok = (
+        isinstance(side, dict)
+        and side.get("schema") == _OOD_BOUNDS_SCHEMA
+        and side.get("checkpoint_sha256") == sha
+    )
+    _check(side_ok, "OOD bounds sidecar schema mismatch or different checkpoint")
+    model, knot_shape = _load_checkpoint_model(data)
+    raw = side.get("bounds")
+    try:
+        coerced: dict[str, Any] = {
+            k: tuple(float(x) for x in v) if isinstance(v, list) else float(v)
+            for k, v in raw.items()
+        }
+        bounds = CorpusOodBounds(
+            feature_min=coerced["feature_min"],
+            feature_max=coerced["feature_max"],
+            mean=coerced["mean"],
+            precision_flat=coerced["precision_flat"],
+            max_mahalanobis=coerced["max_mahalanobis"],
+            seq_len=int(coerced["seq_len"]),
+            trajectory_channels=int(coerced["trajectory_channels"]),
+            feature_dim=int(coerced["feature_dim"]),
+        )
+    except (AttributeError, KeyError, TypeError, ValueError) as err:
+        raise ValueError("invalid OOD bounds in sidecar") from err
+    _check(
+        (bounds.seq_len, bounds.trajectory_channels)
+        == (model.seq_len, model.trajectory_channels),
+        "OOD bounds shape does not match regressor input",
+    )
+    _check(
+        side.get("knot_shape") == list(knot_shape),
+        "sidecar knot_shape does not match checkpoint",
+    )
+    return RegressorProposalInitializer(model, bounds, checkpoint_sha256=sha)
 
 
 def propose_knots_with_ood_guard(

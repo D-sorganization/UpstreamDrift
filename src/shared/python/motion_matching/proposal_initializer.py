@@ -14,9 +14,19 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ProposalInitializer",
+    "ProposalUnavailableError",
     "StubProposalInitializer",
     "validate_proposal",
 ]
+
+
+class ProposalUnavailableError(RuntimeError):
+    """A named proposal source declined to propose (fail closed, never clipped)."""
+
+    def __init__(self, reason: str, *, source_id: str = "", sha256: str = "") -> None:
+        super().__init__(reason)
+        self.source_id = source_id
+        self.sha256 = sha256
 
 
 @runtime_checkable
