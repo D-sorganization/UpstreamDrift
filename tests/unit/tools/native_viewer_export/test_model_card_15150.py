@@ -213,3 +213,14 @@ def test_card_is_in_the_manifest_the_exporter_writes(tmp_path: Path) -> None:
     assert row["model_provenance"] == pin
     card = mc.ModelCard.from_dict(row["model_card"])
     assert card.replay_kind.value == row["replay_mode"] == "kinematic_replay"
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [({"trunk_motion": {"source": "assumed"}}, {"source": "assumed"}), ({}, None)],
+)
+def test_card_exposes_the_declared_trunk_motion(value, expected):
+    """The exporter asks the card instead of reaching into its golfer entry."""
+    entry = mc.CardField(value, "assumed", "source")
+    card = mc.ModelCard("v1", entry, entry, entry, entry, entry, entry)
+    assert card.trunk_motion == expected

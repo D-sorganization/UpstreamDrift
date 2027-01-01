@@ -32,7 +32,7 @@ from src.shared.python.motion_matching.anthropometric_geometry import (
     CLAVICLE_UPPER_ARM_SHARE,
     GIRDLE_MASS_FROM_UPPER_TRUNK,
 )
-from src.shared.python.motion_matching.full_body_schema import (
+from src.shared.python.motion_matching.trunk_motion import (
     TRUNK_MOTION_NOTICE,
     trunk_motion_record,
 )
