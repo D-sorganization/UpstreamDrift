@@ -380,7 +380,7 @@ def _rows_part3() -> tuple[CoordinateSign, ...]:
             (1.0, 0.0, 0.0),
             "up",
             "right",
-            "supination of the right forearm (about the proximal direction; neutral at zero)",
+            "supination of the right forearm (about the distal direction; neutral at zero)",
         ),
         r(
             "RScapInputX",

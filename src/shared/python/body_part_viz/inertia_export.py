@@ -32,6 +32,10 @@ from src.shared.python.motion_matching.anthropometric_geometry import (
     CLAVICLE_UPPER_ARM_SHARE,
     GIRDLE_MASS_FROM_UPPER_TRUNK,
 )
+from src.shared.python.motion_matching.trunk_motion import (
+    TRUNK_MOTION_NOTICE,
+    trunk_motion_record,
+)
 
 NOTICE = "Inertia-equivalent shapes - geometry and dynamics unqualified"
 SIZE_NOTE = "Size shows inertia per unit mass, not mass"
@@ -72,16 +76,23 @@ class InertiaView:
 
     def write(self, directory: Path) -> None:
         """Write the JSON, CSV and NPZ; an existing export is never overwritten."""
+        motion = trunk_motion_record(self.document)
+        metadata: dict[str, Any] = (
+            {"trunk_motion": json.dumps(motion, sort_keys=True)} if motion else {}
+        )
+        document = (
+            {**self.document, "trunk_motion": motion} if motion else self.document
+        )
         directory.mkdir(parents=True, exist_ok=True)
         with (directory / "inertia_view.json").open("x", encoding="utf-8") as file:
-            json.dump(self.document, file, indent=2)
+            json.dump(document, file, indent=2)
         rows = self.document["solids"]
         with (directory / "inertia_solids.csv").open(
             "x", encoding="utf-8", newline=""
         ) as file:
-            writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+            writer = csv.DictWriter(file, fieldnames=[*rows[0], *metadata])
             writer.writeheader()
-            writer.writerows(rows)
+            writer.writerows({**row, **metadata} for row in rows)
         with (directory / "inertia_view.npz").open("xb") as stream:
             np.savez(
                 stream,
@@ -90,6 +101,7 @@ class InertiaView:
                 positions_m=self.positions_m,
                 rotations=self.rotations,
                 whole_body_com_m=self.whole_body_com_m,
+                **metadata,
             )
 
 
@@ -358,6 +370,7 @@ def build_inertia_view(
             segment mass fractions are invalid.
     """
     spec = json.loads(spec_bytes)
+    motion = trunk_motion_record(spec)
     q = finite_real_array(configurations, "configurations")
     if q.ndim != 2 or q.shape[1] != len(spec["coordinate_order"]) or not len(q):
         raise ValueError("configurations must be (samples, spec coordinates)")
@@ -415,6 +428,9 @@ def build_inertia_view(
         "bodies": bodies,
         "massless_solids": massless,
     }
+    if motion is not None:
+        document["trunk_motion"] = motion
+        document["notice"] = f"{TRUNK_MOTION_NOTICE}\n{NOTICE}"
     semi_axes = [r["semi_axes_m"] or [np.nan] * 3 for r in records]
     com = np.einsum("j,ijk->ik", masses, positions) / masses.sum()
     return InertiaView(

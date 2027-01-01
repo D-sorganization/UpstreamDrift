@@ -16,6 +16,13 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field, model_validator
 
 from src.api.middleware.error_handler import handle_api_errors
+from src.shared.python.physics.ball_flight_spin_view import (
+    SPIN_SLOWDOWN_FACTOR,
+    STATIC_IMPACT_POS,
+    build_spin_readout,
+    impact_contract,
+    spin_view,
+)
 from src.shared.python.physics.flight_models import (
     FlightModelRegistry,
     FlightModelType,
@@ -189,16 +196,90 @@ class BallFlightModelResult(BaseModel):
     summary: BallFlightSummary
 
 
+class BallFlightSpinReadout(BaseModel):
+    """Versioned spin readout shared by API, MCP, CLI, PyQt and web (#18320)."""
+
+    schema_version: str
+    spin_rate_rpm: float
+    axis_tilt_deg: float
+    spin_axis_unit: list[float]
+    display_rev_per_sec: float
+    display_period_s: float | None
+    slowdown_factor: float
+    curve_direction: str
+    curve_label: str
+
+
+class BallFlightSpinViewRequest(BaseModel):
+    """Request for the headless spin-axis view (issue #18320)."""
+
+    spin_rate_rpm: float = Field(
+        2600.0, description="Initial spin rate [rpm]", ge=0.0, le=15000.0
+    )
+    spin_axis_tilt_deg: float = Field(
+        0.0, description="Spin-axis tilt [deg]", ge=-90.0, le=90.0
+    )
+    drawn_lateral_deviation_m: float | None = Field(
+        None,
+        description="Lateral deviation of the drawn flight [m]; + is left",
+    )
+    spin_angle_rad: float = Field(
+        0.0, description="Ball rotation phase on its spin axis [rad]"
+    )
+    cycle_pos: float = Field(
+        STATIC_IMPACT_POS,
+        description="Illustrative impact cycle position; wraps to [0, 1)",
+    )
+    slowdown_factor: float = Field(
+        SPIN_SLOWDOWN_FACTOR,
+        description="On-screen spin slowdown factor",
+        gt=0.0,
+    )
+
+    @model_validator(mode="after")
+    def validate_finite(self) -> BallFlightSpinViewRequest:
+        """Reject non-finite numerics before they reach the headless core."""
+        for name in (
+            "spin_rate_rpm",
+            "spin_axis_tilt_deg",
+            "spin_angle_rad",
+            "cycle_pos",
+            "slowdown_factor",
+        ):
+            value = getattr(self, name)
+            if not math.isfinite(value):
+                raise ValueError(f"{name} must be a finite number; got {value!r}")
+        lateral = self.drawn_lateral_deviation_m
+        if lateral is not None and not math.isfinite(lateral):
+            raise ValueError("drawn_lateral_deviation_m must be finite when provided")
+        return self
+
+
+class BallFlightSpinViewResponse(BaseModel):
+    """Versioned spin-axis view from the shared headless core (#18320)."""
+
+    schema_version: str
+    spin_readout: BallFlightSpinReadout
+    spin_axis_unit: list[float]
+    ball_frame: dict[str, Any]
+    impact_frame: dict[str, Any]
+    impact_contract: dict[str, Any]
+
+
 class BallFlightSimulationResponse(BallFlightModelResult):
     """Response containing ball-flight trajectories and summary metrics.
 
     The top-level ``model_name``/``trajectory``/``summary`` fields describe
     the first requested model (backwards compatible with single-model
     clients); ``results`` carries one entry per requested model for
-    overlay comparison (issue #7456).
+    overlay comparison (issue #7456). ``spin_readout`` and
+    ``impact_contract`` come from the shared headless spin-view core
+    (#18320, #18328).
     """
 
     results: list[BallFlightModelResult]
+    spin_readout: BallFlightSpinReadout
+    impact_contract: dict[str, Any]
 
 
 def _trajectory_samples(
@@ -296,6 +377,11 @@ async def simulate_ball_flight(
 
     results = await anyio.to_thread.run_sync(_execute_simulation)
     first = results[0]
+    readout = build_spin_readout(
+        payload.spin_rate_rpm,
+        payload.spin_axis_tilt_deg,
+        first.summary.lateral_deviation_m,
+    )
     return BallFlightSimulationResponse(
         model_name=first.model_name,
         model_key=first.model_key,
@@ -303,7 +389,31 @@ async def simulate_ball_flight(
         trajectory=first.trajectory,
         summary=first.summary,
         results=results,
+        spin_readout=BallFlightSpinReadout(**readout),
+        impact_contract=impact_contract(),
     )
+
+
+@router.post("/spin-view", response_model=BallFlightSpinViewResponse)
+@handle_api_errors
+async def ball_flight_spin_view(
+    payload: BallFlightSpinViewRequest,
+) -> BallFlightSpinViewResponse:
+    """Return the headless spin-axis readout, ball frame and impact frame.
+
+    Thin adapter over :func:`physics.ball_flight_spin_view.spin_view`; the
+    MCP tool, CLI, PyQt Shot Tracer and web client share the same core and
+    versioned payload (issues #18320 and #18328).
+    """
+    view = spin_view(
+        payload.spin_rate_rpm,
+        payload.spin_axis_tilt_deg,
+        payload.drawn_lateral_deviation_m,
+        spin_angle_rad=payload.spin_angle_rad,
+        cycle_pos=payload.cycle_pos,
+        slowdown_factor=payload.slowdown_factor,
+    )
+    return BallFlightSpinViewResponse(**view)
 
 
 # =============================================================================

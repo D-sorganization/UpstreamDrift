@@ -274,11 +274,12 @@ fields:
 
   - id: ball_flight.spin_axis_tilt
     label: Spin-axis tilt
-    short_help: Spin-axis tilt in degrees; positive tilts produce a fade/slice.
+    short_help: Spin-axis tilt in degrees; positive tilts curve the ball left (draw/hook).
     long_help: |
       Tilt of the spin axis from horizontal, in degrees.  0 is pure backspin;
-      positive tilt curves the ball right (fade/slice), negative curves it left
-      (draw/hook).  Valid range is [-90, 90] deg.
+      positive tilt adds sidespin about +Z and curves the ball toward +Y (left,
+      draw/hook for a right-handed golfer); negative tilt curves it right
+      (fade/slice), matching the flight models. Valid range is [-90, 90] deg.
     units: deg
     valid_range: [-90.0, 90.0]
     default: 0.0
