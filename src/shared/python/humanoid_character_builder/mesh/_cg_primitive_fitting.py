@@ -32,6 +32,7 @@ def _mesh_verts_f32(mesh: Any) -> np.ndarray | None:
 
 
 def primitives_would_fit(mesh: Any, max_primitives: int) -> bool:
+    """Return whether a mesh is likely to fit within the primitive budget."""
     if not (max_primitives is not None):
         raise ValueError("max_primitives must be provided")
     try:
@@ -53,6 +54,7 @@ def primitives_would_fit(mesh: Any, max_primitives: int) -> bool:
 
 
 def fit_box(mesh: Any) -> PrimitiveFit:
+    """Fit an oriented bounding box primitive to the mesh."""
     verts = _mesh_verts_f32(mesh) if _rust_mesh is not None else None
     if verts is not None:
         try:
@@ -70,7 +72,7 @@ def fit_box(mesh: Any) -> PrimitiveFit:
                     float(rot_xyzw[3]),
                 ),
                 volume_ratio=float(vr),
-                error_metric=1.0 - float(vr),
+                error_metric=abs(1.0 - float(vr)),
             )
         except (ValueError, RuntimeError) as exc:  # pragma: no cover
             logger.debug("upstream_mesh fit_obb failed, falling back: %s", exc)
@@ -92,7 +94,7 @@ def fit_box(mesh: Any) -> PrimitiveFit:
         )
 
         volume_ratio = mesh.volume / obb.volume
-        error = 1.0 - volume_ratio
+        error = abs(1.0 - volume_ratio)
 
         return PrimitiveFit(
             primitive_type="box",
@@ -115,6 +117,7 @@ def fit_box(mesh: Any) -> PrimitiveFit:
 
 
 def fit_sphere(mesh: Any) -> PrimitiveFit:
+    """Fit a bounding sphere primitive to the mesh."""
     verts = _mesh_verts_f32(mesh) if _rust_mesh is not None else None
     if verts is not None:
         try:
@@ -131,7 +134,7 @@ def fit_sphere(mesh: Any) -> PrimitiveFit:
                 dimensions=(float(radius),),
                 rotation=(0.0, 0.0, 0.0, 1.0),
                 volume_ratio=float(vr),
-                error_metric=1.0 - float(vr),
+                error_metric=abs(1.0 - float(vr)),
             )
         except (ValueError, RuntimeError) as exc:  # pragma: no cover
             logger.debug("upstream_mesh fit_sphere failed, falling back: %s", exc)
@@ -149,7 +152,7 @@ def fit_sphere(mesh: Any) -> PrimitiveFit:
             dimensions=(radius,),
             rotation=(0, 0, 0, 1),
             volume_ratio=volume_ratio,
-            error_metric=1.0 - volume_ratio,
+            error_metric=abs(1.0 - volume_ratio),
         )
     except (ValueError, ZeroDivisionError, OverflowError, TypeError) as e:
         logger.warning(f"Sphere fitting failed: {e}")
@@ -164,6 +167,7 @@ def fit_sphere(mesh: Any) -> PrimitiveFit:
 
 
 def fit_cylinder(mesh: Any) -> PrimitiveFit:
+    """Fit a bounding cylinder primitive to the mesh."""
     verts = _mesh_verts_f32(mesh) if _rust_mesh is not None else None
     if verts is not None:
         try:
@@ -185,7 +189,7 @@ def fit_cylinder(mesh: Any) -> PrimitiveFit:
                     float(rot_xyzw[3]),
                 ),
                 volume_ratio=float(vr),
-                error_metric=1.0 - float(vr),
+                error_metric=abs(1.0 - float(vr)),
             )
         except (ValueError, RuntimeError) as exc:  # pragma: no cover
             logger.debug("upstream_mesh fit_cylinder failed, falling back: %s", exc)
@@ -221,7 +225,7 @@ def fit_cylinder(mesh: Any) -> PrimitiveFit:
             dimensions=(radius, height),
             rotation=quat,
             volume_ratio=volume_ratio,
-            error_metric=1.0 - volume_ratio,
+            error_metric=abs(1.0 - volume_ratio),
         )
     except ImportError as e:
         logger.warning(f"Cylinder fitting failed: {e}")
@@ -236,6 +240,7 @@ def fit_cylinder(mesh: Any) -> PrimitiveFit:
 
 
 def primitive_to_mesh(fit: PrimitiveFit) -> Any:
+    """Convert a fitted primitive specification into a transformed trimesh."""
     if not (fit is not None):
         raise ValueError("fit must be provided")
     import trimesh
@@ -264,6 +269,7 @@ def primitive_to_mesh(fit: PrimitiveFit) -> Any:
 
 
 def generate_primitives(mesh: Any, max_primitives: int) -> CollisionGeometryResult:
+    """Select the best-fitting primitive collision geometry for a mesh."""
     if not (max_primitives is not None):
         raise ValueError("max_primitives must be provided")
     primitives = []

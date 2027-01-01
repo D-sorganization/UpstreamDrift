@@ -131,7 +131,7 @@ def decompose_wrist(
     angles = radial_positive_angles(result.values, side)
     return WristSeries(
         tuple(
-            _sample(a, bool(s), neutral, elbow)
+            _sample(np.asarray(a), bool(s), neutral, elbow)
             for a, s in zip(angles, result.singular, strict=True)
         ),
         side,

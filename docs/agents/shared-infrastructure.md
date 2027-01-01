@@ -10,6 +10,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Active joint strength surfaces](../development/strength_surface.md)
    - Simulation Backends (GPU-Ready, Backend-Agnostic)
    - [Forward torque QP](../development/forward_qp.md)
+   - [Measured QP Rollout Receipts](../development/forward_qp.md#measured-qp-rollout-receipts)
    - Shot Pattern Experiments
    - Tools Ground-Model Consumer Boundary
    - Data Processing Provider Boundary
@@ -20,6 +21,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Body-Part Visualisation Toolkit
    - Force and Torque Overlay Pipeline
    - Ground-Reaction Analysis Core
+     - [GRF Plausibility Gate](../../src/shared/python/biomechanics/grf_plausibility.py) — `evaluate_ground_reaction_plausibility` (#18313)
    - Impact Parameters
    - Video Timing
    - Bounded One-Step Muscle Allocation
@@ -62,6 +64,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      - [Recorded Swing Audit](../research/grf_cop_audit/methods.md) — `src/shared/python/force_plates/swing_audit.py`
    - Putting Analytics
    - Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)
+   - [Bilateral Grip Frame Refit](../development/grip_refit.md)
    - Motion Datasets (Canonical Swing Schema and `ud-swing` Inspector)
    - Capture Evidence Integrity
    - Verification Runs Protocol
@@ -99,17 +102,27 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
    - [Pelvis and Chest Motion](../motion_pipeline/center_kinematics.md)
    - [Bilateral Wrist and Bushing Limits](../motion_pipeline/rw3_wrist.md#bilateral-wrist-and-bushing-limits)
+   - [Sourced Wrist Limits and Passive Torque](../motion_pipeline/rw3_wrist.md#sourced-limits-and-passive-tissue-torque-18297) uses [`anatomical_angles.wrist_passive`](../../src/shared/python/anatomical_angles/wrist_passive.py) for sourced envelope bounds, passive wrist torque/damping and `limit_determined` sensitivity labels.
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
+   - [Render Preset Registry](../../src/config/render/presets/README.md) binds preset IDs to registered scripts. Use [load_registry](../../src/shared/python/fleet_render/preset_registry.py) to check canonical defaults, multi-run package references and coverage of legacy entrypoints.
    - [Fleet Render](../../src/shared/python/fleet_render/cli.py) validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
-   - [Swing variation bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance.
+   - [Swing Variation Bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance. See [Swing Variation Requests and Phase Alignment](../motion_pipeline/swing_variation_phase.md).
    - [Swing variation comparison view](../../src/shared/python/swing_comparison/variation_view.py) for the headless ratio table, phase/time overlays, validity badges and failed-solve placeholder over bundle v1.
+   - [Flexible-shaft step convergence](../motion_pipeline/shaft_convergence.md) for timestep-halving admission of any shaft solver, the generalized-α integrator and a synthetic two-way coupled hub and shaft.
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Swing Family Requests and Library Records](../motion_pipeline/swing_family.md) for immutable requests, measured outcomes and admission metadata.
    - [Swing Family Comparison](../motion_pipeline/family_view.md) supplies facet selection, synchronized overlays and a joint load table.
+   - [Wrist Lag and Release](../../src/shared/python/swing_comparison/wrist_lag.py)
+   - [Swing Face Rotation](../../src/shared/python/swing_comparison/face_rotation.py)
+   - [Swing Plane Tilt](../../src/shared/python/swing_comparison/plane_tilt.py)
+   - [Swing Operator Phase Windows](../../src/shared/python/swing_comparison/operator_phase.py)
    - [Comparison Preset](../../src/shared/python/showcase/comparison_preset.py) — Two matched swings with provenance, alignment and normalisation. Load it with `preset_07_registry.resolve_preset_file`; [Comparison Layout](../../src/shared/python/fleet_render/comparison_layout.py) gives the split panels and the regenerator entry.
+   - [Shaft Report Adapter](../../src/shared/python/showcase/shaft_report_adapter.py) — Pass the trusted WP4a `manifest_sha256` and shaft preset ID to `load_shaft_report_section`. The returned HTML uses URLs relative to the verified, immutable package. The adapter reads only the manifest and files listed in it. It verifies all bytes and embeds only the selected preset.
+     Set the writer's shaft runs to `SHAFT_FLEX_RUNS`. Supply views `plot`, `table`, `FO`, `DTL`, `FO_clip` and `DTL_clip` for each run. Use PNG, JPEG or WebP for plots and stills, UTF-8 CSV with unique headers for tables, and MP4 or WebM for clips. Add a suffix such as `_peak_load` for multiple exposures. A clips-only package cannot supply a complete section. See the [writer fixture](../../tests/unit/showcase/test_shaft_report_adapter.py).
    - [Motion Layers](../../src/shared/python/motion_layers/__init__.py) — Kinematic isolation at the thorax: pivot and arm clocks, hard-cut takes and a flagged replay that dynamics code refuses. See [Motion Layers](../motion_pipeline/motion_layers.md).
    - [Held-Out Swing Validation](../research/force_plate_contract/held_out.md) — Compare frozen predictions with paired plate and launch monitor exports.
    - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
    - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.
    - [Shot Sampling](../../src/shared/python/physics/shot_sampling.py) generates paired scenarios with assumed spreads. See [Shot Lab Sampling](../development/shot_lab_sampling.md).
+   - [Double-Pendulum Equations-of-Motion Report](../../src/shared/python/eom_report/__init__.py) — Lagrange, Newton-Euler and Kane from one SymPy tree with text, LaTeX and PDF output and a mutation-tested harness. See [Equations-of-Motion Report](../development/eom_report.md) (#18302).

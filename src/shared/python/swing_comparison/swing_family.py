@@ -38,7 +38,7 @@ class SwingFamilySpec(_Record):
 
     @model_validator(mode="after")
     def check_speed(self) -> Self:
-        """Reject specs that set both speed controls."""
+        """Reject requests that set both speed controls."""
         if self.target_chs_mph is not None and self.tempo_scale is not None:
             raise ValueError("target_chs_mph and tempo_scale are mutually exclusive")
         return self
@@ -64,7 +64,7 @@ class AchievedParams(_Record):
 
     @model_validator(mode="after")
     def check_measurements(self) -> Self:
-        """Require at least one measured channel when achieved data is present."""
+        """Reject an achieved block that carries no measurement."""
         if not self.model_dump(exclude_none=True):
             raise ValueError("Supply at least one measurement or omit achieved data")
         return self
@@ -90,7 +90,7 @@ class SwingLibraryRecord(_Record):
 
     @model_validator(mode="after")
     def check_outcome(self) -> Self:
-        """Enforce the execution, badge and receipt outcome invariants."""
+        """Reject status, badge and evidence combinations that disagree."""
         completed = self.execution_status == "completed"
         verified = self.validity_badge == "verified"
         failed = self.validity_badge == "diagnostic_failed"

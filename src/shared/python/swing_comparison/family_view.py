@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Literal, Self
 
 import numpy as np
@@ -14,8 +12,8 @@ from .variation import (
     Identifier,
     SwingVariationBundle,
     SwingVariationSet,
+    SwingVariationSpec,
     _Record,
-    _canonical,
 )
 from .variation_view import (
     FAILED_PLACEHOLDER,
@@ -40,9 +38,8 @@ _SPEED = {"target_chs_mph", "tempo_scale"}
 def _spec_hash_bound(spec: SwingFamilySpec, trace_hash: str) -> bool:
     """Bind by WP-11 family hash, or WP-1 hash when family-only axes are default.
 
-    WP-1 bundles on main hash a SwingVariationSpec carrying only the speed
-    and arc axes; that class is absent on this branch, so its canonical
-    payload is rebuilt here from the same four fields it declares.
+    WP-1 bundles hash a SwingVariationSpec carrying only the speed and arc
+    axes, so a speed/arc-only family request binds under either hash.
     """
     if spec.content_sha256() == trace_hash:
         return True
@@ -53,16 +50,13 @@ def _spec_hash_bound(spec: SwingFamilySpec, trace_hash: str) -> bool:
         or spec.face_rotation_scale != 1.0
     ):
         return False
-    payload = {
-        "arc_length_scale": spec.arc_length_scale,
-        "shaft_model": spec.shaft_model,
-        "target_chs_mph": spec.target_chs_mph,
-        "tempo_scale": spec.tempo_scale,
-    }
-    canonical = json.dumps(
-        _canonical(payload), sort_keys=True, separators=(",", ":"), allow_nan=False
+    wp1_spec = SwingVariationSpec(
+        target_chs_mph=spec.target_chs_mph,
+        tempo_scale=spec.tempo_scale,
+        arc_length_scale=spec.arc_length_scale,
+        shaft_model=spec.shaft_model,
     )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest() == trace_hash
+    return wp1_spec.content_sha256() == trace_hash
 
 
 class Selection(_Record):
