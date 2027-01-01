@@ -10,14 +10,14 @@ viewer without rendering any frames.
 Proposed roster for the parity gate of #18144, from its triage plan. The owner
 has not confirmed it. Only a "measured" row is evidence about an engine.
 
-| Engine    | Role in the Gate                           | Inertia Measured |
-| --------- | ------------------------------------------ | ---------------- |
-| MuJoCo    | Claimed                                    | Yes              |
-| Pinocchio | Claimed                                    | No               |
-| Drake     | Claimed                                    | No               |
-| OpenSim   | Claimed                                    | No               |
-| MyoSuite  | Counted with MuJoCo, which compiles it     | No               |
-| Simscape  | Excluded                                   | No               |
+| Engine    | Role in the Gate                       | Inertia Measured |
+| --------- | -------------------------------------- | ---------------- |
+| MuJoCo    | Claimed                                | Yes              |
+| Pinocchio | Claimed                                | No               |
+| Drake     | Claimed                                | No               |
+| OpenSim   | Claimed                                | No               |
+| MyoSuite  | Counted with MuJoCo, which compiles it | No               |
+| Simscape  | Excluded                               | No               |
 
 ## Engine Interface
 
