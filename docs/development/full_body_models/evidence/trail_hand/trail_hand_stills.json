@@ -14,15 +14,15 @@
     },
     "after": {
       "thumb_target_side_deg": 37.385,
-      "open_space_median_mm": 8.059,
-      "open_space_share": 0.631,
+      "open_space_median_mm": 7.066,
+      "open_space_share": 0.586,
       "pair_penetration_mm": 0.0
     }
   },
   "improved": {
     "thumb_target_side_deg": true,
-    "open_space_median_mm": false,
-    "open_space_share": false,
+    "open_space_median_mm": true,
+    "open_space_share": true,
     "pair_penetration_mm": true
   }
 }

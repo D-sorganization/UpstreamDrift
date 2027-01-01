@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" role="img" aria-label="UpstreamDrift">
+  <title>UpstreamDrift (16 to 24 px)</title>
+  <path id="tile" d="M14 0H50A14 14 0 0 1 64 14V50A14 14 0 0 1 50 64H14A14 14 0 0 1 0 50V14A14 14 0 0 1 14 0Z" fill="#12294b"/>
+  <path id="swing-arc" d="M9 14C-1 32 6 52 24 58.500C38 63 52 57 59 42C48 50.5 36 51 27 45C15 37 9 27 9 14Z" fill="#2fbf71"/>
+  <g id="golfer" fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 14L54 6" stroke-width="4"/>
+    <path d="M37 29L20 14" stroke-width="7"/>
+    <path d="M37 36L30 52M40 36L49 52" stroke-width="7.5"/>
+    <path d="M32.5 28Q39 22.5 46 27L44 40H33Z" fill="#ffffff" stroke="none"/>
+    <circle cx="42" cy="18" r="5.8" fill="#ffffff" stroke="none"/>
+  </g>
+</svg>

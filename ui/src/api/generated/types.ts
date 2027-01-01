@@ -603,7 +603,7 @@ export interface BallFlightSimulationRequest {
 }
 
 /**
- * Response containing ball-flight trajectories and summary metrics. The top-level ``model_name``/``trajectory``/``summary`` fields describe the first requested model (backwards compatible with single-model clients); ``results`` carries one entry per requested model for overlay comparison (issue #7456).
+ * Response containing ball-flight trajectories and summary metrics. The top-level ``model_name``/``trajectory``/``summary`` fields describe the first requested model (backwards compatible with single-model clients); ``results`` carries one entry per requested model for overlay comparison (issue #7456). ``spin_readout`` and ``impact_contract`` come from the shared headless spin-view core (#18320, #18328).
  */
 export interface BallFlightSimulationResponse {
   model_name: string;
@@ -612,6 +612,53 @@ export interface BallFlightSimulationResponse {
   trajectory: BallFlightTrajectorySample[];
   summary: BallFlightSummary;
   results: BallFlightModelResult[];
+  spin_readout: BallFlightSpinReadout;
+  impact_contract: Record<string, unknown>;
+}
+
+/**
+ * Versioned spin readout shared by API, MCP, CLI, PyQt and web (#18320).
+ */
+export interface BallFlightSpinReadout {
+  schema_version: string;
+  spin_rate_rpm: number;
+  axis_tilt_deg: number;
+  spin_axis_unit: number[];
+  display_rev_per_sec: number;
+  display_period_s: number | null;
+  slowdown_factor: number;
+  curve_direction: string;
+  curve_label: string;
+}
+
+/**
+ * Request for the headless spin-axis view (issue #18320).
+ */
+export interface BallFlightSpinViewRequest {
+  /** Initial spin rate [rpm] */
+  spin_rate_rpm: number;
+  /** Spin-axis tilt [deg] */
+  spin_axis_tilt_deg: number;
+  /** Lateral deviation of the drawn flight [m]; + is left */
+  drawn_lateral_deviation_m?: number | null;
+  /** Ball rotation phase on its spin axis [rad] */
+  spin_angle_rad: number;
+  /** Illustrative impact cycle position; wraps to [0, 1) */
+  cycle_pos: number;
+  /** On-screen spin slowdown factor */
+  slowdown_factor: number;
+}
+
+/**
+ * Versioned spin-axis view from the shared headless core (#18320).
+ */
+export interface BallFlightSpinViewResponse {
+  schema_version: string;
+  spin_readout: BallFlightSpinReadout;
+  spin_axis_unit: number[];
+  ball_frame: Record<string, unknown>;
+  impact_frame: Record<string, unknown>;
+  impact_contract: Record<string, unknown>;
 }
 
 /**
@@ -1235,6 +1282,44 @@ export interface ClaimsV2 {
   device_emulation: boolean;
   device_certification: boolean;
   causal_inference: boolean;
+}
+
+/**
+ * Per-frame grip and club-head pixels for the WP-2 swing tempo (#16390). Carries detector keypoints only; raw video is never accepted here.
+ */
+export interface ClubTempoRequest {
+  /** (frames, 2) image pixels; null marks an unobserved coordinate */
+  grip_px: ((number | null)[])[];
+  /** (frames, 2) image pixels; null marks an unobserved coordinate */
+  head_px: ((number | null)[])[];
+  /** (frames,) club detector confidence in [0, 1] */
+  confidence: number[];
+  fps: number;
+  /** Detector identity, provenance-screened */
+  source_model_id: string;
+  min_confidence: number;
+}
+
+/**
+ * Image-plane swing tempo: ``model_scenario``, never a measurement (ADR 0041).
+ */
+export interface ClubTempoResponse {
+  pipeline: string;
+  scope: string;
+  provenance_tag: string;
+  authoritative: boolean;
+  frames: number;
+  /** Frames the shaft tracker accepted */
+  frames_observed: number;
+  /** First backswing frame above 20 % of peak shaft speed; later than the true takeaway */
+  start_frame: number;
+  transition_frame: number;
+  /** Frame of peak image-plane head speed */
+  impact_frame: number;
+  backswing_s: number;
+  downswing_s: number;
+  /** backswing_s / downswing_s */
+  tempo_ratio: number;
 }
 
 /**
@@ -2191,6 +2276,14 @@ export interface GreenShapeRequest {
   tier_height_m: number;
   tier_width_m: number;
   seed: number;
+}
+
+/**
+ * Use a cached recording and an optional zero-based reference sample.
+ */
+export interface GripRelativeRequest {
+  recording_name: string;
+  reference?: number | null;
 }
 
 /**
@@ -3968,6 +4061,122 @@ export interface SurfaceMaterialResponse {
 }
 
 /**
+ * One swing: the capture manifest, its peak order and its curves.
+ */
+export interface SwingCaptureReport {
+  kind: "swing";
+  schema_version: string;
+  label: string;
+  /** swing-report-manifest-v1 document */
+  manifest: Record<string, unknown>;
+  sequence_order: SwingSequenceOrder | null;
+  curves: SwingCurves | null;
+  playback: SwingPlayback | null;
+}
+
+/**
+ * One swing to validate and complete (#17825).
+ */
+export interface SwingCaptureReportRequest {
+  /** Swing report or swing-report-manifest-v1 document */
+  input: Record<string, unknown>;
+}
+
+/**
+ * One quantity in both swings on the shared Impact clock.
+ */
+export interface SwingComparisonCurve {
+  units: string;
+  baseline: (number | null)[];
+  comparison: (number | null)[];
+  delta: (number | null)[];
+  /** Combined error of the delta */
+  limit: (number | null)[];
+  /** Shade the difference only where this is true */
+  exceeds: (boolean | null)[];
+}
+
+/**
+ * Overlaid curves; each swing keeps its own elapsed milliseconds.
+ */
+export interface SwingComparisonCurves {
+  from_impact_ms: number[];
+  baseline_elapsed_ms: number[];
+  comparison_elapsed_ms: number[];
+  series: Record<string, SwingComparisonCurve>;
+}
+
+/**
+ * One event in both swings, in milliseconds from Impact.
+ */
+export interface SwingComparisonEvent {
+  name: string;
+  baseline_ms: number;
+  comparison_ms: number;
+  delta_ms: number;
+  /** Limits of the difference */
+  bounds_ms: number[];
+  status: "aligned" | "exceeds_uncertainty" | "within_uncertainty";
+}
+
+/**
+ * One metric in both swings, or the reason there is no difference.
+ */
+export interface SwingComparisonMetric {
+  name: string;
+  units: string;
+  event: string | null;
+  baseline: number | null;
+  comparison: number | null;
+  baseline_provenance: string | null;
+  comparison_provenance: string | null;
+  delta: number | null;
+  /** Limits of the difference */
+  bounds: number[] | null;
+  /** Peak speeds and gains only */
+  percent: number | null;
+  status: "exceeds_uncertainty" | "within_uncertainty" | "unavailable";
+  reason: string | null;
+}
+
+/**
+ * Peak order of each swing; never given for an averaged reference.
+ */
+export interface SwingComparisonOrder {
+  baseline: SwingSequenceOrder;
+  comparison: SwingSequenceOrder;
+}
+
+/**
+ * Impact-aligned comparison of two reports.
+ */
+export interface SwingComparisonReport {
+  kind: "comparison";
+  schema_version: string;
+  pairing: "swing_change" | "shot_type" | "averaged_reference";
+  sign: "comparison minus baseline";
+  baseline: SwingComparisonSide;
+  comparison: SwingComparisonSide;
+  events: SwingComparisonEvent[];
+  metrics: SwingComparisonMetric[];
+  sequence_order: SwingComparisonOrder | null;
+  curves: SwingComparisonCurves | null;
+  notes: string[];
+}
+
+/**
+ * Two reports to compare; differences are comparison minus baseline.
+ */
+export interface SwingComparisonRequest {
+  /** Swing report, capture manifest or averaged reference */
+  baseline: Record<string, unknown>;
+  /** Swing report, capture manifest or averaged reference */
+  comparison: Record<string, unknown>;
+  /** Defaults to swing_change, or to averaged_reference */
+  pairing?: "swing_change" | "shot_type" | "averaged_reference" | null;
+}
+
+/**
  * Wire payload matching comparison schema 1.0.0.
  */
 export interface SwingComparisonResponse {
@@ -3980,6 +4189,32 @@ export interface SwingComparisonResponse {
   swing_distance: number[][];
   is_degenerate: boolean;
   diagnostics: Record<string, Record<string, unknown>>;
+}
+
+/**
+ * Which report stands on one side of a comparison.
+ */
+export interface SwingComparisonSide {
+  kind: "swing" | "averaged";
+  label: string;
+}
+
+/**
+ * One quantity on the capture clock; a missing frame is null.
+ */
+export interface SwingCurve {
+  units: string;
+  values: (number | null)[];
+  /** Largest error of each value, in the same units */
+  limits: (number | null)[];
+}
+
+/**
+ * Every curve of one swing on its elapsed capture clock.
+ */
+export interface SwingCurves {
+  elapsed_ms: number[];
+  series: Record<string, SwingCurve>;
 }
 
 /**
@@ -4042,6 +4277,35 @@ export interface SwingObjectiveCompareRequest {
 }
 
 /**
+ * Lines to draw, in world metres with Z up; a missing point is null.
+ */
+export interface SwingPlayback {
+  elapsed_ms: number[];
+  /** Name to frames to points; ``club`` ends at the clubhead */
+  lines: Record<string, ((number[] | null)[])[]>;
+}
+
+/**
+ * Everything one portfolio page shows.
+ */
+export interface SwingPortfolioPage {
+  kind: "portfolio_page";
+  schema_version: string;
+  title: string;
+  reports: Record<string, unknown>[];
+  comparisons: Record<string, unknown>[];
+  wrist_labels: Record<string, Record<string, string>>;
+}
+
+/**
+ * A portfolio with every report embedded; file names are refused (#17826).
+ */
+export interface SwingPortfolioRequest {
+  /** Portfolio document */
+  document: Record<string, unknown>;
+}
+
+/**
  * Export a Full or Custom selection of a report as the S4 package.
  */
 export interface SwingReportExportRequest {
@@ -4087,12 +4351,22 @@ export interface SwingReportViewResponse {
   rows: SwingReportPlotRow[];
   /** Enabled plots selected by default in Custom mode */
   default_custom_ids: string[];
+  /** Eligible local plot ID to portable choice ID */
+  plot_choice_keys?: Record<string, string>;
 }
 
 export interface SwingRequest {
   id: string;
   name: string;
   player_id: string;
+}
+
+/**
+ * Peak order in each sequence convention, and whether they agree.
+ */
+export interface SwingSequenceOrder {
+  check: "consistent" | "differs" | "unresolved";
+  order: Record<string, string[]>;
 }
 
 /**
@@ -4176,6 +4450,19 @@ export interface ToolContractSummary {
  */
 export interface ToolInputsRequest {
   inputs?: Record<string, JsonValue>;
+}
+
+/**
+ * One run; ``results`` maps each kind its contract declares to its value.
+ */
+export interface ToolRunStatus {
+  run_id: string;
+  tool_id: string;
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+  progress_percent: number;
+  input_digest: string;
+  error?: string | null;
+  results?: Record<string, JsonValue> | null;
 }
 
 /**
@@ -4431,6 +4718,13 @@ export interface VideoExportRequest {
   shape_overlay?: Record<string, unknown> | null;
   caption_overlay?: Record<string, unknown> | null;
   force_layer?: ForceLayerRequest;
+}
+
+/**
+ * One bounded, chronological batch of video-clock samples in seconds.
+ */
+export interface VideoGlyphTimes {
+  times_s: number[];
 }
 
 /**

@@ -16,13 +16,18 @@ tab for model training orchestration:
   with `_embed_adapter.py` integrating the controller into the launcher tile
   ecosystem and `models.yaml`.
 
+- `LocalTrainingController` (`local_controller.py`), which the desktop dashboard uses:
+  it starts submitted jobs one at a time, feeds their metrics to the plots, records how
+  each one ended, and stops the running job when the dashboard closes.
+
 The GUI binds the read-model onto:
 
 - a job-list table with status indicators and selection tracking,
 - a per-job detail pane with live-metric visualization and resource telemetry,
 - a Submit / Cancel / Pause / Resume action toolbar running compatibility gates,
 - host-resource telemetry via `training.resource_monitor`,
-- dataset selection and validation integration.
+- dataset selection: Browse in the submit dialog adds a folder that holds `trials.parquet`
+  and `timesteps.parquet` for as long as the dashboard is open.
 
 ## Public Surface
 

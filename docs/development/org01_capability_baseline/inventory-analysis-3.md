@@ -6,6 +6,7 @@ Part of the [ORG-01 baseline index](../ORG01_CAPABILITY_BASELINE.md).
 
 | ID | Name | Entity Kind | Primary Workspace | Secondary Links | Authority | Lifecycle | Evidence | Acceptance Owner |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `tools.model_explorer.playback_shot_card` | Model Explorer Shot card: impact factors and ball flight beside the playback | `feature` | `analysis` | — | `core` | 🔵 planned | `src/tools/model_explorer/playback_flight_panel.py` | `tests/ui/explorer/test_playback_flight_card.py` |
 | `tools.model_explorer.results_playback` | Model Explorer results playback on the shared-appearance golfer | `feature` | `analysis` | — | `core` | 🔵 planned | `src/tools/model_explorer/results_playback_panel.py` | `tests/ui/explorer/test_results_playback_panel.py` |
 | `tools.model_explorer.results_playback_ball` | Ball, ball flight, shot shape and aim line in live results playback | `feature` | `analysis` | — | `core` | 🔵 planned | `src/tools/model_explorer/playback_ball_overlay.py` | `tests/ui/explorer/test_playback_ball_controls.py` |
 | `tools.model_explorer.run_simulation_dock` | Model Explorer Run Simulation dock | `feature` | `analysis` | — | `core` | 🔵 planned | `src/tools/model_explorer/run_dock.py` | `tests/ui/explorer/test_run_dock.py` |

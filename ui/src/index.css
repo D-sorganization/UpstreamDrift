@@ -175,7 +175,8 @@ body {
     var(--sidekick-color-border, #374151);
 }
 
-.sidekick-chat-bubble[data-role="assistant"] {
+.sidekick-chat-bubble[data-role="assistant"],
+.sidekick-chat-bubble[data-role="tool"] {
   background: var(--sidekick-color-surface-muted, #1f2937);
   color: var(--sidekick-color-text, #f3f4f6);
 }

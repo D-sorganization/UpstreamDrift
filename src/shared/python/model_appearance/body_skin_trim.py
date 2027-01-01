@@ -1,14 +1,17 @@
 """Trim of the skinned CC0 golfer: collar, sleeve cuffs, belt, buckle (#17211).
 
-Each trim is a closed tube round one opening of the shirt skin. A station of
-the tube stands on one vertex of the opening's edge loop and carries that
-vertex's skin weights, so the trim moves with the shirt. In the station's
+Each trim is a tube along one opening of the shirt skin: a closed ring, except
+the collar, which is an arc split at the front placket with capped ends. A
+station of the tube stands on one vertex of the opening's edge loop. A cuff
+station carries that vertex's skin weights; each collar vertex takes those of
+the nearest shirt or skin vertex, moved onto the neck and thorax. In the station's
 plane (the opening's axis and the direction away from its centre) a centre
 line is laid step by step: a step takes the direction asked for, turned
 outward only as far as it must be to stay clear of the shirt and the body
 (``_lay``). The collar is a stand up the neck and a leaf folded down over the
-shirt, shorter at the front opening and longest at the collar points; its last
-``tip_m`` is a ring of its own, so the tipping stripe lies on no other surface.
+shirt, shorter at the ends of the arc and longest at the collar points. A
+positive ``tip_m`` makes its last ``tip_m`` a trim of its own, so the tipping
+stripe lies on no other surface.
 
 The shirt is tucked: its hem hangs inside the trousers, whose waist edge is the
 junction that shows. The belt is a band over that edge, row by row as near the
@@ -45,6 +48,8 @@ from src.shared.python.model_appearance.mesh_penetration import signed_mesh_dist
 Array = NDArray[np.float64]
 Ints = NDArray[np.int64]
 TRIMS = ("collar", "collar_tip", "cuff_l", "cuff_r")
+# the only skin groups a collar may follow
+_COLLAR_GROUPS = ("thorax", "neck_lower", "neck_middle", "neck_upper")
 _TURNS = np.radians(np.arange(0.0, 181.0, 10.0))  # outward turns a step may take
 # metres a belt row may stand out
 _REACHES: Array = np.arange(0.0, 0.061, 0.001, dtype=np.float64)
@@ -54,13 +59,18 @@ _BELT_STEPS = 4  # rows of the belt below the trousers' waist edge
 _BUCKLE_STATIONS = 48
 
 
-def _check_sizes(settings: Any, label: str) -> None:
-    """Raise ``ValueError`` for a value of ``settings`` that is not positive."""
+def check_sizes(settings: Any, label: str, zero: Sequence[str] = ()) -> None:
+    """Raise ``ValueError`` for a value of ``settings`` that is not positive.
+
+    The values named in ``zero`` may also be zero.
+    """
     for name in (f.name for f in fields(settings) if not f.name.endswith("_rgba")):
         value = getattr(settings, name)
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(f"{label} {name} must be a number, got {value!r}")
-        if not (math.isfinite(value) and value > 0.0):
+        if not (
+            math.isfinite(value) and (value > 0.0 or value == 0.0 and name in zero)
+        ):
             raise ValueError(f"{label} {name} must be positive, got {value}")
 
 
@@ -90,7 +100,7 @@ class TrimSettings:
         """Raises ``ValueError`` for a size that is not positive or cannot fit."""
         if self.tip_rgba is None or self.cuff_rgba is None:
             raise ValueError("only collar_rgba may be null (the shirt's colour)")
-        _check_sizes(self, "trim")
+        check_sizes(self, "trim", zero=("tip_m",))
         if not self.tip_m < self.front_leaf_m <= self.leaf_m:
             raise ValueError("trim needs tip_m < front_leaf_m <= leaf_m")
         if self.opening_deg >= 60.0:  # the points fade out over three openings
@@ -127,7 +137,7 @@ class BeltSettings:
         """Raises ``ValueError`` for a size that is not positive or cannot fit."""
         if self.belt_rgba is None or self.buckle_rgba is None:
             raise ValueError("the belt and its buckle need a colour each")
-        _check_sizes(self, "belt")
+        check_sizes(self, "belt")
         if self.above_m >= self.height_m or self.thickness_m >= 2.0 * self.gap_m:
             raise ValueError("belt needs above_m < height_m, thickness_m < 2 gap_m")
         if 2.0 * self.buckle_rim_m >= min(self.buckle_width_m, self.buckle_height_m):
@@ -138,7 +148,10 @@ class BeltSettings:
 
 @dataclass(frozen=True)
 class Trim:
-    """One trim solid and, per vertex, the garment vertex its weights are from."""
+    """One trim solid and, per vertex, the vertex its weights are from.
+
+    A collar's indices run over the shirt's vertices and then the bare skin's.
+    """
 
     layer: Layer
     source: Ints
@@ -293,11 +306,14 @@ def _least(
     return even
 
 
-def _tube(line: Sequence[Array], ring: _Stations, thickness: float) -> tuple[Any, Any]:
-    """Closed tube of ``thickness`` about the centre lines ``line``.
+def _tube(
+    line: Sequence[Array], ring: _Stations, thickness: float, closed: bool = True
+) -> tuple[Any, Any]:
+    """Closed solid of ``thickness`` about the centre lines ``line``.
 
-    ``line`` holds the ring's points step by step. Returns vertices, station
-    by station, and outward faces.
+    ``line`` holds the ring's points step by step. A ``closed`` tube joins its
+    last station to its first; otherwise both ends are capped, without a new
+    vertex. Returns vertices, station by station, and outward faces.
     """
     centre = np.stack(line, axis=1)
     along = _unit(np.gradient(centre, axis=1))
@@ -308,9 +324,14 @@ def _tube(line: Sequence[Array], ring: _Stations, thickness: float) -> tuple[Any
     ids = np.arange(stations * sides).reshape(stations, sides)
     right, below = np.roll(ids, -1, axis=0), np.roll(ids, -1, axis=1)
     corner = np.roll(right, -1, axis=1)
-    faces = np.concatenate(
-        [np.stack([ids, right, corner], -1), np.stack([ids, corner, below], -1)]
-    ).reshape(-1, 3)
+    quads = np.stack([ids, right, corner, below], -1)
+    if not closed:  # a ladder across the cloth closes each end
+        near = np.arange(sides // 2 - 1)
+        far = sides - 1 - near
+        rungs = np.stack([near, near + 1, far - 1, far], -1)
+        ends = [ids[0][rungs], ids[-1][rungs[:, ::-1]]]
+        quads = np.concatenate([quads[:-1].reshape(-1, 4), *ends])
+    faces: Ints = quads.reshape(-1, 4)[:, [[0, 1, 2], [0, 2, 3]]].reshape(-1, 3)
     vertices = outline.reshape(-1, 3)
     a, b, c = (vertices[faces[:, k]] for k in range(3))
     if np.einsum("ij,ij->i", a, np.cross(b, c)).sum() < 0.0:
@@ -318,10 +339,57 @@ def _tube(line: Sequence[Array], ring: _Stations, thickness: float) -> tuple[Any
     return vertices, faces
 
 
+def _off_front(ring: _Stations) -> Array:
+    """Degrees of each station from dead ahead."""
+    return np.degrees(np.arctan2(np.abs(ring.out[:, 1]), ring.out[:, 0]))
+
+
+def _arc(ring: _Stations, settings: TrimSettings) -> Ints:
+    """Stations of the open collar in order, from one side of the placket round.
+
+    Raises ``ValueError`` unless the opening leaves one gap in the ring.
+    """
+    keep = _off_front(ring) >= 0.5 * settings.opening_deg
+    starts = np.flatnonzero(keep & ~np.roll(keep, 1))
+    if len(starts) != 1:
+        raise ValueError("the collar's opening must leave one gap at the front")
+    around = np.roll(np.arange(len(keep)), -starts[0])
+    return np.asarray(around[: keep.sum()], dtype=np.int64)
+
+
+def _collar_weights(weights: Array, groups: Sequence[str]) -> Array:
+    """``weights`` moved onto the neck and thorax groups.
+
+    The head's share goes to the upper neck, which takes most of its turn, and
+    every other share (clavicle, shoulder, spine) to the thorax. Raises
+    ``ValueError`` unless ``groups`` names one column each, among them the
+    thorax and the neck groups.
+    """
+    names = list(groups)
+    if len(names) != weights.shape[1] or not set(_COLLAR_GROUPS) <= set(names):
+        raise ValueError("groups must name each weight column, thorax and neck too")
+    held = np.where(np.isin(names, _COLLAR_GROUPS), weights, 0.0)
+    if "head" in names:
+        held[:, names.index("neck_upper")] += weights[:, names.index("head")]
+    held[:, names.index("thorax")] += weights.sum(axis=1) - held.sum(axis=1)
+    return np.asarray(held)
+
+
+def _even_arc(rows: Array) -> Array:
+    """``_EVEN_PASSES`` smoothing passes along an open arc's stations (axis 0)."""
+    for _ in range(_EVEN_PASSES):
+        held = np.concatenate([rows[:1], rows, rows[-1:]])  # the ends do not wrap
+        rows = np.asarray(0.5 * rows + 0.25 * (held[:-2] + held[2:]))
+    return rows
+
+
 def _leaf_length(ring: _Stations, settings: TrimSettings) -> Array:
-    """Leaf length per station: short at the front, longest at the points."""
-    forward = np.degrees(np.arctan2(np.abs(ring.out[:, 1]), ring.out[:, 0]))
-    opened = np.clip(forward / settings.opening_deg, 0.0, 1.0)
+    """Leaf length per station: short at the ends, longest at the points.
+
+    The ends stand half of ``opening_deg`` from dead ahead, the points at it.
+    """
+    forward = _off_front(ring)
+    opened = np.clip(2.0 * forward / settings.opening_deg - 1.0, 0.0, 1.0)
     faded = np.clip((forward / settings.opening_deg - 1.0) / 2.0, 0.0, 1.0)
     point = settings.leaf_m + settings.point_m * (1.0 - faded)
     return np.asarray(
@@ -332,7 +400,7 @@ def _leaf_length(ring: _Stations, settings: TrimSettings) -> Array:
 def _collar(
     ring: _Stations, solids: Sequence[Mesh], settings: TrimSettings
 ) -> dict[str, list[Array]]:
-    """Centre lines of the collar (stand, fold, leaf) and of its tipping."""
+    """Centre lines all round of the collar (stand, fold, leaf) and any tipping."""
     gap = settings.clearance_m
     inward = _unit(ring.up - settings.lean * ring.out)
     foot = _lay(ring.foot, inward, ring.out, settings.foot_m, solids, gap)
@@ -345,6 +413,8 @@ def _collar(
     length = _leaf_length(ring, settings) - settings.tip_m
     for _ in range(_LEAF_STEPS):
         line.append(_lay(line[-1], -rise, away, length / _LEAF_STEPS, solids, gap))
+    if settings.tip_m == 0.0:
+        return {"collar": line}
     edge = _lay(line[-1], -rise, away, settings.tip_m, solids, gap)
     return {"collar": line, "collar_tip": [line[-1], edge]}
 
@@ -361,14 +431,42 @@ def _cuff(
     return line
 
 
-def shirt_trims(shirt: Layer, skin: Layer, settings: TrimSettings) -> dict[str, Trim]:
+def _open_collar(
+    line: Sequence[Array],
+    ring: _Stations,
+    under: Layer,
+    settings: TrimSettings,
+    groups: Sequence[str],
+) -> Trim:
+    """The arc of the all-round ``line`` that leaves the placket open, capped.
+
+    Each vertex takes the neck and thorax weights of the nearest vertex of
+    ``under``, evened along the arc, so the leaf follows what lies beneath it.
+    """
+    arc = _arc(ring, settings)
+    open_ring = _Stations(ring.foot[arc], ring.up[arc], ring.out[arc])
+    steps = [step[arc] for step in line]
+    vertices, faces = _tube(steps, open_ring, settings.thickness_m, closed=False)
+    source = np.asarray(cKDTree(under.vertices).query(vertices)[1], dtype=np.int64)
+    moved = _collar_weights(under.weights[source], groups)
+    weights = _even_arc(moved.reshape(len(arc), 2 * len(line), -1))
+    return Trim(Layer(vertices, weights.reshape(moved.shape), faces), source)
+
+
+def shirt_trims(
+    shirt: Layer, skin: Layer, settings: TrimSettings, groups: Sequence[str]
+) -> dict[str, Trim]:
     """The ``TRIMS`` of ``shirt``, worn over the bare ``skin``, by name.
 
-    Both layers are in the fitted rest pose. Postconditions: each trim is one
-    closed tube with outward faces, one station per vertex of its opening; its
-    centre line clears shirt and skin by the settings' gap; and each vertex has
-    its source vertex's weights. Raises ``ValueError`` for a mesh without a
-    shirt's openings or a trim that cannot be laid clear.
+    Both layers are in the fitted rest pose; ``groups`` names their weight
+    columns. Postconditions: each trim is one closed solid with outward faces,
+    one station per vertex of its opening (the collar's leave out the front
+    placket, and ``collar_tip`` is absent without ``tip_m``); its centre line
+    clears shirt and skin by the settings' gap; a cuff vertex has its source
+    vertex's weights, a collar vertex those of the nearest shirt or skin
+    vertex moved onto the neck and thorax. Raises
+    ``ValueError`` for a mesh without a shirt's openings or thorax weights, or a
+    trim that cannot be laid clear.
     """
     openings = shirt_openings(shirt.vertices, shirt.faces)
     rings = {name: _stations(shirt.vertices, loop) for name, loop in openings.items()}
@@ -378,11 +476,18 @@ def shirt_trims(shirt: Layer, skin: Layer, settings: TrimSettings) -> dict[str, 
         **_collar(rings["neck"], solids["neck"], settings),
         **{side: _cuff(rings[side], solids[side], settings) for side in TRIMS[2:]},
     }
+    under = Layer(
+        np.vstack([shirt.vertices, skin.vertices]),
+        np.vstack([shirt.weights, skin.weights]),
+        shirt.faces,
+    )
     trims = {}
     for name, line in lines.items():
-        opening = name if name in openings else "neck"
-        vertices, faces = _tube(line, rings[opening], settings.thickness_m)
-        source = np.repeat(openings[opening], 2 * len(line))
+        if name not in openings:  # the collar and any tipping
+            trims[name] = _open_collar(line, rings["neck"], under, settings, groups)
+            continue
+        vertices, faces = _tube(line, rings[name], settings.thickness_m)
+        source = np.repeat(openings[name], 2 * len(line))
         trims[name] = Trim(Layer(vertices, shirt.weights[source], faces), source)
     return trims
 

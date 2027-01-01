@@ -32,7 +32,8 @@ export const DEFAULT_TIMEOUT_MS = 15_000;
 
 /** HTTP failure with its status preserved for callers with endpoint semantics. */
 export class ApiHttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  /** `detail` is the untrusted `detail` member of the error body, if any. */
+  constructor(readonly status: number, message: string, readonly detail?: unknown) {
     super(message);
     this.name = 'ApiHttpError';
   }
@@ -205,15 +206,18 @@ export async function apiFetchWithHeaders<T>(
   if (!response.ok) {
     // Attempt to extract a FastAPI-style `detail` field
     let detail: string | undefined;
+    let refusal: unknown;
     try {
       const body = (await response.json()) as Record<string, unknown>;
-      detail = detailMessage(body.detail);
+      refusal = body.detail;
+      detail = detailMessage(refusal);
     } catch {
       // Body was not valid JSON — that's fine, fall through to generic message
     }
     throw new ApiHttpError(
       response.status,
       detail ?? `HTTP ${response.status} ${response.statusText} — ${path}`,
+      refusal,
     );
   }
 
