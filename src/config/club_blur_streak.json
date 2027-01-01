@@ -1,0 +1,14 @@
+{
+  "schema_version": "club-blur-streak/1",
+  "issue_ref": "#16390",
+  "min_keypoint_confidence": 0.3,
+  "min_keypoint_confidence_basis": "Equal to club_track.DEFAULT_MIN_CONFIDENCE, so a keypoint frame kept here is one the shaft tracker also accepts.",
+  "min_streak_confidence": 0.3,
+  "min_streak_confidence_basis": "No lower than the shaft tracker's confidence gate, so a recovered frame is not dropped again downstream.",
+  "length_band": [0.5, 1.5],
+  "length_band_basis": "Equal to club_track.DEFAULT_LENGTH_BAND: the streak midpoint must sit at a projected shaft length the tracker would accept.",
+  "max_streak_to_shaft_ratio": 1.0,
+  "max_streak_to_shaft_ratio_basis": "A head cannot travel more than a shaft length within one exposure at any plausible frame rate; a longer streak is a different object or a merged detection.",
+  "min_reference_frames": 3,
+  "min_reference_frames_basis": "The median keypoint shaft length needs at least the three observed frames the shaft tracker itself requires."
+}

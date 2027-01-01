@@ -29,10 +29,7 @@ src/engines/physics_engines/pinocchio/
 │   ├── golfer.urdf            (1038 lines, body + club, fixed joint at hand_left)
 │   └── golfer_ik.urdf         (1031 lines, body only — no club)
 ├── data/club_swing_dataset/
-│   ├── GW_ProV1.mat / GW_ProV1_targetKinematics.mat
-│   ├── GW_wiffle.mat / GW_wiffle_targetKinematics.mat
-│   ├── TW_ProV1.mat / TW_ProV1_targetKinematics.mat
-│   ├── TW_wiffle.mat / TW_wiffle_targetKinematics.mat
+│   ├── README.md              (.mat payloads moved to private storage, #16532)
 │   ├── ClubDataGUI_v2.m       (MATLAB import GUI; legacy)
 │   └── Old Revs/              (deprecated; do not consume)
 ├── python/
@@ -151,15 +148,20 @@ optimiser. Renaming tracked under PIN-RENAME-TORQUE-UTIL.
 
 ### 1.5 Rob Neal `*.mat` files — relation to `ClubTarget`
 
-The `data/club_swing_dataset/` directory has **paired files**:
+The `<name>.mat` / `<name>_targetKinematics.mat` layout uses **paired
+files**. The original unattributed trials are no longer shipped in
+`data/club_swing_dataset/`: they moved to private storage under #16532. Tests
+use the documented synthetic pair in `tests/fixtures/club_swing_synthetic/`
+(source, licence, generation script and seed in its `PROVENANCE.md`, #16772).
 
 | Pair                          | Contents (inferred from filename + ClubDataGUI_v2.m)              |
 | ----------------------------- | ----------------------------------------------------------------- |
 | `<name>.mat`                  | Raw club-marker positions/rotations at native MoCap rate          |
 | `<name>_targetKinematics.mat` | Resampled, smoothed target kinematics for downstream optimisation |
 
-Naming convention: `{TW,GW}_{ProV1,wiffle}` = subjects Tiger Woods (TW) /
-Generic Walker (GW), balls ProV1 / wiffle. Four trials per category.
+Naming convention of the removed trials: `{TW,GW}_{ProV1,wiffle}` = subjects
+Tiger Woods (TW) / Generic Walker (GW), balls ProV1 / wiffle. Four trials per
+category. The synthetic fixture is `SYN_driver`.
 
 **Mapping to canonical `ClubTarget`:**
 

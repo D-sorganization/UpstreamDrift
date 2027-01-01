@@ -1,0 +1,34 @@
+{
+  "schema_version": "segment-fit-receipt/1",
+  "issue_ref": "#15296",
+  "preset_id": "tour_average_driver",
+  "preset_schema_version": "subject-preset/1",
+  "preset_sha256": "4ba342950b4d62a5bb45d39432b99e15109d468ea78e3d14aa956d32307b8325",
+  "recording_anonymised_id": "swing_fit_ref_01",
+  "contains_raw_capture": false,
+  "qualification_scope": {"kinematic_fit_accepted": false, "forward_dynamics_qualified": false, "baseline_nq": 44, "baseline_opensim_unchanged_without_preset": true},
+  "tolerance_config_ref": "src/config/segment_fit_acceptance.json",
+  "segments": [
+    {"segment_id": "upper_arm_lead", "anatomical_group": "upper_arm", "side": "lead", "model_length_m": 0.296838341183228, "marker_derived_length_m": 0.2706447399366878, "length_error_m": 0.026193601246540188, "abs_length_error_m": 0.026193601246540188, "identifiability": "humeral_rotation_and_standoff"},
+    {"segment_id": "forearm_lead", "anatomical_group": "forearm", "side": "lead", "model_length_m": 0.28335047903503724, "marker_derived_length_m": 0.29879568248787736, "length_error_m": -0.015445203452840117, "abs_length_error_m": 0.015445203452840117, "identifiability": "wristband_and_elbow_offsets"},
+    {"segment_id": "hand_lead", "anatomical_group": "hand", "side": "lead", "model_length_m": null, "marker_derived_length_m": null, "length_error_m": null, "abs_length_error_m": null, "identifiability": "no_hand_marker"},
+    {"segment_id": "thigh_lead", "anatomical_group": "thigh", "side": "lead", "model_length_m": 0.441, "marker_derived_length_m": null, "length_error_m": null, "abs_length_error_m": null, "identifiability": "hip_depth_prior"},
+    {"segment_id": "shank_lead", "anatomical_group": "shank", "side": "lead", "model_length_m": 0.43299999999999994, "marker_derived_length_m": 0.43443667406159875, "length_error_m": -0.0014366740615988083, "abs_length_error_m": 0.0014366740615988083, "identifiability": "lateral_landmark_offsets"},
+    {"segment_id": "upper_arm_trail", "anatomical_group": "upper_arm", "side": "trail", "model_length_m": 0.296838341183228, "marker_derived_length_m": 0.2612527506564063, "length_error_m": 0.0355855905268217, "abs_length_error_m": 0.0355855905268217, "identifiability": "humeral_rotation_and_standoff"},
+    {"segment_id": "forearm_trail", "anatomical_group": "forearm", "side": "trail", "model_length_m": 0.28335047903503724, "marker_derived_length_m": 0.302457799558365, "length_error_m": -0.019107320523327753, "abs_length_error_m": 0.019107320523327753, "identifiability": "wristband_and_elbow_offsets"},
+    {"segment_id": "hand_trail", "anatomical_group": "hand", "side": "trail", "model_length_m": null, "marker_derived_length_m": null, "length_error_m": null, "abs_length_error_m": null, "identifiability": "no_hand_marker"},
+    {"segment_id": "thigh_trail", "anatomical_group": "thigh", "side": "trail", "model_length_m": 0.44100000000000006, "marker_derived_length_m": null, "length_error_m": null, "abs_length_error_m": null, "identifiability": "hip_depth_prior"},
+    {"segment_id": "shank_trail", "anatomical_group": "shank", "side": "trail", "model_length_m": 0.433, "marker_derived_length_m": 0.43236285868137353, "length_error_m": 0.0006371413186264663, "abs_length_error_m": 0.0006371413186264663, "identifiability": "lateral_landmark_offsets"},
+    {"segment_id": "trunk", "anatomical_group": "trunk", "side": "midline", "model_length_m": 0.6229812330844342, "marker_derived_length_m": null, "length_error_m": null, "abs_length_error_m": null, "identifiability": "no_mid_hip_or_neck_joint_marker"},
+    {"segment_id": "clavicle_shoulder_width", "anatomical_group": "clavicle_shoulder_width", "side": "bilateral", "model_length_m": 0.35997780000000007, "marker_derived_length_m": null, "length_error_m": null, "abs_length_error_m": null, "identifiability": "acromion_is_not_joint_centre"},
+    {"segment_id": "pelvis_width", "anatomical_group": "pelvis_width", "side": "bilateral", "model_length_m": 0.1892, "marker_derived_length_m": null, "length_error_m": null, "abs_length_error_m": null, "identifiability": "belt_marker_ambiguity"}
+  ],
+  "lead_elbow_flexion": {"address": {"event": "address", "model_angle_rad": 0.32812189937493397, "marker_derived_angle_rad": 0.8320397504811078, "angle_error_rad": -0.5039178511061738, "abs_angle_error_rad": 0.5039178511061738, "model_angle_deg": 18.8, "marker_derived_angle_deg": 47.67236608968558, "abs_angle_error_deg": 28.87236608968558}, "impact": {"event": "impact", "model_angle_rad": null, "marker_derived_angle_rad": 0.9430083701900036, "angle_error_rad": null, "abs_angle_error_rad": null, "model_angle_deg": null, "marker_derived_angle_deg": 54.03039965739756, "abs_angle_error_deg": null}},
+  "marker_rms_residual": {"window": "full_swing", "n_frames": 654, "rms_before_m": 0.027600000000000003, "rms_after_m": 0.02974, "delta_rms_m": 0.002139999999999996, "improved_or_equal": false},
+  "identifiability_limits": [
+    {"parameter_pair": "thigh_length_vs_hip_centre_depth_and_hip_half_spacing", "status": "unidentifiable_from_belt_markers", "resolution_policy": "anthropometric_prior_and_hip_spacing_preset"},
+    {"parameter_pair": "shoulder_breadth_and_lead_elbow_flexion_vs_humeral_rotation_and_marker_standoff", "status": "partially_coupled", "resolution_policy": "marker_seeds_and_posture_priors"},
+    {"parameter_pair": "kinematic_fit_vs_forward_dynamics_qualification", "status": "out_of_scope", "resolution_policy": "separate_grf_and_torque_qualification"}
+  ],
+  "verdict": "BLOCKED"
+}

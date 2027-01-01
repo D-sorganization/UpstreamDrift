@@ -1,0 +1,8 @@
+{
+  "unknown_text": "unknown",
+  "stiffness_format": "{:.3g}x",
+  "sources": {
+    "unknown_text": "Shown for a shaft field the spec does not record or records with a value the shaft model does not define. Same word as the native viewer ModelCard (model_card.UNKNOWN), so both surfaces read alike.",
+    "stiffness_format": "Python format for club.shaft.stiffness_scale. Three significant figures (g) keep 1.15 as 1.15 and never round a valid tiny scale such as 1e-300 to 0; a display choice, not a measurement."
+  }
+}

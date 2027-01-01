@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +85,26 @@ def test_sha256_tamper_detection_on_disk(tmp_path: Path) -> None:
         with pytest.raises(mlc.ArtifactIntegrityError):
             r.resolve(triad[idx].content_sha256)
         p.write_text(orig, encoding="utf-8")
+
+
+def test_library_writes_are_fsynced_before_the_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Library writes go through the shared atomic helper, which fsyncs the data.
+
+    Without the fsync, a crash between the rename and the data flush can leave
+    an empty artifact or manifest, which bricks the library.
+    """
+    real_fsync = os.fsync
+    synced: list[int] = []
+
+    def _record(fd: int) -> None:
+        synced.append(fd)
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", _record)
+    mlc.save_artifact(tmp_path, _sample()[1])
+    assert synced
 
 
 def test_rebuildable_manifest_roundtrip_and_cross_references(tmp_path: Path) -> None:

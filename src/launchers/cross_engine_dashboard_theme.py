@@ -27,6 +27,34 @@ def release_theme_manager(window: Any) -> None:
         manager.main_window = None
 
 
+def bind_theme_manager(window: Any) -> None:
+    """Make ``window`` the singleton ThemeManager's main window when it has none.
+
+    A manager still bound to a Qt object that has since been deleted (another
+    window closed without releasing it) would raise ``RuntimeError: wrapped
+    C/C++ object ... has been deleted`` from ``ThemeManager.apply_theme``. A live
+    ``main_window`` is left alone.
+
+    Design by Contract
+    ------------------
+    Pre: ``window`` is not ``None`` (``ValueError`` otherwise).
+    Post: the manager's ``main_window`` is live, or the manager is unavailable.
+    """
+    if window is None:
+        raise ValueError("window must be provided")
+    try:
+        from PyQt6 import sip
+
+        from src.shared.python.theme.theme_manager import ThemeManager
+
+        manager = ThemeManager.instance(main_window=window)
+    except ImportError:
+        return
+    current = manager.main_window
+    if current is None or sip.isdeleted(current):
+        manager.main_window = window
+
+
 def dashboard_destroyed_slot(window: Any) -> Callable[..., None]:
     """Bind a dashboard window to a Qt-safe destroyed-signal callback."""
     return partial(_release_dashboard_theme_manager, window)

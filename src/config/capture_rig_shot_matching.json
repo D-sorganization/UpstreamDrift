@@ -1,0 +1,6 @@
+{
+  "schema_version": "capture-rig-shot-matching/1",
+  "issue_ref": "#16852",
+  "max_receipt_delay_s": 10.0,
+  "basis": "The MLM2PRO reports a shot some unmeasured time after impact, so a shot belongs to the swing marked at most this long before its receipt on the host clock. The value is a matching window only, not a measured or assumed delivery delay; two swings or two shots inside one window are reported as ambiguous instead of guessed."
+}

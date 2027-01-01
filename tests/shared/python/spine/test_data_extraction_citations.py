@@ -65,12 +65,37 @@ def _extraction_block(table_id: str) -> dict:
     raise AssertionError(f"no JSON block for table_id={table_id!r}")
 
 
-def test_bruno_b2_supplement_is_explicitly_unverified_with_empty_rows() -> None:
-    """#12737: Bruno Supplemental Table 2 stays unverified until owner supplies PDF."""
-    block = _extraction_block("B2_per_joint_coupling_supplemental_table_2")
+B2_TABLE_ID = "B2_per_joint_coupling_supplemental_table_2"
+
+
+def _sibling_block(file_name: str, table_id: str) -> dict:
+    """Return the ``table_id`` block of a sibling extraction file."""
+    path = EXTRACTION.parent / file_name
+    text = path.read_text(encoding="utf-8")
+    for raw in re.findall(r"```json\s*(.*?)```", text, flags=re.DOTALL):
+        block = json.loads(raw)
+        if block.get("table_id") == table_id:
+            return block
+    raise AssertionError(f"{file_name}: no JSON block for table_id={table_id!r}")
+
+
+def test_bruno_b2_points_to_the_single_supplement_transcription() -> None:
+    """#12737: B2 is read from the primary supplement and kept in one place.
+
+    The ratios live only in ``bruno_2015_extraction.md`` (PR #16298). The B2
+    entry here names that file instead of holding a second hand-kept copy,
+    and agrees with it on locator, channel and verification flag.
+    """
+    block = _extraction_block(B2_TABLE_ID)
     assert block["source_id"] == "bruno2015"
-    assert block["verified_from_primary"] is False
-    assert block["rows"] == []
+    assert block["rows"] == [], "B2 numbers must not be duplicated here"
+    assert block["rows_in"] == "bruno_2015_extraction.md"
+    source = _sibling_block(block["rows_in"], B2_TABLE_ID)
+    assert source["rows"], "the supplement transcription has no rows"
+    for key in ("source_id", "locator", "access_channel", "verified_from_primary"):
+        assert block[key] == source[key], key
+    assert block["verified_from_primary"] is True
+    assert block["access_channel"] == "primary_pdf_text"
 
 
 def test_pearcy_p1_primary_table_stays_unverified_with_empty_rows() -> None:
@@ -108,8 +133,9 @@ def _extraction_blocks() -> list[dict]:
 def test_every_extraction_block_names_its_primary_locator() -> None:
     """Every block says where its numbers were read and through which channel.
 
-    A ``verified_from_primary: true`` block must hold rows and must have been
-    read through a primary channel; an empty block must say it was not read.
+    A ``verified_from_primary: true`` block must hold rows (or name, in
+    ``rows_in``, the sibling file that holds them) and must have been read
+    through a primary channel; an empty block must say it was not read.
     """
     blocks = _extraction_blocks()
     assert blocks, "no JSON blocks found"
@@ -118,10 +144,13 @@ def test_every_extraction_block_names_its_primary_locator() -> None:
         assert isinstance(block.get("locator"), str) and block["locator"].strip(), tid
         channel = block.get("access_channel")
         assert channel in ACCESS_CHANNELS | UNREAD_CHANNELS, (tid, channel)
+        rows = block["rows"]
+        if not rows and "rows_in" in block:
+            rows = _sibling_block(block["rows_in"], tid)["rows"]
         if block["verified_from_primary"]:
-            assert block["rows"], f"{tid}: verified block with empty rows"
+            assert rows, f"{tid}: verified block with empty rows"
             assert channel in PRIMARY_CHANNELS, f"{tid}: verified via {channel}"
-        if not block["rows"]:
+        if not rows:
             assert channel in UNREAD_CHANNELS, f"{tid}: empty rows but {channel}"
 
 
@@ -225,3 +254,63 @@ def test_fujii_table1_authors_coupling_has_page_citation() -> None:
     assert "Table 1" in locator
     assert "1867" in locator and "1874" in locator
     assert block["rows"] == _fujii_table1_author_rows()
+
+
+# Lim, Chow and Chae 2012, Table I (p. 207), L4-L5 loads in body weights,
+# mean and SD per swing phase. Compression is negative; A-P shear is forward
+# positive; M-L shear is right positive (Table I notes).
+# (phase, events, comp_avg, comp_peak, ap_min, ap_max, ml_min, ml_max)
+# fmt: off
+_LIM_TABLE_I = (
+    ("backswing", "BA-EB", (-3.69, 0.47), (-4.77, 0.72), (-0.21, 0.07),
+     (0.41, 0.12), (-0.05, 0.09), (0.57, 0.27)),
+    ("forward_swing", "EB-MD", (-4.11, 0.45), (-6.53, 1.00), (0.01, 0.29),
+     (0.80, 0.25), (-0.23, 0.25), (0.44, 0.24)),
+    ("acceleration", "MD-IM", (-6.05, 1.26), (-6.29, 1.46), (0.55, 0.35),
+     (0.70, 0.38), (-0.40, 0.43), (-0.04, 0.42)),
+    ("early_follow_through", "IM-MF", (-5.31, 0.81), (-5.57, 0.94), (0.71, 0.28),
+     (0.97, 0.35), (-0.60, 0.63), (-0.44, 0.56)),
+    ("late_follow_through", "MF-EF", (-2.98, 0.46), (-5.07, 0.89), (0.45, 0.12),
+     (1.64, 0.35), (-0.49, 0.64), (-0.30, 0.14)),
+)
+# fmt: on
+_LIM_KEYS = (
+    "compression_avg",
+    "compression_peak",
+    "ap_shear_min",
+    "ap_shear_max",
+    "ml_shear_min",
+    "ml_shear_max",
+)
+
+
+def test_lim_table_i_l4l5_loads_from_full_text() -> None:
+    """#12737: Lim 2012 Table I phase loads, read from the full-text PDF."""
+    block = _extraction_block("G2_L4L5_loads_table_I")
+    assert block["source_id"] == "lim2012"
+    assert block["verified_from_primary"] is True
+    assert block["access_channel"] == "primary_pdf_text"
+    assert block["unit"] == "BW"
+    assert "Table I" in block["locator"] and "p. 207" in block["locator"]
+    assert block["sign_convention"] == {
+        "compression": -1,
+        "ap_shear_forward": 1,
+        "ml_shear_right": 1,
+    }
+    expected = []
+    for phase, events, *cells in _LIM_TABLE_I:
+        row = {"phase": phase, "events": events}
+        row.update({k: list(c) for k, c in zip(_LIM_KEYS, cells, strict=True)})
+        expected.append(row)
+    assert block["rows"] == expected
+
+
+def test_lim_abstract_block_is_kept_for_its_context_bands() -> None:
+    """The abstract block stays: ``spine_golf_context_bands.json`` cites it."""
+    block = _extraction_block("G2_L4L5_loads_abstract")
+    assert block["access_channel"] == "primary_abstract"
+    assert [r["quantity"] for r in block["rows"]] == [
+        "peak_compression",
+        "peak_anterior_shear",
+        "peak_medial_shear",
+    ]

@@ -1559,7 +1559,7 @@
           "face_angle"
         ]
       },
-      "cache_identity": "5705733f6bbe201cc3f3f610137ceb58cc5d1710740e6f23e342e1df53e26d2e",
+      "cache_identity": "673eae8cb47f33faeaa9f0a263df302c28825f201a67245d529e331a92af4d5e",
       "outcomes": [
         "face_angle"
       ],
@@ -2012,7 +2012,11 @@
       "non_claim": "Rankings are conditional on the declared disturbance priors, mechanisms and the linear tangent model at the nominal motion; they compare mechanisms inside a model, not golfers, and are not coaching advice until externally validated.",
       "contexts": [
         "fixture"
-      ]
+      ],
+      "ranking": {
+        "status": "not_run",
+        "reason": "the engine supplied no prior contexts, so rankings were not checked for reversals under alternative priors"
+      }
     },
     "trajectory": {
       "input_provenance": {
@@ -2941,7 +2945,7 @@
         "H-NOISE-ADDITIVE"
       ],
       "linear_validity": "NOT_ASSESSED",
-      "cache_identity": "5705733f6bbe201cc3f3f610137ceb58cc5d1710740e6f23e342e1df53e26d2e",
+      "cache_identity": "673eae8cb47f33faeaa9f0a263df302c28825f201a67245d529e331a92af4d5e",
       "non_claims": [
         "Linear prediction in the tangent basis at the nominal motion; it does not cover saturation, slip or missed impacts. Noise amplitudes are declared hypotheses, not measurements.",
         "Rankings are conditional on the declared disturbance priors, mechanisms and the linear tangent model at the nominal motion; they compare mechanisms inside a model, not golfers, and are not coaching advice until externally validated.",

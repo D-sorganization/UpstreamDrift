@@ -1,0 +1,14 @@
+{
+  "poll_interval_ms": 200,
+  "dialog_width": 620,
+  "dialog_height": 520,
+  "result_min_height": 200,
+  "output_stem_suffix": "_kinetic",
+  "sources": {
+    "poll_interval_ms": "How often (milliseconds) the Kinetic Match dialog checks whether the background solve has finished; the GUI thread never waits on it.",
+    "dialog_width": "Initial dialog width in pixels.",
+    "dialog_height": "Initial dialog height in pixels.",
+    "result_min_height": "Minimum height in pixels of the receipt summary view.",
+    "output_stem_suffix": "Appended to the input bundle's stem for the suggested output bundle, which is placed below the capability output root (src/sim_run/kinetic_match_capability_settings.json)."
+  }
+}

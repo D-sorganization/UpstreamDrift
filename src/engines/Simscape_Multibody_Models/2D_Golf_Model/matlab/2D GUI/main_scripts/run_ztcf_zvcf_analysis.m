@@ -48,7 +48,7 @@ function [BASE, ZTCF, DELTA, ZVCFTable] = run_ztcf_zvcf_analysis()
 
         % 7. Save results
         fprintf('💾 Saving results...\n');
-        save_data_tables(config, BASE, ZTCF, DELTA, BASEQ, ZTCFQ, DELTAQ, ZVCFTable, ZVCFTableQ);
+        save_data_tables(config, BASEQ, ZTCFQ, DELTAQ);
 
         % 8. Return to model directory
         cd(config.model_path);

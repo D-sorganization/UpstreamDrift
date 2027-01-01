@@ -1,0 +1,22 @@
+{
+  "title": "AffineDrift Trunk Coupling Comparison",
+  "trunk_channel": "trunk_rotation",
+  "position_unit": "m",
+  "time_unit": "s",
+  "run_labels": {
+    "coupled_trunk": "Coupled Trunk",
+    "free_trunk": "Free Trunk"
+  },
+  "marker_labels": {
+    "top_of_swing": "Top of Swing",
+    "impact": "Impact"
+  },
+  "sources": {
+    "title": "Display title the AffineDriftCompareViewer shows; the same words as its merged reference fixture.",
+    "trunk_channel": "The exported angles_deg channel drawn as the viewer's trunk angle trace (#15800: the article compares trunk rotation).",
+    "position_unit": "Unit of the exported joints_2d coordinates; the exporter takes them in metres.",
+    "time_unit": "Unit of the exported time_s grid (seconds).",
+    "run_labels": "Reader-facing names of the two exported runs, keyed by the exporter's run ids.",
+    "marker_labels": "Reader-facing names of the top-of-swing and impact events."
+  }
+}

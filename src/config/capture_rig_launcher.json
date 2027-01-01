@@ -1,0 +1,7 @@
+{
+  "gui_module": "src.tools.capture_rig",
+  "start_mode": "simple",
+  "start_mode_env_var": "UPSTREAMDRIFT_CAPTURE_RIG_START_MODE",
+  "block_on_exit_codes": [2],
+  "python_candidates": [["py", "-3.13"], ["python"]]
+}

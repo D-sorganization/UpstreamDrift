@@ -22,6 +22,11 @@ clubhead delivery actually produce", rather than "what does this launch produce"
 | Loft Angle     | deg  | 5 to 60        | 10.5    |
 | Clubhead Mass  | kg   | 0.100 to 0.400 | 0.200   |
 
+The 45.0 m/s default is the mean driver clubhead speed measured for skilled male
+golfers, 45 ± 3.2 m/s ([Sweeney et al. 2012](https://ojs.ub.uni-konstanz.de/cpa/article/view/5195)).
+It is a typical delivery, not the speed of the `mujoco` source's scripted swing,
+whose joint torque limits cap it at about 22.5 m/s.
+
 - **Physics Engine Source** selects which provider builds the swing state.
   Entries are real providers, not labels:
   - `manual` - builds the state directly from the three numbers above. Always
@@ -87,6 +92,9 @@ Theory and notation for this surface are on [AffineDrift](https://affinedrift.co
   velocity and a fixed orientation. There is no face angle, no club path, no
   attack angle, no impact offset, and therefore no gear effect, no curvature
   from face-to-path, and no off-centre-strike penalty.
+- The `mujoco` source cannot reach the default speed. It runs the closest swing
+  it can, and the results then include a warning that gives the requested and
+  the simulated speeds.
 - Only one of the four engine sources is implemented beyond `manual`, and
   `mujoco` requires both the package and the in-repo MJCF asset to be present.
   `drake` and `pinocchio` are visible but non-functional by design.

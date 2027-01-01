@@ -9,15 +9,16 @@ including links, joints, and the model itself.
 from __future__ import annotations
 
 import logging
-import math
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation as R
 
 from src.shared.python.humanoid_character_builder.contracts import precondition
+from src.shared.python.humanoid_character_builder.core.support_polygon import (
+    SupportPolygon,
+)
 from src.shared.python.humanoid_character_builder.mesh.inertia_calculator import (
     InertiaResult,
 )
@@ -51,93 +52,6 @@ class GeneratedJoint:
     axis: tuple[float, float, float]
     limits: dict[str, float] | None
     dynamics: dict[str, float]
-
-
-def _require_finite_point(point: tuple[float, float]) -> None:
-    if point is None:
-        raise ValueError("point must be provided")
-    if not all(math.isfinite(c) for c in point):
-        raise ValueError(f"point must be finite, got {point}")
-
-
-@dataclass
-class SupportPolygon:
-    """Represents the support polygon of the model."""
-
-    vertices: list[tuple[float, float]]  # (x, y) coordinates of vertices
-
-    def __post_init__(self) -> None:
-        """Reject NaN/inf vertices: every NaN cross product compares false (#16190)."""
-        if not all(math.isfinite(c) for vertex in self.vertices for c in vertex):
-            raise ValueError("support polygon vertices must be finite")
-
-    def contains(self, point: tuple[float, float]) -> bool:
-        """Check if a point is inside the support polygon.
-
-        Raises ``ValueError`` for a non-finite point instead of classifying it.
-        """
-        _require_finite_point(point)
-        if len(self.vertices) < 3:
-            return False
-
-        # Using ray casting algorithm or checking sign of cross products
-        # Since it's a convex polygon (hull), we can check if point is on the same side of all edges
-
-        px, py = point
-        n = len(self.vertices)
-
-        # Check winding order first or just assume consistency?
-        # A safer way for convex polygon is to check cross product signs
-
-        prev_cross: float = 0.0
-        for i in range(n):
-            p1x, p1y = self.vertices[i]
-            p2x, p2y = self.vertices[(i + 1) % n]
-
-            edge_x, edge_y = p2x - p1x, p2y - p1y
-            diff_x, diff_y = px - p1x, py - p1y
-
-            cross = edge_x * diff_y - edge_y * diff_x
-
-            if cross != 0:
-                if prev_cross == 0:
-                    prev_cross = cross
-                elif (cross > 0) != (prev_cross > 0):
-                    return False
-
-        return True
-
-    def distance_to_edge(self, point: tuple[float, float]) -> float:
-        """Compute minimum distance from point to the polygon edge (-1.0 outside)."""
-        if not self.contains(point):
-            return -1.0  # Or positive distance to polygon? Convention usually margin > 0 is stable.
-            # If outside, negative margin.
-
-        px, py = point
-        n = len(self.vertices)
-        min_dist = float("inf")
-
-        # Distance from point to line segment P1-P2
-        for i in range(n):
-            p1 = np.array(self.vertices[i])
-            p2 = np.array(self.vertices[(i + 1) % n])
-            p = np.array([px, py])
-
-            # Project p onto line containing p1-p2
-            # ⚡ Bolt: np.vdot is ~3-4x faster than np.sum(x**2) by avoiding temporary array allocation
-            diff = p1 - p2
-            l2: float = float(np.vdot(diff, diff))
-            if l2 == 0:
-                dist = np.linalg.norm(p - p1)
-            else:
-                t = max(0, min(1, np.dot(p - p1, p2 - p1) / l2))
-                projection = p1 + t * (p2 - p1)
-                dist = np.linalg.norm(p - projection)
-
-            if dist < min_dist:
-                min_dist = float(dist)
-
-        return min_dist
 
 
 class HumanoidModel:
@@ -352,16 +266,11 @@ class HumanoidModel:
     def _create_support_polygon_from_points(
         self, points: list[tuple[float, float]]
     ) -> SupportPolygon:
-        """Create support polygon from 2D points using convex hull."""
-        if points is None:
-            raise ValueError("points must be provided")
-        if len(points) < 3:
-            return SupportPolygon(points)
+        """Create the support polygon from 2D points through the shared contract.
 
-        points_array = np.array(points)
-        try:
-            hull = ConvexHull(points_array)
-            vertices = points_array[hull.vertices]
-            return SupportPolygon([tuple(p) for p in vertices])
-        except (KeyError, ValueError, TypeError):
-            return SupportPolygon(points)
+        Validation and hull construction live in :class:`SupportPolygon`
+        itself (``from_points`` is only the validated iterable entry path), so
+        footprint points and directly constructed vertices obey the same
+        coordinate and ordering rules (#16997).
+        """
+        return SupportPolygon.from_points(points)

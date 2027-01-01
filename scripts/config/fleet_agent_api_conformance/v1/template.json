@@ -6,6 +6,7 @@
     "transport": "stdio"
   },
   "required_tools": [
+    "ball_flight_spin_view",
     "describe_engines",
     "submit_run",
     "get_run",
@@ -24,7 +25,8 @@
     "native_export_validate",
     "native_export_run",
     "native_export_status",
-    "kinetic_match"
+    "kinetic_match",
+    "predict_intervention"
   ],
   "checks": [
     {

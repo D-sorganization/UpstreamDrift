@@ -2,30 +2,69 @@
   "issue": 14935,
   "waivers": [
     {
-      "id": "receipt-driver-g1-crocoddyl-rk45-warm-start",
-      "rule": "host_absolute_provenance",
-      "path": "evidence/matched/driver_g1_crocoddyl_rk45/receipt.json",
-      "expires": "2026-12-31",
-      "note": "warm_start_source uses owner host path pending provenance hash policy"
-    },
-    {
-      "id": "receipt-driver-g1-crocoddyl-rk45-b100-paths",
-      "rule": "host_absolute_provenance",
-      "path": "evidence/matched/driver_g1_crocoddyl_rk45_b100/receipt.json",
-      "expires": "2026-12-31",
-      "note": "attachments_source and warm_start_source host paths; #14935"
-    },
-    {
       "id": "ledger-unclassified-historical",
       "rule": "ledger_unclassified",
-      "expires": "2026-12-31",
-      "note": "Committed ledger rows pending explicit lane/engine/capture reclassification (#14935)"
+      "expires": "2027-02-26",
+      "note": "Committed ledger rows pending explicit lane/engine/capture reclassification (#14935); scoped to enumerated legacy record paths (#16917)",
+      "paths": [
+        "docs/development/full_body_models/evidence/appearance/engines/drake_pinocchio/r9a_appearance_receipt.json",
+        "docs/development/full_body_models/evidence/appearance/engines/opensim_myosuite/r9b_appearance_receipt.json",
+        "docs/development/full_body_models/evidence/contact_id/receipt.json",
+        "docs/development/full_body_models/evidence/flex_shaft/r11/r11_chain_receipt.json",
+        "docs/development/full_body_models/evidence/grip_kinetics/receipt.json",
+        "docs/development/full_body_models/evidence/grip_kinetics/receipt_before_fix.json",
+        "docs/development/full_body_models/evidence/grip_kinetics/receipt_full_swing_driver.json",
+        "docs/development/full_body_models/evidence/grip_kinetics/receipt_full_swing_iron7.json",
+        "docs/development/full_body_models/evidence/grip_kinetics/receipt_full_window_conditioned.json",
+        "docs/development/full_body_models/evidence/hip_zero_twist_12042/driver/receipt.json",
+        "docs/development/full_body_models/evidence/hip_zero_twist_12042/iron/receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/driver_mjx-adam/mjx_optimisation_receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/driver_mjx-adam/receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/driver_mjx-lbfgs/mjx_optimisation_receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/driver_mjx-lbfgs/receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/driver_none/receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/driver_shooting/receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/iron_mjx-adam/mjx_optimisation_receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/iron_mjx-adam/receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/iron_mjx-lbfgs/mjx_optimisation_receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/iron_mjx-lbfgs/receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/iron_none/receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark/iron_shooting/receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark_lbfgs60/driver_mjx-lbfgs/mjx_optimisation_receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark_lbfgs60/driver_mjx-lbfgs/receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark_lbfgs60/iron_mjx-lbfgs/mjx_optimisation_receipt.json",
+        "docs/development/full_body_models/evidence/mjx_benchmark_lbfgs60/iron_mjx-lbfgs/receipt.json",
+        "docs/development/full_body_models/evidence/musculoskeletal/receipt.json",
+        "docs/development/full_body_models/evidence/musculoskeletal/receipt_v2_driver.json",
+        "docs/development/full_body_models/evidence/musculoskeletal/receipt_v2_iron.json",
+        "docs/development/full_body_models/evidence/myofullbody/receipt_driver.json",
+        "docs/development/full_body_models/evidence/myofullbody/receipt_iron.json",
+        "docs/development/full_body_models/evidence/same_input/myosuite_parity_receipt.json",
+        "docs/development/full_body_models/evidence/same_input/opensim_parity_receipt.json",
+        "docs/development/full_body_models/evidence/same_input/pointwise_parity_receipt.json",
+        "docs/development/full_body_models/evidence/show_a9/receipt.json",
+        "docs/development/full_body_models/evidence/trunk_visuals/receipt.json"
+      ]
     },
     {
       "id": "receipt-missing-capture-metadata",
       "rule": "missing_taxonomy",
-      "expires": "2026-12-31",
-      "note": "Committed receipts pending explicit capture field (#14935)"
+      "expires": "2027-02-26",
+      "note": "Committed receipts pending explicit capture field (#14935); scoped to enumerated legacy record paths (#16917)",
+      "paths": [
+        "evidence/matched/driver_full_mujoco_replay/receipt.json",
+        "evidence/matched/driver_full_pinocchio/receipt.json",
+        "evidence/matched/driver_g1_crocoddyl_rk45/receipt.json",
+        "evidence/matched/driver_g1_crocoddyl_rk45_b100/receipt.json",
+        "evidence/matched/driver_g1_crocoddyl_rk45_b100_mujoco_replay/receipt.json",
+        "evidence/matched/driver_g1_crocoddyl_rk45_rtol6/receipt.json",
+        "evidence/matched/driver_g1_crocoddyl_w030r/receipt.json",
+        "evidence/matched/driver_g1_drake/receipt.json",
+        "evidence/matched/driver_g1_myosuite/receipt.json",
+        "evidence/matched/driver_g1_pinocchio/receipt.json",
+        "evidence/matched/driver_g1_simscape_slice/receipt.json",
+        "evidence/matched/iron_full_pinocchio/receipt.json"
+      ]
     }
   ]
 }

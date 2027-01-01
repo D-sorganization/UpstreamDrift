@@ -18,7 +18,7 @@ packages, saved layouts, and golden test fixtures.
 
 ## Baseline Metrics
 
-- **Total Cataloged Entries**: 220
+- **Total Cataloged Entries**: 223
 - **Observed Launcher Tiles / Models**: 104 (61 base desktop models + 29 discovered provider models + 14 web catalog tiles)
 - **Feature Parity Contracts**: 45
 - **Excluded Tool Packages / Libraries**: 9
@@ -28,8 +28,8 @@ packages, saved layouts, and golden test fixtures.
 
 | Workspace | Primary Capability Count | Description |
 | :--- | :---: | :--- |
-| `analysis` | 60 | Telemetry extraction, metric calculation, video/data analysis, and flight comparison |
-| `capture` | 21 | Multi-camera mocap, pose estimation, marker tracking, and 3D reconstruction |
+| `analysis` | 61 | Telemetry extraction, metric calculation, video/data analysis, and flight comparison |
+| `capture` | 23 | Multi-camera mocap, pose estimation, marker tracking, and 3D reconstruction |
 | `governance` | 16 | Configuration setup, project architecture mapping, sidekick docks, and registry admin |
 | `putting` | 7 | Putting physics, green surface simulation, and ball rolling dynamics |
 | `simulation` | 97 | Physics engines, multi-body kinematics, dynamics solvers, and forward simulation |
@@ -69,9 +69,9 @@ The full inventory table is split into linked parts by primary workspace.
 | Part | Entries | First ID | Last ID |
 | :--- | :---: | :--- | :--- |
 | [Capability Baseline Inventory: Analysis (Part 1/3)](org01_capability_baseline/inventory-analysis-1.md) | 25 | `analysis.analysis_tools_api` | `launch_monitor_analytics` |
-| [Capability Baseline Inventory: Analysis (Part 2/3)](org01_capability_baseline/inventory-analysis-2.md) | 25 | `launch_monitor_model` | `tools.model_explorer.playback_shot_card` |
-| [Capability Baseline Inventory: Analysis (Part 3/3)](org01_capability_baseline/inventory-analysis-3.md) | 10 | `tools.model_explorer.results_playback` | `tools_video_analyzer` |
-| [Capability Baseline Inventory: Capture](org01_capability_baseline/inventory-capture.md) | 21 | `c3d_viewer` | `video_processor` |
+| [Capability Baseline Inventory: Analysis (Part 2/3)](org01_capability_baseline/inventory-analysis-2.md) | 25 | `launch_monitor_model` | `tools.model_explorer.frankenstein_assembly` |
+| [Capability Baseline Inventory: Analysis (Part 3/3)](org01_capability_baseline/inventory-analysis-3.md) | 11 | `tools.model_explorer.playback_shot_card` | `tools_video_analyzer` |
+| [Capability Baseline Inventory: Capture](org01_capability_baseline/inventory-capture.md) | 23 | `c3d_viewer` | `video_processor` |
 | [Capability Baseline Inventory: Governance](org01_capability_baseline/inventory-governance.md) | 16 | `aip` | `tools.terrain_engine` |
 | [Capability Baseline Inventory: Putting](org01_capability_baseline/inventory-putting.md) | 7 | `bunkershot3d` | `tools.rate_of_closure` |
 | [Capability Baseline Inventory: Simulation (Part 1/4)](org01_capability_baseline/inventory-simulation-1.md) | 25 | `actuator_controls` | `engines.load_and_simulate` |

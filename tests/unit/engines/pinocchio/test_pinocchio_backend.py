@@ -4,8 +4,9 @@ import typing
 
 import numpy as np
 import pytest
+from tests.unit.engines.real_engine import import_real_engine
 
-pin = pytest.importorskip("pinocchio")
+pin = import_real_engine("pinocchio")
 
 try:
     from dtack.backends.pinocchio_backend import PinocchioBackend

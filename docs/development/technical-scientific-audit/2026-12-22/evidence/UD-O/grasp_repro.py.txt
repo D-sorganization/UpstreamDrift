@@ -1,0 +1,38 @@
+"""UD-O: force-closure rank test vs Ferrari-Canny; 'friction cone' wrench solve returns out-of-cone forces."""
+import inspect
+import numpy as np
+from src.research.multi_robot.coordination import CooperativeManipulation
+from src.robotics.contact.grasp_analysis import check_force_closure, required_contact_forces
+from src.robotics.core.types import ContactState
+
+np.set_printoptions(precision=4, suppress=True)
+
+# (1) three fingers all pressing DOWN on the top face of a box: cannot resist lifting -> no force closure
+pts = [np.array([0.1, 0.0, 0.05]), np.array([-0.1, 0.1, 0.05]), np.array([-0.1, -0.1, 0.05])]
+cm = CooperativeManipulation(robots=[])
+cm.set_grasp_points(pts)
+pose = np.array([0, 0, 0, 1.0, 0, 0, 0])
+print("(1) research.multi_robot check_force_closure (three contacts on one face):", cm.check_force_closure(pose, friction_coefficient=0.5))
+contacts = [ContactState(contact_id=i, body_a="obj", body_b=f"f{i}", position=p, normal=np.array([0, 0, -1.0]),
+                         normal_force=10.0, friction_coefficient=0.5) for i, p in enumerate(pts)]
+print("    robotics.contact check_force_closure on the same three contacts      :", check_force_closure(contacts))
+
+# (2) two opposing fingers along x; ask for a pure +y force of 14 N
+c2 = [ContactState(contact_id=0, body_a="obj", body_b="l", position=np.array([-0.05, 0, 0]), normal=np.array([1.0, 0, 0]),
+                   normal_force=10.0, friction_coefficient=0.5),
+      ContactState(contact_id=1, body_a="obj", body_b="r", position=np.array([0.05, 0, 0]), normal=np.array([-1.0, 0, 0]),
+                   normal_force=10.0, friction_coefficient=0.5)]
+f = required_contact_forces(c2, np.array([0, 14.0, 0, 0, 0, 0]))
+print("(2) required_contact_forces for a feasible-by-construction 2-finger problem ->", f, "(None = reported infeasible)")
+if f is not None:
+    for i, c in enumerate(c2):
+        fi = f[3*i:3*i+3]; fn = float(fi @ c.normal); ft = float(np.linalg.norm(fi - fn * c.normal))
+        print(f"    contact {i}: normal component {fn:+.3f} N, tangential {ft:.3f} N, mu*fn = {0.5*max(fn,0):.3f} N -> inside cone: {ft <= 0.5*fn + 1e-9 and fn >= 0}")
+
+# (3) same three downward-pressing fingers; ask them to LIFT the object with +30 N along +z
+f3 = required_contact_forces(contacts, np.array([0, 0, 30.0, 0, 0, 0]))
+print("(3) required_contact_forces for a +30 N lift with three contacts that can only push down ->", f3)
+if f3 is not None:
+    for i, c in enumerate(contacts):
+        fi = f3[3*i:3*i+3]; fn = float(fi @ c.normal)
+        print(f"    contact {i}: force {fi}, component along its contact normal {fn:+.3f} N (must be >= 0 for a unilateral contact)")

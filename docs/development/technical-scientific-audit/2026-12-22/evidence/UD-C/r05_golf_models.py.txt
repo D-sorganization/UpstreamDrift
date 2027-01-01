@@ -1,0 +1,26 @@
+import warnings; warnings.simplefilter("ignore")
+import numpy as np, mujoco
+from src.engines.physics_engines.mujoco import golf_swing_models_xml as g
+from src.engines.physics_engines.mujoco._golf_swing_canonical_xml import CANONICAL_GOLF_HUMANOID_XML
+for name, xml in (("UPPER", g.UPPER_BODY_GOLF_SWING_XML), ("FULL", g.FULL_BODY_GOLF_SWING_XML),
+                  ("ADVANCED", g.ADVANCED_BIOMECHANICAL_GOLF_SWING_XML), ("CANONICAL", CANONICAL_GOLF_HUMANOID_XML)):
+    m = mujoco.MjModel.from_xml_string(xml); d = mujoco.MjData(m); mujoco.mj_forward(m, d)
+    print(f"--- {name}: ncon at qpos0 = {d.ncon}")
+    rows = []
+    for i in range(d.ncon):
+        c = d.contact[i]
+        rows.append((c.dist, m.geom(c.geom1).name, m.body(m.geom_bodyid[c.geom1]).name, m.geom(c.geom2).name, m.body(m.geom_bodyid[c.geom2]).name))
+    for r in sorted(rows)[:6]: print("    dist=%.4f  %s[%s] <-> %s[%s]" % r)
+    # equality violation at qpos0
+    print("    max |efc_pos| equality rows:", float(np.abs(d.efc_pos[: d.ne]).max()) if d.ne else 0.0, " max|qacc| at rest, ctrl=0:", float(np.abs(d.qacc).max()))
+    # simulate 0.5 s passive
+    e0 = None
+    mujoco.mj_resetData(m, d)
+    for k in range(int(0.5 / m.opt.timestep)):
+        mujoco.mj_step(m, d)
+    print("    after 0.5 s passive: max|qvel|=%.2f  finite=%s warnings=%s" % (np.abs(d.qvel).max(), np.isfinite(d.qpos).all(), [int(w.number) for w in d.warning]))
+    # ball
+    bid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "ball")
+    if bid >= 0:
+        gid = [i for i in range(m.ngeom) if m.geom_bodyid[i] == bid][0]
+        print("    ball z0=%.4f radius=%.5f mass=%.5f" % (m.body_pos[bid][2], m.geom_size[gid][0], m.body_mass[bid]))

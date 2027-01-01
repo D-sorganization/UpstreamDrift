@@ -78,12 +78,26 @@ def test_all_committed_candidates_accepted_matches_gate_booleans() -> None:
 
 
 def test_receipt_host_paths_flagged() -> None:
-    path = (
-        REPO_ROOT / "evidence" / "matched" / "driver_g1_crocoddyl_rk45" / "receipt.json"
+    # Synthetic forged record: host-absolute provenance anywhere in a
+    # receipt is flagged, regardless of the committed receipts' state.
+    data = {
+        "warm_start_source": "candidate:/home/owner/fits/w030r/candidate.npz",
+        "attachments_source": "/home/owner/ms31-crocoddyl/receipt.json",
+    }
+    issues = validate_receipt_paths(
+        "evidence/matched/driver_g1_crocoddyl_rk45/receipt.json", data
     )
-    data = json.loads(path.read_text(encoding="utf-8"))
-    issues = validate_receipt_paths(path.relative_to(REPO_ROOT).as_posix(), data)
     assert any(issue.rule == "host_absolute_provenance" for issue in issues)
+    # Both committed driver-g1 receipts themselves are now repo-relative.
+    for name in ("driver_g1_crocoddyl_rk45", "driver_g1_crocoddyl_rk45_b100"):
+        committed = REPO_ROOT / "evidence" / "matched" / name / "receipt.json"
+        committed_data = json.loads(committed.read_text(encoding="utf-8"))
+        committed_issues = validate_receipt_paths(
+            committed.relative_to(REPO_ROOT).as_posix(), committed_data
+        )
+        assert not any(
+            issue.rule == "host_absolute_provenance" for issue in committed_issues
+        ), name
 
 
 def test_committed_scan_passes_with_waivers() -> None:
@@ -167,7 +181,10 @@ def test_committed_scan_fails_without_waivers(tmp_path: Path) -> None:
     )
     assert report.failed
     rules = {issue.rule for issue in report.issues}
-    assert "host_absolute_provenance" in rules
+    # The driver-g1 receipts are repaired (#16917 PR B), so the only
+    # unwaived defects left are the scoped ledger/taxonomy rows.
+    assert rules == {"ledger_unclassified", "missing_taxonomy"}
+    assert "host_absolute_provenance" not in rules
 
 
 def test_accepted_package_rejects_malformed_gates_passed() -> None:

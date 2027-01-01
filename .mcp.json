@@ -10,8 +10,8 @@
       }
     },
     "ud-sim-mcp": {
-      "command": "ud-sim-mcp",
-      "args": [],
+      "command": "python",
+      "args": ["-m", "src.sim_run.mcp"],
       "env": {}
     }
   }

@@ -1,0 +1,49 @@
+"""End-to-end: a workbook in the legacy sheet layout through the Starting Pose Matcher's own loaders.
+
+Layout (legacy mocap_data_loader.process_excel_sheet): 3 header rows; col 1 = time [s]; cols 2-4 mid-hands XYZ;
+5-13 mid-hands direction cosines; 14-16 clubhead XYZ; 17-25 clubhead direction cosines. Positions in centimetres.
+Row 1 carries the event band  A <n> T <n> I <n> F <n>.
+"""
+import logging, sys, tempfile
+logging.disable(logging.CRITICAL)
+from pathlib import Path
+import numpy as np, openpyxl
+from src.tools.starting_pose_matcher.core import load_mocap_xlsx, read_event_header
+from src.shared.python.motion_matching.club_target import AlignOptions
+from src.shared.python.motion_matching.loaders.excel import load_club_target_excel
+
+A, T, I, F, n, fs = 240, 412, 519, 832, 882, 240.0
+k = np.arange(n); t = k / fs
+om = np.interp(k, [0, A - 1, (A + T) // 2, T - 1, I - 1, F - 1, n - 1], [0.0, 0.0, -8.0, 0.0, 40.0, 0.0, 0.0])
+ang = np.cumsum(om) / fs
+butt = np.c_[0.3 + 0 * t, 0.2 + 0 * t, 0.9 + 0 * t]
+head = butt + 1.0 * np.c_[np.sin(ang), 0 * t, -np.cos(ang)]
+eye9 = [1, 0, 0, 0, 1, 0, 0, 0, 1]
+
+def write(path, blank_rows=()):
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "TW_wiffle"
+    ws.append(["A", A, "T", T, "I", I, "F", F] + [None] * 18)
+    ws.append(["hdr"] * 26); ws.append(["hdr"] * 26)
+    for i in range(n):
+        row = [i + 1, float(t[i]), *(100 * butt[i]), *eye9, *(100 * head[i]), *eye9]
+        if i + 1 in blank_rows:
+            row[14] = row[15] = row[16] = None          # clubhead XYZ cells left empty
+        ws.append([float(v) if v is not None else None for v in row])
+    wb.save(path)
+
+d = Path(tempfile.mkdtemp(dir=sys.argv[1]))
+p = d / "clean.xlsx"; write(p)
+df = load_mocap_xlsx(p, "TW_wiffle"); ev = read_event_header(p, "TW_wiffle")
+print(f"sheet: {n} rows at {fs:.0f} Hz; events A={ev.A_sample:.0f} T={ev.T_sample:.0f} I={ev.I_sample:.0f} F={ev.F_sample:.0f}")
+print(f"load_mocap_xlsx -> {len(df)} rows, time {df.time.iloc[0]:.3f}..{df.time.iloc[-1]:.3f} s; shaft length {np.linalg.norm(df[['club_X','club_Y','club_Z']].to_numpy()[0]-df[['mid_X','mid_Y','mid_Z']].to_numpy()[0]):.3f} m")
+for lab, sample in (("A", A), ("T", T), ("I", I), ("F", F)):
+    f = ev.frame_for(lab); g = max(0, min(f, len(df) - 1))            # gui_render_mixin._frame_for
+    got = df[["club_X", "club_Y", "club_Z"]].to_numpy()[g]; want = head[sample - 1]
+    print(f"  event {lab}: sheet row {sample} -> GUI row {g}; |GUI clubhead - sheet clubhead at the event| = {np.linalg.norm(got - want):.3f} m")
+
+p2 = d / "blank.xlsx"; write(p2, blank_rows=(300,))                    # one empty clubhead cell-triplet during the backswing
+ct0 = load_club_target_excel(p, "TW_wiffle", AlignOptions()); ct1 = load_club_target_excel(p2, "TW_wiffle", AlignOptions())
+sp = lambda c: np.linalg.norm(np.gradient(c.clubhead, c.time, axis=0), axis=1)
+print(f"clean sheet : clubhead at loader impact = {np.round(ct0.clubhead[ct0.impact_idx-1], 3)}, peak speed {sp(ct0).max():.1f} m/s")
+print(f"1 blank row : clubhead at loader impact = {np.round(ct1.clubhead[ct1.impact_idx-1], 3)}, peak speed {sp(ct1).max():.1f} m/s")
+print(f"true clubhead at sheet row I={I}: {np.round(head[I-1], 3)}; at blank row 300: {np.round(head[299], 3)}")

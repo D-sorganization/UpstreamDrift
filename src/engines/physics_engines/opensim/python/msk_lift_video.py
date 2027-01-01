@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+from time import monotonic
 from typing import Any
 
 import numpy as np
@@ -71,6 +72,7 @@ __all__ = [
 
 _SIGKILL: int = getattr(signal, "SIGKILL", 9)
 _WORKER_DRAIN_TIMEOUT_S: float = 5.0
+_STARTUP_RECHECK_S = 5.0
 
 
 def _worker_popen_kwargs(platform_name: str = os.name) -> dict[str, bool]:
@@ -178,6 +180,35 @@ def _run_render_worker(
     and Python worker it spawned; otherwise they keep holding a display and CPU on
     the shared fleet runner long after the render was abandoned.
     """
+    deadline = monotonic() + cfg.timeout_s
+    if _attempt_render(cmd, env, cfg, deadline, probe=cfg.timeout_s >= 120):
+        return
+    # The first process group is reaped. Use a fresh display and Mesa's
+    # non-LLVM software driver for one retry within the original deadline.
+    fallback = dict(env, GALLIUM_DRIVER="softpipe", MESA_SHADER_CACHE_DISABLE="true")
+    _attempt_render(cmd, fallback, cfg, deadline, probe=False)
+
+
+def _stalled_start(job: Path) -> bool:
+    """Only abandon a native initialization that has lasted at least 30 s."""
+    try:
+        started = float(job.with_suffix(".starting").read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        return False  # no marker, concurrent removal or incomplete write
+    return monotonic() - started >= 30
+
+
+def _attempt_render(
+    cmd: list[str],
+    env: dict[str, str],
+    cfg: LiftVideoConfig,
+    deadline: float,
+    *,
+    probe: bool,
+) -> bool:
+    """Return False only after stopping a stalled first visualizer."""
+    if monotonic() >= deadline:
+        raise RuntimeError("Lift render worker exhausted its startup budget")
     with managed_popen(
         cmd,
         env=env,
@@ -187,7 +218,26 @@ def _run_render_worker(
         **_worker_popen_kwargs(),
     ) as proc:
         try:
-            stdout, stderr = proc.communicate(timeout=cfg.timeout_s)
+            remaining = (
+                cfg.timeout_s
+                if cfg.timeout_s < 120
+                else max(0.0, deadline - monotonic())
+            )
+            wait = remaining / 2 if probe else remaining
+            while True:
+                try:
+                    stdout, stderr = proc.communicate(timeout=wait)
+                    break
+                except subprocess.TimeoutExpired as expired:
+                    if not probe or monotonic() >= deadline:
+                        raise
+                    if _stalled_start(Path(cmd[-1])):
+                        _stop_worker_group(proc)
+                        _worker_log_after_overrun(expired, proc)
+                        return False
+                    # Motion preparation can run past halfway. Keep looking
+                    # for a stalled handshake without extending the deadline.
+                    wait = min(_STARTUP_RECHECK_S, max(0.0, deadline - monotonic()))
         except subprocess.TimeoutExpired as exc:
             _stop_worker_group(proc)
             stdout, stderr = _worker_log_after_overrun(exc, proc)
@@ -202,6 +252,8 @@ def _run_render_worker(
             f"Lift render worker failed (code {proc.returncode}):\n"
             f"STDOUT:\n{stdout}\nSTDERR:\n{stderr}"
         )
+
+    return True
 
 
 def render_opensim_lift_video(
@@ -266,7 +318,11 @@ def render_opensim_lift_video(
                 env["UPSTREAMDRIFT_MSK_BASE_MODEL"] = str(resolve_base_model())
             except FileNotFoundError:
                 pass
-        env["NATIVE_VIEWER_XVFB"] = "1"
+        # Simbody opens its own GL context under Xvfb. BLAS and OpenMP limits
+        # do not constrain Mesa's software raster threads on a shared host.
+        env.update(
+            NATIVE_VIEWER_XVFB="1", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="1"
+        )
 
         _run_render_worker(cmd, env, cfg)
 

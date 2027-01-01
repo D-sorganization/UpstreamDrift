@@ -35,17 +35,22 @@ consumes it.  No GUI code reaches into engine internals.
 from __future__ import annotations
 
 import importlib.util
+import logging
 import math
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import numpy as np
 
 from src.shared.python.contracts import ensure, require
+from src.shared.python.core.contracts.exceptions import StateError
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from src.shared.python.physics.swing_ball_flight_pipeline import SwingState
+
+logger = logging.getLogger(__name__)
 
 #: Reason string for an engine whose Python package is importable but for
 #: which no swing-state extraction path exists yet.
@@ -61,6 +66,16 @@ _MUJOCO_MODEL_ASSET_MODULE = (
 )
 
 
+#: Default clubhead speed at impact [m/s]: the group mean measured for skilled
+#: male golfers hitting a driver, 45 +- 3.2 m/s (Sweeney et al. 2012).  It is a
+#: typical delivery, not the peak of the scripted MuJoCo reference swing, whose
+#: joint torque limits cap it below 30 m/s (issue #17119).
+DEFAULT_CLUBHEAD_SPEED_MS = 45.0
+
+#: Citation id of the default speed in ``src/config/impact_envelope_limits.yaml``.
+DEFAULT_CLUBHEAD_SPEED_SOURCE_ID = "ISBS-2012-sweeney-wrist-kinematics-golf-drive"
+
+
 @dataclass(frozen=True)
 class SwingStateConfig:
     """User-facing swing parameters a provider turns into a ``SwingState``.
@@ -71,7 +86,7 @@ class SwingStateConfig:
         clubhead_mass_kg:  Effective clubhead mass [kg]. Must be > 0.
     """
 
-    clubhead_speed_ms: float = 45.0
+    clubhead_speed_ms: float = DEFAULT_CLUBHEAD_SPEED_MS
     loft_deg: float = 10.5
     clubhead_mass_kg: float = 0.200
 
@@ -84,15 +99,12 @@ class SwingStateProvider(Protocol):
 
     def is_available(self) -> bool:
         """Return True if this provider can produce a swing state now."""
-        ...
 
     def availability_reason(self) -> str:
         """Return a human-readable reason when :meth:`is_available` is False."""
-        ...
 
     def get_swing_state(self, config: SwingStateConfig) -> SwingState:
         """Produce a ``SwingState`` whose ``engine_name`` == ``provider_id``."""
-        ...
 
 
 class _BaseSwingStateProvider(ABC):
@@ -198,6 +210,21 @@ class ManualSwingStateProvider(_BaseSwingStateProvider):
         )
 
 
+def speed_shortfall_note(metadata: Mapping[str, Any]) -> str:
+    """Return a user-facing note when a swing missed its target speed.
+
+    Returns '' for sources that record no ``target_reached`` flag or that
+    reached the target.
+    """
+    if metadata.get("target_reached", True):
+        return ""
+    return (
+        f"Requested clubhead speed {metadata['target_speed_ms']:.1f} m/s was not "
+        f"reached; results use the simulated "
+        f"{metadata['achieved_speed_ms']:.1f} m/s."
+    )
+
+
 class MuJoCoSwingStateProvider(_BaseSwingStateProvider):
     """Sources a ``SwingState`` from a real MuJoCo forward-dynamics swing.
 
@@ -239,6 +266,8 @@ class MuJoCoSwingStateProvider(_BaseSwingStateProvider):
 
         kinematics, metadata = run_reference_swing(config.clubhead_speed_ms)
         metadata["loft_source"] = "user config (MJCF clubface encodes no loft)"
+        if not metadata["target_reached"]:
+            logger.warning(speed_shortfall_note(metadata))
         return SwingState(
             clubhead_velocity=kinematics.velocity,
             clubhead_angular_velocity=kinematics.angular_velocity,
@@ -278,7 +307,7 @@ class UnimplementedEngineProvider(_BaseSwingStateProvider):
         return REASON_NOT_IMPLEMENTED if installed else REASON_NOT_INSTALLED
 
     def _build_swing_state(self, config: SwingStateConfig) -> SwingState:
-        raise NotImplementedError(  # tracked: #8975
+        raise StateError(  # tracked: #8975
             f"engine '{self.provider_id}' swing-state sourcing is not implemented"
         )
 

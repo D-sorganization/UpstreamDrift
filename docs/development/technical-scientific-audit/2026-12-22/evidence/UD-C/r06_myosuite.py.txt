@@ -1,0 +1,67 @@
+"""UD-C: MyoSuite muscle analysis checked on a raw-MuJoCo muscle model (myosuite itself not installed)."""
+import warnings, logging; warnings.simplefilter("ignore"); logging.disable(logging.CRITICAL)
+import numpy as np, mujoco, types
+from src.engines.physics_engines.myosuite.python import muscle_analysis as ma
+from src.engines.physics_engines.myosuite.python._drift_control import DriftControlMixin
+XML = """
+<mujoco>
+  <option gravity="0 0 -9.81"/>
+  <worldbody>
+    <site name="o1" pos="0.05 0 2.0"/><site name="o2" pos="-0.05 0 2.0"/>
+    <body name="upper" pos="0 0 2">
+      <joint name="j1" type="hinge" axis="0 1 0"/>
+      <geom type="capsule" fromto="0 0 0 0 0 -0.4" size="0.02" mass="1.0"/>
+      <site name="u1" pos="0.04 0 -0.2"/><site name="u2" pos="-0.04 0 -0.2"/>
+      <body name="lower" pos="0 0 -0.4">
+        <joint name="j2" type="hinge" axis="0 1 0"/>
+        <geom type="capsule" fromto="0 0 0 0 0 -0.4" size="0.02" mass="0.5"/>
+        <site name="l1" pos="0.04 0 -0.1"/><site name="l2" pos="-0.04 0 -0.1"/>
+      </body>
+    </body>
+  </worldbody>
+  <tendon>
+    <spatial name="t_flex"><site site="o1"/><site site="u1"/><site site="l1"/></spatial>
+    <spatial name="t_ext"><site site="o2"/><site site="u2"/><site site="l2"/></spatial>
+  </tendon>
+  <actuator>
+    <muscle name="flexor" tendon="t_flex" force="300"/>
+    <muscle name="extensor" tendon="t_ext" force="300"/>
+  </actuator>
+</mujoco>
+"""
+m = mujoco.MjModel.from_xml_string(XML); d = mujoco.MjData(m)
+d.qpos[:] = [0.3, -0.5]; d.qvel[:] = [0.4, -0.2]; d.act[:] = [0.8, 0.3]; d.ctrl[:] = [0.8, 0.3]
+mujoco.mj_forward(m, d)
+sim = types.SimpleNamespace(model=m, data=d, forward=lambda: mujoco.mj_forward(m, d))
+an = ma.MyoSuiteMuscleAnalyzer(sim)
+print("muscles:", an.muscle_names, " actuator_force:", d.actuator_force)
+# exact moment arms from MuJoCo: dL/dq via mj_jacobian of tendon length = ten_J
+J = np.zeros((m.ntendon, m.nv)); mujoco.mj_tendon if False else None
+ten_J = np.array(d.ten_J).reshape(m.ntendon, m.nv) if np.size(d.ten_J) == m.ntendon * m.nv else None
+if ten_J is None:
+    # finite-difference reference at a clean state
+    ten_J = np.zeros((m.ntendon, m.nv)); d2 = mujoco.MjData(m)
+    for k in range(m.nv):
+        for s, sg in ((1e-6, 1), (-1e-6, -1)):
+            d2.qpos[:] = d.qpos; d2.qpos[k] += s; mujoco.mj_forward(m, d2); ten_J[:, k] += sg * d2.ten_length / 2e-6
+print("exact dL/dq (rows=muscle):\n", ten_J)
+arms = an.compute_moment_arms()
+for n in an.muscle_names: print("  repo moment arm", n, arms[n], "   (-dL/dq exact:", -ten_J[an.muscle_names.index(n)], ")")
+tq = an.compute_muscle_joint_torques()
+print("sum of repo muscle joint torques:", sum(tq.values()))
+print("MuJoCo qfrc_actuator (truth)    :", d.qfrc_actuator)
+
+print("--- ZTCF with ctrl=0 on a muscle model (activation state retained) ---")
+class Eng(DriftControlMixin):
+    def __init__(s): s.sim = sim
+    is_initialized = True
+    def get_state(s): return d.qpos.copy(), d.qvel.copy()
+    def set_state(s, q, v): d.qpos[:] = q; d.qvel[:] = v; mujoco.mj_forward(m, d)
+e = Eng(); a_repo = e.compute_ztcf(d.qpos.copy(), d.qvel.copy())
+d3 = mujoco.MjData(m); d3.qpos[:] = d.qpos; d3.qvel[:] = d.qvel; d3.act[:] = d.act
+m.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_ACTUATION); mujoco.mj_forward(m, d3); a_off = d3.qacc.copy()
+m.opt.disableflags &= ~int(mujoco.mjtDisableBit.mjDSBL_ACTUATION)
+mujoco.mj_forward(m, d)
+print("observed qacc (act=[0.8,0.3]):", d.qacc)
+print("repo compute_ztcf (ctrl=0)  :", a_repo)
+print("actuation disabled          :", a_off)

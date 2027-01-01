@@ -14,6 +14,15 @@ take cannot back a ``derived`` claim, an empty take publishes nothing, camera
 identities stay inside UpstreamDrift, and the artifact digest locks the
 canonical bytes of :func:`derived_kinematics_artifact_bytes` so the released
 file and the manifest entry cannot drift apart.
+
+A declared ``origin`` is a secondary assertion, not a trust boundary (#17058):
+the builder also requires an :class:`~.acquisition_receipt.AcquisitionReceipt`
+that :meth:`~.acquisition_receipt.AcquisitionReceipt.verify` re-derives from this
+take against the caller's :class:`~.acquisition_receipt.RigRegistry`, and it
+screens the capture's camera and stream identifiers for restricted benchmark
+sources. Absent, expired, unregistered, mismatched or forged evidence refuses
+the projection with :class:`PublicationContractError`; the badge is never
+silently downgraded.
 """
 
 import hashlib
@@ -22,6 +31,11 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from .acquisition_receipt import (
+    AcquisitionBindingError,
+    AcquisitionReceipt,
+    RigRegistry,
+)
 from .multiview_capture import DERIVED
 from .multiview_triangulation import DERIVED_KINEMATICS_SCHEMA, DerivedJoints
 
@@ -191,6 +205,37 @@ def derived_kinematics_artifact_bytes(joints: DerivedJoints) -> bytes:
     ).encode("utf-8")
 
 
+def _bind_acquisition(
+    joints: DerivedJoints,
+    acquisition_receipt: AcquisitionReceipt | None,
+    rig_registry: RigRegistry | None,
+) -> None:
+    """Refuse publication unless the receipt provably binds this capture (#17058).
+
+    Raises:
+        PublicationContractError: the receipt or the declared rig registry is
+            absent, or the receipt is expired, unregistered, mismatched,
+            forged, or names a restricted benchmark source.
+    """
+    if type(acquisition_receipt) is not AcquisitionReceipt:
+        raise PublicationContractError(
+            "acquisition receipt refused (receipt_missing): a declared origin "
+            "string is not a trust boundary; publication requires an acquisition "
+            "receipt bound to the capture"
+        )
+    if not isinstance(rig_registry, RigRegistry):
+        raise PublicationContractError(
+            "acquisition receipt refused (rig_registry_missing): the receipt is "
+            "verified against a declared rig registry"
+        )
+    try:
+        acquisition_receipt.verify(
+            joints.capture, rig_registry, joints.detections_sha256
+        )
+    except AcquisitionBindingError as exc:
+        raise PublicationContractError(str(exc)) from exc
+
+
 def _validate_publication_inputs(
     joints: DerivedJoints,
     gates: ReleaseGates,
@@ -198,6 +243,8 @@ def _validate_publication_inputs(
     release_manifest_sha256: str,
     components: Sequence[LicenseComponent],
     run_identity: RunIdentity,
+    acquisition_receipt: AcquisitionReceipt | None,
+    rig_registry: RigRegistry | None,
 ) -> tuple[LicenseComponent, ...]:
     if REVISION_PATTERN.fullmatch(source_revision) is None:
         raise PublicationContractError(
@@ -221,10 +268,16 @@ def _validate_publication_inputs(
         raise PublicationContractError(
             "at least one license component is required for publication"
         )
+    if not joints.publication_eligible:
+        raise PublicationContractError(
+            "the confidence gate degraded this take to a model_scenario; "
+            "it cannot be published as derived kinematics"
+        )
     if joints.coverage <= 0.0:
         raise PublicationContractError(
             "this take has no triangulated joints; there is nothing to publish"
         )
+    _bind_acquisition(joints, acquisition_receipt, rig_registry)
     return declared
 
 
@@ -255,17 +308,25 @@ def build_publication_projection(
     release_manifest_sha256: str,
     components: Sequence[LicenseComponent],
     run_identity: RunIdentity,
+    acquisition_receipt: AcquisitionReceipt | None = None,
+    rig_registry: RigRegistry | None = None,
 ) -> dict[str, object]:
     """Wrap a triangulated take into an ADR-0001 publication projection.
 
     Preconditions: ``gates.assert_open()`` passes; ``source_revision`` is a
     full lowercase commit sha; ``release_manifest_sha256`` is a full
     lowercase sha256; ``components`` is non-empty; ``run_identity`` is a
-    well-formed :class:`RunIdentity`; the take has at least one triangulated
-    joint. Postcondition: the manifest uses :data:`PUBLICATION_SCHEMA_ID`,
-    every URL is revision-pinned, no camera identity appears in it, every
-    artifact is bound to its run identity, and the artifact digest locks
-    :func:`derived_kinematics_artifact_bytes`.
+    well-formed :class:`RunIdentity`; ``acquisition_receipt`` is a receipt
+    whose digest, rig registration, stream assignment and capture window the
+    gate re-derives from this take with ``rig_registry``; the take has at least
+    one triangulated joint. Postcondition: the manifest uses
+    :data:`PUBLICATION_SCHEMA_ID`, every URL is revision-pinned, no camera
+    identity appears in it, every artifact is bound to its run identity, and
+    the artifact digest locks :func:`derived_kinematics_artifact_bytes`.
+
+    Raises:
+        PublicationContractError: a gate is closed, or the acquisition binding
+            is absent or does not verify against this capture.
     """
     declared = _validate_publication_inputs(
         joints,
@@ -274,6 +335,8 @@ def build_publication_projection(
         release_manifest_sha256,
         components,
         run_identity,
+        acquisition_receipt,
+        rig_registry,
     )
     raw = derived_kinematics_artifact_bytes(joints)
     blob_prefix = f"https://github.com/{SOURCE_REPOSITORY}"

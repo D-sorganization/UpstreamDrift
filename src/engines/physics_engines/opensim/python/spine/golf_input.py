@@ -28,6 +28,9 @@ from typing import Any
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
+from src.engines.physics_engines.opensim.python.osim46_units import (
+    table_in_degrees,
+)
 from src.engines.physics_engines.opensim.python.tour_matching.marker_plausibility import (
     TRUNK_ROTATION_LIMITS_DEG,
     ImplausibleInputError,
@@ -190,10 +193,7 @@ def _read_table(
     osim = import_opensim()
     table = osim.TimeSeriesTable(str(path))
     n_rows = int(table.getNumRows())
-    in_degrees = (
-        table.hasTableMetaDataKey("inDegrees")
-        and table.getTableMetaDataAsString("inDegrees") == "yes"
-    )
+    in_degrees = table_in_degrees(table, default=False)
     time_s = np.array(
         [table.getIndependentColumn()[r] for r in range(n_rows)], dtype=float
     )

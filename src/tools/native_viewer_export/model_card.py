@@ -16,7 +16,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from src.shared.python.motion_matching.club_shaft_chain import shaft_model
+from src.shared.python.motion_matching.club_shaft_chain import (
+    checked_flex,
+    checked_stiffness_scale,
+    shaft_model,
+)
+from src.shared.python.motion_matching.trunk_motion import trunk_motion_record
 from src.tools.native_viewer_export.replay_mode import ReplayMode, replay_mode_of
 
 if TYPE_CHECKING:
@@ -74,7 +79,14 @@ class ModelCard:
     shot_setup: CardField
     impact_model: CardField
 
+    @property
+    def trunk_motion(self) -> dict[str, Any] | None:
+        """The golfer model's assumed-trunk-motion declaration, if it has one."""
+        golfer = self.golfer_model
+        return golfer.value.get("trunk_motion")
+
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the model card to a JSON-compatible dictionary."""
         doc: dict[str, Any] = {"schema": self.schema}
         for item in fields(self)[1:]:
             entry = getattr(self, item.name)
@@ -131,6 +143,8 @@ def _fit_error(provenance: dict[str, Any]) -> CardField:
 def _golfer(bundle: Any, spec: dict[str, Any]) -> CardField:
     revision = (spec.get("spec_revision") or {}).get("configuration", UNKNOWN)
     value = {"spec_sha256": bundle.spec_sha256, "spec_revision": revision}
+    if (motion := trunk_motion_record(spec)) is not None:
+        value["trunk_motion"] = motion
     tag = load_card_settings()["golfer_model_tag"]
     return CardField(value, tag, f"bundle spec: {_source('golfer_model_tag')}")
 
@@ -139,13 +153,24 @@ def _club(club_name: str, spec: dict[str, Any]) -> CardField:
     club = spec.get("club")
     if not isinstance(club, dict):
         return CardField.unknown("bundle spec has no club record")
+    shaft = club.get("shaft")
+    if shaft is None:
+        shaft = {}
+    elif not isinstance(shaft, dict):
+        return CardField.unknown("bundle spec club.shaft is not a record")
     try:
         model = shaft_model(spec)
+        flex = UNKNOWN if shaft.get("flex") is None else checked_flex(shaft["flex"])
+        scale = (
+            UNKNOWN
+            if shaft.get("stiffness_scale") is None
+            else checked_stiffness_scale(shaft["stiffness_scale"])
+        )
     except ValueError as exc:
         return CardField.unknown(f"bundle spec club.shaft: {exc}")
-    shaft = club.get("shaft") or {}
-    value = {"club": club_name, "shaft_model": model}
-    value.update({k: shaft.get(k, UNKNOWN) for k in ("flex", "flex_cpm", "n_links")})
+    value: dict[str, Any] = {"club": club_name, "shaft_model": model, "flex": flex}
+    value.update({k: shaft.get(k, UNKNOWN) for k in ("flex_cpm", "n_links")})
+    value["stiffness_scale"] = scale
     status = shaft.get("profile_status", "no shaft profile (rigid club)")
     source = f"bundle spec club.shaft ({status}): {_source('club_tag')}"
     return CardField(value, load_card_settings()["club_tag"], source)

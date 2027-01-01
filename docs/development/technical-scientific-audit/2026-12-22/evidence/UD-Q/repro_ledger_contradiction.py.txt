@@ -1,0 +1,21 @@
+"""UD-Q repro: the readiness-ledger loader accepts a ledger whose merged entry is still named as a
+blocker and described as open, and whose merge SHA is not a commit. Works on temp copies only."""
+import json, tempfile, pathlib, copy
+from src.config.industrial_readiness_loader import IndustrialReadinessLedger, LEDGER_PATH
+
+led = IndustrialReadinessLedger.load()
+merged = {i.issue: i.key for i in led.merged_items}
+for c in led.acceptance:
+    hit = sorted(set(c.blockers) & set(merged))
+    if hit:
+        print(f"committed ledger: criterion '{c.id}' (status={c.status}) lists merged issue(s) {hit} -> {[merged[h] for h in hit]} as blockers")
+
+raw = json.loads(LEDGER_PATH.read_text())
+m = copy.deepcopy(raw)
+m["queue"][0]["merge_shas"] = ["0" * 40]                       # not a commit
+m["queue"][0]["tests"] = ["README.md"]                          # not a test
+m["queue"][0]["acceptance_evidence"] = "x"
+with tempfile.TemporaryDirectory() as d:
+    p = pathlib.Path(d) / "ledger.json"; p.write_text(json.dumps(m))
+    ok = IndustrialReadinessLedger.load(p)
+    print("mutated ledger (merge SHA 000..0, 'test' = README.md, evidence 'x') loads:", ok.queue[0].status, ok.queue[0].merge_shas, ok.queue[0].tests)

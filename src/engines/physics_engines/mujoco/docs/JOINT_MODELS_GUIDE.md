@@ -49,6 +49,11 @@ shoulder (hinge) → upper_arm → wrist_universal_1 (hinge, Y-axis)
                                    club
 ```
 
+**Actuators:**
+
+Each motor uses `gear="1"`, so `ctrl` is the joint torque in Nm and `ctrlrange`
+is the torque limit: 80 Nm at the shoulder and 30 Nm on each wrist axis.
+
 **Usage:**
 
 ```python

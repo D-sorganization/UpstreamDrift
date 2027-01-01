@@ -22,12 +22,15 @@ golfer sits anywhere on it is a non-claim.
 Fail closed: an unqualified frame returns ``UNAVAILABLE`` records; a *declared*
 stiffness the model cannot supply makes the variance ``UNAVAILABLE`` with that
 reason rather than silently falling back to the stiffness-free loop.
+
+:func:`classify_variance_shape` names the curve's shape from its numbers alone.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 
 import numpy as np
@@ -75,8 +78,62 @@ from src.shared.python.perturbation.disturbance import DisturbanceSpec
 __all__ = [
     "CocontractionVarianceCurve",
     "VarianceModel",
+    "VarianceShape",
+    "classify_variance_shape",
     "cocontraction_variance_curve",
 ]
+
+
+class VarianceShape(Enum):
+    """Shape of an outcome-variance-versus-co-contraction curve."""
+
+    U_CURVE = "U_CURVE"  # strictly falls to an interior minimum, then rises
+    DECREASING = "DECREASING"
+    INCREASING = "INCREASING"
+    FLAT = "FLAT"
+    IRREGULAR = "IRREGULAR"
+
+
+def classify_variance_shape(
+    levels: ArrayLike, variance: ArrayLike, *, flat_rtol: float = 1e-9
+) -> VarianceShape:
+    """Name the shape of ``variance`` over the co-contraction ``levels``.
+
+    Preconditions (``ValueError``): both one-dimensional, the same length, at
+    least three points and finite; ``levels`` strictly increasing; ``variance``
+    non-negative; ``flat_rtol`` finite and non-negative.
+    Postcondition: ``FLAT`` iff the peak-to-peak spread is within ``flat_rtol``
+    of the largest variance; otherwise ``U_CURVE`` iff the minimum is interior
+    and the curve strictly decreases up to it and strictly increases after it;
+    a plateau or a second dip is ``IRREGULAR``, never ``U_CURVE``.
+    """
+    lv = np.asarray(levels, dtype=np.float64)
+    var = np.asarray(variance, dtype=np.float64)
+    if lv.ndim != 1 or var.ndim != 1:
+        raise ValueError("levels and variance must be one-dimensional")
+    if lv.size != var.size:
+        raise ValueError("levels and variance must have the same length")
+    if lv.size < 3:
+        raise ValueError("a variance shape needs at least three levels")
+    if not (np.all(np.isfinite(lv)) and np.all(np.isfinite(var))):
+        raise ValueError("levels and variance must be finite")
+    if np.any(np.diff(lv) <= 0.0):
+        raise ValueError("levels must be strictly increasing")
+    if np.any(var < 0.0):
+        raise ValueError("variance must be non-negative")
+    if not (np.isfinite(flat_rtol) and flat_rtol >= 0.0):
+        raise ValueError("flat_rtol must be finite and non-negative")
+    if np.ptp(var) <= flat_rtol * float(np.max(var)):
+        return VarianceShape.FLAT
+    step = np.diff(var)
+    if np.all(step < 0.0):
+        return VarianceShape.DECREASING
+    if np.all(step > 0.0):
+        return VarianceShape.INCREASING
+    k = int(np.argmin(var))
+    if 0 < k < var.size - 1 and np.all(step[:k] < 0.0) and np.all(step[k:] > 0.0):
+        return VarianceShape.U_CURVE
+    return VarianceShape.IRREGULAR
 
 
 @dataclass(frozen=True)
@@ -125,11 +182,27 @@ class CocontractionVarianceCurve:
     assessments: tuple[VarianceAssessment, ...]
 
     @property
-    def argmin_level(self) -> float | None:
-        """Level minimising the first outcome's variance, or ``None``."""
+    def outcome_variance(self) -> Array | None:
+        """First outcome's variance per level, or ``None`` when ``UNAVAILABLE``."""
         if self.variance.allocation_dependence is AllocationDependence.UNAVAILABLE:
             return None
-        return float(self.sweep.levels[int(np.argmin(self.variance.values[:, 0]))])
+        return np.asarray(self.variance.values[:, 0], dtype=np.float64)
+
+    @property
+    def argmin_level(self) -> float | None:
+        """Level minimising the first outcome's variance, or ``None``."""
+        var = self.outcome_variance
+        if var is None:
+            return None
+        return float(self.sweep.levels[int(np.argmin(var))])
+
+    @property
+    def shape(self) -> VarianceShape | None:
+        """:func:`classify_variance_shape` of the first outcome, or ``None``."""
+        var = self.outcome_variance
+        if var is None:
+            return None
+        return classify_variance_shape(self.sweep.levels, var)
 
 
 def _embedding(indices: Sequence[int], nv: int) -> Array:

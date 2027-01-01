@@ -1,0 +1,33 @@
+"""SpinalLoadAnalyzer X-factor 'stretch', transition duration and yaw wrap."""
+import numpy as np, inspect
+from src.shared.python.injury.spinal_load_analysis import SpinalLoadAnalyzer
+from src.shared.python.biomechanics.metric_definitions.xfactor_kinematic_sequence import compute_cheetham_xfactor_stretch
+
+def swing(t_end, fs=250.0):
+    t = np.arange(0.0, t_end, 1.0 / fs)
+    top, imp = 0.90, 1.05
+    # X-factor: 0 at address -> 40 deg at top -> 46 deg at 0.97 s -> 20 deg at impact -> -10 deg in follow-through
+    xf = np.interp(t, [0.0, top, 0.97, imp, 1.6, 3.0], [0.0, 36.0, 42.0, 20.0, -10.0, -10.0])
+    pel_yaw = np.interp(t, [0.0, top, imp, 1.6, 3.0], [0.0, 45.0, -40.0, -100.0, -100.0])
+    return t, np.radians(pel_yaw), np.radians(pel_yaw + xf), xf, int(round(top * fs)), int(round(imp * fs))
+
+an = SpinalLoadAnalyzer(body_weight=80.0 * 9.81, height=1.80) if 'body_weight' in inspect.signature(SpinalLoadAnalyzer.__init__).parameters else SpinalLoadAnalyzer()
+for t_end in (1.10, 1.25, 1.60, 3.00):
+    t, py, ty, xf, top_i, imp_i = swing(t_end)
+    z = np.zeros_like(t)
+    pel = np.column_stack([z, z, py]); tho = np.column_stack([z, z, ty])
+    m = an._compute_x_factor(pel, tho, t)
+    res = an.analyze({}, {}, {}, t, pelvis_angles=pel, thorax_angles=tho)
+    ch = compute_cheetham_xfactor_stretch(xf, t, top_i, imp_i)
+    print(f"record length {t_end:.2f} s: analyzer x_factor_stretch={m.x_factor_stretch:5.1f} deg at t={m.x_factor_stretch_time:.2f} s, "
+          f"transition_duration={m.transition_duration:.2f} s, x_factor_risk={res.x_factor_risk.name}; "
+          f"repo Cheetham stretch={ch.stretch_deg:.1f} deg (top {ch.x_factor_at_top_deg:.0f} -> max {ch.max_downswing_x_factor_deg:.0f})")
+
+# yaw wrap: same 30 deg separation, but both segments pass through +-180 deg (e.g. lab frame with target along -X)
+t = np.linspace(0, 1.0, 251)
+pel_yaw = np.radians(np.linspace(150.0, 200.0, t.size)); tho_yaw = pel_yaw + np.radians(30.0)
+wrap = lambda a: (a + np.pi) % (2 * np.pi) - np.pi          # what atan2 / an Euler decomposition returns
+z = np.zeros_like(t)
+m = an._compute_x_factor(np.column_stack([z, z, wrap(pel_yaw)]), np.column_stack([z, z, wrap(tho_yaw)]), t)
+print(f"wrapped yaw, true separation 30.0 deg everywhere: min={m.x_factor_angle.min():.1f} max={m.x_factor_angle.max():.1f} "
+      f"x_factor_stretch={m.x_factor_stretch:.1f} deg, separation_rate={m.separation_rate:.0f} deg/s")

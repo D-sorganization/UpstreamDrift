@@ -3,48 +3,126 @@
     "id": "variability_toy_matched_chs",
     "description": "Toy pendulum / layer / muscle fixtures: matched-CHS ranking, matched-effort cap, unconstrained fronts, prior reversals and held-out paired Monte Carlo on implemented arms S1\u2013S3, S5, S7, S8.",
     "status": "available",
-    "comparison_modes": [
-      "matched_chs",
-      "matched_effort",
-      "unconstrained"
-    ],
+    "comparison_modes": ["matched_chs", "matched_effort", "unconstrained"],
     "requires_holdout_seeds": true,
     "requires_prior_variants": true,
-    "strategy_ids": [
-      "S1",
-      "S2",
-      "S3",
-      "S5",
-      "S7",
-      "S8"
-    ],
-    "defer_reason": ""
+    "strategy_ids": ["S1", "S2", "S3", "S5", "S7", "S8"],
+    "defer_reason": "",
+    "not_evaluated": [
+      {
+        "id": "S4",
+        "availability": "not_implemented",
+        "reason": "no per-joint effort-share parameterisation exists"
+      },
+      {
+        "id": "S6",
+        "availability": "not_implemented",
+        "reason": "UCM split exists (variability_ucm.ucm_decompose, NSX-97); no S6 arm turns it into a strategy parameter and cost"
+      },
+      {
+        "id": "S9",
+        "availability": "not_implemented",
+        "reason": "a joint-torque model has no biarticular muscles to couple"
+      },
+      {
+        "id": "S10",
+        "availability": "unavailable",
+        "reason": "the rigid club has no shaft flexibility to phase-match"
+      },
+      {
+        "id": "S11",
+        "availability": "not_implemented",
+        "reason": "no timing-disturbance variance evaluator exists"
+      },
+      {
+        "id": "S12",
+        "availability": "not_implemented",
+        "reason": "no address-consistency cost model exists"
+      }
+    ]
   },
   {
     "id": "variability_full_catalogue_matched_chs",
     "description": "Same controls as the toy campaign on every catalogue arm S1\u2013S12 once missing evaluators exist.",
     "status": "deferred",
-    "comparison_modes": [
-      "matched_chs",
-      "matched_effort"
-    ],
+    "comparison_modes": ["matched_chs", "matched_effort"],
     "requires_holdout_seeds": true,
     "requires_prior_variants": true,
     "strategy_ids": [],
-    "defer_reason": "Not implemented: S4, S6, S9, S11, S12 need NSX-00 parameterisation; S10 remains UNAVAILABLE on rigid clubs."
+    "defer_reason": "Not implemented: S4, S6, S9, S11, S12 need NSX-00 parameterisation; S10 remains UNAVAILABLE on rigid clubs.",
+    "not_evaluated": [
+      {
+        "id": "S4",
+        "availability": "not_implemented",
+        "reason": "no per-joint effort-share parameterisation exists"
+      },
+      {
+        "id": "S6",
+        "availability": "not_implemented",
+        "reason": "UCM split exists (variability_ucm.ucm_decompose, NSX-97); no S6 arm turns it into a strategy parameter and cost"
+      },
+      {
+        "id": "S9",
+        "availability": "not_implemented",
+        "reason": "a joint-torque model has no biarticular muscles to couple"
+      },
+      {
+        "id": "S10",
+        "availability": "unavailable",
+        "reason": "the rigid club has no shaft flexibility to phase-match"
+      },
+      {
+        "id": "S11",
+        "availability": "not_implemented",
+        "reason": "no timing-disturbance variance evaluator exists"
+      },
+      {
+        "id": "S12",
+        "availability": "not_implemented",
+        "reason": "no address-consistency cost model exists"
+      }
+    ]
   },
   {
     "id": "muscle_biarticular_matched_effort",
     "description": "Muscle-driven matched-effort comparison for S9 biarticular coupling on the NSX-94 antagonist frame.",
     "status": "deferred",
-    "comparison_modes": [
-      "matched_effort"
-    ],
+    "comparison_modes": ["matched_effort"],
     "requires_holdout_seeds": false,
     "requires_prior_variants": false,
-    "strategy_ids": [
-      "S9"
-    ],
-    "defer_reason": "S9: no biarticular comparison on the NSX-94 frame."
+    "strategy_ids": ["S9"],
+    "defer_reason": "S9: no biarticular comparison on the NSX-94 frame.",
+    "not_evaluated": [
+      {
+        "id": "S4",
+        "availability": "not_implemented",
+        "reason": "no per-joint effort-share parameterisation exists"
+      },
+      {
+        "id": "S6",
+        "availability": "not_implemented",
+        "reason": "UCM split exists (variability_ucm.ucm_decompose, NSX-97); no S6 arm turns it into a strategy parameter and cost"
+      },
+      {
+        "id": "S9",
+        "availability": "not_implemented",
+        "reason": "a joint-torque model has no biarticular muscles to couple"
+      },
+      {
+        "id": "S10",
+        "availability": "unavailable",
+        "reason": "the rigid club has no shaft flexibility to phase-match"
+      },
+      {
+        "id": "S11",
+        "availability": "not_implemented",
+        "reason": "no timing-disturbance variance evaluator exists"
+      },
+      {
+        "id": "S12",
+        "availability": "not_implemented",
+        "reason": "no address-consistency cost model exists"
+      }
+    ]
   }
 ]

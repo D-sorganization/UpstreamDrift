@@ -1,5 +1,8 @@
 """Tests for launcher_dialogs.py."""
 
+import importlib
+import sys
+from collections.abc import Iterator
 from pathlib import Path  # noqa: E402
 from unittest.mock import MagicMock, patch  # noqa: E402
 
@@ -9,6 +12,43 @@ from src.launchers import wsl_probe  # noqa: E402
 from src.launchers.launcher_dialogs import DialogsManager  # noqa: E402
 
 pytestmark = pytest.mark.unit
+
+_SHARED_PYTHON = "src.shared.python"
+_GUI_PKG = f"{_SHARED_PYTHON}.gui_pkg"
+_HELP_SYSTEM = f"{_GUI_PKG}.help_system"
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def _lend_gui_pkg_to_shared_python_stand_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[None]:
+    """Let the help-dialog test patch ``gui_pkg.help_system`` in any collection order.
+
+    Collecting ``src/shared/python/ai/tests/test_access_policy.py`` leaves a bare
+    ``ModuleType`` as ``src.shared.python``, so ``patch`` walks to
+    ``shared.python.gui_pkg`` and finds no such attribute, even though the real
+    submodule is importable through the stand-in's ``__path__``. Lend the
+    stand-in that attribute for one test.
+
+    Postcondition: the lent export and any submodule this test was first to load
+    are withdrawn, so neither reaches the tests of another module.
+    """
+    package = importlib.import_module(_SHARED_PYTHON)
+    if package.__spec__ is None:
+        monkeypatch.setattr(package, "SUITE_ROOT", _REPO_ROOT, raising=False)
+    already_loaded = _GUI_PKG in sys.modules
+    gui_pkg = importlib.import_module(_GUI_PKG)
+    importlib.import_module(_HELP_SYSTEM)
+    if "gui_pkg" not in vars(package):
+        monkeypatch.setattr(package, "gui_pkg", gui_pkg, raising=False)
+    yield
+    if already_loaded:
+        return
+    for name in list(sys.modules):
+        if name == _GUI_PKG or name.startswith(f"{_GUI_PKG}."):
+            del sys.modules[name]
+    vars(package).pop("gui_pkg", None)
 
 
 @pytest.fixture(autouse=True)

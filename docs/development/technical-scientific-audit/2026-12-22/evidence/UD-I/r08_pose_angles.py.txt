@@ -1,0 +1,36 @@
+"""UD-I: joint angles from normalized-image (MediaPipe) and (x, y, score) (OpenPose) keypoints."""
+import numpy as np
+from src.shared.python.pose_estimation.joint_angle_utils import compute_joint_angles, OPENPOSE_TO_CANONICAL
+
+W, H = 1920, 1080
+# Pixel-space right arm with an exact 90 deg included elbow angle (isotropic pixels).
+px = {"right_shoulder": (960.0, 300.0), "right_elbow": (1160.0, 500.0), "right_wrist": (1360.0, 300.0)}
+iso = {k: np.array([x, y, 0.0]) for k, (x, y) in px.items()}
+print("isotropic pixel coords        : elbow included angle = %.1f deg" %
+      np.degrees(compute_joint_angles(iso)["right_elbow_flexion"]))
+norm = {k: np.array([x / W, y / H, 0.0]) for k, (x, y) in px.items()}  # what result.pose_landmarks holds
+print("MediaPipe normalized (x/W,y/H): elbow included angle = %.1f deg" %
+      np.degrees(compute_joint_angles(norm)["right_elbow_flexion"]))
+
+# Trunk rotation: shoulders rotated 60 deg about the vertical relative to the pelvis (true X-factor 60 deg),
+# viewed face-on (camera looks along depth z; image x = lateral, image y = vertical).
+def line(yaw_deg, half, y):
+    c, s = np.cos(np.radians(yaw_deg)), np.sin(np.radians(yaw_deg))
+    return np.array([-half * c, y, -half * s]), np.array([half * c, y, half * s])
+ls, rs = line(60.0, 0.2, 0.3); lh, rh = line(0.0, 0.15, 0.6)
+kp = {"left_shoulder": ls, "right_shoulder": rs, "left_hip": lh, "right_hip": rh}
+print("true X-factor 60 deg, face-on image-plane keypoints -> trunk_rotation = %.1f deg" %
+      np.degrees(compute_joint_angles(kp)["trunk_rotation"]))
+
+# OpenPose path stores np.array([x, y, score]) per keypoint.
+op_kp = {"RShoulder": np.array([960.0, 300.0, 0.9]), "RElbow": np.array([1160.0, 500.0, 0.2]),
+         "RWrist": np.array([1360.0, 300.0, 0.9])}
+a = compute_joint_angles(op_kp, keypoint_mapping=OPENPOSE_TO_CANONICAL)
+print("OpenPose (x_px, y_px, score) : third component used as z; keys =", sorted(a))
+tiny = {"RShoulder": np.array([0.50, 0.30, 0.95]), "RElbow": np.array([0.60, 0.40, 0.10]),
+        "RWrist": np.array([0.70, 0.30, 0.95])}  # same geometry if keypoints are scaled to unit range
+print("  same 90-deg geometry, unit-scaled coords, scores (.95,.10,.95): %.1f deg" %
+      np.degrees(compute_joint_angles(tiny, keypoint_mapping=OPENPOSE_TO_CANONICAL)["right_elbow_flexion"]))
+print("documented 'ankle dorsiflexion' present?", any("ankle" in k for k in compute_joint_angles({
+    **{f"{s}_{j}": np.random.default_rng(i).normal(size=3) for i, (s, j) in enumerate(
+        (s, j) for s in ("left", "right") for j in ("shoulder", "elbow", "wrist", "hip", "knee", "ankle", "foot_index", "heel"))}})))

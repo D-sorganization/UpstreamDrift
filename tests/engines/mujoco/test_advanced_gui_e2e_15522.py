@@ -152,3 +152,42 @@ def test_kinematic_pose_edit_reaches_real_model(analysis_window):
     qtest.qWait(40)
     assert sim.operating_mode == "kinematic"
     assert sim.data.qpos[joint.qposadr[0]] == pytest.approx(0.25)
+
+
+def test_close_discards_model_load_that_completes_after_close(
+    analysis_window, monkeypatch
+):
+    """A load whose result is still queued at close must not revive the sim.
+
+    ``release_resources`` joins the loader thread, but the thread's queued
+    ``finished_loading`` is only delivered on the next event-loop pass. Before
+    the fix that late delivery installed fresh data (time 0), built a renderer
+    and restarted the 60 fps timer on a closed window.
+    """
+    import threading
+
+    from src.engines.physics_engines.mujoco.python.mujoco_humanoid_golf import (
+        sim_widget,
+    )
+
+    window, qt, qtest = analysis_window
+    sim = _load_golf(window, qt, qtest)
+    gate = threading.Event()
+    load_xml = sim_widget.ModelLoaderThread.run
+
+    def gated_run(self):
+        gate.wait()
+        load_xml(self)
+
+    monkeypatch.setattr(sim_widget.ModelLoaderThread, "run", gated_run)
+    loaded_model = sim.model
+    window.physics_tab.load_current_model()
+    loader = sim.loader_thread
+    gate.set()
+    loader.wait()  # finished, but its result is still queued for the GUI thread
+    window.close()
+    qtest.qWait(50)
+    assert sim.model is loaded_model
+    assert not sim.timer.isActive()
+    assert sim.renderer is None
+    assert not sim.running

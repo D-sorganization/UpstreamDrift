@@ -136,3 +136,41 @@ def test_repaired_devlog_passes_fleet_policy_ceilings() -> None:
     content = devlog.read_text(encoding="utf-8")
     findings = validate_devlog_content(content, devlog, check_portfolio_wip=True)
     assert not findings
+
+
+def _devlog_sections() -> dict[str, list[str]]:
+    """Map each DL entry id to its lines, prefixed by its owning ## section."""
+    devlog = REPO_ROOT / "docs/development/DEVELOPMENT_LOG.md"
+    sections: dict[str, list[str]] = {}
+    current_section = ""
+    current_entry: str | None = None
+    for line in devlog.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            current_section = line[3:].strip()
+            current_entry = None
+        elif line.startswith("### DL-#"):
+            current_entry = line.split()[1]
+            sections[current_entry] = [current_section]
+        elif current_entry is not None:
+            sections[current_entry].append(line)
+    return sections
+
+
+def test_active_or_parked_entries_are_never_marked_shipped() -> None:
+    """Shipped is terminal: live sections must not carry shipped entries."""
+    offenders = [
+        entry
+        for entry, lines in _devlog_sections().items()
+        if lines[0] in {"Active", "Parked"} and "- **State:** shipped" in lines
+    ]
+    assert offenders == []
+
+
+def test_devlog_paths_have_no_formatter_corruption() -> None:
+    """Paths lines must keep __init__.py-style literals verbatim."""
+    devlog = REPO_ROOT / "docs/development/DEVELOPMENT_LOG.md"
+    content = devlog.read_text(encoding="utf-8")
+    assert "**init**" not in content
+    for line in content.splitlines():
+        if line.startswith("- **Paths:**"):
+            assert "\\" not in line, line

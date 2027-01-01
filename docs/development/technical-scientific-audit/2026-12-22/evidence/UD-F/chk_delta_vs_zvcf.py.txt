@@ -1,0 +1,26 @@
+import pickle, numpy as np, pandas as pd
+ld = lambda n: pickle.load(open(f'tabs_main/{n}__{n}.pkl','rb'))
+B, T, D, Z = ld('BASE'), ld('ZTCF'), ld('DELTA'), ld('ZVCFTable')
+t = B['Time'].values
+idx = [int(np.argmin(np.abs(t - tz))) for tz in Z['Time'].values]
+print("grid check: max |t_base[idx]-t_zvcf| =", np.max(np.abs(t[idx]-Z['Time'].values)), " dt base =", t[1]-t[0], " n =", len(t))
+def vec(df, name, rows=None):
+    a = df[[f'{name}_1', f'{name}_2', f'{name}_3']].values.astype(float)
+    return a if rows is None else a[rows]
+print("\nResidual check 1: BASE - ZTCF - DELTA (should be ~0 by construction) max abs per signal")
+sigs = ['TotalHandForceGlobal','LSonLArmFGlobal','RSonRArmFGlobal','LArmonLForearmFGlobal','LWonClubFGlobal','RWonClubFGlobal','LSonLArmTGlobal','LWonClubTGlobal','EquivalentMidpointCoupleGlobal','SumofMomentsLSonLArm']
+for s in sigs:
+    if f'{s}_1' not in B.columns or f'{s}_1' not in D.columns: print(s, 'missing'); continue
+    r = vec(B,s)-vec(T,s)-vec(D,s)
+    print(f"  {s:34s} max|B-ZTCF-DELTA| = {np.abs(r).max():.3e}   max|B| = {np.abs(vec(B,s)).max():.3e}")
+print("\nCheck 2 (SPEC §4: ZTCF + ZVCF = total at fixed state): DELTA(t_k) vs ZVCF(t_k) at the 29 sample times")
+print(f"  {'signal':34s} {'max|DELTA|':>11s} {'max|ZVCF|':>11s} {'max|DELTA-ZVCF|':>16s} {'rel(max)':>9s} {'RMS rel':>8s}")
+for s in sigs:
+    if f'{s}_1' not in Z.columns: print(s,'missing in ZVCF'); continue
+    d = vec(D,s,idx); z = vec(Z,s)
+    e = d - z
+    print(f"  {s:34s} {np.abs(d).max():11.3f} {np.abs(z).max():11.3f} {np.abs(e).max():16.3f} {np.abs(e).max()/np.abs(d).max():9.3f} {np.sqrt((e**2).mean())/np.sqrt((d**2).mean()):8.3f}")
+print("\nper-time residual of TotalHandForceGlobal (N): time, |DELTA|, |ZVCF|, |DELTA-ZVCF|")
+d = vec(D,'TotalHandForceGlobal',idx); z = vec(Z,'TotalHandForceGlobal')
+for k in range(0, 29, 2):
+    print(f"  t={Z['Time'].values[k]:.2f}  |D|={np.linalg.norm(d[k]):9.3f}  |Z|={np.linalg.norm(z[k]):9.3f}  |D-Z|={np.linalg.norm(d[k]-z[k]):9.3f}   D={np.round(d[k],2)}  Z={np.round(z[k],2)}")

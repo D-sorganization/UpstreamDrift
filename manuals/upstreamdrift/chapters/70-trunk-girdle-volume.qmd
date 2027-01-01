@@ -1,0 +1,137 @@
+# Trunk and Shoulder-Girdle Volume Overlap
+
+## Status
+
+Evidence class: derived, provisional. Implementation:
+`src/shared/python/motion_matching/trunk_volume_audit.py` (issue #15279). The
+registry blocker `UP-GEO-trunk-girdle-volume` stays open until UP-D1 inventories
+the pathway.
+
+## Purpose and Assumptions
+
+The golfer trunk is declared as three ellipsoids (pelvis, middle trunk, upper
+trunk) and one capsule per clavicle link. Neighbouring primitives share space.
+This audit measures each volume, each pairwise overlap and the union. The
+primitives are the spec's `visual_hints`, sized as fractions of stature; they
+are not a fitted body surface, and no visual mesh is integrated.
+
+Segment masses come from the de Leva table, never from these volumes. An
+overlap volume is therefore a geometric finding, not a mass counted twice. The
+mass double count is audited separately in `trunk_mass_audit.py`.
+
+Both audits require one clavicle on each shoulder link (`HubtoLS` and
+`HubtoRS`). Each solid name must match its full body name followed by
+`/clavicle`. Equal left and right masses can hide a duplicate or swapped
+name, so the audits check ownership before summing masses or placing capsules.
+
+## Frames and Units
+
+Lengths are in metres and volumes in cubic metres. Each primitive is stored in
+its own body frame: the pelvis frame starts at the hip midpoint, the trunk frame
+at L5/S1. Body poses at the zero pose compose the joint chain,
+
+$$T_{\text{child}} = T_{\text{parent}}\, T_{\text{parent-to-base}}\, T_{\text{child-to-follower}}^{-1}$$
+
+Comparing centres without this step overstates the pelvis and middle-trunk
+overlap.
+
+## Equations and Numerical Method
+
+Body volumes are analytic, with half axes $a, b, c$, capsule radius $r$ and
+capsule axis length $L$:
+
+$$V_{\text{ellipsoid}} = \tfrac{4}{3}\pi a b c, \qquad V_{\text{capsule}} = \pi r^2 \left(L + \tfrac{4}{3} r\right)$$
+
+Overlaps and the union are midpoint sums over one grid of cubic cells with edge
+$h$, where $\chi_i$ is one inside body $i$ and zero outside:
+
+$$V_{ij} = h^3 \sum_k \chi_i(x_k)\,\chi_j(x_k), \qquad V_{\cup} = h^3 \sum_k \max_i \chi_i(x_k)$$
+
+The audit visits at most 65,536 cell centres per batch
+(`MAX_BATCH_CELLS`). It sums integer counts for each body, each pair and
+the union across all batches, including any partial final batch, then
+multiplies each count by $h^3$ once. The 20 million cell limit
+(`MAX_GRID_CELLS`) applies to the full grid before sampling.
+
+The volume counted more than once is $\sum_i V_i - V_{\cup}$.
+
+## Parameters and Acceptance
+
+- `DEFAULT_GRID_SPACING_M` = 0.004 m.
+- `MAX_QUADRATURE_RELATIVE_ERROR` = 1 %: the audit refuses a grid whose gridded
+  volume of any single body differs from its analytic volume by more than this.
+- Two equal spheres reproduce the closed-form lens volume within the same 1 %.
+
+An 8 mm grid is refused (2.65 % error on the clavicle capsules).
+
+## Result
+
+For `full_body_spec_anthro_driver.json` (1.71 m, 78 kg):
+
+| Quantity | 4 mm Grid (m³) | 2 mm Grid (m³) |
+|---|---|---|
+| Pelvis and middle trunk | 0.000657 | 0.000657 |
+| Middle trunk and upper trunk | 0.000975 | 0.000975 |
+| Upper trunk and each clavicle | 0.000257 | 0.000260 |
+| Left and right clavicle | 0.000267 | 0.000268 |
+| Union | 0.023687 | 0.023684 |
+| Counted more than once | 0.002283 | 0.002286 |
+
+## Limitations
+
+The audit covers the zero pose only; overlaps change as the spine and scapulae
+move. Error of a small overlap is not bounded by the single-body check. The
+capsule and ellipsoid sizes are drawing conventions and do not qualify anatomy.
+
+## Reproduction
+
+```bash
+python3 -m pytest tests/unit/motion_matching/test_trunk_volume_audit_15279.py -q
+python3 -m pytest tests/unit/motion_matching/test_trunk_clavicle_identity_17346.py -q
+```
+
+## Regional Trunk Replay
+
+The optional conversion in `motion_matching/de_leva_trunk.py` (#18151)
+produces a de Leva-derived estimate, unvalidated. It leaves the default v1
+and v2 assets unchanged. The end points are the neutral neck joint centre
+(CERV) and the midpoint of the two hip joint centres (MIDH), expressed in
+metres in the pelvis frame. The shoulder Hub and the pelvis origin can differ
+from these landmarks.
+
+For the male Table 4 rows of de Leva (1996), take the vector $d$ from CERV
+to MIDH. Place XYPH, OMPH and MIDH successively by adding $d L_i/L$ using
+the printed lengths $L_i$ for CERV–XYPH, XYPH–OMPH and OMPH–MIDH and
+the whole CERV–MIDH length $L$. Use OMPH and XYPH as regional pivot
+proxies. Neither point is a measured vertebral centre. Transform endpoints
+to the owning body's neutral frame. On the chord from $a$ to $b$, the
+row's COM fraction $f$ gives $a+f(b-a)$. Each principal moment about the
+COM is $m(k_i\lVert b-a\rVert)^2$ in kg m² with the row's radius fraction
+$k_i$. The existing two clavicle masses are deducted from the upper solid
+once. Their sum with that solid must equal the full upper row mass. The
+mass budget across the three parts must close within $10^{-10}$ kg.
+
+The two regional rotations reproduce the source pelvis-to-thorax rotation
+through the constrained migration in `full_body_migration.py`. The Bruno
+regional prior selects a split. Three orientation constraints cannot resolve
+six angles. Regional motion and any joint power derived from it are assumed.
+The converter rejects unconverged frames. It reports shoulder Hub displacement
+because the pivot locations change. Velocities on the six new coordinates
+are centred differences of unwrapped radians over the source time step in
+seconds, with one-sided differences at the ends. Other rates are retained.
+The output contains zero efforts for a kinematic replay. It supplies no
+measured joint power or forward-dynamics validation.
+
+Reproduce with a public v1 bundle and a fresh output path.
+
+```bash
+python3 -m src.shared.python.motion_matching.de_leva_trunk v1.npz regional.npz
+python3 -m pytest tests/unit/motion_matching/test_de_leva_trunk.py
+```
+
+In the 78 kg public iron fixture the upper row is 12.4488 kg including
+0.84552 kg of shoulder links, the middle row is 12.7374 kg and the lower
+row is 8.7126 kg. Their sum is 33.8988 kg. The inherited half-Hub
+construction failed the printed length ratios. Regression tests check
+joint continuity under combined rotations, local COMs, principal moments,
+compiled regional masses and the migration's recorded ambiguity.

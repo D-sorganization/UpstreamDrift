@@ -228,21 +228,52 @@ def test_manifest_model_hash_is_reproducible_from_the_hand_assets(
     assert (ROOT / manifest["provenance"]["source"]).exists()
 
 
-def test_lab_model_hash_changes_with_any_consumed_xml(tmp_path: Path) -> None:
-    """Editing any consumed XML file changes the hash; unknown ids are rejected."""
-    _require_lab_adapter_and_assets("mujoco_allegro_hand_lab")
-    import shutil  # noqa: PLC0415
-
+@pytest.mark.parametrize(
+    ("model_id", "filename"),
+    [
+        ("mujoco_shadow_hand_lab", "scene_both.xml"),
+        ("mujoco_shadow_hand_lab", "left_hand.xml"),
+        ("mujoco_shadow_hand_lab", "right_hand.xml"),
+        ("mujoco_shadow_hand_lab", "left_hand_defaults.xml"),
+        ("mujoco_shadow_hand_lab", "right_hand_defaults.xml"),
+        ("mujoco_allegro_hand_lab", "left_hand.xml"),
+        ("mujoco_allegro_hand_lab", "right_hand.xml"),
+    ],
+)
+def test_lab_model_hash_changes_with_any_consumed_xml(
+    model_id: str, filename: str, tmp_path: Path
+) -> None:
+    """Each XML input affects provenance and is required before compilation."""
+    _require_mujoco()
     from src.engines.physics_engines.mujoco.python.grip_lab_adapter import (
-        _DEFAULT_ASSETS_ROOT,
+        check_hand_assets_available,
         lab_model_hash,
     )
 
-    shutil.copytree(_DEFAULT_ASSETS_ROOT / "wonik_allegro", tmp_path / "wonik_allegro")
-    base = lab_model_hash("mujoco_allegro_hand_lab", assets_root=tmp_path)
-    right = tmp_path / "wonik_allegro" / "right_hand.xml"
-    right.write_text(right.read_text("utf-8") + "\n<!-- edit -->\n", "utf-8")
-    assert lab_model_hash("mujoco_allegro_hand_lab", assets_root=tmp_path) != base
+    source = check_hand_assets_available(model_id)
+    copy = tmp_path / source.name
+    (copy / "assets").mkdir(parents=True)
+    for asset in source.glob("*.xml"):
+        if asset.name != filename:
+            (copy / asset.name).write_bytes(asset.read_bytes())
+    with pytest.raises(SchemaFeatureUnavailableError, match=filename):
+        check_hand_assets_available(model_id, assets_root=tmp_path)
+
+    original = (source / filename).read_bytes()
+    target = copy / filename
+    target.write_bytes(original)
+    base = lab_model_hash(model_id, assets_root=tmp_path)
+    assert base == lab_model_hash(model_id)
+    target.write_bytes(original + b"\n<!-- edit -->\n")
+    assert lab_model_hash(model_id, assets_root=tmp_path) != base
+
+
+def test_lab_model_hash_rejects_unknown_model() -> None:
+    _require_mujoco()
+    from src.engines.physics_engines.mujoco.python.grip_lab_adapter import (
+        lab_model_hash,
+    )
+
     with pytest.raises(ValueError):
         lab_model_hash("not_a_lab_model")
 

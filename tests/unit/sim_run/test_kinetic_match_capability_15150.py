@@ -132,11 +132,55 @@ def test_bad_requests_are_contract_errors_on_both_surfaces(
     assert calls == []
 
 
+@pytest.mark.parametrize(
+    ("residual", "reported"), [(812.0, 812.0), (float("nan"), None)]
+)
+def test_failed_allocation_returns_its_receipt_on_both_surfaces(
+    residual, reported, store, roots, monkeypatch
+) -> None:
+    """The failed envelope keeps the receipt and ``failed_frames`` (#17121)."""
+    receipt = {
+        **_RECEIPT,
+        "allocation_success": False,
+        "failed_frames": {"count": 2, "first_time_s": 0.03},
+        "max_equilibrium_residual": residual,
+    }
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise km.AllocationFailedError("no efforts written", receipt)
+
+    monkeypatch.setattr(km, "run_kinetic_match", refuse)
+    for record in _both(store, monkeypatch, {"bundle": "b.npz", "out": "k.npz"}):
+        assert record["status"] == "failed"
+        assert record["error"] == {
+            "message": "no efforts written",
+            "receipt": {**receipt, "max_equilibrium_residual": reported},
+        }
+
+
 def test_remote_mode_rejects_unauthenticated_requests(store, monkeypatch) -> None:
     assert _client("remote", monkeypatch).post(_ROUTE, json={}).status_code == 401
 
 
-def test_cli_delegates_to_the_shared_run(tmp_path: Path, calls: list) -> None:
-    assert km.main([str(tmp_path / "b.npz"), str(tmp_path / "k.npz")]) == 0
+@pytest.mark.parametrize(
+    ("verdict", "exit_code"), [("plausible", 0), ("implausible", 1)]
+)
+def test_cli_delegates_to_the_shared_run(
+    tmp_path: Path,
+    calls: list,
+    monkeypatch: pytest.MonkeyPatch,
+    verdict: str,
+    exit_code: int,
+) -> None:
+    def fake(bundle: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
+        calls.append({"bundle": bundle, "out": out, **kwargs})
+        return {
+            "receipt": {**_RECEIPT, "verdict": verdict},
+            "out": out,
+            "receipt_path": out.with_suffix(".kinetic_receipt.json"),
+        }
+
+    monkeypatch.setattr(km, "run_kinetic_match", fake)
+    assert km.main([str(tmp_path / "b.npz"), str(tmp_path / "k.npz")]) == exit_code
     assert calls[0]["bundle"] == tmp_path / "b.npz"
     assert calls[0]["settings_path"] == km.SETTINGS_PATH

@@ -19,12 +19,16 @@ from src.shared.python.loop_nullspace.sensitivity_stage import (
     SensitivityInputs,
     SensitivityRequest,
 )
-from src.shared.python.loop_nullspace.strategy_arms import ArmSpec
+from src.shared.python.loop_nullspace.strategy_arms import (
+    ArmSpec,
+    ComparisonContext,
+)
 from src.shared.python.loop_nullspace.strategy_campaign import (
     ComparisonMode,
     MatchSettings,
 )
 from src.shared.python.loop_nullspace.strategy_spec import StrategyId
+from src.shared.python.loop_nullspace.strategy_stability import HeldOutCheck
 from src.shared.python.loop_nullspace.variance_propagation import (
     InputClass,
     VarianceProblem,
@@ -87,6 +91,8 @@ def inputs(
     z: float = 0.0,
     with_contexts: bool = True,
     outcome: str = "face_angle",
+    priors: bool = False,
+    holdout: HeldOutCheck | None = None,
 ) -> SensitivityInputs:
     """The pendulum variance problem for the declared disturbances."""
     spec = request.spec
@@ -116,6 +122,9 @@ def inputs(
         input_provenance=SOURCE,
     )
     context = {"contexts": (sf.comparison(),)} if with_contexts else {}
+    if priors:
+        context["priors"] = prior_contexts()
+        context["holdout"] = holdout
     return SensitivityInputs(
         problem=problem,
         declaration=declaration,
@@ -129,6 +138,14 @@ def inputs(
         match=MatchSettings(reference_chs_mps=sf.NOMINAL_CHS),
         mode=ComparisonMode.UNCONSTRAINED,
         **context,
+    )
+
+
+def prior_contexts() -> tuple[ComparisonContext, ...]:
+    """Two toy priors on the signal-dependent noise gain (NSX-95 reversal pair)."""
+    return (
+        dataclasses.replace(sf.comparison(), label="strong signal noise"),
+        dataclasses.replace(sf.comparison(k=(0.02, 0.04)), label="weak signal noise"),
     )
 
 

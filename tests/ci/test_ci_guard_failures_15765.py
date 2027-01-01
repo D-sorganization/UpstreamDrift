@@ -401,6 +401,55 @@ def test_review_events_diff_and_other_events_audit_the_tree() -> None:
         )
 
 
+def _git(repo: Path, *args: str) -> str:
+    """Run git in ``repo`` and return its stripped stdout."""
+    completed = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return completed.stdout.strip()
+
+
+def test_changed_files_ignore_main_side_changes_since_divergence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch behind main must not audit files main changed (#16806).
+
+    The two-dot diff against the ``origin/main`` tip lists every file main
+    touched since the branch diverged as if the PR changed it, so the
+    checker audits untouched files and fails every stale ready PR. The
+    review diff must be anchored at the merge base.
+    """
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test")
+    (repo / "shared.py").write_text("x = 1\n", encoding="utf-8")
+    (repo / "untouched.py").write_text("y = 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "base")
+    _git(repo, "checkout", "-qb", "pr-branch")
+    (repo / "pr_file.py").write_text("z = 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "pr change")
+    pr_head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    (repo / "untouched.py").write_text("y = 2\n", encoding="utf-8")
+    (repo / "main_only.py").write_text("w = 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "main advances")
+    main_tip = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", pr_head)
+
+    runner = _load_module("run_code_quality_check_stale_base", QUALITY_RUNNER)
+    monkeypatch.setattr(runner, "REPO_ROOT", repo)
+    assert runner.changed_python_files(main_tip) == ["pr_file.py"]
+
+
 SECRET_SCANNER = REPO_ROOT / "scripts/ci/scan_detect_secrets.py"
 
 

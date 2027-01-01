@@ -1,0 +1,45 @@
+"""Repro: OpenSimPhysicsEngine IAA / drift / muscle torque on a real muscle model."""
+import sys, logging
+sys.path.insert(0, "scripts")
+import numpy as np
+import opensim as osim
+from build_model import build
+from src.engines.physics_engines.opensim.python.opensim_physics_engine import OpenSimPhysicsEngine
+
+logging.disable(logging.CRITICAL)
+W = sys.argv[1]
+path = build(f"{W}/pend_muscle.osim", pennation=0.35)
+eng = OpenSimPhysicsEngine()
+eng.load_from_path(path)
+model, state = eng._model, eng._state
+mus = osim.Millard2012EquilibriumMuscle.safeDownCast(model.getMuscles().get(0))
+eng.set_state(np.array([0.3]), np.array([0.5]))
+mus.setActivation(state, 0.8)
+model.realizeAcceleration(state)
+udot_true = state.getUDot().get(0)
+coord = model.getCoordinateSet().get(0)
+r = mus.computeMomentArm(state, coord)
+print("pennation cos(alpha)       =", mus.getCosPennationAngle(state))
+print("active fiber force         =", mus.getActiveFiberForce(state))
+print("active fiber along tendon  =", mus.getActiveFiberForceAlongTendon(state))
+print("passive fiber force        =", mus.getPassiveFiberForce(state))
+print("tendon force (actuation)   =", mus.getActuation(state))
+print("moment arm                 =", r)
+M = eng.compute_mass_matrix()[0, 0]
+print("true muscle gen. force r*F =", r * mus.getActuation(state))
+an = eng.get_muscle_analyzer()
+tq = an.compute_muscle_joint_torques()["mus"][0]
+print("repo compute_muscle_joint_torques =", tq, " ratio to true (incl. passive):", tq / (r * mus.getActuation(state)))
+print("ratio to active-along-tendon torque:", tq / (r * mus.getActiveFiberForceAlongTendon(state)))
+iaa = eng.compute_iaa_decomposition()
+print("IAA total                  =", iaa["total"][0])
+print("true udot (realizeAcceleration) =", udot_true)
+print("IAA 'gravity' accel        =", iaa["gravity"][0])
+# independent gravity-only acceleration: muscle disabled model
+p2 = build(f"{W}/pend_nomuscle.osim", muscle=False)
+e2 = OpenSimPhysicsEngine(); e2.load_from_path(p2)
+e2.set_state(np.array([0.3]), np.array([0.0]))
+e2._model.realizeAcceleration(e2._state)
+print("gravity-only udot (no-muscle model, v=0) =", e2._state.getUDot().get(0))
+print("drift accel (repo)         =", eng.compute_drift_acceleration()[0])
+print("ZTCF (repo, zero control)  =", eng.compute_ztcf(np.array([0.3]), np.array([0.5]))[0])

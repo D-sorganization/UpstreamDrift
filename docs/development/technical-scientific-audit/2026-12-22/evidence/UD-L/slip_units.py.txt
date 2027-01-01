@@ -1,0 +1,16 @@
+import numpy as np
+from types import SimpleNamespace as NS
+from src.shared.python.grip_contact.grip_margin_swing import pad_tangential_speed_m_s
+from src.shared.python.grip_contact.grip_margin import slip_events, DEFAULT_SLIP_SPEED_M_S
+from src.shared.python.grip_contact.pad_layout import GRIP_RADIUS_M
+t = np.linspace(0.0, 0.04, 41)
+roll_rate = 0.02                       # rad/s: hand rolls about the grip axis, no axial slip
+run = NS(series=NS(time_s=t), roll_slip_rad={"L": roll_rate*t, "R": 0*t}, axial_slip_m={"L": 0*t, "R": 0*t})
+model = NS(physical_grip_pairs=lambda role: [0])
+speed = pad_tangential_speed_m_s(run, {}, model)
+print("reported pad 'speed' [m/s] :", speed.max(axis=0))
+print("true surface slip r*omega   :", GRIP_RADIUS_M*roll_rate, "m/s  (r =", GRIP_RADIUS_M, "m)")
+print("threshold                   :", DEFAULT_SLIP_SPEED_M_S, "m/s")
+print("slip_events(reported)       :", slip_events(speed, float(np.mean(np.diff(t))), DEFAULT_SLIP_SPEED_M_S))
+true = speed.copy(); true *= GRIP_RADIUS_M
+print("slip_events(r*omega)        :", slip_events(true, float(np.mean(np.diff(t))), DEFAULT_SLIP_SPEED_M_S))

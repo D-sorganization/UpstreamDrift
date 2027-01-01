@@ -18,33 +18,33 @@ import pytest
 from src.shared.python.motion_matching.diagnostics.reference_pose import (
     reference_golfer_setup,
 )
-from shared.python.shadow_tracker._validation import (
+from src.shared.python.shadow_tracker._validation import (
     FRAME_SCHEMA_VERSION,
     MASK_SCHEMA_VERSION,
     SUBJECT_BINDING_SCHEMA_VERSION,
 )
-from shared.python.shadow_tracker.articulated_renderer import (
+from src.shared.python.shadow_tracker.articulated_renderer import (
     CANONICAL_ARTICULATED_CONVENTION,
     CANONICAL_ARTICULATED_STATE_FIELDS,
     ArticulatedSilhouetteRenderer,
     state_vector_from_joint_dict,
     state_vector_to_joint_dict,
 )
-from shared.python.shadow_tracker.contracts import (
+from src.shared.python.shadow_tracker.contracts import (
     RenderRequest,
     RenderResult,
     SilhouetteRenderer,
     SubjectModelBinding,
 )
-from shared.python.shadow_tracker.mask_records import MaskFrame
-from shared.python.shadow_tracker.projection import (
+from src.shared.python.shadow_tracker.mask_records import MaskFrame
+from src.shared.python.shadow_tracker.projection import (
     AnalyticSilhouetteRenderer,
     PinholeCameraModel,
     SilhouetteLossResult,
     compute_silhouette_loss,
     project_point_to_pixel,
 )
-from shared.python.shadow_tracker.source_records import FrameIdentity
+from src.shared.python.shadow_tracker.source_records import FrameIdentity
 
 pytestmark = pytest.mark.unit
 
@@ -899,7 +899,7 @@ def test_articulated_renderer_rejects_unsupported_convention_and_lengths() -> No
 
 def test_articulated_renderer_lower_limb_region_isolation() -> None:
     """ST-05 / #10232: Knee flexion rotates lower-limb segments while upper body is strictly isolated."""
-    from shared.python.shadow_tracker.articulated_renderer import _BODY_SEGMENTS
+    from src.shared.python.shadow_tracker.articulated_renderer import _BODY_SEGMENTS
 
     # Verify segments explicitly contain thighs, shins, and feet
     segment_pairs = {(p1, p2) for p1, p2, _ in _BODY_SEGMENTS}
@@ -978,7 +978,9 @@ def test_articulated_renderer_lower_limb_region_isolation() -> None:
 def test_articulated_renderer_near_plane_adversarial_bounded_work() -> None:
     """ST-05 / #10232: Segments crossing or extremely near the camera plane do not produce unbounded work."""
     import time
-    from shared.python.shadow_tracker.articulated_renderer import _rasterize_3d_segment
+    from src.shared.python.shadow_tracker.articulated_renderer import (
+        _rasterize_3d_segment,
+    )
     import numpy as np
 
     camera = PinholeCameraModel(

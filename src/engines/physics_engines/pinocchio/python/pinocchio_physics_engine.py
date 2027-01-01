@@ -737,6 +737,39 @@ class PinocchioPhysicsEngine(BasePhysicsEngine):
         h, _ = constraint_operators(mass, j)
         return h @ tau
 
+    def compute_closed_loop_zvcf_decomposition(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray, *, jdot_v: np.ndarray
+    ) -> Any:
+        """ADR-0062 closed-loop split (#16152 P2); ``jdot_v`` is caller-supplied.
+
+        Wires CRBA ``M``, RNEA ``h(q, v) + D v`` and ``h(q, 0)``, ``B = I`` and
+        ``J`` to ``pinocchio_closed_loop_zvcf``; raises its error on no loop.
+        """
+        from . import pinocchio_closed_loop_zvcf as cl
+
+        m = self.model
+        if m is None or m.nq != m.nv or not self.constraint_models:
+            raise cl.PinocchioClosedLoopZvcfError(
+                "needs a loaded minimal-coordinate model with a closed loop"
+            )
+        d = m.createData()
+        mass_upper = np.asarray(pin.crba(m, d, q))
+        mass = np.triu(mass_upper) + np.triu(mass_upper, 1).T
+        zero = np.zeros(m.nv)
+        damping = np.asarray(m.damping, dtype=float) * np.asarray(v, dtype=float)
+        bias = np.asarray(pin.rnea(m, d, q, v, zero)) + damping
+        static = np.asarray(pin.rnea(m, d, q, zero, zero))
+        pin.computeJointJacobians(m, d, q)
+        constraints = self.constraint_models
+        jac = pin.getConstraintsJacobian(
+            m, d, constraints, [c.createData() for c in constraints]
+        )
+        operators = cl.AffineOperators(mass, np.eye(m.nv), jac)
+        return cl.compute_pinocchio_closed_loop_decomposition(
+            q, v, tau, operators=operators, bias_forces=bias,
+            static_bias_forces=static, jdot_v=jdot_v,
+        )  # fmt: skip
+
     @precondition(lambda self: self.is_initialized, "Engine must be initialized")
     @postcondition(check_finite, "Affine drift must contain finite values")
     def compute_affine_drift(self) -> np.ndarray:

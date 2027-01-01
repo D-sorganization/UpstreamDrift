@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 import json
 import logging
@@ -38,6 +39,7 @@ from src.shared.python.motion_matching.pipeline.address import (
     add_knee_flexion_argument,
     knee_targets_from_args,
     prepare_hip_spec,
+    _refine_address,
     record_calibrated_address,
     scaled_offsets,
     search_segment_scales,
@@ -679,7 +681,7 @@ def _calibrate_and_scale(
         spec_bytes, attachments, ik_backend=getattr(args, "ik_backend", "lm")
     )
     sim = fs.FullBodySimulator(adapter)
-    address2 = lane.best_address(kin, address.q)
+    address2 = _refine_address(lane, kin, address.q, attachments, report=address_report)
     record_calibrated_address(
         address_report, sim, kin, address2, lane, labels, adapter, spec=scaled_spec
     )
@@ -1368,12 +1370,13 @@ def _simulate_and_receipt(
 def _save_ik_trajectory(
     ctx: PipelineContext,
     lane: Lane,
+    coordinates: Sequence[str],
     q_ik: np.ndarray,
     q_ref: np.ndarray,
     errors: np.ndarray,
     ref_errors: np.ndarray,
 ) -> None:
-    """Persist the IK and reference trajectories the MJX exporter reads back."""
+    """Persist the IK and reference trajectories with their column names."""
     np.savez(
         ctx.out_dir / "ik_trajectory.npz",
         time_s=lane.times,
@@ -1382,6 +1385,8 @@ def _save_ik_trajectory(
         errors_m=errors,
         ref_errors_m=ref_errors,
         valid=lane.valid,
+        marker_labels=np.array(lane.labels, dtype=str),
+        coordinate_names=np.array(coordinates, dtype=str),
     )
 
 
@@ -1416,8 +1421,10 @@ def _bundle_adjust(
         cal.spec_bytes, fitted.attachments, ik_backend=getattr(args, "ik_backend", "lm")
     )
     sim = fs.FullBodySimulator(adapter)
-    address = lane.best_address(kin, fitted.address_q)
     report = cal.address_report
+    address = _refine_address(
+        lane, kin, fitted.address_q, fitted.attachments, report=report
+    )
     record_calibrated_address(
         report, sim, kin, address, lane, labels, adapter, spec=cal.scaled_spec
     )
@@ -1587,7 +1594,8 @@ def run_pipeline(args: argparse.Namespace) -> dict[str, Any]:
         ik_report["swing_placement"] = placement_reports
     if turn_split_active(lane):
         ik_report["turn_split"] = turn_split_report(lane)
-    _save_ik_trajectory(ctx, lane, q_ik, q_ref, errors, ref_errors)
+    names = cal_res.kin.coordinate_order
+    _save_ik_trajectory(ctx, lane, names, q_ik, q_ref, errors, ref_errors)
 
     return _simulate_and_receipt(
         ctx,

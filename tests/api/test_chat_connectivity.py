@@ -23,6 +23,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -366,6 +367,9 @@ async def test_stream_cancellation_pairs_unexecuted_tool_calls() -> None:
             )
 
     class BlockingRegistry:
+        def get_tool(self, name: str) -> SimpleNamespace:
+            return SimpleNamespace(requires_confirmation=False)
+
         def execute(self, name: str, arguments: dict[str, Any]) -> ToolResult:
             assert name == "one"
             release_first_tool.wait(timeout=1.0)
@@ -375,6 +379,7 @@ async def test_stream_cancellation_pairs_unexecuted_tool_calls() -> None:
     svc = ChatService()
     svc._adapter = TwoToolAdapter()  # type: ignore[assignment]
     svc._tool_registry = BlockingRegistry()  # type: ignore[assignment]
+    svc._tool_declarations = [SimpleNamespace(name=n) for n in ("one", "two")]
     svc._persist_session = lambda session_id: None  # type: ignore[method-assign]
     ctx = svc.get_or_create_session(None)
     ctx.add_user_message("run tools")

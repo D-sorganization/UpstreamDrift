@@ -1,0 +1,43 @@
+"""UD-G repro: a NO-OP counterfactual (controls unchanged) on the full-body spec.
+
+The counterfactual provider has no ground contact, so the unaltered baseline is
+not reproduced: the fork free-falls and `divergence_rms` is non-zero with no
+intervention at all.
+"""
+import json, hashlib
+from pathlib import Path
+import numpy as np
+from src.shared.python.motion_matching.candidate import (
+    CANDIDATE_SCHEMA_VERSION, CandidateMetadata, CandidateProfile, MatchedSwingCandidate)
+from src.shared.python.motion_matching.candidate_session import CandidateSession
+from src.shared.python.motion_matching.counterfactual import (
+    CounterfactualStrategy, create_counterfactual_rollout)
+
+spec_path = Path("<checkouts>/UpstreamDrift/docs/development/full_body_models/full_body_spec_v1.json")
+raw = spec_path.read_bytes()
+spec = json.loads(raw)
+names = tuple(spec["coordinate_order"])
+n = len(names)
+frames = 31
+t = np.linspace(0.0, 0.30, frames)           # 10 ms frames, 0.3 s window
+q = np.zeros((frames, n))                     # a stationary baseline: the golfer stands still
+v = np.zeros((frames, n))
+tau = np.zeros((frames, n))                   # root efforts are zero by policy; joints zero here
+meta = CandidateMetadata(schema_version=CANDIDATE_SCHEMA_VERSION, profile=CandidateProfile.DYNAMIC,
+                         engine="pinocchio", model_name="full_body_v1",
+                         model_sha256=hashlib.sha256(raw).hexdigest(),
+                         coordinate_names=names, velocity_names=names, actuator_names=names)
+cand = MatchedSwingCandidate(metadata=meta, time_s=t, q=q, v=v, tau=tau)
+session = CandidateSession(candidate=cand, specification=spec, candidate_sha256="0"*64,
+                           model_sha256=meta.model_sha256, coordinate_names=names,
+                           time_s=t, q=q, v=v, tau=tau)
+print("supports_counterfactuals:", session.supports_counterfactuals)
+fork = create_counterfactual_rollout(session, 0, CounterfactualStrategy.CUSTOM,
+                                     control_override=tau.copy())   # identical controls = no intervention
+print("strategy:", fork.strategy.value, "| altered_tau == baseline tau:", np.array_equal(fork.altered_tau, tau))
+a0 = dict(zip(names, fork.a[0]))
+print("a_cf[0] root translation (m/s^2):", [round(a0[k], 4) for k in names[:3]])
+print("root translation after 0.30 s (m):", [round(x, 4) for x in fork.q[-1, :3]])
+print("divergence_rms of a no-op counterfactual:", fork.divergence_rms)
+print("is_accepted:", fork.is_accepted, "| reasons:", fork.rejection_reasons)
+print("constraint_status:", fork.constraint_status)

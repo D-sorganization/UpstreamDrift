@@ -1,0 +1,17 @@
+{
+  "issue": 16432,
+  "allowed_licenses": [
+    "cc0-1.0",
+    "cc-by-4.0",
+    "cc-by-sa-4.0",
+    "mit",
+    "apache-2.0",
+    "bsd-3-clause",
+    "original-clean-room-work"
+  ],
+  "forbidden_suffixes": [
+    ".avi", ".bmp", ".gif", ".heic", ".jpeg", ".jpg", ".mkv", ".mov", ".mp4",
+    ".pdf", ".tif", ".tiff", ".webm", ".webp"
+  ],
+  "forbidden_name_tokens": ["footage", "historic", "photo", "reference", "screenshot"]
+}

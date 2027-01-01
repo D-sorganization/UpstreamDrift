@@ -1,0 +1,10 @@
+{
+  "schema_version": "osim46-frame-parity/1",
+  "issue_ref": "#16346",
+  "bounds_status": "provisional",
+  "bounds_basis": "No cited source. The point and RMS limits are engineering placeholders for a rigid frame change of identical model positions, where a correct rotation gives errors at floating-point round-off. min_points is 3 because three non-collinear points are the fewest that fix a rigid frame. min_frame_spread_m rejects point sets too close to a line to reveal a rotation about it.",
+  "max_point_error_m": 0.001,
+  "max_rms_error_m": 0.0005,
+  "min_points": 3,
+  "min_frame_spread_m": 0.05
+}

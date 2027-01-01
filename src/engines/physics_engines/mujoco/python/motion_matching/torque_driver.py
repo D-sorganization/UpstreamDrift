@@ -212,6 +212,14 @@ class PolynomialTorqueDriver(AbstractContextManager["PolynomialTorqueDriver"]):
             return self._piecewise.evaluate(t)
         return _evaluate_polynomial(self._theta, t - self._t0)
 
+    def control_at(self, t: float) -> NDArray[np.float64]:
+        """Return the torque the callback writes to ``data.ctrl`` at time ``t``.
+
+        This is :meth:`evaluate` limited to the actuator ``ctrlrange`` when
+        the driver was built with ``clip_to_ctrlrange=True``.
+        """
+        return np.clip(self.evaluate(t), self._ctrl_lo, self._ctrl_hi)
+
     def install(self) -> None:
         """Register ``self`` as the process-global ``mjcb_control`` callback."""
         import mujoco  # local import — keeps top-level import-free for tests

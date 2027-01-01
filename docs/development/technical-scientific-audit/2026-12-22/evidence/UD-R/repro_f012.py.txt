@@ -1,0 +1,11 @@
+"""Check the expected values proposed in UD-R-09 against the real binding."""
+import upstream_physics as up
+ball = up.AeroBallProperties(mass=0.04593, radius=0.02135, drag_coefficient=0.0, spin_decay_rate=0.0)
+air = up.AirProperties(density=0.0, viscosity=1.81e-5, temperature=288.15, pressure=101325.0)
+g = 9.80665
+r = up.simulate_ball_trajectory_py([0.,0.,0.],[30.,0.,20.],[0.,1.,0.],0.0,[0.,0.,-g],[0.,0.,0.],ball,air,up.IntegratorConfig(dt=1e-3,max_steps=20000))
+p = r.get_points(); m = max(max(abs(q.x-30*q.t),abs(q.z-(20*q.t-.5*g*q.t**2)),abs(q.vz-(20-g*q.t))) for q in p[:-1])
+print("points",len(p),"max interior error",m,"last z",p[-1].z,"x_land",p[-1].x,"exact",30*2*20/g,"err",p[-1].x-30*2*20/g,"bound",g*1e-6/8*30/20)
+for cor,fr,vx,want in ((1.0,0.0,0.0,10.0),(0.5,0.0,0.0,5.0),(0.5,0.0,7.0,(49+25)**.5)):
+    c = up.ContactParameters(cor=cor, friction=fr); o = up.calculate_impact_py(vx,0.0,-10.0,0.0,c)
+    print("cor",cor,"vx",vx,"speed",o.speed,"expected",want)

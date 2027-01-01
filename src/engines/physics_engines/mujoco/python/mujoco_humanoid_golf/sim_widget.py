@@ -264,6 +264,13 @@ class MuJoCoSimWidget(  # type: ignore[misc]
         """Set the MuJoCo simulation data on the physics engine."""
         self.engine.data = value
 
+    def open_meshcat_browser(self) -> bool:
+        """Open the adapter's Meshcat URL; True only if the browser actually opened."""
+        if self.meshcat_adapter is None:
+            logger.warning("Meshcat adapter not initialized")
+            return False
+        return self.meshcat_adapter.open_browser()
+
     # -------- MuJoCo setup --------
 
     def load_model_async(self, xml_source: str, is_file: bool = False) -> None:
@@ -283,7 +290,9 @@ class MuJoCoSimWidget(  # type: ignore[misc]
         self.loader_thread.start()
 
     def _on_model_loaded_async(self, model: Any, data: Any, error_msg: str) -> None:
-        """Handle completion of async model loading."""
+        """Apply an async load result unless release_resources made it stale."""
+        if self.loader_thread is None or self.sender() is not self.loader_thread:
+            return  # finished after the widget was closed; do not revive it
         if error_msg:
             logger.error("Async load failed: %s", error_msg)
             self.label.setText(f"Error loading model: {error_msg}")
@@ -653,12 +662,14 @@ class MuJoCoSimWidget(  # type: ignore[misc]
         Must run while the widget (and its GL context) is still alive, i.e.
         before Qt destroys it; otherwise the renderer is freed after its
         context and the process dies with an access violation (UD #12914).
-        Idempotent. Postcondition: ``self.renderer is None``.
+        Idempotent. Postcondition: ``renderer`` and ``loader_thread`` are None.
         """
         self.stop_simulation()
         thread = getattr(self, "loader_thread", None)
-        if thread is not None and thread.isRunning():
+        if thread is not None:
+            thread.setParent(self)  # outlives the join; its queued result is stale
             thread.wait(5000)
+        self.loader_thread = None
         release_renderer(self.renderer)
         self.renderer = None
 
@@ -1012,29 +1023,19 @@ class MuJoCoSimWidget(  # type: ignore[misc]
         try:
             eigvals, eigvecs = np.linalg.eigh(Lambda_inv)
             body_pos = self.data.xpos[body_id]
+            adapter = self.meshcat_adapter
+
+            def _draw(name: str, radii: np.ndarray, color: int) -> None:
+                adapter.draw_ellipsoid(
+                    name, body_pos, eigvecs, radii, color=color, opacity=0.3
+                )
 
             if self.show_mobility_ellipsoid:
-                radii = np.sqrt(np.maximum(eigvals, 1e-6))
-                self.meshcat_adapter.draw_ellipsoid(
-                    "mobility",
-                    body_pos,
-                    eigvecs,
-                    radii,
-                    color=0x00FF00,
-                    opacity=0.3,
-                )
+                _draw("mobility", np.sqrt(np.maximum(eigvals, 1e-6)), 0x00FF00)
 
             if self.show_force_ellipsoid:
-                radii_force = 1.0 / np.sqrt(np.maximum(eigvals, 1e-6))
-                radii_force = np.clip(radii_force, 0.01, 5.0)
-                self.meshcat_adapter.draw_ellipsoid(
-                    "force",
-                    body_pos,
-                    eigvecs,
-                    radii_force,
-                    color=0xFF0000,
-                    opacity=0.3,
-                )
+                radii = np.clip(1.0 / np.sqrt(np.maximum(eigvals, 1e-6)), 0.01, 5.0)
+                _draw("force", radii, 0xFF0000)
 
         except (ValueError, TypeError, RuntimeError) as e:
             logger.warning("Failed to compute ellipsoids: %s", e)

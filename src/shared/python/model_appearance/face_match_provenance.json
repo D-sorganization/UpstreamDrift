@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "verified_on": "2026-12-15",
+  "policy": "Commercial-permissive artifacts only; GPL/AGPL MPFB2 code stays out-of-process in headless Blender and is never imported into UpstreamDrift.",
+  "artifacts": [
+    {"artifact_id": "mediapipe_face_landmarker", "spdx": "Apache-2.0", "verified": true, "source_url": "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task", "licence_evidence": "https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE", "pin": "face_landmarker float16/1 bundle, sha256 computed 2026-12-15", "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff"},
+    {"artifact_id": "opencv_zoo_sface", "spdx": "Apache-2.0", "verified": true, "source_url": "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx", "licence_evidence": "https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/LICENSE", "pin": "face_recognition_sface_2021dec.onnx, sha256 computed 2026-12-15", "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"},
+    {"artifact_id": "mpfb2_basis", "spdx": "CC0-1.0", "verified": true, "source_url": "https://github.com/makehumancommunity/mpfb2", "licence_evidence": "https://github.com/makehumancommunity/mpfb2/blob/master/LICENSE.md", "pin": "CC0-1.0 assets only (base mesh, targets, rigs, poses); GPL-3.0 source code excluded and transferred out-of-process", "sha256": null}
+  ],
+  "excluded_restricted": ["MICA", "DECA", "EMOCA", "SMIRK", "HRN", "NextFace", "3DDFA-V3", "BFM", "nvdiffrast", "restricted ArcFace"]
+}

@@ -1,0 +1,49 @@
+"""Compare repo estimators against de Leva (1996) Table 4 whole rows."""
+import sys
+
+
+import numpy as np
+from src.shared.python.anthropometrics.estimators.from_de_leva import DeLevaEstimator
+from src.shared.python.anthropometrics.estimators.from_zatsiorsky import ZatsiorskyEstimator
+from src.shared.python.anthropometrics.estimators.from_dempster import DempsterEstimator
+from src.shared.python.body_segment_parameters.de_leva_1996 import table4_row, match_row, table4_rows
+
+H, M = 1.741, 73.0  # de Leva male reference subject
+ref = {  # model segment -> de Leva whole row
+    "pelvis": "lpt_omph_midh", "lumbar": "mpt_xyph_omph", "thorax": "upt_cerv_xyph",
+    "head": "head_vert_cerv", "left_upper_arm": "upper_arm_sjc_ejc",
+    "left_forearm": "forearm_ejc_wjc", "left_hand": "hand_wjc_met3",
+    "left_thigh": "thigh_hjc_kjc", "left_shin": "shank_kjc_ajc", "left_foot": "foot_heel_ttip",
+}
+def ref_vals(row_id):
+    r = table4_row(row_id, "male")
+    m = r.mass_fraction * M
+    L = r.length_m
+    return m, L, r.com_fraction * L, [m * (k * L) ** 2 for k in r.radii]
+
+for label, est in (("de_leva", DeLevaEstimator()), ("zatsiorsky", ZatsiorskyEstimator()), ("dempster", DempsterEstimator())):
+    s = est.estimate(subject_id="ref", height_m=H, mass_kg=M, sex="M")
+    seg = dict(s.segments)
+    print(f"\n=== {label}: total mass {sum(p.mass_kg for _, p in s.segments):.4f} kg")
+    print(f"{'segment':16s} {'m':>7s} {'L':>7s} {'com':>7s} {'Ixx':>9s} {'Iyy':>9s} {'Izz':>9s} | ratio to de Leva row (L, com, Ixx, Iyy, Izz)")
+    for name, row_id in ref.items():
+        p = seg[name]
+        m, L, com, I = ref_vals(row_id)
+        d = np.diag(p.inertia_tensor)
+        print(f"{name:16s} {p.mass_kg:7.3f} {p.length_m:7.4f} {p.com_xyz_m[2]:7.4f} {d[0]:9.5f} {d[1]:9.5f} {d[2]:9.5f} | "
+              f"{p.length_m/L:5.2f} {p.com_xyz_m[2]/com:5.2f} {d[0]/I[0]:6.2f} {d[1]/I[1]:6.2f} {d[2]/I[2]:6.2f}")
+    # trunk longitudinal inertia conservation: parts are coaxial, so sum(Izz parts) should ~= whole-trunk Izz
+    whole = table4_row("trunk_cerv_midh", "male")
+    Izz_whole = whole.mass_fraction * M * (whole.radii[2] * whole.length_m) ** 2
+    Izz_parts = sum(np.diag(seg[n].inertia_tensor)[2] for n in ("pelvis", "lumbar", "thorax"))
+    print(f"sum Izz(pelvis+lumbar+thorax) = {Izz_parts:.4f} kg m^2 ; de Leva whole-trunk Izz = {Izz_whole:.4f} ; ratio {Izz_parts/Izz_whole:.3f}")
+
+# provenance: do the 'raw Zatsiorsky 1985' rows equal de Leva *adjusted* male rows?
+import json
+zs = json.load(open("<checkouts>/UpstreamDrift/src/shared/python/anthropometrics/estimators/ratios/zatsiorsky_seluyanov_1985.json"))
+print("\n=== zatsiorsky_seluyanov_1985.json rows matched against de Leva Table 4 (male)")
+for k, v in zs["segments"].items():
+    g = v["gyration_radii"]
+    rid = match_row("male", v["mass_ratio"], v["com_proximal_ratio"], (g["sagittal"], g["transverse"], g["longitudinal"]))
+    adj = None if rid is None else table4_row(rid, "male").adjusted
+    print(f"{k:10s} -> de Leva row {rid!s:20s} adjusted={adj}")

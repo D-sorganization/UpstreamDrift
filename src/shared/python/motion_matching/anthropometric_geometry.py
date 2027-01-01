@@ -51,6 +51,7 @@ from src.shared.python.hand_size import (
 )
 from src.shared.python.motion_matching.anthropometry import (
     DE_LEVA_MALE,
+    arm_segment_scales,
     de_leva_table_sha256,
     inertia_about_axis,
     segment_parameters,
@@ -313,6 +314,9 @@ class UpperBodyOptions:
     upper_ranges_deg: Mapping[str, tuple[float, float]] | None = None
     shoulder_girdle_mass: str = GIRDLE_MASS_ADDED
     shoulder_below_cervicale_m: float | None = None
+    #: Each replaces ``arm_scale`` for its own segment (``None``: shared).
+    upper_arm_scale: float | None = None
+    forearm_scale: float | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "handedness", validate_handedness(self.handedness))
@@ -368,7 +372,9 @@ def build_upper_body(
     ``trunk_scale`` multiplies the de Leva trunk length (hips to shoulder
     centre), ``arm_scale`` the upper arm and forearm lengths and
     ``shoulder_scale`` the biacromial breadth: subjects depart from mean
-    proportions and the capture decides these three.
+    proportions and the capture decides these three. ``upper_arm_scale`` and
+    ``forearm_scale`` (#15296) each replace ``arm_scale`` for their own segment
+    and are recorded in ``subject`` only when set.
 
     ``scale_hand_mass`` (default ``False``): ``native_geometry_spec_9967.json``
     (Simscape Multibody export) supplies ``GolfSwing3D_Kinetic/Grip/LHand`` and
@@ -470,6 +476,7 @@ def _dims(
     """Segment lengths for the subject, scaled by ``opts``."""
     trunk = segment_parameters(stature_m, mass_kg, "trunk").length_m * opts.trunk_scale
     pelvis_h = PELVIS_HEIGHT_FRACTION * trunk
+    arm = arm_segment_scales(opts.arm_scale, opts.upper_arm_scale, opts.forearm_scale)
     upper_arm = segment_parameters(stature_m, mass_kg, "upper_arm").length_m
     forearm = segment_parameters(stature_m, mass_kg, "forearm").length_m
     return _Dims(
@@ -480,8 +487,8 @@ def _dims(
         cervicale_h=trunk - pelvis_h,
         head_len=segment_parameters(stature_m, mass_kg, "head").length_m,
         clav=BIACROMIAL_FRACTION_OF_STATURE * stature_m * opts.shoulder_scale / 2,
-        upper_arm=upper_arm * opts.arm_scale,
-        forearm=forearm * opts.arm_scale,
+        upper_arm=upper_arm * arm["upper_arm"],
+        forearm=forearm * arm["forearm"],
     )
 
 
@@ -835,6 +842,14 @@ def _document(
                 if drop == SHOULDER_BELOW_CERVICALE_M
                 else {"shoulder_below_cervicale_m": drop}
             ),
+            **{
+                key: value
+                for key, value in (
+                    ("upper_arm_scale", opts.upper_arm_scale),
+                    ("forearm_scale", opts.forearm_scale),
+                )
+                if value is not None
+            },
         },
         "coordinate_ranges_deg": {
             k: list(v)

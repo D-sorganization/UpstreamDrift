@@ -284,6 +284,61 @@ _CITED = {
 }
 
 
+def _both(slots: tuple[str, ...], citation: str, neg: float, pos: float) -> dict:
+    """Map each slot's negative and positive direction to (citation, cited Nm)."""
+    pairs = (("negative", neg), ("positive", pos))
+    return {(slot, d): (citation, nm) for slot in slots for d, nm in pairs}
+
+
+def _sides(stem: str) -> tuple[str, ...]:
+    return (f"{stem}_l", f"{stem}_r")
+
+
+# Every other VERIFIED row, with the value as printed in the cited location.
+# Anderson 2007 Table 3, C1 male 18-25 (body weight x height normalized):
+# hip extension 0.161, hip flexion 0.113, knee flexion 0.087, knee extension
+# 0.163, plantar flexion 0.095, dorsiflexion 0.033. Ishida 2019 Table 1: trunk
+# flexion 325.0, extension 422.8, left rotation 72.4, right rotation 75.7 Nm.
+# Pan 2025 Results: male median lateral bending, left 71.3, right 63.2 Nm.
+# Kimura 2026 Table 1: seated rotation 68.7 Nm (one side measured). Leblanc 2015
+# Table 2: men elbow flexion 67.9, extension 59.6 Nm. Gulecyuz 2017 Table 4:
+# male 20-29 supination, non-dominant 10.68, dominant 11.33 Nm. Saul 2015
+# Table 2: male wrist extension 12.0 Nm (the smaller of WE and WF, both
+# directions). Vasavada 2001: men lateral bending 36, extension 52, flexion 30,
+# axial rotation 15 Nm.
+_ANDERSON = "CIT-ANDERSON-2007"
+
+
+def _anderson(neg_c1: float, pos_c1: float) -> tuple[float, float]:
+    return _bw_ref_tau(neg_c1), _bw_ref_tau(pos_c1)
+
+
+_TRUNK_FLEX = ("SpineInputY", "lumbar_flexion", "thoracic_flexion")
+_TRUNK_ROT = ("lumbar_axial_rotation", "thoracic_axial_rotation")
+_TRUNK_BEND = ("SpineInputX", "lumbar_lateral_bending", "thoracic_lateral_bending")
+_CITED.update(
+    {
+        **_both(_sides("hip_flexion"), _ANDERSON, *_anderson(0.161, 0.113)),
+        **_both(_sides("knee_angle"), _ANDERSON, *_anderson(0.087, 0.163)),
+        **_both(_sides("ankle_angle"), _ANDERSON, *_anderson(0.095, 0.033)),
+        **_both(_TRUNK_FLEX, "CIT-ISHIDA-2019", 422.8, 325.0),
+        **_both(_TRUNK_ROT, "CIT-ISHIDA-2019", 75.7, 72.4),
+        **_both(_TRUNK_BEND, "CIT-PAN-2025", 71.3, 63.2),
+        **_both(("TorsoInput",), "CIT-KIMURA-2026", 68.7, 68.7),
+        **_both(("LEInput", "REInput"), "CIT-LEBLANC-2015", 67.9, 59.6),
+        ("LFInput", "positive"): ("CIT-GULECYUZ-2017", 10.68),
+        ("RFInput", "positive"): ("CIT-GULECYUZ-2017", 11.33),
+        **_both(("LWInputY", "RWInputY"), "CIT-SAUL-2015", 12.0, 12.0),
+        **_both(("NeckInputX",), "CIT-VASAVADA-2001", 36.0, 36.0),
+        **_both(("NeckInputY",), "CIT-VASAVADA-2001", 52.0, 30.0),
+        **_both(("NeckInputZ",), "CIT-VASAVADA-2001", 15.0, 15.0),
+    }
+)
+# Sources whose cited value is printed only in the abstract. Kept visible here so
+# a reviewer can see which VERIFIED rows rest on an abstract (#12553).
+_ABSTRACT_ONLY = frozenset({"CIT-VASAVADA-2001"})
+
+
 def _torque_entries() -> list[dict]:
     return json.loads(_REGISTRY.read_text("utf-8"))["torque_capacity"]
 
@@ -299,12 +354,23 @@ def test_capacity_reproduces_cited_value(slot: str, direction: str) -> None:
     assert entry["verification_status"] == "VERIFIED"
     assert entry["assumed"] is False
     assert entry["source"]["citation_id"] == citation
-    assert entry["source"]["location"].startswith(("Table", "Results"))
+    prefixes = ("Abstract",) if citation in _ABSTRACT_ONLY else ("Table", "Results")
+    assert entry["source"]["location"].startswith(prefixes)
     vec = capacity_for((slot,), CapacitySubject(78.0, 1.71), actuated=(slot,))
     got = (
         vec.tau_max_positive_nm if direction == "positive" else vec.tau_max_negative_nm
     )
     assert got[0] == pytest.approx(nm, abs=0.01)
+
+
+def test_every_verified_entry_is_in_the_cited_value_table() -> None:
+    """Every VERIFIED row has a reproducing test, and only VERIFIED rows do."""
+    verified = {
+        (e["joint_slot"], e["direction"])
+        for e in _torque_entries()
+        if e["verification_status"] == "VERIFIED"
+    }
+    assert verified == set(_CITED)
 
 
 def test_spine_input_x_cites_pan_2025_lateral_bending() -> None:

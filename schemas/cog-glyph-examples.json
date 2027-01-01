@@ -1,0 +1,398 @@
+{
+  "arrow|golfer+club": {
+    "club_mass_kg": 0.32,
+    "cog_m": [
+      0.10199203187250998,
+      0.0,
+      0.9976095617529881
+    ],
+    "force_scale_m_per_n": 0.001,
+    "gravity_arrow": {
+      "clamped": true,
+      "head_base_m": [
+        0.10199203187250998,
+        0.0,
+        0.5296095617529881
+      ],
+      "head_radius_m": 0.0288,
+      "kind": "gravity",
+      "label": "gravity:cog",
+      "magnitude": 787.6701279999999,
+      "rgba": [
+        0.6,
+        0.6,
+        0.6,
+        1.0
+      ],
+      "shaft_radius_m": 0.012,
+      "tail_m": [
+        0.10199203187250998,
+        0.0,
+        0.9976095617529881
+      ],
+      "tip_m": [
+        0.10199203187250998,
+        0.0,
+        0.3976095617529881
+      ],
+      "units": "N"
+    },
+    "inclusion": "golfer+club",
+    "marker": null,
+    "mass_total_kg": 80.32,
+    "mode": "arrow"
+  },
+  "arrow|golfer-only": {
+    "club_mass_kg": null,
+    "cog_m": [
+      0.1,
+      0.0,
+      1.0
+    ],
+    "force_scale_m_per_n": 0.001,
+    "gravity_arrow": {
+      "clamped": true,
+      "head_base_m": [
+        0.1,
+        0.0,
+        0.532
+      ],
+      "head_radius_m": 0.0288,
+      "kind": "gravity",
+      "label": "gravity:cog",
+      "magnitude": 784.5319999999999,
+      "rgba": [
+        0.6,
+        0.6,
+        0.6,
+        1.0
+      ],
+      "shaft_radius_m": 0.012,
+      "tail_m": [
+        0.1,
+        0.0,
+        1.0
+      ],
+      "tip_m": [
+        0.1,
+        0.0,
+        0.4
+      ],
+      "units": "N"
+    },
+    "inclusion": "golfer-only",
+    "marker": null,
+    "mass_total_kg": 80.0,
+    "mode": "arrow"
+  },
+  "both|golfer+club": {
+    "club_mass_kg": 0.32,
+    "cog_m": [
+      0.10199203187250998,
+      0.0,
+      0.9976095617529881
+    ],
+    "force_scale_m_per_n": 0.001,
+    "gravity_arrow": {
+      "clamped": true,
+      "head_base_m": [
+        0.10199203187250998,
+        0.0,
+        0.5296095617529881
+      ],
+      "head_radius_m": 0.0288,
+      "kind": "gravity",
+      "label": "gravity:cog",
+      "magnitude": 787.6701279999999,
+      "rgba": [
+        0.6,
+        0.6,
+        0.6,
+        1.0
+      ],
+      "shaft_radius_m": 0.012,
+      "tail_m": [
+        0.10199203187250998,
+        0.0,
+        0.9976095617529881
+      ],
+      "tip_m": [
+        0.10199203187250998,
+        0.0,
+        0.3976095617529881
+      ],
+      "units": "N"
+    },
+    "inclusion": "golfer+club",
+    "marker": {
+      "camera_facing": true,
+      "center_m": [
+        0.10199203187250998,
+        0.0,
+        0.9976095617529881
+      ],
+      "depth_test": false,
+      "halo_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        0.85
+      ],
+      "halo_width_px": 2.0,
+      "quadrant_rgba": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "screen_radius_px": 12.0
+    },
+    "mass_total_kg": 80.32,
+    "mode": "both"
+  },
+  "both|golfer-only": {
+    "club_mass_kg": null,
+    "cog_m": [
+      0.1,
+      0.0,
+      1.0
+    ],
+    "force_scale_m_per_n": 0.001,
+    "gravity_arrow": {
+      "clamped": true,
+      "head_base_m": [
+        0.1,
+        0.0,
+        0.532
+      ],
+      "head_radius_m": 0.0288,
+      "kind": "gravity",
+      "label": "gravity:cog",
+      "magnitude": 784.5319999999999,
+      "rgba": [
+        0.6,
+        0.6,
+        0.6,
+        1.0
+      ],
+      "shaft_radius_m": 0.012,
+      "tail_m": [
+        0.1,
+        0.0,
+        1.0
+      ],
+      "tip_m": [
+        0.1,
+        0.0,
+        0.4
+      ],
+      "units": "N"
+    },
+    "inclusion": "golfer-only",
+    "marker": {
+      "camera_facing": true,
+      "center_m": [
+        0.1,
+        0.0,
+        1.0
+      ],
+      "depth_test": false,
+      "halo_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        0.85
+      ],
+      "halo_width_px": 2.0,
+      "quadrant_rgba": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "screen_radius_px": 12.0
+    },
+    "mass_total_kg": 80.0,
+    "mode": "both"
+  },
+  "off|golfer+club": {
+    "club_mass_kg": 0.32,
+    "cog_m": [
+      0.10199203187250998,
+      0.0,
+      0.9976095617529881
+    ],
+    "force_scale_m_per_n": 0.001,
+    "gravity_arrow": null,
+    "inclusion": "golfer+club",
+    "marker": null,
+    "mass_total_kg": 80.32,
+    "mode": "off"
+  },
+  "off|golfer-only": {
+    "club_mass_kg": null,
+    "cog_m": [
+      0.1,
+      0.0,
+      1.0
+    ],
+    "force_scale_m_per_n": 0.001,
+    "gravity_arrow": null,
+    "inclusion": "golfer-only",
+    "marker": null,
+    "mass_total_kg": 80.0,
+    "mode": "off"
+  },
+  "symbol|golfer+club": {
+    "club_mass_kg": 0.32,
+    "cog_m": [
+      0.10199203187250998,
+      0.0,
+      0.9976095617529881
+    ],
+    "force_scale_m_per_n": 0.001,
+    "gravity_arrow": null,
+    "inclusion": "golfer+club",
+    "marker": {
+      "camera_facing": true,
+      "center_m": [
+        0.10199203187250998,
+        0.0,
+        0.9976095617529881
+      ],
+      "depth_test": false,
+      "halo_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        0.85
+      ],
+      "halo_width_px": 2.0,
+      "quadrant_rgba": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "screen_radius_px": 12.0
+    },
+    "mass_total_kg": 80.32,
+    "mode": "symbol"
+  },
+  "symbol|golfer-only": {
+    "club_mass_kg": null,
+    "cog_m": [
+      0.1,
+      0.0,
+      1.0
+    ],
+    "force_scale_m_per_n": 0.001,
+    "gravity_arrow": null,
+    "inclusion": "golfer-only",
+    "marker": {
+      "camera_facing": true,
+      "center_m": [
+        0.1,
+        0.0,
+        1.0
+      ],
+      "depth_test": false,
+      "halo_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        0.85
+      ],
+      "halo_width_px": 2.0,
+      "quadrant_rgba": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "screen_radius_px": 12.0
+    },
+    "mass_total_kg": 80.0,
+    "mode": "symbol"
+  }
+}

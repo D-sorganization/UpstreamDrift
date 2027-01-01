@@ -1,0 +1,12 @@
+{
+  "sweep_alphas": [0.0, 0.25, 0.5, 0.75, 1.0],
+  "scapula_axis": [1.0, 0.0, 0.0],
+  "min_scapula_disp_m": 0.0001,
+  "min_scapula_follow_ratio": 0.55,
+  "max_seam_gap_m": 0.002,
+  "min_edge_stretch_ratio": 0.65,
+  "max_edge_stretch_ratio": 1.45,
+  "weight_sum_tol": 1e-6,
+  "physics_atol": 1e-12,
+  "expected_nq": 52
+}

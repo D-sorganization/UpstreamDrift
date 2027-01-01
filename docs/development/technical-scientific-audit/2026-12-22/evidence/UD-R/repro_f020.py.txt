@@ -1,0 +1,23 @@
+"""F-UD-020 reproduction: narrow_catch(BaseException) and managed_popen timeout."""
+import logging, sys, time; logging.disable(logging.CRITICAL)
+from src.shared.python.core.process_safety import narrow_catch, managed_popen
+try:
+    with narrow_catch(Exception, log_message="x"):
+        pass
+except ValueError as e:
+    print("narrow_catch(Exception)      -> ValueError (rejected):", str(e)[:60])
+swallowed = False
+with narrow_catch(BaseException, log_message="x"):
+    raise KeyboardInterrupt()
+swallowed = True
+print("narrow_catch(BaseException)  -> accepted; KeyboardInterrupt swallowed:", swallowed)
+with narrow_catch(KeyboardInterrupt, SystemExit, log_message="x"):
+    raise SystemExit(3)
+print("narrow_catch(KeyboardInterrupt, SystemExit) -> SystemExit swallowed: True")
+t0 = time.time()
+try:
+    with managed_popen([sys.executable, "-c", "import time; time.sleep(10)"], timeout=0.3) as proc:
+        pass
+    print(f"managed_popen(sleep 10, timeout=0.3) -> no exception; returncode={proc.returncode}; elapsed={time.time()-t0:.1f}s")
+except Exception as e:
+    print("managed_popen timeout -> raised", type(e).__name__)

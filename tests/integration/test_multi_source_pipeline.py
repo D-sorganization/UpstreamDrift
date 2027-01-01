@@ -1,7 +1,7 @@
 """End-to-end integration tests for the multi-source motion-target pipeline.
 
 These tests stitch together the loader / target / dispatcher surface against
-the real C3D and ``.mat`` artefacts in the repository. They verify:
+the real C3D artefacts and the synthetic ``.mat`` fixture (#16772). They verify:
 
 * The simulation timegrid contract (1 kHz x 0.300 s -> 301 samples,
   ``time[0] == 0``, ``impact_idx == 251``).
@@ -18,7 +18,7 @@ target branch.
 Wave-4 dependencies (skipped until merged):
 
 * ``BodyTarget`` + ``load_body_target`` -- waiting on #4481.
-* ``.mat`` club loader (rob_neal corpus) -- waiting on #4490.
+* ``.mat`` club loader (synthetic fixture) -- waiting on #4490.
 * ``ClubBallTarget`` / ``MultiSourceTarget`` aggregator -- waiting on #4482.
 """
 
@@ -37,7 +37,6 @@ DATA_DIR = REPO_ROOT / "data"
 PINOCCHIO_DATA_DIR = (
     REPO_ROOT / "src" / "engines" / "physics_engines" / "pinocchio" / "data"
 )
-ROB_NEAL_DIR = PINOCCHIO_DATA_DIR / "rob_neal"
 OPTICAL_DIR = PINOCCHIO_DATA_DIR / "optical_tour_average"
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures" / "motion_matching"
 
@@ -51,11 +50,9 @@ CLUB_BASELINES_C3D: dict[str, float] = {
     "C3D_TA_Driver.c3d": 51.0,
     "C3D_TA_Iron.c3d": 39.6,
 }
+# Analytic impact clubface speed of the synthetic fixture (generate_fixture.py).
 CLUB_BASELINES_MAT: dict[str, float] = {
-    "TW_ProV1.mat": 51.67,
-    "TW_wiffle.mat": 51.70,
-    "GW_ProV1.mat": 51.72,
-    "GW_wiffle.mat": 50.77,
+    "SYN_driver.mat": 45.0,
 }
 SPEED_TOL_MPS = 0.5
 
@@ -116,24 +113,18 @@ C3D_FIXTURES: list[tuple[str, Path]] = [
 # ---------------------------------------------------------------------------
 
 
-MAT_FIXTURES: list[tuple[str, Path]] = [
-    (name, ROB_NEAL_DIR / name) for name in CLUB_BASELINES_MAT
-]
-
-
-@pytest.mark.parametrize(
-    "filename, path",
-    MAT_FIXTURES,
-    ids=[name for name, _ in MAT_FIXTURES],
-)
-def test_mat_club_pipeline_grid_and_kinematics(filename: str, path: Path) -> None:
+@pytest.mark.parametrize("filename", sorted(CLUB_BASELINES_MAT))
+def test_mat_club_pipeline_grid_and_kinematics(filename: str, tmp_path: Path) -> None:
     """``.mat`` club loader: timegrid contract + impact clubhead-speed sanity.
 
     Skipped until issue #4490 lands the ``.mat`` dispatch in
     ``load_club_target``.
     """
-    if not path.exists():
-        pytest.skip(f".mat fixture not present in workspace: {path}")
+    # Documented synthetic .mat pair (#16772); see its PROVENANCE.md.
+    from tests.fixtures.club_swing_synthetic.generate_fixture import write_fixture
+
+    path = write_fixture(tmp_path)[0]
+    assert path.name == filename
     suffix = path.suffix.lower()
     try:
         target = _maybe_load_club_target(path)

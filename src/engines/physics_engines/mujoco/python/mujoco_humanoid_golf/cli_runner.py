@@ -120,10 +120,14 @@ def run_simulation(
     duration_s: float,
     control_system: ControlSystem,
 ) -> SwingRecorder:
-    """Simulate the provided model for the requested duration."""
+    """Simulate the provided model for the requested duration.
+
+    A model without a club head still runs: the analyzer logs a warning and the
+    club-head speed is recorded as missing rather than as 0 m/s.
+    """
     if model is None:
         raise ValueError("model must be provided")
-    analyzer = BiomechanicalAnalyzer(model, data, require_club_head=True)
+    analyzer = BiomechanicalAnalyzer(model, data)
     recorder = SwingRecorder()
     recorder.start_recording()
 
@@ -133,7 +137,10 @@ def run_simulation(
         velocities = data.qvel[: model.nu] if model.nu <= len(data.qvel) else None
         data.ctrl[:] = control_system.compute_control_vector(velocities)
         mujoco.mj_step(model, data)
-        recorder.record_frame(analyzer.extract_full_state())
+        frame = analyzer.extract_full_state()
+        if analyzer.club_head_id is None:
+            frame.club_head_speed = None
+        recorder.record_frame(frame)
 
     recorder.stop_recording()
     return recorder

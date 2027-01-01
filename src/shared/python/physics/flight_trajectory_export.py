@@ -80,6 +80,9 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from src.shared.python.impact_parameters.face_launch_contract import (
+        ValidatedLaunchStateV1,
+    )
     from src.shared.python.physics.swing_ball_flight_pipeline import PipelineResult
 
 from .flight_models import FlightModelRegistry, FlightModelType, FlightResult
@@ -120,6 +123,7 @@ __all__ = [
     "TRAJECTORY_RECORD_FIELDS",
     "UD_FLIGHT_FAMILY",
     "VELOCITY_CHANNEL",
+    "export_validated_launch_state",
     "flight_result_to_trajectory_record",
     "pipeline_result_to_trajectory_record",
     "trajectory_parameter_digest",
@@ -366,3 +370,21 @@ def trajectory_record_to_json(record: Mapping[str, Any]) -> str:
     return json.dumps(
         dict(record), allow_nan=False, separators=(",", ":"), sort_keys=True
     )
+
+
+def export_validated_launch_state(state: ValidatedLaunchStateV1) -> dict[str, object]:
+    """Export a validated impact launch state as ``ud.impact_launch_state/1``.
+
+    Single-hop facade (#14563) so flight consumers read one canonical SI,
+    ``z_up_rh`` payload without reaching into frame or kinematic internals.
+
+    Raises:
+        TypeError: If ``state`` is not a ``ValidatedLaunchStateV1``.
+    """
+    from src.shared.python.impact_parameters.face_launch_contract import (
+        ValidatedLaunchStateV1 as _State,
+    )
+
+    if not isinstance(state, _State):
+        raise TypeError("state must be a ValidatedLaunchStateV1")
+    return state.to_schema_dict()

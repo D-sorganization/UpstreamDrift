@@ -1,0 +1,28 @@
+"""UD-O: research MPC dynamics on an engine that follows the repo's real engine API
+(set_state(q, v), no set_joint_positions / set_joint_velocities / n_q / n_v)."""
+import numpy as np
+from src.research.mpc.controller import ModelPredictiveController
+
+
+class RealApiEngine:
+    """Unit-mass 2-DoF double integrator exposing the same state API as the Pinocchio/MuJoCo/Drake engines."""
+    def __init__(self):
+        self.q, self.v, self.tau = np.zeros(2), np.zeros(2), np.zeros(2)
+    def set_state(self, q, v): self.q, self.v = np.array(q, float), np.array(v, float)
+    def get_joint_positions(self): return self.q.copy()
+    def get_joint_velocities(self): return self.v.copy()
+    def set_joint_torques(self, tau): self.tau = np.array(tau, float)
+    def step(self, dt=None):
+        self.v = self.v + self.tau * dt; self.q = self.q + self.v * dt
+    def reset(self): self.__init__()
+
+
+eng = RealApiEngine()
+mpc = ModelPredictiveController(eng, horizon=5, dt=0.1)
+print("state/control dimensions assumed by the controller for a 2-DoF model:", mpc._n_x, mpc._n_u)
+x = np.array([1.0, 2.0, 0.0, 0.0]); u = np.array([1.0, 1.0])
+try:
+    a = mpc._dynamics(x, u); b = mpc._dynamics(x, u)
+    print("f(x,u) first call :", a); print("f(x,u) second call:", b, " (same x and u; a state-transition function must return the same value)")
+except Exception as e:
+    print("dynamics raised:", type(e).__name__, e)

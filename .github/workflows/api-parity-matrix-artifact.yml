@@ -1,0 +1,76 @@
+# api-parity-matrix-artifact.yml — publish the generated API vs PyQt6 vs web
+# parity matrix and the four-surface capability inventory after merge.
+# Report-only: it never gates on the count (#17267) or the inventory (#18334).
+name: API Parity Matrix Artifact
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-parity-matrix-artifact-${{ github.ref }}
+  # Push and workflow_dispatch are not pull_request, so the publish lane is not cancelled.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  publish:
+    name: Publish API Parity Matrix
+    runs-on: d-sorg-fleet-docker
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch pinned Tools packages
+        uses: ./.github/actions/fetch-pinned-tools
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v5.4.0
+        with:
+          python-version: "3.12"
+      # Importing src.config needs numpy and pyyaml on top of the pinned Tools
+      # tree; pydantic and jsonschema let the inventory read the ud-sim-mcp tool
+      # list and the registry contract (#18334).
+      - name: Install import dependencies
+        run: |
+          set -euo pipefail
+          python3 -m venv "${RUNNER_TEMP}/api-parity-venv"
+          "${RUNNER_TEMP}/api-parity-venv/bin/python" -m pip install \
+            --disable-pip-version-check "numpy==2.2.6" "pyyaml==6.0.2" "pydantic==2.12.5" "jsonschema==4.26.0"
+      - name: Generate the matrix outside the worktree
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/api-parity-matrix"
+          "${RUNNER_TEMP}/api-parity-venv/bin/python" \
+            -m scripts.generate_api_parity_matrix --out-dir "$dest"
+          cat "${dest}/api_parity_matrix.md" >> "$GITHUB_STEP_SUMMARY"
+      # Non-gating (#18334): the inventory lists every discovered surface entry
+      # and the entries the registry has not mapped. Surfaces that cannot be
+      # introspected in this slim venv are reported as unverifiable-in-CI.
+      - name: Generate the four-surface capability inventory (report-only)
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/api-parity-matrix"
+          "${RUNNER_TEMP}/api-parity-venv/bin/python" \
+            -m scripts.capability_registry.inventory --out-dir "$dest" \
+            --commit-sha "${{ github.sha }}" --run-date "$(date -u +%F)"
+          cat "${dest}/capability_inventory.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload API parity matrix artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: api-parity-matrix
+          path: |
+            ${{ runner.temp }}/api-parity-matrix/api_parity_matrix.json
+            ${{ runner.temp }}/api-parity-matrix/api_parity_matrix.md
+            ${{ runner.temp }}/api-parity-matrix/capability_inventory.json
+            ${{ runner.temp }}/api-parity-matrix/capability_inventory.md
+          if-no-files-found: error
+          retention-days: 14

@@ -28,7 +28,10 @@ from src.shared.python.hand_size import (
     resolve_hand_length_m,
     validate_hand_length_m,
 )
-from src.shared.python.model_appearance.golfer_model_versions import warn_if_deprecated
+from src.shared.python.model_appearance.golfer_model_versions import (
+    resolve_golfer_backend,
+    warn_if_deprecated,
+)
 from src.shared.python.model_appearance.grip_pose import (
     DEFAULT_GRIP_POSE,
     GripPose,
@@ -169,8 +172,6 @@ def resolved_hand_spec(spec_document: Mapping[str, Any]) -> ResolvedHandSpec:
         pose=pose,
         hand_length_m=length,
         wrist_dorsal_axes=dorsal_axes,
-        visual_backend=str(
-            subject.get("hand_visual_backend", DEFAULT_HAND_VISUAL_BACKEND)
-        ),
+        visual_backend=resolve_golfer_backend(spec_document, "hand_visual_backend"),
         grip_configured=configured is not None,
     )

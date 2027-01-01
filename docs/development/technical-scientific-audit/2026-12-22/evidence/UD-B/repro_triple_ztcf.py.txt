@@ -1,0 +1,23 @@
+import _golfer_env  # noqa
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.pendulum_simulator import physics_triple as pt, counterfactual as cf
+np.set_printoptions(precision=4, suppress=True, linewidth=150)
+p = pt.TriplePendulumParams(m1=4.0, m2=1.5, m3=0.5, L1=0.3, L2=0.35, L3=1.1)   # default damping
+print("default damping b1,b2,b3 =", p.b1, p.b2, p.b3)
+state = np.array([0.6, -0.4, 0.9, 6.0, -8.0, 20.0])      # downswing-like joint rates
+# what the integrator does with tau = 0 (the model's own equations of motion)
+dx = pt.equations_of_motion(state, 0.0, p, lambda t: (0.0, 0.0, 0.0))
+qdd_eom = np.asarray(dx)[3:]
+qdd_cf = cf._zero_torque_qddot_triple(state, p)
+print("EOM with tau=0          qdd =", qdd_eom)
+print("_zero_torque_qddot_triple   =", qdd_cf)
+print("difference                  =", qdd_cf - qdd_eom, " (rel. to |EOM|: %.1f%%)" % (100*np.linalg.norm(qdd_cf-qdd_eom)/np.linalg.norm(qdd_eom)))
+M = pt.mass_matrix(state[1], state[2], p)
+print("M^-1 * friction_torque      =", np.linalg.solve(M, pt.friction_torque_vector(*state[3:], p)))
+f_cf = cf.zero_torque_joint_forces_triple(state, p)
+f_full = pt.net_joint_forces(state, qdd_eom, p)
+k = sorted(f_cf)[0]
+print("zero-torque joint forces vs actual forces at tau=0 (should be identical):")
+for k in f_cf:
+    print(f"   {k}: counterfactual {np.round(f_cf[k],3)}   actual {np.round(f_full[k],3)}")

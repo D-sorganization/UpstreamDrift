@@ -96,7 +96,18 @@ from src.api.utils.path_validation import (  # noqa: E402
 )
 from src.api.services.chat_app_context import make_app_state_provider  # noqa: E402
 from src.shared.python.app_state import get_state_logger  # noqa: E402
-from src.shared.python.config.environment import get_golf_port, is_production  # noqa: E402
+from src.shared.python.config.environment import (  # noqa: E402
+    get_api_host,
+    get_env_bool,
+    get_golf_port,
+    is_production,
+)
+from src.api.local_bind import (  # noqa: E402
+    DEFAULT_LOCAL_BIND_HOST,
+    REMOTE_BIND_ENV,
+    resolve_local_bind_host,
+)
+from src.sim_run.agent_api import read_auth_token  # noqa: E402
 from src.shared.python.logging_pkg.logging_config import get_logger  # noqa: E402
 
 logger = get_logger(__name__)
@@ -756,6 +767,8 @@ def _register_spa_catch_all(app: FastAPI, ui_path: Path) -> None:
                     status_code=404,
                     content={"detail": "API route not found", "path": full_path},
                 )
+            if page := local_capability.ui_cannot_authenticate_page(request):
+                return page
             if full_path:
                 static_file = _safe_join(ui_path, full_path)
                 if (
@@ -1014,7 +1027,8 @@ def create_local_app() -> FastAPI:
     # Health check and diagnostic endpoints
     _register_health_and_diagnostic_endpoints(app, engine_manager)
 
-    # Register every discovered route module (no auth required in local mode)
+    # Register every discovered route module. The local capability guard (and
+    # the agent bearer token, once configured) is what authenticates them.
     _register_api_routers(app)
 
     # Store engine manager for diagnostics
@@ -1080,10 +1094,17 @@ def print_matrix_status(message: str, indent: int = 4) -> None:
     logger.info("%s%s>%s %s%s%s", " " * indent, GREEN, RESET, GREEN, message, RESET)
 
 
-def print_server_info(host: str, port: int) -> None:
+def print_server_info(
+    host: str, port: int, *, agent_token_required: bool = False
+) -> None:
     """Print server info box."""
     if not (host is not None):
         raise ValueError("host must be provided")
+    mode = (
+        "LOCAL (agent bearer token required)"
+        if agent_token_required
+        else "LOCAL (no auth required)"
+    )
     CYAN = "\033[38;5;51m"
     RESET = "\033[0m"
 
@@ -1095,7 +1116,7 @@ def print_server_info(host: str, port: int) -> None:
     │  Running at: http://{host}:{port:<5}                       │
     │  API Docs:   http://{host}:{port}/api/docs               │
     │                                                         │
-    │  Mode: LOCAL (no auth required)                         │
+    │  Mode: {mode:<49}│
     │  Press Ctrl+C to stop.                                  │
     └─────────────────────────────────────────────────────────┘{RESET}
     """)
@@ -1103,7 +1124,7 @@ def print_server_info(host: str, port: int) -> None:
         logger.info("\n    Golf Modeling Suite - Local Server")
         logger.info("    Running at: http://%s:%s", host, port)
         logger.info("    API Docs:   http://%s:%s/api/docs", host, port)
-        logger.info("    Mode: LOCAL (no auth required)")
+        logger.info("    Mode: %s", mode)
         logger.info("    Press Ctrl+C to stop.\n")
 
 
@@ -1141,10 +1162,16 @@ def main() -> None:
 
     logger.info("\n%sInitializing Golf Modeling Suite...%s\n", DIM, RESET)
 
-    app = create_local_app()
+    # Resolve the bind before building the app so a refused exposure fails
+    # fast instead of after the engine manager has loaded.
+    token_configured = read_auth_token() is not None
+    host = resolve_local_bind_host(
+        get_api_host(default=DEFAULT_LOCAL_BIND_HOST),
+        opt_in=get_env_bool(REMOTE_BIND_ENV, default=False),
+        token_configured=token_configured,
+    )
 
-    host = "127.0.0.1"
-    from src.shared.python.config.environment import get_golf_port
+    app = create_local_app()
 
     port = get_golf_port(default=8000)
 
@@ -1159,7 +1186,7 @@ def main() -> None:
     _schedule_browser_open(host, port)
 
     # Print server info
-    print_server_info(host, port)
+    print_server_info(host, port, agent_token_required=token_configured)
 
     # Logo last - stays visible at bottom of terminal
     print_logo_animated()

@@ -56,15 +56,43 @@ def _format_floats(values: tuple[float, ...] | list[float]) -> str:
     return " ".join(f"{v:g}" for v in values)
 
 
-def _mjcf_geom_size(geom_type: str, size: tuple[float, ...]) -> tuple[float, ...]:
-    """Convert a canonical geom size to the MJCF ``size`` convention.
+_GEOM_SIZE_LENGTHS = {"box": 3, "cylinder": 2, "capsule": 2, "sphere": 1}
 
-    Capsules are already ``(radius, half-length)`` and spheres ``(radius,)``, so
-    only boxes need re-scaling.
+
+def _canonical_size_to_mjcf_size(
+    geom_type: str, size: tuple[float, ...] | list[float]
+) -> tuple[float, ...]:
+    """Convert canonical (URDF-style full-extent) size to MJCF ``size`` (#16538).
+
+    Box full extents ``(x, y, z)`` -> half-extents; cylinder ``(r, L)`` ->
+    ``(r, L/2)``. Capsules are already ``(radius, half-length)`` and spheres
+    ``(radius,)`` in the canonical spec, so they pass through. DbC-16527-04:
+    every entry must be finite, non-bool and strictly positive.
     """
-    if geom_type == "box":
-        return tuple(value * BOX_EXTENT_SCALE for value in size)
-    return size
+    from src.shared.python.engine_core.mujoco_compat import (
+        require_strict_float64_vector,
+    )
+
+    if not isinstance(geom_type, str):
+        raise TypeError(f"geom_type must be str, got {type(geom_type).__name__}")
+    kind = geom_type.lower()
+    if kind not in _GEOM_SIZE_LENGTHS:
+        raise ValueError(f"unsupported geom_type for MJCF conversion: {geom_type!r}")
+    arr = require_strict_float64_vector(
+        size, f"{kind} size", length=_GEOM_SIZE_LENGTHS[kind]
+    )
+    if not bool((arr > 0).all()):
+        raise ValueError(f"{kind} size entries must be strictly positive, got {arr}")
+    if kind == "box":
+        return tuple(float(v) * BOX_EXTENT_SCALE for v in arr)
+    if kind == "cylinder":
+        return (float(arr[0]), float(arr[1]) * BOX_EXTENT_SCALE)
+    return tuple(float(v) for v in arr)
+
+
+def _mjcf_geom_size(geom_type: str, size: tuple[float, ...]) -> tuple[float, ...]:
+    """Convert a canonical geom size to the MJCF ``size`` convention."""
+    return _canonical_size_to_mjcf_size(geom_type, size)
 
 
 def _rpy_to_quat_attr(rpy: tuple[float, float, float]) -> str:

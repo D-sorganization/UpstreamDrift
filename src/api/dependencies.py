@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from src.shared.python.engine_core.engine_manager import EngineManager
     from src.shared.python.gui_pkg.video_pose_pipeline import VideoPosePipeline
 
+    from src.shared.python.pose_estimation.registry import EstimatorInfo
+
     from .services.analysis_service import AnalysisService
     from .services.simulation_service import SimulationService
     from .task_manager import TaskManager
@@ -98,25 +100,23 @@ def get_analysis_service(request: Request) -> AnalysisService:
     return cast("AnalysisService", service)
 
 
-def get_video_pipeline(request: Request) -> VideoPosePipeline:
-    """Retrieve the VideoPosePipeline from app state.
+def get_video_pipeline(
+    request: Request, estimator_type: str = "mediapipe"
+) -> VideoPosePipeline | EstimatorInfo:
+    """Check the requested backend or honor a preconfigured pipeline override.
 
-    Args:
-        request: FastAPI request object.
-
-    Returns:
-        VideoPosePipeline instance.
-
-    Raises:
-        HTTPException: If video pipeline not initialized.
+    Keep the original dependency hook for applications that inject a detector.
+    The production API checks availability here and builds its configured
+    detector only after validating the upload.
     """
-    pipeline = getattr(request.app.state, "video_pipeline", None)
-    if pipeline is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Video pipeline not initialized (MediaPipe may not be installed)",
-        )
-    return cast("VideoPosePipeline", pipeline)
+    state = request.app.state
+    pipeline = getattr(state, "video_pipeline", None)
+    if pipeline is not None:
+        return cast("VideoPosePipeline", pipeline)
+    probe = getattr(state, "video_backend_probe", None)
+    if probe is None:
+        raise HTTPException(status_code=503, detail="Video pipeline not initialized")
+    return cast("EstimatorInfo", probe(estimator_type))
 
 
 def get_task_manager(request: Request) -> TaskManager:

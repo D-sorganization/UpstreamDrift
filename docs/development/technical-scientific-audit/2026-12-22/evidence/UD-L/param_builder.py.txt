@@ -1,0 +1,29 @@
+import re, logging
+import numpy as np, pinocchio as pin
+logging.basicConfig(level=logging.ERROR)
+from src.shared.python.model_generation.builders.parametric_builder import ParametricBuilder
+for gf in (0.0, 1.0):
+    b = ParametricBuilder("h"); b.set_parameters(height_m=1.80, mass_kg=80.0, gender_factor=gf); b.add_humanoid_segments()
+    res = b.build()
+    xml = res.urdf_xml
+    open(f"param_{gf}.urdf","w").write(xml)
+    masses = [float(x) for x in re.findall(r'<mass value="([^"]+)"', xml)]
+    print(f"gender_factor={gf}: success={res.success} sum(mass)={sum(masses):.4f} (requested 80.0)  thigh mass={[l.inertia.mass for l in res.links if l.name=='left_thigh']}")
+xml = open("param_1.0.urdf").read()
+for name in ["pelvis_to_lumbar_dof1","pelvis_to_left_thigh_dof1","pelvis_to_left_thigh_dof3","left_forearm_to_left_hand_dof1","left_thigh_to_left_shin","left_upper_arm_to_left_forearm"]:
+    m = re.search(r'<joint name="%s".*?</joint>' % name, xml, re.S)
+    s = m.group(0)
+    print(name, re.search(r'<axis[^>]*>', s).group(0), re.search(r'<limit[^>]*>', s).group(0) if '<limit' in s else 'NO LIMIT')
+m = re.search(r'<link name="left_thigh">.*?</link>', xml, re.S); print(m.group(0)[:520])
+model = pin.buildModelFromXML(xml, pin.JointModelFreeFlyer()); data = model.createData()
+q = pin.neutral(model)
+pin.forwardKinematics(model, data, q); pin.updateFramePlacements(model, data)
+p = lambda n: data.oMf[model.getFrameId(n)].translation.copy()
+print("neutral: hip", p("left_thigh").round(3), "knee", p("left_shin").round(3), "ankle", p("left_foot").round(3), "L shoulder", p("left_shoulder").round(3))
+jid = model.getJointId("left_thigh_to_left_shin"); q2 = q.copy(); q2[model.joints[jid].idx_q] = -np.pi/2
+pin.forwardKinematics(model, data, q2); pin.updateFramePlacements(model, data)
+print("knee=-90deg: ankle at", p("left_foot").round(3), " (knee at", p("left_shin").round(3), ")")
+jid = model.getJointId("left_upper_arm_to_left_forearm"); q3 = q.copy(); q3[model.joints[jid].idx_q] = np.pi/2
+pin.forwardKinematics(model, data, q3); pin.updateFramePlacements(model, data)
+print("elbow=+90deg: wrist at", p("left_hand").round(3), " (elbow at", p("left_forearm").round(3), ")")
+com = pin.centerOfMass(model, data, q); print("whole-body COM (pelvis frame):", com.round(4))

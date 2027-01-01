@@ -1,3 +1,4 @@
+import { Surface } from '@/avatar/Surface';
 import { useMemo } from 'react';
 import {
   DEFAULT_HEAD_LENGTH_M,
@@ -29,6 +30,7 @@ function GridGeometry({ mesh }: { mesh: GridMesh }) {
 }
 
 function PartMaterial({ part, selected }: { part: HeadPartSpec; selected: boolean }) {
+  if (!selected && part.material === 'skin') return <Surface kind="skin" color={HEAD_COLORS.skin} />;
   const hit = selected && part.material === 'skin';
   return (
     <meshStandardMaterial

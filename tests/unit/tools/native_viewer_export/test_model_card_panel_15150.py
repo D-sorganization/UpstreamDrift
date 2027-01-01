@@ -71,7 +71,8 @@ def test_line_format_and_field_list_come_from_settings() -> None:
         **{**cfg.as_dict(), "fields": fields, "line_format": fmt}
     )
     (line,) = mp.panel_lines(_card(), custom)
-    assert line.text == "assumed / Shaft = stiff"
+    # The card resolves the recorded "stiff" to the canonical flex rating (#15684).
+    assert line.text == "assumed / Shaft = Stiff"
 
 
 def test_unknown_fields_show_as_unknown() -> None:

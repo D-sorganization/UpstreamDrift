@@ -22,7 +22,9 @@ Golf shafts bend, so the current model carries the flexible chain shaft
 club is only a ballpark fallback: pass `shaft_model="rigid"` (or
 `--shaft-model rigid`) to get a quick first match when the flexible model
 will not solve, then reintroduce the flexible shaft. The fallback logs a
-warning, and `require_canonical_golfer` refuses a rigid spec.
+warning and is recorded in the spec (`club.shaft.fallback` is `ballpark_rigid`,
+and `club.shaft.replaces` names the flexible shaft to reintroduce), and
+`require_canonical_golfer` refuses a rigid spec.
 
 ## Putting a Spec on the Current Model
 
@@ -46,6 +48,11 @@ mirrored is refused.
    (`engines/physics_engines/mujoco/python/skinned_arm_refit.py`). It holds the
    club where the old pose had it and closes the trail hand on the grip, and
    holds each shoulder's axial coordinate near the fit (`twist_weight`, #15297).
+   For a whole swing use `refit_arms_over_swing` (`skinned_swing_refit.py`);
+   `evidence/hands_on_club/render_swing_refit.py` under
+   `docs/development/full_body_models/` draws the driver swing that way (#15251).
+   It solves each frame from a bent trail elbow as well and keeps the lower-cost
+   solution, because a nearly straight one can flip to overextended.
    The revision keeps the old grip's wrist turn, so wrist zero is 46 to 73 deg
    from the skinned forearm cuff on the driver spec.
    `align_wrist_zero_to_forearm_cuffs(spec)` turns it onto the cuff; it is not

@@ -42,6 +42,7 @@ from src.shared.python.model_appearance.library import (
 )
 from src.shared.python.motion_matching.full_body_spec import order_directed_tree
 from src.shared.python.motion_matching.visual_skeleton import derive_visual_skeleton
+from src.shared.python.rendering.geometry import area_weighted_vertex_normals
 
 Array = NDArray[np.float64]
 
@@ -308,14 +309,7 @@ def pose_skinned_vertices(body: SkinnedBody, body_poses: Mapping[str, Array]) ->
 
 def _vertex_normals(vertices: Array, faces: NDArray[np.int64]) -> Array:
     """Area-weighted, unit-normalised vertex normals."""
-    normals = np.zeros_like(vertices)
-    tri = vertices[faces]
-    face_normals = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-    for i in range(3):
-        np.add.at(normals, faces[:, i], face_normals)
-    lengths = np.linalg.norm(normals, axis=1, keepdims=True)
-    lengths[lengths < 1e-12] = 1.0
-    return normals / lengths
+    return area_weighted_vertex_normals(vertices, faces)
 
 
 def gltf_up_rotation(up_axis: Any) -> Array:

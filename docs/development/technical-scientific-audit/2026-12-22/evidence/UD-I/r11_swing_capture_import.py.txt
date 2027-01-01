@@ -1,0 +1,52 @@
+"""UD-I: SwingCaptureImporter marker->'joint angle' conversion."""
+import logging
+import numpy as np
+from src.shared.python.data_io.swing_capture_import import MarkerData, SwingCaptureImporter
+
+logging.disable(logging.CRITICAL)
+fps, n = 100.0, 200
+t = np.arange(n) / fps
+names = ["C7", "CLAV", "RSHO", "RELB", "RWRI", "CLUB_GRIP", "LHIP", "RHIP"]
+P = np.zeros((n, len(names), 3))
+ix = {m: i for i, m in enumerate(names)}
+# z-up, metres. Pelvis fixed; thorax (C7, CLAV, RSHO, arm) rotates about the vertical by yaw(t) 0 -> 60 deg.
+yaw = np.radians(60.0) * 0.5 * (1 - np.cos(np.pi * t / t[-1]))
+def rotz(p, a):
+    c, s = np.cos(a), np.sin(a)
+    return np.stack([c * p[0] - s * p[1], s * p[0] + c * p[1], np.full_like(a, p[2])], axis=1)
+P[:, ix["LHIP"]] = [0.0, 0.15, 1.0]; P[:, ix["RHIP"]] = [0.0, -0.15, 1.0]
+for m, p in {"C7": (-0.08, 0.0, 1.5), "CLAV": (0.08, 0.0, 1.45), "RSHO": (0.0, -0.2, 1.45),
+             "RELB": (0.05, -0.25, 1.17), "RWRI": (0.25, -0.2, 1.0), "CLUB_GRIP": (0.3, -0.1, 0.95)}.items():
+    P[:, ix[m]] = rotz(np.array(p), yaw)
+imp = SwingCaptureImporter(target_frame_rate=100.0)
+traj = imp._convert_markers_to_joints(MarkerData(names, P, fps, t), "synthetic")
+j = traj.joint_names.index("trunk_rotation")
+print("true thorax-on-pelvis axial rotation: 0 -> 60 deg")
+print("importer 'trunk_rotation' (deg): first=%.1f last=%.1f change=%.1f" % (
+    np.degrees(traj.positions[0, j]), np.degrees(traj.positions[-1, j]),
+    np.degrees(traj.positions[-1, j] - traj.positions[0, j])))
+j = traj.joint_names.index("elbow_flexion")
+print("importer 'elbow_flexion' for this fixed arm = %.1f deg (included angle; anatomical flexion = %.1f deg)" % (
+    np.degrees(traj.positions[0, j]), 180 - np.degrees(traj.positions[0, j])))
+
+# (b) one occluded sample (NaN, as ezc3d returns) in one marker, with resampling 100 -> 200 Hz
+P2 = P.copy(); P2[50, ix["RWRI"]] = np.nan
+imp2 = SwingCaptureImporter(target_frame_rate=200.0)
+tr2 = imp2._convert_markers_to_joints(MarkerData(names, P2, fps, t), "synthetic")
+for nm in ("elbow_flexion", "wrist_flexion", "trunk_rotation"):
+    k = tr2.joint_names.index(nm)
+    print(f"1 NaN marker sample -> '{nm}': NaN positions {np.isnan(tr2.positions[:, k]).sum()}/{len(tr2.positions)}, "
+          f"NaN velocities {np.isnan(tr2.velocities[:, k]).sum()}/{len(tr2.velocities)}")
+print("resample 100->200 Hz of %.2f s: n_out=%d, actual dt=%.6f s (=%.2f Hz), labelled frame_rate=%.1f" % (
+    t[-1] - t[0], len(tr2.times), tr2.times[1] - tr2.times[0], 1 / (tr2.times[1] - tr2.times[0]), tr2.frame_rate))
+
+# (c) marker labels that do not match the default mapping
+tr3 = imp._convert_markers_to_joints(MarkerData(["LASI", "RASI", "SACR"], P[:, :3] * 1000.0, fps, t), "synthetic")
+print("unmatched labels ->", tr3.joint_names, "positions[0] =", tr3.positions[0])
+
+# (d) the same NaN sample at the native rate (no resampling)
+tr4 = imp._convert_markers_to_joints(MarkerData(names, P2, fps, t), "synthetic")
+k = tr4.joint_names.index("elbow_flexion")
+print("occluded RWRI at frame 50 -> 'elbow_flexion' frames 48..52 (deg):",
+      np.round(np.degrees(tr4.positions[48:53, k]), 1), "| max |velocity| = %.0f deg/s" %
+      np.degrees(np.abs(tr4.velocities[:, k]).max()))

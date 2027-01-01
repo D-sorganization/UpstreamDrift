@@ -53,6 +53,7 @@ class FlowLayout(QLayout):
         self._line_starts.append(self._next_starts_line)
 
     def count(self) -> int:
+        """How many items the layout holds."""
         return len(self._items)
 
     def itemAt(self, index: int) -> QLayoutItem | None:  # noqa: N802 (Qt override)
@@ -69,10 +70,12 @@ class FlowLayout(QLayout):
         return self._items.pop(index)
 
     def expandingDirections(self) -> Qt.Orientation:  # noqa: N802 (Qt override)
+        """Neither way: the row never asks for more than its items need."""
         return Qt.Orientation(0)
 
     # -- sizing ---------------------------------------------------------------
     def hasHeightForWidth(self) -> bool:  # noqa: N802 (Qt override)
+        """True: a narrower layout wraps onto more rows."""
         return True
 
     def heightForWidth(self, width: int) -> int:  # noqa: N802 (Qt override)
@@ -80,6 +83,7 @@ class FlowLayout(QLayout):
         return self._lay_out(QRect(0, 0, width, 0), apply=False)
 
     def setGeometry(self, rect: QRect) -> None:  # noqa: N802 (Qt override)
+        """Lay the items out inside ``rect``."""
         super().setGeometry(rect)
         self._lay_out(rect, apply=True)
 
@@ -113,17 +117,30 @@ class FlowLayout(QLayout):
         area = rect.marginsRemoved(margins)
         spacing = self.spacing()
         x, y, row_height = area.x(), area.y(), 0
+        row: list[tuple[QLayoutItem, QRect]] = []
         for index, item in enumerate(self._items):
             width = self._item_width(item, area.width())
             height = self._item_height(item, width)
             wrapped = self._line_starts[index] or x + width > area.right() + 1
             if row_height and wrapped:
+                self._place(row, row_height, apply=apply)
+                row = []
                 x, y, row_height = area.x(), y + row_height + spacing, 0
-            if apply:
-                item.setGeometry(QRect(x, y, width, height))
+            row.append((item, QRect(x, y, width, height)))
             x += width + spacing
             row_height = max(row_height, height)
+        self._place(row, row_height, apply=apply)
         return y + row_height - rect.y() + margins.bottom()
+
+    @staticmethod
+    def _place(
+        row: list[tuple[QLayoutItem, QRect]], row_height: int, *, apply: bool
+    ) -> None:
+        """Centre one finished row's items on a common line (nothing if measuring)."""
+        if not apply:
+            return
+        for item, rect in row:
+            item.setGeometry(rect.translated(0, (row_height - rect.height()) // 2))
 
     @staticmethod
     def _item_width(item: QLayoutItem, available: int) -> int:

@@ -126,6 +126,11 @@
       "resolution": "Inventory the epic #11605 same-input parity pathway in src/shared/python/motion_matching/same_input (plant, closure, integrator, bundle, reference, scoring), documented provisionally in chapters/16-same-input-parity.qmd with the calculation reference docs/research/same_input_parity/same_input_parity.tex: exact weld KKT solve with MuJoCo kkt_regularization set to 0, convention-free closest-point closure projection (Newton stop max|r| <= 1e-13, 25-iteration cap, ArithmeticError otherwise), zero-order-hold RK4 with 1 ms steps and 8 substeps and an opt-in effort hold of 1, 2, 4 or 8 holds per step recorded in the bundle manifest (#12279; default 1 ms; measured once on one host and not a cross-engine receipt), zero root efforts, the same-input-bundle/v1 schema, and the L0-L3 levels against the MuJoCo reference. F09c also records source-bound full-body state-dependent generalized efforts once per fixed interval and replays the ordinary T01 frozen bundle without the callback; chapter13 documents detached state snapshots, exact root-zero checks, 32 held-effort acceleration stages per interval and diagnostic-only initial closure. tests/unit/motion_matching/same_input and the committed pointwise receipt establish cross-engine software consistency of the spec-built models on two bundles; they do not qualify the model against capture data, the full-horizon open-loop swing (perturbation growth 39-41 1/s), Simscape (P-8 #11613, pending), bounded control, physical support/grip or any uncertainty."
     },
     {
+      "id": "UP-D1-capacity-weighted-id",
+      "owner": "UpstreamDrift issue #18079",
+      "resolution": "Review the optional inverse metric and damping assumptions in chapters/16-same-input-parity.qmd and src/shared/python/motion_matching/id_regularization.py. The analytic and native tests establish solver behavior only. Subject-specific capacity validation and any change of default remain open."
+    },
+    {
       "id": "UP-D1-impact-parameters-inventory",
       "owner": "UpstreamDrift issue #11724",
       "resolution": "Inventory the GCV-15 (#11721) impact-parameter extractor in src/shared/python/impact_parameters/ (target_frame.py, clubhead_series.py, extract.py, tools_gateway.py) documented provisionally in chapters/12-impact-parameters.qmd: the explicit target frame (x_t target, z_t up, y_t = z_t x x_t, ADR-0041 default, handedness mirrors lateral signs only, recorded with every result), the impact state (last pre-contact sample, explicit index or peak clubhead speed), clubhead speed, attack angle, club path, face angle, face-to-path, dynamic loft, 3-D spin loft, the +/-20 ms least-squares swing plane, low point, toe/high face location, smash factor and the fail-closed Tools D-plane estimates labelled as model estimates. Unavailable values are None/null with a reason, never zero; face-derived values are unavailable when club axial rotation is unobservable. tests/unit/impact_parameters/test_extract.py and test_adapters.py establish agreement with constructed series of known angles, rotation invariance, the handedness mirror and Tools agreement within 0.01 deg; they do not qualify any engine clubhead kinematics or impact detection, compare against launch-monitor measurements, or establish an uncertainty. The 1 m/s speed floor, +/-20 ms plane window and collinearity ratio are numerical guards, not measured limits."
@@ -376,6 +381,11 @@
       "resolution": "Inventory provisional chapter58 and native_contact_policy.py: exact source-bound HuntCrossleyForce/SmoothSphereHalfSpaceForce and ContactSphere/ContactHalfSpace closures, shared native wrench sampler implementation identity including opensim_force_torque.py, constrained replay policy binding, default rejection and native source/component mutation checks. A defused namespace-disabled XML parser accepts OpenSim C++-qualified names without rewriting source bytes while retaining DTD, entity, external-resource and prefixed-resource rejection. OpenSim 4.6 synthetic fixtures exercise both declared force types and finite native wrench replay for both constrained contact laws; legacy fixtures exercise both laws through the shared sampler. This does not authorize capture contact, establish calibrated support/grip, qualify either contact law physiologically, prove a full-body Moco solve or full-horizon replay, or establish all-model parity. Strict NativeMocoRequest JSON parsing, preparation closure, export identity, and fresh-replay declaration matching are integrated; an actual HuntCrossley request audit blocks on a mutated declaration; keep calculation inventory empty and publication blocked."
     },
     {
+      "id": "UP-CAP-normalized-acceleration-ratios",
+      "owner": "UpstreamDrift issue #18158",
+      "resolution": "Inventory the fixed-state analytic acceleration examples in chapter 69-interface-capability-ellipsoids.qmd. The declared normalized disk is an illustration only and provides no subject-specific actuation or reachability evidence."
+    },
+    {
       "id": "UP-D1-native-path-work-inventory",
       "owner": "UpstreamDrift issue #11856",
       "resolution": "Inventory original native PathActuator fixed/moving-point force-length diagnostic in scripts/diagnostics/native_path_work.py and chapters/24-native-path-work.qmd. Actual native unit-tension acceleration agrees with native moment arm while the moving same-body segment produces a persistent geometric derivative difference. Existing consistency gate rejects nonfinite and numerically unresolved evidence; original native tests retain the difference rather than changing runtime or donor anatomy. Exact source and runtime identities are separate and source-to-binary verification is unavailable. Physiological fitting, donor path/input-domain validation, contact, complete-state full-capture replay, and manual release remain blocked."
@@ -408,12 +418,27 @@
     {
       "id": "UP-R6-flexible-shaft-chain",
       "owner": "UpstreamDrift issue #12686, epic #12678",
-      "resolution": "Inventory the opt-in flexible-shaft pathway (src/shared/python/motion_matching/club_shaft_chain.py, the spring emission in native_mjcf.py and shaft_chain_mjcf.py) with provisional chapter 67-flexible-golf-shaft.qmd. The rigid club stays the byte-identical default; the chain runs in MuJoCo, OpenSim (SpringGeneralizedForce in full_body_osim.py, kept by full_body_parity.py) and MyoSuite (the MuJoCo export) Drake (RevoluteSpring and joint damping in drake/python/full_body_model.py) and Pinocchio (spring and damper torque in pinocchio/python/shaft_springs.py) after the R11 parity gate (#12691, tests/cross_engine/test_flex_shaft_parity.py); Simscape still refuses it. The STIFF profile is generic and flagged default_not_measured: the modulus is calibrated to the SHAFT_FLEX_DATA cpm, not to a measured shaft. Static deflection and first frequency agree with the finite-element reference within 1 % at N = 4, mass properties are exact, and the x 1e6 rigid limit tracks the rigid model; these are verification checks, not validation against a measured club. The deflected-shaft render and the dynamic clubhead-speed study are not done. Keep calculations empty until a measured profile, UP-D1 inventory and review."
+      "resolution": "Inventory the opt-in flexible-shaft pathway (src/shared/python/motion_matching/club_shaft_chain.py, the spring emission in native_mjcf.py and shaft_chain_mjcf.py) with provisional chapter 67-flexible-golf-shaft.qmd. The rigid club stays the byte-identical default; the chain runs in MuJoCo, OpenSim (SpringGeneralizedForce in full_body_osim.py, kept by full_body_parity.py) and MyoSuite (the MuJoCo export) Drake (RevoluteSpring and joint damping in drake/python/full_body_model.py) and Pinocchio (spring and damper torque in pinocchio/python/shaft_springs.py) after the R11 parity gate (#12691, tests/cross_engine/test_flex_shaft_parity.py); Simscape still refuses it. The STIFF profile is generic and flagged default_not_measured: the modulus is calibrated to the SHAFT_FLEX_DATA cpm, not to a measured shaft. Static deflection and first frequency agree with the finite-element reference within 1 % at N = 4, mass properties are exact, and the x 1e6 rigid limit tracks the rigid model; these are verification checks, not validation against a measured club. Native face-on impact-window stills of each engine's own rollout exist for the five Python engines (evidence/flex_shaft/r11/native_stills); they show engine agreement, not validation. The down-the-line render review and a qualified clubhead-speed study are not done. Keep calculations empty until a measured profile, UP-D1 inventory and review."
     },
     {
       "id": "UP-CAP-interface-capability-ellipsoids",
       "owner": "UpstreamDrift issue #14052, epic #14038",
       "resolution": "Inventory the operational-space capability ellipsoids at the hand-club interfaces (src/shared/python/spatial_algebra/operational_space.py, capability sources in MuJoCo, Drake, Pinocchio, and display builders in force_overlay) with provisional chapter 69-interface-capability-ellipsoids.qmd. The capability framework defines operational-space mobility (W = J\u00b7A\u00b7J\u1d40), effective mass (W\u207b\u00b9), acceleration capacity (J\u00b7A\u00b7S\u00b7T\u00b2\u00b7S\u1d40\u00b7A\u1d40\u00b7J\u1d40 with drift offset c_a = J\u00b7A\u00b7(\u2212h) + J\u0307q\u0307), and force capacity ((J\u00b7S\u00b7T\u207b\u00b2\u00b7S\u1d40\u00b7J\u1d40)\u207b\u00b9). Torque-limit provider protocols and cross-engine qualification parity tests verify grip coordinates, mobility eigenvalues, and capacity semi-axes within 1% and 2 degrees across MuJoCo, Drake, and Pinocchio. OpenSim integration remains held under HX6 #13763. Keep calculations empty and publication blocked until full UP-D1 inventory and review."
+    },
+    {
+      "id": "UP-GEO-regional-trunk-replay",
+      "owner": "UpstreamDrift issue #18151",
+      "resolution": "Inventory the opt-in motion_matching/de_leva_trunk.py conversion in chapter 70-trunk-girdle-volume.qmd. The Table 4 endpoint scaling, shoulder mass allocation and inferred rotation distribution remain unvalidated. Retain the regional motion and power assumptions through export pending independent marker evidence."
+    },
+    {
+      "id": "UP-GEO-trunk-girdle-volume",
+      "owner": "UpstreamDrift issue #15279",
+      "resolution": "Inventory src/shared/python/motion_matching/trunk_volume_audit.py with provisional chapter 70-trunk-girdle-volume.qmd: analytic ellipsoid and capsule volumes, zero-pose frame composition, and midpoint-grid pairwise overlap and union volumes of the declared trunk and clavicle primitives. The primitives are stature-scaled drawing conventions, not a fitted body surface; no mass is derived from volume and only the zero pose is covered. Keep calculations empty and publication blocked until UP-D1 inventory and review."
+    },
+    {
+      "id": "UP-MPL-prediction-validation-inventory",
+      "owner": "UpstreamDrift issue #17191",
+      "resolution": "UP-D1 inventories the measured prediction loop pathway, binds a dedicated theory page in place of the closest existing AffineDrift article, and reviews chapter 71. Publication stays blocked."
     }
   ],
   "calculations": [
@@ -515,6 +540,74 @@
         "M"
       ],
       "affinedrift_theory_url": "https://affinedrift.com/articles/null-space-constraint-jacobian.html"
+    },
+    {
+      "id": "UP-CALC-prediction-subject-calibration",
+      "title": "Subject Calibration and Parameter Covariance",
+      "owner": "Refs #17175; MPL-6 #17181",
+      "evidence_class": "provisional",
+      "manual_chapter": "manuals/upstreamdrift/chapters/71-prediction-validation.qmd",
+      "implementation_paths": [
+        "src/shared/python/prediction_validation/calibration.py"
+      ],
+      "notation_symbol_ids": [
+        "r",
+        "J",
+        "theta"
+      ],
+      "affinedrift_theory_url": "https://affinedrift.com/articles/technology-club-fitting.html"
+    },
+    {
+      "id": "UP-CALC-prediction-intervention-change",
+      "title": "Paired-Draw Intervention Change and Intervals",
+      "owner": "Refs #17175; MPL-6 #17181",
+      "evidence_class": "provisional",
+      "manual_chapter": "manuals/upstreamdrift/chapters/71-prediction-validation.qmd",
+      "implementation_paths": [
+        "src/shared/python/prediction_validation/prediction.py"
+      ],
+      "notation_symbol_ids": [
+        "theta",
+        "c",
+        "h"
+      ],
+      "affinedrift_theory_url": "https://affinedrift.com/articles/technology-club-fitting.html"
+    },
+    {
+      "id": "UP-CALC-prediction-scorecard",
+      "title": "Baselines, Scorecard Metrics, and Gates",
+      "owner": "Refs #17175; MPL-10 #17185",
+      "evidence_class": "provisional",
+      "manual_chapter": "manuals/upstreamdrift/chapters/71-prediction-validation.qmd",
+      "implementation_paths": [
+        "src/shared/python/prediction_validation/baselines.py",
+        "src/shared/python/prediction_validation/scoring.py",
+        "src/shared/python/prediction_validation/scorecard.py"
+      ],
+      "notation_symbol_ids": [
+        "p",
+        "m",
+        "b",
+        "lambda"
+      ],
+      "affinedrift_theory_url": "https://affinedrift.com/articles/technology-club-fitting.html"
+    },
+    {
+      "id": "UP-CALC-grip-driven-outcome-chain",
+      "title": "Grip-Driven Shaft Outcome Chain",
+      "owner": "Refs #17175; MPL-5 #17180",
+      "evidence_class": "provisional",
+      "manual_chapter": "manuals/upstreamdrift/chapters/72-prediction-validation-studies-and-evidence.qmd",
+      "implementation_paths": [
+        "src/shared/python/prediction_validation/outcome_chain.py",
+        "src/shared/python/prediction_validation/outcome_chain_stages.py"
+      ],
+      "notation_symbol_ids": [
+        "y",
+        "h",
+        "c"
+      ],
+      "affinedrift_theory_url": "https://affinedrift.com/articles/technology-club-fitting.html"
     }
   ]
 }

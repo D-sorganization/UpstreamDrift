@@ -217,7 +217,13 @@ def _patch_dummy_renderer(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     class _DummyRenderer:
         def __init__(self, model: Any, height: int, width: int) -> None:
             self.model = model
-            self.scene = SimpleNamespace(ngeom=0, maxgeom=1000, geoms=[])
+            self.scene = SimpleNamespace(
+                ngeom=0,
+                maxgeom=1000,
+                geoms=[],
+                skinvertadr=[0] * model.nskin,
+                skinvertnum=[0] * model.nskin,
+            )
 
         def update_scene(self, data: Any, camera: Any = None) -> None:
             res = gp.measure_grip_closure_residual(self.model, data)

@@ -1,11 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
 import { screen, waitFor } from '@testing-library/dom';
+import { ACESFilmicToneMapping } from 'three';
+
+vi.mock('@/avatar/Surface', () => ({
+  Surface: ({ kind }: { kind: string }) => <span data-testid="surface" data-kind={kind} />,
+}));
 
 // Mock react-three/fiber before importing Scene3D
 vi.mock('@react-three/fiber', () => ({
-  Canvas: ({ children, ...props }: { children: React.ReactNode; [key: string]: unknown }) => (
-    <div data-testid="canvas-mock" {...props}>{children}</div>
+  Canvas: ({ children, shadows, gl, ...props }: {
+    children: React.ReactNode; shadows?: string; gl?: { toneMapping?: number }; [key: string]: unknown;
+  }) => (
+    <div data-testid="canvas-mock" data-shadows={shadows} data-tone-mapping={gl?.toneMapping} {...props}>
+      {children}
+    </div>
   ),
   useFrame: vi.fn((callback) => {
     // Simulate a single frame call for testing
@@ -35,47 +44,26 @@ vi.mock('./ForceOverlay', () => ({
   ),
 }));
 
-// Mock three.js
-vi.mock('three', () => {
-  const Vector3 = class Vector3 {
-    x = 0; y = 0; z = 0;
-    constructor(x = 0, y = 0, z = 0) {
-      this.x = x; this.y = y; this.z = z;
-    }
-    set(x: number, y: number, z: number) { this.x = x; this.y = y; this.z = z; return this; }
-    copy(v: { x: number; y: number; z: number }) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
-    clone() { return new Vector3(this.x, this.y, this.z); }
-    add(v: { x: number; y: number; z: number }) { this.x += v.x; this.y += v.y; this.z += v.z; return this; }
-    sub(v: { x: number; y: number; z: number }) { this.x -= v.x; this.y -= v.y; this.z -= v.z; return this; }
-    normalize() { return this; }
-  };
-  return {
-    Group: class Group {
-      rotation = { y: 0 };
-      position = new Vector3();
-      quaternion = { copy: () => ({ multiply: () => {} }) };
-    },
-    Mesh: class Mesh {
-      rotation = { x: 0, y: 0, z: 0 };
-      position = new Vector3();
-    },
-    Vector3,
-    Quaternion: class Quaternion {
-      setFromAxisAngle() { return this; }
-      setFromUnitVectors() { return this; }
-    },
-    Euler: class Euler {},
-    Color: class Color {
-      constructor() {}
-    },
-  };
-});
 
 import { Scene3D } from './Scene3D';
 import type { SimulationFrame } from '@/api/client';
 import type { GlyphSetV1 } from '@/types/glyphs';
 
 describe('Scene3D', () => {
+  it('enables shadow maps and ACES Filmic tone mapping', () => {
+    render(<Scene3D engine="mujoco" frame={null} />);
+    const canvas = screen.getByTestId('canvas-mock');
+    expect(canvas).toHaveAttribute('data-shadows', 'percentage');
+    expect(canvas).toHaveAttribute('data-tone-mapping', String(ACESFilmicToneMapping));
+  });
+  it('changes the sun without resetting the camera or model', () => {
+    const { container } = render(<Scene3D engine="mujoco" frame={null} />);
+    const camera = screen.getByTestId('orbit-controls-mock');
+    expect(container.querySelector('[name="crisp-morning"]')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Lighting'), { target: { value: 'golden-hour' } });
+    expect(container.querySelector('[name="golden-hour"]')).toBeTruthy();
+    expect(screen.getByTestId('orbit-controls-mock')).toBe(camera);
+  });
   it('reports loads for other model identifiers as unavailable', () => {
     const frame: SimulationFrame = { frame: 0, time: 0, state: {} };
     render(<Scene3D engine="mujoco" frame={frame} segmentLoads={{
@@ -302,6 +290,14 @@ describe('Scene3D', () => {
   });
 
   describe('scene elements', () => {
+    it('shades the ground plane as turf', () => {
+      const { container } = render(<Scene3D engine="mujoco" frame={null} />);
+      // One ground only: a second coplanar mesh z-fights with the Lighting disc.
+      expect(container.querySelectorAll('[data-kind="turf"]')).toHaveLength(1);
+      expect(container.querySelector('circlegeometry + [data-kind="turf"]')).not.toBeNull();
+      expect(container.querySelector('planegeometry[args="80,80"]')).toBeNull();
+    });
+
     it('renders OrbitControls for camera interaction', () => {
       render(<Scene3D engine="mujoco" frame={null} />);
       expect(screen.getByTestId('orbit-controls-mock')).toBeInTheDocument();

@@ -7,7 +7,7 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-from shared.python.shadow_tracker.contracts import (
+from src.shared.python.shadow_tracker.contracts import (
     CANDIDATE_RESULT_SCHEMA_VERSION,
     CAMERA_TRACK_SCHEMA_VERSION,
     FIT_REQUEST_SCHEMA_VERSION,
@@ -660,7 +660,7 @@ def test_shot_with_negative_start_pts() -> None:
 
 
 def test_lazy_package_exports() -> None:
-    import shared.python.shadow_tracker as st
+    import src.shared.python.shadow_tracker as st
 
     assert st.Shot is Shot
     assert st.FrameObservation is FrameObservation

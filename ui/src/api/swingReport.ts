@@ -69,6 +69,9 @@ export function parseSwingReportView(raw: unknown): SwingReportViewResponse {
     throw new TypeError('Swing report view needs report_id and package_filename');
   }
   const rows = raw.rows.map(parseRow);
+  if (new Set(rows.map((row) => row.plot_id)).size !== rows.length) {
+    throw new TypeError('Duplicate swing report plot ID');
+  }
   const enabled = new Set(rows.filter((r) => r.enabled).map((r) => r.plot_id));
   const bad = raw.default_custom_ids.filter((id) => typeof id !== 'string' || !enabled.has(id));
   if (bad.length > 0) {
@@ -95,15 +98,21 @@ export async function exportSwingReport(
   report: unknown,
   mode: SwingReportMode,
   plotIds: readonly string[],
+  signal?: AbortSignal,
 ): Promise<Blob> {
   assertSwingReportDocument(report);
   if (mode === 'custom' && plotIds.length === 0) {
     throw new RangeError('A custom export needs at least one plot');
   }
-  return apiFetchBlob('/api/swing-report/export', {
+  const blob = await apiFetchBlob('/api/swing-report/export', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ report, mode, plot_ids: plotIds }),
     timeoutMs: EXPORT_TIMEOUT_MS,
+    signal,
   });
+  if (!blob.size || blob.type.split(';')[0] !== 'application/zip') {
+    throw new TypeError('The report service did not return a ZIP package.');
+  }
+  return blob;
 }

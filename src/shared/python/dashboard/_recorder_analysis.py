@@ -14,6 +14,27 @@ class _AnalysisMixin:
     current_idx: int
     _buffers_initialized: bool
     engine: Any
+    #: Why ``zvcf/2`` is withheld from this recording; ``None`` if it is not.
+    zvcf_refusal: str | None = None
+
+    def _certified_zvcf(
+        self, frame: int, q: np.ndarray, v: np.ndarray, tau: np.ndarray
+    ) -> np.ndarray | None:
+        """Return ``zvcf/2`` for a frame, or None once the engine refuses one.
+
+        ADR-0062 D5 forbids an ``M^-1 tau`` or zero fallback. A refused frame
+        has no value, so the reason is kept and the whole series is withheld.
+        """
+        from src.shared.python.engine_core.zvcf_adapter import certified_zvcf
+
+        if self.zvcf_refusal is not None:
+            return None
+        try:
+            return certified_zvcf(self.engine, q, v, tau)
+        except (TypeError, ValueError, RuntimeError, AttributeError) as e:
+            self.zvcf_refusal = f"zvcf/2 refused at frame {frame}: {e}"
+            logger.warning("Withholding ZVCF: %s", self.zvcf_refusal)
+            return None
 
     def compute_analysis_post_hoc(self) -> None:
         """Recompute ZTCF, ZVCF and induced-acceleration series from the stored frames."""
@@ -47,8 +68,9 @@ class _AnalysisMixin:
             ztcf = self.engine.compute_ztcf(q, v)
             ztcf_accels.append(ztcf)
 
-            zvcf = self.engine.compute_control_acceleration_at_state(q, tau)
-            zvcf_accels.append(zvcf)
+            zvcf = self._certified_zvcf(i, q, v, tau)
+            if zvcf is not None:
+                zvcf_accels.append(zvcf)
 
             drift = self.engine.compute_drift_acceleration()
             drift_accels.append(drift)
@@ -58,9 +80,11 @@ class _AnalysisMixin:
 
         times_arr = np.array(times)
         self.data["counterfactuals"]["ztcf_accel"] = (times_arr, np.array(ztcf_accels))
-        self.data["counterfactuals"]["zvcf_accel"] = (times_arr, np.array(zvcf_accels))
         self.data["counterfactuals"]["ztcf"] = (times_arr, np.array(ztcf_accels))
-        self.data["counterfactuals"]["zvcf"] = (times_arr, np.array(zvcf_accels))
+        for name in ("zvcf_accel", "zvcf"):
+            self.data["counterfactuals"].pop(name, None)
+            if self.zvcf_refusal is None:
+                self.data["counterfactuals"][name] = (times_arr, np.array(zvcf_accels))
 
         self.data["induced_accelerations"]["gravity"] = (
             times_arr,

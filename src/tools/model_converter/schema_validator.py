@@ -8,6 +8,7 @@ triangle inequality, and connected tree kinematics).
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -60,7 +61,19 @@ class Inertia:
 
 @dataclass(frozen=True)
 class Geometry:
-    """Visual/collision geometry specification."""
+    """Visual/collision geometry specification.
+
+    ``size`` conventions (mirrored in the ``golfer_canonical.yaml`` header):
+
+    * ``capsule``: ``(radius, half_length)`` -- MuJoCo's capsule convention;
+      the cylindrical section between the hemisphere centres is
+      ``2 * half_length`` long.  MJCF passes it through; URDF substitutes a
+      cylinder of the doubled length.
+    * ``cylinder``: ``(radius, length)`` -- full length, the URDF
+      convention.  URDF passes it through; MJCF halves the length (#16538).
+    * ``box``: ``(x, y, z)`` -- full extents (MJCF uses half-extents).
+    * ``sphere``: ``(radius,)``.
+    """
 
     geom_type: str
     size: tuple[float, ...]
@@ -181,11 +194,58 @@ def _parse_inertia(data: dict[str, Any], segment_name: str) -> Inertia:
     return inertia
 
 
+#: Required entry count for each canonical geom ``size`` (see ``Geometry``).
+GEOMETRY_SIZE_ARITY: dict[str, int] = {
+    "capsule": 2,
+    "cylinder": 2,
+    "box": 3,
+    "sphere": 1,
+}
+
+_GEOMETRY_DEFAULT_SIZE: dict[str, tuple[float, ...]] = {
+    "capsule": (0.05, 0.1),
+    "cylinder": (0.05, 0.1),
+    "box": (0.1, 0.1, 0.1),
+    "sphere": (0.1,),
+}
+
+
 def _parse_geometry(data: dict[str, Any], segment_name: str) -> Geometry:
-    """Parse a geometry dictionary."""
+    """Parse and validate a geometry dictionary.
+
+    Raises:
+        ValidationError: If the geom type is unknown, an explicit ``size``
+            has the wrong arity for the type, or any entry is non-finite or
+            non-positive.  An omitted ``size`` keeps the per-type default.
+    """
     geom_type = str(data.get("type", "capsule")).lower()
-    raw_size = data.get("size", [0.05, 0.1])
-    size = tuple(float(x) for x in raw_size)
+    arity = GEOMETRY_SIZE_ARITY.get(geom_type)
+    if arity is None:
+        raise ValidationError(
+            f"Segment '{segment_name}' geometry type '{geom_type}' is not "
+            f"supported; expected one of {sorted(GEOMETRY_SIZE_ARITY)}"
+        )
+    raw_size = data.get("size")
+    if raw_size is None:
+        size = _GEOMETRY_DEFAULT_SIZE[geom_type]
+    else:
+        try:
+            size = tuple(float(x) for x in raw_size)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError(
+                f"Segment '{segment_name}' geometry size must be numeric, "
+                f"got {raw_size!r}"
+            ) from exc
+        if len(size) != arity:
+            raise ValidationError(
+                f"Segment '{segment_name}' {geom_type} geometry size must "
+                f"have {arity} entries, got {len(size)}: {size!r}"
+            )
+        if any(not math.isfinite(value) or value <= 0 for value in size):
+            raise ValidationError(
+                f"Segment '{segment_name}' {geom_type} geometry size "
+                f"entries must be finite and positive, got {size!r}"
+            )
     raw_rgba = data.get("visual_rgba", [0.7, 0.7, 0.7, 1.0])
     rgba = tuple(float(x) for x in raw_rgba)
     if len(rgba) != 4:

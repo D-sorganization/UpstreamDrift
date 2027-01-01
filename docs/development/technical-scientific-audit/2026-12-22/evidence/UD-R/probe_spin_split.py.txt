@@ -1,0 +1,19 @@
+"""UD-R-31: order of the spin split; compares the shipped step with an in-stage exponential decay (subclass, no repo edit)."""
+import logging, math, inspect; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.physics.ball_launch_conditions import LaunchConditions
+from src.shared.python.physics.ball_enhanced_simulator import EnhancedBallFlightSimulator as E
+class S(E):
+    def _rk4_step(self, pos, vel, spin, g, t, dt):
+        k = self.aero_config.spin_decay_rate
+        def d(p, v, tau):
+            self._update_air_density_for_position(p)
+            return v, self._compute_total_aero_force(v, spin*math.exp(-k*tau), t+tau, p)/self.ball.mass + g
+        a1=d(pos,vel,0); a2=d(pos+.5*dt*a1[0],vel+.5*dt*a1[1],.5*dt); a3=d(pos+.5*dt*a2[0],vel+.5*dt*a2[1],.5*dt); a4=d(pos+dt*a3[0],vel+dt*a3[1],dt)
+        return pos+dt/6*(a1[0]+2*a2[0]+2*a3[0]+a4[0]), vel+dt/6*(a1[1]+2*a2[1]+2*a3[1]+a4[1]), spin
+L = LaunchConditions(velocity=70.0, launch_angle=math.radians(12.0), spin_rate=3000.0, azimuth_angle=0.0, spin_axis=np.array([0.0,-1.0,0.0]))
+def at(cls, dt, T=4.0):
+    tr = cls().simulate_trajectory(L, max_time=T, dt=dt); p=[q for q in tr if abs(q.time-T)<1e-6][0]; return p.position
+ref = at(S, 0.001)
+for name, c in (("shipped", E), ("in-stage", S)):
+    print(name, {dt: f"{np.linalg.norm(at(c,dt)-ref):.2e} m" for dt in (0.02, 0.01, 0.005)})

@@ -24,6 +24,8 @@ MATRIX_BUNDLE_SCHEMA = "canonical-v2-matrix-bundle/1.0.0"
 COMPARISON_PACKAGE_SCHEMA = "swing-report-comparison-package/1.0.0"
 PACKAGE_REF, CROSSCHECK_ISSUE_REF, SKIN_ISSUE_REF = "#15725", "#15837", "#15814"
 FLAGSHIP_TRIAL_ID = "TW_ProV1"
+# WP-4 (#15886) inverse-dynamics and GRF/CoP verdict each trial must carry (#15787).
+DYNAMICS_VERDICT_KEY = "inverse_dynamics_passed"
 REPLAY_BADGES = frozenset(
     {"pre-impact-replayed", "full-swing-replayed", "kinematic-only"}
 )
@@ -282,6 +284,15 @@ def _cell(
     cop = bool(raw["cop_feasible"])
     if not cop:
         blks.append(f"{tid}:cop_infeasible")
+    verdict = raw.get(DYNAMICS_VERDICT_KEY)
+    if verdict is None:
+        blks.append(f"{tid}:dynamics_verdict_absent")
+    elif not isinstance(verdict, bool):
+        raise TypeError(
+            f"{DYNAMICS_VERDICT_KEY} must be bool for {tid}, got {verdict!r}"
+        )
+    elif not verdict:
+        blks.append(f"{tid}:dynamics_gate_failed")
     metrics = {k: _num(k, raw[k]) for k in _KEYS} | {"torque_headroom_fraction": hr}
     rb, ok = str(raw["replay_badge"]), not blks
     return ComparisonCellMetrics(arm, tid, subj, rb, metrics, cop, ok, tuple(blks))

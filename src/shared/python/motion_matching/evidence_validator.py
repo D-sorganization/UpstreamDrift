@@ -88,6 +88,7 @@ class ValidationReport:
 
     @property
     def failed(self) -> bool:
+        """Return True when validation recorded at least one issue."""
         return bool(self.issues)
 
 
@@ -471,10 +472,24 @@ def _valid_waiver_entry(entry: Mapping[str, Any]) -> bool:
         date.fromisoformat(expires.strip())
     except ValueError:
         return False
+    if "path" in entry:
+        waiver_path = entry.get("path")
+        if not isinstance(waiver_path, str) or not waiver_path.strip():
+            return False
+    if "paths" in entry:
+        waiver_paths = entry.get("paths")
+        if not isinstance(waiver_paths, list) or not all(
+            isinstance(item, str) and item.strip() for item in waiver_paths
+        ):
+            return False
     return True
 
 
 def load_waivers(path: Path) -> list[dict[str, Any]]:
+    """Load the ``waivers`` list from a JSON waiver file.
+
+    Returns an empty list when the file is absent or has no ``waivers`` list.
+    """
     if not path.is_file():
         return []
     payload = json.loads(path.read_text(encoding="utf-8"))
@@ -494,8 +509,18 @@ def _waiver_matches(
     if waiver.get("rule") != issue.rule:
         return False
     waiver_path = waiver.get("path")
+    if "path" in waiver and not isinstance(waiver_path, str):
+        return False
     if isinstance(waiver_path, str) and waiver_path != issue.path:
         return False
+    if "paths" in waiver:
+        waiver_paths = waiver.get("paths")
+        if not isinstance(waiver_paths, list) or not all(
+            isinstance(item, str) for item in waiver_paths
+        ):
+            return False
+        if issue.path not in waiver_paths:
+            return False
     expires = waiver.get("expires")
     if not isinstance(expires, str) or not expires.strip():
         return False
@@ -580,12 +605,14 @@ def validate_committed_evidence(
 
 
 def ledger_unclassified_count(ledger_rows: Sequence[Mapping[str, Any]]) -> int:
+    """Count ledger rows whose ``lane`` is ``unclassified`` (case-insensitive)."""
     return sum(
         1 for row in ledger_rows if str(row.get("lane", "")).lower() == "unclassified"
     )
 
 
 def ledger_unverified_count(ledger_rows: Sequence[Mapping[str, Any]]) -> int:
+    """Count ledger rows that carry no ``acceptance`` evidence."""
     return sum(1 for row in ledger_rows if row.get("acceptance") is None)
 
 

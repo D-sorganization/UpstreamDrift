@@ -11,6 +11,7 @@ from typing import Sequence
 import numpy as np
 
 from src.shared.python.motion_matching.historical_fit.contracts import CameraProjection
+from src.shared.python.rendering.geometry import perspective_projection
 
 _TOL = 1e-8
 
@@ -97,13 +98,7 @@ def match_perspective_from_projection(
     view_mat = np.eye(4, dtype=float)
     view_mat[:3, :3], view_mat[:3, 3] = r_cw, t_cw
 
-    proj_mat = np.zeros((4, 4), dtype=float)
-    tan_half_v = math.tan(math.radians(fov_v) / 2.0)
-    proj_mat[0, 0] = 1.0 / (aspect * tan_half_v)
-    proj_mat[1, 1] = 1.0 / tan_half_v
-    proj_mat[2, 2] = -(far_clip_m + near_clip_m) / (far_clip_m - near_clip_m)
-    proj_mat[2, 3] = -(2.0 * far_clip_m * near_clip_m) / (far_clip_m - near_clip_m)
-    proj_mat[3, 2] = -1.0
+    proj_mat = perspective_projection(fov_v, aspect, near_clip_m, far_clip_m)
 
     return CameraViewParameters(
         position_m=(float(pos[0]), float(pos[1]), float(pos[2])),

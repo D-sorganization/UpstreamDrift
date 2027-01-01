@@ -79,7 +79,7 @@
       "tiles": [
         "ground_reaction_plots"
       ],
-      "notes": "GCV-5 (#11711): one plot series (biomechanics.ground_reaction_plot_model, built from the GCV-1 GroundReactionSeries) feeds the PyQt6 Ground Reaction Plots tile (six-panel sheet from plotting.renderers.ground_reaction), GET /api/analysis/ground-reaction and the web GroundReactionCharts on the Analysis Tools page, so both surfaces draw the same panels with address/top/impact/finish markers. CoP and load share are null below 10 N of vertical load; an engine without ground reaction (Simscape until GCV-3) is shown as unavailable with its reason, never as zero. GCV-2 (#11708): MuJoCo, MyoSuite, Drake and OpenSim emit the contact:grf_/free_moment_/moment_com_ breakdown from their native contacts, Pinocchio from caller-supplied shared-contact-law samples, Simscape reports unavailable; GCV-6 (#11712): every CoP routes through biomechanics.ground_reaction. OF-07 (#13087): force_plates.overlay turns a placed vertical plate trial into measured_<foot>_force_n (shear null, never zero) and measured_<foot>_cop_m traces on the model times, with force.* events and a measured_qualified flag; the PyQt6 tile imports a swing file (Import Plate Trial) and POST /api/analysis/ground-reaction/plate-overlay (trial path relative to the UPSTREAMDRIFT_PLATE_TRIAL_ROOT allow-list, symlinks refused) feeds the web GroundReactionCharts overlay prop; both draw the measured traces dashed and show the Unqualified Measurement banner. OF-07 follow-up (#13087): the PyQt6 tile asks for the plate declarations, stance placement and clock alignment in a Plate Trial Declarations dialog (plate_import_form, physical facts required and never defaulted; a host-supplied PlateImportContext skips it), and the API builds the same objects through open_fp_format.declared_import. OF-07b (#13122): the web GroundReactionCharts carries the same form (PlateImportForm over plateImportForm.ts, the PyQt6 fields plus the trial path relative to the plate-trial root; tests/unit/biomechanics/test_plate_import_form_web_parity.py keeps the two field lists identical), posts it to the plate-overlay route and shows a server refusal next to the form. #13152 follow-up: both forms (and the route's required reading object) also declare the channel timing skew [s] and how the two CoP channels' skews relate (unknown, the initial value, independent or common; open_fp_format.declared_import.DeclaredReading); only independent lets a skewed reading carry the CoP covariance. #13139/#13141: the overlay also carries measured_<foot>_force_sigma_n and measured_<foot>_cop_sigma_m (the random 1-sigma of the measured load and, per horizontal axis, of the measured CoP; the band-equivalent sigmas that add interpolation bias are never plotted as 1-sigma) and measured_uncertainty_source; both surfaces shade the measured load by +/-1 sigma, ring at most MAX_COP_MARKERS sampled measured CoP points by the 1-sigma ellipse of measured_<foot>_cop_cov_m2 (cop_cov_random_xy_m2, the stance variances rotated by the plate yaw, so the ellipse tilts with the plate; payloads without it fall back to axis-aligned per-axis ellipses or a worse-axis circle and are captioned per axis) and caption them with the declared uncertainty source; a test in test_ground_reaction_plot_renderer.py keeps the wording and marker cap identical.",
+      "notes": "GCV-5 (#11711): one plot series (biomechanics.ground_reaction_plot_model, built from the GCV-1 GroundReactionSeries) feeds the PyQt6 Ground Reaction Plots tile (six-panel sheet from plotting.renderers.ground_reaction), GET /api/analysis/ground-reaction and the web GroundReactionCharts on the Analysis Tools page, so both surfaces draw the same panels with address/top/impact/finish markers. CoP and load share are null below 10 N of vertical load; an engine without ground reaction (Simscape until GCV-3) is shown as unavailable with its reason, never as zero. GCV-2 (#11708): MuJoCo, MyoSuite, Drake and OpenSim emit the contact:grf_/free_moment_/moment_com_ breakdown from their native contacts, Pinocchio from caller-supplied shared-contact-law samples, Simscape reports unavailable; GCV-6 (#11712): every CoP routes through biomechanics.ground_reaction. OF-07 (#13087): force_plates.overlay turns a placed vertical plate trial into measured_<foot>_force_n (shear null, never zero) and measured_<foot>_cop_m traces on the model times, with force.* events and a measured_qualified flag; the PyQt6 tile imports a swing file (Import Plate Trial) and POST /api/analysis/ground-reaction/plate-overlay (trial path relative to the UPSTREAMDRIFT_PLATE_TRIAL_ROOT allow-list, symlinks refused) feeds the web GroundReactionCharts overlay prop; both draw the measured traces dashed and show the Unqualified Measurement banner. OF-07 follow-up (#13087): the PyQt6 tile asks for the plate declarations, stance placement and clock alignment in a Plate Trial Declarations dialog (plate_import_form, physical facts required and never defaulted; a host-supplied PlateImportContext skips it), and the API builds the same objects through open_fp_format.declared_import. OF-07b (#13122): the web GroundReactionCharts carries the same form (PlateImportForm over plateImportRequest.ts, the PyQt6 fields plus the trial path relative to the plate-trial root; tests/unit/biomechanics/test_plate_import_form_web_parity.py keeps the two field lists identical), posts it to the plate-overlay route and shows a server refusal next to the form. #13152 follow-up: both forms (and the route's required reading object) also declare the channel timing skew [s] and how the two CoP channels' skews relate (unknown, the initial value, independent or common; open_fp_format.declared_import.DeclaredReading); only independent lets a skewed reading carry the CoP covariance. #13139/#13141: the overlay also carries measured_<foot>_force_sigma_n and measured_<foot>_cop_sigma_m (the random 1-sigma of the measured load and, per horizontal axis, of the measured CoP; the band-equivalent sigmas that add interpolation bias are never plotted as 1-sigma) and measured_uncertainty_source; both surfaces shade the measured load by +/-1 sigma, ring at most MAX_COP_MARKERS sampled measured CoP points by the 1-sigma ellipse of measured_<foot>_cop_cov_m2 (cop_cov_random_xy_m2, the stance variances rotated by the plate yaw, so the ellipse tilts with the plate; payloads without it fall back to axis-aligned per-axis ellipses or a worse-axis circle and are captioned per axis) and caption them with the declared uncertainty source; a test in test_ground_reaction_plot_renderer.py keeps the wording and marker cap identical.",
       "id": "analysis.ground_reaction"
     },
     {
@@ -603,17 +603,31 @@
       "id": "mocap.breadth"
     },
     {
-      "feature_id": "motion_matching.kinetic_match",
-      "title": "Kinetic match: forces and torques for a kinematic best match (CLI, REST, MCP)",
+      "feature_id": "mocap.format_converter",
+      "title": "Motion Capture Converter Panel",
       "status": "gap",
-      "pyqt": "src/shared/python/motion_matching/kinetic_match.py",
+      "pyqt": "src/tools/motion_capture_converter/gui.py",
+      "api": null,
+      "web": null,
+      "issue": 17893,
+      "reason": null,
+      "pending_decision": false,
+      "tiles": [],
+      "notes": "Standalone PyQt6 panel (python -m src.tools.motion_capture_converter, #17901) that delegates preview and conversion to the existing converter core, with per-file status, fidelity and receipts. No API route or web page exists yet, and launcher registration is deferred (src/config/registry_exclusions.yaml); the remaining API/web parity gap is tracked by epic #17893, not by the panel issue #17901 that the delivering PR closes.",
+      "id": "mocap.format_converter"
+    },
+    {
+      "feature_id": "motion_matching.kinetic_match",
+      "title": "Kinetic match: forces and torques for a kinematic best match (CLI, REST, MCP, Model Explorer)",
+      "status": "gap",
+      "pyqt": "src/tools/model_explorer/kinetic_match_dialog.py",
       "api": "src/api/routes/agent_sim_run.py",
       "web": null,
       "issue": 15150,
       "reason": null,
       "pending_decision": false,
       "tiles": [],
-      "notes": "One function, run_kinetic_match (#15685, #15695), behind the command line (python3 -m src.shared.python.motion_matching.kinetic_match), REST POST /tools/agent-sim-run/kinetic-match and the MCP tool kinetic_match (#15150 D10): a saved kinematic bundle in, the bundle with efforts and a receipt (verdict, reasons, peaks) out. The result is one minimum-effort solution in the null space of the closed arm loop, never a unique or measured answer. No PyQt6 control (the Model Explorer is the remaining D10 surface) and no browser page run it yet.",
+      "notes": "One function, run_kinetic_match (#15685, #15695), behind the command line (python3 -m src.shared.python.motion_matching.kinetic_match), REST POST /tools/agent-sim-run/kinetic-match and the MCP tool kinetic_match (#15150 D10): a saved kinematic bundle in, the bundle with efforts and a receipt (verdict, reasons, peaks) out. The result is one minimum-effort solution in the null space of the closed arm loop, never a unique or measured answer. The Model Explorer runs the same capability from Tools > Kinetic Match... (kinetic_match_dialog.py over the headless kinetic_match_controller.py, #15685 K6): bundle and output pre-filled from a loaded .npz run, optional shaft-source and method overrides, the solve on a background worker polled by a timer, and the receipt shown with the HUD provenance and grip null-space note. Paths follow the capability's input and output roots. No browser page runs it yet.",
       "id": "motion_matching.kinetic_match"
     },
     {
@@ -689,6 +703,20 @@
       ],
       "notes": "API-backed protocol; both shells are thin consumers.",
       "id": "platform.aip_protocol"
+    },
+    {
+      "feature_id": "prediction_validation.headless_surface",
+      "title": "Measured Prediction Loop Headless Surface (Receipts and Sweeps)",
+      "status": "exempt",
+      "pyqt": null,
+      "api": "src/sim_run/predict_command.py",
+      "web": null,
+      "issue": null,
+      "reason": "Headless core only: prediction receipts, sweeps, the synthetic self-check and pre-registration status and the paired study run in prediction_validation and its ud-sim predict commands, and a PyQt6 view of them is frozen by the #16492 PyQt6 feature freeze.",
+      "pending_decision": false,
+      "tiles": [],
+      "notes": "Experimental predictions only, not physical validation: a blocked receipt carries reasons and no numbers, and the grip-driven shaft plant replays a synthetic demonstration grip track. One receipt is also served by POST /api/prediction/receipts and the MCP tool predict_intervention. The ud-sim predict study commands are command line only, with no REST route or MCP tool: they are owner-run, file-based and long-running, and signing must never be reachable remotely.",
+      "id": "prediction_validation.headless_surface"
     },
     {
       "feature_id": "render.body_appearance",
@@ -2564,7 +2592,7 @@
       "instructions": [
         "Open Camera Setup in the header, or Set Up Cameras to Record in the wizard.",
         "Scan or load a plan, choose unique views and camera modes, then Save and Use.",
-        "Run Plan Check and Preview before recording; review calibration separately."
+        "Use Check Camera Assignments and Preview before recording; review calibration separately."
       ]
     },
     {
@@ -2729,8 +2757,8 @@
         "Open *Camera Setup* in the header to scan, name views and save a reusable plan; or choose an existing plan file.",
         "The next take is saved in your capture library; choose a different session folder if needed.",
         "Pick a mode preset or leave 'plan default'; optionally restrict the views.",
-        "Run *Plan check*: every view must resolve to a camera before recording.",
-        "Importing existing video files instead? Use *Import videos* or the header *Library*, then review the swing selection before Detect."
+        "Run *Check Camera Assignments*: every view must resolve to a camera before recording.",
+        "Importing existing video files instead? Use *Import videos* or the header *Library*, then review the swing selection before *Detect Poses*."
       ],
       "actions": [
         "plan_check",
@@ -2776,8 +2804,8 @@
         "The live view opens with the tile (or press *Preview cameras*); the plan and a fresh sessions/ folder are prefilled. Frame the mat, pick a take length (5/10/15/30 s or custom) and a countdown.",
         "Press *Record*: the countdown runs, the recorder takes over the cameras and the tiles keep showing them with a red REC readout; walk to address, swing, hold the finish. *Stop* ends the take early.",
         "Or *Import videos* to build a session from files (one or many).",
-        "Run *Proxies* for smooth playback of large MJPEG recordings.",
-        "Open *Edit swing* in the header to mark in/out, preview and crop. Keep an address hold and the finish. Save before Ingest; originals remain intact.",
+        "Run *Make Preview Clips* for smooth playback of large MJPEG recordings.",
+        "Open *Edit swing* in the header to mark in/out, preview and crop. Keep an address hold and the finish. Save before *Detect Poses*; originals remain intact.",
         "Use the header *Library* to save swing notes, find earlier captures and manage archive/storage."
       ],
       "actions": [
@@ -2798,7 +2826,7 @@
       ],
       "instructions": [
         "Optional: use header *Edit swing* to isolate the swing and player before inference.",
-        "Choose the estimator and settings; press *Ingest*. Each estimator writes its own observation set.",
+        "Choose the estimator and settings; press *Detect Poses*. Each estimator writes its own observation set.",
         "Press *Compare* to run both and get coverage / confidence / jitter / agreement per joint.",
         "Scrub the playback with the overlay on; low-confidence joints are red."
       ],
@@ -2850,14 +2878,14 @@
       "evidence": "src/tools/capture_rig/workflow.py",
       "view": "workflow",
       "requirements": [
-        "Two or more ingested views.",
+        "Two or more camera angles with detected poses.",
         "First take of a placement: intrinsics.json from the calibration step; later takes: the previous reconstruction.json.",
         "At least one tape-measured segment in metres (the first sets the scale); every additional one replaces a 5 cm anthropometric prior with a 3 mm measurement, so measure as many as you can: shank, forearm, upper_arm, thigh, shoulder_width, hip_width."
       ],
       "instructions": [
         "Pick the start file (intrinsics or previous reconstruction), enter the measured segments (shank=0.42, forearm=0.26, ...), optionally joints to exclude.",
         "In the *Match* tab tick the cameras to use and name the variant (blank = the default match); matches of one take live side by side under variants/ and every output records its provenance.",
-        "Press *Reconstruct*. The summary shows RMS, rejections and the swing metrics; tick variants under *Model overlay* in the player to draw them on any view, including views a match never used."
+        "Press *Build 3-D Motion*. The summary shows RMS, rejections and the swing metrics; tick variants under *Model overlay* in the player to draw them on any view, including views a match never used."
       ],
       "actions": [
         "reconstruct"
@@ -2870,7 +2898,7 @@
       "evidence": "src/tools/capture_rig/workflow.py",
       "view": "workflow",
       "requirements": [
-        "One ingested view."
+        "One camera angle with detected poses."
       ],
       "instructions": [
         "Press *Analyze 2-D*. Results are in subject box heights, not metres.",
@@ -2915,7 +2943,7 @@
         "The golfer's body mass in kilograms for the segment masses."
       ],
       "instructions": [
-        "Press *Kinetics*: inverse dynamics on the fitted joint angles (point masses at segment centres, de Leva fractions) and a forward replay whose drift from the fitted angles is the acceptance number; model/kinetics.json holds the torques.",
+        "Press *Joint Torques*: inverse dynamics on the fitted joint angles (point masses at segment centres, de Leva fractions) and a forward replay whose drift from the fitted angles is the acceptance number; model/kinetics.json holds the torques.",
         "Press *Compare models* to fit the scapula golfer, the double and the triple pendulum to the same take and rank them by a DOF-penalised score in model/comparison.md."
       ],
       "actions": [
@@ -3719,8 +3747,8 @@
   "inputs": {
     "src/config/models.yaml": "c5c3fa8bf58ceed736ae7b11e9096bc8860c2a07c7d79ca5710a20a21e00789c",
     "src/config/launcher_manifest.json": "5239723058a1257cd5ba1da9bb1c346b0e6655764c58ccd2d0c904d17d8d19cf",
-    "src/config/feature_parity.json": "0fa8daf446d0da69b0c422322f4c6c9a3f7b4f6abd100ac24851bc0b0f80e314",
-    "src/config/capability_connections.json": "9253d79d136ebb217a46ff83883125ed0db6c042d95a92c9de06a7e5a9ec5915",
-    "src/tools/capture_rig/workflow.py": "816a2932ee0bfea69aa244eb005abba3de938bdfc956b2632910258b30b1ee29"
+    "src/config/feature_parity.json": "d1ccc4edc04ac267b8ba10f14176ec00f9821a69bf4997bd648921e16183e0a0",
+    "src/config/capability_connections.json": "bba247064cb61eecaf3d4a45e929375d8c87b405dafb4e53e8941c29fb571337",
+    "src/tools/capture_rig/workflow.py": "3349112bcc3c5b13930dc0feb9ea67f8b796cb13bfcac1071dd418014352dfdd"
   }
 }

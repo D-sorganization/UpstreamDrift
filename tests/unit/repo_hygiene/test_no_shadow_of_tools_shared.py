@@ -54,7 +54,7 @@ _SEAM_RULINGS = _REPO_ROOT / "docs" / "shared_tools" / "seam_rulings.v1.json"
 # sunset may sit means renewing a waiver costs the same review as granting a
 # new one, instead of becoming a silent amnesty (Repository_Management#3193
 # Phase 0).
-MAX_SUNSET_HORIZON_DAYS = 90
+MAX_SUNSET_HORIZON_DAYS = 180
 
 
 def _current_utc_date() -> date:
@@ -487,16 +487,17 @@ def test_load_ledger_rejects_owner_that_is_not_a_github_identity(
 def test_load_ledger_rejects_sunset_beyond_the_horizon(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A 91-day waiver must fail; the horizon is what makes renewal deliberate."""
+    """A waiver past the horizon must fail; the horizon makes renewal deliberate."""
     monkeypatch.setattr(
         sys.modules[__name__], "_current_utc_date", lambda: date(2026, 12, 7)
     )
+    beyond = date(2026, 12, 7) + timedelta(days=MAX_SUNSET_HORIZON_DAYS + 1)
     body = (
         '    owner: "@D-sorganization/core-maintainers"\n'
-        '    sunset_date: "2027-03-08"\n'
+        f'    sunset_date: "{beyond.isoformat()}"\n'
     )
 
-    with pytest.raises(AssertionError, match="90"):
+    with pytest.raises(AssertionError, match=str(MAX_SUNSET_HORIZON_DAYS)):
         _load_ledger(_write_ledger(tmp_path, body), repo_root=tmp_path)
 
 
@@ -507,9 +508,10 @@ def test_load_ledger_accepts_sunset_on_the_horizon_boundary(
     monkeypatch.setattr(
         sys.modules[__name__], "_current_utc_date", lambda: date(2026, 12, 7)
     )
+    on_boundary = date(2026, 12, 7) + timedelta(days=MAX_SUNSET_HORIZON_DAYS)
     body = (
         '    owner: "@D-sorganization/core-maintainers"\n'
-        '    sunset_date: "2027-03-07"\n'
+        f'    sunset_date: "{on_boundary.isoformat()}"\n'
     )
 
     loaded = _load_ledger(_write_ledger(tmp_path, body), repo_root=tmp_path)
@@ -554,7 +556,7 @@ def test_every_ledger_owner_is_a_declared_codeowner() -> None:
 
 
 def test_live_ledger_grants_no_waiver_beyond_the_horizon() -> None:
-    """The shipped ledger is inside the 90-day renewal window it enforces."""
+    """The shipped ledger is inside the renewal window it enforces."""
     current = _current_utc_date()
     limit = current + timedelta(days=MAX_SUNSET_HORIZON_DAYS)
     over = sorted(

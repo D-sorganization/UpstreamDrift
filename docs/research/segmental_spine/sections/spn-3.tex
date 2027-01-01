@@ -64,8 +64,12 @@ per-level matrices $C_i$ of \texttt{LinearCouplingLaw} from those numbers.
 \texttt{bruno2015\_per\_level} (Bruno Supplemental Table 2) and
 \texttt{pearcy1984\_lumbar} (Pearcy and Tibrewal 1984) are recorded with
 \texttt{status = pending}, a reason and no numbers. The loader raises
-\texttt{ValueError} if asked to build them. They remain blocked on the primary
-PDFs (issue \#12737). The Fujii per-segment values are not a substitute for
+\texttt{ValueError} if asked to build them (issue \#12737). Bruno
+Supplemental Table 2 has been read from the primary supplement, but its
+flexion--extension column sums to about 2 and the lumbar levels alone miss 1 by
+more than rounding, so per-level flexion shares would be a guess; the axial
+rotation and lateral bending columns are whole-spine shares that match the
+published regional split. Pearcy's law remains blocked on the primary PDF. The Fujii per-segment values are not a substitute for
 Pearcy's table.
 
 \paragraph{Loader.}

@@ -39,6 +39,7 @@ QUALITY_GATE_FLEET_GATES = (
     "pinned-actions",
     "workflow-inventory",
     "urdf-layering",
+    "dependency-advisory-delta",
 )
 
 
@@ -69,11 +70,33 @@ def test_pre_push_hook_keeps_pytest_failure_and_gives_repair_guidance(
 
 def test_architecture_map_contract_uses_approved_fleet_runner() -> None:
     """The architecture contract must not route through an ungated hosted fallback."""
+    from scripts.ci.runner_routing import resolve_runner
+
     workflow_path = REPO_ROOT / ".github/workflows/architecture-map-contract.yml"
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
     job = workflow["jobs"]["validate-map"]
 
-    assert job["runs-on"] == "d-sorg-fleet-docker"
+    # Resolved branch outcomes, not expression text: the job reaches the
+    # hosted label only on the explicit opt-in (public repo AND
+    # CI_RUNNER_MODE == 'hosted'); unset, unknown, 'local' and private runs
+    # all resolve to the approved fleet label.
+    assert (
+        resolve_runner(job["runs-on"], private=False, ci_runner_mode="hosted")
+        == "ubuntu-24.04"
+    )
+    for private, ci_runner_mode in (
+        (False, None),
+        (False, ""),
+        (False, "local"),
+        (False, "auto"),
+        (True, "hosted"),
+    ):
+        assert (
+            resolve_runner(
+                job["runs-on"], private=private, ci_runner_mode=ci_runner_mode
+            )
+            == "d-sorg-fleet-docker"
+        ), f"leaks with private={private}, CI_RUNNER_MODE={ci_runner_mode!r}"
 
 
 def _major_minor(version: str) -> tuple[int, int]:
@@ -2223,3 +2246,53 @@ class TestPyprojectTomlConsistency:
         assert "src/shared/python/ai/tests" in pytest_config["testpaths"]
         assert "src/shared/python/sidekick/tests" in pytest_config["testpaths"]
         assert "src" not in pytest_config["norecursedirs"]
+
+
+class TestCIEngineModelsPinnedToolsCheckout:
+    """The drake URDF drift gate must materialise vendor/ud-tools itself.
+
+    Push run 49552089214 went RED on runner-4 once its reused workspace was
+    recreated: the job checked out only the superproject, but
+    scripts/build_humanoid_models.py imports the retired
+    ``src.shared.python.grip_contact`` cluster through
+    ``tools.model_converter.urdf_exporter``, and the ``src/__init__.py``
+    bootstrap fails fast when the pinned Tools tree is absent (#9733).
+    Every earlier green run of this gate depended on leftover submodule
+    content from other workflows in a reused workspace -- the exact fragility
+    documented by .github/actions/fetch-pinned-tools. Issue #16752.
+    """
+
+    def test_drake_urdf_gate_fetches_pinned_tools_before_check(self) -> None:
+        """The job must use the fetch-pinned-tools action before regenerating."""
+        data = yaml.safe_load(
+            (REPO_ROOT / ".github" / "workflows" / "ci-engine-models.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        steps = data["jobs"]["drake-urdf-drift"]["steps"]
+
+        fetch_index = next(
+            i
+            for i, step in enumerate(steps)
+            if step.get("uses") == "./.github/actions/fetch-pinned-tools"
+        )
+        check_index = next(
+            i
+            for i, step in enumerate(steps)
+            if "build_humanoid_models.py --engine drake --check"
+            in str(step.get("run", ""))
+        )
+        checkout_index = next(
+            i
+            for i, step in enumerate(steps)
+            if str(step.get("uses", "")).startswith("actions/checkout@")
+        )
+
+        assert checkout_index < fetch_index < check_index, (
+            "drake-urdf-drift must materialise the pinned Tools tree via "
+            "./.github/actions/fetch-pinned-tools before running the "
+            "regeneration check (#16752)"
+        )
+        assert (
+            REPO_ROOT / ".github" / "actions" / "fetch-pinned-tools" / "action.yml"
+        ).is_file()

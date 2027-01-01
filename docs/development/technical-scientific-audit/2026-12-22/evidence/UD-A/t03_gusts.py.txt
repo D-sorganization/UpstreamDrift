@@ -1,0 +1,19 @@
+import sys; sys.path.insert(0, "<audit-workdir>/UD-A"); import ud_boot
+import numpy as np
+from src.shared.python.physics.aerodynamics import WindConfig, WindModel
+from src.shared.python.physics.aerodynamics import _wind
+T = 1000.0
+for dt in (0.1, 0.01, 0.005):
+    counts=[]; means=[]
+    for seed in range(5):
+        cfg = WindConfig(base_velocity=np.array([5.0,0.0,0.0]), gusts_enabled=True, gust_intensity=0.3, gust_frequency=0.1, gust_duration_mean=2.0)
+        wm = WindModel(cfg, seed=seed)
+        n = 0; last = -np.inf; acc = 0.0; k = 0
+        for t in np.arange(0.0, T, dt):
+            w = wm.get_wind_at(float(t), np.zeros(3))
+            if wm._last_gust_time != last:
+                n += 1; last = wm._last_gust_time
+            acc += w[0]; k += 1
+        counts.append(n); means.append(acc/k)
+    print(f"dt={dt:6.3f}s  gusts in {T:.0f}s: mean {np.mean(counts):8.1f}  (documented 0.1 Hz -> {0.1*T:.0f});  realised rate = {np.mean(counts)/T:.3f} Hz;  mean wind_x = {np.mean(means):.3f} m/s (base 5.0)")
+print("theory for accumulator scheme: mean inter-arrival = sqrt(pi*dt/(2 f)) ->", [round(float(np.sqrt(np.pi*dt/(2*0.1))),3) for dt in (0.1,0.01,0.005)], "s")

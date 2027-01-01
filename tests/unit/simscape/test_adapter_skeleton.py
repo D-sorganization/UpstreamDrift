@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from src.engines.simscape import SimscapeAdapter
 from src.engines.simscape._errors import (
+    SimscapeUnsupportedOperationError,
     SimscapeModelNotFoundError,
     SimscapeNotInstalledError,
     SimscapeStateError,
@@ -123,8 +124,10 @@ def test_state_summary_contains_lifecycle_and_dof(
 
 
 @pytest.mark.unit
-def test_load_from_string_raises_not_implemented(adapter: SimscapeAdapter) -> None:
-    with pytest.raises(NotImplementedError, match="binary"):
+def test_load_from_string_raises_unsupported_operation(
+    adapter: SimscapeAdapter,
+) -> None:
+    with pytest.raises(SimscapeUnsupportedOperationError, match="binary"):
         adapter.load_from_string("<not slx>")
 
 
@@ -185,7 +188,7 @@ def test_step_after_load_raises_not_installed_without_matlab(
     loaded_adapter: SimscapeAdapter,
 ) -> None:
     """#4006: step now performs a real MATLAB call; without MATLAB it
-    must raise :class:`SimscapeNotInstalledError`, not ``NotImplementedError``.
+    must raise :class:`SimscapeNotInstalledError`, not a deferred-operation error.
     """
     with pytest.raises(SimscapeNotInstalledError):
         loaded_adapter.step()
@@ -196,7 +199,7 @@ def test_simulate_with_coefficients_raises_not_installed_without_matlab(
     loaded_adapter: SimscapeAdapter,
 ) -> None:
     """#4006: simulate now performs a real MATLAB call; without MATLAB it
-    must raise :class:`SimscapeNotInstalledError`, not ``NotImplementedError``.
+    must raise :class:`SimscapeNotInstalledError`, not a deferred-operation error.
     """
     with pytest.raises(SimscapeNotInstalledError):
         loaded_adapter.simulate_with_coefficients(np.zeros(16 * 7))

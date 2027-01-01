@@ -24,11 +24,12 @@ _BASE: dict[str, Any] = dict.fromkeys(cm._KEYS, 0.001) | {
 def _inputs() -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """Build 4-cell matrix inputs plus tour_baseline across all replay badges."""
     pre, full = "pre-impact-replayed", "full-swing-replayed"
+    verdict = {cm.DYNAMICS_VERDICT_KEY: True}
     cells = {
-        s: _BASE | {"replay_badge": pre if "wiffle" in s else full}
+        s: _BASE | verdict | {"replay_badge": pre if "wiffle" in s else full}
         for s in wi.CANONICAL_TRIAL_SHEETS
     }
-    return cells, _BASE | {"replay_badge": "kinematic-only"}
+    return cells, _BASE | verdict | {"replay_badge": "kinematic-only"}
 
 
 def _setup_workbooks(monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
@@ -113,3 +114,42 @@ def test_15837_shaft_crosscheck_is_non_gating(
     assert "torque_headroom_exhausted" in b_txt
     with pytest.raises(ValueError, match="pass criteria"):
         cm.ShaftShapeCrossCheck("TW_ProV1", 101, 5.0, 8.0, affects_pass_criteria=True)
+
+
+def test_absent_dynamics_verdict_blocks_qualification_but_keeps_other_cells(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A trial without a WP-4 inverse-dynamics verdict is blocked, not silently qualified."""
+    _setup_workbooks(monkeypatch, tmp_path)
+    cells, base = _inputs()
+    del cells["TW_ProV1"][cm.DYNAMICS_VERDICT_KEY]
+    del base[cm.DYNAMICS_VERDICT_KEY]
+    b = cm.qualify_canonical_v2_matrix(cell_metrics=cells, tour_baseline_metrics=base)
+    assert not b.qualified
+    assert "TW_ProV1:dynamics_verdict_absent" in b.blockers
+    assert "tour_baseline:dynamics_verdict_absent" in b.blockers
+    by_t = {t.trial_id: t for t in b.trials}
+    assert not by_t["TW_ProV1"].qualified and by_t["GW_ProV11"].qualified
+
+
+def test_failed_dynamics_verdict_blocks_qualification(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A trial whose WP-4 gate failed is blocked even when every tracking metric passes."""
+    _setup_workbooks(monkeypatch, tmp_path)
+    cells, base = _inputs()
+    cells["GW_wiffle"][cm.DYNAMICS_VERDICT_KEY] = False
+    b = cm.qualify_canonical_v2_matrix(cell_metrics=cells, tour_baseline_metrics=base)
+    assert not b.qualified and b.blockers == ("GW_wiffle:dynamics_gate_failed",)
+
+
+@pytest.mark.parametrize("bad", [1, 0, "yes", 1.0])
+def test_non_bool_dynamics_verdict_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, bad: object
+) -> None:
+    """The verdict must be a real bool; truthy stand-ins never qualify a trial."""
+    _setup_workbooks(monkeypatch, tmp_path)
+    cells, base = _inputs()
+    cells["TW_wiffle"][cm.DYNAMICS_VERDICT_KEY] = bad
+    with pytest.raises(TypeError, match=cm.DYNAMICS_VERDICT_KEY):
+        cm.qualify_canonical_v2_matrix(cell_metrics=cells, tour_baseline_metrics=base)

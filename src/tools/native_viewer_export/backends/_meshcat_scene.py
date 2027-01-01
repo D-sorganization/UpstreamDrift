@@ -115,6 +115,7 @@ class SceneVisuals:
     appearance: bool
 
     def bodies(self) -> set[str]:
+        """Return unique body names, including the world for world-fixed visuals."""
         return {item.body for item in self.items}
 
 
@@ -188,7 +189,14 @@ def _club_items(spec: Mapping[str, Any], directory: Path) -> list[VisualItem]:
         (directory / "club").mkdir(parents=True, exist_ok=True)
     for body, parts in by_body.items():
         for part in parts:
-            path = Path(write_obj(part.mesh, str(directory / "club"), part.name))
+            path = Path(
+                write_obj(
+                    part.mesh,
+                    str(directory / "club"),
+                    part.name,
+                    smooth=part.name in ("club_lead_hand", "club_trail_hand"),
+                )
+            )
             out.append(_mesh_item(len(out), body, part.name, path, part.rgba, None))
     return out
 

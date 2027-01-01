@@ -319,7 +319,8 @@ bound and not a parity tolerance. The previous run's engine entries stay in
 the receipt under `previous_run.impact_window.engines`
 (`evidence/flex_shaft/r11/r11_chain_deflection_impact_window.png`, receipt
 `r11_chain_receipt.json`, script `chain_deflection.py`). The figure is
-evidence of identical dynamics, not a native render.
+evidence of identical dynamics, not a native render; the native stills are
+described below.
 
 Findings on the MuJoCo chain model itself (R6), reproduced by every engine
 and not resolved here:
@@ -334,6 +335,38 @@ and not resolved here:
   component at impact differs between the runs (62 mm against 7 mm), because
   it is read in the last milliseconds before contact, where the deflection
   grows fast; the cause was not isolated.
+
+### Native Impact-Window Stills
+
+Each engine's own viewer draws that engine's own open-loop rollout from 80 ms
+before impact, not the MuJoCo reference. The stills are face-on, at 70 ms and
+30 ms before impact and at the sample nearest impact
+(`evidence/flex_shaft/r11/native_stills/`, script `render_native_stills.py`).
+The manifest `native_stills_manifest.json` records the image hashes, engine
+versions, shaft angles and Clubhead deflection for every still.
+
+| Time from Impact (ms) | Clubhead Deflection $(x, y, z)$, Club Frame (mm) | Largest Difference to MuJoCo (m) |
+|---|---|---|
+| −70 | (91.9, −30.8, −183.8) | $1.4 \times 10^{-12}$ |
+| −30 | (−52.9, −19.6, −158.6) | $1.7 \times 10^{-11}$ |
+| 0 | (61.8, −3.3, 33.9) | $1.2 \times 10^{-10}$ |
+
+Every still shows one bent shaft with the head on its tip, bent the same way in
+all five engines. The cameras and scenes differ: the OpenSim viewer fits its
+camera to the swing, so its golfer sits off centre.
+
+The viewers draw asynchronously, so each sample is captured twice after a
+discarded warm-up frame. A blank picture, two captures that differ, or a sample
+equal to the one before it stops the run. OpenSim and MyoSuite ran in separate
+environments that CI does not have. The gate checks the hashes and recorded
+numbers without any engine, and recomputes each deflection from the recorded
+shaft angles where MuJoCo is installed.
+
+The stills come from a new local export of the chain bundle, not the receipt's
+bundle. Its peak deflection is 0.218 m against 0.195 m in the receipt; exports
+differ, as noted under the findings above. The stills show that the engines
+agree. They do not validate the size of the bend, which is outside the
+small-deflection range.
 
 ## Ground-Supported Pipeline Run (#12686)
 
@@ -443,10 +476,9 @@ reference model) and `src/shared/python/model_appearance/club_chain_meshes.py`
 - Criterion 6 is still open: no down-the-line still of a deflected shaft
   has been rendered and reviewed. The MuJoCo club meshes now follow the
   chain (see Chain Shaft Render).
-- Native-viewer stills of a deflected shaft (#12691 criterion 5) are not
-  done. The OpenSim exporter still draws the club meshes on the club body,
-  so it shows a straight shaft. The impact-window figure compares the
-  engines' dynamics instead.
+- An exported chain `.osim` carries only the grip mesh. The native viewer
+  adds the shaft pieces and the head on the link bodies, so the file opened
+  on its own shows no shaft or head.
 - The chain swing diverges 10 ms after ball impact, and its pre-impact
   deflection (0.19 m) exceeds the small-deflection range (see above).
 
@@ -464,3 +496,51 @@ These sources motivate the model. No numerical result is taken from them.
 
 No claim about any golfer's shaft or about how much clubhead speed shaft
 flexibility adds or removes. No measured shaft profile.
+
+## Shoulder Girdle Check for Flexible-Shaft Marker Fits
+
+For the two-axis full-body model (#18406), rotate the vector from Hub to LS
+or RS (m) by the transpose of the Spine world rotation. In these anterior,
+left, superior axes report protraction as atan2(x, ±y) with positive y on
+the left and negative y on the right, and elevation as atan2(z, hypot(x,y)).
+These are link angles in degrees. They cannot identify scapulothoracic
+rotation independently of the thorax calibration.
+
+Before fitting, keep the calibrated offsets fixed. Require ipsilateral
+ShoulderTop and ShoulderBack attachments, a proper thorax frame, lateral
+joint centres and zero link angles at zero inputs. Probe each scapular
+coordinate by ±0.00001 rad. On each side X must elevate and Y must retract
+with unit response at neutral. Reject side swaps and cross-axis responses.
+Exclude missing observations from the residual and report their absence.
+These checks cannot establish anatomical accuracy of a plausible offset.
+
+[Isolated protraction, Fig. 4](https://pmc.ncbi.nlm.nih.gov/articles/PMC9937811/)
+supports forward motion with little elevation. The soft target of 10° forward
+and 0° elevation relative to model neutral is an engineering assumption.
+At address add 0.0025 m²/rad² times squared deviation in radians per input.
+Recheck the current bilateral attachments and neutral FK at the static trial,
+optional closure fit, final calibrated address, after bundle adjustment, and
+after swing placement. On compatible models with bilateral shoulder
+attachments (such as `full_body_spec_anthro_driver.json`), these solves apply
+the prior even without `--static-seeds`; that flag enables the earlier static
+placement, where shoulder offsets (`LScap`, `RScap`) are held fixed only when
+the check passes. On incompatible or incomplete setups—including the CLI
+default `full_body_spec_v2.json` (missing `RShoulderTop`),
+`full_body_spec_anthro_driver_capture.json` (neutral response check fails),
+backends without `body_poses`, incomplete shoulder markers, or a contralateral
+attachment—the pipeline logs a warning, skips the prior, leaves `LScap`/`RScap`
+unheld in the static trial, and solves without the girdle prior instead of
+aborting. Receipts record `girdle_prior.applied` with either
+`assumed_protraction_deg` (when applied) or `reason` (when skipped). Direct
+calls to `checked_address_prior`, `address_prior`, and `_girdle_seeds` still
+raise `ValueError` on incomplete, swapped, or non-neutral mappings. Later
+`--recalibrate-upper` or marker-placement stages can move shoulder offsets,
+so the static-trial hold is not a whole-pipeline constraint. Do not propagate
+the target into delivery. Compare visible marker RMS, closure, and
+triad-derived face orientation and centre at impact against the original fit.
+Reject an apparent improvement that relies on moving attachments or concealing
+missing markers. This diagnostic does not establish a unique pose, a kinetic
+match or open-loop replay.
+
+Reproduce the synthetic sign, side and neutral checks with
+`python -m pytest tests/shared/python/motion_matching/test_address_girdle.py`.

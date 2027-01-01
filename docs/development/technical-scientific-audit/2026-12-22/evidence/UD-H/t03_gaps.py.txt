@@ -1,0 +1,40 @@
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from pathlib import Path
+from src.shared.python.motion_matching.loaders.c3d_body import _pivot_marker_dict
+from src.shared.python.motion_matching.loaders._align import detect_impact_index
+from src.shared.python.motion_matching.loaders._marker_clusters import CLUBHEAD_CLUSTER, GRIP_CLUSTER, extract_cluster_club_pose, fill_short_gaps
+from src.shared.python.data_io.c3d_loader import c3d_reader_class
+def runs(mask):
+    out=[]; i=0; n=len(mask)
+    while i<n:
+        if mask[i]:
+            s=i
+            while i<n and mask[i]: i+=1
+            out.append((s,i-1))
+        else: i+=1
+    return out
+for f in ["data/C3D_TA_Driver.c3d","data/C3D_TA_Iron.c3d"]:
+    p = Path(f); r = c3d_reader_class()(p); md = r.get_metadata()
+    df = r.points_dataframe(include_time=True, target_units="m")
+    names = list(CLUBHEAD_CLUSTER)+list(GRIP_CLUSTER)
+    raw, raw_time = _pivot_marker_dict(df, int(md.frame_count), names)
+    print(f)
+    for n in names:
+        nanmask = ~np.isfinite(raw[n]).all(axis=1)
+        print("  ", n, "NaN runs (raw frames):", runs(nanmask))
+    pose = extract_cluster_club_pose(raw, address_frame=0, convert_to_z_up=True)
+    keep = np.isfinite(pose.clubhead).all(axis=1) & np.isfinite(pose.butt).all(axis=1)
+    print("   dropped-frame runs after short-gap fill:", runs(~keep))
+    kept = np.where(keep)[0]
+    i_local = detect_impact_index(raw_time[keep], pose.clubhead[keep]); ir = kept[i_local]
+    # speed profile near peak
+    t = raw_time[keep]; h = pose.clubhead[keep]
+    v = np.linalg.norm((h[2:]-h[:-2])/(t[2:]-t[:-2])[:,None],axis=1)
+    print("   peak frame raw", ir, "speed m/s around peak:", np.round(v[i_local-6:i_local+6],1), "frames", kept[i_local-5:i_local+7])
+    # marker cluster inter-marker distances (rigidity)
+    hc = np.stack([raw[m] for m in CLUBHEAD_CLUSTER],axis=1)
+    d01 = np.linalg.norm(hc[:,0]-hc[:,1],axis=1); d02=np.linalg.norm(hc[:,0]-hc[:,2],axis=1); d12=np.linalg.norm(hc[:,1]-hc[:,2],axis=1)
+    print("   clubhead cluster side lengths (m) median:", np.round([np.nanmedian(d01),np.nanmedian(d02),np.nanmedian(d12)],4), " std:", np.round([np.nanstd(d01),np.nanstd(d02),np.nanstd(d12)],4))
+    gc = np.stack([raw[m] for m in GRIP_CLUSTER],axis=1)
+    print("   butt->head centroid distance median %.3f m" % np.nanmedian(np.linalg.norm(np.nanmean(hc,axis=1)-np.nanmean(gc,axis=1),axis=1)))

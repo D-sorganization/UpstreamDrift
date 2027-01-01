@@ -1,0 +1,16 @@
+from src.shared.python.injury.injury_risk import InjuryRiskScorer
+
+s = InjuryRiskScorer()
+print("--- ideal 3:1 tempo, nothing else")
+r = s.score(swing_metrics={"tempo_ratio": 3.0})
+print("technique_risk_score:", r.technique_risk_score, "top_risks:", r.top_risks)
+print("recommendations:", r.recommendations)
+
+for acwr in (0.3, 0.5, 1.0, 1.2, 1.29, 1.4):
+    r = s.score(training_load={"acwr": acwr})
+    print(f"--- ACWR={acwr}: chronic_risk_score={r.chronic_risk_score:.1f} recs={r.recommendations}")
+
+print("--- unbounded category scores")
+r = s.score(swing_metrics={"sequence_timing_error": 1.0, "tempo_ratio": 9.0, "early_extension": 30.0},
+            training_load={"acwr": 3.0, "weekly_swings": 2000})
+print("technique:", r.technique_risk_score, "chronic:", r.chronic_risk_score, "overall:", r.overall_risk_score, r.overall_risk_level)

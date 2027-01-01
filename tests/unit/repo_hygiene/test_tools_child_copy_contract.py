@@ -228,6 +228,18 @@ def _ud_canonical_entries() -> frozenset[str]:
     )
 
 
+def _ud_canonical_files() -> frozenset[str]:
+    """Return single files ruled UpstreamDrift-owned inside another cluster."""
+    if not _SEAM_RULINGS.is_file():
+        return frozenset()
+    rulings = json.loads(_SEAM_RULINGS.read_text(encoding="utf-8")).get("rulings", {})
+    return frozenset(
+        path
+        for entry in rulings.values()
+        for path in entry.get("ud_canonical_files", ())
+    )
+
+
 def _deferred_entries() -> frozenset[str]:
     """Return the top-level shared entries with deferred seam rulings."""
     if not _SEAM_RULINGS.is_file():
@@ -252,7 +264,10 @@ def _is_ud_canonical(relative: Path) -> bool:
     """Return whether ``relative`` falls under a ud-canonical ruling."""
     parts = relative.as_posix().split("/")
     candidate = parts[0] if len(parts) > 1 else relative.as_posix()
-    return candidate in _ud_canonical_entries()
+    return (
+        candidate in _ud_canonical_entries()
+        or relative.as_posix() in _ud_canonical_files()
+    )
 
 
 def _is_deferred(relative: Path) -> bool:
@@ -709,7 +724,9 @@ def test_no_counterpart_files_have_file_level_ownership_manifest() -> None:
         assert isinstance(issue, int) and issue > 0
         review_date = metadata.get("review_date")
         assert isinstance(review_date, str)
-        assert date.fromisoformat(review_date) >= date.today()
+        assert date.fromisoformat(review_date) >= date.today(), (
+            f"review_date for {relative_text} is expired: {review_date}"
+        )
 
     tools_paths = _require_tools_shared_paths(_tools_shared_paths())
     ambiguous_paths = _local_only_chat_sidekick_paths(tools_paths)

@@ -95,6 +95,25 @@ def require_unit_vector(vector: Any, name: str = "vector", tol: float = 1e-6) ->
         )
 
 
+def require_mapping_field(container: object, key: str, where: str) -> Any:
+    """Return ``container[key]``, requiring a JSON object that carries ``key``.
+
+    Raises explicitly rather than through :func:`require`, so the guard holds
+    at every :class:`ContractLevel` and under ``python -O``.
+
+    Raises:
+        TypeError: If *container* is not a ``dict``; the message names *where*.
+        ValueError: If *key* is missing; the message names *where* and *key*.
+    """
+    if not isinstance(container, dict):
+        raise TypeError(
+            f"{where} must be a JSON object, got {type(container).__name__}"
+        )
+    if key not in container:
+        raise ValueError(f"{where}: missing required field {key!r}")
+    return container[key]
+
+
 def ensure_valid_result(result: Any) -> None:
     """Ensure a ``ValidationResult``-like object is valid.
 

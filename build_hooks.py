@@ -81,6 +81,9 @@ _TOOLS_PROVENANCE_PATHS = (
 _OWNERSHIP_MANIFEST_RELATIVE = Path(
     "scripts/config/shared_python_ownership_exceptions.yaml"
 )
+_TOOLS_SUBMODULE_PATH = "vendor/ud-tools"
+# One shallow fetch of a single pinned commit; generous for a slow runner.
+_TOOLS_FETCH_TIMEOUT_S = 600
 
 
 def _env_flag(name: str) -> bool:
@@ -89,6 +92,27 @@ def _env_flag(name: str) -> bool:
     if value is None:
         return False
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _missing_tools_roots_message(canonical_src: Path, missing: list[str]) -> str:
+    """Explain a pinned-Tools refusal: what is missing, where, and the remedy.
+
+    The bare ``missing: ...`` list let the weekly heavy lane fail nine
+    scheduled runs before anyone saw that the job never fetched
+    ``vendor/ud-tools`` (#16701), so the message names both fixes.
+
+    Raises:
+        ValueError: If ``missing`` is empty (nothing to refuse).
+    """
+    if not missing:
+        raise ValueError("missing must name at least one Tools package root")
+    return (
+        "Pinned Tools package roots are required for release/CI builds; "
+        f"missing: {', '.join(missing)} under {canonical_src}. In GitHub "
+        "Actions add `uses: ./.github/actions/fetch-pinned-tools` before the "
+        "project install; locally run `git submodule update --init "
+        "vendor/ud-tools`."
+    )
 
 
 class UIBuildHook(BuildHookInterface):
@@ -317,6 +341,84 @@ class UIBuildHook(BuildHookInterface):
             raise RuntimeError("Shared Python ownership manifest is malformed")
         return owners
 
+    def _missing_tools_roots(self) -> list[str]:
+        """Return the required Tools package roots absent from the checkout."""
+        canonical_src = self._canonical_tools_src_root
+        missing = [
+            source_name
+            for source_name in _TOOLS_DIRECTORY_DESTINATIONS
+            if not (canonical_src / source_name).is_dir()
+        ]
+        missing.extend(
+            source_name
+            for source_name in _TOOLS_FILE_DESTINATIONS
+            if not (canonical_src / source_name).is_file()
+        )
+        return missing
+
+    def _fetch_pinned_tools_gitlink(self) -> bool:
+        """Materialise ``vendor/ud-tools`` at the superproject's exact gitlink.
+
+        A CI checkout without submodules used to reach the strict refusal
+        below and abort the whole install; the weekly heavy lane failed that
+        way for nine scheduled runs (#16701). When the superproject records a
+        Tools gitlink, fetch exactly that commit with ``git submodule update``;
+        :meth:`_validate_pinned_tools_checkout` then re-verifies the SHA and a
+        clean tree, so nothing unpinned can enter the wheel.
+
+        Returns ``False`` without touching the network when the opt-out
+        ``UPSTREAMDRIFT_NO_TOOLS_AUTOFETCH`` is set or no gitlink is recorded,
+        and ``False`` when the fetch fails; the caller then refuses as before.
+        """
+        if _env_flag("UPSTREAMDRIFT_NO_TOOLS_AUTOFETCH"):
+            return False
+        root = Path(self.root)
+        if not (root / ".gitmodules").is_file():
+            return False
+        try:
+            gitlink = subprocess.run(
+                ["git", "ls-tree", "HEAD", "--", _TOOLS_SUBMODULE_PATH],
+                cwd=str(root),
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.split(maxsplit=3)
+            if gitlink[:2] != ["160000", "commit"]:
+                return False
+            self._validated_git_sha(gitlink[2])
+            logger.warning(
+                "Pinned Tools package roots missing; fetching gitlink %s into %s",
+                gitlink[2],
+                _TOOLS_SUBMODULE_PATH,
+            )
+            subprocess.run(
+                [
+                    "git",
+                    "submodule",
+                    "update",
+                    "--init",
+                    "--depth",
+                    "1",
+                    "--",
+                    _TOOLS_SUBMODULE_PATH,
+                ],
+                cwd=str(root),
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=_TOOLS_FETCH_TIMEOUT_S,
+            )
+        except (
+            OSError,
+            IndexError,
+            ValueError,
+            subprocess.CalledProcessError,
+            subprocess.TimeoutExpired,
+        ) as error:
+            logger.warning("Fetching the pinned Tools gitlink failed: %s", error)
+            return False
+        return True
+
     def _register_tools_packages(self, version: str, build_data: dict) -> None:
         """Register canonical Tools packages plus non-conflicting extensions.
 
@@ -339,22 +441,13 @@ class UIBuildHook(BuildHookInterface):
             source_name: canonical_src / source_name
             for source_name in _TOOLS_DIRECTORY_DESTINATIONS
         }
-        missing = [
-            source_name
-            for source_name, source_root in canonical_directories.items()
-            if not source_root.is_dir()
-        ]
-        missing.extend(
-            source_name
-            for source_name in _TOOLS_FILE_DESTINATIONS
-            if not (canonical_src / source_name).is_file()
-        )
+        missing = self._missing_tools_roots()
+        strict = version != "editable" or _env_flag("CI")
+        if missing and strict and self._fetch_pinned_tools_gitlink():
+            missing = self._missing_tools_roots()
         if missing:
-            message = (
-                "Pinned Tools package roots are required for release/CI builds; "
-                f"missing: {', '.join(missing)}"
-            )
-            if version != "editable" or _env_flag("CI"):
+            message = _missing_tools_roots_message(canonical_src, missing)
+            if strict:
                 raise RuntimeError(message)
             logger.warning("%s; skipping editable force-includes", message)
             return

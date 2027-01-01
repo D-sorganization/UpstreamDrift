@@ -22,6 +22,7 @@ __all__ = [
     "SimscapeNotInstalledError",
     "SimscapeSimulationError",
     "SimscapeStateError",
+    "SimscapeUnsupportedOperationError",
 ]
 
 
@@ -135,3 +136,22 @@ class SimscapeStateError(SimulationError):
             f"required state is '{required_state}'."
         )
         super().__init__(message)
+
+
+class SimscapeUnsupportedOperationError(SimulationError, RuntimeError):
+    """Raised when an operation is deferred or unsupported by the adapter.
+
+    Deferred means MATLAB-backed work that lands with #4006; unsupported means
+    the operation cannot exist for this engine at all (a ``.slx`` archive is
+    binary, so it has no string form). Either way the caller gets this error
+    with the operation and reason instead of a placeholder value, so it cannot
+    continue silently. It is also a ``RuntimeError``, the platform's signal for
+    an optional capability that is unavailable.
+    """
+
+    def __init__(self, operation: str, *, reason: str) -> None:
+        if not operation or not reason:
+            raise ValueError("operation and reason must be non-empty")
+        self.operation = operation
+        self.reason = reason
+        super().__init__(f"SimscapeAdapter.{operation} {reason}")

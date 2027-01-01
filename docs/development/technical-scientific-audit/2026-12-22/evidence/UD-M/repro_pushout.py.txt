@@ -1,0 +1,61 @@
+"""Momentum the particle push-out backstop gives the sand, versus the contact ledger.
+
+Same case as tests/bunkershot3d/solvers/mpm/test_solver.py::TestRunTrace.
+RigidSection.push_out is wrapped IN THIS PROCESS ONLY to record the velocity
+change it applies; the repository is untouched.
+"""
+import ud_boot  # noqa: F401
+import math, time
+import numpy as np
+from bunkershot3d.sand import playing_condition
+from bunkershot3d.sand.presets import PlayingCondition
+from bunkershot3d.solvers import IntrusionState, RefusalPolicy, SurfaceElements
+from bunkershot3d.solvers.mpm.constitutive import SandContinuum
+from bunkershot3d.solvers.mpm.solver import PlaneStrainMPMSolver
+from bunkershot3d.solvers.mpm import body as body_mod
+
+log = []   # (n_pushed, sum |dv| , dv vector sum) per call; mass applied later
+orig = body_mod.RigidSection.push_out
+def wrapped(self, positions_m, velocity_m_s):
+    pos, vel, n = orig(self, positions_m, velocity_m_s)
+    if n:
+        dv = vel - velocity_m_s
+        moved = np.linalg.norm(pos - positions_m, axis=1)
+        log.append((n, dv.copy(), float(moved.max())))
+    else:
+        log.append((0, None, 0.0))
+    return pos, vel, n
+body_mod.RigidSection.push_out = wrapped
+
+def sole_state(speed=12.0, attack_deg=20.0):
+    corners = np.array([[-0.020, 0.0, -0.008], [0.020, 0.0, -0.008], [0.020, 0.0, 0.008],
+                        [-0.020, 0.0, 0.008], [0.024, 0.0, -0.004]])
+    normals = np.tile([0.0, 0.0, -1.0], (corners.shape[0], 1))
+    areas = np.full(corners.shape[0], 4.0e-4)
+    a = math.radians(attack_deg)
+    return IntrusionState(SurfaceElements(corners, normals, areas),
+                          (speed * math.cos(a), 0.0, -speed * math.sin(a)), free_surface_height_m=0.0)
+
+material = SandContinuum.from_sand_state(playing_condition(PlayingCondition.FIRM))
+for dx in (0.004, 0.003):
+    log.clear()
+    solver = PlaneStrainMPMSolver(material=material, cell_size_m=dx, effective_width_m=0.030,
+                                  bed_depth_m=0.06, refusal_policy=RefusalPolicy.REPORT, max_steps=4000)
+    t = time.time()
+    run = solver.run(sole_state())
+    m = run.particles.mass_kg if hasattr(run.particles, "mass_kg") else None
+    names = [n for n in dir(run.particles) if "mass" in n]
+    mass = np.asarray(getattr(run.particles, names[0]))
+    dt = run.steps[1].time_s - run.steps[0].time_s
+    # ledger impulse on the sand = -(force on body) * dt, per unit width
+    F = np.array([s.contact_force_n_per_m for s in run.steps])
+    ledger_on_sand = -F.sum(axis=0) * dt
+    push = np.zeros(2); n_calls = 0; n_tot = 0; max_move = 0.0
+    for n, dv, mv in log:
+        if n:
+            push += (mass[:, None] * dv).sum(axis=0); n_calls += 1; n_tot += n; max_move = max(max_move, mv)
+    print(f"dx={dx*1e3:.0f} mm  particles={run.particles.n_particles}  steps={len(run.steps)}  dt={dt:.3e}s  wall={time.time()-t:.1f}s")
+    print(f"  mass attr used: {names[0]}; steps with push-out: {n_calls}/{len(log)}; particle-repairs total: {n_tot}; max per step: {run.max_pushed_out()}; max reposition: {max_move*1e3:.3f} mm ({max_move/dx:.2f} dx)")
+    print(f"  ledger impulse on sand   [N s/m] = {ledger_on_sand}")
+    print(f"  push-out impulse on sand [N s/m] = {push}   (NOT in the ledger)")
+    print(f"  ratio |push-out| / |ledger| = {np.linalg.norm(push)/np.linalg.norm(ledger_on_sand):.4f};  x: {push[0]/ledger_on_sand[0]:.4f}  z: {push[1]/ledger_on_sand[1]:.4f}")

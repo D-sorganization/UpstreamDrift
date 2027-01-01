@@ -8,7 +8,9 @@ There is **no new mathematics** here.  The stage composes
 
 * NSX-90 ``assess_variance`` (adjoint kernels, variance, budget, nonlinearity
   gate) for the primary outcome's kernel heatmap, variance and budget;
-* NSX-95 ``evaluate_arms`` / ``run_comparison`` for the strategy comparison; and
+* NSX-95 ``evaluate_arms`` / ``run_comparison`` for the strategy comparison,
+  plus ``rank_under_priors`` / ``ranking_stability_dict`` for the reversals
+  between declared priors and the hold-out status; and
 * optionally an NSX-91 paired Monte Carlo summary, compared with the linear
   prediction by ``cross_check_linear``.
 
@@ -69,6 +71,13 @@ from src.shared.python.loop_nullspace.strategy_spec import (
     NON_CLAIM as STRATEGY_NON_CLAIM,
 )
 from src.shared.python.loop_nullspace.strategy_spec import StrategyId, entry_for
+from src.shared.python.loop_nullspace.strategy_stability import (
+    HeldOutCheck,
+    rank_under_priors,
+)
+from src.shared.python.loop_nullspace.strategy_stability_report import (
+    ranking_stability_dict,
+)
 from src.shared.python.loop_nullspace.variance_propagation import VarianceProblem
 from src.shared.python.loop_nullspace.variance_records import (
     NON_CLAIMS as VARIANCE_NON_CLAIMS,
@@ -137,12 +146,16 @@ class SensitivityInputs:
     is too bulky to hash (feasible sets, muscle models): it enters the cache
     identity.  ``contexts`` need ``match``; ``arm_specs`` declare the setting of
     each implemented strategy (a requested implemented strategy without one is
-    reported ``not attempted``).
+    reported ``not attempted``).  ``priors`` are alternative comparison
+    contexts (at least two, uniquely labelled) under which the requested arms
+    are re-ranked to report reversals; ``holdout`` is the NSX-91 hold-out check
+    for that ranking and needs ``priors``.
 
     Raises:
         TypeError: A field of the wrong kind.
         ValueError: Inconsistent shapes or names, empty units or provenance,
-            contexts without comparison settings, or duplicate context labels.
+            contexts without comparison settings, duplicate context or prior
+            labels, fewer than two priors, or a hold-out without priors.
     """
 
     problem: VarianceProblem
@@ -159,6 +172,8 @@ class SensitivityInputs:
     match: MatchSettings | None = None
     mode: ComparisonMode = ComparisonMode.UNCONSTRAINED
     mc: McEvidence | None = None
+    priors: tuple[ComparisonContext, ...] = ()
+    holdout: HeldOutCheck | None = None
     _n: tuple[int, int, int] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -190,9 +205,35 @@ class SensitivityInputs:
             raise ValueError(f"context labels must be unique, got {labels}")
         if self.mc is not None and self.mc.outcome_names() != tuple(self.outcome_names):
             raise ValueError("the Monte Carlo outcomes must match outcome_names")
+        _require_priors(tuple(self.priors), self.holdout, self.match)
         object.__setattr__(self, "_n", (n_out, n_steps, n_w))
         object.__setattr__(self, "contexts", tuple(self.contexts))
         object.__setattr__(self, "arm_specs", tuple(self.arm_specs))
+        object.__setattr__(self, "priors", tuple(self.priors))
+
+    def prior_map(self) -> dict[str, ComparisonContext]:
+        """The declared priors keyed by label, in declaration order."""
+        return {c.label: c for c in self.priors}
+
+
+def _require_priors(
+    priors: tuple[ComparisonContext, ...],
+    holdout: HeldOutCheck | None,
+    match: MatchSettings | None,
+) -> None:
+    if holdout is not None and not isinstance(holdout, HeldOutCheck):
+        raise TypeError(f"holdout must be a HeldOutCheck or None, got {holdout!r}")
+    if not priors:
+        if holdout is not None:
+            raise ValueError("a hold-out check needs the priors it ranks")
+        return
+    if len(priors) < 2:
+        raise ValueError("a prior ranking needs at least two prior contexts")
+    labels = [c.label for c in priors]
+    if len(set(labels)) != len(labels):
+        raise ValueError(f"prior labels must be unique, got {labels}")
+    if match is None:
+        raise ValueError("priors need comparison MatchSettings")
 
 
 SensitivityProvider = Callable[[SensitivityRequest], SensitivityInputs]
@@ -241,6 +282,12 @@ def _identity_parts(spec: SensitivitySpec, inputs: SensitivityInputs) -> dict[st
             for c in inputs.contexts
         ],
         "mc": None if inputs.mc is None else [inputs.mc.spec, inputs.mc.provenance],
+        "priors": [
+            [c.label, c.chs_mps, c.allocation is not None, c.layer is not None]
+            + [c.muscle is not None]
+            for c in inputs.priors
+        ],
+        "holdout": inputs.holdout,
         "provenance": inputs.provenance,
     }
 
@@ -335,10 +382,10 @@ def _stub(strategy: StrategyId) -> ArmSpec:
     return ArmSpec(strategy=strategy, label=strategy.value)
 
 
-def _evaluate(
-    spec: SensitivitySpec, inputs: SensitivityInputs, check: CheckFn
-) -> tuple[list[ArmResult], list[dict[str, str]]]:
-    """Every requested arm in every context; the rest with a reason."""
+def _requested(
+    spec: SensitivitySpec, inputs: SensitivityInputs
+) -> tuple[list[ArmSpec], list[ArmSpec], list[dict[str, str]]]:
+    """(declared arm specs, stubs for unimplemented strategies, not-run rows)."""
     wanted = set(spec.strategies)
     declared = [a for a in inputs.arm_specs if a.strategy in wanted]
     have = {a.strategy for a in declared}
@@ -355,6 +402,34 @@ def _evaluate(
             )
         elif not entry_for(sid).availability.implemented and sid not in have:
             skipped_specs.append(_stub(sid))
+    return declared, skipped_specs, not_run
+
+
+def _ranking_block(
+    spec: SensitivitySpec, inputs: SensitivityInputs, check: CheckFn
+) -> dict[str, Any]:
+    """Reversals between the declared priors and the hold-out status (NSX-95)."""
+    if not inputs.priors:
+        return {
+            "status": "not_run",
+            "reason": "the engine supplied no prior contexts, so rankings were "
+            "not checked for reversals under alternative priors",
+        }
+    declared, stubs, _ = _requested(spec, inputs)
+    check()
+    ranking = rank_under_priors(
+        [*declared, *stubs], inputs.prior_map(), inputs.mode, inputs.match
+    )
+    check()
+    body = ranking_stability_dict(ranking, inputs.holdout)
+    return {"status": "complete", "reason": None, **body}
+
+
+def _evaluate(
+    spec: SensitivitySpec, inputs: SensitivityInputs, check: CheckFn
+) -> tuple[list[ArmResult], list[dict[str, str]]]:
+    """Every requested arm in every context; the rest with a reason."""
+    declared, skipped_specs, not_run = _requested(spec, inputs)
     arms: list[ArmResult] = []
     first = inputs.contexts[0]
     for ctx in inputs.contexts:
@@ -404,6 +479,7 @@ def _strategies_section(
         ),
         *not_run,
     ]
+    body["ranking"] = _ranking_block(spec, inputs, check)
     return {"status": "complete", "reason": None, **head, **body}, arms
 
 

@@ -675,9 +675,11 @@ def test_delayed_readiness_rechecks_running_child_without_relaunch() -> None:
         detail="connection refused",
     )
     with (
+        # Swap the launcher's `time` reference only: patching `time.monotonic`
+        # would also fake the clock for threads still alive from other tests.
         patch(
-            "src.launchers.upstream_drift_launcher.time.monotonic",
-            return_value=10.0,
+            "src.launchers.upstream_drift_launcher.time",
+            SimpleNamespace(monotonic=lambda: 10.0),
         ),
         patch("src.launchers.upstream_drift_launcher.QTimer.singleShot") as schedule,
     ):
@@ -718,9 +720,11 @@ def test_child_launch_failure_exhausts_retry_budget_observably() -> None:
     )
 
     with (
+        # Swap the launcher's `time` reference only: patching `time.monotonic`
+        # would also fake the clock for threads still alive from other tests.
         patch(
-            "src.launchers.upstream_drift_launcher.time.monotonic",
-            return_value=10.0,
+            "src.launchers.upstream_drift_launcher.time",
+            SimpleNamespace(monotonic=lambda: 10.0),
         ),
         patch("src.launchers.upstream_drift_launcher.QTimer.singleShot") as schedule,
     ):

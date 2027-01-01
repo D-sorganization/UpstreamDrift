@@ -295,3 +295,63 @@ def test_fujii_isb_signs_follow_adr_0055() -> None:
     assert gains[1] > 0.0  # bend opposite to a left rotation is a right bend
     assert gains[2] > 0.0
     assert law.matrices[SpinalLevel.L5_S1][1, 0] < 0.0  # same-direction bend
+
+
+BRUNO_SUPPLEMENT = EXTRACTION.parent / "bruno_2015_extraction.md"
+_HALF_LAST_DIGIT = 0.0005  # the supplement prints three decimals
+
+
+def _bruno_supplement_rows() -> list[dict]:
+    text = BRUNO_SUPPLEMENT.read_text(encoding="utf-8")
+    for raw in re.findall(r"```json\s*(.*?)```", text, flags=re.DOTALL):
+        block = json.loads(raw)
+        if block["table_id"] == "B2_per_joint_coupling_supplemental_table_2":
+            return block["rows"]
+    raise AssertionError("no Supplemental Table 2 block")
+
+
+def _lumbar_rows(rows: list[dict]) -> list[dict]:
+    """Rows caudal of T12/L1, matching ``SpinalRegion.LUMBAR`` (5 levels)."""
+    lumbar = [r for r in rows if r["level"].startswith("L")]
+    assert len(lumbar) == len(LUMBAR)
+    return lumbar
+
+
+def test_bruno_per_level_pending_reason_is_current() -> None:
+    """#12737: the table was read (PR #16298); the reason must say why it waits."""
+    reason = _raw_law("bruno2015_per_level")["pending_reason"]
+    assert "not obtainable" not in reason and "bot check" not in reason
+    assert "bruno_2015_extraction.md" in reason
+    assert "flexion/extension" in reason
+
+
+@pytest.mark.parametrize("axis", ["axial_rotation", "lateral_bending"])
+def test_bruno_supplement_bend_and_rotation_columns_are_whole_spine_shares(
+    axis: str,
+) -> None:
+    """These columns sum to 1 and reproduce the published regional split."""
+    rows = _bruno_supplement_rows()
+    tol = len(rows) * _HALF_LAST_DIGIT
+    assert math.isclose(sum(r[axis] for r in rows), 1.0, abs_tol=tol)
+    lumbar = _lumbar_rows(rows)
+    b1 = _extraction_blocks()[("bruno2015", "B1_regional_split")]
+    pct = next(r["lumbar_pct"] for r in b1["rows"] if r.get("axis") == axis)
+    share = 100.0 * sum(r[axis] for r in lumbar)
+    assert abs(share - pct) <= 0.5 + 100.0 * len(lumbar) * _HALF_LAST_DIGIT
+
+
+def test_bruno_supplement_flexion_column_has_no_defined_normalisation() -> None:
+    """Why bruno2015_per_level stays pending (#12737).
+
+    The flexion/extension column sums to about 2, so it is not a whole-spine
+    share. Normalising each region to 1 is the obvious reading, but the five
+    lumbar ratios miss 1 by more than three-decimal rounding allows, so that
+    reading would be a guess. If this test fails, the table or its reading
+    changed and the pending law should be revisited.
+    """
+    rows = _bruno_supplement_rows()
+    total = sum(r["flexion_extension"] for r in rows)
+    assert abs(total - 1.0) > len(rows) * _HALF_LAST_DIGIT
+    lumbar = _lumbar_rows(rows)
+    lumbar_sum = sum(r["flexion_extension"] for r in lumbar)
+    assert abs(lumbar_sum - 1.0) > len(lumbar) * _HALF_LAST_DIGIT

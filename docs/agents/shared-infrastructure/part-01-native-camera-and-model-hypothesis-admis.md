@@ -1,4 +1,4 @@
-# Shared Infrastructure Directory (Part 1/2)
+# Shared Infrastructure Directory (Part 1/3)
 
 Part of the [Shared Infrastructure Directory](../shared-infrastructure.md) index.
 
@@ -124,6 +124,17 @@ records import identity, fitting compatibility and reproduction checks.
 - `cost.py`, `final_cost.py` — cost terms and aggregators.
 - `validators.py`, `validate_theta.py` — DbC checks for inputs.
 - `metrics.py` — RMSE, peak-velocity match, etc.
+- `anchor_contract.py` — `AdmittedAnchor` immutable evidence-gated
+  forward-dynamics anchor contract (q, v, a, tau, lambda) preserving the
+  G1 / G2 / G3 horizon locks from `acceptance.py` (#14918).
+- `independent_replay.py` — deterministic open-loop RK4 replay verifier
+  (`verify_independent_open_loop_replay`) with zero feedback-gain or
+  state-reset leakage (#14918).
+- `fd_reference_contract.py` — forward-dynamics reference contract for smoothed
+  motion: tracks spline q/qdot, COM and clubhead weighted by inverse fit
+  covariance, keeps tolerance at or above fit uncertainty, never tracks
+  accelerations or ground reaction (output only), and refuses a reference
+  labelled `GRF_UNVERIFIED` (#18315, #18311 WP6).
 - `plot_trajectory_overlay.py`, `plot_error_timecourse.py`,
   `plot_fit_quality_card.py` — canonical fit visualisations.
 - **`diagnostics/`** ← this subpackage is the most often missed.
@@ -143,6 +154,14 @@ plot_setup_pose_skeletons}` — canonical clubhead-trace comparison.
   - `initial_state_diff.{plot_skeleton_overlay, plot_per_joint_delta_bars,
 plot_cartesian_delta_summary, summarize_for_pr_comment}` —
     input-MAT requested-vs-resolved diagnostics.
+
+### Observed Marker Pairs
+
+`src/shared/python/motion_matching/observed_pairs.py` holds the one rule for
+which model and target markers may be compared: both points finite, and allowed
+by the recording's mask when it has one. Use it before any marker distance, RMS
+or peak that accepts gaps. `marker_replay_report.marker_errors` stays the strict
+version, which refuses a recording whose mask promises a point that is missing.
 
 ### Cross-Engine Pose Interchange
 
@@ -200,6 +219,22 @@ plot_cartesian_delta_summary, summarize_for_pr_comment}` —
   joins the existing capsule/ellipsoid primitives. `visual_skeleton` remains
   the shared native-definition visual provider. Derived surfaces are model
   proxies where authored visual solids are absent, not measured anatomy.
+- `inertia_geometry.inertia_ellipsoid` is the one tensor-to-ellipsoid
+  conversion. `inertia_export.build_inertia_view` turns spec bytes and physics
+  poses into a hashed solid table and poses; `mujoco/python/inertia_view_export.py`
+  runs it on a fit bundle and `scripts/showcase_inertia_view.py` renders it with
+  `--inertia-view off|solid|ghost` (default `off`). The shapes match mass, centre
+  of mass and inertia; they are not anatomy, and size shows inertia per unit
+  mass. Impossible tensors are flagged, never repaired. See the
+  [Inertia View Mass Ledger](../../development/full_body_models/INERTIA_MASS_LEDGER.md)
+  for per-body sources and the subject mass comparison.
+- `mujoco/python/inertia_view_parity.py` compares the drawn ellipsoids, per weld
+  group, with the compiled `mjModel` mass, COM and tensor; armature is listed
+  apart. The [generalized mass matrix check](../../development/full_body_models/INERTIA_MATRIX_PARITY.md)
+  projects the drawn groups into joint space and includes armature once.
+  Reproduce from public specs and synthetic poses with
+  `python -m scripts.check_inertia_view_parity` (set `PYTHONPATH` to `.` and
+  `vendor/ud-tools/src`). The `club-975d` case currently fails (#18146).
 - See `docs/user_guide/body_part_viz/` for end-user workflow guides
   and `docs/api/body_part_viz.md` for the full API surface.
 
@@ -218,6 +253,11 @@ plot_cartesian_delta_summary, summarize_for_pr_comment}` —
 - `biomechanics/grip_plot_model.py` — `GripPlotSeries`, `build_grip_plot_series`, JSON round trip for the Grip Wrench Plots tile and API (GCV-10).
 - `grip_contact/pad_layout.py`, `pad_contact.py`, `contact_run.py`, `static_balance.py` — contact grip (OSV-7 phase 3, #11739): pad layout with pad stiffness matched to the bushing (`matched_pad_parameters`), the shared engine-agnostic pad law (`pad_wrench`, reusing `physics.contact_law`), `ContactRun` slip bookkeeping, and the static force and moment balance residual `static_balance`. Engines: `<engine>/python/grip_contact_sim.py` (MuJoCo, Drake, Pinocchio); the bushing variants run in MyoSuite through `myosuite/python/grip_bushing.py`. Design reference: `docs/development/full_body_models/GRIP_PARITY_DECISIONS.md` section 19.
 - `biomechanics/plot_traces.py` — `vector_trace`, `none_if_nan`: NaN to JSON `null` for every plot payload; reuse it instead of writing another serializer (GCV-5, #11711).
+- `biomechanics/conventions.py` — one world angular velocity per segment, read four ways: `norm`, `global_z`, `axial_roll`, `fsp_normal` (default). `fit_functional_swing_plane` orients the plane normal along the club's rotation; `analyze_sequence` reports peaks, timing resolution and whether the conventions agree on peak order. `find_top` and `find_shaft_horizontal` locate Top and P6 from the shaft. Use it instead of differentiating Euler angles (#17822, #17824).
+- `biomechanics/x_factor_conventions.py` — X-Factor by `horizontal_projection` and `cardan_axial`, positive in the backswing for either handedness; `x_factor_stretch` takes one series, so conventions cannot be mixed (#17824).
+- `anatomical_angles/wrist_release.py` — wrist and forearm angles, rates resolved on the joint axes, and the unsigned helical release rate, with coaching and ISB labels (#17824).
+- `reporting/swing_report/capture.py`, `capture_manifest.py` — `load_capture` turns markers or 3-D video keypoints into one `SwingCapture`; `analyze_capture` turns that into a bounded capture manifest. MuJoCo fits enter through `mujoco/python/swing_capture.py`. See [Swing Capture Conventions](../../motion_capture/swing_capture_conventions.md) (#17824).
+- `reporting/swing_report/capture_report.py`, `capture_comparison.py` — `capture_report` writes one swing as JSON with its curves, `read_report` validates every accepted input, and `compare_reports` aligns two at Impact. The `swing-report` command and the `/swing-report/capture` and `/swing-report/compare` routes call these same functions. See [Swing Report Command and API](../../motion_capture/swing_report_comparison.md) (#17825). `reporting/curve_limits.py` holds the frame and curve limits that the reader enforces and the API models publish (#17870).
 
 ### Ground-Reaction Analysis Core
 
@@ -227,6 +267,7 @@ plot_cartesian_delta_summary, summarize_for_pr_comment}` —
 - `to_overlay_wrenches` emits the `contact:grf_*`, `contact:free_moment_*`, `contact:moment_com_*` labels (ADR-0052); `to_contact_reaction` populates `motion_matching.force_torque.ContactReaction`; `GroundReactionSeries` stacks frames for plots and export.
 - `center_of_pressure(force, moment_about_origin, ground_height_m, min_fz)` is the one CoP implementation (GCV-6, #11712). `physics.ground_reaction_forces.compute_cop_from_grf`, `motion_matching.force_torque.compute_center_of_pressure` and `physics._grip_forces.compute_center_of_pressure` are deprecation shims (the grip one is now `compute_grip_pressure_centre`, a pressure-weighted centroid, not a ground CoP). Do not add another CoP helper.
 - `biomechanics/ground_reaction_wrenches.py` (`foot_contact_sets`, `ground_reaction_overlay`) and `biomechanics/foot_membership.py` map contact bodies to feet; `mujoco/python/ground_contacts.py` extracts MuJoCo/MyoSuite contacts. Every engine's force-torque source and `force_overlay/bundle_provider.py` route through them (GCV-2, #11708); parity test `tests/integration/cross_engine/test_ground_reaction_parity.py`.
+- `biomechanics/grf_plausibility.py` (`evaluate_ground_reaction_plausibility`, #18313) — reusable plausibility gate over a motion-derived force + COM series: vertical range, horizontal peak, friction cone over every frame (unloaded frames bounded by `friction_unloaded_tolerance_bw`), oscillation count, and third-difference root jerk. Labels travel with the output (`GRF_PLAUSIBLE` on pass, `GRF_UNVERIFIED` on any gate failure, plus `ASSUMED_TIMEBASE` for an assumed rate); CoP-versus-foot-hull is report-only. Thresholds are the provisional versioned settings in `src/config/grf_plausibility_thresholds.v1.json`.
 
 ### Impact Parameters
 
@@ -236,6 +277,7 @@ plot_cartesian_delta_summary, summarize_for_pr_comment}` —
 - `ClubheadSeries` and `adapters/` — clubhead pose and twist series from MuJoCo, MyoSuite, Drake, Pinocchio, OpenSim and Simscape; `select_impact_index` picks the impact sample. Simscape has no clubhead orientation, so face quantities are unavailable.
 - `extract_impact_parameters` returns `ImpactParameters` at the last pre-contact state (speed, attack angle, path, face, face-to-path, dynamic and spin loft, swing direction and plane, low point, toe/high, smash factor). The optional `BallObservation` carries the impact-model ball contact point, speed and calibration status that the smash factor needs. An unavailable quantity is `None` with its reason in `unavailable`, never zero.
 - `tools_gateway` maps the result onto the Tools D-plane (`load_tools_delivery_gateway`); keep the Tools runtime behind this gateway.
+- `shaft_delivery_effect` compares one chain-shaft MuJoCo rollout with its shaft straightened at the same instant: speed, face, loft and flight deltas (#15443).
 - `panel_model.build_impact_card` feeds the impact card in the PyQt and web panels.
 
 ### Video Timing
@@ -309,6 +351,11 @@ forward-dynamics matching. Design reference:
   qualification yet.
 
 ### Anthropometrics
+
+- `biomechanics.foot_inertia_partition.foot_inertias(spec, side)` returns
+  replacement talus, calcaneus and toe mass properties in each body frame.
+  See [Foot Inertia](../../development/full_body_models/FOOT_INERTIA.md)
+  for the neutral-frame assumptions and closure checks.
 
 `src/shared/python/anthropometrics/`
 
@@ -432,6 +479,20 @@ forward-dynamics matching. Design reference:
   optional hair or cap), `build_head_parts`, `resolve_head_anchor` (the spec
   `Head` body on the neck at the cervicale; head length from de Leva), and
   `head_override_rotation`. Licence: procedural geometry, CC0-1.0, no third-party mesh.
+- `face_basis_transfer` (#16719) — `bind_to_surface` (closest surface point as
+  barycentric weights) and `transfer_face_basis` (aligned source shape targets
+  to a masked `face_fit.FaceBasis` on the canonical head landmarks).
+- `face_embedding` (#16719) — `open_sface_embedder` (hash-pinned OpenCV Zoo SFace
+  on the CPU); its `embed` feeds `face_qc.score_likeness` and its `pin` feeds
+  `face_determinism`.
+- `face_match_pipeline` (#16719) — the Phase 1 AC1 composition: `match_face_photos`
+  poses the fit and held-out photos into the canonical frame, fits one shared dense
+  identity (`face_fit.fit_face_identity` over `FaceBasis.dense_identity`), then
+  returns a `FaceMatchReceipt` carrying the matched mesh, the `face_rig_qc` probe and
+  one fail-closed verdict per name in `GATE_NAMES` (boundary zeroing, face-box
+  normalised held-out landmark RMS, rig, SFace cosine, cross-host determinism via
+  `face_determinism.compare_host_runs`). A held-out photo that is also a fitted photo,
+  or whose yaw is past the pose-match bound, is refused rather than scored.
 - `head_mesh` (R7 #12687) — the realistic head behind the same slot: document field
   `head.model` (default `cc0_mesh` since #12949, owner ruling; `parametric` stays selectable, and a document with `headwear: cap` and no `model` keeps the parametric cap) makes `build_head_parts` return
   `skin_mesh` and (`headwear: hair`) `hair_mesh` from `assets/head_cc0/head_cc0.npz`,
@@ -460,6 +521,19 @@ forward-dynamics matching. Design reference:
     hand's wrist section), `slim_share` mix of the stored slim build.
   - `body_skin_dress` — `dress_skin` cuts skin, shirt and trousers layers;
     `shaped_body` is the evened chest the clothes hang on.
+  - `body_skin_attire` — the attire worn (`subject.body_attire`): plain garment
+    colours, trim and belt settings, all in `attire_settings.json` (#17211).
+  - `body_skin_trim` — closed rings on the garments' open edges with the
+    garments' weights: `shirt_trims` (collar, tipping, cuffs) and `waist_belt`
+    (belt, buckle). Measured at rest and, for the belt, at the synthetic swing
+    poses only; a trim is drawn, with no cloth or contact model behind it.
+  - `body_skin_placket` — `shirt_placket` builds the polo's placket strip and
+    two buttons on the shirt's front from `PlacketSettings`, as thin closed
+    solids carrying the shirt's weights (#17211); geometry only until the
+    export draws it.
+  - `body_skin_crest` — `shirt_crest` binds the shield and mark to the left chest (#17211).
+  - `body_skin_period` — `shirt_tie` and `leg_socks` build the period attires' tie and
+    knee-high socks with cuffs; `dress_for` applies an attire's garment lengths (#16432).
   - `body_skin_pose` — shoulder and neck weight smoothing, `pose_skin`.
   - `body_skin_export` — body roles, bind pose and bones per layer.
   - `body_skin_mesh` — normals, areas, relaxation, level-set cut, and the
@@ -484,6 +558,14 @@ forward-dynamics matching. Design reference:
 - `matplotlib_style` — dark-theme matplotlib defaults.
 - `colors`, `stylesheets`, `theme_manager` — palette + QSS dispatch.
 
+### Stance Frame
+
+`src/shared/python/biomechanics/stance_frame.py` fixes X left to right foot, Y to
+the toes and Z up at one sample, and refuses swapped feet, wrong units and a
+wrong up axis. Project points with `StanceFrame.project` instead of building
+another basis. `tests/fixtures/motion_matching/stance_frame_cases.json` states
+the expected answers for the Python and TypeScript versions.
+
 ### Mocap Data Loading
 
 `src/shared/python/club_data/`
@@ -496,6 +578,13 @@ forward-dynamics matching. Design reference:
   "Definitions" tab claiming inches. The MATLAB loader
   (`load_club_target_excel.m` line 53: `CM_TO_METRES = 0.01`) is the
   source of truth — see `MATLAB_GOLF_MODEL_GUIDE.md`.
+- `src/shared/python/motion_pipeline/scaling/body_models.py` —
+  `build_body_model(markers, schema)` infers an articulated `SkeletonRig` from
+  named markers (COCO-17, BODY_25, MediaPipe-33, Plug-in-Gait). The pelvis
+  centre stays at its frame-0 position because rig joints are revolute only.
+- `src/shared/python/motion_capture/joint_center_capture.py` - reads a markerless
+  C3D export of estimated joint centres (points, cameras, events, channels and
+  source notes). Check `has_known_time_base` before reporting any speed.
 
 ### Launch Monitor Analytics
 

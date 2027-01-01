@@ -153,3 +153,38 @@ def test_ci_standard_uses_full_src_baseline_runner_on_push() -> None:
 def _line(error: mod.MypyError) -> str:
     code = f" [{error.code}]" if error.code else ""
     return f"{error.path}:{error.line}: {error.severity}: {error.message}{code}\n"
+
+
+@pytest.mark.unit
+def test_compare_to_baseline_ignores_line_shifts_in_the_same_file() -> None:
+    """An edit above a baselined error moves its line; that is not new debt (#16743)."""
+    baseline = [_error(line=12)]
+    current = [_error(line=40)]
+
+    new_errors, stale_errors = mod.compare_to_baseline(current, baseline)
+
+    assert new_errors == []
+    assert stale_errors == []
+
+
+@pytest.mark.unit
+def test_compare_to_baseline_counts_repeated_diagnostics() -> None:
+    """A second copy of a baselined diagnostic is new even if the first moved."""
+    baseline = [_error(line=12)]
+    current = [_error(line=15), _error(line=30)]
+
+    new_errors, stale_errors = mod.compare_to_baseline(current, baseline)
+
+    assert new_errors == [_error(line=30)]
+    assert stale_errors == []
+
+
+@pytest.mark.unit
+def test_compare_to_baseline_reports_a_fixed_repeated_diagnostic_as_stale() -> None:
+    baseline = [_error(line=12), _error(line=30)]
+    current = [_error(line=14)]
+
+    new_errors, stale_errors = mod.compare_to_baseline(current, baseline)
+
+    assert new_errors == []
+    assert stale_errors == [_error(line=30)]

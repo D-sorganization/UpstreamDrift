@@ -96,7 +96,7 @@ def test_multi_camera_route_gates_reconstruct_on_ingest_and_export_on_fit() -> N
     states = {s.step.key: s for s in evaluate(_media(two))}
     assert states["intrinsics"].status is Status.READY
     assert states["reconstruct"].status is Status.BLOCKED
-    assert "two ingested views" in states["reconstruct"].reason
+    assert "poses in two camera angles" in states["reconstruct"].reason
     assert states["analyze_2d"].status is Status.SKIPPED
     fitted = _media(
         (_view("a", ingested=True), _view("b", ingested=True)),

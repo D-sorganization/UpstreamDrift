@@ -1,0 +1,17 @@
+"""F-UD-028 reproduction: provider call counts per trajectory sample."""
+import logging; logging.disable(logging.CRITICAL)
+import numpy as np
+from src.shared.python.simulation_backends.ztcf_zvcf import (
+    CanonicalDynamicsTrajectory, evaluate_ztcf_zvcf_on_canonical_trajectory)
+
+class Counting:
+    def __init__(self): self.m = 0; self.b = 0
+    def mass_matrix(self, q): self.m += 1; return np.diag(1.0 + np.arange(3.0))
+    def bias_forces(self, q, v): self.b += 1; return 0.1 * v + np.sin(q)
+
+T = 50
+t = np.linspace(0, 1, T); q = np.random.default_rng(0).normal(size=(T, 3)); v = np.gradient(q, t, axis=0)
+p = Counting()
+res = evaluate_ztcf_zvcf_on_canonical_trajectory(p, CanonicalDynamicsTrajectory(t=t, q=q, v=v, tau=np.ones((T, 3))))
+print(f"samples={T}  mass_matrix calls={p.m} ({p.m/T:.1f}/sample)  bias_forces calls={p.b} ({p.b/T:.1f}/sample)")
+print("drift == ztcf bitwise:", np.array_equal(res.drift_acceleration, res.ztcf_acceleration))

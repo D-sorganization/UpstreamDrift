@@ -14,6 +14,12 @@ function ZTCF = generate_ztcf_data(config, mdlWks, BaseData)
 %   2. Creates a table with ZTCF data for each time point
 %   3. Returns the compiled ZTCF data
 
+arguments
+    config (1, 1) struct
+    mdlWks
+    BaseData (:, :) table
+end
+
     % Initialize ZTCF table with same structure as BaseData
     ZTCFTable = BaseData;
     ZTCFTable(:,:) = []; % Clear all data but keep structure
@@ -41,23 +47,12 @@ function ZTCF = generate_ztcf_data(config, mdlWks, BaseData)
         SCRIPT_TableGeneration;
         ZTCFData = Data;
 
-        % Find the row where KillswitchState first becomes zero
-        row = find(ZTCFData.KillswitchState == 0, 1);
+        % Index the first zero-killswitch row once instead of deleting the rest
+        ZTCF = extract_ztcf_row(ZTCFData);
 
-        if isempty(row)
+        if isempty(ZTCF)
             warning('No killswitch state change found at time %.3f', j);
             continue;
-        end
-
-        % Create ZTCF row
-        ZTCF = ZTCFData;
-        ZTCF(1,:) = ZTCFData(row,:);
-
-        % Remove all other rows
-        H = height(ZTCF) - 1;
-        for k = 1:H
-            DelRow = H + 2 - k;
-            ZTCF(DelRow,:) = [];
         end
 
         % Add to ZTCF table

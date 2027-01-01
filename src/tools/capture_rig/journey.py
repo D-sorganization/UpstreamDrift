@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 from . import workflow, styling
 from .capture_library import read_notes
 from .capture_activity import read_activity, display_status
+from .control_tips import JOURNEY_TIPS, apply_tips
 from .flow_layout import FlowLayout
 from .journey_status import evidence_tree, history_tree
 from .session import SessionMedia
@@ -35,6 +36,7 @@ class JourneyPanel(QFrame):
     action_requested = pyqtSignal(str)
     step_requested = pyqtSignal(str)
     source_requested = pyqtSignal(object)
+    failure_noticed = pyqtSignal(str)  # a notice that offers a retry (#16849)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -78,6 +80,7 @@ class JourneyPanel(QFrame):
             self.log_button,
         ):
             row.add_widget(button)
+        apply_tips(self, JOURNEY_TIPS)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
         layout.setSpacing(3)
@@ -87,6 +90,7 @@ class JourneyPanel(QFrame):
         layout.addWidget(buttons)
 
     def set_capture(self, media: SessionMedia | None) -> None:
+        """Show the capture ``media`` (``None`` clears it and shuts its details)."""
         self._media = media
         self.details_button.setEnabled(media is not None)
         if media is None and self._details is not None:
@@ -116,6 +120,7 @@ class JourneyPanel(QFrame):
             self.show_details()
 
     def set_steps(self, states: tuple[workflow.StepState, ...], *, busy: bool) -> None:
+        """Point the Next button at the current step of ``states``."""
         current = workflow.current(states)
         self._next_action = None
         if current is not None:
@@ -130,11 +135,14 @@ class JourneyPanel(QFrame):
     def notice(
         self, text: str, *, busy: bool = False, retry: str | None = None
     ) -> None:
+        """Show ``text``, a progress bar while ``busy``, and a retry for ``retry``."""
         self.message.setText(text)
         self.progress.setVisible(busy)
         self._retry_action = retry
         self.retry_button.setEnabled(retry is not None and not busy)
         self.next_button.setEnabled(not busy)
+        if retry is not None:
+            self.failure_noticed.emit(text)
 
     def _next(self) -> None:
         if self._next_action:
@@ -298,7 +306,7 @@ class JourneyPanel(QFrame):
             actions.addWidget(button)
         layout.addLayout(actions)
         note = QLabel(
-            "Available files are not quality approval. Use Results → Provenance to review their source inputs and model settings."
+            "Available files are not quality approval. Use Results → Audit Trail to review their source inputs and model settings."
         )
         note.setWordWrap(True)
         layout.addWidget(note)

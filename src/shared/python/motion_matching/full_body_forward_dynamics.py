@@ -9,7 +9,7 @@ from __future__ import annotations
 from src.shared.python.core.physics_constants import GRAVITY_M_S2
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 import math
 from typing import Any, TypeAlias
@@ -27,12 +27,18 @@ from src.shared.python.motion_matching.ground_support import (
     convex_hull_contains,
     support_report,
 )
+from src.shared.python.motion_matching.id_regularization import (
+    MIN_SINGULAR_VALUE as MIN_SINGULAR_VALUE,
+    InverseDynamicsPolicy,
+    inverse_torques,
+)
 from src.shared.python.motion_matching.impact_force import (
     ImpactForce,
     reference_rates,
     step_through_impact,
 )
 from src.shared.python.motion_matching.polynomial_torque import (
+    POLY_DEGREE,
     evaluate_polynomial_torque,
 )
 from src.shared.python.motion_matching.tour_capture_contract import TourCapture
@@ -51,7 +57,6 @@ InverseDynamicsFn: TypeAlias = Callable[
     ["FullBodySimulator", Array, Array, Array], Array
 ]
 DEFAULT_UNACTUATED: frozenset[int] = frozenset({0, 1, 2, 3, 4, 5})
-MIN_SINGULAR_VALUE: float = 1e-2
 ROOT_COORDINATES: tuple[str, ...] = (
     "TranslationInputX",
     "TranslationInputY",
@@ -73,6 +78,7 @@ class ContactAuditResult:
     per_sphere_contact_ratio: dict[str, float]
 
     def as_dict(self) -> dict[str, Any]:
+        """Return the contact summary as a plain dictionary."""
         return {
             "max_normal_force_n": self.max_normal_force_n,
             "max_friction_force_n": self.max_friction_force_n,
@@ -248,6 +254,37 @@ def evaluate_polynomial_torques(
         else:
             torques[name] = float(raw_torques[i])
     return torques
+
+
+def fit_polynomial_torque_coefficients(
+    grid: Array,
+    torques: Array,
+    degree: int = POLY_DEGREE,
+) -> Array:
+    """Fit torque rows onto the polynomial basis at ``grid`` points (#18051).
+
+    Preconditions: ``grid`` is a finite 1-D array, ``torques`` is a finite
+    2-D array with one row per grid point, and at least ``degree + 1``
+    samples are supplied. Returns coefficients with shape
+    ``(n_torque_rows, degree + 1)``, lowest-power-first, matching
+    :func:`evaluate_polynomial_torque` when ``degree == POLY_DEGREE``.
+    """
+    grid_arr = np.asarray(grid, dtype=np.float64)
+    torques_arr = np.asarray(torques, dtype=np.float64)
+    if grid_arr.ndim != 1 or not np.all(np.isfinite(grid_arr)):
+        raise ValueError("grid must be a finite 1-D array")
+    if torques_arr.ndim != 2 or not np.all(np.isfinite(torques_arr)):
+        raise ValueError("torques must be a finite 2-D array")
+    if torques_arr.shape[0] != grid_arr.size:
+        raise ValueError(
+            f"torques rows ({torques_arr.shape[0]}) must match grid size ({grid_arr.size})"
+        )
+    if degree < 0 or grid_arr.size < degree + 1:
+        raise ValueError(
+            f"degree {degree} needs at least {degree + 1} samples, got {grid_arr.size}"
+        )
+    fitted = np.polynomial.polynomial.polyfit(grid_arr, torques_arr, degree)
+    return np.asarray(fitted.T, dtype=np.float64)
 
 
 def _compute_frame_markers(
@@ -881,6 +918,7 @@ class SimulationRecord:
     inside_support_polygon: Array
     lowest_sphere_height_m: Array
     ball_impact: dict[str, Any] | None = None
+    id_regularization: str = field(default="legacy", kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -894,7 +932,7 @@ class ComputedTorqueGains:
     inverse_fn: InverseDynamicsFn | None = None
 
 
-class FullBodySimulator:
+class FullBodySimulator(InverseDynamicsPolicy):
     """RK4 forward dynamics with unactuated root and shared ground contact."""
 
     def __init__(self, adapter: Any) -> None:
@@ -938,6 +976,13 @@ class FullBodySimulator:
                 spec.get("gravity_m_s2", [0.0, 0.0, -float(GRAVITY_M_S2)]), dtype=float
             )
             self._dof = np.arange(self.nv)
+
+    @property
+    def dof_indices(self) -> np.ndarray:
+        """Read-only mapping from spec order to model DOFs."""
+        indices = self._dof.copy()
+        indices.flags.writeable = False
+        return indices
 
     def _map(self, values: Array) -> dict[str, float]:
         return dict(zip(self.names, values.tolist(), strict=True))
@@ -1055,18 +1100,11 @@ class FullBodySimulator:
         return mass, jac, drift
 
     def inverse_dynamics(self, q: Array, v: Array, joint_acceleration: Array) -> Array:
-        """Torques giving the actuated joints exactly ``joint_acceleration``."""
+        """Return joint torques for the requested accelerations and configured inverse."""
         target = np.asarray(joint_acceleration, dtype=float)
         if target.shape != (self.actuated.size,) or not np.isfinite(target).all():
             raise ValueError("Joint acceleration must be finite, one per joint")
-        affine, offset = self.affine_dynamics(q, v)
-        rows = self.actuated
-        u, sv, vt = np.linalg.svd(affine[rows], full_matrices=False)
-        keep = sv > MIN_SINGULAR_VALUE
-        inverse = (vt[keep].T / sv[keep]) @ u[:, keep].T
-        tau = np.zeros(self.nv)
-        tau[rows] = inverse @ (target - offset[rows])
-        return tau
+        return inverse_torques(self, q, v, target)
 
     def centre_of_mass(self, q: Array) -> tuple[Array, Array]:
         """Whole-body centre of mass and its Jacobian (spec coordinate order)."""
@@ -1201,6 +1239,7 @@ class FullBodySimulator:
         )
         return SimulationRecord(
             time_s=np.array(times),
+            id_regularization=self.id_regularization,
             q=np.array(qs),
             v=np.array(vs),
             tau=np.array(taus),

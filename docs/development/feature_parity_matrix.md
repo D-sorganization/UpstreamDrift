@@ -7,7 +7,7 @@ Generated from [`src/config/feature_parity.json`](../../src/config/feature_parit
 The PyQt6 desktop app is the canonical model; the web app must match
 (epic #7462, registry mechanism #7445).
 
-**Summary:** 52 parity · 17 gap · 23 exempt (12 pending decision in #7460).
+**Summary:** 52 parity · 18 gap · 24 exempt (12 pending decision in #7460).
 
 | Feature | Status | PyQt6 | API | Web | Tracking |
 | --- | --- | --- | --- | --- | --- |
@@ -49,12 +49,14 @@ The PyQt6 desktop app is the canonical model; the web app must match
 | `loop_nullspace_variability`<br>Closed-loop null-space variability and consistency (NSX-100): kernel heatmap, variance budget, strategy Pareto and face dispersion from the plot model 2.0.0 sensitivity panels, with disturbance, mechanism, strategy, outcome-priority and engine controls | ✅ parity | `src/tools/grip_wrench_plots/variability_tab.py` | `src/api/routes/analysis_loop_nullspace.py` | `ui/src/components/analysis/loopNullSpace/VariabilityView.tsx` | — |
 | `matching.tour_matching_viewer`<br>Tour matching viewer | 🔴 gap | `src/tools/tour_matching_viewer/__main__.py` | — | — | #15150 |
 | `mocap.breadth`<br>Motion-capture breadth (C3D upload/playback, OpenPose source) | ✅ parity | `src/tools/freemocap_sidecar/run_freemocap.py` | `src/api/routes/motion_capture.py` | `ui/src/pages/MotionCapture.tsx` | — |
-| `motion_matching.kinetic_match`<br>Kinetic match: forces and torques for a kinematic best match (CLI, REST, MCP) | 🔴 gap | `src/shared/python/motion_matching/kinetic_match.py` | `src/api/routes/agent_sim_run.py` | — | #15150 |
+| `mocap.format_converter`<br>Motion Capture Converter Panel | 🔴 gap | `src/tools/motion_capture_converter/gui.py` | — | — | #17893 |
+| `motion_matching.kinetic_match`<br>Kinetic match: forces and torques for a kinematic best match (CLI, REST, MCP, Model Explorer) | 🔴 gap | `src/tools/model_explorer/kinetic_match_dialog.py` | `src/api/routes/agent_sim_run.py` | — | #15150 |
 | `mujoco.force_overlays`<br>MuJoCo GUI force/torque overlays drawn through the shared glyph renderers (native viewer and MeshCat) | ✅ parity | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/sim_rendering_mixin.py` | `src/api/routes/force_overlays.py` | `ui/src/components/visualization/ForceOverlay.tsx` | — |
 | `onboarding.about_version`<br>About/version info + onboarding | ✅ parity | `src/launchers/about_dialog.py` | `src/api/routes/about.py` | `ui/src/components/ui/AboutModal.tsx` | — |
 | `opencap.session_import`<br>OpenCap session import action and OpenSim engine handoff | ✅ parity | `src/engines/physics_engines/opensim/python/opencap_import_action.py` | `src/api/routes/opencap.py` | `ui/src/components/opencap/OpenCapImportModal.tsx` | — |
 | `optimization.swing_optimizer`<br>Swing Optimizer (trajectory optimization GUI) | ⚪ exempt | `src/shared/python/optimization/swing_optimizer.py` | — | — | Desktop optimization GUI; desktop-only candidate pending #7460. — **pending decision (#7460)** |
 | `platform.aip_protocol`<br>AI Protocol (AIP) structured method dispatch | ✅ parity | — | `src/api/routes/aip.py` | — | — |
+| `prediction_validation.headless_surface`<br>Measured Prediction Loop Headless Surface (Receipts and Sweeps) | ⚪ exempt | — | `src/sim_run/predict_command.py` | — | Headless core only: prediction receipts, sweeps, the synthetic self-check and pre-registration status and the paired study run in prediction_validation and its ud-sim predict commands, and a PyQt6 view of them is frozen by the #16492 PyQt6 feature freeze. |
 | `render.body_appearance`<br>Golfer body appearance with a visible head, face and neck in every engine render | ✅ parity | `src/shared/python/model_appearance/head.py` | — | `ui/src/components/visualization/HeadModel.tsx` | — |
 | `render.club_head_and_ball`<br>Realistic Club Head And Ball Rendering | ✅ parity | `src/shared/python/model_appearance/club_head_mesh.py` | — | `ui/src/components/visualization/ClubHead.tsx` | — |
 | `reporting.swing_report_dialog`<br>Swing Report Full/Custom Plot Selection and Package Export | ✅ parity | `src/shared/python/ui/swing_report_dialog.py` | `src/api/routes/swing_report.py` | `ui/src/components/analysis/swingReport/SwingReportDialog.tsx` | — |

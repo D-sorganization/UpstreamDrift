@@ -229,9 +229,6 @@ _LEADERBOARD_CANDIDATES = (
     _REPO_ROOT / "results/mujoco/leaderboard.json",
     _REPO_ROOT / "src/engines/physics_engines/mujoco/leaderboard/TW_ProV1.json",
 )
-_TW_PROV1_MAT = (
-    _REPO_ROOT / "src/engines/physics_engines/pinocchio/data/rob_neal/TW_ProV1.mat"
-)
 
 
 def _find_leaderboard() -> tuple[Path, dict] | None:

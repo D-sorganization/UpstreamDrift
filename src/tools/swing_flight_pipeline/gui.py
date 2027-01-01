@@ -47,6 +47,7 @@ from src.shared.python.physics.swing_state_providers import (
     SwingStateConfig,
     SwingStateProvider,
     available_swing_state_providers,
+    speed_shortfall_note,
 )
 from src.shared.python.ui import HoverCopyTextBrowser  # type: ignore[attr-defined]
 from src.shared.python.ui.pane_layout import install_two_pane_splitter
@@ -177,31 +178,34 @@ class SwingFlightWidget(QWidget):
         """Swing-parameter spin boxes (speed, loft, clubhead mass)."""
         swing_group = QGroupBox("Swing Parameters")
         swing_form = QFormLayout(swing_group)
+        defaults = SwingStateConfig()
 
         self._speed_spin = QDoubleSpinBox()
         if self._unit_system == UnitSystem.METRIC:
             self._speed_spin.setRange(20.0, 60.0)
-            self._speed_spin.setValue(45.0)
         else:
             self._speed_spin.setRange(45.0, 140.0)
-            self._speed_spin.setValue(to_display_speed(45.0, self._unit_system))
+        self._speed_spin.setValue(
+            to_display_speed(defaults.clubhead_speed_ms, self._unit_system)
+        )
         self._speed_spin.setSuffix(speed_suffix(self._unit_system))
         swing_form.addRow("Clubhead Speed:", self._speed_spin)
 
         self._loft_spin = QDoubleSpinBox()
         self._loft_spin.setRange(5.0, 60.0)
-        self._loft_spin.setValue(10.5)
+        self._loft_spin.setValue(defaults.loft_deg)
         self._loft_spin.setSuffix("°")
         swing_form.addRow("Loft Angle:", self._loft_spin)
 
         self._mass_spin = QDoubleSpinBox()
+        self._mass_spin.setDecimals(3)  # before setValue, which rounds to it
         if self._unit_system == UnitSystem.METRIC:
             self._mass_spin.setRange(0.100, 0.400)
-            self._mass_spin.setValue(0.200)
         else:
             self._mass_spin.setRange(0.220, 0.880)
-            self._mass_spin.setValue(to_display_mass(0.200, self._unit_system))
-        self._mass_spin.setDecimals(3)
+        self._mass_spin.setValue(
+            to_display_mass(defaults.clubhead_mass_kg, self._unit_system)
+        )
         self._mass_spin.setSuffix(mass_suffix(self._unit_system))
         swing_form.addRow("Clubhead Mass:", self._mass_spin)
 
@@ -358,10 +362,13 @@ class SwingFlightWidget(QWidget):
             result.max_height_m, self._unit_system, unit="yd"
         )
 
+        note = speed_shortfall_note(getattr(result.swing_state, "metadata", {}))
         self._results_text.setPlainText(
             f"Pipeline Complete\n"
             f"{'=' * 40}\n"
-            f"Engine: {result.swing_state.engine_name}\n\n"
+            f"Engine: {result.swing_state.engine_name}\n"
+            + (f"WARNING: {note}\n" if note else "")
+            + "\n"
             f"Impact Results:\n"
             f"  Ball speed: {ball_speed_str}\n"
             f"  Ball spin:  {math.hypot(*result.impact_state.ball_angular_velocity):.0f} rad/s\n\n"  # ⚡ Bolt: math.hypot is ~7x faster than np.linalg.norm for small slices
@@ -583,6 +590,7 @@ class SwingFlightWindow(QMainWindow):
         )
 
     def closeEvent(self, event: Any) -> None:
+        """Release widget resources before the window closes."""
         self._widget.cleanup()
         super().closeEvent(event)
 

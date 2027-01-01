@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import json
 import math
+import numbers
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -87,9 +88,29 @@ from src.shared.python.motion_matching.club_models import (
     _rod_inertia,
     club_solids,
 )
+from src.shared.python.motion_matching.club_shaft_receipt import (  # noqa: F401
+    CHAIN_ENGINES,
+    EMPTY_SHA256,
+    RECEIPT_COORDINATE_ATOL_RAD,
+    RECEIPT_COORDINATE_FRAME,
+    RECEIPT_DEFLECTION_ATOL_M,
+    RECEIPT_DEFLECTION_REL_TOL,
+    RECEIPT_MAX_COORDINATE_RAD,
+    RECEIPT_MAX_SCALE_M,
+    RECEIPT_MIN_SCALE_M,
+    RECEIPT_REFERENCE_ENGINE,
+    RECEIPT_SCHEMA,
+    RECEIPT_SHAFT_SPEC_SHA256,
+    RECEIPT_UNITS,
+    seal_chain_receipt,
+    verify_chain_receipt,
+    verify_chain_receipt_with_five_engine_parity,
+)
 
 SHAFT_MODELS: tuple[str, ...] = ("rigid", "chain")
 DEFAULT_SHAFT_MODEL = "rigid"
+#: ``club.shaft.fallback`` of a rigid club chosen as the ballpark fallback (#15684).
+BALLPARK_RIGID = "ballpark_rigid"
 #: Lumping rules of ``build_shaft_chain`` (``midpoint`` is the default).
 LUMPING_RULES: tuple[str, ...] = ("midpoint", "tip_slope_exact")
 DEFAULT_LUMPING = "midpoint"
@@ -102,12 +123,9 @@ TORQUE_RATING_TEST_N_M = 1.3558179483314004
 TORQUE_RATING_RANGE_DEG = (1.0, 12.0)
 #: Gauss-Legendre points per smooth piece of the compliance integrals.
 LUMPING_QUADRATURE_POINTS = 8
-#: Engines whose spec adapters apply the chain's joint springs and pass the
-#: chain parity gate (MuJoCo #12686; OpenSim, MyoSuite, Drake and Pinocchio
-#: #12691).
-CHAIN_ENGINES: frozenset[str] = frozenset(
-    {"mujoco", "opensim", "myosuite", "drake", "pinocchio"}
-)
+#: Chain-supporting engine registry: defined in ``club_shaft_receipt``
+#: (single registry for spec support and the parity receipt, #16962 split)
+#: and re-exported through this module's import block.
 PROFILE_STATUS = "default_not_measured"
 DEFAULT_FLEX = "Stiff"
 #: Links of the default chain: the smallest N whose static tip deflection and
@@ -172,10 +190,12 @@ class ShaftChain:
 
     @property
     def span_m(self) -> float:
+        """Flexible span: club length less the rigid grip length, in metres."""
         return self.club.length_m - self.club.grip_length_m
 
     @property
     def torsion(self) -> bool:
+        """Whether the chain carries torsion springs (a non-empty twist set)."""
         return bool(self.twist_stiffness)
 
     def coordinates(self) -> tuple[str, ...]:
@@ -635,6 +655,49 @@ def shaft_model(spec: Mapping[str, Any]) -> str:
     return str(model)
 
 
+def checked_stiffness_scale(value: object) -> float:
+    """A recorded ``club.shaft.stiffness_scale`` as a finite positive float.
+
+    The one definition the Model Explorer summary and the native viewer
+    model card share, so the two surfaces accept and refuse the same values.
+
+    Raises:
+        ValueError: ``value`` is a bool, not a real number, too large for a
+            float, NaN, infinite, zero or negative.
+    """
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        kind = type(value).__name__
+        raise ValueError(f"club.shaft.stiffness_scale must be a number, got {kind}")
+    try:
+        scale = float(value)
+    except OverflowError as exc:
+        raise ValueError("club.shaft.stiffness_scale overflows a float") from exc
+    if not (math.isfinite(scale) and scale > 0.0):
+        raise ValueError(
+            f"club.shaft.stiffness_scale must be finite and positive, got {scale!r}"
+        )
+    return scale
+
+
+def checked_flex(value: object) -> str:
+    """A recorded ``club.shaft.flex`` as one of :func:`flex_ratings`.
+
+    The one definition the Model Explorer summary and the native viewer
+    model card share. The rating is matched ignoring case (a spec spelling
+    ``"stiff"`` means ``"Stiff"``) and returned in its canonical spelling,
+    the key :func:`flex_frequency_hz` and the chain builder require.
+
+    Raises:
+        ValueError: ``value`` is not a string or not a flex rating.
+    """
+    ratings = flex_ratings()
+    if isinstance(value, str):
+        for rating in ratings:
+            if rating.casefold() == value.casefold():
+                return rating
+    raise ValueError(f"club.shaft.flex must be one of {ratings}, got {value!r}")
+
+
 def passive_coordinates(spec: Mapping[str, Any]) -> tuple[str, ...]:
     """Chain coordinates of ``spec`` (unactuated springs); empty when rigid."""
     if shaft_model(spec) == "rigid":
@@ -861,3 +924,12 @@ def clamped_shaft_document(
         "tip_body": parent,
         "tip_point_m": [0.0, 0.0, HEAD_HEIGHT_M],
     }
+
+
+# --- R11 receipt verifier (#12691, hardened #16962) ----------------------
+#
+# The recomputing verifier, its constants and the RFC-8259 seal live in
+# ``club_shaft_receipt`` (1200-line file budget, CLAUDE.md); the import
+# block at the top of this module re-exports them, so
+# ``club_shaft_chain.verify_chain_receipt`` and
+# ``club_shaft_chain.CHAIN_ENGINES`` stay the canonical import paths.

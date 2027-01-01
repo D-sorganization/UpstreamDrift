@@ -21,6 +21,7 @@ from src.api.dependencies import get_simulation_service, get_task_manager
 from src.api.routes.analysis import router as analysis_router
 from src.api.routes.simulation import router as simulation_router
 from src.api.services.simulation_service import SimulationService
+from src.shared.python.simulation_backends.zvcf_v2 import AdapterCapability
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
@@ -47,10 +48,14 @@ class StubEngine:
         """Return a constant ZTCF stub of 1.0 per joint."""
         return np.full(N_JOINTS, 1.0)
 
-    def compute_control_acceleration_at_state(
-        self, q: np.ndarray, tau: np.ndarray
+    def counterfactual_capability(self) -> AdapterCapability:
+        """Certify ``zvcf/2`` so the stub is offered every kind."""
+        return AdapterCapability.DIRECT_OPERATOR
+
+    def compute_zvcf_v2(
+        self, q: np.ndarray, v: np.ndarray, tau: np.ndarray
     ) -> np.ndarray:
-        """Return a constant control-at-state stub of 2.0 per joint."""
+        """Return a constant ``zvcf/2`` stub of 2.0 per joint."""
         return np.full(N_JOINTS, 2.0)
 
     def compute_drift_acceleration(self) -> np.ndarray:
@@ -63,9 +68,9 @@ class StubEngine:
 
 
 class PartialEngine(StubEngine):
-    """Engine stub missing the ZVCF method (gated out conservatively)."""
+    """Engine stub missing the drift method (gated out conservatively)."""
 
-    compute_control_acceleration_at_state = None  # type: ignore[assignment]
+    compute_drift_acceleration = None  # type: ignore[assignment]
 
 
 class StubRecorder:
