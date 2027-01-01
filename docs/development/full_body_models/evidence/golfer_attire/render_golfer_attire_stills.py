@@ -43,8 +43,11 @@ def _keyframes(cfg: dict[str, Any]) -> dict[str, dict[str, float]]:
         }
     address = json.loads((FIXTURES / "address_pose.json").read_text())
     swing = json.loads((FIXTURES / "swing_poses.json").read_text())
-    poses = {}
+    poses: dict[str, dict[str, float]] = {}
     for key, (name, share) in cfg["keyframes"].items():
+        if name == "upright":  # mj_resetData with no address offsets
+            poses[key] = {}
+            continue
         change = swing["changes_from_address"][name]
         moved = {j: address.get(j, 0.0) + share * v for j, v in change.items()}
         poses[key] = {**address, **moved}
@@ -88,7 +91,7 @@ def _frames(xml: str, cfg: dict[str, Any], view: list[float]) -> np.ndarray:
     model = mujoco.MjModel.from_xml_string(_stage_xml(xml, cfg))
     width, height = cfg["frame_px"]
     data, cam = mujoco.MjData(model), mujoco.MjvCamera()
-    row = []
+    row: list[np.ndarray] = []
     with mujoco.Renderer(model, height, width) as renderer:
         for pose in _keyframes(cfg).values():
             mujoco.mj_resetData(model, data)
