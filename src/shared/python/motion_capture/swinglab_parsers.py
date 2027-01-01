@@ -300,6 +300,19 @@ def _param_section_bounds(raw: bytes) -> tuple[int, int]:
     return p_off, param_end
 
 
+def _f32_occupancy(xyz: np.ndarray, w4: np.ndarray, occ: np.ndarray) -> np.ndarray:
+    """Return occupancy including all-NaN float32 gaps, validating finite points.
+
+    Some float32 writers code a missing sample as NaN XYZ with a residual
+    word of 0 (not -1); ezc3d reads those as gaps (#18341). Only an all-NaN
+    XYZ triple is a gap — partial NaN or Inf is corrupt.
+    """
+    occ = occ | np.all(np.isnan(xyz), axis=2)
+    ok_f = bool(np.all(np.isfinite(w4)) and np.all(np.isfinite(xyz[~occ])))
+    _req(ok_f and not np.any(w4[~occ] > 65535.0), "Invalid C3D float32 point")
+    return occ
+
+
 def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajectory:
     """Parse an Intel little-endian (processor 84) C3D binary payload into SI meters.
 
@@ -381,13 +394,7 @@ def parse_c3d_bytes(data: bytes | bytearray | memoryview) -> ParsedMocapTrajecto
     w4 = buf["pts"][:, :, 3].astype(np.float64) if f32 else buf["pts"][:, :, 3]
     occ, rsc = w4 < 0, abs(scale) * u2m
     if f32:
-        # Some float32 writers code a missing sample as NaN XYZ with a
-        # residual word of 0 (not -1); ezc3d reads those as gaps (#18341).
-        # Only an all-NaN XYZ triple is a gap — partial NaN or Inf is corrupt.
-        nan_gap = np.all(np.isnan(xyz), axis=2)
-        occ = occ | nan_gap
-        ok_f = bool(np.all(np.isfinite(w4)) and np.all(np.isfinite(xyz[~occ])))
-        _req(ok_f and not np.any(w4[~occ] > 65535.0), "Invalid C3D float32 point")
+        occ = _f32_occupancy(xyz, w4, occ)
     pos = xyz * (u2m if f32 else rsc)
     w4i = np.where(occ, 0, (np.rint(w4) if f32 else w4).astype(np.int64))
     pos[occ] = np.nan
