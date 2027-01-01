@@ -9,6 +9,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Engine Abstraction
    - [Active joint strength surfaces](../development/strength_surface.md)
    - Simulation Backends (GPU-Ready, Backend-Agnostic)
+   - [Swing Family Dynamics Admission](../motion_pipeline/family_admission.md) checks a solver trajectory against calibrated contact and strength limits.
    - [Forward torque QP](../development/forward_qp.md)
    - [Measured QP Rollout Receipts](../development/forward_qp.md#measured-qp-rollout-receipts)
    - Shot Pattern Experiments
@@ -121,6 +122,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Flexible-shaft step convergence](../motion_pipeline/shaft_convergence.md) for timestep-halving admission of any shaft solver, the generalized-α integrator and a synthetic two-way coupled hub and shaft.
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Swing Family Requests and Library Records](../motion_pipeline/swing_family.md) for immutable requests, measured outcomes and admission metadata.
+   - [Swing Operator Composition](../../src/shared/python/swing_comparison/operator_pipeline.py)
    - [Pelvis Shift and Contact Margins](../../src/shared/python/swing_comparison/lateral_shift.py)
    - [Swing Family Comparison](../motion_pipeline/family_view.md) supplies facet selection, synchronized overlays and a joint load table.
    - [Wrist Lag and Release](../../src/shared/python/swing_comparison/wrist_lag.py)
