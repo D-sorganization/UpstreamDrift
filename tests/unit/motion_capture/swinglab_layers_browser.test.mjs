@@ -254,16 +254,19 @@ test('local library compares uploads, reports failures and falls back offline', 
   for (const layout of ['overlay','split']) {
     await page.selectOption('#layout',layout);
     const panes = layout==='split' ? 2 : 1;
+    const names = page.locator('.view-name:visible',{hasText:/^Reference/});
     const shown = async why => {
       assert.ok(await pinkPixels(page)>0, layout+': reference shown '+why);
       const captions = await page.locator('.view-name:visible').allTextContents();
       assert.equal(captions.length,panes);
+      assert.equal(await names.count(),panes-1);
       assert.match(captions.join(' '),/Ref/);
     };
     const gone = async why => {
       assert.equal(await pinkPixels(page),0, layout+': reference hidden '+why);
       const captions = await page.locator('.view-name:visible').allTextContents();
       assert.equal(captions.length,1);
+      assert.equal(await names.count(),0);
       assert.match(captions[0],/^Player A/);
       assert.doesNotMatch(captions[0],/Ref/);
     };
