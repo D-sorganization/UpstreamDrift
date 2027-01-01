@@ -21,6 +21,7 @@ from src.shared.python.motion_matching.club_shaft_chain import (
     checked_stiffness_scale,
     shaft_model,
 )
+from src.shared.python.motion_matching.trunk_motion import trunk_motion_record
 from src.tools.native_viewer_export.replay_mode import ReplayMode, replay_mode_of
 
 if TYPE_CHECKING:
@@ -77,6 +78,12 @@ class ModelCard:
     club: CardField
     shot_setup: CardField
     impact_model: CardField
+
+    @property
+    def trunk_motion(self) -> dict[str, Any] | None:
+        """The golfer model's assumed-trunk-motion declaration, if it has one."""
+        golfer = self.golfer_model
+        return golfer.value.get("trunk_motion")
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the model card to a JSON-compatible dictionary."""
@@ -136,6 +143,8 @@ def _fit_error(provenance: dict[str, Any]) -> CardField:
 def _golfer(bundle: Any, spec: dict[str, Any]) -> CardField:
     revision = (spec.get("spec_revision") or {}).get("configuration", UNKNOWN)
     value = {"spec_sha256": bundle.spec_sha256, "spec_revision": revision}
+    if (motion := trunk_motion_record(spec)) is not None:
+        value["trunk_motion"] = motion
     tag = load_card_settings()["golfer_model_tag"]
     return CardField(value, tag, f"bundle spec: {_source('golfer_model_tag')}")
 

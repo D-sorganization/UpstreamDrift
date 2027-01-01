@@ -6,6 +6,13 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+ASSUMED_TRUNK_MOTION = {
+    "source": "prior:bruno2015_regional@1",
+    "regional_motion": "assumed",
+    "joint_power": "assumed",
+    "markers_resolve_thorax": False,
+}
+
 
 def synthetic_build(engine: str, path: Path | None = None) -> dict[str, Any]:
     """Return a complete build record for a renderer that emits test bytes."""
