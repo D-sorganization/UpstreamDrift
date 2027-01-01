@@ -16,6 +16,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Data Processing Provider Boundary
    - Signal Provider Boundary
    - Motion Matching (The Big One)
+   - [Regional Trunk Replay](../../src/shared/python/motion_matching/de_leva_trunk.py) migrates a rigid v1 bundle with explicit Table 4 endpoints and assumed regional motion (#18151).
    - [Measured v2 anatomical ROM](../development/measured_rom.md)
    - Cross-Engine Pose Interchange
    - Body-Part Visualisation Toolkit
@@ -86,6 +87,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Swing Report Capture Manifest
    - [Motion Capture Conversion](../motion_pipeline/formats.md#converting-motion-captures)
      uses `motion_pipeline.converter.convert` for single files and `convert_batch` for folders.
+   - [Batch Swing Family Generation](../motion_pipeline/family_batch.md) runs independent requests and registers immutable records.
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
    - [Synthetic Club Builds](../research/club_build.md)
    - [Assembly and Address Fixtures](../research/club_build.md#assembly-and-address-fixtures)
@@ -108,12 +110,15 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
    - [Render Preset Registry](../../src/config/render/presets/README.md) binds preset IDs to registered scripts. Use [load_registry](../../src/shared/python/fleet_render/preset_registry.py) to check canonical defaults, multi-run package references and coverage of legacy entrypoints.
+   - [Render QC](../../src/shared/python/fleet_render/qc.py) checks observed geometry and locks and records per-preset evidence. See [Nightly Replay](../../src/config/render/presets/README.md#replay-the-pinned-smoke) for the quarantine procedure.
    - [Fleet Render](../../src/shared/python/fleet_render/cli.py) validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
+   - [Render Request Schema](../../src/shared/python/reporting/render_request.py) — Shared versioned (v1) render-request document (`from_dict`/`to_dict`, `save`/`load`, `validate` CLI) reused by the CLI and later API, MCP, GUI and React clients. Schema defaults for `camera_view`, `playback_speed` and `resolution` are stated in the module docstring.
    - [Swing Variation Bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance. See [Swing Variation Requests and Phase Alignment](../motion_pipeline/swing_variation_phase.md).
    - [Swing variation comparison view](../../src/shared/python/swing_comparison/variation_view.py) for the headless ratio table, phase/time overlays, validity badges and failed-solve placeholder over bundle v1.
    - [Flexible-shaft step convergence](../motion_pipeline/shaft_convergence.md) for timestep-halving admission of any shaft solver, the generalized-α integrator and a synthetic two-way coupled hub and shaft.
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Swing Family Requests and Library Records](../motion_pipeline/swing_family.md) for immutable requests, measured outcomes and admission metadata.
+   - [Swing Family Comparison](../motion_pipeline/family_view.md) supplies facet selection, synchronized overlays and a joint load table.
    - [Wrist Lag and Release](../../src/shared/python/swing_comparison/wrist_lag.py)
    - [Swing Face Rotation](../../src/shared/python/swing_comparison/face_rotation.py)
    - [Swing Plane Tilt](../../src/shared/python/swing_comparison/plane_tilt.py)
