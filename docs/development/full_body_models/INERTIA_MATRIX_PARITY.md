@@ -7,6 +7,8 @@ viewer without rendering any frames.
 
 ## Calculation
 
+<!-- prettier-ignore-start -->
+
 Combine the drawn solids of each weld group in its root frame, including the
 parallel-axis shifts to the group's centre of mass (COM). Express the COM
 and the inertia tensor about that COM in the world frame. For each group
@@ -20,6 +22,8 @@ M_{\mathrm{view}}=\operatorname{diag}(a)+
 \sum_g \left(m_g J_{v,g}^T J_{v,g}
 +J_{\omega,g}^T I_{g,\mathrm{world}}J_{\omega,g}\right).
 \]
+
+<!-- prettier-ignore-end -->
 
 Here \(a\) is the compiled DOF armature, added once. This independently
 assembles inertia while sharing the engine's kinematics. It tests the
@@ -40,7 +44,6 @@ or failed segment also fails the gate. Sample and DOF indices start at zero.
 
 With MuJoCo 3.8.0 the four standard driver and iron cases passed over ten
 poses each. Their largest absolute error was 4.27e-14 kg or less. The
-`club-975d` case still exits with failure. Its shaft station placement differs
-from the drawn solid, with a 98.6 mm group COM discrepancy. The largest
-matrix difference was 0.241952 kg·m² at sample 5, entry (7, 7). The check
-leaves both representations unchanged.
+`club-975d` case now passes too: the shaft stations sit on the drawn shaft
+line, mapped into the compiled element frame, and split the rod's inertia by
+mass (Refs #18146). The check leaves both representations unchanged.

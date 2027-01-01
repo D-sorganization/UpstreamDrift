@@ -39,6 +39,8 @@ from src.shared.python.motion_matching.same_input.integrator import (
 )
 from src.shared.python.motion_matching.same_input.plant import VectorPlant
 
+from src.shared.python.motion_matching.wrist_fd import WristLimits, bounded_source
+
 Array = NDArray[np.float64]
 # The original bundle contract: one controller sample held per pipeline step.
 DEFAULT_EFFORT_HOLD_S = DT_S
@@ -66,6 +68,7 @@ class TrackingOptions:
     split_time_s: float | None = None
     policy: StepPolicy = DEFAULT_POLICY
     tracker_gains: Mapping[str, Any] | None = None
+    wrist_limits: WristLimits | None = None
 
 
 def _tracking_setup(
@@ -373,11 +376,23 @@ def _closed_loop_rollout(
             plant.kinematic_frames,
             ground_height_m=_spec_ground_height_m(json.loads(spec_bytes)),
         )
+
+    def source(_k: int, t: float, q: Array, v: Array) -> Array:
+        return controller(t, q, v)
+
+    limited = options.wrist_limits
     return integrate(
         plant,
         start.q,
         start.v,
-        lambda _k, t, q, v: controller(t, q, v),
+        source
+        if limited is None
+        else bounded_source(
+            controller,
+            tuple(plant.coordinate_order),
+            DT_S / options.policy.effort_holds,
+            limited,
+        ),
         steps=steps,
         dt_s=DT_S,
         policy=options.policy,
@@ -458,7 +473,7 @@ def generate_tracked_bundle(
     policy = StepPolicy(
         substeps=resolved.policy.substeps, effort_holds=resolved.policy.effort_holds
     )
-    if resolved.tracker_gains is None:
+    if resolved.tracker_gains is None and resolved.wrist_limits is None:
         rollout = closed_loop(
             "mujoco",
             spec_bytes,
@@ -481,8 +496,14 @@ def generate_tracked_bundle(
                 split_time_s=resolved.split_time_s,
                 policy=policy,
                 tracker_gains=resolved.tracker_gains,
+                wrist_limits=resolved.wrist_limits,
             ),
         )
+    if resolved.wrist_limits is not None:
+        provenance = {
+            **(provenance or {}),
+            "wrist_limits": resolved.wrist_limits.manifest(),
+        }
     gains_manifest = (
         {"tracker_gains": dict(resolved.tracker_gains)}
         if resolved.tracker_gains
