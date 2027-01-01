@@ -8,23 +8,31 @@ All three matching routes (``markerless``, ``ik_matching``,
 ``forward_dynamics``) share the same :class:`GripPosterior` through
 :func:`posterior_for_route`. Key invariants (epic #18300, #18293, #18304):
 
-- Tight translation priors keep the hand anchored to the grip; they never
-  absorb or mask a frame, sign, or grip error.
+- Tight translation priors keep the hand anchored to the grip.
 - No injected wrist bow term and no forced face squaring: an optional face
   prior must be weak (``>= 5 deg`` std) and is explicitly labelled.
-- Every swing's address frame is checked for translation and rotation residuals;
-  a wrong frame, sign flip, or wrong grip constant fails the address check.
+- At address, compare hand @ transform with the observed world grip using
+  Euclidean distance and the relative SO(3) angle. Require the fitted pose
+  within 15 mm and 10 degrees by default. Independently require the prior
+  mean within the same distance and three times the largest angular prior
+  standard deviation (60 degrees by default). This gross frame screen allows
+  open faces. Small systematic offsets or sign errors inside that envelope
+  need an independent marked reference to distinguish them from real grip.
+- Held-out acceptance requires valid calibration, passing addresses and no
+  increase in either pooled frame RMS (degrees, mm) versus the prior mean.
 - Forearm roll keeps the existing model axes and is explicitly labelled
   ``"forearm_roll"`` (per #18304).
-- Every channel is labelled ``"measured"``, ``"prior-dominated"``, or
-  ``"limit-determined"``.
+- Only marked residuals contribute to the finite-difference information
+  diagonal used for measurement labels. All wrist range contributors must
+  be marked. Reproduce synthetic checks with
+  python -m pytest tests/unit/motion_matching/test_grip_posterior.py.
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final
 
 import numpy as np
@@ -253,6 +261,9 @@ class AddressCheckResult:
     rot_tol_deg: float
     trans_tol_mm: float
     passed: bool
+    nominal_rot_deg: float
+    nominal_trans_mm: float
+    nominal_rot_limit_deg: float
 
 
 @dataclass(frozen=True)
@@ -343,17 +354,18 @@ def _wrist_summary(
     pronation_deg: list[float] = []
     cock_deg: list[float] = []
     flexion_deg: list[float] = []
-    any_marked = any(s.marked_reference for s in swings)
+    all_marked = True
     for obs in swings:
         if obs.forearm_to_hand is None or obs.wrist_base is None:
             continue
+        all_marked = all_marked and obs.marked_reference
         ang_deg = np.rad2deg(wrist_angles(obs.forearm_to_hand, obs.wrist_base))
         pronation_deg.extend(float(v) for v in ang_deg[:, 0])
         cock_deg.extend(float(v) for v in ang_deg[:, 1])
         flexion_deg.extend(float(v) for v in ang_deg[:, 2])
     if not pronation_deg:
         return {}
-    obs_label = "measured" if any_marked else "prior-dominated"
+    obs_label = "measured" if all_marked else "prior-dominated"
     return {
         "forearm_roll": {
             "axis_label": "forearm_roll",
@@ -382,17 +394,20 @@ def _classify_channels(
     prior: GripPosteriorPrior,
 ) -> dict[str, str]:
     """Label each of the 6 grip DOFs as ``measured`` or ``prior-dominated``."""
-    if not any(s.marked_reference for s in swings):
+    marked = [s for s in swings if s.marked_reference]
+    if not marked:
         return dict.fromkeys(DOF_NAMES, "prior-dominated")
     eps = 1e-6
-    r0 = _data_residuals(params, swings)
+    r0 = _data_residuals(params, marked)
     jac = np.zeros((r0.size, 6), dtype=np.float64)
     for i in range(6):
         step = np.zeros(6, dtype=np.float64)
         step[i] = eps
-        jac[:, i] = (_data_residuals(params + step, swings) - r0) / eps
+        jac[:, i] = (_data_residuals(params + step, marked) - r0) / eps
     data_info = np.diag(jac.T @ jac)
     prior_info = 1.0 / (prior.std_params**2)
+    if prior.face_prior_std_rad is not None:
+        prior_info[1] += 1.0 / prior.face_prior_std_rad**2
     return {
         name: "measured" if data_info[i] > prior_info[i] else "prior-dominated"
         for i, name in enumerate(DOF_NAMES)
@@ -410,12 +425,30 @@ def check_swing_address(
     rot_tol = _require_positive_finite(rot_tol_deg, "rot_tol_deg")
     trans_tol = _require_positive_finite(trans_tol_m, "trans_tol_m")
     k = observation.address_frame
-    pred = observation.hand_poses_world[k] @ posterior.hand_to_club
+    hand = observation.hand_poses_world[k]
     obs = observation.club_poses_world[k]
-    rot_err = Rotation.from_matrix(obs[:3, :3].T @ pred[:3, :3]).as_rotvec()
-    rot_deg = math.degrees(float(np.linalg.norm(rot_err)))
-    trans_m = float(np.linalg.norm(pred[:3, 3] - obs[:3, 3]))
-    passed = (rot_deg <= rot_tol) and (trans_m <= trans_tol)
+
+    def residual(transform: Array) -> tuple[float, float]:
+        pred = hand @ transform
+        angle = Rotation.from_matrix(obs[:3, :3].T @ pred[:3, :3]).magnitude()
+        return math.degrees(float(angle)), float(
+            np.linalg.norm(pred[:3, 3] - obs[:3, 3])
+        )
+
+    rot_deg, trans_m = residual(posterior.hand_to_club)
+    # An optimizer can reproduce a constant frame error exactly. Independently
+    # check grip seating and gross axis errors against the pre-fit transform.
+    prior = posterior.prior
+    nominal_rot, nominal_trans = residual(
+        transform_matrix_from_params(prior.mean_params)
+    )
+    nominal_limit = math.degrees(3.0 * float(np.max(prior.std_rotvec_rad)))
+    passed = (
+        rot_deg <= rot_tol
+        and trans_m <= trans_tol
+        and nominal_trans <= trans_tol
+        and nominal_rot <= nominal_limit
+    )
     return AddressCheckResult(
         swing_id=observation.swing_id,
         address_frame=k,
@@ -424,6 +457,9 @@ def check_swing_address(
         rot_tol_deg=rot_tol,
         trans_tol_mm=1000.0 * trans_tol,
         passed=passed,
+        nominal_rot_deg=nominal_rot,
+        nominal_trans_mm=1000.0 * nominal_trans,
+        nominal_rot_limit_deg=nominal_limit,
     )
 
 
@@ -482,19 +518,8 @@ def fit_grip_posterior(
         )
         for obs in swings
     )
-    overall = all(c.passed for c in checks)
-    return GripPosterior(
-        params=params,
-        hand_to_club=t_hc,
-        covariance=cov,
-        std_params=std,
-        credible_interval_95=intervals,
-        channel_labels=labels,
-        address_checks=checks,
-        wrist_channel_summary=dummy.wrist_channel_summary,
-        prior=active_prior,
-        validation_source=validation_source,
-        overall_passed=overall,
+    return replace(
+        dummy, address_checks=checks, overall_passed=all(c.passed for c in checks)
     )
 
 
@@ -561,5 +586,10 @@ def evaluate_held_out_swings(
         rms_trans_mm=rms_trans,
         baseline_rms_rot_deg=base_rot,
         baseline_rms_trans_mm=base_trans,
-        all_passed=all(c.passed for c in checks),
+        all_passed=(
+            posterior.overall_passed
+            and all(c.passed for c in checks)
+            and rms_rot <= base_rot
+            and rms_trans <= base_trans
+        ),
     )

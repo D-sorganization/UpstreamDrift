@@ -332,3 +332,67 @@ def test_preconditions_reject_bad_observations() -> None:
             sigma_rot_rad=0.0,
             sigma_trans_m=0.001,
         )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("axis", "offset"), [(0, 0.05), (3, 0.004)])
+def test_held_out_rejects_single_metric_regression(axis: int, offset: float) -> None:
+    rng = np.random.default_rng(18353)
+    params = np.zeros(6)
+    params[axis] = offset
+    train, held = [
+        _synthetic_swing(
+            name, "ik_matching", transform, rng=rng, noise_rot_rad=0, noise_trans_m=0
+        )
+        for name, transform in (
+            ("train", gp.transform_matrix_from_params(params)),
+            ("held", np.eye(4)),
+        )
+    ]
+    report = gp.evaluate_held_out_swings(gp.fit_grip_posterior([train]), [held])
+    assert report.checks[0].passed
+    assert not report.all_passed
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("axis", "offset"), [(1, 1.57), (3, 0.04)])
+def test_calibration_cannot_absorb_systematic_fault(axis: int, offset: float) -> None:
+    params = np.zeros(6)
+    params[axis] = offset
+    swing = _synthetic_swing(
+        "fault",
+        "ik_matching",
+        gp.transform_matrix_from_params(params),
+        rng=np.random.default_rng(18353),
+    )
+    posterior = gp.fit_grip_posterior([swing])
+    assert not posterior.overall_passed
+    assert not posterior.address_checks[0].passed
+
+
+@pytest.mark.unit
+def test_only_marked_contributors_qualify_measurements() -> None:
+    from dataclasses import replace
+
+    rng = np.random.default_rng(18353)
+    marked = _synthetic_swing("marked", "ik_matching", np.eye(4), rng=rng)
+    base = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])
+    pseudo = _synthetic_swing(
+        "pseudo",
+        "markerless",
+        np.eye(4),
+        rng=rng,
+        marked_reference=False,
+        wrist_base=base,
+        forearm_to_hand=np.repeat(base[None], 16, axis=0),
+    )
+    weak = replace(marked, sigma_trans_m=1.0, sigma_rot_rad=10.0)
+    posterior = gp.fit_grip_posterior([weak, pseudo])
+    assert set(posterior.channel_labels.values()) == {"prior-dominated"}
+    assert (
+        posterior.wrist_channel_summary["forearm_roll"]["observability"]
+        == "prior-dominated"
+    )
+    mixed = gp.fit_grip_posterior([replace(marked, sigma_trans_m=1.0), pseudo])
+    assert mixed.channel_labels["rx"] == "measured"
+    assert mixed.channel_labels["tx"] == "prior-dominated"
