@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 
 from src.shared.python.motion_matching.same_input import InputBundle
 from src.sim_run.native_export_jobs import manifest_of
+from tests.fixtures.synthetic_render_build import synthetic_build
 from src.tools.native_viewer_export import model_card as mc
 from src.tools.native_viewer_export.core import ExportSettings, SwingInput
 from src.tools.native_viewer_export.core import export_swing
@@ -195,13 +197,19 @@ def test_card_is_in_the_manifest_the_exporter_writes(tmp_path: Path) -> None:
     settings = ExportSettings(
         views=("overhead",), multiview=False, width=64, height=48, speeds=(1.0,)
     )
+    swing = _swing()
     result = export_swing(
         _FakeBackend(),
-        _swing(),
+        swing,
         settings,
         tmp_path,
         writer_factory=lambda p, fps: _Writer(),
     )
+    with pytest.raises(ValueError, match="provenance"):
+        manifest_of([result])
+    pin = {**synthetic_build(result.engine), "spec_sha256": swing.bundle.spec_sha256}
+    result = replace(result, model_provenance=pin)
     row = json.loads(json.dumps(manifest_of([result]), default=str))["engines"][0]
+    assert row["model_provenance"] == pin
     card = mc.ModelCard.from_dict(row["model_card"])
     assert card.replay_kind.value == row["replay_mode"] == "kinematic_replay"
