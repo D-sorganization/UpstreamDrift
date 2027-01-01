@@ -88,9 +88,7 @@ SENSITIVE_LOCAL_JOBS: dict[str, tuple[str, ...]] = {
     "docker-security-scan.yml": ("trivy-scan",),
     "fleet-policy-gate.yml": ("fleet-policy-gate",),
     "issue-closure-policy.yml": ("validate",),
-    # Nightly render smoke publishes the render-qc artifact and saves the
-    # quarantine cache state; keep it on the local lane until hosted
-    # execution is authorised for it.
+    # Nightly QC receipt publisher: uploads artifacts and saves cache state.
     "render-preset-smoke.yml": ("smoke",),
 }
 
