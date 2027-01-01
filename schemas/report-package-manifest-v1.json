@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/report_library/report-package-manifest-v1.json",
+  "title": "Report Library Package Manifest",
+  "description": "Immutable manifest for one built report-library package (#18326). Pins the draft report-data contract version from #18229. Hashes only: no paths, names, or capture data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "report_data_contract_version",
+    "package_id",
+    "build_key",
+    "feature_id",
+    "feature_version",
+    "renderer",
+    "inputs_sha256",
+    "options",
+    "consent_id",
+    "artifacts",
+    "run_twice_variance"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "report_data_contract_version": { "type": "string", "pattern": "\\S" },
+    "package_id": { "type": "string", "pattern": "^pkg_[0-9a-f]{16}$" },
+    "build_key": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "feature_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "feature_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "renderer": { "type": "string", "pattern": "\\S" },
+    "inputs_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "options": { "type": "object" },
+    "consent_id": { "type": "string", "pattern": "\\S" },
+    "artifacts": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    },
+    "run_twice_variance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_abs_diff", "tolerance_absolute", "passed"],
+      "properties": {
+        "max_abs_diff": { "type": "number", "minimum": 0 },
+        "tolerance_absolute": { "type": "number", "minimum": 0 },
+        "passed": { "type": "boolean" }
+      }
+    }
+  }
+}

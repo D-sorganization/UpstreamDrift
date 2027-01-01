@@ -191,17 +191,29 @@ def extract_phase_margin_sample(
     )
 
 
+def _report_handedness(
+    data: Mapping[str, Any], requested: Handedness | None
+) -> Handedness:
+    """Use the source spec's side when recorded. Legacy reports default to right."""
+    _require_mapping("report_or_events", data)
+    if _EVENTS_KEY in data and "handedness" in data:
+        recorded = validate_handedness(data["handedness"])
+        if requested is not None and validate_handedness(requested) != recorded:
+            raise ValueError("handedness conflicts with the swing refit report")
+        return recorded
+    return DEFAULT_HANDEDNESS if requested is None else validate_handedness(requested)
+
+
 def extract_swing_margin_samples(
     report_or_events: Mapping[str, Any],
     cfg: WristBlendGateConfig,
     *,
-    handedness: Handedness = DEFAULT_HANDEDNESS,
+    handedness: Handedness | None = None,
 ) -> tuple[SwingPhaseMarginSample, ...]:
     """Extract all configured swing-phase margin samples in ``cfg.swing_phases`` order."""
-    _require_mapping("report_or_events", report_or_events)
     if not isinstance(cfg, WristBlendGateConfig):
         raise TypeError(f"cfg must be a WristBlendGateConfig, got {type(cfg).__name__}")
-    hand = validate_handedness(handedness)
+    hand = _report_handedness(report_or_events, handedness)
     events = (
         _require_mapping(_EVENTS_KEY, report_or_events[_EVENTS_KEY])
         if _EVENTS_KEY in report_or_events and _EVENTS_KEY not in cfg.swing_phases
@@ -228,10 +240,10 @@ def audit_swing_refit_margins(
     report_or_events: Mapping[str, Any],
     cfg: WristBlendGateConfig,
     *,
-    handedness: Handedness = DEFAULT_HANDEDNESS,
+    handedness: Handedness | None = None,
 ) -> SwingMarginAudit:
     """Extract real swing-phase margins and audit them via ``wrist_blend_gate``."""
-    hand = validate_handedness(handedness)
+    hand = _report_handedness(report_or_events, handedness)
     samples = extract_swing_margin_samples(report_or_events, cfg, handedness=hand)
     bundle_sha = _optional_bundle_sha(report_or_events)
     try:
