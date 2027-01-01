@@ -83,3 +83,22 @@ def test_marker_offsets_and_spheres_on_scaled_bodies_follow() -> None:
         heel["position_m"], 1.5 * np.array(heel_old["position_m"])
     )
     assert heel["radius_m"] == heel_old["radius_m"]
+
+
+def test_named_frame_stays_at_its_scaled_joint_base() -> None:
+    placement = np.eye(4)
+    placement[:3, 3] = [0.1, -0.2, 0.4]
+    frame = {"name": "Hub", "body": "trunk", "placement": placement.tolist()}
+    spec = {
+        "bodies": [{"name": "trunk", "solids": []}, {"name": "arm", "solids": []}],
+        "joints": [{"parent": "trunk", "parent_to_base": placement.tolist()}],
+        "frames": [frame, {**frame, "name": "Arm", "body": "arm"}],
+        "contact": {"spheres": []},
+        "marker_attachments": {},
+    }
+    scaled = module.scale_segments(spec, {"trunk": 1.25})
+    hub, arm = scaled["frames"]
+    assert hub["placement"] == scaled["joints"][0]["parent_to_base"]
+    assert arm == spec["frames"][1]
+    assert frame["placement"] == placement.tolist()
+    np.testing.assert_array_equal(np.array(hub["placement"])[:3, :3], np.eye(3))
