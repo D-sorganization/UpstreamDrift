@@ -220,7 +220,7 @@ def _curves(name: str, strands: np.ndarray, radius: float, material, parent, lin
 
 def _mesh_arrays(obj) -> tuple[np.ndarray, np.ndarray]:
     me = obj.data
-    verts = np.empty(len(me.vertices) * 3, np.float32)
+    verts: np.ndarray = np.empty(len(me.vertices) * 3, np.float32)
     me.vertices.foreach_get("co", verts)
     me.calc_loop_triangles()
     tris = np.array([t.vertices for t in me.loop_triangles])

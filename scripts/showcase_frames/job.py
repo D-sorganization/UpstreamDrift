@@ -66,11 +66,20 @@ class RenderJob:
 
     def missing_inputs(self) -> list[Path]:
         """Required files that do not exist; empty when the job can start."""
-        meshes = (f"static_{self.key}.json", f"mesh_{self.key}.npz")
+        meshes = (
+            (f"scene_{self.key}.blend",)
+            if self.baked_scene
+            else (f"static_{self.key}.json", f"mesh_{self.key}.npz")
+        )
         needed = [self.blender, self.scene, self.timeline]
         return [
             p for p in [*needed, *(self.work / n for n in meshes)] if not p.is_file()
         ]
+
+    @property
+    def baked_scene(self) -> bool:
+        """Whether the tracked consumer reads an already baked native scene."""
+        return self.scene.resolve() == Path(__file__).with_name("scene.py").resolve()
 
     def expected_frames(self) -> list[Path]:
         """Every PNG this job must leave behind, read from the timeline."""
@@ -88,6 +97,8 @@ class RenderJob:
 
 def _prepare(job: RenderJob) -> RenderJob:
     """Keep source poses intact and never resume a segmented frame as a tube."""
+    if job.baked_scene:
+        return job
     static = job.work / f"static_{job.key}.json"
     scene = json.loads(static.read_text(encoding="utf-8"))
     if not any("_shaft_link" in g["name"] for g in scene["geoms"]):

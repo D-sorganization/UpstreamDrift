@@ -49,6 +49,51 @@ of the chest and shoulders
 
 Two camera views are rendered: face-on (`fo`) and down-the-line (`dtl`).
 
+#### Tracked Baked Scene and Strand Hair
+
+The default `scripts.showcase_frames` consumer is now tracked in `scene.py`.
+For this route, supply `scene_KEY.blend` and `tl_KEY.json` in `WORK`:
+
+```bash
+python3 -m scripts.showcase_frames --blender BLENDER --work WORK --key KEY --mode keys
+```
+
+The blend must contain the original Cycles course, baked animation and cameras.
+Its scene custom property `showcase_parts` is a JSON object mapping exactly
+`head`, `hair`, `eye_l`, `eye_r`, `brow_l`, `brow_r`, and `mouth` to distinct
+mesh-object names. `hair` is the scalp shell. `showcase_cameras` maps `fo` and
+`dtl` to distinct camera-object names. Each timeline `frames` entry has an
+integer `frame` in the blend's native frame range; `keys` selects output sample
+indices. These are baked native frames, not posed-NPZ indices. Parts must satisfy
+the rigid-head contract of `golfer_hair.build` and share the baked head motion.
+Embedded blend scripts are disabled.
+
+The consumer calls `golfer_hair.build` before rendering, adds head-parented
+strand hair, brows and face tint, and retains the asset's course and cameras.
+It re-renders every requested sample, replacing each PNG atomically; old cap
+frames cannot satisfy this route. Missing roles, cameras, baked frames or Cycles
+fail before appearance mutation. `--scene` still selects the existing custom
+posed-NPZ route; the baked route does not silently reinterpret those exports.
+Creating/exporting the production baked scene remains an input dependency.
+
+Reproduce the consumer with the wholly synthetic fixture (outputs outside Git):
+
+```bash
+blender -b --factory-startup --python-exit-code 1 -P tests/fixtures/showcase_hair/create_scene.py -- OUTPUT
+python3 -m scripts.showcase_frames --blender BLENDER --work OUTPUT --key synthetic --mode keys --samples 1
+python3 -m pytest tests/unit/scripts/test_showcase_hair_consumer.py
+```
+
+This is a consumer/API regression probe, not morning-package acceptance.
+**Blocked:** #18390 point 5 still requires the actual defective render retained
+privately as a failing fixture, followed by evaluated-mesh hinge, twist,
+segment-length, grip-contact, penetration, gap and ROM gates after appearance
+mutation. No production artifact or that gate runner/receipt is supplied here.
+Synthetic geometry cannot establish those results. Keep package promotion
+blocked pending a private receipt bound to the final code head and rendered
+artifact digest, the gate invocation and outcomes, required address-view approval,
+and measured render-time budget. Never publish private inputs, renders or values.
+
 ```bash
 blender -b --factory-startup --python-exit-code 1 -P <scene script> -- <KEY> keys 36
 blender -b --factory-startup --python-exit-code 1 -P <scene script> -- <KEY> full 36
@@ -122,14 +167,14 @@ An exit code or a file on disk is not acceptance evidence.
 
 ## What Is Tracked and What Is Not
 
-| Part                                                                                                                                       | State                                         |
-| ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
-| Kinetics chart videos (`scripts/kinetics_showcase/`)                                                                                       | tracked                                       |
-| Feature renderers (`scripts/showcase07.py`, `scripts/shaft_overlay.py`, `scripts/showcase_inertia_view.py`, `src/shared/python/showcase/`) | tracked; some need scene assets that are not  |
-| Blender scene, golfer and camera scripts (step 2)                                                                                          | local only                                    |
-| Mesh export from a fitted model, event and timeline export (step 1)                                                                        | local only; event detection itself is tracked |
-| Shared overlay, layout and encode helpers (step 3 and 4)                                                                                   | local only                                    |
-| Per-feature golfer video generators and the render-all script                                                                              | local only                                    |
+| Part                                                                                                                                       | State                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| Kinetics chart videos (`scripts/kinetics_showcase/`)                                                                                       | tracked                                                            |
+| Feature renderers (`scripts/showcase07.py`, `scripts/shaft_overlay.py`, `scripts/showcase_inertia_view.py`, `src/shared/python/showcase/`) | tracked; some need scene assets that are not                       |
+| Baked Blender scene consumer, hair and camera selection (step 2)                                                                           | tracked; production baked asset/export remains an input dependency |
+| Mesh export from a fitted model, event and timeline export (step 1)                                                                        | local only; event detection itself is tracked                      |
+| Shared overlay, layout and encode helpers (step 3 and 4)                                                                                   | local only                                                         |
+| Per-feature golfer video generators and the render-all script                                                                              | local only                                                         |
 
 Until the local parts are ported (#18279), golfer videos cannot be rebuilt from
 a clean clone. Do not fill the gap with a lightweight renderer.
