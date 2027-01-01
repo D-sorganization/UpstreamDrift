@@ -16,7 +16,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _TOOLS_ROOT = _REPO_ROOT / "vendor" / "ud-tools"
 
 _FIX = fixes.RequiredFix(
-    commit="a" * 40, summary="demo fix", path="src/demo.py", marker="FIXED = True"
+    commit="a" * 40,
+    summary="demo fix",
+    path="src/demo.py",
+    marker="FIXED = True",
+    present_at=("b" * 40,),
 )
 
 
@@ -42,9 +46,13 @@ def _tree(root: Path, text: str) -> tuple[Path, str]:
     return root, _git(root, "rev-parse", "HEAD")
 
 
-def _fix(commit: str) -> fixes.RequiredFix:
+def _fix(commit: str, present_at: tuple[str, ...] | None = None) -> fixes.RequiredFix:
     return fixes.RequiredFix(
-        commit=commit, summary="demo fix", path="src/demo.py", marker="FIXED = True"
+        commit=commit,
+        summary="demo fix",
+        path="src/demo.py",
+        marker="FIXED = True",
+        present_at=(commit,) if present_at is None else present_at,
     )
 
 
@@ -83,6 +91,14 @@ def test_forged_commit_claim_fails_despite_marker(tmp_path: Path) -> None:
     assert "provenance" in errors[0]
 
 
+def test_exact_pin_binding_passes_without_full_history(tmp_path: Path) -> None:
+    # Shallow CI checkouts (fetch-depth 1) lack the fix object, so ancestry
+    # is unverifiable; the reviewed exact-pin binding must still pass.
+    tree, head = _tree(tmp_path, "FIXED = True\n")
+
+    assert fixes.missing_fixes([_fix("a" * 40, present_at=(head,))], tree) == []
+
+
 def test_unverifiable_provenance_fails_closed(tmp_path: Path) -> None:
     (tmp_path / "src").mkdir(parents=True)
     (tmp_path / "src" / "demo.py").write_text("FIXED = True\n", encoding="utf-8")
@@ -112,10 +128,16 @@ def test_empty_fix_list_is_rejected(tmp_path: Path) -> None:
         fixes.missing_fixes([], tree)
 
 
-@pytest.mark.parametrize("field", ["commit", "summary", "path", "marker"])
+@pytest.mark.parametrize("field", ["commit", "summary", "path", "marker", "present_at"])
 def test_required_fix_rejects_blank_fields(field: str) -> None:
-    values = {"commit": "a" * 40, "summary": "s", "path": "p", "marker": "m"}
-    values[field] = ""
+    values: dict[str, object] = {
+        "commit": "a" * 40,
+        "summary": "s",
+        "path": "p",
+        "marker": "m",
+        "present_at": ("b" * 40,),
+    }
+    values[field] = () if field == "present_at" else ""
 
     with pytest.raises(ValueError, match=field):
         fixes.RequiredFix(**values)
@@ -145,7 +167,20 @@ def test_manifest_record_missing_commit_claim_is_rejected(tmp_path: Path) -> Non
 @pytest.mark.parametrize("commit", ["not-a-sha", "abc123", "g" * 40, ""])
 def test_required_fix_rejects_non_sha_commit_claims(commit: str) -> None:
     with pytest.raises(ValueError, match="commit"):
-        fixes.RequiredFix(commit=commit, summary="s", path="p", marker="m")
+        fixes.RequiredFix(
+            commit=commit, summary="s", path="p", marker="m", present_at=("b" * 40,)
+        )
+
+
+def test_required_fix_rejects_non_sha_present_at_claims() -> None:
+    with pytest.raises(ValueError, match="present_at"):
+        fixes.RequiredFix(
+            commit="a" * 40,
+            summary="s",
+            path="p",
+            marker="m",
+            present_at=("not-a-sha",),
+        )
 
 
 def test_manifest_names_the_fc036_fix_commits() -> None:

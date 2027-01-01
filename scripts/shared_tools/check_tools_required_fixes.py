@@ -2,12 +2,15 @@
 """Fail when the pinned Tools tree is missing a required upstream fix (#18445).
 
 ``scripts/config/tools_required_fixes.json`` names each Tools fix commit that a
-pin bump must contain, with a marker the fix introduced. A fix counts as
-present only when both hold: the marker text is in the pinned tree at
-``vendor/ud-tools``, and the claimed fix commit is an ancestor of (or equal
-to) the Tools tree's own HEAD commit. Marker text alone is forgeable, so
-unverifiable provenance (no Tools history, a shallow clone without the fix
-object, or a tree that is not its own git checkout) fails closed.
+pin bump must contain, with a marker the fix introduced and ``present_at``
+pin commits reviewed as containing the fix. A fix counts as present only
+when both hold: the marker text is in the pinned tree at ``vendor/ud-tools``,
+and provenance binds the claim to the pin — either the claimed commit is an
+ancestor of (or equal to) the Tools tree's own HEAD, or HEAD is exactly one
+of the reviewed ``present_at`` pins (the binding available in shallow CI
+checkouts, which lack the fix object). Marker text alone is forgeable, so
+unverifiable provenance (HEAD unknown, or neither ancestry nor exact-pin
+binding) fails closed.
 
 Exit 0 when every fix is present, 1 otherwise.
 """
@@ -39,15 +42,30 @@ class RequiredFix:
     summary: str
     path: str
     marker: str
+    present_at: tuple[str, ...]
 
     def __post_init__(self) -> None:
         for field in fields(self):
+            if field.name == "present_at":
+                continue
             value = getattr(self, field.name)
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"RequiredFix.{field.name} must be a non-blank string")
         if not re.fullmatch(r"[0-9a-fA-F]{40}", self.commit):
             raise ValueError(
                 "RequiredFix.commit must be a full 40-hex Tools commit SHA"
+            )
+        if (
+            not isinstance(self.present_at, tuple)
+            or not self.present_at
+            or any(
+                not isinstance(pin, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", pin)
+                for pin in self.present_at
+            )
+        ):
+            raise ValueError(
+                "RequiredFix.present_at must be a non-empty tuple of "
+                "full 40-hex Tools commit SHAs"
             )
 
 
@@ -63,8 +81,13 @@ def load_required_fixes(manifest: Path = MANIFEST_PATH) -> list[RequiredFix]:
     fixes: list[RequiredFix] = []
     for entry in document["fixes"]:
         try:
-            fixes.append(RequiredFix(**entry))
-        except TypeError as exc:
+            record = dict(entry)
+            if "present_at" in record:
+                record["present_at"] = tuple(record["present_at"])
+            fixes.append(RequiredFix(**record))
+        except (TypeError, ValueError) as exc:
+            if isinstance(exc, ValueError) and "RequiredFix" in str(exc):
+                raise
             raise ValueError(f"invalid required-fix record {entry!r}: {exc}") from exc
     return fixes
 
@@ -133,17 +156,15 @@ def missing_fixes(required: Sequence[RequiredFix], tools_root: Path) -> list[str
         in_history = (
             _commit_in_pin_history(tools_root, head, fix.commit) if head else None
         )
-        if in_history is None:
+        exact_pin = head is not None and any(
+            head.lower() == pin.lower() for pin in fix.present_at
+        )
+        if in_history is not True and not exact_pin:
             errors.append(
                 f"pinned Tools lacks {fix.commit} ({fix.summary}): "
-                "commit provenance unverifiable (Tools git history for the "
-                "claimed commit is unavailable at the pinned tree)"
-            )
-        elif not in_history:
-            errors.append(
-                f"pinned Tools lacks {fix.commit} ({fix.summary}): "
-                f"commit provenance failed ({fix.commit} is not an ancestor "
-                f"of pinned Tools HEAD {head})"
+                "commit provenance failed (claimed commit is not an ancestor "
+                f"of pinned Tools HEAD {head} and HEAD is not a reviewed "
+                f"present_at pin {list(fix.present_at)})"
             )
     return errors
 

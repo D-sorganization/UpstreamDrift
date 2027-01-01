@@ -4,13 +4,15 @@
       "commit": "0bb17110304346c3fb9036d4c4a9b52fc08c6cd0",
       "summary": "exponential trendline fails closed on non-positive y (Tools #6549)",
       "path": "src/shared/python/plot_engine/trendline.py",
-      "marker": "Exponential fit requires all y > 0"
+      "marker": "Exponential fit requires all y > 0",
+      "present_at": ["d2dbe20d2dc372f7fade5acb1aac87f990b0a5b7"]
     },
     {
       "commit": "d2dbe20d2dc372f7fade5acb1aac87f990b0a5b7",
       "summary": "NaN/inf mass and inertia validation (Tools #6551)",
       "path": "src/shared/python/model_generation/core/validation.py",
-      "marker": "INERTIA_NON_FINITE"
+      "marker": "INERTIA_NON_FINITE",
+      "present_at": ["d2dbe20d2dc372f7fade5acb1aac87f990b0a5b7"]
     }
   ]
 }
