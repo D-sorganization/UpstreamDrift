@@ -20,6 +20,9 @@ TEE_RANGE_M = {"driver": (0.035, 0.055), "iron": (0.0, 0.0)}
 MAX_GAP_M = {"driver": 0.05, "iron": 0.15}
 DRIVER_GAP_M = 0.008
 LATERAL_SLACK_M = 0.02
+VERTICAL_SLACK_M = (
+    0.005  # Max gap (m) between ball centre z and clubhead vertical bounds.
+)
 _TOL_M = 1e-6
 
 
@@ -32,6 +35,15 @@ def _head(club: str, head: Array) -> Array:
     if not np.isfinite(points).all():
         raise ValueError("head vertices must be finite")
     return points
+
+
+def _ball(ball: Sequence[float] | Array) -> Array:
+    centre = np.asarray(ball, dtype=float)
+    if centre.shape != (3,):
+        raise ValueError(f"ball must be a finite (3,) vector, got shape {centre.shape}")
+    if not np.isfinite(centre).all():
+        raise ValueError("ball coordinates must be finite")
+    return centre
 
 
 def address_ball(
@@ -56,13 +68,14 @@ def address_ball(
 
 def tee_height(ball: Sequence[float] | Array) -> float:
     """Height of the underside of the ball above the ground, metres."""
-    return float(ball[2]) - BALL_RADIUS_M
+    centre = _ball(ball)
+    return float(centre[2]) - BALL_RADIUS_M
 
 
 def check_address_geometry(club: str, ball: Sequence[float], head: Array) -> list[str]:
     """Problems with the address picture; an empty list means it passes."""
     points = _head(club, head)
-    centre = np.asarray(ball, dtype=float)
+    centre = _ball(ball)
     problems = []
     low, high = TEE_RANGE_M[club]
     if not low - _TOL_M <= tee_height(centre) <= high + _TOL_M:
@@ -78,6 +91,13 @@ def check_address_geometry(club: str, ball: Sequence[float], head: Array) -> lis
     left, right = points[:, 0].min(), points[:, 0].max()
     if not left - LATERAL_SLACK_M <= centre[0] <= right + LATERAL_SLACK_M:
         problems.append("clubhead is beside the ball, not behind it")
+    bottom, top = float(points[:, 2].min()), float(points[:, 2].max())
+    if centre[2] < bottom - VERTICAL_SLACK_M:
+        problems.append(
+            f"clubhead is {(bottom - centre[2]) * 1e3:.0f} mm above the ball"
+        )
+    elif centre[2] > top + VERTICAL_SLACK_M:
+        problems.append(f"clubhead is {(centre[2] - top) * 1e3:.0f} mm below the ball")
     return problems
 
 
