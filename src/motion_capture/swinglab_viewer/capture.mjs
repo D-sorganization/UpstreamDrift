@@ -7,25 +7,37 @@ function c3d(buffer){
   if(bytes.length<512)throw Error('Truncated C3D');
   const start=(bytes[0]-1)*512, end=(u(16)-1)*512;
   if(start<512||bytes[start+3]!==84||end<=start||end>bytes.length)throw Error('Invalid or unsupported C3D');
+  const bounds=(i,n,limit=end)=>{if(!Number.isSafeInteger(n)||i<start||i+n>limit)throw Error('Invalid C3D parameters');};
   const groups={}, records=[], decode=(i,n)=>new TextDecoder().decode(bytes.subarray(i,i+n)).replaceAll('\0','').trim();
   for(let i=start+4;i<end&&d.getInt8(i);){
+    bounds(i,2);
     const n=Math.abs(d.getInt8(i)), id=d.getInt8(i+1), name=decode(i+2,n).toUpperCase(), j=i+2+n;
-    if(id<0)groups[-id]=name;else records.push([id,name,j+2]);
-    if(!u(j))break;
-    i=j+u(j);
+    bounds(i+2,n+2);
+    const next=u(j),limit=next?j+next:end;
+    if(limit<j+2||limit>end)throw Error('Invalid C3D parameters');
+    if(id<0)groups[-id]=name;else records.push([id,name,j+2,limit]);
+    if(!next)break;
+    i=limit;
   }
   const labels=[];
   let units='mm', frames=u(8)-u(6)+1;
-  for(const [id,name,p] of records){
+  for(const [id,name,p,limit] of records){
+    bounds(p,2,limit);
+    const type=d.getInt8(p),dimensions=bytes[p+1],a=p+2+dimensions;
+    bounds(p+2,dimensions,limit);
+    let length=Math.abs(type);
+    if(![-1,1,2,4].includes(type))throw Error('Invalid C3D parameters');
+    for(let i=0;i<dimensions;i++)length*=bytes[p+2+i];
+    bounds(a,length,limit);
     if(groups[id]!=='POINT')continue;
-    const a=p+2+bytes[p+1],width=bytes[p+2];
-    if(name==='UNITS')units=decode(a,width)||'mm';
-    if(name==='LONG_FRAMES')frames=d.getFloat32(a,true);
-    if(/^LABELS\d*$/.test(name)&&bytes[p]===255&&bytes[p+1]===2)
+    const width=dimensions?bytes[p+2]:0;
+    if(name==='UNITS'){if(type!==-1||dimensions<1)throw Error('Invalid C3D parameters');units=decode(a,width)||'mm';}
+    if(name==='LONG_FRAMES'){if(type!==4||length<4)throw Error('Invalid C3D parameters');bounds(a,4,limit);frames=d.getFloat32(a,true);}
+    if(/^LABELS\d*$/.test(name)&&type===-1&&dimensions===2)
       for(let i=0;i<bytes[p+3];i++)labels.push(decode(a+width*i,width));
   }
   const count=u(2),scale=d.getFloat32(12,true),size=scale<0?4:2,stride=(4*count+u(4))*size;
-  if(!count||!scale||!Number.isSafeInteger(frames)||frames<1||end+frames*stride>bytes.length)throw Error('Invalid C3D frames');
+  if(!count||!Number.isFinite(scale)||!scale||!Number.isSafeInteger(frames)||frames<1||end+frames*stride>bytes.length)throw Error('Invalid C3D frames');
   const read=i=>size===4?d.getFloat32(i,true):d.getInt16(i,true);
   const rows=Array.from({length:frames},(_,f)=>{
     const row=new Float64Array(3*count);
@@ -87,7 +99,8 @@ function landmarks(data,row){
 
 export function readCapture(buffer){
   if(buffer.byteLength>64*1024*1024)throw Error('File too large');
-  const data=new Uint8Array(buffer)[1]===80?c3d(buffer):parseRW3(new TextDecoder().decode(buffer));
-  if(!data.unitScaleMeters||!(data.playbackRate>0))throw Error('Missing units or rate');
+  const bytes=new Uint8Array(buffer);
+  const data=bytes[0]!==91&&bytes[1]===80?c3d(buffer):parseRW3(new TextDecoder().decode(buffer));
+  if(!data.unitScaleMeters||!Number.isFinite(data.playbackRate)||!(data.playbackRate>0))throw Error('Missing units or rate');
   return {data,frames:data.rows.map(row=>landmarks(data,row))};
 }
