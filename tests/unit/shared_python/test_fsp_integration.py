@@ -338,12 +338,16 @@ def _load_fsp_with_strict_rust_stub(
             self.normal = normal
             self.centroid = centroid
 
+    loaded: list[bool] = []
+
     def _require_plane(name: str, sentinel: float):
         def _fn(plane: object, *args: object) -> float:
             if not isinstance(plane, _StrictRustPlane):
                 raise TypeError(
                     f"'{type(plane).__name__}' object is not an instance of 'Plane'"
                 )
+            if name == "fsp_direction_deg" and not loaded:
+                return 30.0  # the import-time known-answer probe (#18447)
             calls.append(name)
             return sentinel
 
@@ -378,6 +382,7 @@ def _load_fsp_with_strict_rust_stub(
         spec.loader.exec_module(module)
     finally:
         sys.modules.pop(qualified, None)
+    loaded.append(True)
     return module, _StrictRustPlane
 
 
@@ -429,3 +434,43 @@ def test_direction_deg_on_fitted_tilted_planes() -> None:
         pts = np.vstack([np.zeros(3), u, v, u + v])
         plane = _fit_plane(pts)
         assert _direction_deg(plane, target) == pytest.approx(expected, abs=1e-6)
+
+
+def _old_meaning(plane: object, target: object) -> float:
+    return 0.0
+
+
+def _old_signature(plane: object) -> float:
+    return 30.0
+
+
+@pytest.mark.parametrize("stale_direction", [_old_meaning, _old_signature])
+def test_wheel_with_stale_fsp_direction_is_rejected_at_import(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    stale_direction: object,
+) -> None:
+    """#18447: every kernel name exists, but the direction answer is stale."""
+    from src.shared.python.biomechanics import fsp_integration
+
+    stub = types.ModuleType("upstream_physics")
+    stub.__dict__.update(
+        calculate_fsp=lambda pts: object(),
+        fsp_slope_deg=lambda plane: 0.0,
+        fsp_direction_deg=stale_direction,
+        point_to_fsp_distance=lambda point, plane: 0.0,
+    )
+    qualified = f"{fsp_integration.__package__}._fsp_stale_stub_probe"
+    spec = importlib.util.spec_from_file_location(
+        qualified, Path(fsp_integration.__file__)
+    )
+    assert spec is not None and spec.loader is not None
+    monkeypatch.setitem(sys.modules, "upstream_physics", stub)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, qualified, module)
+
+    spec.loader.exec_module(module)
+
+    assert module._RUST_AVAILABLE is False
+    assert module._rust_fsp is None
+    assert "stale" in caplog.text

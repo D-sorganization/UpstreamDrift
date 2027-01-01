@@ -74,8 +74,12 @@ def _fsp_stub(calls: list) -> types.ModuleType:
         normal = [0.0, 0.0, 1.0]
         centroid = [0.0, 0.0, 0.0]
 
+    probe_answers = [30.0]  # the import-time known-answer probe (#18447)
+
     def _recorder(name, value):
         def fn(*args):
+            if name == "fsp_direction_deg" and probe_answers:
+                return probe_answers.pop()
             calls.append(name)
             return value
 
