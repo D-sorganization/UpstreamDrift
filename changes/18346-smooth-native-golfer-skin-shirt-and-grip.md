@@ -1,6 +1,6 @@
 ---
 issue: 18346
-summary: "Smooth native golfer skin, shirt and grip-hand shading and honor the selected club finish; preserve mesh geometry and crisp clubhead edges."
+summary: "Smooth native golfer skin, shirt, ankle-cuff and grip-hand shading; preserve mesh geometry, material colors and crisp clubhead edges."
 ---
 
 PR #18403 CI repair documents the scene body-name accessor and adds a

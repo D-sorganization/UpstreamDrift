@@ -73,8 +73,8 @@ def body_mesh_files(
 
     Precondition: ``resolved`` is in the spec body frame. Postcondition: one
     distinct file per mesh, in ``resolved.meshes`` order, vertices written to
-    1e-6 m. Skin, cloth, joint blends and grip hands carry smooth vertex
-    normals; clubhead and face-marking edges retain face shading.
+    1e-6 m. Skin, cloth, joint blends, ankle cuffs and grip hands carry smooth
+    vertex normals; clubhead and face-marking edges retain face shading.
     """
     if resolved.frame != SPEC_BODY_FRAME:
         raise ValueError(f"expected spec-body-frame meshes, got {resolved.frame!r}")
@@ -85,7 +85,9 @@ def body_mesh_files(
     for index, item in enumerate(resolved.meshes):
         path = directory / f"{_file_stem(index, item.body, item.label)}.obj"
         mesh = item.mesh_in_body_frame
-        smooth = item.label.startswith(("skin", "garment", "blend")) or item.label in (
+        smooth = item.label.startswith(
+            ("skin", "garment", "blend", "ankle")
+        ) or item.label in (
             "lead_hand",
             "trail_hand",
         )

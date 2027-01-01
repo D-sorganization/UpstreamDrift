@@ -61,6 +61,7 @@ def _check_obj(path: Path, mesh: Mesh, *, smooth: bool) -> None:
         ("skin0", True),
         ("garment0", True),
         ("blend0", True),
+        ("ankle0", True),
         ("lead_hand", True),
         ("trail_hand", True),
         ("head", False),

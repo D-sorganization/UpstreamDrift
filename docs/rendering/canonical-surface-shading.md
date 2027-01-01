@@ -15,15 +15,17 @@ current instructions.
   every vertex, triangle, body attachment and glove or skin colour.
 - Head and hair: export smooth skin normals and support both existing hair
   backends. Keep the CC0 head and short-crop defaults.
-- Club visibility: use the appearance document's selected finish in the
-  native club adapter unless the caller explicitly supplies a finish. Keep
-  clubhead and face-marking edges crisp.
+- Club visibility: dressed exports already honor the appearance document's
+  selected finish via `resolve_appearance`. In the native club adapter API,
+  an omitted `finish` defaults to `doc.club_finish` (adapter-API default only;
+  current plain exporters pass no `appearance`, so they keep the contract
+  default `satin_steel`). Keep clubhead and face-marking edges crisp.
 
 ## Export Contract
 
 The native MeshCat and OpenSim OBJ adapters share the existing area-weighted
-vertex-normal writer. Body skin, garment and blend meshes, and both grip
-hands, use one unit normal per vertex. Head skin and hair use the same rule
+vertex-normal writer. Body skin, garment, blend and ankle-cuff meshes, and both
+grip hands, use one unit normal per vertex. Head skin and hair use the same rule
 after placement into the spec body frame. Plain MeshCat exports also apply
 this rule to the grip hands.
 
@@ -33,8 +35,9 @@ rejects non-finite or zero smooth normals before writing the OBJ. Clubhead,
 face marking and visor meshes keep their existing face shading. The default
 low-level OBJ writer retains its existing plain-face behavior.
 
-This changes surface shading and finish selection. Shirt dimensions, hand
-placement, head shape, hair shape, joints, mass and inertia are unchanged.
+This changes surface shading (plus an adapter-API default for omitted
+`finish`). Shirt dimensions, hand placement, head shape, hair shape, joints,
+mass and inertia are unchanged.
 
 ## Reproduction and Acceptance Limits
 
