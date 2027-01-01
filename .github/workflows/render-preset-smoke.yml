@@ -9,7 +9,8 @@ permissions:
 
 concurrency:
   group: render-preset-smoke
-  cancel-in-progress: false
+  # Schedule-only lane: PR-only expression never cancels a nightly smoke run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   smoke:
