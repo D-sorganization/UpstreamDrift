@@ -8,6 +8,12 @@ from numpy.typing import ArrayLike
 from .operator_phase import Array, SwingPhases, finite_array, ramp
 
 
+def default_hitting_zone(phases: SwingPhases) -> tuple[float, float]:
+    """Last third before and first third after impact on the phase grid."""
+    top, hit = phases.phase[phases.top], phases.phase[phases.impact]
+    return hit - (hit - top) / 3, hit + (1 - hit) / 3
+
+
 def apply_face_rotation(
     phases: SwingPhases,
     forearm_rad: ArrayLike,
@@ -30,7 +36,7 @@ def apply_face_rotation(
 
     top, hit = t[phases.top], t[phases.impact]
     if hitting_zone is None:
-        start, end = hit - (hit - top) / 3, hit + (1 - hit) / 3
+        start, end = default_hitting_zone(phases)
     else:
         start, end = finite_array(hitting_zone, (2,))
     if not (top < start < hit and (hit < end < 1 or hit == end == 1)):

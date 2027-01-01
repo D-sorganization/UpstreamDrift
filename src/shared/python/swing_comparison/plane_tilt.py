@@ -11,6 +11,20 @@ from .operator_phase import Array, TARGET_LINE, SwingPhases, finite_array, unit_
 _ROTATION_ATOL = 1e-10
 
 
+def pose_targets(
+    phases: SwingPhases, positions_m: ArrayLike, orientations: ArrayLike
+) -> tuple[Array, Array]:
+    """Check world point and rotation targets, including model callback results."""
+    n = phases.phase.size
+    points = finite_array(positions_m, (n, 3))
+    frames = finite_array(orientations, (n, 3, 3))
+    if not np.allclose(
+        frames.transpose(0, 2, 1) @ frames, np.eye(3), atol=_ROTATION_ATOL, rtol=0
+    ) or np.any(np.linalg.det(frames) <= 0):
+        raise ValueError("Expected a proper rotation at every sample")
+    return points, frames
+
+
 def apply_plane_tilt(
     phases: SwingPhases,
     positions_m: ArrayLike,
@@ -24,13 +38,7 @@ def apply_plane_tilt(
     The point at impact determines the pivot. Positive tilt follows the right
     hand rule. This changes IK targets only, leaving trunk coupling to the model.
     """
-    n = phases.phase.size
-    points = finite_array(positions_m, (n, 3))
-    frames = finite_array(orientations, (n, 3, 3))
-    if not np.allclose(
-        frames.transpose(0, 2, 1) @ frames, np.eye(3), atol=_ROTATION_ATOL, rtol=0
-    ) or np.any(np.linalg.det(frames) <= 0):
-        raise ValueError("Expected a proper rotation at every sample")
+    points, frames = pose_targets(phases, positions_m, orientations)
     axis = unit_axis(target_line)
     angle = float(finite_array(plane_tilt_deg, ()))
     p, r = points.copy(), frames.copy()

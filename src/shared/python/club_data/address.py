@@ -8,6 +8,9 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from src.shared.python.core.physical_inertia import validate_physical_inertia
+from src.shared.python.spatial_algebra.inertia import mcI, transform_spatial_inertia
+
 Vector = tuple[float, float, float]
 Matrix = tuple[Vector, Vector, Vector]
 
@@ -18,6 +21,35 @@ def _vector(a: np.ndarray) -> Vector:
 
 def _matrix(a: np.ndarray) -> Matrix:
     return _vector(a[0]), _vector(a[1]), _vector(a[2])
+
+
+@dataclass(frozen=True, slots=True)
+class MountedHead:
+    """Terminal rigid load, expressed in shaft axes relative to the seated tip."""
+
+    mass_kg: float
+    tip_to_cg_m: Vector
+    inertia_cg_kg_m2: Matrix
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.mass_kg, (bool, np.bool_))
+            or not math.isfinite(self.mass_kg)
+            or self.mass_kg <= 0
+        ):
+            raise ValueError("Expected a finite positive head mass")
+        if len(self.tip_to_cg_m) != 3 or not all(map(math.isfinite, self.tip_to_cg_m)):
+            raise ValueError("Expected a finite tip to CG offset")
+        validate_physical_inertia(np.asarray(self.inertia_cg_kg_m2))
+
+    @property
+    def spatial_inertia(self) -> np.ndarray:
+        """Map tip twist [angular, linear] to momentum about that tip."""
+        return mcI(
+            self.mass_kg,
+            np.asarray(self.tip_to_cg_m),
+            np.asarray(self.inertia_cg_kg_m2),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +69,23 @@ class Address:
     def shaft_world(self) -> np.ndarray:
         """Inward unit bore in the address frame."""
         return np.asarray(self.head_to_world) @ np.asarray(self.shaft_to_head)[:, 1]
+
+    def mount_head(self, mass_kg: float, cg_m: Vector, inertia: Matrix) -> MountedHead:
+        """Rotate the CG tensor and verify the tip momentum map for all twists."""
+        basis = np.asarray(self.shaft_to_head)
+        offset = np.subtract(cg_m, self.tip_m)
+        tensor = validate_physical_inertia(np.asarray(inertia))
+        transformed = basis.T @ tensor @ basis
+        head = MountedHead(
+            mass_kg,
+            _vector(basis.T @ offset),
+            _matrix(0.5 * (transformed + transformed.T)),
+        )
+        native = mcI(mass_kg, offset, tensor)
+        expected = transform_spatial_inertia(native, np.kron(np.eye(2), basis))
+        if not np.allclose(head.spatial_inertia, expected, rtol=1e-12, atol=1e-15):
+            raise ValueError("Shaft mount failed momentum conservation")
+        return head
 
     def world_point(self, point_m: Vector) -> np.ndarray:
         """Transform a finite native head point to the address frame, in m."""
