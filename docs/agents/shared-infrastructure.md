@@ -20,6 +20,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Body-Part Visualisation Toolkit
    - Force and Torque Overlay Pipeline
    - Ground-Reaction Analysis Core
+     - [GRF Plausibility Gate](../../src/shared/python/biomechanics/grf_plausibility.py) — `evaluate_ground_reaction_plausibility` (#18313)
    - Impact Parameters
    - Video Timing
    - Bounded One-Step Muscle Allocation
@@ -99,6 +100,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
    - [Pelvis and Chest Motion](../motion_pipeline/center_kinematics.md)
    - [Bilateral Wrist and Bushing Limits](../motion_pipeline/rw3_wrist.md#bilateral-wrist-and-bushing-limits)
+   - [Sourced Wrist Limits and Passive Torque](../motion_pipeline/rw3_wrist.md#sourced-limits-and-passive-tissue-torque-18297) uses [`anatomical_angles.wrist_passive`](../../src/shared/python/anatomical_angles/wrist_passive.py) for sourced envelope bounds, passive wrist torque/damping and `limit_determined` sensitivity labels.
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
    - [Fleet Render](../../src/shared/python/fleet_render/cli.py) validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
@@ -112,3 +114,4 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
    - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.
    - [Shot Sampling](../../src/shared/python/physics/shot_sampling.py) generates paired scenarios with assumed spreads. See [Shot Lab Sampling](../development/shot_lab_sampling.md).
+   - [Double-Pendulum Equations-of-Motion Report](../../src/shared/python/eom_report/__init__.py) — Lagrange, Newton-Euler and Kane from one SymPy tree with text, LaTeX and PDF output and a mutation-tested harness. See [Equations-of-Motion Report](../development/eom_report.md) (#18302).

@@ -107,6 +107,9 @@ class _SimRecordingMixin:
             except _OPTIONAL_CATCH:
                 trackers["applied_controls"] = True
                 return requested.copy()
+        # No readable applied control: the requested copy only keeps the
+        # buffer shape for the loop; the tracker drops it at finalize.
+        trackers["applied_controls"] = True
         return requested.copy()
 
     def _record_native_acceleration(
@@ -179,7 +182,12 @@ class _SimRecordingMixin:
             except _OPTIONAL_CATCH:
                 trackers["drift"] = True
             try:
-                if buffers["control_accel"] is not None:
+                if trackers.get("applied_controls", False):
+                    # tau is the requested-copy fallback, not an applied
+                    # control; a control acceleration from it would be a
+                    # requested quantity labelled as applied.
+                    trackers["control_accel"] = True
+                elif buffers["control_accel"] is not None:
                     buffers["control_accel"][step] = (
                         self.engine.compute_control_acceleration(tau)
                     )
