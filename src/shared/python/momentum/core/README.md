@@ -29,4 +29,5 @@ Both payloads must share one world frame. The original v1 payloads are embedded 
 Normalisation: angular momentum by Mh², linear momentum by Mh, force by Mg, moment by Mgh.
 Uncertainty is a sensitivity estimate only: event timing shift combined with supplied interface error floors.
 It excludes marker, inertia and club model error. `score` is RMS difference over RMS uncertainty, address to impact.
-`thoracic` is the lower body acting on the upper body.
+`thoracic` is the lower body acting on the upper body. `python -m src.shared.python.momentum.core.dynamics --help`
+rebuilds both presets from two dynamics archives.
