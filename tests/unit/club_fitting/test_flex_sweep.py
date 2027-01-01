@@ -133,9 +133,15 @@ def test_rows_carry_the_bend_trace_into_the_sweep_json(tmp_path) -> None:
 
     row = _row("Stiff", 280.0, _run_with_tail(0.3), 0.0, None, HEAD)
     assert row.bend is not None and row.bend.time_s[-1] <= 0.0
-    assert "bend" not in row.record()
+    record = row.record()
+    assert "bend" not in record
+    assert record["lead_at_impact_mm"] == pytest.approx(row.bend.at_impact()[0])
     json_path, _ = write_outputs([row], tmp_path)
     assert set(json.loads(json_path.read_text())["traces"]) == {"Stiff"}
+    assert (
+        "lead_at_impact_mm"
+        not in _row("Stiff", 280.0, _run_with_tail(0.3), 0.0, None).record()
+    )
 
 
 def test_rows_carry_the_flight_series_into_the_sweep_json(tmp_path) -> None:
