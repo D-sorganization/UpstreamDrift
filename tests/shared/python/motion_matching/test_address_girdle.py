@@ -369,3 +369,145 @@ def test_refine_address_on_committed_specs(spec_name, expect_applied):
     else:
         prior = seen[0].get("posture_prior") or {}
         assert not (set(COORDINATES) & set(prior))
+
+
+@pytest.mark.requires_mujoco
+@pytest.mark.parametrize(
+    ("spec_name", "expect_applied"),
+    [
+        ("full_body_spec_v2.json", False),
+        ("full_body_spec_anthro_driver_capture.json", False),
+        ("full_body_spec_anthro_driver.json", True),
+    ],
+)
+def test_static_trial_and_closure_on_committed_specs(
+    monkeypatch, spec_name, expect_applied
+):
+    import json
+    from pathlib import Path
+    from types import SimpleNamespace as NS
+
+    from src.engines.physics_engines.mujoco.python.full_body_ik import (
+        FullBodyMarkerKinematics,
+    )
+    from src.engines.physics_engines.mujoco.python.overlay_source import (
+        MujocoOverlaySource,
+    )
+    from src.shared.python.motion_matching.address_girdle import COORDINATES
+    from src.shared.python.motion_matching.pipeline import address
+
+    spec_path = (
+        Path(__file__).resolve().parents[4]
+        / "docs/development/full_body_models"
+        / spec_name
+    )
+    spec_bytes = spec_path.read_bytes()
+    spec = json.loads(spec_bytes.decode("utf-8"))
+    attachments = {
+        label: (entry["body"], tuple(entry["offset_m"]))
+        for label, entry in spec["marker_attachments"].items()
+        if entry.get("offset_m") is not None
+    }
+    kin = FullBodyMarkerKinematics(MujocoOverlaySource(spec_bytes), attachments)
+    q = np.zeros(len(kin.coordinate_order))
+    seen: list[dict] = []
+    fixed_seen: list[set[str]] = []
+
+    def fake_solve(points, valid, q0, **opts):
+        seen.append(opts)
+        return NS(q=q0, marker_rms_m=0.01)
+
+    def fake_static_offsets(lane, k, q_fit, seeds, fixed_bodies=()):
+        fixed_seen.append(set(fixed_bodies))
+        return seeds
+
+    kin.solve_pose = fake_solve  # type: ignore[method-assign]
+    monkeypatch.setattr(address, "static_offsets", fake_static_offsets)
+    lane = NS(
+        bounds={},
+        anthropometric=False,
+        labels=tuple(attachments),
+        points=np.zeros((1, len(attachments), 3)),
+        valid=np.ones((1, len(attachments)), bool),
+        ground=None,
+        stance=[()],
+        marker_weights={},
+        prior_weights={},
+        feet=None,
+        knees=None,
+        pit_targets_for=lambda *a: None,
+        kinematics=lambda sb, att: (NS(), kin),
+    )
+
+    address.static_trial(lane, spec_bytes, attachments, q)
+    assert len(seen) >= 1 and len(fixed_seen) >= 1
+    prior = seen[0].get("posture_prior") or {}
+    if expect_applied:
+        assert set(COORDINATES) <= set(prior)
+        assert {"LScap", "RScap"} <= fixed_seen[0]
+    else:
+        assert not (set(COORDINATES) & set(prior))
+        assert not ({"LScap", "RScap"} & fixed_seen[0])
+
+    # Also verify fit_closure_from_address follows the same applicability rule.
+    seen.clear()
+    monkeypatch.setattr(address, "wrist_bounds", dict)
+    monkeypatch.setattr(
+        address,
+        "fit_closure_placement",
+        lambda *a: {"closure": {"placement_b": None}, "closure_fit": {}},
+    )
+    monkeypatch.setattr(address, "closure_residual", lambda *a: (0.0, 0.0))
+    body_b = spec.get("closure", {}).get("body_b") or "Hub"
+    _, closure_report = address.fit_closure_from_address(
+        lane,
+        kin,
+        {"closure": {"body_b": body_b}},
+        q,
+        girdle_seeds=attachments,
+    )
+    assert closure_report["girdle_prior"]["applied"] is expect_applied
+    closure_prior = seen[0].get("posture_prior") or {}
+    if expect_applied:
+        assert set(COORDINATES) <= set(closure_prior)
+    else:
+        assert not (set(COORDINATES) & set(closure_prior))
+        assert closure_report["girdle_prior"]["reason"]
+
+
+def test_static_trial_stage_skips_girdle_hold_when_incompatible(harness):
+    from types import SimpleNamespace as NS
+    from src.shared.python.motion_matching.pipeline import address
+
+    partial = {k: v for k, v in harness.markers.items() if k != "RShoulderTop"}
+    fit = NS(q=harness.q, marker_rms_m=0.01)
+    harness.kin.posture_summary = lambda q: {}
+    harness.lane.static_trial = lambda *a: (partial, fit, harness.kin)
+    inputs = address.AddressStageInputs(
+        lane=harness.lane,
+        base_spec={},
+        hip_spec={},
+        hip_bytes=b"",
+        upper=partial,
+        fixed=partial,
+        seeds_all={},
+        labels=tuple(partial),
+        static_seeds=True,
+    )
+    _, _, _, _, report = address._static_trial_stage(inputs, partial, {}, harness.q)
+    assert report["girdle_prior"]["applied"] is False
+    assert "incomplete_shoulder_markers" in report["girdle_prior"]["reason"]
+    assert "fixed_marker_bodies" not in report
+
+
+def test_refine_address_logs_warning_when_skipping_prior(caplog, harness):
+    import logging
+    from src.shared.python.motion_matching.pipeline import address
+
+    swapped = dict(harness.markers, RShoulderTop=("LScap", (0.0, -0.16, 0.0)))
+    with caplog.at_level(logging.WARNING, logger=address.__name__):
+        address._refine_address(harness.lane, harness.kin, harness.q, swapped)
+    assert any(
+        "Skipping girdle prior" in rec.message and "RShoulderTop" in rec.message
+        for rec in caplog.records
+    )

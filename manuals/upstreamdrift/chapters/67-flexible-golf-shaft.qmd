@@ -518,17 +518,29 @@ These checks cannot establish anatomical accuracy of a plausible offset.
 supports forward motion with little elevation. The soft target of 10° forward
 and 0° elevation relative to model neutral is an engineering assumption.
 At address add 0.0025 m²/rad² times squared deviation in radians per input.
-Recheck the current bilateral attachments and neutral FK at the final
-calibrated address, after bundle adjustment, and after swing placement.
-These final address solves apply the prior even without `--static-seeds`;
-that flag enables the earlier static placement, where shoulder offsets are
-held fixed. Later `--recalibrate-upper` or marker-placement stages can move
-those offsets, so the static-trial hold is not a whole-pipeline constraint.
-Do not propagate the target into delivery. Compare visible marker RMS,
-closure, and triad-derived face orientation and centre at impact against the
-original fit. Reject an apparent improvement that relies on moving attachments
-or concealing missing markers. This diagnostic does not establish a unique
-pose, a kinetic match or open-loop replay.
+Recheck the current bilateral attachments and neutral FK at the static trial,
+optional closure fit, final calibrated address, after bundle adjustment, and
+after swing placement. On compatible models with bilateral shoulder
+attachments (such as `full_body_spec_anthro_driver.json`), these solves apply
+the prior even without `--static-seeds`; that flag enables the earlier static
+placement, where shoulder offsets (`LScap`, `RScap`) are held fixed only when
+the check passes. On incompatible or incomplete setups—including the CLI
+default `full_body_spec_v2.json` (missing `RShoulderTop`),
+`full_body_spec_anthro_driver_capture.json` (neutral response check fails),
+backends without `body_poses`, incomplete shoulder markers, or a contralateral
+attachment—the pipeline logs a warning, skips the prior, leaves `LScap`/`RScap`
+unheld in the static trial, and solves without the girdle prior instead of
+aborting. Receipts record `girdle_prior.applied` with either
+`assumed_protraction_deg` (when applied) or `reason` (when skipped). Direct
+calls to `checked_address_prior`, `address_prior`, and `_girdle_seeds` still
+raise `ValueError` on incomplete, swapped, or non-neutral mappings. Later
+`--recalibrate-upper` or marker-placement stages can move shoulder offsets,
+so the static-trial hold is not a whole-pipeline constraint. Do not propagate
+the target into delivery. Compare visible marker RMS, closure, and
+triad-derived face orientation and centre at impact against the original fit.
+Reject an apparent improvement that relies on moving attachments or concealing
+missing markers. This diagnostic does not establish a unique pose, a kinetic
+match or open-loop replay.
 
 Reproduce the synthetic sign, side and neutral checks with
 `python -m pytest tests/shared/python/motion_matching/test_address_girdle.py`.
