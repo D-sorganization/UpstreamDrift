@@ -323,8 +323,8 @@ Each write adds `<destination>.receipt.json` (version 1). Pass the input file
 as `source_path` at each step to hash its bytes and verify any prior receipt
 against the intermediate file. Without a path the hash identifies the in-memory
 trajectory. Receipts retain prior losses and the ordered list of output formats.
-Writers report exact retention, encoded poses or field loss. Reconstruction
-remains a separate transform. Hashes detect mismatched
+Writers report exact retention, encoded poses, reconstructed poses or field
+loss. Reconstruction requires a separate transform. Hashes detect mismatched
 files and receipts but cannot authenticate who produced them.
 
 ### C3D Pose Export
@@ -347,3 +347,54 @@ Pose fidelity is `encoded`. The receipt records overall loss separately when
 dropping sensor mounts, the neutral frame, camera calibration, a subject ID
 or residuals. Such losses require `allow_lossy=True`. C3D decoding into poses
 is a separate transform. The sink never reads an intermediate file as C3D.
+
+### Rigid Marker Cluster Reconstruction
+
+For an untagged capture, supply measured marker offsets in each segment's
+local frame, in metres. The example uses synthetic offsets. Use
+`decode_triads` instead when the file declares a UD triad schema.
+
+```python
+from src.shared.python.motion_pipeline import sinks
+from src.shared.python.motion_pipeline.sources import C3DAdapter
+from src.shared.python.motion_pipeline.transforms import reconstruct_clusters
+
+raw = C3DAdapter().load_tagged(source)
+templates = {"Hand": {"A": (0, 0, 0), "B": (0.1, 0, 0), "C": (0, 0.1, 0)}}
+poses = reconstruct_clusters(raw, templates, allow_lossy=True)
+receipt = sinks.write_any(poses, destination, source_path=source)
+```
+
+Each frame uses only visible, exactly named correspondences. For local
+positions P and observed positions Q, the shared Kabsch solver minimizes
+the sum of squared distances from R p + t to q with det(R) = +1.
+The origin t equals mean(Q) − R mean(P). Rotation columns give local axes
+in the capture frame. The transform preserves timing and returns segment
+origins in place of raw markers. It never infers a sensor mount.
+
+Read `poses.metadata["cluster_rms_m"][frame_index][segment]` for the root
+mean squared Euclidean distance in metres, indexed from zero in sample order.
+Review these errors before export. RW3 stores the poses, so retain the
+returned trajectory for diagnostics. A small residual alone cannot verify
+marker registration or anatomical alignment.
+
+Every segment needs at least three noncollinear correspondences per frame.
+The fit rejects a second singular value at or below the numerical error
+threshold. A reflection correction also requires a gap above that threshold
+between the two smallest singular values. For N visible pairs and centered
+arrays A and B from P and Q, the threshold is
+N × machine epsilon × (‖P‖F ‖B‖F + ‖A‖F ‖Q‖F), using Frobenius norms.
+This accounts for rounding when subtracting a large origin from closely
+spaced markers. Scaling by the covariance alone admitted translated lines.
+
+Rounding checks alone admit clusters that marker noise makes unusable. Both
+centered clouds must therefore have a second singular value above 0.05 times
+the first (`MIN_CLUSTER_WIDTH_RATIO`). Roll error about the long axis scales
+with marker noise divided by the spread across that axis. The ratio is a
+conditioning limit chosen for this transform, not a validated accuracy bound.
+The first failed fit stops the transform and names the segment and frame.
+Writers retain `reconstructed` unless a field loss takes precedence.
+Additional field losses still require explicit consent at export.
+
+Run `python -m pytest tests/unit/motion_pipeline/test_cluster_poses.py` to
+reproduce the noisy fit, ambiguity checks and C3D to RW3 round trip.
