@@ -197,6 +197,11 @@ verifies SHA-256 digests, and replaces a dedicated single-writer package directo
 See [Single-Shot Forward Dynamics](../../development/full_body_models/SHOOTING_AUDIT.md)
 for the native same-input comparator and frozen thresholds (#18050).
 
+## Capacity-Weighted Inverse Dynamics
+
+[IDOptions](../../../src/shared/python/motion_matching/id_regularization.py) selects
+the actuated metric and capacity model for the [affine inverse](../../../manuals/upstreamdrift/chapters/16-same-input-parity.qmd) in #18079.
+
 ## Parametric Hosel Delivery
 
 Use [physics.shaft_contact](../../../src/shared/python/physics/shaft_contact.py)
@@ -212,3 +217,24 @@ Masked numeric entries and non-real NumPy scalars raise `GRFPayloadError`; fill 
 drop missing samples before injection. Roles, plate IDs, frame and units must be
 plain nonblank `str` values (not `str` enums or NumPy strings), and the verifier
 rejects metadata of any other type.
+
+## Bounded Wrist Tracking
+
+Use [wrist_fd](../../../src/shared/python/motion_matching/wrist_fd.py) for
+[hold limits and grip intervals](../../physics/wrist_fd.md) in FD matching.
+
+## Double-Pendulum Equations-of-Motion Report
+
+[eom_report](../../../src/shared/python/eom_report/__init__.py) derives closed-form
+Lagrange, Newton-Euler and Kane equations for the planar double pendulum from one
+SymPy tree and renders text, LaTeX and PDF with every section labelled derivation,
+algorithm or restatement. Every printed equation is the expression the algorithm
+lambdifies. The harness fails on a changed mass, a flipped Coriolis sign and a
+workless error. Parameters are synthetic; flexible shaft, contact and muscle
+actuation are not covered. See [Equations-of-Motion Report](../../development/eom_report.md) (#18302).
+
+## Shoulder Girdle at Address
+
+Use [address_girdle](../../../src/shared/python/motion_matching/address_girdle.py)
+to measure bilateral hub-to-shoulder angles in thorax axes and check the
+neutral forward kinematics and shoulder attachments before regularizing IK.

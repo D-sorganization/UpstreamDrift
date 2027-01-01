@@ -12,6 +12,7 @@ from importlib.util import find_spec
 import shutil
 import sys
 
+from src.tools.native_viewer_export.render_provenance import BuildRecorder
 from src.tools.native_viewer_export.backends._subprocess import (
     render_in_worker,
     worker_env,
@@ -27,12 +28,13 @@ WORKER_MODULE = "src.tools.native_viewer_export.backends.opensim_worker"
 XVFB_SCREEN = "1280x960x24"
 
 
-class OpenSimSimbodyBackend:
+class OpenSimSimbodyBackend(BuildRecorder):
     """OpenSim's simbody-visualizer captured under xvfb."""
 
     engine = "opensim"
 
     def unavailable_reason(self) -> str | None:
+        """Why this backend cannot run here, or ``None`` when it can."""
         if find_spec("opensim") is None:
             return "opensim is not installed"
         for tool in ("xvfb-run", "xwd", "xwininfo"):
@@ -59,6 +61,7 @@ class OpenSimSimbodyBackend:
         indices: Sequence[int],
         overlay: OverlayFeed | None,
     ) -> Iterator[dict[str, Image8]]:
+        """Yield one image per view for each requested swing sample index."""
         yield from render_in_worker(
             self.command(),
             swing,
@@ -66,4 +69,5 @@ class OpenSimSimbodyBackend:
             indices,
             overlay,
             worker_env({"NATIVE_VIEWER_XVFB": "1"}),
+            self,
         )

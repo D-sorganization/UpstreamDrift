@@ -48,6 +48,26 @@ that surface with a golden result, recorded engine, not skipped, mocked or a
 fallback) and `released`; a surface that cannot be introspected in CI is
 reported as `unverifiable-in-CI`, never as present.
 
+## Runtime Inventory
+
+The non-gating four-surface inventory lists every entry point discovered by
+runtime introspection and the entries not yet mapped in the registry:
+
+```bash
+python3 -m scripts.capability_registry.inventory --out-dir DIR
+```
+
+It writes `capability_inventory.json` and `capability_inventory.md`, each
+carrying the commit SHA and the run date. Probes read the mounted FastAPI
+OpenAPI schema, the `ud-sim-mcp` runtime tool list, the launcher manifest tile
+ids and the React `KNOWN_APP_ROUTES` table. An entry is unmapped when the
+registry neither maps it to a capability row nor marks it internal. A surface
+that cannot be introspected in the current environment is reported as
+`unverifiable-in-CI` with zero entries, never as present; the command still
+exits 0. `.github/workflows/api-parity-matrix-artifact.yml` runs the same
+command on pushes to `main` and uploads both files inside the
+`api-parity-matrix` artifact.
+
 ## Validation
 
 Run the validator locally with:

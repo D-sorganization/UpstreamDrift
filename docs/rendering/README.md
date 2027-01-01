@@ -60,6 +60,37 @@ that already exist, and each frame is written to a temporary name first, so an
 interrupted run is safe to restart. Check free disk space and GPU use first;
 run one heavy job at a time.
 
+#### Continuous Chain Shaft
+
+Use the tracked launcher for chain exports. The scene must read its timeline,
+static JSON and posed NPZ from the directory in `SHOWCASE_WORK` and update
+each skin from its `va` and `vn` slice of `V` at the selected sample.
+
+```bash
+python -m scripts.showcase_frames --scene scene.py --work WORK --key KEY --mode keys
+```
+
+The launcher stages a separate resumable copy under `.shaft-v1` and publishes
+checked frames to the usual output folder. Direct Blender calls bypass this
+conversion. Rigid clubs and existing skin-only exports pass through unchanged.
+
+For each sample, `shaft.deform` transforms the two cap centres of each
+`shaft_piece_meshes` frustum into course coordinates (metres) with `X + R p`.
+One ring per station preserves the taper and the solver polyline. Shared
+vertices and interpolated shading normals remove internal caps and seams.
+Ring planes bisect adjacent directions. Transport uses the minimum rotation
+between normals. A reversal or a span no longer than the sum of the two
+rings' axial projections fails the local curvature check. This does not test
+distant self-contact.
+
+Adjacent caps, stored ring centroids, the hosel seat and the tip vector in
+the head frame must agree within 2 �m (float32 export roundoff at course
+scale). The seat is the head vertex coincident with the tip at the first
+sample. These are numerical consistency checks. One-way replay leaves
+the solver, mass, inertia and joint mapping unchanged. It supplies no
+physical validation. Reproduce with synthetic fixtures using
+`python -m pytest tests/unit/scripts/test_showcase_shaft.py`.
+
 ### 3. Overlays
 
 Every overlay is a 3D point projected with the **same** `eye`, `at`, `fov` and
@@ -71,7 +102,11 @@ value held after its data ends is labelled as held.
 ### 4. Encode
 
 Golfer videos use `libx264`, `yuv420p`, CRF 16 and `+faststart`, written to a
-partial file and renamed only when every frame is in. Tracked chart videos use
+partial file and renamed only when every frame is in. The golfer command
+requires ffmpeg with libx264 and stops on missing or failed encoding; it never
+promotes an `mp4v` fallback. Composited RGB frames are spooled to temporary disk
+before encoding, so reserve temporary space for width × height × 3 bytes per
+frame. Tracked chart videos use
 `src.shared.python.impact_parameters.flight_video.write_mp4`, the shared MP4
 writer.
 
@@ -97,11 +132,24 @@ An exit code or a file on disk is not acceptance evidence.
 | Feature renderers (`scripts/showcase07.py`, `scripts/shaft_overlay.py`, `scripts/showcase_inertia_view.py`, `src/shared/python/showcase/`) | tracked; some need scene assets that are not  |
 | Blender scene, golfer and camera scripts (step 2)                                                                                          | local only                                    |
 | Mesh export from a fitted model, event and timeline export (step 1)                                                                        | local only; event detection itself is tracked |
-| Shared overlay, layout and encode helpers (step 3 and 4)                                                                                   | local only                                    |
-| Per-feature golfer video generators and the render-all script                                                                              | local only                                    |
+| Projection, overlay, layout and encode helpers (`scripts/showcase_videos/`, steps 3 and 4)                                                 | tracked; depth occlusion and plots are not    |
+| Per-feature golfer videos (`scripts/showcase_videos/videos.py`)                                                                            | two basic videos tracked; the rest local only |
 
 Until the local parts are ported (#18279), golfer videos cannot be rebuilt from
 a clean clone. Do not fill the gap with a lightweight renderer.
+
+### Golfer Video Command
+
+The run needs a clean, pushed checkout and an output folder outside it.
+
+```bash
+python3 -m scripts.showcase_videos --list
+python3 -m scripts.showcase_videos --work DIR --key NAME --out OUTDIR --only ball-path
+```
+
+`DIR` holds `tl_<NAME>.json` and `fr_<NAME>/` (or `ks_<NAME>/` for `keys`).
+`OUTDIR/videos.manifest.json` records the code commit and the SHA-256 of every
+input and output. A missing frame stops the run before anything is written.
 
 ### Tracked Command
 
@@ -138,3 +186,26 @@ private paths, rendered videos or stills, result values or large binaries.
 | Fonts                                | system fonts are not redistributed; pass a font path                                                   |
 | Body, hand and club meshes           | see [golfer model versions](../agents/golfer_model_versions.md) and the licence file beside each asset |
 | Capture data                         | private; supplied by the user at run time                                                              |
+
+## Impact Lighting Check
+
+Use the original parkland Cycles scene saved at impact with its active camera,
+warm shadow-casting object named `sun`, posed golfer, ball, club and packed
+course textures. Keep the scene and all outputs outside Git. Check free RAM
+and GPU memory first and run one background Blender process at a time.
+
+```bash
+blender -b impact.blend --python-exit-code 1 -P scripts/showcase_frames/impact.py -- new-output
+```
+
+The check requires OptiX and a new output directory. It warms the scene once,
+then renders six before/after pairs in alternating order. The candidate uses
+a neutral sun with a 2.5° angular diameter. The existing geometry casts the
+shadows. The penumbra grows with distance from the turf, keeping the contact
+edge narrow. Exposure, sun energy, camera, materials and pose stay fixed.
+
+Inspect `timing.json` and compare the PNG pairs at native resolution. A median
+render time increase above 10% fails the command. Separately check that the
+clubhead is distinct from the ball and turf and that the feet meet their
+shadows. Composite the same data overlays onto both images after rendering
+and compare their colours. Timing alone cannot qualify appearance.

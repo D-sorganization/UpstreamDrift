@@ -142,9 +142,50 @@ is the torque at the hard bound and `k_c` the scale at `Q = 1`.
 
 `classify_sensitivity(sweep, rtol=..., atol=...)` labels a result
 `limit_determined` when its range across at least two variants exceeds
-`atol + rtol * max|value|`, else `limit_independent`. Run
-`python -m pytest tests/unit/anatomical_angles/test_wrist_passive.py tests/unit/anatomical_angles/test_wrist_rom.py`.
+`atol + rtol * max|value|`, else `limit_independent`.
+`audit_envelope_violations(angles_rad, envelope=...)` flags frames outside
+hard axis bounds or the coupled ellipse (`Q > 1`) with exact frame indices
+and excess magnitudes without clipping inputs. `sweep_envelope_limits`,
+`sweep_passive_params`, and `run_sensitivity_sweep` run sweeps over sourced
+limit envelopes and caller-supplied stiffness/damping parameters (no defaults
+invented), returning `SensitivitySweepReport` where each `SweepResult` reports
+per-variant whole-trajectory peak magnitudes (`max |τ_i|` per axis, `max ‖τ‖`
+for `total_nm`) and carries its `limit_determined`/`limit_independent` verdict,
+`envelope_sources`, `param_sources`, and per-variant `EnvelopeViolationReport`
+flags. Verdicts are classified from per-frame torque differences across
+variants (any frame exceeding `atol + rtol * max|value|`, and for `total_nm`
+also any axis being `limit_determined`), so a frame where damping dominates
+cannot mask changes at other frames. Run
+`python3 -m pytest tests/unit/anatomical_angles/test_wrist_passive.py tests/unit/anatomical_angles/test_wrist_rom.py`.
 Tests use synthetic data and caller-labelled synthetic parameters. Nothing is
 wired into a solver or MJCF; a tendon-limit backstop, measured tissue
 calibration and the compliant trail-hand pivot (kept only if held-out data
 improves) remain outside this slice.
+
+## Independent Paired Landmark Check
+
+For a single simultaneous observation call
+`anatomical_angles.wrist.landmark_wrist` with world XYZ in metres, side and
+a receipt identifying landmark provenance. Supply the elbow midpoint,
+radial and ulnar styloids, index and little metacarpal heads, and a
+separately determined model hinge. A lone wrist marker or a fitted grip
+cannot supply these observations. The existing RW3 sensor pathway is unchanged.
+
+The origin C is the styloid midpoint. Proximal Y points from C to the
+elbow for the radius and from the metacarpal midpoint to C for the hand.
+The transverse vector points from ulnar to radial and from little to index
+respectively, reversed on the left. Normalize Y cross transverse for volar
+X, then form Z as X cross Y. This assumes coincident frames at anatomical
+neutral and applies no fitted offset. Use the existing Wu intrinsic ZXY
+decomposition of radius transpose times hand, including its side signs.
+Axial wrist rotation cannot establish forearm pronation. Common rotation
+of both frames cancels.
+
+Flag hinge distance from C above 10 mm independently of the angles.
+For a screening flag compare flexion and negative ulnar deviation against
+the first two independent #17982 bounds. Undefined flexion also flags.
+No angle is changed. These engineering targets do not establish measured
+anatomy or validate a fit. The synthetic tests require neutral within
+1 degree, isolated 30 degree motions with error and cross-talk below
+0.5 degrees, bilateral symmetry and invariance under common forearm roll.
+Run `python -m pytest tests/unit/anatomical_angles/test_landmark_wrist.py`.
