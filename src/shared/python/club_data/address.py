@@ -32,7 +32,11 @@ class MountedHead:
     inertia_cg_kg_m2: Matrix
 
     def __post_init__(self) -> None:
-        if not math.isfinite(self.mass_kg) or self.mass_kg <= 0:
+        if (
+            isinstance(self.mass_kg, (bool, np.bool_))
+            or not math.isfinite(self.mass_kg)
+            or self.mass_kg <= 0
+        ):
             raise ValueError("Expected a finite positive head mass")
         if len(self.tip_to_cg_m) != 3 or not all(map(math.isfinite, self.tip_to_cg_m)):
             raise ValueError("Expected a finite tip to CG offset")
