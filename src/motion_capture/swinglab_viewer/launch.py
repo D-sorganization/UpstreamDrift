@@ -1,5 +1,6 @@
 """Serve only the bundled viewer and configured references on a random local URL."""
 
+import base64
 import json
 import os
 import secrets
@@ -27,45 +28,45 @@ def library(folder: Path) -> tuple[dict[str, Path], str]:
     return slots, "" if slots else "No RW3 or C3D files found. Using synthetic samples."
 
 
+def session_page(page: Path, folder: Path) -> bytes:
+    """Embed only opaque slots and encoded bytes in the no-store response."""
+    slots, message = library(folder)
+    captures: dict[str, str | None] = {}
+    for key, path in slots.items():
+        captures[key] = None
+        try:
+            if not path.is_symlink():
+                with path.open("rb") as stream:
+                    data = stream.read(LIMIT + 1)
+                if 0 < len(data) <= LIMIT:
+                    captures[key] = base64.b64encode(data).decode("ascii")
+        except OSError:
+            continue
+    payload = json.dumps({"captures": captures, "message": message}).encode()
+    block = b'<body><script id="localLibrary" type="application/json">'
+    return page.read_bytes().replace(b"<body>", block + payload + b"</script>", 1)
+
+
 def serve(page: Path, folder: Path, *, launch: bool = True) -> None:
     """Serve one local session. Stop with Ctrl+C or close the launcher."""
-    slots, message = library(folder)
     prefix = "/" + secrets.token_urlsafe(24) + "/"
-    manifest = json.dumps({"slots": list(slots), "message": message}).encode()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
             pass  # Never log local URLs.
 
         def do_GET(self) -> None:
-            if self.headers.get("Host") != address or not self.path.startswith(prefix):
+            """Return the viewer without exposing separate file endpoints."""
+            if self.headers.get("Host") != address or self.path != prefix:
                 self.send_error(404)
                 return
-            key = self.path[len(prefix) :]
-            mime = "application/octet-stream"
             try:
-                if not key:
-                    content = page.read_bytes().replace(
-                        b"connect-src 'none'", b"connect-src 'self'", 1
-                    )
-                    mime = "text/html; charset=utf-8"
-                elif key == "library":
-                    content = manifest
-                    mime = "application/json"
-                elif key in slots and not slots[key].is_symlink():
-                    with slots[key].open("rb") as stream:
-                        content = stream.read(LIMIT + 1)
-                    if len(content) > LIMIT:
-                        self.send_error(413)
-                        return
-                else:
-                    self.send_error(404)
-                    return
+                content = session_page(page, folder)
             except OSError:
                 self.send_error(404)
                 return
             self.send_response(200)
-            self.send_header("Content-Type", mime)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Length", str(len(content)))

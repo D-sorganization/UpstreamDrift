@@ -180,7 +180,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
 test('local library compares uploads, reports failures and falls back offline', {skip: !chromium}, async t => {
   const dir = mkdtempSync(join(tmpdir(),'library-'));
   t.after(()=>rmSync(dir,{recursive:true}));
-  const body = readFileSync(buildSwingLabHtml({baseDir:dir}),'utf8').replace("connect-src 'none'","connect-src 'self'");
+  const body = readFileSync(buildSwingLabHtml({baseDir:dir}),'utf8');
   const browser = await chromium.launch({args:['--enable-unsafe-swiftshader']});
   t.after(()=>browser.close());
   const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
@@ -191,10 +191,11 @@ test('local library compares uploads, reports failures and falls back offline', 
   const data = generateDemoRW3();
   let slots = ['1.rw3','2.c3d','3.rw3'];
   await page.route('**/*',route=>{
-    const key = new URL(route.request().url()).pathname.slice(1);
-    if (!key) return route.fulfill({body,contentType:'text/html'});
-    if (key==='library') return route.fulfill({json:{slots,message:''}});
-    return route.fulfill(key==='2.c3d'?{status:404}:{body:data});
+    assert.equal(new URL(route.request().url()).pathname,'/');
+    const captures = Object.fromEntries(slots.map(key=>[key,key==='2.c3d'?null:Buffer.from(data).toString('base64')]));
+    const payload = JSON.stringify({captures,message:''});
+    const html = body.replace('<body>','<body><script id="localLibrary" type="application/json">'+payload+'</script>');
+    return route.fulfill({body:html,contentType:'text/html'});
   });
   await page.goto('http://127.0.0.1/#library');
   await page.locator('#primarySwing').waitFor();

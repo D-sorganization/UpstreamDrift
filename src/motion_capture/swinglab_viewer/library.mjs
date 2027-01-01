@@ -23,7 +23,7 @@ export function comparisonPins({tracks,pins}) {
 }
 
 /** Local-only capture selection. No paths, source names or frames in persistent storage. */
-async function setupLibrary() {
+function setupLibrary() {
   const main = $('primarySwing'), ref = $('referenceSwing'), mode = $('layout');
   const entries = [], warnings = [], initialGeneration = generation;
   const pending = location.hash==='#library';
@@ -73,14 +73,15 @@ async function setupLibrary() {
   if (location.hash==='#library' && location.hostname==='127.0.0.1') {
     $('libraryStatus').textContent = 'Opening local references…';
     try {
-      const {slots,message} = await (await fetch('library')).json();
+      const library = $('localLibrary');
+      const {captures,message} = JSON.parse(library.textContent);
+      library.remove();
       if (message) warnings.push(message);
-      for (const [i,key] of slots.entries()) {
+      for (const [i,key] of Object.keys(captures).entries()) {
         const label = 'Reference '+(i+1)+' · '+key.split('.').at(-1).toUpperCase();
         try {
-          const response = await fetch(key);
-          if (!response.ok) throw Error();
-          const bytes = await response.arrayBuffer();
+          if (!captures[key]) throw Error();
+          const bytes = Uint8Array.from(atob(captures[key]),c=>c.charCodeAt(0)).buffer;
           add(key.endsWith('.c3d') ? parseC3D(bytes) : parseRW3(new TextDecoder().decode(bytes)),label);
         } catch {warnings.push(label+' missing or unreadable');}
       }
