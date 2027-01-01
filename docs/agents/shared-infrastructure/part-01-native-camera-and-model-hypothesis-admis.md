@@ -130,6 +130,11 @@ records import identity, fitting compatibility and reproduction checks.
 - `independent_replay.py` — deterministic open-loop RK4 replay verifier
   (`verify_independent_open_loop_replay`) with zero feedback-gain or
   state-reset leakage (#14918).
+- `fd_reference_contract.py` — forward-dynamics reference contract for smoothed
+  motion: tracks spline q/qdot, COM and clubhead weighted by inverse fit
+  covariance, keeps tolerance at or above fit uncertainty, never tracks
+  accelerations or ground reaction (output only), and refuses a reference
+  labelled `GRF_UNVERIFIED` (#18315, #18311 WP6).
 - `plot_trajectory_overlay.py`, `plot_error_timecourse.py`,
   `plot_fit_quality_card.py` — canonical fit visualisations.
 - **`diagnostics/`** ← this subpackage is the most often missed.
