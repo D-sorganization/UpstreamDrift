@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from src.shared.python.swing_comparison import variation
 from src.shared.python.swing_comparison.variation import (
     SwingLoads,
     SwingVariationBundle,
@@ -194,3 +195,106 @@ def test_measured_source_and_variation_set_invariants(payload: dict[str, Any]) -
     assert SwingVariationSet(
         schema_version="1.0", baseline_id="fixture-driver", bundles=(bundle,)
     ).bundles == (bundle,)
+
+
+def test_variation_requests_are_frozen_and_hashable_for_v1(
+    payload: dict[str, Any],
+) -> None:
+    baseline = variation.SwingVariationSpec()
+    assert baseline.shaft_model == "flexible"
+    assert baseline.arc_length_scale == 1.0
+    assert baseline.target_chs_mph is None and baseline.tempo_scale is None
+    with pytest.raises(ValidationError):
+        baseline.arc_length_scale = 1.12
+
+    longer = variation.SwingVariationSpec(target_chs_mph=125, arc_length_scale=1.12)
+    same = variation.SwingVariationSpec.model_validate_json(
+        '{"arc_length_scale":1.12,"target_chs_mph":125.0}'
+    )
+    assert same.content_sha256() == longer.content_sha256()
+    shorter = variation.SwingVariationSpec(tempo_scale=1.2, arc_length_scale=0.88)
+    assert len({s.content_sha256() for s in (baseline, longer, shorter)}) == 3
+    payload["spec_hash"] = longer.content_sha256()
+    assert parse(payload).spec_hash == same.content_sha256()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"target_chs_mph": 125, "tempo_scale": 1},
+        {"shaft_model": "rigid"},
+        {"achieved_chs_mph": 125},
+        {"target_chs_mph": variation.MAX_CHS_MPH + 1},
+        {"arc_length_scale": variation.MAX_ARC_LENGTH_SCALE + 1},
+    ],
+)
+def test_variation_rejects_incompatible_requests(options: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        variation.SwingVariationSpec.model_validate(options)
+
+
+@pytest.mark.parametrize("field", ["target_chs_mph", "tempo_scale", "arc_length_scale"])
+@pytest.mark.parametrize(
+    "value", [0, -1, True, "1", float("nan"), float("inf"), 10**400]
+)
+def test_variation_requires_positive_finite_numbers(field: str, value: object) -> None:
+    with pytest.raises(ValidationError):
+        variation.SwingVariationSpec.model_validate({field: value})
+
+
+def test_phase_matches_golden_events(payload: dict[str, Any]) -> None:
+    bundle = parse(payload)
+    assert bundle.top_index is not None and bundle.impact_index is not None
+    phase = variation.normalized_phase(
+        tuple(s.time_s for s in bundle.samples),
+        top_index=bundle.top_index,
+        impact_index=bundle.impact_index,
+    )
+    assert phase == tuple(s.phase for s in bundle.samples)
+
+
+@pytest.mark.parametrize("tempo", [0.8, 1.0, 1.25])
+def test_phase_preserves_nonuniform_timing_at_each_tempo(tempo: float) -> None:
+    times = tuple(t / tempo for t in (0, 0.1, 0.5, 0.6, 0.9, 1.2, 1.3))
+    phase = variation.normalized_phase(times, top_index=2, impact_index=4)
+    assert phase == pytest.approx((0, 0.1, 0.5, 0.575, 0.8, 0.95, 1))
+    assert (phase[0], phase[2], phase[4], phase[-1]) == (0, 0.5, 0.8, 1)
+
+
+def test_phase_supports_a_record_ending_at_impact() -> None:
+    assert variation.normalized_phase(
+        (1.0, 2.0, 2.5, 3.0), top_index=1, impact_index=3
+    ) == (0, 0.5, 0.75, 1)
+
+
+@pytest.mark.parametrize(
+    ("times", "top", "impact"),
+    [
+        ((), 1, 2),
+        ((0, 1, 2), 0, 2),
+        ((0, 1, 2), 1, 1),
+        ((0, 1, 2), 1, 3),
+        ((0, 1, 2), True, 2),
+        ((0, 1, 2), 1, 2.0),
+        ((0, 1, 1), 1, 2),
+        ((0, 2, 1, 3), 1, 3),
+        ((0, True, 2), 1, 2),
+        ((0, float("nan"), 2), 1, 2),
+        ((0, 1, float("inf")), 1, 2),
+        ((-1, 0, 1), 1, 2),
+        ((0, 1, 61), 1, 2),
+        ((0, 5e-324, 2, 3), 2, 3),  # first interior phase rounds to zero
+    ],
+)
+def test_phase_rejects_invalid_or_indistinguishable_samples(
+    times: tuple[float, ...], top: int, impact: int
+) -> None:
+    with pytest.raises(ValueError):
+        variation.normalized_phase(times, top_index=top, impact_index=impact)
+
+
+def test_variation_rejects_cyclic_input_as_validation_error() -> None:
+    request: dict[str, object] = {}
+    request["tempo_scale"] = request
+    with pytest.raises(ValidationError):
+        variation.SwingVariationSpec.model_validate(request)

@@ -60,7 +60,7 @@ export async function loadKinematics(raw, expectedHash) {
     bodyNames.add(name);
     return { parent, name, local: placement(body), apply: joints.map((joint) => compileJoint(joint, names)) };
   });
-  requireGeometry(names.size === 52 && DRIVER_SLIDES.every((name) => names.has(name)));
+  requireGeometry((names.size === 52 || (names.size === 55 && names.has('thoracic_flexion') && names.has('lumbar_flexion'))) && DRIVER_SLIDES.every((name) => names.has(name)));
   requireGeometry(doc.frames?.Grip && doc.frames.Clubhead);
   const sites = Object.entries(doc.frames).map(([name, site]) => {
     requireGeometry(Number.isInteger(site.body) && site.body > 0 && site.body <= tree.length);

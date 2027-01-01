@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"/>
+<title>Available capacity and realized input · UpstreamDrift</title>
+<style>
+* { box-sizing:border-box }
+:root {
+  --ink:#142e36; --muted:#4a656c; --line:#cfddda; --paper:#f3f7f4;
+  --water:#006d65; --warm:#ac420b; --panel:#fff;
+}
+body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums }
+main { max-width:1200px; margin:auto; padding:26px 34px 48px }
+header,.brand,.legend,.heading,.comparison,.meter-title,.topline { display:flex; align-items:center; gap:12px }
+header,.heading,.comparison,.meter-title,.topline { justify-content:space-between }
+header { padding-bottom:18px; border-bottom:1px solid var(--line); color:var(--muted); font-size:14px }
+.brand { font-weight:750; color:var(--ink); letter-spacing:-.04em; font-size:18px }
+h1,h2,h3,p,figure { margin:0 }
+h1 { font-size:clamp(30px,4vw,50px); letter-spacing:-.048em; line-height:1.12; margin:28px 0 10px }
+.summary { font-size:18px; max-width:920px; color:var(--muted) }
+h2 { font-size:21px; letter-spacing:-.025em }
+h3 { font-size:15px; font-weight:570 }
+.options { display:flex; gap:6px; flex-wrap:wrap; margin:26px 0 0; position:relative }
+input { position:absolute; width:1px; height:1px; opacity:0 }
+label { cursor:pointer; background:var(--panel); padding:10px 17px; border:1px solid var(--line); border-radius:7px; font-size:14px; font-weight:620 }
+label:hover { border-color:var(--water) }
+input:focus-visible + label { outline:3px solid #0b7cbe; outline-offset:2px }
+input:checked + label { color:white; background:var(--ink); border-color:var(--ink) }
+.view { display:none; order:1; width:100%; margin-top:12px; background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden }
+input:checked + label + .view { display:block }
+.split { display:grid; grid-template-columns:55% 45%; align-items:stretch }
+figure,.readout { padding:24px 28px 20px; min-width:0 }
+figure { border-right:1px solid var(--line); background:#fcfefd; display:flex; flex-direction:column; justify-content:space-between }
+.fine,figcaption { color:var(--muted); font-size:14px }
+svg.plane { width:100%; display:block; margin:8px 0; overflow:visible; font:16px system-ui,sans-serif }
+.legend { flex-wrap:wrap; gap:7px 17px; font-size:13px; font-weight:600 }
+.legend span { display:inline-flex; align-items:center; gap:6px }
+.legend i { width:13px; height:9px; border-radius:2px; background:var(--ink) }
+.legend .available { background:#c4ebe3; border:1px solid var(--water) }
+.legend .used { background:var(--warm) }
+.legend .sum { width:10px; height:10px; border:2px solid var(--ink); border-radius:50%; background:white }
+figcaption { margin-top:11px }
+.comparison { align-items:flex-start; padding-bottom:16px }
+.metric { flex:1; min-width:0 }
+.metric strong { font-size:14px; letter-spacing:.09em }
+.metric data { display:block; font-size:clamp(34px,4vw,48px); font-weight:680; letter-spacing:-.045em; line-height:1.24 }
+.metric p { font-size:14px; color:var(--muted) }
+.teal { color:var(--water) }
+.rust { color:var(--warm) }
+.meters { border-block:1px solid var(--line); padding:14px 0; margin:0 0 16px }
+.meter-title { font-size:14px; margin-bottom:5px }
+.track { background:#e9f0ef; height:7px; border-radius:3px; overflow:hidden }
+.track + .meter-title { margin-top:12px }
+.track span { display:block; height:100%; background:currentColor }
+.finding { min-height:3em; font-size:15px; font-weight:550 }
+.view[data-zero-capacity="true"] .finding { color:#903413 }
+.parameters { display:grid; grid-template-columns:repeat(4,1fr); background:#edf4f1; gap:18px; padding:19px 28px; border-top:1px solid var(--line) }
+small { display:block; color:var(--muted); font-size:12px; letter-spacing:.02em; font-weight:650; margin-bottom:4px }
+.formula { font-size:14px; line-height:1.65 }
+.reference { margin-top:30px }
+.scroll { overflow-x:auto }
+table { border-collapse:collapse; width:100%; margin:10px 0 12px; font-size:15px; white-space:nowrap }
+th,td { text-align:right; padding:10px 14px; border-bottom:1px solid var(--line) }
+thead { color:var(--muted); font-size:13px }
+th:first-child { text-align:left; padding-left:0 }
+td:nth-last-child(2) { color:var(--water); font-weight:700 }
+td:last-child { color:var(--warm); font-weight:700 }
+footer { margin-top:24px; font-size:15px; line-height:1.65 }
+footer p { margin-top:10px }
+a { color:var(--water); text-underline-offset:3px }
+@media(max-width:900px) {
+  main { padding:20px }
+  .split { grid-template-columns:1fr }
+  figure { border-right:0; border-bottom:1px solid var(--line) }
+  .parameters { grid-template-columns:1fr 1fr }
+  .comparison { gap:26px }
+}
+@media(max-width:700px) {
+  tr > :nth-child(n+2):nth-child(-n+4) { display:none }
+  th,td { padding:10px 6px; font-size:14px }
+}
+@media(max-width:540px) {
+  main { padding:14px }
+  .brand { font-size:15px; gap:6px }
+  header { font-size:12px }
+  header span { max-width:120px; text-align:right }
+  .summary { font-size:16px }
+  label { width:calc(50% - 3px); text-align:center; padding:10px 4px; font-size:13px }
+  .parameters { padding:14px; gap:14px 8px }
+  .formula { font-size:13px; overflow-wrap:anywhere }
+  figure,.readout { padding:16px 14px }
+  .heading { flex-wrap:wrap; gap:2px }
+  h2 { font-size:18px }
+  .comparison { gap:12px }
+  .metric p { font-size:13px }
+  .metric data { font-size:32px }
+  h3 { font-size:14px }
+  .scroll { padding-bottom:5px }
+}
+@media print {
+  .options label { display:none }
+  .view,table { break-inside:avoid }
+  * { print-color-adjust:exact }
+}
+</style>
+</head>
+<body>
+{% macro vector(v) -%}({{ "%g"|format(v[0]) }}, {{ "%g"|format(v[1]) }}){%- endmacro %}
+{% macro ratio(row, key) -%}
+{% if row[key] is none %}
+<data data-key="{{ key }}" value="" aria-label="{{ key|upper }} undefined">—</data>
+{% else %}
+<data data-key="{{ key }}" value="{{ row[key] }}">{{ "%.3f"|format(row[key]) }}</data>
+{% endif %}
+{%- endmacro %}
+{% macro meter(label, number, color, maximum) %}
+<div class="meter-title {{ color }}"><span>{{ label }}</span><b>{{ "%.4g"|format(number) }}</b></div>
+<div class="track {{ color }}" aria-hidden="true"><span style="width:{{ number*100/maximum }}%"></span></div>
+{% endmacro %}
+<main>
+<header>
+  <div class="brand"><svg width="31" height="25" viewBox="0 0 31 25" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <path d="M2 22L14 4L26 22M12 22L23 6L29 15" fill="none" stroke="#006d65" stroke-width="3.5"/>
+  </svg>UpstreamDrift</div>
+  <span>Control mechanics · Fixed state</span>
+</header>
+<h1>Available capacity and realized input</h1>
+<p class="summary">The drift-control ratio (DCR) compares drift with the largest allowed acceleration effect. The drift-to-input ratio (DIR) compares the same drift with the effect of the command in use.</p>
+<div class="options" role="radiogroup" aria-label="Fixed-state examples">
+{% for row in rows %}
+{% set key = row.id %}
+<input type="radio" name="case" id="{{ key }}" aria-controls="view-{{ key }}" {% if loop.first %}checked="checked"{% endif %}/>
+<label for="{{ key }}">{{ captions[key][0] }}</label>
+<section class="view" id="view-{{ key }}" aria-label="{{ captions[key][0] }}" data-zero-capacity="{{ row.zero_capacity|string|lower }}">
+<div class="split">
+  <figure>
+    <div class="heading"><h2>Normalized acceleration</h2><span class="fine">Unweighted x and y axes</span></div>
+    {% set scale = 140 %}
+    {% set dx = 200 + row.drift[0]*scale %}
+    {% set dy = 209 - row.drift[1]*scale %}
+    {% set tx = 200 + row.total[0]*scale %}
+    {% set ty = 209 - row.total[1]*scale %}
+    <svg class="plane" viewBox="0 0 680 335" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Drift {{ vector(row.drift) }} plus input effect {{ vector(row.effect) }} gives total {{ vector(row.total) }}.">
+      <defs>
+        {% for name,color in [('base','#142e36'),('used','#ac420b')] %}
+        <marker id="{{ key }}-{{ name }}" markerWidth="17" markerHeight="14" refX="8" refY="3" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 8 6">
+          <path d="M0 0L8 3L0 6Z" fill="{{ color }}"/>
+        </marker>
+        {% endfor %}
+      </defs>
+      {% for xx in range(60,621,70) %}
+      <path d="M{{xx}} 26V295" stroke="#dfebe7" stroke-width="1"/>
+      {% endfor %}
+      {% for yy in [69,139,209,279] %}
+      <path d="M28 {{yy}}H657" stroke="#dfebe7" stroke-width="1"/>
+      {% endfor %}
+      {% if row.radius %}
+      <ellipse cx="200" cy="209" rx="{{ row.radius*scale*row.gain[0] }}" ry="{{ row.radius*scale*row.gain[1] }}" fill="#d3f1ea" stroke="#007467" stroke-width="2"/>
+      <ellipse cx="{{ dx }}" cy="{{ dy }}" rx="{{ row.radius*scale*row.gain[0] }}" ry="{{ row.radius*scale*row.gain[1] }}" fill="none" stroke="#56968f" stroke-width="2" stroke-dasharray="6 6"/>
+      {% endif %}
+      <path d="M28 209H657M200 26V295" stroke="#91aaa6" stroke-width="1.3"/>
+      <g fill="#4a656c" text-anchor="middle">
+      {% for n in [-1,0,1,2,3] %}
+      <text x="{{200+n*scale}}" y="315">{{n}}</text>
+      {% endfor %}
+      <text x="660" y="200">x</text><text x="200" y="18">y</text>
+      <text x="24" y="63">1</text><text x="24" y="133">0.5</text><text x="24" y="273">−0.5</text>
+      </g>
+      <path d="M200 209L{{dx}} {{dy}}" stroke="#142e36" stroke-width="4" marker-end="url(#{{key}}-base)"/>
+      <circle cx="200" cy="209" r="5" fill="#142e36"/>
+      {% if not row.zero_input %}
+      <path d="M{{dx}} {{dy}}L{{tx}} {{ty}}" stroke="#ac420b" stroke-width="4" marker-end="url(#{{key}}-used)"/>
+      {% endif %}
+      <circle cx="{{tx}}" cy="{{ty}}" r="6" fill="white" stroke="#142e36" stroke-width="3"/>
+    </svg>
+    <div class="legend">
+      <span><i class="available"></i>Input set</span>
+      <span><i></i>Drift</span>
+      <span><i class="used"></i>Input effect</span>
+      <span><i class="sum"></i>Total</span>
+    </div>
+    <figcaption>{% if row.zero_capacity %}Both sets collapse to points. {% else %}The dashed ellipse adds drift to the input set. {% endif %}Total acceleration {{ vector(row.total) }}.</figcaption>
+  </figure>
+  <div class="readout">
+    <div class="comparison">
+      <div class="metric teal">
+        <strong>DCR</strong>{{ ratio(row,'dcr') }}
+        <h3>Drift / capacity</h3>
+        <p>{% if row.zero_capacity %}Zero capacity{% else %}{{ "%.3f"|format(row.d) }} / {{ "%.3f"|format(row.c) }}{% endif %}</p>
+      </div>
+      <div class="metric rust">
+        <strong>DIR</strong>{{ ratio(row,'dir') }}
+        <h3>Drift / input used</h3>
+        <p>{% if row.zero_input %}Zero input effect{% else %}{{ "%.3f"|format(row.d) }} / {{ "%.3f"|format(row.r) }}{% endif %}</p>
+      </div>
+    </div>
+    <div class="meters" aria-label="Weighted acceleration magnitudes">
+      {% set maximum = [row.d,row.c,row.r]|max %}
+      {{ meter("Drift magnitude",row.d,"",maximum) }}
+      {{ meter("Available capacity",row.c,"teal",maximum) }}
+      {{ meter("Realized input effect",row.r,"rust",maximum) }}
+    </div>
+    <p class="finding">{{ captions[key][1] }}</p>
+  </div>
+</div>
+<div class="parameters">
+  <div class="formula"><small>Zero command</small>Drift a = {{ vector(row.drift) }}<br/>B = diag{{ vector(row.gain) }}</div>
+  <div class="formula"><small>Input bound</small>‖u‖₂ ≤ {{ "%g"|format(row.radius) }}<br/>Normalized command disk</div>
+  <div class="formula"><small>Command in use</small>u = {{ vector(row.command) }}<br/>Bu = {{ vector(row.effect) }}</div>
+  <div class="formula"><small>Metric</small>W = diag{{ vector(row.weights) }}<br/>Euclidean norm · ε = 0</div>
+</div>
+</section>
+{% endfor %}
+</div>
+<section class="reference">
+<h2>Compare the six cases</h2>
+<div class="scroll" tabindex="0" role="region" aria-label="Acceleration magnitudes and ratios">
+<table>
+<thead><tr><th>Case</th><th>Drift</th><th>Capacity</th><th>Input effect</th><th>DCR</th><th>DIR</th></tr></thead>
+<tbody>
+{% for row in rows %}
+  <tr id="row-{{row.id}}"><th scope="row">{{captions[row.id][0]}}</th>
+  {% for field in ['d','c','r'] %}<td>{{ "%.3f"|format(row[field]) }}</td>{% endfor %}
+  <td>{{ratio(row,"dcr")}}</td><td>{{ratio(row,"dir")}}</td></tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+<p class="fine">A dash marks an undefined ratio. Zero capacity means there is no admissible acceleration effect. Zero input alone leaves capacity unchanged.</p>
+</section>
+<footer>
+<p><b>How to read the ratios.</b> Each magnitude is a weighted Euclidean norm in the same two normalized acceleration coordinates. Capacity is the largest ‖WBu‖₂ inside the declared disk. The realized effect is ‖WBu‖₂ for the chosen command. Divide the drift magnitude ‖Wa‖₂ by capacity for DCR and by the realized effect for DIR.</p>
+<p>These dimensionless ratios compare local acceleration magnitudes. They cannot establish energy shares, realized torque or finite-time reachability. The examples are synthetic and have no participant calibration.</p>
+<p class="fine">Definition and first case from <a href="https://github.com/D-sorganization/AffineDrift/blob/main/articles/drift-control-ratio.qmd">AffineDrift · Drift-Control Ratio</a>. Source blob <code>{{ blob[:12] }}</code>. Other cases vary the command, bound or weights.</p>
+<!-- Source blob {{ blob }} -->
+</footer>
+</main>
+</body>
+</html>

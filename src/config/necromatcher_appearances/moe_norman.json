@@ -1,0 +1,14 @@
+{
+  "golfer_slug": "moe_norman",
+  "era_theme": "tour",
+  "body_attire": "classic_tour_polo",
+  "club_id": "classic_persimmon_steel",
+  "club_finish": "persimmon_mahogany",
+  "glove": "none",
+  "cap_style": "baseball_cap",
+  "cap_material": "cap_navy",
+  "hair_style": "short_crop",
+  "shoe_material": "shoe_leather",
+  "shirt_rgb": [0.48, 0.12, 0.16],
+  "trousers_rgb": [0.20, 0.20, 0.22]
+}

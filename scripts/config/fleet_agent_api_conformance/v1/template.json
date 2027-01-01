@@ -6,6 +6,7 @@
     "transport": "stdio"
   },
   "required_tools": [
+    "ball_flight_spin_view",
     "describe_engines",
     "submit_run",
     "get_run",
