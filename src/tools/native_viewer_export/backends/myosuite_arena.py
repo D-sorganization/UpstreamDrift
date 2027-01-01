@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from src.tools.native_viewer_export.render_provenance import BuildRecorder
 from src.tools.native_viewer_export.backends._subprocess import (
     render_in_worker,
     worker_env,
@@ -39,12 +40,13 @@ def myosuite_python() -> str | None:
     return sys.executable if find_spec("myosuite") is not None else None
 
 
-class MyoSuiteArenaBackend:
+class MyoSuiteArenaBackend(BuildRecorder):
     """MyoSuite's MJRenderer arena (EGL), with 3D glyph overlays."""
 
     engine = "myosuite"
 
     def unavailable_reason(self) -> str | None:
+        """Why this backend cannot run here, or ``None`` when it can."""
         python = myosuite_python()
         if python is None:
             return (
@@ -72,6 +74,7 @@ class MyoSuiteArenaBackend:
         indices: Sequence[int],
         overlay: OverlayFeed | None,
     ) -> Iterator[dict[str, Image8]]:
+        """Yield one image per view for each requested swing sample index."""
         python = myosuite_python()
         if python is None:
             raise RuntimeError(
@@ -84,4 +87,5 @@ class MyoSuiteArenaBackend:
             indices,
             overlay,
             worker_env(),
+            self,
         )

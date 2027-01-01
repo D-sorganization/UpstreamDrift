@@ -4,7 +4,7 @@
 
 [Open the Interactive Reference](../../ui/public/capability-atlas/index.html)
 
-**73 launcher tiles · 93 feature contracts.**
+**73 launcher tiles · 94 feature contracts.**
 This catalog follows the existing launcher and parity registries. A registry
 status is not a runtime health check or scientific validation.
 
@@ -230,6 +230,7 @@ flowchart LR
 | Closed-loop null-space variability and consistency (NSX-100): kernel heatmap, variance budget, strategy Pareto and face dispersion from the plot model 2.0.0 sensitivity panels, with disturbance, mechanism, strategy, outcome-priority and engine controls | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/grip_wrench_plots/variability_tab.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/analysis_loop_nullspace.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/analysis/loopNullSpace/VariabilityView.tsx) |
 | Tour matching viewer | gap | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/tour_matching_viewer/__main__.py) |
 | Motion-capture breadth (C3D upload/playback, OpenPose source) | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/freemocap_sidecar/run_freemocap.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/motion_capture.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/pages/MotionCapture.tsx) |
+| Motion Capture Converter Panel | gap | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/motion_capture_converter/gui.py) |
 | Kinetic match: forces and torques for a kinematic best match (CLI, REST, MCP, Model Explorer) | gap | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/tools/model_explorer/kinetic_match_dialog.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/agent_sim_run.py) |
 | MuJoCo GUI force/torque overlays drawn through the shared glyph renderers (native viewer and MeshCat) | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/sim_rendering_mixin.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/force_overlays.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/visualization/ForceOverlay.tsx) |
 | About/version info + onboarding | parity | [pyqt](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/launchers/about_dialog.py) · [api](https://github.com/D-sorganization/UpstreamDrift/blob/main/src/api/routes/about.py) · [web](https://github.com/D-sorganization/UpstreamDrift/blob/main/ui/src/components/ui/AboutModal.tsx) |

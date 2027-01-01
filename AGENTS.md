@@ -68,7 +68,7 @@ source is Tools — never edit `vendor/ud-tools/` here. Docs:
   preserve measured foot/head observability limits.
 - Forces for a new best match come from the kinetic match, not a replay (a
   kinematic best match has zero efforts): `python -m
-  src.shared.python.motion_matching.kinetic_match <bundle> <out> --method feedback_tracked_dynamics`
+src.shared.python.motion_matching.kinetic_match <bundle> <out> --method feedback_tracked_dynamics`
   (#15685; see the exporter README procedure section).
 
 ## Calculation References and Design Manual
@@ -96,6 +96,12 @@ pass `auth_token` per call; `UPSTREAMDRIFT_PRIVATE_MODE` (legacy
 `UD_PRIVATE_MODE`) denies `submit_run` only. Never embed tokens in prompts,
 argv, or logs. Details:
 [`docs/development/sim_run_mcp.md`](docs/development/sim_run_mcp.md).
+
+## Showcase Rendering
+
+Follow [`docs/rendering/README.md`](docs/rendering/README.md). High quality
+(Blender golfer frames) is the default; lightweight only when asked, stamped
+`LIGHTWEIGHT PREVIEW` on screen and in the file name. Never substitute silently.
 
 ## Architecture Map
 

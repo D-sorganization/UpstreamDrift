@@ -95,7 +95,5 @@ def shaft_shape_from_run(
     """
     if run.impact_chain_club_m is None:
         return None
-    keep = run.times_s <= impact_time_s
-    if not np.any(keep):
-        raise ValueError("impact_time_s is before the run starts")
+    keep = run.index_mask_until(impact_time_s)
     return shaft_shape(run.impact_chain_club_m, head, run.rigid_rotation[keep][-1])

@@ -1,0 +1,14 @@
+{
+  "golfer_slug": "jon_rahm",
+  "era_theme": "tour",
+  "body_attire": "modern_tour_athletic",
+  "club_id": "modern_tour_driver",
+  "club_finish": "modern_carbon",
+  "glove": "lead",
+  "cap_style": "baseball_cap_structured",
+  "cap_material": "cap_white",
+  "hair_style": "short_crop",
+  "shoe_material": "shoe_black",
+  "shirt_rgb": [0.54, 0.66, 0.72],
+  "trousers_rgb": [0.10, 0.12, 0.15]
+}

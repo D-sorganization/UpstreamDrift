@@ -14,11 +14,13 @@ The output directory must be new. The input JSON has three fields.
 
 Use `points_from_poses` with the sampled heads, world stations and shared
 axis columns. The terminal site must match the mounted tip within 1 nm.
-The renderer subtracts each impact time, checks measured tip lead and
-interpolates linearly without extrapolation. Horizontal metres and vertical
-millimetres share fixed bounds across all curves and frames. The PNG gate
-checks the first and last frames, impact and its neighbours before publishing.
-It verifies decoded pixels and projected station coverage. No simulation runs.
+The renderer subtracts each impact time, requires finite `lead_at_impact_mm` on
+every record (persisted by `FlexRow.record()` when a bend trace is present),
+checks measured tip lead and interpolates linearly without extrapolation.
+Horizontal metres and vertical millimetres share fixed bounds across all curves
+and frames. The PNG gate checks the first and last frames, impact and its
+neighbours before publishing. It verifies decoded pixels and projected station
+coverage. No simulation runs.
 
 Run `python3 -m pytest tests/unit/fleet_render/test_flex_overlay.py` to
 reproduce the synthetic geometry and damaged-frame checks.

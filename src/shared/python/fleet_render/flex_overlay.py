@@ -106,7 +106,9 @@ def _aligned(track: dict, clock: np.ndarray, row: Any) -> np.ndarray:
     ):
         raise QcGateError("Bad clock, butt origin, shaft axis or signed tip")
     measured = row.get("lead_at_impact_mm")
-    if measured is not None and not np.isclose(
+    if measured is None:
+        raise QcGateError("Missing lead_at_impact_mm in physics record")
+    if not np.isclose(
         _numeric(measured, 0), np.interp(0, rel, lead), rtol=0, atol=1e-8
     ):
         raise QcGateError("Impact lead disagrees with shaft samples")

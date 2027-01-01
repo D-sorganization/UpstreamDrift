@@ -1,0 +1,41 @@
+metric,club,units,mean,sd,source,definition
+clubhead_speed_shaft_end,5-iron,m/s,35.4,2.1,meister2011,Marker at the far end of the shaft just before impact; not the face centre
+free_moment_peak,5-iron,N m/kg,1.19,0.08,meister2011,Vertical ground moment about the centre of pressure over body mass
+x_factor_impact,5-iron,deg,33,6,meister2011,Pelvis (ASIS) line to shoulder (acromion) line in the horizontal plane
+x_factor_peak,5-iron,deg,56,4,meister2011,Pelvis (ASIS) line to shoulder (acromion) line in the horizontal plane
+thorax_turn_peak,5-iron,deg,99,6,meister2011,Acromion line to the line of flight in the horizontal plane
+pelvis_turn_peak,5-iron,deg,46,6,meister2011,ASIS line to the line of flight in the horizontal plane
+pelvis_speed_peak,5-iron,deg/s,415.2,32.9,zhou2022,Peak pelvis rotation speed in the downswing
+thorax_speed_peak,5-iron,deg/s,551.7,47.6,zhou2022,Peak upper torso rotation speed in the downswing
+clubhead_speed,driver,m/s,51.41,,trackman2023,Club speed at impact; published in mph
+attack_angle,driver,deg,-0.9,,trackman2023,Up is positive
+ball_speed,driver,m/s,76.44,,trackman2023,Published in mph
+smash_factor,driver,1,1.49,,trackman2023,Ball speed over club speed
+launch_angle,driver,deg,10.4,,trackman2023,Vertical
+spin_rate,driver,rpm,2545,,trackman2023,Total spin
+land_angle,driver,deg,39,,trackman2023,Vertical
+carry,driver,m,258,,trackman2023,Carry
+clubhead_speed,5-iron,m/s,42.92,,trackman2023,Club speed at impact; published in mph
+attack_angle,5-iron,deg,-3.4,,trackman2023,Up is positive
+ball_speed,5-iron,m/s,60.35,,trackman2023,Published in mph
+smash_factor,5-iron,1,1.41,,trackman2023,Ball speed over club speed
+launch_angle,5-iron,deg,11.9,,trackman2023,Vertical
+spin_rate,5-iron,rpm,5280,,trackman2023,Total spin
+land_angle,5-iron,deg,50,,trackman2023,Vertical
+carry,5-iron,m,182,,trackman2023,Carry
+clubhead_speed,7-iron,m/s,41.13,,trackman2023,Club speed at impact; published in mph
+attack_angle,7-iron,deg,-3.9,,trackman2023,Up is positive
+ball_speed,7-iron,m/s,54.99,,trackman2023,Published in mph
+smash_factor,7-iron,1,1.34,,trackman2023,Ball speed over club speed
+launch_angle,7-iron,deg,16.1,,trackman2023,Vertical
+spin_rate,7-iron,rpm,7124,,trackman2023,Total spin
+land_angle,7-iron,deg,51,,trackman2023,Vertical
+carry,7-iron,m,161,,trackman2023,Carry
+clubhead_speed,pitching wedge,m/s,37.55,,trackman2023,Club speed at impact; published in mph
+attack_angle,pitching wedge,deg,-4.7,,trackman2023,Up is positive
+ball_speed,pitching wedge,m/s,46.49,,trackman2023,Published in mph
+smash_factor,pitching wedge,1,1.24,,trackman2023,Ball speed over club speed
+launch_angle,pitching wedge,deg,23.7,,trackman2023,Vertical
+spin_rate,pitching wedge,rpm,9316,,trackman2023,Total spin
+land_angle,pitching wedge,deg,52,,trackman2023,Vertical
+carry,pitching wedge,m,130,,trackman2023,Carry

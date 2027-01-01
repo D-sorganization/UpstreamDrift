@@ -84,14 +84,13 @@ def bend_trace(run: ShaftRun, head: HeadGeometry, impact_time_s: float) -> BendT
         ValueError: impact before the run starts, or a face normal along the
             shaft (no lead direction).
     """
-    keep = run.times_s <= impact_time_s
-    if not np.any(keep):
-        raise ValueError("impact_time_s is before the run starts")
+    keep = run.index_mask_until(impact_time_s)
     rotation = run.rigid_rotation[keep]
     lead_axis, droop_axis = bend_axes(head, rotation[-1])
     local = np.einsum("nji,nj->ni", rotation, run.tip_deflection_m[keep])
     return BendTrace(
-        run.times_s[keep] - impact_time_s,
+        # A sample a rounding past impact is the impact sample: pin it to 0.
+        np.minimum(run.times_s[keep] - impact_time_s, 0.0),
         local @ lead_axis * MM_PER_M,
         local @ droop_axis * MM_PER_M,
     )

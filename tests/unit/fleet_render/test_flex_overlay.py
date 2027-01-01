@@ -132,3 +132,51 @@ def test_sampled_head_mount_and_pixel_scale() -> None:
         np.testing.assert_allclose(
             384 - xy[:, -1, 1], view.points[i, :, -1, 1] * 7200, atol=0.5
         )
+
+
+def _flex_row_records(data: dict, *, with_bend: bool) -> dict:
+    from src.shared.python.club_fitting.bend_trace import BendTrace
+    from src.shared.python.club_fitting.flex_sweep import FlexRow
+
+    records = []
+    for rec in data["records"]:
+        key = rec["metrics"]["flex"]
+        track = data["tracks"][key]
+        bend = None
+        if with_bend:
+            rel_s = np.asarray(track["time_s"], dtype=float) - float(track["impact_s"])
+            lead = np.asarray(track["lead_mm"], dtype=float)
+            bend = BendTrace(rel_s, lead, np.zeros_like(lead))
+        row = FlexRow(key, 250.0, 101, 100, 99, 0.1, 0.1, 0.1, 40.0, None, bend=bend)
+        records.append(ShaftFitRecord.from_dict(row.record()).model_dump(mode="json"))
+    return {**data, "records": records}
+
+
+@pytest.mark.parametrize("mode", ["missing", "null"])
+def test_reject_missing_or_null_lead_metric(mode: str) -> None:
+    data = fixture()
+    if mode == "missing":
+        data = _flex_row_records(data, with_bend=False)
+    else:
+        for rec in data["records"]:
+            rec["metrics"]["lead_at_impact_mm"] = None
+    for track in data["tracks"].values():
+        track["lead_mm"] = [-v for v in track["lead_mm"]]
+        pts = np.asarray(track["points_m"], dtype=float)
+        pts[..., 1] *= -1
+        track["points_m"] = pts.tolist()
+    with pytest.raises(QcGateError, match="lead_at_impact_mm"):
+        overlay.read_overlay(data)
+
+
+def test_flex_row_record_signed_lead_gate() -> None:
+    data = _flex_row_records(fixture(), with_bend=True)
+    view = overlay.read_overlay(data)
+    assert view.points.shape == (5, 4, 10, 3)
+    stiff = data["tracks"]["Stiff"]
+    stiff["lead_mm"] = [-v for v in stiff["lead_mm"]]
+    pts = np.asarray(stiff["points_m"], dtype=float)
+    pts[..., 1] *= -1
+    stiff["points_m"] = pts.tolist()
+    with pytest.raises(QcGateError, match="disagrees"):
+        overlay.read_overlay(data)

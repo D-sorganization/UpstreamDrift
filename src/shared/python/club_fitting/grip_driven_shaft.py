@@ -58,6 +58,7 @@ _MAX_STATIC_BEND_RAD = math.pi / 2.0
 #: 5 ms (4e-4). See docs/research/grip_driven_shaft_start_state/.
 _STATIC_RATE_STEP_S = 1e-3
 _HORIZONTAL_TOL = 1e-6
+_TIME_RTOL = 1e-9  # relative float drift of the integrator time grid
 
 
 @dataclass(frozen=True)
@@ -194,6 +195,22 @@ class ShaftRun:
         """Largest tip deflection over the whole run."""
         return float(np.max(np.linalg.norm(self.tip_deflection_m, axis=1)))
 
+    def index_mask_until(self, t_end_s: float) -> np.ndarray:
+        """Samples up to ``t_end_s``, including one a float rounding past it.
+
+        Raises:
+            TypeError: ``t_end_s`` is not a real number.
+            ValueError: ``t_end_s`` is not finite or before the run starts.
+        """
+        if isinstance(t_end_s, bool) or not isinstance(t_end_s, numbers.Real):
+            raise TypeError("t_end_s must be a real number")
+        if not np.isfinite(t_end_s):
+            raise ValueError("t_end_s must be finite")
+        keep = self.times_s <= t_end_s + _TIME_RTOL * max(1.0, abs(t_end_s))
+        if not np.any(keep):
+            raise ValueError("t_end_s is before the run starts")
+        return keep
+
     def peak_tip_deflection_until_m(self, t_end_s: float) -> float:
         """Peak tip deflection over ``times_s <= t_end_s``.
 
@@ -203,9 +220,7 @@ class ShaftRun:
         Raises:
             ValueError: ``t_end_s`` is before the first recorded time.
         """
-        keep = self.times_s <= t_end_s
-        if not np.any(keep):
-            raise ValueError("t_end_s is before the run starts")
+        keep = self.index_mask_until(t_end_s)
         return float(np.max(np.linalg.norm(self.tip_deflection_m[keep], axis=1)))
 
     def at(self, name: str, t: float) -> float:

@@ -167,7 +167,7 @@ def test_offline_export_preserves_the_source_and_requires_v2(tmp_path: Path) -> 
     output = tmp_path / "panel.html"
     source.write_text(json.dumps([row.model_dump() for row in records()]))
     flex_panel.main([str(source), str(output)])
-    assert "12.12575°" in output.read_text()
+    assert "12.12575°" in output.read_text(encoding="utf-8")
     with pytest.raises(FileExistsError):
         flex_panel.main([str(source), str(source)])
     source.write_text('[{"flex":"S", "impact_head_speed_mph":103}]')
