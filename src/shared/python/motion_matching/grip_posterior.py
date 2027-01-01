@@ -14,18 +14,32 @@ All three matching routes (``markerless``, ``ik_matching``,
 - At address, compare hand @ transform with the observed world grip using
   Euclidean distance and the relative SO(3) angle. Require the fitted pose
   within 15 mm and 10 degrees by default. Independently require the prior
-  mean within the same distance and three times the largest angular prior
-  standard deviation (60 degrees by default). This gross frame screen allows
-  open faces. Small systematic offsets or sign errors inside that envelope
-  need an independent marked reference to distinguish them from real grip.
-- Held-out acceptance requires valid calibration, passing addresses and no
-  increase in either pooled frame RMS (degrees, mm) versus the prior mean.
+  mean within the same distance and a fixed gross-frame rotation limit
+  (35 degrees by default, independent of ``prior.std_rotvec_rad``). Widening
+  the prior can never widen or disable the gross-frame screen.
+- Without an independent ``reference_transform``, constant sign flips or
+  frame offsets inside the gross-frame envelope cannot be distinguished from
+  real grip geometry. ``fit_grip_posterior`` therefore reports
+  ``verification_status = "unverified_no_reference"`` and
+  ``reference_verified = False`` unless an independent reference transform is
+  supplied and passes its tolerances (10 deg, 5 mm by default).
+- An optional weak face prior constrains the club-shaft twist angle about
+  club Y extracted via exact swing-twist decomposition
+  (:func:`shaft_twist_angle_rad`), not ``rotvec[1]``.
+- Held-out acceptance requires valid calibration, passing addresses, and
+  neither pooled frame RMS (degrees, mm) exceeding the prior-mean baseline
+  by more than ``0.25 * pooled_sigma`` (per-axis RMS observation noise).
+  Evidence (200 synthetic seeds, 3 calibration + 2 held-out swings, 16 frames,
+  noise 0.005 rad and 1 mm, truth == prior mean): the unmargined check failed
+  187/200 seeds; max excess over baseline was 0.0359 deg (0.125 * sigma) and
+  0.0991 mm (0.099 * sigma) for both identity and non-zero grips. A 0.25x
+  factor provides ~2x headroom while rejecting real single-metric regressions.
 - Forearm roll keeps the existing model axes and is explicitly labelled
   ``"forearm_roll"`` (per #18304).
 - Only marked residuals contribute to the finite-difference information
   diagonal used for measurement labels. All wrist range contributors must
   be marked. Reproduce synthetic checks with
-  python -m pytest tests/unit/motion_matching/test_grip_posterior.py.
+  ``python3 -m pytest tests/unit/motion_matching/test_grip_posterior.py``.
 """
 
 from __future__ import annotations
@@ -55,6 +69,11 @@ OBSERVABILITY_LABELS: Final[tuple[str, ...]] = (
     "prior-dominated",
     "limit-determined",
 )
+VERIFICATION_STATUSES: Final[tuple[str, ...]] = (
+    "reference_verified",
+    "reference_failed",
+    "unverified_no_reference",
+)
 
 #: Minimum std for an optional face-angle prior (no forced face squaring).
 MIN_WEAK_FACE_PRIOR_STD_RAD: Final[float] = math.radians(5.0)
@@ -65,6 +84,13 @@ DEFAULT_ROTATION_PRIOR_STD_RAD: Final[float] = math.radians(20.0)
 #: Default per-swing address check tolerances.
 DEFAULT_ADDRESS_TRANS_TOL_M: Final[float] = 0.015
 DEFAULT_ADDRESS_ROT_TOL_DEG: Final[float] = 10.0
+#: Fixed gross-frame rotation screen limit (deg), independent of prior width.
+DEFAULT_GROSS_FRAME_ROT_LIMIT_DEG: Final[float] = 35.0
+#: Default tolerances when comparing fitted transform to an independent reference.
+DEFAULT_REFERENCE_ROT_TOL_DEG: Final[float] = 10.0
+DEFAULT_REFERENCE_TRANS_TOL_M: Final[float] = 0.005
+#: Noise-tied held-out RMS degradation margin factor (multiplies pooled sigma).
+DEFAULT_HELD_OUT_NOISE_MARGIN_FACTOR: Final[float] = 0.25
 #: 95% normal quantile for Laplace credible intervals.
 _Z_95: Final[float] = 1.959963984540054
 
@@ -82,6 +108,36 @@ def _require_positive_finite(value: float, name: str) -> float:
     if isinstance(value, bool) or not math.isfinite(value) or value <= 0.0:
         raise ValueError(f"{name} must be a positive finite float, got {value!r}")
     return float(value)
+
+
+def _require_non_negative_finite(value: float, name: str) -> float:
+    if isinstance(value, bool) or not math.isfinite(value) or value < 0.0:
+        raise ValueError(f"{name} must be a non-negative finite float, got {value!r}")
+    return float(value)
+
+
+def _wrap_angle_rad(angle_rad: float) -> float:
+    """Wrap an angle in radians into ``(-pi, pi]``."""
+    wrapped = (angle_rad + math.pi) % (2.0 * math.pi) - math.pi
+    if wrapped == -math.pi:
+        return math.pi
+    return float(wrapped)
+
+
+def shaft_twist_angle_rad(rotvec: Array | Sequence[float]) -> float:
+    """Extract roll/twist angle (rad) about the club shaft (local +Y) axis.
+
+    Uses the exact swing-twist quaternion decomposition ``R = R_swing @ R_twist``
+    where ``R_twist`` rotates about club ``Y`` (``[0, 1, 0]``). Unlike
+    ``rotvec[1]``, this equals the shaft roll even under large pitch/tilt.
+    """
+    rv = _as_finite_array(rotvec, "rotvec", (3,))
+    qx, qy, qz, qw = Rotation.from_rotvec(rv).as_quat()
+    _ = (qx, qz)
+    norm_twist = math.hypot(qy, qw)
+    if norm_twist == 0.0:
+        return 0.0
+    return _wrap_angle_rad(2.0 * math.atan2(qy, qw))
 
 
 def _require_se3_stack(poses: object, name: str) -> Array:
@@ -288,6 +344,8 @@ class HeldOutEvaluation:
     baseline_rms_rot_deg: float
     baseline_rms_trans_mm: float
     all_passed: bool
+    rot_margin_deg: float = 0.0
+    trans_margin_mm: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -305,6 +363,8 @@ class GripPosterior:
     prior: GripPosteriorPrior
     validation_source: str
     overall_passed: bool
+    reference_verified: bool = False
+    verification_status: str = "unverified_no_reference"
 
 
 def _data_residuals(params: Array, swings: Sequence[SwingGripObservation]) -> Array:
@@ -338,9 +398,11 @@ def _full_residuals(
     parts = [_data_residuals(params, swings)]
     parts.append((params - prior.mean_params) / prior.std_params)
     if prior.face_prior_mean_rad is not None and prior.face_prior_std_rad is not None:
-        # Face-angle channel is rotation about shaft/club Y axis (params[1]).
+        # Face-angle channel is the swing-twist angle about the club shaft (local Y).
+        twist_rad = shaft_twist_angle_rad(params[:3])
+        face_delta = _wrap_angle_rad(twist_rad - prior.face_prior_mean_rad)
         face_res = np.array(
-            [(params[1] - prior.face_prior_mean_rad) / prior.face_prior_std_rad],
+            [face_delta / prior.face_prior_std_rad],
             dtype=np.float64,
         )
         parts.append(face_res)
@@ -407,7 +469,14 @@ def _classify_channels(
     data_info = np.diag(jac.T @ jac)
     prior_info = 1.0 / (prior.std_params**2)
     if prior.face_prior_std_rad is not None:
-        prior_info[1] += 1.0 / prior.face_prior_std_rad**2
+        twist0 = shaft_twist_angle_rad(params[:3])
+        face_var = prior.face_prior_std_rad**2
+        for i in range(3):
+            step = np.zeros(3, dtype=np.float64)
+            step[i] = eps
+            d_twist = _wrap_angle_rad(shaft_twist_angle_rad(params[:3] + step) - twist0)
+            grad_i = d_twist / eps
+            prior_info[i] += (grad_i * grad_i) / face_var
     return {
         name: "measured" if data_info[i] > prior_info[i] else "prior-dominated"
         for i, name in enumerate(DOF_NAMES)
@@ -437,12 +506,13 @@ def check_swing_address(
 
     rot_deg, trans_m = residual(posterior.hand_to_club)
     # An optimizer can reproduce a constant frame error exactly. Independently
-    # check grip seating and gross axis errors against the pre-fit transform.
+    # check grip seating and gross axis errors against the pre-fit transform
+    # using a fixed limit that never widens with prior.std_rotvec_rad.
     prior = posterior.prior
     nominal_rot, nominal_trans = residual(
         transform_matrix_from_params(prior.mean_params)
     )
-    nominal_limit = math.degrees(3.0 * float(np.max(prior.std_rotvec_rad)))
+    nominal_limit = DEFAULT_GROSS_FRAME_ROT_LIMIT_DEG
     passed = (
         rot_deg <= rot_tol
         and trans_m <= trans_tol
@@ -469,10 +539,34 @@ def fit_grip_posterior(
     prior: GripPosteriorPrior | None = None,
     address_rot_tol_deg: float = DEFAULT_ADDRESS_ROT_TOL_DEG,
     address_trans_tol_m: float = DEFAULT_ADDRESS_TRANS_TOL_M,
+    reference_transform: Array | None = None,
+    reference_rot_tol_deg: float = DEFAULT_REFERENCE_ROT_TOL_DEG,
+    reference_trans_tol_m: float = DEFAULT_REFERENCE_TRANS_TOL_M,
 ) -> GripPosterior:
-    """Fit a per-golfer 6-DOF grip posterior across one or more swings."""
+    """Fit a per-golfer 6-DOF grip posterior across one or more swings.
+
+    When ``reference_transform`` is supplied, the fitted hand-to-club transform
+    must agree with it within ``(reference_rot_tol_deg, reference_trans_tol_m)``
+    to achieve ``overall_passed=True`` and
+    ``verification_status="reference_verified"``. Without it, sign flips or
+    frame offsets inside the gross-frame envelope cannot be distinguished from
+    real grip geometry, and ``verification_status`` is
+    ``"unverified_no_reference"``.
+    """
     if not swings:
         raise ValueError("swings must be non-empty")
+    ref_t: Array | None = None
+    ref_rot_tol = _require_positive_finite(
+        reference_rot_tol_deg, "reference_rot_tol_deg"
+    )
+    ref_trans_tol = _require_positive_finite(
+        reference_trans_tol_m, "reference_trans_tol_m"
+    )
+    if reference_transform is not None:
+        ref_t = _require_se3_stack(
+            np.asarray(reference_transform, dtype=np.float64)[None, :, :],
+            "reference_transform",
+        )[0]
     active_prior = GripPosteriorPrior() if prior is None else prior
     x0 = active_prior.mean_params.copy()
 
@@ -518,8 +612,26 @@ def fit_grip_posterior(
         )
         for obs in swings
     )
+    checks_passed = all(c.passed for c in checks)
+    if ref_t is None:
+        reference_verified = False
+        verification_status = "unverified_no_reference"
+        overall_passed = checks_passed
+    else:
+        ref_rot_deg = math.degrees(
+            float(Rotation.from_matrix(ref_t[:3, :3].T @ t_hc[:3, :3]).magnitude())
+        )
+        ref_trans_m = float(np.linalg.norm(t_hc[:3, 3] - ref_t[:3, 3]))
+        ref_ok = ref_rot_deg <= ref_rot_tol and ref_trans_m <= ref_trans_tol
+        reference_verified = ref_ok
+        verification_status = "reference_verified" if ref_ok else "reference_failed"
+        overall_passed = checks_passed and ref_ok
     return replace(
-        dummy, address_checks=checks, overall_passed=all(c.passed for c in checks)
+        dummy,
+        address_checks=checks,
+        overall_passed=overall_passed,
+        reference_verified=reference_verified,
+        verification_status=verification_status,
     )
 
 
@@ -558,16 +670,37 @@ def _rms_errors(
     )
 
 
+def _pooled_sigma(swings: Sequence[SwingGripObservation]) -> tuple[float, float]:
+    """Pooled per-axis RMS observation noise (deg, mm) across all frames."""
+    total_frames = sum(obs.hand_poses_world.shape[0] for obs in swings)
+    rot_var = sum(
+        obs.hand_poses_world.shape[0] * (math.degrees(obs.sigma_rot_rad) ** 2)
+        for obs in swings
+    )
+    trans_var = sum(
+        obs.hand_poses_world.shape[0] * ((1000.0 * obs.sigma_trans_m) ** 2)
+        for obs in swings
+    )
+    return math.sqrt(rot_var / total_frames), math.sqrt(trans_var / total_frames)
+
+
 def evaluate_held_out_swings(
     posterior: GripPosterior,
     held_out: Sequence[SwingGripObservation],
     *,
     rot_tol_deg: float = DEFAULT_ADDRESS_ROT_TOL_DEG,
     trans_tol_m: float = DEFAULT_ADDRESS_TRANS_TOL_M,
+    noise_margin_factor: float = DEFAULT_HELD_OUT_NOISE_MARGIN_FACTOR,
 ) -> HeldOutEvaluation:
-    """Evaluate held-out swings against the fitted posterior and prior baseline."""
+    """Evaluate held-out swings against the fitted posterior and prior baseline.
+
+    Degradation is defined as exceeding the prior-mean baseline RMS by more
+    than ``noise_margin_factor * pooled_sigma`` (per-axis RMS observation
+    noise across the held-out frames).
+    """
     if not held_out:
         raise ValueError("held_out must be non-empty")
+    factor = _require_non_negative_finite(noise_margin_factor, "noise_margin_factor")
     checks = tuple(
         check_swing_address(
             posterior,
@@ -580,6 +713,9 @@ def evaluate_held_out_swings(
     rms_rot, rms_trans = _rms_errors(posterior.hand_to_club, held_out)
     baseline_t = transform_matrix_from_params(posterior.prior.mean_params)
     base_rot, base_trans = _rms_errors(baseline_t, held_out)
+    sigma_rot_deg, sigma_trans_mm = _pooled_sigma(held_out)
+    rot_margin_deg = factor * sigma_rot_deg
+    trans_margin_mm = factor * sigma_trans_mm
     return HeldOutEvaluation(
         checks=checks,
         rms_rot_deg=rms_rot,
@@ -589,7 +725,9 @@ def evaluate_held_out_swings(
         all_passed=(
             posterior.overall_passed
             and all(c.passed for c in checks)
-            and rms_rot <= base_rot
-            and rms_trans <= base_trans
+            and rms_rot <= base_rot + rot_margin_deg
+            and rms_trans <= base_trans + trans_margin_mm
         ),
+        rot_margin_deg=rot_margin_deg,
+        trans_margin_mm=trans_margin_mm,
     )
