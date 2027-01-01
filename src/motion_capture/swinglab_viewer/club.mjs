@@ -14,6 +14,10 @@ export function digitizedClub(data) {
   const line = data.extraSections?.['Digitize Points']?.[index];
   if (!line || !m || !data.unitScaleMeters) return [];
   const offsets = line.trim().split(/\s+/).slice(0,36).map(Number);
+  // Zero offsets can locate either shaft endpoint, but denote unset face slots.
+  for (let i=15;i+2<offsets.length;i+=6) {
+    if (offsets.slice(i,i+3).every(v=>v===0)) offsets[i] = NaN;
+  }
   const frames = data.rows.length;
   const tracks = Array.from({length:Math.floor(offsets.length/6)}, () => ({
     item:'Club', frames, valid:new Uint8Array(frames), positions:new Float32Array(frames*3),
@@ -32,6 +36,18 @@ export function digitizedClub(data) {
   return tracks;
 }
 
+// Test in metres after replay transforms. Ignore sub-micrometre deviations
+// from a line caused by storing transformed points in Float32 tracks.
+function clubFaceCorners(face) {
+  const corners = face.filter(Boolean);
+  if (corners.length < 3) return [];
+  const delta = p => p.map((v,i)=>v-corners[0][i]);
+  const vectors = corners.map(delta);
+  const [x,y,z] = vectors.reduce((a,b)=>Math.hypot(...a)>Math.hypot(...b) ? a : b);
+  const limit = 1e-6 * Math.hypot(x,y,z);
+  return vectors.some(([u,v,w])=>Math.hypot(y*w-z*v,z*u-x*w,x*v-y*u)>limit) ? corners : [];
+}
+
 /** Only join named endpoints. An extrapolated fitting target is never a measured head. */
 export function clubSegments(tracks, frame) {
   const byName = new Map();
@@ -45,13 +61,14 @@ export function clubSegments(tracks, frame) {
   const points = sensor?.valid[frame] && sensor.club?.length ? sensor.club.map(read) : null;
   const face = points ? points.slice(2) : ['golf_club_heel','golf_club_toe_top','golf_club_toe_bottom'].map(n=>find(n));
   const grip = points ? points[0] : find('club_grip','clubgrip','club_butt','clubbutt','wep1','club1','grip');
-  const end = points ? points[1] : find('hosel','golf_club_heel','clubhead','club_head','clubtip','wep3','club3','club_shaft','clubshaft');
-  const shaft = grip && end ? [grip,end] : [];
-  const corners = face.filter(Boolean);
+  const end = points ? points[1] : find('hosel','golf_club_heel','clubhead','club_head','clubtip','wep3','club3');
+  const shaftEnd = end || (!points && find('club_shaft','clubshaft'));
+  const shaft = grip && shaftEnd && grip.some((v,i)=>v!==shaftEnd[i]) ? [grip,shaftEnd] : [];
+  const corners = clubFaceCorners(face);
   if (corners.length < 3) return {shaft, face:[], hosel:[]};
   // Connect to an actual landmark in capture space, independent of camera angle.
   const distance = p => Math.hypot(...p.map((v,i)=>v-end[i]));
-  const heel = shaft.length ? corners.reduce((a,b)=>distance(a)<=distance(b) ? a : b) : null;
+  const heel = shaft.length && end ? corners.reduce((a,b)=>distance(a)<=distance(b) ? a : b) : null;
   return {shaft, face:corners, hosel:heel && distance(heel)>0 ? [end,heel] : []};
 }
 

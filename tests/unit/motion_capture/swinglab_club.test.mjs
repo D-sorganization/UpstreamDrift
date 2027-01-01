@@ -60,7 +60,35 @@ test('reference translation stays on shaft, hosel and face across redraws', asyn
     const corner = new THREE.Vector3().fromBufferAttribute(face.geometry.attributes.position,0);
     assert.ok(endpoint(hosel,.5).distanceTo(face.localToWorld(corner))<1e-7);
   }
-  view.show(1);
+  club[4].positions = [.24,0,0];
+  assert.equal(view.show(0),'Shaft only');
   assert.equal(hosel.visible,false);
   assert.equal(face.geometry.drawRange.count,0);
+  assert.equal(view.show(1),'Markers only');
+  assert.equal(hosel.visible,false);
+  assert.equal(face.geometry.drawRange.count,0);
+});
+
+test('unset RW3 face slots never turn the sensor origin into a corner', () => {
+  const data = parseRW3(generateDemoRW3());
+  const zero = [0,0,0];
+  function segments(face) {
+    const slots = [zero,[-95,0,0],...face];
+    data.extraSections['Digitize Points'] = [slots.flatMap(p=>[0,0,0,...p]).join(' ')];
+    return clubSegments([{item:'Club',valid:[1],club:digitizedClub(data)}],0);
+  }
+  for (const face of [Array(4).fill(zero), [[1,0,0],[1,1,0],zero,zero],
+    [[1,0,0],[2,0,0],[3,0,0],[4,0,0]]]) {
+    const result = segments(face);
+    assert.equal(result.shaft.length,2);
+    assert.deepEqual(result.face,[]);
+    assert.deepEqual(result.hosel,[]);
+  }
+  assert.equal(segments([[1,0,0],[1,1,0],zero,[2,1,0]]).face.length,3);
+});
+
+test('collinear named markers cannot define a face', () => {
+  const tracks = ['Golf_Club_Heel','Golf_Club_Toe_Top','Golf_Club_Toe_Bottom']
+    .map((item,i)=>({item,positions:[i,i,i],valid:[1]}));
+  assert.deepEqual(clubSegments(tracks,0),{shaft:[],face:[],hosel:[]});
 });
