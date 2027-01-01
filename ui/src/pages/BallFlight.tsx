@@ -32,6 +32,7 @@ import { apiFetch } from "@/api/fetch";
 import { HelpfulField } from "@/components/ux/HelpfulField";
 import { getFieldMetadata } from "@/ux/fieldMetadata";
 import { BallFlightScene3D } from "@/components/visualization/BallFlightScene3D";
+import { BallSpinImpactPanel } from "@/components/visualization/BallSpinImpactPanel";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import {
   LAUNCH_FIELD_IDS,
@@ -41,7 +42,9 @@ import {
   areInputsChanged,
   areModelsChanged,
   snapshotSummary,
+  type ImpactContract,
   type LaunchFieldId,
+  type SpinReadout,
   type BallFlightInputSnapshot,
 } from "./ballFlightModel";
 
@@ -82,6 +85,10 @@ export interface BallFlightModelResult {
 /** Full simulate response (top-level mirrors first model; results has all). */
 export interface BallFlightSimulationResponse extends BallFlightModelResult {
   results: BallFlightModelResult[];
+  /** Spin-axis readout from the shared headless core (#18320, #18328). */
+  spin_readout: SpinReadout;
+  /** Illustrative impact-cycle contract from the same core (#18320). */
+  impact_contract: ImpactContract;
 }
 
 /**
@@ -199,6 +206,10 @@ export function BallFlightPage() {
   const [importError, setImportError] = useState<string | null>(null);
   const [currentSnapshot, setCurrentSnapshot] =
     useState<BallFlightInputSnapshot | null>(null);
+  const [spinView, setSpinView] = useState<{
+    readout: SpinReadout;
+    contract: ImpactContract;
+  } | null>(null);
   const [isPreviousResult, setIsPreviousResult] = useState(false);
   const [statusAnnouncement, setStatusAnnouncement] = useState("");
   const requestIdRef = useRef(0);
@@ -260,6 +271,10 @@ export function BallFlightPage() {
       );
       if (reqId === requestIdRef.current) {
         setResults(data.results);
+        setSpinView({
+          readout: data.spin_readout,
+          contract: data.impact_contract,
+        });
         setCurrentSnapshot(snapshot);
         setIsPreviousResult(false);
         setStatusAnnouncement("Simulation complete");
@@ -562,6 +577,12 @@ export function BallFlightPage() {
       <div className="h-64 sm:h-80 flex-shrink-0">
         <BallFlightScene3D trajectories={trajectories3d} />
       </div>
+      {spinView && (
+        <BallSpinImpactPanel
+          readout={spinView.readout}
+          impactContract={spinView.contract}
+        />
+      )}
       {overlayResults.length > 0 ? (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 p-4">
           <div>

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import re
-import xml.etree.ElementTree as ET  # nosec B405 — type annotations + ParseError only; parsing uses defusedxml
+import xml.etree.ElementTree as ET  # nosec B405 # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml -- type annotations and tostring only; parsing uses defusedxml
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime  # used by EditorVersion dataclass
@@ -142,6 +142,12 @@ class URDFTextEditor(TextEditorDiffMixin, URDFValidationMixin, EditorHistoryMixi
         """
         if max_history is None:
             raise ValueError("max_history must be provided")
+        if (
+            isinstance(max_history, bool)
+            or not isinstance(max_history, int)
+            or max_history < 1
+        ):
+            raise ValueError("max_history must be a positive integer")
         self._content: str = ""
         self._original_content: str = ""
         self._file_path: Path | None = None
@@ -190,6 +196,8 @@ class URDFTextEditor(TextEditorDiffMixin, URDFValidationMixin, EditorHistoryMixi
         """
         if content is None:
             raise ValueError("content must be provided")
+        if description is None:
+            raise ValueError("description must be provided")
         self._content = content
         self._original_content = content
         self._file_path = None
@@ -253,6 +261,8 @@ class URDFTextEditor(TextEditorDiffMixin, URDFValidationMixin, EditorHistoryMixi
         """
         if content is None:
             raise ValueError("content must be provided")
+        if description is None:
+            raise ValueError("description must be provided")
         if content == self._content:
             return []
 
