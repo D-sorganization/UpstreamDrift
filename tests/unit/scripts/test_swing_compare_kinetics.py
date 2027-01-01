@@ -1,0 +1,100 @@
+"""Synthetic-data tests for the swing-versus-reference kinetics packages."""
+# fmt: off
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from scripts.swing_compare_kinetics import __main__ as cli
+from scripts.swing_compare_kinetics.data import REQUIRED, Swing, align
+from scripts.swing_compare_kinetics.packages import PACKAGES, upper_lower_momentum
+
+pytestmark = pytest.mark.unit
+BODIES = ["pelvis", "lumbar_trunk", "thorax", "l_upper_arm", "l_thigh", "hands_grip"]
+JOINTS = ["root", "lumbar", "thoracic", "l_shoulder", "r_shoulder", "l_hip", "r_hip",
+          "l_wrist", "l_elbow"]
+
+
+def synthetic(frames: int = 60, rate: float = 100.0) -> dict[str, np.ndarray]:
+    """A made-up moving figure in the dynamics-file layout."""
+    rng = np.random.default_rng(1)
+    t = np.arange(frames) / rate
+    wave = np.stack([np.cos(3 * t), np.sin(3 * t), 0 * t], 1)
+
+    def track(*count: int) -> np.ndarray:
+        moved = wave.reshape((frames,) + (1,) * len(count) + (3,))
+        return rng.normal(size=(1, *count, 3)) + 0.2 * moved
+
+    events = np.array([0.1, 0.4, 0.5, 0.7, 0.9, 1.0]) * (frames - 1)
+    out = {key: track() for key in REQUIRED}
+    out |= {key: track(len(BODIES)) for key in ("body_com", "body_vcom", "body_omega", "body_pos")}
+    out |= {key: track(len(JOINTS)) for key in ("joint_pos", "joint_F", "joint_M")}
+    out |= {
+        "t": t, "ev_frames": events, "last_trusted": np.array(int(events[4]) - 2),
+        "ev_names": np.array(["address", "top", "transition", "delivery", "impact", "finish"]),
+        "total_mass": np.array(80.0), "fsp_normal": np.array([0.6, 0.0, 0.8]),
+        "body_names": np.array(BODIES), "joint_names": np.array(JOINTS),
+        "body_parent": np.array([-1, 0, 1, 2, 0, 3]), "body_mass": np.full(6, 5.0),
+        "body_inertia": np.tile(np.eye(3), (frames, 6, 1, 1)),
+        "joint_power": track(len(JOINTS))[..., 0],
+    }
+    return out
+
+
+def test_alignment_matches_events_between_rates() -> None:
+    a = Swing(synthetic(101, 100.0), "A", 1.8)
+    b = Swing(synthetic(201, 200.0), "B", 1.9)
+    frames_a, frames_b, clock = align(a, b, samples=50)
+    assert frames_a[0] == pytest.approx(a.event("address"))
+    assert frames_b[0] == pytest.approx(b.event("address"))
+    assert frames_a[-1] <= a.data["last_trusted"] + 1e-9
+    assert frames_b[-1] <= b.data["last_trusted"] + 1e-9
+    assert np.all(np.diff(clock) > 0)
+
+
+def test_upper_and_lower_momentum_sum_to_whole() -> None:
+    d = synthetic()
+    upper, lower = upper_lower_momentum(Swing(d, "A", 1.8))
+    offset = d["body_com"] - d["sys_com"][:, None]
+    velocity = d["body_vcom"] - d["sys_vcom"][:, None]
+    whole = d["body_omega"] + np.cross(offset, 5.0 * velocity)
+    np.testing.assert_allclose(upper + lower, whole.sum(1))
+
+
+def test_every_channel_yields_one_value_per_frame() -> None:
+    swing = Swing(synthetic(), "A", 1.8)
+    for package in PACKAGES:
+        for channel in package.channels:
+            assert channel.values(swing).shape == (60,), channel.label
+
+
+@pytest.mark.parametrize("drop, height", [("grip_F", 1.8), ("", 0.0)])
+def test_swing_rejects_bad_input(drop: str, height: float) -> None:
+    arrays = synthetic()
+    arrays.pop(drop, None)
+    with pytest.raises(ValueError, match=drop or "height"):
+        Swing(arrays, "A", height)
+
+
+def test_residual_over_limit_is_flagged_per_frame() -> None:
+    arrays = synthetic()
+    arrays["fit_residual_F"] = np.zeros((60, 3))
+    arrays["fit_residual_F"][40:, 0] = 51.0
+    flagged = Swing(arrays, "A", 1.8).over_limit()
+    assert flagged.sum() == 20 and not flagged[:40].any()
+    assert not Swing(synthetic(), "A", 1.8).over_limit().any()
+
+
+def test_cli_builds_video_and_tables(tmp_path: Path) -> None:
+    pytest.importorskip("imageio_ffmpeg")
+    loads = {"fit_residual_F": np.full((60, 3), 99.0)}
+    np.savez(tmp_path / "a.npz", **synthetic(), **loads)
+    np.savez(tmp_path / "b.npz", **synthetic(80, 120.0))
+    out = tmp_path / "out"
+    argv = [str(tmp_path / "a.npz"), str(tmp_path / "b.npz"), "--out", str(out)]
+    argv += ["--heights", "1.8", "1.9", "--samples", "4", "--only", "K01"]
+    assert cli.main([*argv, "--limit", "Synthetic data"]) == 0
+    assert next(out.glob("K01_*.mp4")).stat().st_size > 0
+    assert "normalised" in (out / "summary.csv").read_text(encoding="utf-8")
+    assert "Synthetic data" in (out / "SUMMARY.md").read_text(encoding="utf-8")
