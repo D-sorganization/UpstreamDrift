@@ -219,9 +219,12 @@ def _render(
 
 
 def _max_abs_diff(a: bytes, b: bytes) -> float:
-    """Max absolute cell difference over every CSV column of every row."""
-    if a == b:
-        return 0.0
+    """Max absolute cell difference over every CSV column of every row.
+
+    Every numeric cell in both renders must be finite, even when the two
+    renders are byte-identical: ``nan``/``inf`` output is not reproducible
+    evidence, and ``max`` over a NaN difference would silently discard it.
+    """
     rows_a = [line.split(",") for line in a.decode().strip().splitlines()]
     rows_b = [line.split(",") for line in b.decode().strip().splitlines()]
     if len(rows_a) != len(rows_b) or any(
@@ -230,11 +233,20 @@ def _max_abs_diff(a: bytes, b: bytes) -> float:
         raise VarianceToleranceError("run-twice CSV products differ structurally")
     if rows_a and rows_a[0] != rows_b[0]:
         raise VarianceToleranceError("run-twice CSV products differ structurally")
-    diffs = [
-        abs(float(x) - float(y))
-        for row_a, row_b in zip(rows_a[1:], rows_b[1:], strict=True)
-        for x, y in zip(row_a, row_b, strict=True)
-    ]
+    diffs: list[float] = []
+    for row_a, row_b in zip(rows_a[1:], rows_b[1:], strict=True):
+        for x, y in zip(row_a, row_b, strict=True):
+            value_a, value_b = float(x), float(y)
+            if not _finite(value_a) or not _finite(value_b):
+                raise VarianceToleranceError(
+                    "run-twice CSV products contain a non-finite cell"
+                )
+            diff = abs(value_a - value_b)
+            if not _finite(diff):
+                raise VarianceToleranceError(
+                    "run-twice CSV products contain a non-finite difference"
+                )
+            diffs.append(diff)
     return max(diffs, default=0.0)
 
 

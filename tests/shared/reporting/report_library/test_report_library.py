@@ -405,6 +405,73 @@ def test_run_twice_perturbation_of_each_product_fails(
     assert not (tmp_path / "ledger.jsonl").exists()
 
 
+def _nonfinite_value_csv(original: object, time_s: object, values: object) -> bytes:
+    bad = [math.nan, *list(values)[1:]]  # type: ignore[arg-type]
+    return original(time_s, bad)  # type: ignore[operator,arg-type]
+
+
+def _nonfinite_time_csv(original: object, time_s: object, values: object) -> bytes:
+    bad = [math.inf, *list(time_s)[1:]]  # type: ignore[arg-type]
+    return original(bad, values)  # type: ignore[operator,arg-type]
+
+
+@pytest.mark.parametrize("perturb", [_nonfinite_value_csv, _nonfinite_time_csv])
+def test_run_twice_nonfinite_csv_cell_fails_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, perturb: object
+) -> None:
+    from src.shared.python.reporting.report_library.core import (
+        VarianceToleranceError,
+    )
+
+    _flaky(monkeypatch, "render_csv", perturb)
+    with pytest.raises(VarianceToleranceError):
+        build_package(build_request(), base_dir=tmp_path)
+    assert not (tmp_path / "pkg-synthetic-1").exists()
+    assert not (tmp_path / "ledger.jsonl").exists()
+
+
+def test_run_twice_identical_nonfinite_csv_both_runs_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.shared.python.reporting.report_library import renderers
+    from src.shared.python.reporting.report_library.core import (
+        VarianceToleranceError,
+    )
+
+    def always_nonfinite(*args: object) -> bytes:
+        return b"time_s,value\n0,nan\n0.1,20\n0.2,15\n"
+
+    monkeypatch.setattr(renderers, "render_csv", always_nonfinite)
+    with pytest.raises(VarianceToleranceError):
+        build_package(build_request(), base_dir=tmp_path)
+    assert not (tmp_path / "pkg-synthetic-1").exists()
+    assert not (tmp_path / "ledger.jsonl").exists()
+
+
+def test_run_twice_nonfinite_first_run_only_fails_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.shared.python.reporting.report_library import renderers
+    from src.shared.python.reporting.report_library.core import (
+        VarianceToleranceError,
+    )
+
+    original = renderers.render_csv
+    calls = {"n": 0}
+
+    def flaky_first(*args: object) -> bytes:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return _nonfinite_value_csv(original, *args)
+        return original(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(renderers, "render_csv", flaky_first)
+    with pytest.raises(VarianceToleranceError):
+        build_package(build_request(), base_dir=tmp_path)
+    assert not (tmp_path / "pkg-synthetic-1").exists()
+    assert not (tmp_path / "ledger.jsonl").exists()
+
+
 def test_cli_unknown_feature_and_bad_options_are_errors_not_tracebacks(
     tmp_path: Path,
 ) -> None:
