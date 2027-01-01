@@ -307,7 +307,7 @@ def _f32_occupancy(xyz: np.ndarray, w4: np.ndarray, occ: np.ndarray) -> np.ndarr
     word of 0 (not -1); ezc3d reads those as gaps (#18341). Only an all-NaN
     XYZ triple is a gap — partial NaN or Inf is corrupt.
     """
-    occ = occ | np.all(np.isnan(xyz), axis=2)
+    occ = occ | (np.all(np.isnan(xyz), axis=2) & (w4 == 0.0))
     ok_f = bool(np.all(np.isfinite(w4)) and np.all(np.isfinite(xyz[~occ])))
     _req(ok_f and not np.any(w4[~occ] > 65535.0), "Invalid C3D float32 point")
     return occ
