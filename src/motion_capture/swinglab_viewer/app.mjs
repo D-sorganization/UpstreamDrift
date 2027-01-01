@@ -114,7 +114,9 @@ function trailStart() {
 }
 const railTrack = () => swing.tracks.find((track) => track.item === $('joint').value);
 
-const soloMix = () => mixer.active && $('layout').value==='solo';
+// Mix compares a reference only against a whole pose on one shared source clock.
+const soloMix = () => mixer.active
+  && ($('layout').value==='solo' || $('isolate').value!=='both' || !$('linkClocks').checked);
 const splitOn = () => !swing?.replay && Boolean(ghost) && !soloMix() && $('split').checked;
 const viewNames = ['Player A', 'Reference'].map((name) => {
   const label = Object.assign(document.createElement('span'), { className: 'view-name', textContent: name, hidden: true });
