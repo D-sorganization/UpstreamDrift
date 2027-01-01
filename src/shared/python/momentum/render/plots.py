@@ -43,7 +43,8 @@ def line_panel(
         figsize=(SIDE_WIDTH / _DPI, height / _DPI), dpi=_DPI, facecolor=BACKGROUND
     )
     canvas = FigureCanvasAgg(figure)
-    axes = np.atleast_1d(figure.subplots(len(series), 1, sharex=True))
+    grid = figure.subplots(len(series), 1, sharex=True, squeeze=False)
+    axes = np.asarray(grid, dtype=object)[:, 0]
     for axis, item in zip(axes, series, strict=True):
         axis.set_facecolor(BACKGROUND)
         for name, values in item.traces.items():

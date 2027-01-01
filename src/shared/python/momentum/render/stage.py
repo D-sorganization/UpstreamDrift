@@ -96,7 +96,7 @@ def render_stage(
     view = camera or Camera()
     plotter = pv.Plotter(off_screen=True, window_size=list(size))
     try:
-        plotter.set_background(BACKGROUND)
+        plotter.set_background(BACKGROUND)  # type: ignore[arg-type]
         centre = (view.focus[0], view.focus[1], 0.0)
         floor = pv.Disc(center=centre, inner=0.0, outer=1.6, r_res=1, c_res=96)
         plotter.add_mesh(floor, color=_FLOOR)
@@ -120,10 +120,13 @@ def render_stage(
         focus = np.asarray(view.focus, float)
         offset = np.asarray(view.direction, float)
         offset = 6.0 * offset / np.linalg.norm(offset)
-        plotter.camera_position = [tuple(focus + offset), tuple(focus), (0, 0, 1)]
+        plotter.camera.position = tuple(focus + offset)
+        plotter.camera.focal_point = tuple(focus)
+        plotter.camera.up = (0.0, 0.0, 1.0)
         plotter.camera.parallel_projection = True
         plotter.camera.parallel_scale = view.half_height_m
         plotter.enable_anti_aliasing("ssaa")
-        return Image.fromarray(plotter.screenshot(return_img=True))
+        pixels = np.asarray(plotter.screenshot(return_img=True))
+        return Image.fromarray(pixels)
     finally:
         plotter.close()

@@ -10,8 +10,15 @@ import pyvista as pv
 from numpy.typing import NDArray
 from PIL import Image
 
+from ..core import Group
 from ..geometry import glyphs, linear, style
-from ..overlays import SegmentVisibility, joint_connectors, shoulder_board
+from ..geometry.mesh import Mesh as Glyph
+from ..overlays import (
+    SegmentVisibility,
+    joint_connectors,
+    moment_arc,
+    shoulder_board,
+)
 from .context import Context, hex_colour
 from .layout import MAIN_WIDTH, VIEW_SIZE, PanelText, compose_view
 from .plots import Series, line_panel
@@ -36,11 +43,11 @@ def _outward(
     return faces if volume >= 0 else faces[:, ::-1]
 
 
-def _meshes(items: Sequence[object]) -> list[Mesh]:
+def _meshes(items: Sequence[Glyph]) -> list[Mesh]:
     """Adapt lane B's numpy meshes to the stage."""
     result = []
     for item in items:
-        vertices = np.asarray(item.vertices, float)
+        vertices = np.asarray(item.vertices, dtype=np.float64)
         outline = item.role == "outline"
         faces = _outward(vertices, item.faces) if outline else item.faces
         cells = np.column_stack([np.full(len(faces), 3), faces]).ravel()
@@ -104,7 +111,7 @@ def _wrist_panel(context: Context, row: int) -> Image.Image:
 
 
 def _group_panel(
-    context: Context, row: int, label: str, value: Callable[[object], float]
+    context: Context, row: int, label: str, value: Callable[[Group], float]
 ) -> Image.Image:
     traces = {
         name: np.array([value(f.groups[name]) for f in context.payload.frames])
@@ -134,7 +141,7 @@ def _phase(context: Context, row: int) -> float:
 
 def _tori(context: Context, row: int, mode: str) -> list[Mesh]:
     frame = context.payload.frames[row]
-    items: list[object] = []
+    items: list[Glyph] = []
     for name, group in frame.groups.items():
         items += glyphs.torus_glyph(
             group.angular[mode],
@@ -215,7 +222,7 @@ def _stack(kind: str, title: str) -> Builder:
 
 def _linear_stage(context: Context, row: int) -> Stage:
     p_ref, rate_ref = linear.linear_refs(context.payload)
-    items: list[object] = []
+    items: list[Glyph] = []
     if p_ref > 0:
         for name, group in context.payload.frames[row].groups.items():
             items += linear.linear_arrow(group, name, p_ref, rate_ref)
@@ -226,7 +233,7 @@ def _load_stage(context: Context, row: int) -> Stage:
     loads = [i for f in context.payload.frames for i in f.interfaces.values()]
     force = max((_size(i.force) for i in loads), default=0.0)
     moment = max((_size(i.moment) for i in loads), default=0.0)
-    items: list[object] = []
+    items: list[Glyph] = []
     if force > 0 and moment > 0:
         frame = context.payload.frames[row]
         items = linear.interface_arrows(frame, force, moment)
@@ -306,6 +313,26 @@ def _surfboard(context: Context, row: int) -> Image.Image:
     )
 
 
+def _add_hands_moment(
+    context: Context, row: int, mid: NDArray[np.float64], meshes: list[Mesh]
+) -> tuple[str, ...]:
+    """Draw the combined two-hand moment arc; return its label for the notes."""
+    loads = [f.interfaces.get("hands") for f in context.payload.frames]
+    reference = max((_size(i.moment) for i in loads if i), default=0.0)
+    load = loads[row]
+    if load is None or reference <= 0:
+        return ()
+    arc = moment_arc(mid, load.moment, reference=reference)
+    if arc is None:
+        return ()
+    colour = style.MOMENT_COLOR
+    meshes.append(Mesh(_tube(arc.points, 0.012), colour))
+    head = arc.points[-1] - arc.points[-2]
+    cone = pv.Cone(center=arc.points[-1], direction=head, height=0.07, radius=0.03)
+    meshes.append(Mesh(cone, colour))
+    return (f"Cyan arc: {arc.label}",)
+
+
 def _wrist_wheel(context: Context, row: int) -> Image.Image:
     mid = (context.joints["left_wrists"][row] + context.joints["right_wrists"][row]) / 2
     pose = context.wheel.pose(mid, context.rotations[row])
@@ -313,12 +340,14 @@ def _wrist_wheel(context: Context, row: int) -> Image.Image:
     for number, spoke in enumerate(pose.spokes):
         colour = "#ff4d4d" if number == 0 else "#e8e8e8"
         meshes.append(Mesh(_tube(spoke, 0.008), colour))
+    notes = _add_hands_moment(context, row, mid, meshes)
     return _frame(
         context,
         Stage(context.limbs(row), tuple(meshes)),
         _wrist_panel(context, row),
         "Wrist Steering Wheel",
         "Fixed to the wrists at address",
+        notes=notes,
     )
 
 

@@ -42,7 +42,8 @@ def _camera(pose: PoseTrack, joints: Mapping[str, NDArray[np.float64]]) -> Camer
     side = np.cross((0.0, 0.0, 1.0), ahead)
     direction = ahead - 0.35 * side + np.array([0.0, 0.0, 0.32])
     focus = (float(hips[0]), float(hips[1]), 0.95)
-    return Camera(focus, tuple(float(v) for v in direction))
+    x, y, z = (float(v) for v in direction)
+    return Camera(focus, (x, y, z))
 
 
 @dataclass(frozen=True)
@@ -105,7 +106,7 @@ class Context:
             shoulders.tilt_deg,
             rotations,
             wheel,
-            np.array([p.steer_deg for p in poses]),
+            np.degrees(np.unwrap(np.radians([p.steer_deg for p in poses]))),
             np.array([p.tilt_deg for p in poses]),
             _camera(pose, joints),
         )

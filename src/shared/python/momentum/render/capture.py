@@ -61,7 +61,9 @@ def clip(
     rows = np.linspace(0, len(context.pose.time_s) - 1, frames).round().astype(int)
     with imageio.get_writer(path, fps=30, quality=8, macro_block_size=8) as writer:
         for row in rows:
-            writer.append_data(np.asarray(VIEWS[view](context, int(row))))
+            writer.append_data(  # type: ignore[attr-defined]
+                np.asarray(VIEWS[view](context, int(row)))
+            )
     return path
 
 

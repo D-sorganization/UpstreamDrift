@@ -35,7 +35,7 @@ class PanelText:
 
 
 def _font(size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(font_manager.findfont("DejaVu Sans"), size)
+    return ImageFont.truetype(font_manager.findfont("DejaVu Sans"), size)  # type: ignore[operator]
 
 
 def compose_view(
