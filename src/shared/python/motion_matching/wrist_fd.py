@@ -81,7 +81,7 @@ def bounded_source(
         ):
             raise ValueError("invalid controller effort")
         effort = raw.astype(float)
-        passive = np.zeros_like(previous)
+        passive: Array = np.zeros_like(previous)
         if limits.passive is not None:
             passive = np.asarray(limits.passive(q, v))
             if (
