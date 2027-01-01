@@ -49,20 +49,43 @@ def write_receipt(
 
 
 def check_package(root: Path, parts: Sequence[str]) -> list[str]:
-    """Problems with the package at ``root``; an empty list means it passes."""
+    """Return problems; passing requires verified identities for every part."""
     found, problems = {}, []
     for part in parts:
         path = Path(root) / part / RECEIPT
         if not path.is_file():
             problems.append(f"{part}: no receipt, part is missing or unverified")
             continue
-        found[part] = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            problems.append(f"{part}: unreadable receipt: {error}")
+            continue
+        errors = _receipt_errors(receipt, part)
+        if errors:
+            problems.extend(f"{part}: {error}" for error in errors)
+            continue
+        found[part] = receipt
     for key in KEYS:
-        values = {part: str(receipt.get(key)) for part, receipt in found.items()}
+        values = {part: receipt[key] for part, receipt in found.items()}
         if len(set(values.values())) > 1:
             shown = ", ".join(f"{p}={v[:12]}" for p, v in values.items())
             problems.append(f"{key} mismatch: {shown}")
     return problems
+
+
+def _receipt_errors(receipt: object, part: str) -> list[str]:
+    """Require an object with nonempty string identities and the expected part."""
+    if not isinstance(receipt, dict):
+        return ["receipt must be a JSON object"]
+    errors = [
+        f"{key} must be a nonempty string"
+        for key in ("part", *KEYS)
+        if not isinstance(receipt.get(key), str) or not receipt[key].strip()
+    ]
+    if receipt.get("part") != part:
+        errors.append(f"part identity must match {part!r}")
+    return errors
 
 
 def copy_receipt(source: Path, folder: Path, part: str) -> None:
