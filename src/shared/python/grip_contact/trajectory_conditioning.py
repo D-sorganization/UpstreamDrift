@@ -23,8 +23,10 @@ Method (documented, lossless where possible):
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from numbers import Real
 
 import numpy as np
 from scipy.interpolate import PchipInterpolator
@@ -40,6 +42,13 @@ class ConditioningReport:
     repaired_frames: int
     frame_times_s: list[float]
     unwrapped_coordinates: list[str]
+
+
+def _is_finite_real(value: object) -> bool:
+    """True only for a non-bool real number that is finite."""
+    return (
+        isinstance(value, Real) and not isinstance(value, bool) and math.isfinite(value)
+    )
 
 
 def _angular_mask(names: Sequence[str]) -> np.ndarray:
@@ -73,7 +82,12 @@ def detect_ik_outliers(
 ) -> np.ndarray:
     """Boolean mask of frames where many angular coordinates jump together."""
     arr = _check(q, names)
-    if threshold_rad <= 0.0 or min_coordinates < 1 or half_window < 1:
+    if (
+        not _is_finite_real(threshold_rad)
+        or threshold_rad <= 0.0
+        or min_coordinates < 1
+        or half_window < 1
+    ):
         raise ValueError("threshold, min_coordinates and half_window must be positive")
     ang = arr[:, _angular_mask(names)]
     median = median_filter(ang, size=(2 * half_window + 1, 1), mode="nearest")
@@ -101,8 +115,10 @@ def first_discontinuity_time(
     """
     t = np.asarray(time_s, dtype=float)
     arr = unwrap_angular(q, names)
-    if t.ndim != 1 or t.size != arr.shape[0]:
-        raise ValueError("time_s must match the rows of q")
+    if not _is_finite_real(jump_rad):
+        raise ValueError("jump_rad must be finite")
+    if t.ndim != 1 or t.size != arr.shape[0] or not np.all(np.isfinite(t)):
+        raise ValueError("time_s must be finite and match the rows of q")
     jumps = np.abs(np.diff(arr[:, _angular_mask(names)], axis=0)) > jump_rad
     hit = np.flatnonzero(jumps.sum(axis=1) >= min_coordinates)
     return float(t[hit[0] + 1]) if hit.size else None
@@ -122,7 +138,13 @@ def condition_trajectory(
     """
     t = np.asarray(time_s, dtype=float)
     arr = unwrap_angular(q, names)
-    if t.ndim != 1 or t.size != arr.shape[0] or t.size < 4 or np.any(np.diff(t) <= 0):
+    if (
+        t.ndim != 1
+        or t.size != arr.shape[0]
+        or t.size < 4
+        or not np.all(np.isfinite(t))
+        or np.any(np.diff(t) <= 0)
+    ):
         raise ValueError("time_s must be strictly increasing and match q rows (>= 4)")
     bad = detect_ik_outliers(arr, names, **detect_kwargs)  # type: ignore[arg-type]
     good = ~bad

@@ -75,6 +75,7 @@ This directory tracks architecture-impacting decisions for UpstreamDrift.
 | [0064](0064-de-leva-inertia-migration.md) | de Leva Inertia Migration and Legacy Simscape Quarantine | Accepted Plan; Numerical Migration Pending | 2026-12-12 |
 | [0065](0065-measured-prediction-loop-contract.md) | Measured Prediction Loop Contract for Held-Out Scoring of What-If Predictions | Proposed | 2026-12-23 |
 | [0066](0066-api-first-parity-reference.md) | The Headless API Is the Parity Reference | Accepted | 2026-12-24 |
+| [0067](0067-club-fitting-pose.md) | Club Fitting Geometry and Sampled Head Pose | Proposed | 2026-12-31 |
 
 Note: ADR 0013 was amended on 2026-05-31 to document the CC-32
 canonical-core app-shell registry reuse of the embeddable-tool contract.

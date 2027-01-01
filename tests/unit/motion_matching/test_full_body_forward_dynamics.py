@@ -25,7 +25,11 @@ from src.shared.python.motion_matching.full_body_forward_dynamics import (
     ContactAuditResult,
     ForwardRolloutResult,
     evaluate_polynomial_torques,
+    fit_polynomial_torque_coefficients,
     simulate_full_body_forward,
+)
+from src.shared.python.motion_matching.polynomial_torque import (
+    evaluate_polynomial_torque,
 )
 from src.shared.python.motion_matching.tour_capture_contract import (
     load_tour_capture,
@@ -68,6 +72,38 @@ def test_evaluate_polynomial_torques() -> None:
         assert torques[coord_names[i]] == 0.0
     assert torques[coord_names[6]] == 10.0
     assert torques[coord_names[7]] == 2.5  # 5.0 * (0.5 / 1.0)
+
+
+def test_fit_polynomial_torque_coefficients_recovers_exact_basis() -> None:
+    """Least-squares fit recovers exact degree-6 coefficients for exact data (#18051)."""
+    grid = np.linspace(0.0, 1.0, 25)
+    true_coeffs = np.arange(14, dtype=float).reshape(2, 7) - 3.0
+    torques = np.array(
+        [evaluate_polynomial_torque(true_coeffs, float(t)) for t in grid]
+    )
+
+    fitted = fit_polynomial_torque_coefficients(grid, torques)
+
+    assert fitted.shape == true_coeffs.shape
+    np.testing.assert_allclose(fitted, true_coeffs, atol=1e-8)
+    rebuilt = np.array([evaluate_polynomial_torque(fitted, float(t)) for t in grid])
+    np.testing.assert_allclose(rebuilt, torques, atol=1e-8)
+
+
+def test_fit_polynomial_torque_coefficients_rejects_bad_inputs() -> None:
+    """Fail closed on mismatched, non-finite, or underdetermined samples (#18051)."""
+    grid = np.linspace(0.0, 1.0, 10)
+    torques = np.zeros((10, 2))
+    with pytest.raises(ValueError, match="finite"):
+        fit_polynomial_torque_coefficients(
+            grid, np.where(grid[:, None] > 0, np.nan, torques)
+        )
+    with pytest.raises(ValueError, match="rows"):
+        fit_polynomial_torque_coefficients(grid, torques[:-1])
+    with pytest.raises(ValueError, match="degree"):
+        fit_polynomial_torque_coefficients(grid[:3], torques[:3])
+    with pytest.raises(ValueError, match="finite"):
+        fit_polynomial_torque_coefficients(np.where(grid > 0, np.inf, grid), torques)
 
 
 def test_simulate_full_body_forward_short() -> None:

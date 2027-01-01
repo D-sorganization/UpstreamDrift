@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -13,8 +13,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "scripts" / "config" / "pip_audit_waivers.json"
 VULN = "CVE-2026-137940"
-WAIVED_ON = date(2026, 12, 21)
-EXPIRY = date(2027, 1, 4)
+# The day the owner approved the renewal; the window is measured from it.
+WAIVED_ON = date(2026, 12, 31)
+EXPIRY = date(2027, 1, 14)
+# Last day the waiver applies is EXPIRY; it is refused from the next day.
+FIRST_REFUSED = EXPIRY + timedelta(days=1)
 MAX_WINDOW_DAYS = 14
 
 pytestmark = pytest.mark.unit
@@ -93,7 +96,7 @@ def test_waiver_lapses_the_day_after_its_expiry(tmp_path) -> None:
         _write_manifest(tmp_path / "waivers.json", EXPIRY.isoformat())
     )
 
-    assert module.find_expired_waivers(waivers, today=date(2027, 1, 5)) == waivers
+    assert module.find_expired_waivers(waivers, today=FIRST_REFUSED) == waivers
     assert module.find_expired_waivers(waivers, today=EXPIRY) == []
 
 
@@ -127,7 +130,7 @@ def test_cli_emits_the_ignore_flag_only_while_the_waiver_is_live(
     ("today", "expected"),
     [
         (EXPIRY.isoformat(), (0, f"--ignore-vuln\n{VULN}\n")),
-        ("2027-01-05", (1, "")),
+        (FIRST_REFUSED.isoformat(), (1, "")),
     ],
 )
 def test_committed_manifest_flag_disappears_once_lapsed(
@@ -164,7 +167,7 @@ def test_default_evaluation_date_is_utc_not_host_local(tmp_path, monkeypatch) ->
         @classmethod
         def now(cls, tz=None):
             assert tz is timezone.utc
-            return cls(2027, 1, 5, 0, 30, tzinfo=tz)
+            return cls(2027, 1, 15, 0, 30, tzinfo=tz)
 
     monkeypatch.setattr(module, "datetime", _UtcClock)
 

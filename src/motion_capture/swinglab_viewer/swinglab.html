@@ -12,6 +12,7 @@
 header,.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,#tools,#bar{padding:8px 14px;background:#14232cee}h1{margin:0 auto 0 0;font-size:16px}
 #sides{accent-color:#7fd6c2}header label{display:flex;align-items:center;gap:4px;min-height:44px;cursor:pointer}
 button,select{min-height:36px;padding:6px 12px;border:1px solid #38505d;border-radius:8px;background:#1d303b;color:inherit;font:inherit;cursor:pointer}
+#rotation button[aria-pressed="true"]{background:#93dfd1;color:#10262a;border-color:#93dfd1}
 button:hover:enabled{background:#2a4452}button:disabled{opacity:.45;cursor:default}:focus-visible{outline:2px solid #7fd6c2;outline-offset:2px}
 #open{background:#0c7a6b;border-color:transparent}#side{flex:1;min-height:0;display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:10px 14px}#hud #side{pointer-events:none}
 #drawer{width:230px;max-height:100%;overflow:auto;padding:8px 12px;border-radius:10px;background:#14232cee}summary{cursor:pointer;font-weight:600;min-height:28px}
@@ -23,7 +24,28 @@ fieldset{margin:8px 0 0;padding:0;border:0}legend{padding:0;color:#a9bcc4;font-s
 output,#status{font-family:ui-monospace,monospace;font-size:13px}#frameRow,#status{flex-basis:100%}#status{min-height:18px;overflow-wrap:anywhere}small{color:#a9bcc4}
 .key{display:inline-block;width:14px;height:10px;margin:0 4px 0 10px;border-radius:2px;background:#3f8f7f}.short{background:repeating-linear-gradient(135deg,#ffb020 0 3px,#4a3510 3px 6px)}.lost{background:#ff4d3d}
 body[data-backdrop="studio-light"]{background:#dfe8ea;color:#14232c}body[data-backdrop="studio-light"] :is(header,#tools,#bar,#drawer,#error,#events){background:#eef3f4ee}body[data-backdrop="studio-light"] :is(small,legend){color:#4c626b}
-#views{align-self:stretch;min-height:0;display:flex;flex-direction:column;align-items:flex-start;gap:8px}#hud #views{pointer-events:none}#views>*{pointer-events:auto}
+#cohort{background:#11212b;color:#edf5f9;border:1px solid #38505d;border-radius:16px;width:min(850px,96vw);max-width:96vw;max-height:94dvh;padding:20px;color-scheme:dark}
+#explore{min-height:44px}
+#cohort #importCohort{background:#11675d;border-color:#28877b}
+#cohortError{color:#ffb195}#cohort p{margin:8px 0 0}
+#axes{margin:14px 0;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+#axes label{min-width:0;color:#9fbcc9;font-weight:600;font-size:12px}
+#axes select{display:block;width:100%;margin-top:4px;font-size:14px;font-weight:400}
+#stats{display:grid;grid-template-columns:repeat(4,1fr);background:#1b313f;border-radius:10px;padding:10px 0;text-align:center;color:#a9c8d5;font-size:12px}
+#stats strong{display:block;color:#8be4d1;font:600 21px/1.35 system-ui;font-variant-numeric:tabular-nums}
+#scatter{display:block;width:100%;height:248px;cursor:crosshair}
+#point{display:block;min-height:24px;color:#b4d0df;overflow-wrap:anywhere}
+#cohort table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums;font-size:13px}
+#cohort :is(td,th){padding:7px 4px;border-bottom:1px solid #304653}
+#cohort tr>:first-child{text-align:left;max-width:180px;overflow-wrap:anywhere}
+#cohort caption{text-align:left;font-weight:600;padding-top:8px;overflow-wrap:anywhere}
+#cohortHelp{color:#b5cad5}#cohortInfo{color:#ffca80;font-size:13px}
+@media(max-width:600px){
+ #cohort{padding:12px}#cohort h2{width:75%}#closeCohort{order:-1;min-width:44px}
+ #axes{grid-template-columns:1fr;gap:6px}#scatter{height:198px}
+ #cohort table{font-size:11px}#cohort :is(td,th){padding:6px 2px}#stats strong{font-size:17px}
+}
+#views{align-self:stretch;min-height:0;display:flex;flex-direction:column;align-items:flex-start;gap:4px}#hud #views{pointer-events:none}#views>*{pointer-events:auto}
 #delivery{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
 #delivery[open]{width:314px}#delivery summary{color:#8be4d1;font-weight:650;padding:12px 14px;min-height:44px}
 #setup{padding:0 14px 12px}#setup .row{justify-content:space-between;gap:4px}
@@ -37,7 +59,7 @@ dd span{margin-left:auto;font-weight:600}dd small{width:68px;text-align:right}#d
 #setup #editReference{width:auto;margin:0;background:#1d303b}
 #inspector{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;overflow-wrap:anywhere;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}
 #inspector[open]{width:314px}#inspector summary{color:#8fe4d4;font-weight:650;padding:12px 14px;min-height:44px}
-#checks{padding:0 14px 10px}#checks p{margin:3px 0}#checks [data-bad=true]{color:#ffad8e}#checks label{white-space:nowrap}
+#checks{padding:0 14px 10px;line-height:1.25}#checks p{margin:3px 0}#checks [data-bad=true]{color:#ffad8e}#checks label{white-space:nowrap}
 #checks select,#checks button{background:#203844;color:#fff;min-height:44px}
 #checks button:enabled:hover{background:#325868}
 #checks button:disabled{opacity:1;color:#b9c9d0}
@@ -61,6 +83,12 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #rotation summary{padding:12px 0;min-height:44px;color:#93dfd1;font-weight:600}#rotation .row{gap:6px}
 #rotation label{display:grid;gap:3px;flex:1;min-width:0;font-size:12px;color:#bcd2df}
 #rotation input,#rotation select{width:100%;min-width:0;min-height:44px;padding:6px;border-radius:6px;background:#0f1a21;border:1px solid #446070;color:#fff;font:16px system-ui}
+#export{color:#e6eef0;max-width:100%;min-height:44px;overflow:auto;border:1px solid #36505d;border-radius:12px;background:#14232cf7;box-shadow:0 6px 18px #0003}#export[open]{width:314px}
+#export summary{color:#93dfd1;font-weight:600;padding:12px 14px;min-height:44px}#exportSetup{padding:0 14px 12px}
+#exportSetup label{display:grid;gap:3px;font-size:12px;color:#bcd2df;margin:0 0 8px}#exportSetup :is(input,select){width:100%;min-width:0;min-height:44px;padding:6px;border-radius:6px;background:#0f1a21;border:1px solid #446070;color:#fff;font:14px system-ui}
+#exportSetup .row{gap:6px}#exportSetup button{margin:4px 0}#exportStatus{display:block;color:#bcd2df;overflow-wrap:anywhere}
+/* On a wide window the closed titles tighten beside an open panel, which keeps its full height. */
+@media(min-width:721px){#views:has(>details[open])>details:not([open]){min-height:36px}#views:has(>details[open])>details:not([open])>summary{min-height:34px;padding-block:7px}}
 #readings{margin:10px 0 12px;overflow-wrap:anywhere}#readings strong{color:#7fd6c2}#readings small{color:#a9bcc4}#angle{margin-left:10px}
 #axial,#peaks{display:block;font:13px/1.6 system-ui;font-variant-numeric:tabular-nums}#peaks{color:#bcd2df}
 @media(max-width:580px){
@@ -69,18 +97,20 @@ body[data-backdrop="studio-light"] #events #ghostPin{accent-color:#94215b}
 #metrics p{font-size:11px;margin:6px 0}#metrics summary{position:sticky;top:0;background:#14232c}
 }
 @media(max-width:720px){
- body:has(:is(#delivery,#events,#metrics,#rotation)[open]) :is(#cameras,#drawer,#tools){display:none}
+ body:has(:is(#delivery,#events,#metrics,#rotation,#export,#coach)[open]) :is(#cameras,#drawer,#tools){display:none}
  body:has(#inspector[open]) :is(#cameras,#drawer,#frameRow){display:none}
- /* With every panel closed the five titles fit above the tools; a wider font scrolls them. */
- #views:not(:has(>details[open])){gap:4px;overflow-y:auto}
+ /* With every panel closed the titles fit above the tools, the last two sharing a row; a wider font scrolls them. */
+ body:not(.compact) #views:not(:has(>details[open])){display:grid;grid-template-columns:auto auto;grid-auto-rows:max-content;justify-content:start;align-content:start;justify-items:start;gap:4px;overflow-y:auto;flex-shrink:0;max-width:calc(100% - 92px)}
+ body:not(.compact) #views:not(:has(>details[open]))>:not(#rotation,#export){grid-column:1/-1}
  #views>details:not([open]){flex-shrink:0}
  #views>details:not([open])>summary{padding-block:4px;line-height:1.25;align-content:center}
+ #views>#coach:not([open]){position:absolute;right:14px;top:58px} /* Under Traces, where there is room. */
  #cameras{gap:4px}#cameras button{padding:6px;font-size:13px}
  /* One panel at a time: the closed ones give it their room, and the swing keeps 260px. */
  #views:has(>details[open])>details:not([open]){display:none}
  #side:has(#views>details[open])>#views{flex:1}
- :is(#delivery,#events,#metrics,#rotation)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
- #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px;line-height:1.25}#checks p{margin:1px 0}
+ :is(#delivery,#events,#metrics,#rotation,#export)[open]{width:auto;align-self:stretch;max-height:calc(100% - 260px)}
+ #views>#inspector[open]{width:auto;align-self:stretch;max-height:calc(100% - 200px)}#checks{font-size:13px}#checks p{margin:1px 0}
  #checks .row{gap:4px}#checks :is(select,button){padding:6px}
  #inspector summary{position:sticky;top:0;padding:10px 14px;background:#14232c}
  #delivery[open] summary{padding:10px 14px}#setup{padding-bottom:4px}#setup dl{margin-top:4px}dd{padding:2px 0}
@@ -92,6 +122,17 @@ body[data-backdrop="studio-light"] #hover{background:#fffffff0;color:#14232c}bod
 body[data-backdrop="parkland"] .swatch{outline:2px solid #dfe8ea}
 .compact header,.compact #tools,.compact #side>*{display:none}@media(max-width:700px){#bar{flex-wrap:wrap}#track{order:1;flex-basis:100%}#time{margin-left:auto}}
 @media(max-width:640px){header{gap:2px 8px;padding:4px 14px}header h1{order:-2}header label:has(#backdrop){order:-1}label:has(#backdrop) span{display:none}#backdrop{min-height:44px;padding:6px 5px}#summary{width:100%}header button{min-height:44px;padding:6px 9px}}
+#side{position:relative}#coach{min-height:44px;max-width:100%;overflow:auto;scroll-padding-top:48px;color:#e6eef0;background:#14232cf7;border:1px solid #36505d;border-radius:12px;box-shadow:0 6px 18px #0003}
+#coach summary{position:sticky;top:0;z-index:1;min-height:44px;background:#14232c;padding:12px 14px;color:#8be4d1}#coach[open]{width:330px}#coachTools{padding:0 14px 12px}#coachTools [hidden]{display:none}
+#coach .row{justify-content:space-between;margin-bottom:8px;gap:4px}#coach label{font-size:13px;color:#c0d2da}
+#coach :where(select,input:not([type=checkbox])){display:block;font:14px system-ui;padding:6px 8px;border-radius:7px;border:1px solid #435e6b;background:#0f1a21;color:white;min-height:38px;max-width:100%}
+#coach label select{max-width:165px}#coach input[type=text],#coachPoint,#coachXYZ{width:100%;margin:6px 0}
+#coach section,#coachList{border-top:1px solid #36505d;padding-top:10px}
+#coach button{padding:6px 9px;font-size:13px}#coach #addCoach{background:#11675d;color:white;border-color:#28877b}
+#coachError{color:#ffafa5;font-size:13px;margin:6px 0}#coach input[type=checkbox]{accent-color:#8be4d1}
+@media(max-width:720px){#views>#coach[open]{width:100%;max-height:calc(100% - 264px);background:#14232c}#coach button,#coach select{min-height:44px}}
+#side #coachCues{display:block;position:absolute;width:max-content;bottom:10px;left:50%;transform:translateX(-50%);max-width:min(320px,85%);max-height:35%;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;color:white}
+#coachCues div{background:#14232cef;border-left:3px solid #8be4d1;margin-top:4px;padding:5px 10px;border-radius:3px}
 dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:14px;width:min(680px,95vw);padding:18px;overflow-wrap:anywhere}
 #comparison small{color:#a9bcc4}dialog::backdrop{background:#060c12bb}dialog h2{margin:0 auto 0 0;font-size:18px}dialog select{max-width:100%}
 #bands{width:100%;height:190px;display:block}#phase{width:100%;accent-color:#7fd6c2}
@@ -101,6 +142,22 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 </head>
 <body>
 <div id="stage"><canvas id="scene" aria-label="3D swing. Drag to orbit, scroll to zoom, hover a trace for details."></canvas></div>
+<dialog id="cohort" aria-labelledby="cohortTitle">
+<div class="row"><h2 id="cohortTitle">Cohort explorer</h2>
+<button id="importCohort">Open JSON</button><input id="cohortFile" type="file" accept=".json" multiple hidden>
+<button id="saveCohort" disabled>Export</button><button id="closeCohort" aria-label="Close explorer">✕</button></div>
+<p id="cohortHelp">Select one or more local SwingLab cohort files. To prepare RW3 and C3D captures, run <code>python -m src.motion_capture.swinglab_cohort index.csv cohort.json</code> with file, player, group and club columns.</p>
+<p id="cohortError" role="alert"></p>
+<div id="analysis" hidden>
+<div id="axes"><label>X axis<select id="xMetric"></select></label><label>Y axis<select id="yMetric"></select></label></div>
+<div id="stats"></div>
+<canvas id="scatter" role="img" aria-label="Scatter plot with linear trend. Select a point for its player and club."></canvas>
+<output id="point"></output>
+<p id="cohortInfo"></p>
+<div style="overflow:auto"><table><caption id="distribution"></caption>
+<thead><tr><th>Group</th><th>N</th><th>Mean</th><th>Median</th><th>IQR</th><th>SD</th></tr></thead><tbody id="groupRows"></tbody></table></div>
+<p><small id="provenance"></small></p>
+</div></dialog>
 <div id="hud">
 <header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3" hidden><button id="open">Open RW3 file</button></header>
 <p id="error" role="alert"></p>
@@ -165,14 +222,57 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <label>Impact<input id="impact" type="number" min="0" placeholder="Frame"></label>
 <label>Lead Arm<select id="axialLead"><option value="">Select</option><option value="L">Left</option><option value="R">Right</option></select></label>
 </div>
+<div class="row">
+<button id="centerPlanes" aria-pressed="false" disabled>Address Planes</button>
+<button id="centerGround" aria-pressed="false" disabled>Ground Projections</button>
+</div>
+<small id="centerStatus" role="status"></small>
 <div id="readings"><strong>Spine-Axis X-Factor</strong><span id="angle"></span> <small>· Derived</small>
 <output id="axial"></output><div id="peaks"></div></div>
 </details>
+<details id="export" name="panel">
+<summary>Export</summary>
+<div id="exportSetup">
+<label>Player name<input id="reportPlayer" type="text" autocomplete="off"></label>
+<div class="row"><button id="pngExport">Save frame PNG</button><button id="reportExport">Download player report</button></div>
+<label>Video speed<select id="videoSpeed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
+<div class="row"><button id="videoExport">Record swing video</button><button id="videoCancel" hidden>Cancel video</button></div>
+<label>Coach note<input id="noteText" type="text" autocomplete="off"></label>
+<button id="addNote">Add note at current frame</button>
+<output id="exportStatus" role="status"></output>
 </div>
-<details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details></div>
+</details>
+<details id="coach" name="panel">
+<summary>Coaching</summary>
+<div id="coachTools"><div class="row">
+<label>Guide<select id="coachKind"><option value="pin">Pin</option><option value="line">Line</option><option value="extension">Extended line</option><option value="plane">Plane</option><option value="note">Note</option></select></label>
+<label>Landmark<select id="coachLandmark"><option value="">None</option><option>P1</option><option>P2</option><option>P3</option><option>P4</option><option>P5</option><option>P6</option><option>P7</option><option>P8</option><option>P9</option><option>P10</option></select></label>
+<label>Color<input id="coachColor" type="color" value="#ff7488"></label>
+</div>
+<div id="coachPoints">
+<div class="row"><label>Anchor<select id="coachStart"></select></label><label><input type="checkbox" id="coachStartFloor"> Ground</label></div>
+<input id="coachPoint" aria-label="Custom anchor in metres" placeholder="X Y Z (m), e.g. 1 0 0">
+<div id="secondPoint" class="row"><label>End<select id="coachEnd"></select></label><label><input type="checkbox" id="coachEndFloor"> Ground</label></div>
+<div id="normal"><label>Plane normal<select id="coachNormal"><option value="[0,0,1]">Horizontal · Z</option><option value="[1,0,0]">Vertical · X</option><option value="[0,1,0]">Vertical · Y</option><option value="shaft">Shaft · End + target</option><option value="custom">Custom</option></select></label>
+<input id="coachXYZ" aria-label="Custom normal X Y Z" placeholder="X Y Z, e.g. 0 1 1"></div>
+</div>
+<input type="text" id="coachText" maxlength="1000" placeholder="Label or coaching note" aria-label="Label or coaching note">
+<div class="row"><label><input type="checkbox" id="coachLock"> All frames</label><button id="addCoach">Add at frame</button></div>
+<p id="coachError" role="alert"></p>
+<div id="coachList"></div>
+<div class="row"><button id="saveCoach">Save JSON</button><button id="importCoach">Load JSON</button><button id="clearCoach">Clear</button></div>
+<input type="file" id="readCoach" accept=".json" hidden>
+<div id="coachRow" hidden><section>
+<div class="row"><button title="Go to frame"></button><button title="Change scope"></button><input type="color" aria-label="Guide color"></div>
+<input type="text" maxlength="1000" aria-label="Edit label or note">
+<div class="row"><button></button><button>Delete</button></div>
+</section></div></div></details>
+</div>
+<details id="drawer" open><summary>Traces</summary><div id="presets" class="row"></div><p id="warning" role="status"></p><div id="joints"></div></details><div id="coachCues"></div></div>
 <div id="tools" class="row"><div id="frameRow" class="row"><label>Up <select id="up"></select></label><label>Target <select id="target"></select></label>
 <button id="confirm">Confirm</button><small id="badge"></small>
 <span aria-live="polite">Validation Inspector · <span id="warnings"></span></span></div>
+<button id="explore">Cohort</button>
 <label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
 <button id="gap">Next gap</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden><label>Rail <select id="joint"></select></label>
 <small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>

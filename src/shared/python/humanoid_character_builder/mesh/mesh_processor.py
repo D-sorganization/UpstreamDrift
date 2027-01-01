@@ -119,10 +119,10 @@ class MeshProcessor:
 
         # Handle scene objects
         if isinstance(mesh, trimesh.Scene):
-            meshes = list(mesh.geometry.values())
-            if not meshes:
-                raise ValueError("Scene contains no geometry")
-            mesh = trimesh.util.concatenate(meshes)
+            # Geometry entries are local and may be instanced at multiple nodes.
+            mesh = mesh.to_mesh()
+            if mesh.is_empty:
+                raise ValueError("Scene contains no mesh geometry")
 
         return mesh
 
@@ -203,7 +203,7 @@ class MeshProcessor:
             trimesh.repair.fill_holes(submesh)
             submesh.fix_normals()
 
-        if config.simplify and config.target_faces:
+        if config.simplify and config.target_faces is not None:
             submesh = self._simplify_mesh(submesh, config.target_faces)
 
         if config.center_at_origin:
@@ -334,14 +334,20 @@ class MeshProcessor:
 
         Returns:
             Simplified trimesh.Trimesh
+
+        Raises:
+            ValueError: An invalid or unmet face budget. No file is written.
         """
         if not self._trimesh_available:
             raise ImportError("trimesh is required")
 
-        if target_faces is None and ratio is not None:
-            target_faces = int(len(mesh.faces) * ratio)
+        if target_faces is None:
+            fraction = 0.5 if ratio is None else ratio
+            if isinstance(fraction, bool) or not 0 < fraction <= 1:
+                raise ValueError("ratio must be in (0, 1]")
+            target_faces = int(len(mesh.faces) * fraction)
 
-        simplified = self._simplify_mesh(mesh, target_faces or len(mesh.faces) // 2)
+        simplified = self._simplify_mesh(mesh, target_faces)
 
         if output_path:
             simplified.export(str(output_path))
@@ -349,33 +355,34 @@ class MeshProcessor:
         return simplified
 
     def _simplify_mesh(self, mesh: Any, target_faces: int) -> Any:
-        """Internal mesh simplification."""
-        if target_faces is None:
-            raise ValueError("target_faces must be provided")
-        import trimesh
-
-        # Try quadric decimation if available
+        """Keep a nonempty mesh inside the requested face budget."""
+        if (
+            isinstance(target_faces, bool)
+            or not isinstance(target_faces, (int, np.integer))
+            or target_faces < 1
+        ):
+            raise ValueError("target_faces must be a positive integer")
+        if not len(mesh.faces):
+            raise ValueError("Cannot simplify a mesh without faces")
+        if len(mesh.faces) <= target_faces:
+            return mesh.copy()
         try:
-            simplified = mesh.simplify_quadric_decimation(target_faces)
-            return simplified
-        except (AttributeError, ValueError, RuntimeError) as e:
-            logger.debug("quadric_decimation unavailable, trying fallback: %s", e)
-
-        # Fallback: vertex clustering
-        try:
-            # Estimate cluster size to achieve target face count
-            current_faces = len(mesh.faces)
-            reduction = target_faces / current_faces
-            pitch = mesh.extents.max() * (1 - reduction) / 10
-
-            simplified = trimesh.voxel.ops.points_to_marching_cubes(
-                mesh.vertices, pitch=pitch
+            simplified = mesh.simplify_quadric_decimation(face_count=int(target_faces))
+        except (
+            AttributeError,
+            ImportError,
+            ValueError,
+            RuntimeError,
+            IndexError,
+            TypeError,
+        ) as exc:
+            raise ValueError(f"Cannot simplify to {target_faces} faces: {exc}") from exc
+        count = len(simplified.faces)
+        if not 0 < count <= target_faces:
+            raise ValueError(
+                f"Decimation produced {count} faces, expected 1 to {target_faces}"
             )
-            return simplified
-        except (ValueError, ZeroDivisionError, OverflowError, TypeError):
-            # Return original if simplification fails
-            logger.warning("Mesh simplification failed, returning original")
-            return mesh
+        return simplified
 
     def create_collision_mesh(
         self,

@@ -337,11 +337,21 @@ def test_clamp_to_first_placement_none_disables_limit_and_validates(
 
 
 def test_replace_run_markers_tracks_first_placement_across_passes(
-    plant, truth, swing
+    plant, truth, swing, monkeypatch
 ) -> None:
     """replace_run_markers remembers the initial placement across multiple passes."""
     from dataclasses import dataclass
     from types import SimpleNamespace
+
+    from src.shared.python.motion_matching.pipeline import address as address_mod
+
+    monkeypatch.setattr(
+        address_mod,
+        "best_address",
+        lambda _lane, _kin, address_q, *, girdle_seeds=None: SimpleNamespace(
+            q=address_q, marker_rms_m=0.0, girdle_seeds=girdle_seeds
+        ),
+    )
 
     q, points = swing
     first = _shifted(truth, 0.08)
