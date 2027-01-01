@@ -57,6 +57,7 @@ def flags(values: np.ndarray) -> np.ndarray:
 
 
 def sample(g: Any, times: np.ndarray) -> np.ndarray:
+    """Return calibrated angles indexed by time, side and joint motion."""
     import mujoco
 
     names = {"LowerTorso"}
@@ -80,6 +81,7 @@ def sample(g: Any, times: np.ndarray) -> np.ndarray:
 
 
 def unit(v: np.ndarray) -> np.ndarray:
+    """Normalize a viewing direction or reject a degenerate vector."""
     length = np.linalg.norm(v)
     if not length > 1e-8:
         raise ValueError("Degenerate view")
@@ -159,6 +161,7 @@ def closeup(g: Any, u: float, values: np.ndarray, title: str, path: Path) -> Non
 
 
 def plot(path: Path, club: str, t: np.ndarray, data: np.ndarray, top: float) -> None:
+    """Plot bilateral angle traces with reference bands and the top of swing."""
     import matplotlib.pyplot as plt
 
     fig, axes = plt.subplots(3, 2, figsize=(13, 9), sharex=True, layout="constrained")
@@ -218,6 +221,7 @@ Midpoints are temporal, rounded to a frame. Follow-through is halfway from impac
 
 
 def report(out: Path, club: str, g: Any, events: dict, lines: list[str]) -> None:
+    """Validate swing events and export one club's traces and annotated views."""
     a, top, impact, end = (events[k] for k in ("address", "top", "contact", "finish"))
     if not (np.isfinite(events["rate"]) and events["rate"] > 0):
         raise ValueError("Expected a positive finite sample rate")
@@ -272,6 +276,7 @@ def report(out: Path, club: str, g: Any, events: dict, lines: list[str]) -> None
 
 
 def main() -> None:
+    """Generate the driver and 7-iron reports and write their local index."""
     import export
     import poses
     import tlo
