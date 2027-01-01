@@ -134,6 +134,7 @@ class ShaftRun:
     max_grip_deviation_m: float | None = None
     static_bend_residual_rad: float | None = None
     step_stability_number: float | None = None
+    tip_world_m: np.ndarray | None = None
 
     def __post_init__(self) -> None:
         residual = self.static_bend_residual_rad
@@ -370,7 +371,7 @@ def _head_series(sim: _ChainSim, times, qcs, vcs, head, target) -> dict:
     y_t = np.cross(_UP, target)
     jacp, n = np.zeros((3, m.nv)), len(times)
     out: dict[str, np.ndarray] = {
-        k: np.zeros((n, 3)) for k in ("defl", "centre", "vel", "rc", "rv")
+        k: np.zeros((n, 3)) for k in ("defl", "centre", "vel", "rc", "rv", "tip")
     }
     out |= {k: np.zeros((n, 3, 3)) for k in ("R_tip", "R_rigid")}
     out |= {k: np.zeros(n) for k in ("face", "loft", "lie", "grip_dev")}
@@ -380,6 +381,7 @@ def _head_series(sim: _ChainSim, times, qcs, vcs, head, target) -> dict:
         mj.mj_kinematics(m, d)
         mj.mj_comPos(m, d)
         R, p = d.site_xmat[site].reshape(3, 3).copy(), d.site_xpos[site].copy()
+        out["tip"][i] = p
         centre = R @ off + p
         mj.mj_jac(m, d, jacp, None, centre, tip_body)
         d.qpos[7:] = 0.0  # straight chain: the rigid club in the same motion
@@ -494,6 +496,7 @@ def simulate_grip_driven_shaft(
         motion.repaired_times_s,
         _impact_chain_points(sim, times, qcs, impact_time_s),
         float(np.max(o["grip_dev"])),
+        tip_world_m=o["tip"],
         static_bend_residual_rad=sim.start_bend_residual_rad,
         step_stability_number=cfg.integration_dt_s * sim.fastest_rate(t0, qcs[0]),
     )
