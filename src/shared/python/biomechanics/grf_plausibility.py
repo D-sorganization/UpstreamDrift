@@ -19,7 +19,7 @@ oscillation count, and root jerk. Centre-of-pressure inside the foot
 hull is report-only until validated on optical trials.
 
 Units are SI (z-up, metres, newtons, seconds); dimensionless force
-metrics are normalised by body weight ``mass * 9.80665``.
+metrics are normalised by body weight (``mass * GRAVITY_M_S2``).
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ from src.shared.python.biomechanics.grf_cop_physics import (
     _as_scalar,
     _check,
 )
+from src.shared.python.core.physics_constants import GRAVITY_M_S2
 
 __all__ = [
     "CopPlausibilityReport",
@@ -53,7 +54,6 @@ __all__ = [
 
 Array: TypeAlias = NDArray[np.float64]
 
-GRAVITY_M_S2 = 9.80665
 _LABEL_PLAUSIBLE = "GRF_PLAUSIBLE"
 _LABEL_UNVERIFIED = "GRF_UNVERIFIED"
 _LABEL_ASSUMED_TIMEBASE = "ASSUMED_TIMEBASE"
