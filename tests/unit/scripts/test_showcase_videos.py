@@ -24,7 +24,7 @@ CAMERA = {"eye": [-6.0, 0.0, 1.0], "at": [0.0, 0.0, 1.0], "fov": 30.0}
 def _work(folder: Path, count: int = 4) -> Path:
     """A tiny synthetic work folder: flat grey frames and two cameras."""
     folder.mkdir()
-    timeline = {
+    timeline: dict[str, Any] = {
         "frames": [{"frame": i, "ball": [0.0, 0.1 * i, 1.0]} for i in range(count)],
         "cam": {"fo": CAMERA, "dtl": {**CAMERA, "eye": [0.0, 6.0, 1.0]}},
         "pane": {"fo": [64, 48], "dtl": [32, 48]},
@@ -45,7 +45,7 @@ def _work(folder: Path, count: int = 4) -> Path:
 def _writer(frames: Iterator[Any], path: Path, fps: float, size: Any) -> Any:
     count = sum(1 for frame in frames if frame.shape == (size[1], size[0], 3))
     path.write_bytes(b"video %d" % count)
-    return "fake", count
+    return "libx264", count
 
 
 def test_target_projects_to_the_pane_centre_and_up_is_up() -> None:

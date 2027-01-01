@@ -9,7 +9,10 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Sequence
 import itertools
 import json
+import math
 from pathlib import Path
+import subprocess
+from tempfile import TemporaryFile
 from typing import Any
 
 import numpy as np
@@ -19,12 +22,55 @@ from scripts.showcase_frames.job import MODES, PANES
 from scripts.showcase_render.runner import sha256
 from scripts.showcase_videos.camera import Camera
 from scripts.showcase_videos.videos import VIDEOS, Sample, Video
-from src.shared.python.impact_parameters.flight_video import write_mp4
+from src.shared.python.video_codec import find_ffmpeg
 
 MANIFEST = "videos.manifest.json"
 FPS = 30.0
 
 Writer = Callable[..., tuple[str, int]]
+
+
+def write_golfer_mp4(
+    frames: Iterator[np.ndarray], path: Path, fps: float, size: tuple[int, int]
+) -> tuple[str, int]:
+    """Encode RGB frames with libx264, yuv420p, CRF 16 and faststart.
+
+    Preconditions: positive finite fps, positive even dimensions, uint8 RGB
+    frames. Raw frames are spooled to temporary disk, keeping memory bounded.
+    Postcondition: ffmpeg succeeded; unsupported/failed encoding raises.
+    """
+    if not math.isfinite(fps) or fps <= 0:
+        raise ValueError("fps must be positive and finite")
+    if len(size) != 2 or any(n <= 0 or n % 2 for n in size):
+        raise ValueError("size must contain two positive even dimensions")
+    ffmpeg = find_ffmpeg()
+    if ffmpeg is None:
+        raise RuntimeError("H.264 encoding requires ffmpeg with libx264")
+    with TemporaryFile() as raw:
+        count = 0
+        for frame in frames:
+            if frame.dtype != np.uint8 or frame.shape != (size[1], size[0], 3):
+                raise ValueError("frame must be uint8 (height, width, 3)")
+            raw.write(frame.tobytes())
+            count += 1
+        if not count:
+            raise ValueError("at least one frame is required")
+        raw.seek(0)
+        command = [
+            ffmpeg, "-y", "-v", "error", "-f", "rawvideo",
+            "-pixel_format", "rgb24", "-video_size", f"{size[0]}x{size[1]}",
+            "-framerate", str(fps), "-i", "pipe:0", "-an",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16",
+            "-movflags", "+faststart", str(path),
+        ]  # fmt: skip
+        try:
+            subprocess.run(  # noqa: S603 - fixed argv, no shell
+                command, stdin=raw, capture_output=True, check=True, timeout=600
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            path.unlink(missing_ok=True)
+            raise RuntimeError("H.264 encoding failed; no video promoted") from error
+    return "libx264", count
 
 
 def _timeline(path: Path, mode: str) -> tuple[list[int], list[Any], dict[str, Camera]]:
@@ -80,12 +126,13 @@ def build(
     commit: str,
     names: Sequence[str] | None = None,
     mode: str = "full",
-    writer: Writer = write_mp4,
+    writer: Writer = write_golfer_mp4,
 ) -> Path:
     """Write ``<name>.mp4`` per video and return the manifest beside them.
 
     Preconditions: known names and mode, ``out`` outside ``work``, every frame
-    present. Postcondition: commit and file hashes recorded, no machine paths.
+    present. Postcondition: commit and file hashes recorded, no machine paths;
+    only the golfer encoding contract is promoted, never MPEG-4 fallback.
     """
     chosen = list(names or VIDEOS)
     if unknown := sorted(set(chosen) - set(VIDEOS)):
@@ -112,10 +159,15 @@ def build(
         pictures = _compose(VIDEOS[name], frames, samples, balls, cameras)
         first = next(pictures)
         size = (first.shape[1], first.shape[0])
-        codec, count = writer(itertools.chain([first], pictures), part, FPS, size)
-        if count != len(samples) or not part.is_file():
-            raise RuntimeError(f"{name}: {count} of {len(samples)} frames written")
-        part.replace(final)
+        try:
+            codec, count = writer(itertools.chain([first], pictures), part, FPS, size)
+            if codec != "libx264":
+                raise RuntimeError(f"{name}: golfer encoding contract requires libx264")
+            if count != len(samples) or not part.is_file() or not part.stat().st_size:
+                raise RuntimeError(f"{name}: {count} of {len(samples)} frames written")
+            part.replace(final)
+        finally:
+            part.unlink(missing_ok=True)
         done[name] = {"title": VIDEOS[name].title, "codec": codec, "frames": count}
         outputs[final.name] = sha256(final)
     record = {

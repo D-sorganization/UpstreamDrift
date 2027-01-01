@@ -71,7 +71,11 @@ value held after its data ends is labelled as held.
 ### 4. Encode
 
 Golfer videos use `libx264`, `yuv420p`, CRF 16 and `+faststart`, written to a
-partial file and renamed only when every frame is in. Tracked chart videos use
+partial file and renamed only when every frame is in. The golfer command
+requires ffmpeg with libx264 and stops on missing or failed encoding; it never
+promotes an `mp4v` fallback. Composited RGB frames are spooled to temporary disk
+before encoding, so reserve temporary space for width × height × 3 bytes per
+frame. Tracked chart videos use
 `src.shared.python.impact_parameters.flight_video.write_mp4`, the shared MP4
 writer.
 
