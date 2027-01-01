@@ -156,18 +156,18 @@ def test_failed_publication_rolls_back_and_allows_retry(
     synthetic_renderer: dict[str, Any],
 ) -> None:
     bundle = _inputs(tmp_path, u=0.2)
-    original = Path.rename
+    original = render.os.link
 
-    def fail_publish(path: Path, target: Path) -> Path:
+    def fail_publish(path: Path, target: Path) -> None:
         suffix = ".mp4" if failure == "video" else ".json"
         if target == tmp_path / f"out{suffix}":
             if failure == "foreign_table":
                 target.write_text("another invocation", encoding="utf-8")
             raise OSError("injected publication failure")
-        return original(path, target)
+        original(path, target)
 
     with monkeypatch.context() as publication:
-        publication.setattr(Path, "rename", fail_publish)
+        publication.setattr(render.os, "link", fail_publish)
         with pytest.raises(OSError, match="injected publication failure"):
             render.render_video(bundle, tmp_path, "k", tmp_path / "out.mp4")
     if failure == "foreign_table":
@@ -229,17 +229,21 @@ def test_consumed_staging_path_can_be_reused_without_cleanup(
 ) -> None:
     bundle = _inputs(tmp_path)
     foreign = tmp_path / f"out.partial.{suffix}"
-    original = Path.rename
+    original_link = render.os.link
+    original_unlink = Path.unlink
 
-    def interleaved_rename(path: Path, target: Path) -> Path:
+    def link(path: Path, target: Path) -> None:
         if fail_table and target == tmp_path / "out.json":
             raise OSError("injected table publication failure")
-        result = original(path, target)
+        original_link(path, target)
+
+    def interleaved_unlink(path: Path, missing_ok: bool = False) -> None:
+        original_unlink(path, missing_ok=missing_ok)
         if path == foreign:
             path.write_bytes(b"another invocation")
-        return result
 
-    monkeypatch.setattr(Path, "rename", interleaved_rename)
+    monkeypatch.setattr(render.os, "link", link)
+    monkeypatch.setattr(Path, "unlink", interleaved_unlink)
     if fail_table:
         with pytest.raises(OSError, match="injected table publication failure"):
             render.render_video(bundle, tmp_path, "k", tmp_path / "out.mp4")
@@ -254,3 +258,49 @@ def test_consumed_staging_path_can_be_reused_without_cleanup(
         assert json.loads((tmp_path / "out.json").read_text("utf-8"))
     assert foreign.read_bytes() == b"another invocation"
     assert list(tmp_path.glob("*.partial.*")) == [foreign]
+
+
+@pytest.mark.parametrize("suffix", ["mp4", "json"])
+def test_final_file_created_after_preflight_is_not_overwritten(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    suffix: str,
+    synthetic_renderer: dict[str, Any],
+) -> None:
+    bundle = _inputs(tmp_path)
+    foreign = tmp_path / f"out.{suffix}"
+    original_load = render.load_swing
+
+    def load(*args: Any) -> render.Swing:
+        foreign.write_bytes(b"another invocation")
+        return original_load(*args)
+
+    monkeypatch.setattr(render, "load_swing", load)
+    with pytest.raises(FileExistsError):
+        render.render_video(bundle, tmp_path, "k", tmp_path / "out.mp4")
+    assert foreign.read_bytes() == b"another invocation"
+    assert list(tmp_path.glob("out*")) == [foreign]
+
+
+def test_delayed_invocation_keeps_the_completed_outputs_of_another(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    synthetic_renderer: dict[str, Any],
+) -> None:
+    bundle = _inputs(tmp_path)
+    out = tmp_path / "out.mp4"
+    original_load = render.load_swing
+    completed: dict[str, bytes] = {}
+
+    def load(*args: Any) -> render.Swing:
+        monkeypatch.setattr(render, "load_swing", original_load)
+        render.render_video(bundle, tmp_path, "k", out)
+        out.write_bytes(b"first finisher")
+        completed.update({p.name: p.read_bytes() for p in tmp_path.glob("out*")})
+        return original_load(*args)
+
+    monkeypatch.setattr(render, "load_swing", load)
+    with pytest.raises(FileExistsError):
+        render.render_video(bundle, tmp_path, "k", out)
+    assert sorted(completed) == ["out.json", "out.mp4"]
+    assert {p.name: p.read_bytes() for p in tmp_path.glob("out*")} == completed
