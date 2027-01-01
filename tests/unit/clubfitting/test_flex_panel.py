@@ -9,7 +9,11 @@ import pytest
 
 from src.shared.python.club_fitting.replay_sweep import ShaftFitRecord
 from src.shared.python.clubfitting import flex_panel, readonly_flex_view
-from src.shared.python.clubfitting.readonly_report_view import ClubResponse, MetricBand
+from src.shared.python.clubfitting.readonly_report_view import (
+    ClubResponse,
+    MetricBand,
+    build_clubfitting_report_view,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -128,20 +132,90 @@ def test_optional_wp7_evidence_preserves_ties_by_record_id() -> None:
         )
         for i in (1, 0)
     ]
-    view = readonly_flex_view.build_flex_view(source, responses=responses)
+    ranked = {"primary_metric": "shot_carry_yd"}
+    view = readonly_flex_view.build_flex_view(source, responses=responses, **ranked)
     assert flex_panel.render_flex_panel(view).count("Tied (uncertainty overlap)") == 2
     for bad in (responses[:1], responses * 2):
         with pytest.raises(ValueError):
-            readonly_flex_view.build_flex_view(source, responses=bad)
+            readonly_flex_view.build_flex_view(source, responses=bad, **ranked)
     failed = source[0].model_dump()
     failed.update(peak_torque_nm=10.0, torque_limit_nm=9.0, torque_feasible=False)
     with pytest.raises(ValueError, match="feasibility"):
         readonly_flex_view.build_flex_view(
-            [ShaftFitRecord.from_dict(failed), source[1]], responses=responses
+            [ShaftFitRecord.from_dict(failed), source[1]],
+            responses=responses,
+            **ranked,
         )
     source[1].metrics["shot_carry_yd"] = 0
-    with pytest.raises(ValueError):
-        readonly_flex_view.build_flex_view(source, responses=responses)
+    with pytest.raises(ValueError, match="disagrees"):
+        readonly_flex_view.build_flex_view(source, responses=responses, **ranked)
+
+
+def _untied_responses(half_width: float, feasible: bool = True) -> list[ClubResponse]:
+    return [
+        ClubResponse(
+            2,
+            f"Shaft {i}",
+            "Example",
+            "replay",
+            feasible,
+            {"shot_carry_yd": MetricBand(245 + i, half_width)},
+            2 - i,
+            False,
+            None,
+        )
+        for i in range(2)
+    ]
+
+
+@pytest.mark.parametrize(("half_width", "tied"), [(5, True), (0.1, False)])
+def test_overlapping_bands_tie_like_the_swing_report(
+    half_width: float, tied: bool
+) -> None:
+    responses = _untied_responses(half_width)
+    report = build_clubfitting_report_view(responses, primary_metric="shot_carry_yd")
+    view = readonly_flex_view.build_flex_view(
+        records(2), responses=responses, primary_metric="shot_carry_yd"
+    )
+    assert {r.record_id: r.is_tied for r in report.rows} == {
+        row.label: "Tied (uncertainty overlap)" in row.status for row in view.rows
+    }
+    assert all(("Tied" in row.status) is tied for row in view.rows)
+
+
+def test_ranking_requires_the_primary_metric() -> None:
+    with pytest.raises(ValueError, match="primary_metric"):
+        readonly_flex_view.build_flex_view(records(2), responses=_untied_responses(1))
+
+
+@pytest.mark.parametrize(
+    ("torque", "rom", "response", "expected"),
+    [
+        (None, None, True, "Feasibility unknown"),
+        (None, None, False, "Feasibility unknown"),
+        (True, None, True, "Feasibility unknown"),
+        (True, True, True, "Feasible"),
+        (False, None, False, "Infeasible"),
+    ],
+)
+def test_feasibility_is_shown_only_when_the_record_supports_it(
+    torque: bool | None, rom: bool | None, response: bool, expected: str
+) -> None:
+    payload = records(1)[0].model_dump()
+    if torque is not None:
+        payload.update(
+            peak_torque_nm=8.0 if torque else 10.0,
+            torque_limit_nm=9.0,
+            torque_feasible=torque,
+        )
+    if rom is not None:
+        payload.update(rom_deg=80.0, rom_limit_deg=90.0, rom_feasible=rom)
+    view = readonly_flex_view.build_flex_view(
+        [ShaftFitRecord.from_dict(payload)],
+        responses=_untied_responses(1, response)[:1],
+        primary_metric="shot_carry_yd",
+    )
+    assert view.rows[0].status.split(" · ")[-1] == expected
 
 
 def test_panel_only_imports_records_and_view_only_consumes_evidence() -> None:

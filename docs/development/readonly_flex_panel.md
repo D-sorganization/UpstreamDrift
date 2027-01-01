@@ -20,9 +20,15 @@ the impact card). These measurements must agree when supplied together.
 The shaft deflection delta alone cannot establish absolute loft.
 
 To include an existing ranking, pass the corresponding WP7 ClubResponse
-sequence to `readonly_flex_view.build_flex_view(records, responses=...)`.
-Use comparison labels as record IDs. The resulting immutable snapshot can
-be passed to `flex_panel.render_flex_panel`. No simulation or ranking runs.
+sequence to
+`readonly_flex_view.build_flex_view(records, responses=..., primary_metric=...)`.
+Use comparison labels as record IDs. Ties come from the Swing Report view, so
+overlapping primary-metric bands show as tied. A row reads Feasible only when
+the record met both the torque and range-of-motion limits, Infeasible when it
+broke one, and Feasibility unknown otherwise. The resulting immutable snapshot
+can be passed to `flex_panel.render_flex_panel`. No simulation or ranking runs.
+
+This export is not yet wired into the Swing Report or a GUI (issue #18069).
 
 Run `python3 -m pytest tests/unit/clubfitting/test_flex_panel.py` and
 `python3 scripts/check_dependency_direction.py` to check the contracts.

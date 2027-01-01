@@ -9,8 +9,9 @@ from src.shared.python.club_fitting.record_comparison import FlexComparison
 from src.shared.python.club_fitting.replay_sweep import ShaftFitRecord
 from src.shared.python.clubfitting.readonly_report_view import (
     NON_CLINICAL_DISCLAIMER,
-    TIE_BADGE_OVERLAP,
     ClubResponse,
+    ReadOnlyFittingRow,
+    build_clubfitting_report_view,
 )
 
 
@@ -49,7 +50,9 @@ def _metric(row: Mapping[str, Any], *keys: str) -> float | None:
 
 
 def _status(
-    row: Mapping[str, Any], response: ClubResponse | None, record: ShaftFitRecord
+    row: Mapping[str, Any],
+    response: ReadOnlyFittingRow | None,
+    record: ShaftFitRecord,
 ) -> str:
     if response is None:
         return ""
@@ -63,22 +66,40 @@ def _status(
     ):
         raise ValueError("WP7 response disagrees with fitting evidence")
     status = [f"Rank {response.rank}"]
-    if response.is_tied:
-        status.append(
-            TIE_BADGE_OVERLAP
-            if response.tie_reason == "uncertainty_overlap"
-            else "Tied"
-        )
-    status.append("Feasible" if response.torque_rom_feasible else "Infeasible")
+    if response.tie_badge:
+        status.append(response.tie_badge)
+    if False in flags:
+        status.append("Infeasible")
+    else:
+        status.append("Feasible" if all(flags) else "Feasibility unknown")
     return " · ".join(status)
+
+
+def _ranked_by_id(
+    responses: Sequence[ClubResponse], primary_metric: str | None
+) -> dict[str, ReadOnlyFittingRow]:
+    """Index the Swing Report rows, so both surfaces derive the same ties."""
+    if primary_metric is None:
+        raise ValueError("WP7 responses require the ranked primary_metric")
+    if not all(isinstance(r, ClubResponse) for r in responses) or len(
+        {r.record_id for r in responses}
+    ) != len(responses):
+        raise ValueError("Expected unique WP7 responses")
+    report = build_clubfitting_report_view(responses, primary_metric=primary_metric)
+    return {row.record_id: row for row in report.rows}
 
 
 def build_flex_view(
     records: Sequence[ShaftFitRecord],
     *,
     responses: Sequence[ClubResponse] | None = None,
+    primary_metric: str | None = None,
 ) -> FlexView:
-    """Return one snapshot. Optional responses must match every record by label."""
+    """Return one snapshot. Optional responses must match every record by label.
+
+    Responses require ``primary_metric``, the metric whose uncertainty bands
+    decide ties. A row reads feasible only when both record limits were met.
+    """
     comparison = FlexComparison.from_records(records)
     setup = comparison.setup
     adj = setup.adjustment
@@ -88,12 +109,7 @@ def build_flex_view(
     else:
         tag = "SyntheticOverride"
         setting = f"Loft {adj.loft_deg}° · Face {adj.face_angle_deg}°"
-    by_id: dict[str, ClubResponse] = {}
-    if responses is not None:
-        for response in responses:
-            if not isinstance(response, ClubResponse) or response.record_id in by_id:
-                raise ValueError("Expected unique WP7 responses")
-            by_id[response.record_id] = response
+    by_id = {} if responses is None else _ranked_by_id(responses, primary_metric)
     rows = []
     for row, record in zip(comparison.rows, records, strict=True):
         label = row.get("label") or row["flex"]
