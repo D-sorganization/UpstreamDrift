@@ -8,10 +8,15 @@ product surfaces, plus the entries the capability registry has not mapped:
 - ``pyqt``: tile ids declared in ``src/config/launcher_manifest.json``.
 - ``react``: router paths declared in ``ui/src/routes.ts``.
 
-The report is non-gating: unmapped entries and surfaces that cannot be
-introspected in this environment never fail the run. A surface that cannot be
-introspected is reported as ``unverifiable-in-CI`` with zero entries, never as
-present. Every output carries the commit SHA and run date.
+The report is non-gating for unmapped entries: they never fail the run. A
+surface that cannot be introspected in this environment is reported as
+``unverifiable-in-CI`` with zero entries, never as present. Because that status
+once hid a broken probe in CI (#18332), ``--fail-on-missing-surface`` makes the
+command exit non-zero after still writing both reports when any surface is
+``unverifiable-in-CI`` or introspects to zero entries; the publishing workflow
+passes it so a missing surface is a visible failure of its report step while
+the workflow itself stays non-gating. Every output carries the commit SHA and
+run date.
 
 Usage::
 
@@ -29,6 +34,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 from typing import Any
 
@@ -106,6 +112,28 @@ class InventoryReport:
             if entry not in mapped and entry not in internal
         )
 
+    def unavailable(self) -> tuple[SurfaceInventory, ...]:
+        """Return the surfaces that could not be introspected."""
+        return tuple(item for item in self.surfaces if item.status != INTROSPECTED)
+
+    def missing_surfaces(self) -> tuple[str, ...]:
+        """Return one description per surface without introspection evidence.
+
+        A surface is missing when it is ``unverifiable-in-CI`` or when it was
+        introspected but reported zero entries: neither is evidence the surface
+        is present.
+        """
+        missing = [
+            f"{item.surface}: {item.status} ({item.reason or 'no reason recorded'})"
+            for item in self.unavailable()
+        ]
+        missing.extend(
+            f"{item.surface}: introspected but reported zero entries"
+            for item in self.surfaces
+            if item.status == INTROSPECTED and not item.entries
+        )
+        return tuple(missing)
+
     def counts(self, surface: str) -> dict[str, int]:
         """Return discovered, mapped, internal and unmapped entry counts."""
         inventory = self.surface(surface)
@@ -165,7 +193,7 @@ class InventoryReport:
                 cells = ["n/a", "n/a", "n/a", "n/a"]
             row = " | ".join([inventory.surface, inventory.status, *cells])
             lines.append(f"| {row} |")
-        unavailable = [item for item in self.surfaces if item.status != INTROSPECTED]
+        unavailable = self.unavailable()
         if unavailable:
             lines.extend(["", f"## {UNVERIFIABLE} Surfaces", ""])
             for item in unavailable:
@@ -471,12 +499,26 @@ def main(
     *,
     probes: Mapping[str, Callable[[], SurfaceInventory]] | None = None,
 ) -> int:
-    """Write the JSON and Markdown reports to ``--out-dir`` and return 0."""
+    """Write the JSON and Markdown reports to ``--out-dir``.
+
+    Returns 0 after writing both reports, or 1 when ``--fail-on-missing-surface``
+    is set and any surface is missing evidence. Both reports are written before
+    the status is decided, so the artifact and job summary still publish the
+    reason a surface failed.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
     parser.add_argument("--commit-sha", default=None)
     parser.add_argument("--run-date", default=None)
+    parser.add_argument(
+        "--fail-on-missing-surface",
+        action="store_true",
+        help=(
+            "Exit 1, after writing both reports, when any surface is "
+            "unverifiable-in-CI or introspects to zero entries."
+        ),
+    )
     args = parser.parse_args(argv)
     commit_sha = (
         args.commit_sha or os.environ.get("GITHUB_SHA") or _git_head(args.repo_root)
@@ -495,13 +537,19 @@ def main(
         report.render_markdown(), encoding="utf-8", newline="\n"
     )
     unmapped_total = sum(len(report.unmapped(item.surface)) for item in report.surfaces)
-    unavailable = [
-        item.surface for item in report.surfaces if item.status != INTROSPECTED
-    ]
+    unavailable = [item.surface for item in report.unavailable()]
     print(
         f"capability inventory: unmapped={unmapped_total}; "
         f"unverifiable={unavailable or 'none'}"
     )
+    if args.fail_on_missing_surface:
+        missing = report.missing_surfaces()
+        if missing:
+            print(
+                "capability inventory: missing surface evidence: " + "; ".join(missing),
+                file=sys.stderr,
+            )
+            return 1
     return 0
 
 

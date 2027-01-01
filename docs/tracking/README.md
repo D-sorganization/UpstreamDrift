@@ -63,9 +63,13 @@ OpenAPI schema, the `ud-sim-mcp` runtime tool list, the launcher manifest tile
 ids and the React `KNOWN_APP_ROUTES` table. An entry is unmapped when the
 registry neither maps it to a capability row nor marks it internal. A surface
 that cannot be introspected in the current environment is reported as
-`unverifiable-in-CI` with zero entries, never as present; the command still
-exits 0. `.github/workflows/api-parity-matrix-artifact.yml` runs the same
-command on pushes to `main` and uploads both files inside the
+`unverifiable-in-CI` with zero entries, never as present. Unmapped entries
+never fail the command. Pass `--fail-on-missing-surface` to exit 1, after
+still writing both reports, when any surface is `unverifiable-in-CI` or was
+introspected with zero entries. `.github/workflows/api-parity-matrix-artifact.yml`
+runs the command with that flag on pushes to `main`: a missing surface fails
+the report step visibly, while `continue-on-error: true` keeps the workflow
+non-gating, publishes the summary and uploads both files inside the
 `api-parity-matrix` artifact.
 
 ## Validation
