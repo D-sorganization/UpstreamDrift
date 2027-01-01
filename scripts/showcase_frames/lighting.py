@@ -13,7 +13,8 @@ class Sun(Protocol):
     """Subset of Blender SunLight used by the course."""
 
     @property
-    def type(self) -> str: ...
+    def type(self) -> str:
+        """Return the Blender light type, such as SUN."""
 
     angle: float
     color: tuple[float, float, float]
@@ -62,7 +63,8 @@ class Device(Protocol):
     """Cycles compute device."""
 
     @property
-    def type(self) -> str: ...
+    def type(self) -> str:
+        """Return the Cycles compute backend, such as OPTIX."""
 
     use: bool
 
