@@ -142,8 +142,16 @@ is the torque at the hard bound and `k_c` the scale at `Q = 1`.
 
 `classify_sensitivity(sweep, rtol=..., atol=...)` labels a result
 `limit_determined` when its range across at least two variants exceeds
-`atol + rtol * max|value|`, else `limit_independent`. Run
-`python -m pytest tests/unit/anatomical_angles/test_wrist_passive.py tests/unit/anatomical_angles/test_wrist_rom.py`.
+`atol + rtol * max|value|`, else `limit_independent`.
+`audit_envelope_violations(angles_rad, envelope=...)` flags frames outside
+hard axis bounds or the coupled ellipse (`Q > 1`) with exact frame indices
+and excess magnitudes without clipping inputs. `sweep_envelope_limits`,
+`sweep_passive_params`, and `run_sensitivity_sweep` run sweeps over sourced
+limit envelopes and caller-supplied stiffness/damping parameters (no defaults
+invented), returning `SensitivitySweepReport` where each `SweepResult` carries
+its `limit_determined`/`limit_independent` verdict, `envelope_sources`,
+`param_sources`, and per-variant `EnvelopeViolationReport` flags. Run
+`python3 -m pytest tests/unit/anatomical_angles/test_wrist_passive.py tests/unit/anatomical_angles/test_wrist_rom.py`.
 Tests use synthetic data and caller-labelled synthetic parameters. Nothing is
 wired into a solver or MJCF; a tendon-limit backstop, measured tissue
 calibration and the compliant trail-hand pivot (kept only if held-out data
