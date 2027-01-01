@@ -4,7 +4,7 @@
     {
       "path": "src/shared/python/motion_matching/full_body_forward_dynamics.py",
       "owner": "@dieterolson @D-sorganization/simulation-team",
-      "reason": "Issue #10330 temporary exception for consolidated forward dynamics and tracking during HO-1 landing; scheduled for decomposition by controller/simulation domain (1443 lines) (measured 1591 > 1200 lines). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
+      "reason": "Issue #10330 temporary exception for consolidated forward dynamics and tracking during HO-1 landing; scheduled for decomposition by controller/simulation domain (1631 lines) (measured 1631 > 1200 lines). Tracking renewal #15029 (Part of #15028); triaged 2026-11-12.",
       "expires_on": "2027-01-31"
     },
     {
