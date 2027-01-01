@@ -11,6 +11,7 @@ type Props = {
   frame: number;
   position: number;
   displayPose?: DisplayPose;
+  links?: KinematicsDocument["joints"];
 };
 type Pose = {
   points: Point[];
@@ -70,7 +71,7 @@ function metres(value: number) {
 
 const AXES = ["Along Target", "Across Target", "Up"];
 
-export function PairedView({ data, frame, position, displayPose }: Props) {
+export function PairedView({ data, frame, position, displayPose, links = data.joints }: Props) {
   const id = useId();
   const defaults = { data, joint: 0, angle: 0, left: false, guides: false, pin: null as number | null };
   const [settings, set] = useState(defaults);
@@ -82,9 +83,9 @@ export function PairedView({ data, frame, position, displayPose }: Props) {
     [data, project, left]);
   const pinButton = useRef<HTMLButtonElement>(null);
   const parents = useMemo(() => {
-    const names = new Map(data.joints.map(({ name }, index) => [name, index]));
-    return data.joints.map(({ parent }) => parent === null ? -1 : names.get(parent) ?? -1);
-  }, [data]);
+    const names = new Map(links.map(({ name }, index) => [name, index]));
+    return links.map(({ parent }) => parent === null ? -1 : names.get(parent) ?? -1);
+  }, [links]);
   const points = (displayPose?.points ?? scenePoints(data.frames, position)).map(locate);
   const pinned = pin === null ? null : data.frames[pin].map(locate);
   const reference = pin === null ? null : project(data.frames[pin][joint]);

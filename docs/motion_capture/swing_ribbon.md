@@ -10,8 +10,8 @@ kinematics recording with at least two frames and two markers. Select
    the same marker swaps the two paths.
 2. Step forward and rotate the camera. Older paths fade. Turn off
    **Fill Ribbon** to inspect only the edges. Use **Show Floor Grid** to
-   bring back the floor and scene axes. Closing the ribbon restores the
-   normal view.
+   bring back the floor and scene axes. The ribbon hides the floor by
+   default. An explicit floor choice applies with the ribbon open or closed.
 3. Choose **Crossbars** to connect the markers at equal time intervals
    counting back from the current recorded frame. At 360 Hz a spacing of
    five frames is 13.89 ms. Larger projected gaps can reflect both motion
@@ -46,3 +46,6 @@ Use **Marker Links** to remove a visual connection to the selected marker.
 Its name should disappear from the neighbor list. Choose **Undo Link Edit**
 to bring it back. Check the frame number and recorded span, orbit, then
 choose **Recall A**. The readings and history should be unchanged.
+**Floor and Axes** and **Show Floor Grid** control the same floor.
+**Reset Styling** restores the floor, even while the ribbon is open.
+The Scene and Data **Show Grid** controls use this setting too.

@@ -712,3 +712,198 @@ it("keeps keyboard focus after an angle jump, on a gap and after clearing the pi
   press("Clear Angle Pin");
   expect(button("Pin Angle")).toHaveFocus();
 });
+
+it("coordinates ribbon focus with link edits and the shared floor", async () => {
+  const { rerender } = await show();
+  const field = (name: string) => screen.getByLabelText(name);
+  const set = (name: string, value: string) =>
+    fireEvent.change(field(name), { target: { value } });
+  slide(2);
+  press("Swing Ribbon");
+  set("Crossbars", "1");
+  press("Focus Second Marker");
+  expect(field("Focus Marker")).toHaveValue("Head");
+  expect(screen.getByText("Connected to Hip")).toBeVisible();
+  expect(field("Floor and Axes")).not.toBeChecked();
+  toggle("Show Floor Grid");
+  expect(field("Floor and Axes")).toBeChecked();
+  set("Link Weight", "3");
+  press("Marker Links");
+  set("From Marker", "Head");
+  set("Connect To", "");
+  expect(screen.getByText("No direct links")).toBeVisible();
+  press("Undo Link Edit");
+  expect(screen.getByText("Connected to Hip")).toBeVisible();
+  press("Focus First Marker");
+  expect(field("Focus Marker")).toHaveValue("Hip");
+  expect(field("Link Weight")).toHaveValue("3");
+  expect(field("Crossbars")).toHaveValue("1");
+  expect(screen.getByText(/Recorded span · 1–2/)).toBeVisible();
+  toggle("Floor and Axes");
+  expect(field("Show Floor Grid")).not.toBeChecked();
+  press("Swing Ribbon");
+  expect(field("Floor and Axes")).not.toBeChecked();
+  expectFrame(2);
+  rerender(<KinematicsViewer document={{ ...CLIP }} />);
+  press("Marker Styling");
+  expect(field("Floor and Axes")).toBeChecked();
+  expect(field("Focus Marker")).toHaveValue("");
+  expectFrame(1);
+});
+
+it("shares every floor control and restores the floor on reset with the ribbon open", async () => {
+  await show();
+  press("Swing Ribbon");
+  press("Marker Styling");
+  const floorControls = () => [
+    ...screen.getAllByRole("checkbox", { name: "Show Grid" }),
+    screen.getByLabelText("Floor and Axes"),
+    screen.getByLabelText("Show Floor Grid"),
+  ];
+  const expectFloor = (visible: boolean) => {
+    for (const control of floorControls()) {
+      if (visible) expect(control).toBeChecked();
+      else expect(control).not.toBeChecked();
+    }
+    const props = sceneProps.mock.lastCall![0];
+    expect(props.showGrid).toBe(visible);
+    expect(props.look.grid).toBe(visible);
+  };
+  expectFloor(false);
+  for (let i = 0; i < 4; i++) {
+    fireEvent.click(floorControls()[i]);
+    expectFloor(true);
+    fireEvent.click(floorControls()[i]);
+    expectFloor(false);
+  }
+  press("Reset Styling");
+  expectFloor(true);
+  press("Swing Ribbon");
+  press("Swing Ribbon");
+  expectFloor(true);
+});
+
+it("updates fixed-plane links while keeping the recorded pin and frame", async () => {
+  await show();
+  fireEvent.change(screen.getByLabelText("Camera"), { target: { value: "XY" } });
+  fireEvent.change(screen.getByLabelText("Trace Joint"), { target: { value: "1" } });
+  press("Pin Pose");
+  slide(2);
+  press("Marker Links");
+  fireEvent.change(screen.getByLabelText("From Marker"), { target: { value: "Head" } });
+  const projection = () => screen.getByRole("img", { name: /XY projection of frame 2/ });
+  const segments = () => [...projection().querySelectorAll("g > path[fill='none']")];
+  for (const parent of ["", "Hip"]) {
+    fireEvent.change(screen.getByLabelText("Connect To"), { target: { value: parent } });
+    expect(segments()).toHaveLength(2);
+    for (const path of segments()) {
+      if (parent) expect(path.getAttribute("d")).toContain("L");
+      else expect(path).toHaveAttribute("d", "");
+    }
+    expect(projection()).toHaveAttribute("aria-label", expect.stringContaining("Pinned frame 1"));
+    expect(slider()).toHaveValue("1");
+    expect(screen.getByText("0.500 m")).toBeVisible();
+  }
+});
+
+it("keeps the pin, sheet and interval readings stable as a connection changes", async () => {
+  await show();
+  const select = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  press("Paired Views");
+  select("Focus Joint", "1");
+  press("Pin Frame");
+  slide(2);
+  press("Position Sheet");
+  press("Mark Position");
+  press("Marker Speed");
+  select("Speed Marker", "1");
+  select("Speed Units", "metric");
+  press("Marker Links");
+  select("From Marker", "Head");
+  const face = () => screen.getByRole("img", { name: "Face-On · Head" });
+  const marked = () => screen.getByRole("button", { name: /^P1 .*Frame 2$/ });
+  for (const parent of ["", "Hip"]) {
+    select("Connect To", parent);
+    expect(face().querySelectorAll("line")).toHaveLength(parent ? 2 : 0);
+    expect(marked().querySelectorAll("line")).toHaveLength(parent ? 1 : 0);
+    expect(screen.getByText("Head · Recorded Frame 2 minus Frame 1")).toBeVisible();
+    expect(screen.getByText("Frames 1–2 · 5.00 m/s")).toBeVisible();
+  }
+});
+
+it("keeps the measured speed and original arc with a hidden segment", async () => {
+  const clip = {
+    ...CLIP, up_axis: "z", frame_rate_hz: 2,
+    frames: [[ORIGIN, [1, 0, 0]], [ORIGIN, [0, 0, 1]]],
+  };
+  render(<KinematicsViewer document={clip} />);
+  await screen.findByTestId("scene");
+  vi.useFakeTimers();
+  press("Marker Speed");
+  const choose = (label: string, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  choose("Speed Marker", "1");
+  choose("Speed Units", "metric");
+  press("Marker Links");
+  choose("From Marker", "Head");
+  choose("Connect To", "");
+  toggle("Smooth Motion");
+  toggle("Segment Arcs");
+  press("Play");
+  act(() => vi.advanceTimersByTime(240));
+  const [base, tip] = drawn.mock.lastCall![0];
+  expect(tip.parent).toBeNull();
+  const dx = tip.position[0] - base.position[0];
+  const dy = tip.position[1] - base.position[1];
+  expect(dx).toBeGreaterThan(0.5);
+  expect(dy).toBeGreaterThan(0.5);
+  expect(Math.hypot(dx, dy)).toBeCloseTo(0.95, 10);
+  press("Go to Fastest Interval");
+  expect(screen.getByText("Frames 1–2 · 2.83 m/s")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Play" })).toBeVisible();
+});
+
+it("keeps a chronological zero and speed reading during reverse segment playback", async () => {
+  await show();
+  slide(2);
+  press("Pin Time Ruler");
+  press("Marker Speed");
+  fireEvent.change(screen.getByLabelText("Speed Marker"), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText("Speed Units"), { target: { value: "metric" } });
+  fireEvent.change(screen.getByLabelText("Playback Direction"), { target: { value: "Reverse" } });
+  toggle("Smooth Motion");
+  toggle("Segment Arcs");
+  slide(3);
+  expect(screen.getByText("Now +100 ms")).toBeVisible();
+  press("Play");
+  act(() => vi.advanceTimersByTime(50));
+  expect(screen.getByText("Now 0 ms")).toBeVisible();
+  expect(screen.getByText("Frames 1–2 · 5.00 m/s")).toBeVisible();
+  expect(screen.getByRole("img", { name: /Between Frames 2 and 3/ })).toBeVisible();
+  press("Pause");
+  expectFrame(2);
+  fireEvent.change(screen.getByLabelText("Offset (ms)"), { target: { value: "-100" } });
+  press("Go to Offset");
+  expectFrame(1);
+  expect(screen.getByText("No preceding interval")).toBeVisible();
+});
+
+it("holds an angle pin when the time ruler jumps through a projection change", async () => {
+  const data = {
+    ...CLIP, joints: [HIP, HEAD, { name: "Tip", parent: null }],
+    frames: [[-1, 0, 0], [0, 0, 1], [1, 0, 1]].map(p => [[1, 0, 0], ORIGIN, p]),
+  };
+  render(<KinematicsViewer document={data} />);
+  await screen.findByTestId("scene");
+  press("Marker Angle");
+  press("Pin Angle");
+  press("Pin Time Ruler");
+  press("Paired Views");
+  fireEvent.change(screen.getByLabelText("Offset (ms)"), { target: { value: "100" } });
+  press("Go to Offset");
+  expect(screen.getByText("−90.0° from frame 1")).toBeVisible();
+  press("Go to Minimum");
+  expect(screen.getByText("Now +200 ms")).toBeVisible();
+  expect(screen.getByText("−135.0° from frame 1")).toBeVisible();
+});

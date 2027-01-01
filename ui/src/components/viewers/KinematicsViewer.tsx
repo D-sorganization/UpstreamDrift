@@ -9,7 +9,8 @@ import { TimeRuler } from "./timeRuler/TimeRuler";
 import { MarkerLinks } from "./markerLinks/MarkerLinks";
 import { useMarkerLinks } from "./markerLinks/useMarkerLinks";
 import { MarkerStyling } from "./MarkerStyling";
-import { appearance, DEFAULT_MARKERS, type Appearance } from "../visualization/markerStyle";
+import type { Appearance } from "../visualization/markerStyle";
+import { useMarkerStyling } from "./useMarkerStyling";
 import { MarkerSpeed } from "./markerSpeed/MarkerSpeed";
 import { prepareArcs } from "./segmentArc";
 import { useFrameReview } from "./useFrameReview";
@@ -37,7 +38,6 @@ import {
   setFocusMarker,
   switchAttention,
   toggleExtraLink,
-  toggleGrid,
   type LessonFocusState,
 } from "./lessonFocus";
 import { PairedView, type DisplayPose } from "./pairedView/PairedView";
@@ -367,14 +367,17 @@ function Motion({ data }: { data: KinematicsDocument }) {
         : "Segment Arcs",
   };
   const tools = useRibbon(data, start, frame);
-  const [saved, save] = useState({ data, style: DEFAULT_MARKERS, open: false });
-  if (saved.data !== data) save({ data, style: DEFAULT_MARKERS, open: false });
-  const style = saved.data === data ? saved.style : DEFAULT_MARKERS;
-  const look = useMemo(() => appearance(editor.joints, style), [editor.joints, style]);
+  const styling = useMarkerStyling(data, editor.joints, tools.options.open);
+  const { look } = styling;
+  // Visual links never replace the recorded graph used by interpolation or readings.
+  const drawing = useMemo(
+    () => editor.joints === data.joints ? data : { ...data, joints: editor.joints },
+    [data, editor.joints],
+  );
   // Preferences survive edits/panel switches; a replaced recording clears them (#17754).
   const [lesson, setLesson] = useState(() => ({ data, focus: focusFor(data) }));
   if (lesson.data !== data) setLesson({ data, focus: focusFor(data) });
-  const focus = lesson.focus;
+  const focus = { ...lesson.focus, showGrid: look.grid };
   const onFocus = (next: LessonFocusState) => setLesson({ data, focus: next });
   const view = {
     data,
@@ -385,7 +388,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
     focus,
     loopStart: start,
     ribbon: tools.ribbon,
-    onToggleGrid: () => onFocus(toggleGrid(focus)),
+    onToggleGrid: styling.toggleGrid,
   };
   const rate = data.frame_rate_hz;
   const time = (frame / rate).toFixed(3);
@@ -393,7 +396,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
   const panels = [
     <PosePane
       key={0}
-      data={view.data}
+      data={drawing}
       frame={frame}
       settings={pose.settings}
       change={(settings) => setPose({ data, settings })}
@@ -407,7 +410,7 @@ function Motion({ data }: { data: KinematicsDocument }) {
     <section aria-label="3D Kinematics" className={BOX}>
       <Views phone={phone} panels={panels} paired={
         <ErrorBoundary key="paired" fallback="Paired Views Unavailable">
-          <PairedView data={data} frame={frame} position={position} displayPose={displayPose} />
+          <PairedView data={data} links={editor.joints} frame={frame} position={position} displayPose={displayPose} />
         </ErrorBoundary>
       } />
       {data.joints.length >= 2 && (
@@ -437,20 +440,13 @@ function Motion({ data }: { data: KinematicsDocument }) {
       </TimeRuler>
       <EventComparison data={data} frame={frame} />
       {last > 0 && <ReviewControls rate={data.frame_rate_hz} review={review} reduced={reduced} />}
-      <RibbonTools {...tools} focus={(name) => save({ data, style: { ...style, focus: name }, open: true })} />
-      <MarkerStyling
-        data={data}
-        style={style}
-        neighbors={look.neighbors}
-        open={saved.open}
-        show={(open) => save({ ...saved, open })}
-        update={(next) => save({ ...saved, style: next })}
-      />
+      <RibbonTools {...tools} focus={styling.focus} grid={look.grid} toggleGrid={styling.toggleGrid} />
+      <MarkerStyling {...styling.panel} />
       {data.joints.length > 1 && <MarkerLinks editor={editor} />}
       {last > 0 && <MarkerSpeed data={data} frame={frame} start={start} end={end} seek={review.seek} />}
       <MarkerAnglePanel data={data} frame={frame} start={start} end={end} seek={review.seek} />
       {last >= 2 && <PathPlane data={data} start={start} end={end} frame={frame} seek={review.seek} />}
-      <PositionSheet data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
+      <PositionSheet drawing={drawing} data={data} frame={frame} seek={(index) => setView({ data, frame: index })} />
     </section>
   );
 }
