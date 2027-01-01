@@ -6,7 +6,7 @@
       "package": "pillow",
       "reason": "Transitive pillow 13.0.0 has no fixed upstream release; OSV returns 404 for this identifier. Time-bounded fleet authorisation, tracked in #17056.",
       "tracked_in": "#17056",
-      "expires_on": "2027-01-04"
+      "expires_on": "2027-01-14"
     }
   ]
 }

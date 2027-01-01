@@ -39,6 +39,7 @@ from src.shared.python.motion_matching.pipeline.address import (
     add_knee_flexion_argument,
     knee_targets_from_args,
     prepare_hip_spec,
+    _refine_address,
     record_calibrated_address,
     scaled_offsets,
     search_segment_scales,
@@ -680,7 +681,7 @@ def _calibrate_and_scale(
         spec_bytes, attachments, ik_backend=getattr(args, "ik_backend", "lm")
     )
     sim = fs.FullBodySimulator(adapter)
-    address2 = lane.best_address(kin, address.q)
+    address2 = _refine_address(lane, kin, address.q, attachments, report=address_report)
     record_calibrated_address(
         address_report, sim, kin, address2, lane, labels, adapter, spec=scaled_spec
     )
@@ -1420,8 +1421,10 @@ def _bundle_adjust(
         cal.spec_bytes, fitted.attachments, ik_backend=getattr(args, "ik_backend", "lm")
     )
     sim = fs.FullBodySimulator(adapter)
-    address = lane.best_address(kin, fitted.address_q)
     report = cal.address_report
+    address = _refine_address(
+        lane, kin, fitted.address_q, fitted.attachments, report=report
+    )
     record_calibrated_address(
         report, sim, kin, address, lane, labels, adapter, spec=cal.scaled_spec
     )

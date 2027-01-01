@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "note": "Every row of reference_ranges.csv names one of these sources. Add a source only after opening it.",
+  "sources": {
+    "meister2011": {
+      "citation": "Meister et al. (2011), Rotational Biomechanics of the Elite Golf Swing: Benchmarks for Amateurs, J Appl Biomech 27:242-251, Table 3, hard swings",
+      "url": "https://people.stfx.ca/smackenz/Courses/DirectedStudy/Articles/Meister%20-%20Rotational%20Biomechanics%20of%20the%20Elite%20Golf%20Swing.pdf",
+      "opened": "2026-12-30",
+      "sample": "10 golfers",
+      "golfers": 10,
+      "population": "Male professionals, own 5-iron, one laboratory",
+      "confidence": "low"
+    },
+    "zhou2022": {
+      "citation": "Zhou et al. (2022), The Swing Performance Index, Front Sports Act Living 4:986281, Table 2, downswing",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9816382",
+      "opened": "2026-12-30",
+      "sample": "11 golfers",
+      "golfers": 11,
+      "population": "Professionals, own 5-iron, same laboratory as Meister et al.",
+      "confidence": "low"
+    },
+    "trackman2023": {
+      "citation": "Trackman, Introducing Updated Tour Averages, 2023 PGA Tour table",
+      "url": "https://www.trackman.com/blog/introducing-updated-tour-averages",
+      "opened": "2026-12-30",
+      "sample": "200+ players, shots not stated",
+      "golfers": null,
+      "population": "PGA Tour players, competition and range",
+      "confidence": "medium"
+    }
+  }
+}

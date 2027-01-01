@@ -28,8 +28,25 @@ def _read_obj(path: Path) -> tuple[np.ndarray, np.ndarray]:
         if tag == "v":
             verts.append([float(x) for x in rest])
         elif tag == "f":
-            faces.append([int(x) - 1 for x in rest])
+            faces.append([int(x.split("/", 1)[0]) - 1 for x in rest])
     return np.asarray(verts), np.asarray(faces, dtype=np.int64)
+
+
+@pytest.mark.parametrize("face", ["3 1 2", "3//1 1//2 2//3", "3/2/1 1/3/2 2/1/3"])
+def test_read_obj_uses_vertex_indices_with_optional_normals(
+    tmp_path: Path, face: str
+) -> None:
+    path = tmp_path / "triangle.obj"
+    path.write_text(
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+        "vt 0 0\nvt 1 0\nvt 0 1\n"
+        "vn 0 0 1\nvn 0 0 1\nvn 0 0 1\n"
+        f"f {face}\n",
+        encoding="utf-8",
+    )
+    vertices, faces = _read_obj(path)
+    np.testing.assert_array_equal(vertices, [[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    np.testing.assert_array_equal(faces, [[2, 0, 1]])
 
 
 @pytest.fixture(scope="module")

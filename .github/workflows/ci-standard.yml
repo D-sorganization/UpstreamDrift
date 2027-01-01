@@ -370,6 +370,13 @@ jobs:
                 ;;
             esac
             case "$file" in
+              docs/tracking/capabilities/*)
+                # Capability registry data is validated by the code gate
+                # (scripts/check_capability_registry.py in repo-structure-gates),
+                # so a registry-only PR must not be classified as docs-only (#18333).
+                code=true
+                echo "Capability registry change: $file"
+                ;;
               docs/* | *.md | LICENSE | .gitignore) ;;
               *)
                 code=true
@@ -1198,11 +1205,17 @@ jobs:
       - name: Install workflow parser dependency
         run: python3 -m pip install --disable-pip-version-check pyyaml==6.0.2
 
+      - name: Install capability registry validator dependencies
+        run: python3 -m pip install --disable-pip-version-check "jsonschema==4.26.0"
+
       - name: Dependency Direction Fitness Check
         run: python3 scripts/check_dependency_direction.py
 
       - name: Engine Tier Metadata Check
         run: python3 scripts/check_engine_tiers.py
+
+      - name: Capability Registry Validation
+        run: python3 scripts/check_capability_registry.py
 
       - name: Changed-File Size Budget Check
         run: python3 scripts/ci/check_file_size_budget.py
