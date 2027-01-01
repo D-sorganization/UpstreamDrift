@@ -11,9 +11,9 @@ The validator crossed the 800-LOC monolith threshold, so the generated
 `scripts/gen_monolith_register.py --write`.
 
 Scope-and-labelling slice: the audit now states what it does not prove. An
-omitted JSON `unit` is reported as the dimensionless `ratio` assumption
+omitted JSON `unit` remains missing without a dimensionless default
 (`units_assumed`, `DataExtractionAuditReport.assumed_unit_keys`, and a
-`ProvenanceAssumptionWarning` at the default); the Owner Action link is tiered
+`ProvenanceAssumptionWarning` at the omission); the Owner Action link is tiered
 into `exact_key` and the weaker `author_year`, which is never reported as an
 exact-key link while the `owner_action_keys` ledger records the citation key of
 every unverified block whatever its tier, so the tier is the only distinction

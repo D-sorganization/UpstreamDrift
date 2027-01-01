@@ -2070,6 +2070,35 @@ def test_report_never_claims_independent_extraction_verification() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "channel,locator,has_page",
+    [
+        ("secondary", "Table 1, p. 1", True),
+        ("not_accessed", "Table 1, p. 1", True),
+        ("primary_pdf_text", "Results section", False),
+    ],
+)
+def test_verified_report_requires_a_locator_supported_by_its_access_channel(
+    channel: str, locator: str, has_page: bool
+) -> None:
+    """A forged DTO must obey the same evidence-channel rule as parsed JSON."""
+    blocks = tuple(
+        CitationBlockProvenance(
+            f"{source}:t1",
+            doi,
+            locator,
+            ("N",),
+            True,
+            1,
+            has_page,
+            access_channel=channel,
+        )
+        for source, doi in _MANDATORY_SOURCE_DOIS.items()
+    )
+    with pytest.raises(ProvenanceValidationError, match="access_channel"):
+        is_spn0b_fully_verified(DataExtractionAuditReport(blocks, frozenset()))
+
+
 def test_live_document_owner_action_links_are_tiered_not_verified() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ProvenanceAssumptionWarning)

@@ -67,10 +67,14 @@ by \texttt{src/shared/python/spine/data\_extraction\_provenance.py}.
 \paragraph{Provenance Audit Limits.}
 The validator checks the extraction document against itself, never against the
 publication. Three labels are part of that contract. An omitted \texttt{unit}
-is not neutral: it is the dimensionless \texttt{ratio} assumption, recorded per
-block as \texttt{units\_assumed}, listed in
-\texttt{DataExtractionAuditReport.assumed\_unit\_keys} and warned about at the
-default. An Owner Action link matched on author plus year is the weaker
+remains missing: no dimensionless unit is inferred. The omission is recorded
+per block as \texttt{units\_assumed}, listed in
+\texttt{DataExtractionAuditReport.assumed\_unit\_keys}, warned about, and blocks
+readiness. A verified block's locator must also be supported by its declared
+access channel; secondary or unaccessed evidence cannot become verified by
+constructing a report directly, and PDF evidence requires a page-level locator.
+Abstract evidence does not complete readiness. An Owner Action link matched
+on author plus year is the weaker
 \texttt{author\_year} tier, distinct from the strong \texttt{exact\_key} tier,
 and it is never reported as an exact-key link; the pending-source ledger
 \texttt{owner\_action\_keys} records every unverified block's citation key

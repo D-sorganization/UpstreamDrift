@@ -1118,12 +1118,8 @@ def _check_block_record(block: CitationBlockProvenance, seen_keys: set[str]) -> 
             f"{ck}: numeric_row_count must be >= 1 for a verified block",
         )
         _check(
-            not _UNVERIFIED_RE.search(block.locator)
-            and (
-                block.has_page_level_locator
-                or bool(_SECTION_ANCHOR_RE.search(block.locator))
-            ),
-            f"{ck}: forged verified locator",
+            _has_verified_locator(block.locator, block.access_channel),
+            f"{ck}: access_channel does not support the verified locator",
         )
 
 
