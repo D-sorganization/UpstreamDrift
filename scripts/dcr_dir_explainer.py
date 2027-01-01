@@ -64,10 +64,12 @@ class Example:
 
     @property
     def dcr(self) -> float | None:
+        """Return drift divided by capacity, or None for zero capacity."""
         return self.drift / self.capacity if self.capacity else None
 
     @property
     def dir(self) -> float | None:
+        """Return drift divided by realized input effect, or None for zero effect."""
         return self.drift / self.used if self.used else None
 
 
