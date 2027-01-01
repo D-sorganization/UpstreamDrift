@@ -4,22 +4,28 @@ The proximal layer (pelvis, legs, trunk, head) is read at the pivot time and the
 distal layer (shoulder girdles, arms, club) at the arm time. No joint is locked
 or solved: the distal layer keeps its own motion relative to the cut body.
 
-A cut is allowed only when no constraint joins the two layers. Both hands hold
-one club, so a cut at a shoulder, elbow or wrist is refused, never broken.
+Generic cuts require closure. The golfer replay can explicitly release the
+identified grip weld for a single arm, never a coupling or a contact.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import numpy as np
+
+from src.shared.python.biomechanics.conventions import finite_scalar
 
 Poses = Mapping[str, np.ndarray]
 
 
 class CutError(ValueError):
     """The requested cut cannot separate the swing into two layers."""
+
+    def __init__(self, message: str, crossings: tuple[Constraint, ...] = ()) -> None:
+        super().__init__(message)
+        self.crossings = crossings
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +85,17 @@ def split_at(
     Raises :class:`CutError` for an unknown body, an empty distal layer, or a
     constraint that joins the two layers.
     """
+    split = _partition(tree, cut_body, keep_proximal, carried)
+    _require_closure(tree, split)
+    return split
+
+
+def _partition(
+    tree: BodyTree,
+    cut_body: str,
+    keep_proximal: tuple[str, ...],
+    carried: tuple[str, ...],
+) -> LayerSplit:
     if missing := {cut_body, *keep_proximal, *carried} - set(tree.parents):
         raise CutError(f"unknown bodies {sorted(missing)}")
     distal: set[str] = set()
@@ -88,14 +105,97 @@ def split_at(
             distal.add(body)
     if not distal:
         raise CutError(f"nothing moves beyond {cut_body!r}")
-    for link in tree.constraints:
-        if len({body in distal for body in link.bodies}) == 2:
-            raise CutError(
-                f"{link.kind} {link.name!r} joins {link.bodies[0]!r} and "
-                f"{link.bodies[1]!r} across the cut at {cut_body!r}"
-            )
     coordinates = frozenset(c for c, b in tree.coordinates.items() if b in distal)
     return LayerSplit(cut_body, frozenset(distal), coordinates, frozenset(carried))
+
+
+def _require_closure(
+    tree: BodyTree, split: LayerSplit, released: Constraint | None = None
+) -> None:
+    crossing = tuple(
+        link
+        for link in tree.constraints
+        if link is not released
+        and len({body in split.distal_bodies for body in link.bodies}) == 2
+    )
+    if crossing:
+        details = ", ".join(
+            f"{link.kind} {link.name!r} joins {link.bodies[0]!r} and {link.bodies[1]!r}"
+            for link in crossing
+        )
+        raise CutError(f"{details} across the cut at {split.cut_body!r}", crossing)
+
+
+def _branch(tree: BodyTree, child: str) -> LayerSplit:
+    """Select the incoming joint of one body without moving its siblings."""
+    parent = tree.parents[child]
+    if parent is None:
+        raise CutError(f"cannot cut above root {child!r}")
+    siblings = tuple(b for b, p in tree.parents.items() if p == parent and b != child)
+    return _partition(tree, parent, siblings, ())
+
+
+# The named v2 coordinate identifies the child body, including its other axes.
+ARM_CUTS = {
+    "left_shoulder": "LSInputX",
+    "left_elbow": "LEInput",
+    "left_wrist": "LWInputX",
+    "right_shoulder": "RSInputX",
+    "right_elbow": "REInput",
+    "right_wrist": "RWInputX",
+}
+
+
+def _golfer_partition(tree: BodyTree, cut: str) -> LayerSplit:
+    owners = tree.coordinates
+    if cut == "thorax":
+        chest, head = owners["thoracic_flexion"], owners["NeckInputX"]
+        if tree.parents[head] != chest:
+            raise CutError("head must attach to the thorax")
+        return _partition(tree, chest, (head,), ())
+    if cut == "lumbar":
+        lumbar = owners["lumbar_flexion"]
+        if tree.parents[owners["thoracic_flexion"]] != lumbar:
+            raise CutError("expected a lumbar to thorax joint")
+        return _partition(tree, lumbar, (), ())
+    if cut not in ARM_CUTS:
+        raise CutError(f"unsupported cut {cut!r}")
+    return _branch(tree, owners[ARM_CUTS[cut]])
+
+
+def golfer_split(
+    tree: BodyTree, cut: str, *, release_grip: bool
+) -> tuple[LayerSplit, Constraint | None]:
+    """Resolve a named golfer cut and identify any explicitly released weld."""
+    if not isinstance(release_grip, bool):
+        raise TypeError("release_grip must be a boolean")
+    if release_grip and cut not in ARM_CUTS:
+        raise CutError("only a single arm cut can release the grip")
+    try:
+        split = _golfer_partition(tree, cut)
+        if not release_grip:
+            _require_closure(tree, split)
+        left, right = tree.coordinates["LWInputX"], tree.coordinates["RWInputX"]
+    except KeyError as exc:
+        raise CutError(f"{cut} requires coordinate {exc.args[0]!r}") from exc
+    grips = [c for c in tree.constraints if c.name == "native_grip"]
+    wrists = {left, right}
+    if (
+        len(grips) != 1
+        or grips[0].kind != "weld"
+        or len(wrists) != 2
+        or set(grips[0].bodies) != wrists
+    ):
+        raise CutError("expected one native_grip weld joining the wrist branches")
+    expected = (
+        {left if cut.startswith("left_") else right} if cut in ARM_CUTS else wrists
+    )
+    if wrists & split.distal_bodies != expected:
+        raise CutError(f"unexpected wrist membership for {cut!r}")
+    if release_grip:
+        _require_closure(tree, split, grips[0])
+        return split, grips[0]
+    return split, None
 
 
 @dataclass(frozen=True)
@@ -153,3 +253,87 @@ def recompose_poses(
         body: carry @ arms[body] if body in split.distal_bodies else np.array(pose)
         for body, pose in pivot.items()
     }
+
+
+_XYZ = ("TranslationInputX", "TranslationInputY", "TranslationInputZ")
+
+
+def _translation_branch(tree: BodyTree, chest: str) -> LayerSplit:
+    roots = {tree.coordinates.get(axis) for axis in _XYZ}
+    if len(roots) != 1 or None in roots:
+        raise CutError("thorax hold requires the three world translation coordinates")
+    root = tree.coordinates[_XYZ[0]]
+    branch = _branch(tree, root)
+    if tree.parents[branch.cut_body] is not None or chest not in branch.distal_bodies:
+        raise CutError("translation must move the golfer from the world root")
+    _require_closure(tree, branch)
+    # BodyTree only knows the joint owners, not which root axis is coupled.
+    for link in tree.constraints:
+        if link.kind == "joint" and root in link.bodies:
+            raise CutError(f"root translation may affect joint {link.name!r}", (link,))
+    return branch
+
+
+@dataclass(frozen=True, slots=True)
+class ThoraxHold:
+    """Keep a declared point (metres in the thorax frame) at its freeze-time position."""
+
+    freeze_s: float
+    origin_local_m: tuple[float, float, float]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.origin_local_m, tuple) or len(self.origin_local_m) != 3:
+            raise ValueError("origin_local_m must be a three-component thorax point")
+        try:
+            time = finite_scalar(self.freeze_s, "freeze_s")
+            origin = tuple(
+                finite_scalar(x, "origin_local_m") for x in self.origin_local_m
+            )
+        except OverflowError as exc:
+            raise ValueError("freeze_s and origin_local_m must be finite") from exc
+        object.__setattr__(self, "freeze_s", time)
+        object.__setattr__(self, "origin_local_m", origin)
+
+    def _point(self, pose: np.ndarray) -> np.ndarray:
+        from src.shared.python.pose_interchange.se3 import is_valid_se3
+
+        if not is_valid_se3(pose):
+            raise CutError("thorax hold requires a rigid thorax pose")
+        with np.errstate(over="ignore", invalid="ignore"):
+            point = pose[:3, 3] + pose[:3, :3] @ self.origin_local_m
+        if not np.isfinite(point).all():
+            raise CutError("thorax point must be finite in world coordinates")
+        return point
+
+    def _apply(
+        self,
+        tree: BodyTree,
+        chest: str,
+        swing: SourceSwing,
+        body_poses: Callable[[np.ndarray], Poses],
+        rows: np.ndarray,
+    ) -> np.ndarray:
+        """Translate newly recomposed rows in place and return the fixed world point."""
+        branch = _translation_branch(tree, chest)
+        indices = [swing.coordinate_order.index(name) for name in _XYZ]
+        target = self._point(body_poses(swing.at(self.freeze_s))[chest])
+        moved = np.array([b in branch.distal_bodies for b in tree.parents])
+        for index, row in enumerate(rows):
+            poses = body_poses(row)
+            expected = np.stack([poses[b] for b in tree.parents])
+            try:
+                with np.errstate(over="raise", invalid="raise"):
+                    delta = target - self._point(poses[chest])
+                    expected[moved, :3, 3] += delta
+                    row[indices] += delta
+            except FloatingPointError as exc:
+                raise CutError(
+                    f"frame {index}: translation exceeds finite range"
+                ) from exc
+            updated = body_poses(row)
+            actual = np.stack([updated[b] for b in tree.parents])
+            if not np.allclose(actual, expected, rtol=0, atol=1e-10):
+                raise CutError(
+                    f"frame {index}: root motion was not a rigid translation"
+                )
+        return target
