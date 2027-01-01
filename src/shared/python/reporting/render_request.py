@@ -18,8 +18,14 @@ Narrow interfaces left for the lanes that follow:
 
 Contract: every malformed document raises :class:`RenderRequestError`
 (a ``ValueError``). Booleans are never accepted where a number belongs,
-non-finite numbers are rejected, and unknown keys are rejected so a newer
-file cannot be silently misread by this version.
+non-finite numbers are rejected, unknown keys are rejected so a newer
+file cannot be silently misread by this version, and duplicate JSON keys
+in a file are rejected instead of silently resolving to the last value.
+
+Schema defaults (part of version 1): an omitted ``camera_view`` is
+``"side"``, an omitted ``playback_speed`` is ``1.0`` and an omitted
+``resolution`` is ``[1280, 720]``; ``to_dict()`` always writes them
+explicitly. The other optional fields default to ``None``.
 """
 
 from __future__ import annotations
@@ -41,11 +47,7 @@ DEFAULT_PLAYBACK_SPEED = 1.0
 DEFAULT_RESOLUTION = (1280, 720)
 MAX_RESOLUTION_DIMENSION = 16384
 
-# Names defined by PR #18301's presets.json. Referred to here, never defined
-# here; load_preset_names() is the runtime source once that PR merges.
-PRESET_NAMES_PR18301 = frozenset({"legacy", "studio", "dressed", "mannequin"})
-
-_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
+_ID_PATTERN = re.compile(r"[a-z0-9][a-z0-9_.-]*")
 _FIELDS = frozenset(
     {
         "schema_version",
@@ -77,7 +79,7 @@ def _id_list(value: Any, field: str) -> tuple[str, ...]:
     if type(value) not in (list, tuple) or not value:
         raise _fail(field, "must be a non-empty list of ids")
     for item in value:
-        if type(item) is not str or not _ID_PATTERN.match(item):
+        if type(item) is not str or not _ID_PATTERN.fullmatch(item):
             raise _fail(field, f"id {item!r} is not a valid identifier")
     if len(set(value)) != len(value):
         raise _fail(field, "duplicate id")
@@ -87,6 +89,10 @@ def _id_list(value: Any, field: str) -> tuple[str, ...]:
 def _text(value: Any, field: str) -> str:
     if type(value) is not str or not value:
         raise _fail(field, "must be a non-empty string")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise _fail(field, "must be encodable as UTF-8") from error
     return value
 
 
@@ -113,7 +119,10 @@ def _resolution(value: Any) -> tuple[int, int]:
 def _speed(value: Any) -> float:
     if type(value) is bool or type(value) not in (int, float):
         raise _fail("playback_speed", "must be a number")
-    speed = float(value)
+    try:
+        speed = float(value)
+    except OverflowError as error:
+        raise _fail("playback_speed", "must be finite and positive") from error
     if not math.isfinite(speed) or speed <= 0:
         raise _fail("playback_speed", "must be finite and positive")
     return speed
@@ -129,6 +138,8 @@ def _checked_fields(
     """Validate a document and return ``RenderRequest`` constructor fields."""
     if type(doc) is not dict:
         raise _fail("$", "document must be a JSON object")
+    if not all(type(key) is str for key in doc):
+        raise _fail("$", "document keys must be strings")
     unknown = set(doc) - _FIELDS
     if unknown:
         raise _fail("unknown", f"unknown field(s) {sorted(unknown)}")
@@ -143,7 +154,7 @@ def _checked_fields(
         raise _fail("profile", f"must be one of {', '.join(PROFILES)}")
     preset = _optional_text(doc, "preset")
     if preset is not None:
-        if not _ID_PATTERN.match(preset):
+        if not _ID_PATTERN.fullmatch(preset):
             raise _fail("preset", f"name {preset!r} is not a valid identifier")
         if (
             not skip_catalogs
@@ -248,7 +259,23 @@ def save(request: RenderRequest, path: Path) -> None:
         raise _fail(
             "playback_speed", f"not serializable as finite JSON: {error}"
         ) from error
-    Path(path).write_text(text, encoding="utf-8")
+    try:
+        Path(path).write_text(text, encoding="utf-8")
+    except (OSError, UnicodeEncodeError) as error:
+        raise _fail("$", f"cannot write render request {path}: {error}") from error
+
+
+def _strict_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    doc: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in doc:
+            raise ValueError(f"duplicate key {key!r}")
+        doc[key] = value
+    return doc
+
+
+def _loads_strict(text: str) -> Any:
+    return json.loads(text, object_pairs_hook=_strict_pairs)
 
 
 def load(
@@ -259,8 +286,8 @@ def load(
 ) -> RenderRequest:
     """Read and validate a render-request file."""
     try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, RecursionError) as error:
+        doc = _loads_strict(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as error:
         raise _fail("$", f"cannot read render request {path}: {error}") from error
     return RenderRequest.from_dict(
         doc, known_presets=known_presets, known_feature_ids=known_feature_ids
@@ -270,8 +297,8 @@ def load(
 def load_preset_names(path: Path) -> frozenset[str]:
     """Read preset names from a PR #18301 ``presets.json`` file."""
     try:
-        doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, RecursionError) as error:
+        doc = _loads_strict(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError) as error:
         raise _fail("preset", f"cannot read preset catalog {path}: {error}") from error
     presets = doc.get("presets") if type(doc) is dict else None
     if type(presets) is not dict or not presets:
@@ -279,6 +306,15 @@ def load_preset_names(path: Path) -> frozenset[str]:
     if not all(type(name) is str and name for name in presets):
         raise _fail("preset", "preset names must be non-empty strings")
     return frozenset(presets)
+
+
+def _catalog_arg(value: str | None, flag: str) -> frozenset[str] | None:
+    if value is None:
+        return None
+    names = [name.strip() for name in value.split(",")]
+    if not names or any(not name for name in names):
+        raise _fail(flag, "catalog must name at least one entry")
+    return frozenset(names)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -295,18 +331,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--feature-catalog",
         help="comma-separated feature ids the feature_ids field may use",
     )
+    validate.add_argument(
+        "--preset-catalog-file",
+        help="path to a presets.json catalog the preset field may use",
+    )
     args = parser.parse_args(argv)
-    known_presets = (
-        frozenset(name for name in args.preset_catalog.split(",") if name)
-        if getattr(args, "preset_catalog", None)
-        else None
-    )
-    known_feature_ids = (
-        frozenset(name for name in args.feature_catalog.split(",") if name)
-        if getattr(args, "feature_catalog", None)
-        else None
-    )
     try:
+        known_presets = _catalog_arg(
+            getattr(args, "preset_catalog", None), "--preset-catalog"
+        )
+        catalog_file = getattr(args, "preset_catalog_file", None)
+        if catalog_file is not None:
+            if known_presets is not None:
+                raise _fail(
+                    "--preset-catalog",
+                    "use either --preset-catalog or --preset-catalog-file",
+                )
+            known_presets = load_preset_names(Path(catalog_file))
+        known_feature_ids = _catalog_arg(
+            getattr(args, "feature_catalog", None), "--feature-catalog"
+        )
         request = load(
             Path(args.file),
             known_presets=known_presets,

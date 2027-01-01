@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from src.shared.python.reporting.render_request import (
-    PRESET_NAMES_PR18301,
     RenderRequest,
     RenderRequestError,
     load,
@@ -89,10 +88,6 @@ def test_defaults_fill_optional_fields() -> None:
     assert request.environment is None
     assert request.avatar is None
     assert request.attire is None
-
-
-def test_preset_names_match_pr18301_catalog() -> None:
-    assert PRESET_NAMES_PR18301 == KNOWN_PRESETS
 
 
 def test_load_preset_names_reads_pr18301_file(tmp_path: Path) -> None:
@@ -261,3 +256,114 @@ def test_cli_validate_rejects_unknown_preset(
     path.write_text(json.dumps(valid_doc() | {"preset": "nope"}), encoding="utf-8")
     assert main(["validate", str(path), "--preset-catalog", "legacy,studio"]) == 2
     assert "preset" in capsys.readouterr().err
+
+
+def test_trailing_newline_ids_rejected() -> None:
+    doc = valid_doc()
+    doc["feature_ids"] = ["a", "a\n"]
+    with pytest.raises(RenderRequestError, match="feature_ids"):
+        RenderRequest.from_dict(doc)
+    doc = valid_doc()
+    doc["preset"] = "studio\n"
+    with pytest.raises(RenderRequestError, match="preset"):
+        RenderRequest.from_dict(doc)
+    with pytest.raises(RenderRequestError, match="preset"):
+        RenderRequest(source="x", feature_ids=("a",), profile="full", preset="studio\n")
+
+
+def test_huge_int_speed_rejected_as_render_request_error() -> None:
+    doc = valid_doc()
+    doc["playback_speed"] = 10**400
+    with pytest.raises(RenderRequestError, match="playback_speed"):
+        RenderRequest.from_dict(doc)
+    with pytest.raises(RenderRequestError, match="playback_speed"):
+        RenderRequest(
+            source="x",
+            feature_ids=("a",),
+            profile="full",
+            playback_speed=10**400,  # type: ignore[arg-type]
+        )
+
+
+def test_non_string_keys_rejected() -> None:
+    doc = valid_doc()
+    doc[1] = 2  # type: ignore[index]
+    with pytest.raises(RenderRequestError, match=r"\$"):
+        RenderRequest.from_dict(doc)
+
+
+def test_lone_surrogate_source_rejected() -> None:
+    doc = valid_doc()
+    doc["source"] = "\ud800"
+    with pytest.raises(RenderRequestError, match="source"):
+        RenderRequest.from_dict(doc)
+
+
+def test_load_rejects_non_utf8_and_huge_int_files(tmp_path: Path) -> None:
+    path = tmp_path / "request.json"
+    path.write_bytes(b"\xff\xfe{}")
+    with pytest.raises(RenderRequestError):
+        load(path)
+    path.write_text(
+        '{"schema_version":1,"source":"c","feature_ids":["a"],'
+        '"profile":"full","playback_speed":' + "9" * 5000 + "}",
+        encoding="utf-8",
+    )
+    with pytest.raises(RenderRequestError):
+        load(path)
+
+
+def test_load_rejects_duplicate_json_keys(tmp_path: Path) -> None:
+    path = tmp_path / "request.json"
+    path.write_text(
+        '{"schema_version":1,"source":"c","feature_ids":["a"],'
+        '"profile":"bogus","profile":"fast"}',
+        encoding="utf-8",
+    )
+    with pytest.raises(RenderRequestError):
+        load(path)
+
+
+def test_load_preset_names_rejects_non_utf8(tmp_path: Path) -> None:
+    path = tmp_path / "presets.json"
+    path.write_bytes(b"\xff\xfe{}")
+    with pytest.raises(RenderRequestError):
+        load_preset_names(path)
+
+
+def test_cli_rejects_empty_catalog_arguments(
+    tmp_path: Path,
+    capsys,  # type: ignore[no-untyped-def]
+) -> None:
+    path = tmp_path / "request.json"
+    path.write_text(json.dumps(valid_doc() | {"preset": "nope"}), encoding="utf-8")
+    assert main(["validate", str(path), "--preset-catalog", ""]) == 2
+    assert main(["validate", str(path), "--feature-catalog", ""]) == 2
+    capsys.readouterr()
+
+
+def test_cli_strips_catalog_whitespace(
+    tmp_path: Path,
+    capsys,  # type: ignore[no-untyped-def]
+) -> None:
+    path = tmp_path / "request.json"
+    path.write_text(json.dumps(valid_doc()), encoding="utf-8")
+    assert main(["validate", str(path), "--preset-catalog", "legacy, studio"]) == 0
+    capsys.readouterr()
+
+
+def test_cli_validate_accepts_preset_catalog_file(
+    tmp_path: Path,
+    capsys,  # type: ignore[no-untyped-def]
+) -> None:
+    catalog = tmp_path / "presets.json"
+    catalog.write_text(
+        json.dumps({"presets": {name: {} for name in KNOWN_PRESETS}}),
+        encoding="utf-8",
+    )
+    path = tmp_path / "request.json"
+    path.write_text(json.dumps(valid_doc()), encoding="utf-8")
+    assert main(["validate", str(path), "--preset-catalog-file", str(catalog)]) == 0
+    path.write_text(json.dumps(valid_doc() | {"preset": "nope"}), encoding="utf-8")
+    assert main(["validate", str(path), "--preset-catalog-file", str(catalog)]) == 2
+    capsys.readouterr()
