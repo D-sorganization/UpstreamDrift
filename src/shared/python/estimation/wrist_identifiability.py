@@ -233,10 +233,8 @@ class LoadAmbiguity:
     """Spread of each hand's load over all splits that give one net wrench."""
 
     nullity: int
-    intervals: dict[str, tuple[float, float]] = field(
-        default_factory=dict, kw_only=True
-    )
     half_range: dict[str, float]  # N for forces, N m for torques
+    intervals: dict[str, tuple[float, float]] = field(default_factory=dict)
 
 
 def hand_load_ambiguity(
