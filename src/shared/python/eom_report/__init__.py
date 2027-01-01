@@ -3,9 +3,10 @@
 One SymPy expression tree feeds three closed-form derivations (Lagrange,
 Newton-Euler, Kane). The report prints every expression its algorithm evaluates,
 labels each section derivation, algorithm or restatement, and runs a
-mutation-tested harness (changed mass, flipped Coriolis sign, workless error).
-Outputs are text, LaTeX and optional PDF. Parameters and states are synthetic;
-the model is not a golfer.
+mutation-tested harness (changed mass, flipped Coriolis sign, a zero-power
+workless velocity error, added damping, and Coriolis rebuilt from the mass
+matrix). Outputs are text, LaTeX and optional PDF. Parameters and states are
+synthetic; the model is not a golfer.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ from .verify import (
     VerificationReport,
     mutation_gate,
     verify_equations,
+    with_added_damping,
     with_flipped_coriolis,
     with_mass_typo,
     with_workless_error,
@@ -78,6 +80,7 @@ __all__ = [
     "latex_symbol_names",
     "mutation_gate",
     "verify_equations",
+    "with_added_damping",
     "with_flipped_coriolis",
     "with_mass_typo",
     "with_workless_error",

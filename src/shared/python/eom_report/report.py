@@ -9,6 +9,7 @@ textbook planar double pendulum, not a golfer.
 from __future__ import annotations
 
 import argparse
+import math
 import shutil
 import subprocess
 import sys
@@ -46,6 +47,8 @@ SYNTHETIC_STATE = {
     "tau1": 1.2,
     "tau2": -0.4,
 }
+_PARAMETER_NAMES = frozenset(SYNTHETIC_PARAMETERS)
+_STATE_NAMES = frozenset(SYNTHETIC_STATE)
 
 TREE_NAMES = (
     "r_c1_x",
@@ -148,19 +151,58 @@ class PdfToolchainError(RuntimeError):
     """Raised when PDF output is requested but pdflatex is unavailable."""
 
 
+def _validated_overrides(
+    overrides: dict[str, float] | None,
+    allowed: frozenset[str],
+    kind: str,
+    *,
+    positive: bool,
+) -> dict[str, float]:
+    """Validate caller-supplied overrides against the allowed names and domains.
+
+    Raises:
+        ValueError: on an unknown name, a non-real or non-finite value, or a
+            non-positive value when ``positive`` is set.
+    """
+    if overrides is None:
+        return {}
+    validated: dict[str, float] = {}
+    for key, value in overrides.items():
+        if key not in allowed:
+            raise ValueError(f"unknown {kind} name: {key!r}")
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(
+                f"{kind} {key!r} must be a real number, got {type(value).__name__}"
+            )
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError(f"{kind} {key!r} must be finite, got {value!r}")
+        if positive and number <= 0.0:
+            raise ValueError(f"{kind} {key!r} must be positive, got {value!r}")
+        validated[key] = number
+    return validated
+
+
 def evaluate_expressions(
     eqs: EquationSet,
     parameters: dict[str, float] | None = None,
     state: dict[str, float] | None = None,
 ) -> dict[str, float]:
-    """Lambdify each printed expression and evaluate it at the synthetic point."""
+    """Lambdify each printed expression and evaluate it at the synthetic point.
+
+    ``parameters`` may override physical parameters (strictly positive finite
+    real numbers); ``state`` may override joint states and torques (finite real
+    numbers). Unknown names and invalid values raise ``ValueError``.
+    """
+    symbols = eqs.tree.symbols
     values = {
         **SYNTHETIC_PARAMETERS,
-        **(parameters or {}),
+        **_validated_overrides(
+            parameters, _PARAMETER_NAMES, "parameter", positive=True
+        ),
         **SYNTHETIC_STATE,
-        **(state or {}),
+        **_validated_overrides(state, _STATE_NAMES, "state", positive=False),
     }
-    symbols = eqs.tree.symbols
     args = [values[symbol.name] for symbol in symbols.arg_order]
     return {
         name: float(sp.lambdify(symbols.arg_order, expr, "numpy")(*args))

@@ -19,10 +19,15 @@ check to pass and every mutation to be rejected.
 Every section is labelled derivation, algorithm or restatement. Parameters and
 states are synthetic; flexible shaft, contact and muscle actuation are not
 covered, and agreement shows consistent algebra only, not that the parameters
-represent a golfer. `verify_equations` checks symbolic agreement plus mass-matrix
-definiteness, Coriolis power balance and homogeneity, and the unforced energy
-rate on eight seeded synthetic samples. `mutation_gate` injects a changed mass,
-a flipped Coriolis sign and a workless velocity term; each must fail the harness.
+represent a golfer. `verify_equations` checks symbolic agreement between the
+three formalisms, the Christoffel Coriolis vector rebuilt from the mass matrix,
+and, on eight seeded synthetic samples, relative mass-matrix symmetry and
+positive definiteness, Coriolis power balance and homogeneity, and the unforced
+energy rate, each scaled by the matrix norm or the term sizes at that sample.
+`mutation_gate` injects a changed mass, a flipped Coriolis sign, a zero-power
+workless velocity error and added damping; each must fail the harness.
+`evaluate_expressions` rejects unknown symbol names, non-finite or non-real
+values and non-positive physical parameters with `ValueError`.
 
 ## Tests
 
