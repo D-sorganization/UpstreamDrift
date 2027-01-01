@@ -24,7 +24,32 @@ def finalize_channels(
     """Drop failed optional buffers and build channel evidence."""
     finalized = assemble_finalized_buffers(config, buffers, trackers)
     evidence = build_channel_evidence(config, trackers, finalized, layout, n_steps)
+    _drop_unavailable_buffers(evidence, finalized)
     return evidence, finalized
+
+
+_EVIDENCE_TO_BUFFER: dict[str, str] = {
+    "positions": "positions",
+    "velocities": "velocities",
+    "requested_controls": "requested_controls",
+    "applied_controls": "applied_controls",
+    "interval_accelerations": "interval_accelerations",
+    "native_accelerations": "native_accelerations",
+    "mass_matrices": "mass_matrices",
+    "bias_forces": "bias_forces",
+    "gravity_forces": "gravity",
+    "contact_forces": "contact",
+}
+
+
+def _drop_unavailable_buffers(
+    evidence: dict[str, ChannelEvidence], finalized: dict[str, Any]
+) -> None:
+    """Retain no buffer whose evidence is not AVAILABLE/NOT_REQUESTED."""
+    for name, buffer_key in _EVIDENCE_TO_BUFFER.items():
+        entry = evidence.get(name)
+        if entry is not None and entry.availability is ChannelAvailability.UNAVAILABLE:
+            finalized[buffer_key] = None
 
 
 def assemble_finalized_buffers(
@@ -38,7 +63,11 @@ def assemble_finalized_buffers(
         "positions": buffers["positions"],
         "velocities": buffers["velocities"],
         "requested_controls": buffers["requested_controls"],
-        "applied_controls": buffers["applied_controls"],
+        "applied_controls": (
+            None
+            if trackers.get("applied_controls", False)
+            else buffers["applied_controls"]
+        ),
         "interval_accelerations": (
             None
             if trackers["interval_accelerations"]
@@ -70,9 +99,11 @@ def assemble_finalized_buffers(
         "drift": drop_if_failed(
             config.record_drift_control, trackers["drift"], buffers["drift"]
         ),
+        # Control acceleration is a function of the applied tau; an
+        # applied-control failure drops it even if its own tracker is clear.
         "control_accel": drop_if_failed(
             config.record_drift_control,
-            trackers["control_accel"],
+            trackers["control_accel"] or trackers.get("applied_controls", False),
             buffers["control_accel"],
         ),
         "kinetic_energy": (
@@ -80,6 +111,54 @@ def assemble_finalized_buffers(
         ),
         "potential_energy": (
             None if trackers["potential_energy"] else buffers["potential_energy"]
+        ),
+    }
+
+
+def _always_on_evidence(
+    trackers: dict[str, bool],
+    finalized: dict[str, Any],
+    layout: ModelDoFLayout,
+    n_steps: int,
+) -> dict[str, ChannelEvidence]:
+    """Build evidence for the always-requested core channels."""
+    return {
+        "positions": evidence_for(
+            name="positions",
+            requested=True,
+            failed=False,
+            values=finalized["positions"],
+            semantic="configuration coordinates q",
+            units="rad_or_m",
+            shape=(n_steps, layout.n_q),
+        ),
+        "velocities": evidence_for(
+            name="velocities",
+            requested=True,
+            failed=False,
+            values=finalized["velocities"],
+            semantic="tangent velocities v",
+            units="rad_s_or_m_s",
+            shape=(n_steps, layout.n_v),
+        ),
+        "requested_controls": evidence_for(
+            name="requested_controls",
+            requested=True,
+            failed=False,
+            values=finalized["requested_controls"],
+            semantic="commanded actuator inputs before saturation",
+            units="N_m_or_N",
+            shape=(n_steps, layout.n_u),
+        ),
+        "applied_controls": evidence_for(
+            name="applied_controls",
+            requested=True,
+            failed=trackers.get("applied_controls", False),
+            values=finalized["applied_controls"],
+            semantic="applied actuator inputs after saturation",
+            units="N_m_or_N",
+            shape=(n_steps, layout.n_u),
+            fail_note="applied control unavailable from engine; requested controls are not applied controls",
         ),
     }
 
@@ -93,34 +172,7 @@ def build_channel_evidence(
 ) -> dict[str, ChannelEvidence]:
     """Build per-channel availability evidence for the finalized buffers."""
     return {
-        "positions": ChannelEvidence(
-            name="positions",
-            availability=ChannelAvailability.AVAILABLE,
-            semantic="configuration coordinates q",
-            units="rad_or_m",
-            shape=(n_steps, layout.n_q),
-        ),
-        "velocities": ChannelEvidence(
-            name="velocities",
-            availability=ChannelAvailability.AVAILABLE,
-            semantic="tangent velocities v",
-            units="rad_s_or_m_s",
-            shape=(n_steps, layout.n_v),
-        ),
-        "requested_controls": ChannelEvidence(
-            name="requested_controls",
-            availability=ChannelAvailability.AVAILABLE,
-            semantic="commanded actuator inputs before saturation",
-            units="N_m_or_N",
-            shape=(n_steps, layout.n_u),
-        ),
-        "applied_controls": ChannelEvidence(
-            name="applied_controls",
-            availability=ChannelAvailability.AVAILABLE,
-            semantic="applied actuator inputs after saturation",
-            units="N_m_or_N",
-            shape=(n_steps, layout.n_u),
-        ),
+        **_always_on_evidence(trackers, finalized, layout, n_steps),
         "interval_accelerations": evidence_for(
             name="interval_accelerations",
             requested=True,
@@ -185,6 +237,7 @@ def build_channel_evidence(
 def drop_if_failed(
     requested: bool, failed: bool, buffer: np.ndarray | None
 ) -> np.ndarray | None:
+    """Return ``buffer`` only when requested and not failed, else ``None``."""
     if not requested:
         return None
     if failed:
@@ -203,6 +256,7 @@ def evidence_for(
     shape: tuple[int, ...],
     fail_note: str = "channel unavailable",
 ) -> ChannelEvidence:
+    """Label one channel AVAILABLE only with finite values of the declared shape."""
     if not requested:
         return ChannelEvidence(
             name=name,
@@ -212,7 +266,7 @@ def evidence_for(
             shape=None,
             notes="not requested by GeneratorConfig",
         )
-    if failed or values is None:
+    if failed:
         return ChannelEvidence(
             name=name,
             availability=ChannelAvailability.UNAVAILABLE,
@@ -220,6 +274,44 @@ def evidence_for(
             units=units,
             shape=None,
             notes=fail_note,
+        )
+    if values is None:
+        return ChannelEvidence(
+            name=name,
+            availability=ChannelAvailability.UNAVAILABLE,
+            semantic=semantic,
+            units=units,
+            shape=None,
+            notes=f"{name} buffer is missing",
+        )
+    try:
+        array = np.asarray(values, dtype=float)
+    except (TypeError, ValueError):
+        return ChannelEvidence(
+            name=name,
+            availability=ChannelAvailability.UNAVAILABLE,
+            semantic=semantic,
+            units=units,
+            shape=None,
+            notes=f"{name} buffer is not a numeric array",
+        )
+    if tuple(array.shape) != tuple(shape):
+        return ChannelEvidence(
+            name=name,
+            availability=ChannelAvailability.UNAVAILABLE,
+            semantic=semantic,
+            units=units,
+            shape=None,
+            notes=f"{name} shape {tuple(array.shape)} does not match declared {tuple(shape)}",
+        )
+    if not bool(np.isfinite(array).all()):
+        return ChannelEvidence(
+            name=name,
+            availability=ChannelAvailability.UNAVAILABLE,
+            semantic=semantic,
+            units=units,
+            shape=None,
+            notes=f"{name} contains non-finite values",
         )
     return ChannelEvidence(
         name=name,
