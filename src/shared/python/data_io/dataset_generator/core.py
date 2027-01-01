@@ -320,7 +320,9 @@ class DatasetGenerator(_SimRecordingMixin, _DatasetExportMixin):
     def _infer_actuation_kind(
         requested: np.ndarray | None, applied: np.ndarray | None
     ) -> ActuationKind:
-        if requested is None or applied is None:
+        if applied is None:
+            return ActuationKind.UNAVAILABLE
+        if requested is None:
             return ActuationKind.APPLIED
         if not np.allclose(requested, applied):
             return ActuationKind.APPLIED_SATURATED

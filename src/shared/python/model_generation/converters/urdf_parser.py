@@ -108,9 +108,16 @@ class ParsedModel:
         return None
 
     def get_subtree(self, link_name: str) -> list[str]:
-        """Get all links in subtree rooted at link_name."""
+        """Get all links in subtree rooted at link_name.
+
+        Returns an empty list when ``link_name`` is not a link in this
+        model, so callers can distinguish "missing root" from a
+        single-link subtree.
+        """
         if link_name is None:
             raise ValueError("link_name must be provided")
+        if self.get_link(link_name) is None:
+            return []
         result = [link_name]
         queue = [link_name]
         while queue:

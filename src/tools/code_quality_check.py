@@ -69,6 +69,14 @@ MAGIC_NUMBERS = [
 # A model-XML body mass (kg) such as mass="9.800" is data, not gravity.
 _XML_MASS_ATTRIBUTE = re.compile(r'\bmass="[0-9]+(?:\.[0-9]+)?"')
 
+# Catching the not-supported error in an except clause is legitimate
+# handling (e.g. an unqualified engine), not a placeholder raise. The
+# same holds for a bare reference as an element of an exception tuple
+# (a catch list such as ``_OPTIONAL_CATCH = (..., NotImplementedError)``).
+_EXCEPT_CLAUSE = re.compile(r"^\s*except\b")
+_EXCEPTION_TUPLE_ELEMENT = re.compile(r"^\s*NotImplementedError,\s*$")
+_NOT_IMPLEMENTED_MESSAGE = "NotImplementedError placeholder"
+
 
 def is_legitimate_pass_context(lines: list[str], line_num: int) -> bool:  # noqa: C901
     """Check if a pass statement is in a legitimate context."""
@@ -152,6 +160,10 @@ def check_banned_patterns(
     for line_num, line in enumerate(lines, 1):
         # Check for basic banned patterns
         for pattern, message in BANNED_PATTERNS:
+            if message == _NOT_IMPLEMENTED_MESSAGE and (
+                _EXCEPT_CLAUSE.match(line) or _EXCEPTION_TUPLE_ELEMENT.match(line)
+            ):
+                continue
             if pattern.search(line):
                 issues.append((line_num, message, line.strip()))
 

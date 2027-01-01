@@ -12,13 +12,14 @@ This serves as both a validation tool for comparing models and a
 visualization utility for shot analysis.
 """
 
+import math
 import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt6.QtGui import QColor, QFont, QPainter, QPen
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -61,6 +62,13 @@ from src.shared.python.physics.flight_models import (  # noqa: E402
     FlightResult,
     UnifiedLaunchConditions,
     compare_models,
+)
+from src.shared.python.physics.ball_flight_spin_view import (  # noqa: E402
+    ball_frame,
+    build_spin_readout,
+    impact_contract,
+    impact_frame_at,
+    spin_axis_unit,
 )
 from src.shared.python.physics.flight_trajectory_export import FLIGHT_FRAME_ID  # noqa: E402
 
@@ -136,6 +144,164 @@ def _load_pyqtgraph() -> bool:
     return PYQTGRAPH_AVAILABLE
 
 
+class SpinBallCanvas(QWidget):
+    """Draws the ball spinning about its tilted spin axis (shared core geometry)."""
+
+    def __init__(self, parent: "QWidget | None" = None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(180, 160)
+        self._tilt_deg = 0.0
+        self._axis: tuple[float, float, float] = spin_axis_unit(0.0)
+        self._rev_per_sec = 0.0
+        self._angle_rad = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self._advance)
+        self._timer.start()
+
+    def set_readout(
+        self,
+        axis_tilt_deg: float,
+        spin_axis_unit_vec: list[float],
+        display_rev_per_sec: float,
+    ) -> None:
+        """Set the spin state from the shared readout payload."""
+        self._tilt_deg = float(axis_tilt_deg)
+        self._axis = (
+            float(spin_axis_unit_vec[0]),
+            float(spin_axis_unit_vec[1]),
+            float(spin_axis_unit_vec[2]),
+        )
+        self._rev_per_sec = max(0.0, float(display_rev_per_sec))
+        self.update()
+
+    def _advance(self) -> None:
+        if self._rev_per_sec > 0.0:
+            step = 2.0 * math.pi * self._rev_per_sec * 0.033
+            self._angle_rad = (self._angle_rad + step) % (2.0 * math.pi)
+            self.update()
+
+    def paintEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        """Paint the near-hemisphere dimples, logo and spin-axis line."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = self.rect()
+        cx = rect.width() / 2.0
+        cy = rect.height() / 2.0
+        radius = max(24.0, min(rect.width(), rect.height()) * 0.3)
+        frame = ball_frame(self._tilt_deg, self._angle_rad)
+        painter.setBrush(QColor("#f3f4f6"))
+        painter.setPen(QPen(QColor("#9ca3af"), 1.5))
+        painter.drawEllipse(QPointF(cx, cy), radius, radius)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for dimple in frame["dimples"]:
+            color = QColor("#6b7280")
+            color.setAlphaF(max(0.0, min(1.0, float(dimple["opacity"]))))
+            painter.setBrush(color)
+            size = 4.4 * float(dimple["scale"]) * radius / 64.0
+            painter.drawEllipse(
+                QPointF(
+                    cx + float(dimple["x"]) * radius, cy - float(dimple["y"]) * radius
+                ),
+                size,
+                size,
+            )
+        logo = frame["logo"]
+        if logo is not None:
+            color = QColor("#f59e0b")
+            color.setAlphaF(max(0.0, min(1.0, float(logo["opacity"]))))
+            painter.setBrush(color)
+            size = 6.5 * float(logo["scale"]) * radius / 64.0
+            painter.drawEllipse(
+                QPointF(cx + float(logo["x"]) * radius, cy - float(logo["y"]) * radius),
+                size,
+                size,
+            )
+        axis_x, axis_y, axis_z = frame["axis_unit"]
+        # Screen: right = -y, up = -z (window y grows down).
+        ux, uy = -float(axis_y), -float(axis_z)
+        length = radius + 26.0 * radius / 64.0
+        painter.setPen(QPen(QColor("#fbbf24"), 2.5))
+        painter.drawLine(
+            QPointF(cx - ux * length, cy - uy * length),
+            QPointF(cx + ux * length, cy + uy * length),
+        )
+        painter.setBrush(QColor("#fbbf24"))
+        painter.drawEllipse(QPointF(cx + ux * length, cy + uy * length), 4.0, 4.0)
+        painter.end()
+
+
+class ImpactCompressionCanvas(QWidget):
+    """Draws the illustrative impact compression cycle from the shared core."""
+
+    def __init__(self, parent: "QWidget | None" = None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(260, 150)
+        self._contract = impact_contract()
+        self._cycle_pos = float(self._contract["static_pos"])
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self._advance)
+        self._timer.start()
+
+    def set_cycle_pos(self, cycle_pos: float) -> None:
+        """Pin the schematic cycle position (tests and reduced motion)."""
+        self._cycle_pos = float(cycle_pos)
+        self.update()
+
+    def frame_at(self, cycle_pos: float) -> dict[str, Any]:
+        """Evaluate one illustrative frame at ``cycle_pos``."""
+        return impact_frame_at(cycle_pos)
+
+    def current_frame(self) -> dict[str, Any]:
+        """Return the frame currently painted."""
+        return impact_frame_at(self._cycle_pos)
+
+    def _advance(self) -> None:
+        step = 0.033 / float(self._contract["cycle_s"])
+        self._cycle_pos = (self._cycle_pos + step) % 1.0
+        self.update()
+
+    def paintEvent(self, event: Any) -> None:  # noqa: N802 - Qt override
+        """Paint the schematic clubface and compressed ball."""
+        frame = self.current_frame()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(self.width() / 300.0, self.height() / 150.0)
+        painter.setPen(QPen(QColor("#4b5563"), 2.0))
+        painter.drawLine(QPointF(20.0, 122.0), QPointF(280.0, 122.0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#9ca3af"))
+        painter.drawRoundedRect(
+            QRectF(float(frame["face_x"]), 56.0, 16.0, 76.0), 3.0, 3.0
+        )
+        opacity = float(frame["ball_opacity"])
+        if opacity > 0.0:
+            ball_color = QColor("#f9fafb")
+            ball_color.setAlphaF(max(0.0, min(1.0, opacity)))
+            painter.setBrush(ball_color)
+            painter.setPen(QPen(QColor("#9ca3af"), 1.2))
+            ball_rx = float(frame["ball_rx"])
+            ball_ry = float(frame["ball_ry"])
+            ball_cx = float(frame["ball_cx"])
+            ball_cy = float(frame["ball_cy"])
+            painter.drawEllipse(
+                QRectF(
+                    ball_cx - ball_rx, ball_cy - ball_ry, 2.0 * ball_rx, 2.0 * ball_ry
+                )
+            )
+        compression = float(frame["compression"])
+        if compression > 0.05:
+            pen_color = QColor("#f59e0b")
+            pen_color.setAlphaF(max(0.0, min(1.0, compression)))
+            painter.setPen(QPen(pen_color, 2.0))
+            for dx, dy in ((-20.0, 0.0), (4.0, 4.0), (26.0, 6.0)):
+                painter.drawLine(
+                    QPointF(135.0, 92.0), QPointF(135.0 + 34.0 + dx, 92.0 + dy)
+                )
+        painter.end()
+
+
 class MultiModelShotTracerWidget(QWidget):
     """Main widget for multi-model shot tracer visualization."""
 
@@ -148,6 +314,7 @@ class MultiModelShotTracerWidget(QWidget):
         self.results: dict[str, FlightResult] = {}
         self.trajectory_plots: dict[str, Any] = {}
         self.imported_trajectories: dict[str, ImportedTrajectoryCurve] = {}
+        self.spin_readout: dict[str, Any] | None = None
 
         self._setup_ui()
         self._connect_signals()
@@ -381,7 +548,39 @@ class MultiModelShotTracerWidget(QWidget):
         results_group.setLayout(results_layout)
         layout.addWidget(results_group, stretch=1)
 
+        layout.addWidget(self._create_spin_impact_group(), stretch=1)
+
         return panel
+
+    def _create_spin_impact_group(self) -> QGroupBox:
+        """Create the spin-axis readout and illustrative impact panel (#18320)."""
+        group = QGroupBox("Ball Spin and Illustrative Impact")
+        layout = QVBoxLayout()
+        self.spin_readout_label = QLabel(
+            "Run a comparison to see the spin-axis readout."
+        )
+        self.spin_readout_label.setObjectName("spinReadoutLabel")
+        self.spin_readout_label.setWordWrap(True)
+        layout.addWidget(self.spin_readout_label)
+        self.spin_illustrative_badge = QLabel("Illustrative")
+        self.spin_illustrative_badge.setObjectName("impactIllustrativeBadge")
+        layout.addWidget(self.spin_illustrative_badge)
+        canvases = QHBoxLayout()
+        self.spin_canvas = SpinBallCanvas(self)
+        self.spin_canvas.setObjectName("spinAxisBallCanvas")
+        self.compression_canvas = ImpactCompressionCanvas(self)
+        self.compression_canvas.setObjectName("impactCompressionCanvas")
+        canvases.addWidget(self.spin_canvas)
+        canvases.addWidget(self.compression_canvas)
+        layout.addLayout(canvases)
+        note = QLabel(
+            "Illustrative ball compression: schematic deformation and timing, "
+            "not from a validated contact model."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        group.setLayout(layout)
+        return group
 
     def _connect_signals(self) -> None:
         """Connect widget signals to handlers."""
@@ -440,6 +639,7 @@ class MultiModelShotTracerWidget(QWidget):
             self.results = compare_models(launch, models)
             self._update_visualization()
             self._update_results_table()
+            self._update_spin_view()
         except (RuntimeError, ValueError, OSError) as e:
             logger.exception("Comparison failed")
             QMessageBox.warning(self, "Simulation Error", str(e))
@@ -589,6 +789,41 @@ class MultiModelShotTracerWidget(QWidget):
 
         self.results_table.resizeColumnsToContents()
 
+    def _update_spin_view(self) -> None:
+        """Update spin readout and illustrative impact panels from the core."""
+        lateral: float | None = None
+        for result in self.results.values():
+            candidate = getattr(result, "lateral_deviation", None)
+            if (
+                isinstance(candidate, (int, float))
+                and not isinstance(candidate, bool)
+                and math.isfinite(float(candidate))
+            ):
+                lateral = float(candidate)
+            break
+        readout = build_spin_readout(
+            float(self.spin_spin.value()),
+            float(self.spin_axis_spin.value()),
+            lateral,
+        )
+        self.spin_readout = readout
+        playback = f"1/{float(readout['slowdown_factor']):.0f} real speed"
+        if readout["display_period_s"] is not None:
+            playback += (
+                f" ({float(readout['display_rev_per_sec']):.2f} rev/s on screen)"
+            )
+        self.spin_readout_label.setText(
+            f"Spin rate: {float(readout['spin_rate_rpm']):.0f} RPM\n"
+            f"Axis tilt: {float(readout['axis_tilt_deg']):+.1f}°\n"
+            f"Curve: {readout['curve_label']}\n"
+            f"Playback: {playback}"
+        )
+        self.spin_canvas.set_readout(
+            float(readout["axis_tilt_deg"]),
+            list(readout["spin_axis_unit"]),
+            float(readout["display_rev_per_sec"]),
+        )
+
     def _clear_visualization(self) -> None:
         """Clear all trajectories and results, native and imported alike."""
         if _load_pyqtgraph():
@@ -601,6 +836,11 @@ class MultiModelShotTracerWidget(QWidget):
         self.results_table.setRowCount(0)
         self.imported_trajectories.clear()
         self.imported_list.clear()
+        self.spin_readout = None
+        self.spin_readout_label.setText(
+            "Run a comparison to see the spin-axis readout."
+        )
+        self.spin_canvas.set_readout(0.0, list(spin_axis_unit(0.0)), 0.0)
 
 
 class MultiModelShotTracerWindow(QMainWindow):
