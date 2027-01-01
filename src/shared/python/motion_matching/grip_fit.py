@@ -708,3 +708,57 @@ def verify_grip_fit_document(
         objective.neutral_deviation_deg(rotation),
         atol=_RECEIPT_ATOL_DEG,
     )
+
+
+def _continuous_branch(angles: Array, start: Array) -> Array:
+    """Equivalent wrist angles continuous in time, beginning nearest ``start``.
+
+    ``angles`` are principal :func:`wrist_angles` (radians). Each frame takes
+    whichever of the two equal rotations, shifted by full turns, lies nearest
+    the previous output frame, so a trace crossing 90 degrees of cock does not
+    jump by half a turn.
+    """
+    out = np.empty_like(angles)
+    previous = start
+    for i, principal in enumerate(angles):
+        other = np.pi + principal * np.array([1.0, -1.0, 1.0])
+        candidates = np.stack([principal, other])
+        candidates += 2 * np.pi * np.rint((previous - candidates) / (2 * np.pi))
+        nearest = np.argmin(np.linalg.norm(candidates - previous, axis=1))
+        previous = out[i] = candidates[nearest]
+    return out
+
+
+def refit_wrist_zero(
+    angles: Array, wrist_base: Array, old_follower: Array, new_follower: Array
+) -> Array:
+    """Refit a rolled wrist chain after rotating its follower about the hinge.
+
+    Input and output are ordered (FInput, WInputX, WInputY) in radians.
+    Both followers map joint axes into the same hand body. Joint centres,
+    forearm axis and wrist base must stay fixed. The physical hand rotation
+    is preserved at every sample. No motion limits or capture priors apply.
+    """
+    followers = []
+    for name, value in (("old", old_follower), ("new", new_follower)):
+        matrix = _finite_array(value, name)
+        if matrix.shape != (3, 3):
+            raise ValueError("expected a single 3x3 follower rotation")
+        _require_rotations(matrix, name)
+        followers.append(matrix)
+    old, new = followers
+    source = _finite_array(angles, "angles")
+    if source.ndim != 2 or source.shape[1:] != (3,) or not len(source):
+        raise ValueError("expected a nonempty (frames, 3) wrist trajectory")
+    physical = wrist_rotation(source, wrist_base) @ old.T
+    target = physical @ new
+    # Middle angle of intrinsic YXZ. At lock the twist split is unobservable.
+    local = _base(wrist_base).T @ target
+    if np.any(np.hypot(local[:, 1, 0], local[:, 1, 1]) < 1e-7):
+        raise ValueError("singular wrist refit")
+    fit = _continuous_branch(wrist_angles(target, wrist_base), source[0])
+    if not np.allclose(
+        wrist_rotation(fit, wrist_base) @ new.T, physical, rtol=0, atol=1e-8
+    ):
+        raise ValueError("wrist refit changed the physical hand rotation")
+    return fit

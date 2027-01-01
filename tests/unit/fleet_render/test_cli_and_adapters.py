@@ -274,6 +274,62 @@ def test_adapter(cls: type[a.BlenderBackendAdapter], name: str) -> None:
         a.resolve_backend_adapter("unknown")
 
 
+MEASUREMENTS: dict[str, Any] = {
+    "frame_count": 1,
+    "keyframes": {"impact": {"ball_pos_m": [0, 0, 0], "shaft_deflection_m": 0}},
+}
+GEOMETRY = MEASUREMENTS | {"ball_tolerance_m": 0.001, "shaft_tolerance_m": 0.001}
+OBSERVED = MEASUREMENTS | {
+    "preset_id": PRESET["preset_id"],
+    "qc_profile": "basic",
+    "asset_locks": PRESET["asset_locks"],
+    "dependency_locks": PRESET["dependency_locks"],
+    "commit": "1a2b3c4d" * 5,
+    "run_id": "synthetic",
+    "qc_visual": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (None, 5),
+        ({"frame_count": 0}, 5),
+        ({"asset_locks": {}}, 3),
+        ({"commit": "e" * 40}, 5),
+        ({"qc_profile": "other"}, 5),
+        ({}, 0),
+    ],
+)
+def test_cli_blocks_unverified_geometry(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    change: dict[str, Any] | None,
+    code: int,
+) -> None:
+    _catalog(tmp_path, PRESET)
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps(CFG))
+    observed = OBSERVED | change if change is not None else None
+    result = a.RenderResult("mujoco", ("frame.png",), observed)
+    args = ["run", TARGET, "--config", str(config)]
+    assert (
+        cli.main(
+            args,
+            adapter_registry={"mujoco": a.MuJoCoBackendAdapter(lambda _: result)},
+            registry_root=tmp_path,
+            qc_profiles={"basic": GEOMETRY},
+            receipt_dir=tmp_path,
+        )
+        == code
+    )
+    data = json.loads(capsys.readouterr().out)
+    assert data["artifacts"] == ([] if code else ["frame.png"])
+    if not code:
+        receipt = tmp_path / f"{PRESET['preset_id']}.json"
+        assert json.loads(receipt.read_text())["qc_visual"] == "warn"
+
+
 @pytest.mark.parametrize(
     ("code", "error", "action"),
     [
@@ -305,7 +361,7 @@ def test_receipt(
         calls.append("render")
         if error:
             raise error
-        return a.RenderResult(request.backend, ("z.png", "a.png"))
+        return a.RenderResult(request.backend, ("z.png", "a.png"), OBSERVED)
 
     registry = {"mujoco": a.MuJoCoBackendAdapter(render, probe)}
     outputs = []
@@ -314,6 +370,8 @@ def test_receipt(
             cli.main(
                 ["run", TARGET, "--config", str(path)],
                 adapter_registry=registry,
+                qc_profiles={"basic": GEOMETRY},
+                receipt_dir=tmp_path,
                 registry_root=tmp_path,
             )
             == code

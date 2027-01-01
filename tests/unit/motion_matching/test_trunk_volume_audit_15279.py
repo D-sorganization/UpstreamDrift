@@ -19,6 +19,8 @@ import pytest
 from numpy.typing import NDArray
 
 from src.shared.python.motion_matching import trunk_volume_audit as volume
+from src.shared.python.motion_matching.full_body_v2 import LUMBAR_BODY, trunk_bodies
+from src.shared.python.motion_matching.trunk_mass_audit import audit_trunk_girdle_mass
 from src.shared.python.motion_matching.trunk_volume_audit import (
     DEFAULT_GRID_SPACING_M,
     MAX_QUADRATURE_RELATIVE_ERROR,
@@ -63,6 +65,26 @@ def test_every_body_is_listed_with_its_analytic_volume(
     assert audit.volume_m3[PELVIS] == pytest.approx(4.0 / 3.0 * math.pi * a * b * c)
     left, right = (audit.volume_m3[name] for name in CLAVICLES)
     assert left == pytest.approx(right)
+
+
+def test_migrated_middle_trunk_keeps_its_label_but_uses_the_lumbar_frame() -> None:
+    spec = SPEC.with_name("full_body_spec_anthro_driver_v2.json")
+    document = json.loads(spec.read_text(encoding="utf-8"))
+    roles = trunk_bodies(document)
+    bodies = {b["name"]: b for b in document["bodies"]}
+    lumbar, thorax = bodies[roles["lumbar"]], bodies[roles["thorax"]]
+    middle = next(s for s in lumbar["solids"] if s["name"].endswith("/middle_trunk"))
+    assert middle["name"] == thorax["name"] + "/middle_trunk"
+    key = f"{LUMBAR_BODY}/middle_trunk"
+    assert key in audit_trunk_girdle_volume(document).volume_m3
+    assert key in audit_trunk_girdle_mass(document).solid_mass_kg
+
+    lumbar["solids"].remove(middle)
+    thorax["solids"].append(middle)
+    with pytest.raises(ValueError, match="middle_trunk"):
+        audit_trunk_girdle_mass(document)
+    with pytest.raises(ValueError, match="middle_trunk"):
+        audit_trunk_girdle_volume(document)
 
 
 def test_neighbours_overlap_and_the_pelvis_clears_the_upper_trunk(

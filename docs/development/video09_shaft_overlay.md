@@ -63,9 +63,12 @@ The compositor patch consumes `shaft_fit_v2.json` in its working directory.
 Provide an ordered JSON array of WP5 record objects, one per stored
 `shaft_pts_cw` series in the same order. Make the checkout importable from the
 compositor Python environment. Each record's `metrics.flex` identifies the
-rating. The overlay resolves X-Stiff, Stiff, Regular and Senior by name before
-registering the Senior mesh. The rigid series stays separate. Duplicate or
-missing ratings, mixed setups and mismatched curve counts are errors.
+rating. The saved curves carry no names, so the records and curves must both be
+in the legend order X-Stiff, Stiff, Regular, Senior; any other record order is an
+error. The rigid series stays separate. Duplicate or missing ratings, mismatched
+curve counts, and rows that differ in delivery model, face setup, strike or
+torque/ROM limits are errors. Records carry no separate motion hash, so a
+record-backed sheet does not claim a common hand motion.
 
 `FlexComparison.from_records(records)` snapshots any number of v2 rows.
 It accepts CPM in the parameters or the metrics and checks agreement.

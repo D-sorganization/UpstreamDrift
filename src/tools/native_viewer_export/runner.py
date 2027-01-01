@@ -181,6 +181,10 @@ def run_export(
             pin = backend.provenance(
                 engine, bundle_digest, bundle.spec_sha256, per_settings
             )
+            if result.model_card is not None:
+                model = result.model_card["golfer_model"]["value"]
+                if "trunk_motion" in model:
+                    pin["trunk_motion"] = model["trunk_motion"]
             result = replace(result, model_provenance=pin)
         if feed is not None and feed.grip_analyses is not None:
             result = replace(

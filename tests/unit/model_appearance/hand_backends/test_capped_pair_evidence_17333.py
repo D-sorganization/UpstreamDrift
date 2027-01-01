@@ -34,6 +34,41 @@ from src.shared.python.model_appearance.skinned_club_hands import (
 pytestmark = pytest.mark.unit
 
 
+def test_cap_seating_only_lifts_shallow_intrusions_on_the_flare() -> None:
+    """At a nonstandard station, keep azimuth, axial position and deep faults."""
+    from src.shared.python.model_appearance.hand_backends.tapered_grip import (
+        seat_butt_cap,
+    )
+
+    profile = load_golf_grip().to_tapered_profile()
+    radius, station = 0.014, 0.032
+    height = profile.butt_cap_height_m
+    z = height / 2 - station
+    edge_radius = radius - load_golf_grip().taper * (station - height)
+    surface = edge_radius + profile.butt_cap_flare_m / 2
+    original = np.array(
+        [
+            [0, -surface + 0.00002, z],
+            [surface + 0.00002, 0, z],
+            [surface - 0.001, 0, z],
+            [radius - 0.00002, 0, 0],
+            [0, 0, z],
+        ]
+    )
+    before = original.copy()
+    seated = seat_butt_cap(original, profile, radius, station, max_depth_m=0.0001)
+    np.testing.assert_array_equal(original, before)
+    np.testing.assert_array_equal(seated[1:], before[1:])
+    assert seated[0] == pytest.approx([0, -surface, z], abs=1e-14)
+    disabled = seat_butt_cap(original, profile, radius, station, max_depth_m=0.0)
+    np.testing.assert_array_equal(disabled, original)
+    for bad in (float("nan"), float("inf"), -0.001):
+        with pytest.raises(ValueError):
+            seat_butt_cap(original, profile, radius, station, max_depth_m=bad)
+    with pytest.raises(TypeError):
+        seat_butt_cap(original, profile, radius, station, max_depth_m=True)
+
+
 @pytest.mark.parametrize("legacy", [False, True], ids=["owner", "legacy"])
 def test_capped_pair_frames_and_clearances(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool
@@ -69,6 +104,9 @@ def test_capped_pair_frames_and_clearances(
         pair = build_grip_hands(spec, grip_radius_m=radius, settings=settings)
         obstacle = tapered_grip_obstacle(profile, radius, spec.lead_below_butt_m)
         grip = tapered_club_drawables(profile, radius, spec.lead_below_butt_m)[0][0]
+        for side in ("lead", "trail"):
+            # A measured vertex gap can carry floating-point roundoff only.
+            assert row["min_clearance_m"][side] >= -1e-12
         for scene in scenes[4 * i : 4 * i + 4]:
             np.testing.assert_allclose(scene[2][0].vertices, grip.vertices)
             for j, side in enumerate(("lead", "trail")):

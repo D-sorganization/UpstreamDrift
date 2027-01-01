@@ -47,6 +47,7 @@ class BendTrace:
         )
 
     def to_dict(self) -> dict[str, list[float]]:
+        """JSON-ready lists keyed by field name; see :meth:`from_dict`."""
         return {k: np.asarray(getattr(self, k), dtype=float).tolist() for k in _KEYS}
 
     @classmethod
@@ -78,19 +79,18 @@ def bend_axes(
 
 
 def bend_trace(run: ShaftRun, head: HeadGeometry, impact_time_s: float) -> BendTrace:
-    """Lead and droop of ``run`` up to ``impact_time_s``.
+    """Lead and droop of ``run`` up to ``impact_time_s``, ending at impact.
 
     Raises:
         ValueError: impact before the run starts, or a face normal along the
             shaft (no lead direction).
     """
     keep = run.index_mask_until(impact_time_s)
-    rotation = run.rigid_rotation[keep]
-    lead_axis, droop_axis = bend_axes(head, rotation[-1])
-    local = np.einsum("nji,nj->ni", rotation, run.tip_deflection_m[keep])
+    lead_axis, droop_axis = bend_axes(head, run.rigid_rotation[keep][-1])
+    times, local = run.local_deflection_until_m(impact_time_s)
     return BendTrace(
         # A sample a rounding past impact is the impact sample: pin it to 0.
-        np.minimum(run.times_s[keep] - impact_time_s, 0.0),
+        np.minimum(times - impact_time_s, 0.0),
         local @ lead_axis * MM_PER_M,
         local @ droop_axis * MM_PER_M,
     )

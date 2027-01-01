@@ -42,6 +42,7 @@ class ComparisonSettings:
     font_size: float
     title_font_size: float
     title: str
+    record_title: str
     grid_alpha: float
     height_ratios: tuple[float, float, float, float]
     line_width: float
@@ -176,7 +177,7 @@ def render_comparison(
 
     s = settings
     title = (
-        f"{s.title} — {result.caption}"
+        f"{s.record_title} — {result.caption}"
         if isinstance(result, FlexComparison)
         else s.title
     )
