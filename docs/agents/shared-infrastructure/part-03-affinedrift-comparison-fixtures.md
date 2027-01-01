@@ -197,6 +197,11 @@ verifies SHA-256 digests, and replaces a dedicated single-writer package directo
 See [Single-Shot Forward Dynamics](../../development/full_body_models/SHOOTING_AUDIT.md)
 for the native same-input comparator and frozen thresholds (#18050).
 
+## Capacity-Weighted Inverse Dynamics
+
+[IDOptions](../../../src/shared/python/motion_matching/id_regularization.py) selects
+the actuated metric and capacity model for the [affine inverse](../../../manuals/upstreamdrift/chapters/16-same-input-parity.qmd) in #18079.
+
 ## Parametric Hosel Delivery
 
 Use [physics.shaft_contact](../../../src/shared/python/physics/shaft_contact.py)

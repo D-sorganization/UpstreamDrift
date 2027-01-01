@@ -56,9 +56,9 @@ def test_real_axis_sequence_and_marker_sides():
         checked_address_prior(lambda q: measure(q) + 0.1, markers)
 
 
-def test_static_trial_allows_bilateral_protraction_and_preserves_offsets(monkeypatch):
-    from types import SimpleNamespace
-    from typing import Any
+@pytest.fixture
+def harness():
+    from types import SimpleNamespace as NS
     from src.shared.python.motion_matching.pipeline import address
     from src.shared.python.motion_matching.address_girdle import COORDINATES
 
@@ -68,6 +68,7 @@ def test_static_trial_allows_bilateral_protraction_and_preserves_offsets(monkeyp
         for loc in ("Top", "Back")
     }
     order = ("x", "y", "z", "rx", "ry", "rz", *COORDINATES)
+    seen = []
 
     def poses(q, names):
         result = {"Hub": (np.eye(3), np.zeros(3)), "Spine": (np.eye(3), np.zeros(3))}
@@ -81,22 +82,19 @@ def test_static_trial_allows_bilateral_protraction_and_preserves_offsets(monkeyp
         return result
 
     def solve(points, valid, q0, **opts):
-        for side in "LR":
-            name = side + "ScapInputY"
-            assert name not in (opts["locked"] or {})
-            assert opts["bounds"][name][0] < opts["posture_prior"][name][0] < 0
-        return SimpleNamespace(q=q0, marker_rms_m=0.01)
+        seen.append(opts)
+        return NS(q=q0, marker_rms_m=0.01)
 
-    def place(lane, kin, q, seeds, fixed):
-        assert {"LScap", "RScap"} <= set(fixed)
-        return seeds
-
-    monkeypatch.setattr(address, "static_offsets", place)
-    kin: Any = SimpleNamespace(
-        coordinate_order=order, arm_mirrored=False, solve_pose=solve, body_poses=poses
+    kin = NS(
+        coordinate_order=order,
+        arm_mirrored=False,
+        solve_pose=solve,
+        body_poses=poses,
+        closure_sites=(0,),
+        _set=lambda q: None,
+        data=NS(site_xmat=np.eye(3).reshape(1, 9), site_xpos=np.zeros((1, 3))),
     )
-    lane: Any = SimpleNamespace(
-        kinematics=lambda *args: (None, kin),
+    lane = NS(
         bounds={},
         anthropometric=False,
         labels=tuple(markers),
@@ -108,9 +106,44 @@ def test_static_trial_allows_bilateral_protraction_and_preserves_offsets(monkeyp
         prior_weights={},
         feet=None,
         knees=None,
+        pit_targets_for=lambda *a: None,
+        plant=NS(create_ik=lambda *a, **k: kin),
+        calibrate_legs=lambda *a, **k: ({}, None),
+        kinematics=lambda *a, **k: (NS(), kin),
     )
-    address.static_trial(lane, b"", markers, np.zeros(len(order)))
-    address._refine_address(lane, kin, np.zeros(len(order)), markers)
+    lane.best_address = lambda k, q: address.best_address(lane, k, q)
+    return NS(markers=markers, lane=lane, kin=kin, q=np.zeros(len(order)), seen=seen)
+
+
+def _assert_girdle_prior_present(seen):
+    from src.shared.python.motion_matching.address_girdle import COORDINATES
+
+    assert seen, "expected at least one solve_pose call"
+    for options in seen:
+        prior = options.get("posture_prior") or {}
+        assert set(COORDINATES) <= set(prior)
+        for side in "LR":
+            assert prior[side + "ScapInputY"][0] == pytest.approx(np.radians(-10))
+
+
+def test_static_trial_allows_bilateral_protraction_and_preserves_offsets(
+    monkeypatch, harness
+):
+    from src.shared.python.motion_matching.pipeline import address
+
+    def place(lane, kin, q, seeds, fixed):
+        assert {"LScap", "RScap"} <= set(fixed)
+        return seeds
+
+    monkeypatch.setattr(address, "static_offsets", place)
+    address.static_trial(harness.lane, b"", harness.markers, harness.q)
+    address._refine_address(harness.lane, harness.kin, harness.q, harness.markers)
+    _assert_girdle_prior_present(harness.seen)
+    for options in harness.seen:
+        for side in "LR":
+            name = side + "ScapInputY"
+            assert name not in (options["locked"] or {})
+            assert options["bounds"][name][0] < options["posture_prior"][name][0] < 0
 
 
 def test_missing_seed_cannot_bypass_static_check():
@@ -121,305 +154,90 @@ def test_missing_seed_cannot_bypass_static_check():
     assert _girdle_seeds({"HeadTop": ("Head", (0.0, 0.0, 0.1))}) is None
 
 
-def _synthetic_girdle_harness(markers: dict, seen_priors: list[dict]):
-    from types import SimpleNamespace
-    from typing import Any
-    from src.shared.python.motion_matching.address_girdle import COORDINATES
-
-    order = ("x", "y", "z", "rx", "ry", "rz", *COORDINATES)
-
-    def poses(q, names):
-        result = {"Hub": (np.eye(3), np.zeros(3)), "Spine": (np.eye(3), np.zeros(3))}
-        for side, sign, (x, y) in zip("LR", (1, -1), q[6:].reshape(2, 2), strict=True):
-            result[side + "S"] = (
-                np.eye(3),
-                np.array(
-                    [-np.sin(y), sign * np.cos(y) * np.cos(x), np.cos(y) * np.sin(x)]
-                ),
-            )
-        return result
-
-    def solve(points, valid, q0, **opts):
-        seen_priors.append(dict(opts.get("posture_prior") or {}))
-        return SimpleNamespace(q=q0, marker_rms_m=0.01)
-
-    kin: Any = SimpleNamespace(
-        coordinate_order=order,
-        arm_mirrored=False,
-        solve_pose=solve,
-        body_poses=poses,
-        closure_sites=(0,),
-        data=SimpleNamespace(
-            site_xmat=np.eye(3).reshape(1, 9),
-            site_xpos=np.zeros((1, 3)),
-        ),
-        _set=lambda q: None,
-    )
-    return order, kin
-
-
-def _shoulder_markers():
-    return {
-        side + "Shoulder" + loc: (side + "Scap", (0.0, dy, 0.0))
-        for side, dy in (("L", 0.16), ("R", -0.16))
-        for loc in ("Top", "Back")
-    }
-
-
-def _assert_girdle_prior_present(seen_priors: list[dict]) -> None:
-    from src.shared.python.motion_matching.address_girdle import COORDINATES
-
-    assert seen_priors, "expected at least one solve_pose call"
-    for prior in seen_priors:
-        assert set(COORDINATES) <= set(prior)
-        assert prior["LScapInputY"][0] < 0
-        assert prior["RScapInputY"][0] < 0
-
-
-def test_fit_closure_from_address_passes_girdle_prior(monkeypatch):
-    from types import SimpleNamespace
-    from typing import Any
+def test_fit_closure_from_address_passes_girdle_prior(monkeypatch, harness):
     from src.shared.python.motion_matching.pipeline import address
 
-    markers = _shoulder_markers()
-    seen_priors: list[dict] = []
-    order, kin = _synthetic_girdle_harness(markers, seen_priors)
-    lane: Any = SimpleNamespace(
-        bounds={},
-        labels=tuple(markers),
-        points=np.zeros((1, 4, 3)),
-        valid=np.ones((1, 4), bool),
-        ground=None,
-        stance=[()],
-        marker_weights={},
-        prior_weights={},
-        pit_targets_for=lambda frames, weight: None,
-    )
     monkeypatch.setattr(address, "wrist_bounds", dict)
     monkeypatch.setattr(
         address,
         "fit_closure_placement",
-        lambda doc, h, c: {
-            "closure": {"body_b": "Hub", "placement_b": (np.eye(3), np.zeros(3))},
-            "closure_fit": {},
-        },
+        lambda *a: {"closure": {"placement_b": None}, "closure_fit": {}},
     )
-    monkeypatch.setattr(address, "closure_residual", lambda h, c, p: (0.0, 0.0))
+    monkeypatch.setattr(address, "closure_residual", lambda *a: (0.0, 0.0))
     address.fit_closure_from_address(
-        lane,
-        kin,
+        harness.lane,
+        harness.kin,
         {"closure": {"body_b": "Hub"}},
-        np.zeros(len(order)),
-        girdle_seeds=markers,
+        harness.q,
+        girdle_seeds=harness.markers,
     )
-    _assert_girdle_prior_present(seen_priors)
+    _assert_girdle_prior_present(harness.seen)
 
 
-def test_calibrate_and_scale_carries_girdle_prior_to_final_address(
-    monkeypatch, tmp_path
-):
-    import logging
-    from types import SimpleNamespace
-    from typing import Any
-    from src.shared.python.motion_matching.pipeline import address, cli
+@pytest.mark.parametrize("stage", ["calibration", "bundle", "placement"])
+def test_final_address_carries_girdle_prior(monkeypatch, tmp_path, harness, stage):
+    from types import SimpleNamespace as NS
+    from src.shared.python.motion_matching.pipeline import cli, swing_placement
 
-    markers = _shoulder_markers()
-    seen_priors: list[dict] = []
-    order, kin = _synthetic_girdle_harness(markers, seen_priors)
-    q0 = np.zeros(len(order))
-
-    def _lane_best_address(k, base, *, neutral=False, pit_weight=0.0):
-        return address.best_address(
-            lane, k, base, neutral=neutral, pit_weight=pit_weight
-        )
-
-    lane: Any = SimpleNamespace(
-        bounds={},
-        anthropometric=False,
-        labels=tuple(markers),
-        points=np.zeros((1, 4, 3)),
-        valid=np.ones((1, 4), bool),
-        ground=None,
-        stance=[()],
-        marker_weights={},
-        prior_weights={},
-        feet=None,
-        knees=None,
-        plant=None,
-        calibrate_legs=lambda *a, **k: ({}, None),
-        kinematics=lambda *a, **k: (SimpleNamespace(), kin),
+    lane, markers, q = harness.lane, harness.markers, harness.q
+    fit = NS(q=q, marker_rms_m=0.01)
+    fields = dict.fromkeys(cli._CalibrateAndScaleResult.__dataclass_fields__)
+    fields.update(
+        address_report={},
+        attachments=markers,
+        kin=harness.kin,
+        address2=fit,
+        scaled_spec={},
+        offsets={},
+        spec_bytes=b"{}",
     )
-    lane.best_address = _lane_best_address
-
-    monkeypatch.setattr(cli, "pelvis_alignment_from_spec", lambda spec: None)
-    monkeypatch.setattr(
-        cli, "prepare_hip_spec", lambda *a, **k: ({}, "note", {}, markers, {})
-    )
-    monkeypatch.setattr(cli, "_pin_width_spheres", lambda *a, **k: None)
-    monkeypatch.setattr(cli, "get_plant", lambda *a, **k: None)
-    monkeypatch.setattr(
-        cli,
-        "solve_address_stage",
-        lambda inputs: SimpleNamespace(
-            address=SimpleNamespace(q=q0, marker_rms_m=0.01),
-            address_report={},
-            fixed=markers,
-            seeds_all={},
-            hip_spec={},
-        ),
-    )
-    monkeypatch.setattr(
-        cli, "search_segment_scales", lambda *a, **k: ({}, 1.0, 1.0, [])
-    )
-    monkeypatch.setattr(cli, "_validate_scaled_spec", lambda *a, **k: None)
-    monkeypatch.setattr(cli, "scaled_offsets", lambda offsets, *a: offsets)
+    cal = cli._CalibrateAndScaleResult(**fields)
     monkeypatch.setattr(cli.fs, "FullBodySimulator", lambda adapter: None)
     monkeypatch.setattr(cli, "record_calibrated_address", lambda *a, **k: None)
-
-    ctx: Any = SimpleNamespace(
-        args=SimpleNamespace(
-            skip_hip_calibration=True,
-            anthropometric=None,
-            recalibrate_upper=False,
-            static_seeds=True,
-            fit_closure=False,
-            fix_club_markers=False,
-            ik_backend="lm",
-        ),
-        log=logging.getLogger("test"),
-        out_dir=tmp_path,
-        engine="mujoco",
+    args = NS(
+        skip_hip_calibration=True,
+        anthropometric=None,
+        recalibrate_upper=False,
+        static_seeds=True,
+        fit_closure=False,
+        fix_club_markers=False,
+        placement_keep_bodies=(),
     )
-    cli._calibrate_and_scale(ctx, lane, {}, {}, markers, tuple(markers))
-    _assert_girdle_prior_present(seen_priors)
-
-
-def test_bundle_adjust_carries_girdle_prior_to_address_solve(monkeypatch):
-    import argparse
-    from types import SimpleNamespace
-    from typing import Any
-    from src.shared.python.motion_matching.pipeline import address, cli
-    from src.shared.python.motion_matching.pipeline.bundle_stage import (
-        add_bundle_arguments,
-    )
-
-    markers = _shoulder_markers()
-    seen_priors: list[dict] = []
-    order, kin = _synthetic_girdle_harness(markers, seen_priors)
-    q0 = np.zeros(len(order))
-
-    def _lane_best_address(k, base, *, neutral=False, pit_weight=0.0):
-        return address.best_address(
-            lane, k, base, neutral=neutral, pit_weight=pit_weight
+    if stage == "calibration":
+        monkeypatch.setattr(
+            cli, "prepare_hip_spec", lambda *a, **k: ({}, "note", {}, markers, {})
         )
-
-    lane: Any = SimpleNamespace(
-        bounds={},
-        anthropometric=False,
-        labels=tuple(markers),
-        points=np.zeros((1, 4, 3)),
-        valid=np.ones((1, 4), bool),
-        ground=None,
-        stance=[()],
-        marker_weights={},
-        prior_weights={},
-        feet=None,
-        knees=None,
-        kinematics=lambda *a, **k: (SimpleNamespace(), kin),
-    )
-    lane.best_address = _lane_best_address
-
-    monkeypatch.setattr(cli.bundle_stage, "stated_sole", lambda spec: None)
-    monkeypatch.setattr(
-        cli.bundle_stage,
-        "adjust",
-        lambda *a, **k: SimpleNamespace(attachments=markers, address_q=q0, report={}),
-    )
-    monkeypatch.setattr(cli.fs, "FullBodySimulator", lambda adapter: None)
-    monkeypatch.setattr(cli, "record_calibrated_address", lambda *a, **k: None)
-
-    fields: dict[str, Any] = dict.fromkeys(
-        cli._CalibrateAndScaleResult.__dataclass_fields__
-    )
-    fields |= {
-        "address_report": {},
-        "attachments": markers,
-        "kin": kin,
-        "address2": SimpleNamespace(q=q0, marker_rms_m=0.01),
-        "scaled_spec": {},
-        "offsets": {},
-        "spec_bytes": b"{}",
-    }
-    before = cli._CalibrateAndScaleResult(**fields)
-    parser = argparse.ArgumentParser()
-    add_bundle_arguments(parser)
-    args = parser.parse_args(["--bundle-adjust", "--bundle-stride", "1"])
-    cli._bundle_adjust(args, lane, tuple(markers), before)
-    _assert_girdle_prior_present(seen_priors)
-
-
-def test_swing_placement_carries_girdle_prior_to_address_solve(monkeypatch):
-    import argparse
-    from types import SimpleNamespace
-    from typing import Any
-    from src.shared.python.motion_matching import full_body_forward_dynamics as fs
-    from src.shared.python.motion_matching.pipeline import address, swing_placement
-
-    markers = _shoulder_markers()
-    seen_priors: list[dict] = []
-    order, kin = _synthetic_girdle_harness(markers, seen_priors)
-    q0 = np.zeros(len(order))
-
-    def _lane_best_address(k, base, *, neutral=False, pit_weight=0.0):
-        return address.best_address(
-            lane, k, base, neutral=neutral, pit_weight=pit_weight
+        monkeypatch.setattr(cli, "get_plant", lambda *a: lane.plant)
+        monkeypatch.setattr(
+            cli,
+            "solve_address_stage",
+            lambda inputs: NS(
+                address=fit, address_report={}, fixed=markers, seeds_all={}, hip_spec={}
+            ),
         )
-
-    lane: Any = SimpleNamespace(
-        bounds={},
-        anthropometric=False,
-        labels=tuple(markers),
-        points=np.zeros((1, 4, 3)),
-        valid=np.ones((1, 4), bool),
-        ground=None,
-        stance=[()],
-        marker_weights={},
-        prior_weights={},
-        feet=None,
-        knees=None,
-        plant=SimpleNamespace(create_ik=lambda *a, **k: kin),
-        kinematics=lambda *a, **k: (SimpleNamespace(), kin),
-    )
-    lane.best_address = _lane_best_address
-
-    monkeypatch.setattr(
-        swing_placement,
-        "replaced_attachments",
-        lambda *a, **k: (markers, {}, {}),
-    )
-    monkeypatch.setattr(
-        swing_placement,
-        "clamp_to_first_placement",
-        lambda attachments, first, report, limit, **k: (attachments, report),
-    )
-    monkeypatch.setattr(fs, "FullBodySimulator", lambda adapter: None)
-
-    parser = argparse.ArgumentParser()
-    swing_placement.add_placement_arguments(parser)
-    args = parser.parse_args(["--placement-passes", "1"])
-
-    from dataclasses import dataclass
-
-    @dataclass
-    class _Cal:
-        spec_bytes: bytes
-        attachments: dict
-        offsets: dict
-        adapter: Any
-        kin: Any
-        sim: Any
-        address2: Any
-
-    cal = _Cal(b"{}", markers, {}, None, kin, None, SimpleNamespace(q=q0))
-    swing_placement.replace_run_markers(lane, cal, q0[None, :], args)
-    _assert_girdle_prior_present(seen_priors)
+        monkeypatch.setattr(
+            cli, "search_segment_scales", lambda *a, **k: ({}, 1.0, 1.0, [])
+        )
+        monkeypatch.setattr(cli, "_validate_scaled_spec", lambda *a: None)
+        ctx = NS(args=args, log=None, out_dir=tmp_path, engine="mujoco")
+        cli._calibrate_and_scale(ctx, lane, {}, {}, markers, tuple(markers))
+    elif stage == "bundle":
+        monkeypatch.setattr(cli.bundle_stage, "stage_settings", lambda args: object())
+        monkeypatch.setattr(cli.bundle_stage, "stated_sole", lambda spec: None)
+        monkeypatch.setattr(
+            cli.bundle_stage,
+            "adjust",
+            lambda *a: NS(attachments=markers, address_q=q, report={}),
+        )
+        cli._bundle_adjust(args, lane, tuple(markers), cal)
+    else:
+        monkeypatch.setattr(swing_placement, "placement_settings", lambda args: None)
+        monkeypatch.setattr(swing_placement, "max_total_move_limit", lambda args: 0.05)
+        monkeypatch.setattr(
+            swing_placement, "replaced_attachments", lambda *a: (markers, {}, {})
+        )
+        monkeypatch.setattr(
+            swing_placement, "clamp_to_first_placement", lambda *a, **k: (markers, {})
+        )
+        swing_placement.replace_run_markers(lane, cal, q[None, :], args)
+    _assert_girdle_prior_present(harness.seen)

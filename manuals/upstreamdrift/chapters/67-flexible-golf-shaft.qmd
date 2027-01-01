@@ -518,6 +518,12 @@ These checks cannot establish anatomical accuracy of a plausible offset.
 supports forward motion with little elevation. The soft target of 10° forward
 and 0° elevation relative to model neutral is an engineering assumption.
 At address add 0.0025 m²/rad² times squared deviation in radians per input.
+Recheck the current bilateral attachments and neutral FK at the final
+calibrated address, after bundle adjustment, and after swing placement.
+These final address solves apply the prior even without `--static-seeds`;
+that flag enables the earlier static placement, where shoulder offsets are
+held fixed. Later `--recalibrate-upper` or marker-placement stages can move
+those offsets, so the static-trial hold is not a whole-pipeline constraint.
 Do not propagate the target into delivery. Compare visible marker RMS,
 closure, and triad-derived face orientation and centre at impact against the
 original fit. Reject an apparent improvement that relies on moving attachments
