@@ -89,16 +89,17 @@ def test_named_frame_stays_at_its_scaled_joint_base() -> None:
     placement = np.eye(4)
     placement[:3, 3] = [0.1, -0.2, 0.4]
     frame = {"name": "Hub", "body": "trunk", "placement": placement.tolist()}
+    arm_frame = {**frame, "name": "Arm", "body": "arm"}
     spec = {
         "bodies": [{"name": "trunk", "solids": []}, {"name": "arm", "solids": []}],
         "joints": [{"parent": "trunk", "parent_to_base": placement.tolist()}],
-        "frames": [frame, {**frame, "name": "Arm", "body": "arm"}],
+        "frames": [frame, arm_frame],
         "contact": {"spheres": []},
         "marker_attachments": {},
     }
     scaled = module.scale_segments(spec, {"trunk": 1.25})
     hub, arm = scaled["frames"]
     assert hub["placement"] == scaled["joints"][0]["parent_to_base"]
-    assert arm == spec["frames"][1]
+    assert arm == arm_frame
     assert frame["placement"] == placement.tolist()
     np.testing.assert_array_equal(np.array(hub["placement"])[:3, :3], np.eye(3))
