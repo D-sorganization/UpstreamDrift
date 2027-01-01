@@ -26,6 +26,9 @@ from src.engines.physics_engines.mujoco.python.motion_matching.torque_driver imp
     polynomial_torque_bounds,
 )
 from src.shared.python.motion_matching import shooting_audit as audit
+from src.shared.python.motion_matching.full_body_forward_dynamics import (
+    fit_polynomial_torque_coefficients,
+)
 from src.shared.python.motion_matching.polynomial_torque import (
     POLY_DEGREE,
     evaluate_polynomial_torque,
@@ -196,7 +199,7 @@ def _worker(case: Case, seed: int, budget: int) -> Row:
         return table
 
     bounds = polynomial_torque_bounds(len(act))
-    fit = np.polynomial.polynomial.polyfit(grid, raw[:, act], POLY_DEGREE).T.ravel()
+    fit = fit_polynomial_torque_coefficients(grid, raw[:, act], POLY_DEGREE).ravel()
     warm = _warm_start_theta(MinimizerOptions(theta0=fit), *bounds, seed)
     cold = _warm_start_theta(MinimizerOptions(), *bounds, seed)
     active = np.random.default_rng(seed).permutation(fit.size)[: budget // 3]
