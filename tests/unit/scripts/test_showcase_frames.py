@@ -19,7 +19,8 @@ pytestmark = pytest.mark.unit
 def _job(tmp_path: Path, mode: str = "keys") -> RenderJob:
     timeline = {"frames": [{}, {}, {}], "keys": [0, 2]}
     (tmp_path / "tl_swing.json").write_text(json.dumps(timeline), encoding="utf-8")
-    for name in ("static_swing.json", "mesh_swing.npz", "scene.py", "blender"):
+    (tmp_path / "static_swing.json").write_text(json.dumps({"geoms": []}))
+    for name in ("mesh_swing.npz", "scene.py", "blender"):
         (tmp_path / name).write_bytes(b"x")
     return RenderJob(
         blender=tmp_path / "blender",
@@ -75,7 +76,7 @@ def test_missing_input_stops_before_blender_runs(tmp_path, name) -> None:
     job = _job(tmp_path)
     (tmp_path / name).unlink()
 
-    def never(*args: object, **kwargs: object) -> None:
+    def never(*args: object, **kwargs: object) -> subprocess.CompletedProcess:
         raise AssertionError("Blender must not start")
 
     with pytest.raises(FileNotFoundError, match=name):

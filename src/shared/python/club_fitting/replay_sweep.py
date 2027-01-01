@@ -13,11 +13,16 @@ from pydantic import (
     FiniteFloat,
     Strict,
     TypeAdapter,
+    field_serializer,
+    field_validator,
     model_validator,
 )
 from scipy.stats import qmc
 
+from src.shared.python.club_fitting.club_build import ClubBuild, FaceSetup
+
 Point = dict[str, float]
+_FACE_KEY = "_club_fitting_face_v1"
 # Strict elements reject bool and str; the lax list still accepts tuples.
 _AXES: TypeAdapter[dict[str, list[float]]] = TypeAdapter(
     dict[str, list[Annotated[FiniteFloat, Strict()]]]
@@ -87,6 +92,40 @@ class ShaftFitRecord(Response):
     torque_limit_nm: float | None = Field(default=None, gt=0)
     rom_limit_deg: float | None = Field(default=None, gt=0)
     input_hash: str | None = None
+    setup: FaceSetup = FaceSetup()
+
+    @field_validator("setup", mode="before")
+    @classmethod
+    def _parse_setup(cls, value: object) -> object:
+        if isinstance(value, dict):
+            return FaceSetup.model_validate_json(json.dumps(value))
+        return value
+
+    @field_serializer("setup")
+    def _setup_as_json(self, setup: FaceSetup) -> dict[str, object]:
+        # Preserve the v2 dictionary contract even for nested tuple-valued inputs.
+        return setup.model_dump(mode="json")
+
+    def v2_json(self) -> str:
+        """Preserve non-default setups via a v2-compatible string metric."""
+        row = self.model_dump(mode="json", exclude={"setup"})
+        if self.setup != FaceSetup():
+            row["metrics"][_FACE_KEY] = self.setup.model_dump_json()
+        return json.dumps(row, allow_nan=False)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _restore_setup(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        metrics = value.get("metrics")
+        if not isinstance(metrics, dict) or _FACE_KEY not in metrics:
+            return value
+        if "setup" in value or not isinstance(metrics[_FACE_KEY], str):
+            raise ValueError("Conflicting or invalid reserved face stamp")
+        clean = metrics.copy()
+        setup = FaceSetup.model_validate_json(clean.pop(_FACE_KEY))
+        return {**value, "metrics": clean, "setup": setup}
 
     @model_validator(mode="after")
     def _feasibility_matches_evidence(self) -> "ShaftFitRecord":
@@ -140,9 +179,13 @@ class ReplaySweep:
         self,
         solve: Callable[[Point, bytes, Strike], Response],
         *,
+        build: ClubBuild | None = None,
         torque_limit_nm: float | None = None,
         rom_limit_deg: float | None = None,
     ):
+        self._build = None if build is None else ClubBuild.model_validate(build)
+        if self._build is not None and self._build.delivery_model != "replay":
+            raise ValueError("ReplaySweep requires a replay build")
         self._solve = solve
         self._limits = _Limits(torque_nm=torque_limit_nm, rom_deg=rom_limit_deg)
         self._cache: dict[str, str] = {}
@@ -162,6 +205,7 @@ class ReplaySweep:
             sha256(motion).hexdigest(),
             strike.model_dump(),
             self._limits.model_dump(),
+            self._build.build_id if self._build else None,
         )
         records = []
         for raw in design:
@@ -175,6 +219,7 @@ class ReplaySweep:
                 record = ShaftFitRecord(
                     **response.model_dump(),
                     input_hash=key,
+                    setup=self._build.setup if self._build else FaceSetup(),
                     torque_limit_nm=self._limits.torque_nm,
                     rom_limit_deg=self._limits.rom_deg,
                     parameters=point,

@@ -14,9 +14,13 @@ from src.shared.python.anatomical_angles.wrist_passive import (
     PassiveWristParams,
     SourceTag,
     WristLimitEnvelope,
+    audit_envelope_violations,
     classify_sensitivity,
     engineering_envelope,
     passive_wrist_torque,
+    run_sensitivity_sweep,
+    sweep_envelope_limits,
+    sweep_passive_params,
 )
 from src.shared.python.anatomical_angles.wrist_rom import (
     COUPLED_ONSET_Q,
@@ -282,3 +286,273 @@ def test_invalid_inputs_fail_closed() -> None:
     ):
         with pytest.raises(ValueError):
             passive_wrist_torque(angles, rates, envelope=ENVELOPE, params=_params())
+
+
+def test_audit_envelope_violations_flags_axis_and_coupled_without_clipping() -> None:
+    deg = np.array(
+        [
+            [10.0, 5.0, 0.0],  # in envelope
+            [85.0, 0.0, 0.0],  # +5 deg flexion hard-axis excess
+            [0.0, 25.0, 0.0],  # +5 deg radial deviation (e.g. sign/frame error)
+            [56.0, 14.0, 0.0],  # inside box, coupled ellipse q > 1
+        ]
+    )
+    angles = np.deg2rad(deg)
+    snapshot = angles.copy()
+    report = audit_envelope_violations(angles, envelope=ENVELOPE)
+    np.testing.assert_array_equal(angles, snapshot)
+    assert report.any_violation is True
+    assert report.violation_count == 3
+    assert report.out_of_envelope_indices == (1, 2, 3)
+    assert report.axis_violation_counts == (1, 1, 0)
+    assert report.coupled_violation_count >= 1
+    assert report.max_axis_excess_deg[0] == pytest.approx(5.0, rel=1e-9)
+    assert report.max_axis_excess_deg[1] == pytest.approx(5.0, rel=1e-9)
+    assert report.max_axis_excess_deg[2] == 0.0
+    assert report.max_q > 1.0
+
+    clean = audit_envelope_violations(np.deg2rad([[0.0, 0.0, 0.0]]), envelope=ENVELOPE)
+    assert clean.any_violation is False
+    assert clean.violation_count == 0
+    assert clean.out_of_envelope_indices == ()
+    assert clean.axis_violation_counts == (0, 0, 0)
+    assert clean.max_axis_excess_deg == (0.0, 0.0, 0.0)
+
+
+def test_sweep_envelope_limits_labels_and_carries_sources() -> None:
+    alt_tag = SourceTag("caller_supplied", "synthetic widened envelope")
+    widened = replace(
+        ENVELOPE,
+        hard_deg=((-90.0, 100.0), (-50.0, 40.0), (-100.0, 100.0)),
+        source=alt_tag,
+    )
+    p = _params(k=(10.0, 6.0, 8.0), kc=4.0, b=(0.0, 0.0, 0.0))
+    angles = np.deg2rad([[68.0, 4.0, 0.0]])
+    rates = np.zeros_like(angles)
+    report = sweep_envelope_limits(
+        angles,
+        rates,
+        envelopes=(ENVELOPE, widened),
+        params=p,
+        rtol=1e-6,
+        atol=1e-9,
+        variant_labels=("default", "widened"),
+    )
+    assert report.sweep_kind == "envelope_limits"
+    assert report.variant_labels == ("default", "widened")
+    assert report.envelope_sources == (ENVELOPE.source, alt_tag)
+    assert report.param_sources == (SYNTHETIC,)
+    labels = report.labels()
+    assert labels["flexion_nm"] == "limit_determined"
+    assert labels["radial_deviation_nm"] == "limit_determined"
+    assert labels["pronation_nm"] == "limit_independent"
+    assert labels["total_nm"] == "limit_determined"
+    assert report.any_out_of_envelope is False
+    for res in report.results.values():
+        assert res.envelope_sources == (ENVELOPE.source, alt_tag)
+        assert res.param_sources == (SYNTHETIC,)
+        assert len(res.values) == 2
+        assert res.spread == pytest.approx(res.max_value - res.min_value)
+
+
+def test_sweep_passive_params_stiffness_and_damping_carry_sources() -> None:
+    tag_a = SourceTag("caller_supplied", "synthetic damping A")
+    tag_b = SourceTag("caller_supplied", "synthetic damping B")
+    p_a = PassiveWristParams((0.0, 0.0, 0.0), 0.0, (0.2, 0.0, 0.0), tag_a)
+    p_b = PassiveWristParams((0.0, 0.0, 0.0), 0.0, (0.8, 0.0, 0.0), tag_b)
+    angles = np.zeros((1, 3))
+    rates = np.array([[2.0, 1.0, 0.5]])
+    damp = sweep_passive_params(
+        angles, rates, envelope=ENVELOPE, params_list=(p_a, p_b), rtol=1e-6, atol=1e-9
+    )
+    assert damp.sweep_kind == "stiffness_damping"
+    assert damp.envelope_sources == (ENVELOPE.source,)
+    assert damp.param_sources == (tag_a, tag_b)
+    assert damp.labels()["flexion_nm"] == "limit_determined"
+    assert damp.labels()["radial_deviation_nm"] == "limit_independent"
+    assert damp.labels()["pronation_nm"] == "limit_independent"
+    assert damp.labels()["total_nm"] == "limit_determined"
+    assert damp.results["flexion_nm"].values == pytest.approx((0.4, 1.6))
+
+    k_a = PassiveWristParams((5.0, 0.0, 0.0), 0.0, (0.0, 0.0, 0.0), tag_a)
+    k_b = PassiveWristParams((15.0, 0.0, 0.0), 0.0, (0.0, 0.0, 0.0), tag_b)
+    stiff = sweep_passive_params(
+        np.deg2rad([[75.0, 0.0, 0.0]]),
+        np.zeros((1, 3)),
+        envelope=ENVELOPE,
+        params_list=(k_a, k_b),
+        rtol=1e-6,
+        atol=1e-9,
+    )
+    assert stiff.labels()["flexion_nm"] == "limit_determined"
+    assert stiff.labels()["pronation_nm"] == "limit_independent"
+
+
+def test_sweep_flags_out_of_envelope_errors_without_clipping() -> None:
+    p = _params(k=(10.0, 6.0, 8.0), kc=0.0, b=(0.0, 0.0, 0.0))
+    angles = np.deg2rad([[85.0, 0.0, 0.0]])  # 5 deg beyond hard flexion bound
+    snapshot = angles.copy()
+    report = run_sensitivity_sweep(
+        angles,
+        np.zeros_like(angles),
+        envelopes=(ENVELOPE, ENVELOPE),
+        params_list=(p, replace(p, axis_stiffness_nm=(20.0, 6.0, 8.0))),
+        rtol=1e-6,
+        atol=1e-9,
+    )
+    np.testing.assert_array_equal(angles, snapshot)
+    assert report.any_out_of_envelope is True
+    assert all(v.out_of_envelope_indices == (0,) for v in report.envelope_violations)
+    assert all(
+        v.max_axis_excess_deg[0] == pytest.approx(5.0, rel=1e-9)
+        and v.max_axis_excess_deg[1:] == (0.0, 0.0)
+        for v in report.envelope_violations
+    )
+    assert report.results["flexion_nm"].values[0] > 10.0
+
+
+def test_sweep_rejects_invalid_inputs_and_invents_no_defaults() -> None:
+    import inspect
+
+    z = np.zeros((1, 3))
+    p = _params()
+    with pytest.raises(ValueError):
+        sweep_envelope_limits(
+            z, z, envelopes=(ENVELOPE,), params=p, rtol=1e-6, atol=1e-9
+        )
+    with pytest.raises(ValueError):
+        sweep_passive_params(
+            z, z, envelope=ENVELOPE, params_list=(p,), rtol=1e-6, atol=1e-9
+        )
+    with pytest.raises(ValueError):
+        run_sensitivity_sweep(
+            z,
+            z,
+            envelopes=(ENVELOPE, ENVELOPE),
+            params_list=(p,),
+            rtol=1e-6,
+            atol=1e-9,
+        )
+    with pytest.raises(ValueError):
+        sweep_envelope_limits(
+            z,
+            z,
+            envelopes=(ENVELOPE, ENVELOPE),
+            params=p,
+            rtol=1e-6,
+            atol=1e-9,
+            variant_labels=("only_one",),
+        )
+    for fn in (sweep_envelope_limits, sweep_passive_params, run_sensitivity_sweep):
+        sig = inspect.signature(fn)
+        for required in ("rtol", "atol"):
+            assert sig.parameters[required].default is inspect.Parameter.empty
+    for fn, name in (
+        (sweep_envelope_limits, "params"),
+        (sweep_envelope_limits, "envelopes"),
+        (sweep_passive_params, "params_list"),
+        (sweep_passive_params, "envelope"),
+    ):
+        assert inspect.signature(fn).parameters[name].default is inspect.Parameter.empty
+
+
+@pytest.mark.parametrize("param", ("rtol", "atol"))
+@pytest.mark.parametrize(
+    "bad_value",
+    (
+        True,
+        False,
+        np.bool_(True),
+        np.bool_(False),
+        math.nan,
+        np.nan,
+        math.inf,
+        -math.inf,
+        -1e-6,
+        -1.0,
+        "1e-6",
+        None,
+        1 + 0j,
+        [0.0],
+        10**400,
+    ),
+)
+def test_sweep_api_rejects_invalid_tolerances(param: str, bad_value: object) -> None:
+    tag_a = SourceTag("caller_supplied", "synthetic damping A")
+    tag_b = SourceTag("caller_supplied", "synthetic damping B")
+    p_a = PassiveWristParams((0.0, 0.0, 0.0), 0.0, (0.2, 0.0, 0.0), tag_a)
+    p_b = PassiveWristParams((0.0, 0.0, 0.0), 0.0, (0.8, 0.0, 0.0), tag_b)
+    widened = replace(
+        ENVELOPE, hard_deg=((-90.0, 100.0), (-50.0, 40.0), (-100.0, 100.0))
+    )
+    angles = np.zeros((1, 3))
+    rates = np.array([[2.0, 0.0, 0.0]])
+    tols: dict[str, object] = {"rtol": 1e-6, "atol": 0.0}
+    tols[param] = bad_value
+
+    with pytest.raises(ValueError):
+        sweep_passive_params(
+            angles,
+            rates,
+            envelope=ENVELOPE,
+            params_list=(p_a, p_b),
+            **tols,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError):
+        sweep_envelope_limits(
+            angles,
+            rates,
+            envelopes=(ENVELOPE, widened),
+            params=p_a,
+            **tols,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError):
+        run_sensitivity_sweep(
+            angles,
+            rates,
+            envelopes=(ENVELOPE, ENVELOPE),
+            params_list=(p_a, p_b),
+            **tols,  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError):
+        classify_sensitivity(
+            {"flexion_nm": (0.4, 1.6)},
+            **tols,  # type: ignore[arg-type]
+        )
+
+
+def test_sweep_classifies_per_frame_not_peak_only() -> None:
+    tag = SourceTag("caller_supplied", "synthetic")
+    p_low = PassiveWristParams((5.0, 6.0, 8.0), 4.0, (0.2, 0.0, 0.0), tag)
+    p_mid = PassiveWristParams((10.0, 6.0, 8.0), 4.0, (0.2, 0.0, 0.0), tag)
+    p_high = PassiveWristParams((15.0, 6.0, 8.0), 4.0, (0.2, 0.0, 0.0), tag)
+    angles = np.deg2rad([[75.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    rates = np.array([[0.0, 0.0, 0.0], [-30.0, 0.0, 0.0]])
+
+    stiff = sweep_passive_params(
+        angles,
+        rates,
+        envelope=ENVELOPE,
+        params_list=(p_low, p_high),
+        rtol=1e-6,
+        atol=1e-9,
+    )
+    assert stiff.results["flexion_nm"].values == pytest.approx((6.0, 6.0))
+    assert stiff.labels()["flexion_nm"] == "limit_determined"
+    assert stiff.labels()["total_nm"] == "limit_determined"
+    assert stiff.labels()["radial_deviation_nm"] == "limit_independent"
+    assert stiff.labels()["pronation_nm"] == "limit_independent"
+
+    wide = replace(ENVELOPE, hard_deg=((-90.0, 100.0), (-50.0, 40.0), (-100.0, 100.0)))
+    lim = sweep_envelope_limits(
+        angles,
+        rates,
+        envelopes=(ENVELOPE, wide),
+        params=p_mid,
+        rtol=1e-6,
+        atol=1e-9,
+    )
+    assert lim.results["flexion_nm"].values == pytest.approx((6.0, 6.0))
+    assert lim.labels()["flexion_nm"] == "limit_determined"
+    assert lim.labels()["total_nm"] == "limit_determined"
+    assert lim.labels()["pronation_nm"] == "limit_independent"
