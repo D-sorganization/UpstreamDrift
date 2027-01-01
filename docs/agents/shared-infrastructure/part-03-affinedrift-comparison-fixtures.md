@@ -207,6 +207,11 @@ the actuated metric and capacity model for the [affine inverse](../../../manuals
 Use [physics.shaft_contact](../../../src/shared/python/physics/shaft_contact.py)
 for [parametric hosel delivery and contact](../../research/shaft_contact.md).
 
+## Bounded Wrist Tracking
+
+Use [wrist_fd](../../../src/shared/python/motion_matching/wrist_fd.py) for
+[hold limits and grip intervals](../../physics/wrist_fd.md) in FD matching.
+
 ## Double-Pendulum Equations-of-Motion Report
 
 [eom_report](../../../src/shared/python/eom_report/__init__.py) derives closed-form

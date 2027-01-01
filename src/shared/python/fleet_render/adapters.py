@@ -87,6 +87,7 @@ class RenderRequest:
 class RenderResult:
     backend: str
     artifacts: tuple[str, ...]
+    measurements: dict[str, object] | None = None
 
 
 @runtime_checkable
