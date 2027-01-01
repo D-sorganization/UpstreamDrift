@@ -17,11 +17,11 @@ its guard is neutered (mutation proof recorded in the PR) and green restored:
   exactly equal to the 0.0 payload (no tolerance, digest equality is exact).
 
 The runtime module lands with #16900, which is not yet on ``main``, so this
-PR must merge after #16900. Until the gate file exists on the base, the
-module skips at collection (``find_spec`` absence only, below); once the
-file is present the imports are plain, so a renamed symbol or broken
-transitive import fails at collection instead of skipping. Verified
-against the #16900 runtime staged locally: 14 passed (normal and ``-O``).
+PR must merge after #16900. The imports below are plain on purpose: while
+the gate file is absent from the base, collection fails instead of
+skipping, so this PR cannot merge green before #16900 lands and its tests
+pass unexecuted. Verified against the #16900 runtime staged locally:
+14 passed (normal and ``-O``).
 """
 
 from __future__ import annotations
@@ -35,18 +35,11 @@ from typing import Any, cast
 import numpy as np
 import pytest
 
-_GATE_MODULE = "src.shared.python.physics.spatial_inertia_extent_gate"
-
-# Skip only while the gate file is absent (it lands with #16900, after which
-# this PR merges). Once present, a renamed symbol or broken transitive
-# import must fail at collection, not skip: the imports below stay plain.
-if importlib.util.find_spec(_GATE_MODULE) is None:
-    pytest.skip(
-        "spatial inertia gate runtime not on this base (#16900)",
-        allow_module_level=True,
-    )
-
-from src.shared.python.physics.spatial_inertia_extent_gate import (  # noqa: E402
+# Plain import on purpose (no absence skip): the gate lands with #16900,
+# and this PR must merge after it. While the gate file is absent from the
+# base, collection fails here instead of skipping every test, so merge
+# order is enforced by CI rather than by convention.
+from src.shared.python.physics.spatial_inertia_extent_gate import (
     FRAME_ID,
     UNITS,
     ExtentParityAudit,
@@ -72,9 +65,9 @@ def _check(condition: bool, message: str) -> None:
 def test_gate_runtime_present_not_skipped() -> None:
     """Pin that execution really happened once the gate is present.
 
-    This test only runs when the gate file exists (the module-level
-    ``find_spec`` absence skip above); reaching it at all proves the
-    survivor-guard tests executed rather than skipping.
+    The plain import above fails collection while the gate file is absent,
+    so reaching this test at all proves the survivor-guard tests executed
+    rather than skipping.
     """
     spec = importlib.util.find_spec(
         "src.shared.python.physics.spatial_inertia_extent_gate"
@@ -110,6 +103,9 @@ def _sealed_valid_receipt(**overrides: Any) -> SpatialRigorReceiptV1:
         verify_spatial_receipt_digest(honest) is True, "honest receipt does not verify"
     )
     draft = replace(honest, receipt_sha256="", **overrides)
+    # Forged fields (fake audits, non-string holds) can make canonical
+    # serialization raise; the zero digest then simply fails verification,
+    # which is the outcome these reseal tests assert (#17145 gap 1).
     try:
         digest = hashlib.sha256(draft.to_canonical_json().encode("utf-8")).hexdigest()
     except (TypeError, ValueError):
