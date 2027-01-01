@@ -13,6 +13,14 @@
 # - issue: tracking issue if the exclusion is temporary
 
 exclusions:
+  - package: motion_capture_converter
+    reason: >-
+      WP-8 ships the standalone panel entry point
+      (python -m src.tools.motion_capture_converter) only; the launcher
+      tile and embed-adapter registration are deliberately deferred to a
+      follow-up so this change stays within its size cap, at which point
+      this exclusion is replaced by a models.yaml tile.
+    issue: "#17901"
   - package: contraction
     reason: >-
       Headless research CLI (python -m src.tools.contraction) for

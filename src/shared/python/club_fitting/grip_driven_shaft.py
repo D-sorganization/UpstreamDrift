@@ -25,6 +25,9 @@ import numpy as np
 from scipy.optimize import root
 from scipy.spatial.transform import Rotation
 
+from src.shared.python.club_data.assemble import assemble
+from src.shared.python.club_data.shaft_discretizer import discretize_shaft
+from src.shared.python.club_fitting.club_build import ClubBuild
 from src.shared.python.club_fitting.grip_motion import (
     ClubPoseTrack,
     FittingSettings,
@@ -74,7 +77,31 @@ class HeadGeometry:
         )
 
 
-def chain_model(chain: cs.ShaftChain, dt_s: float) -> Any:
+def _load_tip(doc: dict[str, Any], chain: cs.ShaftChain, build: ClubBuild) -> None:
+    """Apply the WP3 terminal load once to a fresh, synthetic clamped document."""
+    assembled = assemble(ClubBuild.model_validate(build))
+    shaft = discretize_shaft(assembled, chain.n_links)
+    if not math.isclose(shaft.length_m, chain.club.length_m, rel_tol=1e-12):
+        raise ValueError("Assembled length must match the prescribed chain")
+    head = shaft.mounted_head
+    if head is None:
+        raise ValueError("Missing terminal head mass properties")
+    terminal = next(body for body in doc["bodies"] if body["name"] == doc["tip_body"])
+    (solid,) = [s for s in terminal["solids"] if s["name"].endswith("/Clubhead")]
+    # The native emitter shifts each solid's CG inertia only once.
+    placement = np.eye(4)
+    placement[:3, 3] = doc["tip_point_m"]
+    solid.update(
+        placement=placement.tolist(),
+        mass_kg=head.mass_kg,
+        com_m=list(head.tip_to_cg_m),
+        inertia_com_kg_m2=np.asarray(head.inertia_cg_kg_m2).tolist(),
+    )
+
+
+def chain_model(
+    chain: cs.ShaftChain, dt_s: float, *, build: ClubBuild | None = None
+) -> Any:
     """Clamped chain MJCF with a free joint on the club body (RK4 option)."""
     import mujoco
 
@@ -83,6 +110,8 @@ def chain_model(chain: cs.ShaftChain, dt_s: float) -> Any:
     )
 
     doc = cs.clamped_shaft_document(chain, gravity=_GRAVITY_VECTOR_M_S2)
+    if build is not None:
+        _load_tip(doc, chain, build)
     xml = export_clamped_shaft_mjcf(doc)
     tag = f'<body name="{doc["bodies"][1]["name"]}" pos="0 0 0" quat="1 0 0 0">'
     if tag not in xml or "<option gravity" not in xml:
@@ -134,6 +163,8 @@ class ShaftRun:
     max_grip_deviation_m: float | None = None
     static_bend_residual_rad: float | None = None
     step_stability_number: float | None = None
+    tip_world_m: np.ndarray | None = None
+    mounted_build_id: str | None = None
 
     def __post_init__(self) -> None:
         residual = self.static_bend_residual_rad
@@ -370,7 +401,7 @@ def _head_series(sim: _ChainSim, times, qcs, vcs, head, target) -> dict:
     y_t = np.cross(_UP, target)
     jacp, n = np.zeros((3, m.nv)), len(times)
     out: dict[str, np.ndarray] = {
-        k: np.zeros((n, 3)) for k in ("defl", "centre", "vel", "rc", "rv")
+        k: np.zeros((n, 3)) for k in ("defl", "centre", "vel", "rc", "rv", "tip")
     }
     out |= {k: np.zeros((n, 3, 3)) for k in ("R_tip", "R_rigid")}
     out |= {k: np.zeros(n) for k in ("face", "loft", "lie", "grip_dev")}
@@ -380,6 +411,7 @@ def _head_series(sim: _ChainSim, times, qcs, vcs, head, target) -> dict:
         mj.mj_kinematics(m, d)
         mj.mj_comPos(m, d)
         R, p = d.site_xmat[site].reshape(3, 3).copy(), d.site_xpos[site].copy()
+        out["tip"][i] = p
         centre = R @ off + p
         mj.mj_jac(m, d, jacp, None, centre, tip_body)
         d.qpos[7:] = 0.0  # straight chain: the rigid club in the same motion
@@ -430,6 +462,8 @@ def simulate_grip_driven_shaft(
     impact_time_s: float,
     settings: FittingSettings | None = None,
     target_direction: tuple[float, float, float] = (1.0, 0.0, 0.0),
+    *,
+    build: ClubBuild | None = None,
 ) -> ShaftRun:
     """Run ``chain`` under the grip motion of ``track`` up to just past impact.
 
@@ -467,7 +501,7 @@ def simulate_grip_driven_shaft(
         float(before[-1]),
         cfg,
     )
-    sim = _ChainSim(chain_model(chain, cfg.integration_dt_s), motion)
+    sim = _ChainSim(chain_model(chain, cfg.integration_dt_s, build=build), motion)
     t_end = impact_time_s + cfg.post_impact_s
     if t_end > motion.t_range[1]:
         raise ValueError("extend_s is too short to cover post_impact_s")
@@ -494,6 +528,8 @@ def simulate_grip_driven_shaft(
         motion.repaired_times_s,
         _impact_chain_points(sim, times, qcs, impact_time_s),
         float(np.max(o["grip_dev"])),
+        tip_world_m=o["tip"],
+        mounted_build_id=build.build_id if build is not None else None,
         static_bend_residual_rad=sim.start_bend_residual_rad,
         step_stability_number=cfg.integration_dt_s * sim.fastest_rate(t0, qcs[0]),
     )
