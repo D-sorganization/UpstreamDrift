@@ -133,9 +133,15 @@ def test_rows_carry_the_bend_trace_into_the_sweep_json(tmp_path) -> None:
 
     row = _row("Stiff", 280.0, _run_with_tail(0.3), 0.0, None, HEAD)
     assert row.bend is not None and row.bend.time_s[-1] <= 0.0
-    assert "bend" not in row.record()
+    record = row.record()
+    assert "bend" not in record
+    assert record["lead_at_impact_mm"] == pytest.approx(row.bend.at_impact()[0])
     json_path, _ = write_outputs([row], tmp_path)
     assert set(json.loads(json_path.read_text())["traces"]) == {"Stiff"}
+    assert (
+        "lead_at_impact_mm"
+        not in _row("Stiff", 280.0, _run_with_tail(0.3), 0.0, None).record()
+    )
 
 
 def test_rows_carry_the_flight_series_into_the_sweep_json(tmp_path) -> None:
@@ -151,3 +157,50 @@ def test_rows_carry_the_flight_series_into_the_sweep_json(tmp_path) -> None:
     json_path, _ = write_outputs([row], tmp_path)
     saved = json.loads(json_path.read_text())["flights"]["Stiff"]
     assert FlightTrace.from_dict(saved).to_dict() == flight.to_dict()
+
+
+@pytest.mark.parametrize("impact_s", [0.0, -0.0003, 0.00123])
+def test_impact_sample_survives_float_drift_in_the_time_grid(impact_s) -> None:
+    """The integrator grid lands a few ulp past impact; that sample is impact."""
+    from src.shared.python.club_fitting.flex_sweep import _row
+
+    run = _run_with_tail(0.3)
+    times = impact_s + np.array([-0.4, -0.3, -0.2, -0.1, 0.0, 0.1]) * 1e-2
+    times[4] = np.nextafter(impact_s, np.inf)
+    lead = np.arange(6) * 0.01
+    defl = np.column_stack([np.zeros(6), np.zeros(6), lead])
+    run = dataclasses.replace(run, times_s=times, tip_deflection_m=defl)
+    row = _row("Stiff", 280.0, run, impact_s, None, HEAD)
+    assert row.bend is not None and row.bend.time_s[-1] == 0.0
+    assert abs(row.record()["lead_at_impact_mm"]) == pytest.approx(40.0, rel=1e-12)
+    assert row.peak_tip_deflection_mm == pytest.approx(40.0, rel=1e-12)
+    assert run.index_mask_until(impact_s).tolist() == [True] * 5 + [False]
+
+
+@pytest.mark.parametrize("bad", [True, "0", np.nan, np.inf])
+def test_impact_mask_rejects_a_non_finite_or_non_number_time(bad) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        _run_with_tail(0.3).index_mask_until(bad)
+
+
+def test_impact_between_two_records_is_interpolated_not_clamped() -> None:
+    """With sparse records, impact can fall between two samples."""
+    from src.shared.python.club_fitting.flex_sweep import _row
+
+    times = np.array([-0.04, -0.03, -0.02, -0.01, 0.01, 0.02])
+    defl = np.column_stack([np.zeros(6), np.zeros(6), np.arange(6) * 0.01])
+    run = dataclasses.replace(_run_with_tail(0.3), times_s=times, tip_deflection_m=defl)
+    row = _row("Stiff", 280.0, run, 0.0, None, HEAD)
+    assert row.bend is not None and row.bend.time_s[-1] == 0.0
+    assert row.bend.time_s.size == 5
+    assert abs(row.record()["lead_at_impact_mm"]) == pytest.approx(35.0, rel=1e-12)
+    assert row.peak_tip_deflection_mm == pytest.approx(35.0, rel=1e-12)
+
+
+def test_impact_past_the_last_record_is_not_extrapolated() -> None:
+    from src.shared.python.club_fitting.bend_trace import bend_trace
+
+    run = _run_with_tail(0.3)
+    trace = bend_trace(run, HEAD, 0.05)
+    assert trace.time_s.size == run.times_s.size
+    assert trace.time_s[-1] == pytest.approx(0.025 - 0.05)

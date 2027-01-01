@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,85 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "api-parity-matrix-artifact.yml"
 REGISTRY_REL = Path("docs/tracking/capabilities")
+STRICT_FLAG = "--fail-on-missing-surface"
+
+# Distributions the default probes import while introspecting the FastAPI app
+# (src/api/server.py) and the ud-sim-mcp server (src/sim_run/mcp.py). Measured
+# by running both probes in a clean venv holding only the workflow's declared
+# pins; dropping any one of them turns that surface into "unverifiable-in-CI".
+PROBE_DISTRIBUTIONS = (
+    "alembic",
+    "bcrypt",
+    "defusedxml",
+    "email-validator",
+    "fastapi",
+    "h5py",
+    "jsonschema",
+    "matplotlib",
+    "numpy",
+    "opencv-python-headless",
+    "pandas",
+    "platformdirs",
+    "pydantic",
+    "pydantic-settings",
+    "PyJWT",
+    "python-multipart",
+    "pyyaml",
+    "scipy",
+    "simpleeval",
+    "slowapi",
+    "SQLAlchemy",
+    "starlette",
+    "structlog",
+    "uvicorn",
+)
+
+
+def _normalise_distribution(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _pinned_distributions(run_script: str) -> dict[str, str]:
+    """Return ``{normalised name: version}`` for every ``name==version`` pin."""
+    return {
+        _normalise_distribution(name): version
+        for name, version in re.findall(
+            r"""["']?([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\[[^\]]+\])?==([0-9][^\s"']*)""",
+            run_script,
+        )
+    }
+
+
+def _inventory_step() -> dict[str, Any]:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["publish"]["steps"]
+    return next(
+        step
+        for step in steps
+        if "scripts.capability_registry.inventory" in str(step.get("run", ""))
+    )
+
+
+def _cli_args(out_dir: Path, root: Path) -> list[str]:
+    return [
+        "--out-dir",
+        str(out_dir),
+        "--repo-root",
+        str(root),
+        "--commit-sha",
+        "e" * 40,
+        "--run-date",
+        "2027-01-01",
+    ]
+
+
+def _four_surface_probes() -> dict[str, Callable[[], SurfaceInventory]]:
+    return _probes(
+        api=["GET /api/v1/x"],
+        mcp=["submit_run"],
+        pyqt=["model_explorer"],
+        react=["/settings"],
+    )
 
 
 def _write(path: Path, text: str) -> None:
@@ -335,13 +415,11 @@ def test_repository_mcp_surface_introspects_the_tool_list(
     assert not (tmp_path / "sim_results").exists()
 
 
-def test_default_api_probe_is_introspected_or_unverifiable_never_invented() -> None:
+def test_default_api_probe_introspects_the_mounted_openapi_schema() -> None:
     result = probe_api()
     assert result.surface == "api"
-    assert result.status in {INTROSPECTED, UNVERIFIABLE}
-    if result.status == UNVERIFIABLE:
-        assert result.entries == ()
-        assert result.reason
+    assert result.status == INTROSPECTED, result.reason
+    assert "GET /api/capabilities" in result.entries
 
 
 def test_cli_writes_json_and_markdown_and_exits_zero_with_unmapped_entries(
@@ -417,14 +495,76 @@ def test_cli_exits_zero_when_a_surface_is_unverifiable(tmp_path: Path) -> None:
     assert payload["surfaces"]["api"]["entries"] == []
 
 
+def test_cli_strict_flag_exits_zero_when_every_surface_is_evidenced(
+    tmp_path: Path,
+) -> None:
+    _write_registry(tmp_path)
+    out_dir = tmp_path / "out"
+
+    code = main(
+        [*_cli_args(out_dir, tmp_path), STRICT_FLAG], probes=_four_surface_probes()
+    )
+
+    assert code == 0
+    payload = json.loads(
+        (out_dir / "capability_inventory.json").read_text(encoding="utf-8")
+    )
+    for surface in SURFACES:
+        assert payload["surfaces"][surface]["status"] == INTROSPECTED
+        assert payload["surfaces"][surface]["entries"]
+
+
+def test_cli_strict_flag_fails_visibly_when_a_surface_is_unverifiable(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_registry(tmp_path)
+    out_dir = tmp_path / "out"
+    probes = _four_surface_probes()
+    probes["api"] = lambda: SurfaceInventory(
+        "api", (), UNVERIFIABLE, "ModuleNotFoundError: no module named 'uvicorn'"
+    )
+
+    code = main([*_cli_args(out_dir, tmp_path), STRICT_FLAG], probes=probes)
+
+    assert code != 0
+    payload = json.loads(
+        (out_dir / "capability_inventory.json").read_text(encoding="utf-8")
+    )
+    assert payload["surfaces"]["api"]["status"] == UNVERIFIABLE
+    assert payload["surfaces"]["api"]["entries"] == []
+    markdown = (out_dir / "capability_inventory.md").read_text(encoding="utf-8")
+    assert "unverifiable-in-CI" in markdown
+    captured = capsys.readouterr()
+    assert "api" in captured.err
+    assert "unverifiable-in-CI" in captured.err
+    assert "no module named 'uvicorn'" in captured.err
+
+
+def test_cli_strict_flag_fails_when_an_introspected_surface_has_no_entries(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_registry(tmp_path)
+    out_dir = tmp_path / "out"
+    probes = _four_surface_probes()
+    probes["mcp"] = _surface_probe("mcp", [])
+
+    code = main([*_cli_args(out_dir, tmp_path), STRICT_FLAG], probes=probes)
+
+    assert code != 0
+    payload = json.loads(
+        (out_dir / "capability_inventory.json").read_text(encoding="utf-8")
+    )
+    assert payload["surfaces"]["mcp"]["status"] == INTROSPECTED
+    assert payload["surfaces"]["mcp"]["counts"]["discovered"] == 0
+    captured = capsys.readouterr()
+    assert "mcp" in captured.err
+    assert "zero entries" in captured.err
+
+
 def test_api_parity_workflow_publishes_the_non_gating_inventory() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     steps = workflow["jobs"]["publish"]["steps"]
-    inventory_step = next(
-        step
-        for step in steps
-        if "scripts.capability_registry.inventory" in str(step.get("run", ""))
-    )
+    inventory_step = _inventory_step()
     assert inventory_step.get("continue-on-error") is True
     assert "--out-dir" in inventory_step["run"]
     assert "--commit-sha" in inventory_step["run"]
@@ -445,3 +585,41 @@ def test_api_parity_workflow_publishes_the_non_gating_inventory() -> None:
     assert "pydantic==" in install["run"]
     assert "jsonschema==" in install["run"]
     assert "pyyaml==" in install["run"]
+
+
+def test_workflow_install_declares_every_distribution_the_probes_import() -> None:
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["publish"]["steps"]
+    install = next(step for step in steps if "pip install" in str(step.get("run", "")))
+    pinned = _pinned_distributions(install["run"])
+    missing = sorted(
+        name
+        for name in PROBE_DISTRIBUTIONS
+        if _normalise_distribution(name) not in pinned
+    )
+    assert not missing, (
+        "workflow venv cannot introspect the API/MCP surfaces; missing pins: "
+        + ", ".join(missing)
+    )
+    fastapi_version = tuple(
+        int(part) for part in pinned[_normalise_distribution("fastapi")].split(".")[:3]
+    )
+    assert fastapi_version >= (0, 136, 0)
+
+
+def test_inventory_report_step_fails_visibly_but_stays_non_gating() -> None:
+    step = _inventory_step()
+    run = step["run"]
+
+    # Non-gating: the job keeps going and the artifact still uploads.
+    assert step.get("continue-on-error") is True
+    # A missing surface is a visible failure of this step: strict flag invoked,
+    # summary still published, and the script exits with the inventory's status.
+    assert STRICT_FLAG in run
+    assert "GITHUB_STEP_SUMMARY" in run
+    assert 'exit "$status"' in run
+    assert run.index("scripts.capability_registry.inventory") < run.index(
+        "capability_inventory.md"
+    )
+    assert run.index("capability_inventory.md") < run.rindex("exit")
+    assert "|| status=$?" in run
