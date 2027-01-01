@@ -51,13 +51,27 @@ python -m src.tools.native_viewer_export.motion_layers BUNDLE.npz OUT.mp4 \
 
 `--freeze` names the event that holds a layer: address, top, transition, delta,
 impact or finish. `--scene` takes a prebuilt MJCF when the default club drawing
-does not fit the bundle's shaft. `OUT.npz` is the `motion-layers/v1` record.
+does not fit the bundle's shaft. `OUT.npz` is the `motion-layers/v1` record. It
+carries `recording_sha256`, the SHA-256 of the source recording's coordinate
+order, clock and joint coordinates (little-endian f64, as in
+`InputBundle.target_sha256`).
+
+## Recording Identity
+
+`MotionLayerReplay.load(path, capture=swing)` opens a record against a capture.
+It refuses a record built from a different capture, even one with the same
+length or duration. A record written before the field existed still opens on
+its own, but is refused when opened against a capture because its identity
+cannot be confirmed. Two captures with identical coordinate order, clock and
+coordinates share an identity: the replay cannot tell them apart.
 
 ## Limits
 
 - Arms-only motion includes the shoulder girdle. It is not an arm contribution,
   and no percentage or speed share follows from it.
 - `InputBundle` refuses a record flagged `kinematic_replay`, so the dynamics and
-  attribution tools that load bundles refuse it. Code handed bare arrays cannot tell.
+  attribution tools that load bundles refuse it. Code handed bare arrays cannot
+  tell. The recording identity binds a record to the capture it was built from,
+  not to a file name or a person.
 - The ground and ball lines report the clubhead only. Without geometry they read
   "not checked", as body intersections always do. No pose is corrected.

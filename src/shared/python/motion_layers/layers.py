@@ -10,6 +10,8 @@ one club, so a cut at a shoulder, elbow or wrist is refused, never broken.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -116,6 +118,21 @@ class SourceSwing:
             raise ValueError("times_s and q must be finite")
         object.__setattr__(self, "times_s", times)
         object.__setattr__(self, "q", q)
+
+    @property
+    def recording_sha256(self) -> str:
+        """Hex SHA-256 of the recording: coordinate order, clock, coordinates.
+
+        This identifies the recorded swing, not a fit, render or physical
+        acceptance. Two captures with the same order, clock and coordinates
+        share it, because the replay cannot tell them apart.
+        """
+        digest = hashlib.sha256(b"motion-layers-recording/v1\0")
+        digest.update(json.dumps(list(self.coordinate_order)).encode("utf-8"))
+        digest.update(np.asarray(self.q.shape, dtype="<i8").tobytes())
+        digest.update(np.asarray(self.times_s, dtype="<f8").tobytes())
+        digest.update(np.asarray(self.q, dtype="<f8").tobytes())
+        return digest.hexdigest()
 
     def at(self, time_s: float) -> np.ndarray:
         """Coordinates at ``time_s``: exact at a frame, linear between frames."""
