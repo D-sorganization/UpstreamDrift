@@ -5,6 +5,29 @@ solids at each synthetic pose. The report identifies the input by its spec hash
 and records the MuJoCo version. It uses the same ellipsoid transforms as the
 viewer without rendering any frames.
 
+## Claimed Engines
+
+Proposed roster for the parity gate of #18144, from its triage plan. The owner
+has not confirmed it. Only a "measured" row is evidence about an engine.
+
+| Engine    | Role in the Gate                           | Inertia Measured |
+| --------- | ------------------------------------------ | ---------------- |
+| MuJoCo    | Claimed                                    | Yes              |
+| Pinocchio | Claimed                                    | No               |
+| Drake     | Claimed                                    | No               |
+| OpenSim   | Claimed                                    | No               |
+| MyoSuite  | Counted with MuJoCo, which compiles it     | No               |
+| Simscape  | Excluded                                   | No               |
+
+## Engine Interface
+
+`src/shared/python/body_part_viz/inertia_parity.py` holds the comparison, the
+tolerances and the report, and imports no physics engine. An engine joins by
+implementing `InertiaEngine`: per compiled segment its mass, COM and tensor, its
+segment frames, point Jacobians, armature and dense mass matrix.
+`MujocoInertiaEngine` in `mujoco/python/inertia_view_parity.py` is the only
+implementation so far.
+
 ## Calculation
 
 <!-- prettier-ignore-start -->
@@ -12,7 +35,7 @@ viewer without rendering any frames.
 Combine the drawn solids of each weld group in its root frame, including the
 parallel-axis shifts to the group's centre of mass (COM). Express the COM
 and the inertia tensor about that COM in the world frame. For each group
-use MuJoCo's point Jacobian at the **drawn** COM to get world linear and
+use the engine's point Jacobian at the **drawn** COM to get world linear and
 angular velocity maps \(J_v\) and \(J_\omega\) in engine DOF order.
 
 Equating twice the kinetic energy to \(v^T M v\) gives

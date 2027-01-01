@@ -228,13 +228,15 @@ version, which refuses a recording whose mask promises a point that is missing.
   mass. Impossible tensors are flagged, never repaired. See the
   [Inertia View Mass Ledger](../../development/full_body_models/INERTIA_MASS_LEDGER.md)
   for per-body sources and the subject mass comparison.
-- `mujoco/python/inertia_view_parity.py` compares the drawn ellipsoids, per weld
-  group, with the compiled `mjModel` mass, COM and tensor; armature is listed
-  apart. The [generalized mass matrix check](../../development/full_body_models/INERTIA_MATRIX_PARITY.md)
-  projects the drawn groups into joint space and includes armature once.
+- `inertia_parity.check_inertia_parity` is the one comparison of the drawn
+  ellipsoids with what an engine integrates: mass, COM, tensor and the
+  [generalized mass matrix](../../development/full_body_models/INERTIA_MATRIX_PARITY.md),
+  with armature listed apart and included once. An engine joins by implementing
+  `InertiaEngine`; do not copy the comparison. The only adapter so far is
+  `mujoco/python/inertia_view_parity.py` (per weld group, `mjModel` readings).
   Reproduce from public specs and synthetic poses with
   `python -m scripts.check_inertia_view_parity` (set `PYTHONPATH` to `.` and
-  `vendor/ud-tools/src`). The `club-975d` case currently fails (#18146).
+  `vendor/ud-tools/src`).
 - See `docs/user_guide/body_part_viz/` for end-user workflow guides
   and `docs/api/body_part_viz.md` for the full API surface.
 
