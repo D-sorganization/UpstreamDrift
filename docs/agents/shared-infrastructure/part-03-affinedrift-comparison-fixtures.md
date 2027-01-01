@@ -201,3 +201,8 @@ for the native same-input comparator and frozen thresholds (#18050).
 
 Use [physics.shaft_contact](../../../src/shared/python/physics/shaft_contact.py)
 for [parametric hosel delivery and contact](../../research/shaft_contact.md).
+
+## Bounded Wrist Tracking
+
+Use [wrist_fd](../../../src/shared/python/motion_matching/wrist_fd.py) for
+[hold limits and grip intervals](../../physics/wrist_fd.md) in FD matching.
