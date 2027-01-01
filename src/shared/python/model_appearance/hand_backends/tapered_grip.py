@@ -146,6 +146,37 @@ def hand_frame_anchor(
     return cap_edge_m, radius_m - float(tapered_grip_radius(-cap_edge_m, profile))
 
 
+def seat_butt_cap(
+    vertices: Array,
+    profile: TaperedGripProfile,
+    radius_m: float,
+    below_butt_m: float,
+    *,
+    max_depth_m: float,
+) -> Array:
+    """Return a copy with shallow residuals on the curved flare lifted radially.
+
+    One step along the local normal can stop inside the curved cap. At fixed
+    height the exact surface is a circle. Preserve height and azimuth, leaving
+    deeper faults and points on the axis for QA. Zero depth disables lift-out.
+    """
+    limit = require_non_negative_finite(max_depth_m, "max_depth_m")
+    edge, offset = hand_frame_anchor(profile, radius_m, below_butt_m)
+    out = validate_points(vertices).copy()
+    if limit == 0 or profile.butt_cap_flare_m == 0:
+        return out
+    z = -out[:, 2] - edge
+    ids = np.flatnonzero((z > 0) & (z < profile.butt_cap_height_m))
+    if ids.size:
+        surface = tapered_grip_radius(z[ids], profile) + offset
+        rho = np.hypot(out[ids, 0], out[ids, 1])
+        depth = surface - rho
+        lift = (rho > 0) & (depth > 0) & (depth <= limit)
+        direction = out[ids[lift], :2] / rho[lift, None]
+        out[ids[lift], :2] = surface[lift, None] * direction
+    return out
+
+
 def tapered_grip_distance(
     points: Array, profile: TaperedGripProfile, radius_offset_m: float = 0.0
 ) -> Array:
