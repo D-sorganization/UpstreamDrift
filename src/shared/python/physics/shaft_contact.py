@@ -138,9 +138,9 @@ class HoselDelivery:
         return {
             "delivery_model": self.club.delivery_model,
             "label": self.club.label,
-            "adjustment_mode": self.club.adjustment.mode,
+            "adjustment_mode": self.club.adjustment_mode,
             "address_convention": self.club.address_convention,
-            "setup_version": self.club.setup.setup_version,
+            "setup_version": self.club.setup_version,
             "contact_law": "maximum_dissipation_newton",
         }
 

@@ -244,6 +244,16 @@ class ClubBuild(_Input):
         return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
 
     @property
+    def adjustment_mode(self) -> str:
+        """How loft and face angle are set (sleeve or synthetic override)."""
+        return self.adjustment.mode
+
+    @property
+    def setup_version(self) -> str:
+        """Version of the face inputs this build produces."""
+        return self.setup.setup_version
+
+    @property
     def metadata(self) -> dict[str, str]:
         """Label and delivery model of the build."""
         return {"label": self.label, "delivery_model": self.delivery_model}
