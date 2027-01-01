@@ -13,15 +13,17 @@ wrist joint as documented in ``grip_contract``; an engine adapter that supplies
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 
 from src.shared.python.biomechanics.joint_conventions import AnatomicalFrame
 from src.shared.python.model_appearance.grip_pose import GripPose
-from src.shared.python.motion_matching.grip_contract import (
-    GripSpec,
-    HandAngles,
-    follower_rotation,
-)
+
+# ``grip_contract`` is imported where it is used: it reaches the matcher's range
+# table, which reads its wrist limits from this package (#18297).
+if TYPE_CHECKING:
+    from src.shared.python.motion_matching.grip_contract import GripSpec, HandAngles
 
 
 def hand_frame_from_club(
@@ -39,6 +41,11 @@ def hand_frame_from_club(
             :func:`physical_hand`).
         ValueError: for a malformed native rotation or club pose.
     """
+    from src.shared.python.motion_matching.grip_contract import (
+        HandAngles,
+        follower_rotation,
+    )
+
     if isinstance(grip, GripPose):
         raise TypeError(
             "hand frames come from the physical grip (HandAngles), never a "

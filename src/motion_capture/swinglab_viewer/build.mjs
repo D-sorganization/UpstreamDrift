@@ -14,6 +14,7 @@ const THREE_SHA256 = '9274bbcec8d96168626c732b5d31c775aa8cfb7eaa0599bec0c175908a
 /** Dependency order. All modules share one inline scope, so top-level names must be unique. */
 export const MODULES = Object.freeze(['../rw3_viewer/core.mjs', 'metrics.mjs', 'axial.mjs', 'quaternion.mjs', 'traces.mjs', 'gap_fill.mjs', 'trace_view.mjs', 'studio.mjs', 'delivery.mjs', 'backdrop.mjs', 'inspector.mjs', 'trace_drawer.mjs', 'camera_presets.mjs', 'kinematics.mjs', 'pins.mjs', 'planes.mjs', 'compare.mjs', 'coaching.mjs', 'coach_view.mjs', 'cohort.mjs', 'cohort_view.mjs', 'export.mjs', 'app.mjs', 'comparison.mjs']);
 const BUNDLE_MARKER = '<!-- bundle -->';
+const LAYER_MODULES = ['rigid_fit.mjs', 'capture.mjs', 'motion_layers.mjs', 'layer_controls.mjs', 'mixer.mjs', 'library.mjs'];
 
 /** Drop relative imports, which the shared scope already satisfies. Line ends become LF. */
 export function inlineModule(source, name) {
@@ -34,7 +35,9 @@ export function buildSwingLabHtml({ outputPath = 'SwingLab_Viewer.html', baseDir
   const pythonBin = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
   const table = execFileSync(pythonBin, ['-m', 'src.motion_capture.swinglab_viewer.frames'],
     {cwd: repoRoot, env: {...process.env, PYTHONPATH: pyPath}, encoding: 'utf8', windowsHide: true});
-  const script = MODULES.map((name) => inlineModule(readSourceUtf8(HERE, name), name)).join('\n').replace('/* frame-table */', table);
+  // The layer controller needs the viewer's track and pose helpers before app startup.
+  const modules = MODULES.flatMap(name => name === 'app.mjs' ? [...LAYER_MODULES, name] : [name]);
+  const script = modules.map((name) => inlineModule(readSourceUtf8(HERE, name), name)).join('\n').replace('/* frame-table */', table);
   if (/<\/script|<!--/i.test(script)) throw new Error('Unsafe inline script boundary');
   const [head, tail] = readSourceUtf8(HERE, 'swinglab.html').split(BUNDLE_MARKER);
   if (tail === undefined) throw new Error(`Template 'swinglab.html' is missing '${BUNDLE_MARKER}'.`);

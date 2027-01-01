@@ -79,12 +79,15 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 if TYPE_CHECKING:
     from src.shared.python.impact_parameters.face_launch_contract import (
         ValidatedLaunchStateV1,
     )
     from src.shared.python.physics.swing_ball_flight_pipeline import PipelineResult
 
+from .ball_flight_validity import assess_trajectory_validity
 from .flight_models import FlightModelRegistry, FlightModelType, FlightResult
 
 BALL_FLIGHT_TRAJECTORY_FORMAT = "swing_sim.ball_flight_trajectory/1"
@@ -321,11 +324,26 @@ def pipeline_result_to_trajectory_record(
         A plain ``dict`` matching the documented wire: six top-level keys,
         the flight frame declared, the ``velocity_mps`` channel declared,
         mandatory provenance, and strictly increasing non-negative sample times.
+
+    Raises:
+        TypeError: If the result is not a pipeline result.
+        ValueError: If the recorded flight failed or the retained path is invalid.
     """
     from src.shared.python.physics.swing_ball_flight_pipeline import PipelineResult
 
     if not isinstance(result, PipelineResult):
         raise TypeError("result must be a PipelineResult")
+    if not result.flight_valid:
+        reason = result.flight_invalid_reason or "invalid pipeline verdict"
+        raise ValueError(f"cannot export invalid flight: {reason}")
+
+    # Sample lists are mutable and older records can lack a verdict. Check the
+    # exact points going on the wire, including their final height above ground.
+    samples = _validated_samples(result)
+    path = np.asarray([sample["position_m"] for sample in samples], dtype=float)
+    verdict = assess_trajectory_validity(path)
+    if not verdict.valid:
+        raise ValueError(f"cannot export invalid flight: {verdict.invalid_reason}")
 
     params: dict[str, float | str] = {
         "cor": float(result.impact_params.cor),
@@ -350,7 +368,7 @@ def pipeline_result_to_trajectory_record(
             "model_name": model_name,
             "parameter_digest": digest,
         },
-        "samples": _validated_samples(result),
+        "samples": samples,
         "source_id": sid,
     }
 
