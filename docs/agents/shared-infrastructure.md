@@ -99,6 +99,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Direct RW3 Wrist Angles](../motion_pipeline/rw3_wrist.md)
    - [Pelvis and Chest Motion](../motion_pipeline/center_kinematics.md)
    - [Bilateral Wrist and Bushing Limits](../motion_pipeline/rw3_wrist.md#bilateral-wrist-and-bushing-limits)
+   - [Sourced Wrist Limits and Passive Torque](../motion_pipeline/rw3_wrist.md#sourced-limits-and-passive-tissue-torque-18297) uses [`anatomical_angles.wrist_passive`](../../src/shared/python/anatomical_angles/wrist_passive.py) for sourced envelope bounds, passive wrist torque/damping and `limit_determined` sensitivity labels.
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
    - [Fleet Render](../../src/shared/python/fleet_render/cli.py) validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
