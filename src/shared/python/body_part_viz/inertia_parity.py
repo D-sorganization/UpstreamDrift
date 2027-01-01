@@ -261,7 +261,7 @@ def check_inertia_parity(
     undrawn: dict[str, list[str]] = {}
     comparisons = []
     for sample, row in enumerate(q):
-        engine.set_pose(row)
+        engine.set_pose(np.asarray(row))
         drawn, missed = _drawn_segments(
             view, drawn_matrices(view, sample), engine, compiled
         )
