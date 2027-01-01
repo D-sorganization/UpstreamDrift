@@ -287,7 +287,7 @@ class _Unavailable(ValueError):
 
 def _reference(data: PlotData) -> Built:
     spread = {"tour_low_deg", "tour_high_deg"} <= set(data.channels)
-    others = ("tour_mean_deg",)
+    others: tuple[str, ...] = ("tour_mean_deg",)
     if spread:
         others += ("tour_low_deg", "tour_high_deg")
     shape = np.shape(data.channels["swing_deg"])
