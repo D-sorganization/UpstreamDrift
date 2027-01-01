@@ -48,9 +48,14 @@ class GolferRig(Protocol):
 
     coordinate_order: tuple[str, ...]
 
-    def tree(self) -> BodyTree: ...
-    def body_poses(self, q: np.ndarray) -> Poses: ...
-    def grip_residual_m(self, q: np.ndarray) -> float: ...
+    def tree(self) -> BodyTree:
+        """Return the recorded rig topology and its closure constraints."""
+
+    def body_poses(self, q: np.ndarray) -> Poses:
+        """Evaluate world transforms for all bodies at the supplied coordinates."""
+
+    def grip_residual_m(self, q: np.ndarray) -> float:
+        """Measure hand-to-grip separation in metres at the supplied coordinates."""
 
 
 def _rows(
