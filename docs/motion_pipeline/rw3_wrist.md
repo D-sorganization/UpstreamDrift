@@ -122,7 +122,10 @@ every limit with a `SourceTag`. The axis intervals, coupling `0.6` and onset
 measured or literature values; cited model-coordinate ranges live separately
 in `motion_matching.wrist_scapula_rom` under another convention.
 `engineering_envelope().labelled_limits()` returns all fourteen limits with
-that source. Stiffness and damping have no default (`estimation.dime_contracts`:
+that source. Every interval must straddle neutral
+(`hard_low < free_low < 0 < free_high < hard_high`), matching the sign-split
+magnitudes used by the torque and the coupled ellipse. Stiffness and damping
+have no default (`estimation.dime_contracts`:
 ROM priors do not supply an unmeasured passive stiffness law); callers pass
 `PassiveWristParams` with their own `SourceTag`.
 
@@ -132,7 +135,8 @@ returns the `(N, 3)` generalised passive torque (N m) MuJoCo adds to
 Q_on) / 4) s^4`, with `u_i = max(0, |a_i| - free_i)/(hard_i - free_i)` (sign-
 matched magnitudes), `gap_i = hard_i - free_i`, `s = max(0, (Q - Q_on)/(1 -
 Q_on))`. Torque is `-k_i sign(a_i) u_i^3` per axis plus `-k_c s^3 dQ/da` on
-flexion and deviation: zero value, slope and curvature at activation, C2
+flexion and deviation, with `Q` evaluated from the envelope's own `hard_deg`
+and `coupling`: zero value, slope and curvature at activation, C2
 across the ±1° blend, restoring and cubic beyond the bound or ellipse. `k_i`
 is the torque at the hard bound and `k_c` the scale at `Q = 1`.
 

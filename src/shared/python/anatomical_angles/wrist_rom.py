@@ -3,6 +3,7 @@
 See docs/motion_pipeline/rw3_wrist.md for the frame convention and equations.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import math
 
@@ -102,35 +103,71 @@ def _samples(
     return data
 
 
-def _coupled_terms(a: Array) -> tuple[Array, Array, Array]:
-    """Return q and dq/d(flexion), dq/d(radial deviation) for validated angles."""
+def _hard_matrix(hard_deg: Sequence[Sequence[float]]) -> Array:
+    """Validate (3, 2) (low, high) degree hard limits as (2, 3) radians."""
+    hard = np.asarray(hard_deg, dtype=float)
+    if (
+        hard.shape != (3, 2)
+        or not np.isfinite(hard).all()
+        or not (np.all(hard[:, 0] < 0.0) and np.all(hard[:, 1] > 0.0))
+    ):
+        raise ValueError(
+            "Expected finite hard limits with low < 0 < high for three axes"
+        )
+    return np.deg2rad(hard.T)
+
+
+def _coupled_terms(
+    a: Array,
+    *,
+    hard: Array | None = None,
+    coupling: float = COUPLING_COEFFICIENT,
+) -> tuple[Array, Array, Array]:
+    """Return q and dq/d(flexion), dq/d(radial deviation) for validated angles.
+
+    ``hard`` is the (2, 3) radian limit matrix from :func:`_hard_matrix`;
+    ``None`` uses the #17982 engineering defaults.
+    """
+    if not (math.isfinite(coupling) and abs(coupling) < 2.0):
+        raise ValueError("Coupling must be finite with |coupling| < 2")
+    limits = _HARD if hard is None else hard
     planar = a[:, :2]
     # Switching denominators abruptly at zero kinks the cross term when the
     # other angle is near its bound. Blend over ±1° with a C2 quintic.
     t = np.clip(0.5 + planar / np.deg2rad(2), 0, 1)
     w = t**3 * (10 - 15 * t + 6 * t**2)
-    scale = (1 - w) * -_HARD[0, :2] + w * _HARD[1, :2]
-    dscale = (_HARD[1, :2] + _HARD[0, :2]) * 30 * t**2 * (1 - t) ** 2 / np.deg2rad(2)
+    scale = (1 - w) * -limits[0, :2] + w * limits[1, :2]
+    dscale = (limits[1, :2] + limits[0, :2]) * 30 * t**2 * (1 - t) ** 2 / np.deg2rad(2)
     f = planar / scale
     df = (1 - f * dscale) / scale
-    q = f[:, 0] ** 2 + f[:, 1] ** 2 + COUPLING_COEFFICIENT * f[:, 0] * f[:, 1]
+    q = f[:, 0] ** 2 + f[:, 1] ** 2 + coupling * f[:, 0] * f[:, 1]
     return (
         q,
-        (2 * f[:, 0] + COUPLING_COEFFICIENT * f[:, 1]) * df[:, 0],
-        (2 * f[:, 1] + COUPLING_COEFFICIENT * f[:, 0]) * df[:, 1],
+        (2 * f[:, 0] + coupling * f[:, 1]) * df[:, 0],
+        (2 * f[:, 1] + coupling * f[:, 0]) * df[:, 1],
     )
 
 
-def coupled_ellipse(angles_rad: Array) -> tuple[Array, Array]:
+def coupled_ellipse(
+    angles_rad: Array,
+    *,
+    hard_deg: Sequence[Sequence[float]] = HARD_LIMITS_DEG,
+    coupling: float = COUPLING_COEFFICIENT,
+) -> tuple[Array, Array]:
     """Return coupled q (N,) and gradient dq/d(angle) per radian (N, 3).
 
-    Uses the same sign-blended hard magnitudes as :func:`evaluate_rom`; the
-    pronation gradient is zero. Rejects invalid or non-principal angles.
+    Uses the same sign-blended hard magnitudes as :func:`evaluate_rom`, with
+    optional ``hard_deg`` (three (low, high) pairs, low < 0 < high) and
+    ``coupling`` overrides for envelope sweeps; defaults are the #17982
+    engineering limits. The pronation gradient is zero. Rejects invalid or
+    non-principal angles.
     """
     a = _samples(angles_rad, "wrist", (3,))
     if np.any(np.abs(a) > np.pi):
         raise ValueError("Expected principal wrist angles in radians")
-    q, dq_flex, dq_dev = _coupled_terms(a)
+    q, dq_flex, dq_dev = _coupled_terms(
+        a, hard=_hard_matrix(hard_deg), coupling=coupling
+    )
     return q, np.stack((dq_flex, dq_dev, np.zeros_like(dq_flex)), axis=1)
 
 

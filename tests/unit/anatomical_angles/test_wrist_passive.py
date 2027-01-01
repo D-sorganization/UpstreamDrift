@@ -164,6 +164,81 @@ def test_damping_is_viscous_and_elastic_work_is_negative() -> None:
     assert float(tau @ angles[0]) < 0.0  # restoring: negative passive work
 
 
+def test_envelope_requires_free_intervals_to_straddle_neutral() -> None:
+    for free in (
+        ((5.0, 65.0), (-28.0, 15.0), (-70.0, 65.0)),
+        ((-55.0, 0.0), (-28.0, 15.0), (-70.0, 65.0)),
+        ((-55.0, 65.0), (0.0, 15.0), (-70.0, 65.0)),
+        ((-55.0, 65.0), (-28.0, 15.0), (-70.0, -5.0)),
+    ):
+        with pytest.raises(ValueError):
+            replace(ENVELOPE, free_deg=free)
+    straddling = replace(ENVELOPE, free_deg=((-5.0, 5.0),) * 3)
+    assert all(low < 0.0 < high for low, high in straddling.free_deg)
+
+
+def test_coupled_ellipse_rejects_invalid_envelope_overrides() -> None:
+    angles = np.deg2rad(np.array([[10.0, 5.0, 0.0]]))
+    for kwargs in (
+        {"hard_deg": ((-70.0, 80.0), (-35.0, 20.0))},
+        {"hard_deg": ((5.0, 80.0), (-35.0, 20.0), (-85.0, 80.0))},
+        {"hard_deg": HARD_LIMITS_DEG, "coupling": math.nan},
+        {"hard_deg": HARD_LIMITS_DEG, "coupling": 2.0},
+    ):
+        with pytest.raises(ValueError):
+            coupled_ellipse(angles, **kwargs)  # type: ignore[arg-type]
+
+
+def test_coupled_torque_uses_envelope_hard_limits_and_coupling() -> None:
+    angles = np.array([[56.0, 14.0, 0.0]])
+    p = _params((0.0, 0.0, 0.0), kc=4.0, b=(0.0, 0.0, 0.0))
+    default = _tau(angles, p)
+    assert default[0, 0] < 0.0 and default[0, 1] < 0.0
+    widened = replace(
+        ENVELOPE, hard_deg=((-120.0, 120.0), (-80.0, 80.0), (-120.0, 120.0))
+    )
+    assert not _tau(angles, p, widened).any()
+    uncoupled = replace(ENVELOPE, coupling=0.0)
+    assert not np.allclose(_tau(angles, p, uncoupled), default)
+    for env in (ENVELOPE, widened, uncoupled):
+        q, grad = coupled_ellipse(
+            np.deg2rad(angles), hard_deg=env.hard_deg, coupling=env.coupling
+        )
+        s = np.maximum(0.0, (q - env.onset_q) / (1.0 - env.onset_q))
+        np.testing.assert_allclose(
+            _tau(angles, p, env),
+            -p.coupled_stiffness_nm * (s**3)[:, None] * grad,
+            rtol=1e-12,
+        )
+    q_default, grad_default = coupled_ellipse(np.deg2rad(angles))
+    q_explicit, grad_explicit = coupled_ellipse(
+        np.deg2rad(angles),
+        hard_deg=HARD_LIMITS_DEG,
+        coupling=COUPLING_COEFFICIENT,
+    )
+    np.testing.assert_array_equal(q_default, q_explicit)
+    np.testing.assert_array_equal(grad_default, grad_explicit)
+
+
+def test_sensitivity_labels_coupled_limit_and_coupling_sweeps() -> None:
+    p = _params((0.0, 0.0, 0.0), kc=4.0, b=(0.0, 0.0, 0.0))
+    angles = np.array([[56.0, 14.0, 0.0]])
+    coupling = [(replace(ENVELOPE, coupling=c), p) for c in (0.0, COUPLING_COEFFICIENT)]
+    labels = classify_sensitivity(_sweep(angles, coupling), rtol=1e-6, atol=1e-9)
+    assert labels["flexion_nm"] == "limit_determined"
+    assert labels["radial_deviation_nm"] == "limit_determined"
+    assert labels["pronation_nm"] == "limit_independent"
+    widened = replace(
+        ENVELOPE, hard_deg=((-120.0, 120.0), (-80.0, 80.0), (-120.0, 120.0))
+    )
+    labels = classify_sensitivity(
+        _sweep(angles, [(ENVELOPE, p), (widened, p)]), rtol=1e-6, atol=1e-9
+    )
+    assert labels["flexion_nm"] == "limit_determined"
+    assert labels["radial_deviation_nm"] == "limit_determined"
+    assert labels["pronation_nm"] == "limit_independent"
+
+
 def test_sensitivity_labels_stiffness_and_limit_dependence() -> None:
     labels = classify_sensitivity(
         {"depends": (1.0, 1.2, 1.5), "same": (2.0, 2.0, 2.0)}, rtol=1e-3, atol=1e-9

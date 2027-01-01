@@ -64,10 +64,10 @@ class WristLimitEnvelope:
             raise ValueError("Expected hard and free limits for three wrist axes")
         for hard, free in zip(self.hard_deg, self.free_deg, strict=True):
             if not all(math.isfinite(v) for v in (*hard, *free)) or not (
-                hard[0] < free[0] < free[1] < hard[1]
+                hard[0] < free[0] < 0.0 < free[1] < hard[1]
             ):
                 raise ValueError(
-                    "Expected finite hard_low < free_low < free_high < hard_high"
+                    "Expected finite hard_low < free_low < 0 < free_high < hard_high"
                 )
         if not (math.isfinite(self.coupling) and abs(self.coupling) < 2.0):
             raise ValueError("Coupling must be finite with |coupling| < 2")
@@ -150,7 +150,9 @@ def passive_wrist_torque(
     hard_mag = np.where(positive, hard[:, 1], -hard[:, 0])
     u = np.maximum(0.0, np.abs(angles) - free_mag) / (hard_mag - free_mag)
     axis = -np.sign(angles) * np.asarray(params.axis_stiffness_nm, dtype=float) * u**3
-    q, grad = coupled_ellipse(angles)
+    q, grad = coupled_ellipse(
+        angles, hard_deg=envelope.hard_deg, coupling=envelope.coupling
+    )
     s = np.maximum(0.0, (q - envelope.onset_q) / (1.0 - envelope.onset_q))
     coupled = -params.coupled_stiffness_nm * (s**3)[:, None] * grad
     return axis + coupled - np.asarray(params.damping_nm_s_rad, dtype=float) * rates
