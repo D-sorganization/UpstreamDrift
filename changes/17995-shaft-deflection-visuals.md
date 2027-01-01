@@ -4,4 +4,6 @@ summary: "Show signed shaft deflection against a grip-matched rigid twin in pair
 ---
 
 PR #18366 repair documents every measurement-dock helper and adds a regression
-using the required quality gate audit. Executable behavior is unchanged.
+using the required quality gate audit; the docstrings leave executable behavior
+unchanged. A separate layout adjustment raised the station-axis tick label
+padding from 8 to 10. The figure tests now skip when Matplotlib is unavailable.
