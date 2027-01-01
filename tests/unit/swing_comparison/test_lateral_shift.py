@@ -110,7 +110,59 @@ def test_unloaded_cop_is_unavailable() -> None:
     report = evaluate_balance(g, p, evaluate=lambda _: data, min_loaded_n=10)
     assert report.metrics.min_left_cop_margin_m is None
     assert report.metrics.min_right_cop_margin_m == 0.0625
+    assert report.metrics.min_friction_margin_n == 50
     assert report.metrics.max_force_residual_n == 100
+
+
+def test_no_loaded_foot_has_no_margins() -> None:
+    g = grid()
+    p = np.zeros((6, 3))
+    data = evidence(p)
+    data.left.force_n[:] = 0
+    data.right.force_n[:] = 0
+    m = evaluate_balance(g, p, evaluate=lambda _: data, min_loaded_n=10).metrics
+    assert m.min_friction_margin_n is None
+    assert m.min_left_cop_margin_m is None
+    assert m.min_right_cop_margin_m is None
+
+
+def test_unloaded_shear_violation_is_still_reported() -> None:
+    g = grid()
+    p = np.zeros((6, 3))
+    data = evidence(p)
+    data.left.force_n[3] = [6, 8, 0]
+    m = evaluate_balance(g, p, evaluate=lambda _: data, min_loaded_n=10).metrics
+    assert m.min_friction_margin_n == -10
+
+
+@pytest.mark.parametrize("origin_z,ground_z", [(0.5, 0.0), (1.5, 1.0)])
+def test_sole_height_above_ground_moves_the_cop(
+    origin_z: float, ground_z: float
+) -> None:
+    g = grid()
+    p = np.zeros((6, 3))
+    data = evidence(p)
+    data.left.origin_m[:, 2] = origin_z
+    data.right.origin_m[:, 2] = ground_z
+    data.left.force_n[:] = [10, 0, 100]
+    data.left.support_xy_m[:, :, 1] *= 8
+    m = evaluate_balance(
+        g, p, evaluate=lambda _: data, min_loaded_n=10, z_ground_m=ground_z
+    ).metrics
+    assert m.min_left_cop_margin_m == pytest.approx(0.075)
+    assert m.min_right_cop_margin_m == 0.0625
+
+
+@pytest.mark.parametrize("ground_z", [np.nan, np.inf, True, "0"])
+def test_bad_ground_height(ground_z: object) -> None:
+    with pytest.raises((TypeError, ValueError)):
+        evaluate_balance(
+            grid(),
+            np.zeros((6, 3)),
+            evaluate=evidence,
+            min_loaded_n=10,
+            z_ground_m=ground_z,  # type: ignore[arg-type]
+        )
 
 
 @pytest.mark.parametrize(
