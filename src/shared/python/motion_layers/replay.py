@@ -7,14 +7,27 @@ forces or energy, so every record says so and dynamics code refuses it.
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Protocol
 
 import numpy as np
 
-from .layers import LayerSplit, SourceSwing, recompose
+from src.shared.python.biomechanics.conventions import finite_scalar
+
+from .layers import (
+    ARM_CUTS,
+    BodyTree,
+    CutError,
+    LayerSplit,
+    Poses,
+    SourceSwing,
+    ThoraxHold,
+    golfer_split,
+    recompose,
+)
 from .takes import ReplayFrame
 
 SCHEMA: Final = "motion-layers/v1"
@@ -28,6 +41,24 @@ _ARRAYS: Final = (
     "q",
     "grip_residual_m",
 )
+
+
+class GolferRig(Protocol):
+    """Kinematics supplied by the recorded golfer's model."""
+
+    coordinate_order: tuple[str, ...]
+
+    def tree(self) -> BodyTree: ...
+    def body_poses(self, q: np.ndarray) -> Poses: ...
+    def grip_residual_m(self, q: np.ndarray) -> float: ...
+
+
+def _rows(
+    swing: SourceSwing, split: LayerSplit, frames: Sequence[ReplayFrame]
+) -> np.ndarray:
+    return np.array(
+        [recompose(swing, split, f.pivot_time_s, f.arm_time_s) for f in frames]
+    )
 
 
 def reject_kinematic_replay(record: Mapping[str, Any]) -> None:
@@ -76,6 +107,41 @@ class MotionLayerReplay:
             raise ValueError("every array needs one row per frame")
         if self.arrays["q"].shape[1:] != (len(self.coordinate_order),):
             raise ValueError("q must be (frames, coordinates)")
+        grip = self.arrays["grip_residual_m"]
+        if (
+            grip.ndim != 1
+            or grip.dtype.kind not in "iuf"
+            or not np.isfinite(grip).all()
+            or (grip < 0).any()
+        ):
+            raise ValueError(
+                "grip_residual_m needs one finite nonnegative gap per frame"
+            )
+        self._check_release()
+
+    def _check_release(self) -> None:
+        cut = self.layers.get("cut")
+        arm = isinstance(cut, str) and cut in ARM_CUTS
+        label = self.layers.get("grip") == "grip released"
+        link = self.layers.get("released_constraint")
+        if not arm and not label and link is None:
+            return
+        if arm and label and isinstance(link, Mapping):
+            ends = link.get("bodies")
+            distal = self.layers.get("distal", ())
+            if (
+                link.get("name") == "native_grip"
+                and link.get("kind") == "weld"
+                and isinstance(ends, list)
+                and len(ends) == 2
+                and isinstance(distal, list)
+                and all(
+                    isinstance(name, str) and name.strip() for name in ends + distal
+                )
+                and (ends[0] in distal) != (ends[1] in distal)
+            ):
+                return
+        raise ValueError("only an arm cut can carry an explicit native_grip release")
 
     @classmethod
     def build(
@@ -86,17 +152,87 @@ class MotionLayerReplay:
         grip_residual_m: Callable[[np.ndarray], float],
     ) -> MotionLayerReplay:
         """Recompose every scheduled frame and measure its grip."""
-        q = np.array(
-            [recompose(swing, split, f.pivot_time_s, f.arm_time_s) for f in frames]
+        return cls._record(
+            swing, split, frames, grip_residual_m, _rows(swing, split, frames)
         )
-        layers = {"cut_body": split.cut_body, "distal": sorted(split.distal_bodies)}
+
+    @classmethod
+    def build_golfer(
+        cls,
+        swing: SourceSwing,
+        frames: Sequence[ReplayFrame],
+        rig: GolferRig,
+        *,
+        cut: str,
+        release_grip: bool = False,
+        hold: ThoraxHold | None = None,
+    ) -> MotionLayerReplay:
+        """Replay a named v2 cut, reporting the measured grip gap on every frame.
+
+        Only unilateral shoulder, elbow and wrist cuts may release native_grip.
+        A position hold is available only at the thorax. No IK is performed.
+        """
+        tree = rig.tree()
+        split, released = golfer_split(tree, cut, release_grip=release_grip)
+        if (
+            swing.coordinate_order != rig.coordinate_order
+            or len(set(swing.coordinate_order)) != len(swing.coordinate_order)
+            or set(swing.coordinate_order) != set(tree.coordinates)
+        ):
+            raise CutError(
+                "source coordinates must match the complete rig coordinate order"
+            )
+        if hold is not None and cut != "thorax":
+            raise CutError("position hold requires a thorax cut")
+        rows = _rows(swing, split, frames)
+        metadata: dict[str, Any] = {"cut": cut}
+        if released is not None:
+            metadata["grip"] = "grip released"
+            metadata["released_constraint"] = {
+                "name": released.name,
+                "kind": released.kind,
+                "bodies": list(released.bodies),
+            }
+        if hold is not None:
+            target = hold._apply(tree, split.cut_body, swing, rig.body_poses, rows)
+            metadata["thorax_hold"] = {
+                "freeze_s": float(hold.freeze_s),
+                "origin_local_m": list(hold.origin_local_m),
+                "target_world_m": target.tolist(),
+            }
+        return cls._record(swing, split, frames, rig.grip_residual_m, rows, **metadata)
+
+    @classmethod
+    def _record(
+        cls,
+        swing: SourceSwing,
+        split: LayerSplit,
+        frames: Sequence[ReplayFrame],
+        grip_residual_m: Callable[[np.ndarray], float],
+        q: np.ndarray,
+        **metadata: Any,
+    ) -> MotionLayerReplay:
+        layers = {
+            "cut_body": split.cut_body,
+            "distal": sorted(split.distal_bodies),
+            **metadata,
+        }
         clocks = {
             name: np.array([getattr(f, name) for f in frames]) for name in _ARRAYS[:4]
         }
-        grip = np.array([grip_residual_m(row) for row in q])
+        grip = np.array(
+            [finite_scalar(grip_residual_m(row), "grip_residual_m") for row in q]
+        )
         return cls(
             swing.coordinate_order, layers, {**clocks, "q": q, "grip_residual_m": grip}
         )
+
+    def grip_line(self, frame: int) -> str:
+        """Display the observed gap, including an explicit release even at zero gap."""
+        gap = float(self.arrays["grip_residual_m"][frame])
+        if released := self.layers.get("released_constraint"):
+            return f"grip released ({released['name']}), {gap * 1000:.1f} mm gap, IK not run"
+        return clearance_lines(None, None, gap)[2]
 
     def manifest(self) -> dict[str, Any]:
         """Schema, units, frames, layer membership and diagnostics."""
@@ -108,7 +244,7 @@ class MotionLayerReplay:
             "units": {"time": "s", "length": "m", "angle": "rad"},
             "frame": "right-handed world, Z up; joint coordinates of the source model",
             "coordinate_order": list(self.coordinate_order),
-            "layers": dict(self.layers),
+            "layers": deepcopy(dict(self.layers)),
             "diagnostics": {
                 "grip_limit_m": GRIP_LIMIT_M,
                 "grip_residual_max_m": float(grip.max()),

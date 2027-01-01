@@ -8,9 +8,6 @@ from typing import Any
 import mujoco
 import numpy as np
 
-from src.shared.python.loop_nullspace.grip_projection import (
-    measure_grip_closure_residual,
-)
 from src.shared.python.motion_layers import BodyTree, Constraint, CutError
 
 _SCALAR_JOINTS = (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE)
@@ -23,6 +20,7 @@ class MujocoRig:
         joints = [model.joint(name) for name in coordinate_order]
         if any(model.jnt_type[j.id] not in _SCALAR_JOINTS for j in joints):
             raise ValueError("coordinates must be hinge or slide joints")
+        self.coordinate_order = tuple(coordinate_order)
         self.model, self.data = model, mujoco.MjData(model)
         self._addresses = [int(j.qposadr[0]) for j in joints]
         self._grip = self._grip_sites()
@@ -34,11 +32,16 @@ class MujocoRig:
 
     def _grip_sites(self) -> tuple[str, str] | None:
         m = self.model
+        fallback = None
         for i in range(m.neq):
             weld = m.eq_type[i] == mujoco.mjtEq.mjEQ_WELD
+            sites = None
             if weld and m.eq_objtype[i] == mujoco.mjtObj.mjOBJ_SITE:
-                return m.site(m.eq_obj1id[i]).name, m.site(m.eq_obj2id[i]).name
-        return None
+                sites = m.site(m.eq_obj1id[i]).name, m.site(m.eq_obj2id[i]).name
+            if m.equality(i).name == "native_grip":
+                return sites
+            fallback = fallback or sites
+        return fallback
 
     def _constraint(self, i: int) -> Constraint:
         m, name = self.model, self.model.equality(i).name or f"equality_{i}"
@@ -94,9 +97,9 @@ class MujocoRig:
         if self._grip is None:
             raise ValueError("the model has no site weld for the grip")
         self.pose(q)
-        return measure_grip_closure_residual(
-            self.model, self.data, None, *self._grip
-        ).pos_error_m
+        # mj_kinematics already updated site positions. Never run dynamics on a replay.
+        a, b = self._grip
+        return float(np.linalg.norm(self.data.site(a).xpos - self.data.site(b).xpos))
 
     def mesh_points(self, geom: str) -> np.ndarray:
         """World vertices of a mesh geom at the current pose."""
