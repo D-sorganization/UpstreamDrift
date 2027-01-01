@@ -2,11 +2,23 @@ import {parseRW3,unitScaleToMeters} from '../rw3_viewer/core.mjs';
 
 // Intel C3D header, linked parameter records and packed fourth-channel validity
 // recovered from the December SwingLab page. Keep the full point table.
-function c3d(buffer){
+export const C3D_MAX_BYTES = 32 * 1024 * 1024;
+
+/** One Intel reader for canonical fitting and the five-channel trace adapter. */
+export function parseC3D(input) {
+  const buffer = ArrayBuffer.isView(input)
+    ? input.buffer.slice(input.byteOffset,input.byteOffset+input.byteLength) : input;
+  if (buffer.byteLength > C3D_MAX_BYTES) throw Error('C3D exceeds 32 MiB.');
+  return c3d(buffer,true);
+}
+
+function c3d(buffer,trace=false){
   const d=new DataView(buffer), bytes=new Uint8Array(buffer), u=i=>d.getUint16(i,true);
   if(bytes.length<512)throw Error('Truncated C3D');
-  const start=(bytes[0]-1)*512, end=(u(16)-1)*512;
-  if(start<512||bytes[start+3]!==84||end<=start||end>bytes.length)throw Error('Invalid or unsupported C3D');
+  const start=(bytes[0]-1)*512;
+  let end=(u(16)-1)*512;
+  if (end<0) end=start+bytes[start+2]*512;
+  if(start<512||bytes[start+3]!==84||end<=start||end>bytes.length)throw Error('Invalid or unsupported Intel C3D processor');
   const bounds=(i,n,limit=end)=>{if(!Number.isSafeInteger(n)||i<start||i+n>limit)throw Error('Invalid C3D parameters');};
   const groups={}, records=[], decode=(i,n)=>new TextDecoder().decode(bytes.subarray(i,i+n)).replaceAll('\0','').trim();
   for(let i=start+4;i<end&&d.getInt8(i);){
@@ -19,7 +31,7 @@ function c3d(buffer){
     if(!next)break;
     i=limit;
   }
-  const labels=[];
+  const labels=[], params=new Map(), meta={};
   let units='mm', frames=u(8)-u(6)+1;
   for(const [id,name,p,limit] of records){
     bounds(p,2,limit);
@@ -29,25 +41,59 @@ function c3d(buffer){
     if(![-1,1,2,4].includes(type))throw Error('Invalid C3D parameters');
     for(let i=0;i<dimensions;i++)length*=bytes[p+2+i];
     bounds(a,length,limit);
+    if(!dimensions && (type===2||type===4))
+      params.set(groups[id]+':'+name,type===2?u(a):d.getFloat32(a,true));
     if(groups[id]!=='POINT')continue;
     const width=dimensions?bytes[p+2]:0;
+    if((name==='X_SCREEN'||name==='Y_SCREEN')&&type===-1)meta[name]=decode(a,width);
     if(name==='UNITS'){if(type!==-1||dimensions<1)throw Error('Invalid C3D parameters');units=decode(a,width)||'mm';}
     if(name==='LONG_FRAMES'){if(type!==4||length<4)throw Error('Invalid C3D parameters');bounds(a,4,limit);frames=d.getFloat32(a,true);}
     if(/^LABELS\d*$/.test(name)&&type===-1&&dimensions===2)
       for(let i=0;i<bytes[p+3];i++)labels.push(decode(a+width*i,width));
   }
-  const count=u(2),scale=d.getFloat32(12,true),size=scale<0?4:2,stride=(4*count+u(4))*size;
-  if(!count||!Number.isFinite(scale)||!scale||!Number.isSafeInteger(frames)||frames<1||end+frames*stride>bytes.length)throw Error('Invalid C3D frames');
-  const read=i=>size===4?d.getFloat32(i,true):d.getInt16(i,true);
-  const rows=Array.from({length:frames},(_,f)=>{
-    const row=new Float64Array(3*count);
-    for(let i=0;i<count;i++){
-      const a=end+stride*f+4*i*size,valid=read(a+3*size)>=0;
-      for(let k=0;k<3;k++)row[3*i+k]=valid?read(a+k*size)*(size===4?1:scale):NaN;
+  const count=params.get('POINT:USED')??u(2),scale=params.get('POINT:SCALE')??d.getFloat32(12,true);
+  const playbackRate=params.get('POINT:RATE')??d.getFloat32(20,true);
+  const block=params.get('POINT:DATA_START')??u(16), data=(block-1)*512;
+  if(!params.has('POINT:LONG_FRAMES'))frames=params.get('POINT:FRAMES')??frames;
+  const channels=params.get('ANALOG:USED')??0;
+  const analog=channels?channels*params.get('ANALOG:RATE')/playbackRate:u(4);
+  if(!Number.isInteger(analog)||analog<0)throw Error('Invalid C3D analog rate');
+  const size=scale<0?4:2,stride=(4*count+analog)*size;
+  if(!count||!Number.isFinite(scale)||!scale||!Number.isSafeInteger(frames)||frames<1||
+     data<end||data+frames*stride>bytes.length)throw Error('Invalid or truncated C3D frames');
+  const items=Array.from({length:count},(_,i)=>labels[i]||'M'+i);
+  const unitScaleMeters=unitScaleToMeters(units), itemMap=Object.create(null),columns=[];
+  if(trace){
+    if(!unitScaleMeters||!Number.isFinite(playbackRate)||playbackRate<=0)throw Error('Missing C3D units or rate');
+    if(new Set(items).size!==count||labels.length<count||labels.slice(0,count).some(x=>!x))
+      throw Error('Missing or duplicate C3D labels');
+    for(const item of items){
+      itemMap[item]=Object.create(null);
+      for(const key of ['X','Y','Z','Residual','CameraMask'])
+        itemMap[item][key]=columns.push(item+'|'+key)-1;
     }
+  }
+  const read=i=>size===4?d.getFloat32(i,true):d.getInt16(i,true);
+  const width=trace?5:3;
+  const rows=Array.from({length:frames},(_,f)=>{
+    const row=new Float64Array(width*count), offset=data+stride*f;
+    for(let i=0;i<count;i++){
+      const a=offset+4*i*size,word=read(a+3*size),base=width*i;
+      if(!Number.isFinite(word)||word>65535)throw Error('Invalid C3D residual');
+      for(let k=0;k<3;k++)row[base+k]=word>=0?read(a+k*size)*(size===4?1:scale):NaN;
+      if(trace){
+        const packed=word%2===0.5?Math.floor(word):Math.round(word);
+        row[base+3]=word<0?-1:(packed&255)*Math.abs(scale);
+        row[base+4]=word<0?0:(packed>>8)&255;
+      }
+    }
+    if(size===4)for(let i=4*count;i<4*count+analog;i++)
+      if(!Number.isFinite(read(offset+i*size)))throw Error('Invalid C3D analog sample');
     return row;
   });
-  return {items:Array.from({length:count},(_,i)=>labels[i]||'M'+i),rows,unitScaleMeters:unitScaleToMeters(units),playbackRate:d.getFloat32(20,true)};
+  const capture={items,rows,unitScaleMeters,playbackRate};
+  return trace?{...capture,itemMap,columns,meta,units,sampleRate:playbackRate,
+    declaredSamples:frames,declaredItems:count,declaredSubitems:width,malformedRows:0,duplicateColumns:false}:capture;
 }
 
 const mean=(...ps)=>ps.length&&ps.every(Boolean)?ps[0].map((_,k)=>ps.reduce((s,p)=>s+p[k],0)/ps.length):undefined;
