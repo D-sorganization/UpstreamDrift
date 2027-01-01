@@ -32,6 +32,13 @@ BALANCE_TOLERANCE = 1e-6  # WP-6 absolute equality tolerance in N and N m
 RECEIPT_KEY_ENV = "UPSTREAMDRIFT_ADMISSION_RECEIPT_KEY"
 _ROUNDOFF = 1e-12  # WP-20 (_within in shaft_convergence) inclusive-limit convention
 _SYNTHETIC_MARKERS = ("fake", "test-only", "synthetic", "fixture")
+# Request axes the WP-1 variation spec cannot express.
+_OPERATOR_AXES = (
+    "lateral_shift_scale",
+    "plane_tilt_deg",
+    "lag_delta_deg",
+    "face_rotation_scale",
+)
 
 
 def _within(value: float, limit: float) -> bool:
@@ -191,9 +198,18 @@ def _trusted(proof: Evidence) -> bool:
 
 
 def _spec_hash_matches(spec: SwingFamilySpec, run: SwingVariationBundle) -> bool:
-    """Accept the WP-11 family-spec digest or the WP-1 variation-spec digest."""
+    """Accept the WP-11 family-spec digest or the WP-1 variation-spec digest.
+
+    WP-1 carries only speed, tempo and arc, so its digest binds a request
+    only when every operator axis is at its default.
+    """
     if spec.content_sha256() == run.spec_hash:
         return True
+    if any(
+        getattr(spec, axis) != SwingFamilySpec.model_fields[axis].default
+        for axis in _OPERATOR_AXES
+    ):
+        return False
     wp1 = SwingVariationSpec(
         target_chs_mph=spec.target_chs_mph,
         tempo_scale=spec.tempo_scale,

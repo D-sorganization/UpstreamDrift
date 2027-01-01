@@ -10,7 +10,9 @@ Halving limits are inclusive with WP-20's floating-point convention
 (`math.isclose` at `rel_tol=1e-12`), so a computed boundary ratio is not
 rejected through rounding. The bundle `spec_hash` may be the WP-11
 `SwingFamilySpec` digest or the WP-1 `SwingVariationSpec` digest for the
-same speed/tempo and arc request.
+same speed/tempo and arc request. The WP-1 digest is accepted only when
+`plane_tilt_deg`, `lag_delta_deg`, `face_rotation_scale` and
+`lateral_shift_scale` are at their defaults, because WP-1 cannot express them.
 
 A passing evaluation promotes to `verified` only for evidence sealed at the
 trusted admission-producer boundary with `seal_evidence(payload, key=...)`

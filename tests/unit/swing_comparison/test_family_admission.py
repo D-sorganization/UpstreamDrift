@@ -285,3 +285,24 @@ def test_empty_load_changes_and_bool_bounds_rejected() -> None:
     data["halving"]["load_changes"] = (True, 0.02)
     with pytest.raises((ValidationError, ValueError)):
         Evidence.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    "axis,value",
+    [
+        ("plane_tilt_deg", 6.0),
+        ("lag_delta_deg", 12.0),
+        ("face_rotation_scale", 1.25),
+        ("lateral_shift_scale", 1.4),
+    ],
+)
+def test_wp1_hash_never_binds_operator_axis_requests(axis: str, value: float) -> None:
+    row, trace, data = inputs()
+    wp1_hash = SwingVariationSpec(target_chs_mph=100.0).content_sha256()
+    trace = trace.model_copy(update={"spec_hash": wp1_hash})
+    spec = SwingFamilySpec(club="7iron", target_chs_mph=100, **{axis: value})
+    row = row.model_copy(update={"requested_params": spec})
+    data["record_hash"] = row.content_sha256()
+    data["bundle_hash"] = trace.content_sha256()
+    with pytest.raises(ValueError, match="bound"):
+        admit(row, trace, evidence(data))
