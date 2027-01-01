@@ -97,11 +97,24 @@ An exit code or a file on disk is not acceptance evidence.
 | Feature renderers (`scripts/showcase07.py`, `scripts/shaft_overlay.py`, `scripts/showcase_inertia_view.py`, `src/shared/python/showcase/`) | tracked; some need scene assets that are not  |
 | Blender scene, golfer and camera scripts (step 2)                                                                                          | local only                                    |
 | Mesh export from a fitted model, event and timeline export (step 1)                                                                        | local only; event detection itself is tracked |
-| Shared overlay, layout and encode helpers (step 3 and 4)                                                                                   | local only                                    |
-| Per-feature golfer video generators and the render-all script                                                                              | local only                                    |
+| Projection, overlay, layout and encode helpers (`scripts/showcase_videos/`, steps 3 and 4)                                                 | tracked; depth occlusion and plots are not    |
+| Per-feature golfer videos (`scripts/showcase_videos/videos.py`)                                                                            | two basic videos tracked; the rest local only |
 
 Until the local parts are ported (#18279), golfer videos cannot be rebuilt from
 a clean clone. Do not fill the gap with a lightweight renderer.
+
+### Golfer Video Command
+
+The run needs a clean, pushed checkout and an output folder outside it.
+
+```bash
+python3 -m scripts.showcase_videos --list
+python3 -m scripts.showcase_videos --work DIR --key NAME --out OUTDIR --only ball-path
+```
+
+`DIR` holds `tl_<NAME>.json` and `fr_<NAME>/` (or `ks_<NAME>/` for `keys`).
+`OUTDIR/videos.manifest.json` records the code commit and the SHA-256 of every
+input and output. A missing frame stops the run before anything is written.
 
 ### Tracked Command
 
