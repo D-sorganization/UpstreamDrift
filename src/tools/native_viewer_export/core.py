@@ -33,6 +33,7 @@ from src.shared.python.golf_view_presets import (
     get_view_preset,
     tracked_lookats,
 )
+from src.shared.python.motion_matching.trunk_motion import TRUNK_MOTION_NOTICE
 from src.shared.python.motion_matching.same_input import InputBundle
 from src.shared.python.video_timing.frame_schedule import (
     DEFAULT_FPS,
@@ -42,6 +43,11 @@ from src.shared.python.video_timing.frame_schedule import (
     speed_suffix,
 )
 from src.shared.python.impact_parameters.panel_model import ImpactCard
+from src.tools.native_viewer_export.clip_plan import (
+    ClipPlan,
+    clip_name,
+    clip_paths_of,
+)
 from src.tools.native_viewer_export.compositor import (
     HudInfo,
     compose_grid,
@@ -748,20 +754,6 @@ class ExportResult:
         return self.skipped_reason is not None
 
 
-def clip_name(swing: SwingInput, engine: str, view: str, suffix: str = "") -> str:
-    """File name of one clip: ``<swing>_<engine>_<view><suffix>.mp4``."""
-    return f"{swing.swing}_{engine}_{view}{suffix}.mp4"
-
-
-@dataclass(frozen=True)
-class ClipPlan:
-    """One clip set: playback ``speed`` over an optional swing ``window``."""
-
-    suffix: str
-    speed: float
-    window: tuple[float, float] | None = None
-
-
 def impact_time_s(swing: SwingInput, settings: ExportSettings) -> float:
     """Impact time: the explicit setting, else the bundle provenance, else the end."""
     if settings.impact_time_s is not None:
@@ -981,15 +973,14 @@ def _export_clip(
     )
     indices = list(range(shown.n_states))
     names = [*settings.views, *([GRID_VIEW] if settings.multiview else [])]
-    paths = {
-        f"{n}{plan.suffix}": out_dir / clip_name(swing, engine, n, plan.suffix)
-        for n in names
-    }
+    paths = clip_paths_of(swing, engine, names, plan, out_dir)
     impact = impact_time_s(swing, settings)
     writers: dict[str, ClipWriter] = {}
     glyph_counts: list[int] = []
     viewer = VIEWER_NAMES.get(engine, engine)
     fixed = (*shot_setup.hud_lines(settings), replay_mode.hud_line_of(swing.bundle))
+    if plan.trunk_motion is not None:
+        fixed += (TRUNK_MOTION_NOTICE,)
     key_entries = _key_entries(shown_feed, settings, flight)
     frames = 0
     try:
@@ -1057,7 +1048,9 @@ def _export_clip(
             writer.close()
     if frames != len(indices):
         raise RuntimeError(f"backend yielded {frames} frames, expected {len(indices)}")
-    write_frame_times(paths, [shown.time_s(k) for k in indices])
+    write_frame_times(
+        paths, [shown.time_s(k) for k in indices], trunk_motion=plan.trunk_motion
+    )
     return paths, frames, glyph_counts
 
 
@@ -1155,7 +1148,7 @@ def export_swing(
     card_record = model_card.model_card_of(swing, settings, ball_record)
     overlays = model_card_panel.with_panel(overlays, settings, card_record)
     overlays = side_panel.with_panel(overlays, swing, settings, feed)
-    for plan in plans:
+    for plan in (replace(p, trunk_motion=card_record.trunk_motion) for p in plans):
         clip = flight_inset.for_clip(overlays, plan.window)
         clip_paths, frames, glyphs = _export_clip(
             backend, swing, settings, plan, out_dir, feed, factory, clip

@@ -7,6 +7,10 @@ from scipy.spatial.transform import Rotation as Ro
 from src.shared.python.anatomical_angles.wrist_rom import evaluate_rom
 
 RB = 0.021335
+# Beyond this distance past the wrist a hand is rigid on the club (metres).
+HAND_BLEND_M = 0.025
+# Dimensionless residual / bind forearm length (99.05 micrometres at 0.283 m).
+SEATED_TOL_RATIO = 3.5e-4
 
 
 def unit(v):
@@ -42,6 +46,9 @@ def between(a, b):
 class Golfer:
     """A golfer posed from the kinematic driver."""
 
+    last: dict[str, float | None]
+    info: tuple[np.floating | float, np.floating | float]
+
     def __init__(s, g, contact):
         """Bind the skin to driver ``g`` and place the ball at sample ``contact``."""
         s.g = g
@@ -67,15 +74,7 @@ class Golfer:
         }
         start = int(g.kn[0])
         s.trail = s._mean_trail_hand(start)
-        a, n = m.skin_vertadr[s.b0], m.skin_vertnum[s.b0]
-        s.V = m.skin_vert[a : a + n].astype(float)
-        s.side = {
-            q: s._bind_side(q, mesh)
-            for q, mesh in (
-                ("L", "visual_vmesh_0_lead_hand"),
-                ("R", "visual_vmesh_0_trail_hand"),
-            )
-        }
+        s.bind_hands()
         s.G = [
             i
             for i in range(m.ngeom)
@@ -86,7 +85,70 @@ class Golfer:
             and "_hand" not in m.geom(i).name
         ]
         s._unwrap_twist(start)
+        s.check_hands_seated()
         s._place_ball(contact)
+
+    def bind_hands(s):
+        """Bind the forearm skin and both grip-hand meshes to the wrist bones.
+
+        Requires ``m``, ``b0``, ``B``, ``bones`` and ``trail``; sets ``V`` and
+        ``side``. Subclasses that build their own driver call this rather than
+        estimating a pivot from the mesh, then ``check_hands_seated``.
+        """
+        m = s.m
+        a, n = m.skin_vertadr[s.b0], m.skin_vertnum[s.b0]
+        s.V = m.skin_vert[a : a + n].astype(float)
+        s.side = {
+            q: s._bind_side(q, mesh)
+            for q, mesh in (
+                ("L", "visual_vmesh_0_lead_hand"),
+                ("R", "visual_vmesh_0_trail_hand"),
+            )
+        }
+
+    def check_hands_seated(s):
+        """Require both drawn hands to stay where the model authored them on the grip.
+
+        Requires finite bind data and posed transforms, a positive bind forearm
+        length, and ``last``. Leaves ``last`` unchanged, including on failure.
+
+        Raises:
+            ValueError: on invalid inputs or evaluated positions, no vertex past
+                the wrist blend, or a placement residual / bind forearm length
+                greater than ``SEATED_TOL_RATIO``.
+        """
+        Rc, pc = s.d.xmat[s.club].reshape(3, 3), s.d.xpos[s.club]
+        last = dict(s.last)
+        try:
+            for q in "LR":
+                z = s.side[q]
+                for name in ("hv", "grip", "E", "W", "ax", "Re", "Rh", "Rv", "pv"):
+                    if not np.isfinite(z[name]).all():
+                        raise ValueError(f"{q} hand {name} must be finite")
+                elbow, _, wrist = s.B[q]
+                for transform in (Rc, pc, s.d.xmat[elbow], s.d.xpos[[elbow, wrist]]):
+                    if not np.isfinite(transform).all():
+                        raise ValueError(f"{q} hand posed transforms must be finite")
+                length = np.linalg.norm(z["E"] - z["W"])
+                if not (np.isfinite(length) and length > 0):
+                    raise ValueError(
+                        f"{q} hand bind forearm length must be finite and positive"
+                    )
+                held = (z["hv"] - z["W"]) @ z["ax"] < -HAND_BLEND_M
+                if not held.any():
+                    raise ValueError(f"{q} hand has no vertex past the wrist blend")
+                s.last[q] = None
+                drawn = s.move(q, z["hv"][held])
+                authored = z["grip"][held] @ Rc.T + pc
+                if not (np.isfinite(drawn).all() and np.isfinite(authored).all()):
+                    raise ValueError(f"{q} hand evaluated positions must be finite")
+                worst = np.linalg.norm(drawn - authored, axis=1).max()
+                if not worst / length <= SEATED_TOL_RATIO:
+                    raise ValueError(
+                        f"{q} hand drawn {worst * 1000:.1f} mm off the grip"
+                    )
+        finally:
+            s.last = last
 
     def _mean_trail_hand(s, start):
         """Return the trail hand pose in the club frame, averaged to impact."""
@@ -127,6 +189,7 @@ class Golfer:
         return {
             "w": w,
             "hv": (v - pv) @ Rv @ Rb.T + pb,
+            "grip": v,
             "f": m.mesh_face[a : a + n],
             "E": E,
             "W": pb,
@@ -209,7 +272,7 @@ class Golfer:
         return (
             Xw
             + Ro.from_rotvec(hand_weight[:, None] * bend).apply(arm)
-            + sst(-u / 0.025)[:, None] * offset
+            + sst(-u / HAND_BLEND_M)[:, None] * offset
         )
 
     def audit(s, path, samples):

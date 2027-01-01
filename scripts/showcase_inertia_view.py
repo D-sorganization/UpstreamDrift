@@ -96,6 +96,14 @@ def _load_export(view: Path) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
         raise ValueError("Missing model provenance in inertia export. Export again.")
     record.update(view_sha256=view_sha, npz_sha256=npz_sha)
     with np.load(io.BytesIO(poses), allow_pickle=False) as data:
+        if "trunk_motion" in record or "trunk_motion" in data.files:
+            motion = record.get("trunk_motion")
+            if (
+                not isinstance(motion, dict)
+                or "trunk_motion" not in data.files
+                or data["trunk_motion"].item() != json.dumps(motion, sort_keys=True)
+            ):
+                raise ValueError("Mismatched trunk motion in inertia export")
         return record, {name: data[name] for name in data.files}
 
 
@@ -171,6 +179,7 @@ def stamp(settings: Any, document: dict[str, Any]) -> None:
         if name.startswith("use_stamp_"):
             setattr(settings, name, name == "use_stamp_note")
     settings.use_stamp = True
+    settings.use_stamp_note = True
     settings.stamp_note_text = document["notice"]
     settings.stamp_font_size = 13
     settings.stamp_background = (0, 0, 0, 0.6)
@@ -203,6 +212,8 @@ def _render_manifest(
             "npz_sha256",
         )
         model = {key: solids.document[key] for key in keys}
+        if "trunk_motion" in solids.document:
+            model["trunk_motion"] = solids.document["trunk_motion"]
     renderer = {
         "engine": "blender",
         "engine_version": scene["bpy"].app.version_string,

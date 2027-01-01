@@ -406,6 +406,11 @@
       "resolution": "Inventory provisional chapter63 and src/shared/python/motion_matching/analytic_muscle_replay_spec.py: the strict standard-library decoder, exact schema/profile, SI unit labels, bounded record sizes, exact clock grid and raw excitation slew bounds, initial constant-moment-arm length-domain check, immutable decoded records, and syntactic-only producer metadata. Decoding proves only input conformance; there is no execution worker, force or activation evaluation, plant integration, native replay, implementation/runtime receipt, or qualification evidence. Keep calculations empty and publication blocked until the worker, complete state/output contract, independent runtime provenance, validation, and review are inventoried separately."
     },
     {
+      "id": "UP-DRIFT-signed-transfer-replay",
+      "owner": "UpstreamDrift issue #18155",
+      "resolution": "Inventory the synthetic planar event selection and achieved-state signed work replay in 73-signed-transfer-replay.qmd. Model qualification, source rights and publication approval remain open."
+    },
+    {
       "id": "UP-NSX-loop-nullspace-exploration",
       "owner": "UpstreamDrift epic #12593, NSX-00 #12549",
       "resolution": "Inventory the closed-loop null-space exploration pathway (src/shared/python/loop_nullspace, to be created by children NSX-10 to NSX-62) with provisional chapter 65-loop-null-space.qmd and the standalone reference docs/research/loop_nullspace/loop_nullspace.tex. NSX-00 delivers specification, sympy goldens and a hypothesis registry seed only; there is no production code and no registered calculation. The allocation equation, rank accounting, three-case zero-side analysis, grasp-map kernel, c-plus/minus identity and envelope geometry are derived, not qualified. Hypotheses are priors, torque capacities are empty until NSX-04, and every allocation-dependent output is family dependent. No golfer result, hand-split claim, stiffness inference or physiological validation exists; external validation stays deferred. Phase 8 variability sensitivity (NSX-80 to NSX-101) is documented in the chapter section Variability Sensitivity as a first-order software specification; its claims are blocked or deferred in docs/research/loop_nullspace/publication_gate.md and no real-engine provider or golfer measurement exists. Keep calculations empty and publication blocked until implementation, UP-D1 inventory, independent validation and review."
@@ -424,6 +429,11 @@
       "id": "UP-CAP-interface-capability-ellipsoids",
       "owner": "UpstreamDrift issue #14052, epic #14038",
       "resolution": "Inventory the operational-space capability ellipsoids at the hand-club interfaces (src/shared/python/spatial_algebra/operational_space.py, capability sources in MuJoCo, Drake, Pinocchio, and display builders in force_overlay) with provisional chapter 69-interface-capability-ellipsoids.qmd. The capability framework defines operational-space mobility (W = J\u00b7A\u00b7J\u1d40), effective mass (W\u207b\u00b9), acceleration capacity (J\u00b7A\u00b7S\u00b7T\u00b2\u00b7S\u1d40\u00b7A\u1d40\u00b7J\u1d40 with drift offset c_a = J\u00b7A\u00b7(\u2212h) + J\u0307q\u0307), and force capacity ((J\u00b7S\u00b7T\u207b\u00b2\u00b7S\u1d40\u00b7J\u1d40)\u207b\u00b9). Torque-limit provider protocols and cross-engine qualification parity tests verify grip coordinates, mobility eigenvalues, and capacity semi-axes within 1% and 2 degrees across MuJoCo, Drake, and Pinocchio. OpenSim integration remains held under HX6 #13763. Keep calculations empty and publication blocked until full UP-D1 inventory and review."
+    },
+    {
+      "id": "UP-GEO-regional-trunk-replay",
+      "owner": "UpstreamDrift issue #18151",
+      "resolution": "Inventory the opt-in motion_matching/de_leva_trunk.py conversion in chapter 70-trunk-girdle-volume.qmd. The Table 4 endpoint scaling, shoulder mass allocation and inferred rotation distribution remain unvalidated. Retain the regional motion and power assumptions through export pending independent marker evidence."
     },
     {
       "id": "UP-GEO-trunk-girdle-volume",

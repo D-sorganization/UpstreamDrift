@@ -12,7 +12,8 @@ Written beside this script:
 * ``swing_refit.png``: rows address, top, impact, finish; columns the golfer
   down the line and face on, then the hands face on and from above;
 * ``swing_refit.gif``: the swing down the line and face on, slowed down;
-* ``swing_refit_report.json``: how well the refit holds.
+* ``swing_refit_report.json``: how well the refit holds, including the
+  trail wrist and elbow margins at every event against the #15329 gate.
 
 Kinematic evidence only; it does not qualify forward dynamics.
 """
@@ -26,6 +27,7 @@ import os
 import sys
 from collections.abc import Mapping
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +39,13 @@ from src.engines.physics_engines.mujoco.python.skinned_swing_refit import (  # n
     SwingFrame,
     largest_coordinate_step,
     refit_arms_over_swing,
+)
+from src.shared.python.core.handedness import subject_handedness  # noqa: E402
+from src.shared.python.model_appearance.hand_backends.swing_margins import (  # noqa: E402
+    audit_swing_refit_margins,
+)
+from src.shared.python.model_appearance.hand_backends.trail_hand_qualification import (  # noqa: E402
+    load_qualification_config,
 )
 from src.shared.python.motion_matching.execution.skinned_hand_wrists import (  # noqa: E402
     apply_skinned_hand_wrists,
@@ -78,21 +87,40 @@ def solve_frame(
     spec: Mapping[str, Any], golfer: Mapping[str, Any], q: np.ndarray
 ) -> SwingFrame:
     """One frame of a swing on ``spec`` refitted onto ``golfer``."""
-    return refit_arms_over_swing(spec, golfer, [q]).frames[0]
+    return refit_arms_over_swing(spec, golfer, [q.tolist()]).frames[0]
+
+
+def _event_frames(
+    raw: Mapping[str, int], phases: tuple[str, ...], last: int
+) -> dict[str, int]:
+    """Select one distinct frame per configured phase in chronological order."""
+    if not isinstance(raw, Mapping) or set(raw) | {"finish"} != set(phases):
+        raise ValueError(f"event frames must cover {phases}")
+    indices = {"finish": last, **raw}
+    events = {}
+    previous = -1
+    for phase in phases:
+        index = indices[phase]
+        if (
+            type(index) is not int
+            or not previous < index <= last
+            or (phase == "finish" and index != last)
+        ):
+            raise ValueError(f"invalid or out-of-order frame for {phase}")
+        events[phase] = index
+        previous = index
+    return events
 
 
 def event_record(frame: int, solved: SwingFrame) -> dict[str, Any]:
-    """The report's figures (deg) of one event frame."""
-    readings = {
-        "elbow_flexion_deg": solved.elbow_flexion_deg,
-        "joint_limit_margin_deg": solved.joint_limit_margin_deg,
-        "forearm_to_cuff_deg": solved.refit.forearm_to_cuff_deg,
-    }
+    """Preserve the angles used in margin checks, including sub-degree breaches."""
     return {
         "frame": frame,
-        **{
-            key: {name: round(value, 2) + 0.0 for name, value in values.items()}
-            for key, values in readings.items()
+        "elbow_flexion_deg": dict(solved.elbow_flexion_deg),
+        "joint_limit_margin_deg": dict(solved.joint_limit_margin_deg),
+        "forearm_to_cuff_deg": {
+            name: round(value, 2) + 0.0
+            for name, value in solved.refit.forearm_to_cuff_deg.items()
         },
     }
 
@@ -169,11 +197,20 @@ def main() -> None:
     spec, frames = load_swing()
     last = len(frames) - 1
     receipt = json.loads(EVENT_RECEIPT.read_text(encoding="utf-8"))
-    events = {**receipt["event_frames"], "finish": last}
+    gate = load_qualification_config().wrist_gate
+    events = _event_frames(receipt["event_frames"], gate.swing_phases, last)
     sampled = list(range(0, last + 1, STRIDE))
     skinned = skinned_golfer(spec)
     solved = _solve_all(spec, skinned, frames, sorted({*sampled, *events.values()}))
 
+    evidence = {
+        "bundle_sha256": sha256(BUNDLE),
+        "handedness": subject_handedness(skinned),
+        "events": {name: event_record(i, solved[i]) for name, i in events.items()},
+    }
+    audit = audit_swing_refit_margins(evidence, gate)
+    # Check the other arm and cuff readings before replacing either image.
+    json.dumps(evidence, allow_nan=False)
     golfer = _Golfer(skinned)
     rows = [golfer.draw(solved[i].refit.q, VIEWS) for i in events.values()]
     sheet, movie = HERE / "swing_refit.png", HERE / "swing_refit.gif"
@@ -191,7 +228,8 @@ def main() -> None:
     report = {
         "issue": 15251,
         "evidence": "kinematic only; forward dynamics and marker residuals not assessed",
-        "bundle_sha256": sha256(BUNDLE),
+        **evidence,
+        "trail_margin_audit": asdict(audit),
         "sampled_frames": {
             "first": sampled[0],
             "last": sampled[-1],
@@ -205,10 +243,9 @@ def main() -> None:
         "largest_step_refit": _step(
             order, np.array([solved[i].refit.q for i in sampled]), sampled
         ),
-        "events": {name: event_record(i, solved[i]) for name, i in events.items()},
         "images_sha256": {path.name: sha256(path) for path in (sheet, movie)},
     }
-    text = json.dumps(report, indent=2) + "\n"
+    text = json.dumps(report, indent=2, allow_nan=False) + "\n"
     (HERE / "swing_refit_report.json").write_text(text, encoding="utf-8")
     sys.stdout.write(text)
 

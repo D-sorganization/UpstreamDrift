@@ -16,6 +16,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Data Processing Provider Boundary
    - Signal Provider Boundary
    - Motion Matching (The Big One)
+   - [Regional Trunk Replay](../../src/shared/python/motion_matching/de_leva_trunk.py) migrates a rigid v1 bundle with explicit Table 4 endpoints and assumed regional motion (#18151).
    - [Measured v2 anatomical ROM](../development/measured_rom.md)
    - Cross-Engine Pose Interchange
    - Body-Part Visualisation Toolkit
@@ -86,6 +87,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Swing Report Capture Manifest
    - [Motion Capture Conversion](../motion_pipeline/formats.md#converting-motion-captures)
      uses `motion_pipeline.converter.convert` for single files and `convert_batch` for folders.
+   - [Batch Swing Family Generation](../motion_pipeline/family_batch.md) runs independent requests and registers immutable records.
    - [Motion Capture Pose Contracts](../../src/shared/python/motion_pipeline/pose_contracts.py)
    - [Synthetic Club Builds](../research/club_build.md)
    - [Assembly and Address Fixtures](../research/club_build.md#assembly-and-address-fixtures)
@@ -93,6 +95,9 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Shaft Replay Sweeps and Pareto Ranking](../research/shaft_replay.md)
    - [Record-Backed Flex Comparison](../development/video09_shaft_overlay.md#record-backed-comparison)
    - [Impact-Aligned Flex Overlays](../development/fleet_flex_overlay.md)
+   - [Shaft Visuals](../../src/shared/python/clubfitting/shaft_visuals.py) — Pass each grip-relative `ShaftShape.points_m` as immutable rows of (along, lead, droop) metres to `ShaftFrame`. Supply degrees of closure and the matching grip pose. Feed the indices from `freeze_timeline` to both views and the dock. The three event tags are `peak_load`, `reversal` and `first_contact`.
+   - [Blender Shaft Overlay](../../src/shared/python/clubfitting/shaft_blender.py) — Use `install_shaft_scene(bpy, scene, shaft_geometry(frame, pose), view=view)` for each exposure in `FO` and `DTL`. Amber shows lag or droop, teal shows lead or kick. The emissive rod follows the live grip. Inspect five synthetic pairs by running `blender --background --factory-startup --python-exit-code 1 --python scripts/shaft_visual_qc.py -- /tmp/shaft-check` with a new directory.
+   - [Shaft Figure](../../src/shared/python/clubfitting/shaft_figure.py) — Use `shaft_figure(record, style="broadcast-alpha", frame=frame)` in a 16∶9 composite. Use `style="print"` for white paper. Only supply measured CPM. Pass a mapping of the four flex classes to verified [rigid-twin results](../../src/shared/python/club_fitting/rigid_twin_comparison.py) as `impact` for the first-contact card.
    - [Tagged C3D Pose Decoding](../../src/shared/python/motion_pipeline/transforms/__init__.py)
      uses `decode_triads(C3DAdapter().load_tagged(path))` with ezc3d. UD v1 stores
      local X and Y columns as 100 mm offsets in Z-up coordinates. The normalized
@@ -110,12 +115,17 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
    - [Render Preset Registry](../../src/config/render/presets/README.md) binds preset IDs to registered scripts. Use [load_registry](../../src/shared/python/fleet_render/preset_registry.py) to check canonical defaults, multi-run package references and coverage of legacy entrypoints.
+   - [Render QC](../../src/shared/python/fleet_render/qc.py) checks observed geometry and locks and records per-preset evidence. See [Nightly Replay](../../src/config/render/presets/README.md#replay-the-pinned-smoke) for the quarantine procedure.
    - [Fleet Render](../../src/shared/python/fleet_render/cli.py) validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
+   - [Render Request Schema](../../src/shared/python/reporting/render_request.py) — Shared versioned (v1) render-request document (`from_dict`/`to_dict`, `save`/`load`, `validate` CLI) reused by the CLI and later API, MCP, GUI and React clients. Schema defaults for `camera_view`, `playback_speed` and `resolution` are stated in the module docstring.
    - [Swing Variation Bundle v1](../../src/shared/python/swing_comparison/variation.py) for flexible-shaft comparison data, failure states and fixture provenance. See [Swing Variation Requests and Phase Alignment](../motion_pipeline/swing_variation_phase.md).
    - [Swing variation comparison view](../../src/shared/python/swing_comparison/variation_view.py) for the headless ratio table, phase/time overlays, validity badges and failed-solve placeholder over bundle v1.
    - [Flexible-shaft step convergence](../motion_pipeline/shaft_convergence.md) for timestep-halving admission of any shaft solver, the generalized-α integrator and a synthetic two-way coupled hub and shaft.
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Swing Family Requests and Library Records](../motion_pipeline/swing_family.md) for immutable requests, measured outcomes and admission metadata.
+   - [Swing Operator Composition](../../src/shared/python/swing_comparison/operator_pipeline.py)
+   - [Pelvis Shift and Contact Margins](../../src/shared/python/swing_comparison/lateral_shift.py)
+   - [Swing Family Comparison](../motion_pipeline/family_view.md) supplies facet selection, synchronized overlays and a joint load table.
    - [Wrist Lag and Release](../../src/shared/python/swing_comparison/wrist_lag.py)
    - [Swing Face Rotation](../../src/shared/python/swing_comparison/face_rotation.py)
    - [Swing Plane Tilt](../../src/shared/python/swing_comparison/plane_tilt.py)
@@ -128,4 +138,5 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
    - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.
    - [Shot Sampling](../../src/shared/python/physics/shot_sampling.py) generates paired scenarios with assumed spreads. See [Shot Lab Sampling](../development/shot_lab_sampling.md).
+   - [Measured Force-Plate GRF Injection](../../src/shared/python/motion_matching/measured_grf_injection.py)
    - [Double-Pendulum Equations-of-Motion Report](../../src/shared/python/eom_report/__init__.py) — Lagrange, Newton-Euler and Kane from one SymPy tree with text, LaTeX and PDF output and a mutation-tested harness. See [Equations-of-Motion Report](../development/eom_report.md) (#18302).
