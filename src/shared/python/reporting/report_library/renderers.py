@@ -14,12 +14,14 @@ SIZES = {"standard": (600, 400), "large": (1200, 800)}
 
 
 def render_csv(time_s: Sequence[float], values: Sequence[float]) -> bytes:
+    """Render the deterministic CSV data product."""
     lines = ["time_s,value"]
     lines.extend(f"{t:.17g},{v:.17g}" for t, v in zip(time_s, values, strict=True))
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
 def render_svg(time_s: Sequence[float], values: Sequence[float], size: str) -> bytes:
+    """Render the deterministic SVG chart for ``size``."""
     width, height = SIZES[size]
     lo_t, hi_t = time_s[0], time_s[-1]
     lo_v, hi_v = min(values), max(values)
@@ -40,6 +42,7 @@ def render_svg(time_s: Sequence[float], values: Sequence[float], size: str) -> b
 
 
 def render_chart_data(channel: Mapping[str, Any], size: str) -> bytes:
+    """Render the JSON chart-data product."""
     doc = {
         "time_s": list(channel["time_s"]),
         "values": list(channel["values"]),

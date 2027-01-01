@@ -25,6 +25,7 @@ CLI_COMMANDS = (
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI parser (one subcommand per core operation)."""
     parser = argparse.ArgumentParser(prog="report-library")
     parser.add_argument("--base-dir", type=Path, default=Path("."))
     sub = parser.add_subparsers(dest="command", required=True)
@@ -74,6 +75,7 @@ def _request_for(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point: dispatch one request and print the JSON result."""
     args = build_parser().parse_args(argv)
     try:
         result = dispatch(_request_for(args), base_dir=args.base_dir)

@@ -28,6 +28,7 @@ class Tolerance:
     relative: float = 0.0
 
     def to_dict(self) -> dict[str, float]:
+        """Serialize as JSON-ready floats."""
         return {"absolute": self.absolute, "relative": self.relative}
 
 
@@ -38,9 +39,11 @@ class ValidatorSpec:
 
     @property
     def tolerance_absolute(self) -> float:
+        """Absolute tolerance without reaching through ``tolerance``."""
         return self.tolerance.absolute
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize as a JSON-ready dict."""
         return {"name": self.name, "tolerance": self.tolerance.to_dict()}
 
 
@@ -80,6 +83,7 @@ class FeatureEntry:
         _options_map(self.options)  # validate uniqueness at construction
 
     def to_dict(self) -> dict[str, Any]:
+        """Serialize the registry entry as client-neutral JSON data."""
         return {
             "feature_id": self.feature_id,
             "version": self.version,
@@ -99,6 +103,7 @@ class FeatureEntry:
         }
 
     def options_map(self) -> Mapping[str, OptionSpec]:
+        """Options by name, as a read-only mapping."""
         return _options_map(self.options)
 
 
