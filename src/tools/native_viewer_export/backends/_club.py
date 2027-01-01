@@ -37,7 +37,7 @@ class ClubPart:
 
 def club_parts_by_body(
     spec: Mapping[str, Any],
-    finish: str = DEFAULT_FINISH,
+    finish: str | None = None,
     appearance: AppearanceDocument | None = None,
 ) -> dict[str, list[ClubPart]]:
     """Club meshes per spec body, each in that body's frame (empty: no club).
@@ -47,9 +47,11 @@ def club_parts_by_body(
     each link and the head on the tip link, so the bent shaft and the head
     that follows it are drawn where the physics puts them (#15150).
     ``appearance`` (default: the contract default) makes the hands bare skin
-    or gloved. Raises ``ValueError`` for an unknown ``finish``.
+    or gloved. An omitted ``finish`` uses that document's club finish.
+    Raises ``ValueError`` for an unknown ``finish``.
     """
     doc = appearance if appearance is not None else default_appearance()
+    finish = doc.club_finish if finish is None else finish
     if finish not in library.MATERIALS:
         raise ValueError(f"unknown club finish {finish!r}")
     club = assembly_from_spec(spec)
@@ -71,7 +73,7 @@ def club_parts_by_body(
 
 def club_parts(
     spec: Mapping[str, Any],
-    finish: str = DEFAULT_FINISH,
+    finish: str | None = None,
     appearance: AppearanceDocument | None = None,
 ) -> tuple[str, list[ClubPart]] | None:
     """``(club body, [shaft, grip, head, lead_hand, trail_hand])`` or ``None``.
@@ -88,12 +90,12 @@ def club_parts(
     return None if body is None or body not in by_body else (body, by_body[body])
 
 
-def write_obj(mesh: Mesh, directory: str, stem: str) -> str:
-    """Write ``mesh`` as a Wavefront OBJ under ``directory``; return its path."""
+def write_obj(mesh: Mesh, directory: str, stem: str, *, smooth: bool = False) -> str:
+    """Write an OBJ, optionally with unit vertex normals; return its path."""
     from pathlib import Path
 
     from src.tools.native_viewer_export.backends._head import write_obj as write_file
 
     path = Path(directory) / f"{stem}.obj"
-    write_file(path, mesh.vertices, mesh.faces)
+    write_file(path, mesh.vertices, mesh.faces, smooth=smooth)
     return str(path)

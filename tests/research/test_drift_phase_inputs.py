@@ -236,3 +236,95 @@ def test_signed_threshold_and_discontinuous_boundary(
     row["phase_end_drift_control_pct"] = [300, -200] if shares is None else None
     with pytest.raises(ValueError):
         _load(tmp_path, doc)
+
+
+def _set_constant_power(row: dict[str, Any], size: int, drift: float) -> None:
+    """Fill an interface with opposite constant drift and control force powers."""
+    clock = np.arange(size, dtype=float)
+    for part, power in (("drift", drift), ("control", -drift), ("total", 0.0)):
+        row[part] = {
+            "force_power_w": [power] * size,
+            "couple_power_w": [0.0] * size,
+            "work_j": (power * clock).tolist(),
+        }
+    row["phase_end_drift_control_pct"] = None
+
+
+def _forge_work(row: dict[str, Any], parts: tuple[str, ...], error: float) -> None:
+    for part in parts:
+        row[part]["work_j"][-1] += error
+
+
+@pytest.mark.parametrize("error", [5e-11, 1e-300])
+@pytest.mark.parametrize("parts", [("drift", "total"), ("control", "total")])
+def test_zero_power_interface_requires_zero_work(
+    tmp_path: Path, doc: dict[str, Any], parts: tuple[str, ...], error: float
+) -> None:
+    phase = doc["phases"][0]
+    row = phase["interfaces"]["left_elbow"]
+    _set_constant_power(row, len(phase["time_s"]), 0.0)
+    assert _load(tmp_path, doc)[0] == phase
+    _forge_work(row, parts, error)
+    with pytest.raises(ValueError, match="cumulative work"):
+        _load(tmp_path, doc)
+
+
+@pytest.mark.parametrize("power", [1e-12, 1.0, 1e12])
+def test_work_residual_scales_with_gross_power_despite_cancellation(
+    tmp_path: Path, doc: dict[str, Any], power: float
+) -> None:
+    phase = doc["phases"][0]
+    phase["time_s"] = [-1.995, -0.995, 0.005]
+    for row in phase["interfaces"].values():
+        _set_constant_power(row, 3, power)
+    gross = 4 * power
+    _forge_work(row, ("total",), 1e-10 * gross)
+    assert _load(tmp_path, doc)[0] == phase
+    _forge_work(row, ("total",), 1e-8 * gross)
+    with pytest.raises(ValueError, match="cumulative work"):
+        _load(tmp_path, doc)
+
+
+@pytest.mark.parametrize("key", ["force_power_w", "couple_power_w"])
+def test_reject_tiny_power_without_components(
+    tmp_path: Path, doc: dict[str, Any], key: str
+) -> None:
+    phase = doc["phases"][0]
+    row = phase["interfaces"]["left_elbow"]
+    _set_constant_power(row, len(phase["time_s"]), 0.0)
+    row["total"][key][0] = 5e-11
+    with pytest.raises(ValueError):
+        _load(tmp_path, doc)
+
+
+def test_drift_couple_must_be_exactly_zero(tmp_path: Path, doc: dict[str, Any]) -> None:
+    row = doc["phases"][0]["interfaces"]["left_elbow"]
+    row["drift"]["couple_power_w"][3] = 5e-11
+    with pytest.raises(ValueError, match="drift couple"):
+        _load(tmp_path, doc)
+
+
+@pytest.mark.parametrize("target", ["boundary", "cutoff"])
+@pytest.mark.parametrize("scale", [0.03, 1000.03])
+def test_clock_residual_scales_with_time_magnitude(
+    tmp_path: Path, doc: dict[str, Any], target: str, scale: float
+) -> None:
+    offset = scale - doc["impact_s"]
+    for phase in doc["phases"]:
+        size = len(phase["time_s"])
+        phase["time_s"] = [t + offset for t in phase["time_s"]]
+        for row in phase["interfaces"].values():
+            _set_constant_power(row, size, 0.0)
+    doc["impact_s"] += offset
+
+    def shift(error: float) -> None:
+        if target == "boundary":
+            doc["phases"][0]["time_s"][-1] += error
+        else:
+            doc["impact_s"] += error
+
+    shift(2e-13 * scale)
+    _load(tmp_path, doc)
+    shift(2e-11 * scale)
+    with pytest.raises(ValueError, match="phase"):
+        _load(tmp_path, doc)

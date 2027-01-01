@@ -1,4 +1,4 @@
-# Private phase-work renderer
+# Private Phase-Work Renderer
 
 This tool (#18157) animates the two planar phases produced by
 [`signed_phase_work.export_phase`](signed_phase_work.md). It accepts a
@@ -17,6 +17,14 @@ second begins at that same sample time and stops 0.020 seconds before
 impact. The input producer identifies the events. The renderer checks
 their order and cutoff and does not infer the events from the power data.
 
+The accounting checks use relative tolerances only. Work residuals are
+bounded by $10^{-9}\int (|P_{force}|+|P_{couple}|)\,dt$ over the phase for the
+same component. Total work uses the sum of the drift and control bounds
+because those parts can cancel. Power residuals use $10^{-9}$ of the peak
+$|P_d|+|P_c|$. An interface with zero power must therefore report exactly
+zero work. Drift couple power must be exactly zero. The shared boundary and
+the cutoff agree within $10^{-12}$ of the largest clock reading.
+
 Obtain the SHA-256 digest of the exact UTF-8 input bytes from the producer.
 Pass that pin separately. A pin establishes identity, not data rights.
 Using the development environment with ImageIO, FFmpeg, Pillow and the
@@ -32,14 +40,14 @@ checks resolved paths and refuses Git worktrees. An encoder failure
 leaves no partial output directory. A successful run creates a private
 directory with the following files.
 
-| File | Interpretation |
-| --- | --- |
-| `work.mp4` | 24 fps. Each phase takes three seconds plus a one-second hold at its final sample. |
-| `work.png` | Both uncompressed end frames, first phase above second. |
-| `plot_values.json` | Exact unrounded plotted end values in phase order, including withheld shares as null. |
-| `manifest.json` | Input digest, output hashes, display conventions, source time and index for every frame. |
+| File               | Interpretation                                                                           |
+| ------------------ | ---------------------------------------------------------------------------------------- |
+| `work.mp4`         | 24 fps. Each phase takes three seconds plus a one-second hold at its final sample.       |
+| `work.png`         | Both uncompressed end frames, first phase above second.                                  |
+| `plot_values.json` | Exact unrounded plotted end values in phase order, including withheld shares as null.    |
+| `manifest.json`    | Input digest, output hashes, display conventions, source time and index for every frame. |
 
-## Reading the display
+## Reading the Display
 
 Each line starts at zero joules at its own phase boundary. Each row has
 a fixed symmetric work scale for that phase. Positive work goes into the

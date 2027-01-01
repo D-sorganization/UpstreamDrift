@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 
+from src.tools.native_viewer_export.render_provenance import ModelBuild, settings_digest
 from src.engines.physics_engines.mujoco.python.body_skin_layer import (
     polish_skin_normals,
 )
@@ -194,10 +195,24 @@ def main(job_path: str) -> None:
     job = WorkerJob.load(Path(job_path))
     bundle = InputBundle.load(Path(job.bundle_path))
     q = np.load(job.q_path)
-    xml, _ = build_scene_xml(bundle.spec_bytes, job.appearance, modern_grip=True)
+    xml, receipt = build_scene_xml(bundle.spec_bytes, job.appearance, modern_grip=True)
     xml = light_scene(xml, job.lighting)  # studio lights and sun unless opted in
     axial_frames, shading = job.load_axial_frames(), job.load_shading()
     model, skin = compile_shaded_model(xml, axial_frames, shading)
+    ModelBuild(
+        "mujoco",
+        mujoco.mj_versionString(),
+        bundle.spec_sha256,
+        {
+            "builder": receipt["representation"],
+            "modern_grip": True,
+            "effective_spec_sha256": receipt["model_sha256"],
+            "exported_mjcf_sha256": receipt["mjcf_sha256"],
+            "shading": shading is not None,
+            "lighting_sha256": settings_digest(job.lighting),
+            "show_contact_spheres": False,
+        },
+    ).write(Path(job.out_dir))
     # the default offscreen buffer is 640x480; grow it to the requested size
     grow_offscreen_buffer(model, job.width, job.height)
     widen_ground(model, load_scene_extent().ground_half_extent_m)

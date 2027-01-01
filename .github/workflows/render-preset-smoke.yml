@@ -1,0 +1,50 @@
+name: Nightly Render Preset Smoke
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-preset-smoke
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: d-sorg-fleet-docker
+    timeout-minutes: 8
+    env:
+      PROFILE_SHA256: 74b2f149fee24b32bd10136d1a4047c5267695f2fff331157af5bc2ae50ffbef
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: smoke-state
+          key: render-quarantine-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: render-quarantine-v1-
+      - name: Check Pinned Profile and Replay on the Same Commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s  src/config/render/presets/smoke-profile.json\n' "$PROFILE_SHA256" | sha256sum --check
+          python -m scripts.render_preset_smoke smoke-state "$(git rev-parse HEAD)"
+      - name: Preserve Quarantine Even When QC Fails
+        if: ${{ !cancelled() && hashFiles('smoke-state/*.json') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: smoke-state
+          key: render-quarantine-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: render-qc-${{ github.sha }}-${{ github.run_attempt }}
+          path: smoke-state/*.json
+          if-no-files-found: error
+          retention-days: 14

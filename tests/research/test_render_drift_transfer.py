@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -126,7 +127,10 @@ def test_render_exact_outputs_and_preserve_prior_run(
     assert record["input_sha256"] == pin
     assert record["frames"] == 4
     assert record["threshold"] == 0.2
-    assert (out.stat().st_mode & 0o077) == 0
+    if os.name == "posix":
+        assert (out.stat().st_mode & 0o077) == 0
+    # Windows ignores POSIX mode bits on mkdir; privacy there rests on the
+    # user-profile ACL of the temp directory.
     for name, digest in record["files"].items():
         assert hashlib.sha256((out / name).read_bytes()).hexdigest() == digest
     plotted = json.loads((out / "plot_values.json").read_bytes())

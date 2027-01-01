@@ -89,3 +89,49 @@ capsule and ellipsoid sizes are drawing conventions and do not qualify anatomy.
 python3 -m pytest tests/unit/motion_matching/test_trunk_volume_audit_15279.py -q
 python3 -m pytest tests/unit/motion_matching/test_trunk_clavicle_identity_17346.py -q
 ```
+
+## Regional Trunk Replay
+
+The optional conversion in `motion_matching/de_leva_trunk.py` (#18151)
+produces a de Leva-derived estimate, unvalidated. It leaves the default v1
+and v2 assets unchanged. The end points are the neutral neck joint centre
+(CERV) and the midpoint of the two hip joint centres (MIDH), expressed in
+metres in the pelvis frame. The shoulder Hub and the pelvis origin can differ
+from these landmarks.
+
+For the male Table 4 rows of de Leva (1996), take the vector $d$ from CERV
+to MIDH. Place XYPH, OMPH and MIDH successively by adding $d L_i/L$ using
+the printed lengths $L_i$ for CERV–XYPH, XYPH–OMPH and OMPH–MIDH and
+the whole CERV–MIDH length $L$. Use OMPH and XYPH as regional pivot
+proxies. Neither point is a measured vertebral centre. Transform endpoints
+to the owning body's neutral frame. On the chord from $a$ to $b$, the
+row's COM fraction $f$ gives $a+f(b-a)$. Each principal moment about the
+COM is $m(k_i\lVert b-a\rVert)^2$ in kg m² with the row's radius fraction
+$k_i$. The existing two clavicle masses are deducted from the upper solid
+once. Their sum with that solid must equal the full upper row mass. The
+mass budget across the three parts must close within $10^{-10}$ kg.
+
+The two regional rotations reproduce the source pelvis-to-thorax rotation
+through the constrained migration in `full_body_migration.py`. The Bruno
+regional prior selects a split. Three orientation constraints cannot resolve
+six angles. Regional motion and any joint power derived from it are assumed.
+The converter rejects unconverged frames. It reports shoulder Hub displacement
+because the pivot locations change. Velocities on the six new coordinates
+are centred differences of unwrapped radians over the source time step in
+seconds, with one-sided differences at the ends. Other rates are retained.
+The output contains zero efforts for a kinematic replay. It supplies no
+measured joint power or forward-dynamics validation.
+
+Reproduce with a public v1 bundle and a fresh output path.
+
+```bash
+python3 -m src.shared.python.motion_matching.de_leva_trunk v1.npz regional.npz
+python3 -m pytest tests/unit/motion_matching/test_de_leva_trunk.py
+```
+
+In the 78 kg public iron fixture the upper row is 12.4488 kg including
+0.84552 kg of shoulder links, the middle row is 12.7374 kg and the lower
+row is 8.7126 kg. Their sum is 33.8988 kg. The inherited half-Hub
+construction failed the printed length ratios. Regression tests check
+joint continuity under combined rotations, local COMs, principal moments,
+compiled regional masses and the migration's recorded ambiguity.

@@ -1,5 +1,36 @@
 [
   {
+    "description": "Headless ball-flight spin-axis readout, projected ball frame and illustrative impact frame (shared core; #18320).",
+    "inputSchema": {
+      "properties": {
+        "auth_token": {
+          "type": "string"
+        },
+        "cycle_pos": {
+          "type": "number"
+        },
+        "drawn_lateral_deviation_m": {
+          "type": "number"
+        },
+        "slowdown_factor": {
+          "type": "number"
+        },
+        "spin_angle_rad": {
+          "type": "number"
+        },
+        "spin_axis_tilt_deg": {
+          "type": "number"
+        },
+        "spin_rate_rpm": {
+          "type": "number"
+        }
+      },
+      "required": ["spin_rate_rpm", "spin_axis_tilt_deg"],
+      "type": "object"
+    },
+    "name": "ball_flight_spin_view"
+  },
+  {
     "description": "List engines and schema",
     "inputSchema": {
       "properties": {

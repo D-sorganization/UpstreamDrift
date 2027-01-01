@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +37,8 @@ _ERRORS = ("max_segment_error_j", "max_power_error_w", "max_drift_force_error_n"
 _PARTS = ("total", "drift", "control")
 _SERIES = ("force_power_w", "couple_power_w", "work_j")
 _PERCENTAGES = "phase_end_drift_control_pct"
-_TIME_ATOL_S = 1e-12
+_RTOL = 1e-9
+_TIME_RTOL = 1e-12
 
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -68,10 +68,9 @@ def _vector(value: Any, size: int) -> np.ndarray:
     return samples
 
 
-def _check(actual: np.ndarray, expected: np.ndarray, field: str) -> None:
-    # Match the drift_control_transfer split tolerances. The two hand powers
-    # are integrated separately before summation in the signed phase export.
-    if not np.allclose(actual, expected, rtol=1e-9, atol=1e-10):
+def _check(actual: np.ndarray, expected: np.ndarray, scale: float, field: str) -> None:
+    """Bound the residual by a physical scale, so a zero scale demands equality."""
+    if np.any(np.abs(actual - expected) > _RTOL * scale):
         raise ValueError(f"inconsistent signed phase {field}")
 
 
@@ -79,26 +78,39 @@ def _interface(value: Any, time: np.ndarray) -> None:
     row = _object(value, *_PARTS, _PERCENTAGES)
     samples = {}
     powers = {}
+    gross = {}
     for part in _PARTS:
         fields = _object(row[part], *_SERIES)
         data = {key: _vector(fields[key], time.size) for key in _SERIES}
         samples[part] = data
         powers[part] = data["force_power_w"] + data["couple_power_w"]
+        magnitude = np.abs(data["force_power_w"]) + np.abs(data["couple_power_w"])
+        gross[part] = float(np.trapezoid(magnitude, time))
+
+    # Total work can cancel, so its round-off scales with both components. The
+    # two hand powers are integrated separately before summation in the export.
+    gross["total"] = gross["drift"] + gross["control"]
+    for part in _PARTS:
         work = cumulative_trapezoid(powers[part], time, initial=0)
-        _check(data["work_j"], work, "cumulative work")
+        _check(samples[part]["work_j"], work, gross[part], "cumulative work")
 
     # Every couple in this rigid two-arm model comes from a command.
-    _check(samples["drift"]["couple_power_w"], np.zeros_like(time), "drift couple")
+    if np.any(samples["drift"]["couple_power_w"]):
+        raise ValueError("inconsistent signed phase drift couple")
     for key in _SERIES:
-        split = samples["drift"][key] + samples["control"][key]
-        _check(samples["total"][key], split, key)
+        drift, control = samples["drift"][key], samples["control"][key]
+        peak = float(np.max(np.abs(drift) + np.abs(control)))
+        scale = gross["total"] if key == "work_j" else peak
+        _check(samples["total"][key], drift + control, scale, key)
 
     expected = phase_shares(time, powers["drift"], powers["control"])
     reported = row[_PERCENTAGES]
     if (expected is None) != (reported is None):
         raise ValueError("phase share withholding disagrees with the net work rule")
     if expected is not None:
-        _check(_vector(reported, 2), np.asarray(expected), "drift/control percentages")
+        shares = np.asarray(expected)
+        scale = float(np.abs(shares).max())
+        _check(_vector(reported, 2), shares, scale, "drift/control percentages")
 
 
 def _phase(value: Any) -> dict[str, Any]:
@@ -146,10 +158,13 @@ def load_phases(path: Path, sha256: str) -> tuple[dict[str, Any], dict[str, Any]
             first, second = map(_phase, phases)
     except (FloatingPointError, OverflowError, RecursionError) as exc:
         raise ValueError("invalid drift phase data") from exc
+    # Round-off in a clock grows with its largest reading, not with the interval.
+    clock = (impact, *first["time_s"], *second["time_s"])
+    tolerance = _TIME_RTOL * max(map(abs, clock))
     gap = second["time_s"][0] - first["time_s"][-1]
-    if abs(gap) > _TIME_ATOL_S:
+    if abs(gap) > tolerance:
         raise ValueError("phases must share the lead-arm horizontal sample time")
     cutoff = impact - second["time_s"][-1]
-    if not math.isclose(cutoff, 0.020, rel_tol=0, abs_tol=_TIME_ATOL_S):
+    if abs(cutoff - 0.020) > tolerance:
         raise ValueError("second phase must end 20 ms before impact")
     return first, second

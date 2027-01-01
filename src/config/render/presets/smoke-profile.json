@@ -1,0 +1,15 @@
+{
+  "preset_id": "synthetic-raster",
+  "qc_profile": "raster-v1",
+  "status": "verified",
+  "frame_count": 3,
+  "ball_tolerance_m": 0.0001,
+  "shaft_tolerance_m": 0.0001,
+  "keyframes": {
+    "address": {"ball_pos_m": [0.035, 0.012, 0], "shaft_deflection_m": 0},
+    "impact": {"ball_pos_m": [0.035, 0.012, 0], "shaft_deflection_m": 0.003},
+    "release": {"ball_pos_m": [0.051, 0.012, 0], "shaft_deflection_m": -0.002}
+  },
+  "asset_locks": {"scene": "6c51d582248481dc3167269e113978cd39bcfe16927070248ebc0c4a79809db9"},
+  "dependency_locks": {"renderer": "eeb64c250cef0d5ba4b1a385a3dd9bb923964ccc99de8eafbe1156bced2096da"}
+}
