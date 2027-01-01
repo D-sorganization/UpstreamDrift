@@ -10,6 +10,7 @@ added to the MuJoCo scene before each render.
 
 from __future__ import annotations
 
+from importlib.metadata import version
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ from defusedxml import ElementTree as ET
 
 import numpy as np
 
+from src.tools.native_viewer_export.render_provenance import ModelBuild
 from src.engines.physics_engines.mujoco.python.full_body_mjcf import (
     export_full_body_mjcf,
 )
@@ -147,7 +149,20 @@ def main(job_path: str) -> None:
     bundle = InputBundle.load(Path(job.bundle_path))
     q = np.load(job.q_path)
     skeleton = derive_visual_skeleton(json.loads(bundle.spec_bytes))
-    xml, _ = build_spec_xml(bundle.spec_bytes, appearance_for(job.appearance))
+    appearance = appearance_for(job.appearance)
+    xml, receipt = build_spec_xml(bundle.spec_bytes, appearance)
+    ModelBuild(
+        "myosuite",
+        version("myosuite"),
+        bundle.spec_sha256,
+        {
+            "builder": receipt["representation"],
+            "arena": True,
+            "mujoco_version": mujoco.mj_versionString(),
+            "plain": appearance is None,
+            "exported_mjcf_sha256": receipt["mjcf_sha256"],
+        },
+    ).write(Path(job.out_dir))
     scene_xml = merge_arena(xml, skeleton.ground.height_m, job.width, job.height)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "scene.xml"

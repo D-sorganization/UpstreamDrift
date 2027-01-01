@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from src.tools.native_viewer_export.render_provenance import BuildRecorder, file_digest
 from src.shared.python.biomechanics.grip_plot_model import (
     build_grip_plot_series,
     plot_series_to_json,
@@ -124,7 +125,10 @@ def run_export(
             raise ValueError(
                 f"unknown engine {engine!r}; expected one of {list(ENGINES)}"
             )
+    bundle_digest = file_digest(job.bundle_path)
     bundle = InputBundle.load(job.bundle_path)
+    if file_digest(job.bundle_path) != bundle_digest:
+        raise ValueError("bundle changed while loading the render input")
     report = verify_export_wiring(settings, bundle.spec_bytes, wiring)
     results: list[ExportResult] = []
     for engine in job.engines:
@@ -173,6 +177,11 @@ def run_export(
         result = export_swing(
             backend, swing, per_settings, job.out_dir, feed, writer_factory
         )
+        if isinstance(backend, BuildRecorder) and not result.skipped:
+            pin = backend.provenance(
+                engine, bundle_digest, bundle.spec_sha256, per_settings
+            )
+            result = replace(result, model_provenance=pin)
         if feed is not None and feed.grip_analyses is not None:
             result = replace(
                 result,

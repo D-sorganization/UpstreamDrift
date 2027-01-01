@@ -113,6 +113,10 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Flexible-shaft step convergence](../motion_pipeline/shaft_convergence.md) for timestep-halving admission of any shaft solver, the generalized-α integrator and a synthetic two-way coupled hub and shaft.
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Swing Family Requests and Library Records](../motion_pipeline/swing_family.md) for immutable requests, measured outcomes and admission metadata.
+   - [Wrist Lag and Release](../../src/shared/python/swing_comparison/wrist_lag.py)
+   - [Swing Face Rotation](../../src/shared/python/swing_comparison/face_rotation.py)
+   - [Swing Plane Tilt](../../src/shared/python/swing_comparison/plane_tilt.py)
+   - [Swing Operator Phase Windows](../../src/shared/python/swing_comparison/operator_phase.py)
    - [Comparison Preset](../../src/shared/python/showcase/comparison_preset.py) — Two matched swings with provenance, alignment and normalisation. Load it with `preset_07_registry.resolve_preset_file`; [Comparison Layout](../../src/shared/python/fleet_render/comparison_layout.py) gives the split panels and the regenerator entry.
    - [Shaft Report Adapter](../../src/shared/python/showcase/shaft_report_adapter.py) — Pass the trusted WP4a `manifest_sha256` and shaft preset ID to `load_shaft_report_section`. The returned HTML uses URLs relative to the verified, immutable package. The adapter reads only the manifest and files listed in it. It verifies all bytes and embeds only the selected preset.
      Set the writer's shaft runs to `SHAFT_FLEX_RUNS`. Supply views `plot`, `table`, `FO`, `DTL`, `FO_clip` and `DTL_clip` for each run. Use PNG, JPEG or WebP for plots and stills, UTF-8 CSV with unique headers for tables, and MP4 or WebM for clips. Add a suffix such as `_peak_load` for multiple exposures. A clips-only package cannot supply a complete section. See the [writer fixture](../../tests/unit/showcase/test_shaft_report_adapter.py).

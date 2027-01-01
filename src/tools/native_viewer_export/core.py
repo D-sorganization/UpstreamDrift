@@ -740,6 +740,7 @@ class ExportResult:
     replay_mode: str = "unknown_replay_mode"
     #: ``ModelCard.to_dict()`` of the clip (#15150 E2), written to the manifest
     model_card: dict[str, Any] | None = None
+    model_provenance: dict[str, Any] | None = None
 
     @property
     def skipped(self) -> bool:
