@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import numpy as np
 
 Project = Callable[[np.ndarray], tuple[np.ndarray, np.ndarray]]
+_JITTER = 0.25  # per-strand random deviation from the combed flow
 
 
 @dataclass(frozen=True)
@@ -108,7 +109,6 @@ def grow_strands(
     points: int,
     lift: float,
     project: Project | None = None,
-    jitter: float = 0.25,
     rng: np.random.Generator,
 ) -> np.ndarray:
     """Grow ``(n, points, 3)`` strands from ``roots`` along ``flow`` over a surface.
@@ -121,7 +121,7 @@ def grow_strands(
     n = len(roots)
     out = np.empty((n, points, 3))
     out[:, 0] = roots
-    wander = _unit(flow + jitter * rng.standard_normal((n, 3)))
+    wander = _unit(flow + _JITTER * rng.standard_normal((n, 3)))
     rise = lift * (0.4 + 0.6 * rng.random(n))
     normal = normals
     for k in range(1, points):
