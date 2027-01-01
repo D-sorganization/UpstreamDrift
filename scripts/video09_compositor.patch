@@ -2,10 +2,15 @@
 +++ b/compose_fitting_video.py
 @@ -45,0 +46,2 @@ for _p in (str(WORK_DIR), str(WAVE1A_DIR)):
 +from inset_placement import inset_alpha, place_inset  # noqa: E402
-+from shaft_overlay import register_curves, rendered_chains, rendered_mesh  # noqa: E402
++from shaft_overlay import load_video09_records, register_recorded_curves, rendered_chains, rendered_mesh  # noqa: E402
 @@ -86,0 +89 @@ FLEX_SHORT = ["X-Stiff", "Stiff", "Regular", "Senior"]
 +SLOWMO_BADGE = "SLOW-MO IMPACT ZONE · 0.08x"
-@@ -127,0 +131,65 @@ def _interp_array(arr: np.ndarray, u: float) -> np.ndarray:
+@@ -127,0 +131,70 @@ def _interp_array(arr: np.ndarray, u: float) -> np.ndarray:
++@functools.lru_cache(None)
++def _fit_records():
++    return load_video09_records(WORK_DIR / "shaft_fit_v2.json")
++
++
 +@functools.lru_cache(None)
 +def _mesh_poses() -> tuple[np.ndarray, np.ndarray]:
 +    return rendered_chains(WORK_DIR, tl_fitting.RZ, tl_fitting.ORIGIN)
@@ -27,8 +32,8 @@
 +    """Four flex curves and the rigid reference, registered to the render."""
 +    us, chains = _mesh_poses()
 +    curves = [_interp_array(a, u) for a in data["shaft_pts_cw"]]
-+    curves.append(_interp_array(data["rigid_shaft_cw"], u))
-+    return register_curves(chains[_pose_index(us, u)], np.stack(curves))
++    rigid = _interp_array(data["rigid_shaft_cw"], u)
++    return register_recorded_curves(_fit_records(), chains[_pose_index(us, u)], np.stack(curves), rigid)
 +
 +
 +def _legend_boxes() -> list[tuple[int, int, int, int]]:
@@ -71,17 +76,17 @@
 +    )
 +
 +
-@@ -177 +245,2 @@ def _draw_3d_shaft_comparison(
+@@ -177 +250,2 @@ def _draw_3d_shaft_comparison(
 -    rig_3d = _interp_array(data["rigid_shaft_cw"], u)
 +    registered = _registered_curves(u, data)
 +    rig_3d = registered[4]
-@@ -198 +267 @@ def _draw_3d_shaft_comparison(
+@@ -198 +272 @@ def _draw_3d_shaft_comparison(
 -        pts_3d = _interp_array(data["shaft_pts_cw"][idx], u)
 +        pts_3d = registered[idx]
-@@ -238 +307 @@ def _draw_slowmo_deflection_inset(
+@@ -238 +312 @@ def _draw_slowmo_deflection_inset(
 -    """Bottom-left magnified shaft-recoil profile inset inside the 3D pane during downswing & slow-mo."""
 +    """Magnified shaft-recoil profile inset inside the 3D pane during downswing & slow-mo."""
-@@ -240,6 +309,2 @@ def _draw_slowmo_deflection_inset(
+@@ -240,6 +314,2 @@ def _draw_slowmo_deflection_inset(
 -    if ms < -110.0 or tb > 0.20:
 -        return img
 -    fade_in = min(1.0, (ms + 110.0) / 35.0)
@@ -90,9 +95,9 @@
 -    if alpha <= 0.02:
 +    alpha = inset_alpha(ms, tb)
 +    if alpha <= 0.0:
-@@ -248 +313 @@ def _draw_slowmo_deflection_inset(
+@@ -248 +318 @@ def _draw_slowmo_deflection_inset(
 -    bx0, by0, bx1, by1 = 18, PANE_H - 286, 448, PANE_H - 18
 +    bx0, by0, bx1, by1 = _inset_rect()
-@@ -541 +606 @@ def _draw_pane_legend(img: np.ndarray, q: dict[str, Any]) -> np.ndarray:
+@@ -541 +611 @@ def _draw_pane_legend(img: np.ndarray, q: dict[str, Any]) -> np.ndarray:
 -        badge = "SLOW-MO IMPACT ZONE · 0.08x"
 +        badge = SLOWMO_BADGE
