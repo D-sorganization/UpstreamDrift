@@ -36,7 +36,7 @@ def test_noncommuting_turn_preserves_hand_and_unwraps() -> None:
 
     def physical(x: np.ndarray, follower: np.ndarray) -> np.ndarray:
         return (
-            Rotation.from_euler("z", x[:, 0]).as_matrix()
+            Rotation.from_euler("z", x[:, :1]).as_matrix()
             @ BASE
             @ Rotation.from_euler("XZ", x[:, 1:]).as_matrix()
             @ follower.T
@@ -104,3 +104,15 @@ def test_same_zero_preserves_nonprincipal_branch() -> None:
     np.testing.assert_allclose(
         refit_wrist_zero(q, BASE, np.eye(3), np.eye(3)), q, atol=1e-12
     )
+
+
+@pytest.mark.parametrize("cock", [[84, 96], list(np.arange(85.25, 95, 0.5))])
+@pytest.mark.parametrize("turn", [0, 2])
+def test_cock_crossing_ninety_stays_on_one_branch(
+    cock: list[float], turn: float
+) -> None:
+    q = np.deg2rad([[10, c, 20] for c in cock])
+    new = Rotation.from_euler("z", turn, degrees=True).as_matrix()
+    fit = refit_wrist_zero(q, BASE, np.eye(3), new)
+    np.testing.assert_allclose(fit[:, :2], q[:, :2], atol=1e-12)
+    np.testing.assert_allclose(fit[:, 2], q[:, 2] + np.deg2rad(turn), atol=1e-12)

@@ -193,9 +193,11 @@ line about the wrist centre. The trail turn passes through the fixed weld.
 This proxy cannot establish an anatomical neutral or finger contact.
 
 Decompose $B^T H F_{new}$ in intrinsic YXZ order and negate the first
-angle. Reject a middle-angle absolute cosine below $10^{-7}$. Unwrap in time
-assuming adjacent rotations on each Euler channel differ by less than half
-a turn. Choose the equivalent branch nearest the initial coordinates.
+angle. Reject a middle-angle absolute cosine below $10^{-7}$. At every sample
+take the equivalent branch, shifted by full turns, nearest the previous output
+sample; the first sample is taken nearest the initial coordinates. This
+assumes adjacent rotations on each Euler channel differ by less than a quarter
+turn. The middle angle may therefore cross 90 degrees without a half-turn jump.
 Reconstructed physical rotation entries must agree within $10^{-8}$ at
 every sample. The method assumes coaxial twist through the wrist and fixed
 joint centres. It applies no range limits and does not change the elbow path.

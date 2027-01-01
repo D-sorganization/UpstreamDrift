@@ -710,6 +710,25 @@ def verify_grip_fit_document(
     )
 
 
+def _continuous_branch(angles: Array, start: Array) -> Array:
+    """Equivalent wrist angles continuous in time, beginning nearest ``start``.
+
+    ``angles`` are principal :func:`wrist_angles` (radians). Each frame takes
+    whichever of the two equal rotations, shifted by full turns, lies nearest
+    the previous output frame, so a trace crossing 90 degrees of cock does not
+    jump by half a turn.
+    """
+    out = np.empty_like(angles)
+    previous = start
+    for i, principal in enumerate(angles):
+        other = np.pi + principal * np.array([1.0, -1.0, 1.0])
+        candidates = np.stack([principal, other])
+        candidates += 2 * np.pi * np.rint((previous - candidates) / (2 * np.pi))
+        nearest = np.argmin(np.linalg.norm(candidates - previous, axis=1))
+        previous = out[i] = candidates[nearest]
+    return out
+
+
 def refit_wrist_zero(
     angles: Array, wrist_base: Array, old_follower: Array, new_follower: Array
 ) -> Array:
@@ -737,16 +756,7 @@ def refit_wrist_zero(
     local = _base(wrist_base).T @ target
     if np.any(np.hypot(local[:, 1, 0], local[:, 1, 1]) < 1e-7):
         raise ValueError("singular wrist refit")
-    fit = np.asarray(
-        np.unwrap(wrist_angles(target, wrist_base), axis=0), dtype=np.float64
-    )
-    # Choose one branch for the entire trace. Choosing independently at
-    # each sample can introduce half turns near the branch boundary.
-    other = np.pi + fit * np.array([1.0, -1.0, 1.0])
-    for candidate in (fit, other):
-        candidate += 2 * np.pi * np.rint((source[0] - candidate[0]) / (2 * np.pi))
-    if np.linalg.norm(other[0] - source[0]) < np.linalg.norm(fit[0] - source[0]):
-        fit = other
+    fit = _continuous_branch(wrist_angles(target, wrist_base), source[0])
     if not np.allclose(
         wrist_rotation(fit, wrist_base) @ new.T, physical, rtol=0, atol=1e-8
     ):
