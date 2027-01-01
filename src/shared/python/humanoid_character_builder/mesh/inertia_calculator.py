@@ -231,25 +231,12 @@ class MeshInertiaCalculator:
                 "Install with: pip install trimesh"
             )
 
-        import trimesh
+        from .mesh_processor import MeshProcessor
 
-        mesh_path = Path(mesh_path)
-        if not mesh_path.exists():
-            raise FileNotFoundError(f"Mesh file not found: {mesh_path}")
-
-        # Load mesh
         try:
-            mesh = trimesh.load(str(mesh_path))
+            mesh = MeshProcessor().load_mesh(mesh_path)
         except (ValueError, KeyError, TypeError) as e:
             raise ValueError(f"Failed to load mesh: {e}") from e
-
-        # Handle scene objects (multiple meshes)
-        if isinstance(mesh, trimesh.Scene):
-            # Concatenate all meshes in the scene
-            meshes = list(mesh.geometry.values())
-            if not meshes:
-                raise ValueError("Scene contains no geometry")
-            mesh = trimesh.util.concatenate(meshes)
 
         return self.compute_from_trimesh(
             mesh, mass=mass, density=density, repair_mesh=repair_mesh
