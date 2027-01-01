@@ -1,9 +1,11 @@
 from dataclasses import asdict
 import json
+import pytest
 
 from src.shared.python.momentum.core import synthetic_fixture
 
 
+@pytest.mark.unit
 def test_wire_contract():
     payload = synthetic_fixture()
     wire = json.loads(json.dumps(asdict(payload), allow_nan=False))
