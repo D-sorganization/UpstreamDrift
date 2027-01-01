@@ -530,7 +530,18 @@ def build_report(eqs: EquationSet | None = None) -> ReportBundle:
 
 
 def compile_pdf(latex_source: str, outdir: Path) -> Path:
-    """Write the LaTeX source and compile it to PDF with pdflatex."""
+    """Write the LaTeX source and compile it to PDF with pdflatex.
+
+    Preconditions:
+        ``outdir`` is a filesystem path, absolute or relative to the process cwd.
+    Postconditions:
+        ``outdir`` is resolved to an absolute path before use; the returned PDF
+        path is absolute; ``pdflatex`` runs with ``cwd`` set to that directory,
+        receives the bare file name ``LATEX_FILE`` as its input and a POSIX
+        ``-output-directory`` so a relative ``outdir`` is never doubled and
+        Windows backslashes never reach TeX.
+    """
+    outdir = Path(outdir).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
     tex_path = outdir / LATEX_FILE
     tex_path.write_text(latex_source, encoding="utf-8")
@@ -544,8 +555,8 @@ def compile_pdf(latex_source: str, outdir: Path) -> Path:
         "-interaction=nonstopmode",
         "-halt-on-error",
         "-output-directory",
-        str(outdir),
-        str(tex_path),
+        outdir.as_posix(),
+        LATEX_FILE,
     ]
     completed = subprocess.run(  # nosec B603 - fixed LaTeX compiler arguments, no shell
         command, cwd=outdir, capture_output=True, text=True, timeout=120, check=False
@@ -565,7 +576,7 @@ def write_report(
 ) -> ReportBundle:
     """Write text, LaTeX and (when requested) PDF outputs into outdir."""
     bundle = build_report(eqs)
-    outdir = Path(outdir)
+    outdir = Path(outdir).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / TEXT_FILE).write_text(bundle.text, encoding="utf-8")
     (outdir / LATEX_FILE).write_text(bundle.latex, encoding="utf-8")
@@ -582,9 +593,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--no-pdf", action="store_true", help="skip pdflatex compilation"
     )
     args = parser.parse_args(argv)
-    bundle = write_report(args.outdir, pdf=not args.no_pdf)
+    outdir = args.outdir.resolve()
+    bundle = write_report(outdir, pdf=not args.no_pdf)
     ok = bundle.verification.passed and all(item.rejected for item in bundle.mutations)
-    written = [str(args.outdir / TEXT_FILE), str(args.outdir / LATEX_FILE)]
+    written = [str(outdir / TEXT_FILE), str(outdir / LATEX_FILE)]
     if bundle.pdf is not None:
         written.append(str(bundle.pdf))
     sys.stdout.write(

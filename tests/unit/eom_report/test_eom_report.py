@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 import re
 import shutil
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 
@@ -32,6 +33,7 @@ from src.shared.python.eom_report import (
     PdfToolchainError,
     build_equations,
     build_report,
+    compile_pdf,
     evaluate_expressions,
     latex_expression,
     mutation_gate,
@@ -345,6 +347,47 @@ def test_pdf_compile_failure_without_pdflatex(
     with pytest.raises(PdfToolchainError):
         write_report(tmp_path, pdf=True)
     assert (tmp_path / LATEX_FILE).exists()
+
+
+def test_compile_pdf_resolves_relative_outdir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A relative outdir must not be doubled against cwd and must use POSIX paths."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "src.shared.python.eom_report.report.shutil.which", lambda _: "pdflatex"
+    )
+    calls: list[tuple[list[str], Path]] = []
+
+    def fake_run(command: list[str], *, cwd: Path, **_kwargs: object) -> object:
+        resolved_cwd = Path(cwd)
+        calls.append((list(command), resolved_cwd))
+        (resolved_cwd / PDF_FILE).write_bytes(b"%PDF-1.5\n")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr("src.shared.python.eom_report.report.subprocess.run", fake_run)
+    pdf = compile_pdf("% synthetic latex", Path("reports/eom_report"))
+
+    expected = (tmp_path / "reports" / "eom_report").resolve()
+    assert pdf == expected / PDF_FILE
+    assert len(calls) == 1
+    command, cwd = calls[0]
+    assert cwd == expected
+    assert command[-1] == LATEX_FILE
+    output_dir = command[command.index("-output-directory") + 1]
+    assert output_dir == expected.as_posix()
+    assert "\\" not in output_dir
+    assert (expected / LATEX_FILE).read_text(encoding="utf-8") == "% synthetic latex"
+
+
+def test_write_report_resolves_relative_outdir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    written = write_report(Path("reports/eom_report"), pdf=False)
+    expected = (tmp_path / "reports" / "eom_report").resolve()
+    assert (expected / TEXT_FILE).read_text(encoding="utf-8") == written.text
+    assert (expected / LATEX_FILE).read_text(encoding="utf-8") == written.latex
 
 
 @pytest.mark.skipif(shutil.which("pdflatex") is None, reason="pdflatex not installed")
