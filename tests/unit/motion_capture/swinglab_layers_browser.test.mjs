@@ -68,6 +68,25 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   assert.ok(await el('linkClocks').isChecked());
   await click('closeMix');
 
+  // A manual Analysis ghost must not leak into isolated poses in Mix.
+  await el('reference17937').evaluate(button=>button.click());
+  await page.waitForFunction(()=>!document.getElementById('clearGhost').hidden);
+  for (const split of [false,true]) {
+    await el('split').evaluate((box,on)=>{
+      box.checked=on;
+      box.dispatchEvent(new Event('change'));
+    },split);
+    await click('mix');
+    await el('isolate').selectOption('arms');
+    const labels = await page.locator('.view-name:visible').allTextContents();
+    assert.deepEqual(labels,['Player A · Shaft + face'],'only the primary club label remains');
+    assert.equal(await pixels(),0,'manual ghost is hidden in isolated Mix');
+    await click('closeMix');
+    assert.equal(await page.locator('.view-name:visible').count(),split ? 2 : 0);
+    assert.ok(await pixels()>0,'manual ghost returns in Analysis');
+  }
+  await el('clearGhost').evaluate(button=>button.click());
+
   await el('frame').fill('80');
   await click('layers');
   await page.keyboard.press('ArrowRight');
