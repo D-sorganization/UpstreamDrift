@@ -1,0 +1,565 @@
+"""Per-golfer 6-DOF lead-parented grip posterior shared across matching routes (#18296).
+
+Parameterizes the constant transform from the lead hand frame to the club grip
+frame as ``theta = (rx, ry, rz, tx, ty, tz)``: SO(3) rotation vector in radians
+plus translation in metres expressed in the lead hand frame.
+
+All three matching routes (``markerless``, ``ik_matching``,
+``forward_dynamics``) share the same :class:`GripPosterior` through
+:func:`posterior_for_route`. Key invariants (epic #18300, #18293, #18304):
+
+- Tight translation priors keep the hand anchored to the grip; they never
+  absorb or mask a frame, sign, or grip error.
+- No injected wrist bow term and no forced face squaring: an optional face
+  prior must be weak (``>= 5 deg`` std) and is explicitly labelled.
+- Every swing's address frame is checked for translation and rotation residuals;
+  a wrong frame, sign flip, or wrong grip constant fails the address check.
+- Forearm roll keeps the existing model axes and is explicitly labelled
+  ``"forearm_roll"`` (per #18304).
+- Every channel is labelled ``"measured"``, ``"prior-dominated"``, or
+  ``"limit-determined"``.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Final
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
+
+from src.shared.python.motion_matching.grip_fit import wrist_angles
+
+Array = NDArray[np.float64]
+
+MATCHING_ROUTES: Final[tuple[str, ...]] = (
+    "markerless",
+    "ik_matching",
+    "forward_dynamics",
+)
+DOF_NAMES: Final[tuple[str, ...]] = ("rx", "ry", "rz", "tx", "ty", "tz")
+OBSERVABILITY_LABELS: Final[tuple[str, ...]] = (
+    "measured",
+    "prior-dominated",
+    "limit-determined",
+)
+
+#: Minimum std for an optional face-angle prior (no forced face squaring).
+MIN_WEAK_FACE_PRIOR_STD_RAD: Final[float] = math.radians(5.0)
+#: Default tight translation prior std (metres, 5 mm).
+DEFAULT_TRANSLATION_PRIOR_STD_M: Final[float] = 0.005
+#: Default rotation prior std (radians, 20 deg).
+DEFAULT_ROTATION_PRIOR_STD_RAD: Final[float] = math.radians(20.0)
+#: Default per-swing address check tolerances.
+DEFAULT_ADDRESS_TRANS_TOL_M: Final[float] = 0.015
+DEFAULT_ADDRESS_ROT_TOL_DEG: Final[float] = 10.0
+#: 95% normal quantile for Laplace credible intervals.
+_Z_95: Final[float] = 1.959963984540054
+
+
+def _as_finite_array(value: object, name: str, shape: tuple[int, ...]) -> Array:
+    arr = np.asarray(value, dtype=np.float64)
+    if arr.shape != shape:
+        raise ValueError(f"{name} must have shape {shape}, got {arr.shape}")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must be finite")
+    return arr
+
+
+def _require_positive_finite(value: float, name: str) -> float:
+    if isinstance(value, bool) or not math.isfinite(value) or value <= 0.0:
+        raise ValueError(f"{name} must be a positive finite float, got {value!r}")
+    return float(value)
+
+
+def _require_se3_stack(poses: object, name: str) -> Array:
+    arr = np.asarray(poses, dtype=np.float64)
+    if arr.ndim != 3 or arr.shape[1:] != (4, 4) or arr.shape[0] == 0:
+        raise ValueError(f"{name} must be a non-empty (N, 4, 4) SE(3) array")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError(f"{name} must be finite")
+    bottom = np.array([0.0, 0.0, 0.0, 1.0], dtype=np.float64)
+    if not np.allclose(arr[:, 3, :], bottom, atol=1e-6):
+        raise ValueError(f"{name} must have homogeneous bottom row [0, 0, 0, 1]")
+    rot = arr[:, :3, :3]
+    gram = rot @ np.swapaxes(rot, -1, -2)
+    if not np.allclose(gram, np.eye(3), atol=1e-4):
+        raise ValueError(f"{name} rotations must be orthonormal")
+    if not np.allclose(np.linalg.det(rot), 1.0, atol=1e-4):
+        raise ValueError(f"{name} rotations must have determinant +1")
+    return arr
+
+
+def transform_matrix_from_params(params: Array | Sequence[float]) -> Array:
+    """Build a 4x4 SE(3) hand-to-club transform from ``(rx, ry, rz, tx, ty, tz)``."""
+    p = _as_finite_array(params, "params", (6,))
+    mat = np.eye(4, dtype=np.float64)
+    mat[:3, :3] = Rotation.from_rotvec(p[:3]).as_matrix()
+    mat[:3, 3] = p[3:]
+    return mat
+
+
+def params_from_transform_matrix(transform: Array) -> Array:
+    """Extract ``(rx, ry, rz, tx, ty, tz)`` from a 4x4 SE(3) matrix."""
+    t = _require_se3_stack(
+        np.asarray(transform, dtype=np.float64)[None, :, :], "transform"
+    )[0]
+    rotvec = Rotation.from_matrix(t[:3, :3]).as_rotvec()
+    return np.concatenate([rotvec, t[:3, 3]]).astype(np.float64)
+
+
+@dataclass(frozen=True)
+class GripPosteriorPrior:
+    """Gaussian prior over the 6-DOF lead-parented hand-to-club transform.
+
+    Translation priors default to tight 5 mm std so the hand stays seated on
+    the grip. No injected wrist bow is supported, and any optional face-angle
+    prior must be weak (``std >= 5 deg``) so face squaring is never forced.
+    """
+
+    mean_rotvec_rad: Array = field(
+        default_factory=lambda: np.zeros(3, dtype=np.float64)
+    )
+    std_rotvec_rad: Array = field(
+        default_factory=lambda: np.full(
+            3, DEFAULT_ROTATION_PRIOR_STD_RAD, dtype=np.float64
+        )
+    )
+    mean_translation_m: Array = field(
+        default_factory=lambda: np.zeros(3, dtype=np.float64)
+    )
+    std_translation_m: Array = field(
+        default_factory=lambda: np.full(
+            3, DEFAULT_TRANSLATION_PRIOR_STD_M, dtype=np.float64
+        )
+    )
+    face_prior_mean_rad: float | None = None
+    face_prior_std_rad: float | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "mean_rotvec_rad",
+            _as_finite_array(self.mean_rotvec_rad, "mean_rotvec_rad", (3,)),
+        )
+        std_r = _as_finite_array(self.std_rotvec_rad, "std_rotvec_rad", (3,))
+        if np.any(std_r <= 0.0):
+            raise ValueError("std_rotvec_rad must be strictly positive")
+        object.__setattr__(self, "std_rotvec_rad", std_r)
+        object.__setattr__(
+            self,
+            "mean_translation_m",
+            _as_finite_array(self.mean_translation_m, "mean_translation_m", (3,)),
+        )
+        std_t = _as_finite_array(self.std_translation_m, "std_translation_m", (3,))
+        if np.any(std_t <= 0.0):
+            raise ValueError("std_translation_m must be strictly positive")
+        object.__setattr__(self, "std_translation_m", std_t)
+
+        has_mean = self.face_prior_mean_rad is not None
+        has_std = self.face_prior_std_rad is not None
+        if has_mean != has_std:
+            raise ValueError(
+                "face_prior_mean_rad and face_prior_std_rad must both be set or both None"
+            )
+        if has_std:
+            assert self.face_prior_mean_rad is not None
+            assert self.face_prior_std_rad is not None
+            if not math.isfinite(self.face_prior_mean_rad):
+                raise ValueError("face_prior_mean_rad must be finite")
+            std_face = _require_positive_finite(
+                self.face_prior_std_rad, "face_prior_std_rad"
+            )
+            if std_face < MIN_WEAK_FACE_PRIOR_STD_RAD:
+                raise ValueError(
+                    "face_prior_std_rad must be weak (>= 5 deg); "
+                    "forced face squaring is disallowed"
+                )
+            object.__setattr__(self, "face_prior_std_rad", std_face)
+
+    @property
+    def mean_params(self) -> Array:
+        """6-vector prior mean ``(rx, ry, rz, tx, ty, tz)``."""
+        return np.concatenate([self.mean_rotvec_rad, self.mean_translation_m])
+
+    @property
+    def std_params(self) -> Array:
+        """6-vector prior std ``(rx, ry, rz, tx, ty, tz)``."""
+        return np.concatenate([self.std_rotvec_rad, self.std_translation_m])
+
+
+@dataclass(frozen=True)
+class SwingGripObservation:
+    """One swing's lead-hand and club world-pose trajectory for grip fitting."""
+
+    swing_id: str
+    route: str
+    hand_poses_world: Array
+    club_poses_world: Array
+    address_frame: int
+    sigma_rot_rad: float
+    sigma_trans_m: float
+    forearm_to_hand: Array | None = None
+    wrist_base: Array | None = None
+    marked_reference: bool = True
+    provenance: str = "synthetic_marked_reference"
+
+    def __post_init__(self) -> None:
+        if not self.swing_id:
+            raise ValueError("swing_id must be non-empty")
+        if self.route not in MATCHING_ROUTES:
+            raise ValueError(
+                f"route must be one of {MATCHING_ROUTES}, got {self.route!r}"
+            )
+        hand = _require_se3_stack(self.hand_poses_world, "hand_poses_world")
+        club = _require_se3_stack(self.club_poses_world, "club_poses_world")
+        if hand.shape[0] != club.shape[0]:
+            raise ValueError("hand_poses_world and club_poses_world must align")
+        if (
+            isinstance(self.address_frame, bool)
+            or not isinstance(self.address_frame, (int, np.integer))
+            or not (0 <= self.address_frame < hand.shape[0])
+        ):
+            raise ValueError(
+                f"address_frame must be in [0, {hand.shape[0] - 1}], got {self.address_frame!r}"
+            )
+        object.__setattr__(self, "hand_poses_world", hand)
+        object.__setattr__(self, "club_poses_world", club)
+        object.__setattr__(self, "address_frame", int(self.address_frame))
+        object.__setattr__(
+            self,
+            "sigma_rot_rad",
+            _require_positive_finite(self.sigma_rot_rad, "sigma_rot_rad"),
+        )
+        object.__setattr__(
+            self,
+            "sigma_trans_m",
+            _require_positive_finite(self.sigma_trans_m, "sigma_trans_m"),
+        )
+
+
+@dataclass(frozen=True)
+class AddressCheckResult:
+    """Residual check at one swing's address frame."""
+
+    swing_id: str
+    address_frame: int
+    rot_residual_deg: float
+    trans_residual_mm: float
+    rot_tol_deg: float
+    trans_tol_mm: float
+    passed: bool
+
+
+@dataclass(frozen=True)
+class RouteGripView:
+    """Route-tagged view of the shared per-golfer :class:`GripPosterior`."""
+
+    route: str
+    hand_to_club: Array
+    params: Array
+    covariance: Array
+    channel_labels: dict[str, str]
+    validation_source: str
+
+
+@dataclass(frozen=True)
+class HeldOutEvaluation:
+    """Held-out swing agreement compared against the un-fitted prior baseline."""
+
+    checks: tuple[AddressCheckResult, ...]
+    rms_rot_deg: float
+    rms_trans_mm: float
+    baseline_rms_rot_deg: float
+    baseline_rms_trans_mm: float
+    all_passed: bool
+
+
+@dataclass(frozen=True)
+class GripPosterior:
+    """Per-golfer 6-DOF lead-parented hand-to-club posterior."""
+
+    params: Array
+    hand_to_club: Array
+    covariance: Array
+    std_params: Array
+    credible_interval_95: dict[str, tuple[float, float]]
+    channel_labels: dict[str, str]
+    address_checks: tuple[AddressCheckResult, ...]
+    wrist_channel_summary: dict[str, dict[str, object]]
+    prior: GripPosteriorPrior
+    validation_source: str
+    overall_passed: bool
+
+
+def _data_residuals(params: Array, swings: Sequence[SwingGripObservation]) -> Array:
+    """Normalized pose residuals across all swings and frames."""
+    t_hc = transform_matrix_from_params(params)
+    r_hc = t_hc[:3, :3]
+    p_hc = t_hc[:3, 3]
+    parts: list[Array] = []
+    for obs in swings:
+        r_hand = obs.hand_poses_world[:, :3, :3]
+        p_hand = obs.hand_poses_world[:, :3, 3]
+        r_pred = r_hand @ r_hc
+        p_pred = np.einsum("nij,j->ni", r_hand, p_hc) + p_hand
+
+        r_obs = obs.club_poses_world[:, :3, :3]
+        p_obs = obs.club_poses_world[:, :3, 3]
+        r_err = np.swapaxes(r_obs, -1, -2) @ r_pred
+        rotvec_err = Rotation.from_matrix(r_err).as_rotvec() / obs.sigma_rot_rad
+        trans_err = (p_pred - p_obs) / obs.sigma_trans_m
+        parts.append(rotvec_err.ravel())
+        parts.append(trans_err.ravel())
+    return np.concatenate(parts)
+
+
+def _full_residuals(
+    params: Array,
+    swings: Sequence[SwingGripObservation],
+    prior: GripPosteriorPrior,
+) -> Array:
+    """Data residuals concatenated with Gaussian prior and optional weak face prior."""
+    parts = [_data_residuals(params, swings)]
+    parts.append((params - prior.mean_params) / prior.std_params)
+    if prior.face_prior_mean_rad is not None and prior.face_prior_std_rad is not None:
+        # Face-angle channel is rotation about shaft/club Y axis (params[1]).
+        face_res = np.array(
+            [(params[1] - prior.face_prior_mean_rad) / prior.face_prior_std_rad],
+            dtype=np.float64,
+        )
+        parts.append(face_res)
+    return np.concatenate(parts)
+
+
+def _wrist_summary(
+    swings: Sequence[SwingGripObservation],
+) -> dict[str, dict[str, object]]:
+    """Summarize forearm/wrist channels with explicit ``forearm_roll`` label (#18304)."""
+    pronation_deg: list[float] = []
+    cock_deg: list[float] = []
+    flexion_deg: list[float] = []
+    any_marked = any(s.marked_reference for s in swings)
+    for obs in swings:
+        if obs.forearm_to_hand is None or obs.wrist_base is None:
+            continue
+        ang_deg = np.rad2deg(wrist_angles(obs.forearm_to_hand, obs.wrist_base))
+        pronation_deg.extend(float(v) for v in ang_deg[:, 0])
+        cock_deg.extend(float(v) for v in ang_deg[:, 1])
+        flexion_deg.extend(float(v) for v in ang_deg[:, 2])
+    if not pronation_deg:
+        return {}
+    obs_label = "measured" if any_marked else "prior-dominated"
+    return {
+        "forearm_roll": {
+            "axis_label": "forearm_roll",
+            "min_deg": min(pronation_deg),
+            "max_deg": max(pronation_deg),
+            "observability": obs_label,
+        },
+        "wrist_cock": {
+            "axis_label": "WInputX",
+            "min_deg": min(cock_deg),
+            "max_deg": max(cock_deg),
+            "observability": obs_label,
+        },
+        "wrist_flexion": {
+            "axis_label": "WInputY",
+            "min_deg": min(flexion_deg),
+            "max_deg": max(flexion_deg),
+            "observability": obs_label,
+        },
+    }
+
+
+def _classify_channels(
+    swings: Sequence[SwingGripObservation],
+    params: Array,
+    prior: GripPosteriorPrior,
+) -> dict[str, str]:
+    """Label each of the 6 grip DOFs as ``measured`` or ``prior-dominated``."""
+    if not any(s.marked_reference for s in swings):
+        return dict.fromkeys(DOF_NAMES, "prior-dominated")
+    eps = 1e-6
+    r0 = _data_residuals(params, swings)
+    jac = np.zeros((r0.size, 6), dtype=np.float64)
+    for i in range(6):
+        step = np.zeros(6, dtype=np.float64)
+        step[i] = eps
+        jac[:, i] = (_data_residuals(params + step, swings) - r0) / eps
+    data_info = np.diag(jac.T @ jac)
+    prior_info = 1.0 / (prior.std_params**2)
+    return {
+        name: "measured" if data_info[i] > prior_info[i] else "prior-dominated"
+        for i, name in enumerate(DOF_NAMES)
+    }
+
+
+def check_swing_address(
+    posterior: GripPosterior,
+    observation: SwingGripObservation,
+    *,
+    rot_tol_deg: float = DEFAULT_ADDRESS_ROT_TOL_DEG,
+    trans_tol_m: float = DEFAULT_ADDRESS_TRANS_TOL_M,
+) -> AddressCheckResult:
+    """Check one swing's address frame against ``posterior``."""
+    rot_tol = _require_positive_finite(rot_tol_deg, "rot_tol_deg")
+    trans_tol = _require_positive_finite(trans_tol_m, "trans_tol_m")
+    k = observation.address_frame
+    pred = observation.hand_poses_world[k] @ posterior.hand_to_club
+    obs = observation.club_poses_world[k]
+    rot_err = Rotation.from_matrix(obs[:3, :3].T @ pred[:3, :3]).as_rotvec()
+    rot_deg = math.degrees(float(np.linalg.norm(rot_err)))
+    trans_m = float(np.linalg.norm(pred[:3, 3] - obs[:3, 3]))
+    passed = (rot_deg <= rot_tol) and (trans_m <= trans_tol)
+    return AddressCheckResult(
+        swing_id=observation.swing_id,
+        address_frame=k,
+        rot_residual_deg=rot_deg,
+        trans_residual_mm=1000.0 * trans_m,
+        rot_tol_deg=rot_tol,
+        trans_tol_mm=1000.0 * trans_tol,
+        passed=passed,
+    )
+
+
+def fit_grip_posterior(
+    swings: Sequence[SwingGripObservation],
+    *,
+    prior: GripPosteriorPrior | None = None,
+    address_rot_tol_deg: float = DEFAULT_ADDRESS_ROT_TOL_DEG,
+    address_trans_tol_m: float = DEFAULT_ADDRESS_TRANS_TOL_M,
+) -> GripPosterior:
+    """Fit a per-golfer 6-DOF grip posterior across one or more swings."""
+    if not swings:
+        raise ValueError("swings must be non-empty")
+    active_prior = GripPosteriorPrior() if prior is None else prior
+    x0 = active_prior.mean_params.copy()
+
+    result = least_squares(
+        _full_residuals,
+        x0,
+        args=(swings, active_prior),
+        method="trf",
+    )
+    params = np.asarray(result.x, dtype=np.float64)
+    jac = np.asarray(result.jac, dtype=np.float64)
+    cov = np.asarray(np.linalg.pinv(jac.T @ jac), dtype=np.float64)
+    std = np.sqrt(np.maximum(np.diag(cov), 0.0))
+    intervals = {
+        name: (float(params[i] - _Z_95 * std[i]), float(params[i] + _Z_95 * std[i]))
+        for i, name in enumerate(DOF_NAMES)
+    }
+
+    t_hc = transform_matrix_from_params(params)
+    provs = {s.provenance for s in swings}
+    validation_source = next(iter(provs)) if len(provs) == 1 else "mixed"
+    labels = _classify_channels(swings, params, active_prior)
+
+    dummy = GripPosterior(
+        params=params,
+        hand_to_club=t_hc,
+        covariance=cov,
+        std_params=std,
+        credible_interval_95=intervals,
+        channel_labels=labels,
+        address_checks=(),
+        wrist_channel_summary=_wrist_summary(swings),
+        prior=active_prior,
+        validation_source=validation_source,
+        overall_passed=True,
+    )
+    checks = tuple(
+        check_swing_address(
+            dummy,
+            obs,
+            rot_tol_deg=address_rot_tol_deg,
+            trans_tol_m=address_trans_tol_m,
+        )
+        for obs in swings
+    )
+    overall = all(c.passed for c in checks)
+    return GripPosterior(
+        params=params,
+        hand_to_club=t_hc,
+        covariance=cov,
+        std_params=std,
+        credible_interval_95=intervals,
+        channel_labels=labels,
+        address_checks=checks,
+        wrist_channel_summary=dummy.wrist_channel_summary,
+        prior=active_prior,
+        validation_source=validation_source,
+        overall_passed=overall,
+    )
+
+
+def posterior_for_route(posterior: GripPosterior, route: str) -> RouteGripView:
+    """Return a route-tagged view of the shared per-golfer grip posterior."""
+    if route not in MATCHING_ROUTES:
+        raise ValueError(f"route must be one of {MATCHING_ROUTES}, got {route!r}")
+    return RouteGripView(
+        route=route,
+        hand_to_club=posterior.hand_to_club.copy(),
+        params=posterior.params.copy(),
+        covariance=posterior.covariance.copy(),
+        channel_labels=dict(posterior.channel_labels),
+        validation_source=posterior.validation_source,
+    )
+
+
+def _rms_errors(
+    transform: Array, swings: Sequence[SwingGripObservation]
+) -> tuple[float, float]:
+    rot_sq: list[float] = []
+    trans_sq: list[float] = []
+    for obs in swings:
+        pred = obs.hand_poses_world @ transform
+        r_err = np.swapaxes(obs.club_poses_world[:, :3, :3], -1, -2) @ pred[:, :3, :3]
+        rot_deg = np.rad2deg(
+            np.linalg.norm(Rotation.from_matrix(r_err).as_rotvec(), axis=1)
+        )
+        trans_mm = 1000.0 * np.linalg.norm(
+            pred[:, :3, 3] - obs.club_poses_world[:, :3, 3], axis=1
+        )
+        rot_sq.extend(float(v * v) for v in rot_deg)
+        trans_sq.extend(float(v * v) for v in trans_mm)
+    return math.sqrt(sum(rot_sq) / len(rot_sq)), math.sqrt(
+        sum(trans_sq) / len(trans_sq)
+    )
+
+
+def evaluate_held_out_swings(
+    posterior: GripPosterior,
+    held_out: Sequence[SwingGripObservation],
+    *,
+    rot_tol_deg: float = DEFAULT_ADDRESS_ROT_TOL_DEG,
+    trans_tol_m: float = DEFAULT_ADDRESS_TRANS_TOL_M,
+) -> HeldOutEvaluation:
+    """Evaluate held-out swings against the fitted posterior and prior baseline."""
+    if not held_out:
+        raise ValueError("held_out must be non-empty")
+    checks = tuple(
+        check_swing_address(
+            posterior,
+            obs,
+            rot_tol_deg=rot_tol_deg,
+            trans_tol_m=trans_tol_m,
+        )
+        for obs in held_out
+    )
+    rms_rot, rms_trans = _rms_errors(posterior.hand_to_club, held_out)
+    baseline_t = transform_matrix_from_params(posterior.prior.mean_params)
+    base_rot, base_trans = _rms_errors(baseline_t, held_out)
+    return HeldOutEvaluation(
+        checks=checks,
+        rms_rot_deg=rms_rot,
+        rms_trans_mm=rms_trans,
+        baseline_rms_rot_deg=base_rot,
+        baseline_rms_trans_mm=base_trans,
+        all_passed=all(c.passed for c in checks),
+    )
