@@ -55,17 +55,12 @@ import {
   modelColor,
   LAUNCH_FIELD_IDS,
   MODEL_COLORS,
-  SPIN_SLOWDOWN_FACTOR,
-  STRAIGHT_TILT_EPSILON_DEG,
-  buildSpinReadout,
-  curveDirectionForFlight,
-  curveDirectionFromTilt,
-  ILLUSTRATIVE_COMPRESSION_FRACTION,
   impactFrameAt,
   projectBallPoints,
   rotateAboutAxis,
-  spinAxisUnit,
-  type LaunchFieldId,
+  type CurveDirection,
+  type ImpactContract,
+  type SpinReadout,
 } from "./ballFlightModel";
 import type {
   BallFlightSimulationResponse,
@@ -106,24 +101,83 @@ function makeResult(key: string, name: string) {
   };
 }
 
+const IMPACT_CONTRACT: ImpactContract = {
+  illustrative: true,
+  cycle_s: 2.6,
+  static_pos: 0.41,
+  approach_end: 0.32,
+  contact_end: 0.5,
+  launch_end: 0.92,
+  compression_fraction: 0.28,
+  phase_labels: {
+    approach: "Approach",
+    contact: "Contact — ball compressed",
+    launch: "Launch",
+    settle: "Reset",
+  },
+};
+
+/** Mirrors the headless core readout the server returns for these inputs. */
+function makeSpinReadout(
+  spinRateRpm: number,
+  axisTiltDeg: number,
+  lateralM: number | null,
+): SpinReadout {
+  let direction: CurveDirection =
+    Math.abs(axisTiltDeg) <= 0.05 ? "straight" : axisTiltDeg > 0 ? "left" : "right";
+  if (lateralM !== null && Number.isFinite(lateralM)) {
+    direction = Math.abs(lateralM) <= 0.05 ? "straight" : lateralM > 0 ? "left" : "right";
+  }
+  const tiltRad = (axisTiltDeg * Math.PI) / 180;
+  const revPerSec = spinRateRpm / 60 / 60;
+  return {
+    schema_version: "1.0.0",
+    spin_rate_rpm: spinRateRpm,
+    axis_tilt_deg: axisTiltDeg,
+    spin_axis_unit: [0, -Math.cos(tiltRad), Math.sin(tiltRad)],
+    display_rev_per_sec: revPerSec,
+    display_period_s: revPerSec > 0 ? 1 / revPerSec : null,
+    slowdown_factor: 60,
+    curve_direction: direction,
+    curve_label:
+      direction === "left"
+        ? "Draw / hook — curves left"
+        : direction === "right"
+          ? "Fade / slice — curves right"
+          : "Straight — pure backspin",
+  };
+}
+
 const SIMULATE_RESPONSE: BallFlightSimulationResponse = {
   ...makeResult("waterloo_penner", "Waterloo/Penner"),
   results: [
     makeResult("waterloo_penner", "Waterloo/Penner"),
     makeResult("nathan", "Nathan"),
   ],
+  spin_readout: makeSpinReadout(2600, 0, 3.0),
+  impact_contract: IMPACT_CONTRACT,
 };
 
 function mockApi() {
-  apiFetchMock.mockImplementation((path: string) => {
-    if (path === "/api/tools/ball-flight/models") {
-      return Promise.resolve({ models: MODELS });
-    }
-    if (path === "/api/tools/ball-flight/simulate") {
-      return Promise.resolve(SIMULATE_RESPONSE);
-    }
-    return Promise.reject(new Error(`Unexpected path: ${path}`));
-  });
+  apiFetchMock.mockImplementation(
+    (path: string, options?: { method?: string; body?: string }) => {
+      if (path === "/api/tools/ball-flight/models") {
+        return Promise.resolve({ models: MODELS });
+      }
+      if (path === "/api/tools/ball-flight/simulate") {
+        const body = options?.body
+          ? (JSON.parse(options.body) as Record<string, unknown>)
+          : {};
+        const readout = makeSpinReadout(
+          Number(body.spin_rate_rpm ?? 2600),
+          Number(body.spin_axis_tilt_deg ?? 0),
+          SIMULATE_RESPONSE.results[0].summary.lateral_deviation_m,
+        );
+        return Promise.resolve({ ...SIMULATE_RESPONSE, spin_readout: readout });
+      }
+      return Promise.reject(new Error(`Unexpected path: ${path}`));
+    },
+  );
 }
 
 describe("invalidLaunchFields (unit-bound validation)", () => {
@@ -654,10 +708,14 @@ describe("BallFlightPage — import record", () => {
       const responseRun1: BallFlightSimulationResponse = {
         ...makeResult("waterloo_penner", "Run 1 Waterloo"),
         results: [makeResult("waterloo_penner", "Run 1 Waterloo")],
+        spin_readout: makeSpinReadout(2600, 0, 3.0),
+        impact_contract: IMPACT_CONTRACT,
       };
       const responseRun2: BallFlightSimulationResponse = {
         ...makeResult("waterloo_penner", "Run 2 Waterloo"),
         results: [makeResult("waterloo_penner", "Run 2 Waterloo")],
+        spin_readout: makeSpinReadout(2600, 0, 3.0),
+        impact_contract: IMPACT_CONTRACT,
       };
 
       let call = 0;
@@ -719,6 +777,8 @@ describe("BallFlightPage — import record", () => {
             coefficients: { cd: 0.25, cl: 0.18, spin_decay: 0.05 },
           },
         ],
+        spin_readout: makeSpinReadout(2600, 0, 3.0),
+        impact_contract: IMPACT_CONTRACT,
       };
 
       apiFetchMock.mockImplementation((path: string) => {
@@ -772,60 +832,45 @@ describe("BallFlightPage — import record", () => {
 });
 
 // Spin axis view and illustrative impact compression — issue #18320
+//
+// Domain logic (readout, curve direction, slowdown factor, spin axis,
+// illustrative impact contract) lives in the shared headless core
+// `src/shared/python/physics/ball_flight_spin_view.py`; this suite covers the
+// SVG renderer and the page consuming the API payload (#18328).
 
-const launchValues = (spinRate: string, tilt: string): Record<LaunchFieldId, string> => ({
-  "ball_flight.ball_speed": "70",
-  "ball_flight.launch_angle": "12",
-  "ball_flight.azimuth_angle": "0",
-  "ball_flight.spin_rate": spinRate,
-  "ball_flight.spin_axis_tilt": tilt,
-  "ball_flight.wind_speed": "0",
-  "ball_flight.wind_direction": "0",
-});
-
-describe("spin readout and geometry (#18320)", () => {
-  it("matches tilt sign to the flight-model curve direction (UD-07: +Y is left)", () => {
-    expect(curveDirectionFromTilt(12)).toBe("left"); // draw / hook
-    expect(curveDirectionFromTilt(-12)).toBe("right"); // fade / slice
-    expect(curveDirectionFromTilt(0)).toBe("straight");
-    expect(curveDirectionFromTilt(STRAIGHT_TILT_EPSILON_DEG)).toBe("straight");
-    expect(curveDirectionForFlight(12, 14.2)).toBe("left");
-    expect(curveDirectionForFlight(-12, -14.2)).toBe("right");
-    expect(curveDirectionForFlight(12, null)).toBe("left");
-  });
-
-  it("slows the on-screen spin by the stated factor and rejects bad values", () => {
-    const r = buildSpinReadout(launchValues("2600", "12"), 14.2);
-    expect(r.slowdownFactor).toBe(SPIN_SLOWDOWN_FACTOR);
-    expect(r.displayRevPerSec).toBeCloseTo(2600 / 60 / SPIN_SLOWDOWN_FACTOR, 10);
-    expect(r.displayPeriodS).toBeCloseTo(1 / r.displayRevPerSec, 10);
-    expect(r.curveLabel).toMatch(/draw.*left/i);
-    expect(() => buildSpinReadout(launchValues("-1", "0"))).toThrow(/spin rate/);
-    expect(() => buildSpinReadout(launchValues("2600", "91"))).toThrow(/within \[-90, 90\]/);
-    expect(() => curveDirectionFromTilt(Number.NaN)).toThrow(/finite/);
-  });
-
+describe("spin renderer geometry (#18320)", () => {
   it("rotates the ball about its tilted spin axis and keeps the near hemisphere", () => {
-    const axis = spinAxisUnit(15);
+    const tilt = (15 * Math.PI) / 180;
+    const axis = [0, -Math.cos(tilt), Math.sin(tilt)] as const;
     expect(Math.hypot(...axis)).toBeCloseTo(1, 12);
     const rotated = rotateAboutAxis([0, 0, 1], axis, Math.PI);
     expect(Math.hypot(...rotated)).toBeCloseTo(1, 12);
     const along = rotated[0] * axis[0] + rotated[1] * axis[1] + rotated[2] * axis[2];
     expect(along).toBeCloseTo(Math.sin((15 * Math.PI) / 180), 12);
-    const pts = projectBallPoints([[0, 0, 1], [-1, 0, 0], [1, 0, 0]], spinAxisUnit(0), 0);
+    const pts = projectBallPoints([[0, 0, 1], [-1, 0, 0], [1, 0, 0]], [0, -1, 0], 0);
     expect(pts).toHaveLength(2);
     expect(Math.max(...pts.map((p) => p.depth))).toBeCloseTo(1, 10);
   });
 
   it("compresses the ball against the clubface at peak contact (illustrative)", () => {
-    const peak = impactFrameAt(0.32 + 0.18 * 0.5);
+    const contactSpan = IMPACT_CONTRACT.contact_end - IMPACT_CONTRACT.approach_end;
+    const peak = impactFrameAt(
+      IMPACT_CONTRACT.approach_end + contactSpan * 0.5,
+      IMPACT_CONTRACT,
+    );
     expect(peak.phase).toBe("contact");
     expect(peak.compression).toBeCloseTo(1, 10);
-    expect(peak.ballRx).toBeCloseTo(20 * (1 - ILLUSTRATIVE_COMPRESSION_FRACTION), 10);
+    expect(peak.ballRx).toBeCloseTo(
+      20 * (1 - IMPACT_CONTRACT.compression_fraction),
+      10,
+    );
     expect(peak.ballRx * peak.ballRy).toBeCloseTo(20 * 20, 10); // area conserved
     expect(peak.ballCx + peak.ballRx).toBeCloseTo(135, 10); // stays on the face
     expect(peak.ballRy).toBeGreaterThan(peak.ballRx);
-    expect(impactFrameAt(0.1)).toMatchObject({ phase: "approach", compression: 0 });
+    expect(impactFrameAt(0.1, IMPACT_CONTRACT)).toMatchObject({
+      phase: "approach",
+      compression: 0,
+    });
   });
 });
 
@@ -851,7 +896,7 @@ describe("BallFlightPage — spin axis and illustrative impact (#18320)", () => 
     expect(screen.getByTestId("spin-axis-tilt-readout")).toHaveTextContent("+12.0°");
     expect(screen.getByTestId("curve-direction-readout")).toHaveTextContent("Draw / hook — curves left");
     expect(screen.getByTestId("curve-arrow-left")).toBeInTheDocument();
-    expect(screen.getByTestId("spin-slowdown-readout")).toHaveTextContent(`1/${SPIN_SLOWDOWN_FACTOR}`);
+    expect(screen.getByTestId("spin-slowdown-readout")).toHaveTextContent("1/60");
     expect(screen.getByTestId("compression-illustrative-badge")).toHaveTextContent(/illustrative/i);
     expect(screen.getByTestId("impact-compression-view")).toBeInTheDocument();
   });

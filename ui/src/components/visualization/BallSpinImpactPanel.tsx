@@ -10,8 +10,8 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   formatAxisTilt, formatSpinRate, impactFrameAt, projectBallPoints,
-  spinAxisUnit, DIMPLES, LOGO, IMPACT_CYCLE_S, IMPACT_PHASE_LABELS, STATIC_IMPACT_POS,
-  type CurveDirection, type SpinReadout,
+  DIMPLES, LOGO,
+  type CurveDirection, type ImpactContract, type SpinReadout,
 } from "@/pages/ballFlightModel";
 
 const SPIN_R = 64;
@@ -52,23 +52,35 @@ function CurveArrowIcon({ direction }: { direction: CurveDirection }) {
   );
 }
 
-export function BallSpinImpactPanel({ readout }: { readout: SpinReadout }) {
+export function BallSpinImpactPanel({
+  readout,
+  impactContract,
+}: {
+  readout: SpinReadout;
+  impactContract: ImpactContract;
+}) {
   const animate = useMemo(() => !prefersReducedMotion(), []);
   const timeS = useElapsedSeconds(animate);
-  const axis = useMemo(() => spinAxisUnit(readout.axisTiltDeg), [readout.axisTiltDeg]);
-  const spinAngle = animate ? timeS * readout.displayRevPerSec * 2 * Math.PI : 0.9;
+  // Spin axis unit vector comes from the headless core via the API (#18328).
+  const axis = readout.spin_axis_unit;
+  const spinAngle = animate ? timeS * readout.display_rev_per_sec * 2 * Math.PI : 0.9;
   const dimples = projectBallPoints(DIMPLES, axis, spinAngle);
   const logo = projectBallPoints([LOGO], axis, spinAngle)[0];
-  const [, ay, az] = axis; // SVG screen: right = -y, up = -z (y grows down)
-  const ux = -ay, uy = -az;
-  const impact = impactFrameAt(animate ? timeS / IMPACT_CYCLE_S : STATIC_IMPACT_POS);
+  // SVG screen: right = -y, up = -z (y grows down). The JSX draws the plus
+  // end at cy - uy * AXIS_LEN, so uy = az aligns it with the projected pole.
+  const [, ay, az] = axis;
+  const ux = -ay, uy = az;
+  const impact = impactFrameAt(
+    animate ? timeS / impactContract.cycle_s : impactContract.static_pos,
+    impactContract,
+  );
   const cx = 120, cy = 104;
-  const spinAria = `Golf ball spinning on its spin axis: ${formatSpinRate(readout.spinRateRpm)}, axis tilt ${formatAxisTilt(readout.axisTiltDeg)}, ${readout.curveLabel}. Spin shown at 1/${readout.slowdownFactor} real speed.`;
+  const spinAria = `Golf ball spinning on its spin axis: ${formatSpinRate(readout.spin_rate_rpm)}, axis tilt ${formatAxisTilt(readout.axis_tilt_deg)}, ${readout.curve_label}. Spin shown at 1/${readout.slowdown_factor} real speed.`;
   const rows: Array<[string, string, ReactNode]> = [
-    ["Spin rate", "spin-rate-readout", formatSpinRate(readout.spinRateRpm)],
-    ["Axis tilt", "spin-axis-tilt-readout", `${formatAxisTilt(readout.axisTiltDeg)} from 0° backspin`],
-    ["Curve direction", "curve-direction-readout", <span className="flex items-center gap-1.5"><CurveArrowIcon direction={readout.curveDirection} />{readout.curveLabel}</span>],
-    ["Playback", "spin-slowdown-readout", `Shown at 1/${readout.slowdownFactor} real speed${readout.displayPeriodS !== null ? ` (${readout.displayRevPerSec.toFixed(2)} rev/s on screen)` : ""}`],
+    ["Spin rate", "spin-rate-readout", formatSpinRate(readout.spin_rate_rpm)],
+    ["Axis tilt", "spin-axis-tilt-readout", `${formatAxisTilt(readout.axis_tilt_deg)} from 0° backspin`],
+    ["Curve direction", "curve-direction-readout", <span className="flex items-center gap-1.5"><CurveArrowIcon direction={readout.curve_direction} />{readout.curve_label}</span>],
+    ["Playback", "spin-slowdown-readout", `Shown at 1/${readout.slowdown_factor} real speed${readout.display_period_s !== null ? ` (${readout.display_rev_per_sec.toFixed(2)} rev/s on screen)` : ""}`],
   ];
 
   return (
@@ -99,13 +111,13 @@ export function BallSpinImpactPanel({ readout }: { readout: SpinReadout }) {
       <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Impact Compression</h3>
-          <span data-testid="compression-illustrative-badge" className="px-2 py-0.5 rounded bg-amber-900/60 text-amber-300 text-xs font-semibold uppercase tracking-wide">Illustrative</span>
+          <span data-testid="compression-illustrative-badge" className="px-2 py-0.5 rounded bg-amber-900/60 text-amber-300 text-xs font-semibold uppercase tracking-wide">{impactContract.illustrative ? "Illustrative" : "Modelled"}</span>
         </div>
         <svg
           viewBox="0 0 300 150"
           className="w-full max-w-md h-auto"
           role="img"
-          aria-label={`Illustrative impact animation: ball compression at contact. ${IMPACT_PHASE_LABELS[impact.phase]}.`}
+          aria-label={`Illustrative impact animation: ball compression at contact. ${impactContract.phase_labels[impact.phase]}.`}
           data-testid="impact-compression-view"
           data-phase={impact.phase}
           data-compression={impact.compression.toFixed(3)}
@@ -124,7 +136,7 @@ export function BallSpinImpactPanel({ readout }: { readout: SpinReadout }) {
             <path d="M135 92 l34 -20 M135 92 l42 4 M135 92 l32 26" stroke="#f59e0b" strokeWidth={2} strokeLinecap="round" opacity={impact.compression} />
           )}
         </svg>
-        <p className="mt-2 text-xs text-gray-300" data-testid="impact-phase-label">Phase: {IMPACT_PHASE_LABELS[impact.phase]}</p>
+        <p className="mt-2 text-xs text-gray-300" data-testid="impact-phase-label">Phase: {impactContract.phase_labels[impact.phase]}</p>
         <p className="mt-1 text-xs text-gray-400">Illustrative ball compression: schematic deformation and contact timing, not from a validated contact model.</p>
       </div>
     </section>
