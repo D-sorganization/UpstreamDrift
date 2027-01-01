@@ -73,8 +73,12 @@ For marker-only data the viewer labels the thorax **estimate** and registers
 each frame to the same centred first-frame cluster. Use at least three
 non-collinear markers from C7, T10, CLAV, STRN, Sternum, Thorax1–4 or Chest1–4.
 The viewer uses every recognized chest marker. All must be measured in every
-frame. The existing rigid fit requires at least 10 mm of spread off the longest
-line. Each marker's registration error and any reported tracking residual
+frame. At least one thorax marker must sit 50 mm or more from the line
+through the farthest pair in every frame. This fivefold margin over the
+residual limit rejects narrow clusters where a small error can rotate the
+arms substantially. It does not establish an angular accuracy bound.
+Unknown marker labels disable the split so an unassigned arm or club marker
+cannot silently follow the body clock. Each marker's registration error and any reported tracking residual
 must stay within 10 mm. This conservative screening threshold is a viewer
 choice. A failure disables both splits and gives the reason, including the
 frame when known. Full Swing still works on a valid clock.

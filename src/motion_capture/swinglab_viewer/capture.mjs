@@ -97,6 +97,16 @@ function c3d(buffer,trace=false){
 }
 
 const mean=(...ps)=>ps.length&&ps.every(Boolean)?ps[0].map((_,k)=>ps.reduce((s,p)=>s+p[k],0)/ps.length):undefined;
+// Cluster suffixes identify individual markers, not separate subjects.
+export const markerKey = item => item.toLowerCase().replace(/^(?!marker_).*:/,'');
+const clubTipPattern = /^(club|club_?head|clubtip|club3|wep3|golf_club_(heel|toe.*)|marker_2:.*)$/;
+const clubShaftPattern = /^(club_?shaft|clubmid|club2|wep2|marker_3:.*)$/;
+const clubGripPattern = /^(club_?butt|club_?grip|wep1|club1)$/;
+export function isArmOrClub(item) {
+  const key = markerKey(item);
+  if ([clubTipPattern,clubShaftPattern,clubGripPattern].some(re=>re.test(key))) return true;
+  return /^(?:[lr](?:sho|shoulder(?:top|back)?|acr|upa|upb|uprarm|upperarm|uarmhigh|elb|elbow(?:in|out)?|frm|forearm|wra|wrb|wrist(?:top)?|hand|fin|thb)|(?:left|right)(?:shoulder|elbow|wrist|palm|hand)|clubface|shaft(?:grip|mid|tip)?|grip|hosel)$/.test(key.replace(/[^a-z0-9]/g,''));
+}
 function landmarks(data,row){
   const {items,itemMap,extraSections,unitScaleMeters:s}=data;
   const points=Object.create(null), local={}, digit=extraSections?.['Digitize Points'];
@@ -104,7 +114,7 @@ function landmarks(data,row){
     const m=itemMap?.[item], at=k=>m?['x','y','z'].map(c=>row[m[k+c]]):null;
     const p=(m?[row[m.X],row[m.Y],row[m.Z]]:Array.from(row.slice(i*3,i*3+3))).map(x=>x*s);
     if(!p.every(Number.isFinite))return;
-    const key=item.toLowerCase().replace(/^(?!marker_).*:/,'');
+    const key=markerKey(item);
     points[key]=p;
     if(!digit?.[i])return;
     const x=at('X'),y=at('Y'),z=x.map((_,j)=>x[(j+1)%3]*y[(j+2)%3]-x[(j+2)%3]*y[(j+1)%3]);
@@ -129,9 +139,9 @@ function landmarks(data,row){
     result['toes_'+side]=get('toe|toein|toeout','toe');
   }
   const c=local.club;
-  result.Clubhead=mean(c?.[2],c?.[3],c?.[4],c?.[5])||find(/^(club|club_?head|clubtip|club3|wep3|golf_club_(heel|toe.*)|marker_2:.*)$/);
+  result.Clubhead=mean(c?.[2],c?.[3],c?.[4],c?.[5])||find(clubTipPattern);
   const wrist=mean(result.LW,result.RW)||result.LW||result.RW;
-  const shaft=find(/^(club_?shaft|clubmid|club2|wep2|marker_3:.*)$/);
+  const shaft=find(clubShaftPattern);
   if(shaft&&wrist&&(!result.Clubhead||points['marker_3:3:1'])){
     const distance=p=>Math.hypot(...p.map((x,i)=>x-wrist[i]));
     const tip=[shaft,result.Clubhead].filter(Boolean).sort((a,b)=>distance(b)-distance(a))[0];
@@ -139,7 +149,7 @@ function landmarks(data,row){
   }
   const face=c?.slice(2,5)||[points.golf_club_heel,points.golf_club_toe_top,points.golf_club_toe_bottom];
   if(face.length===3&&face.every(Boolean)) [result.cornerA,result.cornerB,result.cornerC]=face;
-  result.Grip=c?.[0]||find(/^(clubbutt|club_?grip|wep1|club1)$/);
+  result.Grip=c?.[0]||find(clubGripPattern);
   return Object.fromEntries(Object.entries(result).filter(([,v])=>v?.every(Number.isFinite)));
 }
 
