@@ -359,21 +359,22 @@ function updateRotation() {
 }
 
 function show(frame) {
-  if (!swing.replay) coach.show(frame);
+  if (!swing.replay && !mixer.active) coach.show(frame);
   swing.frame = frame;
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = frameDescription(railTrackAt(frame), frame);
   if (swing.replay) layerControls.show(frame);
-  else {
+  else if (!mixer.active) {
     showAngle();
     if ($('inspector').open || frame === 0) showInspector(frame);
     const values = swing.metrics(frame);
     for (const update of metricCells) update(values);
     showDelivery();
   }
-  swing.skeleton.show(frame);
-  swing.studio.show(frame);
+  const visibleFrame = mixer.active ? mixer.draw(frame) : frame;
+  swing.skeleton.show(visibleFrame);
+  swing.studio.show(visibleFrame);
   if (swing.centers?.ground.visible) swing.centers.show(trailStart(), frame);
   displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
@@ -419,6 +420,8 @@ function fitStage() {
     const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : 0];
     inset = sides.map((px) => `${Math.ceil(px)}px`).join(' ');
   }
+  if (document.body.classList.contains('mixing'))
+    inset = Math.ceil($('mixHead').getBoundingClientRect().bottom)+'px 0 '+Math.ceil(innerHeight-$('mixDeck').getBoundingClientRect().top)+'px';
   $('stage').style.inset = inset;
 }
 
@@ -525,6 +528,7 @@ function load(parsed, source, override, anchors = []) {
   const [x, y, z] = state.matrix;
   const rotation = [x, z.map((v) => -v), y];
   const tracks = applyFrameRotation(raw, rotation);
+  mixer.leave();
   layerControls.leave();
   layerControls.reset();
   // New axes for the same recording keep its pins and ghost; another recording clears them.
@@ -558,7 +562,8 @@ function load(parsed, source, override, anchors = []) {
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
-  swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation, filename: source === 'Local file' ? parsed.fileName : source };
+  const display = tracks.map(track => ({...track}));
+  swing = { display, metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(display, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation, filename: source === 'Local file' ? parsed.fileName : source };
   swing.frameConfirmed = false; // Only the Confirm control sets this.
   $('upAxis').value = state.up; $('targetAxis').value = state.target;
   clearAxes(); captureSummary(parsed, tracks);
@@ -570,7 +575,7 @@ function load(parsed, source, override, anchors = []) {
   updatePins();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   placeFloor(tracks);
-  swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
+  swing.studio = createStudio(THREE, display, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
   resize(); aim('Home');
   scene.add(guides);
@@ -1046,6 +1051,7 @@ $('reportExport').onclick = () => {
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
 if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
+const mixer = setupMixer();
 const layerControls = setupLayerControls();
 panels.observe($('layerBanner'));
 $('demo').click();

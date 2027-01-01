@@ -558,3 +558,14 @@ Convert Intel C3D positions to RW3 (+Z up, gaps and sample rate retained, no ana
 ```bash
 python3 -m src.motion_capture.swinglab_coaching swing.c3d swing.rw3
 ```
+
+## Mixing Body and Arm Clocks
+
+Choose **Mix** and clear **Link** to hold either clock while moving the other.
+Playback and the transport follow the last clock moved. Use arrow keys while a
+slider has focus. **Reset** restores both clocks to that source frame.
+Teal marks the body and amber marks arms carried by the thorax. Arms-only
+display retains the thorax attachment. **Save pose** exports one labelled
+kinematic replay sample in display metres with both source times in seconds.
+The same thorax gate and rigid carry as Motion Layers apply. Source samples
+and annotations remain unchanged. A failed split leaves full playback available.

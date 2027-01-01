@@ -178,8 +178,8 @@ export function recomposeLayers(source, gate, frames) {
     const n = frames.length, positions = new Float32Array(3*n), valid = new Uint8Array(n), status = new Uint8Array(n);
     const distal = gate.distal.has(track.item), segments = [], bridges = [];
     // Count missing samples once, even if many short takes resample the same long interval.
-    const missing = new Uint32Array(track.frames+1);
-    for (let i=0; i<track.frames; i++) missing[i+1] = missing[i] + Number(!track.valid[i]);
+    const missing = n === 1 ? [] : new Uint32Array(track.frames+1);
+    for (let i=0; i<missing.length-1; i++) missing[i+1] = missing[i] + Number(!track.valid[i]);
     let previous = 0;
     for (const [i, move] of transforms.entries()) {
       const sample = distal ? move.d : move.p, a = Math.floor(sample), b = Math.ceil(sample);

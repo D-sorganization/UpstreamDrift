@@ -150,6 +150,29 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
  #frameRow{gap:4px}#warnings{font-size:11px}#tools #status{font-size:11px}#tools :is(#gap,#layers,#compare){font-size:13px;padding:6px}
  .replaying #cameras{display:none}.replaying #drawer:not([open]){width:auto;padding:4px 9px}
  #layerBanner{padding:6px 9px;font-size:12px}#layerBanner button{padding:4px 6px}}
+#mixHead,#mixDeck,.replaying #mix,.mixing :is(header,#tools,#side>*,#mix,#toggle){display:none}
+.mixing #mixHead,.mixing #mixDeck{display:flex;color:#ecf5f7;background:#112630;padding:12px clamp(12px,3vw,42px);gap:10px}
+.mixing #mixHead{align-items:center;flex-wrap:wrap;border-bottom:1px solid #294552}
+.mixBrand{font-weight:750;font-size:21px;letter-spacing:-.6px;margin-right:auto}
+.mixBrand span,#bodyValue{color:#6aebce}
+.mixBrand small{font-size:12px;letter-spacing:.2px;margin-left:8px;color:#c5dade;font-weight:500}
+.mixing #mixDeck{flex-direction:column;border-top:1px solid #2f505f;gap:3px}
+.mixOptions,#mixDeck>label{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.mixOptions label{display:flex;align-items:center;min-height:40px;gap:5px}
+#mixMethod{flex:1;color:#becfd6;font-size:12px}
+#mixDeck>label{font-weight:650;color:#6aebce}
+#mixDeck>label:last-child,#armValue{color:#ffbd78}
+#mixDeck output{width:5ch;text-align:right;font:14px monospace}
+#mixDeck input[type=range]{flex:1;min-width:80px;min-height:38px;margin:0;touch-action:none;accent-color:currentColor;color:inherit}
+.mixing #bar{padding-inline:clamp(12px,3vw,42px)}
+.mixing #play,#mix{background:#72e4cc;color:#0b2728;font-weight:700}
+@media(max-width:700px){
+ .mixOptions{gap:4px}.mixOptions strong{display:none}
+ #mixMethod{flex-basis:100%}
+ .mixing :is(button,select){font-size:13px;padding:6px 8px;min-height:42px}
+ .mixing #mixHead,.mixing #mixDeck{padding:6px 10px}
+ .mixBrand{font-size:18px}
+}
 </style>
 </head>
 <body>
@@ -171,6 +194,11 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <p><small id="provenance"></small></p>
 </div></dialog>
 <div id="hud">
+<section id="mixHead" aria-label="Swing workspace">
+<div class="mixBrand">Swing<span>Lab</span> <small>Kinematic replay</small></div>
+<button id="closeMix">Analysis</button>
+</section>
+
 <header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3,.c3d" hidden><button id="open" title="Open RW3 or C3D">Open file</button></header>
 <p id="error" role="alert"></p>
 <section id="layerBanner" hidden aria-label="Kinematic replay">
@@ -293,8 +321,16 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <label>Speed <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option></select></label>
 <button id="gap">Next gap</button><button id="layers">Motion Layers</button><button id="compare">Open comparison</button><input id="profile" type="file" accept=".json" hidden><label>Rail <select id="joint"></select></label>
 <small><i class="key"></i>Tracked<i class="key short"></i>Interpolated (≤ 5 frames)<i class="key lost"></i>Dropout</small><div id="status"></div></div>
+<section id="mixDeck" aria-label="Motion isolation">
+<div class="mixOptions"><strong>Motion layers</strong><span id="mixMethod" role="status"></span>
+<label><input id="linkClocks" type="checkbox" checked> Link</label>
+<select id="isolate" aria-label="Show parts"><option value="both">Full body</option><option value="body">Body only</option><option value="arms">Arms only</option></select>
+<button id="resetClocks">Reset</button><button id="savePose">Save pose</button></div>
+<label for="bodyClock">Body <input id="bodyClock" type="range" min="0"><output id="bodyValue"></output></label>
+<label for="armClock">Arms <input id="armClock" type="range" min="0"><output id="armValue"></output></label>
+</section>
 <footer id="bar" class="row"><button id="play">Play</button><button id="back" aria-label="Previous frame">◀</button><button id="forward" aria-label="Next frame">▶</button>
-<div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div><output id="time"></output><button id="toggle" aria-expanded="true" aria-controls="head tools side">Hide controls</button></footer>
+<div id="track"><canvas id="rail" role="img"></canvas><input id="frame" type="range" min="0" value="0" aria-label="Frame"></div><output id="time"></output><button id="mix">Mix</button><button id="toggle" aria-expanded="true" aria-controls="head tools side">Hide controls</button></footer>
 </div>
 <div id="hover" hidden></div>
 <dialog id="layerDialog" aria-labelledby="layerTitle">

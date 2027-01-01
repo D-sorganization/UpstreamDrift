@@ -40,6 +40,27 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
     for (let i=0; i<data.length; i+=4) if (data[i]>185 && data[i]-data[i+1]>45 && data[i+2]-data[i+1]>24) pink++;
     return pink;
   });
+  await click('mix');
+  assert.match(await text('mixHead'), /Kinematic replay/);
+  await el('linkClocks').uncheck();
+  await el('bodyClock').fill('44');
+  await el('armClock').fill('93');
+  assert.equal(await el('bodyClock').inputValue(),'44');
+  await el('armClock').press('ArrowRight');
+  assert.equal(await el('armClock').inputValue(),'94');
+  await el('isolate').selectOption('arms');
+  const saved = page.waitForEvent('download');
+  await click('savePose');
+  const pose = JSON.parse(readFileSync(await (await saved).path()));
+  assert.equal(pose.kinematic_replay,true);
+  assert.equal(pose.frames[0].pivot_time_s,44/240);
+  assert.equal(pose.frames[0].arm_time_s,94/240);
+  assert.equal(pose.frames[0].positions_m[pose.items.indexOf('Pelvis')],null);
+  await click('resetClocks');
+  assert.equal(await el('bodyClock').inputValue(),'94');
+  assert.ok(await el('linkClocks').isChecked());
+  await click('closeMix');
+
   await el('frame').fill('80');
   await click('layers');
   await page.keyboard.press('ArrowRight');
@@ -99,6 +120,10 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await page.setViewportSize({width:390, height:844});
   await el('file').setInputFiles(join(folder,'poor.c3d'));
   await page.waitForFunction(() => document.getElementById('summary').textContent.includes('12 frames'));
+  await click('mix');
+  assert.ok(await el('bodyClock').isDisabled());
+  assert.match(await text('mixMethod'),/rigid.*11/i);
+  await click('closeMix');
   await click('layers');
   assert.match(await text('layerGate'), /rigid.*11/i);
   assert.deepEqual(await el('layerPreset').evaluate(picker => [...picker.options].map(o => [o.value, o.matches(':disabled')])),
@@ -113,6 +138,12 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   await click('closeLayers');
   await el('file').setInputFiles(join(folder,'rigid.c3d'));
   await page.waitForFunction(() => document.getElementById('layerGate').textContent === '');
+  await click('mix');
+  await el('linkClocks').uncheck();
+  await el('bodyClock').fill('3');
+  await el('armClock').fill('8');
+  assert.equal(await el('bodyClock').inputValue(),'3');
+  await click('closeMix');
   await click('layers');
   await el('layerFile').setInputFiles(join(folder,'replay.json'));
   await el('layerBanner').waitFor();
