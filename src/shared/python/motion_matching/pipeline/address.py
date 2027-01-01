@@ -198,21 +198,20 @@ def _knee_terms(
     }
 
 
-def best_address(
+def _address_constraints(
     lane: Lane,
     kin: FullBodyMarkerKinematics,
     base: np.ndarray,
-    *,
-    neutral: bool = False,
-    pit_weight: float = ELBOW_PIT_WEIGHT,
-    girdle_seeds: dict | None = None,
-) -> Any:
-    """Best address fit over the leg seeds; ``neutral`` constrains the scapulae
-    and bounds the spine to a straight-torso address.
-    """
+    neutral: bool,
+    girdle_seeds: dict | None,
+) -> tuple[
+    dict[str, tuple[float, float]],
+    dict[str, float] | None,
+    dict[str, tuple[float, float]] | None,
+]:
+    """Keep model bounds while replacing incompatible neutral locks on validated links."""
     bounds = dict(lane.bounds)
     locked = None
-    axis_targets = None
     if neutral:
         locked = dict(NEUTRAL_LOCKS)
         bounds |= {
@@ -238,6 +237,25 @@ def best_address(
                     float(np.radians(rom.lower_deg)),
                     float(np.radians(rom.upper_deg)),
                 )
+    return bounds, locked, girdle_prior
+
+
+def best_address(
+    lane: Lane,
+    kin: FullBodyMarkerKinematics,
+    base: np.ndarray,
+    *,
+    neutral: bool = False,
+    pit_weight: float = ELBOW_PIT_WEIGHT,
+    girdle_seeds: dict | None = None,
+) -> Any:
+    """Best address fit over the leg seeds; ``neutral`` constrains the scapulae
+    and bounds the spine to a straight-torso address.
+    """
+    bounds, locked, girdle_prior = _address_constraints(
+        lane, kin, base, neutral, girdle_seeds
+    )
+    axis_targets = None
     balance = ADDRESS_BALANCE_WEIGHT if lane.anthropometric else 0.0
     if lane.anthropometric:
         bounds |= {
