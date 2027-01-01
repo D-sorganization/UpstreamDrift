@@ -171,22 +171,31 @@ def _validate_inputs(
 def solve_free(free: np.ndarray, rhs: np.ndarray) -> tuple[float, float]:
     """Solve M q'' = rhs (rad/s²) for the two free joint rows.
 
-    Preconditions: a 2x2 joint inertia and a length-two right-hand side.
-    Raises ValueError unless the inertia is finite, positive definite above
-    the engine's singularity threshold, and yields finite accelerations.
+    Preconditions: a finite, symmetric 2x2 joint inertia and a finite
+    length-two right-hand side. Raises TypeError for bool, complex,
+    non-numeric or non-array input and ValueError unless the inertia is
+    symmetric (within a norm-scaled tolerance), positive definite above the
+    engine's singularity threshold, and yields finite accelerations.
     """
+    if not isinstance(free, np.ndarray) or not isinstance(rhs, np.ndarray):
+        raise TypeError("Expected ndarray joint inertia and right-hand side")
     if free.shape != (2, 2) or rhs.shape != (2,):
         raise ValueError("Expected a two-joint system")
-    if not np.all(np.isfinite(free)):
-        raise ValueError("Expected a finite joint inertia")
-    determinant = float(free[0, 0] * free[1, 1] - free[0, 1] * free[1, 0])
+    inertia = require_strict_float64_vector(
+        free.reshape(-1), "joint inertia", length=4
+    ).reshape(2, 2)
+    loads = require_strict_float64_vector(rhs, "joint loads", length=2)
+    scale = max(1.0, float(np.linalg.norm(inertia)))
+    if float(np.max(np.abs(inertia - inertia.T))) > 1e-12 * scale:
+        raise ValueError("Expected a symmetric joint inertia")
+    determinant = float(inertia[0, 0] * inertia[1, 1] - inertia[0, 1] * inertia[1, 0])
     if (
         not math.isfinite(determinant)
         or determinant <= MASS_MATRIX_SINGULAR_TOLERANCE
-        or free[0, 0] <= 0
+        or inertia[0, 0] <= 0
     ):
         raise ValueError("Expected a positive definite joint inertia")
-    acceleration = np.linalg.solve(free, rhs)
+    acceleration = np.linalg.solve(inertia, loads)
     if not np.all(np.isfinite(acceleration)):
         raise ValueError("Non-finite joint acceleration")
     return float(acceleration[0]), float(acceleration[1])

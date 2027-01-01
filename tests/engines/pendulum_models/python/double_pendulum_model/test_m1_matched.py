@@ -22,6 +22,7 @@ from src.engines.pendulum_models.python.double_pendulum_model.matched import (
     ACCELERATION_RTOL,
     MatchedModel,
     accelerations_agree,
+    solve_free,
 )
 from src.shared.python.motion_matching.execution.golfer_reference_specs import (
     reference_spec,
@@ -189,4 +190,58 @@ def test_contracts_refuse_invalid_inputs() -> None:
     )
     for call in calls:
         with pytest.raises(ValueError):
+            call()
+
+
+def test_solve_free_rejects_asymmetric_inertia() -> None:
+    # Regression: the leading-minor test assumed symmetry, so this indefinite
+    # matrix returned (-3, 1) even though x=(1, -1) gives x^T M x = -2.
+    free = np.array([[1.0, 4.0], [0.0, 1.0]])
+    with pytest.raises(ValueError, match="symmetric"):
+        solve_free(free, np.array([1.0, 1.0]))
+
+
+def test_solve_free_contracts() -> None:
+    identity = np.eye(2)
+    assert solve_free(identity, np.array([1.0, -2.0])) == (1.0, -2.0)
+    # Near-symmetric within a norm-scaled tolerance still solves.
+    near = np.array([[2.0, 1.0 + 1e-15], [1.0, 2.0]])
+    solve_free(near, np.array([1.0, 1.0]))
+
+    bad_calls = (
+        # bool must not silently promote to 1.0/0.0
+        lambda: solve_free(identity, np.array([True, False])),
+        lambda: solve_free(np.array([[True, False], [False, True]]), np.ones(2)),
+        # non-finite values
+        lambda: solve_free(np.array([[np.nan, 0.0], [0.0, 1.0]]), np.ones(2)),
+        lambda: solve_free(identity, np.array([np.inf, 1.0])),
+        lambda: solve_free(identity, np.array([1.0, np.nan])),
+        # wrong types: complex, strings, non-arrays
+        lambda: solve_free(identity, np.array([1.0 + 1j, 1.0])),
+        lambda: solve_free(identity, np.array(["1", "1"])),
+        lambda: solve_free([[1.0, 0.0], [0.0, 1.0]], np.ones(2)),
+        lambda: solve_free(identity, [1.0, 1.0]),
+        lambda: solve_free(identity, None),
+        # wrong shapes
+        lambda: solve_free(np.eye(3), np.ones(2)),
+        lambda: solve_free(identity, np.ones(3)),
+        lambda: solve_free(identity, np.ones((2, 1))),
+        # invalid ranges: indefinite / singular inertia
+        lambda: solve_free(np.array([[1.0, 0.0], [0.0, -1.0]]), np.ones(2)),
+        lambda: solve_free(np.array([[1.0, 1.0], [1.0, 1.0]]), np.ones(2)),
+        lambda: solve_free(np.zeros((2, 2)), np.ones(2)),
+    )
+    for call in bad_calls:
+        with pytest.raises((TypeError, ValueError)):
+            call()
+
+    # accelerations_agree shares the strict numeric contract.
+    for call in (
+        lambda: accelerations_agree((True, 0.0), (1.0, 0.0)),
+        lambda: accelerations_agree((float("nan"), 0.0), (1.0, 0.0)),
+        lambda: accelerations_agree((1.0, 0.0), (float("inf"), 0.0)),
+        lambda: accelerations_agree((1.0, 0.0), (1.0, 0.0), rtol=-1.0),
+        lambda: accelerations_agree((1.0, 0.0), (1.0, 0.0), atol=float("inf")),
+    ):
+        with pytest.raises((TypeError, ValueError)):
             call()
