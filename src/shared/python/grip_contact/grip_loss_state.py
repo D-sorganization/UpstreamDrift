@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -41,8 +42,8 @@ def advance_patch_state(
     thresholds: GripBreakawayThresholds,
 ) -> PatchTransition:
     """Apply one hysteretic step for a loaded patch margin."""
-    if not (dt_s > 0.0 and margin == margin):
-        raise ValueError("dt_s must be positive and margin must be finite")
+    if not (math.isfinite(dt_s) and dt_s > 0.0 and math.isfinite(margin)):
+        raise ValueError("dt_s must be positive and finite, margin must be finite")
 
     entered_slip = False
     entered_release = False
