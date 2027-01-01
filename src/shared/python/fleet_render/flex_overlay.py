@@ -51,6 +51,7 @@ class Overlay:
 
     @property
     def limits(self) -> tuple[float, float]:
+        """Station extent in metres and signed lead limit in mm (5 mm steps)."""
         return float(np.max(self.points[..., 0])), max(
             5.0, float(np.ceil(np.max(abs(self.points[..., 1])) * 200) * 5)
         )
