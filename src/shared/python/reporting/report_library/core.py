@@ -488,6 +488,111 @@ def _build_key_for_manifest(manifest: Mapping[str, Any]) -> str:
     return _sha256(_canonical(doc))
 
 
+def _read_manifest_for_verify(
+    target: Path, violations: list[str]
+) -> tuple[dict[str, Any] | None, bytes | None, bool]:
+    """Load manifest.json for verify; append violations, never raise."""
+    manifest_path = target / "manifest.json"
+    if not manifest_path.exists():
+        violations.append("manifest.json: missing")
+        return None, None, False
+    manifest_bytes = manifest_path.read_bytes()
+    try:
+        parsed = json.loads(manifest_bytes.decode("utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        violations.append("manifest.json: invalid JSON")
+        return None, manifest_bytes, False
+    if not isinstance(parsed, dict):
+        violations.append("manifest.json: expected an object")
+        return None, manifest_bytes, False
+    check_ok = True
+    try:
+        _check_json(parsed)
+    except ReportLibrarySchemaError as exc:
+        check_ok = False
+        violations.extend(exc.violations)
+    errors = _schema_errors("report-package-manifest-v1.json", parsed)
+    if errors:
+        violations.extend(errors)
+    return parsed, manifest_bytes, check_ok and not errors
+
+
+def _verify_manifest_contents(
+    target: Path, manifest: dict[str, Any], violations: list[str]
+) -> None:
+    """Check registry identity, variance verdict, artifacts, and hashes."""
+    artifacts = manifest["artifacts"]
+    try:
+        entry = get_feature(manifest["feature_id"])
+    except UnknownFeatureError:
+        violations.append(f"feature_id: {manifest['feature_id']!r} not in registry")
+        entry = None
+    if entry is not None:
+        expected = _expected_artifact_names(entry)
+        if expected is None or set(artifacts) != expected:
+            violations.append(
+                "artifacts: names must be exactly the feature data "
+                f"products {sorted(expected) if expected else entry.data_products}"
+            )
+        variance = manifest["run_twice_variance"]
+        tolerance = entry.validator.tolerance_absolute
+        if type(tolerance) is bool or not _finite(tolerance) or tolerance < 0:
+            violations.append(
+                "run_twice_variance/tolerance_absolute: registry tolerance "
+                "is not a finite number >= 0"
+            )
+        else:
+            if variance.get("tolerance_absolute") != tolerance:
+                violations.append(
+                    "run_twice_variance/tolerance_absolute: does not match "
+                    "the registry tolerance"
+                )
+            recomputed_passed = variance.get("max_abs_diff", math.inf) <= tolerance
+            if variance.get("passed") is not recomputed_passed:
+                violations.append(
+                    "run_twice_variance/passed: inconsistent with "
+                    "max_abs_diff and the registry tolerance"
+                )
+            if not recomputed_passed:
+                violations.append(
+                    "run_twice_variance: max_abs_diff exceeds the registry tolerance"
+                )
+    for name, digest in artifacts.items():
+        artifact = target / name
+        if not artifact.exists() or _sha256(artifact.read_bytes()) != digest:
+            violations.append(f"artifacts/{name}: hash mismatch")
+    recomputed_key = _build_key_for_manifest(manifest)
+    if recomputed_key != manifest.get("build_key"):
+        violations.append("build_key: does not match manifest fields")
+    if manifest.get("package_id") != f"pkg_{recomputed_key[:16]}":
+        violations.append("package_id: does not match recomputed build_key")
+    if manifest.get("report_data_contract_version") != REPORT_DATA_CONTRACT_VERSION:
+        violations.append(
+            "report_data_contract_version: does not match the pinned contract"
+        )
+
+
+def _ledger_matches_manifest(
+    manifest: dict[str, Any], manifest_bytes: bytes, entries: list[dict[str, Any]]
+) -> bool:
+    """True when some ledger entry binds exactly these manifest facts."""
+    manifest_sha = _sha256(manifest_bytes)
+    variance = manifest["run_twice_variance"]
+    return any(
+        e.get("build_key") == manifest.get("build_key")
+        and e.get("manifest_sha256") == manifest_sha
+        and e.get("artifacts") == manifest.get("artifacts")
+        and e.get("consent_id") == manifest.get("consent_id")
+        and e.get("package_id") == manifest.get("package_id")
+        and e.get("feature_id") == manifest.get("feature_id")
+        and e.get("feature_version") == manifest.get("feature_version")
+        and e.get("run_twice_max_abs_diff") == variance.get("max_abs_diff")
+        and e.get("report_data_contract_version")
+        == manifest.get("report_data_contract_version")
+        for e in entries
+    )
+
+
 def verify_package(
     base_dir: Path, package_dir: str, ledger_path: str
 ) -> dict[str, Any]:
@@ -503,84 +608,9 @@ def verify_package(
     """
     violations: list[str] = []
     target = _relative(base_dir, package_dir)
-    manifest_path = target / "manifest.json"
-    manifest: dict[str, Any] | None = None
-    manifest_bytes: bytes | None = None
-    schema_ok = False
-    if not manifest_path.exists():
-        violations.append("manifest.json: missing")
-    else:
-        manifest_bytes = manifest_path.read_bytes()
-        try:
-            parsed = json.loads(manifest_bytes.decode("utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            violations.append("manifest.json: invalid JSON")
-            parsed = None
-        if isinstance(parsed, dict):
-            manifest = parsed
-            check_ok = True
-            try:
-                _check_json(manifest)
-            except ReportLibrarySchemaError as exc:
-                check_ok = False
-                violations.extend(exc.violations)
-            errors = _schema_errors("report-package-manifest-v1.json", manifest)
-            if errors:
-                violations.extend(errors)
-            schema_ok = check_ok and not errors
-        elif parsed is not None:
-            violations.append("manifest.json: expected an object")
+    manifest, manifest_bytes, schema_ok = _read_manifest_for_verify(target, violations)
     if schema_ok and manifest is not None:
-        artifacts = manifest["artifacts"]
-        try:
-            entry = get_feature(manifest["feature_id"])
-        except UnknownFeatureError:
-            violations.append(f"feature_id: {manifest['feature_id']!r} not in registry")
-            entry = None
-        if entry is not None:
-            expected = _expected_artifact_names(entry)
-            if expected is None or set(artifacts) != expected:
-                violations.append(
-                    "artifacts: names must be exactly the feature data "
-                    f"products {sorted(expected) if expected else entry.data_products}"
-                )
-            variance = manifest["run_twice_variance"]
-            tolerance = entry.validator.tolerance_absolute
-            if type(tolerance) is bool or not _finite(tolerance) or tolerance < 0:
-                violations.append(
-                    "run_twice_variance/tolerance_absolute: registry tolerance "
-                    "is not a finite number >= 0"
-                )
-            else:
-                if variance.get("tolerance_absolute") != tolerance:
-                    violations.append(
-                        "run_twice_variance/tolerance_absolute: does not match "
-                        "the registry tolerance"
-                    )
-                recomputed_passed = variance.get("max_abs_diff", math.inf) <= tolerance
-                if variance.get("passed") is not recomputed_passed:
-                    violations.append(
-                        "run_twice_variance/passed: inconsistent with "
-                        "max_abs_diff and the registry tolerance"
-                    )
-                if not recomputed_passed:
-                    violations.append(
-                        "run_twice_variance: max_abs_diff exceeds the registry "
-                        "tolerance"
-                    )
-        for name, digest in artifacts.items():
-            artifact = target / name
-            if not artifact.exists() or _sha256(artifact.read_bytes()) != digest:
-                violations.append(f"artifacts/{name}: hash mismatch")
-        recomputed_key = _build_key_for_manifest(manifest)
-        if recomputed_key != manifest.get("build_key"):
-            violations.append("build_key: does not match manifest fields")
-        if manifest.get("package_id") != f"pkg_{recomputed_key[:16]}":
-            violations.append("package_id: does not match recomputed build_key")
-        if manifest.get("report_data_contract_version") != REPORT_DATA_CONTRACT_VERSION:
-            violations.append(
-                "report_data_contract_version: does not match the pinned contract"
-            )
+        _verify_manifest_contents(target, manifest, violations)
     ledger_ok = True
     try:
         entries = _load_ledger(_relative(base_dir, ledger_path))
@@ -589,22 +619,7 @@ def verify_package(
         violations.append(str(exc))
     if schema_ok and manifest is not None and ledger_ok:
         assert manifest_bytes is not None
-        manifest_sha = _sha256(manifest_bytes)
-        variance = manifest["run_twice_variance"]
-        matched = any(
-            e.get("build_key") == manifest.get("build_key")
-            and e.get("manifest_sha256") == manifest_sha
-            and e.get("artifacts") == manifest.get("artifacts")
-            and e.get("consent_id") == manifest.get("consent_id")
-            and e.get("package_id") == manifest.get("package_id")
-            and e.get("feature_id") == manifest.get("feature_id")
-            and e.get("feature_version") == manifest.get("feature_version")
-            and e.get("run_twice_max_abs_diff") == variance.get("max_abs_diff")
-            and e.get("report_data_contract_version")
-            == manifest.get("report_data_contract_version")
-            for e in entries
-        )
-        if not matched:
+        if not _ledger_matches_manifest(manifest, manifest_bytes, entries):
             violations.append(
                 "ledger: no entry matching build_key, manifest_sha256, "
                 "artifacts, consent_id and run-twice diff for this manifest"
