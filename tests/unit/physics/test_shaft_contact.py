@@ -50,6 +50,7 @@ def strike(toe: float, pose: HoselDelivery, loft: float = 0) -> PipelineResult:
 def test_gear_and_launch() -> None:
     heel, centre, toe = (strike(x, delivery()) for x in (-0.014, 0.0, 0.014))
     assert centre.metadata["delivery_model"] == "replay"
+    assert centre.metadata["spin_loft_deg"] == pytest.approx(12)
     assert centre.impact_state.ball_angular_velocity[2] == pytest.approx(0, abs=1e-9)
     assert (
         toe.impact_state.ball_angular_velocity[2]

@@ -13,6 +13,8 @@ from typing import Any
 
 import pytest
 
+from tests.fixtures.synthetic_render_build import synthetic_build
+
 from scripts import render_golfer_realism_showcase as rgrs
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
@@ -162,6 +164,7 @@ def test_manifest_generation_3_views_5_engines_2_clubs(tmp_path: Path) -> None:
                     frames=100,
                     skipped_reason=None,
                     frames_by_suffix={"_1x": 100, "_0p5x": 200},
+                    model_provenance=synthetic_build(engine, job.bundle_path),
                 )
             )
         return results
@@ -221,6 +224,9 @@ def test_manifest_generation_3_views_5_engines_2_clubs(tmp_path: Path) -> None:
         assert any("_0p5x" in f for f in clip["files"])
         assert clip["swing"] in ("driver", "7_iron")
         assert clip["engine"] in doc["engines"]
+        assert clip["model_provenance"] == synthetic_build(
+            clip["engine"], plan.swings[clip["swing"]]
+        )
         assert clip["view"] in ("face_on", "dtl", "hands_closeup")
 
     # Output subdirectories exist
@@ -275,7 +281,17 @@ def test_headless_smoke_execution(tmp_path: Path) -> None:
             p = job.out_dir / f"{job.swing}_mujoco_{v}_1x.mp4"
             p.write_bytes(b"video")
             paths[f"{v}_1x"] = p
-        return [ExportResult("mujoco", paths, 10, None, (), {"_1x": 10})]
+        return [
+            ExportResult(
+                "mujoco",
+                paths,
+                10,
+                None,
+                (),
+                {"_1x": 10},
+                model_provenance=synthetic_build("mujoco", job.bundle_path),
+            )
+        ]
 
     out_dir = tmp_path / "smoke_out"
     plan = rgrs.ShowcasePlan(

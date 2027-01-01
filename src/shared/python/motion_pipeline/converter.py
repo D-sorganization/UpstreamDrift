@@ -193,10 +193,16 @@ def main(argv: list[str] | None = None, *, prog: str = "mocap-convert") -> int:
 
 
 def ud_main(argv: list[str] | None = None) -> int:
-    """Dispatch the ud mocap convert subcommand."""
+    """Dispatch conversion and swing-family commands without eagerly loading solvers."""
     args = sys.argv[1:] if argv is None else argv
+    if args[:2] == ["swing-family", "generate"]:
+        from src.shared.python.swing_comparison.family_batch import main as generate
+
+        return generate(args[2:])
     if args[:2] != ["mocap", "convert"]:
-        parser = argparse.ArgumentParser(prog="ud", usage="ud mocap convert ...")
+        parser = argparse.ArgumentParser(
+            prog="ud", usage="ud mocap convert ... | ud swing-family generate ..."
+        )
         parser.print_help()
         return 0 if args == ["--help"] else 64
     return main(args[2:], prog="ud mocap convert")
