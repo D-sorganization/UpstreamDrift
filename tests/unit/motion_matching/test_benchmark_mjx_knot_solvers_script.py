@@ -53,6 +53,12 @@ def _warm_start_receipt(replay_rms: float) -> dict:
     """A warm-start receipt whose decoy RMS fields disagree with the replay."""
     return {
         "dynamics": {"marker_rms_m": 0.0011, "segment_rms_m": {"club": 0.0011}},
+        "neural": {
+            "requested_mode": "preview",
+            "executed_mode": "preview",
+            "model_id": "inverse_regressor:0123456789ab",
+            "disposition_status": "neural_accepted",
+        },
         "trajectory_optimiser": {
             "iterations": 60,
             "stop_reason": "converged",
@@ -112,6 +118,23 @@ def test_warm_start_row_is_unavailable_without_an_accepted_proposal() -> None:
         "driver", receipt, wall_clock_s=100.0, budget=budget
     )
     assert missing["status"] == "unavailable" and "not accepted" in missing["reason"]
+
+
+def test_warm_start_row_rejects_a_receipt_that_says_classical_fallback() -> None:
+    """Scoring agrees with the receipt's neural block: fallback is never scored."""
+    from scripts.benchmark_mjx_knot_solvers import (
+        warm_start_arm_budget,
+        warm_start_row_from_receipt,
+    )
+
+    budget = warm_start_arm_budget("driver", mjx_iterations=60)
+    receipt = _warm_start_receipt(0.030)
+    receipt["neural"]["executed_mode"] = "classical_fallback"
+    row = warm_start_row_from_receipt(
+        "driver", receipt, wall_clock_s=100.0, budget=budget
+    )
+    assert row["status"] == "unavailable" and "classical_fallback" in row["reason"]
+    assert "replay_marker_rms_m" not in row
 
 
 def test_warm_start_arm_uses_equal_wallclock_and_iteration_budgets() -> None:

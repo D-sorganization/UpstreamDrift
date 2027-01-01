@@ -476,6 +476,267 @@ def test_apply_trajectory_optimiser_loads_regressor_checkpoint_and_passes_it(
     assert receipt["trajectory_optimiser"]["name"] == "mjx-knots"
 
 
+_REPLAY_SCORE: dict[str, Any] = {
+    "replay_marker_rms_m": 0.030,
+    "replay_segment_rms_m": {"club": 0.031},
+    "weight_fraction": {"by_phase": {"downswing": {"min": 0.4}}},
+}
+
+
+def _fit_checkpoint(tmp_path: Path) -> tuple[np.ndarray, Path, str]:
+    """Fit a tiny inverse regressor; return its corpus, checkpoint path, source id."""
+    from src.shared.python.motion_matching.inverse.ood_rejection import (
+        fit_inverse_regressor_with_ood,
+    )
+
+    rng = np.random.default_rng(0)
+    kin = rng.normal(size=(8, 4, 2)).astype(np.float32)
+    knots = rng.normal(size=(8, 3, 2)).astype(np.float32)
+    _, rec = fit_inverse_regressor_with_ood(
+        kin, knots, epochs=1, seed=1, output_dir=tmp_path / "ckpt"
+    )
+    assert rec.checkpoint_path is not None
+    return kin, rec.checkpoint_path, f"inverse_regressor:{rec.checkpoint_sha256[:12]}"
+
+
+def _install_fake_mjx(
+    monkeypatch: pytest.MonkeyPatch, q_track: np.ndarray
+) -> dict[str, Any]:
+    """Stand in for JAX/MJX and the knot optimiser so the wiring runs without JAX."""
+    import types
+    from dataclasses import dataclass
+
+    from src.shared.python.motion_matching.execution import mjx_export
+
+    seen: dict[str, Any] = {}
+
+    @dataclass(frozen=True)
+    class KnotOptimisationSettings:
+        iterations: int = 40
+        method: str = "adam"
+        knot_spacing_s: float = 0.04
+
+    def optimise_reference(package: Any, settings: Any, init_delta: Any = None) -> Any:
+        seen["init_delta"] = init_delta
+        return types.SimpleNamespace(
+            q_best=np.zeros((2, 1)),
+            delta_best=np.zeros((3, 2)),
+            port_check_replay_marker_rms_m=0.05,
+            best_replay_marker_rms_m=0.04,
+            stop_reason="converged",
+        )
+
+    fake = types.ModuleType("fake_mjx_knot_optimiser")
+    fake.KnotOptimisationSettings = KnotOptimisationSettings  # type: ignore[attr-defined]
+    fake.load_mjx_package = lambda run: types.SimpleNamespace(  # type: ignore[attr-defined]
+        meta={"coordinate_order": ["j0", "j1", "j2"]},
+        arrays={"q_track": q_track},
+    )
+    fake.optimisation_receipt = lambda result, settings, **kw: {  # type: ignore[attr-defined]
+        "settings": dict(settings),
+        "stop_reason": result.stop_reason,
+    }
+    fake.optimise_reference = optimise_reference  # type: ignore[attr-defined]
+    fake._prepare = lambda package, settings: types.SimpleNamespace(  # type: ignore[attr-defined]
+        delta_shape=(3, 2)
+    )
+    monkeypatch.setitem(sys.modules, "jax", MagicMock())
+    monkeypatch.setitem(sys.modules, "mujoco.mjx", MagicMock())
+    monkeypatch.setitem(
+        sys.modules,
+        "src.engines.physics_engines.mujoco.python.motion_matching.mjx_knot_optimiser",
+        fake,
+    )
+    monkeypatch.setattr(mjx_export, "export_mjx_package", lambda run: None)
+    return seen
+
+
+def _preview_args(
+    ckpt: Path, *, trajectory_optimiser: str = "mjx-knots", fallback: bool = True
+) -> argparse.Namespace:
+    argv = [
+        "--capture",
+        "driver",
+        "--trajectory-optimiser",
+        trajectory_optimiser,
+        "--neural-mode",
+        "preview",
+        "--neural-checkpoint",
+        str(ckpt),
+    ]
+    if not fallback:
+        argv.append("--no-neural-fallback")
+    return build_parser().parse_args(argv)
+
+
+def _gate_receipt(args: argparse.Namespace) -> dict[str, Any]:
+    """A run receipt carrying the gate's neural block and the dynamics it needs."""
+    return {
+        "dynamics": {"marker_rms_m": 0.0011, "segment_rms_m": {"club": 0.0011}},
+        "neural": cli._neural_receipt_from_args(args),
+    }
+
+
+def _warm_start_row(receipt: dict[str, Any]) -> dict[str, Any]:
+    from scripts.benchmark_mjx_knot_solvers import warm_start_row_from_receipt
+
+    return warm_start_row_from_receipt(
+        "driver",
+        receipt,
+        wall_clock_s=1.0,
+        budget={"mjx_iterations": 60, "wall_clock_budget_s": 60.0},
+    )
+
+
+def test_preview_regressor_accepted_receipt_agrees_with_scoring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An accepted regressor proposal seeds the run; receipt and row both say so."""
+    kin, ckpt, source_id = _fit_checkpoint(tmp_path)
+    in_distribution = kin.mean(axis=0).astype(np.float32)
+    seen = _install_fake_mjx(monkeypatch, in_distribution)
+    monkeypatch.setattr(cli, "score_reference", lambda *a, **kw: _REPLAY_SCORE)
+    args = _preview_args(ckpt)
+    receipt: dict[str, Any] = _gate_receipt(args)
+    out_dir = tmp_path / "run"
+    out_dir.mkdir()
+
+    _apply_trajectory_optimiser(
+        args, out_dir, receipt, lane=MagicMock(), kin=MagicMock(), sim=MagicMock()
+    )
+
+    proposal = receipt["trajectory_optimiser"]["neural_proposal"]
+    neural = receipt["neural"]
+    assert proposal["accepted"] is True and neural["proposal"] == proposal
+    assert neural["executed_mode"] == "preview"
+    assert neural["disposition_status"] == "neural_accepted"
+    assert neural["model_id"] == proposal["source"] == source_id
+    assert "fallback_reason" not in neural and "reason" not in neural
+    assert seen["init_delta"] is not None
+    row = _warm_start_row(receipt)
+    assert row["status"] == "ok" and row["solver"] == "mjx-warm-start"
+    assert row["replay_marker_rms_m"] == pytest.approx(0.030)
+
+
+def test_preview_regressor_declined_receipt_agrees_with_scoring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An OOD decline seeds the classical start; receipt and row both say fallback."""
+    kin, ckpt, source_id = _fit_checkpoint(tmp_path)
+    seen = _install_fake_mjx(monkeypatch, kin[0] + 25.0)
+    monkeypatch.setattr(cli, "score_reference", lambda *a, **kw: _REPLAY_SCORE)
+    args = _preview_args(ckpt)
+    receipt: dict[str, Any] = _gate_receipt(args)
+    out_dir = tmp_path / "run"
+    out_dir.mkdir()
+
+    _apply_trajectory_optimiser(
+        args, out_dir, receipt, lane=MagicMock(), kin=MagicMock(), sim=MagicMock()
+    )
+
+    proposal = receipt["trajectory_optimiser"]["neural_proposal"]
+    neural = receipt["neural"]
+    assert proposal["accepted"] is False
+    assert "feature_range_exceeded" in proposal["fallback_reason"]
+    assert neural["proposal"] == proposal
+    assert neural["executed_mode"] == "classical_fallback"
+    assert neural["disposition_status"] == "classical_fallback"
+    assert neural["model_id"] == source_id
+    assert neural["fallback_reason"] == proposal["fallback_reason"]
+    assert seen["init_delta"] is None
+    row = _warm_start_row(receipt)
+    assert row["status"] == "unavailable" and "not accepted" in row["reason"]
+    assert "feature_range_exceeded" in row["reason"]
+
+
+def test_preview_regressor_declined_without_fallback_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Strict mode accepts the gate, then refuses an OOD decline in the optimiser."""
+    from src.tools.motion_matching.neural_cli import NeuralRunRejectedError
+
+    kin, ckpt, _ = _fit_checkpoint(tmp_path)
+    _install_fake_mjx(monkeypatch, kin[0] + 25.0)
+    args = _preview_args(ckpt, fallback=False)
+    receipt: dict[str, Any] = _gate_receipt(args)
+    assert receipt["neural"]["executed_mode"] == "preview"
+    out_dir = tmp_path / "run"
+    out_dir.mkdir()
+
+    with pytest.raises(NeuralRunRejectedError, match="rejected neural proposal"):
+        _apply_trajectory_optimiser(
+            args, out_dir, receipt, lane=MagicMock(), kin=MagicMock(), sim=MagicMock()
+        )
+    assert "trajectory_optimiser" not in receipt
+
+
+def test_preview_unloadable_checkpoint_falls_back_in_receipt_and_scoring(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bad checkpoint is recorded as a declined proposal, never a crash or a score."""
+    seen = _install_fake_mjx(monkeypatch, np.zeros((4, 2), dtype=np.float32))
+    monkeypatch.setattr(cli, "score_reference", lambda *a, **kw: _REPLAY_SCORE)
+    bad = tmp_path / "checkpoint_best.json"
+    bad.write_text("not a checkpoint", encoding="utf-8")
+    args = _preview_args(bad)
+    receipt: dict[str, Any] = _gate_receipt(args)
+    assert receipt["neural"]["executed_mode"] == "classical_fallback"
+    out_dir = tmp_path / "run"
+    out_dir.mkdir()
+
+    _apply_trajectory_optimiser(
+        args, out_dir, receipt, lane=MagicMock(), kin=MagicMock(), sim=MagicMock()
+    )
+
+    proposal = receipt["trajectory_optimiser"]["neural_proposal"]
+    assert proposal["accepted"] is False
+    assert "invalid regressor checkpoint" in proposal["fallback_reason"]
+    assert receipt["neural"]["executed_mode"] == "classical_fallback"
+    assert receipt["neural"]["fallback_reason"] == proposal["fallback_reason"]
+    assert seen["init_delta"] is None
+    row = _warm_start_row(receipt)
+    assert row["status"] == "unavailable"
+    assert "invalid regressor checkpoint" in row["reason"]
+
+
+def test_preview_regressor_without_optimiser_stage_is_classical_fallback(
+    tmp_path: Path,
+) -> None:
+    """Preview checkpoint with no optimiser stage never claims a preview receipt."""
+    _, ckpt, source_id = _fit_checkpoint(tmp_path)
+    args = _preview_args(ckpt, trajectory_optimiser="none")
+    receipt: dict[str, Any] = _gate_receipt(args)
+    assert receipt["neural"]["executed_mode"] == "preview"
+
+    _apply_trajectory_optimiser(
+        args, tmp_path, receipt, lane=MagicMock(), kin=MagicMock(), sim=MagicMock()
+    )
+
+    assert "trajectory_optimiser" not in receipt
+    assert receipt["neural"]["executed_mode"] == "classical_fallback"
+    assert receipt["neural"]["model_id"] == source_id
+    assert "trajectory optimiser" in receipt["neural"]["fallback_reason"]
+    row = _warm_start_row(receipt)
+    assert row["status"] == "unavailable" and "not accepted" in row["reason"]
+
+
+def test_preview_regressor_without_optimiser_stage_and_fallback_is_rejected(
+    tmp_path: Path,
+) -> None:
+    """Strict preview with no stage to apply the proposal fails closed."""
+    from src.tools.motion_matching.neural_cli import NeuralRunRejectedError
+
+    _, ckpt, _ = _fit_checkpoint(tmp_path)
+    args = _preview_args(ckpt, trajectory_optimiser="none", fallback=False)
+    receipt: dict[str, Any] = _gate_receipt(args)
+
+    with pytest.raises(NeuralRunRejectedError, match="rejected neural proposal"):
+        _apply_trajectory_optimiser(
+            args, tmp_path, receipt, lane=MagicMock(), kin=MagicMock(), sim=MagicMock()
+        )
+    assert "trajectory_optimiser" not in receipt
+
+
 def test_trajectory_optimiser_without_reference_is_an_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

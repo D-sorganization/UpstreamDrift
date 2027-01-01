@@ -30,6 +30,7 @@ __all__ = [
     "fit_inverse_regressor_with_ood",
     "load_regressor_proposal_initializer",
     "propose_knots_with_ood_guard",
+    "try_load_regressor_initializer",
 ]
 
 _HIDDEN, _BATCH, _WD, _RANGE_MARGIN, _MAHA_MARGIN = 64, 16, 1e-5, 0.05, 1.5
@@ -69,6 +70,10 @@ class CorpusOodBounds:
         _check(
             all(len(v) == d for v in vecs) and len(self.precision_flat) == d * d,
             "bound len mismatch",
+        )
+        _check(
+            all(math.isfinite(v) for vec in (*vecs, self.precision_flat) for v in vec),
+            "bounds must be finite",
         )
         _check(
             math.isfinite(self.max_mahalanobis) and self.max_mahalanobis > 0.0,
@@ -324,6 +329,10 @@ def _load_checkpoint_model(
     )
     if not shapes_ok:
         raise ValueError(f"{bad}: weight shapes do not match knot_shape")
+    if not all(bool(np.all(np.isfinite(w))) for w in weights):
+        raise ValueError(f"{bad}: weights must be finite")
+    if not bool(np.all(xs > 0.0)):
+        raise ValueError(f"{bad}: input scale xs must be positive")
     knot_shape = tuple(int(d) for d in raw_shape)
     return KinematicsKnotRegressor(seq_len, channels, knot_shape, weights), knot_shape
 
@@ -380,6 +389,20 @@ def load_regressor_proposal_initializer(
         "sidecar knot_shape does not match checkpoint",
     )
     return RegressorProposalInitializer(model, bounds, checkpoint_sha256=sha)
+
+
+def try_load_regressor_initializer(
+    checkpoint_path: Path | str,
+) -> tuple[RegressorProposalInitializer | None, str | None]:
+    """Load a regressor source, or return ``(None, reason)`` (fail closed).
+
+    The single place that words a checkpoint-load refusal, shared by the
+    neural gate and the optimiser stage so both record the same reason.
+    """
+    try:
+        return load_regressor_proposal_initializer(checkpoint_path), None
+    except (OSError, ValueError) as err:
+        return None, f"invalid regressor checkpoint: {err}"
 
 
 def propose_knots_with_ood_guard(

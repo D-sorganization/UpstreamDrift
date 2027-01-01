@@ -16,6 +16,7 @@ __all__ = [
     "ProposalInitializer",
     "ProposalUnavailableError",
     "StubProposalInitializer",
+    "UnavailableProposalInitializer",
     "validate_proposal",
 ]
 
@@ -67,6 +68,20 @@ class StubProposalInitializer:
 
         sha = hashlib.sha256(delta.tobytes()).hexdigest()
         return delta, self.source_id, sha
+
+
+class UnavailableProposalInitializer:
+    """Named source standing in for an unloadable checkpoint: always declines."""
+
+    def __init__(self, reason: str) -> None:
+        if not reason.strip():
+            raise ValueError("an unavailable proposal source needs a reason")
+        self._reason = reason
+        self.source_id = ""
+
+    def propose(self, package: MjxPackage) -> tuple[np.ndarray, str, str]:
+        """Decline with the loader's reason; a bad checkpoint never proposes."""
+        raise ProposalUnavailableError(self._reason, source_id=self.source_id)
 
 
 def validate_proposal(

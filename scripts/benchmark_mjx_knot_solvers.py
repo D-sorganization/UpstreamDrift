@@ -148,15 +148,24 @@ def warm_start_row_from_receipt(
 
     A run whose neural proposal was not accepted (for example a classical
     fallback) is recorded as ``unavailable`` with the ``fallback_reason``; a
-    missing ``neural_proposal`` block counts as not accepted. The MJX plant
-    and surrogate RMS fields never reach the row. Raises ``KeyError`` when an
-    accepted receipt has no ``shared_simulator_replay``.
+    missing ``neural_proposal`` block counts as not accepted, and a receipt
+    whose ``neural.executed_mode`` disagrees with an accepted proposal is
+    refused as inconsistent. The MJX plant and surrogate RMS fields never
+    reach the row. Raises ``KeyError`` when an accepted receipt has no
+    ``shared_simulator_replay``.
     """
     stage = receipt.get("trajectory_optimiser")
     raw = stage.get("neural_proposal") if isinstance(stage, dict) else None
     proposal = raw if isinstance(raw, dict) else {}
-    if proposal.get("accepted") is not True:
-        detail = proposal.get("fallback_reason") or "no accepted proposal"
+    neural = receipt.get("neural")
+    executed = neural.get("executed_mode") if isinstance(neural, dict) else None
+    accepted = proposal.get("accepted") is True
+    if not accepted or executed not in (None, "preview"):
+        detail = (
+            f"receipt neural.executed_mode is {executed!r}"
+            if accepted
+            else proposal.get("fallback_reason") or "no accepted proposal"
+        )
         reason = f"neural proposal not accepted: {detail}"
         return unavailable_row(capture, WARM_START_SOLVER, reason)
     row = row_from_receipt(

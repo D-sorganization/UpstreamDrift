@@ -159,6 +159,52 @@ def test_loader_fails_closed_on_ood_capture_or_wrong_bounds(tmp_path: Path) -> N
         load_regressor_proposal_initializer(solo)
 
 
+def test_loader_rejects_non_finite_weights_bounds_and_zero_xs(
+    tmp_path: Path,
+) -> None:
+    """Non-finite weights, zero input scale and NaN OOD vectors fail closed."""
+    import json
+
+    kin, knots = _make_corpus()
+    _, rec = fit_inverse_regressor_with_ood(
+        kin, knots, epochs=2, seed=7, output_dir=tmp_path / "w"
+    )
+    assert rec.checkpoint_path is not None
+    ckpt_path = rec.checkpoint_path
+    side_path = ckpt_path.with_name(OOD_BOUNDS_FILENAME)
+    payload = json.loads(ckpt_path.read_text(encoding="utf-8"))
+    side = json.loads(side_path.read_text(encoding="utf-8"))
+
+    def _write(mutated_payload: list, mutated_side: dict) -> None:
+        data = json.dumps(mutated_payload, separators=(",", ":")).encode()
+        ckpt_path.write_bytes(data)
+        mutated_side = {
+            **mutated_side,
+            "checkpoint_sha256": hashlib.sha256(data).hexdigest(),
+        }
+        side_path.write_text(json.dumps(mutated_side), encoding="utf-8")
+
+    nan_weights = json.loads(json.dumps(payload))
+    nan_weights[3][0][0][0] = float("nan")
+    _write(nan_weights, side)
+    with pytest.raises(ValueError, match="finite"):
+        load_regressor_proposal_initializer(ckpt_path)
+
+    zero_xs = json.loads(json.dumps(payload))
+    zero_xs[3][5] = [[0.0] * len(zero_xs[3][5][0])]
+    _write(zero_xs, side)
+    with pytest.raises(ValueError, match="positive"):
+        load_regressor_proposal_initializer(ckpt_path)
+
+    nan_bounds = json.loads(json.dumps(side))
+    nan_bounds["bounds"]["feature_min"] = [float("nan")] * len(
+        side["bounds"]["feature_min"]
+    )
+    _write(payload, nan_bounds)
+    with pytest.raises(ValueError, match="OOD bounds"):
+        load_regressor_proposal_initializer(ckpt_path)
+
+
 def test_non_finite_and_mismatched_dimensions_fail_closed() -> None:
     """NaN/Inf inputs and mismatched feature shapes raise ValueError fail-closed."""
     kin, knots = _make_corpus()
