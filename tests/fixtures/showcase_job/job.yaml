@@ -1,0 +1,12 @@
+version: 1
+name: synthetic-fixture
+inputs:
+  colour:
+    path: colour.txt
+    sha256: 517ae6f99cc1cfef6df7ff0dea02014a9ba1653ae923575ba52c45cdee611d15
+stages:
+  - name: frames
+    full: ["{python}", "-B", "{job_dir}/draw.py", "{out}", "{job_dir}"]
+    lightweight:
+      ["{python}", "-B", "{job_dir}/draw.py", "{out}", "{job_dir}", "{suffix}"]
+    outputs: [frames/00000.png]

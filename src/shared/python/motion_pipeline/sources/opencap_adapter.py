@@ -18,6 +18,7 @@ use :func:`opencap_session.load_opencap_session`.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 from src.shared.python.motion_pipeline.contracts import (
@@ -91,7 +92,7 @@ def normalize_opencap_marker_name(name: str) -> str:
     return _ALIASES.get(stripped.lower(), stripped)
 
 
-def _name_mapping(source_names: list[str]) -> dict[str, str]:
+def _name_mapping(source_names: Iterable[str], *, standalone: bool) -> dict[str, str]:
     """Map each source label to its canonical name, rejecting collisions."""
     mapping: dict[str, str] = {}
     claimed: dict[str, str] = {}
@@ -104,6 +105,8 @@ def _name_mapping(source_names: list[str]) -> dict[str, str]:
             )
         claimed[canonical] = source
         mapping[source] = canonical
+    if standalone and _AUGMENTED_MARKERS.isdisjoint(mapping.values()):
+        raise ValueError("No OpenCap augmented sites in the supplied TRC")
     return mapping
 
 
@@ -140,6 +143,7 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
 
     @classmethod
     def supports(cls, path: Path) -> bool:
+        """Recognize a session directory or a TRC with an OpenCap path hint."""
         p = Path(path)
         if p.is_dir():
             return bool(OpenCapSessionLayout.discover(p).marker_files)
@@ -155,8 +159,11 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         return any(token in filename for token in _MARKER_FILE_TOKENS)
 
     def metadata(self, path: Path) -> SourceMetadata:
+        """Read trial metadata and validate augmented labels for standalone files."""
         marker_file = self._resolve_marker_file(Path(path))
-        marker_metadata = TRCAdapter().metadata(marker_file)
+        marker_metadata, names = TRCAdapter().metadata_with_markers(marker_file)
+        if Path(path).is_file():
+            _name_mapping(names, standalone=True)
         return SourceMetadata(
             format_name=self.format_name,
             fps=marker_metadata.fps,
@@ -171,6 +178,7 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         path: Path,
         calibration: Calibration | None = None,
     ) -> CanonicalObservations:
+        """Load canonical observations with subject metadata for directory inputs."""
         p = Path(path)
         marker_file = self._resolve_marker_file(p)
         session_dir = p if p.is_dir() else None
@@ -183,10 +191,18 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         calibration: Calibration | None = None,
     ) -> CanonicalObservations:
         """Load one trial's TRC; ``session_dir`` supplies subject metadata."""
+        if session_dir is None:
+            # Validate declared columns before TRC folds them into dictionaries.
+            # load_checked treats metadata errors after loading as advisory.
+            self.metadata(marker_file)
         trajectory = TRCAdapter().load_checked(marker_file, calibration=calibration)
         if not isinstance(trajectory, MarkerTrajectory):
             raise TypeError("OpenCap marker import expected a MarkerTrajectory")
-        mapping = _name_mapping(trajectory.frames[0].marker_names)
+        # TRC omits occluded points. A site may first appear after frame zero.
+        names = dict.fromkeys(
+            name for frame in trajectory.frames for name in frame.markers
+        )
+        mapping = _name_mapping(names, standalone=session_dir is None)
         frames = [_normalize_marker_frame(f, mapping) for f in trajectory.frames]
         canonical_names = list(mapping.values())
         subject = (
@@ -222,6 +238,8 @@ class OpenCapSessionAdapter(MocapSourceAdapter):
         if path.is_dir():
             layout = OpenCapSessionLayout.discover(path)
             return layout.marker_files[layout.resolve_trial()]
-        if self._is_opencap_marker_file(path):
+        # Explicit uploads retain the suffix but lose the original file name.
+        # Registry probing stays conservative. load_trial checks site names.
+        if TRCAdapter.supports(path):
             return path
         raise ValueError(f"Not an OpenCap marker file or session directory: {path}")

@@ -34,11 +34,17 @@ from pydantic import (
     ValidationInfo,
 )
 
+from .coordinate_frame import (
+    CoordinateFrameSpec as CoordinateFrameSpec,
+    CoordinateFrameValidationError as CoordinateFrameValidationError,
+    resolve_coordinate_frame as resolve_coordinate_frame,
+)
 from .pose_contracts import (
     Matrix as Matrix,
     NeutralFrame,
     RotationMatrix as RotationMatrix,
     SensorFrame as SensorFrame,
+    check_confidence,
     check_rotation,
     reject_boolean,
 )
@@ -188,6 +194,9 @@ class Keypoint(BaseModel):
     )
     name: str | None = Field(default=None, description="Keypoint name (e.g., 'nose')")
 
+    _score = field_validator("confidence", mode="before")(check_confidence)
+    _numeric = field_validator("x", "y", "z", mode="before")(reject_boolean)
+
     @field_validator("x", "y", "z")
     @classmethod
     def check_finite(cls, v: float | None) -> float | None:
@@ -296,6 +305,8 @@ class Marker(BaseModel):
         default=None, description="Residual error (mm)", ge=0
     )
     occluded: bool = Field(default=False, description="Marker is occluded")
+
+    _numeric = field_validator("x", "y", "z", mode="before")(reject_boolean)
 
     @field_validator("x", "y", "z", "residual")
     @classmethod
@@ -1138,13 +1149,6 @@ def load_model(json_path: str | Path, model_class: type) -> BaseModel:
         return deserialize_model(f.read(), model_class)
 
 
-# =============================================================================
-# Backward Compatibility Shims (Deprecated)
-# =============================================================================
-# These re-exports provide backward compatibility with existing code.
-# New code should import directly from this module.
-
-
 __all__ = [
     # Strict base
     "StrictPhysicalModel",
@@ -1152,6 +1156,9 @@ __all__ = [
     "Calibration",
     "CameraIntrinsics",
     "CameraExtrinsics",
+    "CoordinateFrameSpec",
+    "CoordinateFrameValidationError",
+    "resolve_coordinate_frame",
     # Keypoint types
     "Keypoint",
     "KeypointFrame",

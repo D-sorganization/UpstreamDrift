@@ -58,6 +58,7 @@ from src.shared.python.physics.impact_model import (
     PostImpactState,
     PreImpactState,
 )
+from src.shared.python.physics.shaft_contact import HoselDelivery
 from src.shared.python.physics.terrain.materials import SurfaceMaterial
 
 logger = logging.getLogger(__name__)
@@ -375,6 +376,7 @@ class SwingBallFlightPipeline:
         self,
         swing: SwingState,
         *,
+        hosel: HoselDelivery | None = None,
         spin_factor: float = 1.0,
         club: str | None = None,
         divot_arc: SwingArc | None = None,
@@ -395,6 +397,7 @@ class SwingBallFlightPipeline:
 
         Args:
             swing: Clubhead kinematics at the moment of impact.
+            hosel: Optional shaft-tip delivery. Use tip velocity, physical face normal and zero loft override. The rigid solve replaces model-specific gear spin.
             spin_factor: Multiplier on the derived launch spin rate, e.g. the
                 lie spin cut from ``perturb_impact_rows`` (#14569). The
                 default 1.0 leaves the launch untouched.
@@ -430,7 +433,7 @@ class SwingBallFlightPipeline:
         pre = self._build_pre_impact_state(impact_swing)
 
         # Step 2: Solve impact
-        post = self._solve_impact(pre)
+        post = self._solve_contact(pre, hosel)
 
         # Step 3: Derive launch conditions
         launch = self._deriver.derive(post)
@@ -452,6 +455,8 @@ class SwingBallFlightPipeline:
             spin_clamped=spin_clamped,
             pre_clamp_launch=pre_clamp_launch if spin_clamped else None,
         )
+        if hosel is not None:
+            result.metadata.update(hosel.result_metadata())
         result.divot = divot
         self._validate_result_sanity(result)
 
@@ -470,6 +475,14 @@ class SwingBallFlightPipeline:
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
+
+    def _solve_contact(
+        self, pre: PreImpactState, hosel: HoselDelivery | None
+    ) -> PostImpactState:
+        """Solve impact with the hosel delivery when given, else the model solver."""
+        if hosel is None:
+            return self._solve_impact(pre)
+        return hosel.solve(pre, self.impact_params)
 
     @staticmethod
     def _apply_divot(

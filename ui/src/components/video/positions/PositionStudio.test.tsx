@@ -113,3 +113,26 @@ it('allows a cancelled edit and saves the chosen blend as a single PNG', async (
   expect(screen.getByText('B opacity 30%')).toBeTruthy();
   expect(screen.getByText('+325 ms')).toBeTruthy();
 });
+
+it('returns the selected position after a swap and keeps the pair on a failed seek', () => {
+  const main = document.createElement('video');
+  main.src = 'blob:first';
+  main.pause = vi.fn();
+  Object.defineProperties(main, {
+    currentSrc: { value: 'blob:first' },
+    duration: { value: 3 },
+    readyState: { value: 2 },
+  });
+  const close = vi.fn();
+  render(<PositionStudio {...props} player={{ current: main }} close={close} />);
+  pinPair();
+  click('Swap A and B');
+  main.src = 'blob:second';
+  click('Use position A');
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toBeVisible();
+  main.src = 'blob:first';
+  click('Use position A');
+  expect(main.currentTime).toBe(0.625);
+  expect(close).toHaveBeenCalledOnce();
+});

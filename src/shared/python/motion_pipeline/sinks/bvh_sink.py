@@ -11,14 +11,11 @@ from src.shared.python.motion_pipeline.contracts import (
     SkeletonRig,
 )
 
-from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
+from .base import MocapSinkAdapter, SinkWriteResult
 
 
-def _extract_joint_trajectory(
-    sink: MocapSinkAdapter, payload: Any, allow_lossy: bool
-) -> tuple[JointTrajectory, list[str]]:
-    """Extract a ``JointTrajectory`` and record fields dropped by BVH."""
-    traj, dropped = sink.resolve_channel(payload, allow_lossy)
+def _joint_losses(payload: Any, traj: JointTrajectory, dropped: list[str]) -> None:
+    """Record fields the joint format cannot restore."""
     wrapped = traj is not payload and not dropped
     if wrapped:
         for name in ("marker_reference", "subject", "sport", "club"):
@@ -45,7 +42,6 @@ def _extract_joint_trajectory(
     for key in ("root_translation", "joint_translations"):
         if traj.metadata.get(key):
             dropped.append(key)
-    return traj, dropped
 
 
 def _check_joints(traj: JointTrajectory) -> None:
@@ -158,24 +154,13 @@ def _validate_frames(traj: JointTrajectory, expected_dofs: int) -> None:
 class BVHSinkAdapter(MocapSinkAdapter):
     """Write a ``JointTrajectory`` or ``MotionTrajectory`` as BVH (degrees)."""
 
-    required_capability = "joint_trajectory"
+    joint_losses = staticmethod(_joint_losses)
     format_name: ClassVar[str] = "bvh"
     file_extensions: ClassVar[tuple[str, ...]] = (".bvh",)
 
-    def write(
-        self,
-        payload: Any,
-        dst: Path,
-        *,
-        allow_lossy: bool = False,
+    def _serialize(
+        self, traj: JointTrajectory, dst: Path, dropped: list[str]
     ) -> SinkWriteResult:
-        """Write *payload* as a canonical BVH file."""
-        traj, dropped = _extract_joint_trajectory(self, payload, allow_lossy)
-        if dropped and not allow_lossy:
-            raise LossyConversionError(
-                f"Writing to BVH drops fields {tuple(dropped)}; "
-                "pass allow_lossy=True to opt in"
-            )
         _check_joints(traj)
         hierarchy, columns = _render_hierarchy(traj.skeleton)
         _validate_frames(traj, len(columns))

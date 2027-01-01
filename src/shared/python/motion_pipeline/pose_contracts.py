@@ -13,6 +13,19 @@ def reject_boolean(value: object) -> object:
     return value
 
 
+def check_confidence(value: object) -> float:
+    """Reject boolean and out-of-range scores before coercion and after mutation."""
+    if isinstance(value, (bool, np.bool_)) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise ValueError("confidence must be numeric")
+    if not value >= 0:
+        raise ValueError("confidence must be greater than or equal to 0")
+    if not value <= 1:
+        raise ValueError("confidence must be less than or equal to 1")
+    return float(value)
+
+
 def check_rotation(v: list[list[float]]) -> list[list[float]]:
     """Require a finite orthonormal right-handed basis."""
     if len(v) != 3 or any(len(row) != 3 for row in v):
@@ -50,3 +63,19 @@ def _neutral(value: Matrix) -> Matrix:
 
 
 NeutralFrame = Annotated[Matrix, AfterValidator(_neutral)]
+
+
+TRIAD_LENGTH_M = 0.1
+
+
+def triad_parameters(labels: list[str]) -> dict[str, list[str] | list[float]]:
+    """Shared C3D UD_TRIAD v1 fields for export and validation."""
+    return {
+        "SCHEMA": ["ud-triad-v1"],
+        "LABELS": labels,
+        "LENGTH": [TRIAD_LENGTH_M],
+        "UNITS": ["m"],
+        "HANDEDNESS": ["right"],
+        "AXES": ["local X,Y columns / Z up"],
+        "FIDELITY": ["encoded"],
+    }

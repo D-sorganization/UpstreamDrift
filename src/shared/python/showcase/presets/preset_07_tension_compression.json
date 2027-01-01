@@ -1,0 +1,19 @@
+{
+  "schema_version": "showcase-preset/1",
+  "preset_id": "preset_07_tension_compression",
+  "preset_index": 7,
+  "output_relpath": "07_Tension_and_Compression_Shading.mp4",
+  "plate_id": "parkland_fairway",
+  "width": 1920,
+  "height": 1080,
+  "fps": 60.0,
+  "signed_load_legend": {
+    "tension_sign": "+",
+    "compression_sign": "-",
+    "tension_label": "Tension (+)",
+    "compression_label": "Compression (-)",
+    "tension_color_hex": "#D93829",
+    "compression_color_hex": "#1F6FEB",
+    "unit_label": "N"
+  }
+}

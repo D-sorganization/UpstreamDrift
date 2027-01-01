@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 
@@ -34,22 +34,9 @@ class TRCSinkAdapter(MocapSinkAdapter):
     format_name: ClassVar[str] = "trc"
     file_extensions: ClassVar[tuple[str, ...]] = (".trc",)
 
-    def write(
-        self,
-        payload: Any,
-        dst: Path,
-        *,
-        allow_lossy: bool = False,
+    def _serialize(
+        self, traj: MarkerTrajectory, dst: Path, dropped: list[str]
     ) -> SinkWriteResult:
-        """Write *payload* as a TRC v4 file, failing closed on lossy drops."""
-        traj, dropped = self.resolve_channel(payload, allow_lossy)
-        if traj.calibration is not None:
-            if not allow_lossy:
-                raise LossyConversionError(
-                    "TRC cannot store camera/sensor calibration; pass allow_lossy=True"
-                )
-            dropped.append("calibration")
-
         if not traj.frames:
             raise ValueError("MarkerTrajectory must contain at least one frame")
 

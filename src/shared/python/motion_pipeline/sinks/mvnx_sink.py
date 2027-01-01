@@ -9,8 +9,8 @@ from typing import Any, ClassVar
 
 from src.shared.python.motion_pipeline.contracts import MarkerTrajectory
 
-from .base import LossyConversionError, MocapSinkAdapter, SinkWriteResult
-from .qtm_tsv_sink import _extract_marker_trajectory
+from .base import ConversionPlan, MocapSinkAdapter, SinkWriteResult
+from .base import UnsupportedSinkFormatError
 from .trc_sink import _infer_fps
 
 
@@ -79,7 +79,7 @@ def _collect_segment_labels(traj: MarkerTrajectory) -> tuple[str, ...]:
     for frame_pos, frame in enumerate(frames):
         markers = frame.markers
         if set(markers) != expected_set:
-            raise ValueError(
+            raise UnsupportedSinkFormatError(
                 f"MVNX frame {frame_pos} segment mismatch: "
                 f"expected {expected}, got {tuple(markers)}"
             )
@@ -165,23 +165,22 @@ class MVNXSinkAdapter(MocapSinkAdapter):
     format_name: ClassVar[str] = "mvnx"
     file_extensions: ClassVar[tuple[str, ...]] = (".mvnx",)
 
-    def write(
-        self,
-        payload: Any,
-        dst: Path,
-        *,
-        allow_lossy: bool = False,
-    ) -> SinkWriteResult:
-        """Write *payload* as MVNX v4 XML, failing closed on lossy drops."""
-        traj, dropped = _extract_marker_trajectory(self, payload, allow_lossy)
-        if dropped and not allow_lossy:
-            raise LossyConversionError(
-                f"Writing to MVNX drops fields {tuple(dropped)}; "
-                "pass allow_lossy=True to opt in"
-            )
+    def plan(
+        self, payload: Any, source_path: Path | None, allow_lossy: bool
+    ) -> tuple[tuple[MarkerTrajectory, tuple[str, ...], float], ConversionPlan]:
+        """Check every frame before reporting that this stream can be exported."""
+        traj, plan = super().plan(payload, source_path, allow_lossy)
         labels = _collect_segment_labels(traj)
         _validate_timestamps(traj)
-        fps = _infer_fps(traj)
+        return (traj, labels, _infer_fps(traj)), plan
+
+    def _serialize(
+        self,
+        layout: tuple[MarkerTrajectory, tuple[str, ...], float],
+        dst: Path,
+        dropped: list[str],
+    ) -> SinkWriteResult:
+        traj, labels, fps = layout
         return self._write_text_result(
             dst,
             _format_mvnx_xml(traj, labels, fps),
