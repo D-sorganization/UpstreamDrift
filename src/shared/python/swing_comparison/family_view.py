@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Literal, Self
 
 import numpy as np
 from pydantic import Field, model_validator
 
-from .swing_family import SwingLibraryRecord, ValidityBadge
-from .variation import Identifier, SwingVariationBundle, SwingVariationSet, _Record
+from .swing_family import SwingFamilySpec, SwingLibraryRecord, ValidityBadge
+from .variation import (
+    Identifier,
+    SwingVariationBundle,
+    SwingVariationSet,
+    _Record,
+    _canonical,
+)
 from .variation_view import (
     FAILED_PLACEHOLDER,
     FIXTURE_WATERMARK,
@@ -27,6 +35,34 @@ Facet = Literal[
     "face_rotation_scale",
 ]
 _SPEED = {"target_chs_mph", "tempo_scale"}
+
+
+def _spec_hash_bound(spec: SwingFamilySpec, trace_hash: str) -> bool:
+    """Bind by WP-11 family hash, or WP-1 hash when family-only axes are default.
+
+    WP-1 bundles on main hash a SwingVariationSpec carrying only the speed
+    and arc axes; that class is absent on this branch, so its canonical
+    payload is rebuilt here from the same four fields it declares.
+    """
+    if spec.content_sha256() == trace_hash:
+        return True
+    if (
+        spec.lateral_shift_scale != 1.0
+        or spec.plane_tilt_deg != 0.0
+        or spec.lag_delta_deg != 0.0
+        or spec.face_rotation_scale != 1.0
+    ):
+        return False
+    payload = {
+        "arc_length_scale": spec.arc_length_scale,
+        "shaft_model": spec.shaft_model,
+        "target_chs_mph": spec.target_chs_mph,
+        "tempo_scale": spec.tempo_scale,
+    }
+    canonical = json.dumps(
+        _canonical(payload), sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest() == trace_hash
 
 
 class Selection(_Record):
@@ -56,7 +92,7 @@ class FamilyEntry(_Record):
         if (
             row.achieved_params is None
             or row.record_id != trace.bundle_id
-            or spec.content_sha256() != trace.spec_hash
+            or not _spec_hash_bound(spec, trace.spec_hash)
             or row.shaft_model_id != trace.shaft_model_id
             or spec.arc_length_scale != trace.arc_length_scale
             or row.achieved_params.achieved_chs_mph != trace.achieved_chs_mph

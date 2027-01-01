@@ -170,6 +170,56 @@ def test_scrub_also_returns_body_coordinates_and_serializes() -> None:
     assert type(view).model_validate_json(view.to_canonical_json()) == view
 
 
+def _wp1_spec_hash(**changes: Any) -> str:
+    """Canonical WP-1 SwingVariationSpec hash (class lands on main, not this branch)."""
+    import hashlib
+    import json
+
+    import importlib
+
+    variation = importlib.import_module("src.shared.python.swing_comparison.variation")
+    spec_type = getattr(variation, "SwingVariationSpec", None)
+    if spec_type is None:
+        payload = {
+            "arc_length_scale": 1.0,
+            "shaft_model": "flexible",
+            "target_chs_mph": None,
+            "tempo_scale": None,
+        } | changes
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return spec_type.model_validate(changes).content_sha256()
+
+
+def test_wp1_spec_hash_binds_when_family_only_axes_are_default() -> None:
+    row = entry("wp1", target_chs_mph=120.0)
+    trace = bundle(
+        "wp1",
+        spec_hash=_wp1_spec_hash(target_chs_mph=120.0, arc_length_scale=1.0),
+        arc_length_scale=1.0,
+    )
+    assert FamilyEntry(record=row.record, bundle=trace).bundle == trace
+    with pytest.raises(ValueError, match="not bound"):
+        FamilyEntry(
+            record=row.record,
+            bundle=bundle(
+                "wp1",
+                spec_hash=_wp1_spec_hash(target_chs_mph=121.0, arc_length_scale=1.0),
+                arc_length_scale=1.0,
+            ),
+        )
+    lagged = entry("lag", target_chs_mph=120.0, lag_delta_deg=5.0)
+    with pytest.raises(ValueError, match="not bound"):
+        FamilyEntry(
+            record=lagged.record,
+            bundle=bundle(
+                "lag",
+                spec_hash=_wp1_spec_hash(target_chs_mph=120.0, arc_length_scale=1.0),
+                arc_length_scale=1.0,
+            ),
+        )
+
+
 def test_library_record_exposes_requested_club_and_channel_quantity() -> None:
     item = entry("iron", club="7iron")
     assert item.record.requested_club == "7iron"
