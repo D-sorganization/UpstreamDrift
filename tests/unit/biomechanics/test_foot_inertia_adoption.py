@@ -21,6 +21,14 @@ MODELS = Path(__file__).resolve().parents[3] / "docs/development/full_body_model
 MODEL_NAMES = ("iron7", "driver")
 FOOT_BODIES = tuple(f"{p}_{s}" for s in "rl" for p in ("talus", "calcn", "toes"))
 CHANGED_KEYS = ("mass_kg", "com_m", "inertia_com_kg_m2")
+RTOL = 1e-12
+PRINTED_RTOL = 1e-6  # reference masses are quoted to seven significant figures
+
+
+def _assert_close(actual: Any, expected: Any) -> None:
+    """Bound the error by the Frobenius norm of the expected value."""
+    error = np.linalg.norm(np.subtract(actual, expected))
+    assert error <= RTOL * np.linalg.norm(expected)
 
 
 def _spec(model: str = "iron7") -> dict[str, Any]:
@@ -71,9 +79,9 @@ def test_foot_and_total_mass_deltas(model: str) -> None:
                 _bodies(document)[f"{part}_{side}"]["solids"][0]["mass_kg"]
                 for part in ("talus", "calcn", "toes")
             )
-            assert feet == pytest.approx(mass, abs=1e-6)
+            assert feet == pytest.approx(mass, rel=PRINTED_RTOL)
     drop = _total_mass(spec) - _total_mass(adopted)
-    assert drop == pytest.approx(1.1640908, abs=1e-6)
+    assert drop == pytest.approx(1.1640908, rel=PRINTED_RTOL)
 
 
 @pytest.mark.parametrize("model", MODEL_NAMES)
@@ -83,7 +91,7 @@ def test_applying_twice_changes_nothing_more(model: str) -> None:
     for name in FOOT_BODIES:
         first, second = (_bodies(d)[name]["solids"][0] for d in (once, twice))
         for key in CHANGED_KEYS:
-            np.testing.assert_allclose(second[key], first[key], rtol=0, atol=1e-12)
+            _assert_close(second[key], first[key])
 
 
 def _drop_anthropometry(spec: dict[str, Any]) -> None:
@@ -108,6 +116,22 @@ def test_rejects_malformed_specs_without_mutation(damage: Any) -> None:
     assert spec == snapshot
 
 
+@pytest.mark.parametrize("value", [True, float("nan"), float("inf"), -1.0, 0.0, "1"])
+@pytest.mark.parametrize("field", ["subject", "foot", "solid"])
+def test_rejects_invalid_numbers_without_mutation(field: str, value: Any) -> None:
+    spec = _spec()
+    target, key = {
+        "subject": (spec["subject"], "mass_kg"),
+        "foot": (spec["anthropometry"]["segments"]["foot"], "length_m"),
+        "solid": (_bodies(spec)["calcn_l"]["solids"][0], "mass_kg"),
+    }[field]
+    target[key] = value
+    snapshot = repr(spec)
+    with pytest.raises(ValueError):
+        with_foot_inertias(spec)
+    assert repr(spec) == snapshot
+
+
 def test_rejects_a_non_mapping() -> None:
     with pytest.raises(ValueError, match="Mapping"):
         with_foot_inertias([])  # type: ignore[arg-type]
@@ -126,10 +150,5 @@ def test_compiled_mujoco_takes_the_foot_mass_properties(model: str) -> None:
     expected = {**foot_inertias(spec, "r"), **foot_inertias(spec, "l")}
     for name, part in expected.items():
         body = compiled.body(name)
-        assert float(body.mass[0]) == pytest.approx(part.mass_kg, abs=1e-12)
-        np.testing.assert_allclose(
-            np.sort(body.inertia),
-            np.linalg.eigvalsh(part.inertia_com_kg_m2),
-            rtol=0,
-            atol=1e-12,
-        )
+        _assert_close(body.mass[0], part.mass_kg)
+        _assert_close(np.sort(body.inertia), np.linalg.eigvalsh(part.inertia_com_kg_m2))
