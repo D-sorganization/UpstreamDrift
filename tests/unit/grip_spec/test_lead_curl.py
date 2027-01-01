@@ -26,6 +26,7 @@ from src.shared.python.grip_spec.defaults import (
     LEAD_FINGERS_STAGE,
 )
 from src.shared.python.grip_spec.landmarks import LEAD_PALM_DIAGONAL
+from src.shared.python.grip_spec.lead_curl import LeadDiagonalSeat
 from src.shared.python.grip_spec.types import HandSize
 
 pytestmark = pytest.mark.unit
@@ -164,6 +165,20 @@ def test_finger_order_follows_the_authored_plan() -> None:
         curl_order=("lead_flat_pose", "ring", "index", "little", "middle"),
     )
     assert lead_finger_order(spec) == ("ring", "index", "little", "middle")
+
+
+def test_direct_seat_stores_a_unit_axis() -> None:
+    seat = LeadDiagonalSeat(
+        hand_length_m=0.19,
+        heel_pad_m=(0.0, 0.0, 0.0),
+        index_crease_m=(0.0, 0.08, 0.0),
+        axis_m=(0.0, 2.0, 0.0),
+        azimuth_deg=10.0,
+        span_m=0.08,
+    )
+    axis = np.asarray(seat.axis_m, dtype=float)
+    assert float(np.linalg.norm(axis)) == pytest.approx(1.0, abs=1e-12)
+    assert seat.axis_m == pytest.approx((0.0, 1.0, 0.0))
 
 
 @pytest.mark.parametrize("bad", [None, "curl", 3, object()])

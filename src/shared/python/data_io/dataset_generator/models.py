@@ -50,10 +50,10 @@ class SimulationSample:
     sample_id: int
     metadata: dict[str, Any]
     times: np.ndarray
-    positions: np.ndarray
-    velocities: np.ndarray
-    accelerations: np.ndarray
-    torques: np.ndarray
+    positions: np.ndarray | None
+    velocities: np.ndarray | None
+    accelerations: np.ndarray | None
+    torques: np.ndarray | None
     mass_matrices: np.ndarray | None = None
     bias_forces: np.ndarray | None = None
     gravity_forces: np.ndarray | None = None
