@@ -708,3 +708,47 @@ def verify_grip_fit_document(
         objective.neutral_deviation_deg(rotation),
         atol=_RECEIPT_ATOL_DEG,
     )
+
+
+def refit_wrist_zero(
+    angles: Array, wrist_base: Array, old_follower: Array, new_follower: Array
+) -> Array:
+    """Refit a rolled wrist chain after rotating its follower about the hinge.
+
+    Input and output are ordered (FInput, WInputX, WInputY) in radians.
+    Both followers map joint axes into the same hand body. Joint centres,
+    forearm axis and wrist base must stay fixed. The physical hand rotation
+    is preserved at every sample. No motion limits or capture priors apply.
+    """
+    followers = []
+    for name, value in (("old", old_follower), ("new", new_follower)):
+        matrix = _finite_array(value, name)
+        if matrix.shape != (3, 3):
+            raise ValueError("expected a single 3x3 follower rotation")
+        _require_rotations(matrix, name)
+        followers.append(matrix)
+    old, new = followers
+    source = _finite_array(angles, "angles")
+    if source.ndim != 2 or source.shape[1:] != (3,) or not len(source):
+        raise ValueError("expected a nonempty (frames, 3) wrist trajectory")
+    physical = wrist_rotation(source, wrist_base) @ old.T
+    target = physical @ new
+    # Middle angle of intrinsic YXZ. At lock the twist split is unobservable.
+    local = _base(wrist_base).T @ target
+    if np.any(np.hypot(local[:, 1, 0], local[:, 1, 1]) < 1e-7):
+        raise ValueError("singular wrist refit")
+    fit = np.asarray(
+        np.unwrap(wrist_angles(target, wrist_base), axis=0), dtype=np.float64
+    )
+    # Choose one branch for the entire trace. Choosing independently at
+    # each sample can introduce half turns near the branch boundary.
+    other = np.pi + fit * np.array([1.0, -1.0, 1.0])
+    for candidate in (fit, other):
+        candidate += 2 * np.pi * np.rint((source[0] - candidate[0]) / (2 * np.pi))
+    if np.linalg.norm(other[0] - source[0]) < np.linalg.norm(fit[0] - source[0]):
+        fit = other
+    if not np.allclose(
+        wrist_rotation(fit, wrist_base) @ new.T, physical, rtol=0, atol=1e-8
+    ):
+        raise ValueError("wrist refit changed the physical hand rotation")
+    return fit

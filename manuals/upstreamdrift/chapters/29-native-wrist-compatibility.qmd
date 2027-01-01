@@ -173,3 +173,36 @@ so the `Coupled` enum alone does not explain the donor disagreement. Tests skip
 native cases when OpenSim is unavailable; skips do not qualify the provider.
 The engineering-manual release remains blocked pending governed inventory,
 rendering, evidence and review.
+
+## Rolled Wrist Refit After Cuff Calibration
+
+For a skinned anthropometric chain, changing the wrist follower at fixed
+coordinates rotates the hand. Moving a wrist pivot alone leaves the previous
+zero in place. Neither operation preserves both the new zero and the fitted
+grip pose. The opt-in inverse kinematics function
+`refit_cuff_trajectory` pairs a revised model with a new position series.
+Use the original specification order, metres and radians. Rebuild the model
+before replay. Recompute velocities, efforts and any forward simulation.
+
+With the forearm twist, cock and extension coordinates $p,c,f$, rolled base
+$B$ and hand-to-joint transform expressed by follower axes $F$ in the hand,
+the physical rotation is $H = B R_y(-p) R_x(c) R_z(f) F^T$.
+The mirrored base and forearm sign changes cancel. The neutral reference is
+the posed cuff direction, using the shortest turn from the original forearm
+line about the wrist centre. The trail turn passes through the fixed weld.
+This proxy cannot establish an anatomical neutral or finger contact.
+
+Decompose $B^T H F_{new}$ in intrinsic YXZ order and negate the first
+angle. Reject a middle-angle absolute cosine below $10^{-7}$. Unwrap in time
+assuming adjacent rotations on each Euler channel differ by less than half
+a turn. Choose the equivalent branch nearest the initial coordinates.
+Reconstructed physical rotation entries must agree within $10^{-8}$ at
+every sample. The method assumes coaxial twist through the wrist and fixed
+joint centres. It applies no range limits and does not change the elbow path.
+Assess range violations, grip closure and landmark residuals independently.
+An unchanged physical bend can persist after recalibration.
+
+Reproduce the mirrored, twist, singularity, branch and coordinate-order
+checks with `python -m pytest tests/unit/motion_matching/test_wrist_refit.py`.
+See the rolled chain derivation in `motion_matching/grip_fit.py` and the
+cuff geometry in `motion_matching/execution/skinned_hand_wrists.py`.
