@@ -90,6 +90,9 @@ class LeadDiagonalSeat:
 
     def __post_init__(self) -> None:
         axis = unit_vector(self.axis_m, "axis_m")
+        object.__setattr__(
+            self, "axis_m", (float(axis[0]), float(axis[1]), float(axis[2]))
+        )
         offset = np.asarray(self.index_crease_m, float) - np.asarray(
             self.heel_pad_m, float
         )
