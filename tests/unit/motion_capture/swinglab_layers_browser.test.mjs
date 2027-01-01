@@ -252,14 +252,16 @@ test('local library compares uploads, reports failures and falls back offline', 
   // A loaded reference must not stay over an isolated or unlinked pose.
   for (const layout of ['overlay','split']) {
     await page.selectOption('#layout',layout);
-    const panes = layout==='split' ? 2 : 0;
+    const panes = layout==='split' ? 1 : 0;
+    // Count only the reference pane's name: the primary view may carry its own label.
+    const names = page.locator('.view-name:visible',{hasText:/^Reference/});
     const shown = async why => {
       assert.ok(await pinkPixels(page)>0, layout+': reference shown '+why);
-      assert.equal(await page.locator('.view-name:visible').count(),panes);
+      assert.equal(await names.count(),panes);
     };
     const gone = async why => {
       assert.equal(await pinkPixels(page),0, layout+': reference hidden '+why);
-      assert.equal(await page.locator('.view-name:visible').count(),0);
+      assert.equal(await names.count(),0);
     };
     await shown('with both parts');
     for (const part of ['arms','body']) {
