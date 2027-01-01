@@ -38,6 +38,7 @@ class SwingFamilySpec(_Record):
 
     @model_validator(mode="after")
     def check_speed(self) -> Self:
+        """Reject specs that set both speed controls."""
         if self.target_chs_mph is not None and self.tempo_scale is not None:
             raise ValueError("target_chs_mph and tempo_scale are mutually exclusive")
         return self
@@ -63,6 +64,7 @@ class AchievedParams(_Record):
 
     @model_validator(mode="after")
     def check_measurements(self) -> Self:
+        """Require at least one measured channel when achieved data is present."""
         if not self.model_dump(exclude_none=True):
             raise ValueError("Supply at least one measurement or omit achieved data")
         return self
@@ -88,6 +90,7 @@ class SwingLibraryRecord(_Record):
 
     @model_validator(mode="after")
     def check_outcome(self) -> Self:
+        """Enforce the execution, badge and receipt outcome invariants."""
         completed = self.execution_status == "completed"
         verified = self.validity_badge == "verified"
         failed = self.validity_badge == "diagnostic_failed"
@@ -113,6 +116,11 @@ class SwingLibraryRecord(_Record):
         ):
             raise ValueError("Admission requires delivered speed")
         return self
+
+    @property
+    def requested_club(self) -> Literal["driver", "7iron"]:
+        """Club named by this record's requested parameters."""
+        return self.requested_params.club
 
     @property
     def alpha_squared(self) -> float | None:

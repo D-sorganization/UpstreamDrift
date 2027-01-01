@@ -48,6 +48,7 @@ class FamilyEntry(_Record):
 
     @model_validator(mode="after")
     def bind(self) -> Self:
+        """Reject a trace that is not bound to this completed library record."""
         row, trace = self.record, self.bundle
         if trace is None:
             return self
@@ -72,8 +73,9 @@ class FamilyEntry(_Record):
         return tuple("speed" if k in _SPEED else k for k in changes) or ("baseline",)
 
     def matches(self, query: Selection) -> bool:
+        """Return whether this entry satisfies the club, axis and badge filters."""
         return (
-            (query.club is None or self.record.requested_params.club == query.club)
+            (query.club is None or self.record.requested_club == query.club)
             and (query.axis is None or query.axis in self.axes)
             and (query.badge is None or self.record.validity_badge == query.badge)
         )
@@ -82,6 +84,11 @@ class FamilyEntry(_Record):
 class Channel(_Record):
     series: OverlaySeries
     cursor: float
+
+    @property
+    def quantity(self) -> str:
+        """Quantity name of this channel's overlay series."""
+        return self.series.quantity
 
 
 class PeakLoad(_Record):
@@ -160,9 +167,9 @@ def _channels(item: FamilyEntry, phase: float) -> tuple[Channel, ...]:
 
 def _peaks(channels: tuple[Channel, ...]) -> dict[str, float]:
     return {
-        c.series.quantity: max(map(abs, c.series.y))
+        c.quantity: max(map(abs, c.series.y))
         for c in channels
-        if c.series.quantity.startswith("joint_torque_nm[")
+        if c.quantity.startswith("joint_torque_nm[")
     }
 
 
@@ -226,7 +233,7 @@ def compare_family(
         columns.append(
             Column(
                 record_id=key,
-                club=row.requested_params.club,
+                club=row.requested_club,
                 axes=item.axes,
                 badge=row.validity_badge,
                 placeholder=_placeholder(row, item),

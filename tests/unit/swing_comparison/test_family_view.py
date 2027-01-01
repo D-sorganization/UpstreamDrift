@@ -168,3 +168,14 @@ def test_scrub_also_returns_body_coordinates_and_serializes() -> None:
     assert [c.series.quantity for c in body] == ["body_q[0]", "body_q[1]"]
     assert [c.cursor for c in body] == [0.0, 0.0]
     assert type(view).model_validate_json(view.to_canonical_json()) == view
+
+
+def test_library_record_exposes_requested_club_and_channel_quantity() -> None:
+    item = entry("iron", club="7iron")
+    assert item.record.requested_club == "7iron"
+    assert item.matches(Selection(baseline_id="base", club="7iron"))
+    assert not item.matches(Selection(baseline_id="base", club="driver"))
+    view = compare_family((entry("base"), item), Selection(baseline_id="base"))
+    channel = view.columns[0].channels[0]
+    assert channel.quantity == channel.series.quantity
+    assert view.columns[1].club == "7iron"
