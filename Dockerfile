@@ -250,6 +250,7 @@ WORKDIR /workspace
 
 # src/engines/Simscape_Multibody_Models/ (MATLAB) excluded via .dockerignore
 COPY --chown=${USER_NAME}:${USER_NAME} src/ ./src/
+COPY --chown=${USER_NAME}:${USER_NAME} scripts/showcase07.py ./scripts/
 # The pinned Tools package roots (same five as Dockerfile.modular and
 # build_hooks.py). The build context must have vendor/ud-tools materialised
 # at the gitlink (CI: .github/actions/fetch-pinned-tools).

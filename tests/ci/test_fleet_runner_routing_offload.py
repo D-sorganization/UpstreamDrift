@@ -75,7 +75,8 @@ AUTHORIZATION_QUOTE = "Authorize all five on hosted runners."
 
 #: Credentials- or write-scoped jobs this lane deliberately keeps local:
 #: publication jobs (contents/pull-requests writes), incident reporters
-#: (issues: write), and the credentialed Fleet Policy Gate (app private key).
+#: (issues: write), the credentialed Fleet Policy Gate (app private key),
+#: and the artifact-publishing nightly render smoke.
 SENSITIVE_LOCAL_JOBS: dict[str, tuple[str, ...]] = {
     "Verify-Issue-Closure.yml": ("verify-closure",),
     "api-parity-matrix-artifact.yml": ("publish",),
