@@ -24,10 +24,10 @@ SIZE = 640
 SEGMENTS = {
     "head": ("Head", "#f5bf79"),
     "shoulder_girdle": ("Girdle", "#f58b6d"),
-    "upper_trunk": ("Upper trunk", "#4ad2be"),
-    "middle_trunk": ("Mid trunk", "#44b9d4"),
+    "upper_trunk": ("Upper Trunk", "#4ad2be"),
+    "middle_trunk": ("Mid Trunk", "#44b9d4"),
     "lower_trunk": ("Pelvis", "#6299ee"),
-    "upper_arm": ("Upper arms", "#c4a3f7"),
+    "upper_arm": ("Upper Arms", "#c4a3f7"),
     "forearm": ("Forearms", "#ab93f1"),
     "hand": ("Hands", "#f4a1be"),
     "thigh": ("Thighs", "#6191ed"),

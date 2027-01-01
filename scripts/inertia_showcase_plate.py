@@ -14,6 +14,8 @@ from scripts.inertia_showcase_render import Camera, ledger, SEGMENTS, SIZE
 from src.shared.python.body_part_viz.inertia_export import InertiaView
 from src.shared.python.motion_matching.trunk_motion import TRUNK_MOTION_NOTICE
 
+# Plain MuJoCo output is stamped on every frame (docs/rendering/README.md).
+PREVIEW_LABEL = "LIGHTWEIGHT PREVIEW"
 INK = "#edf4ff"
 MUTED = "#a3b6c9"
 MINT = "#65e3c3"
@@ -62,15 +64,15 @@ def plate(
     ) -> None:
         draw.text((x, y), message, fill=color, font=_font(size, bold), anchor=anchor)
 
-    text(30, 36, "Iron 7   /   Inertia and appearance", 30, INK, True)
-    text(650, 36, "Synthetic replay", 20, MUTED)
+    text(30, 36, "Iron 7   /   Inertia and Appearance", 30, INK, True)
+    text(650, 36, "Synthetic Replay", 20, MUTED)
     text(950, 36, "Inertia parity   PASS", 20, MINT, True)
     text(1298, 36, "estimated, unvalidated", 20, GOLD, True)
     draw.line((28, 73, 1572, 73), fill="#304359")
     top = 129
     for offset, pixels, title, subtitle in (
-        (0, skin, "01   Skin", "Procedural display mesh"),
-        (SIZE, solids, "02   Inertia", "Equivalent ellipsoids"),
+        (0, skin, "01   Skin", "Deprecated Loft Stand-In Mesh"),
+        (SIZE, solids, "02   Inertia", "Equivalent Ellipsoids"),
     ):
         text(offset + 30, 103, title, 22, INK, True)
         text(offset + SIZE - 24, 103, subtitle, 17, MUTED, anchor="rm")
@@ -102,11 +104,11 @@ def plate(
     draw.line((1304, top + 476, 1570, top + 476), fill="#304359")
     text(1304, top + 508, "System", 20, INK, True)
     text(1570, top + 508, f"{doc['total_mass_kg']:.3f}", 20, MINT, True, "rm")
-    text(1304, top + 553, "Centres of mass", 17, MUTED, True)
+    text(1304, top + 553, "Centres of Mass", 17, MUTED, True)
     _marker(draw, 1315, top + 586, True)
-    text(1338, top + 586, "Body and club", 17)
+    text(1338, top + 586, "Body and Club", 17)
     _marker(draw, 1315, top + 618, False)
-    text(1338, top + 618, "Individual solid", 17)
+    text(1338, top + 618, "Individual Solid", 17)
     text(
         30,
         801,
@@ -115,8 +117,9 @@ def plate(
         MINT,
         True,
     )
-    text(320, 801, "Size shows inertia per unit mass", 19, INK, True)
+    text(320, 801, "Size Shows Inertia per Unit Mass", 19, INK, True)
     text(780, 801, TRUNK_MOTION_NOTICE, 19, GOLD)
+    text(1570, 801, PREVIEW_LABEL, 20, GOLD, True, "rm")
     draw.line((30, 834, 1570, 834), fill="#304359", width=3)
     draw.line(
         (30, 834, 30 + 1540 * (i + 1) / len(view.sample_ids), 834), fill=MINT, width=3

@@ -36,7 +36,9 @@ python3 -m scripts.inertia_showcase render /tmp/paired-stages
   properties and the generalized mass matrix at three separately seeded poses.
   A pass does not establish anatomical accuracy or validate joint power.
 - **Render** repeats verification, refuses an absent or changed report and
-  produces `clips/oblique.mp4` and `clips/front.mp4`. Each 72-frame H.264
+  produces `clips/oblique_LIGHTWEIGHT_PREVIEW.mp4` and
+  `clips/front_LIGHTWEIGHT_PREVIEW.mp4`. These plain MuJoCo previews are stamped
+  `LIGHTWEIGHT PREVIEW` on every frame and are not Blender showcase output. Each 72-frame H.264
   file has an adjacent JSON manifest with the source and effective spec,
   camera, sample IDs, time in seconds, engine, build settings, motion source
   and hashes of the report and video. The two clips are staged together.
@@ -50,8 +52,8 @@ digest identify different documents.
 ## Reading the Plates
 
 Both panels use the same orthographic camera and the same compiled body
-frames for each time sample. The left panel uses the project's procedural
-rigid skin. The right panel transforms unit spheres using the principal
+frames for each time sample. The left panel uses the deprecated procedural
+loft body as a stand-in, not the current skinned golfer model (#15648). The right panel transforms unit spheres using the principal
 axes and semi-axes checked by the parity report. White dots show individual
 solid centres of mass, including centres behind other solids. Gold crosses
 mark the combined body and club centre. Sizes encode inertia per unit mass.

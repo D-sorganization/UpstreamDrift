@@ -91,7 +91,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     require_example(bundle)
     parity = root / "parity.md"
     if parity.exists() or opts.stage == "render":
-        if parity.read_bytes() != report.encode():
+        if not parity.is_file() or parity.read_bytes() != report.encode():
             raise ValueError("Parity report does not match the current replay")
     else:
         with parity.open("xb") as file:
@@ -105,7 +105,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         staged = Path(tmp) / "clips"
         staged.mkdir()
         for label, angle in (("oblique", 32.0), ("front", 90.0)):
-            clip = staged / f"{label}.mp4"
+            clip = staged / f"{label}_LIGHTWEIGHT_PREVIEW.mp4"
             manifest = clip.with_suffix(".json")
             settings = render(bundle, view, angle, clip)
             record = {
