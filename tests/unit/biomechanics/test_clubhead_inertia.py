@@ -94,6 +94,14 @@ def test_bad_mass_is_rejected(mass: object) -> None:
         with_mesh_head_inertia(spec)
 
 
+@pytest.mark.parametrize("mass", [1e308, 5e-324, 1e-320])
+def test_mass_without_a_representable_tensor_is_rejected(mass: float) -> None:
+    spec = _spec()
+    _head(spec)["mass_kg"] = mass
+    with pytest.raises(ValueError, match="mass_kg"):
+        with_mesh_head_inertia(spec)
+
+
 def test_rejects_rotated_head_axes_and_non_mappings() -> None:
     spec = _spec()
     _head(spec)["placement"][0][0] = -1.0

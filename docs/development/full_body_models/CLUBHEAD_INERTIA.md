@@ -12,7 +12,9 @@ uniform density and the stored mass $m$. Its central tensor $I_h$ in the head
 frame is integrated by `bunkershot3d` `compute_mass_properties`, then rotated to
 the club-body frame by $R$ = face roll after head-to-club rotation, mirrored in
 club $x$ for a left-handed golfer: $I_c = R I_h R^T$, in kg m². Woods are
-refused because a hollow head is not a uniform solid.
+refused because a hollow head is not a uniform solid. A mass whose tensor is not
+finite and positive definite in floating point (overflow, or moments below the
+smallest normal number) is refused with `ValueError`.
 
 For the public 7-iron fixture ($m = 0.268$ kg) the principal moments are
 4.210e-5 (heel to toe), 1.2408e-4 and 1.5546e-4 (face normal) kg m².

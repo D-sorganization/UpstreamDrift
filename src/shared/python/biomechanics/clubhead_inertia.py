@@ -67,8 +67,9 @@ def with_mesh_head_inertia(spec: Mapping[str, Any]) -> dict[str, Any]:
 
     Preconditions, raising ``ValueError``: ``spec`` is a mapping describing an
     iron club with one ``Clubhead`` solid on the club-body axes and a positive,
-    finite mass. Postconditions: only that solid's ``inertia_com_kg_m2`` differs;
-    the input is untouched.
+    finite mass whose tensor is representable in floating point. Postconditions:
+    only that solid's ``inertia_com_kg_m2`` differs and it is finite and
+    positive definite; the input is untouched.
     """
     if not isinstance(spec, Mapping):
         raise ValueError("spec must be a mapping")
@@ -80,5 +81,13 @@ def with_mesh_head_inertia(spec: Mapping[str, Any]) -> dict[str, Any]:
     mass = finite_real_array(solid.get("mass_kg"), "mass_kg")
     if mass.shape != () or mass <= 0:
         raise ValueError("mass_kg must be one positive number")
-    solid["inertia_com_kg_m2"] = _mesh_tensor(club, float(mass)).tolist()
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        tensor = _mesh_tensor(club, float(mass))
+    # Below the smallest normal float the moments underflow and lose precision.
+    if not (
+        np.isfinite(tensor).all()
+        and np.linalg.eigvalsh(tensor)[0] >= np.finfo(float).tiny
+    ):
+        raise ValueError(f"mass_kg={float(mass)!r} gives no representable tensor")
+    solid["inertia_com_kg_m2"] = tensor.tolist()
     return result
