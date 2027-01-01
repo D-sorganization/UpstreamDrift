@@ -19,3 +19,14 @@ All differentiated poses are estimated. Independent hand angles are unavailable 
 Run python -m pytest tests/shared/python/momentum/core for synthetic verification.
 Absolute limits are 1e-9 for partition, transfer and open-chain balance and 1e-6 for analytic spin.
 These checks do not validate capture calibration, contact forces or post-impact dynamics.
+
+## Two-Swing Comparison
+
+`compare.compare(subject, reference)` aligns two swings by address, top, transition, delivery, impact and finish
+(linear in time between events) and returns subject-minus-reference traces; `to_wire` gives strict JSON.
+Both payloads must share one world frame. The original v1 payloads are embedded unchanged as `subject` and
+`reference`; `subject_frame` and `reference_frame` give the synchronized frame for each phase sample.
+Normalisation: angular momentum by Mh², linear momentum by Mh, force by Mg, moment by Mgh.
+Uncertainty is a sensitivity estimate only: event timing shift combined with supplied interface error floors.
+It excludes marker, inertia and club model error. `score` is RMS difference over RMS uncertainty, address to impact.
+`thoracic` is the lower body acting on the upper body.
