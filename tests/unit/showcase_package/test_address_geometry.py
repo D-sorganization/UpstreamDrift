@@ -7,6 +7,7 @@ import pytest
 
 from scripts.showcase_package import address_geometry as ag
 
+pytestmark = pytest.mark.unit
 
 RB = ag.BALL_RADIUS_M
 
@@ -34,7 +35,7 @@ def test_old_driver_ball_on_turf_under_the_head_fails() -> None:
 
 def test_placed_driver_ball_is_teed_ahead_of_the_face() -> None:
     ball = ag.address_ball("driver", DRIVER)
-    assert ag.check_address_geometry("driver", ball, DRIVER) == []
+    assert ag.check_address_geometry("driver", ball.tolist(), DRIVER) == []
     assert ball[1] < DRIVER[:, 1].min() - RB  # target is -y
     assert 0.035 <= ball[2] - RB <= 0.055
 
