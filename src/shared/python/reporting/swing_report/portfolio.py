@@ -3,7 +3,9 @@
 ``build_portfolio`` checks a portfolio document and computes everything a page
 shows, through the swing report and comparison services. ``render_portfolio`` puts
 that page data and the renderer (``portfolio.mjs``) into one HTML file that loads
-nothing. A portfolio holds embedded documents only; a file name is refused.
+nothing. A portfolio holds embedded documents only; a file name is refused, and so
+is a video: the offline portfolio shows none, so the error points to the
+single-swing report.
 """
 
 from __future__ import annotations
@@ -20,7 +22,6 @@ from typing import Any
 import numpy as np
 
 from src.shared.python.anatomical_angles.wrist_release import WRIST_LABELS
-from src.shared.python.biomechanics.conventions import finite_scalar
 
 from .capture_comparison import compare_reports
 from .capture_report import (
@@ -36,10 +37,7 @@ from .capture_report import (
 PORTFOLIO, PAGE = "portfolio", "portfolio_page"
 # Reports, and comparisons, in one portfolio. Bounds the work of one request.
 MAX_ENTRIES = 50
-# Base64 text of all videos together, about 48 MB of video.
-MAX_VIDEO_CHARACTERS = 64 * 2**20
 _ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
-_VIDEO = re.compile(r"data:video/(mp4|webm);base64,[A-Za-z0-9+/]+={0,2}")
 _IMPORT = re.compile(
     r"^import \{[^}]*\} from '\./portfolio_parts\.mjs';$", re.MULTILINE
 )
@@ -58,20 +56,6 @@ def _entries_of(value: Any, where: str) -> list[Any]:
     if len(items) > MAX_ENTRIES:
         raise ValueError(f"{where} takes at most {MAX_ENTRIES} entries")
     return items
-
-
-def _video(value: Any, where: str) -> Document:
-    doc = object_with(value, {"media", "impact_s"}, where)
-    media = doc["media"]
-    if (
-        type(media) is not str
-        or not _VIDEO.fullmatch(media)
-        or (len(media) - media.index(",") - 1) % 4
-    ):
-        raise ValueError(f"{where}/media must be an embedded MP4 or WebM video")
-    if finite_scalar(doc["impact_s"], f"{where}/impact_s") < 0:
-        raise ValueError(f"{where}/impact_s must not be negative")
-    return doc
 
 
 def _inclination_deg(reading: SwingReading) -> float | None:
@@ -95,24 +79,20 @@ def _entries(value: Any) -> tuple[dict[str, SwingReading], list[Document]]:
             raise ValueError(
                 f"{where}/id must be unique: lowercase letters, digits and hyphens"
             )
+        if doc["video"] is not None:
+            raise ValueError(
+                f"{where}/video: the offline portfolio shows no video; "
+                "use the single-swing report instead"
+            )
         reading = readings[name] = read_report(doc["report"])
-        if doc["video"] is not None and reading.kind != SWING:
-            raise ValueError(f"{where}: an averaged reference has no video")
         entries.append(
             {
                 "id": name,
                 "report": reading.document,
                 "plane_inclination_deg": _inclination_deg(reading),
-                "video": (
-                    None
-                    if doc["video"] is None
-                    else _video(doc["video"], f"{where}/video")
-                ),
+                "video": None,
             }
         )
-    videos = (entry["video"] for entry in entries if entry["video"] is not None)
-    if sum(len(video["media"]) for video in videos) > MAX_VIDEO_CHARACTERS:
-        raise ValueError("the videos are too large for one portfolio")
     if not any(reading.kind == SWING for reading in readings.values()):
         raise ValueError("a portfolio needs at least one swing")
     return readings, entries
