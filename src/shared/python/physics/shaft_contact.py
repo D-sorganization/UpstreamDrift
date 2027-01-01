@@ -57,9 +57,19 @@ class HoselDelivery:
 
     @classmethod
     def from_run(
-        cls, run: ShaftRun, club: ClubBuild, center: Vector
+        cls,
+        run: ShaftRun,
+        club: ClubBuild,
+        center: Vector,
+        *,
+        bulge_radius_m: float | None = None,
+        roll_radius_m: float | None = None,
+        half_width_m: float = 0.05,
     ) -> tuple[HoselDelivery, ...]:
-        """Pair each tip-site world position with its simultaneous flexible triad."""
+        """Pair each tip-site world position with its simultaneous flexible triad.
+
+        Face curvature and half-width, in metres, apply to every sample.
+        """
         if (
             run.tip_world_m is None
             or not len(run.times_s)
@@ -67,7 +77,15 @@ class HoselDelivery:
         ):
             raise ValueError("Expected one terminal pose per sample")
         return tuple(
-            cls(club, r, center, (p[0], p[1], p[2]))
+            cls(
+                club,
+                r,
+                center,
+                (p[0], p[1], p[2]),
+                bulge_radius_m,
+                roll_radius_m,
+                half_width_m,
+            )
             for r, p in zip(run.tip_rotation, run.tip_world_m, strict=True)
         )
 
