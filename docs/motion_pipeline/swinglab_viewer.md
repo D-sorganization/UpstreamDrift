@@ -562,3 +562,50 @@ Convert Intel C3D positions to RW3 (+Z up, gaps and sample rate retained, no ana
 ```bash
 python3 -m src.motion_capture.swinglab_coaching swing.c3d swing.rw3
 ```
+
+## Mixing Body and Arm Clocks
+
+Choose **Mix** and clear **Link** to hold either clock while moving the other.
+Playback and the transport follow the last clock moved. Use arrow keys while a
+slider has focus. **Reset** restores both clocks to that source frame.
+Teal marks the body and amber marks arms carried by the thorax. Arms-only
+display retains the thorax attachment. **Save pose** exports one labelled
+kinematic replay sample in display metres with both source times in seconds.
+The same thorax gate and rigid carry as Motion Layers apply. Source samples
+and annotations remain unchanged. A failed split leaves full playback available.
+
+## Local Swing Library
+
+Double-click `Open-SwingLab.cmd` beside the bundled HTML with Python 3.10+
+installed. In a source checkout, build the page first with the command above
+and put it beside the launcher. Put RW3 and Intel C3D files in `references`
+beside the launcher or set `SWINGLAB_REFERENCES` to an external directory.
+Restart the launcher to refresh the available files. Close the console to
+stop the loopback server. Each session uses opaque slots, no-store responses,
+and a new URL. Keep that URL and any local exports private.
+
+Select a swing and a reference. Pick **Overlay** or **Side by side**.
+Drag in additional captures or use **Open swing**. Unsupported or unreadable
+files are reported separately. With no usable library the viewer supplies
+two synthetic examples. Files above 32 MiB are excluded by the launcher.
+
+### Comparison Timing and Frames
+
+Each recording uses its inferred display axes, in metres with Z up. Subtract
+the difference between the two display centres to align the overlay.
+Anatomical left and right, stance and target orientation still need inspection.
+There is no avatar fitting, rescaling or force calculation.
+
+Without manually edited pins, the display estimates P7 from the largest
+valid consecutive club displacement, leaving room for all ten events. P4
+uses the highest valid prior club sample at least three frames earlier.
+These guides assume uniform sampling and can be wrong with gaps, outliers,
+multiple swings or a misplaced club sensor. Missing evidence falls back to
+the evenly spaced guides. Any manual event edit takes precedence for that
+recording. The estimates never set confirmed report or metric inputs.
+
+At each primary frame, interpolate its fraction between adjacent event pins
+onto the corresponding reference interval and round to a native frame.
+Playback outside the reference window hides the ghost. Verify the estimates
+and set pins in **Analysis** before interpreting differences.
+Reproduce with the synthetic library and `node --test tests/unit/motion_capture/swinglab_library.test.mjs`.

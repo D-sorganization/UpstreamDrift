@@ -114,14 +114,10 @@ function trailStart() {
 }
 const railTrack = () => swing.tracks.find((track) => track.item === $('joint').value);
 
-function render() {
-  const { yaw, pitch, distance, target } = orbit, flat = distance * Math.cos(pitch);
-  camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
-  camera.lookAt(target);
-  drawViews();
-}
-
-const splitOn = () => !swing?.replay && Boolean(ghost) && $('split').checked;
+// Mix compares a reference only against a whole pose on one shared source clock.
+const soloMix = () => mixer.active
+  && ($('layout').value==='solo' || $('isolate').value!=='both' || !$('linkClocks').checked);
+const splitOn = () => !swing?.replay && Boolean(ghost) && !soloMix() && $('split').checked;
 const viewNames = ['Player A', 'Reference'].map((name) => {
   const label = Object.assign(document.createElement('span'), { className: 'view-name', textContent: name, hidden: true });
   $('stage').append(label);
@@ -130,7 +126,7 @@ const viewNames = ['Player A', 'Reference'].map((name) => {
 const stageViews = () => splitViewports($('stage').clientWidth || 1, $('stage').clientHeight || 1);
 
 /** One view, or Player A beside the reference, each framed on its own golfer. */
-function drawViews() {
+function render() {
   const split = splitOn(), { clientWidth: w, clientHeight: h } = $('stage');
   const views = split ? stageViews() : [{ x: 0, y: 0, w, h }];
   viewNames.forEach((label, i) => {
@@ -138,9 +134,15 @@ function drawViews() {
     if (split) Object.assign(label.style, { left: `${views[i].x + 8}px`, top: `${views[i].y + views[i].h - 30}px` });
   });
   camera.aspect = Math.max(1, views[0].w) / Math.max(1, views[0].h); camera.updateProjectionMatrix();
+  // Frame each viewport after layout changes without resetting the user's orbit or zoom.
+  const { yaw, pitch, target } = orbit;
+  const distance = orbit.distance * Math.min(1.8, Math.max(1, 1 / camera.aspect));
+  const flat = distance * Math.cos(pitch);
+  camera.position.set(target.x + flat * Math.cos(yaw), target.y + flat * Math.sin(yaw), target.z + distance * Math.sin(pitch));
+  camera.lookAt(target);
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
-  views[0].hide = ghost.skeleton.objects;
+  views[0].hide = ghost.studio ? [...ghost.skeleton.objects,ghost.studio.object] : ghost.skeleton.objects;
   views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   if (swing.centers) views[1].hide.push(swing.centers.object);
   renderViews(renderer, h, views, (view) => {
@@ -359,21 +361,22 @@ function updateRotation() {
 }
 
 function show(frame) {
-  if (!swing.replay) coach.show(frame);
+  if (!swing.replay && !mixer.active) coach.show(frame);
   swing.frame = frame;
   $('frame').value = frame;
   $('time').textContent = swing.rate ? `${(frame / swing.rate).toFixed(4)} s` : `Frame ${frame}`;
   $('status').textContent = frameDescription(railTrackAt(frame), frame);
   if (swing.replay) layerControls.show(frame);
-  else {
+  else if (!mixer.active) {
     showAngle();
     if ($('inspector').open || frame === 0) showInspector(frame);
     const values = swing.metrics(frame);
     for (const update of metricCells) update(values);
     showDelivery();
   }
-  swing.skeleton.show(frame);
-  swing.studio.show(frame);
+  const visibleFrame = mixer.active ? mixer.draw(frame) : frame;
+  swing.skeleton.show(visibleFrame);
+  swing.studio.show(visibleFrame);
   if (swing.centers?.ground.visible) swing.centers.show(trailStart(), frame);
   displayGhost(frame);
   for (const view of swing.traces) if (view.object.visible) view.show(trailStart(), frame);
@@ -419,6 +422,8 @@ function fitStage() {
     const sides = [box($('head')).bottom, window.innerWidth - box($('drawer')).left, window.innerHeight - box(below).top, panel ? box(panel).right + 8 : 0];
     inset = sides.map((px) => `${Math.ceil(px)}px`).join(' ');
   }
+  if (document.body.classList.contains('mixing'))
+    inset = Math.ceil($('mixHead').getBoundingClientRect().bottom)+'px 0 '+Math.ceil(innerHeight-$('mixDeck').getBoundingClientRect().top)+'px';
   $('stage').style.inset = inset;
 }
 
@@ -525,6 +530,7 @@ function load(parsed, source, override, anchors = []) {
   const [x, y, z] = state.matrix;
   const rotation = [x, z.map((v) => -v), y];
   const tracks = applyFrameRotation(raw, rotation);
+  mixer.leave();
   layerControls.leave();
   layerControls.reset();
   // New axes for the same recording keep its pins and ghost; another recording clears them.
@@ -558,7 +564,8 @@ function load(parsed, source, override, anchors = []) {
   swing?.traces.forEach((view) => view.dispose());
   swing?.skeleton.objects.forEach(({ geometry, material }) => { geometry.dispose(); material.dispose(); });
   const traces = tracks.map((track) => createTraceView(THREE, track));
-  swing = { metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(tracks, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation, filename: source === 'Local file' ? parsed.fileName : source };
+  const display = tracks.map(track => ({...track}));
+  swing = { display, metrics: captureMetrics(parsed), parsed, tracks, traces, skeleton: createSkeleton(display, { parsed }), view: addressView(tracks), gaps: [], frame: 0, last: tracks[0].frames - 1, rate: parsed.sampleRate, playbackRate: parsed.playbackRate, up: state.up, rotation, filename: source === 'Local file' ? parsed.fileName : source };
   swing.frameConfirmed = false; // Only the Confirm control sets this.
   $('upAxis').value = state.up; $('targetAxis').value = state.target;
   clearAxes(); captureSummary(parsed, tracks);
@@ -570,7 +577,7 @@ function load(parsed, source, override, anchors = []) {
   updatePins();
   scene.add(...swing.skeleton.objects, ...traces.map((view) => view.object));
   placeFloor(tracks);
-  swing.studio = createStudio(THREE, tracks, measuredBox(tracks), floorGrid.position.z);
+  swing.studio = createStudio(THREE, display, measuredBox(tracks), floorGrid.position.z);
   swing.studio.tint($('sides').checked); scene.add(swing.studio.object);
   resize(); aim('Home');
   scene.add(guides);
@@ -602,8 +609,6 @@ function resetCaptureExport() {
 function aim(name) {
   const { target, ...angles } = cameraPreset(name, swing.view);
   Object.assign(orbit, angles);
-  // A narrow window needs a longer view to keep the swing's width in frame.
-  orbit.distance *= Math.min(1.8, Math.max(1, 1 / camera.aspect));
   orbit.target.fromArray(target); render();
 }
 
@@ -672,7 +677,10 @@ async function openFile(file) {
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       parsed.captureId = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
     }
-    if (request === generation) load(parsed, 'Local file');
+    if (request === generation) {
+      if (mixer.active && libraryUpload) libraryUpload(parsed);
+      else load(parsed, 'Local file');
+    }
   } catch (error) { failed(error); }
 }
 
@@ -683,8 +691,13 @@ const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixe
 
 function displayGhost(frame) {
   if (!ghost || swing.replay) return;
-  const mapped = ghostFrame(swing.pins, ghost.pins, frame);
+  const mapped = soloMix() ? null : mixer.active && ghost.sync
+    ? ghostFrame(swing.sync,ghost.sync,frame) : ghostFrame(swing.pins,ghost.pins,frame);
   for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
+  if (ghost.studio) {
+    ghost.studio.object.visible = mapped !== null && splitOn();
+    if (ghost.studio.object.visible) ghost.studio.show(mapped);
+  }
   if (mapped !== null) ghost.skeleton.show(mapped);
   $('ghostTime').textContent = mapped === null ? 'Ghost outside P1–P10' : `Ghost · ${nativeStamp(mapped, ghost.rate)}`;
 }
@@ -731,16 +744,37 @@ function removeGhost() {
     object.geometry.dispose();
     object.material.dispose();
   }
+  if (ghost.studio) {
+    scene.remove(ghost.studio.object);
+    ghost.studio.dispose();
+  }
   ghost = null;
   $('ghostTime').textContent = '';
 }
 
 /** Show a ghost in the main recording's display axes; both files must share their source axes. */
-function placeGhost({ raw, pins, rate, parsed }) {
-  const tracks = applyFrameRotation(raw, swing.rotation), skeleton = createSkeleton(tracks, { overlay: true });
+function placeGhost({ raw, pins, rate, parsed, aligned=false, tracks:prepared }) {
+  const tracks = aligned ? prepared : applyFrameRotation(raw, swing.rotation), skeleton = createSkeleton(tracks, { overlay: true });
   removeGhost();
   const offset = new THREE.Vector3(...addressView(tracks).center).sub(point.fromArray(swing.view.center));
-  ghost = { raw, skeleton, pins, rate, parsed, tracks, offset };
+  ghost = { raw, skeleton, pins, rate, parsed, tracks, offset, aligned };
+  if (aligned) {
+    // Align display centres in overlay. Keep source coordinates and clocks intact.
+    for (const object of skeleton.objects) object.position.copy(offset).negate();
+    offset.set(0,0,0);
+    const studio = createStudio(THREE,tracks,measuredBox(tracks),floorGrid.position.z);
+    studio.object.position.copy(skeleton.objects[0].position);
+    studio.layers(new Set());
+    for (const child of studio.object.children) {
+      if (child.name==='Floor') child.visible=false;
+      else if (child.material && child.name!=='Head') {
+        child.material.color.setHex(0xb46289);
+        child.material.emissive.setHex(0x291328);
+      }
+    }
+    ghost.studio = studio;
+    scene.add(studio.object);
+  }
   scene.add(...skeleton.objects);
 }
 
@@ -769,7 +803,7 @@ $('addGhost').onclick = () => $('ghostFile').click();
 $('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
 $('clearGhost').onclick = () => { removeGhost(); updatePins(); fitStage(); resize(); };
 $('reference17937').onclick = () => openGhost(new File([syntheticReferenceRW3()], 'synthetic-reference.rw3'));
-$('split').onchange = () => { fitStage(); resize(); };
+$('split').onchange = () => { fitStage(); resize(); show(swing.frame); };
 $('deltaOn').onchange = updateDeltas;
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
@@ -1046,7 +1080,10 @@ $('reportExport').onclick = () => {
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
 if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
+let libraryUpload;
+const mixer = setupMixer();
 const layerControls = setupLayerControls();
 panels.observe($('layerBanner'));
 $('demo').click();
 setupCohort($, stop);
+setupLibrary();
