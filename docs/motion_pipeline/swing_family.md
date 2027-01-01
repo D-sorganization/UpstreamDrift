@@ -103,3 +103,33 @@ torque (N·m) requires a separately solved, synchronized torque series.
 
 Run `python3 -m pytest tests/unit/swing_comparison/test_wrist_lag.py` for
 synthetic clock, C² boundary, sign, phase and torque checks.
+
+## Lateral Shift and Balance
+
+[WP-15](../../src/shared/python/swing_comparison/lateral_shift.py) shifts
+only pelvis translation p along a horizontal unit target vector a in the
+Z-up world. Add (k − 1) w(s) a aᵀ(p − p₀) for scale k. The excursion
+relative to address scales by k at the top. The quintic window preserves
+address, impact and follow-through and leaves the other axes unchanged.
+
+Recompute the whole-body center c = Σ mᵢ cᵢ / Σ mᵢ using model-provided
+segment centers from forward kinematics of the modified motion. Use the
+same body set for the inverse-dynamics demand. Account for gravity, grip
+and other non-ground loads in that demand. For each synchronized sample
+sum both ground forces and both moments Mᵢ + (oᵢ − c) × Fᵢ about c,
+then subtract the required ground wrench. Record separate peak residual
+norms for force (N) and moment (N·m).
+
+A sole origin oᵢ may sit a height d = oᵢz − z_g above the ground plane
+`z_ground_m` (default 0). Wrenches and local polygon offsets use world
+axes. Report the minimum Coulomb margin μFz − hypot(Fx, Fy) in N over
+loaded samples of both feet, plus any violation (negative margin) on an
+unloaded sample. Above or at the supplied normal-load threshold, compute
+local CoP on the ground plane, ((−My − d Fx)/Fz, (Mx − d Fy)/Fz), and its
+minimum signed inward distance to the convex support edges in metres. Keep
+negative margins. A foot with no loaded samples has no CoP margin, and the
+friction margin is unavailable when no sample qualifies. These diagnostics depend on the
+supplied contact split and do not certify admission.
+
+Run `python3 -m pytest tests/unit/swing_comparison/test_lateral_shift.py`
+for synthetic mass weighting, moment transport, signed margin and contact tests.

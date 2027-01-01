@@ -28,7 +28,7 @@ from .full_body_v2 import neutral_body_poses
 from .trunk_mass_audit import (
     ANATOMICAL_SOLIDS,
     _finite_real,
-    _validate_clavicles,
+    _validate_solid_owners,
     anatomical_solid_key,
 )
 from .visual_skeleton import Capsule, Shape, VisualSkeleton, derive_visual_skeleton
@@ -148,7 +148,7 @@ def _primitive(
 
 def _primitives(document: Mapping[str, Any]) -> dict[str, _Primitive]:
     """World primitives keyed by ``<body leaf>/<solid leaf>``."""
-    _validate_clavicles(document["bodies"])
+    _validate_solid_owners(document)
     skeleton, poses = derive_visual_skeleton(document), neutral_body_poses(document)
     found: dict[str, _Primitive] = {}
     counts = dict.fromkeys(ANATOMICAL_SOLIDS, 0)
@@ -193,7 +193,8 @@ def audit_trunk_girdle_volume(
     """Audit the trunk and girdle volumes of a composed full-body spec.
 
     Preconditions: ``document`` is a full-body spec with the solids in
-    ``ANATOMICAL_SOLIDS``, an ellipsoid hint for each trunk solid and one link
+    ``ANATOMICAL_SOLIDS`` on their declared frames, an ellipsoid hint for each
+    trunk solid and one link
     capsule per clavicle; ``grid_spacing_m`` is finite, positive and fine enough
     for ``MAX_QUADRATURE_RELATIVE_ERROR``. Raises ``TypeError``/``ValueError``
     naming what is wrong.
