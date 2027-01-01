@@ -1,0 +1,105 @@
+# Swing Family Requests and Library Records
+
+[WP-11](https://github.com/D-sorganization/UpstreamDrift/issues/17860#issuecomment-8172169436)
+defines a single immutable attempt in
+[`swing_family.py`](../../src/shared/python/swing_comparison/swing_family.py).
+Use `SwingLibraryRecord.model_validate_json` at the boundary and
+`to_canonical_json()` for interchange. The schema is available through
+`model_json_schema()`. The existing variation bundle remains unchanged.
+
+## Requests and Measurements
+
+`SwingFamilySpec(club="driver", target_chs_mph=135, arc_length_scale=1.12)`
+requests a flexible driver. The other club key is `7iron`. A target in
+(0, 135] mph and a positive tempo multiplier are mutually exclusive.
+Omit both for baseline timing. Arc, face and lateral scales default to one.
+Plane tilt and lag changes default to zero degrees. The exploration presets
+do not establish safety limits. Requested speed never guarantees delivery.
+
+Use separate `AchievedParams` measurements. Missing channels remain null.
+Units are mph, degrees, normalized phase, metres, newtons and newton-metres
+as indicated by field names. The producer supplies a SHA-256 provenance
+digest binding upstream inputs including the baseline and shaft configuration.
+The independent `content_sha256()` covers the entire canonical record.
+Use the request digest as the variation bundle's spec hash.
+
+## Status and Retiming
+
+An unrun request is unverified. A solver failure includes a limiting
+constraint and no measurements. A completed attempt may still fail diagnostics.
+Verification requires delivered speed and an external admission receipt digest.
+Schema validation checks the digest format only. The admission service must
+verify its contents before promotion.
+
+For uniform retiming, store the measured positive time multiplier relative to
+`unretimed_ref_id`. Its square is a diagnostic for the same path only.
+Never infer it from the speed request. Nonuniform timing has no scalar alpha
+or squared reference. Compare absolute measured loads in that case.
+
+Reproduce the synthetic JSON, immutability and rejection checks with
+`python3 -m pytest tests/unit/swing_comparison/test_swing_family.py`.
+
+## Plane Tilt and Phase Windows
+
+[WP-12](../../src/shared/python/swing_comparison/plane_tilt.py) takes a world
+point in metres and a right-handed local-to-world frame per sample. Supply a
+strict normalized grid from address 0 to finish 1 with explicit top and impact
+indices. Impact may be the final sample. A positive angle follows the right
+hand about the target direction (default −Y, Z up per ADR-0041).
+
+On each interval the quintic is S(u) = u³(10 − 15u + 6u²), clamped outside
+[0, 1]. The window w rises from zero at address to one at the top and falls
+to zero at impact. Both derivatives through order two vanish at every join.
+With unit target axis a, the impact point c and angle θ in radians, apply
+Q = exp([a]× θ w), p′ = c + Q(p − c), R′ = QR. Identity samples are copied.
+This preserves radius and axial position, leaving the impact pose untouched.
+Only IK targets change. A downstream projector must respect ADR-0059.
+
+Run `python3 -m pytest tests/unit/swing_comparison/test_plane_tilt.py` for
+synthetic inverse rotations, proper frames, rigid distances and the cubic
+decay of position and frame corrections near the anchors.
+
+## Face Rotation
+
+[WP-13](../../src/shared/python/swing_comparison/face_rotation.py) operates on
+continuous unwrapped forearm axial angle f in radians. For positive scale k
+and impact phase h, use f′(s) = f(s) + (k − 1) w(s) (f(s) − f(h)).
+The correction leaves f(h) exact. Within the hitting zone w = 1, so angular
+velocity scales by k in phase or physical time. The velocity at impact
+therefore changes even though orientation stays anchored.
+
+The default zone covers the last third of the downswing and first third of
+the follow-through. This is a configurable modeling choice. Quintic ramps
+join the baseline at top and finish. Their compensating rates outside the
+zone are necessary to preserve the anchors. A recording ending at impact
+needs only the incoming ramp. No flexible-shaft delivery claim follows from
+an unchanged forearm angle.
+
+Run `python3 -m pytest tests/unit/swing_comparison/test_face_rotation.py`
+for synthetic rate, angle-origin, impact, join and terminal-impact tests.
+
+## Wrist Lag and Release
+
+[WP-14](../../src/shared/python/swing_comparison/wrist_lag.py) follows the
+[ISB wrist sign](../../src/shared/python/anatomical_angles/wrist_release.py).
+Ulnar deviation is positive. Subtract the requested lag in radians times the
+address–top–impact window to increase radial cock. Only the wrist samples a
+local clock. Other channels, whole-swing timing and retiming metadata are
+unchanged.
+
+For downswing duration D in phase units and local fraction u, sample the
+C² cubic spline of the original hinge at s − f D S(2 min(u, 1 − u)).
+Use the original clock elsewhere. The default f = 0.1 Δlag / 12° is an
+exploration preset. Supply a measured shift fraction to override it. The
+quintic slope peaks at 1.875, so 3.75 |f| < 1 guarantees strict ordering
+between samples. Reject a collapsed sample interval or missing interior grid.
+
+Recompute measurements after projection. Peak lag uses minimum sampled
+ulnar deviation from top through impact. Release here means the first
+halfway crossing toward the impact angle, interpolated linearly between
+samples. Both phases remain null without observable uncocking. This
+kinematic event differs from a measured helical wrist speed. Peak absolute
+torque (N·m) requires a separately solved, synchronized torque series.
+
+Run `python3 -m pytest tests/unit/swing_comparison/test_wrist_lag.py` for
+synthetic clock, C² boundary, sign, phase and torque checks.

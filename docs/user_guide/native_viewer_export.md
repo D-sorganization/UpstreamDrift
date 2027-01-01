@@ -168,3 +168,35 @@ As of this writing (epic #15150), fixes are under way on other branches:
 Python 3.11 or newer with the project dependencies. Each backend reports why
 it cannot run (missing package, no `xvfb-run`) and is skipped. The
 [Force Overlay](force_overlay.md) page lists the arrow and arc palette.
+
+## Verify a Showcase Clip’s Model
+
+The force and realism showcase manifests store `model_provenance` with each
+rendered set of files. The REST and MCP job manifest stores the same record
+with the engine’s clips. A skipped engine has no verified build.
+
+1. Find the original NPZ by matching its SHA-256 to the digest in
+   `bundle:sha256:<digest>#spec`. The final component locates the embedded
+   `spec` array. The locator omits local paths and filenames.
+2. Load the bundle with `InputBundle.load` and compare its `spec_sha256` to the
+   record. This compares the exact bytes, including JSON formatting.
+3. Check the engine, version and build settings. MuJoCo can resolve the grip
+   before building the visual model. Its `effective_spec_sha256` identifies the
+   resolved spec and `exported_mjcf_sha256` identifies the MJCF before scene
+   lighting and shading. These hashes describe different stages of the build.
+
+For the Blender inertia layer, run
+`python3 -m src.engines.physics_engines.mujoco.python.inertia_view_export bundle.npz view`
+and verify `sha256sum -c inertia_view.sha256` inside `view`. Render with
+`scripts/showcase_inertia_view.py` using `--view view --inertia-view solid` or
+`ghost`. The output’s `render_manifest.json` identifies both MuJoCo and Blender.
+Each pane’s frame checksum binds its PNG to that manifest. Use a fresh directory
+when a pin changes. Off mode identifies the scene as unverified. Even in ghost
+mode, the model pin covers only the inertia solids.
+
+The [earlier showcase evidence](../development/evidence/gcv19_showcase_frames.md)
+locates the full clips outside the repository. It does not establish their
+spec bytes. Do not assign the assumed `full_body_spec_hipcal_scaled.json` to
+those clips. Regenerate from a verified bundle and keep the new manifest with
+the videos. A synthetic replay demonstrates provenance only. Physical validation
+requires separate evidence.

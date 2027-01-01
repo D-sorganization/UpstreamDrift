@@ -91,6 +91,16 @@ class TestGapEntriesHaveIssues:
         offenders = [e.feature_id for e in registry.exemptions if not e.reason]
         assert not offenders, f"Exempt entries without a reason: {offenders}"
 
+    def test_mocap_converter_gap_outlives_panel_issue(
+        self, registry: FeatureParityRegistry
+    ) -> None:
+        """The mocap web/API gap must not cite #17901, the panel issue the
+        delivering PR closes; the epic #17893 tracks the remaining gap."""
+        entry = registry.get("mocap.format_converter")
+        assert entry is not None
+        assert entry.status == "gap"
+        assert entry.issue == 17893
+
     def test_pending_exemptions_reference_decision_issue(
         self, registry: FeatureParityRegistry
     ) -> None:

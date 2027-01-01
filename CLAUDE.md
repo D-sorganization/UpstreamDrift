@@ -96,6 +96,11 @@ Optional Rust extensions built via Maturin for performance-critical paths.
 - **Troubleshooting**: [`docs/motion_pipeline/troubleshooting.md`](docs/motion_pipeline/troubleshooting.md) — Common failure modes and fixes
 - **Architecture**: [`docs/adr/0007-motion-pipeline-architecture.md`](docs/adr/0007-motion-pipeline-architecture.md) — CIR design and module boundaries
 
+## Showcase Videos
+
+Read the [rendering guide](docs/rendering/README.md) before making any
+showcase video.
+
 ## Python and Tooling
 
 - **Python 3.11+** is the supported minimum from `pyproject.toml` and

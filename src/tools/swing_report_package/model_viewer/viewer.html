@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'sha256-@@policy@@'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    />
+    <title>3D Swing Model</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --page: light-dark(#ffffff, #191919);
+        --ink: light-dark(#191919, #efefef);
+        --ink-2: light-dark(#666666, #9c9c9c);
+        --line: light-dark(#d5d5d5, #474747);
+        --accent: light-dark(#1b64be, #6aabf1);
+      }
+      * { box-sizing: border-box; }
+      body { background: var(--page); color: var(--ink); display: flex; flex-direction: column; font: 14px/1.4 system-ui, 'Segoe UI', sans-serif; height: 100vh; height: 100dvh; margin: 0; min-height: 480px; }
+      #stage { background: radial-gradient(circle at 50% 38%, #3a4652, #171c22 78%); flex: 1; min-height: 240px; position: relative; }
+      canvas { object-fit: contain; display: block; height: 100%; inset: 0; position: absolute; width: 100%; }
+      #gl { cursor: grab; touch-action: none; }
+      #gl:active { cursor: grabbing; }
+      #labels { pointer-events: none; }
+      #loads { background: #11161bd9; border-radius: 8px; color: #efefef; font-size: 12px; left: 10px; margin: 0; max-width: calc(100% - 20px); padding: 8px 10px; pointer-events: none; position: absolute; top: 10px; }
+      #loads:empty { display: none; }
+      #loads td { font-variant-numeric: tabular-nums; padding: 1px 8px 1px 0; }
+      #loads td:nth-child(2) { text-align: right; }
+      #loads td[colspan] { color: #bdbdbd; padding-top: 4px; text-align: left; }
+      .bar { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px 0; }
+      .bar:last-child { padding-bottom: 10px; }
+      button, select { background: var(--page); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); cursor: pointer; font: inherit; font-size: 13px; min-height: 34px; padding: 4px 10px; }
+      button[aria-pressed='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+      button:disabled { cursor: default; opacity: 0.45; }
+      :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      #time { accent-color: var(--accent); flex: 1; min-width: 140px; }
+      #clock { color: var(--ink-2); font-variant-numeric: tabular-nums; min-width: 66px; text-align: right; }
+      @media print { .bar { display: none; } }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <canvas id="gl" tabindex="0" role="img" aria-label="3D model of the swing. Drag to rotate, scroll or pinch to zoom, hold Shift and drag to move. Left and right arrow keys step through time."></canvas>
+      <canvas id="labels" aria-hidden="true"></canvas>
+      <table id="loads"></table>
+    </div>
+    <div class="bar">
+      <button id="play" type="button" aria-pressed="false">Play</button>
+      <select id="speed" aria-label="Playback speed">
+        <option value="1">Full speed</option>
+        <option value="0.25">1/4 speed</option>
+        <option value="0.1" selected>1/10 speed</option>
+      </select>
+      <input id="time" type="range" min="0" value="0" step="1" aria-label="Time in the swing" />
+      <output id="clock" for="time"></output>
+    </div>
+    <div class="bar" id="events" role="group" aria-label="Go to event"></div>
+    <div class="bar" id="layers" role="group" aria-label="Show or hide"></div>
+    <div class="bar" id="views" role="group" aria-label="Camera"></div>
+    <script type="application/json" id="scene">@@scene@@</script>
+    <script type="module">@@script@@</script>
+  </body>
+</html>

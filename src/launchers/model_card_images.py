@@ -46,7 +46,7 @@ MODEL_IMAGES: dict[str, str] = {
     "MATLAB Code Analyzer": _IMG_MATLAB,
     "URDF Generator": "urdf_icon.png",
     "C3D Motion Viewer": "c3d_viewer_modern.png",
-    "Shot Tracer": "golf_icon.png",
+    "Shot Tracer": "golf_logo.png",
     # New launcher tiles
     "Cross Engine": "cross_engine.svg",
     "Exercise Dashboard": "exercise_dashboard.svg",

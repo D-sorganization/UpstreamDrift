@@ -15,6 +15,7 @@ from scipy.spatial.transform import Rotation
 
 from src.shared.python.body_part_viz.inertia_export import NOTICE, build_inertia_view
 from src.shared.python.body_part_viz.inertia_geometry import inertia_ellipsoid
+from tests.fixtures.synthetic_render_build import ASSUMED_TRUNK_MOTION
 
 pytestmark = pytest.mark.unit
 
@@ -234,6 +235,7 @@ def test_written_files_carry_hashes_notice_and_samples(tmp_path: Path) -> None:
     assert document["spec_sha256"] == hashlib.sha256(raw).hexdigest()
     assert len(document["trajectory_sha256"]) == 64
     assert document["notice"] == NOTICE
+    assert "trunk_motion" not in document
     with (tmp_path / "inertia_solids.csv").open(encoding="utf-8", newline="") as file:
         assert [row["solid"] for row in csv.DictReader(file)] == [
             "arm/long",
@@ -241,10 +243,44 @@ def test_written_files_carry_hashes_notice_and_samples(tmp_path: Path) -> None:
             "bad",
         ]
     with np.load(tmp_path / "inertia_view.npz", allow_pickle=False) as data:
+        assert "trunk_motion" not in data.files
         assert data["positions_m"].shape == (2, 3, 3)
         np.testing.assert_array_equal(data["sample_ids"], [0.0, 1.0])
     with pytest.raises(FileExistsError):
         view.write(tmp_path)
+
+
+def test_assumed_motion_is_declared_in_each_inertia_output(tmp_path: Path) -> None:
+    motion = ASSUMED_TRUNK_MOTION
+    spec = small_spec()
+    spec["trunk_motion"] = {**motion, "notes": "unpublished metadata"}
+    view_of(spec).write(tmp_path)
+    document = json.loads((tmp_path / "inertia_view.json").read_bytes())
+    assert document["trunk_motion"] == motion
+    assert "Bruno 2015 prior" in document["notice"]
+    assert "joint power assumed" in document["notice"]
+    assert NOTICE in document["notice"]
+    with np.load(tmp_path / "inertia_view.npz", allow_pickle=False) as data:
+        assert json.loads(data["trunk_motion"].item()) == motion
+    with (tmp_path / "inertia_solids.csv").open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+    assert rows and all(json.loads(row["trunk_motion"]) == motion for row in rows)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"source": "unknown local path"},
+        {"joint_power": "measured"},
+        {"regional_motion": "measured"},
+        {"markers_resolve_thorax": 0},
+    ],
+)
+def test_conflicting_trunk_motion_is_rejected(change: dict[str, Any]) -> None:
+    spec = small_spec()
+    spec["trunk_motion"] = {**ASSUMED_TRUNK_MOTION, **change}
+    with pytest.raises(ValueError, match="trunk_motion"):
+        view_of(spec)
 
 
 def test_missing_body_pose_and_bad_trajectory_are_rejected() -> None:
@@ -291,7 +327,7 @@ def test_drawn_solids_follow_and_reconcile_with_the_compiled_model() -> None:
     physics = MujocoBodyPoses(raw)
     view = build_inertia_view(raw, q, physics)
     solids = {s["name"]: s for b in spec["bodies"] for s in b["solids"]}
-    for i, row in enumerate(q):
+    for i, row in enumerate(q.tolist()):
         expected = spec_forward_kinematics(spec, dict(zip(order, row, strict=True)))
         for j, record in enumerate(view.document["solids"]):
             item = solids[record["solid"]]
