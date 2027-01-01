@@ -121,7 +121,8 @@ function render() {
   drawViews();
 }
 
-const splitOn = () => !swing?.replay && Boolean(ghost) && $('split').checked;
+const soloMix = () => mixer.active;
+const splitOn = () => !swing?.replay && Boolean(ghost) && !soloMix() && $('split').checked;
 const viewNames = ['Player A', 'Reference'].map((name) => {
   const label = Object.assign(document.createElement('span'), { className: 'view-name', textContent: name, hidden: true });
   $('stage').append(label);
@@ -688,7 +689,7 @@ const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixe
 
 function displayGhost(frame) {
   if (!ghost || swing.replay) return;
-  const mapped = ghostFrame(swing.pins, ghost.pins, frame);
+  const mapped = soloMix() ? null : ghostFrame(swing.pins, ghost.pins, frame);
   for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
   if (mapped !== null) ghost.skeleton.show(mapped);
   $('ghostTime').textContent = mapped === null ? 'Ghost outside P1–P10' : `Ghost · ${nativeStamp(mapped, ghost.rate)}`;
