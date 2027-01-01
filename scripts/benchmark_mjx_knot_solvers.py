@@ -144,11 +144,21 @@ def warm_start_row_from_receipt(
     wall_clock_s: float,
     budget: dict[str, Any],
 ) -> dict[str, Any]:
-    """Score a warm-start run on the shared-simulator replay RMS alone.
+    """Score an accepted warm-start run on the shared-simulator replay RMS alone.
 
-    The MJX plant and surrogate RMS fields never reach the row. Raises
-    ``KeyError`` when the receipt has no ``shared_simulator_replay``.
+    A run whose neural proposal was not accepted (for example a classical
+    fallback) is recorded as ``unavailable`` with the ``fallback_reason``; a
+    missing ``neural_proposal`` block counts as not accepted. The MJX plant
+    and surrogate RMS fields never reach the row. Raises ``KeyError`` when an
+    accepted receipt has no ``shared_simulator_replay``.
     """
+    stage = receipt.get("trajectory_optimiser")
+    raw = stage.get("neural_proposal") if isinstance(stage, dict) else None
+    proposal = raw if isinstance(raw, dict) else {}
+    if proposal.get("accepted") is not True:
+        detail = proposal.get("fallback_reason") or "no accepted proposal"
+        reason = f"neural proposal not accepted: {detail}"
+        return unavailable_row(capture, WARM_START_SOLVER, reason)
     row = row_from_receipt(
         capture, WARM_START_SOLVER, receipt, wall_clock_s=wall_clock_s
     )

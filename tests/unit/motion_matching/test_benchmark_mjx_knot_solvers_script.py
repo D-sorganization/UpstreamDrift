@@ -56,6 +56,7 @@ def _warm_start_receipt(replay_rms: float) -> dict:
         "trajectory_optimiser": {
             "iterations": 60,
             "stop_reason": "converged",
+            "neural_proposal": {"accepted": True, "fallback_reason": None},
             "port_check_replay_marker_rms_m": 0.0012,  # MJX plant
             "best_replay_marker_rms_m": 0.0013,  # MJX plant
             "surrogate_predicted_rms_m": 0.0014,
@@ -85,6 +86,32 @@ def test_warm_start_arm_reports_only_shared_simulator_replay_rms() -> None:
     assert row["worst_segment_rms_m"] == pytest.approx(0.0408)
     assert row["rms_source"] == "trajectory_optimiser.shared_simulator_replay"
     assert row["iterations"] == 60
+
+
+def test_warm_start_row_is_unavailable_without_an_accepted_proposal() -> None:
+    """A classical-fallback receipt is unavailable, never an mjx-warm-start result."""
+    from scripts.benchmark_mjx_knot_solvers import (
+        WARM_START_SOLVER,
+        warm_start_arm_budget,
+        warm_start_row_from_receipt,
+    )
+
+    budget = warm_start_arm_budget("driver", mjx_iterations=60)
+    receipt = _warm_start_receipt(0.030)
+    receipt["trajectory_optimiser"]["neural_proposal"] = {
+        "accepted": False,
+        "fallback_reason": "OOD range exceeded",
+    }
+    row = warm_start_row_from_receipt(
+        "driver", receipt, wall_clock_s=100.0, budget=budget
+    )
+    assert row["status"] == "unavailable" and row["solver"] == WARM_START_SOLVER
+    assert "replay_marker_rms_m" not in row and "OOD range exceeded" in row["reason"]
+    del receipt["trajectory_optimiser"]["neural_proposal"]
+    missing = warm_start_row_from_receipt(
+        "driver", receipt, wall_clock_s=100.0, budget=budget
+    )
+    assert missing["status"] == "unavailable" and "not accepted" in missing["reason"]
 
 
 def test_warm_start_arm_uses_equal_wallclock_and_iteration_budgets() -> None:
