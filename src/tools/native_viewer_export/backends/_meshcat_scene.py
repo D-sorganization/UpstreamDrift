@@ -115,6 +115,7 @@ class SceneVisuals:
     appearance: bool
 
     def bodies(self) -> set[str]:
+        """Return unique body names, including the world for world-fixed visuals."""
         return {item.body for item in self.items}
 
 
