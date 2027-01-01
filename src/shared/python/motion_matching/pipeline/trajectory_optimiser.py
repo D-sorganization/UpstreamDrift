@@ -84,6 +84,19 @@ def _resolve_neural_proposal(
     }
 
 
+def _require_mjx_dependencies() -> None:
+    """Fail closed when jax or mujoco.mjx is not importable."""
+    for module in ("jax", "mujoco.mjx"):
+        try:
+            importlib.import_module(module)
+        except ImportError as err:
+            raise DependencyUnavailableError(
+                f"trajectory optimiser 'mjx-knots' needs {module}, which is not "
+                f"importable ({err}); install the mjx extra or pass "
+                "'--trajectory-optimiser none'."
+            ) from err
+
+
 @precondition(lambda name, *_, **__: isinstance(name, str), "name must be a string")
 def run_trajectory_optimiser(
     name: str,
@@ -119,15 +132,7 @@ def run_trajectory_optimiser(
             "preview mode requires a named proposal source: pass "
             "--neural-checkpoint or an injected proposal initializer"
         )
-    for module in ("jax", "mujoco.mjx"):
-        try:
-            importlib.import_module(module)
-        except ImportError as err:
-            raise DependencyUnavailableError(
-                f"trajectory optimiser 'mjx-knots' needs {module}, which is not "
-                f"importable ({err}); install the mjx extra or pass "
-                "'--trajectory-optimiser none'."
-            ) from err
+    _require_mjx_dependencies()
 
     from src.engines.physics_engines.mujoco.python.motion_matching.mjx_knot_optimiser import (
         KnotOptimisationSettings,

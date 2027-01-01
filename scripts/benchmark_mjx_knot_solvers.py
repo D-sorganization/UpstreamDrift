@@ -159,6 +159,7 @@ def warm_start_row_from_receipt(
 
 
 def warm_start_unavailable_reason() -> str:
+    """Why the warm-start arm cannot run without a checkpoint."""
     return "no warm-start checkpoint; pass --warm-start-checkpoint <checkpoint>"
 
 
@@ -182,6 +183,7 @@ def ipopt_unavailable_reason() -> str | None:
 
 
 def run_case(capture: str, solver: str, args: argparse.Namespace) -> None:
+    """Run one (capture, solver) pipeline case and record its evidence."""
     out = Path(args.work) / f"{capture}_{solver}"
     if solver == WARM_START_SOLVER:
         ckpt = Path(args.warm_start_checkpoint)
@@ -320,6 +322,7 @@ def load_rows_for_case(
 
 
 def load_row(capture: str, solver: str, evidence: Path) -> dict[str, Any]:
+    """Return the single aggregated result row for one (capture, solver)."""
     rows = load_rows_for_case(capture, solver, evidence)
     if len(rows) == 1:
         return rows[0]
@@ -330,6 +333,7 @@ def load_row(capture: str, solver: str, evidence: Path) -> dict[str, Any]:
 
 
 def render(evidence: Path, *, allow_synthetic: bool = False) -> list[dict[str, Any]]:
+    """Write rows.json and REPORT.md from receipts and return promotion decisions."""
     run = json.loads((evidence / "provenance.json").read_text(encoding="utf-8"))
     # The notes describe the method, not the run, so they come from this file.
     provenance = {**run, "notes": list(SOLVER_NOTES)}
@@ -364,6 +368,7 @@ def _git_head() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse CLI arguments, run the requested solver cases, and render decisions."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", help="scratch directory for full run outputs")
     parser.add_argument("--evidence", default=str(EVIDENCE))

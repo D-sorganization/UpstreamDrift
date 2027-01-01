@@ -38,7 +38,6 @@ class ProposalInitializer(Protocol):
 
     def propose(self, package: MjxPackage) -> tuple[np.ndarray, str, str]:
         """Generate a knot proposal for the given MJX package."""
-        ...
 
 
 class StubProposalInitializer:
@@ -57,6 +56,7 @@ class StubProposalInitializer:
         self.source_id = source_id
 
     def propose(self, package: MjxPackage) -> tuple[np.ndarray, str, str]:
+        """Return the configured delta (or a zero delta) with its sha256."""
         if self._delta is not None:
             delta = self._delta
         else:
