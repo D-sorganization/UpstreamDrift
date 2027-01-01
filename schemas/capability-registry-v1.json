@@ -1,0 +1,149 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/capability-registry-v1.json",
+  "title": "UpstreamDrift Capability Registry Area File",
+  "description": "One docs/tracking/capabilities/<area>.yaml file: user outcomes and their declared surface mappings. Input-only: there is no status field because CI computes status (epic #18332). Area-to-file, id-to-area and cross-file invariants are enforced by scripts/capability_registry/validator.py.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["capabilities", "internal"],
+  "properties": {
+    "capabilities": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/capability" }
+    },
+    "internal": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/internal_entry" }
+    }
+  },
+  "$defs": {
+    "area": {
+      "enum": [
+        "capture",
+        "matching",
+        "engines",
+        "kinetics",
+        "render",
+        "report",
+        "flight",
+        "platform"
+      ]
+    },
+    "surface": {
+      "enum": ["api", "mcp", "pyqt", "react"]
+    },
+    "non_empty_text": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "issue_number": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "api_entry": {
+      "type": "string",
+      "pattern": "^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /\\S*$"
+    },
+    "mcp_entry": {
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "pyqt_entry": {
+      "type": "string",
+      "pattern": "^\\S+$"
+    },
+    "react_entry": {
+      "type": "string",
+      "pattern": "^/\\S*$"
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "outcome",
+        "area",
+        "owner",
+        "tier",
+        "milestone",
+        "surfaces",
+        "tests",
+        "science_refs",
+        "waivers",
+        "issues"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^CAP-[a-z][a-z0-9]*-[0-9]{3}$"
+        },
+        "outcome": { "$ref": "#/$defs/non_empty_text" },
+        "area": { "$ref": "#/$defs/area" },
+        "owner": { "$ref": "#/$defs/non_empty_text" },
+        "tier": {
+          "enum": ["unset", "tier-1", "tier-2", "tier-3"]
+        },
+        "milestone": {
+          "enum": ["unset", "M0", "M1", "M2", "M3", "M4"]
+        },
+        "surfaces": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["api", "mcp", "pyqt", "react"],
+          "properties": {
+            "api": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/api_entry" }
+            },
+            "mcp": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/mcp_entry" }
+            },
+            "pyqt": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/pyqt_entry" }
+            },
+            "react": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "$ref": "#/$defs/react_entry" }
+            }
+          }
+        },
+        "tests": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/non_empty_text" }
+        },
+        "science_refs": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/non_empty_text" }
+        },
+        "waivers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/issue_number" }
+        },
+        "issues": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/issue_number" }
+        }
+      }
+    },
+    "internal_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["surface", "entry", "reason"],
+      "properties": {
+        "surface": { "$ref": "#/$defs/surface" },
+        "entry": { "$ref": "#/$defs/non_empty_text" },
+        "reason": { "$ref": "#/$defs/non_empty_text" }
+      }
+    }
+  }
+}

@@ -55,6 +55,20 @@ test('load the reference, compare side by side and remove it without leaks', { s
     assert.equal(await page.locator('.view-name:visible').count(), 0);
     await page.locator('#reference17937').click();
     await page.locator('#split').check();
+    await page.click('#events summary');
+    await page.click('#coach summary');
+    await page.selectOption('#coachKind', 'plane');
+    const halves = () => page.locator('#scene').evaluate(source => {
+      document.getElementById('frame').dispatchEvent(new Event('input'));
+      const copy = Object.assign(document.createElement('canvas'), { width: source.width / 2, height: source.height });
+      const read = x => { copy.getContext('2d').drawImage(source, x, 0); return copy.toDataURL(); };
+      return [read(0), read(-copy.width)];
+    });
+    const [player, reference] = await halves();
+    await page.click('#addCoach');
+    const [marked, other] = await halves();
+    assert.ok(marked !== player && other === reference, 'the guide belongs to Player A alone');
+    await page.click('#coach summary');
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
   } finally { await browser.close(); }

@@ -26,7 +26,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1198 | `src/launchers/launcher_simulation.py` |
 | 1198 | `src/shared/python/biomechanics/cf_cp_inference.py` |
 | 1198 | `src/shared/python/model_appearance/hand_backends/skinned_human.py` |
-| 1198 | `src/shared/python/motion_matching/canonical_anchor_gate.py` |
 | 1197 | `src/bunkershot3d/solvers/mpm/verification.py` |
 | 1197 | `src/engines/physics_engines/mujoco/python/mujoco_humanoid_golf/sim_widget.py` |
 | 1197 | `src/launchers/launcher_diagnostics.py` |
@@ -91,6 +90,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 1089 | `src/shared/python/motion_matching/pipeline/dynamics.py` |
 | 1089 | `src/shared/python/physics/flight_models.py` |
 | 1078 | `src/engines/physics_engines/drake/python/full_body_model.py` |
+| 1076 | `src/shared/python/motion_matching/canonical_anchor_gate.py` |
 | 1073 | `src/shared/python/sidekick/calculators/thermo/steam_engine.py` |
 | 1072 | `src/shared/python/grip_contact/binding.py` |
 | 1071 | `src/tools/bunker_shot_gui/viewport_widgets.py` |
@@ -256,6 +256,7 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 822 | `src/tools/capture_rig/layout_editor.py` |
 | 820 | `src/shared/python/sidekick/process_calculators/syngas_water_calculator.py` |
 | 819 | `src/shared/python/model_generation/converters/simscape/simscape_converter.py` |
+| 816 | `src/shared/python/model_generation/converters/urdf_parser.py` |
 | 815 | `src/engines/physics_engines/mujoco/python/native_full_body_replay.py` |
 | 813 | `src/engines/physics_engines/drake/python/src/drake_golf_model.py` |
 | 813 | `src/tools/model_explorer/urdf_code_editor.py` |
@@ -266,7 +267,6 @@ Priority order (highest coupling / duplicated logic first): launchers, engine si
 | 811 | `src/engines/physics_engines/drake/python/src/pose_editor_tab.py` |
 | 811 | `src/tools/model_explorer/joint_manipulator.py` |
 | 810 | `src/shared/python/humanoid_character_builder/mesh/mesh_processor.py` |
-| 809 | `src/shared/python/model_generation/converters/urdf_parser.py` |
 | 809 | `src/shared/python/pose_editor/widgets.py` |
 | 807 | `src/shared/python/shadow_tracker/tiger_markerless_retarget.py` |
 | 806 | `src/engines/Simscape_Multibody_Models/3D_Golf_Model/matlab/src/apps/golf_gui/Simscape Multibody Data Plotters/Python Version/golf_gui_r0/golf_main_application.py` |

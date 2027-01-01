@@ -1,8 +1,8 @@
 """Chest crest of the skinned golfer's polo: a shield and its mark (#17211).
 
-The repository has the UpstreamDrift logo only as a raster image
-(``assets/branding/logo.png``: a robot golfer on a shield), so the crest is a
-drawing after it. ``_SHIELD`` is the logo's shield outline read off that image at
+The crest is a drawing after an earlier UpstreamDrift logo, a robot golfer on a
+shield, which was kept only as a raster image and is now retired (the current
+logo is ``assets/branding/logo.svg``). ``_SHIELD`` is that shield's outline read at
 ten heights and made symmetric; its top point is behind the golfer's cap and is
 extended from the edges beside it. ``_MARK`` is a plain golf flag for the logo's
 small one; the golfer is left out, too fine for a crest of this size.

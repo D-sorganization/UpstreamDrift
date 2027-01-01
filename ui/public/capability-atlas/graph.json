@@ -603,6 +603,20 @@
       "id": "mocap.breadth"
     },
     {
+      "feature_id": "mocap.format_converter",
+      "title": "Motion Capture Converter Panel",
+      "status": "gap",
+      "pyqt": "src/tools/motion_capture_converter/gui.py",
+      "api": null,
+      "web": null,
+      "issue": 17893,
+      "reason": null,
+      "pending_decision": false,
+      "tiles": [],
+      "notes": "Standalone PyQt6 panel (python -m src.tools.motion_capture_converter, #17901) that delegates preview and conversion to the existing converter core, with per-file status, fidelity and receipts. No API route or web page exists yet, and launcher registration is deferred (src/config/registry_exclusions.yaml); the remaining API/web parity gap is tracked by epic #17893, not by the panel issue #17901 that the delivering PR closes.",
+      "id": "mocap.format_converter"
+    },
+    {
       "feature_id": "motion_matching.kinetic_match",
       "title": "Kinetic match: forces and torques for a kinematic best match (CLI, REST, MCP, Model Explorer)",
       "status": "gap",
@@ -3733,7 +3747,7 @@
   "inputs": {
     "src/config/models.yaml": "c5c3fa8bf58ceed736ae7b11e9096bc8860c2a07c7d79ca5710a20a21e00789c",
     "src/config/launcher_manifest.json": "5239723058a1257cd5ba1da9bb1c346b0e6655764c58ccd2d0c904d17d8d19cf",
-    "src/config/feature_parity.json": "4ad23b25bd3d35b6107daaba8ad8f17c0e5a7414c99226fc141fc2f8bc7e1959",
+    "src/config/feature_parity.json": "64a818e66a5161a90776e90fbc441717732c6285f96acba2caa5f40040f57841",
     "src/config/capability_connections.json": "bba247064cb61eecaf3d4a45e929375d8c87b405dafb4e53e8941c29fb571337",
     "src/tools/capture_rig/workflow.py": "3349112bcc3c5b13930dc0feb9ea67f8b796cb13bfcac1071dd418014352dfdd"
   }
