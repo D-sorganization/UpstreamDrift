@@ -63,6 +63,59 @@ def test_unknown_club_and_empty_head_are_rejected() -> None:
         ag.check_address_geometry("iron", (0, 0, RB), np.empty((0, 3)))
 
 
+@pytest.mark.parametrize("coordinate", range(3))
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize(
+    "validator", [ag.check_address_geometry, ag.require_address_geometry]
+)
+def test_nonfinite_ball_is_rejected(coordinate, value, validator) -> None:
+    ball = [0.0, 0.0, RB]
+    ball[coordinate] = value
+    with pytest.raises(ValueError, match="ball.*finite"):
+        validator("iron", ball, IRON)
+
+
+@pytest.mark.parametrize(
+    "ball", [[], [0, 0], [0, 0, RB, 0], [[0, 0, RB]], [[0], [0], [RB]], 0, None]
+)
+@pytest.mark.parametrize(
+    "validator", [ag.check_address_geometry, ag.require_address_geometry]
+)
+def test_malformed_ball_is_rejected(ball, validator) -> None:
+    with pytest.raises(ValueError, match="ball.*shape"):
+        validator("iron", ball, IRON)
+
+
+@pytest.mark.parametrize("club,head", [("iron", IRON), ("driver", DRIVER)])
+@pytest.mark.parametrize("offset", [-1.0, 1.0])
+def test_vertically_displaced_head_fails(club, head, offset) -> None:
+    displaced = head + [0.0, 0.0, offset]
+    ball = ag.address_ball(club, displaced).tolist()
+    assert any(
+        "vertical" in p for p in ag.check_address_geometry(club, ball, displaced)
+    )
+    with pytest.raises(ValueError, match="vertical"):
+        ag.require_address_geometry(club, ball, displaced)
+
+
+@pytest.mark.parametrize("club,head", [("iron", IRON), ("driver", DRIVER)])
+@pytest.mark.parametrize("edge", ["lower", "upper"])
+@pytest.mark.parametrize(
+    "separation,passes", [(0.0, True), (0.5e-6, True), (2e-6, False)]
+)
+def test_vertical_span_uses_only_micrometre_roundoff(
+    club, head, edge, separation, passes
+) -> None:
+    ball = ag.address_ball(club, head).tolist()
+    if edge == "lower":
+        shift = ball[2] - head[:, 2].min() + separation
+    else:
+        shift = ball[2] - head[:, 2].max() - separation
+    displaced = head + [0.0, 0.0, shift]
+    problems = ag.check_address_geometry(club, ball, displaced)
+    assert (problems == []) is passes
+
+
 def test_clubhead_is_read_from_the_export_and_a_bad_address_raises() -> None:
     static = {"geoms": [{"name": ag.HEAD_GEOM, "verts": IRON.tolist()}]}
     turn = np.eye(3).reshape(1, 9)
