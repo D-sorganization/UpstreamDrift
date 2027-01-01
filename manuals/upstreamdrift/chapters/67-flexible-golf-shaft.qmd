@@ -496,3 +496,33 @@ These sources motivate the model. No numerical result is taken from them.
 
 No claim about any golfer's shaft or about how much clubhead speed shaft
 flexibility adds or removes. No measured shaft profile.
+
+## Shoulder Girdle Check for Flexible-Shaft Marker Fits
+
+For the two-axis full-body model (#18406), rotate the vector from Hub to LS
+or RS (m) by the transpose of the Spine world rotation. In these anterior,
+left, superior axes report protraction as atan2(x, ±y) with positive y on
+the left and negative y on the right, and elevation as atan2(z, hypot(x,y)).
+These are link angles in degrees. They cannot identify scapulothoracic
+rotation independently of the thorax calibration.
+
+Before fitting, keep the calibrated offsets fixed. Require ipsilateral
+ShoulderTop and ShoulderBack attachments, a proper thorax frame, lateral
+joint centres and zero link angles at zero inputs. Probe each scapular
+coordinate by ±0.00001 rad. On each side X must elevate and Y must retract
+with unit response at neutral. Reject side swaps and cross-axis responses.
+Exclude missing observations from the residual and report their absence.
+These checks cannot establish anatomical accuracy of a plausible offset.
+
+[Isolated protraction, Fig. 4](https://pmc.ncbi.nlm.nih.gov/articles/PMC9937811/)
+supports forward motion with little elevation. The soft target of 10° forward
+and 0° elevation relative to model neutral is an engineering assumption.
+At address add 0.0025 m²/rad² times squared deviation in radians per input.
+Do not propagate the target into delivery. Compare visible marker RMS,
+closure, and triad-derived face orientation and centre at impact against the
+original fit. Reject an apparent improvement that relies on moving attachments
+or concealing missing markers. This diagnostic does not establish a unique
+pose, a kinetic match or open-loop replay.
+
+Reproduce the synthetic sign, side and neutral checks with
+`python -m pytest tests/shared/python/motion_matching/test_address_girdle.py`.

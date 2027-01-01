@@ -211,3 +211,9 @@ algorithm or restatement. Every printed equation is the expression the algorithm
 lambdifies. The harness fails on a changed mass, a flipped Coriolis sign and a
 workless error. Parameters are synthetic; flexible shaft, contact and muscle
 actuation are not covered. See [Equations-of-Motion Report](../../development/eom_report.md) (#18302).
+
+## Shoulder Girdle at Address
+
+Use [address_girdle](../../../src/shared/python/motion_matching/address_girdle.py)
+to measure bilateral hub-to-shoulder angles in thorax axes and check the
+neutral forward kinematics and shoulder attachments before regularizing IK.

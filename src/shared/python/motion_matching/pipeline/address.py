@@ -15,7 +15,7 @@ if TYPE_CHECKING:
         FullBodyMarkerKinematics,
     )
 
-from src.shared.python.motion_matching import address_knee
+from src.shared.python.motion_matching import address_girdle, address_knee
 from src.shared.python.motion_matching.arm_mirror import restart_jitter
 from src.shared.python.motion_matching.anthropometric_candidate import (
     anthropometric_candidate,
@@ -205,8 +205,9 @@ def best_address(
     *,
     neutral: bool = False,
     pit_weight: float = ELBOW_PIT_WEIGHT,
+    girdle_seeds: dict | None = None,
 ) -> Any:
-    """Best address fit over the leg seeds; ``neutral`` locks the scapulae
+    """Best address fit over the leg seeds; ``neutral`` constrains the scapulae
     and bounds the spine to a straight-torso address.
     """
     bounds = dict(lane.bounds)
@@ -219,6 +220,25 @@ def best_address(
             for name, (lo, hi) in NEUTRAL_BOUNDS_DEG.items()
             if name in kin.coordinate_order
         }
+    girdle_prior = None
+    if girdle_seeds is not None:
+        if locked is None:
+            raise ValueError("Girdle prior requires the static trial")
+        from src.shared.python.motion_matching.wrist_scapula_rom import (
+            WRIST_SCAPULA_ROM,
+        )
+
+        girdle_prior = _static_girdle_prior(kin, base, girdle_seeds)
+        for name in girdle_prior:
+            locked.pop(name, None)
+            if name in lane.bounds:
+                bounds[name] = lane.bounds[name]
+            else:
+                rom = WRIST_SCAPULA_ROM[name]
+                bounds[name] = (
+                    float(np.radians(rom.lower_deg)),
+                    float(np.radians(rom.upper_deg)),
+                )
     balance = ADDRESS_BALANCE_WEIGHT if lane.anthropometric else 0.0
     if lane.anthropometric:
         bounds |= {
@@ -227,6 +247,12 @@ def best_address(
         }
         axis_targets = lane.pit_targets_for(list(range(STATIC_FRAMES)), pit_weight)
     bounds, knee_terms = _knee_terms(lane, kin, base, bounds)
+    solve_terms = dict(knee_terms)
+    if girdle_prior is not None:
+        solve_terms["posture_prior"] = {
+            **knee_terms.get("posture_prior", {}),
+            **girdle_prior,
+        }
     club_sole_weight = (
         ADDRESS_CLUB_SOLE_WEIGHT if lane_has_club_markers(lane.labels) else 0.0
     )
@@ -248,7 +274,7 @@ def best_address(
             balance_weight=balance,
             club_sole_weight=club_sole_weight,
             club_sole_clearance_m=getattr(lane, "club_sole_clearance_m", 0.0),
-            **knee_terms,
+            **solve_terms,
         )
 
     best = None
@@ -344,6 +370,27 @@ def static_offsets(
     return {label: placed.get(label, seed) for label, seed in seeds.items()}
 
 
+def _static_girdle_prior(
+    kin: FullBodyMarkerKinematics, base: np.ndarray, seeds: dict
+) -> dict[str, tuple[float, float]]:
+    """Validate named segment frames before any marker placement."""
+    indices = [kin.coordinate_order.index(n) for n in address_girdle.COORDINATES]
+
+    def measure(values: address_girdle.Vector) -> address_girdle.Vector:
+        pose = base.copy()
+        pose[indices] = values
+        frames = kin.body_poses(pose, ("Spine", "Hub", "LS", "RS"))
+        angles = [
+            address_girdle.angles_deg(
+                frames["Spine"][0], frames["Hub"][1], frames[side + "S"][1], side
+            )
+            for side in "LR"
+        ]
+        return np.radians(angles).ravel()
+
+    return address_girdle.checked_address_prior(measure, seeds)
+
+
 def static_trial(
     lane: Lane,
     spec_bytes: bytes,
@@ -358,9 +405,21 @@ def static_trial(
     q = q_seed
     neutral = None
     kin = None
+    bilateral = all(
+        f"{side}Shoulder{loc}" in seeds for side in "LR" for loc in ("Top", "Back")
+    )
+    if bilateral:
+        fixed_bodies = (*fixed_bodies, "LScap", "RScap")
     for weight in ELBOW_PIT_WEIGHTS_NEUTRAL:
         adapter, kin = lane.kinematics(spec_bytes, placed)
-        neutral = best_address(lane, kin, q, neutral=True, pit_weight=weight)
+        neutral = best_address(
+            lane,
+            kin,
+            q,
+            neutral=True,
+            pit_weight=weight,
+            girdle_seeds=seeds if bilateral else None,
+        )
         placed = static_offsets(lane, kin, neutral.q, placed, fixed_bodies)
         q = neutral.q
     adapter, kin = lane.kinematics(spec_bytes, placed)
