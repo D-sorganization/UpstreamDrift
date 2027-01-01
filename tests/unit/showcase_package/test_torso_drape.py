@@ -7,6 +7,8 @@ import pytest
 
 from scripts.showcase_package import torso_drape
 
+pytestmark = pytest.mark.unit
+
 
 def grid(n=21):
     """Front panel facing +x: y lateral, z up, with a pointed bump in the chest."""
