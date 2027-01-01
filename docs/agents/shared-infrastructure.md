@@ -93,6 +93,9 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Assembly and Address Fixtures](../research/club_build.md#assembly-and-address-fixtures)
    - [Sampled Head Pose and Contact](../research/shaft_contact.md#sampled-head-pose)
    - [Shaft Replay Sweeps and Pareto Ranking](../research/shaft_replay.md)
+   - [Shaft Visuals](../../src/shared/python/clubfitting/shaft_visuals.py) — Pass each grip-relative `ShaftShape.points_m` as immutable rows of (along, lead, droop) metres to `ShaftFrame`. Supply degrees of closure and the matching grip pose. Feed the indices from `freeze_timeline` to both views and the dock. The three event tags are `peak_load`, `reversal` and `first_contact`.
+   - [Blender Shaft Overlay](../../src/shared/python/clubfitting/shaft_blender.py) — Use `install_shaft_scene(bpy, scene, shaft_geometry(frame, pose), view=view)` for each exposure in `FO` and `DTL`. Amber shows lag or droop, teal shows lead or kick. The emissive rod follows the live grip. Inspect five synthetic pairs by running `blender --background --factory-startup --python-exit-code 1 --python scripts/shaft_visual_qc.py -- /tmp/shaft-check` with a new directory.
+   - [Shaft Figure](../../src/shared/python/clubfitting/shaft_figure.py) — Use `shaft_figure(record, style="broadcast-alpha", frame=frame)` in a 16∶9 composite. Use `style="print"` for white paper. Only supply measured CPM. Pass a mapping of the four flex classes to verified [rigid-twin results](../../src/shared/python/club_fitting/rigid_twin_comparison.py) as `impact` for the first-contact card.
    - [Tagged C3D Pose Decoding](../../src/shared/python/motion_pipeline/transforms/__init__.py)
      uses `decode_triads(C3DAdapter().load_tagged(path))` with ezc3d. UD v1 stores
      local X and Y columns as 100 mm offsets in Z-up coordinates. The normalized
