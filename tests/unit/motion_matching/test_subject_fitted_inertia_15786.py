@@ -10,7 +10,11 @@ mass (a fraction of the declared body mass) stays closed.
 
 from __future__ import annotations
 
+import dataclasses
 import math
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -111,3 +115,56 @@ def test_fitted_set_refuses_unknown_or_nonpositive_lengths() -> None:
     for bad in (0.0, -0.1, math.nan, math.inf):
         with pytest.raises(PreconditionError):
             fitted_segment_set(profile, {"forearm": bad})
+
+
+@pytest.mark.parametrize("bad", [True, "0.3", None, 10**400, 1e200, 1e-200])
+def test_fitted_length_refuses_non_real_and_unrepresentable_values(
+    bad: object,
+) -> None:
+    """A length that cannot give a finite positive inertia must not be stored."""
+    profile = capture_o_profile()
+    with pytest.raises(PreconditionError):
+        fitted_segment_set(profile, {"forearm": bad})  # type: ignore[dict-item]
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf])
+def test_scaling_residual_refuses_non_finite_inertia(bad: float) -> None:
+    """``max(0.0, nan)`` is 0.0, so a NaN inertia must not read as exact."""
+    reference = whole_body(REFERENCE_STATURE_M, REFERENCE_MASS_KG)
+    broken = dict(reference)
+    broken["forearm"] = dataclasses.replace(
+        reference["forearm"], inertia_principal_kg_m2=(bad, bad, bad)
+    )
+    for segments, against in ((broken, reference), (reference, broken)):
+        with pytest.raises(PreconditionError):
+            inertia_scaling_residual(
+                segments, against, mass_ratio=1.0, length_ratio=1.0
+            )
+
+
+def test_scaling_residual_refuses_an_empty_reference() -> None:
+    """Comparing against nothing is not evidence of exact scaling."""
+    reference = whole_body(REFERENCE_STATURE_M, REFERENCE_MASS_KG)
+    with pytest.raises(PreconditionError):
+        inertia_scaling_residual(reference, {}, mass_ratio=1.0, length_ratio=1.0)
+
+
+def test_refusals_hold_when_contracts_are_disabled() -> None:
+    """``python -O`` turns ``require`` into a no-op; these guards must not."""
+    script = (
+        "from src.shared.python.contracts import PreconditionError\n"
+        "from src.shared.python.motion_matching.subject_library import (\n"
+        "    capture_o_profile, fitted_segment_set)\n"
+        "try:\n"
+        "    fitted_segment_set(capture_o_profile(), {'forearm': -1.0})\n"
+        "except PreconditionError:\n"
+        "    raise SystemExit(0)\n"
+        "raise SystemExit(1)\n"
+    )
+    done = subprocess.run(  # noqa: S603 - fixed interpreter and literal script
+        [sys.executable, "-O", "-c", script],
+        cwd=Path(__file__).resolve().parents[3],
+        check=False,
+        timeout=50,
+    )
+    assert done.returncode == 0

@@ -29,7 +29,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
 
-from src.shared.python.contracts import PreconditionError, require
+from src.shared.python.contracts import PreconditionError
 from src.shared.python.motion_matching.anthropometry import (
     DE_LEVA_MALE,
     SegmentParameters,
@@ -368,11 +368,31 @@ def _restore_library(
         raise first_error
 
 
-def _require_finite_positive(value: float, name: str) -> None:
-    """``require_positive`` lets NaN and +inf through; a fit must not."""
-    require(
-        math.isfinite(value) and value > 0.0,
-        f"{name} must be finite and positive (got {value})",
+def _require_finite_positive(value: object, name: str) -> float:
+    """Return ``value`` as a finite positive float, also under ``python -O``."""
+    number = _real_float(value, name, PreconditionError)
+    if not (math.isfinite(number) and number > 0.0):
+        raise PreconditionError(f"{name} must be finite and positive, got {value!r}")
+    return number
+
+
+def _fitted_segment(name: str, mass_kg: float, length: object) -> SegmentParameters:
+    """``name`` rebuilt at ``length``, refusing an unrepresentable inertia."""
+    length_m = _require_finite_positive(length, f"fitted length of {name}")
+    row = DE_LEVA_MALE[name]
+    radius_x, radius_y, radius_z = (k * length_m for k in row.radii)
+    inertia = (
+        mass_kg * radius_x * radius_x,
+        mass_kg * radius_y * radius_y,
+        mass_kg * radius_z * radius_z,
+    )
+    for value in inertia:
+        _require_finite_positive(value, f"inertia of {name} at length {length_m!r}")
+    return SegmentParameters(
+        length_m=length_m,
+        mass_kg=mass_kg,
+        com_from_proximal_m=row.com_fraction * length_m,
+        inertia_principal_kg_m2=inertia,
     )
 
 
@@ -398,16 +418,7 @@ def fitted_segment_set(
             raise SubjectLibraryError(
                 f"unknown segment {name!r}; known: {sorted(DE_LEVA_MALE)}"
             )
-        _require_finite_positive(length, f"fitted length of {name}")
-        row = DE_LEVA_MALE[name]
-        mass = base[name].mass_kg
-        inertia = tuple(float(mass * (k * length) ** 2) for k in row.radii)
-        base[name] = SegmentParameters(
-            length_m=float(length),
-            mass_kg=mass,
-            com_from_proximal_m=row.com_fraction * float(length),
-            inertia_principal_kg_m2=(inertia[0], inertia[1], inertia[2]),
-        )
+        base[name] = _fitted_segment(name, base[name].mass_kg, length)
     return MappingProxyType(base)
 
 
@@ -425,8 +436,10 @@ def inertia_scaling_residual(
     means every axis of every segment scales exactly; a subject carrying the
     unscaled default inertias reports a large residual instead of passing.
     """
-    _require_finite_positive(mass_ratio, "mass_ratio")
-    _require_finite_positive(length_ratio, "length_ratio")
+    mass_ratio = _require_finite_positive(mass_ratio, "mass_ratio")
+    length_ratio = _require_finite_positive(length_ratio, "length_ratio")
+    if not reference:
+        raise PreconditionError("reference must list at least one segment")
     missing = sorted(set(reference) - set(segments))
     if missing:
         raise SubjectLibraryError(f"segments missing against reference: {missing}")
@@ -438,6 +451,9 @@ def inertia_scaling_residual(
             ref.inertia_principal_kg_m2,
             strict=True,
         ):
-            expected = base * factor
+            expected = _require_finite_positive(
+                base * factor, f"scaled reference inertia of {name}"
+            )
+            _require_finite_positive(got, f"inertia of {name}")
             worst = max(worst, abs(got - expected) / expected)
     return worst
