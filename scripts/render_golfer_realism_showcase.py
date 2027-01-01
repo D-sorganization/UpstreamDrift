@@ -13,7 +13,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import partial
-import hashlib
 import json
 import logging
 import os
@@ -22,6 +21,11 @@ import shlex
 import subprocess
 import sys
 from typing import Any, Final
+
+from src.tools.native_viewer_export.render_provenance import (
+    manifest_record,
+    verified_inputs,
+)
 
 os.environ.setdefault("MUJOCO_GL", "egl")
 os.environ.setdefault("MPLBACKEND", "Agg")
@@ -298,10 +302,6 @@ def check_engines(plan: ShowcasePlan) -> dict[str, str]:
     return missing
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _git_commit() -> str | None:
     try:
         out = subprocess.run(
@@ -356,6 +356,7 @@ def _clip_entries_for_result(
             matching_files.sort()
             entry.update(
                 status="rendered",
+                model_provenance=manifest_record(result),
                 reason=None,
                 files=matching_files,
                 frames_by_suffix=matching_frames,
@@ -415,7 +416,9 @@ def run_showcase(
 
     plan.out_dir.mkdir(parents=True, exist_ok=True)
     settings = settings_for(plan)
-    factory = partial(build_overlay_feed, grip=True) if plan.overlays else None
+    factory = (
+        partial(build_overlay_feed, grip=True) if plan.overlays else build_overlay_feed
+    )
 
     for name, bundle in plan.swings.items():
         swing_dir = plan.out_dir / name
@@ -463,7 +466,7 @@ def run_showcase(
         "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "capture": plan.capture,
         "swings": list(plan.swings),
-        "inputs_sha256": {n: _sha256(p) for n, p in plan.swings.items()},
+        "inputs_sha256": verified_inputs(plan.swings, entries),
         "engines": list(plan.engines),
         "views": list(plan.views),
         "speeds": list(plan.speeds),

@@ -183,3 +183,35 @@ def test_failed_publication_rolls_back_and_allows_retry(
     assert (tmp_path / "out.mp4").read_bytes() == b"synthetic video"
     assert json.loads((tmp_path / "out.json").read_text("utf-8"))
     assert not list(tmp_path.glob("*.partial.*"))
+
+
+@pytest.mark.parametrize("suffix", ["mp4", "json"])
+def test_foreign_staging_file_survives_interleaved_creation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    suffix: str,
+    synthetic_renderer: dict[str, Any],
+) -> None:
+    bundle = _inputs(tmp_path)
+    foreign = tmp_path / f"out.partial.{suffix}"
+    original_load = render.load_swing
+    original_write = render.write_mp4
+
+    def load(*args: Any) -> render.Swing:
+        swing = original_load(*args)
+        if suffix == "mp4":
+            foreign.write_bytes(b"another invocation")
+        return swing
+
+    def write(*args: Any) -> tuple[str, int]:
+        result = original_write(*args)
+        if suffix == "json":
+            foreign.write_bytes(b"another invocation")
+        return result
+
+    monkeypatch.setattr(render, "load_swing", load)
+    monkeypatch.setattr(render, "write_mp4", write)
+    with pytest.raises(FileExistsError):
+        render.render_video(bundle, tmp_path, "k", tmp_path / "out.mp4")
+    assert foreign.read_bytes() == b"another invocation"
+    assert list(tmp_path.glob("out*")) == [foreign]

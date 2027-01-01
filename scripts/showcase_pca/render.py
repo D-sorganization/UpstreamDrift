@@ -232,7 +232,8 @@ def render_video(bundle: Path, work: Path, key: str, out: Path) -> tuple[str, in
     time but counted once in the analysis. Raises ``ValueError`` for an output
     that is not ``.mp4`` or a bad timeline, ``FileExistsError`` rather than
     overwrite, and ``FileNotFoundError`` for a missing golfer frame. Neither
-    output appears unless the whole video was written.
+    output appears unless the whole video was written. Failed publication
+    removes only staging files this invocation successfully created.
     """
     if out.suffix.lower() != ".mp4":
         raise ValueError("out must be an .mp4 file")
@@ -268,11 +269,15 @@ def render_video(bundle: Path, work: Path, key: str, out: Path) -> tuple[str, in
     joints = {c: pca.plain_joint_name(c) for c in swing.coordinates}
     parts = pca.joint_loadings(angles, swing.coordinates, joints, len(COLORS))
     images = frames(swing, parts, rows.tolist(), golfer, camera, origin)
+    staged: list[Path] = []
     published: list[Path] = []
     complete = False
     try:
+        with partial.open("xb"):
+            staged.append(partial)
         written = write_mp4(images, partial, FPS, SIZE)
         with partial_table.open("x", encoding="utf-8") as stream:
+            staged.append(partial_table)
             stream.write(json.dumps(pca.export_loadings(parts), indent=2))
         partial.rename(out)
         published.append(out)
@@ -280,8 +285,8 @@ def render_video(bundle: Path, work: Path, key: str, out: Path) -> tuple[str, in
         published.append(table)
         complete = True
     finally:
-        partial.unlink(missing_ok=True)
-        partial_table.unlink(missing_ok=True)
+        for path in staged:
+            path.unlink(missing_ok=True)
         if not complete:
             for path in published:
                 path.unlink(missing_ok=True)
