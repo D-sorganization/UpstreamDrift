@@ -39,6 +39,12 @@ vertical `fov` in degrees, and pixel size) and `keys` (sample numbers for the
 quick check). Meshes are stored once per sample, so the renderer never
 re-solves the motion.
 
+Before the scene is built, the model spec goes through
+`scripts.showcase_frames.dressing.showcase_spec`, which selects the slim
+`showpiece` body profile. The shirt may add at most 20 mm to the width or depth
+of the chest and shoulders
+(`src/shared/python/model_appearance/torso_silhouette.py`, #18318).
+
 ### 2. Blender Golfer Frames
 
 Two camera views are rendered: face-on (`fo`) and down-the-line (`dtl`).
@@ -132,3 +138,26 @@ private paths, rendered videos or stills, result values or large binaries.
 | Fonts                                | system fonts are not redistributed; pass a font path                                                   |
 | Body, hand and club meshes           | see [golfer model versions](../agents/golfer_model_versions.md) and the licence file beside each asset |
 | Capture data                         | private; supplied by the user at run time                                                              |
+
+## Impact Lighting Check
+
+Use the original parkland Cycles scene saved at impact with its active camera,
+warm shadow-casting object named `sun`, posed golfer, ball, club and packed
+course textures. Keep the scene and all outputs outside Git. Check free RAM
+and GPU memory first and run one background Blender process at a time.
+
+```bash
+blender -b impact.blend --python-exit-code 1 -P scripts/showcase_frames/impact.py -- new-output
+```
+
+The check requires OptiX and a new output directory. It warms the scene once,
+then renders six before/after pairs in alternating order. The candidate uses
+a neutral sun with a 2.5° angular diameter. The existing geometry casts the
+shadows. The penumbra grows with distance from the turf, keeping the contact
+edge narrow. Exposure, sun energy, camera, materials and pose stay fixed.
+
+Inspect `timing.json` and compare the PNG pairs at native resolution. A median
+render time increase above 10% fails the command. Separately check that the
+clubhead is distinct from the ball and turf and that the feet meet their
+shadows. Composite the same data overlays onto both images after rendering
+and compare their colours. Timing alone cannot qualify appearance.

@@ -208,6 +208,18 @@ class LowerSegmentProperties:
     shaft_mass_kg: float
     clubhead_mass_kg: float
     shaft_com_ratio: float
+    locked_inertia_about_com: float | None = None
+
+    def __post_init__(self) -> None:
+        """A reduced rigid assembly supplies its own transverse inertia (kg m²)."""
+        value = self.locked_inertia_about_com
+        if value is not None:
+            try:
+                _finite(value)
+            except OverflowError as exc:
+                raise ValueError("Unrepresentable locked inertia") from exc
+            if value <= 0:
+                raise ValueError("Locked inertia must be positive")
 
     @property
     def total_mass(self) -> float:
@@ -226,6 +238,8 @@ class LowerSegmentProperties:
     @property
     def inertia_about_com(self) -> float:
         """Compute composite rotational inertia about center of mass."""
+        if self.locked_inertia_about_com is not None:
+            return self.locked_inertia_about_com
         shaft_inertia_com = (1.0 / 12.0) * self.shaft_mass_kg * self.length_m**2
         # Shaft COM is at shaft_com_ratio * length, not at midpoint
         shaft_com_position = self.length_m * self.shaft_com_ratio

@@ -28,7 +28,12 @@ def _placement(node: Any) -> dict[str, list[float]]:
 
 def manifest_bytes() -> bytes:
     """Return deterministic JSON in native joint order, with world at index zero."""
-    spec = reference_spec("driver")
+    return export_tree(reference_spec("driver"))
+
+
+def export_tree(spec: dict[str, Any]) -> bytes:
+    """Compile the supplied driver, including its native trunk topology."""
+
     version = current_golfer_model().version
     if version != "full_body_skinned_flex_v2":
         raise ValueError("Review the SwingLab schema before changing golfer models")
