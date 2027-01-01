@@ -12,6 +12,18 @@ import { buildSwingLabHtml } from '../../../src/motion_capture/swinglab_viewer/b
 let chromium;
 try { ({ chromium } = createRequire(import.meta.url)('playwright')); } catch { /* optional browser */ }
 
+/** Count reference-ghost pixels in the real WebGL image. */
+const pinkPixels = page => page.evaluate(() => {
+  document.getElementById('frame').dispatchEvent(new Event('input'));
+  const scene = document.getElementById('scene'), copy = document.createElement('canvas');
+  copy.width = scene.width; copy.height = scene.height;
+  const ctx = copy.getContext('2d'); ctx.drawImage(scene,0,0);
+  const data = ctx.getImageData(0,0,copy.width,copy.height).data;
+  let pink = 0;
+  for (let i=0; i<data.length; i+=4) if (data[i]>185 && data[i]-data[i+1]>45 && data[i+2]-data[i+1]>24) pink++;
+  return pink;
+});
+
 test('offline Motion Layers controls, replay export, restoration, C3D tracking gate and v1 clocks', { skip: !chromium }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'swinglab-layers-'));
   t.after(() => rmSync(folder, {recursive:true}));
@@ -30,16 +42,7 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   const text = id => el(id).innerText();
   assert.match(await text('summary'), /240 frames/);
   assert.equal(await el('layers').count(), 1, 'the built viewer offers Motion Layers');
-  const pixels = () => page.evaluate(() => {
-    document.getElementById('frame').dispatchEvent(new Event('input'));
-    const scene = document.getElementById('scene'), copy = document.createElement('canvas');
-    copy.width = scene.width; copy.height = scene.height;
-    const ctx = copy.getContext('2d'); ctx.drawImage(scene,0,0);
-    const data = ctx.getImageData(0,0,copy.width,copy.height).data;
-    let pink = 0;
-    for (let i=0; i<data.length; i+=4) if (data[i]>185 && data[i]-data[i+1]>45 && data[i+2]-data[i+1]>24) pink++;
-    return pink;
-  });
+  const pixels = () => pinkPixels(page);
   await click('mix');
   assert.match(await text('mixHead'), /Kinematic replay/);
   await el('linkClocks').uncheck();
@@ -246,6 +249,31 @@ test('local library compares uploads, reports failures and falls back offline', 
   await page.locator('#phaseTop').tap();
   assert.ok(Number(await page.inputValue('#frame'))>0);
   assert.equal(await page.evaluate(()=>document.body.scrollWidth),390);
+  // A loaded reference must not stay over an isolated or unlinked pose.
+  for (const layout of ['overlay','split']) {
+    await page.selectOption('#layout',layout);
+    const panes = layout==='split' ? 2 : 0;
+    const shown = async why => {
+      assert.ok(await pinkPixels(page)>0, layout+': reference shown '+why);
+      assert.equal(await page.locator('.view-name:visible').count(),panes);
+    };
+    const gone = async why => {
+      assert.equal(await pinkPixels(page),0, layout+': reference hidden '+why);
+      assert.equal(await page.locator('.view-name:visible').count(),0);
+    };
+    await shown('with both parts');
+    for (const part of ['arms','body']) {
+      await page.selectOption('#isolate',part);
+      await gone('over '+part+' only');
+    }
+    await page.selectOption('#isolate','both');
+    await shown('again with both parts');
+    await page.locator('#linkClocks').uncheck();
+    await gone('with unlinked clocks');
+    await page.locator('#linkClocks').check();
+    await shown('again with linked clocks');
+  }
+  await page.selectOption('#layout','overlay');
   await page.locator('#closeMix').tap();
   await page.locator('#upAxis').selectOption('+X',{force:true});
   await page.evaluate(()=>document.getElementById('reference17937').click());
