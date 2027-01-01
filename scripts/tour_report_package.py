@@ -223,6 +223,7 @@ def build_pair(request: Path, out: Path, *, verify: bool = False) -> dict[str, A
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Build both club reports and return a nonzero status on failure."""
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
