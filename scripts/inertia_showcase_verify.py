@@ -18,7 +18,7 @@ from src.engines.physics_engines.mujoco.python.inertia_view_parity import (
     markdown_table,
 )
 from src.shared.python.body_part_viz.inertia_export import InertiaView
-from src.shared.python.motion_matching.full_body_schema import (
+from src.shared.python.motion_matching.trunk_motion import (
     TRUNK_MOTION_NOTICE,
     trunk_motion_record,
 )

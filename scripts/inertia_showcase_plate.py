@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from scripts.inertia_showcase_render import Camera, ledger, SEGMENTS, SIZE
 from src.shared.python.body_part_viz.inertia_export import InertiaView
-from src.shared.python.motion_matching.full_body_schema import TRUNK_MOTION_NOTICE
+from src.shared.python.motion_matching.trunk_motion import TRUNK_MOTION_NOTICE
 
 INK = "#edf4ff"
 MUTED = "#a3b6c9"
