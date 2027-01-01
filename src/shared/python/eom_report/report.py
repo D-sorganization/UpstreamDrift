@@ -117,6 +117,10 @@ class OutputKind(str, Enum):
     ALGORITHM = "algorithm"
     RESTATEMENT = "restatement"
 
+    @property
+    def label(self) -> str:
+        return self.value.title()
+
 
 @dataclass(frozen=True)
 class Section:
@@ -425,7 +429,7 @@ def _render_latex(sections: Sequence[Section]) -> str:
     ]
     for section in sections:
         lines += [
-            rf"\section*{{{_escape(section.title)} ({section.kind.value.title()})}}",
+            rf"\section*{{{_escape(section.title)} ({section.kind.label})}}",
             section.latex,
             "",
         ]
