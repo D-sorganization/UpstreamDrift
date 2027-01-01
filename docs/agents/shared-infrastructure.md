@@ -15,6 +15,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Data Processing Provider Boundary
    - Signal Provider Boundary
    - Motion Matching (The Big One)
+   - [Golfer Grip Calibration](../motion_pipeline/golfer_grip.md) (`motion_matching.golfer_grip`)
    - [Measured v2 anatomical ROM](../development/measured_rom.md)
    - Cross-Engine Pose Interchange
    - Body-Part Visualisation Toolkit
