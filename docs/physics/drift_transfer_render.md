@@ -1,4 +1,4 @@
-# Private phase-work renderer
+# Private Phase-Work Renderer
 
 This tool (#18157) animates the two planar phases produced by
 [`signed_phase_work.export_phase`](signed_phase_work.md). It accepts a
@@ -39,7 +39,7 @@ directory with the following files.
 | `plot_values.json` | Exact unrounded plotted end values in phase order, including withheld shares as null. |
 | `manifest.json` | Input digest, output hashes, display conventions, source time and index for every frame. |
 
-## Reading the display
+## Reading the Display
 
 Each line starts at zero joules at its own phase boundary. Each row has
 a fixed symmetric work scale for that phase. Positive work goes into the
