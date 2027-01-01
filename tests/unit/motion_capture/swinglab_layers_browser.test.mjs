@@ -240,5 +240,10 @@ test('local library compares uploads, reports failures and falls back offline', 
   await page.reload();
   await page.locator('#primarySwing').waitFor();
   assert.match(await page.innerText('#primarySwing'),/Synthetic/);
+  await page.selectOption('#layout','split');
+  await page.locator('#phaseTop').tap();
+  for (const label of await page.locator('.view-name').allTextContents()) assert.match(label,/Shaft \+ face/);
+  await page.selectOption('#isolate','body');
+  assert.doesNotMatch(await page.locator('.view-name').first().innerText(),/Shaft/);
   assert.deepEqual(errors,[]);
 });

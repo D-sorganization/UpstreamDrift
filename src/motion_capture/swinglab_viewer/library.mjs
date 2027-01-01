@@ -89,7 +89,7 @@ function setupLibrary() {
   }
   if (!entries.length) {
     add(demoCapture(),'Synthetic swing');
-    add(parseRW3(syntheticReferenceRW3()),'Synthetic reference');
+    add(parseRW3(demoClubRW3(syntheticReferenceRW3())),'Synthetic reference');
   }
   ref.selectedIndex = Math.min(1,ref.options.length-1);
   function include(parsed) {
