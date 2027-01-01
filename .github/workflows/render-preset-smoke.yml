@@ -9,7 +9,7 @@ permissions:
 
 concurrency:
   group: render-preset-smoke
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   smoke:
