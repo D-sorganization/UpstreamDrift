@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+
+from tests.fixtures.synthetic_render_build import synthetic_build
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -133,7 +135,13 @@ def test_subprocess_entry_writes_clips_and_flight(
 
     clip = tmp_path / "a.mp4"
     fake = [
-        ExportResult("mujoco", {"face_on_1x": clip}, 3, flight={"carry_m": 1.0}),
+        ExportResult(
+            "mujoco",
+            {"face_on_1x": clip},
+            3,
+            flight={"carry_m": 1.0},
+            model_provenance=synthetic_build("mujoco"),
+        ),
         ExportResult("drake", {}, 0, skipped_reason="not installed"),
     ]
     monkeypatch.setattr(cli, "run_export", lambda *a, **k: fake)
@@ -143,4 +151,6 @@ def test_subprocess_entry_writes_clips_and_flight(
     rows = json.loads(out.read_text(encoding="utf-8"))["engines"]
     assert rows[0]["clips"] == {"face_on_1x": str(clip)}
     assert rows[0]["flight"] == {"carry_m": 1.0}
+    assert rows[0]["model_provenance"] == synthetic_build("mujoco")
+    assert rows[1]["model_provenance"] is None
     assert (rows[1]["skipped_reason"], rows[1]["clips"]) == ("not installed", {})
