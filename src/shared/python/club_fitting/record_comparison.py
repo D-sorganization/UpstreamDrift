@@ -52,7 +52,7 @@ class FlexComparison:
             tags = {
                 "delivery_model": record.delivery_model,
                 "address_convention": record.setup.address_convention,
-                "adjustment_mode": record.setup.adjustment.mode,
+                "adjustment_mode": record.setup.adjustment_mode,
                 "setup_version": record.setup.setup_version,
                 "input_hash": record.input_hash,
             }
@@ -74,7 +74,7 @@ class FlexComparison:
             (
                 self.delivery_model,
                 self.setup.address_convention,
-                self.setup.adjustment.mode,
+                self.setup.adjustment_mode,
             )
         )
 
