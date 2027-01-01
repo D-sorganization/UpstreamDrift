@@ -12,7 +12,6 @@ for the read-only ``get_run``/``fetch_artifact`` tools.
 
 from __future__ import annotations
 
-import json
 import math
 from collections.abc import Callable
 from typing import Any
@@ -32,45 +31,18 @@ from src.shared.python.putting_dynamics import (
     stimp_to_rolling_mu,
 )
 
+from .mcp_tool_args import mcp_text_envelope, require_number
+
 
 AuthCheck = Callable[[Any], None]
 ToolHandler = Callable[[dict[str, Any]], dict[str, Any]]
 
 
-def _envelope(payload: dict[str, Any]) -> dict[str, Any]:
-    """The MCP tool-result content envelope, shared by all four handlers."""
-    return {"content": [{"type": "text", "text": json.dumps(payload)}]}
-
-
-def _require_number(
-    arguments: dict[str, Any],
-    key: str,
-    default: float | None = None,
-    *,
-    minimum: float | None = None,
-    maximum: float | None = None,
-) -> float:
-    """Validate one numeric MCP argument; raises ValueError if invalid."""
-    raw = arguments.get(key, default)
-    if raw is None:
-        raise ValueError(f"Parameter '{key}' is required")
-    if isinstance(raw, bool) or not isinstance(raw, int | float):
-        raise ValueError(f"Parameter '{key}' must be a number")
-    value = float(raw)
-    if not math.isfinite(value):
-        raise ValueError(f"Parameter '{key}' must be finite")
-    if minimum is not None and value < minimum:
-        raise ValueError(f"Parameter '{key}' must be >= {minimum}")
-    if maximum is not None and value > maximum:
-        raise ValueError(f"Parameter '{key}' must be <= {maximum}")
-    return value
-
-
 def _surface_from_args(arguments: dict[str, Any]) -> SurfaceSpec:
     """Build the planar, uniform-friction surface shared by every tool (DRY)."""
-    stimp_ft = _require_number(arguments, "stimp_ft", 10.0, minimum=3.0, maximum=16.0)
-    slope_pct = _require_number(arguments, "slope_pct", 0.0, minimum=0.0, maximum=10.0)
-    slope_aspect_deg = _require_number(
+    stimp_ft = require_number(arguments, "stimp_ft", 10.0, minimum=3.0, maximum=16.0)
+    slope_pct = require_number(arguments, "slope_pct", 0.0, minimum=0.0, maximum=10.0)
+    slope_aspect_deg = require_number(
         arguments, "slope_aspect_deg", 0.0, minimum=-360.0, maximum=360.0
     )
     friction = FrictionParams(mu_roll0=stimp_to_rolling_mu(stimp_ft))
@@ -134,13 +106,13 @@ def _putting_simulate_putt(
 ) -> dict[str, Any]:
     """Strike a putt and roll it to rest (or the hole) on the shared core."""
     surface = _surface_from_args(arguments)
-    putter_speed_mps = _require_number(
+    putter_speed_mps = require_number(
         arguments, "putter_speed_mps", minimum=0.01, maximum=10.0
     )
-    heading_deg = _require_number(
+    heading_deg = require_number(
         arguments, "heading_deg", 0.0, minimum=-360.0, maximum=360.0
     )
-    distance_m = _require_number(arguments, "distance_m", minimum=0.1, maximum=30.0)
+    distance_m = require_number(arguments, "distance_m", minimum=0.1, maximum=30.0)
     result = simulate_strike(
         PutterState.typical(putter_speed_mps),
         surface,
@@ -148,7 +120,7 @@ def _putting_simulate_putt(
         hole_y_m=0.0,
         heading_rad=math.radians(heading_deg),
     )
-    return _envelope(
+    return mcp_text_envelope(
         {
             "rest_x_m": result.rest_x_m,
             "rest_y_m": result.rest_y_m,
@@ -165,11 +137,11 @@ def _putting_read_green(
 ) -> dict[str, Any]:
     """Solve the aim and pace that holes a putt to a hole along +x."""
     surface = _surface_from_args(arguments)
-    distance_m = _require_number(arguments, "distance_m", minimum=0.1, maximum=30.0)
+    distance_m = require_number(arguments, "distance_m", minimum=0.1, maximum=30.0)
     solution = solve_aim(
         surface, (0.0, 0.0), (distance_m, 0.0), PutterState.typical(1.0)
     )
-    return _envelope(
+    return mcp_text_envelope(
         {
             "putter_speed_mps": solution.putter_speed_mps,
             "heading_deg": math.degrees(solution.heading_rad),
@@ -186,17 +158,17 @@ def _putting_stimpmeter(
 ) -> dict[str, Any]:
     """Run the virtual USGA Stimpmeter two-direction reading on a green."""
     surface = _surface_from_args(arguments)
-    return _envelope({"measured_stimp_ft": measure_stimp_ft(surface)})
+    return mcp_text_envelope({"measured_stimp_ft": measure_stimp_ft(surface)})
 
 
 def _putting_capture_speed(
     arguments: dict[str, Any],
 ) -> dict[str, Any]:
     """Report the hole's max capture speed at a lateral entry offset."""
-    entry_offset_m = _require_number(
+    entry_offset_m = require_number(
         arguments, "entry_offset_m", 0.0, minimum=0.0, maximum=HOLE_RADIUS_M
     )
-    return _envelope(
+    return mcp_text_envelope(
         {
             "max_capture_speed_mps": capture_speed_mps(entry_offset_m),
             "entry_offset_m": entry_offset_m,

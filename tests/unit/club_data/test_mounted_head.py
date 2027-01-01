@@ -15,7 +15,7 @@ from src.shared.python.club_fitting.grip_driven_shaft import (
     simulate_grip_driven_shaft,
 )
 from src.shared.python.motion_matching import club_models as cm, club_shaft_chain as cs
-from tests.unit.club_data.test_address import indexed
+from tests.unit.club_data.test_address_fixtures import indexed
 
 pytestmark = pytest.mark.unit
 

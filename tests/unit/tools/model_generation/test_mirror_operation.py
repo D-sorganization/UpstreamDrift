@@ -130,8 +130,9 @@ class TestMirrorY:
         builder = _make_builder_with_two_links()
         builder.mirror("y")
         joint = builder.joints[0]
-        # axis was (1,0,0), mirror Y negates index 1 -> (1,0,0)
-        assert joint.axis == (1.0, 0.0, 0.0)  # unchanged because idx 1 was 0
+        # Revolute axes are axial vectors (-M a, #18267 convention):
+        # mirror Y of axis (1,0,0) -> (-1,0,0).
+        assert joint.axis == (-1.0, 0.0, 0.0)
 
     def test_handedness_toggles(self) -> None:
         builder = _make_builder_with_two_links()
@@ -178,8 +179,9 @@ class TestMirrorX:
         builder = _make_builder_with_two_links()
         builder.mirror("x")
         joint = builder.joints[0]
-        # axis was (1,0,0) => (-1, 0, 0)
-        assert joint.axis == (-1.0, 0.0, 0.0)
+        # Revolute axes are axial vectors (-M a, #18267 convention):
+        # mirror X of axis (1,0,0) -> (1,0,0).
+        assert joint.axis == (1.0, 0.0, 0.0)
 
 
 # ── Mirror about Z axis ─────────────────────────────────────────────────────

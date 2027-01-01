@@ -6,15 +6,21 @@ blender -b --factory-startup --python-exit-code 1 -P showcase_inertia_view.py --
 The view is off by default, which renders the scene unchanged. ``solid`` hides the
 golfer, ``ghost`` keeps a faint skin. EXPORT_DIR comes from ``inertia_view_export``
 with one sample per timeline frame. Every view frame carries the notice.
+The render manifest describes only the inertia layer's model. Frame checksums
+bind each PNG to this manifest, including when resuming a partial render.
 """
 
 from __future__ import annotations
 
 import argparse
 import colorsys
+import hashlib
+import io
 import json
+import re
 import runpy
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -65,13 +71,39 @@ def ellipsoid_matrix(
     return matrix
 
 
+def _load_export(view: Path) -> tuple[dict[str, Any], dict[str, np.ndarray]]:
+    """Read exactly the bytes pinned by the MuJoCo exporter, before making objects."""
+    document = (view / "inertia_view.json").read_bytes()
+    poses = (view / "inertia_view.npz").read_bytes()
+    view_sha = hashlib.sha256(document).hexdigest()
+    npz_sha = hashlib.sha256(poses).hexdigest()
+    pins = view / "inertia_view.sha256"
+    expected = f"{view_sha}  inertia_view.json\n{npz_sha}  inertia_view.npz\n"
+    if not pins.is_file() or pins.read_text("utf-8") != expected:
+        raise ValueError(
+            "Missing or mismatched inertia export checksums. Export again."
+        )
+    record = json.loads(document)
+    if (
+        not re.fullmatch(
+            r"bundle:sha256:[a-f0-9]{64}#spec", record.get("spec_path", "")
+        )
+        or not re.fullmatch(r"[a-f0-9]{64}", record.get("spec_sha256", ""))
+        or record.get("engine") != "mujoco"
+        or not record.get("engine_version")
+        or not record.get("build_settings")
+    ):
+        raise ValueError("Missing model provenance in inertia export. Export again.")
+    record.update(view_sha256=view_sha, npz_sha256=npz_sha)
+    with np.load(io.BytesIO(poses), allow_pickle=False) as data:
+        return record, {name: data[name] for name in data.files}
+
+
 class SolidLayer:
     """The exported solids as Blender objects, coloured by owning body."""
 
     def __init__(self, scene: dict[str, Any], view: Path, origin: Any) -> None:
-        self.document = json.loads((view / "inertia_view.json").read_text("utf-8"))
-        with np.load(view / "inertia_view.npz", allow_pickle=False) as data:
-            self.arrays = {name: data[name] for name in data.files}
+        self.document, self.arrays = _load_export(view)
         self.arrays["positions_m"] -= np.asarray(origin)
         ids = [frame["u"] for frame in scene["TLN"]]
         if not np.array_equal(self.arrays["sample_ids"], ids):
@@ -144,12 +176,121 @@ def stamp(settings: Any, document: dict[str, Any]) -> None:
     settings.stamp_background = (0, 0, 0, 0.6)
 
 
+def _json_bytes(value: Any) -> bytes:
+    return (
+        json.dumps(value, sort_keys=True, allow_nan=False, indent=2) + "\n"
+    ).encode()
+
+
+def _render_manifest(
+    options: argparse.Namespace,
+    scene_args: list[str],
+    scene: dict[str, Any],
+    solids: SolidLayer | None,
+) -> str:
+    """Pin one render configuration for all panes and frame subsets in this output."""
+    settings = scene["sc"].render
+    model = None
+    if solids is not None:
+        keys = (
+            "spec_path",
+            "spec_sha256",
+            "engine",
+            "engine_version",
+            "build_settings",
+            "trajectory_sha256",
+            "view_sha256",
+            "npz_sha256",
+        )
+        model = {key: solids.document[key] for key in keys}
+    renderer = {
+        "engine": "blender",
+        "engine_version": scene["bpy"].app.version_string,
+        "build_settings": {
+            "engine": settings.engine,
+            "samples": scene["cy"].samples if settings.engine == "CYCLES" else None,
+            "fps": settings.fps,
+            "fps_base": settings.fps_base,
+            "resolution_percentage": settings.resolution_percentage,
+            "panes": scene["TLJ"]["pane"],
+            "image_format": settings.image_settings.file_format,
+            "inertia_view": options.inertia_view,
+            "origin_m": options.origin if solids is not None else None,
+            "scene_sha256": hashlib.sha256(options.scene.read_bytes()).hexdigest(),
+            "wrapper_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            "args_sha256": hashlib.sha256(_json_bytes(scene_args)).hexdigest(),
+            "timeline_sha256": hashlib.sha256(
+                _json_bytes([scene["TLN"], scene["TLJ"]["cam"]])
+            ).hexdigest(),
+        },
+    }
+    body = _json_bytes(
+        {
+            "schema": "showcase-inertia-render/v1",
+            "model_scope": "inertia_solids_only" if solids else "unverified_scene",
+            "model": model,
+            "renderer": renderer,
+        }
+    )
+    out = options.out
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / "render_manifest.json"
+    if path.is_file():
+        if path.read_bytes() != body:
+            raise ValueError("Render manifest mismatch. Use a fresh output directory.")
+    elif any(out.glob("*/*.png")):
+        raise ValueError("Frames without a manifest. Use a fresh output directory.")
+    else:
+        with path.open("xb") as stream:
+            stream.write(body)
+    return hashlib.sha256(body).hexdigest()
+
+
+def _render_frame(
+    scene: dict[str, Any], path: Path, pane: str, size: Any, manifest_sha: str
+) -> None:
+    """Only reuse PNGs that still match both their original bytes and this run."""
+    receipt = path.with_suffix(".sha256")
+
+    def checksums(image: Path) -> str:
+        digest = hashlib.sha256(image.read_bytes()).hexdigest()
+        return f"{manifest_sha}  render_manifest.json\n{digest}  {pane}/{path.name}\n"
+
+    if path.exists() or receipt.exists():
+        if (
+            not path.is_file()
+            or not receipt.is_file()
+            or receipt.read_text("utf-8") != checksums(path)
+        ):
+            raise ValueError(
+                "Unverified or changed frame. Use a fresh output directory."
+            )
+        return
+    scene["camera"](scene["TLJ"]["cam"][pane])
+    settings = scene["sc"].render
+    settings.resolution_x, settings.resolution_y = size
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as staging:
+        image = Path(staging) / path.name
+        settings.filepath = str(image)
+        result = scene["bpy"].ops.render.render(write_still=True)
+        if "FINISHED" not in result or not image.is_file():
+            raise ValueError("Blender did not produce the requested frame")
+        with receipt.open("x", encoding="utf-8") as stream:
+            stream.write(checksums(image))
+        image.replace(path)
+
+
 def main(argv: list[str]) -> None:
     """Run the scene without its own frames, then render the requested ones."""
     options, scene_args = parse_args(argv)
     layers = visible_layers(options.inertia_view)
-    sys.argv = [str(options.scene), "--", *scene_args]
-    scene = runpy.run_path(str(options.scene))
+    previous_argv = sys.argv
+    try:
+        sys.argv = [str(options.scene), "--", *scene_args]
+        scene = runpy.run_path(str(options.scene))
+    finally:
+        sys.argv = previous_argv
     settings, solids = scene["sc"].render, None
     if layers["solids"]:
         solids = SolidLayer(scene, options.view, options.origin)
@@ -158,6 +299,7 @@ def main(argv: list[str]) -> None:
         ghost_skin(scene)
     for item in [entry[0] for entry in scene["SK"]] + scene["GE"]:
         item.hide_render = layers["skin"] == "hidden"
+    manifest_sha = _render_manifest(options, scene_args, scene, solids)
     for i in options.frames or range(len(scene["TLN"])):
         frame = scene["TLN"][i]
         scene["golfer"](frame["u"])
@@ -166,13 +308,7 @@ def main(argv: list[str]) -> None:
             solids.place(i)
         for pane, size in scene["TLJ"]["pane"].items():
             path = options.out / pane / f"{i:05d}.png"
-            if path.exists():
-                continue
-            scene["camera"](scene["TLJ"]["cam"][pane])
-            settings.resolution_x, settings.resolution_y = size
-            settings.filepath = str(path.with_suffix(".part.png"))
-            scene["bpy"].ops.render.render(write_still=True)
-            path.with_suffix(".part.png").replace(path)
+            _render_frame(scene, path, pane, size, manifest_sha)
 
 
 if __name__ == "__main__":
