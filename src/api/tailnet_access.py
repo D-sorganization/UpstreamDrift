@@ -13,6 +13,7 @@ No second listener, forwarded token or HTTP identity header is trusted.
 from __future__ import annotations
 
 import os
+import platform
 import re
 from collections.abc import Callable, Mapping
 from ipaddress import ip_address, ip_network
@@ -181,8 +182,46 @@ def create_backend() -> Starlette:
     return Starlette(routes=[Route("/api/v1/session", _session)])
 
 
+def require_supported_host(system_name: str | None = None) -> None:
+    """Refuse to start the profile on a host without the tailscaled socket.
+
+    The profile proves every login through tailscaled's LocalAPI, which this
+    module addresses only over the Unix domain socket at ``_WHOIS_SOCKET``.
+    A host that cannot reach that socket would open the listener and then
+    refuse every request, so the unsupported host is reported once at startup
+    instead (#17251).
+
+    Preconditions:
+        ``system_name`` is a ``platform.system()`` value or ``None`` to read
+        the running host.
+
+    Postconditions:
+        Returns ``None`` only on Linux, where the default tailscaled Unix
+        socket path exists.
+
+    Raises:
+        RuntimeError: the host cannot run this profile as written; the message
+            names the host, the required Linux host and the socket path.
+    """
+    host = platform.system() if system_name is None else system_name
+    if host != "Linux":
+        raise RuntimeError(
+            "Refusing to start the tailnet access profile: it needs a Linux "
+            f"host with the tailscaled LocalAPI Unix socket at {_WHOIS_SOCKET}, "
+            f"and {host or 'this host'} cannot reach it. Run the profile on a "
+            "supported host instead of opening a listener that could not "
+            "verify any login."
+        )
+
+
 def run_profile(backend: ASGIApp, *, env: Mapping[str, str]) -> None:
-    """Start one loopback listener only on explicit opt-in and valid settings."""
+    """Start one loopback listener on opt-in, valid settings and a supported host.
+
+    Raises:
+        ValueError: the configured origin or allowlist is malformed.
+        RuntimeError: the host cannot reach the tailscaled Unix socket, so no
+            listener is opened.
+    """
     if env.get("UPSTREAMDRIFT_TAILNET") != "1":
         return
     app = build_ingress(
@@ -191,6 +230,7 @@ def run_profile(backend: ASGIApp, *, env: Mapping[str, str]) -> None:
         logins=frozenset(env.get("UPSTREAMDRIFT_TAILNET_LOGINS", "").split(",")),
         whois=whois_login,
     )
+    require_supported_host()
     uvicorn.run(app, host="127.0.0.1", port=8766, proxy_headers=False, access_log=False)
 
 

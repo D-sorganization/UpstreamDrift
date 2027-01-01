@@ -9,6 +9,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Engine Abstraction
    - [Active joint strength surfaces](../development/strength_surface.md)
    - Simulation Backends (GPU-Ready, Backend-Agnostic)
+   - [Swing Family Dynamics Admission](../motion_pipeline/family_admission.md) checks a solver trajectory against calibrated contact and strength limits.
    - [Forward torque QP](../development/forward_qp.md)
    - [Measured QP Rollout Receipts](../development/forward_qp.md#measured-qp-rollout-receipts)
    - Shot Pattern Experiments
