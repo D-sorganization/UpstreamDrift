@@ -49,6 +49,7 @@ class ActuationKind(str, Enum):
     """Whether recorded controls are requested or applied after saturation."""
 
     REQUESTED = "requested"
+    UNAVAILABLE = "unavailable"
     APPLIED = "applied"
     APPLIED_SATURATED = "applied_saturated"
     MUSCLE_EXCITATION = "muscle_excitation"
@@ -108,6 +109,7 @@ class ModelDoFLayout:
             )
 
     def as_dict(self) -> dict[str, int]:
+        """Return the layout dimensions as a plain dict."""
         return {
             "n_q": self.n_q,
             "n_v": self.n_v,
@@ -136,6 +138,7 @@ class ChannelEvidence:
             raise ValueError("AVAILABLE channels must declare shape")
 
     def as_dict(self) -> dict[str, Any]:
+        """Return the channel evidence as a plain dict."""
         return {
             "name": self.name,
             "availability": self.availability.value,
@@ -169,6 +172,7 @@ class SampleProvenance:
                 raise ValueError(f"{name} must be non-empty")
 
     def as_dict(self) -> dict[str, str]:
+        """Return the sample provenance as a plain dict."""
         return {
             "model_name": self.model_name,
             "engine_name": self.engine_name,

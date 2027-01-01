@@ -74,3 +74,77 @@ is 16.09° left and 14.32° right. The test reproduces the RMS within 1e−6 rad
 This separate kinematic-model discrepancy includes marker placement and
 skin motion. It provides neither anatomical ground truth nor an RW3 mount
 uncertainty. The calculation performs no IK or dynamics simulation.
+
+## Bilateral Wrist and Bushing Limits
+
+Use `anatomical_angles.wrist_rom.evaluate_rom` on one calibrated series of
+flexion, radial deviation and inferred pronation in radians, one row per frame.
+For raw proximal-Y angles (p, f, d), `rw3_wrist.radial_positive_angles` maps
+left to (f, d, −p) and right to (f, −d, p). Skip this conversion for
+`WristSample.angles_rad`. Resolve missing or singular samples before scoring.
+The raw angle conversion and trajectory audit reject masked samples before
+NumPy can substitute the values stored underneath the mask. The engineering
+defaults from #17982 leave the canonical solver unchanged.
+
+| Angle (degrees)  | Hard interval | Independent penalty-free interval |
+| ---------------- | ------------- | --------------------------------- |
+| Flexion          | [−70, 80]     | [−55, 65]                         |
+| Radial deviation | [−35, 20]     | [−28, 15]                         |
+| Pronation        | [−85, 80]     | [−70, 65]                         |
+
+For each axis, cube the positive distance outside its free interval divided
+by the distance from that edge to its hard bound. For the coupled term divide
+flexion and deviation by their respective hard magnitudes to obtain f and d.
+A direct switch of denominator at zero caused a slope jump with 78° flexion.
+Within ±1° blend the negative and positive magnitudes using the quintic
+weight 10t³ − 15t⁴ + 6t⁵, where t goes linearly from 0 to 1 across this band.
+The weight has zero first and second derivatives at both endpoints.
+
+Set Q = f² + d² + 0.6fd. Add max(0, (Q − 0.8)/0.2)³ to the three axis
+costs. This term has zero value, slope and curvature at activation. Require
+Q ≤ 1 separately, even when every angle lies inside its hard interval.
+
+`audit_trajectory` takes both wrists, left/right bushing deflections and
+clubhead residuals on the same time grid. Compare peak Euclidean displacement
+and absolute rotation in native units against 0.003 m and π/60 rad.
+Report clubhead peaks in mm and degrees separately for the refit in #17983.
+
+Run `python -m pytest tests/unit/anatomical_angles/test_wrist_rom.py`.
+The synthetic 654-frame series has zero angular excess. It tests the gate
+at both bushing limits and reports injected clubhead residuals. It provides
+no evidence of measured wrist accuracy, subject calibration or forward dynamics.
+
+## Sourced Limits and Passive Tissue Torque (#18297)
+
+`anatomical_angles.wrist_passive` reuses the coupled envelope above and tags
+every limit with a `SourceTag`. The axis intervals, coupling `0.6` and onset
+`0.8` are the #17982 engineering defaults from panel `th_02079bb7e437`, not
+measured or literature values; cited model-coordinate ranges live separately
+in `motion_matching.wrist_scapula_rom` under another convention.
+`engineering_envelope().labelled_limits()` returns all fourteen limits with
+that source. Every interval must straddle neutral
+(`hard_low < free_low < 0 < free_high < hard_high`), matching the sign-split
+magnitudes used by the torque and the coupled ellipse. Stiffness and damping
+have no default (`estimation.dime_contracts`:
+ROM priors do not supply an unmeasured passive stiffness law); callers pass
+`PassiveWristParams` with their own `SourceTag`.
+
+`passive_wrist_torque(angles_rad, rates_rad_s, envelope=..., params=...)`
+returns the `(N, 3)` generalised passive torque (N m) MuJoCo adds to
+`qfrc_passive`: `-dU/da - b*w` for `U = Σ_i (k_i gap_i / 4) u_i^4 + (k_c (1 -
+Q_on) / 4) s^4`, with `u_i = max(0, |a_i| - free_i)/(hard_i - free_i)` (sign-
+matched magnitudes), `gap_i = hard_i - free_i`, `s = max(0, (Q - Q_on)/(1 -
+Q_on))`. Torque is `-k_i sign(a_i) u_i^3` per axis plus `-k_c s^3 dQ/da` on
+flexion and deviation, with `Q` evaluated from the envelope's own `hard_deg`
+and `coupling`: zero value, slope and curvature at activation, C2
+across the ±1° blend, restoring and cubic beyond the bound or ellipse. `k_i`
+is the torque at the hard bound and `k_c` the scale at `Q = 1`.
+
+`classify_sensitivity(sweep, rtol=..., atol=...)` labels a result
+`limit_determined` when its range across at least two variants exceeds
+`atol + rtol * max|value|`, else `limit_independent`. Run
+`python -m pytest tests/unit/anatomical_angles/test_wrist_passive.py tests/unit/anatomical_angles/test_wrist_rom.py`.
+Tests use synthetic data and caller-labelled synthetic parameters. Nothing is
+wired into a solver or MJCF; a tendon-limit backstop, measured tissue
+calibration and the compliant trail-hand pivot (kept only if held-out data
+improves) remain outside this slice.

@@ -166,8 +166,16 @@ for versioned SI shaft, grip and head specifications, trim instructions and
 ## Shaft Replay Sweeps
 
 Use `src.shared.python.club_fitting.replay_sweep` for grid or Latin hypercube
-designs, fixed-motion caching and `ShaftFitRecord` exchange. See
+designs, fixed-motion caching and `ShaftFitRecord` exchange. Use
+`src.shared.python.club_fitting.pareto.rank_fits` for paired N=4 and N=12
+Pareto fronts, uncertainty ties and report rows. See
 [Replay Sweep Assumptions](../../research/shaft_replay.md).
+
+## Pelvis and Chest Motion
+
+Use `src.shared.python.biomechanics.compute_center_kinematics` for signed
+sway, thrust, lift, sway gap and projected endpoints in either stance.
+See the [calculation reference](../../motion_pipeline/center_kinematics.md).
 
 ## Matched-Swing Manifest
 
@@ -193,3 +201,13 @@ for the native same-input comparator and frozen thresholds (#18050).
 
 Use [physics.shaft_contact](../../../src/shared/python/physics/shaft_contact.py)
 for [parametric hosel delivery and contact](../../research/shaft_contact.md).
+
+## Double-Pendulum Equations-of-Motion Report
+
+[eom_report](../../../src/shared/python/eom_report/__init__.py) derives closed-form
+Lagrange, Newton-Euler and Kane equations for the planar double pendulum from one
+SymPy tree and renders text, LaTeX and PDF with every section labelled derivation,
+algorithm or restatement. Every printed equation is the expression the algorithm
+lambdifies. The harness fails on a changed mass, a flipped Coriolis sign and a
+workless error. Parameters are synthetic; flexible shaft, contact and muscle
+actuation are not covered. See [Equations-of-Motion Report](../../development/eom_report.md) (#18302).

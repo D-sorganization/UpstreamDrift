@@ -15,6 +15,7 @@ from src.shared.python.biomechanics.grip_extraction import (
 from src.shared.python.biomechanics.grip_plot_model import (
     build_grip_plot_series,
     plot_series_to_json,
+    series_from_payload,
 )
 from src.shared.python.biomechanics.grip_wrench import (
     GripSeries,
@@ -135,3 +136,55 @@ def test_preconditions():
         build_grip_plot_series(
             [0.0], [_pair((1, 0, 0), (1, 0, 0))], events={"x": math.nan}
         )
+
+
+@pytest.mark.parametrize("method", ["unavailable", "logged", "allocation"])
+def test_undeclared_split_reports_only_net_wrench(method):
+    # Opposing axial loads leave both the net force and midpoint couple unchanged.
+    first = _pair((10, 0, 6), (-8, 0, -6), method=method)
+    second = _pair((10, 0, 36), (-8, 0, -36), method=method)
+    series = build_grip_plot_series([0.0, 0.1], [first, second])
+    assert series.available
+    assert series.traces["net_force_n"]["x"] == [2, 2]
+    assert series.traces["couple_nm"]["y"] == pytest.approx([1.8, 1.8])
+    for name in (
+        "left_force_n",
+        "right_force_n",
+        "mof_left_nm",
+        "mof_right_nm",
+        "contact_force_moment_nm",
+        "applied_free_torque_nm",
+    ):
+        for values in series.traces[name].values():
+            assert values == [None, None]
+    assert all("split" in reason for reason in series.unavailable_reasons)
+
+
+def test_import_applies_sample_methods_without_changing_source():
+    pair = _pair((10, 0, 0), (-8, 0, 0))
+    payload = build_grip_plot_series([0, 1], [pair, pair]).to_dict()
+    payload["split_method_by_sample"] = ["bushing", "unknown"]
+    payload["unavailable_reasons"] = ["", "original reason"]
+    restored = series_from_payload(payload)
+    assert restored.split_method == "mixed"
+    assert restored.traces["left_force_n"]["x"] == [10, None]
+    assert restored.traces["net_force_n"]["x"] == [2, 2]
+    assert payload["traces"]["left_force_n"]["x"] == [10, 10]
+    assert "original reason" in restored.unavailable_reasons[1]
+    assert series_from_payload(restored.to_dict()).to_dict() == restored.to_dict()
+
+
+def test_import_without_split_evidence_withholds_hand_forces():
+    payload = build_grip_plot_series([0], [_pair((8, 0, 0), (2, 0, 0))]).to_dict()
+    del payload["split_method_by_sample"], payload["split_method"]
+    restored = series_from_payload(payload)
+    assert restored.traces["net_force_n"]["x"] == [10]
+    assert restored.traces["left_force_n"]["x"] == [None]
+
+
+def test_import_rejects_misaligned_split_methods():
+    pair = _pair((1, 0, 0), (2, 0, 0))
+    payload = build_grip_plot_series([0, 1], [pair, pair]).to_dict()
+    payload["split_method_by_sample"] = ["efc_force"]
+    with pytest.raises(ValueError, match="split_method_by_sample"):
+        series_from_payload(payload)

@@ -166,9 +166,7 @@ def _energy(data: PlotData) -> Built:
 
 
 def _running(data: PlotData, values: Array) -> Array:
-    samples = np.asarray(values, dtype=float)
-    times = np.asarray(data.time_s, dtype=float)
-    return np.asarray(cumulative_trapezoid(samples, times, axis=0, initial=0.0))
+    return np.asarray(cumulative_trapezoid(values, data.time_s, axis=0, initial=0))
 
 
 def _work(data: PlotData) -> Built:
@@ -283,12 +281,21 @@ def _phase(data: PlotData) -> Built:
     return panels, "Circles mark the first sample."
 
 
+class _Unavailable(ValueError):
+    """The channels are present but this plot cannot be drawn from them."""
+
+
 def _reference(data: PlotData) -> Built:
-    swing, mean = data.columns("swing_deg"), data.columns("tour_mean_deg")
-    if swing.shape != mean.shape:
-        raise ValueError("swing_deg and tour_mean_deg must have the same labels")
-    x = data.from_impact()
     spread = {"tour_low_deg", "tour_high_deg"} <= set(data.channels)
+    others = ("tour_mean_deg",)
+    if spread:
+        others += ("tour_low_deg", "tour_high_deg")
+    shape = np.shape(data.channels["swing_deg"])
+    for name in others:
+        if np.shape(data.channels[name]) != shape:
+            raise _Unavailable(f"{name} does not match the shape of swing_deg")
+    swing, mean = data.columns("swing_deg"), data.columns("tour_mean_deg")
+    x = data.from_impact()
     panels = []
     for i, label in enumerate(data.labels.get("swing_deg", ("angle",))):
         lines = [
@@ -356,7 +363,11 @@ def build_plots(data: PlotData) -> list[Plot]:
             reason = f"Missing channels: {', '.join(missing)}"
             plots.append(Plot(plot_id, title, unavailable=reason))
             continue
-        panels, note = build(data)
+        try:
+            panels, note = build(data)
+        except _Unavailable as reason:
+            plots.append(Plot(plot_id, title, unavailable=str(reason)))
+            continue
         classes = {data.source_class.get(name, "unstated") for name in needs.split()}
         note = f"{note} Source class: {', '.join(sorted(classes))}.".strip()
         if data.synthetic:

@@ -61,7 +61,7 @@ def made_up_swing(samples: int = 241) -> PlotData:
         "swing_deg": np.stack([turn, 2 * turn], axis=1),
         "tour_mean_deg": np.stack([turn + 5, 2 * turn - 8], axis=1),
     }
-    labels = dict.fromkeys(
+    labels: dict[str, tuple[str, ...]] = dict.fromkeys(
         ("segment_speed_deg_s", "kinetic_energy_J", "joint_power_W", "energy_flow_W"),
         BODIES,
     )
@@ -151,6 +151,18 @@ def test_a_reference_band_needs_spread_data() -> None:
     data.labels.update(tour_low_deg=BODIES[:2], tour_high_deg=BODIES[:2])
     plot = _plots(data)["reference_overlay"]
     assert plot.panels[1].band is not None and "no spread" not in plot.note
+
+
+@pytest.mark.parametrize("name", ["tour_mean_deg", "tour_low_deg"])
+def test_mismatched_reference_curves_are_unavailable_with_a_reason(name: str) -> None:
+    data = made_up_swing()
+    _keep(data, "swing_deg", "tour_mean_deg")
+    data.channels["tour_low_deg"] = data.channels["tour_mean_deg"] - 1
+    data.channels["tour_high_deg"] = data.channels["tour_mean_deg"] + 1
+    data.channels[name] = data.channels[name][:, :1]
+    plot = _plots(data)["reference_overlay"]
+    assert plot.unavailable and name in plot.unavailable
+    assert not plot.panels
 
 
 def test_only_the_largest_lines_are_drawn_and_the_rest_are_named() -> None:

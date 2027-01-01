@@ -130,6 +130,11 @@ records import identity, fitting compatibility and reproduction checks.
 - `independent_replay.py` — deterministic open-loop RK4 replay verifier
   (`verify_independent_open_loop_replay`) with zero feedback-gain or
   state-reset leakage (#14918).
+- `fd_reference_contract.py` — forward-dynamics reference contract for smoothed
+  motion: tracks spline q/qdot, COM and clubhead weighted by inverse fit
+  covariance, keeps tolerance at or above fit uncertainty, never tracks
+  accelerations or ground reaction (output only), and refuses a reference
+  labelled `GRF_UNVERIFIED` (#18315, #18311 WP6).
 - `plot_trajectory_overlay.py`, `plot_error_timecourse.py`,
   `plot_fit_quality_card.py` — canonical fit visualisations.
 - **`diagnostics/`** ← this subpackage is the most often missed.
@@ -220,10 +225,14 @@ version, which refuses a recording whose mask promises a point that is missing.
   runs it on a fit bundle and `scripts/showcase_inertia_view.py` renders it with
   `--inertia-view off|solid|ghost` (default `off`). The shapes match mass, centre
   of mass and inertia; they are not anatomy, and size shows inertia per unit
-  mass. Impossible tensors are flagged, never repaired.
+  mass. Impossible tensors are flagged, never repaired. See the
+  [Inertia View Mass Ledger](../../development/full_body_models/INERTIA_MASS_LEDGER.md)
+  for per-body sources and the subject mass comparison.
 - `mujoco/python/inertia_view_parity.py` compares the drawn ellipsoids, per weld
   group, with the compiled `mjModel` mass, COM and tensor; armature is listed
-  apart. Reproduce from public specs and synthetic poses with
+  apart. The [generalized mass matrix check](../../development/full_body_models/INERTIA_MATRIX_PARITY.md)
+  projects the drawn groups into joint space and includes armature once.
+  Reproduce from public specs and synthetic poses with
   `python -m scripts.check_inertia_view_parity` (set `PYTHONPATH` to `.` and
   `vendor/ud-tools/src`). The `club-975d` case currently fails (#18146).
 - See `docs/user_guide/body_part_viz/` for end-user workflow guides
@@ -258,6 +267,7 @@ version, which refuses a recording whose mask promises a point that is missing.
 - `to_overlay_wrenches` emits the `contact:grf_*`, `contact:free_moment_*`, `contact:moment_com_*` labels (ADR-0052); `to_contact_reaction` populates `motion_matching.force_torque.ContactReaction`; `GroundReactionSeries` stacks frames for plots and export.
 - `center_of_pressure(force, moment_about_origin, ground_height_m, min_fz)` is the one CoP implementation (GCV-6, #11712). `physics.ground_reaction_forces.compute_cop_from_grf`, `motion_matching.force_torque.compute_center_of_pressure` and `physics._grip_forces.compute_center_of_pressure` are deprecation shims (the grip one is now `compute_grip_pressure_centre`, a pressure-weighted centroid, not a ground CoP). Do not add another CoP helper.
 - `biomechanics/ground_reaction_wrenches.py` (`foot_contact_sets`, `ground_reaction_overlay`) and `biomechanics/foot_membership.py` map contact bodies to feet; `mujoco/python/ground_contacts.py` extracts MuJoCo/MyoSuite contacts. Every engine's force-torque source and `force_overlay/bundle_provider.py` route through them (GCV-2, #11708); parity test `tests/integration/cross_engine/test_ground_reaction_parity.py`.
+- `biomechanics/grf_plausibility.py` (`evaluate_ground_reaction_plausibility`, #18313) — reusable plausibility gate over a motion-derived force + COM series: vertical range, horizontal peak, friction cone over every frame (unloaded frames bounded by `friction_unloaded_tolerance_bw`), oscillation count, and third-difference root jerk. Labels travel with the output (`GRF_PLAUSIBLE` on pass, `GRF_UNVERIFIED` on any gate failure, plus `ASSUMED_TIMEBASE` for an assumed rate); CoP-versus-foot-hull is report-only. Thresholds are the provisional versioned settings in `src/config/grf_plausibility_thresholds.v1.json`.
 
 ### Impact Parameters
 
@@ -341,6 +351,11 @@ forward-dynamics matching. Design reference:
   qualification yet.
 
 ### Anthropometrics
+
+- `biomechanics.foot_inertia_partition.foot_inertias(spec, side)` returns
+  replacement talus, calcaneus and toe mass properties in each body frame.
+  See [Foot Inertia](../../development/full_body_models/FOOT_INERTIA.md)
+  for the neutral-frame assumptions and closure checks.
 
 `src/shared/python/anthropometrics/`
 
@@ -517,6 +532,8 @@ forward-dynamics matching. Design reference:
     solids carrying the shirt's weights (#17211); geometry only until the
     export draws it.
   - `body_skin_crest` — `shirt_crest` binds the shield and mark to the left chest (#17211).
+  - `body_skin_period` — `shirt_tie` and `leg_socks` build the period attires' tie and
+    knee-high socks with cuffs; `dress_for` applies an attire's garment lengths (#16432).
   - `body_skin_pose` — shoulder and neck weight smoothing, `pose_skin`.
   - `body_skin_export` — body roles, bind pose and bones per layer.
   - `body_skin_mesh` — normals, areas, relaxation, level-set cut, and the
