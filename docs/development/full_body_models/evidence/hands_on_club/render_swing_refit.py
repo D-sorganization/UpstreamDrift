@@ -29,7 +29,8 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
-os.environ.setdefault("MUJOCO_GL", "egl")
+if sys.platform != "win32":
+    os.environ.setdefault("MUJOCO_GL", "egl")
 
 import numpy as np  # noqa: E402
 
@@ -39,7 +40,9 @@ from src.engines.physics_engines.mujoco.python.skinned_swing_refit import (  # n
     refit_arms_over_swing,
 )
 from src.shared.python.motion_matching.execution.skinned_hand_wrists import (  # noqa: E402
+    align_wrist_zero_to_forearm_cuffs,
     apply_skinned_hand_wrists,
+    wrist_zero_to_cuff_deg,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -68,8 +71,8 @@ def load_swing() -> tuple[dict[str, Any], np.ndarray]:
 
 
 def skinned_golfer(spec: Mapping[str, Any]) -> dict[str, Any]:
-    """``spec`` with the skinned hands' wrists and the skinned body."""
-    moved = apply_skinned_hand_wrists(spec)
+    """``spec`` with cuff-aligned skinned wrists and the skinned body."""
+    moved = align_wrist_zero_to_forearm_cuffs(apply_skinned_hand_wrists(spec))
     subject = {**moved["subject"], "body_visual_backend": "skinned_cc0"}
     return {**moved, "subject": subject}
 
@@ -192,6 +195,10 @@ def main() -> None:
         "issue": 15251,
         "evidence": "kinematic only; forward dynamics and marker residuals not assessed",
         "bundle_sha256": sha256(BUNDLE),
+        "wrist_zero_to_cuff_deg": {
+            side: round(angle, 2) + 0.0
+            for side, angle in wrist_zero_to_cuff_deg(skinned).items()
+        },
         "sampled_frames": {
             "first": sampled[0],
             "last": sampled[-1],
