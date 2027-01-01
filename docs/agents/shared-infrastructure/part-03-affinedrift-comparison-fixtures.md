@@ -207,6 +207,17 @@ the actuated metric and capacity model for the [affine inverse](../../../manuals
 Use [physics.shaft_contact](../../../src/shared/python/physics/shaft_contact.py)
 for [parametric hosel delivery and contact](../../research/shaft_contact.md).
 
+## Measured Force-Plate GRF Injection
+
+`motion_matching.measured_grf_injection` provides the exclusive `GRFSource` enum,
+SE(3) dual-plate wrench transform, strict in-window linear resampling of the world
+wrench (never of CoP and force separately), and canonical SHA-256 provenance
+verification covering the total and per-foot wrenches for KKT RHS assembly (#18081).
+Masked numeric entries and non-real NumPy scalars raise `GRFPayloadError`; fill or
+drop missing samples before injection. Roles, plate IDs, frame and units must be
+plain nonblank `str` values (not `str` enums or NumPy strings), and the verifier
+rejects metadata of any other type.
+
 ## Bounded Wrist Tracking
 
 Use [wrist_fd](../../../src/shared/python/motion_matching/wrist_fd.py) for
@@ -221,6 +232,16 @@ algorithm or restatement. Every printed equation is the expression the algorithm
 lambdifies. The harness fails on a changed mass, a flipped Coriolis sign and a
 workless error. Parameters are synthetic; flexible shaft, contact and muscle
 actuation are not covered. See [Equations-of-Motion Report](../../development/eom_report.md) (#18302).
+
+## Report Library Core
+
+`reporting.report_library` is the headless core for report-library WP1
+(#18326): versioned package-manifest and ledger-entry schemas under
+`schemas/`, a public feature registry (`list_features`/`get_feature`), and
+one `dispatch` operation surface (list, validate-options, build, verify,
+status, read-ledger) shared by the thin CLI in `report_library.cli`.
+API/MCP adapters are the next ordered step of #18328 and call `dispatch`
+unchanged; the GUI render-request preset schema (#18327) is separate.
 
 ## Shoulder Girdle at Address
 

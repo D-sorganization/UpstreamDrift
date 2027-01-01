@@ -9,6 +9,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Engine Abstraction
    - [Active joint strength surfaces](../development/strength_surface.md)
    - Simulation Backends (GPU-Ready, Backend-Agnostic)
+   - [Swing Family Dynamics Admission](../motion_pipeline/family_admission.md) checks a solver trajectory against calibrated contact and strength limits.
    - [Forward torque QP](../development/forward_qp.md)
    - [Measured QP Rollout Receipts](../development/forward_qp.md#measured-qp-rollout-receipts)
    - Shot Pattern Experiments
@@ -121,6 +122,8 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Flexible-shaft step convergence](../motion_pipeline/shaft_convergence.md) for timestep-halving admission of any shaft solver, the generalized-α integrator and a synthetic two-way coupled hub and shaft.
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Swing Family Requests and Library Records](../motion_pipeline/swing_family.md) for immutable requests, measured outcomes and admission metadata.
+   - [Swing Operator Composition](../../src/shared/python/swing_comparison/operator_pipeline.py)
+   - [Pelvis Shift and Contact Margins](../../src/shared/python/swing_comparison/lateral_shift.py)
    - [Swing Family Comparison](../motion_pipeline/family_view.md) supplies facet selection, synchronized overlays and a joint load table.
    - [Wrist Lag and Release](../../src/shared/python/swing_comparison/wrist_lag.py)
    - [Swing Face Rotation](../../src/shared/python/swing_comparison/face_rotation.py)
@@ -134,4 +137,5 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
    - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.
    - [Shot Sampling](../../src/shared/python/physics/shot_sampling.py) generates paired scenarios with assumed spreads. See [Shot Lab Sampling](../development/shot_lab_sampling.md).
+   - [Measured Force-Plate GRF Injection](../../src/shared/python/motion_matching/measured_grf_injection.py)
    - [Double-Pendulum Equations-of-Motion Report](../../src/shared/python/eom_report/__init__.py) — Lagrange, Newton-Euler and Kane from one SymPy tree with text, LaTeX and PDF output and a mutation-tested harness. See [Equations-of-Motion Report](../development/eom_report.md) (#18302).

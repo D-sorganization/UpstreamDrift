@@ -1,21 +1,15 @@
 """Stills and sections of the trail palm on the lead thumb (#15265, #15270).
 
-Usage, from the repository root, headless (the shared renderer of #15154 is
-read from ``--renderer-root`` until it is on this branch)::
+From the repository root, headless::
 
-    MUJOCO_GL=egl PYTHONPATH=. python3 \\
-        docs/development/full_body_models/evidence/palm_on_thumb/render_palm_on_thumb.py \\
-        --renderer-root <checkout with hand_backends/render.py>
+    PYTHONPATH=. python3 \
+        docs/development/full_body_models/evidence/palm_on_thumb/render_palm_on_thumb.py
 
-Writes ``palm_on_thumb_stills.png`` and ``palm_on_thumb_sections.png`` beside
-this file. In both, the top row is the owner's grip without the palm fold
-joint (``pair.palm_fold.max_deg`` 0), the middle row with it, which is the
-default (#15270), and the bottom row a trial: the unfolded palm with its pads
-pushed round the thumb (``pair.palm_wrap`` set to ``thumb_wrap_trial_pad``;
-not the default, the skin moves too far from its bones). Stills: the golfer's view,
-then three views round the trail side. Sections: across the grip at stations
-toward the head, then along the grip through the lead thumb (lead red, trail
-blue, grip black). Gaps and wrap shares along the thumb go to standard output.
+The stills and sections show the same three poses from top to bottom.
+The first turns the palm fold off, the second uses the shipped fold, and
+the third uses the unfolded palm with the trial pads. The lead hand is red,
+the trail hand blue and the grip black. Standard output contains the gaps,
+wrap shares and numeric verdict for each pose.
 """
 
 from __future__ import annotations
@@ -23,43 +17,44 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
-import os
 import sys
+import warnings
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
-os.environ.setdefault("MPLBACKEND", "Agg")
+import numpy as np
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+from PIL import Image
 
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-from PIL import Image  # noqa: E402
-
-from src.shared.python.model_appearance import hand_backends  # noqa: E402
-from src.shared.python.model_appearance.hand_backends.golf_grip import (  # noqa: E402
-    load_golf_grip,
+from src.shared.python.model_appearance.hand_backends.comparison import (
+    club_under_hand,
 )
-from src.shared.python.model_appearance.hand_backends.qa import (  # noqa: E402
+from src.shared.python.model_appearance.hand_backends.palm_wrap_receipt import (
+    PalmWrapBounds,
+    judge_palm_wrap,
+    observe_palm_wrap,
+)
+from src.shared.python.model_appearance.hand_backends.preview import (
+    render_shaded_scene_rgb,
+)
+from src.shared.python.model_appearance.hand_backends.qa import (
     load_hand_visual_quality,
-    skinning_residual_m,
     thumb_crown_gaps_m,
-    thumb_wrap_shares,
 )
-from src.shared.python.model_appearance.hand_backends.skinned_pair import (  # noqa: E402
+from src.shared.python.model_appearance.hand_backends.skinned_pair import (
     build_grip_hands,
 )
-from src.shared.python.model_appearance.hand_backends.skinned_settings import (  # noqa: E402
+from src.shared.python.model_appearance.hand_backends.skinned_settings import (
     default_settings,
 )
-from src.shared.python.model_appearance.skinned_club_hands import (  # noqa: E402
+from src.shared.python.model_appearance.skinned_club_hands import (
     owner_grip_spec,
 )
 
 OUT = Path(__file__).resolve().parent
-_PACKAGE = Path("src/shared/python/model_appearance/hand_backends")
-#: Side views: degrees round the grip from its top toward the trail side.
-SIDE_VIEWS_DEG = (45.0, 90.0, 135.0)
-#: Cross-sections: millimetres toward the head from the lead hand's station.
-STATIONS_MM = (-5.0, 10.0, 25.0, 40.0, 50.0)
-FRAME_PX = 700
+_VIEWS = Path(__file__).with_name("palm_on_thumb_views.json")
 
 
 def _cut(mesh, origin: np.ndarray, normal: np.ndarray) -> list[np.ndarray]:
@@ -78,76 +73,59 @@ def _cut(mesh, origin: np.ndarray, normal: np.ndarray) -> list[np.ndarray]:
     return segments
 
 
-def _sections(axes, pair) -> None:
+def _sections(axes, pair, club, cfg, label: str) -> None:
+    """Slice the actual grip meshes used for the stills, including their taper."""
     lead, trail = pair["lead"], pair["trail"]
     ids = lead.rest_asset.dominant_vertex_ids(("thumb_prox", "thumb_dist"))
     centre = lead.mesh.vertices[ids].mean(axis=0)
     out = np.array([centre[0], centre[1], 0.0]) / np.hypot(centre[0], centre[1])
     across = np.cross(np.array([0.0, 0.0, 1.0]), out)
-    radius = 1e3 * lead.grip_radius_m
-    turn = np.linspace(0.0, 2.0 * np.pi, 80)
-    hands = ((lead, "tab:red"), (trail, "tab:blue"))
-    for ax, z in zip(axes, STATIONS_MM, strict=False):
-        for hand, colour in hands:
-            for s in _cut(hand.mesh, np.array([0, 0, 1e-3 * z]), np.array([0, 0, 1.0])):
-                ax.plot(1e3 * s[:, 0], 1e3 * s[:, 1], c=colour, lw=1)
-        ax.plot(radius * np.cos(turn), radius * np.sin(turn), "k-")
-        ax.set(xlim=(-50, 70), ylim=(-50, 70), aspect="equal")
-        ax.set_title(f"Across the Grip, {z:.0f} mm Toward the Head", fontsize=9)
+    parts = [(mesh, "black") for mesh, _, _ in club]
+    parts.extend([(lead.mesh, cfg["lead_rgb"]), (trail.mesh, cfg["trail_rgb"])])
+    axes[0].set_ylabel(label)
+    for ax, z in zip(axes[:-1], cfg["stations_mm"], strict=True):
+        for mesh, colour in parts:
+            for s in _cut(mesh, np.array([0, 0, 1e-3 * z]), np.array([0, 0, 1.0])):
+                ax.plot(1e3 * s[:, 0], 1e3 * s[:, 1], c=colour)
+        ax.set(xlim=cfg["cross_limits_mm"], ylim=cfg["cross_limits_mm"], aspect="equal")
+        ax.set_title(f"Across the Grip at {z:+g} mm", fontsize=cfg["title_pt"])
     ax = axes[-1]
-    for hand, colour in hands:
-        for s in _cut(hand.mesh, np.zeros(3), across):
-            ax.plot(1e3 * s[:, 2], 1e3 * (s @ out), c=colour, lw=1)
-    ax.axhspan(-radius, radius, color="k", alpha=0.3)
-    ax.set(xlim=(-60, 120), ylim=(-50, 80), aspect="equal")
-    ax.set_title("Along the Grip Through the Lead Thumb", fontsize=9)
+    for mesh, colour in parts:
+        for s in _cut(mesh, np.zeros(3), across):
+            ax.plot(1e3 * s[:, 2], 1e3 * (s @ out), c=colour)
+    ax.set(xlim=cfg["long_limits_mm"], ylim=cfg["height_limits_mm"], aspect="equal")
+    ax.set_title("Along the Grip Through the Lead Thumb", fontsize=cfg["title_pt"])
 
 
-def _stills(render, pair) -> np.ndarray:
-    quality, grip = load_hand_visual_quality(), load_golf_grip()
-    settings = render.load_hand_render_settings().with_overrides(frame_px=FRAME_PX)
-    drawing = render.GripDrawing(
-        knots=grip.drawing_knots(float(quality["owner_lead_below_cap_edge_m"])),
-        cap_radius_m=grip.cap_radius_m,
-        cap_height_m=grip.cap_height_m,
-        cap_round_m=grip.cap_round_m,
-        vent_radius_m=grip.vent_radius_m,
-    )
-    parts = [
-        render.ScenePart(r.mesh, (*r.skin_rgb, 1.0), "skin", r.frame_focus)
-        for r in pair.values()
-    ]
-    z = np.concatenate([p.mesh.vertices[:, 2] for p in parts])
-    club = render.build_club_parts(
-        float(z.min()), float(z.max()), settings=settings, grip=drawing
-    )
-    bases = [(np.array([0.0, -1.0, 0.0]), np.array([1.0, 0.0, 0.0]))]
-    for deg in SIDE_VIEWS_DEG:
-        toward = np.array([np.cos(np.radians(deg)), np.sin(np.radians(deg)), 0.0])
-        bases.append((np.cross(np.array([0.0, 0.0, 1.0]), toward), toward))
+def _stills(pair, club, cfg, focus: np.ndarray) -> np.ndarray:
+    """Keep the grip pointing down and the same framing across all three rows."""
+    parts = [(pair[side].mesh, tuple(cfg[f"{side}_rgb"])) for side in ("lead", "trail")]
     frames = []
-    for basis in bases:
-        frame = render.render_scene(
-            [*parts, *club], "back", basis=basis, settings=settings, side="lead"
+    for angle in np.radians(cfg["views_deg"]):
+        c, s = np.cos(angle), np.sin(angle)
+        rotation = np.array([[s, -c, 0], [0, 0, -1], [c, s, 0]])
+        frames.append(
+            render_shaded_scene_rgb(
+                [*parts, *club],
+                focus_vertices=focus,
+                view_rot=rotation,
+                width_px=cfg["frame_px"],
+                height_px=cfg["frame_px"],
+                target_fill=cfg["frame_fill"],
+            )
         )
-        path = OUT / "_frame.png"
-        render.save_png(frame, path)
-        frames.append(np.asarray(Image.open(path).convert("RGB")))
-        path.unlink()
     return np.hstack(frames)
 
 
 def main() -> int:
+    """Render three poses and emit their measurements, including failed checks."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--renderer-root", default=os.environ.get("HAND_RENDERER_ROOT"))
-    args = parser.parse_args()
-    if not (Path(hand_backends.__file__).parent / "render.py").is_file():
-        if not args.renderer_root:
-            raise SystemExit("shared renderer not found: pass --renderer-root")
-        hand_backends.__path__.append(str(Path(args.renderer_root) / _PACKAGE))
-    from src.shared.python.model_appearance.hand_backends import render
-
-    quality = load_hand_visual_quality()
+    parser.add_argument("--renderer-root", help="Deprecated. Rendering is built in.")
+    if parser.parse_args().renderer_root:
+        warnings.warn("--renderer-root is ignored", DeprecationWarning, stacklevel=2)
+    cfg = json.loads(_VIEWS.read_text(encoding="utf-8"))
+    quality: Mapping[str, Any] = load_hand_visual_quality()
+    bounds = PalmWrapBounds.from_quality(quality)
     radius = float(quality["grip_radius_m"])
     owner = owner_grip_spec()
     folded = default_settings()
@@ -162,41 +140,50 @@ def main() -> int:
         ("owner_palm_fold", owner, folded),
         ("owner_trial_pads", owner, padded),
     )
-    figure, axes = plt.subplots(len(cases), len(STATIONS_MM) + 1, figsize=(26, 13.5))
+    pairs = [
+        build_grip_hands(spec, grip_radius_m=radius, settings=settings)
+        for _, spec, settings in cases
+    ]
+    focus = np.vstack([hand.mesh.vertices for pair in pairs for hand in pair.values()])
+    figure = Figure(figsize=cfg["figure_inches"])
+    FigureCanvasAgg(figure)
+    axes = figure.subplots(len(cases), len(cfg["stations_mm"]) + 1)
     rows, report = [], {}
-    for row, (name, spec, settings) in enumerate(cases):
-        pair = build_grip_hands(spec, grip_radius_m=radius, settings=settings)
-        _sections(axes[row], pair)
-        rows.append(_stills(render, pair))
+    for row, ((name, spec, settings), pair) in enumerate(
+        zip(cases, pairs, strict=True)
+    ):
+        club = club_under_hand(pair["lead"], spec)
+        _sections(axes[row], pair, club, cfg, name.replace("_", " ").title())
+        rows.append(_stills(pair, club, cfg, focus))
+        observation = observe_palm_wrap(
+            pair["lead"],
+            pair["trail"],
+            fold_max_deg=settings.pair_palm_fold.max_deg,
+            quality=quality,
+        )
+        receipt = judge_palm_wrap(observation, bounds)
         gaps = thumb_crown_gaps_m(
             pair["lead"],
             pair["trail"],
             station_m=float(quality["thumb_channel_station_m"]),
             min_facing=float(quality["thumb_channel_crown_facing"]),
+            min_station_vertices=quality["thumb_channel_min_station_vertices"],
         )
+        frame = pair["trail"].frame_from_rest
+        if frame is None:
+            raise ValueError(f"missing trail-hand frame for {name}")
         report[name] = {
             "trail_cross_angle_deg": spec.trail.club_cross_angle_deg,
             "thumb_gaps_mm": [round(1e3 * float(g), 1) for g in gaps],
-            "thumb_wrap_share": [
-                round(float(share), 2)
-                for share in thumb_wrap_shares(
-                    pair["lead"],
-                    pair["trail"],
-                    station_m=float(quality["thumb_channel_station_m"]),
-                    contact_m=float(quality["thumb_wrap_contact_m"]),
-                )
-            ],
-            "trail_skin_off_bones_mm": round(
-                1e3 * skinning_residual_m(pair["trail"]), 1
-            ),
-            "trail_station_mm": round(
-                1e3 * float(pair["trail"].frame_from_rest[2, 3]), 1
-            ),
+            "thumb_wrap_share": [round(share, 2) for share in receipt.wrap_shares],
+            "trail_skin_off_bones_mm": round(1e3 * receipt.skin_shift_m, 1),
+            "receipt": receipt.to_dict(),
+            "trail_station_mm": round(1e3 * float(frame[2, 3]), 1),
         }
     figure.tight_layout()
-    figure.savefig(OUT / "palm_on_thumb_sections.png", dpi=60)
+    figure.savefig(OUT / "palm_on_thumb_sections.png", dpi=cfg["dpi"])
     Image.fromarray(np.vstack(rows)).save(OUT / "palm_on_thumb_stills.png")
-    sys.stdout.write(json.dumps(report, indent=1) + "\n")
+    sys.stdout.write(json.dumps(report, indent=1, allow_nan=False) + "\n")
     return 0
 
 

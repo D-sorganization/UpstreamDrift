@@ -103,3 +103,61 @@ torque (N·m) requires a separately solved, synchronized torque series.
 
 Run `python3 -m pytest tests/unit/swing_comparison/test_wrist_lag.py` for
 synthetic clock, C² boundary, sign, phase and torque checks.
+
+## Lateral Shift and Balance
+
+[WP-15](../../src/shared/python/swing_comparison/lateral_shift.py) shifts
+only pelvis translation p along a horizontal unit target vector a in the
+Z-up world. Add (k − 1) w(s) a aᵀ(p − p₀) for scale k. The excursion
+relative to address scales by k at the top. The quintic window preserves
+address, impact and follow-through and leaves the other axes unchanged.
+
+Recompute the whole-body center c = Σ mᵢ cᵢ / Σ mᵢ using model-provided
+segment centers from forward kinematics of the modified motion. Use the
+same body set for the inverse-dynamics demand. Account for gravity, grip
+and other non-ground loads in that demand. For each synchronized sample
+sum both ground forces and both moments Mᵢ + (oᵢ − c) × Fᵢ about c,
+then subtract the required ground wrench. Record separate peak residual
+norms for force (N) and moment (N·m).
+
+A sole origin oᵢ may sit a height d = oᵢz − z_g above the ground plane
+`z_ground_m` (default 0). Wrenches and local polygon offsets use world
+axes. Report the minimum Coulomb margin μFz − hypot(Fx, Fy) in N over
+loaded samples of both feet, plus any violation (negative margin) on an
+unloaded sample. Above or at the supplied normal-load threshold, compute
+local CoP on the ground plane, ((−My − d Fx)/Fz, (Mx − d Fy)/Fz), and its
+minimum signed inward distance to the convex support edges in metres. Keep
+negative margins. A foot with no loaded samples has no CoP margin, and the
+friction margin is unavailable when no sample qualifies. These diagnostics depend on the
+supplied contact split and do not certify admission.
+
+Run `python3 -m pytest tests/unit/swing_comparison/test_lateral_shift.py`
+for synthetic mass weighting, moment transport, signed margin and contact tests.
+
+## Base-to-Distal Composition
+
+[WP-16a](../../src/shared/python/swing_comparison/operator_pipeline.py)
+uses one sample grid and one world frame. Call
+`compose_operators(grid, channels, spec, project=ik, calibrate_arc=arc)`.
+The order is pelvis shift, calibrated arc, plane tilt, wrist lag, forearm
+rotation and closed-chain grip projection. A non-neutral arc needs an
+adapter to the model's grip-arc calibration. The projector is mandatory.
+Both callbacks must preserve ADR-0059 coupling and raise on failed solves.
+The pipeline checks finite channel shapes, proper rotations and address
+and impact agreement within 10⁻¹⁰ in the channel's units. Optional contact
+evaluation uses a copy of the projected result and a supplied load threshold.
+
+Measure the final path against the original baseline. Use target-line travel
+to the top, grip-center polyline length through the top, signed rotation of
+the top-to-impact radial vector around the target axis, downswing peak cock
+and a least-squares ratio of forearm angle increments within the hitting
+zone. Excursions at or below 10⁻¹² m or rad are unavailable as denominators.
+Composition can change a previously calibrated arc. Keep the observed ratio.
+
+Differences are achieved minus requested, wrapped to the shortest angle
+for plane tilt. Supply measured CHS or uniform alpha to `parameter_deltas`
+after delivery. Missing measurements return null. This stage never admits
+or speed-solves a swing. Integration waits for WP-11 and the operators.
+
+Run `python3 -m pytest tests/unit/swing_comparison/test_operator_pipeline.py`
+for synthetic composition, projection, contact and failure cases.

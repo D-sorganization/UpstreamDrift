@@ -47,19 +47,30 @@ injected into a simulation.
 exercises two stationary foot markers 0.30 m apart. Each sphere has a 40 mm
 radius and supports half of 70 kg at equilibrium, with 50 kN/m stiffness and
 0.2 s/m damping.
-Add independent 1 mm RMS height noise, differentiate at 120 Hz and evaluate
-the shared Hunt–Crossley law. The estimator uses the same contact origins,
-a soft pelvis acceleration target with 0.008 m/s² noise per axis and no
-prescribed root constraint. Each method integrates net force divided by mass
-plus gravity over 48 equal intervals, starting at rest. The metric is RMS
-three-dimensional displacement of the free root from its stationary position.
 
-| Seed | Hunt–Crossley (mm) | Whole-Body Estimate (mm) |
-| ---- | -----------------: | -----------------------: |
-| 11   |              2.056 |                    0.093 |
-| 22   |              3.951 |                    0.100 |
-| 33   |              2.309 |                    0.060 |
+All three methods receive the same input: foot heights with independent 1 mm
+RMS marker noise, differentiated at 120 Hz. The root acceleration reference is
+the mean second difference of those noisy heights; none receives the true
+acceleration.
 
-This reduced fixture isolates sensitivity to vertical marker noise. The
-estimator also has a pelvis reference. The comparison cannot establish
-accuracy against force plates or drift over a captured swing.
+- Hunt–Crossley evaluates the shared contact law.
+- The reference-only control is `F = m (a_ref + g)`, with no contact model.
+- The whole-body estimate uses `a_ref` as its soft root target, with no
+  prescribed root constraint.
+
+Each method integrates net force divided by mass plus gravity over 48 equal
+intervals, starting at rest. The metric is RMS three-dimensional displacement
+of the free root from its stationary position.
+
+| Seed | Hunt–Crossley (mm) | Reference Only (mm) | Whole-Body Estimate (mm) |
+| ---- | -----------------: | ------------------: | -----------------------: |
+| 11   |              2.056 |               5.984 |                    6.982 |
+| 22   |              3.951 |               4.392 |                   13.263 |
+| 33   |              2.309 |              17.801 |                   17.801 |
+
+This comparison shows no drift benefit from the whole-body estimate. With equal
+information it drifts more than Hunt–Crossley on all three seeds and no less
+than the reference-only control. The previously published advantage came from a
+near-exact pelvis reference (0.008 m/s² noise) that only the estimator received.
+The fixture cannot establish accuracy against force plates or drift over a
+captured swing.
