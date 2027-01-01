@@ -211,8 +211,27 @@ class ShaftRun:
             raise ValueError("t_end_s is before the run starts")
         return keep
 
+    def local_deflection_until_m(self, t_end_s: float) -> tuple[np.ndarray, np.ndarray]:
+        """``(times_s, deflection)`` up to ``t_end_s``, rigid club frame (m).
+
+        When ``t_end_s`` falls between two records, a sample linearly
+        interpolated at ``t_end_s`` is appended; nothing is extrapolated.
+
+        Raises:
+            TypeError: ``t_end_s`` is not a real number.
+            ValueError: ``t_end_s`` is not finite or before the run starts.
+        """
+        keep = self.index_mask_until(t_end_s)
+        local = np.einsum("nji,nj->ni", self.rigid_rotation, self.tip_deflection_m)
+        times, out = self.times_s[keep], local[keep]
+        gap_s = _TIME_RTOL * max(1.0, abs(t_end_s))
+        if times.size < self.times_s.size and t_end_s - times[-1] > gap_s:
+            end = [np.interp(t_end_s, self.times_s, local[:, j]) for j in range(3)]
+            times, out = np.append(times, t_end_s), np.vstack([out, end])
+        return times, out
+
     def peak_tip_deflection_until_m(self, t_end_s: float) -> float:
-        """Peak tip deflection over ``times_s <= t_end_s``.
+        """Peak tip deflection up to and including ``t_end_s``.
 
         Use the impact time: after it the grip motion is extrapolated and no
         ball load acts on the head, so the bend there is not physical.
@@ -220,8 +239,8 @@ class ShaftRun:
         Raises:
             ValueError: ``t_end_s`` is before the first recorded time.
         """
-        keep = self.index_mask_until(t_end_s)
-        return float(np.max(np.linalg.norm(self.tip_deflection_m[keep], axis=1)))
+        _, local = self.local_deflection_until_m(t_end_s)
+        return float(np.max(np.linalg.norm(local, axis=1)))
 
     def at(self, name: str, t: float) -> float:
         """Linear interpolation of the scalar series ``name`` at time ``t``."""
