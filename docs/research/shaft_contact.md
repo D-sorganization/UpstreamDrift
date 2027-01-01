@@ -48,6 +48,12 @@ shaft trajectory. Both `head_export` adapters consume the resulting
 `delivery.pose`. The MuJoCo mocap position and scalar-first quaternion and
 Blender world matrix refer to the same native mesh in metres. The toe marker
 uses a synthetic 50 mm half-width unless specified.
+`from_run` also accepts the bulge and roll radii and the half-width, and applies
+them to every sample.
+
+No production caller uses `from_run` or the exporters yet. The outcome chain
+(`delivery_at_impact`) and the bundle shot (`_moved_series`) still orient the
+face from `tip_rotation` themselves. Issue #18064 stays open for that wiring.
 
 For toe and high distances t and h in metres and positive bulge and roll
 radii B and D, the quadratic surface recedes by (t²/B + h²/D)/2. Its outward

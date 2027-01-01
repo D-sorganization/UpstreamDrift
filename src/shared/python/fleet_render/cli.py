@@ -24,6 +24,7 @@ from .adapters import (
     ValidatedRenderConfig,
     resolve_backend_adapter,
 )
+from .preset_registry import PROJECT_ROOT, LegacyBaseline, load_registry, read_json
 
 EXIT_PASS = 0
 EXIT_INPUT_SCHEMA = InputSchemaError.exit_code
@@ -91,14 +92,9 @@ def validate_render_config(config: Mapping[str, Any]) -> ValidatedRenderConfig:
     )
 
 
-def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    fields = dict(pairs)
-    if len(fields) != len(pairs):
-        raise InputSchemaError("Duplicate keys")
-    return fields
-
-
-def _request(args: Sequence[str]) -> RenderRequest:
+def _request(
+    args: Sequence[str], registry_root: Path, legacy_baseline: LegacyBaseline
+) -> RenderRequest:
     if (
         len(args) not in (4, 6)
         or args[0] != "run"
@@ -113,17 +109,12 @@ def _request(args: Sequence[str]) -> RenderRequest:
         or options.keys() - {"--config", "--backend"}
     ):
         raise InputSchemaError("Invalid options")
-    try:
-        raw = json.loads(
-            Path(options["--config"]).read_text(encoding="utf-8"),
-            object_pairs_hook=_unique,
-        )
-    except (OSError, ValueError, RecursionError) as exc:
-        raise InputSchemaError("Unreadable config") from exc
-    config = validate_render_config(raw)
+    config = validate_render_config(read_json(Path(options["--config"])))
     if options.get("--backend", config.backend) != config.backend:
         raise InputSchemaError("Backend override")
-    return RenderRequest(preset, commit, config.backend, config)
+    registry = load_registry(registry_root, legacy_baseline=legacy_baseline)
+    script = registry.root / registry.resolve(preset).script_path
+    return RenderRequest(preset, commit, config.backend, config, script)
 
 
 def _dispatch(
@@ -153,6 +144,8 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     adapter_registry: Mapping[str, RenderBackendAdapter] | None = None,
+    registry_root: Path = PROJECT_ROOT,
+    legacy_baseline: LegacyBaseline = frozenset(),
 ) -> int:
     """Run the fleet-render CLI, emit one canonical JSON receipt, and return exit code."""
     payload: dict[str, Any] = {
@@ -177,15 +170,10 @@ def main(
                 )
             preset, commit = parse_target_spec(args[1])
             payload.update(preset=preset, commit=commit, backend="flex")
-            try:
-                raw = json.loads(
-                    Path(args[3]).read_text(encoding="utf-8"), object_pairs_hook=_unique
-                )
-            except (OSError, ValueError, RecursionError) as exc:
-                raise InputSchemaError("Unreadable flex records") from exc
+            raw = read_json(Path(args[3]))
             payload.update(artifacts=render_overlay(raw, Path(args[5])), status="pass")
         else:
-            request = _request(args)
+            request = _request(args, registry_root, legacy_baseline)
             payload.update(
                 preset=request.preset, commit=request.commit, backend=request.backend
             )

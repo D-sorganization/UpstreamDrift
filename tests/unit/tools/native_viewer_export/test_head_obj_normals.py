@@ -1,4 +1,4 @@
-"""Native hair shading preserves the shared surface and its body frame."""
+"""Native head shading preserves the shared surface and its body frame."""
 
 from pathlib import Path
 
@@ -20,7 +20,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
 
 @pytest.mark.parametrize("model", ["cc0_mesh", "parametric"])
-def test_hair_obj_has_unit_normals_in_the_placed_head_frame(
+def test_skin_and_hair_have_unit_normals_in_the_placed_head_frame(
     tmp_path: Path, model: str
 ) -> None:
     spec = {"bodies": [{"name": "golfer/Head"}], "subject": {"stature_m": 1.8}}
@@ -34,6 +34,8 @@ def test_hair_obj_has_unit_normals_in_the_placed_head_frame(
         head_frame_in_body(anchor, doc.head),
     )
     meshes = {part.name: part.mesh for part in parts}
+    smooth_parts = {part.name for part in parts if part.material == "skin"}
+    smooth_parts.update({"hair_mesh", "hair"})
     for exported in head_mesh_files(spec, tmp_path, doc):
         lines = exported.path.read_text().splitlines()
         mesh = meshes[exported.name]
@@ -42,7 +44,7 @@ def test_hair_obj_has_unit_normals_in_the_placed_head_frame(
         )
         np.testing.assert_allclose(vertices, mesh.vertices, atol=5.1e-7, rtol=0)
         faces = [line.split()[1:] for line in lines if line.startswith("f ")]
-        if exported.name != "hair_mesh":
+        if exported.name not in smooth_parts:
             assert not any(line.startswith("vn ") for line in lines)
             assert faces == [[str(i + 1) for i in face] for face in mesh.faces]
             continue
