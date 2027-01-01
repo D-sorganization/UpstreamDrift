@@ -39,6 +39,12 @@ vertical `fov` in degrees, and pixel size) and `keys` (sample numbers for the
 quick check). Meshes are stored once per sample, so the renderer never
 re-solves the motion.
 
+Before the scene is built, the model spec goes through
+`scripts.showcase_frames.dressing.showcase_spec`, which selects the slim
+`showpiece` body profile. The shirt may add at most 20 mm to the width or depth
+of the chest and shoulders
+(`src/shared/python/model_appearance/torso_silhouette.py`, #18318).
+
 ### 2. Blender Golfer Frames
 
 Two camera views are rendered: face-on (`fo`) and down-the-line (`dtl`).
