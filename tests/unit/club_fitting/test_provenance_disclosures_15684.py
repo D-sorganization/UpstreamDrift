@@ -209,9 +209,25 @@ def test_comparison_keeps_unknown_legacy_provenance_explicit(tmp_path) -> None:
 
 def test_mixed_sources_do_not_publish_a_single_ei_note(tmp_path) -> None:
     rows = [_row_with(EI_PROVENANCE_DEFAULT), _row_with("measured_bench_ei_v1")]
-    with pytest.raises(ValueError, match="provenance"):
+    with pytest.raises(ValueError, match="share one ei_profile_provenance"):
         write_outputs(rows, tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+def test_report_rows_must_match_the_sweep_provenance(tmp_path) -> None:
+    result = SweepResult(
+        (
+            {"flex": "Stiff", "ei_profile_provenance": EI_PROVENANCE_DEFAULT},
+            {"flex": "Regular", "ei_profile_provenance": "measured_bench_ei_v1"},
+        ),
+        {},
+        ei_profile_provenance=EI_PROVENANCE_DEFAULT,
+        disclosures=dict(DISCLOSURES),
+    )
+    out = tmp_path / "report"
+    with pytest.raises(ValueError, match="share one ei_profile_provenance"):
+        write_report(result, out)
+    assert not out.exists()
 
 
 @pytest.mark.parametrize(

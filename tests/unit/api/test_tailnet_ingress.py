@@ -81,10 +81,27 @@ def test_identity_headers_are_not_a_backend_credential() -> None:
     assert response.status_code == 403
 
 
+@pytest.mark.parametrize("system", ["Windows", "Darwin", "FreeBSD"])
+def test_unsupported_host_refuses_to_start_with_a_clear_error(system: str) -> None:
+    """A host without the tailscaled Unix socket fails once at startup."""
+    with (
+        patch("uvicorn.run") as run,
+        patch("platform.system", return_value=system),
+        pytest.raises(RuntimeError) as error,
+    ):
+        ingress.run_profile(ingress.create_backend(), env=ENV)
+    run.assert_not_called()
+    message = str(error.value)
+    assert system in message
+    assert "Linux" in message
+    assert "/var/run/tailscale/tailscaled.sock" in message
+
+
 def test_entry_point_installs_only_the_authenticated_surface() -> None:
     """Exercise the same ASGI object the dedicated listener serves."""
     with (
         patch("uvicorn.run") as run,
+        patch("platform.system", return_value="Linux"),
         patch.object(ingress, "whois_login", return_value="reader"),
     ):
         ingress.run_profile(ingress.create_backend(), env=ENV)

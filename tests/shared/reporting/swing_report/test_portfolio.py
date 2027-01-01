@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from src.shared.python.reporting.swing_report import capture_cli, portfolio
+from src.shared.python.reporting.swing_report import capture_cli
 from src.shared.python.reporting.swing_report.capture_cli import main
 from src.shared.python.reporting.swing_report.capture_comparison import (
     compare_reports,
@@ -31,7 +31,6 @@ from tests.shared.reporting.swing_report import _synthetic_swing as syn
 
 pytestmark = [pytest.mark.unit, pytest.mark.headless_safe]
 
-_MP4 = "data:video/mp4;base64,"
 _NORMAL = ("reports", 0, "report", "manifest", "conventions", "plane", "normal")
 
 
@@ -81,18 +80,9 @@ def _set(doc: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
         (("reports", 0, "id"), "a b"),
         (("reports", 0, "id"), 3),
         (("reports", 0, "report"), "before.json"),
-        (("reports", 0, "video"), {"media": "file:///swing.mp4", "impact_s": 1.0}),
-        (("reports", 0, "video"), {"media": "https://a.test/b.mp4", "impact_s": 1.0}),
-        (("reports", 0, "video"), {"media": _MP4 + "AAA", "impact_s": 1.0}),
-        (("reports", 0, "video"), {"media": _MP4 + "A==", "impact_s": 1.0}),
-        (("reports", 0, "video"), {"media": syn.VIDEO, "impact_s": -1.0}),
-        (("reports", 0, "video"), {"media": syn.VIDEO, "impact_s": True}),
-        (("reports", 0, "video"), {"media": syn.VIDEO, "impact_s": float("nan")}),
         (_NORMAL, [0.0, 0.0, 0.0]),
         (_NORMAL, [1e200, 1e200, 0.0]),
         (_NORMAL, [1e-200, 0.0, 0.0]),
-        (("reports", 0, "video"), {"media": syn.VIDEO, "impact_s": float("inf")}),
-        (("reports", 2, "video"), {"media": syn.VIDEO, "impact_s": 1.0}),
         (("comparisons", 0, "baseline"), "swing-9"),
         (("comparisons", 0, "comparison"), "swing-1"),
         (("comparisons", 0, "pairing"), "tour"),
@@ -124,13 +114,15 @@ def test_a_portfolio_has_a_size_limit(doc: dict[str, Any], name: str) -> None:
         build_portfolio(doc)
 
 
-def test_videos_share_a_size_limit(doc: dict[str, Any], monkeypatch) -> None:
-    video = {"media": syn.VIDEO, "impact_s": 1.0}
-    doc["reports"][0]["video"] = doc["reports"][1]["video"] = video
-    monkeypatch.setattr(portfolio, "MAX_VIDEO_CHARACTERS", 2 * len(syn.VIDEO))
-    build_portfolio(doc)
-    monkeypatch.setattr(portfolio, "MAX_VIDEO_CHARACTERS", 2 * len(syn.VIDEO) - 1)
-    with pytest.raises(ValueError, match="videos are too large"):
+@pytest.mark.parametrize(
+    ("index", "where"),
+    [(0, "reports/0"), (1, "reports/1"), (2, "reports/2")],
+)
+def test_a_supplied_video_is_refused_and_points_to_the_single_swing_report(
+    doc: dict[str, Any], index: int, where: str
+) -> None:
+    doc["reports"][index]["video"] = {"media": syn.VIDEO, "impact_s": 1.0}
+    with pytest.raises(ValueError, match=rf"{where}/video: .*single-swing report"):
         build_portfolio(doc)
 
 
@@ -147,7 +139,6 @@ def _embedded(html: str) -> dict[str, Any]:
 
 
 def test_page_is_one_file_that_allows_only_its_own_script(doc: dict[str, Any]) -> None:
-    doc["reports"][0]["video"] = {"media": syn.VIDEO, "impact_s": 1.1}
     html = render_portfolio(build_portfolio(doc))
     policy = re.search(
         r'http-equiv="Content-Security-Policy"\s+content="([^"]*)"', html

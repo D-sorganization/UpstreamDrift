@@ -3,10 +3,18 @@
 Generic lower limbs never match a specific golfer. Scaling a segment by ``s``
 about its own frame origin multiplies by ``s`` the translation of every joint
 it carries (its distal joints), the centres of mass and placements of its
-solids and any contact sphere or marker attachment fixed to it, and the
+solids, named frames, contact spheres and marker attachments fixed to it, and the
 inertia tensors by ``s**2`` (length scaling at constant mass, an accepted
 approximation that the provenance records). The result is a new document
 with its own hash; the input is not modified.
+
+For a named frame fixed to a body, its local placement [R, t] becomes
+[R, s t] with t in metres and s the supplied dimensionless length ratio.
+Leaving t unchanged separates Hub from the scapular bases after trunk
+scaling. Both placements must coincide for a neutral girdle probe. This
+uniform scaling assumes a fixed local origin and does not estimate s or
+validate dynamics. Reproduce the synthetic coincidence check with
+`python -m pytest tests/unit/motion_matching/test_segment_scaling.py`.
 """
 
 from __future__ import annotations
@@ -34,7 +42,7 @@ def scale_segments(
     Preconditions: every key of ``scales`` names a body of the document; every
     scale is finite and positive. Postcondition: joints whose parent is a
     scaled body have their ``parent_to_base`` translation multiplied by the
-    scale; the body's solids, contact spheres and marker offsets are scaled
+    scale; the body's solids, named frames, contact spheres and marker offsets are scaled
     the same way; nothing else changes.
     """
     bodies = {b["name"]: b for b in document["bodies"]}
@@ -100,6 +108,17 @@ def scale_segments(
     out = dict(document)
     out["bodies"] = new_bodies
     out["joints"] = new_joints
+    # A frame at a joint base (e.g. Hub) must stay coincident with it.
+    if "frames" in document:
+        out["frames"] = [
+            {
+                **frame,
+                "placement": _scaled_transform(frame["placement"], scale),
+            }
+            if (scale := factor(frame["body"])) != 1.0
+            else frame
+            for frame in document["frames"]
+        ]
     out["contact"] = contact
     out["marker_attachments"] = attachments
     out["provenance"] = (
@@ -107,7 +126,7 @@ def scale_segments(
         + " | segments scaled "
         + (
             ", ".join(f"{name} x{scale:.4f}" for name, scale in sorted(scales.items()))
-            + " (lengths, COMs, sphere and marker offsets by s; inertias by s^2; masses kept)"
+            + " (lengths, COMs, frame, sphere and marker offsets by s; inertias by s^2; masses kept)"
         )
     )
     return out

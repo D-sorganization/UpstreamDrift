@@ -361,6 +361,15 @@ def report_limits(result: SweepResult, *, allow_legacy: bool = False) -> ReportL
     ):
         warning = "Legacy sweep. EI source and modeling limits unknown. Regenerate before use."
         return ReportLimits(warning, f"\n\n{warning}\n")
+    if any(
+        row["ei_profile_provenance"] != provenance
+        for row in result.rows
+        if "ei_profile_provenance" in row
+    ):
+        raise ValueError(
+            "all rows must share one ei_profile_provenance with the sweep "
+            "before a single sweep-level EI note can be published"
+        )
     verify_ei_provenance(provenance)
     for row in result.rows:
         if "ei_profile_provenance" in row:

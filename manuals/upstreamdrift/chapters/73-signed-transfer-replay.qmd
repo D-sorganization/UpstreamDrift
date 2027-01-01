@@ -1,0 +1,71 @@
+# Synthetic Two-Arm Work Replay
+
+The private showcase (#18155) in
+`scripts/research/showcase_drift_transfer.py` illustrates one planar
+mechanism. It has no participant calibration, captured motion, impact
+solution or validated physiological interpretation. The reference
+parameters come from `TwoArmParams.publication_default()`. The external
+run record preserves those values and the exact commanded trajectory,
+including the torque column order.
+
+## State and Event Definitions
+
+The plane uses metres with $x$ toward the target and $y$ up. The state
+has two shoulder and two relative elbow angles, the club centre position
+and its angle. Angles use radians and time uses seconds. The two fixed
+shoulders support the arms. Both hands are constrained to points on the
+same rigid club. The existing constrained integrator advances the
+commanded state and projects positions and velocities in the mass metric.
+The initial pose uses planar inverse kinematics to close the loop.
+There is no target tracking or feedback reconstruction.
+
+The initial rest state defines the synthetic top. For the left lead arm,
+let $h_i=y_{\mathrm{hand},i}-y_{\mathrm{shoulder},i}$. Use the first
+sample $k$ with $h_{k-1}>0$ and $h_k\leq0$. Keep the signed height
+residual and time step in the run record. Interpolating the event would
+introduce a state with no matching force solve. The last sample must
+precede the scripted impact time by 0.020 s. This reference sets a cutoff
+only. It is independent of any ball model.
+
+## Signed Power and Work
+
+At each achieved state the constrained dynamics are evaluated with
+the applied commands and again with zero command. The latter yields the
+drift contribution, with gravity, configuration, speed and grip
+constraints retained. Control is the residual. For each component the
+instantaneous received power in watts is
+$P=F\cdot v+\tau\omega$ with force in N, velocity in m/s, couple in
+N m and receiving angular velocity in rad/s. The combined hand-to-club
+boundary sums both point powers. There is no individual-hand attribution
+or shaft spring. Positive sign means power into the distal segment.
+
+For each interface, sum trapezoids of $P$ over the actual sample times.
+The work in joules starts at zero for each phase. The horizontal
+sample closes the first integral and opens the second, with no repeated
+interval. Negative shares and shares over 100 percent are possible.
+At each end only, compute the drift and control shares using the signed
+net work as denominator. Suppress both for zero net work or
+$|W_d+W_c|<0.2\int(|P_d|+|P_c|)\,dt$ on that same phase and interface.
+The fixed convention is set before rendering.
+
+## Gates and Limitations
+
+The existing `signed_phase_work.export_phase` checks drift reaction
+recovery, combined grip wrench power and segment energy balance against
+the achieved state. A coarse integration clock can fail energy balance.
+Refine the integration step and retain the error criteria. The renderer
+checks the input digest, power split, integrated work and suppression
+rule. Matching timestamps govern the graphic and the achieved motion.
+A counterfactual trajectory, induced-power breakdown or energy created
+without earlier effort cannot be inferred from the zero-command solve.
+
+Reproduce using the project's development environment and a fresh
+private directory outside every checkout.
+
+```bash
+python3 -m scripts.research.showcase_drift_transfer --out "$PRIVATE_RUN"
+python3 -m pytest --timeout=60 tests/research/test_{drift_showcase_motion,showcase_drift_transfer,signed_phase_work}.py
+```
+
+The output remains private. Source-rights confirmation and owner
+approval are required before any publication.

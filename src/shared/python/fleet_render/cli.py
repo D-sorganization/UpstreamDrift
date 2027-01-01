@@ -215,15 +215,29 @@ def main(
     }
     try:
         args = sys.argv[1:] if argv is None else argv
-        request, entry = _request(args, registry_root, legacy_baseline)
-        payload.update(
-            preset=request.preset, commit=request.commit, backend=request.backend
-        )
-        registry = DEFAULT_ADAPTERS if adapter_registry is None else adapter_registry
-        with redirect_stdout(sys.stderr):
-            result = _dispatch(request, registry)
-            _gate(entry, request.commit, result, qc_profiles, receipt_dir)
-            payload.update(artifacts=sorted(result.artifacts), status="pass")
+        if args and args[0] == "flex":
+            from .flex_overlay import render_overlay
+
+            if len(args) != 6 or args[2] != "--config" or args[4] != "--output":
+                raise InputSchemaError(
+                    "Expected flex preset@commit --config FILE --output DIR"
+                )
+            preset, commit = parse_target_spec(args[1])
+            payload.update(preset=preset, commit=commit, backend="flex")
+            raw = read_json(Path(args[3]))
+            payload.update(artifacts=render_overlay(raw, Path(args[5])), status="pass")
+        else:
+            request, entry = _request(args, registry_root, legacy_baseline)
+            payload.update(
+                preset=request.preset, commit=request.commit, backend=request.backend
+            )
+            registry = (
+                DEFAULT_ADAPTERS if adapter_registry is None else adapter_registry
+            )
+            with redirect_stdout(sys.stderr):
+                result = _dispatch(request, registry)
+                _gate(entry, request.commit, result, qc_profiles, receipt_dir)
+                payload.update(artifacts=sorted(result.artifacts), status="pass")
     except Exception as exc:
         error = (
             exc

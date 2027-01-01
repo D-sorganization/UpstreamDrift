@@ -68,6 +68,11 @@ def write_outputs(rows: list[FlexRow], out_dir: Path) -> tuple[Path, Path]:
     """Write ``flex_sweep.json`` and ``flex_sweep.csv`` into ``out_dir``."""
     if not rows:
         raise ValueError("no rows to write")
+    if any(row.ei_profile_provenance != rows[0].ei_profile_provenance for row in rows):
+        raise ValueError(
+            "all rows must share one ei_profile_provenance before a single "
+            "sweep-level EI note can be published"
+        )
     for row in rows:
         verify_ei_provenance(row.ei_profile_provenance)
     ei_note = ei_disclosure(rows[0].ei_profile_provenance)
