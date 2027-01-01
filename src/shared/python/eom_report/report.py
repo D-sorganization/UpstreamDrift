@@ -226,30 +226,26 @@ def _equation_lines(
     return text, latex
 
 
-def _build_sections(
+def _section(
+    title: str, kind: OutputKind, text: Sequence[str], latex: Sequence[str]
+) -> Section:
+    return Section(title, kind, "\n".join(text), "\n".join(latex))
+
+
+def _equation_section(
     eqs: EquationSet,
-    values: dict[str, float],
-    verification: VerificationReport,
-    mutations: tuple[MutationOutcome, ...],
-) -> list[Section]:
-    sections: list[Section] = []
+    title: str,
+    kind: OutputKind,
+    text: Sequence[str],
+    latex: Sequence[str],
+    names: Sequence[str],
+) -> Section:
+    eq_text, eq_latex = _equation_lines(eqs, names)
+    return _section(title, kind, [*text, *eq_text], [*latex, *eq_latex])
 
-    def add(
-        title: str, kind: OutputKind, text: Sequence[str], latex: Sequence[str]
-    ) -> None:
-        sections.append(Section(title, kind, "\n".join(text), "\n".join(latex)))
 
-    def equations(
-        title: str,
-        kind: OutputKind,
-        text: list[str],
-        latex: list[str],
-        names: Sequence[str],
-    ) -> None:
-        eq_text, eq_latex = _equation_lines(eqs, names)
-        add(title, kind, [*text, *eq_text], [*latex, *eq_latex])
-
-    add(
+def _scope_section() -> Section:
+    return _section(
         "Model Scope",
         OutputKind.RESTATEMENT,
         [
@@ -268,54 +264,66 @@ def _build_sections(
             r"\noindent " + _escape(CLAIM_LIMIT),
         ],
     )
-    equations(
-        "Expression Tree",
-        OutputKind.DERIVATION,
-        [
-            "Positions and velocities of both link centres of mass, and the tree energies T and V:"
-        ],
-        [
-            r"\noindent Positions and velocities of both link centres of mass, and the tree energies $T$ and $V$:"
-        ],
-        TREE_NAMES,
-    )
-    equations(
-        "Lagrange Formalism",
-        OutputKind.DERIVATION,
-        [
-            "Euler-Lagrange: L = T - V and d/dt(dL/dqd_i) - dL/dq_i = tau_i (i = 1, 2).",
-            "Mass matrix M, Christoffel Coriolis vector C, gravity vector G, residual E_L = M qdd + C + G - tau:",
-        ],
-        [
-            r"\noindent Euler-Lagrange: $L = T - V$ and $\frac{d}{dt}\frac{\partial L}{\partial \dot{q}_i} - \frac{\partial L}{\partial q_i} = \tau_i$ ($i = 1, 2$). Mass matrix $M$, Christoffel Coriolis vector $C$, gravity vector $G$, residual $E_L = M\ddot{q} + C + G - \tau$:"
-        ],
-        LAGRANGE_NAMES,
-    )
-    equations(
-        "Newton-Euler Formalism",
-        OutputKind.DERIVATION,
-        [
-            "Distal-to-proximal balance: elbow force F_e on link 2, then joint torques tau_NE from the",
-            "moment balances about each centre of mass; the equations of motion are tau_NE - tau = 0:",
-        ],
-        [
-            r"\noindent Distal-to-proximal balance: elbow force $F_e$ on link 2, then joint torques $\tau_{\mathrm{NE}}$ from the moment balances about each centre of mass; the equations of motion are $\tau_{\mathrm{NE}} - \tau = 0$:"
-        ],
-        NEWTON_EULER_NAMES,
-    )
-    equations(
-        "Kane Formalism",
-        OutputKind.DERIVATION,
-        [
-            "Generalised speeds equal the joint rates. F: generalised active forces (gravity and tau).",
-            "Fstar: generalised inertia forces from partial velocities. Kane's equations: K = F + Fstar = 0:",
-        ],
-        [
-            r"\noindent Generalised speeds equal the joint rates. $F$: generalised active forces (gravity and $\tau$). $F^{*}$: generalised inertia forces from partial velocities. Kane's equations: $K = F + F^{*} = 0$:"
-        ],
-        KANE_NAMES,
-    )
-    add(
+
+
+def _formalism_sections(eqs: EquationSet) -> list[Section]:
+    return [
+        _equation_section(
+            eqs,
+            "Expression Tree",
+            OutputKind.DERIVATION,
+            [
+                "Positions and velocities of both link centres of mass, and the tree energies T and V:"
+            ],
+            [
+                r"\noindent Positions and velocities of both link centres of mass, and the tree energies $T$ and $V$:"
+            ],
+            TREE_NAMES,
+        ),
+        _equation_section(
+            eqs,
+            "Lagrange Formalism",
+            OutputKind.DERIVATION,
+            [
+                "Euler-Lagrange: L = T - V and d/dt(dL/dqd_i) - dL/dq_i = tau_i (i = 1, 2).",
+                "Mass matrix M, Christoffel Coriolis vector C, gravity vector G, residual E_L = M qdd + C + G - tau:",
+            ],
+            [
+                r"\noindent Euler-Lagrange: $L = T - V$ and $\frac{d}{dt}\frac{\partial L}{\partial \dot{q}_i} - \frac{\partial L}{\partial q_i} = \tau_i$ ($i = 1, 2$). Mass matrix $M$, Christoffel Coriolis vector $C$, gravity vector $G$, residual $E_L = M\ddot{q} + C + G - \tau$:"
+            ],
+            LAGRANGE_NAMES,
+        ),
+        _equation_section(
+            eqs,
+            "Newton-Euler Formalism",
+            OutputKind.DERIVATION,
+            [
+                "Distal-to-proximal balance: elbow force F_e on link 2, then joint torques tau_NE from the",
+                "moment balances about each centre of mass; the equations of motion are tau_NE - tau = 0:",
+            ],
+            [
+                r"\noindent Distal-to-proximal balance: elbow force $F_e$ on link 2, then joint torques $\tau_{\mathrm{NE}}$ from the moment balances about each centre of mass; the equations of motion are $\tau_{\mathrm{NE}} - \tau = 0$:"
+            ],
+            NEWTON_EULER_NAMES,
+        ),
+        _equation_section(
+            eqs,
+            "Kane Formalism",
+            OutputKind.DERIVATION,
+            [
+                "Generalised speeds equal the joint rates. F: generalised active forces (gravity and tau).",
+                "Fstar: generalised inertia forces from partial velocities. Kane's equations: K = F + Fstar = 0:",
+            ],
+            [
+                r"\noindent Generalised speeds equal the joint rates. $F$: generalised active forces (gravity and $\tau$). $F^{*}$: generalised inertia forces from partial velocities. Kane's equations: $K = F + F^{*} = 0$:"
+            ],
+            KANE_NAMES,
+        ),
+    ]
+
+
+def _matrix_section() -> Section:
+    return _section(
         "Shared Matrix Form",
         OutputKind.RESTATEMENT,
         [
@@ -327,13 +335,16 @@ def _build_sections(
             r"\noindent The three derivations restate one matrix equation of motion: $M(q)\ddot{q} + C(q, \dot{q}) + G(q) = \tau$, with $M = \begin{bmatrix} M_{11} & M_{12} \\ M_{12} & M_{22} \end{bmatrix}$, $C = [C_1, C_2]^{T}$, $G = [G_1, G_2]^{T}$, $\tau = [\tau_1, \tau_2]^{T}$, $q = [q_1, q_2]^{T}$, and $E_L = \tau_{\mathrm{NE}} - \tau = -K = 0$ on the equations of motion."
         ],
     )
+
+
+def _evaluation_section(eqs: EquationSet, values: dict[str, float]) -> Section:
     params = "Synthetic parameters: " + ", ".join(
         f"{key} = {value:g}" for key, value in SYNTHETIC_PARAMETERS.items()
     )
     state = "Synthetic state: " + ", ".join(
         f"{key} = {value:g}" for key, value in SYNTHETIC_STATE.items()
     )
-    add(
+    return _section(
         "Numerical Evaluation",
         OutputKind.ALGORITHM,
         [
@@ -358,7 +369,12 @@ def _build_sections(
             r"\end{center}",
         ],
     )
-    add(
+
+
+def _gate_section(
+    verification: VerificationReport, mutations: tuple[MutationOutcome, ...]
+) -> Section:
+    return _section(
         "Verification Gate",
         OutputKind.ALGORITHM,
         [
@@ -397,7 +413,21 @@ def _build_sections(
             r"\end{center}",
         ],
     )
-    return sections
+
+
+def _build_sections(
+    eqs: EquationSet,
+    values: dict[str, float],
+    verification: VerificationReport,
+    mutations: tuple[MutationOutcome, ...],
+) -> list[Section]:
+    return [
+        _scope_section(),
+        *_formalism_sections(eqs),
+        _matrix_section(),
+        _evaluation_section(eqs, values),
+        _gate_section(verification, mutations),
+    ]
 
 
 def _render_text(sections: Sequence[Section]) -> str:
