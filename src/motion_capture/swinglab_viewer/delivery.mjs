@@ -19,7 +19,7 @@ function deliverySample(data, f, item, prefix = '') {
   return v.every(Number.isFinite) ? v : null;
 }
 
-function deliveryBasis(data, f, item) {
+export function deliveryBasis(data, f, item) {
   if (!deliverySample(data, f, item)) return null;
   const x = deliverySample(data, f, item, 'X'), y = deliverySample(data, f, item, 'Y');
   if (!x || !y || [Math.hypot(...x)-1, Math.hypot(...y)-1, dDot(x, y)].some(v => Math.abs(v) > 0.001)) return null;

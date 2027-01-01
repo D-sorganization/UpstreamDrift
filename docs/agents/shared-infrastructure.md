@@ -9,6 +9,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - Engine Abstraction
    - [Active joint strength surfaces](../development/strength_surface.md)
    - Simulation Backends (GPU-Ready, Backend-Agnostic)
+   - [Swing Family Dynamics Admission](../motion_pipeline/family_admission.md) checks a solver trajectory against calibrated contact and strength limits.
    - [Forward torque QP](../development/forward_qp.md)
    - [Measured QP Rollout Receipts](../development/forward_qp.md#measured-qp-rollout-receipts)
    - Shot Pattern Experiments
@@ -93,6 +94,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Assembly and Address Fixtures](../research/club_build.md#assembly-and-address-fixtures)
    - [Sampled Head Pose and Contact](../research/shaft_contact.md#sampled-head-pose)
    - [Shaft Replay Sweeps and Pareto Ranking](../research/shaft_replay.md)
+   - [Record-Backed Flex Comparison](../development/video09_shaft_overlay.md#record-backed-comparison)
    - [Shaft Visuals](../../src/shared/python/clubfitting/shaft_visuals.py) — Pass each grip-relative `ShaftShape.points_m` as immutable rows of (along, lead, droop) metres to `ShaftFrame`. Supply degrees of closure and the matching grip pose. Feed the indices from `freeze_timeline` to both views and the dock. The three event tags are `peak_load`, `reversal` and `first_contact`.
    - [Blender Shaft Overlay](../../src/shared/python/clubfitting/shaft_blender.py) — Use `install_shaft_scene(bpy, scene, shaft_geometry(frame, pose), view=view)` for each exposure in `FO` and `DTL`. Amber shows lag or droop, teal shows lead or kick. The emissive rod follows the live grip. Inspect five synthetic pairs by running `blender --background --factory-startup --python-exit-code 1 --python scripts/shaft_visual_qc.py -- /tmp/shaft-check` with a new directory.
    - [Shaft Figure](../../src/shared/python/clubfitting/shaft_figure.py) — Use `shaft_figure(record, style="broadcast-alpha", frame=frame)` in a 16∶9 composite. Use `style="print"` for white paper. Only supply measured CPM. Pass a mapping of the four flex classes to verified [rigid-twin results](../../src/shared/python/club_fitting/rigid_twin_comparison.py) as `impact` for the first-contact card.
@@ -112,6 +114,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Sourced Wrist Limits and Passive Torque](../motion_pipeline/rw3_wrist.md#sourced-limits-and-passive-tissue-torque-18297) uses [`anatomical_angles.wrist_passive`](../../src/shared/python/anatomical_angles/wrist_passive.py) for sourced envelope bounds, passive wrist torque/damping and `limit_determined` sensitivity labels.
    - [Synthetic Shaft EI Records](../../src/shared/python/clubfitting/shaft_fit_record.py) — For increasing butt-to-tip stations (m), integrate linear EI (N·m²) over each span third and divide by its length. Fixture hashes cover compact JSON [stations, EI]. These illustrative curves have no measured calibration or CPM. Reproduce the analytic check (relative tolerance 1e-12) with `python -m pytest tests/unit/clubfitting`.
    - [Showcase Package Regeneration](../../src/shared/python/fleet_render/showcase_regenerator.py)
+   - [Preset 07](../../src/config/render/presets/README.md#package-preset-07) binds the tension and compression descriptor, parkland plate and frame timings to the showcase package.
    - [Render Preset Registry](../../src/config/render/presets/README.md) binds preset IDs to registered scripts. Use [load_registry](../../src/shared/python/fleet_render/preset_registry.py) to check canonical defaults, multi-run package references and coverage of legacy entrypoints.
    - [Render QC](../../src/shared/python/fleet_render/qc.py) checks observed geometry and locks and records per-preset evidence. See [Nightly Replay](../../src/config/render/presets/README.md#replay-the-pinned-smoke) for the quarantine procedure.
    - [Fleet Render](../../src/shared/python/fleet_render/cli.py) validates pinned render requests and dispatches host-supplied Blender, MuJoCo, or Matplotlib runners. Missing runners return exit 3.
@@ -121,6 +124,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Flexible-shaft step convergence](../motion_pipeline/shaft_convergence.md) for timestep-halving admission of any shaft solver, the generalized-α integrator and a synthetic two-way coupled hub and shaft.
    - [Phase Sync](../../src/shared/python/swing_comparison/phase_sync.py) — Six swing events found the same way for both swings, a monotone clock through them (1 ms tolerance), and the rule for how each channel may be compared.
    - [Swing Family Requests and Library Records](../motion_pipeline/swing_family.md) for immutable requests, measured outcomes and admission metadata.
+   - [Swing Operator Composition](../../src/shared/python/swing_comparison/operator_pipeline.py)
    - [Pelvis Shift and Contact Margins](../../src/shared/python/swing_comparison/lateral_shift.py)
    - [Swing Family Comparison](../motion_pipeline/family_view.md) supplies facet selection, synchronized overlays and a joint load table.
    - [Wrist Lag and Release](../../src/shared/python/swing_comparison/wrist_lag.py)
@@ -135,4 +139,5 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
    - [Shot Lab](../../src/shared/python/physics/shot_lab.py) resolves setup, contact status and still-air outcomes. See [Shot Lab Geometry](../development/shot_lab_geometry.md).
    - [Shot Presets](../../src/shared/python/physics/shot_presets.py) supplies illustrative delivery settings and shape retention.
    - [Shot Sampling](../../src/shared/python/physics/shot_sampling.py) generates paired scenarios with assumed spreads. See [Shot Lab Sampling](../development/shot_lab_sampling.md).
+   - [Measured Force-Plate GRF Injection](../../src/shared/python/motion_matching/measured_grf_injection.py)
    - [Double-Pendulum Equations-of-Motion Report](../../src/shared/python/eom_report/__init__.py) — Lagrange, Newton-Euler and Kane from one SymPy tree with text, LaTeX and PDF output and a mutation-tested harness. See [Equations-of-Motion Report](../development/eom_report.md) (#18302).

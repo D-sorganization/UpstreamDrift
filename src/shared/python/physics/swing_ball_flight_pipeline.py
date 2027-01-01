@@ -169,8 +169,12 @@ class PipelineResult:
 
     @property
     def flight_valid(self) -> bool:
-        """Whether the flight is inside the model's validity envelope."""
-        return bool(self.metadata.get("flight_valid", True))
+        """Read the pipeline verdict, preserving the default for legacy results.
+
+        Only an explicit boolean true qualifies a result with a recorded flag.
+        Consumers exporting a mutable trajectory must also assess its samples.
+        """
+        return self.metadata.get("flight_valid", True) is True
 
     @property
     def flight_invalid_reason(self) -> str:
@@ -601,9 +605,9 @@ class SwingBallFlightPipeline:
         validity: FlightValidityVerdict = assess_trajectory_validity(path)
         metadata: dict[str, Any] = {
             "engine": swing.engine_name,
+            **swing.metadata,
             "flight_valid": validity.valid,
             "flight_invalid_reason": validity.invalid_reason,
-            **swing.metadata,
         }
         if spin_clamped:
             metadata["launch_spin_clamped"] = True

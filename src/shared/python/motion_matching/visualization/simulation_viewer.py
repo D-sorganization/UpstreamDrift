@@ -54,28 +54,41 @@ class SimulationData:
         """Load simulation candidate data from a NumPy .npz archive."""
         p = Path(path)
         require(p.is_file(), f"Candidate file not found: {p}", str(p))
-        data = np.load(p, allow_pickle=True)
-        time_s = np.asarray(data["time_s"], dtype=float)
-        q = np.asarray(data["q"], dtype=float)
-        v = np.asarray(data["v"], dtype=float) if "v" in data else None
-        markers = (
-            np.asarray(data["markers_m"], dtype=float) if "markers_m" in data else None
-        )
-        target = (
-            np.asarray(data["target_m"], dtype=float) if "target_m" in data else None
-        )
-        valid = np.asarray(data["valid"], dtype=bool) if "valid" in data else None
-        labels = [str(x) for x in data["labels"]] if "labels" in data else None
-        coords = (
-            [str(x) for x in data["coordinate_order"]]
-            if "coordinate_order" in data
-            else None
-        )
-        forces = (
-            np.asarray(data["ground_forces"], dtype=float)
-            if "ground_forces" in data
-            else None
-        )
+        try:
+            with np.load(p, allow_pickle=False) as data:
+                time_s = np.asarray(data["time_s"], dtype=float)
+                q = np.asarray(data["q"], dtype=float)
+                v = np.asarray(data["v"], dtype=float) if "v" in data else None
+                markers = (
+                    np.asarray(data["markers_m"], dtype=float)
+                    if "markers_m" in data
+                    else None
+                )
+                target = (
+                    np.asarray(data["target_m"], dtype=float)
+                    if "target_m" in data
+                    else None
+                )
+                valid = (
+                    np.asarray(data["valid"], dtype=bool) if "valid" in data else None
+                )
+                labels = [str(x) for x in data["labels"]] if "labels" in data else None
+                coords = (
+                    [str(x) for x in data["coordinate_order"]]
+                    if "coordinate_order" in data
+                    else None
+                )
+                forces = (
+                    np.asarray(data["ground_forces"], dtype=float)
+                    if "ground_forces" in data
+                    else None
+                )
+        except ValueError as exc:
+            raise ValueError(
+                f"Refusing candidate archive {p}: it cannot be read with "
+                "allow_pickle=False (object arrays would execute arbitrary "
+                f"code on load): {exc}"
+            ) from exc
         return cls(
             time_s=time_s,
             q=q,

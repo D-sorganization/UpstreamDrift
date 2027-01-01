@@ -39,7 +39,10 @@ def _require_finite_float(name: str, value: object) -> float:
     """``value`` as a finite float; ``bool`` and non-numbers are a ``TypeError``."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise TypeError(f"{name} must be a real number, got {type(value).__name__}")
-    out = float(value)
+    try:
+        out = float(value)
+    except OverflowError as exc:
+        raise ValueError(f"{name} must be finite") from exc
     if not math.isfinite(out):
         raise ValueError(f"{name} must be finite, got {out}")
     return out
@@ -276,7 +279,7 @@ def verify_blended_wrist_swing_margins(
         )
     failures = [
         f"{s.phase}: {field.removesuffix('_deg').replace('_', ' ')} "
-        f"{getattr(s, field):.4g} deg < {getattr(cfg, floor):.4g}"
+        f"{getattr(s, field)} deg < {getattr(cfg, floor)}"
         for s in samples
         for field, floor in _MARGIN_FLOORS
         if getattr(s, field) < getattr(cfg, floor)

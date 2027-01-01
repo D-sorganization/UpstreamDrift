@@ -14,6 +14,8 @@ from typing import Final, Protocol
 
 import numpy as np
 
+from src.shared.python.club_data.address import MountedHead
+
 MAX_LINKS: Final[int] = 64
 MAX_DEPTH: Final[int] = 16
 MAX_NODES: Final[int] = 4096
@@ -96,6 +98,7 @@ class DiscretizedShaft:
     total_mass_kg: float
     shaft_cg_m: float
     shaft_moi_butt_kg_m2: float
+    mounted_head: MountedHead | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,8 +214,11 @@ def discretize_shaft(club: AssembledClubLike, n_links: int) -> DiscretizedShaft:
     ):
         raise ShaftDiscretizationError("CONSERVATION_MISMATCH", "mass/MOI mismatch")
     shaft_cg = sum(lk.mass_kg * lk.x_cg_m for lk in links) / total_mass
+    head = getattr(club, "mounted_head", None)
+    if head is not None and not isinstance(head, MountedHead):
+        raise ShaftDiscretizationError("INVALID_HEAD", "Expected a mounted head")
     return DiscretizedShaft(
-        build_id, n, length, tuple(links), total_mass, shaft_cg, shaft_moi
+        build_id, n, length, tuple(links), total_mass, shaft_cg, shaft_moi, head
     )
 
 

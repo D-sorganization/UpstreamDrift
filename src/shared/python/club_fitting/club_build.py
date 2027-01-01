@@ -179,6 +179,11 @@ class FaceSetup(_Input):
     neutral_loft_deg: Loft = 0.0
 
     @property
+    def adjustment_mode(self) -> str:
+        """How loft and face angle are set (sleeve or synthetic override)."""
+        return self.adjustment.mode
+
+    @property
     def face_frame(self) -> np.ndarray:
         """Native normal, heel and high directions shared by contact and display."""
         a = self.adjustment

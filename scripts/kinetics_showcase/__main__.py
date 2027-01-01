@@ -11,17 +11,32 @@ or input.
 from __future__ import annotations
 
 import argparse
+import sys
 from collections.abc import Sequence
 from pathlib import Path
-import sys
+from typing import TYPE_CHECKING
 
-from scripts.kinetics_showcase.inputs import Arrays, load_arrays
-from scripts.kinetics_showcase.render import render
+if TYPE_CHECKING:
+    import numpy as np
+
+    from scripts.kinetics_showcase.inputs import Arrays
+    from scripts.kinetics_showcase.videos import Panel
 from scripts.kinetics_showcase.videos import VIDEOS
+
+
+def render(
+    title: str, t: np.ndarray, panels: Sequence[Panel], path: Path, slowdown: float
+) -> int:
+    """Load the encoder only after validation succeeds."""
+    from scripts.kinetics_showcase.render import render as encode
+
+    return encode(title, t, panels, path, slowdown)
 
 
 def _prepare(slug: str, source: Path, path: Path) -> tuple[Arrays, bool]:
     """Load and check one video without drawing; the flag is False when held back."""
+    from scripts.kinetics_showcase.inputs import load_arrays
+
     if path.exists():
         raise ValueError(f"output already exists: {path}")
     data = load_arrays(source, VIDEOS[slug].fields)
@@ -60,6 +75,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.input is None or args.out is None or not args.slowdown > 0.0:
         parser.error("--input, --out and a positive --slowdown are required")
+    if not args.input.is_file():
+        print(f"error: input file not found: {args.input}", file=sys.stderr)
+        return 2
     try:
         slugs = args.only or list(VIDEOS)
         passed = _generate(slugs, args.input, args.out, args.slowdown)
