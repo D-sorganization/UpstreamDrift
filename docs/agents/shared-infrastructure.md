@@ -64,6 +64,7 @@ This document is split into 3 parts under [`shared-infrastructure/`](shared-infr
      - [Recorded Swing Audit](../research/grf_cop_audit/methods.md) — `src/shared/python/force_plates/swing_audit.py`
    - Putting Analytics
    - Grip Modelling (GripSpec, Procedural Builder, Contact and Preview)
+   - [Bilateral Grip Frame Refit](../development/grip_refit.md)
    - Motion Datasets (Canonical Swing Schema and `ud-swing` Inspector)
    - Capture Evidence Integrity
    - Verification Runs Protocol
