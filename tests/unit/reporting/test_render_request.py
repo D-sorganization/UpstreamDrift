@@ -352,6 +352,56 @@ def test_cli_strips_catalog_whitespace(
     capsys.readouterr()
 
 
+def test_direct_construction_scalars_raise_render_request_error() -> None:
+    with pytest.raises(RenderRequestError, match="feature_ids"):
+        RenderRequest(source="x", feature_ids=5, profile="full")  # type: ignore[arg-type]
+    with pytest.raises(RenderRequestError, match="feature_ids"):
+        RenderRequest(source="x", feature_ids=None, profile="full")  # type: ignore[arg-type]
+    with pytest.raises(RenderRequestError, match="resolution"):
+        RenderRequest(source="x", feature_ids=("a",), profile="full", resolution=5)  # type: ignore[arg-type]
+    with pytest.raises(RenderRequestError, match="resolution"):
+        RenderRequest(source="x", feature_ids=("a",), profile="full", resolution=None)  # type: ignore[arg-type]
+
+
+class _Cp1252Stream:
+    encoding = "cp1252"
+
+    def __init__(self) -> None:
+        self.chunks: list[str] = []
+
+    def write(self, text: str) -> int:
+        text.encode("cp1252")  # strict: raises like a cp1252 TextIOWrapper
+        self.chunks.append(text)
+        return len(text)
+
+
+def test_cli_validate_survives_cp1252_stdout(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    path = tmp_path / "request.json"
+    path.write_text(
+        json.dumps(valid_doc() | {"source": "\u7403.c3d"}), encoding="utf-8"
+    )
+    stream = _Cp1252Stream()
+    monkeypatch.setattr("sys.stdout", stream)
+    assert main(["validate", str(path)]) == 0
+    out = "".join(stream.chunks)
+    assert "preset=studio" in out
+    out.encode("cp1252")  # whatever was written is encodable
+
+
+def test_cli_validate_survives_cp1252_stderr(tmp_path: Path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    path = tmp_path / "request.json"
+    path.write_text(
+        json.dumps(valid_doc() | {"preset": "\u7403"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    stream = _Cp1252Stream()
+    monkeypatch.setattr("sys.stderr", stream)
+    assert main(["validate", str(path)]) == 2
+    err = "".join(stream.chunks)
+    assert "preset" in err
+    err.encode("cp1252")
+
+
 def test_cli_validate_accepts_preset_catalog_file(
     tmp_path: Path,
     capsys,  # type: ignore[no-untyped-def]

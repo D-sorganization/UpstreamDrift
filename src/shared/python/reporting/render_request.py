@@ -209,12 +209,25 @@ class RenderRequest:
     def __post_init__(self) -> None:
         # Direct construction obeys the same contract as from_dict(), without
         # catalog membership (the preset/feature catalogs are caller-owned)
-        # and without constructing a second instance.
-        doc = self.to_dict()
-        # to_dict() listifies feature_ids/resolution; restore the raw values
-        # so a bare string or scalar is rejected, not silently char-split.
-        doc["feature_ids"] = self.feature_ids
-        doc["resolution"] = self.resolution
+        # and without constructing a second instance. Build the document
+        # from the raw field values (not to_dict(), which listifies
+        # feature_ids/resolution) so a bare string or scalar is rejected
+        # as RenderRequestError, not silently char-split or leaked as
+        # a TypeError from list().
+        doc = {
+            "schema_version": self.schema_version,
+            "source": self.source,
+            "feature_ids": self.feature_ids,
+            "preset": self.preset,
+            "profile": self.profile,
+            "camera_view": self.camera_view,
+            "playback_speed": self.playback_speed,
+            "resolution": self.resolution,
+            "lighting": self.lighting,
+            "environment": self.environment,
+            "avatar": self.avatar,
+            "attire": self.attire,
+        }
         checked = _checked_fields(doc, skip_catalogs=True)
         object.__setattr__(self, "feature_ids", checked["feature_ids"])
         object.__setattr__(self, "resolution", checked["resolution"])
@@ -317,6 +330,20 @@ def _catalog_arg(value: str | None, flag: str) -> frozenset[str] | None:
     return frozenset(names)
 
 
+def _write(stream: Any, text: str) -> None:
+    """Write ``text`` to a text stream, escaping what it cannot encode.
+
+    A valid request may carry non-ASCII text (for example a CJK source
+    file name) that a cp1252 console stream cannot encode; that must
+    not turn a successful validation into a traceback.
+    """
+    try:
+        stream.write(text)
+    except UnicodeEncodeError:
+        encoding = getattr(stream, "encoding", None) or "utf-8"
+        stream.write(text.encode(encoding, errors="backslashreplace").decode(encoding))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Command-line entry point: ``validate <file> [--preset-catalog NAMES]``."""
     parser = argparse.ArgumentParser(prog="render_request")
@@ -357,11 +384,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             known_feature_ids=known_feature_ids,
         )
     except RenderRequestError as error:
-        sys.stderr.write(f"invalid render request: {error}\n")
+        _write(sys.stderr, f"invalid render request: {error}\n")
         return 2
-    sys.stdout.write(
+    _write(
+        sys.stdout,
         f"ok source={request.source} preset={request.preset} "
-        f"profile={request.profile} features={','.join(request.feature_ids)}\n"
+        f"profile={request.profile} features={','.join(request.feature_ids)}\n",
     )
     return 0
 
