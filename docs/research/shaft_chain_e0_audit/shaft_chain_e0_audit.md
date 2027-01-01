@@ -15,7 +15,7 @@ track of the grip-driven chain solver, so every case sees the same hands
 (#15684). `Lead` is the in-plane (toward target) and `droop` the toe-down
 component of the tip deflection at impact.
 
-## Flex profile the showcase golfer uses
+## Flex Profile the Showcase Golfer Uses
 
 `src/config/golfer_model_versions.json` (`full_body_skinned_flex_v2`) sets
 `club.shaft.model = "chain"`, flex `Stiff`; a spec without `club.shaft` (the
@@ -27,7 +27,7 @@ head), EI butt/mid/tip 67.2/40.0/18.6 N m^2, span 0.891 m, profile
 `default_not_measured` (synthetic tube). The R11 receipt's `shaft_spec` is
 this chain.
 
-## Static bench against a published 261 cpm shaft
+## Static Bench Against a Published 261 Cpm Shaft
 
 MacKenzie et al. (2018, Table 1) bench values for two 261 cpm shafts, and the
 model under the same loads:
@@ -43,7 +43,7 @@ The rating is met by construction; the head-dominated tip-load compliance is
 within about 10 % of the measured shaft (the EI shape is generic: the model
 butt is about twice as stiff in the tip-clamped case).
 
-## One-at-a-time sensitivity
+## One-at-a-Time Sensitivity
 
 Same grip track and chain except the named parameter; RK4 step chosen so the
 step-stability number is at most 0.8 (RK4 loses stability near 2.6).
@@ -90,7 +90,7 @@ step-stability number is at most 0.8 (RK4 loses stability near 2.6).
   (10 Hz): a phase lever, a chosen setting (the pipeline trajectory filter is
   25 Hz pre-impact, 12 Hz after), not a shaft property.
 
-## Centrifugal stiffening
+## Centrifugal Stiffening
 
 First bending frequency of the 4-link chain rotating at Omega about the
 grip-end hub (tangent stiffness = springs + curvature of -1/2 Omega^2 I_axis):
@@ -109,7 +109,7 @@ in-swing stiffness; the nonlinear MuJoCo chain already carries this
 stiffening (R11: the bend rate at contact is set by it), so it is not the
 source of excess flex.
 
-## Impact deflection against published measured ranges
+## Impact Deflection Against Published Measured Ranges
 
 Committed showcase evidence (anthro_driver_seeds run, same chain): R11
 receipt max deflection 0.195 m, at impact 0.076 m, max joint angle 0.138 rad;
@@ -134,7 +134,7 @@ regular-flex lead) and the pre-impact peak, which reaches the range only
 measured after impact (Mather & Jowett) and is 2.6-3.2x Newman's pre-impact
 maximum.
 
-## Cause of the excessive flex
+## Cause of the Excessive Flex
 
 1. **Not stiffness, mass, damping or lumping.** EI is anchored to the Stiff
    258 cpm rating and matches a measured 261 cpm shaft's butt-clamped
