@@ -152,3 +152,90 @@ def test_hand_with_nothing_past_the_wrist_is_rejected():
         side["hv"] = side["grip"] = np.array([[0.0, 0.0, 0.05]])
     with pytest.raises(ValueError, match="no vertex"):
         actor.check_hands_seated()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("side", ["L", "R"])
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize(
+    "field", ["hv", "grip", "E", "W", "ax", "Re", "Rh", "Rv", "pv"]
+)
+def test_seated_check_rejects_nonfinite_bind_data(side, bad, field):
+    actor = _bound_actor(np.zeros(3))
+    actor.side[side][field] = actor.side[side][field].copy()
+    actor.side[side][field].flat[0] = bad
+    last = dict(actor.last)
+    with pytest.raises(ValueError, match=f"{side}.*finite"):
+        actor.check_hands_seated()
+    assert actor.last == last
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("side", ["L", "R"])
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize(
+    "field,index", [("xpos", 0), ("xpos", 2), ("xmat", 0), ("xmat", 2)]
+)
+def test_seated_check_rejects_nonfinite_posed_transforms(side, bad, field, index):
+    actor = _bound_actor(np.zeros(3))
+    actor.B[side] = (3, 1, 4)
+    actor.d.xpos = np.concatenate((actor.d.xpos, actor.d.xpos[[0, 2]]))
+    actor.d.xmat = np.concatenate((actor.d.xmat, actor.d.xmat[[0, 2]]))
+    # Index 2 is the shared club; index 0 selects this side's elbow.
+    index = actor.B[side][0] if index == 0 else index
+    getattr(actor.d, field)[index].flat[0] = bad
+    last = dict(actor.last)
+    with pytest.raises(ValueError, match="finite"):
+        actor.check_hands_seated()
+    assert actor.last == last
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("side", ["L", "R"])
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_seated_check_rejects_nonfinite_evaluated_vertices(side, bad, monkeypatch):
+    actor = _bound_actor(np.zeros(3))
+    move = actor.move
+
+    def corrupt(q, vertices):
+        result = move(q, vertices)
+        if q == side:
+            result[0, 0] = bad
+        return result
+
+    monkeypatch.setattr(actor, "move", corrupt)
+    last = dict(actor.last)
+    with pytest.raises(ValueError, match=f"{side}.*finite"):
+        actor.check_hands_seated()
+    assert actor.last == last
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("side", ["L", "R"])
+@pytest.mark.parametrize("scale", [0.5, 1.0, 2.0])
+@pytest.mark.parametrize("relative_error,accepted", [(2.5e-4, True), (5e-4, False)])
+def test_seated_tolerance_is_relative_to_bind_forearm(
+    side, scale, relative_error, accepted
+):
+    actor = _bound_actor(np.zeros(3))
+    actor.side[side]["W"] = np.array([relative_error * 0.283, 0.0, 0.0])
+    for z in actor.side.values():
+        for field in ("E", "W", "pv", "hv", "grip"):
+            z[field] = z[field] * scale
+    actor.d.xpos *= scale
+    last = dict(actor.last)
+    if accepted:
+        actor.check_hands_seated()
+    else:
+        with pytest.raises(ValueError, match=f"{side} hand .* off the grip"):
+            actor.check_hands_seated()
+    assert actor.last == last
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("side", ["L", "R"])
+def test_seated_check_rejects_zero_bind_forearm(side):
+    actor = _bound_actor(np.zeros(3))
+    actor.side[side]["E"] = actor.side[side]["W"].copy()
+    with pytest.raises(ValueError, match=f"{side}.*positive"):
+        actor.check_hands_seated()

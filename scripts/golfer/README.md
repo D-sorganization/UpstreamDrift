@@ -56,3 +56,16 @@ A renderer that subclasses `Golfer` must bind through `bind_hands()` and then ca
 `check_hands_seated()`. A pivot guessed from the hand mesh, instead of the hand
 bone bind origin, shifts each whole hand off the grip by a different amount: the
 fingers stop wrapping it and the hands separate.
+
+The seating guard rejects nonfinite bind vertices, authored grip vertices,
+wrists, axes, bind rotations and translations, posed transforms, and evaluated
+positions before a corrupt vertex can disappear from the distal mask. Its
+reference is the finite, positive bind elbow-to-wrist length. The maximum
+distal placement residual divided by that length must not exceed `3.5e-4`
+(99.05 micrometres for a synthetic 0.283 m forearm). This dimensionless
+engineering screen preserves the verdict when rigid distal geometry and its
+offset scale together; the fixed wrist-blend widths still define which
+vertices are rigid. It does not qualify physical contact or anatomical fit.
+Twist history is restored on both success and failure. Reproduce using the
+synthetic NaN/infinity and scale cases in `test_golfer_wrist.py`; the former
+absolute 0.1 mm cutoff gave inconsistent verdicts at different scales.
