@@ -60,6 +60,8 @@ def test_board_rejects_degenerate_geometry():
         shoulder_board((0, 0, 1), (0, 0, 1), (0, 0, 0))
     with pytest.raises(ValueError):
         shoulder_board((-1, 0, 0), (1, 0, 0), (0, 0, 0))
+    with pytest.raises(ValueError):
+        shoulder_board((-1, 0, 1), (1, 0, 1), (0, 0, 0), overhang=np.nan)
 
 
 def test_shoulder_series_turn_is_unwrapped_and_relative_to_address():
@@ -87,12 +89,13 @@ def test_connectors_cover_five_left_right_pairs():
         joint_connectors(joints, ["ankles"])
 
 
-def _wheel() -> SteeringWheel:
+def _wheel(**kwargs: float) -> SteeringWheel:
     return SteeringWheel.at_address(
         wrist_mid=(0, 0, 1.0),
         wrist_rotation=np.eye(3),
         grip_center=(0, 0.05, 0.95),
         shaft_axis=(0, 0, -1),
+        **kwargs,
     )
 
 
@@ -115,6 +118,8 @@ def test_wheel_is_rigid_to_the_wrists():
 def test_wheel_rejects_non_rotation():
     with pytest.raises(ValueError):
         _wheel().pose((0, 0, 0), 2 * np.eye(3))
+    with pytest.raises(ValueError):
+        _wheel(radius=np.inf)
 
 
 def test_moment_arc_follows_right_hand_rule_and_handles_missing():
@@ -124,3 +129,5 @@ def test_moment_arc_follows_right_hand_rule_and_handles_missing():
     assert np.cross(first, second)[2] > 0
     assert moment_arc((0, 0, 1), None, reference=40.0) is None
     assert moment_arc((0, 0, 1), (0, 0, 0), reference=40.0) is None
+    with pytest.raises(ValueError):
+        moment_arc((0, 0, 1), (0, 0, 1), reference=np.inf)

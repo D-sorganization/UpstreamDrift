@@ -1,7 +1,4 @@
-"""Segment highlight and show/hide state (#18488).
-
-Display only: hiding a segment never changes any computed momentum value.
-"""
+"""Display-only segment highlight and show/hide state (#18488)."""
 
 from __future__ import annotations
 

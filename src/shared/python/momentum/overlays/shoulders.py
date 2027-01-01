@@ -33,12 +33,10 @@ def shoulder_board(
     aspect: float = 0.38,
     samples: int = 72,
 ) -> ShoulderBoard:
-    """Oval containing the shoulder line, normal to the trunk axis.
-    ``trunk_base`` is a lower trunk point (for example mid-hips).  Raises
-    ``ValueError`` when the shoulders coincide or lie along the trunk axis.
-    Both shoulder centres lie inside the oval when ``overhang >= 1``.
+    """Oval holding both shoulders; ``trunk_base`` is e.g. mid-hips.
+    ``ValueError`` if the shoulders coincide or lie along the trunk axis.
     """
-    if overhang < 1.0 or not 0.0 < aspect <= 1.0 or samples < 8:
+    if not (1.0 <= overhang < np.inf and 0.0 < aspect <= 1.0 and samples >= 8):
         raise ValueError("need overhang >= 1, 0 < aspect <= 1 and samples >= 8")
     a, b = point(left, "left"), point(right, "right")
     center = (a + b) / 2.0

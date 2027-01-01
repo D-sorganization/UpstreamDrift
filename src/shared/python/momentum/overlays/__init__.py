@@ -10,12 +10,7 @@ from .shoulders import (
     shoulder_series,
 )
 from .visibility import SegmentVisibility
-from .wrist_wheel import (
-    MomentArc,
-    SteeringWheel,
-    WheelPose,
-    moment_arc,
-)
+from .wrist_wheel import MomentArc, SteeringWheel, WheelPose, moment_arc
 
 __all__ = [
     "CONNECTOR_PAIRS",
