@@ -126,3 +126,73 @@ def test_clubhead_is_read_from_the_export_and_a_bad_address_raises() -> None:
     ag.require_address_geometry("iron", (0.0, 0.0, RB), head)
     with pytest.raises(ValueError, match="overlaps"):
         ag.require_address_geometry("driver", (0.0, 0.0, RB), DRIVER)
+
+
+@pytest.mark.parametrize(
+    "bad_ball",
+    [
+        (float("nan"), 0.0, RB),
+        (0.0, float("nan"), RB),
+        (0.0, 0.0, float("nan")),
+        (float("inf"), 0.0, RB),
+        (0.0, float("-inf"), RB),
+        (0.0, 0.0, float("inf")),
+    ],
+)
+def test_non_finite_ball_coordinates_are_rejected(bad_ball: tuple[float, ...]) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        ag.check_address_geometry("iron", bad_ball, IRON)
+    with pytest.raises(ValueError, match="finite"):
+        ag.require_address_geometry("iron", bad_ball, IRON)
+    with pytest.raises(ValueError, match="finite"):
+        ag.tee_height(bad_ball)
+
+
+@pytest.mark.parametrize(
+    "bad_shape",
+    [
+        (),
+        (0.0, 0.0),
+        (0.0, 0.0, RB, 1.0),
+        [[0.0, 0.0, RB]],
+    ],
+)
+def test_malformed_ball_shape_is_rejected(bad_shape: object) -> None:
+    with pytest.raises(ValueError, match="shape"):
+        ag.check_address_geometry("iron", bad_shape, IRON)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="shape"):
+        ag.require_address_geometry("iron", bad_shape, IRON)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="shape"):
+        ag.tee_height(bad_shape)  # type: ignore[arg-type]
+
+
+def test_vertically_translated_iron_head_fails() -> None:
+    raised = IRON + [0.0, 0.0, 1.0]
+    problems = ag.check_address_geometry("iron", (0.0, 0.0, RB), raised)
+    assert any("above" in p for p in problems)
+    with pytest.raises(ValueError, match="above"):
+        ag.require_address_geometry("iron", (0.0, 0.0, RB), raised)
+
+    lowered = IRON + [0.0, 0.0, -0.1]
+    low_problems = ag.check_address_geometry("iron", (0.0, 0.0, RB), lowered)
+    assert any("below" in p for p in low_problems)
+    with pytest.raises(ValueError, match="below"):
+        ag.require_address_geometry("iron", (0.0, 0.0, RB), lowered)
+
+
+def test_vertically_translated_driver_head_fails_after_tee_clamp() -> None:
+    raised = DRIVER + [0.0, 0.0, 1.0]
+    ball = ag.address_ball("driver", raised)
+    problems = ag.check_address_geometry("driver", ball.tolist(), raised)
+    assert any("above" in p for p in problems)
+    with pytest.raises(ValueError, match="above"):
+        ag.require_address_geometry("driver", ball.tolist(), raised)
+
+    just_above = DRIVER + [0.0, 0.0, 0.06]
+    ball_just_above = ag.address_ball("driver", just_above)
+    assert any(
+        "above" in p
+        for p in ag.check_address_geometry(
+            "driver", ball_just_above.tolist(), just_above
+        )
+    )

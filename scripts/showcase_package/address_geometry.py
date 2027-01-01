@@ -24,6 +24,7 @@ MAX_GAP_M = {"driver": 0.05, "iron": 0.15}
 DRIVER_GAP_M = 0.008
 LATERAL_SLACK_M = 0.02
 _TOL_M = 1e-6
+VERTICAL_SLACK_M = _TOL_M  # Numerical roundoff only, not physical separation.
 
 
 def _head(club: str, head: Array) -> Array:
@@ -35,6 +36,15 @@ def _head(club: str, head: Array) -> Array:
     if not np.isfinite(points).all():
         raise ValueError("head vertices must be finite")
     return points
+
+
+def _ball(ball: Sequence[float] | Array) -> Array:
+    centre = np.asarray(ball, dtype=float)
+    if centre.shape != (3,):
+        raise ValueError(f"ball must be a finite (3,) vector, got shape {centre.shape}")
+    if not np.isfinite(centre).all():
+        raise ValueError("ball coordinates must be finite")
+    return centre
 
 
 def address_ball(
@@ -59,7 +69,8 @@ def address_ball(
 
 def tee_height(ball: Sequence[float] | Array) -> float:
     """Height of the underside of the ball above the ground, metres."""
-    return float(ball[2]) - BALL_RADIUS_M
+    centre = _ball(ball)
+    return float(centre[2]) - BALL_RADIUS_M
 
 
 def check_address_geometry(club: str, ball: Sequence[float], head: Array) -> list[str]:
@@ -71,11 +82,7 @@ def check_address_geometry(club: str, ball: Sequence[float], head: Array) -> lis
     with ``_TOL_M`` for numerical roundoff only.
     """
     points = _head(club, head)
-    centre = np.asarray(ball, dtype=float)
-    if centre.shape != (3,):
-        raise ValueError("ball must have shape (3,)")
-    if not np.isfinite(centre).all():
-        raise ValueError("ball coordinates must be finite")
+    centre = _ball(ball)
     problems = []
     low, high = TEE_RANGE_M[club]
     if not low - _TOL_M <= tee_height(centre) <= high + _TOL_M:
@@ -91,9 +98,15 @@ def check_address_geometry(club: str, ball: Sequence[float], head: Array) -> lis
     left, right = points[:, 0].min(), points[:, 0].max()
     if not left - LATERAL_SLACK_M <= centre[0] <= right + LATERAL_SLACK_M:
         problems.append("clubhead is beside the ball, not behind it")
-    bottom, top = points[:, 2].min(), points[:, 2].max()
-    if not bottom - _TOL_M <= centre[2] <= top + _TOL_M:
-        problems.append("clubhead vertical span does not contain the ball centre")
+    bottom, top = float(points[:, 2].min()), float(points[:, 2].max())
+    if centre[2] < bottom - VERTICAL_SLACK_M:
+        problems.append(
+            f"clubhead vertical span is {(bottom - centre[2]) * 1e3:.3f} mm above the ball"
+        )
+    elif centre[2] > top + VERTICAL_SLACK_M:
+        problems.append(
+            f"clubhead vertical span is {(centre[2] - top) * 1e3:.3f} mm below the ball"
+        )
     return problems
 
 
