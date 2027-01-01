@@ -41,16 +41,13 @@ def test_build_preserves_weights_faces_and_leaves_input_untouched() -> None:
     weights = np.random.default_rng(1).random((len(verts), 3))
     original = verts.copy()
     body = mannequin.build(verts, faces, weights, iterations=8)
-    assert np.array_equal(body.faces, faces)
-    assert np.array_equal(body.weights, weights)
+    assert np.array_equal(body.faces, faces) and np.array_equal(body.weights, weights)
     assert np.array_equal(verts, original)
 
 
 def test_colours_are_neutral_stepped_and_side_tinted() -> None:
     bones = ["upperarm01.L", "upperarm01.R", "spine01"]
-    weights = np.eye(3)
-    colours = mannequin.segment_colours(weights, bones, grey=0.2, side_tint=0.15)
-    left, right, spine = colours
+    left, right, spine = mannequin.segment_colours(np.eye(3), bones, 0.2, 0.15)
     assert np.ptp(spine) == pytest.approx(0)
     assert left[0] > left[2] and right[2] > right[0]
     assert max(np.ptp(left), np.ptp(right)) <= 0.2 * 0.15 + 1e-9
@@ -59,14 +56,12 @@ def test_colours_are_neutral_stepped_and_side_tinted() -> None:
 def test_joint_ring_marks_only_the_band_around_the_joint() -> None:
     verts, _ = _tube(rings=101)
     mask = mannequin.ring_mask(verts, (0, 0, 0.5), (0, 0, 1), 0.006, radius=0.2)
-    assert mask.any()
-    assert np.abs(verts[mask, 2] - 0.5).max() <= 0.006
+    assert mask.any() and np.abs(verts[mask, 2] - 0.5).max() <= 0.006
 
 
 def test_projection_matches_a_calibrated_pinhole() -> None:
     pixels = mannequin.project(np.array([[0, 0, 0], [0.2, 0, 0.1]]), _CAMERA)
-    assert pixels[0] == pytest.approx([500, 400])
-    assert pixels[1] == pytest.approx([600, 350])
+    assert pixels == pytest.approx(np.array([[500, 400], [600, 350]]))
 
 
 _TUBE = _tube()
@@ -84,15 +79,21 @@ _BAD: dict[tuple[str, str], list[Any]] = {
     ("smooth", "vertices"): [_TUBE[0] * np.nan, _TUBE[0][:, :2], "x"],
     ("smooth", "faces"): [_TUBE[1] * 1.0, _TUBE[1] + 99999, _TUBE[1][:0]],
     ("smooth", "strength"): [np.ones(3), np.full(len(_TUBE[0]), 1.5)],
-    ("build", "weights"): [np.ones((3, 2)), _TUBE[0] * np.nan],
+    ("build", "vertices"): [None, 5],
+    ("build", "weights"): [None, np.ones((3, 2)), _TUBE[0] * np.nan],
     ("colours", "weights"): [[[np.nan]], [[-1.0]], [[True]], [1.0]],
     ("colours", "grey"): [True, np.nan, np.inf, -0.1, 1.1, "0.2"],
     ("colours", "side_tint"): [True, np.nan, 2],
-    ("colours", "steps"): [{"a": np.nan}, {"a": True}, {"a": -2}],
+    ("colours", "bones"): [None, [123], "a", 5],
+    ("colours", "steps"): [{"a": np.nan}, {"a": True}, {"a": -2}, [1], [], {1: 0.1}],
     ("ring", "axis"): [(0, 0, 0), (0, 0, np.nan), (0, 0, True), (0, 1)],
     ("ring", "radius"): [True, np.inf, -1],
     ("project", "points"): [[[0, 0, np.nan]], [0, 0, 1]],
-    ("project", "camera"): [{}, _CAMERA | {"f": [0, 1]}, _CAMERA | {"eye": [True] * 3}],
+    ("project", "camera"): [
+        *(None, [], {}, _CAMERA | {"f": [0, 1]}, _CAMERA | {"eye": [True] * 3}),
+        # Singular, scaled and mirrored bases; each keeps the point in front.
+        *(_CAMERA | {"axes": np.diag(d)} for d in ([1, 0, 1], [2, 2, 2], [-1, 1, 1])),
+    ],
 }
 
 

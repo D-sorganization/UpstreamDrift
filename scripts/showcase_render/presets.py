@@ -30,13 +30,18 @@ class Preset:
 def validate(data: dict[str, Any]) -> dict[str, Any]:
     """Return ``data`` if well formed and finite, else raise ``ValueError``."""
     tables = ("presets", "lighting", "materials")
-    if not all(isinstance(data.get(table), dict) for table in tables):
-        raise ValueError(f"preset data needs the tables {tables}")
-    json.dumps(data, allow_nan=False)  # ValueError for NaN or infinity
+    found = [data.get(table) if isinstance(data, dict) else None for table in tables]
+    found += [entry for t in found if isinstance(t, dict) for entry in t.values()]
+    if not all(isinstance(item, dict) for item in found):
+        raise ValueError(f"preset data needs the tables {tables}, holding objects")
+    try:
+        json.dumps(data, allow_nan=False)  # ValueError for NaN or infinity
+    except TypeError as error:
+        raise ValueError("preset data must be plain JSON") from error
     if data.get("default") not in [*data["presets"]]:
         raise ValueError(f"default preset {data.get('default')!r} does not exist")
     for name, given in data["presets"].items():
-        preset = _DEFAULTS | given if isinstance(given, dict) else {}
+        preset = _DEFAULTS | given
         if {*preset} != {*_KINDS, *_POINTERS}:
             raise ValueError(f"preset {name!r} has missing or unknown fields")
         if not all(isinstance(preset[key], kind) for key, kind in _KINDS.items()):
