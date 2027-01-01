@@ -340,21 +340,46 @@ def _sourced_975d(spec: Mapping[str, Any]) -> Any | None:
     return sourced
 
 
-def _shaft_station(parent: ET.Element, name: str, pos: np.ndarray, mass: float) -> None:
-    """One jointless shaft station with positive mass and a small sphere inertia."""
-    if not math.isfinite(mass) or mass <= 0:
-        raise ValueError(f"shaft station mass must be positive, got {mass!r}")
-    moment = mass * 1e-6
-    body = ET.SubElement(parent, "body", {"name": name, "pos": _numbers(pos)})
-    ET.SubElement(
-        body,
-        "inertial",
-        {
-            "pos": "0 0 0",
-            "mass": _numbers([mass]),
-            "diaginertia": _numbers([moment, moment, moment]),
-        },
-    )
+def _append_975d_stations(
+    element: ET.Element,
+    name: str,
+    body: Mapping[str, Any],
+    shaft: Mapping[str, Any],
+    offset: np.ndarray,
+    stations: tuple[tuple[float, float], ...],
+) -> None:
+    """Add the jointless X100 stations on the shaft line, in the element frame.
+
+    ``stations`` holds ``(spec-body y, mass)`` pairs. Each station keeps the
+    shaft solid's x/z offset, is mapped through ``offset`` and takes its mass
+    share of the rod inertia, centred on the rod centre, so the welded sum is
+    the sourced rod. Raises ``ValueError`` for a non-finite or non-4x4 placement.
+    """
+    rest = np.asarray(shaft["placement"], dtype=float)
+    if rest.shape != (4, 4) or not np.isfinite(rest).all():
+        raise ValueError("Titleist 975D shaft placement must be a finite 4x4 matrix")
+    rod = _inertia({**body, "solids": [shaft]}, offset)
+    centre = np.array(rod["pos"].split(), dtype=float)
+    moments = np.array(rod["diaginertia"].split(), dtype=float)
+    total = sum(mass for _, mass in stations)
+    for index, (y, mass) in enumerate(stations):
+        point = np.array([rest[0, 3], y, rest[2, 3]])
+        pos = offset[:3, :3] @ point + offset[:3, 3]
+        station = ET.SubElement(
+            element,
+            "body",
+            {"name": f"{name}/Shaft Link {index}", "pos": _numbers(pos)},
+        )
+        ET.SubElement(
+            station,
+            "inertial",
+            {
+                "pos": _numbers(centre - pos),
+                "quat": rod["quat"],
+                "mass": _numbers([mass]),
+                "diaginertia": _numbers(moments * (mass / total)),
+            },
+        )
 
 
 def _attach_975d_shaft_stations(
@@ -407,10 +432,8 @@ def _attach_975d_shaft_stations(
     inertial.attrib.update(_inertia(kept, offsets[name]))
     tip_mass = 1e-6
     butt_mass = shaft_mass - tip_mass
-    _shaft_station(
-        element, f"{name}/Shaft Link 0", np.array([0.0, -span, 0.0]), butt_mass
-    )
-    _shaft_station(element, f"{name}/Shaft Link 1", np.zeros(3), tip_mass)
+    stations = ((-span, butt_mass), (0.0, tip_mass))
+    _append_975d_stations(element, name, body, shaft, offsets[name], stations)
     density = butt_mass / span
     if abs(density - X100_LINEAR_DENSITY_KG_M) > X100_LINEAR_DENSITY_KG_M * 1e-4:
         raise ValueError(

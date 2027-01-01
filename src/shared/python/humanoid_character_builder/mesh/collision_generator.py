@@ -28,9 +28,6 @@ from typing import Any
 
 import numpy as np
 
-logger = logging.getLogger(__name__)
-
-
 from ._cg_types import (
     CollisionGeometryResult,
     ComplexityLevel,
@@ -38,6 +35,9 @@ from ._cg_types import (
     SimplificationMethod,
     VHACDParameters,
 )
+from .mesh_processor import MeshProcessor
+
+logger = logging.getLogger(__name__)
 
 
 class CollisionGeometryGenerator:
@@ -139,7 +139,8 @@ class CollisionGeometryGenerator:
         # Get complexity preset
         preset = self.COMPLEXITY_PRESETS[target_complexity]
         max_primitives = max_primitives or preset["max_primitives"]
-        max_triangles = max_triangles or preset["max_triangles"]
+        if max_triangles is None:
+            max_triangles = preset["max_triangles"]
         max_hulls = max_hulls or preset["max_hulls"]
 
         # Load mesh if path
@@ -231,12 +232,10 @@ class CollisionGeometryGenerator:
         if not self._trimesh_available:
             return None
 
-        import trimesh
-
         if isinstance(mesh_or_path, str | Path):
             try:
-                return trimesh.load(str(mesh_or_path))
-            except (ValueError, KeyError, TypeError) as e:
+                return MeshProcessor().load_mesh(mesh_or_path)
+            except (OSError, ValueError, KeyError, TypeError) as e:
                 logger.error(f"Failed to load mesh: {e}")
                 return None
 
@@ -428,33 +427,7 @@ class CollisionGeometryGenerator:
         max_triangles: int,
     ) -> CollisionGeometryResult:
         """Generate collision geometry via mesh decimation."""
-        if max_triangles is None:
-            raise ValueError("max_triangles must be provided")
-        if len(mesh.faces) <= max_triangles:
-            return CollisionGeometryResult(
-                success=True,
-                method_used=SimplificationMethod.DECIMATION,
-                components=[mesh.copy()],
-                original_triangles=len(mesh.faces),
-                final_triangles=len(mesh.faces),
-                reduction_ratio=0.0,
-                volume_preservation=1.0,
-                hausdorff_distance=0.0,
-            )
-
-        try:
-            # Try quadric decimation
-            simplified = mesh.simplify_quadric_decimation(max_triangles)
-        except (ValueError, RuntimeError, IndexError):
-            # Fallback to vertex clustering
-            try:
-                reduction = max_triangles / len(mesh.faces)
-                pitch = mesh.extents.max() * (1 - reduction) / 10
-                voxelized = mesh.voxelized(pitch)
-                simplified = voxelized.marching_cubes
-            except (ValueError, ZeroDivisionError, OverflowError, TypeError):
-                simplified = mesh.copy()
-
+        simplified = MeshProcessor().simplify_mesh(mesh, target_faces=max_triangles)
         return CollisionGeometryResult(
             success=True,
             method_used=SimplificationMethod.DECIMATION,

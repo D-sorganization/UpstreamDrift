@@ -1570,6 +1570,18 @@
       "evidence": "src/tools/model_converter/__init__.py",
       "acceptance_owner": "tests/config/test_registry_exclusions.py"
     },
+    "motion_capture_converter": {
+      "id": "motion_capture_converter",
+      "name": "Tools Package: motion_capture_converter",
+      "entity_kind": "library",
+      "primary_workspace": "capture",
+      "secondary_links": [],
+      "provider_authority": "core",
+      "lifecycle": "active_feature",
+      "alias_target": null,
+      "evidence": "src/tools/motion_capture_converter/__init__.py",
+      "acceptance_owner": "tests/config/test_registry_exclusions.py"
+    },
     "matched_swing_browser": {
       "id": "matched_swing_browser",
       "name": "Matched Swing Results Browser",
@@ -1964,6 +1976,18 @@
       "lifecycle": "active_feature",
       "alias_target": null,
       "evidence": "src/tools/freemocap_sidecar/run_freemocap.py",
+      "acceptance_owner": "tests/config/feature_parity/test_feature_parity_registry.py"
+    },
+    "mocap.format_converter": {
+      "id": "mocap.format_converter",
+      "name": "Motion Capture Converter Panel",
+      "entity_kind": "feature",
+      "primary_workspace": "capture",
+      "secondary_links": [],
+      "provider_authority": "core",
+      "lifecycle": "active_feature",
+      "alias_target": null,
+      "evidence": "src/tools/motion_capture_converter/gui.py",
       "acceptance_owner": "tests/config/feature_parity/test_feature_parity_registry.py"
     },
     "onboarding.about_version": {

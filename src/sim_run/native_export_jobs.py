@@ -20,6 +20,7 @@ import threading
 from typing import Any
 import uuid
 
+from src.tools.native_viewer_export.render_provenance import manifest_record
 from src.shared.python.core.process_safety import managed_popen
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ def manifest_of(results: Sequence[Any]) -> dict[str, Any]:
                 "flight": r.flight,
                 "replay_mode": r.replay_mode,
                 "model_card": r.model_card,
+                "model_provenance": manifest_record(r),
             }
             for r in results
         ]
@@ -121,6 +123,7 @@ class ExportJobQueue:
         return self.status(job_id)
 
     def job_ids(self) -> list[str]:
+        """Identifiers of every submitted job, in submission order."""
         with self._lock:
             return list(self._jobs)
 

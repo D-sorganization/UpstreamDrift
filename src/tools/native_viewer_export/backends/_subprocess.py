@@ -14,6 +14,7 @@ import tempfile
 
 import numpy as np
 
+from src.tools.native_viewer_export.render_provenance import BuildRecorder, ModelBuild
 from src.shared.python.force_overlay.glyphs import GlyphSet
 from src.tools.native_viewer_export.backends._ball import ball_visibility
 from src.tools.native_viewer_export.backends._worker_job import WorkerJob
@@ -210,12 +211,14 @@ def render_in_worker(
     indices: Sequence[int],
     overlay: OverlayFeed | None,
     env: dict[str, str],
+    recorder: BuildRecorder,
 ) -> Iterator[dict[str, Image8]]:
     """Stage a job, run the worker, then stream its frames."""
     with tempfile.TemporaryDirectory(prefix="native_viewer_") as tmp:
         work = Path(tmp)
         job = stage_job(swing, settings, indices, overlay, work)
         run_worker(command, job, work, env)
+        recorder.record(ModelBuild.read(Path(job.out_dir)))
         yield from read_frames(job)
 
 
