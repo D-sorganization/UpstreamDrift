@@ -86,6 +86,9 @@ def test_rk4_impulse_through_occlusion():
         def closure_pose_residual(self, q):
             return np.zeros(1)
 
+        def closure_rate_matrix(self, q):
+            return np.zeros((1, q.size))
+
     plant = Inertias()
     zero = np.zeros(len(plant.coordinate_order))
 
