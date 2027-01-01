@@ -183,12 +183,12 @@
     },
     {
       "body_visual_backend": "loft",
-      "byte_size": 57074,
-      "canonical_sha256": "19c2c5c15bfea6c42660f8c699acf5e83a34d5a135eee830e0ebc46a17204e64",
+      "byte_size": 57078,
+      "canonical_sha256": "43fa505137b9e1c8ab8f49d7b813419d42b69df82b2c45197173d69ff38f7063",
       "category": "reference_spec",
       "hand_visual_backend": "capsule",
       "has_skinned_wrists": false,
-      "raw_sha256": "f90f0f515ce218c95336f0af1cf33097ee2747e9329ee1a91b3babe9f6c6ccdc",
+      "raw_sha256": "bafe8c217c43872200384220c37e092414715d6c1556c820ab6866d0d3d49704",
       "relative_path": "docs/development/full_body_models/full_body_spec_anthro_driver.json"
     },
     {
@@ -203,12 +203,12 @@
     },
     {
       "body_visual_backend": "loft",
-      "byte_size": 44136,
-      "canonical_sha256": "3bc96951afb13035df69a59e116f8445998bc394794ae3630e12dd7f6e4ee924",
+      "byte_size": 44140,
+      "canonical_sha256": "0c3faa6c55cdf1eaa4d5965adce31aee5d358908cff73dd1cfa936531c6f1c1d",
       "category": "reference_spec",
       "hand_visual_backend": "capsule",
       "has_skinned_wrists": false,
-      "raw_sha256": "7a8a2bbf839f1a9e98b1e11d015e32707f4dd41d399af11af4b319b4ff10ca54",
+      "raw_sha256": "09212f003886cc54783f5da2b955c923d856f37b97bc4215f02e864eb78ac497",
       "relative_path": "docs/development/full_body_models/full_body_spec_anthro_driver_v2.json"
     },
     {
