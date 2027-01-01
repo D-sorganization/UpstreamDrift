@@ -19,6 +19,13 @@ from typing import Any
 import numpy as np
 import scipy.sparse as sp
 
+from src.shared.python.loop_nullspace import solvers
+from src.shared.python.motion_matching.estimated_grf_problem import (
+    ConicProblemBundle,
+    ConicResidualReport,
+    evaluate_problem_residuals,
+)
+
 CEILING = 1e-6  # N, m, N·m, and relative dynamics residual
 _SOLVER_TOL, _FZ_EPS_N = 1e-9, 1e-6  # below _FZ_EPS_N a foot has no CoP
 
@@ -326,4 +333,109 @@ def verify_solve_result(
         and np.allclose(result.net_wrench_6d, net, rtol=1e-9, atol=CEILING)
         and np.allclose(result.cop_xy_m, cop, rtol=1e-9, atol=CEILING, equal_nan=True)
         and np.array_equal(result.cop_valid, valid)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class WholeBodyGRFResult:
+    """Audited WP7a point in bundle slice order, withheld on any failed solve."""
+
+    status: EstimatedGRFSolveStatus
+    iterations: int
+    x: np.ndarray | None = None
+    residuals: ConicResidualReport | None = None
+    max_cop_violation_m: float | None = None
+    reason: str = ""
+    dual_ray: np.ndarray | None = None
+
+    @property
+    def feasible(self) -> bool:
+        """Only an independently checked optimal solution carries forces."""
+        return self.status is _Status.OPTIMAL and self.x is not None
+
+
+def _cop_distance(bundle: ConicProblemBundle, point: np.ndarray) -> float:
+    """Distance in metres outside a loaded rectangular support patch."""
+    violation = 0.0
+    forces = point[bundle.slices.f_grf].reshape(-1, 6)
+    for block, (_, _, fz, tx, ty, _) in zip(bundle.soc_blocks, forces, strict=True):
+        if fz > _FZ_EPS_N:
+            patch = block.contact
+            dx = max(0.0, abs(ty) / fz - patch.half_length_x_m)
+            dy = max(0.0, abs(tx) / fz - patch.half_width_y_m)
+            violation = max(violation, math.hypot(dx, dy))
+    return float(violation)
+
+
+def solve_whole_body_grf(
+    bundle: ConicProblemBundle, *, required_root_qdd: np.ndarray | None = None
+) -> WholeBodyGRFResult:
+    """Solve a WP7a bundle without applying its estimated forces to any plant.
+
+    The first six accelerations are soft targets unless a finite, prescribed
+    SI vector is supplied. A failed solve returns no primal vector. Missing
+    Clarabel raises SolverUnavailable even when the problem has no contacts.
+    """
+    if not isinstance(bundle, ConicProblemBundle):
+        raise TypeError("Expected an assembled ConicProblemBundle")
+    matrix, rhs = bundle.a_eq, bundle.b_eq
+    root = None
+    if required_root_qdd is not None:
+        root = _array(required_root_qdd, "required_root_qdd", (6,))
+        matrix = np.vstack((matrix, np.eye(6, bundle.n_vars)))
+        rhs = np.concatenate((rhs, root))
+    objective = solvers.QuadraticObjective(q=bundle.c_linear, P=bundle.p_hessian)
+    cones = [solvers.SOCBlock(b.g_soc, np.zeros(3)) for b in bundle.soc_blocks]
+    try:
+        solved = solvers.solve_socp(
+            objective,
+            matrix,
+            rhs,
+            bundle.g_lin,
+            np.zeros(len(bundle.g_lin)),
+            cones,
+            settings=solvers.ConicSettings(tol=_SOLVER_TOL),
+        )
+    except ImportError as exc:
+        raise SolverUnavailable("estimated GRF needs clarabel>=0.11") from exc
+    if solved.status is not solvers.SolveStatus.OPTIMAL:
+        status = {
+            solvers.SolveStatus.INFEASIBLE: _Status.PRIMAL_INFEASIBLE,
+            solvers.SolveStatus.UNBOUNDED: _Status.DUAL_INFEASIBLE,
+        }.get(solved.status, _Status.NUMERICAL_ERROR)
+        reason = solved.reason or f"Clarabel reported {solved.status.value}"
+        return WholeBodyGRFResult(
+            status, solved.iterations, reason=reason, dual_ray=solved.dual_ray
+        )
+
+    point = solved.x
+    if point is None or point.shape != (bundle.n_vars,) or not np.isfinite(point).all():
+        return WholeBodyGRFResult(
+            _Status.NUMERICAL_ERROR,
+            solved.iterations,
+            reason="Missing or invalid primal point",
+        )
+    report = evaluate_problem_residuals(bundle, point)
+    cop_m = _cop_distance(bundle, point)
+    root_error = 0.0 if root is None else float(np.max(np.abs(point[:6] - root)))
+    worst = max(
+        report.scaled_force_residual,
+        report.scaled_moment_residual,
+        report.friction_cone_violation,
+        report.cop_violation,
+        report.torsional_violation,
+        report.weld_residual_inf,
+        cop_m,
+        root_error,
+    )
+    if not report.is_feasible or not worst <= CEILING:
+        return WholeBodyGRFResult(
+            _Status.NUMERICAL_ERROR,
+            solved.iterations,
+            residuals=report,
+            max_cop_violation_m=cop_m,
+            reason=f"Independent constraint audit failed (max violation {worst}, root error {root_error})",
+        )
+    return WholeBodyGRFResult(
+        _Status.OPTIMAL, solved.iterations, _frozen(point), report, cop_m
     )

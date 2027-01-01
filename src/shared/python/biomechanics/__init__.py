@@ -16,6 +16,13 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .activation_dynamics import ActivationDynamics
     from .biomechanics_data import BiomechanicalData
+    from .center_kinematics import (
+        CenterFrame,
+        CenterKinematics,
+        CenterMotion,
+        ReferencePlane,
+        compute_center_kinematics,
+    )
     from .drift_control_transfer import (
         AttributionShares,
         ForcePathProjection,
@@ -41,6 +48,14 @@ if TYPE_CHECKING:
         compute_swing_fsp,
         detect_md_mf_window,
         extract_clubhead_trajectory,
+    )
+    from .grf_plausibility import (
+        CopPlausibilityReport,
+        GrfPlausibilityCheck,
+        GrfPlausibilityReport,
+        GrfPlausibilityThresholds,
+        evaluate_ground_reaction_plausibility,
+        load_grf_plausibility_thresholds,
     )
     from .grf_visualization import plot_grf_and_com_3d
     from .hill_muscle import HillMuscleModel, MuscleParameters, MuscleState
@@ -86,6 +101,12 @@ _UNCONDITIONAL_EXPORTS: dict[str, str] = {
     "ActivationDynamics": ".activation_dynamics",
     # biomechanics_data
     "BiomechanicalData": ".biomechanics_data",
+    # center_kinematics
+    "CenterFrame": ".center_kinematics",
+    "CenterKinematics": ".center_kinematics",
+    "CenterMotion": ".center_kinematics",
+    "ReferencePlane": ".center_kinematics",
+    "compute_center_kinematics": ".center_kinematics",
     # drift_control_transfer
     "AttributionShares": ".drift_control_transfer",
     "ForcePathProjection": ".drift_control_transfer",
@@ -113,6 +134,13 @@ _UNCONDITIONAL_EXPORTS: dict[str, str] = {
     "calibrate_convergence_tolerance": ".interaction_evidence",
     "load_evidence_manifest": ".interaction_evidence",
     "spatial_from_planar": ".interaction_evidence",
+    # grf_plausibility
+    "CopPlausibilityReport": ".grf_plausibility",
+    "GrfPlausibilityCheck": ".grf_plausibility",
+    "GrfPlausibilityReport": ".grf_plausibility",
+    "GrfPlausibilityThresholds": ".grf_plausibility",
+    "evaluate_ground_reaction_plausibility": ".grf_plausibility",
+    "load_grf_plausibility_thresholds": ".grf_plausibility",
     # hill_muscle
     "HillMuscleModel": ".hill_muscle",
     "MuscleParameters": ".hill_muscle",
