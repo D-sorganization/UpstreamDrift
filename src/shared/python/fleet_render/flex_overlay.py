@@ -51,6 +51,7 @@ class Overlay:
 
     @property
     def limits(self) -> tuple[float, float]:
+        """Station extent in metres and signed lead limit in mm (5 mm steps)."""
         return float(np.max(self.points[..., 0])), max(
             5.0, float(np.ceil(np.max(abs(self.points[..., 1])) * 200) * 5)
         )
@@ -169,7 +170,8 @@ def _frame(view: Overlay, index: int) -> Image.Image:
 
     ms = view.clock_ms[index]
     text(48, 51, "Shaft Flex at Impact", 33, _NAVY, bold=True)
-    text(49, 93, view.comparison.caption.replace("_", " ").title(), 18)
+    comparison = view.comparison
+    text(49, 93, comparison.caption.replace("_", " ").title(), 18)
     draw.rounded_rectangle(
         (1010, 31, 1272, 99), 12, fill="#005C52" if ms == 0 else _NAVY
     )
