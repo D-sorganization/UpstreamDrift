@@ -39,6 +39,11 @@ RADIUS = 0.04
 DEPTH = MASS * G / (2 * LAW.stiffness_n_m)
 
 
+@pytest.fixture
+def clarabel_backend():
+    pytest.importorskip("clarabel")
+
+
 def _problem(origins, accel=(0, 0, 0)):
     contacts = tuple(replace(PATCH, contact_id=str(i)) for i in range(len(origins)))
     jc = np.tile(np.eye(6, 7), (len(origins), 1))
@@ -71,6 +76,7 @@ def _drift(forces, dt):
 
 
 @pytest.mark.parametrize("seed", [11, 22, 33])
+@pytest.mark.usefixtures("clarabel_backend")
 def test_synthetic_noisy_foot_markers_reduce_free_root_drift(seed):
     estimated, baseline = _noisy_stance(seed)
     assert estimated < baseline
@@ -118,6 +124,7 @@ def _noisy_stance(seed):
     return _drift(estimated, dt), _drift(baseline, dt)
 
 
+@pytest.mark.usefixtures("clarabel_backend")
 def test_soft_reference_retains_the_assembled_quadratic_objective():
     problem = _problem([[0, -0.15, -1], [0, 0.15, -1]])
     result = solve_whole_body_grf(problem)
@@ -128,6 +135,7 @@ def test_soft_reference_retains_the_assembled_quadratic_objective():
     assert result.x[2] == pytest.approx(expected, abs=1e-9)
 
 
+@pytest.mark.usefixtures("clarabel_backend")
 def test_static_hunt_crossley_equilibrium_and_flight():
     center = np.array([0, 0, RADIUS - DEPTH])
     contact = sphere_ground_contact(center, np.zeros(3), RADIUS, GROUND, LAW)
@@ -140,6 +148,7 @@ def test_static_hunt_crossley_equilibrium_and_flight():
 
 
 @pytest.mark.parametrize("violation", ["diagonal_friction", "cop", "torsion"])
+@pytest.mark.usefixtures("clarabel_backend")
 def test_prescribed_acceleration_rejects_impossible_wrenches(violation):
     problem = _problem([[0, 0, -1]])
     root = np.zeros(6)
@@ -160,11 +169,16 @@ def test_prescribed_acceleration_rejects_impossible_wrenches(violation):
     np.testing.assert_allclose(control.x[:6], root / 2, atol=1e-7)
 
 
-def test_missing_backend_and_invalid_root(monkeypatch):
+def test_invalid_prescribed_root():
     problem = _problem([[0, 0, -1]])
     for bad in (np.zeros(5), np.ones(6, dtype=bool), np.full(6, np.nan)):
         with pytest.raises(EstimatedGRFPayloadError):
             solve_whole_body_grf(problem, required_root_qdd=bad)
+
+
+@pytest.mark.parametrize("origins", ([[0, 0, -1]], []), ids=("stance", "flight"))
+def test_missing_backend_fails_closed(monkeypatch, origins):
+    problem = _problem(origins)
     monkeypatch.setitem(sys.modules, "clarabel", None)
     with pytest.raises(SolverUnavailable):
         solve_whole_body_grf(problem)
