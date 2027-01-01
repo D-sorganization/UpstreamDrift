@@ -2234,6 +2234,13 @@ Engine tier metadata is declared in each in-scope engine package with
 
 ## 5. Desired Functionality
 
+### Bilateral Wrist Evidence
+
+For matched driver and 7-iron swings, `scripts/wrist_evidence.py` exports
+calibrated wrist and forearm angles, range flags and annotated hand views
+from private fit caches (#18393). Keep capture-derived outputs local.
+Reference ranges provide context for the model estimates.
+
 ### Core Features
 
 | #   | Feature                                     | Status | Description                                                                                                                                                                                                                                                                                                                    |

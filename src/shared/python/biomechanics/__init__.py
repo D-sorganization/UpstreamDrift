@@ -49,6 +49,14 @@ if TYPE_CHECKING:
         detect_md_mf_window,
         extract_clubhead_trajectory,
     )
+    from .grf_plausibility import (
+        CopPlausibilityReport,
+        GrfPlausibilityCheck,
+        GrfPlausibilityReport,
+        GrfPlausibilityThresholds,
+        evaluate_ground_reaction_plausibility,
+        load_grf_plausibility_thresholds,
+    )
     from .grf_visualization import plot_grf_and_com_3d
     from .hill_muscle import HillMuscleModel, MuscleParameters, MuscleState
     from .humanoid_urdf_contracts import ContractViolation, ValidationReport
@@ -126,6 +134,13 @@ _UNCONDITIONAL_EXPORTS: dict[str, str] = {
     "calibrate_convergence_tolerance": ".interaction_evidence",
     "load_evidence_manifest": ".interaction_evidence",
     "spatial_from_planar": ".interaction_evidence",
+    # grf_plausibility
+    "CopPlausibilityReport": ".grf_plausibility",
+    "GrfPlausibilityCheck": ".grf_plausibility",
+    "GrfPlausibilityReport": ".grf_plausibility",
+    "GrfPlausibilityThresholds": ".grf_plausibility",
+    "evaluate_ground_reaction_plausibility": ".grf_plausibility",
+    "load_grf_plausibility_thresholds": ".grf_plausibility",
     # hill_muscle
     "HillMuscleModel": ".hill_muscle",
     "MuscleParameters": ".hill_muscle",

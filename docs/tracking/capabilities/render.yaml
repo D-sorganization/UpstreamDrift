@@ -1,0 +1,4 @@
+# Capability registry: render area. Schema: schemas/capability-registry-v1.json
+# Input-only: there is no status field; CI computes status (epic #18332).
+capabilities: []
+internal: []
