@@ -32,6 +32,7 @@ import { apiFetch } from "@/api/fetch";
 import { HelpfulField } from "@/components/ux/HelpfulField";
 import { getFieldMetadata } from "@/ux/fieldMetadata";
 import { BallFlightScene3D } from "@/components/visualization/BallFlightScene3D";
+import { BallSpinImpactPanel } from "@/components/visualization/BallSpinImpactPanel";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import {
   LAUNCH_FIELD_IDS,
@@ -41,6 +42,7 @@ import {
   areInputsChanged,
   areModelsChanged,
   snapshotSummary,
+  buildSpinReadout,
   type LaunchFieldId,
   type BallFlightInputSnapshot,
 } from "./ballFlightModel";
@@ -361,6 +363,18 @@ export function BallFlightPage() {
 
   const canSimulate = selected.length > 0 && invalidFields.length === 0;
 
+  // Spin view uses the committed launch values sent to the drawing flight models.
+  const spinReadout = useMemo(
+    () =>
+      currentSnapshot && results && results.length > 0
+        ? buildSpinReadout(
+            currentSnapshot.values,
+            results[0]?.summary.lateral_deviation_m,
+          )
+        : null,
+    [currentSnapshot, results],
+  );
+
   const leftPanel = (
     <div className="flex flex-col flex-1 min-h-0">
       <div className="p-4 border-b border-gray-700">
@@ -562,6 +576,7 @@ export function BallFlightPage() {
       <div className="h-64 sm:h-80 flex-shrink-0">
         <BallFlightScene3D trajectories={trajectories3d} />
       </div>
+      {spinReadout && <BallSpinImpactPanel readout={spinReadout} />}
       {overlayResults.length > 0 ? (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 p-4">
           <div>

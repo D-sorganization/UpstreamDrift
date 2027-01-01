@@ -55,6 +55,17 @@ import {
   modelColor,
   LAUNCH_FIELD_IDS,
   MODEL_COLORS,
+  SPIN_SLOWDOWN_FACTOR,
+  STRAIGHT_TILT_EPSILON_DEG,
+  buildSpinReadout,
+  curveDirectionForFlight,
+  curveDirectionFromTilt,
+  ILLUSTRATIVE_COMPRESSION_FRACTION,
+  impactFrameAt,
+  projectBallPoints,
+  rotateAboutAxis,
+  spinAxisUnit,
+  type LaunchFieldId,
 } from "./ballFlightModel";
 import type {
   BallFlightSimulationResponse,
@@ -757,5 +768,107 @@ describe("BallFlightPage — import record", () => {
         expect(announcer).toHaveTextContent(/simulation complete/i);
       });
     });
+  });
+});
+
+// Spin axis view and illustrative impact compression — issue #18320
+
+const launchValues = (spinRate: string, tilt: string): Record<LaunchFieldId, string> => ({
+  "ball_flight.ball_speed": "70",
+  "ball_flight.launch_angle": "12",
+  "ball_flight.azimuth_angle": "0",
+  "ball_flight.spin_rate": spinRate,
+  "ball_flight.spin_axis_tilt": tilt,
+  "ball_flight.wind_speed": "0",
+  "ball_flight.wind_direction": "0",
+});
+
+describe("spin readout and geometry (#18320)", () => {
+  it("matches tilt sign to the flight-model curve direction (UD-07: +Y is left)", () => {
+    expect(curveDirectionFromTilt(12)).toBe("left"); // draw / hook
+    expect(curveDirectionFromTilt(-12)).toBe("right"); // fade / slice
+    expect(curveDirectionFromTilt(0)).toBe("straight");
+    expect(curveDirectionFromTilt(STRAIGHT_TILT_EPSILON_DEG)).toBe("straight");
+    expect(curveDirectionForFlight(12, 14.2)).toBe("left");
+    expect(curveDirectionForFlight(-12, -14.2)).toBe("right");
+    expect(curveDirectionForFlight(12, null)).toBe("left");
+  });
+
+  it("slows the on-screen spin by the stated factor and rejects bad values", () => {
+    const r = buildSpinReadout(launchValues("2600", "12"), 14.2);
+    expect(r.slowdownFactor).toBe(SPIN_SLOWDOWN_FACTOR);
+    expect(r.displayRevPerSec).toBeCloseTo(2600 / 60 / SPIN_SLOWDOWN_FACTOR, 10);
+    expect(r.displayPeriodS).toBeCloseTo(1 / r.displayRevPerSec, 10);
+    expect(r.curveLabel).toMatch(/draw.*left/i);
+    expect(() => buildSpinReadout(launchValues("-1", "0"))).toThrow(/spin rate/);
+    expect(() => buildSpinReadout(launchValues("2600", "91"))).toThrow(/within \[-90, 90\]/);
+    expect(() => curveDirectionFromTilt(Number.NaN)).toThrow(/finite/);
+  });
+
+  it("rotates the ball about its tilted spin axis and keeps the near hemisphere", () => {
+    const axis = spinAxisUnit(15);
+    expect(Math.hypot(...axis)).toBeCloseTo(1, 12);
+    const rotated = rotateAboutAxis([0, 0, 1], axis, Math.PI);
+    expect(Math.hypot(...rotated)).toBeCloseTo(1, 12);
+    const along = rotated[0] * axis[0] + rotated[1] * axis[1] + rotated[2] * axis[2];
+    expect(along).toBeCloseTo(Math.sin((15 * Math.PI) / 180), 12);
+    const pts = projectBallPoints([[0, 0, 1], [-1, 0, 0], [1, 0, 0]], spinAxisUnit(0), 0);
+    expect(pts).toHaveLength(2);
+    expect(Math.max(...pts.map((p) => p.depth))).toBeCloseTo(1, 10);
+  });
+
+  it("compresses the ball against the clubface at peak contact (illustrative)", () => {
+    const peak = impactFrameAt(0.32 + 0.18 * 0.5);
+    expect(peak.phase).toBe("contact");
+    expect(peak.compression).toBeCloseTo(1, 10);
+    expect(peak.ballRx).toBeCloseTo(20 * (1 - ILLUSTRATIVE_COMPRESSION_FRACTION), 10);
+    expect(peak.ballRx * peak.ballRy).toBeCloseTo(20 * 20, 10); // area conserved
+    expect(peak.ballCx + peak.ballRx).toBeCloseTo(135, 10); // stays on the face
+    expect(peak.ballRy).toBeGreaterThan(peak.ballRx);
+    expect(impactFrameAt(0.1)).toMatchObject({ phase: "approach", compression: 0 });
+  });
+});
+
+describe("BallFlightPage — spin axis and illustrative impact (#18320)", () => {
+  beforeEach(() => {
+    apiFetchMock.mockReset();
+    mockApi();
+  });
+
+  it("draws the spinning ball from the committed launch conditions with the slowdown stated", async () => {
+    render(<BallFlightPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Nathan")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("ball-spin-impact-panel")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Spin rate/), { target: { value: "3000" } });
+    fireEvent.change(screen.getByLabelText(/Spin-axis tilt/), { target: { value: "12" } });
+    fireEvent.click(screen.getByTestId("simulate-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("ball-spin-impact-panel")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("spin-rate-readout")).toHaveTextContent("3,000 RPM");
+    expect(screen.getByTestId("spin-axis-tilt-readout")).toHaveTextContent("+12.0°");
+    expect(screen.getByTestId("curve-direction-readout")).toHaveTextContent("Draw / hook — curves left");
+    expect(screen.getByTestId("curve-arrow-left")).toBeInTheDocument();
+    expect(screen.getByTestId("spin-slowdown-readout")).toHaveTextContent(`1/${SPIN_SLOWDOWN_FACTOR}`);
+    expect(screen.getByTestId("compression-illustrative-badge")).toHaveTextContent(/illustrative/i);
+    expect(screen.getByTestId("impact-compression-view")).toBeInTheDocument();
+  });
+
+  it("keeps the spin readout tied to the drawn run after the form is edited", async () => {
+    render(<BallFlightPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Nathan")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("simulate-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("ball-spin-impact-panel")).toBeInTheDocument();
+    });
+    const before = screen.getByTestId("ball-spin-impact-panel").textContent;
+    fireEvent.change(screen.getByLabelText(/Spin rate/), { target: { value: "5000" } });
+    fireEvent.change(screen.getByLabelText(/Spin-axis tilt/), { target: { value: "-20" } });
+    expect(screen.getByTestId("spin-rate-readout")).toHaveTextContent("2,600 RPM");
+    expect(screen.getByTestId("ball-spin-impact-panel").textContent).toBe(before);
   });
 });
