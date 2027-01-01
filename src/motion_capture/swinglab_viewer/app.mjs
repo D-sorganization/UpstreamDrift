@@ -140,7 +140,7 @@ function drawViews() {
   camera.aspect = Math.max(1, views[0].w) / Math.max(1, views[0].h); camera.updateProjectionMatrix();
   if (!split) return renderer.render(scene, camera);
   const home = camera.position.clone();
-  views[0].hide = ghost.skeleton.objects;
+  views[0].hide = ghost.studio ? [...ghost.skeleton.objects,ghost.studio.object] : ghost.skeleton.objects;
   views[1].hide = [guides, swing.studio.object, ...swing.skeleton.objects, ...swing.traces.map((view) => view.object)];
   if (swing.centers) views[1].hide.push(swing.centers.object);
   renderViews(renderer, h, views, (view) => {
@@ -677,7 +677,10 @@ async function openFile(file) {
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       parsed.captureId = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
     }
-    if (request === generation) load(parsed, 'Local file');
+    if (request === generation) {
+      if (mixer.active && libraryUpload) libraryUpload(parsed);
+      else load(parsed, 'Local file');
+    }
   } catch (error) { failed(error); }
 }
 
@@ -688,8 +691,13 @@ const nativeStamp = (frame, rate) => rate ? `${frame} · ${(frame / rate).toFixe
 
 function displayGhost(frame) {
   if (!ghost || swing.replay) return;
-  const mapped = ghostFrame(swing.pins, ghost.pins, frame);
+  const mapped = mixer.active && ghost.sync
+    ? ghostFrame(swing.sync,ghost.sync,frame) : ghostFrame(swing.pins,ghost.pins,frame);
   for (const object of ghost.skeleton.objects) object.visible = mapped !== null;
+  if (ghost.studio) {
+    ghost.studio.object.visible = mapped !== null && splitOn();
+    if (ghost.studio.object.visible) ghost.studio.show(mapped);
+  }
   if (mapped !== null) ghost.skeleton.show(mapped);
   $('ghostTime').textContent = mapped === null ? 'Ghost outside P1–P10' : `Ghost · ${nativeStamp(mapped, ghost.rate)}`;
 }
@@ -736,16 +744,37 @@ function removeGhost() {
     object.geometry.dispose();
     object.material.dispose();
   }
+  if (ghost.studio) {
+    scene.remove(ghost.studio.object);
+    ghost.studio.dispose();
+  }
   ghost = null;
   $('ghostTime').textContent = '';
 }
 
 /** Show a ghost in the main recording's display axes; both files must share their source axes. */
-function placeGhost({ raw, pins, rate, parsed }) {
-  const tracks = applyFrameRotation(raw, swing.rotation), skeleton = createSkeleton(tracks, { overlay: true });
+function placeGhost({ raw, pins, rate, parsed, aligned=false, tracks:prepared }) {
+  const tracks = aligned ? prepared : applyFrameRotation(raw, swing.rotation), skeleton = createSkeleton(tracks, { overlay: true });
   removeGhost();
   const offset = new THREE.Vector3(...addressView(tracks).center).sub(point.fromArray(swing.view.center));
-  ghost = { raw, skeleton, pins, rate, parsed, tracks, offset };
+  ghost = { raw, skeleton, pins, rate, parsed, tracks, offset, aligned };
+  if (aligned) {
+    // Align display centres in overlay. Keep source coordinates and clocks intact.
+    for (const object of skeleton.objects) object.position.copy(offset).negate();
+    offset.set(0,0,0);
+    const studio = createStudio(THREE,tracks,measuredBox(tracks),floorGrid.position.z);
+    studio.object.position.copy(skeleton.objects[0].position);
+    studio.layers(new Set());
+    for (const child of studio.object.children) {
+      if (child.name==='Floor') child.visible=false;
+      else if (child.material && child.name!=='Head') {
+        child.material.color.setHex(0xb46289);
+        child.material.emissive.setHex(0x291328);
+      }
+    }
+    ghost.studio = studio;
+    scene.add(studio.object);
+  }
   scene.add(...skeleton.objects);
 }
 
@@ -774,7 +803,7 @@ $('addGhost').onclick = () => $('ghostFile').click();
 $('ghostFile').onchange = (e) => { openGhost(e.target.files[0]); e.target.value = ''; };
 $('clearGhost').onclick = () => { removeGhost(); updatePins(); fitStage(); resize(); };
 $('reference17937').onclick = () => openGhost(new File([syntheticReferenceRW3()], 'synthetic-reference.rw3'));
-$('split').onchange = () => { fitStage(); resize(); };
+$('split').onchange = () => { fitStage(); resize(); show(swing.frame); };
 $('deltaOn').onchange = updateDeltas;
 function projectToStage(x, y, z, out) {
   point.set(x, y, z).project(camera);
@@ -1051,8 +1080,10 @@ $('reportExport').onclick = () => {
 { const built = buildBackdrop(resolveBackdrop('parkland')); backdropGroup = built.group; backdropParts = built.parts; }
 applyBackdrop(backdropMode);
 if (window.innerWidth < 900) { $('drawer').open = false; setCompact(true); }
+let libraryUpload;
 const mixer = setupMixer();
 const layerControls = setupLayerControls();
 panels.observe($('layerBanner'));
 $('demo').click();
 setupCohort($, stop);
+setupLibrary();

@@ -173,6 +173,22 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
  .mixing #mixHead,.mixing #mixDeck{padding:6px 10px}
  .mixBrand{font-size:18px}
 }
+#libraryRow,#phaseRow{flex:1 0 100%;display:flex;align-items:center;gap:8px}
+#libraryRow label{display:flex;align-items:center;gap:7px;color:#9bb5c5;font-size:12px}
+#libraryRow select{color:#eefaff;min-width:0;max-width:100%}
+#libraryRow label:first-child{color:#6aebce}#libraryRow label:nth-child(2){color:#ffabd8}
+#phaseRow button{background:transparent;color:#e1eff2;min-height:32px;padding:4px 10px;border-radius:18px}
+#libraryStatus{font-size:12px;color:#c4d6e0;margin-left:auto}
+@media(max-width:760px){
+ .mixing #mixHead{gap:5px}
+ .mixBrand small{display:block;margin:0}
+ #libraryRow{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+ #libraryRow label{display:grid;gap:0;min-width:0}
+ #libraryRow select{width:100%}
+ #phaseRow{flex-wrap:wrap;gap:4px}
+ #phaseRow button{flex:1;padding:4px}
+ #libraryStatus{margin:0;font-size:11px;max-height:32px;overflow:auto;flex-basis:100%}
+}
 </style>
 </head>
 <body>
@@ -196,7 +212,15 @@ dialog{background:#14232c;color:#e6eef0;border:1px solid #38505d;border-radius:1
 <div id="hud">
 <section id="mixHead" aria-label="Swing workspace">
 <div class="mixBrand">Swing<span>Lab</span> <small>Kinematic replay</small></div>
+<button id="openSwing">Open swing</button>
 <button id="closeMix">Analysis</button>
+<div id="libraryRow">
+<label>Swing<select id="primarySwing"></select></label>
+<label>Reference<select id="referenceSwing"></select></label>
+<label>View<select id="layout"><option value="solo">Solo</option><option value="overlay">Overlay</option><option value="split">Side by side</option></select></label>
+<label>Camera<select id="mixCamera"><option>Home</option><option>Face-On</option><option>DTL</option><option>Overhead</option></select></label>
+</div>
+<div id="phaseRow"><button id="phaseAddress">Address</button><button id="phaseTop">Top</button><button id="phaseImpact">Impact</button><button id="phaseFinish">Finish</button><span id="libraryStatus" role="status"></span></div>
 </section>
 
 <header id="head"><h1>SwingLab Viewer</h1><small id="summary"></small><label><span>Backdrop</span> <select id="backdrop" aria-label="Backdrop"><option value="studio-dark">Studio Dark</option><option value="studio-light">Studio Light</option><option value="parkland">Parkland Fairway</option></select></label><label><input type="checkbox" id="sides" aria-label="Tint left and right">L/R tint</label><button id="demo">Synthetic demo</button><input id="file" type="file" accept=".rw3,.c3d" hidden><button id="open" title="Open RW3 or C3D">Open file</button></header>

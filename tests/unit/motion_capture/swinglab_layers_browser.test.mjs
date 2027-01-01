@@ -176,3 +176,43 @@ test('offline Motion Layers controls, replay export, restoration, C3D tracking g
   assert.equal(await el('frame').getAttribute('max'), '239');
   assert.deepEqual(errors, []);
 });
+
+test('local library compares uploads, reports failures and falls back offline', {skip: !chromium}, async t => {
+  const dir = mkdtempSync(join(tmpdir(),'library-'));
+  t.after(()=>rmSync(dir,{recursive:true}));
+  const body = readFileSync(buildSwingLabHtml({baseDir:dir}),'utf8').replace("connect-src 'none'","connect-src 'self'");
+  const browser = await chromium.launch({args:['--enable-unsafe-swiftshader']});
+  t.after(()=>browser.close());
+  const page = await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror',e=>errors.push(e.message));
+  const {generateDemoRW3} = await import('../../../src/motion_capture/rw3_viewer/core.mjs');
+  const data = generateDemoRW3();
+  let slots = ['1.rw3','2.c3d','3.rw3'];
+  await page.route('**/*',route=>{
+    const key = new URL(route.request().url()).pathname.slice(1);
+    if (!key) return route.fulfill({body,contentType:'text/html'});
+    if (key==='library') return route.fulfill({json:{slots,message:''}});
+    return route.fulfill(key==='2.c3d'?{status:404}:{body:data});
+  });
+  await page.goto('http://127.0.0.1/#library');
+  await page.locator('#primarySwing').waitFor();
+  assert.equal(await page.locator('#primarySwing option').count(),2);
+  assert.match(await page.innerText('#libraryStatus'),/unreadable/i);
+  await page.selectOption('#referenceSwing','1');
+  await page.selectOption('#layout','split');
+  assert.ok(await page.isChecked('#split'));
+  await page.setInputFiles('#file',{name:'sample.rw3',mimeType:'text/plain',buffer:Buffer.from(data)});
+  await page.waitForFunction(()=>document.querySelector('#primarySwing')?.value==='2');
+  await page.selectOption('#layout','overlay');
+  assert.equal(await page.isChecked('#split'),false);
+  await page.locator('#phaseTop').tap();
+  assert.ok(Number(await page.inputValue('#frame'))>0);
+  assert.equal(await page.evaluate(()=>document.body.scrollWidth),390);
+  slots=[];
+  await page.reload();
+  await page.locator('#primarySwing').waitFor();
+  assert.match(await page.innerText('#primarySwing'),/Synthetic/);
+  assert.deepEqual(errors,[]);
+});

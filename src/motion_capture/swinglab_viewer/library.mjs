@@ -1,0 +1,108 @@
+import { eventPins } from './pins.mjs';
+
+/** Display guides only. Never promote a speed peak into a confirmed impact. */
+export function comparisonPins({tracks,pins}) {
+  if (!pins || pins.frames.some((_,i)=>pins.edited(i))) return pins;
+  const club = tracks.find(t=>/^(club|clubhead|wep3)$/i.test(t.item.split(':').at(-1)));
+  if (!club) return pins;
+  const {valid,positions:p,frames:n} = club;
+  let impact = -1, top = -1, peak = 0, high = -Infinity;
+  for (let i=6; i<n-3; i++) {
+    if (!valid[i] || !valid[i-1]) continue;
+    const j = 3*i, step = Math.hypot(p[j]-p[j-3],p[j+1]-p[j-2],p[j+2]-p[j-1]);
+    if (step>peak) { peak=step; impact=i; }
+  }
+  for (let i=3;i<=impact-3;i++) {
+    if (valid[i] && p[i*3+2]>high) { high=p[i*3+2]; top=i; }
+  }
+  if (top<0 || high<=p[3*impact+2]) return pins;
+  const guides = eventPins(n);
+  guides.set(3,top);
+  guides.set(6,impact);
+  return guides;
+}
+
+/** Local-only capture selection. No paths, source names or frames in persistent storage. */
+async function setupLibrary() {
+  const main = $('primarySwing'), ref = $('referenceSwing'), mode = $('layout');
+  const entries = [], warnings = [], initialGeneration = generation;
+  const pending = location.hash==='#library';
+  if(pending) $('mix').disabled = true;
+  function add(parsed, label) {
+    const raw = captureTracks(parsed);
+    if (measuredBox(raw).isEmpty()) throw Error('No measured points.');
+    const {matrix:[x,y,z]} = resolveFrame(raw,parsed.meta);
+    const tracks = applyFrameRotation(raw,[x,z.map(n=>-n),y]);
+    const pins = parsed.rows.length >= 10 ? eventPins(parsed.rows.length) : null;
+    const index = entries.length;
+    entries.push({parsed,label,raw,tracks,pins,rate:parsed.sampleRate});
+    main.add(new Option(label,index));
+    if (pins) ref.add(new Option(label,index));
+    return index;
+  }
+  function compare() {
+    const other = entries[Number(ref.value)];
+    swing.sync = comparisonPins(swing);
+    removeGhost();
+    if (mode.value !== 'solo' && other && swing.pins) {
+      placeGhost({...other, aligned:true});
+      ghost.sync = comparisonPins(other);
+    }
+    $('split').checked = mode.value==='split' && Boolean(ghost);
+    $('libraryStatus').textContent = [...warnings,
+      !swing.pins ? 'Comparison needs ten frames.' : (swing.sync!==swing.pins ? 'Estimated top & impact' : 'P1–P10 pins')+' · adjust in Analysis'].join(' · ');
+    updatePins(); fitStage(); resize(); seek(swing.frame);
+  }
+  function select(index) {
+    const item = entries[index];
+    generation++;
+    load(item.parsed,item.label);
+    main.value = String(index);
+    swing.pins = item.pins;
+    if (ref.value===main.value && ref.options.length>1)
+      ref.value = [...ref.options].find(o=>o.value!==main.value).value;
+    mixer.enter(); compare(); aim($('mixCamera').value);
+  }
+  $('openSwing').onclick = ()=>$('file').click();
+  main.onchange = ()=>select(Number(main.value));
+  ref.onchange = ()=>{ if(mode.value==='solo') mode.value='overlay'; compare(); };
+  mode.onchange = compare;
+  for (const [id,i] of [['phaseAddress',0],['phaseTop',3],['phaseImpact',6],['phaseFinish',9]])
+    $(id).onclick = ()=>{if(swing.pins)seek(swing.sync.frames[i]);};
+  $('mixCamera').onchange = ()=>aim($('mixCamera').value);
+  if (location.hash==='#library' && location.hostname==='127.0.0.1') {
+    $('libraryStatus').textContent = 'Opening local references…';
+    try {
+      const {slots,message} = await (await fetch('library')).json();
+      if (message) warnings.push(message);
+      for (const [i,key] of slots.entries()) {
+        const label = 'Reference '+(i+1)+' · '+key.split('.').at(-1).toUpperCase();
+        try {
+          const response = await fetch(key);
+          if (!response.ok) throw Error();
+          const bytes = await response.arrayBuffer();
+          add(key.endsWith('.c3d') ? parseC3D(bytes) : parseRW3(new TextDecoder().decode(bytes)),label);
+        } catch {warnings.push(label+' missing or unreadable');}
+      }
+    } catch {warnings.push('Local library unavailable');}
+  }
+  if (!entries.length) {
+    add(demoCapture(),'Synthetic swing');
+    add(parseRW3(syntheticReferenceRW3()),'Synthetic reference');
+  }
+  ref.selectedIndex = Math.min(1,ref.options.length-1);
+  function include(parsed) {
+    const index = entries.findIndex(e=>e.parsed===parsed);
+    return index<0 ? add(parsed,'Swing '+(entries.length+1)) : index;
+  }
+  $('mix').disabled = false;
+  libraryUpload = parsed => select(include(parsed));
+  $('mix').onclick = ()=>{
+    const index = include(swing.parsed);
+    entries[index].pins = swing.pins;
+    const frame = swing.frame;
+    select(index);
+    seek(frame);
+  };
+  if (location.hash==='#library' && generation===initialGeneration) select(0);
+}
