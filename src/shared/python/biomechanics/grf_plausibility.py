@@ -70,19 +70,27 @@ def _reject_cyclic_or_deep(value: object, name: str) -> None:
 
     Iterative (explicit stack) so a self-referential series raises
     ``GrfCopContractError`` instead of ``RecursionError`` or a hang.
+    Only ancestors of the current container count as a cycle: the same
+    row object appearing twice as siblings (``[row] * n``) is shared
+    data, not a cycle, and exit markers remove it from the ancestor set
+    once its subtree is done.
     """
-    seen: set[int] = set()
-    stack: list[tuple[object, int]] = [(value, 0)]
+    ancestors: set[int] = set()
+    stack: list[tuple[object, int, bool]] = [(value, 0, False)]
     while stack:
-        item, depth = stack.pop()
+        item, depth, exiting = stack.pop()
+        if exiting:
+            ancestors.discard(id(item))
+            continue
         if isinstance(item, (list, tuple)):
-            if depth > _MAX_CONTAINER_DEPTH or id(item) in seen:
+            if depth > _MAX_CONTAINER_DEPTH or id(item) in ancestors:
                 raise GrfCopContractError(
                     f"{name} must be a finite (T, cols) series, not cyclic "
                     "or nested beyond depth 4"
                 )
-            seen.add(id(item))
-            stack.extend((child, depth + 1) for child in item)
+            ancestors.add(id(item))
+            stack.append((item, depth, True))
+            stack.extend((child, depth + 1, False) for child in reversed(item))
 
 
 def _series(value: ArrayLike, name: str, *, cols: int, min_rows: int) -> Array:
@@ -138,6 +146,7 @@ class GrfPlausibilityThresholds:
     vertical_max_bw: float
     horizontal_peak_bw_max: float
     friction_mu_max: float
+    friction_unloaded_tolerance_bw: float
     contact_min_bw: float
     oscillation_prominence_bw: float
     oscillation_max_count: int
@@ -163,6 +172,7 @@ class GrfPlausibilityThresholds:
             "vertical_max_bw",
             "horizontal_peak_bw_max",
             "friction_mu_max",
+            "friction_unloaded_tolerance_bw",
             "contact_min_bw",
             "oscillation_prominence_bw",
             "root_jerk_max_m_s3",
@@ -185,6 +195,7 @@ _THRESHOLD_FIELDS = (
     "vertical_max_bw",
     "horizontal_peak_bw_max",
     "friction_mu_max",
+    "friction_unloaded_tolerance_bw",
     "contact_min_bw",
     "oscillation_prominence_bw",
     "oscillation_max_count",
@@ -204,11 +215,11 @@ def load_grf_plausibility_thresholds(
         raise GrfCopContractError(
             f"cannot read GRF plausibility settings {settings_path}: {exc}"
         ) from exc
-    if not isinstance(raw, Mapping) or set(raw) < {
+    if not isinstance(raw, Mapping) or not {
         "schema_version",
         "status",
         "thresholds",
-    }:
+    } <= set(raw):
         raise GrfCopContractError(
             "settings must define schema_version, status, thresholds"
         )
@@ -304,38 +315,45 @@ class GrfPlausibilityReport:
 
 
 def _oscillation_count(values: Array, prominence_bw: float) -> int:
-    """Count direction reversals whose excursion reaches ``prominence_bw``."""
+    """Count direction reversals whose excursion reaches ``prominence_bw``.
+
+    The first leg only establishes the direction: a monotone fall (or
+    rise) counts zero, and a reversal is counted only after an
+    established leg turns back by at least ``prominence_bw``.
+    """
     direction = 0
     extreme = float(values[0])
     count = 0
     for raw in values[1:]:
         value = float(raw)
-        if direction >= 0:
-            if value >= extreme:
+        if direction == 0:
+            if value > extreme:
                 extreme, direction = value, 1
+            elif value < extreme:
+                extreme, direction = value, -1
+        elif direction == 1:
+            if value >= extreme:
+                extreme = value
             elif extreme - value >= prominence_bw:
                 count, direction, extreme = count + 1, -1, value
-                continue
-        if direction <= 0:
-            if value <= extreme:
-                extreme, direction = value, -1
-            elif value - extreme >= prominence_bw:
-                count, direction, extreme = count + 1, 1, value
+        elif value <= extreme:
+            extreme = value
+        elif value - extreme >= prominence_bw:
+            count, direction, extreme = count + 1, 1, value
     return count
 
 
 def _root_jerk_max(com_m: Array, dt_s: float) -> float:
-    """Peak root jerk magnitude [m/s^3] from three gradient passes.
+    """Peak root jerk magnitude [m/s^3] from a compact third difference.
 
-    The peak is taken over interior samples only: repeated one-sided
-    edge stencils fabricate jerk spikes at the first/last samples that
-    no interior stencil supports.
+    ``np.diff(com, n=3) / dt**3`` sees frame-to-frame alternating
+    jitter that repeated central differences cancel exactly (an
+    alternating sample differentiates to zero under ``np.gradient``).
+    The compact stencil needs no edge trimming, so no sample escapes
+    the check.
     """
-    deriv = com_m
-    for _ in range(3):
-        deriv = np.gradient(deriv, dt_s, axis=0)
-    interior = deriv[3:-3] if deriv.shape[0] > 6 else deriv
-    return float(np.max(np.linalg.norm(interior, axis=1)))
+    third = np.diff(com_m, n=3, axis=0) / dt_s**3
+    return float(np.max(np.linalg.norm(third, axis=1)))
 
 
 def _cop_report(
@@ -393,14 +411,23 @@ def _compute_metrics(
     body_weight: float,
     rate: float,
 ) -> _GateMetrics:
-    """Compute vertical/horizontal/friction/oscillation/jerk metrics."""
+    """Compute vertical/horizontal/friction/oscillation/jerk metrics.
+
+    The friction cone binds every frame, loaded or not:
+    ``|F_horizontal| <= mu * max(F_vertical, 0) + tol * BW`` with
+    ``tol = friction_unloaded_tolerance_bw``. Dropping unloaded frames
+    would let arbitrarily large horizontal force through at zero
+    vertical load. The reported peak is the effective required mu,
+    ``|Fh| / (max(Fz, 0) + tol * BW / mu)``, so it stays comparable
+    against ``friction_mu_max`` on loaded frames and grows without
+    bound as unloaded horizontal force grows.
+    """
     vertical_bw = force[:, 2] / body_weight
-    horizontal_bw = np.hypot(force[:, 0], force[:, 1]) / body_weight
-    loaded = force[:, 2] >= cfg.contact_min_bw * body_weight
-    friction_peak = (
-        float(np.max(np.hypot(force[loaded, 0], force[loaded, 1]) / force[loaded, 2]))
-        if np.any(loaded)
-        else 0.0
+    horizontal_n = np.hypot(force[:, 0], force[:, 1])
+    horizontal_bw = horizontal_n / body_weight
+    floor_n = cfg.friction_unloaded_tolerance_bw * body_weight / cfg.friction_mu_max
+    friction_peak = float(
+        np.max(horizontal_n / (np.maximum(force[:, 2], 0.0) + floor_n))
     )
     oscillations = _oscillation_count(vertical_bw, cfg.oscillation_prominence_bw)
     jerk_max = _root_jerk_max(com, 1.0 / rate)
@@ -449,7 +476,8 @@ def _build_checks(
             m.friction_peak <= cfg.friction_mu_max,
             m.friction_peak,
             cfg.friction_mu_max,
-            "peak |F_horizontal| / F_vertical on loaded frames",
+            "peak effective |F_horizontal| / F_vertical over all frames; "
+            "unloaded frames bounded by friction_unloaded_tolerance_bw",
         ),
         GrfPlausibilityCheck(
             "oscillation_count",

@@ -8,13 +8,16 @@ series must fail as ``GRF_UNVERIFIED``; an assumed time base must carry
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from src.shared.python.biomechanics.grf_cop_physics import GrfCopContractError
 from src.shared.python.biomechanics.grf_plausibility import (
+    _oscillation_count,
     evaluate_ground_reaction_plausibility,
     load_grf_plausibility_thresholds,
 )
@@ -85,6 +88,8 @@ def test_noisy_force_and_com_fail_as_unverified() -> None:
     assert report.certification_blocked is True
     failed = {c.name for c in report.checks if not c.passed}
     assert failed  # at least one physical/plausibility gate fired
+    jerk_check = next(c for c in report.checks if c.name == "root_jerk")
+    assert jerk_check.passed is False
     assert report.oscillation_count > 3 or report.root_jerk_max_m_s3 >= 50.0
 
 
@@ -232,6 +237,110 @@ def test_cyclic_nested_input_raises_contract_error_not_recursion() -> None:
         _evaluate(cyclic, com)
     with pytest.raises(GrfCopContractError):
         _evaluate(force, cyclic)
+
+
+def test_fully_unloaded_horizontal_force_fails_friction_cone() -> None:
+    _, com = _smooth_swing()
+    force = np.column_stack(
+        (
+            np.full(com.shape[0], 0.9 * BW),
+            np.zeros(com.shape[0]),
+            np.zeros(com.shape[0]),
+        )
+    )
+    report = _evaluate(force, com)
+    assert report.passed is False
+    assert report.primary_label == "GRF_UNVERIFIED"
+    check = next(c for c in report.checks if c.name == "friction_cone")
+    assert check.passed is False
+    assert (
+        report.friction_required_peak
+        > load_grf_plausibility_thresholds().friction_mu_max
+    )
+
+
+def test_lightly_loaded_horizontal_force_fails_friction_cone() -> None:
+    _, com = _smooth_swing()
+    force = np.column_stack(
+        (
+            np.full(com.shape[0], 0.9 * BW),
+            np.zeros(com.shape[0]),
+            np.full(com.shape[0], 0.04 * BW),
+        )
+    )
+    report = _evaluate(force, com)
+    assert report.passed is False
+    check = next(c for c in report.checks if c.name == "friction_cone")
+    assert check.passed is False
+
+
+def test_unloaded_segment_with_large_horizontal_force_fails_friction_cone() -> None:
+    force, com = _smooth_swing()
+    force = force.copy()
+    force[:40] = [0.9 * BW, 0.0, 0.0]
+    report = _evaluate(force, com)
+    assert report.passed is False
+    check = next(c for c in report.checks if c.name == "friction_cone")
+    assert check.passed is False
+
+
+def test_unloaded_segment_within_tolerance_passes_friction_cone() -> None:
+    force, com = _smooth_swing()
+    force = force.copy()
+    force[:40] = [0.02 * BW, 0.0, 0.0]
+    report = _evaluate(force, com)
+    check = next(c for c in report.checks if c.name == "friction_cone")
+    assert check.passed is True
+
+
+def test_alternating_com_jitter_fails_root_jerk_gate() -> None:
+    force, com = _smooth_swing()
+    jittered = com.copy()
+    signs = np.where(np.arange(com.shape[0]) % 2 == 0, 1.0, -1.0)
+    jittered[:, 2] += 0.10 * signs
+    report = _evaluate(force, jittered)
+    assert report.passed is False
+    check = next(c for c in report.checks if c.name == "root_jerk")
+    assert check.passed is False
+    assert report.root_jerk_max_m_s3 > 10 * check.threshold
+
+
+def test_wrong_sample_rate_fails_root_jerk_gate_directly() -> None:
+    force, com = _smooth_swing()
+    report = _evaluate(force, com, sample_rate_hz=1.5 * FS_HZ)
+    assert report.passed is False
+    check = next(c for c in report.checks if c.name == "root_jerk")
+    assert check.passed is False
+
+
+def test_shared_row_object_is_not_cyclic() -> None:
+    force_row = [0.0, 0.0, BW]
+    com_row = [0.0, 0.0, 1.0]
+    report = _evaluate([force_row] * 64, [com_row] * 64)
+    assert report.passed is True
+    assert report.primary_label == "GRF_PLAUSIBLE"
+
+
+def test_missing_status_in_settings_raises_contract_error(tmp_path) -> None:
+    shipped = (
+        Path(__file__).resolve().parents[3]
+        / "src"
+        / "config"
+        / ("grf_plausibility_thresholds.v1.json")
+    )
+    raw = json.loads(shipped.read_text(encoding="utf-8"))
+    del raw["status"]
+    bad = tmp_path / "thresholds.json"
+    bad.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(GrfCopContractError):
+        load_grf_plausibility_thresholds(bad)
+
+
+def test_oscillation_count_monotone_and_reversals() -> None:
+    assert _oscillation_count(np.array([1.0, 0.9, 0.8]), 0.05) == 0
+    assert _oscillation_count(np.array([0.8, 0.9, 1.0]), 0.05) == 0
+    assert _oscillation_count(np.array([1.0, 1.45, 1.0]), 0.05) == 1
+    assert _oscillation_count(np.array([1.0, 0.5, 1.0, 0.5]), 0.05) == 2
 
 
 def test_cop_without_hull_or_mismatched_cop_rejected() -> None:

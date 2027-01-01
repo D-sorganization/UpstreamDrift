@@ -15,6 +15,7 @@
     "vertical_max_bw": 3.0,
     "horizontal_peak_bw_max": 1.0,
     "friction_mu_max": 1.2,
+    "friction_unloaded_tolerance_bw": 0.05,
     "contact_min_bw": 0.05,
     "oscillation_prominence_bw": 0.05,
     "oscillation_max_count": 3,
