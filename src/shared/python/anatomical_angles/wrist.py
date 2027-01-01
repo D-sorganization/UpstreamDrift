@@ -127,14 +127,17 @@ class WristAngles:
 
     @property
     def flexion_deg(self) -> np.ndarray:
+        """Return wrist flexion in degrees, preserving indeterminate NaNs."""
         return np.rad2deg(self.flexion_rad)
 
     @property
     def ulnar_deviation_deg(self) -> np.ndarray:
+        """Return ulnar deviation in degrees, preserving indeterminate NaNs."""
         return np.rad2deg(self.ulnar_deviation_rad)
 
     @property
     def axial_rotation_deg(self) -> np.ndarray:
+        """Return wrist axial rotation in degrees, preserving indeterminate NaNs."""
         return np.rad2deg(self.axial_rotation_rad)
 
 
@@ -153,6 +156,7 @@ class ForearmAngles:
 
     @property
     def pronation_deg(self) -> np.ndarray:
+        """Return forearm pronation in degrees, preserving indeterminate NaNs."""
         return np.rad2deg(self.pronation_rad)
 
 
@@ -301,6 +305,7 @@ class LandmarkWrist:
 
     @property
     def centre_flag(self) -> bool:
+        """Return whether the independent hinge offset exceeds 10 millimetres."""
         return self.centre_error_m > 0.010
 
 
