@@ -127,10 +127,18 @@ def test_stale_entries_fail_so_the_baseline_only_shrinks(tmp_path: Path) -> None
     ]
 
 
-def test_unparseable_file_fails_closed(tmp_path: Path) -> None:
+def test_unparseable_candidate_file_fails_closed(tmp_path: Path) -> None:
     _tree(tmp_path)
-    _write(tmp_path, "pkg/b/broken.py", "class (:\n")
+    _write(tmp_path, "pkg/b/broken.py", "class SimulationOutput(:\n")
     assert _check(tmp_path, _raw()) == ["cannot parse pkg/b/broken.py"]
+
+
+def test_unparseable_file_without_a_governed_name_is_not_parsed(tmp_path: Path) -> None:
+    """Source identifiers are literal, so a file that never mentions a governed
+    class name cannot define one and is skipped without parsing."""
+    _tree(tmp_path)
+    _write(tmp_path, "pkg/b/broken.py", "def (:\n")
+    assert _check(tmp_path, _raw()) == []
 
 
 @pytest.mark.parametrize(

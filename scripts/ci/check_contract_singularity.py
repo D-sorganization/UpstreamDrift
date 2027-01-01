@@ -3,9 +3,9 @@
 
 The drift-prevention epic requires ONE immutable ``SimulationOutput`` record,
 ONE optional ``DynamicsQuery`` seam and ONE A1 reference fixture. Parallel
-lanes produced several of each. This gate walks the scan roots with ``ast``
-and lists every file that defines a governed class name (at any nesting
-depth) or whose filename ends with a governed module suffix.
+lanes produced several of each. This gate walks the scan roots and lists
+every file that defines a governed class name (at any nesting depth, found
+with ``ast``) or whose filename ends with a governed module suffix.
 
 It is a ratchet. Today's definers are grandfathered by exact path, each with
 a reason, in ``scripts/config/contract_singularity_baseline.json``. A new
@@ -109,12 +109,17 @@ def _python_files(root: Path, config: ContractGateConfig) -> list[Path]:
 
 
 def check_contract_singularity(root: Path, config: ContractGateConfig) -> list[str]:
-    """Return problems (new definers, stale entries, unparseable files).
+    """Return problems (new definers, stale entries, unparseable candidates).
+
+    Only files whose text mentions a governed class name are parsed: Python
+    identifiers are literal in source, so a file without the token cannot
+    define a ``class`` of that name. This keeps the live-repository scan fast.
 
     Postcondition: an empty list means the tree matches the baseline exactly.
     """
     found: dict[str, set[str]] = {name: set() for name in config.governed_classes}
     modules: dict[str, set[str]] = {s: set() for s in config.governed_module_suffixes}
+    governed_names = tuple(config.governed_classes)
     problems: list[str] = []
     for path in _python_files(root, config):
         rel = path.relative_to(root).as_posix()
@@ -122,8 +127,15 @@ def check_contract_singularity(root: Path, config: ContractGateConfig) -> list[s
             if path.name.endswith(suffix):
                 hits.add(rel)
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=rel)
-        except (SyntaxError, UnicodeDecodeError, ValueError):
+            source = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError, ValueError):
+            problems.append(f"cannot parse {rel}")
+            continue
+        if not any(name in source for name in governed_names):
+            continue
+        try:
+            tree = ast.parse(source, filename=rel)
+        except (SyntaxError, ValueError):
             problems.append(f"cannot parse {rel}")
             continue
         for node in ast.walk(tree):
