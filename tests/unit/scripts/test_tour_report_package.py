@@ -13,7 +13,7 @@ pytestmark = pytest.mark.unit
 @pytest.fixture
 def pair_request(tmp_path, monkeypatch):
     monkeypatch.setattr(package, "_provenance", lambda: {"commit": "a" * 40})
-    clubs = {}
+    clubs: dict[str, dict[str, str]] = {}
     for club in ("driver", "7iron"):
         clubs[club] = {}
         for kind in ("bundle", "results", "config"):
