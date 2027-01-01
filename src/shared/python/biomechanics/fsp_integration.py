@@ -48,6 +48,7 @@ _RUST_FSP_FUNCTIONS: tuple[str, ...] = (
 
 # Vertical plane whose strike line sits 30 degrees from the +X target line.
 _PROBE_DIRECTION_DEG = 30.0
+_PROBE_REL_TOL = 1e-9  # scaled by the reference answer, never absolute
 _PROBE_POINTS: tuple[tuple[float, float, float], ...] = (
     (0.0, 0.0, 0.0),
     (math.sqrt(3.0) / 2.0, 0.5, 0.0),
@@ -65,7 +66,9 @@ def _is_current_fsp_wheel(wheel: Any) -> bool:
     except (TypeError, ValueError, AttributeError):
         logger.debug("upstream_physics FSP probe raised", exc_info=True)
         return False
-    return math.isclose(direction, _PROBE_DIRECTION_DEG, abs_tol=1e-6)
+    return math.isclose(
+        direction, _PROBE_DIRECTION_DEG, rel_tol=_PROBE_REL_TOL, abs_tol=0.0
+    )
 
 
 try:

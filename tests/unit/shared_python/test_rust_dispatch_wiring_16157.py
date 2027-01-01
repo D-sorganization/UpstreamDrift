@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import importlib.util
 import logging
+import math
+import os
 import sys
 import types
 from pathlib import Path
@@ -164,15 +166,51 @@ def test_fsp_crate_surface_matches_the_seam():
         ), f"{fn} is not registered on the upstream_physics pymodule"
 
 
+def _wheel_answers_fsp_direction(wheel) -> bool:
+    """Known-answer check that never consults the seam's own flag or probe.
+
+    A plane tilted off vertical whose strike line sits -50 degrees from a
+    target line that is itself rotated 20 degrees from +X.
+    """
+    if not all(hasattr(wheel, name) for name in FSP_NAMES):
+        return False
+    strike, target = math.radians(-30.0), math.radians(20.0)
+    along = [math.cos(strike), math.sin(strike), 0.0]
+    up_slope = [-0.5 * math.sin(strike), 0.5 * math.cos(strike), 1.0]
+    plane = wheel.calculate_fsp([[0.0, 0.0, 0.0], along, up_slope])
+    try:
+        answer = wheel.fsp_direction_deg(
+            plane, [math.cos(target), math.sin(target), 0.0]
+        )
+    except TypeError:  # an older signature
+        return False
+    return math.isclose(answer, -50.0, rel_tol=1e-9)
+
+
 @pytest.mark.skipif(
     importlib.util.find_spec("upstream_physics") is None,
     reason="upstream_physics wheel not installed on this interpreter",
 )
-def test_fsp_native_execution_observed_with_installed_wheel():
-    """With the real wheel installed the seam MUST run the Rust kernel."""
+def test_fsp_native_execution_observed_with_installed_wheel(caplog):
+    """A current wheel MUST run natively; a stale one MUST warn and fall back.
+
+    GitHub Actions builds the wheel from this tree, so stale is a failure there.
+    """
+    import upstream_physics
+
     from src.shared.python.biomechanics import fsp_integration
 
-    mod = _probe_load(monkeypatch=None, real_module=fsp_integration, probe="_p4")
+    with caplog.at_level(logging.WARNING):
+        mod = _probe_load(monkeypatch=None, real_module=fsp_integration, probe="_p4")
+    if not _wheel_answers_fsp_direction(upstream_physics):
+        assert os.environ.get("GITHUB_ACTIONS") != "true", (
+            "the wheel built in CI gives the wrong FSP direction"
+        )
+        assert mod._RUST_AVAILABLE is False
+        assert "upstream_physics wheel is stale" in caplog.text
+        plane = mod._fit_plane(np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]]))
+        assert type(plane).__name__ == "_NumpyPlane"
+        return
     assert mod._RUST_AVAILABLE is True, (
         "upstream_physics is installed but the seam reports the NumPy fallback"
     )

@@ -444,7 +444,23 @@ def _old_signature(plane: object) -> float:
     return 30.0
 
 
-@pytest.mark.parametrize("stale_direction", [_old_meaning, _old_signature])
+def _wrong_answer(value: object):
+    return lambda plane, target: value
+
+
+@pytest.mark.parametrize(
+    "stale_direction",
+    [
+        pytest.param(_old_meaning, id="old-meaning"),
+        pytest.param(_old_signature, id="old-signature"),
+        pytest.param(_wrong_answer(30.0 * (1.0 + 1e-8)), id="outside-relative-tol"),
+        pytest.param(_wrong_answer(-30.0), id="wrong-sign"),
+        pytest.param(_wrong_answer(float("nan")), id="nan"),
+        pytest.param(_wrong_answer(float("inf")), id="inf"),
+        pytest.param(_wrong_answer(True), id="bool"),
+        pytest.param(_wrong_answer(None), id="wrong-type"),
+    ],
+)
 def test_wheel_with_stale_fsp_direction_is_rejected_at_import(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
