@@ -83,7 +83,7 @@ def test_static_trial_allows_bilateral_protraction_and_preserves_offsets(monkeyp
     def solve(points, valid, q0, **opts):
         for side in "LR":
             name = side + "ScapInputY"
-            assert name not in opts["locked"]
+            assert name not in (opts["locked"] or {})
             assert opts["bounds"][name][0] < opts["posture_prior"][name][0] < 0
         return SimpleNamespace(q=q0, marker_rms_m=0.01)
 
@@ -92,7 +92,7 @@ def test_static_trial_allows_bilateral_protraction_and_preserves_offsets(monkeyp
         return seeds
 
     monkeypatch.setattr(address, "static_offsets", place)
-    kin = SimpleNamespace(
+    kin: Any = SimpleNamespace(
         coordinate_order=order, arm_mirrored=False, solve_pose=solve, body_poses=poses
     )
     lane: Any = SimpleNamespace(
@@ -110,3 +110,12 @@ def test_static_trial_allows_bilateral_protraction_and_preserves_offsets(monkeyp
         knees=None,
     )
     address.static_trial(lane, b"", markers, np.zeros(len(order)))
+    address._refine_address(lane, kin, np.zeros(len(order)), markers)
+
+
+def test_missing_seed_cannot_bypass_static_check():
+    from src.shared.python.motion_matching.pipeline.address import _girdle_seeds
+
+    with pytest.raises(ValueError, match="Incomplete"):
+        _girdle_seeds({"LShoulderTop": ("RScap", (0.0, -0.16, 0.0))})
+    assert _girdle_seeds({"HeadTop": ("Head", (0.0, 0.0, 0.1))}) is None

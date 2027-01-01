@@ -222,15 +222,14 @@ def best_address(
         }
     girdle_prior = None
     if girdle_seeds is not None:
-        if locked is None:
-            raise ValueError("Girdle prior requires the static trial")
         from src.shared.python.motion_matching.wrist_scapula_rom import (
             WRIST_SCAPULA_ROM,
         )
 
         girdle_prior = _static_girdle_prior(kin, base, girdle_seeds)
         for name in girdle_prior:
-            locked.pop(name, None)
+            if locked is not None:
+                locked.pop(name, None)
             if name in lane.bounds:
                 bounds[name] = lane.bounds[name]
             else:
@@ -370,6 +369,25 @@ def static_offsets(
     return {label: placed.get(label, seed) for label, seed in seeds.items()}
 
 
+def _girdle_seeds(seeds: dict) -> dict | None:
+    """Missing observations use masks. Incomplete calibration is an error."""
+    required = {f"{side}Shoulder{loc}" for side in "LR" for loc in ("Top", "Back")}
+    if required.isdisjoint(seeds):
+        return None
+    if missing := required.difference(seeds):
+        raise ValueError(f"Incomplete shoulder calibration: {sorted(missing)}")
+    return seeds
+
+
+def _refine_address(
+    lane: Lane, kin: FullBodyMarkerKinematics, q: np.ndarray, seeds: dict
+) -> Any:
+    girdle = _girdle_seeds(seeds)
+    if girdle is None:
+        return lane.best_address(kin, q)
+    return best_address(lane, kin, q, girdle_seeds=girdle)
+
+
 def _static_girdle_prior(
     kin: FullBodyMarkerKinematics, base: np.ndarray, seeds: dict
 ) -> dict[str, tuple[float, float]]:
@@ -405,10 +423,8 @@ def static_trial(
     q = q_seed
     neutral = None
     kin = None
-    bilateral = all(
-        f"{side}Shoulder{loc}" in seeds for side in "LR" for loc in ("Top", "Back")
-    )
-    if bilateral:
+    girdle = _girdle_seeds(seeds)
+    if girdle is not None:
         fixed_bodies = (*fixed_bodies, "LScap", "RScap")
     for weight in ELBOW_PIT_WEIGHTS_NEUTRAL:
         adapter, kin = lane.kinematics(spec_bytes, placed)
@@ -418,7 +434,7 @@ def static_trial(
             q,
             neutral=True,
             pit_weight=weight,
-            girdle_seeds=seeds if bilateral else None,
+            girdle_seeds=girdle,
         )
         placed = static_offsets(lane, kin, neutral.q, placed, fixed_bodies)
         q = neutral.q
@@ -433,6 +449,8 @@ def fit_closure_from_address(
     kin: FullBodyMarkerKinematics,
     document: dict[str, Any],
     q_start: np.ndarray,
+    *,
+    girdle_seeds: dict | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Fit the dual-grip weld at the address: keep both hands on the grip
     point but release the weld's orientation, hold the trail wrist at
@@ -458,6 +476,9 @@ def fit_closure_from_address(
         prior_weights=lane.prior_weights,
         axis_targets=lane.pit_targets_for(list(range(STATIC_FRAMES)), ELBOW_PIT_WEIGHT),
         closure_rotation_weight=0.0,
+        posture_prior=_static_girdle_prior(kin, q_start, girdle_seeds)
+        if girdle_seeds is not None
+        else None,
         club_sole_weight=club_sole_weight,
         club_sole_clearance_m=getattr(lane, "club_sole_clearance_m", 0.0),
     )
@@ -902,7 +923,7 @@ def _static_trial_stage(
         q_seed,
         club_fixed_bodies(inputs.fix_club_markers),
     )
-    address = lane.best_address(kin, neutral.q)
+    address = _refine_address(lane, kin, neutral.q, placed)
     report: dict[str, Any] = {
         "frames": STATIC_FRAMES,
         "neutral_fit_rms_m": neutral.marker_rms_m,
@@ -910,8 +931,11 @@ def _static_trial_stage(
         "marker_rms_m": address.marker_rms_m,
         "posture": posture_summary(kin, address.q),
     }
-    if inputs.fix_club_markers:  # recorded only when set: default receipts stay
-        report["fixed_marker_bodies"] = list(club_fixed_bodies(True))
+    held = list(club_fixed_bodies(inputs.fix_club_markers))
+    if _girdle_seeds(placed) is not None:
+        held.extend(("LScap", "RScap"))
+    if held:
+        report["fixed_marker_bodies"] = held
     if inputs.log:
         inputs.log.info(
             "static trial: neutral fit %.1f mm, address with static seeds %.1f mm",
@@ -979,7 +1003,11 @@ def solve_address_stage(inputs: AddressStageInputs) -> AddressStageResult:
 
     if inputs.fit_closure:
         hip_spec, closure_report = fit_closure_from_address(
-            lane, kin, hip_spec, address.q
+            lane,
+            kin,
+            hip_spec,
+            address.q,
+            girdle_seeds=_girdle_seeds({**fixed, **seeds_all}),
         )
         if inputs.hipcal_path:
             inputs.hipcal_path.write_text(
@@ -990,7 +1018,7 @@ def solve_address_stage(inputs: AddressStageInputs) -> AddressStageResult:
             hip_bytes = json.dumps(hip_spec, sort_keys=True).encode()
         lane.bounds |= wrist_bounds()
         adapter, kin = lane.kinematics(hip_bytes, {**fixed, **seeds_all})
-        address = lane.best_address(kin, address.q)
+        address = _refine_address(lane, kin, address.q, {**fixed, **seeds_all})
         closure_report["address_rms_after_m"] = address.marker_rms_m
         address_report["closure_fit"] = closure_report
         if log:
