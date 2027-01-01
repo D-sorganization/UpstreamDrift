@@ -97,6 +97,7 @@ class OperatorResult:
 
     @property
     def deltas(self) -> dict[str, float | None]:
+        """Achieved-minus-requested parameter deltas (None when unmeasured)."""
         return parameter_deltas(self.requested_params, self.achieved_params)
 
 
