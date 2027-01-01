@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://upstreamdrift.dev/schemas/report_library/report-ledger-entry-v1.json",
+  "title": "Report Library Ledger Entry",
+  "description": "One append-only, hash-chained ledger entry (#18326). Entry hash covers the canonical entry without entry_hash; prev_hash chains to the previous entry (genesis is 64 zeroes).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "seq",
+    "prev_hash",
+    "kind",
+    "package_id",
+    "build_key",
+    "feature_id",
+    "feature_version",
+    "consent_id",
+    "manifest_sha256",
+    "artifacts",
+    "run_twice_max_abs_diff",
+    "report_data_contract_version"
+  ],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "seq": { "type": "integer", "minimum": 0 },
+    "prev_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "entry_hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "recorded_utc": { "type": "string", "pattern": "\\S" },
+    "kind": { "const": "build" },
+    "package_id": { "type": "string", "pattern": "^pkg_[0-9a-f]{16}$" },
+    "build_key": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "feature_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "feature_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "consent_id": { "type": "string", "pattern": "\\S" },
+    "manifest_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "artifacts": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    },
+    "run_twice_max_abs_diff": { "type": "number", "minimum": 0 },
+    "report_data_contract_version": { "type": "string", "pattern": "\\S" }
+  }
+}
