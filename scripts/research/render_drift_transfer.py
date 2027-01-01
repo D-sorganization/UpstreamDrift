@@ -13,7 +13,7 @@ import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -198,23 +198,48 @@ def draw(phase: dict[str, Any], number: int, index: int) -> Image.Image:
     return board
 
 
+class SidePanel(Protocol):
+    """An optional additional plate bound to the exact displayed time."""
+
+    width: int
+
+    def __call__(self, section: int, index: int, time_s: float) -> Image.Image: ...
+
+
 def _write(
-    phases: tuple[dict[str, Any], dict[str, Any]], pin: str, directory: Path
+    phases: tuple[dict[str, Any], dict[str, Any]],
+    pin: str,
+    directory: Path,
+    panel: SidePanel | None,
 ) -> None:
     import imageio.v2 as imageio
     from src.tools.native_viewer_export.core import imageio_writer
 
-    paired = Image.new("RGB", (WIDTH, 2 * HEIGHT))
+    width = WIDTH + (panel.width if panel is not None else 0)
+
+    def frame(phase: dict[str, Any], section: int, index: int) -> Image.Image:
+        chart = draw(phase, section, index)
+        if panel is None:
+            return chart
+        side = panel(section, index, phase["time_s"][index])
+        if side.size != (panel.width, HEIGHT):
+            raise ValueError("Side panel has the wrong dimensions")
+        full = Image.new("RGB", (width, HEIGHT))
+        full.paste(side, (0, 0))
+        full.paste(chart, (panel.width, 0))
+        return full
+
+    paired = Image.new("RGB", (width, 2 * HEIGHT))
     video = directory / "work.mp4"
     writer = imageio_writer(video, FPS, crf=16)
     timeline = []
     try:
         for section, phase in enumerate(phases):
-            end = draw(phase, section, -1)
+            end = frame(phase, section, len(phase["time_s"]) - 1)
             paired.paste(end, (0, section * HEIGHT))
             times = phase["time_s"]
             for index in schedule(times):
-                image = end if index == len(times) - 1 else draw(phase, section, index)
+                image = end if index == len(times) - 1 else frame(phase, section, index)
                 writer.append_data(np.asarray(image))
                 timeline.append(
                     {"phase": section, "sample": index, "time_s": times[index]}
@@ -223,9 +248,11 @@ def _write(
         writer.close()
     reader = imageio.get_reader(str(video))
     try:
-        if reader.get_meta_data()["fps"] != FPS or sum(
-            1 for _ in reader.iter_data()
-        ) != len(timeline):
+        if (
+            reader.get_meta_data()["size"] != (width, HEIGHT)
+            or reader.get_meta_data()["fps"] != FPS
+            or sum(1 for _ in reader.iter_data()) != len(timeline)
+        ):
             raise ValueError("Encoder failed to preserve the frame timeline")
     finally:
         reader.close()
@@ -246,6 +273,7 @@ def _write(
         "threshold": MIN_PHASE_NET_FRACTION,
         "phases": PHASES,
         "frames": len(timeline),
+        "size_px": [width, HEIGHT],
         "timeline": timeline,
         "fps": FPS,
         "model": phases[0]["model"],
@@ -258,6 +286,22 @@ def _write(
     )
 
 
+def render_private(
+    path: Path, pin: str, destination: Path, *, panel: SidePanel | None = None
+) -> None:
+    """Validate both phases and publish a complete private output directory."""
+    out = external(destination)
+    if out.exists() or destination.is_symlink():
+        raise FileExistsError(out)
+    phases = load_phases(external(path), pin)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=out.parent) as tmp:
+        staged = Path(tmp) / "result"
+        staged.mkdir(mode=0o700)
+        _write(phases, pin, staged, panel)
+        staged.rename(out)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Verify the pin and both phases before opening a private output directory."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -265,16 +309,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--out", required=True, type=Path)
     options = parser.parse_args(argv)
-    out = external(options.out)
-    if out.exists() or options.out.is_symlink():
-        raise FileExistsError(out)
-    phases = load_phases(external(options.phases), options.sha256)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=out.parent) as tmp:
-        staged = Path(tmp) / "result"
-        staged.mkdir(mode=0o700)
-        _write(phases, options.sha256, staged)
-        staged.rename(out)
+    render_private(options.phases, options.sha256, options.out)
     return 0
 
 

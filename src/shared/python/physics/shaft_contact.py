@@ -70,6 +70,8 @@ class HoselDelivery:
 
         Face curvature and half-width, in metres, apply to every sample.
         """
+        if run.mounted_build_id is not None and run.mounted_build_id != club.build_id:
+            raise ValueError("Delivery build differs from the simulated head load")
         if (
             run.tip_world_m is None
             or not len(run.times_s)

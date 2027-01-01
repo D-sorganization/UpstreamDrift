@@ -44,6 +44,9 @@ from src.shared.python.model_appearance.hand_backends.qa import (
     load_hand_visual_quality,
     wrist_joint_m,
 )
+from src.shared.python.model_appearance.hand_backends.skinned_landmarks import (
+    hand_landmarks,
+)
 from src.shared.python.model_appearance.hand_backends.skinned_pair import (
     build_grip_hands,
 )
@@ -614,6 +617,24 @@ def forearm_reach_m(
         along = frame[:3, :3] @ (along / np.linalg.norm(along))
         reach[side] = (frame[:3, :3] @ wrist + frame[:3, 3], along)
     return reach
+
+
+def seated_hand_points_m(
+    club: ClubAssembly, grip: GripPose | None = None, *, handedness: str | None = None
+) -> dict[str, dict[str, Array]]:
+    """Per hand: the named skeleton points of ``hand_landmarks`` in the club
+    frame, of the pair posed with ``grip`` (:func:`owner_grip_spec`).
+
+    Precondition: as :func:`skinned_hand_frame`.
+    """
+    frame = skinned_hand_frame(club, handedness)
+    return {
+        side: {
+            name: frame[:3, :3] @ point + frame[:3, 3]
+            for name, point in hand_landmarks(result).points_m.items()
+        }
+        for side, result in _pair(grip, club.handedness).items()
+    }
 
 
 def _open_loops(faces: NDArray[np.int64]) -> list[list[int]]:

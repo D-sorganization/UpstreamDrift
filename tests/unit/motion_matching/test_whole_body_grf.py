@@ -75,53 +75,80 @@ def _drift(forces, dt):
     return np.sqrt(np.mean(np.sum(positions**2, axis=1)))
 
 
-@pytest.mark.parametrize("seed", [11, 22, 33])
+@pytest.mark.parametrize(
+    ("seed", "hunt_crossley", "reference_only", "whole_body"),
+    [
+        (11, 2.056, 5.984, 6.982),
+        (22, 3.951, 4.392, 13.263),
+        (33, 2.309, 17.801, 17.801),
+    ],
+)
 @pytest.mark.usefixtures("clarabel_backend")
-def test_synthetic_noisy_foot_markers_reduce_free_root_drift(seed):
-    estimated, baseline = _noisy_stance(seed)
-    assert estimated < baseline
+def test_equal_information_drift_comparison(
+    seed, hunt_crossley, reference_only, whole_body
+):
+    """#18446: the published table, with the reference-only control."""
+    drift = _noisy_stance(seed)
+
+    assert drift == pytest.approx((hunt_crossley, reference_only, whole_body), abs=5e-3)
+    # With marker-only information the estimator beats neither comparator.
+    assert drift[2] >= drift[1] - 1e-3
+    assert drift[2] > drift[0]
 
 
 def _noisy_stance(seed):
+    """Return (Hunt-Crossley, reference-only, whole-body) drift in mm.
+
+    All three see the same input: foot heights with 1 mm RMS marker noise. The
+    root acceleration reference is differentiated from those heights.
+    """
     rng = np.random.default_rng(seed)
     dt = 1 / 120
     heights = RADIUS - DEPTH + rng.normal(0, 0.001, (48, 2))
     rates = np.gradient(heights, dt, axis=0)
-    baseline, estimated = [], []
-    for z, v in zip(heights.tolist(), rates.tolist(), strict=True):
+    references = np.gradient(rates, dt, axis=0).mean(axis=1)
+    baseline, control, estimated = [], [], []
+    for z, v, a in zip(
+        heights.tolist(), rates.tolist(), references.tolist(), strict=True
+    ):
         samples = [
             sphere_ground_contact(
-                np.array([0, y, a]), np.array([0, 0, b]), RADIUS, GROUND, LAW
+                np.array([0, y, q]), np.array([0, 0, b]), RADIUS, GROUND, LAW
             )
-            for y, a, b in zip((-0.15, 0.15), z, v, strict=True)
+            for y, q, b in zip((-0.15, 0.15), z, v, strict=True)
         ]
         origins = [s.contact_point_m - [0, 0, 1] for s in samples]
         baseline.append(sum(s.normal_force_n + s.friction_force_n for s in samples))
-        problem = _problem(origins, rng.normal(0, 0.008, 3))
-        result = solve_whole_body_grf(problem)
-        assert result.status is Status.OPTIMAL and result.feasible
-        x, report = result.x, result.residuals
-        assert x is not None and report is not None and not x.flags.writeable
-        verify_residual_report(problem, x, report)
-        assert result.max_cop_violation_m is not None
-        assert report.is_feasible and report.weld_residual_inf <= 1e-6
-        assert (
-            max(
-                report.scaled_force_residual,
-                report.scaled_moment_residual,
-                report.friction_cone_violation,
-                report.cop_violation,
-                report.torsional_violation,
-                result.max_cop_violation_m,
-            )
-            <= 1e-6
+        control.append(MASS * np.array([0, 0, a + G]))
+        estimated.append(_solve_stance_force(_problem(origins, (0, 0, a))))
+    return tuple(1000 * _drift(f, dt) for f in (baseline, control, estimated))
+
+
+def _solve_stance_force(problem):
+    """Solve one frame, audit its residuals and return the net contact force."""
+    result = solve_whole_body_grf(problem)
+    assert result.status is Status.OPTIMAL and result.feasible
+    x, report = result.x, result.residuals
+    assert x is not None and report is not None and not x.flags.writeable
+    verify_residual_report(problem, x, report)
+    assert result.max_cop_violation_m is not None
+    assert report.is_feasible and report.weld_residual_inf <= 1e-6
+    assert (
+        max(
+            report.scaled_force_residual,
+            report.scaled_moment_residual,
+            report.friction_cone_violation,
+            report.cop_violation,
+            report.torsional_violation,
+            result.max_cop_violation_m,
         )
-        force = x[problem.slices.f_grf].reshape(-1, 6)[:, :3].sum(axis=0)
-        np.testing.assert_allclose(force / MASS - [0, 0, G], x[:3], atol=1e-8)
-        assert x[6] == pytest.approx(-0.2)
-        assert x[problem.slices.tau_act][0] == pytest.approx(1.5, abs=0.01)
-        estimated.append(force)
-    return _drift(estimated, dt), _drift(baseline, dt)
+        <= 1e-6
+    )
+    force = x[problem.slices.f_grf].reshape(-1, 6)[:, :3].sum(axis=0)
+    np.testing.assert_allclose(force / MASS - [0, 0, G], x[:3], atol=1e-8)
+    assert x[6] == pytest.approx(-0.2)
+    assert x[problem.slices.tau_act][0] == pytest.approx(1.5, abs=0.01)
+    return force
 
 
 @pytest.mark.usefixtures("clarabel_backend")

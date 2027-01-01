@@ -95,6 +95,52 @@ where the lead hand stands through it, and stands `pair.yield_clearance_m`
 off it where the two all but touch (`correctives.yield_to_points`).
 Targets of a hand live in `skinned_targets.py`.
 
+## Capped Grip Clearance (#15185)
+
+Set `grip.shape` to `tapered` and `grip.butt_cap` to `true` in
+`scripts/config/skinned_human_hand.json` to use the flare. The evidence
+commands enable it for one run. The solve, drawing and clearance check
+share the profile from `scripts/config/golf_grip.json`. Its two measured
+diameter stations set the taper. The cap dimensions remain estimates.
+
+In the unrolled hand frame, +z points toward the club head. All lengths
+are in metres. With hand station $b$ below the butt and cap height $h$,
+the height above the cap edge is $u=h-b-z$. The radius $R(u)$ at this height
+is `tapered_grip_radius(u, profile)` plus the offset that gives the specified
+radius at the hand origin. Between edge and crown, one lift along the
+surface normal can stop inside the curved flare. After skin relaxation,
+let $r$ be the vertex radius and $d$ be `correctives.lift_out.max_depth_m`.
+For $r>0$ and $0<R(u)-r\leq d$, scale the transverse coordinates
+by $R(u)/r$. This keeps height and
+azimuth fixed. A zero depth setting disables the correction. Deeper faults
+and axis points remain visible to the clearance check.
+
+In the 14 mm legacy solve at the 32 mm station, nine lead vertices remained
+inside after the normal step, by up to 0.018765 mm. Both hands now clear
+the surface to within 1e-12 m at every sampled vertex. Test the legacy
+pose and the 90 mm station at −20°, 0° and +20° shaft roll with
+`tests/unit/model_appearance/hand_backends/test_capped_pair_evidence_17333.py`.
+This checks the visual skin vertices. Triangle interiors, physical contact
+forces and anatomical fit require separate evidence.
+
+```bash
+out=docs/development/full_body_models/evidence/hand_backends
+python3 -m scripts.render_hand_backend_roll_evidence --legacy-capped-pair --output-dir "$out/legacy_capped_pair"
+python3 -m scripts.render_hand_backend_roll_evidence --capped-pair --output-dir "$out/capped_pair"
+```
+
+The [legacy clearance record](../evidence/hand_backends/legacy_capped_pair/legacy_capped_pair.json)
+and [three-roll record](../evidence/hand_backends/capped_pair/capped_pair.json)
+list the corresponding frames.
+
+The cap remains opt-in. For the separate 32 mm pose in
+`test_qa_butt_cap_contact_15185.py`, use its `_owner_spec()` and
+`_capped_settings()` with the quality file's grip radius. Single-hand
+contact areas were 0.002674 and 0.002466 m², above the 0.0018 m² floor.
+On the coupled pair, `qa.open_space_gaps_m` with the configured trail
+bones and facing threshold gave a median of 7.3415 mm. The 7.2 mm limit
+for #15278 still rules out changing the default.
+
 ## Open After the Grip Request (2026-11-16)
 
 - Thumb and forefinger are not pinched with the thumbs at 45 degrees: the

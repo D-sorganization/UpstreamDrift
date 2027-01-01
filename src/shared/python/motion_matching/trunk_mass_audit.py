@@ -23,6 +23,7 @@ from typing import Any
 from .anthropometric_candidate import HUB_LINKS
 from .anthropometric_geometry import GIRDLE_MASS_ADDED, GIRDLE_MASS_RULES
 from .anthropometry import segment_parameters
+from .full_body_v2 import LUMBAR_SOLID, THORAX_SOLID, trunk_bodies
 
 #: de Leva rows whose sum is the table trunk share (girdle included).
 TRUNK_SEGMENTS = ("lower_trunk", "middle_trunk", "upper_trunk")
@@ -179,15 +180,33 @@ def _positive(subject: Mapping[str, Any], key: str) -> float:
     return value
 
 
-def _validate_clavicles(bodies: Sequence[Mapping[str, Any]]) -> None:
-    """Require one fully qualified clavicle solid on each shoulder link."""
+def _validate_solid_owners(document: Mapping[str, Any]) -> None:
+    """Bind each anatomical solid to its declared joint frame and source name."""
+    try:
+        roles = trunk_bodies(document)
+    except (KeyError, TypeError) as exc:
+        raise ValueError("cannot identify trunk frames from joint records") from exc
+    thorax = roles["thorax"]
+    # The v2 migration moves the middle solid but retains its v1 visual-hint key.
+    trunk = {
+        "pelvis": (roles["pelvis"], roles["pelvis"]),
+        LUMBAR_SOLID: (roles.get("lumbar", thorax), thorax),
+        THORAX_SOLID: (thorax, thorax),
+    }
     missing = set(HUB_LINKS)
-    for body in bodies:
+    for body in document["bodies"]:
+        owner = body.get("name")
         for solid in body.get("solids", ()):
             name = solid.get("name", "")
-            if not isinstance(name, str) or name.rsplit("/", 1)[-1] != "clavicle":
+            suffix = name.rsplit("/", 1)[-1] if isinstance(name, str) else ""
+            if suffix in trunk:
+                frame, source = trunk[suffix]
+                if owner != frame or name != f"{source}/{suffix}":
+                    raise ValueError(
+                        f"{suffix} must be named {source}/{suffix} on {frame!r}"
+                    )
+            if suffix != "clavicle":
                 continue
-            owner = body.get("name")
             if not isinstance(owner, str) or name != f"{owner}/clavicle":
                 raise ValueError(f"clavicle {name!r} does not belong to {owner!r}")
             link = owner.rsplit("/", 1)[-1]
@@ -247,7 +266,8 @@ def audit_trunk_girdle_mass(
     Preconditions: ``document`` is a mapping with ``subject.stature_m`` and
     ``subject.mass_kg`` finite and positive, an optional known
     ``subject.shoulder_girdle_mass`` rule, and a ``bodies`` list carrying
-    exactly the solids in ``ANATOMICAL_SOLIDS`` with distinct
+    exactly the solids in ``ANATOMICAL_SOLIDS`` on their schema's trunk and
+    shoulder frames with distinct
     ``<body leaf>/<solid leaf>`` keys; ``tolerance_kg`` is finite and
     non-negative. Raises ``TypeError``/``ValueError`` naming what is wrong.
 
@@ -290,7 +310,7 @@ def audit_trunk_girdle_mass(
             if key in solid_masses:
                 raise ValueError(f"duplicate anatomical solid key {key!r}")
             solid_masses[key] = solid_mass
-    _validate_clavicles(bodies)
+    _validate_solid_owners(document)
     table = {
         seg: float(segment_parameters(stature, mass, seg).mass_kg)
         for seg in TRUNK_SEGMENTS
