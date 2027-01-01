@@ -220,6 +220,7 @@ def _capture(paths: list[Path]) -> Fit:
 
 
 def main(argv: list[str] | None = None) -> None:
+    """Export stages.npz, jumps.json and report.md for one fit into ``out``."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("fit", type=Path)
     parser.add_argument("out", type=Path)
