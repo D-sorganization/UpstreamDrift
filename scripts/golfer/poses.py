@@ -10,21 +10,25 @@ RB = 0.021335
 
 
 def unit(v):
+    """Return ``v`` scaled to unit length."""
     return v / np.linalg.norm(v)
 
 
 def q2R(q):
+    """Convert a MuJoCo ``wxyz`` quaternion to a rotation matrix."""
     R = np.zeros(9)
     mujoco.mju_quat2Mat(R, np.array(q, float))
     return R.reshape(3, 3)
 
 
 def sst(x):
+    """Clamp ``x`` to [0, 1] and apply the smoothstep polynomial."""
     x = np.clip(x, 0, 1)
     return x * x * (3 - 2 * x)
 
 
 def between(a, b):
+    """Return the shortest rotation taking direction ``a`` onto ``b``."""
     a, b = unit(a), unit(b)
     c = np.cross(a, b)
     n = np.linalg.norm(c)
@@ -36,15 +40,18 @@ def between(a, b):
 
 
 class Golfer:
+    """A golfer posed from the kinematic driver."""
+
     def __init__(s, g, contact):
+        """Bind the skin to driver ``g`` and place the ball at sample ``contact``."""
         s.g = g
         m = s.m = g.m
-        d = s.d = g.d
+        s.d = g.d
         s.sk = list(range(m.nskin))
-        b0 = m.skin("body_skin_skin").id
-        s.b0 = b0
+        s.b0 = m.skin("body_skin_skin").id
 
         def nm(t):
+            """Return the first body whose name ends with ``t``."""
             return [i for i in range(m.nbody) if m.body(i).name.endswith(t)][0]
 
         s.club = nm("Clubface Vector")
@@ -54,67 +61,21 @@ class Golfer:
         }
         s.bones = {
             m.skin_bonebodyid[j]: j
-            for j in range(m.skin_boneadr[b0], m.skin_boneadr[b0] + m.skin_bonenum[b0])
-        }
-        A = int(g.kn[0])
-        impact = g.I
-        # trail hand in the club frame, averaged over the swing
-        Rs, Ps = [], []
-        for t in range(A, impact, 6):
-            g.pose(float(t))
-            Rc = d.xmat[s.club].reshape(3, 3)
-            h = s.B["R"][2]
-            Rs.append(Rc.T @ d.xmat[h].reshape(3, 3))
-            Ps.append(Rc.T @ (d.xpos[h] - d.xpos[s.club]))
-        s.trail = (Ro.from_matrix(np.array(Rs)).mean().as_matrix(), np.mean(Ps, 0))
-        s.side = {}
-        a, n = m.skin_vertadr[b0], m.skin_vertnum[b0]
-        V = m.skin_vert[a : a + n].astype(float)
-        s.V = V
-        for q, mesh in (
-            ("L", "visual_vmesh_0_lead_hand"),
-            ("R", "visual_vmesh_0_trail_hand"),
-        ):
-            gi = m.geom(mesh).id
-            k_ = m.geom_dataid[gi]
-            v = (
-                m.mesh_vert[
-                    m.mesh_vertadr[k_] : m.mesh_vertadr[k_] + m.mesh_vertnum[k_]
-                ].astype(float)
-                @ q2R(m.geom_quat[gi]).T
-                + m.geom_pos[gi]
+            for j in range(
+                m.skin_boneadr[s.b0], m.skin_boneadr[s.b0] + m.skin_bonenum[s.b0]
             )
-            f = m.mesh_face[
-                m.mesh_faceadr[k_] : m.mesh_faceadr[k_] + m.mesh_facenum[k_]
-            ]
-            Rv, pv = (np.eye(3), np.zeros(3)) if q == "L" else s.trail
-            je, jf, jh = (s.bones[i] for i in s.B[q])
-            Rb, pb = q2R(m.skin_bonebindquat[jh]), m.skin_bonebindpos[jh].astype(float)
-            hv = (v - pv) @ Rv @ Rb.T + pb
-            w = np.zeros(n)
-            for j in (je, jf, jh):
-                z = slice(
-                    m.skin_bonevertadr[j], m.skin_bonevertadr[j] + m.skin_bonevertnum[j]
-                )
-                w[m.skin_bonevertid[z]] += m.skin_bonevertweight[z]
-            E = m.skin_bonebindpos[je].astype(float)
-            wr = pb
-            ax = unit(E - wr)
-            s.side[q] = {
-                "w": w,
-                "hv": hv,
-                "f": f,
-                "E": E,
-                "W": wr,
-                "ax": ax,
-                "Re": q2R(m.skin_bonebindquat[je]),
-                "Rh": Rb,
-                "ph": pb,
-                "Rv": Rv,
-                "pv": pv,
-                "mat": m.mat(m.geom_matid[gi]).name,
-                "others": [j for j in s.bones.values() if j not in (je, jf, jh)],
-            }
+        }
+        start = int(g.kn[0])
+        s.trail = s._mean_trail_hand(start)
+        a, n = m.skin_vertadr[s.b0], m.skin_vertnum[s.b0]
+        s.V = m.skin_vert[a : a + n].astype(float)
+        s.side = {
+            q: s._bind_side(q, mesh)
+            for q, mesh in (
+                ("L", "visual_vmesh_0_lead_hand"),
+                ("R", "visual_vmesh_0_trail_hand"),
+            )
+        }
         s.G = [
             i
             for i in range(m.ngeom)
@@ -124,32 +85,82 @@ class Golfer:
             and m.geom(i).name.startswith("visual")
             and "_hand" not in m.geom(i).name
         ]
-        s.last = {"L": None, "R": None}
-        N = len(g.r["face"])
+        s._unwrap_twist(start)
+        s._place_ball(contact)
+
+    def _mean_trail_hand(s, start):
+        """Return the trail hand pose in the club frame, averaged to impact."""
+        d = s.d
+        hand = s.B["R"][2]
+        Rs, Ps = [], []
+        for t in range(start, s.g.I, 6):
+            s.pose(t)
+            Rc = d.xmat[s.club].reshape(3, 3)
+            Rs.append(Rc.T @ d.xmat[hand].reshape(3, 3))
+            Ps.append(Rc.T @ (d.xpos[hand] - d.xpos[s.club]))
+        return Ro.from_matrix(np.array(Rs)).mean().as_matrix(), np.mean(Ps, 0)
+
+    def _mesh_points(s, gi, R, p):
+        """Return the mesh vertices of geom ``gi`` rotated by ``R`` and moved by ``p``."""
+        m = s.m
+        k = m.geom_dataid[gi]
+        a, n = m.mesh_vertadr[k], m.mesh_vertnum[k]
+        return m.mesh_vert[a : a + n].astype(float) @ R.T + p
+
+    def _bind_side(s, q, mesh):
+        """Return the bind data of the hand ``mesh`` and forearm on side ``q``."""
+        m = s.m
+        gi = m.geom(mesh).id
+        k = m.geom_dataid[gi]
+        v = s._mesh_points(gi, q2R(m.geom_quat[gi]), m.geom_pos[gi])
+        a, n = m.mesh_faceadr[k], m.mesh_facenum[k]
+        Rv, pv = (np.eye(3), np.zeros(3)) if q == "L" else s.trail
+        je, jf, jh = (s.bones[i] for i in s.B[q])
+        Rb, pb = q2R(m.skin_bonebindquat[jh]), m.skin_bonebindpos[jh].astype(float)
+        w = np.zeros(len(s.V))
+        for j in (je, jf, jh):
+            z = slice(
+                m.skin_bonevertadr[j], m.skin_bonevertadr[j] + m.skin_bonevertnum[j]
+            )
+            w[m.skin_bonevertid[z]] += m.skin_bonevertweight[z]
+        E = m.skin_bonebindpos[je].astype(float)
+        return {
+            "w": w,
+            "hv": (v - pv) @ Rv @ Rb.T + pb,
+            "f": m.mesh_face[a : a + n],
+            "E": E,
+            "W": pb,
+            "ax": unit(E - pb),
+            "Re": q2R(m.skin_bonebindquat[je]),
+            "Rh": Rb,
+            "ph": pb,
+            "Rv": Rv,
+            "pv": pv,
+            "mat": m.mat(m.geom_matid[gi]).name,
+            "others": [j for j in s.bones.values() if j not in (je, jf, jh)],
+        }
+
+    def _unwrap_twist(s, start):
+        """Record continuous forearm twist and closure, outward from ``start``."""
+        N = len(s.g.r["face"])
         s.TW = np.zeros((N, 2))
         s.chk = np.zeros((N, 2, 2))
-        for seq in (range(A, N), range(A, -1, -1)):
+        for seq in (range(start, N), range(start, -1, -1)):
             s.last = {"L": None, "R": None}
             for i in seq:
-                g.pose(float(i))
+                s.pose(i)
                 for j, q in enumerate("LR"):
                     s.move(q, s.side[q]["W"][None])
                     s.TW[i, j] = s.last[q]
                     s.chk[i, j] = s.info
-        c = contact
+
+    def _place_ball(s, c):
+        """Set the ball so it touches the drawn face at sample ``c``, on the turf."""
         s.pose(c)
-        p = g.val(g.r["face"], c)
+        p = s.g.val(s.g.r["face"], c)
         s.facec = p
-        # ball: touches the drawn face at contact, on the turf
-        gi = m.geom("visual_vmesh_10_head").id
-        k_ = m.geom_dataid[gi]
-        v = (
-            m.mesh_vert[
-                m.mesh_vertadr[k_] : m.mesh_vertadr[k_] + m.mesh_vertnum[k_]
-            ].astype(float)
-            @ d.geom_xmat[gi].reshape(3, 3).T
-            + d.geom_xpos[gi]
-        )
+        gi = s.m.geom("visual_vmesh_10_head").id
+        v = s._mesh_points(gi, s.d.geom_xmat[gi].reshape(3, 3), s.d.geom_xpos[gi])
         near = v[np.hypot(v[:, 0] - p[0], v[:, 2] - RB) < 0.016]
         s.O = np.array(
             [p[0], (near[:, 1].min() if len(near) else p[1]) - RB - 0.001, 0.0]
@@ -157,12 +168,15 @@ class Golfer:
         s.head = v
 
     def pose(s, u):
+        """Pose the underlying model at fractional sample ``u``."""
         s.g.pose(float(u))
 
     def cw(s, p):
+        """Map world points into the ball-origin course frame."""
         return np.asarray(p, float) - s.O
 
     def move(s, q, v):
+        """Map wrist-local bind vertices ``v`` of side ``q`` into the world."""
         z = s.side[q]
         d = s.d
         Xe = d.xpos[s.B[q][0]]
@@ -249,6 +263,7 @@ class Golfer:
                     )
 
     def lbs(s, sk, only=None):
+        """Linear-blend skin ``sk``, optionally over the bones in ``only``."""
         m, d = s.m, s.d
         a, n = m.skin_vertadr[sk], m.skin_vertnum[sk]
         V = m.skin_vert[a : a + n].astype(float)
@@ -289,6 +304,7 @@ class Golfer:
         )
 
     def static(s):
+        """Return the frame-independent skin, geom and material tables."""
         m = s.m
         o: dict = {"skins": [], "geoms": []}
         a = 0

@@ -31,6 +31,7 @@ D = bpy.data
 
 
 def coll(name: str, hide: bool = False):
+    """Create a scene collection, optionally excluded from the view layer."""
     c = D.collections.new(name)
     sc.collection.children.link(c)
     if hide:
@@ -40,6 +41,7 @@ def coll(name: str, hide: bool = False):
 
 
 def mesh(name: str, v, f, mat=None, smooth: bool = True, link=None):
+    """Create a mesh object from vertex and face arrays."""
     me = D.meshes.new(name)
     v = np.asarray(v, np.float32)
     f = np.asarray(f, np.int32)
@@ -61,12 +63,16 @@ def mesh(name: str, v, f, mat=None, smooth: bool = True, link=None):
 
 
 class NT:
+    """Small builder for Blender shader node trees."""
+
     def __init__(self, mat):
+        """Enable nodes on ``mat`` and clear its node tree."""
         mat.use_nodes = True
         self.t = mat.node_tree
         self.t.nodes.clear()
 
     def n(self, typ: str, inp=None, **kw):
+        """Add a node, setting properties and linking or assigning inputs."""
         inp = inp or {}
         x = self.t.nodes.new(typ)
         for k, v in kw.items():
@@ -79,11 +85,13 @@ class NT:
         return x
 
     def math(self, op: str, a, b=0.0, clamp: bool = False):
+        """Add a math node and return its output socket."""
         return self.n(
             "ShaderNodeMath", {0: a, 1: b}, operation=op, use_clamp=clamp
         ).outputs[0]
 
     def mix(self, f, a, b, blend: str = "MIX"):
+        """Add an RGBA mix node and return its result socket."""
         x = self.n("ShaderNodeMix", data_type="RGBA", blend_type=blend)
         for i, v in ((0, f), (6, a), (7, b)):
             if isinstance(v, bpy.types.NodeSocket):
@@ -97,6 +105,7 @@ HAZE = (0.55, 0.68, 0.84, 1)
 
 
 def finish(N: NT, shader, haze: float = 6000.0):
+    """Apply distance haze to ``shader`` and wire the material output."""
     cam = N.n("ShaderNodeCameraData").outputs["View Distance"]
     lp = N.n("ShaderNodeLightPath").outputs["Is Camera Ray"]
     f = N.math(
@@ -118,6 +127,7 @@ def simple(
     bump=None,
     coat: float = 0.0,
 ):
+    """Create a Principled BSDF material."""
     m = D.materials.new(name)
     N = NT(m)
     d = {
@@ -162,6 +172,7 @@ XX, YY = np.meshgrid(X.astype(np.float32), Y.astype(np.float32))
 
 
 def noise(scale, seed, octv=3):
+    """Return a seeded multi-octave value noise map over the course."""
     r = np.random.default_rng(seed)
     o = np.zeros((NY, NX), np.float32)
     a = 1.0
@@ -184,6 +195,7 @@ def noise(scale, seed, octv=3):
 
 
 def sst(x):
+    """Clamp ``x`` to [0, 1] and apply the smoothstep polynomial."""
     return np.clip(x, 0, 1) ** 2 * (3 - 2 * np.clip(x, 0, 1))
 
 
@@ -223,6 +235,7 @@ semi = (
 
 
 def col(c_):
+    """Return an RGB triple as a float32 array."""
     return np.array(c_, np.float32)
 
 
@@ -240,6 +253,7 @@ c = rough
 
 
 def mix_c(a, b, k):
+    """Blend colour maps ``a`` and ``b`` by the weight map ``k``."""
     return a * (1 - k[..., None]) + b * k[..., None]
 
 
@@ -260,6 +274,7 @@ c = np.clip(c, 0, 1)
 
 
 def image(name, a):
+    """Pack an RGB map into a non-colour float image."""
     im = D.images.new(name, NX, NY, float_buffer=True, is_data=True)
     im.colorspace_settings.name = "Non-Color"
     im.pixels.foreach_set(
@@ -285,6 +300,7 @@ H_map += sst((-YY - 296) / 14) * sst((YY + 400) / 40) * 0.9 * sst(1.6 - gr)
 
 
 def uvnode(N):
+    """Return course-map UV and world position sockets."""
     p = N.n("ShaderNodeNewGeometry").outputs["Position"]
     m = N.n(
         "ShaderNodeVectorMath",
@@ -299,6 +315,7 @@ def uvnode(N):
 
 
 def tex(N, im, uv):
+    """Add a course-map image texture node."""
     return N.n(
         "ShaderNodeTexImage",
         {0: uv},
@@ -360,6 +377,7 @@ mesh("Ground", V_g, Fq, gm)
 
 
 def hz(x, y):
+    """Return ground height at course position ``(x, y)``."""
     i = int(np.clip((x + 128) / TX, 0, NX - 1))
     j = int(np.clip((y + 410) / TX, 0, NY - 1))
     return float(H_map[j, i])
@@ -386,6 +404,7 @@ mesh(
 
 
 def blademat(name, gain, tip):
+    """Create a translucent grass blade material."""
     m = D.materials.new(name)
     N = NT(m)
     uv, pos = uvnode(N)
@@ -413,6 +432,7 @@ def blademat(name, gain, tip):
 
 
 def patch(name, size, nb, hgt, wid, mat, link):
+    """Create a randomized patch of grass blades."""
     p = rng.uniform(-size / 2, size / 2, (nb, 2))
     a = rng.uniform(0, 2 * np.pi, nb)
     h = hgt * rng.uniform(0.55, 1.15, nb)
@@ -442,12 +462,14 @@ def patch(name, size, nb, hgt, wid, mat, link):
 
 
 def slope(x, y):
+    """Return the ground tilt angles at ``(x, y)``."""
     return math.atan2(hz(x, y + 1) - hz(x, y - 1), 2), -math.atan2(
         hz(x + 1, y) - hz(x - 1, y), 2
     )
 
 
 def inst(o, loc, rot=0, scale=1.0, link=None):
+    """Link a transformed instance sharing the data of ``o``."""
     x = D.objects.new(o.name + "_i", o.data)
     x.location = loc
     x.rotation_euler = (0, 0, rot)
@@ -488,6 +510,7 @@ for tile_x in range(18, 58, 2):
 
 
 def leafmat(name, cA, cB):
+    """Create a translucent two-tone foliage material."""
     m = D.materials.new(name)
     N = NT(m)
     r = N.n("ShaderNodeObjectInfo").outputs["Random"]
@@ -526,6 +549,7 @@ PM = leafmat("pine", (0.022, 0.066, 0.024), (0.050, 0.115, 0.038))
 
 
 def cards(c_, nrm, s, mat, name):
+    """Create randomized leaf quads around the centres ``c_``."""
     n = len(c_)
     a = rng.standard_normal((n, 3))
     a -= (a * nrm).sum(1)[:, None] * nrm * 0.75
@@ -540,6 +564,7 @@ def cards(c_, nrm, s, mat, name):
 
 
 def tube(pts, rad, k=9):
+    """Return ring vertices and quads for a tapered tube."""
     v, f = [], []
     for i, (p, r) in enumerate(zip(pts, rad, strict=False)):
         for j in range(k):
@@ -553,6 +578,7 @@ def tube(pts, rad, k=9):
 
 
 def broad(i, ht, mat):
+    """Build the foliage and trunk of one broadleaf tree."""
     nb = 64
     z0 = ht * 0.24
     cen, rad = [], []
@@ -598,6 +624,7 @@ def broad(i, ht, mat):
 
 
 def pine(i, ht):
+    """Build the foliage and trunk of one pine tree."""
     P_, Nn = [], []
     z = ht * 0.12
     while z < ht:
@@ -623,6 +650,7 @@ PI = [pine(i, h_) for i, h_ in enumerate((15.0, 18.5, 21.0))]
 
 
 def tree(x, y):
+    """Instance a random tree at ``(x, y)``."""
     a = random.choice(PI if random.random() < 0.30 else TR)
     s = random.uniform(0.8, 1.2)
     r = random.uniform(0, 6.28)
@@ -738,6 +766,7 @@ SHIRT, CUFF = ((0.012, 0.085, 0.36), (0.014, 0.10, 0.41))
 
 
 def gmat(n: str):
+    """Return the cached render material for golfer material ``n``."""
     if n in MAT:
         return MAT[n]
     c_ = np.array(J["mats"][n]["rgba"][:3]) ** 2.2
@@ -817,6 +846,7 @@ Rz = np.eye(3)
 
 
 def golfer(u: float):
+    """Apply cached golfer vertices and part transforms for sample ``u``."""
     i = int(np.argmin(np.abs(US - u)))
     assert abs(US[i] - u) < 0.02, (u, US[i])
     V_ = GV[i]
@@ -901,6 +931,7 @@ cd.clip_end = 5000
 
 
 def camera(c_):
+    """Place the camera from an eye, target and field of view."""
     co.location = c_["eye"]
     co.rotation_euler = (
         (Vector(c_["at"]) - Vector(c_["eye"])).to_track_quat("-Z", "Y").to_euler()
